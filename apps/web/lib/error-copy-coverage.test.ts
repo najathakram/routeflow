@@ -83,7 +83,7 @@ const NEVER_SHOWN: Record<string, string> = {
 };
 
 /** The ledgers only shrink: each sweep PR lowers these caps with its rows, and no row can be added. */
-const KNOWN_OPEN_MAX = 217; // four rows wait for W-2593, which lowers it again
+const KNOWN_OPEN_MAX = 213;
 const KNOWN_OPEN_WORDING_MAX = 52;
 
 /** Codes with no home yet: the sweep PRs (W-2410) remove rows from here. Sorted, exact. */
@@ -156,11 +156,7 @@ const KNOWN_OPEN: string[] = [
   "INVENTORY_SETTING_INVALID",
   "INVOICE_CHANGED_DURING_EDIT",
   "INVOICE_CUSTOMER_CHANGE_NOT_IN_EDIT",
-  "INVOICE_LINES_NOT_ALLOWED", // W-2593 brings the words and removes this row
-  "INVOICE_LINE_NEEDS_OWN_INVOICE", // W-2593 brings the words and removes this row
   "INVOICE_RECIPIENT_MISSING",
-  "INVOICE_SALE_DETAIL_REFUSED", // W-2593 brings the words and removes this row
-  "INVOICE_SALE_LINE_REFUSED", // W-2593 brings the words and removes this row
   "INVOICE_SEND_AFTER_CREATE_FAILED",
   "LANDED_COST_UNPLACEABLE",
   "LAYOUT_NO_TENANT",

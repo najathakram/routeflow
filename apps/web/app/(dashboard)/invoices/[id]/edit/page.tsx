@@ -7,6 +7,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Search, Loader2 } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { creditMovedWords } from "@/lib/credit-moved-words";
+import { useOrder } from "@/lib/api/orders";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
@@ -23,7 +24,8 @@ import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./_components/IssuedEditReview";
 import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
-import { LastLineNotice } from "./_components/LastLineNotice";
+import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
+import { DOOR_LINK } from "./_components/RefusalNotice";
 import { useStartCarry } from "./_components/useStartCarry";
 import {
   EditPriceAids,
@@ -32,8 +34,20 @@ import {
   type StartedFrom,
 } from "./_components/EditLineAids";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
-import { isPendingMirrorInvoice } from "@/lib/invoice-pending-mirror";
-import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
+import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
+import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
+import {
+  headerOnlyBody,
+  isBare400,
+  isEditStale,
+  mirrorLines,
+  mirrorRefusalWords,
+  mirrorStopOfAnswer,
+  mirrorStopOfError,
+  OWN_INVOICE_WORDS,
+  type MirrorStop,
+  mirrorState,
+} from "./_components/mirror-edit";
 import { hasUnitLine, isUnitLine, unitLabelsOf } from "@/lib/invoice-line-unit";
 import {
   useCustomers,
@@ -618,9 +632,12 @@ export default function EditInvoicePage() {
   const [stale, setStale] = React.useState(false);
   const saleEdit = !!invoice && isSentSale(invoice);
   // A sent sale words its own lost save (it may have landed), so the app-wide toast stays off for it.
-  const updateInvoice = useUpdateInvoice({ ownsLostSave: saleEdit });
+  const pendingDraft = !!invoice && mirrorState(invoice).mirror;
+  // on a pending draft this page words a bare 400 itself; no answer keeps the app-wide toast
+  const bare400 = (err: unknown) => pendingDraft && isBare400(err);
+  const updateInvoice = useUpdateInvoice({ ownsLostSave: saleEdit, muted: bare400 });
   // IF-2.13: an issued edit asks the server what changes (nothing written), shows it, then saves.
-  const previewEdit = useInvoiceEditPreview();
+  const previewEdit = useInvoiceEditPreview((err) => isIssuedEditLocalRefusal(err) || bare400(err));
   const recheckPreview = useInvoiceEditPreview(() => true);
   const [review, setReview] = React.useState<{ dto: any; preview: InvoiceEditPreview } | null>(
     null,
@@ -634,26 +651,20 @@ export default function EditInvoicePage() {
   } | null>(null);
   const rw = useRestrictionWarningRetry(); // row 510: staff warning + override dialog
 
-  // #2791: a pending-mirror draft can't be edited here (the API refuses by design — the order is the
-  // source of truth until delivery). Send the user to the order instead of showing a form that can only fail.
-  const pendingMirrorOrderId =
-    invoice && isPendingMirrorInvoice(invoice) ? (invoice.orderId ?? null) : null;
-  const pendingMirrorOrderNo = invoice?.order?.orderNumber ?? "";
-  // A pickup order is handed over, never delivered (SA-1066 M3); nothing else is read, no shared type changes.
-  const pendingMirrorMoment =
-    invoice?.order?.fulfillPath === "PICKUP" ? "handed over" : "delivered";
-  React.useEffect(() => {
-    if (!pendingMirrorOrderId) return;
-    // The toast provider lives in the dashboard layout, so it survives the navigation and the order
-    // page shows the reason. Fixed copy only — nothing from the URL is ever echoed.
-    toast({
-      title: `This invoice mirrors order ${pendingMirrorOrderNo}`,
-      description: `It can't be edited until the order is ${pendingMirrorMoment} — edit the order instead.`,
-      duration: 8000,
-    });
-    router.replace(`/orders/${pendingMirrorOrderId}`);
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- toast identity is unstable; fire once per mirror
-  }, [pendingMirrorOrderId, pendingMirrorOrderNo, pendingMirrorMoment, router]);
+  // W-2593: the draft of an order not yet delivered. Taken when the form opens (or reloads), never from a later
+  // refetch: what is sent, and the order revision it was read at, must be what the person has been looking at.
+  const live = invoice && mirrorState(invoice);
+  const [seeded, setSeeded] = React.useState<typeof live>();
+  const mirror = !!(seeded ?? live)?.mirror;
+  const mirrorEdit = !!(seeded ?? live)?.lines;
+  // Its lines read and lock as a sent sale's do (unit lines count their unit).
+  const orderLines = saleEdit || mirror;
+  const orderNo = invoice?.order?.orderNumber ?? "";
+  // A credit memo picked on the order settles after the save: the dry run's balance can't count it.
+  const { data: order } = useOrder(mirror ? (invoice?.orderId ?? "") : "");
+  const hideBalance = mirror && !(order && !order.orderCreditNotes?.length);
+  // A pickup order is handed over, never delivered (SA-1066 M3).
+  const untilMoment = `until the order is ${invoice?.order?.fulfillPath === "PICKUP" ? "handed over" : "delivered"}`;
 
   // Customer tier pricing (mirrors invoices/new): every product-selection path
   // below should price at this customer's tier, not the raw catalog price.
@@ -763,6 +774,8 @@ export default function EditInvoicePage() {
     [queryClient, id],
   );
   const [notice, setNotice] = React.useState("");
+  // The lines the server said would empty the draft; its notice goes once they change.
+  const [emptiedBy, setEmptiedBy] = React.useState<LineItemState[] | null>(null);
 
   function applyForm({ header, lines }: ReturnType<typeof hydrateForm>) {
     const set = {
@@ -784,11 +797,12 @@ export default function EditInvoicePage() {
     if (invoice && !initialized) {
       openedUpdatedAt.current = invoice.updatedAt;
       opened.current = serverState(invoice);
-      const form = hydrateForm(invoice, saleEdit);
+      setSeeded(mirrorState(invoice));
+      const form = hydrateForm(invoice, orderLines);
       applyForm(form.lines.length > 0 ? form : { ...form, lines: [createEmptyItem()] });
       setInitialized(true);
     }
-  }, [invoice, initialized, saleEdit, setTitle]);
+  }, [invoice, initialized, orderLines, setTitle]);
 
   // ── Calculations ─────────────────────────────────────────────────────────────
 
@@ -804,6 +818,7 @@ export default function EditInvoicePage() {
   } = invoiceFooterTotals(items.map(toTotalsLine), {
     discount: invDiscount,
     shipping,
+    isTaxExempt: customer?.isTaxExempt === true,
     discountBase: wireDiscountBase(invoice?.discountTaxBase), // SA-1141 R7: the document's own mode
   });
 
@@ -860,6 +875,8 @@ export default function EditInvoicePage() {
 
   // W-2583: a sent sale with only its fee line (or nothing) left has no goods to save.
   const noGoods = saleEdit && items.every((it) => isNsfLine(it));
+  // W-2593: an empty list never reaches the server, so a pending mirror says its own way out and holds Save.
+  const emptied = mirrorEdit && items.length === 0;
   const itemsErrorRef = React.useRef<HTMLParagraphElement>(null);
   React.useEffect(() => itemsErrorRef.current?.focus(), [errors]); // a refused Review must not look dead
 
@@ -867,15 +884,18 @@ export default function EditInvoicePage() {
 
   function validate() {
     const errs: Record<string, string> = {};
+    if (mirror && !mirrorEdit) return true; // only the invoice's own details are sent
     if (!issueDate) errs.issueDate = "Issue date is required.";
     // W-2583: a sent sale with no goods lines shows its own notice (LastLineNotice) instead.
-    if (noGoods) return false;
+    if (noGoods || emptied) return false;
     if (items.length === 0) errs.items = "Add at least one line item.";
     for (const it of items) {
       if (!it.description.trim()) {
         errs.items = saleEdit
           ? "Pick a product from the list for every line. A sent sale can't take a free-text line."
-          : "All line items must have a description.";
+          : mirrorEdit
+            ? "Pick a product from the list for every line."
+            : "All line items must have a description.";
         break;
       }
       if (Number(it.qty) <= 0) {
@@ -947,7 +967,7 @@ export default function EditInvoicePage() {
         const { boxes, pieces } = lineSplit(it);
         // W-2583: a unit line sends its stored unit name and the count; the server takes no split or free units with it.
         // On a sent sale the order engine works the free units out; a rescaled figure is refused.
-        const freeUnits = saleEdit || it.unitLabel ? 0 : lineFreeUnits(it);
+        const freeUnits = orderLines || it.unitLabel ? 0 : lineFreeUnits(it);
         return {
           ...(it.id ? { id: it.id } : {}),
           productId: it.productId,
@@ -957,7 +977,7 @@ export default function EditInvoicePage() {
           unitPrice: Number(it.unitPrice),
           // #2656: a fee line goes as 0; on a sent sale it goes back at its stored rate (a fee row must be unchanged).
           taxRate: isNsfLine(it)
-            ? saleEdit
+            ? orderLines
               ? Number(invoice?.items?.find((x) => x.id === it.id)?.taxRate ?? 0)
               : 0
             : it.taxRate != null
@@ -985,6 +1005,27 @@ export default function EditInvoicePage() {
       }),
     };
 
+    if (mirror) {
+      // Lines untouched (or not editable here): the invoice's own details save alone, with no review.
+      if (!mirrorEdit || JSON.stringify(items) === JSON.stringify(opened.current?.lines)) {
+        return saveDto(headerOnlyBody(dto));
+      }
+      const body = { ...dto, expectedOrderRevisionNumber: seeded?.revision };
+      previewEdit.mutate(body, {
+        onSuccess: (p) => {
+          const stop = mirrorStopOfAnswer(p);
+          return stop ? stopMirror(stop) : setReview({ dto: body, preview: p });
+        },
+        onError: (err: unknown) => {
+          if (!isBare400(err)) return issuedError(err);
+          void refetch().then((r) =>
+            r.data && !mirrorLines(r.data) ? setStale(true) : issuedError(err),
+          );
+        },
+      });
+      return;
+    }
+
     if (invoice && invoice.status !== "DRAFT") {
       previewEdit.mutate(dto, {
         onSuccess: (p) => setReview({ dto, preview: p }),
@@ -998,8 +1039,23 @@ export default function EditInvoicePage() {
     saveDto(dto);
   }
 
+  function stopMirror(stop: MirrorStop) {
+    if (stop === "stale") return setStale(true);
+    setReview(null);
+    if (stop === "ownInvoice") return setNotice(OWN_INVOICE_WORDS);
+    setEmptiedBy(items);
+  }
+
+  /** True when a pending mirror's thrown refusal has its own way on. */
+  function stoppedMirror(err: unknown): boolean {
+    const stop = mirror && mirrorStopOfError(err);
+    if (stop) stopMirror(stop);
+    return !!stop;
+  }
+
   // IF-2.13: a refused issued save keeps the input; the sentence is ours, from the reason, never the server's message.
   function issuedError(err: any) {
+    if (stoppedMirror(err)) return;
     const body = err?.response?.data;
     if (body?.code === API_ERROR_CODES.INVOICE_EDIT_REFUSED) {
       if (body.reason === "TOTAL_NOT_FROM_LINES" && body.storedTotal != null) {
@@ -1064,13 +1120,16 @@ export default function EditInvoicePage() {
       });
       return;
     }
-    if (isInvoiceStale(err)) {
+    if (isEditStale(err)) {
       setStale(true);
       return;
     }
     toast({
       title: "Failed to update invoice",
-      description: safeTextErrorCopy(err) ?? (codedToastCopy(err) || "Please try again."),
+      description:
+        safeTextErrorCopy(err) ??
+        mirrorRefusalWords(err, mirror) ??
+        (codedToastCopy(err) || "Please try again."),
       variant: "error",
     });
   }
@@ -1093,16 +1152,20 @@ export default function EditInvoicePage() {
       ),
       {
         onSuccess: (saved) => {
+          // only a mirror's line save carries the order's revision
+          const orderToo = dto.expectedOrderRevisionNumber !== undefined;
           toast({
-            title: "Invoice updated",
-            description: issued
-              ? `Saved. The invoice is now ${String(saved?.status ?? "")
-                  .toLowerCase()
-                  .replace(
-                    "partial",
-                    "part paid",
-                  )}. ${creditMovedWords(saved?.invoicesRestated ?? [])}`.trim()
-              : "Draft invoice has been saved.",
+            title: orderToo ? "Saved. The order changed too." : "Invoice updated",
+            description: orderToo
+              ? undefined
+              : issued
+                ? `Saved. The invoice is now ${String(saved?.status ?? "")
+                    .toLowerCase()
+                    .replace(
+                      "partial",
+                      "part paid",
+                    )}. ${creditMovedWords(saved?.invoicesRestated ?? [])}`.trim()
+                : "Draft invoice has been saved.",
             variant: "success",
           });
           leave.leaveWithoutAsking(() =>
@@ -1116,9 +1179,20 @@ export default function EditInvoicePage() {
             if (noAnswer) unanswered.current = true;
             return void recoverSave(noAnswer).then((ok) => ok || failed(err, false));
           }
+          if (stoppedMirror(err)) return;
+          // Delivered between the check and "Save both": the same reread as at the check.
+          if (
+            mirror &&
+            again !== false &&
+            dto.expectedOrderRevisionNumber !== undefined &&
+            isBare400(err)
+          )
+            return void refetch().then((r) =>
+              r.data && !mirrorLines(r.data) ? setStale(true) : failed(err, false),
+            );
           const c = err?.response?.data?.code;
           if (
-            issued &&
+            (issued || mirror) &&
             (c === API_ERROR_CODES.INVOICE_EDIT_REFUSED ||
               c === API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID ||
               c === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED ||
@@ -1126,10 +1200,12 @@ export default function EditInvoicePage() {
           )
             return issuedError(err);
           if (rw.handle(err, () => saveDto(dto))) return; // row 510
-          if (isInvoiceStale(err)) {
+          if (isEditStale(err)) {
             setStale(true); // H4: the notice owns it; no toast
             return;
           }
+          // a pending draft, no code, no answer or a 5xx: the app-wide toast already says it
+          if (mirror && !c && !(err?.response?.status < 500)) return;
           // A class-validator 400 carries `message` as a string[] when more than
           // one constraint fails at once — join it into one readable sentence
           // instead of handing the array straight to the toast (B788).
@@ -1138,6 +1214,7 @@ export default function EditInvoicePage() {
             title: "Failed to update invoice",
             description:
               safeTextErrorCopy(err) ??
+              mirrorRefusalWords(err, mirror) ??
               (codedToastCopy(err) ||
                 (Array.isArray(message) ? message.join("; ") : message) ||
                 "Please try again."),
@@ -1223,9 +1300,8 @@ export default function EditInvoicePage() {
   const formHasH1 =
     !isLoading &&
     !!invoice &&
-    !pendingMirrorOrderId &&
     (invoice.status === "DRAFT" || (!!invoice.issuedEditOn && invoice.editAction === "EDIT")) &&
-    (saleEdit || !hasUnitLine(invoice.items)) &&
+    (orderLines || !hasUnitLine(invoice.items)) &&
     !review;
   const invoiceNumber = invoice?.invoiceNumber ?? "Edit invoice";
   React.useEffect(() => {
@@ -1248,7 +1324,7 @@ export default function EditInvoicePage() {
 
   const shown = checking || notice;
   // Keys pressed after focus jumps to the notice must not be typed into fields that are about to change.
-  const held = saleEdit && (previewEdit.isPending || !!checking);
+  const held = orderLines && (previewEdit.isPending || !!checking);
   const noticeBox = shown ? (
     <p
       key={shown}
@@ -1275,20 +1351,6 @@ export default function EditInvoicePage() {
     );
   }
 
-  if (pendingMirrorOrderId) {
-    const orderNo = pendingMirrorOrderNo;
-    return (
-      <div className="mx-auto flex max-w-xl flex-col items-center gap-4 p-12 text-center">
-        <p className="text-base font-medium text-navy">
-          This invoice mirrors order #{orderNo} until it&apos;s delivered — edit the order instead.
-        </p>
-        <Button variant="secondary" href={`/orders/${pendingMirrorOrderId}`}>
-          Open order #{orderNo}
-        </Button>
-      </div>
-    );
-  }
-
   if (invoice.status !== "DRAFT" && !(invoice.issuedEditOn && invoice.editAction === "EDIT")) {
     return (
       <>
@@ -1305,7 +1367,7 @@ export default function EditInvoicePage() {
   // units_v1, FAIL CLOSED (B641): update() refuses a unit line (4c-2 is not built) and this form holds no
   // unit state, so re-saving would silently store the line as a PACK line — 3 Cases (864 pieces) become
   // 72 pieces while the money still reads $1,440. Refuse visibly instead of converting.
-  if (!saleEdit && hasUnitLine(invoice.items)) {
+  if (!orderLines && hasUnitLine(invoice.items)) {
     return (
       <div className="mx-auto flex max-w-xl flex-col items-center gap-4 p-12 text-center">
         {noticeBox}
@@ -1329,6 +1391,8 @@ export default function EditInvoicePage() {
       <IssuedEditReview
         preview={review.preview}
         body={review.dto}
+        orderNumber={mirror ? orderNo : undefined}
+        hideBalance={hideBalance}
         saving={updateInvoice.isPending || !!checking}
         initialReason={reviewReason.current}
         onReason={(v) => (reviewReason.current = v)}
@@ -1405,15 +1469,17 @@ export default function EditInvoicePage() {
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-4">
         {/* ── Left column (3/4, from xl) ── */}
         <div className="space-y-5 xl:col-span-3">
-          <ChangeCustomerCard
-            invoice={invoice}
-            dirty={carry.dirtyBesidesStarts}
-            onNextStep={() => router.push(`/invoices/${id}`)}
-            onMoved={() => {
-              carry.carryNow();
-              void reloadStale();
-            }} // H4: re-seed the form and its token from the moved invoice
-          />
+          {!mirror && (
+            <ChangeCustomerCard
+              invoice={invoice}
+              dirty={carry.dirtyBesidesStarts}
+              onNextStep={() => router.push(`/invoices/${id}`)}
+              onMoved={() => {
+                carry.carryNow();
+                void reloadStale();
+              }} // H4: re-seed the form and its token from the moved invoice
+            />
+          )}
           {/* Dates */}
           <Card title="Invoice dates" inert={held}>
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
@@ -1422,7 +1488,7 @@ export default function EditInvoicePage() {
                 <input
                   type="date"
                   aria-label="Issue date"
-                  disabled={saleEdit}
+                  disabled={saleEdit || mirror}
                   value={issueDate}
                   onChange={(e) => setIssueDate(e.target.value)}
                   className={cn(
@@ -1432,6 +1498,9 @@ export default function EditInvoicePage() {
                 />
                 {errors.issueDate && <p className="mt-1 text-xs text-danger">{errors.issueDate}</p>}
                 {saleEdit && <ReadOnlyWhy>The issue date stays as sent.</ReadOnlyWhy>}
+                {mirror && (
+                  <ReadOnlyWhy>The issue date can&apos;t be changed {untilMoment}.</ReadOnlyWhy>
+                )}
               </div>
               <div className="order-last col-span-2 sm:order-none sm:col-span-1">
                 <label className="mb-1.5 block text-sm font-medium text-navy/80">
@@ -1475,8 +1544,8 @@ export default function EditInvoicePage() {
             <div className="space-y-2">
               {errors.items && (
                 <p
-                  ref={saleEdit ? itemsErrorRef : undefined}
-                  role={saleEdit ? "alert" : undefined}
+                  ref={orderLines ? itemsErrorRef : undefined}
+                  role={orderLines ? "alert" : undefined}
                   tabIndex={-1}
                   className="text-xs text-danger"
                 >
@@ -1488,281 +1557,310 @@ export default function EditInvoicePage() {
                   Wording, line discount and tax stay as billed on a sent sale.
                 </ReadOnlyWhy>
               )}
-              {/* Table header */}
-              {/* B890: the column header is sm+ only; below sm each field carries its own label. */}
-              <div className={cn("hidden gap-2 px-1 md:grid", EDIT_LINE_GRID)}>
-                <span className="text-xs font-medium text-navy/70">Description</span>
-                <span className="text-xs font-medium text-navy/70 text-right">Qty</span>
-                <span className="text-xs font-medium text-navy/70 text-right">Unit price</span>
-                <span className="text-xs font-medium text-navy/70 text-right">Disc. $</span>
-                <span className="text-xs font-medium text-navy/70 text-right">Tax %</span>
-                <span className="text-xs font-medium text-navy/70 text-right">Amount</span>
-                <span />
-              </div>
+              {mirrorEdit && (
+                <ReadOnlyWhy>
+                  Wording, line discount and tax can&apos;t be changed from the invoice.
+                </ReadOnlyWhy>
+              )}
+              {mirror && !mirrorEdit && (
+                <p className="text-sm text-navy/80">
+                  The items can&apos;t be changed here before delivery. Change them on the order.{" "}
+                  <Link className={DOOR_LINK} href={`/orders/${invoice.orderId}`}>
+                    Open order #{orderNo}
+                  </Link>
+                </p>
+              )}
+              {/* A disabled fieldset switches off every field and button of the lines at once. */}
+              <fieldset disabled={mirror && !mirrorEdit} className="min-w-0 space-y-2">
+                {/* Table header */}
+                {/* B890: the column header is sm+ only; below sm each field carries its own label. */}
+                <div className={cn("hidden gap-2 px-1 md:grid", EDIT_LINE_GRID)}>
+                  <span className="text-xs font-medium text-navy/70">Description</span>
+                  <span className="text-xs font-medium text-navy/70 text-right">Qty</span>
+                  <span className="text-xs font-medium text-navy/70 text-right">Unit price</span>
+                  <span className="text-xs font-medium text-navy/70 text-right">Disc. $</span>
+                  <span className="text-xs font-medium text-navy/70 text-right">Tax %</span>
+                  <span className="text-xs font-medium text-navy/70 text-right">Amount</span>
+                  <span />
+                </div>
 
-              {items.map((item) => (
-                <div
-                  key={item.key}
-                  // B890: below sm a line wraps — description + delete, then Qty / Unit Price / Disc. $ /
-                  // Tax % — so nothing is clipped inside the overflow-x-hidden main at 390px; the fixed
-                  // six-column grid applies from sm up.
-                  className={cn(
-                    "grid grid-cols-4 items-start gap-2 border-b border-surface-border pb-3 md:items-start md:border-0 md:pb-0",
-                    EDIT_LINE_GRID,
-                  )}
-                >
-                  <div className="col-span-3 row-start-1 min-w-0 md:col-span-1 md:row-start-auto">
-                    <ProductSearchInput
-                      keepWording={saleEdit}
-                      fixedText={!!item.unitLabel || (saleEdit && isNsfLine(item))}
-                      value={item.description}
-                      tierPriceFor={tierPriceFor}
-                      pricingPending={tierPricingPending}
-                      pricingFailed={pickGate.failed}
-                      onCreateProduct={(searchTerm) => {
-                        const idx = items.findIndex((it) => it.key === item.key);
-                        const looksLikeSku = /^\d{6,}$/.test(searchTerm.trim());
-                        setCreateProductInitialName(looksLikeSku ? "" : searchTerm);
-                        setCreateProductInitialSku(looksLikeSku ? searchTerm.trim() : "");
-                        setCreateProductTargetIdx(idx);
-                        setCreateProductOpen(true);
-                      }}
-                      onBarcodeNotFound={(barcode) => {
-                        const idx = items.findIndex((it) => it.key === item.key);
-                        setCreateProductInitialName("");
-                        setCreateProductInitialSku(barcode);
-                        setCreateProductTargetIdx(idx);
-                        setCreateProductOpen(true);
-                      }}
-                      onChange={(description, productId, unitPrice, upb, scanQty, picked) => {
-                        // Re-picking the SAME product keeps the row's own pack (never the live one); a real swap is a
-                        // NEW line (SA-186): no stored id, and the picker's pack.
-                        const swapped = productId !== item.productId;
-                        // W-1870: only a fresh pick may start at the last price; a saved line's price is never replaced.
-                        const begin =
-                          swapped && picked
-                            ? aids.beginPick({
-                                picked,
-                                tierPrice: unitPrice,
-                                layered: !!layerOfRef.current(picked.id),
-                                tier: customerTierFor(
-                                  ((customerPricesData ?? []) as CustomerPrice[]).find(
-                                    (c) => c.productId === picked.id,
-                                  )?.pricingTier,
-                                  customer?.pricingTier,
-                                ),
-                                customerId: invoice?.customerId,
-                              })
-                            : null;
-                        updateItem(item.key, {
-                          startedFrom: begin?.startedFrom,
-                          ...(swapped
-                            ? { id: undefined, locked: undefined, attestedPack: undefined }
-                            : {}),
-                          // The old product's free units don't move to the new one.
-                          ...(saleEdit && swapped ? { promoFreeUnits: undefined } : {}),
-                          // H3b: a picked product is offered at the tier price; a new sale, a new reason
-                          ...(swapped
-                            ? {
-                                offeredPrice: begin?.unitPrice ?? unitPrice,
-                                overrideReason: undefined,
-                              }
-                            : {}),
-                          description,
-                          productId,
-                          unitPrice:
-                            begin?.unitPrice ??
-                            (unitPrice !== undefined ? unitPrice : item.unitPrice),
-                          unitsPerBox: swapped
-                            ? upb && upb > 1
-                              ? upb
-                              : undefined
-                            : item.unitsPerBox,
-                          // A scanned distinct UNIT / BOX code sets the qty (one piece / a case).
-                          ...(swapped && scanQty !== undefined ? { qty: scanQty } : {}),
-                          // W-2583: on a sent sale, picking a boxed product means 1 box, not 1 piece.
-                          ...(saleEdit && swapped && scanQty === undefined && upb && upb > 1
-                            ? { qty: oneBox(upb) }
-                            : {}),
-                        });
-                      }}
-                    />
-                    {saleEdit && isNsfLine(item) && (
-                      <ReadOnlyWhy>The returned-check fee can&apos;t be changed here.</ReadOnlyWhy>
+                {items.map((item) => (
+                  <div
+                    key={item.key}
+                    // B890: below sm a line wraps — description + delete, then Qty / Unit Price / Disc. $ /
+                    // Tax % — so nothing is clipped inside the overflow-x-hidden main at 390px; the fixed
+                    // six-column grid applies from sm up.
+                    className={cn(
+                      "grid grid-cols-4 items-start gap-2 border-b border-surface-border pb-3 md:items-start md:border-0 md:pb-0",
+                      EDIT_LINE_GRID,
                     )}
-                  </div>
-                  {/* Editable while typing — commit numbers live, format on blur only
+                  >
+                    <div className="col-span-3 row-start-1 min-w-0 md:col-span-1 md:row-start-auto">
+                      <ProductSearchInput
+                        keepWording={orderLines}
+                        fixedText={!!item.unitLabel || (orderLines && isNsfLine(item))}
+                        value={item.description}
+                        tierPriceFor={tierPriceFor}
+                        pricingPending={tierPricingPending}
+                        pricingFailed={pickGate.failed}
+                        onCreateProduct={(searchTerm) => {
+                          const idx = items.findIndex((it) => it.key === item.key);
+                          const looksLikeSku = /^\d{6,}$/.test(searchTerm.trim());
+                          setCreateProductInitialName(looksLikeSku ? "" : searchTerm);
+                          setCreateProductInitialSku(looksLikeSku ? searchTerm.trim() : "");
+                          setCreateProductTargetIdx(idx);
+                          setCreateProductOpen(true);
+                        }}
+                        onBarcodeNotFound={(barcode) => {
+                          const idx = items.findIndex((it) => it.key === item.key);
+                          setCreateProductInitialName("");
+                          setCreateProductInitialSku(barcode);
+                          setCreateProductTargetIdx(idx);
+                          setCreateProductOpen(true);
+                        }}
+                        onChange={(description, productId, unitPrice, upb, scanQty, picked) => {
+                          // Re-picking the SAME product keeps the row's own pack (never the live one); a real swap is a
+                          // NEW line (SA-186): no stored id, and the picker's pack.
+                          const swapped = productId !== item.productId;
+                          // W-1870: only a fresh pick may start at the last price; a saved line's price is never replaced.
+                          const begin =
+                            swapped && picked
+                              ? aids.beginPick({
+                                  picked,
+                                  tierPrice: unitPrice,
+                                  layered: !!layerOfRef.current(picked.id),
+                                  tier: customerTierFor(
+                                    ((customerPricesData ?? []) as CustomerPrice[]).find(
+                                      (c) => c.productId === picked.id,
+                                    )?.pricingTier,
+                                    customer?.pricingTier,
+                                  ),
+                                  customerId: invoice?.customerId,
+                                })
+                              : null;
+                          updateItem(item.key, {
+                            startedFrom: begin?.startedFrom,
+                            ...(swapped
+                              ? { id: undefined, locked: undefined, attestedPack: undefined }
+                              : {}),
+                            // The old product's free units don't move to the new one.
+                            ...(orderLines && swapped ? { promoFreeUnits: undefined } : {}),
+                            // H3b: a picked product is offered at the tier price; a new sale, a new reason
+                            ...(swapped
+                              ? {
+                                  offeredPrice: begin?.unitPrice ?? unitPrice,
+                                  overrideReason: undefined,
+                                }
+                              : {}),
+                            description,
+                            productId,
+                            unitPrice:
+                              begin?.unitPrice ??
+                              (unitPrice !== undefined ? unitPrice : item.unitPrice),
+                            unitsPerBox: swapped
+                              ? upb && upb > 1
+                                ? upb
+                                : undefined
+                              : item.unitsPerBox,
+                            // A scanned distinct UNIT / BOX code sets the qty (one piece / a case).
+                            ...(swapped && scanQty !== undefined ? { qty: scanQty } : {}),
+                            // W-2583: on a sent sale, picking a boxed product means 1 box, not 1 piece.
+                            ...(orderLines && swapped && scanQty === undefined && upb && upb > 1
+                              ? { qty: oneBox(upb) }
+                              : {}),
+                          });
+                        }}
+                      />
+                      {orderLines && isNsfLine(item) && (
+                        <ReadOnlyWhy>
+                          The returned-check fee can&apos;t be changed here.
+                        </ReadOnlyWhy>
+                      )}
+                    </div>
+                    {/* Editable while typing — commit numbers live, format on blur only
                       (the old parseFloat(...) || 0 bindings collapsed "2." and turned
                       a cleared field into 0). */}
-                  {item.locked ? (
-                    <div
-                      data-testid="locked-line"
-                      className="col-span-3 flex items-center justify-between gap-2 text-xs text-navy/60"
-                    >
-                      <span>
-                        {item.storedBoxes} box · {item.storedPieces} pcs · $
-                        {Number(item.unitPrice).toFixed(2)} — set the box and piece count for this
-                        line to edit it.
-                      </span>
-                      <DecimalInput
-                        decimals={0}
-                        min={2}
-                        value={null}
-                        placeholder="Pcs / box"
-                        onChange={(v) => {
-                          if (v != null && Number.isInteger(v) && v >= 2) {
-                            updateItem(item.key, {
-                              locked: false,
-                              unitsPerBox: v,
-                              attestedPack: v,
-                              qty: item.storedBoxes! * v + item.storedPieces!,
-                            });
-                          }
-                        }}
-                        className="h-8 w-24 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy"
-                      />
-                    </div>
-                  ) : (
-                    <>
-                      <MobileField label="Qty" className="col-span-2 md:col-span-1">
-                        {Number(item.unitsPerBox ?? 0) > 1 ? (
-                          // Row 688: a boxed line edits in its sold unit (boxes + pieces), not total pieces.
-                          <SoldUnitQty
-                            qty={item.qty}
-                            unitsPerBox={Number(item.unitsPerBox)}
-                            onQtyChange={(qty) => updateItem(item.key, { qty })}
-                            inputClassName="h-11 w-full min-w-[36px] rounded border border-surface-border bg-white px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
-                          />
-                        ) : item.unitLabel ? (
-                          <div className="flex min-w-0 items-center gap-1">
+                    {item.locked ? (
+                      <div
+                        data-testid="locked-line"
+                        className="col-span-3 flex items-center justify-between gap-2 text-xs text-navy/60"
+                      >
+                        <span>
+                          {item.storedBoxes} box · {item.storedPieces} pcs · $
+                          {Number(item.unitPrice).toFixed(2)} — set the box and piece count for this
+                          line to edit it.
+                        </span>
+                        <DecimalInput
+                          decimals={0}
+                          min={2}
+                          value={null}
+                          placeholder="Pcs / box"
+                          onChange={(v) => {
+                            if (v != null && Number.isInteger(v) && v >= 2) {
+                              updateItem(item.key, {
+                                locked: false,
+                                unitsPerBox: v,
+                                attestedPack: v,
+                                qty: item.storedBoxes! * v + item.storedPieces!,
+                              });
+                            }
+                          }}
+                          className="h-8 w-24 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy"
+                        />
+                      </div>
+                    ) : (
+                      <>
+                        <MobileField label="Qty" className="col-span-2 md:col-span-1">
+                          {Number(item.unitsPerBox ?? 0) > 1 ? (
+                            // Row 688: a boxed line edits in its sold unit (boxes + pieces), not total pieces.
+                            <SoldUnitQty
+                              qty={item.qty}
+                              unitsPerBox={Number(item.unitsPerBox)}
+                              onQtyChange={(qty) => updateItem(item.key, { qty })}
+                              inputClassName="h-11 w-full min-w-[36px] rounded border border-surface-border bg-white px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                            />
+                          ) : item.unitLabel ? (
+                            <div className="flex min-w-0 items-center gap-1">
+                              <DecimalInput
+                                aria-label="Qty"
+                                decimals={0}
+                                min={0}
+                                value={item.qty}
+                                onChange={(v) => updateItem(item.key, { qty: v ?? 0 })}
+                                className="h-9 w-full min-w-0 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                              />
+                              <span className="shrink-0 text-xs text-navy/60">
+                                {item.unitLabel}
+                              </span>
+                            </div>
+                          ) : (
                             <DecimalInput
                               aria-label="Qty"
-                              decimals={0}
+                              disabled={orderLines && isNsfLine(item)}
+                              decimals={3}
                               min={0}
                               value={item.qty}
                               onChange={(v) => updateItem(item.key, { qty: v ?? 0 })}
-                              className="h-9 w-full min-w-0 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                              className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                             />
-                            <span className="shrink-0 text-xs text-navy/60">{item.unitLabel}</span>
-                          </div>
-                        ) : (
-                          <DecimalInput
-                            aria-label="Qty"
-                            disabled={saleEdit && isNsfLine(item)}
-                            decimals={3}
+                          )}
+                          {!item.unitLabel && <EditStockNote aids={aids} itemKey={item.key} />}
+                        </MobileField>
+                        <MobileField label="Unit price" className="col-span-2 md:col-span-1">
+                          <MoneyInput
+                            aria-label="Unit price"
+                            disabled={orderLines && isNsfLine(item)}
                             min={0}
-                            value={item.qty}
-                            onChange={(v) => updateItem(item.key, { qty: v ?? 0 })}
+                            value={item.unitPrice}
+                            onChange={(v) =>
+                              updateItem(item.key, { unitPrice: v ?? 0, startedFrom: undefined })
+                            }
                             className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                           />
-                        )}
-                        {!item.unitLabel && <EditStockNote aids={aids} itemKey={item.key} />}
-                      </MobileField>
-                      <MobileField label="Unit price" className="col-span-2 md:col-span-1">
-                        <MoneyInput
-                          aria-label="Unit price"
-                          disabled={saleEdit && isNsfLine(item)}
-                          min={0}
-                          value={item.unitPrice}
-                          onChange={(v) =>
-                            updateItem(item.key, { unitPrice: v ?? 0, startedFrom: undefined })
-                          }
-                          className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
-                        />
-                        {/* Price history and cost are per piece or box, so they would mislead on a unit price. */}
-                        {!item.unitLabel && (
-                          <EditPriceAids
-                            aids={aids}
-                            item={item}
-                            customer={aidsCustomer}
-                            invoiceId={id}
-                            onPatch={updateItem}
-                          />
-                        )}
-                        {/* H3b: the same reason field the new-invoice page shows off a special price. The
+                          {/* Price history and cost are per piece or box, so they would mislead on a unit price. */}
+                          {!item.unitLabel && (
+                            <EditPriceAids
+                              aids={aids}
+                              item={item}
+                              customer={aidsCustomer}
+                              invoiceId={id}
+                              onPatch={updateItem}
+                            />
+                          )}
+                          {/* H3b: the same reason field the new-invoice page shows off a special price. The
                             server decides whether this move needs one and says so in the save error. */}
-                        {priceMoved(item) && (
-                          <input
-                            type="text"
-                            maxLength={200}
-                            value={item.overrideReason ?? ""}
-                            onChange={(e) =>
-                              updateItem(item.key, { overrideReason: e.target.value })
-                            }
-                            aria-label="Reason for the price change"
-                            placeholder="Reason (needed off a special price)"
-                            className="mt-1 h-8 w-full rounded border border-surface-border bg-white px-2 text-xs text-navy placeholder:text-navy/40 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                          {priceMoved(item) && (
+                            <input
+                              type="text"
+                              maxLength={200}
+                              value={item.overrideReason ?? ""}
+                              onChange={(e) =>
+                                updateItem(item.key, { overrideReason: e.target.value })
+                              }
+                              aria-label="Reason for the price change"
+                              placeholder="Reason (needed off a special price)"
+                              className="mt-1 h-8 w-full rounded border border-surface-border bg-white px-2 text-xs text-navy placeholder:text-navy/40 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                            />
+                          )}
+                        </MobileField>
+                        <MobileField label="Disc. $" className="col-span-2 md:col-span-1">
+                          <MoneyInput
+                            aria-label="Disc. $"
+                            disabled={orderLines}
+                            min={0}
+                            value={item.discount}
+                            onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
+                            className="h-9 rounded border border-surface-border bg-white px-2 md:px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                           />
-                        )}
-                      </MobileField>
-                      <MobileField label="Disc. $" className="col-span-2 md:col-span-1">
-                        <MoneyInput
-                          aria-label="Disc. $"
-                          disabled={saleEdit}
-                          min={0}
-                          value={item.discount}
-                          onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
-                          className="h-9 rounded border border-surface-border bg-white px-2 md:px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
-                        />
-                      </MobileField>
-                    </>
-                  )}
-                  <MobileField label="Tax %" className="col-span-2 md:col-span-1">
-                    <DecimalInput
-                      decimals={TAX_PERCENT_DECIMALS}
-                      trimZeros
-                      min={0}
-                      value={isNsfLine(item) ? 0 : taxFractionToPercent(item.taxRate)}
-                      placeholder="8.25"
-                      data-tax-key={item.key}
-                      // #2656: the NSF fee line is never taxed — locked at 0 (the API refuses > 0).
-                      disabled={saleEdit || isNsfLine(item)}
-                      title={isNsfLine(item) ? "The NSF fee is never taxed" : undefined}
-                      aria-label={isNsfLine(item) ? "Tax rate (NSF fee: never taxed)" : "Tax %"}
-                      // W-1752: the field is a percent; the line keeps the stored fraction. No max: a clamp would
-                      // quietly turn 825 into 100%, so a percent over 100 gets a sentence and holds the save.
-                      onChange={(v) =>
-                        updateItem(item.key, { taxRate: taxPercentToFraction(v ?? 0) })
-                      }
-                      className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
-                    />
-                    {!isNsfLine(item) && <TaxPercentNote fraction={item.taxRate} />}
-                  </MobileField>
-                  <div
-                    data-testid="line-amount"
-                    className="hidden text-right text-sm font-medium text-navy md:block md:self-start md:pt-2"
-                  >
-                    {fmt.format(lineTotal(item))}
+                        </MobileField>
+                      </>
+                    )}
+                    <MobileField label="Tax %" className="col-span-2 md:col-span-1">
+                      <DecimalInput
+                        decimals={TAX_PERCENT_DECIMALS}
+                        trimZeros
+                        min={0}
+                        value={isNsfLine(item) ? 0 : taxFractionToPercent(item.taxRate)}
+                        placeholder="8.25"
+                        data-tax-key={item.key}
+                        // #2656: the NSF fee line is never taxed — locked at 0 (the API refuses > 0).
+                        disabled={orderLines || isNsfLine(item)}
+                        title={isNsfLine(item) ? "The NSF fee is never taxed" : undefined}
+                        aria-label={isNsfLine(item) ? "Tax rate (NSF fee: never taxed)" : "Tax %"}
+                        // W-1752: the field is a percent; the line keeps the stored fraction. No max: a clamp would
+                        // quietly turn 825 into 100%, so a percent over 100 gets a sentence and holds the save.
+                        onChange={(v) =>
+                          updateItem(item.key, { taxRate: taxPercentToFraction(v ?? 0) })
+                        }
+                        className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
+                      />
+                      {!isNsfLine(item) && <TaxPercentNote fraction={item.taxRate} />}
+                    </MobileField>
+                    <div
+                      data-testid="line-amount"
+                      className="hidden text-right text-sm font-medium text-navy md:block md:self-start md:pt-2"
+                    >
+                      {fmt.format(lineTotal(item))}
+                    </div>
+                    <button
+                      onClick={() => removeItem(item.key)}
+                      disabled={orderLines ? isNsfLine(item) : items.length === 1}
+                      aria-label="Remove line"
+                      className="col-start-4 row-start-1 flex items-center justify-end self-center md:self-start md:mt-1.5 rounded p-1 text-navy/30 transition-colors hover:text-danger disabled:cursor-not-allowed disabled:opacity-30 md:col-start-auto md:row-start-auto md:justify-center"
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </button>
+                    <div className="col-span-4 flex items-center justify-between text-sm md:hidden">
+                      <span className="text-[11px] font-medium text-navy/60">Line total</span>
+                      <span className="font-medium text-navy">{fmt.format(lineTotal(item))}</span>
+                    </div>
                   </div>
-                  <button
-                    onClick={() => removeItem(item.key)}
-                    disabled={saleEdit ? isNsfLine(item) : items.length === 1}
-                    aria-label="Remove line"
-                    className="col-start-4 row-start-1 flex items-center justify-end self-center md:self-start md:mt-1.5 rounded p-1 text-navy/30 transition-colors hover:text-danger disabled:cursor-not-allowed disabled:opacity-30 md:col-start-auto md:row-start-auto md:justify-center"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                  <div className="col-span-4 flex items-center justify-between text-sm md:hidden">
-                    <span className="text-[11px] font-medium text-navy/60">Line total</span>
-                    <span className="font-medium text-navy">{fmt.format(lineTotal(item))}</span>
-                  </div>
-                </div>
-              ))}
+                ))}
 
-              {noGoods && (
-                <LastLineNotice
-                  invoice={invoice}
-                  onDone={() => leave.leaveWithoutAsking(() => router.push(`/invoices/${id}`))}
-                />
-              )}
+                {(emptied || emptiedBy === items) && (
+                  <EmptyDraftNotice
+                    invoice={invoice}
+                    onDone={() =>
+                      leave.leaveWithoutAsking(() => router.push(`/orders/${invoice.orderId}`))
+                    }
+                  />
+                )}
 
-              <button
-                onClick={addItem}
-                className="mt-2 flex items-center gap-1.5 text-sm font-medium text-brand-500 hover:text-brand-600 transition-colors"
-              >
-                <Plus className="h-4 w-4" />
-                Add line item
-              </button>
+                {noGoods && (
+                  <LastLineNotice
+                    invoice={invoice}
+                    onDone={() => leave.leaveWithoutAsking(() => router.push(`/invoices/${id}`))}
+                  />
+                )}
+
+                <button
+                  onClick={addItem}
+                  className="mt-2 flex items-center gap-1.5 text-sm font-medium text-brand-500 hover:text-brand-600 transition-colors"
+                >
+                  <Plus className="h-4 w-4" />
+                  Add line item
+                </button>
+              </fieldset>
             </div>
           </Card>
 
@@ -1772,6 +1870,7 @@ export default function EditInvoicePage() {
             primaryLabel={invoice.status === "DRAFT" ? "Save changes" : "Review changes"}
             onPrimary={() => {
               setNotice("");
+              setEmptiedBy(null);
               handleSubmit();
             }}
             primaryLoading={updateInvoice.isPending || previewEdit.isPending || !!checking}
@@ -1780,7 +1879,8 @@ export default function EditInvoicePage() {
               previewEdit.isPending ||
               !!checking ||
               priceBlocked ||
-              termsInvalid
+              termsInvalid ||
+              emptied
             }
             cancelHref={`/invoices/${id}`}
             cancelDisabled={updateInvoice.isPending || !!checking}
@@ -1886,7 +1986,7 @@ export default function EditInvoicePage() {
                 </label>
                 <input
                   aria-label="Invoice discount ($)"
-                  disabled={saleEdit}
+                  disabled={saleEdit || mirror}
                   type="number"
                   min={0}
                   step={0.01}
@@ -1897,6 +1997,9 @@ export default function EditInvoicePage() {
                 {saleEdit && (
                   <ReadOnlyWhy>The discount is fixed once the sale is sent.</ReadOnlyWhy>
                 )}
+                {mirror && (
+                  <ReadOnlyWhy>The discount can&apos;t be changed {untilMoment}.</ReadOnlyWhy>
+                )}
               </div>
               <div>
                 <label className="mb-1.5 block text-sm font-medium text-navy/80">
@@ -1904,7 +2007,7 @@ export default function EditInvoicePage() {
                 </label>
                 <input
                   aria-label="Shipping fee ($)"
-                  disabled={saleEdit}
+                  disabled={saleEdit || mirror}
                   type="number"
                   min={0}
                   step={0.01}
@@ -1913,6 +2016,7 @@ export default function EditInvoicePage() {
                   className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
                 />
                 {saleEdit && <ReadOnlyWhy>Shipping is fixed once the sale is sent.</ReadOnlyWhy>}
+                {mirror && <ReadOnlyWhy>Shipping can&apos;t be changed {untilMoment}.</ReadOnlyWhy>}
               </div>
             </div>
           </Card>
@@ -1972,7 +2076,7 @@ export default function EditInvoicePage() {
                       offeredPrice: tierPriceFor(product),
                       startedFrom: undefined,
                       // W-2583: on a sent sale a new product is a new line, as a picked one is.
-                      ...(saleEdit
+                      ...(orderLines
                         ? {
                             id: undefined,
                             unitsPerBox: undefined,
@@ -1981,7 +2085,7 @@ export default function EditInvoicePage() {
                             promoFreeUnits: undefined,
                           }
                         : {}),
-                      ...(saleEdit && Number(product.unitsPerBox ?? 0) > 1
+                      ...(orderLines && Number(product.unitsPerBox ?? 0) > 1
                         ? {
                             unitsPerBox: Number(product.unitsPerBox),
                             qty: oneBox(Number(product.unitsPerBox)),

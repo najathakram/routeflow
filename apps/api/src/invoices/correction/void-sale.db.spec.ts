@@ -1426,9 +1426,9 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     expect(await credits(s)).toEqual([{ amount: 100, balance: 100, from: pay.id }]);
   }, 90_000);
 
-  it("W-2588 r2 a came-back custom line (no product) does not break the take-back", async () => {
+  it("W-2588 r2 a delivered custom line (no product) needs no answer and does not break the take-back", async () => {
     const s = await seed({ priceA: 10, paid: 100 });
-    const custom = await h.prisma.orderItem.create({
+    await h.prisma.orderItem.create({
       data: {
         tenantId: s.tenantId,
         orderId: s.order.id,
@@ -1442,16 +1442,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         subtotal: 0,
       } as any,
     });
-    const out = await refusal(
-      run(s, {
-        ...(await takeBack(s)),
-        shippedLines: [
-          { orderItemId: s.lineA.id, answer: "CAME_BACK" },
-          { orderItemId: custom.id, answer: "CAME_BACK" },
-        ],
-      }),
-    );
-    expect(out).toBe("NO_REFUSAL");
+    expect(await refusal(run(s, await takeBack(s)))).toBe("NO_REFUSAL"); // it answers line A only (W-2606)
     expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "CANCELLED" });
   }, 90_000);
 

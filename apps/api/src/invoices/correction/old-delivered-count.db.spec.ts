@@ -47,6 +47,8 @@ interface Line {
   cost?: number;
   /** The product of an earlier line (its index). */
   sameAs?: number;
+  /** A typed charge with no product (W-2606); it goes last, so the products keep the lines' indexes. */
+  charge?: true;
 }
 const TEN: Line = { qty: 10, price: 5 };
 type Answer = "KEPT" | "CAME_BACK";
@@ -134,8 +136,9 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
     const products: string[] = [];
     const ids: string[] = [];
     for (const [n, l] of lines.entries()) {
-      const productId =
-        l.sameAs != null
+      const productId = l.charge
+        ? null
+        : l.sameAs != null
           ? products[l.sameAs]
           : (
               await prisma.product.create({
@@ -150,7 +153,7 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
                 },
               })
             ).id;
-      products.push(productId);
+      if (productId) products.push(productId);
       const split = l.boxes ? { boxes: l.boxes, pieces: 0, unitsPerBox: l.pack } : {};
       const li = await prisma.orderItem.create({
         data: {
@@ -165,11 +168,12 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
           unitPrice: l.price,
           subtotal: sub(l),
           unitLabel: l.unitLabel,
+          ...(l.charge ? { name: "Delivery" } : {}),
           ...split,
         },
       });
       ids.push(li.id);
-      if (l.booked !== false)
+      if (productId && l.booked !== false)
         await h.bookSale(tenantId, order.id, [
           { productId, qty: l.pack && !l.boxes ? l.qty * l.pack : l.qty },
         ]);
@@ -231,7 +235,7 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
         return [
           {
             id: r.id,
-            productId: r.productId,
+            productId: r.productId ?? undefined,
             description: r.description,
             qty: r.unitLabel ? r.boxes : Number(r.qty),
             unitPrice: Number(r.unitPrice),
@@ -558,6 +562,40 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
     await h.prisma.orderItem.update({ where: { id: only.ids[0] }, data: kept });
     expect(await refusal(voidIt(only, { 0: "CAME_BACK" }))).toBe("NO_REFUSAL"); // was ORDER_DELIVERY_QUANTITIES_MISSING
     expect(await state(only)).toMatchObject({ rows: [], shelf: [90], counts: [10] });
+  }, 90_000);
+
+  // W-2606: a charge has no goods. Its figure still comes from the invoice, so its own edits aren't refused as uncounted.
+  const FOUR: Line = { qty: 4, price: 5 };
+  const DELIVERY: Line = { qty: 1, price: 5, charge: true };
+
+  it("4 pieces and a delivery charge of 5.00: Void sale asks about the pieces only, 4 go back, nothing for the charge", async () => {
+    const s = await seed([FOUR, DELIVERY]);
+    expect(await refusal(voidIt(s))).toMatchObject({
+      code: "INVOICE_VOID_SALE_ANSWER_MISSING",
+      orderItemIds: [s.ids[0]],
+      countFromInvoice: [s.ids[0]],
+    });
+    await voidIt(s, { 0: "CAME_BACK" });
+    expect(await state(s)).toMatchObject({ rows: [4], shelf: [100], counts: [0, 1] }); // the charge reads as a new sale's does
+  }, 90_000);
+
+  it("the same sale edited: a cut asks about the pieces only; the charge changes or comes off with no question and no stock", async () => {
+    const s = await seed([FOUR, { ...DELIVERY, qty: 3 }]);
+    const p = await preview(s, { 0: { qty: 3 }, 1: { qty: 1 } });
+    expect(p.shippedCuts.map((c: any) => c.orderItemId)).toEqual([s.ids[0]]);
+    await save(s, { 1: { unitPrice: 6 } });
+    await save(s, { 1: { qty: 1 } });
+    expect(await state(s)).toMatchObject({ rows: [], shelf: [96], total: "26.00" });
+    await save(s, { 1: null });
+    expect(await state(s)).toMatchObject({ rows: [], shelf: [96], total: "20.00" });
+  }, 90_000);
+
+  it("the pieces came back in an edit and only the charge is left: Void sale asks nothing and goes through", async () => {
+    const s = await seed([FOUR, DELIVERY]);
+    await save(s, { 0: null }, { 0: "CAME_BACK" });
+    expect(await state(s)).toMatchObject({ rows: [4], shelf: [100], total: "5.00" });
+    expect(await refusal(voidIt(s))).toBe("NO_REFUSAL"); // was ORDER_DELIVERY_QUANTITIES_MISSING
+    expect(await state(s)).toMatchObject({ rows: [4], shelf: [100] });
   }, 90_000);
 
   // --- the order page -----------------------------------------------------------------------------------------------------

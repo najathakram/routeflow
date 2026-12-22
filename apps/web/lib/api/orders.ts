@@ -406,7 +406,9 @@ export function useCreateOrder(options?: LocalErrorToastOption) {
 export interface CreateSaleDto extends RestrictionAck {
   customerId: string;
   items: {
-    productId: string;
+    /** Omitted on a charge (W-2606), which sends `name` and `unitPrice` instead. */
+    productId?: string;
+    name?: string;
     qty: number;
     boxes?: number;
     pieces?: number;

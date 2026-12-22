@@ -99,7 +99,7 @@ export function judgeVoidSale(
     throw notASale(
       "This sale is part-way through delivery, so it cannot be voided from the invoice.",
     );
-  const shipped = lines.filter(isShippedLine).map((l) => l.id);
+  const shipped = lines.filter(isShippedLine).map((l) => l.id); // W-2606: a charge (productId null) is never shipped
   if (!delivered && shipped.length > 0)
     throw notASale("This sale has delivered goods but its order is not delivered. Open the order.");
   const unknown = [...answers.keys()].filter((k) => !shipped.includes(k));
@@ -283,6 +283,10 @@ export async function voidSale(
         // The figures and the returns are written INSIDE the cancel (its own writer), around its B692 check.
         const cameBackLines = new Map<string, number>();
         const keptLines = new Map<string, number>();
+        // An old sale's charge isn't asked about; its figure is still written, or the cancel calls the sale uncounted.
+        for (const l of now.lines)
+          if (l.countFromInvoice && !judged.shipped.includes(l.id))
+            keptLines.set(l.id, Number(l.deliveredQty));
         for (const lineId of judged.shipped) {
           const line = now.lines.find((l) => l.id === lineId)!;
           const d = Number(line.deliveredQty);

@@ -242,6 +242,10 @@ export interface Invoice {
   issuedEditOn?: boolean;
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (never derived here). */
   voidSaleOffered?: boolean;
+  /** W-2592: this person may change this draft's lines here before delivery; read only under `EDIT_ORDER`. */
+  linesEditableBeforeDelivery?: boolean;
+  /** W-2592: the order's edit revision, sent back with a line edit before delivery. */
+  orderRevisionNumber?: number;
   revisionCount?: number;
   /** SA-1141 R7: the document's discount tax base, derived by the API; absent = LEGACY. Never computed from a client clock. */
   discountTaxBase?: DiscountTaxBaseValue;
@@ -543,7 +547,10 @@ export function useDuplicateInvoice() {
   });
 }
 
-export function useUpdateInvoice({ ownsLostSave = false } = {}) {
+export function useUpdateInvoice({
+  ownsLostSave = false,
+  muted,
+}: { ownsLostSave?: boolean; muted?: (err: unknown) => boolean } = {}) {
   const qc = useQueryClient();
   return useMutation<
     /** W-2591: a sale edit's answer also names the money it moved, as the order edit's does. */
@@ -555,6 +562,8 @@ export function useUpdateInvoice({ ownsLostSave = false } = {}) {
         items?: UpdateInvoiceItem[];
         /** H4: the invoice's `updatedAt` when the editor opened it; behind the server's it is 409 INVOICE_STALE. */
         expectedUpdatedAt?: string;
+        /** W-2592: `orderRevisionNumber` as the editor opened it; behind the server's it is 409 ORDER_REVISION_STALE. */
+        expectedOrderRevisionNumber?: number;
         /** IF-2.13: the server's own figures echoed from a 409 TOTAL_NOT_FROM_LINES, once the user agrees to save at them. */
         acceptLineTotal?: AcceptLineTotal;
         /** W-1721: why an issued invoice was changed (optional, kept on its revision row). */
@@ -569,7 +578,9 @@ export function useUpdateInvoice({ ownsLostSave = false } = {}) {
         ? (err: unknown) =>
             isIssuedEditLocalRefusal(err) ||
             !(err as { response?: { data?: { code?: unknown } } }).response?.data?.code
-        : isIssuedEditLocalRefusal,
+        : muted
+          ? (err: unknown) => isIssuedEditLocalRefusal(err) || muted(err)
+          : isIssuedEditLocalRefusal,
     },
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}`, dto).then((r) => r.data),
     onSuccess: (_, { id }) => {
