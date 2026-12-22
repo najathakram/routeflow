@@ -55,7 +55,7 @@ async function openTillWithALine(page: Page) {
 
 async function openInvoiceLine(page: Page) {
   await page.goto("/invoices/new");
-  await page.getByRole("button", { name: /other charge/i }).click();
+  await page.getByRole("button", { name: /fee or correction/i }).click();
   await page.getByPlaceholder(/search customers/i).click();
   await page.getByPlaceholder(/search customers/i).fill(CUSTOMER_NAME);
   await page.getByText(CUSTOMER_NAME, { exact: true }).first().click();

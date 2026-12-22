@@ -179,6 +179,7 @@ describe("IF-2b census 2: exactly two writers of invoice.revised, both through t
       "apps/api/src/audit/audit-legacy-adapters.ts", // legacy adapter: read-side mapping (W-1504 history display)
       "apps/api/src/invoices/invoice-audit.ts", // the one writer
       "apps/api/src/invoices/invoice-detail-read.ts", // revisedAt, revisionCount and the list's row filter (reads)
+      "apps/api/src/invoices/lowered-after-payment.ts", // W-2590: the dashboard line reads the rows
     ]);
   });
 

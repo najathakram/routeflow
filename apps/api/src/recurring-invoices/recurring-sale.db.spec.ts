@@ -599,7 +599,7 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
     expect(after.nextRunAt.getTime()).toBeGreaterThan(FIRST_DUE.getTime());
     expect(await t.orders()).toHaveLength(1);
     expect(after.lastRunStatus).toBe("FAILED");
-    expect(after.lastError).toContain("RECURRING_SALE_DRAFT_KEPT");
+    expect(after.lastError).toBe("RECURRING_SALE_DRAFT_KEPT");
   }, 120_000);
 
   it("G3 a failure before any order gives the cycle back (REG-B106; guard on master)", async () => {
@@ -631,7 +631,7 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
     const after = await t.tpl(ri.id);
     // naive: the raw 409 text in lastError and the cycle given back
     expect(after.lastRunStatus).toBe("FAILED");
-    expect(after.lastError).toContain("RECURRING_SALE_CREDIT");
+    expect(after.lastError).toBe("RECURRING_SALE_CREDIT");
     expect(after.lastError).not.toMatch(/credit limit|409|conflict/i);
     expect(after.nextRunAt.getTime()).toBeGreaterThan(FIRST_DUE.getTime()); // the cycle is spent
     expect(await t.moves()).toHaveLength(0);
@@ -671,12 +671,49 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
     const after = await t.tpl(ri.id);
     expect(calls).toHaveLength(1); // the promote was attempted once
     expect(after.lastRunStatus).toBe("FAILED");
-    expect(after.lastError).toContain("RECURRING_SALE_RESTRICTED");
+    expect(after.lastError).toBe("RECURRING_SALE_RESTRICTED");
     expect(after.lastError).not.toContain("RESTRICTION_WARNING"); // naive: the raw code text
     // the principal never carries an acknowledgement
     expect(calls[0][1]).not.toHaveProperty("restrictionOverrides");
     expect(calls[0][1]).not.toHaveProperty("warningHash");
   }, 120_000);
+
+  // ───────────────────────────── W-2594: Run now twice ─────────────────────────────
+
+  it.each([
+    { name: "a plain template", on: false, sales: 0 },
+    { name: "an invoice-led template", on: true, sales: 1 },
+  ])(
+    "W-2594 $name pressed twice with the same date bills once, the second press is a 409",
+    async ({ on, sales }) => {
+      const t = await seed({ on });
+      const ri = await t.template({ lines: TWO_LINES });
+      const press = (at: Date) =>
+        t.inTenant(() => recurring.runNow(ri.id, t.staff, { nextRunAt: at.toISOString() }));
+
+      const first: any = await press(FIRST_DUE);
+      const billed = await t.tpl(ri.id);
+      const moves = (await t.moves()).length;
+      const second: any = await press(FIRST_DUE).then(
+        () => null,
+        (e) => e,
+      );
+
+      // the answer is the invoice itself, on the sale path too (not the email send's receipt)
+      expect(first.id).toBe((await t.invoices())[0].id);
+      expect(second?.getStatus()).toBe(409);
+      expect(second.getResponse()).toMatchObject({
+        code: "RECURRING_PERIOD_CHANGED",
+        nextRunAt: billed.nextRunAt.toISOString(),
+      });
+      expect(billed.nextRunAt.getTime()).toBeGreaterThan(FIRST_DUE.getTime());
+      expect((await t.tpl(ri.id)).nextRunAt).toEqual(billed.nextRunAt); // moved once
+      expect(await t.invoices()).toHaveLength(1);
+      expect(await t.orders()).toHaveLength(sales);
+      expect(await t.moves()).toHaveLength(moves);
+    },
+    120_000,
+  );
 
   // ───────────────────────────── T12, T18: who the run names ─────────────────────────────
 

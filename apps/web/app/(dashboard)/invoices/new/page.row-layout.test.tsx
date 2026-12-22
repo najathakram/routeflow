@@ -91,7 +91,7 @@ async function openOtherCharge() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
   await user.click(
-    screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+    await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
   );
   return user;
 }
@@ -107,8 +107,8 @@ const cls = (el: Element) => el.className.toString().split(/\s+/);
 async function lineAfterScan(basis: RegExp) {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name: basis }));
-  if (/new sale/i.test(basis.source)) {
+  await user.click(await screen.findByRole("button", { name: basis }));
+  if (/new invoice/i.test(basis.source)) {
     await user.click(screen.getByPlaceholderText(/search customers/i));
     await user.click(await screen.findByText("Acme Co"));
   }
@@ -122,7 +122,7 @@ describe("W-1870 r2 row layout: Amount column, qty cell, trash", () => {
   beforeEach(() => jest.clearAllMocks());
 
   it("the header has an Amount column and the line total sits in the row's Amount cell, right-aligned at 14 px", async () => {
-    await lineAfterScan(/other charge/i);
+    await lineAfterScan(/fee or correction/i);
     expect(screen.getByText("Item details").parentElement).toHaveTextContent("Amount");
     const amount = within(lineRow()).getByTestId("line-total-amount");
     expect(amount.textContent).toBe("$5.00");
@@ -131,14 +131,14 @@ describe("W-1870 r2 row layout: Amount column, qty cell, trash", () => {
   });
 
   it("the Qty cell is a block at md, not md:contents, so later cells keep their columns", async () => {
-    await lineAfterScan(/other charge/i);
+    await lineAfterScan(/fee or correction/i);
     const cell = lineRow().querySelector("[data-qty-cell]")!;
     expect(cls(cell)).not.toContain("md:contents");
     expect(cls(cell)).toContain("md:block");
   });
 
   it("the trash is the last cell of the row, navy/60, and the row aligns to the top at md", async () => {
-    await lineAfterScan(/other charge/i);
+    await lineAfterScan(/fee or correction/i);
     const row = lineRow();
     const trash = within(row).getByTitle("Remove item");
     expect(cls(trash)).toContain("text-navy/60");
@@ -148,7 +148,7 @@ describe("W-1870 r2 row layout: Amount column, qty cell, trash", () => {
   });
 
   it("the Other charge row uses the slim template with a 4 px gap", async () => {
-    await lineAfterScan(/other charge/i);
+    await lineAfterScan(/fee or correction/i);
     expect(cls(lineRow())).toEqual(
       expect.arrayContaining([
         "md:grid-cols-[minmax(140px,1fr)_56px_96px_64px_32px_72px_28px]",
@@ -158,7 +158,7 @@ describe("W-1870 r2 row layout: Amount column, qty cell, trash", () => {
   });
 
   it("a sale row carries no empty C-7 slots: item, qty, rate, amount, trash", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     expect(cls(lineRow())).toContain("md:grid-cols-[minmax(204px,1fr)_64px_90px_78px_32px]");
     const header = screen.getByText("Item details").parentElement!;
     expect(cls(header)).toContain("md:grid-cols-[minmax(204px,1fr)_64px_90px_78px_32px]");
@@ -169,7 +169,7 @@ describe("W-1870 r2 row layout: Amount column, qty cell, trash", () => {
 
 describe("W-1870 PR-10 Mac BETA: names and cost on a sale line", () => {
   it("below md the picked product's full name wraps on its own line (the input can only ellipsize)", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     const name = await screen.findByTestId("line-name-mobile");
     expect(name).toHaveAttribute("aria-hidden", "true");
     expect(cls(name)).toEqual(expect.arrayContaining(["md:hidden", "line-clamp-2"]));
@@ -178,7 +178,7 @@ describe("W-1870 PR-10 Mac BETA: names and cost on a sale line", () => {
   });
 
   it("at 390 the full name is a 2-line overlay inside the field, hidden while the input has focus", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     const name = await screen.findByTestId("line-name-mobile");
     expect(cls(name)).toEqual(
       expect.arrayContaining([
@@ -196,7 +196,7 @@ describe("W-1870 PR-10 Mac BETA: names and cost on a sale line", () => {
 
   it("at 390 the cost shows once: the Avg cost field is hidden on a sale line (the cost/margin hint carries it)", async () => {
     const user = userEvent.setup();
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     await user.click(screen.getByRole("button", { name: "Show cost" }));
     const field = screen
       .getAllByText("Avg cost")
@@ -208,12 +208,12 @@ describe("W-1870 PR-10 Mac BETA: names and cost on a sale line", () => {
 
 describe("W-1870 PR-10 A6 polish (class checks)", () => {
   it('the Amount cell never wraps ("Not counted" at 78 px)', async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     expect(cls(screen.getByTestId("line-total-amount"))).toContain("whitespace-nowrap");
   });
 
   it("the delivered-today pair is one row of two at 390, the date field takes the next row", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     const yes = screen.getByRole("button", { name: /yes, delivered today/i });
     expect(cls(yes.parentElement!)).toContain("max-md:grid-cols-2");
     const dateWrap = screen.getByText("Delivery date").parentElement!;
@@ -221,13 +221,13 @@ describe("W-1870 PR-10 A6 polish (class checks)", () => {
   });
 
   it("the Line total sits on the card's field grid: a full row, label left and figure right", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     const lt = screen.getByTestId("line-total-mobile");
     expect(cls(lt)).toEqual(expect.arrayContaining(["max-md:col-span-full", "justify-between"]));
   });
 
   it("the Adjustment $ sits inside its field", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     const field = screen.getByPlaceholderText("0.00");
     expect(cls(field)).toContain("pl-5");
     const sign = field.parentElement!.querySelector("span[aria-hidden]")!;
@@ -286,7 +286,7 @@ describe("W-1870 polish R5: at 390 the price aids get their own row", () => {
   beforeEach(() => jest.clearAllMocks());
 
   it("a sale line keeps Rate beside Qty (col-span-2) and puts the aids on a col-span-4 row below it", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     const history = await screen.findByRole("button", { name: /^price history: last/i });
     const aidsRow = history.parentElement!;
     const cell = aidsRow.parentElement!;
@@ -301,14 +301,14 @@ describe("W-1870 polish R5: at 390 the price aids get their own row", () => {
   it("a blank sale line's aids row is empty and hidden below md (no stray gap)", async () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     const row = screen.getByLabelText("Unit price").closest("[data-rate-cell]")!.children[1];
     expect(row).toBeEmptyDOMElement();
     expect(cls(row)).toContain("max-md:empty:hidden");
   });
 
   it("Alt+H from the Rate input still opens the history (the scope is the whole Rate cell)", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     await screen.findByRole("button", { name: /^price history: last/i });
     fireEvent.keyDown(screen.getByLabelText("Unit price"), {
       key: "h",
@@ -319,7 +319,7 @@ describe("W-1870 polish R5: at 390 the price aids get their own row", () => {
   });
 
   it("an Other charge card keeps its Rate and Qty cells exactly as before (col-span-2, no contents)", async () => {
-    await lineAfterScan(/other charge/i);
+    await lineAfterScan(/fee or correction/i);
     const cell = screen.getByLabelText("Unit price").closest("[data-rate-cell]")!;
     expect(cls(cell)).toContain("max-md:col-span-2");
     expect(cls(cell)).not.toContain("max-md:contents");
@@ -332,7 +332,7 @@ describe("W-1870 PR-7: page rows", () => {
   beforeEach(() => jest.clearAllMocks());
 
   it("P1: the action bar carries the page's one Total; the line cards say none; the summary card repeats it from xl", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     // one Total per width: the bar's below xl, the summary card's from xl (the bar's hides there)
     expect(screen.queryAllByText(/^Total$/)).toHaveLength(1);
     expect(
@@ -341,7 +341,7 @@ describe("W-1870 PR-7: page rows", () => {
   });
 
   it("P1: Total quantity shows once, in the totals under the lines; the summary card is large screens only", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     const qty = screen.getByText("Total quantity");
     expect(qty.closest("[data-testid=invoice-summary]")).toBeNull();
     const summary = screen.getByTestId("invoice-summary");
@@ -359,7 +359,7 @@ describe("W-1870 PR-7: page rows", () => {
       main.getBoundingClientRect = () => ({ left }) as DOMRect;
       document.body.appendChild(main);
       try {
-        await lineAfterScan(/new sale/i);
+        await lineAfterScan(/^new invoice/i);
         expect(screen.getByTestId("invoice-action-bar").style.left).toBe(`${left}px`);
       } finally {
         main.remove();
@@ -368,7 +368,7 @@ describe("W-1870 PR-7: page rows", () => {
   );
 
   it("PR-9 (Mac): the Drafts button has its place in the action bar, so it never floats over a line", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     expect(
       within(screen.getByTestId("invoice-action-bar")).getByTestId("draft-dock-slot"),
     ).toBeInTheDocument();
@@ -381,7 +381,7 @@ describe("W-1870 PR-7: page rows", () => {
     Object.defineProperty(main, "clientWidth", { value: window.innerWidth - 240 - 15 });
     document.body.appendChild(main);
     try {
-      await lineAfterScan(/new sale/i);
+      await lineAfterScan(/^new invoice/i);
       const bar = screen.getByTestId("invoice-action-bar");
       expect(bar.style.left).toBe("240px");
       expect(bar.style.right).toBe("15px");
@@ -391,7 +391,7 @@ describe("W-1870 PR-7: page rows", () => {
   });
 
   it("PR-9 (Mac): the summary card at xl carries the Total (the bar's Total hides there), never a lone Subtotal", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     const summary = screen.getByTestId("invoice-summary");
     expect(within(summary).getByText("Total")).toBeVisible();
     const barTotal = within(screen.getByTestId("invoice-action-bar")).getByText("Total amount");
@@ -399,28 +399,28 @@ describe("W-1870 PR-7: page rows", () => {
   });
 
   it("PR-9 (seat B): the xl summary card is sticky, so the Total stays on screen on a long sale", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     expect(cls(screen.getByTestId("invoice-summary"))).toEqual(
       expect.arrayContaining(["xl:sticky", "xl:top-4", "xl:self-start"]),
     );
   });
 
   it("PR-9 (seat B): Show cost is 14px text and a 44px target below md", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     const toggle = screen.getByRole("button", { name: "Show cost" });
     expect(cls(toggle)).toEqual(expect.arrayContaining(["text-sm", "max-md:min-h-11"]));
     expect(cls(toggle)).not.toContain("text-xs");
   });
 
   it("P3: Reference / PO and Subject are one column at 390 and two from sm", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     const grid = screen.getByPlaceholderText(/e\.g\. PO-1234/).parentElement!.parentElement!;
     expect(cls(grid)).toEqual(expect.arrayContaining(["grid-cols-1", "sm:grid-cols-2"]));
     expect(cls(grid)).not.toContain("grid-cols-2");
   });
 
   it("P4: the sale date chip is field-shaped here, with a one-line helper", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     const chip = screen.getByTestId("counter-date-chip");
     expect(cls(chip)).toContain("rounded-lg");
     expect(cls(chip)).not.toContain("rounded-full");
@@ -428,7 +428,7 @@ describe("W-1870 PR-7: page rows", () => {
   });
 
   it("PR-10 A5: at xl each figure is shown once; the footer Subtotal and tax rows step aside for the summary card", async () => {
-    await lineAfterScan(/new sale/i);
+    await lineAfterScan(/^new invoice/i);
     const [footerRow, railRow] = screen.getAllByText("Subtotal").map((e) => e.parentElement!);
     expect(footerRow.closest("[data-testid=invoice-summary]")).toBeNull();
     expect(cls(footerRow)).toContain("xl:hidden");

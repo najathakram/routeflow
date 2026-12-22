@@ -110,3 +110,19 @@ describe("the radios use plain words (W-1954 A2c, round 3)", () => {
     expect(screen.getByText("Turn on Routes and drivers first")).toBeInTheDocument();
   });
 });
+
+describe("a choice the server says is not ready (W-2545 R1)", () => {
+  it("hands the tab the sentence to say, in our words, with the re-read", async () => {
+    mockWrite.mockRejectedValue({ response: { data: { code: "FEATURE_NOT_READY" } } });
+    const onChanged = view();
+    fireEvent.click(screen.getByRole("radio", { name: "Own delivery" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() =>
+      expect(onChanged).toHaveBeenCalledWith(
+        "Where orders go isn't ready yet, so it can't be turned on. Nothing was saved.",
+      ),
+    );
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
