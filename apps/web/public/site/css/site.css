@@ -70,7 +70,6 @@ h3{font-size:var(--rf-h4);line-height:1.15;font-weight:560;letter-spacing:-.02em
 .sub{margin-top:20px;max-width:31em}
 .cap{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px;border-radius:999px;background:var(--rf-soft);color:var(--rf-text);font-size:14px;font-weight:500;letter-spacing:0;white-space:nowrap}
 .cap::before{content:"";width:7px;height:7px;border-radius:50%;background:var(--rf-accent)}
-/* Body sizes: 20 to 23px -.012em, 17 to 19px -.01em, 16px and under none. */
 .cta-band p,.faq summary{letter-spacing:0}
 .skip,.link,.hx-more,.pd-go,.fd-more,.fd-sig b,.pprice small,.checks li,.pfor,.pm-n,.cmp-list li,.faq details p,.jr-txt>p,.fd-note,.fd-short,.ans-cap,.ct-note,.st-note,.pl-why,.pl-inc,.risk-s,.pd-k p,.pd-c>p,.pd-gh p,.pd-foot,.pd-list li,.pd-tick li,.pd-cross li,.pd-t,.pd-q>p{letter-spacing:0}
 .small{font-size:16px}.muted{color:var(--rf-text-2)}.center{text-align:center}
@@ -263,7 +262,7 @@ h2+.lede,.section-head h2+.lede{margin-top:20px}
 .cmp-list li{font-size:18px;line-height:1.35}
 /* /pricing/ notes: one block, even spacing. */
 .pg-notes{display:grid;gap:10px;margin-top:28px}
-/* /pricing/ label above the headline: a pill with a copper dot, the same at every width */
+/* /pricing/ label above the headline: plain text with a copper dot, the same at every width */
 .pg-top .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:15px;line-height:1.2;color:var(--rf-text);margin-bottom:16px}
 .pg-top .eyebrow::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--rf-accent)}
 
@@ -296,7 +295,7 @@ h2+.lede,.section-head h2+.lede{margin-top:20px}
   .pl--y td.plp--w{font-size:18px;letter-spacing:0}
   .pl-why{display:block;margin-top:16px;font-size:16px;line-height:1.35;color:var(--rf-text-2)}
   .pl-inc{display:block;margin-top:16px;font-size:16px;line-height:1.4;color:var(--rf-text-2)}
-  .pl-inc a{display:inline-block;padding:12px 0;margin:-11px 0}
+  .pl-inc a{display:inline-block;padding:12px 0;margin:-12px 0}
   .pl-go{display:block;margin-top:20px}
   .pl-go .btn{width:100%}
   .risk{display:block;margin-top:24px;padding:28px 24px;border-radius:var(--r);background:var(--rf-panel);color:var(--rf-on-panel);--rf-focus:var(--rf-on-panel)}

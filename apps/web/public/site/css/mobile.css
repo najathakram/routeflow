@@ -29,7 +29,7 @@ h1+.sub,h2+.sub,h1+.lede,h2+.lede{margin-top:12px}
 .footer-grid ul{display:grid;gap:0}
 .footer-grid li{margin:0}
 
-/* ---------- the pricing page: one alignment all the way down (left, as on the home page), the labelled pill is in site.css ---------- */
+/* ---------- the pricing page: one alignment all the way down (left, as on the home page), the label is in site.css ---------- */
 body:has(.pg-top) .section-head.center,body:has(.pg-top) .section-head.center .lede,.pg-notes{text-align:left;margin-inline:0}
 
 /* ---------- three thin rings in the hero margin (the glow that sat under them is gone) ---------- */
