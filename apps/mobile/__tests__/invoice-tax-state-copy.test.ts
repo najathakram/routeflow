@@ -18,13 +18,13 @@ describe("taxStateStaleCopy", () => {
     );
   });
 
-  it("an issued invoice points at a credit note", () => {
-    expect(taxStateStaleCopy(stale("ISSUED"))).toMatch(/Issue a credit note or contact support/);
+  it("an issued invoice points at a credit memo", () => {
+    expect(taxStateStaleCopy(stale("ISSUED"))).toMatch(/Issue a credit memo or contact support/);
   });
 
   it("a body with no (or an unknown) path gets the issued sentence", () => {
-    expect(taxStateStaleCopy(stale())).toMatch(/Issue a credit note or contact support/);
-    expect(taxStateStaleCopy(stale("NEW_KIND"))).toMatch(/Issue a credit note/);
+    expect(taxStateStaleCopy(stale())).toMatch(/Issue a credit memo or contact support/);
+    expect(taxStateStaleCopy(stale("NEW_KIND"))).toMatch(/Issue a credit memo/);
   });
 
   it("any other error is null (the caller keeps its own fallback)", () => {

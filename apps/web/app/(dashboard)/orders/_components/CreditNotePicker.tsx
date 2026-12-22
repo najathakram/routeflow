@@ -165,7 +165,7 @@ export function CreditNotePicker({
               err,
               genericToastCopy(
                 err,
-                "The credit note couldn't be created. Check the amount and expiry, then try again.",
+                "The credit memo couldn't be created. Check the amount and expiry, then try again.",
               ),
             ),
           );
@@ -178,7 +178,7 @@ export function CreditNotePicker({
     <section className="space-y-2">
       <div className="flex items-center justify-between">
         <p className="text-xs font-semibold uppercase tracking-wider text-navy/70">
-          Apply credit notes
+          Apply credit memos
         </p>
         <button
           type="button"
@@ -188,7 +188,7 @@ export function CreditNotePicker({
           }}
           className="text-xs font-medium text-brand-500 hover:text-brand-600"
         >
-          {createOpen ? "Cancel" : "+ New credit note"}
+          {createOpen ? "Cancel" : "+ New credit memo"}
         </button>
       </div>
       {createOpen && (

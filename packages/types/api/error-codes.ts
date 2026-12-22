@@ -675,6 +675,8 @@ export const API_ERROR_CODES = {
   EMAIL_SEND_FAILED: "EMAIL_SEND_FAILED",
   /** #2088: the same invoice was emailed too many times in a short window (429). */
   EMAIL_SEND_THROTTLED: "EMAIL_SEND_THROTTLED",
+  // W-2549: an order-linked DRAFT can't be sent or edited until its order is delivered (the `sendLocked` reason).
+  INVOICE_SENDS_AFTER_DELIVERY: "INVOICE_SENDS_AFTER_DELIVERY",
   // W-2474: emailing an estimate. Nothing was emailed for the first, second and fifth; the third and fourth say what the customer holds.
   ESTIMATE_ALREADY_SENT: "ESTIMATE_ALREADY_SENT",
   ESTIMATE_CHANGED: "ESTIMATE_CHANGED",
@@ -1575,7 +1577,7 @@ export const INVOICE_TAX_STATE_STALE_COPY: Record<InvoiceTaxStateStalePath, stri
   DRAFT_MANUAL:
     "This draft's tax was saved by an older version and can't be recalculated safely. Create the draft again, or contact support.",
   ISSUED:
-    "This invoice's stored tax can't be recalculated safely. Issue a credit note or contact support.",
+    "This invoice's stored tax can't be recalculated safely. Issue a credit memo or contact support.",
 };
 
 /**

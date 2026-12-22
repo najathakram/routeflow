@@ -118,7 +118,7 @@ export const WRITTEN_OFF_DOOR_COPY: Record<
   },
   "credit-note-void": {
     sentence: (n) =>
-      `This credit paid invoice ${n}, which was written off, so the credit note can't be voided.`,
+      `This credit paid invoice ${n}, which was written off, so the credit memo can't be voided.`,
     next: "",
   },
   "order-cancel": {

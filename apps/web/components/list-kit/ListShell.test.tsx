@@ -39,7 +39,7 @@ describe("ListShell", () => {
   it("renders header, toolbar, body, footnote and pager in order", () => {
     const { container } = render(
       <ListShell
-        header={<h1>Credit notes</h1>}
+        header={<h1>Credit memos</h1>}
         toolbar={<div>toolbar</div>}
         footnote={<span>footnote</span>}
         pager={<nav aria-label="Pages">pager</nav>}
@@ -54,7 +54,7 @@ describe("ListShell", () => {
       </ListShell>,
     );
     const text = container.textContent ?? "";
-    const order = ["Credit notes", "toolbar", "row", "footnote", "pager"].map((t) =>
+    const order = ["Credit memos", "toolbar", "row", "footnote", "pager"].map((t) =>
       text.indexOf(t),
     );
     expect(order.every((i) => i >= 0)).toBe(true);

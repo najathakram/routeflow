@@ -116,7 +116,7 @@ export const LEGACY_AUDIT_ADAPTERS: Readonly<Record<string, LegacyAdapter>> = {
   EDITED: {
     entityType: "CreditNote",
     area: "CREDIT",
-    label: "Credit note edited",
+    label: "Credit memo edited",
     map: (m) => ({
       before: snap(obj(m.before), CREDIT_NOTE_EDIT),
       after: snap(obj(m.after), CREDIT_NOTE_EDIT),
@@ -125,19 +125,19 @@ export const LEGACY_AUDIT_ADAPTERS: Readonly<Record<string, LegacyAdapter>> = {
   VOIDED: {
     entityType: "CreditNote",
     area: "CREDIT",
-    label: "Credit note voided",
+    label: "Credit memo voided",
     map: (m) => ({ after: { status: "VOID" }, reason: reason(m) }),
   },
   SUPERSEDED: {
     entityType: "CreditNote",
     area: "CREDIT",
-    label: "Credit note replaced",
+    label: "Credit memo replaced",
     map: (m) => ({ refs: ref("CreditNote", m.replacedById, m.replacedByNumber) }),
   },
   REISSUED: {
     entityType: "CreditNote",
     area: "CREDIT",
-    label: "Credit note reissued",
+    label: "Credit memo reissued",
     map: (m) => ({ refs: ref("CreditNote", m.replaces, m.replacesNumber) }),
   },
   SOURCE_DELETED: {

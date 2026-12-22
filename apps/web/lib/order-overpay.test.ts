@@ -92,7 +92,7 @@ describe("REG-B1595 C4: parseOrderEditBelowCredit (fixed copy and the link, neve
   it("a quantity floor names the line and the lowest quantity, and links the credit note", () => {
     const got = parseOrderEditBelowCredit(below())!;
     expect(got.href).toBe("/credit-notes/cn-1");
-    expect(got.copy).toMatch(/^Acme Cola can't go below 4: the credit note .*void the credit note/);
+    expect(got.copy).toMatch(/^Acme Cola can't go below 4: the credit memo .*void the credit memo/);
     expect(got.copy).not.toContain("server text");
   });
   it("a money floor says the money, not the quantity", () => {
@@ -118,7 +118,7 @@ describe("REG-B1595 C4: parseOrderEditBelowCredit (fixed copy and the link, neve
   it("a unit change says the unit cannot change, and links the credit note (or the invoice for a return)", () => {
     const cn = parseOrderEditBelowCredit(below({ by: "unit" }))!;
     expect(cn.href).toBe("/credit-notes/cn-1");
-    expect(cn.copy).toMatch(/^Acme Cola's unit can't change: the credit note already covers it\./);
+    expect(cn.copy).toMatch(/^Acme Cola's unit can't change: the credit memo already covers it\./);
     expect(cn.copy).not.toMatch(/go below|billed below/);
     const ret = parseOrderEditBelowCredit(below({ by: "unit", creditNoteId: null }))!;
     expect(ret.href).toBe("/invoices/inv-1");
@@ -128,7 +128,7 @@ describe("REG-B1595 C4: parseOrderEditBelowCredit (fixed copy and the link, neve
     const got = parseOrderEditBelowCredit(below({ creditNoteId: null }))!;
     expect(got.href).toBe("/invoices/inv-1");
     expect(got.copy).toMatch(/the return already covers it.*cancel the return first/);
-    expect(got.copy).not.toMatch(/credit note/);
+    expect(got.copy).not.toMatch(/credit (note|memo)/);
   });
   it("an uncited credit note gets its own copy; other codes are null", () => {
     expect(parseOrderEditBelowCredit(below({ uncited: true }))!.copy).toMatch(

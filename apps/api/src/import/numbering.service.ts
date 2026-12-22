@@ -49,9 +49,9 @@ const isYearScoped = (docType: DocumentNumberType): docType is YearScopedDocType
 /** Postgres ARE metacharacters, backslash-escaped, so a tenant prefix is matched literally. */
 const escapeRegex = (s: string): string => s.replace(/[\\^$.|?*+()[\]{}]/g, "\\$&");
 
-/** Plain-English doc-type name for user-facing messages ("credit note", not "CREDIT_NOTE"). */
+/** Plain-English doc-type name for user-facing messages ("credit memo", not "CREDIT_NOTE"). */
 const docTypeLabel = (docType: DocumentNumberType): string =>
-  docType.toLowerCase().replace(/_/g, " ");
+  docType === "CREDIT_NOTE" ? "credit memo" : docType.toLowerCase().replace(/_/g, " ");
 
 export interface NumberingSettingRow {
   docType: DocumentNumberType;

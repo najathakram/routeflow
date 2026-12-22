@@ -196,7 +196,7 @@ describe("choice block visibility", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Refund $12.40" }));
     expect(screen.getByText("Hand $12.40 back to the customer.")).toBeInTheDocument();
     expect(confirmBtn(/^take back items and refund \$12\.40$/i)).toBeInTheDocument();
-    expect(screen.queryByText(/credit note/i)).toBeNull();
+    expect(screen.queryByText(/credit (note|memo)/i)).toBeNull();
   });
 
   it("W21b: with no choice block the credit line is today's", async () => {
@@ -207,7 +207,7 @@ describe("choice block visibility", () => {
   it("W21b: walk-in (Refund preselected) never shows a credit line", async () => {
     await toQuote(quote({ customerIsWalkIn: true }));
     expect(screen.queryByText(/store credit for/i)).toBeNull();
-    expect(screen.queryByText(/credit note/i)).toBeNull();
+    expect(screen.queryByText(/credit (note|memo)/i)).toBeNull();
   });
 
   it("W21b: closing hands focus to onCloseAutoFocus (the opener restores it)", async () => {
@@ -1089,7 +1089,7 @@ describe("W-712 credit words per host (SA-929)", () => {
       await screen.findByText("This sale can't be refunded here. Ask office staff to refund it."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /take back items/i })).toBeNull();
-    expect(screen.queryByText(/credit note|store credit/i)).toBeNull();
+    expect(screen.queryByText(/credit (note|memo)|store credit/i)).toBeNull();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(captureMutate).not.toHaveBeenCalled();
   });

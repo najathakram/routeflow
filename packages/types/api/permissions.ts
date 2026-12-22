@@ -56,7 +56,7 @@ export const PERMISSION_GROUPS: readonly PermissionGroupInfo[] = [
   {
     key: "FINANCE",
     label: "Invoices & payments",
-    description: "Invoices, payments, credit notes, supplier bills, expenses and commissions.",
+    description: "Invoices, payments, credit memos, supplier bills, expenses and commissions.",
     order: 7,
   },
   {
