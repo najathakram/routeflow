@@ -317,6 +317,29 @@ export async function stampDeliveredAfterEdit(
 }
 
 /**
+ * W-2653: a charge added from a sent invoice has nothing to hand over, so on a DELIVERED order it counts as delivered.
+ * The stamp above leaves a route delivery's columns alone, which would leave the charge at 0.
+ */
+export async function stampAddedCharges(
+  tx: Prisma.TransactionClient,
+  orderId: string,
+  held: ReadonlyArray<{ id: string }>,
+): Promise<void> {
+  const added = await tx.orderItem.findMany({
+    where: {
+      orderId,
+      productId: null,
+      id: { notIn: held.map((l) => l.id) },
+      status: { not: "CANCELLED" },
+      order: { status: OrderStatus.DELIVERED },
+    },
+    select: { id: true, qty: true },
+  });
+  for (const li of added)
+    await tx.orderItem.update({ where: { id: li.id }, data: { deliveredQty: li.qty } });
+}
+
+/**
  * The counter sale's DELIVERED write (createSale): status, `deliveredAt` and the stamp in ONE transaction.
  * It bypasses changeStatus on purpose (that fires a second draft invoice), so it books the stamp itself.
  * `from` (IF-1S.7 7b, the invoice-first finalize): the status the caller expects. The write is then a compare-and-set on it,

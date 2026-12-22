@@ -22,7 +22,7 @@ import { deriveInvoiceDetailFields } from "./invoice-detail-read";
 import { invoiceStaffDetailFields } from "./invoice-edit-policy";
 import { readInvoiceLayout } from "./invoice-layout";
 import { invoiceLinesInOrder } from "./invoice-line-position";
-import { LINE_NAME_PRODUCT_SELECT, withFamilyNames } from "./invoice-line-name";
+import { dropForeignParents, LINE_NAME_PRODUCT_SELECT, withFamilyNames } from "./invoice-line-name";
 import * as iGate from "./invoice-restriction-gate";
 import { revisionFieldsOf } from "./invoice-revisions";
 import { listRowFlags } from "./invoice-row-flags";
@@ -110,6 +110,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
     },
   });
   if (!inv) throw new NotFoundException("Invoice not found");
+  dropForeignParents(inv.items); // W-2429: another tenant's family name is never composed or sent
   if (user?.role === UserRole.CUSTOMER) {
     const customer = await deps.prisma
       .forTenant()

@@ -28,6 +28,10 @@ import {
 } from "../locked-invoice-edit";
 import { headerOnlyPart } from "../invoice-send-state";
 import { sentPieces, uncarriedFigures } from "../order-carriable";
+import { groupOrderLinesForInvoicing } from "../invoice-line-groups";
+import { stripHtml } from "../../common/transforms/strip-html.transform";
+import { assertSaleLinesNotReturnedCheck } from "../nsf-line-tax-guard";
+import { loadResyncInputs, planResyncPairs } from "../resync-plan";
 import { assertMirrorTokens, billsWholeOrder, mirrorDoorOpen } from "./mirror-door";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
 import { underSaleLock } from "./saved-draft-lock";
@@ -135,10 +139,56 @@ const figures = (it: EditItem, row?: StoredRow): Entry => ({
       }),
 });
 
+/** W-2653: an added line with no product is a charge: the order's own unlisted line, by New invoice's rule. */
 function added(it: EditItem): Entry {
-  if (!it.productId) throw lineRefused("A line added to a sale needs a product.");
   assertCarriable(it, null);
-  return { productId: it.productId, ...figures(it), notes: text(it.notes) || undefined };
+  const notes = text(it.notes) || undefined;
+  if (it.productId) return { productId: it.productId, ...figures(it), notes };
+  // cleaned and limited as New invoice's line name is (`OrderItemDto.name`)
+  const name = stripHtml(text(it.description)).trim();
+  const qty = num(it.qty);
+  const unitPrice = money(it.unitPrice);
+  // the order engine would drop a nameless or empty entry without a word
+  if (!name || !(unitPrice > 0))
+    throw lineRefused("Enter a name and a price for this charge, or remove it.");
+  if (!Number.isInteger(qty) || qty < 1)
+    throw lineRefused("The quantity of a charge must be a whole number, 1 or more.");
+  if (name.length > 256) throw lineRefused("A charge name can be 256 characters at most.");
+  assertSaleLinesNotReturnedCheck([{ name }]);
+  return { name, qty, unitPrice, notes };
+}
+
+/**
+ * W-2653: on a split sale a charge goes where the resync puts a new line with no category, and only the invoice that is
+ * open may take it. A draft is rebuilt by category, so a charge needs a draft that bills uncategorised lines.
+ */
+async function assertChargeLandsHere(
+  db: any,
+  orderId: string,
+  invoiceId: string,
+  mirror: boolean,
+  /** Order lines this same save takes off: the charge is placed among the lines that stay. */
+  removed: ReadonlySet<string>,
+): Promise<void> {
+  const plan = await loadResyncInputs(db, orderId);
+  if (!plan) return; // the engine refuses an unclean sale itself
+  const kept = plan.order.lineItems.filter((li: any) => !removed.has(li.id));
+  if (mirror) {
+    const lines = kept.map((li: any) => ({ li, remainingQty: 1 }));
+    const groups = await groupOrderLinesForInvoicing(lines, db, () => undefined);
+    if (!groups.some((g) => g.trackedCategoryId === null))
+      throw lineRefused("A charge can't go on this draft. Add it after the goods are delivered.");
+  }
+  const billedBy = new Map<string, string>(
+    plan.pairs.flatMap((p) => p.lines.map((l) => [l.id, p.draft.id] as const)),
+  );
+  const charge = { id: "" };
+  const to = planResyncPairs(
+    plan.pairs.map((p) => p.draft),
+    [...kept, charge],
+    billedBy,
+  ).find((p) => p.lines.includes(charge))!.draft;
+  if (to.id !== invoiceId) throw lineRefused(`Add this charge on invoice ${to.invoiceNumber}.`);
 }
 
 /**
@@ -381,6 +431,15 @@ async function readSaleEdit(
       orderNumber: inv.order?.orderNumber ?? null,
     });
 
+  const addsCharge = dto.items.some((it) => !it.id && !it.productId);
+  if (addsCharge && (mirror || live.length > 1)) {
+    const sentIds = new Set(dto.items.map((it) => it.id));
+    const removed = new Set(
+      stored.flatMap((r) => (r.orderItemId && !sentIds.has(r.id) ? [r.orderItemId] : [])),
+    );
+    await assertChargeLandsHere(db, orderId, inv.id, mirror, removed);
+  }
+
   // every product row of a mirror is linked (`billsWholeOrder`): a loose row is a fee, which only the invoice holds
   const sent = (r: StoredRow) => dto.items!.find((it) => it.id === r.id);
   const fee = stored.find((r) => !r.orderItemId && !(sent(r) && sameLine(sent(r)!, r)));
@@ -388,6 +447,24 @@ async function readSaleEdit(
     const [does, back] = sent(fee) ? ["change", "back as it was"] : ["come off", "back"];
     throw lineRefused(
       `“${text(fee.description)}” was added by hand, so it can only ${does} after the goods are delivered. Put it ${back}, then save your other changes.`,
+    );
+  }
+
+  // The drafts' rebuild keeps a hand-added fee only while every unlisted line of the ORDER is billed, so a new charge
+  // would drop a fee on any draft of the sale, not just the one being edited.
+  const byHand =
+    mirror && addsCharge
+      ? (
+          await db.invoiceItem.findMany({
+            where: { invoiceId: { in: live.map((i) => i.id) }, orderItemId: null },
+          })
+        ).find((r: any) => !isNsfLine(r))
+      : undefined;
+  if (byHand) {
+    const other =
+      byHand.invoiceId !== inv.id && live.find((i) => i.id === byHand.invoiceId)?.invoiceNumber;
+    throw lineRefused(
+      `“${text(byHand.description)}”${other ? ` on invoice ${other}` : ""} was added by hand, so a charge can't be added to this draft. Bill the charge on a new invoice.`,
     );
   }
 
