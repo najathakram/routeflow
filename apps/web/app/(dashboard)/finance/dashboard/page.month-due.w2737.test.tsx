@@ -72,3 +72,13 @@ it.each<[string, Query, RegExp | null]>([
   expect(container.textContent).not.toContain("$0.00");
   if (says) expect(screen.getByRole("alert")).toHaveTextContent(says);
 });
+
+// jsdom has no layout: the pin is the wrapper; the phone view was checked in Chrome.
+it("the table with the same figure scrolls sideways, by touch and by keyboard", () => {
+  query = { data: month({ sales: 100, receipts: 60, due: 40 }), isLoading: false, isError: false };
+  renderWithProviders(<FinanceDashboardPage />);
+  const scroller = screen.getByRole("region", { name: "Sales, Receipts & Dues" });
+  expect(scroller).toHaveClass("overflow-x-auto");
+  expect(scroller).toHaveAttribute("tabindex", "0");
+  expect(scroller).toContainElement(screen.getByRole("columnheader", { name: "Due" }));
+});

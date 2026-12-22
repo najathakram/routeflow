@@ -462,48 +462,55 @@ export default function FinanceDashboardPage() {
         <div className="border-b border-surface-border px-5 py-3.5">
           <h3 className="text-base font-semibold text-navy">Sales, Receipts &amp; Dues</h3>
         </div>
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-surface-border bg-surface-raised">
-              <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
-                Period
-              </th>
-              <th className="px-5 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
-                Sales
-              </th>
-              <th className="px-5 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
-                Receipts
-              </th>
-              <th className="px-5 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
-                Due
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-surface-border">
-            {summaryRows.map((row) => {
-              const d = table?.[row.key];
-              return (
-                <tr key={row.key} className="hover:bg-surface-raised/50 transition-colors">
-                  <td className="px-5 py-3 font-medium text-navy">{row.label}</td>
-                  <td className="px-5 py-3 text-right font-mono tabular-nums text-navy">
-                    {fmt(d?.sales ?? 0)}
-                  </td>
-                  <td className="px-5 py-3 text-right font-mono tabular-nums text-success">
-                    {fmt(d?.receipts ?? 0)}
-                  </td>
-                  <td
-                    className={cn(
-                      "px-5 py-3 text-right font-mono tabular-nums font-medium",
-                      (d?.due ?? 0) > 0 ? "text-danger" : "text-navy/70",
-                    )}
-                  >
-                    {fmt(d?.due ?? 0)}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <div
+          className="overflow-x-auto"
+          role="region"
+          aria-label="Sales, Receipts & Dues"
+          tabIndex={0}
+        >
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-surface-border bg-surface-raised">
+                <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
+                  Period
+                </th>
+                <th className="px-5 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
+                  Sales
+                </th>
+                <th className="px-5 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
+                  Receipts
+                </th>
+                <th className="px-5 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
+                  Due
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-surface-border">
+              {summaryRows.map((row) => {
+                const d = table?.[row.key];
+                return (
+                  <tr key={row.key} className="hover:bg-surface-raised/50 transition-colors">
+                    <td className="px-5 py-3 font-medium text-navy">{row.label}</td>
+                    <td className="px-5 py-3 text-right font-mono tabular-nums text-navy">
+                      {fmt(d?.sales ?? 0)}
+                    </td>
+                    <td className="px-5 py-3 text-right font-mono tabular-nums text-success">
+                      {fmt(d?.receipts ?? 0)}
+                    </td>
+                    <td
+                      className={cn(
+                        "px-5 py-3 text-right font-mono tabular-nums font-medium",
+                        (d?.due ?? 0) > 0 ? "text-danger" : "text-navy/70",
+                      )}
+                    >
+                      {fmt(d?.due ?? 0)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* Action Stats */}
