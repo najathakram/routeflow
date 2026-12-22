@@ -506,6 +506,7 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
         orderItem: { findMany: jest.fn().mockResolvedValue([]) },
         invoiceItem: { findMany: jest.fn().mockResolvedValue([]) },
         return: { findFirst: jest.fn().mockResolvedValue(null) },
+        returnItem: { findFirst: jest.fn().mockResolvedValue(null) },
         deliveryMutation: { findMany: jest.fn().mockResolvedValue([]) },
         systemConfig: {
           findFirst: jest

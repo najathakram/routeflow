@@ -300,6 +300,54 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
     expect((await s.state()).status).toBe("SENT");
   });
 
+  // The goods on the refunded return were priced from another sale, so this invoice carries no trace of the money.
+  for (const mode of ["on", "off"])
+    it(`a cash refund recorded on this order, priced from another sale (switch ${mode})`, async () => {
+      const s = await seed({ mode });
+      const line = await h.prisma.orderItem.findFirstOrThrow({ where: { orderId: s.orderId! } });
+      const older = await h.prisma.order.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          status: "DELIVERED",
+          subtotal: 50,
+          total: 50,
+        },
+      });
+      await h.prisma.return.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          orderId: s.orderId!,
+          returnNumber: `RET-W2620-${RUN}-${seq}`,
+          reason: "DAMAGED",
+          kind: "INLINE",
+          status: "REFUNDED",
+          refundMethod: "EXTERNAL_REFUND",
+          refundedAt: new Date(),
+          refundTender: "CASH",
+          creditSubtotal: 10,
+          items: {
+            create: [
+              { tenantId: s.tenantId, productId: line.productId, qty: 2, sourceOrderId: older.id },
+            ],
+          },
+        } as any,
+      });
+      if (mode === "off") {
+        expect(await answer(s.voidIt())).toBeNull();
+        expect((await s.state()).status).toBe("VOID");
+        return;
+      }
+      expect(await answer(s.voidIt())).toMatchObject({
+        status: 409,
+        code: "ORDER_HAS_CASH_REFUND",
+        message:
+          "Part of this order was refunded in cash. Issue a credit memo instead of cancelling.",
+      });
+      expect(await s.state()).toEqual(untouched);
+    });
+
   it("an unreadable switch says try again, and writes nothing", async () => {
     const s = await seed({ mode: "broken" });
     expect(await answer(s.voidIt())).toEqual({
