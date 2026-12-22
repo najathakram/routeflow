@@ -2,7 +2,6 @@ import { OrderStatus } from "@prisma/client";
 import { ROLE_SATISFIES } from "../auth/guards/roles.guard";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { OperatorPermissionsService } from "../auth/permissions/operator-permissions.service";
-import type { InvoiceLedConfig } from "../invoices/invoice-led";
 import type { PrismaService } from "../prisma/prisma.service";
 import { DEAD_INVOICE_STATUSES } from "./counter-sale/counter-sale-today";
 import { assertInvoiceFirstSaleDoor } from "./invoice-first-sale-gate";
@@ -47,7 +46,7 @@ export async function readIssuableSale(
 export async function issueSaleOffered(
   deps: {
     prisma: { forTenant(): any; getTenantId(): string | null | undefined };
-    featureConfig?: InvoiceLedConfig;
+    featureConfig?: Parameters<typeof assertInvoiceFirstSaleDoor>[0]["featureConfig"];
   },
   actor: JwtPayload | undefined,
   invoice: IssuableInvoice,

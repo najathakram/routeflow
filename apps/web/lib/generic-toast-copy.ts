@@ -461,8 +461,10 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.CUSTOMER_MERGE_CONTACT_RACE]:
     "A contact was just logged for this customer. Refresh the page and merge again.",
   // W-2627: a sale with regulated items can't be saved as a draft, and the issue door's refusal.
-  [API_ERROR_CODES.REGULATED_SALE_ISSUES_NOW]: "A regulated sale is issued now.",
-  [API_ERROR_CODES.INVOICE_ISSUE_NOT_AVAILABLE]: "This invoice can't be issued from here.",
+  [API_ERROR_CODES.REGULATED_SALE_ISSUES_NOW]:
+    "A regulated sale is issued now. Create the invoice instead of saving a draft.",
+  [API_ERROR_CODES.INVOICE_ISSUE_NOT_AVAILABLE]:
+    "This invoice can't be issued from here. Refresh the page and check it.",
   // W-1491 P3 (D11): the invoice's balance moved after the Apply advance dialog showed it; the page is refetched.
   [API_ERROR_CODES.ALLOCATION_BALANCE_CHANGED]:
     "This invoice's balance changed while you were working. The page was refreshed. Check it, then try again.",
