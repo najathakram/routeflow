@@ -408,3 +408,54 @@ describe("Nothing to set here (W-2545 R1)", () => {
     }
   });
 });
+
+describe("a setting with no plan gate counts as On when a mode is set (W-2650)", () => {
+  // the server answers served=false for these even with a mode set: it has no gate, so it falls to the plan flags
+  const snap = (effective: string, gate = "none") => ({
+    ...SNAPSHOT,
+    registry: [
+      reg("promotions", "Promotions", {
+        gate: { via: gate, state: "none" },
+        config: {
+          fallbackMode: "off",
+          modes: [
+            { key: "off", label: "Off", lifecycle: "ga" },
+            { key: "on", label: "On", lifecycle: "ga" },
+            { key: "bundles", label: "Bundles", lifecycle: "ga" },
+          ],
+        },
+        grant: { override: false, plan: false, mode: true },
+      } as never),
+    ],
+    effective: [
+      eff("promotions", {
+        serving: false,
+        served: false,
+        mode: {
+          value: effective,
+          effective,
+          source: "TENANT",
+          allowed: ["on", "bundles"],
+          blocked: [],
+        },
+      }),
+    ],
+  });
+  const one = (effective: string, gate?: string) => buildRows(snap(effective, gate))[0];
+
+  it.each(["on", "bundles"])("mode %s: served, in the On filter, no switch", (mode) => {
+    const rows = buildRows(snap(mode));
+    expect(rows[0].served).toBe(true);
+    expect(rows[0].control).toBe("none");
+    expect(filterRows(rows, "on").current.map((r) => r.key)).toEqual(["promotions"]);
+    expect(filterRows(rows, "off").current).toEqual([]);
+  });
+
+  it.each(["off", "unset"])("mode %s stays Off", (mode) => {
+    expect(one(mode).served).toBe(false);
+  });
+
+  it("a plan-gated setting keeps the server's answer", () => {
+    expect(one("on", "RequirePlanFlag").served).toBe(false);
+  });
+});

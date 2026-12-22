@@ -36,6 +36,37 @@ describe("Features section (W-1954 A2b)", () => {
     expect(screen.getByRole("button", { name: "Exceptions 2" })).toBeInTheDocument();
   });
 
+  it("a setting with a mode set reads On: why it's on, the On count, no switch (W-2650)", async () => {
+    mockLoad.mockResolvedValue({
+      ...SNAPSHOT,
+      registry: [
+        ...SNAPSHOT.registry,
+        reg("promotions", "Promotions", {
+          config: {
+            fallbackMode: "off",
+            modes: [
+              { key: "off", label: "Off", lifecycle: "ga" },
+              { key: "on", label: "On", lifecycle: "ga" },
+            ],
+          },
+          grant: { override: false, plan: false, mode: true },
+        } as never),
+      ],
+      effective: [
+        ...SNAPSHOT.effective,
+        eff("promotions", {
+          served: false,
+          mode: { value: "on", effective: "on", source: "TENANT", allowed: ["on"], blocked: [] },
+        }),
+      ],
+    });
+    await features();
+    fireEvent.click(screen.getByRole("button", { name: "On 4" }));
+    fireEvent.click(screen.getByRole("button", { name: "Promotions" }));
+    expect(screen.getByText("Why it's on")).toBeInTheDocument();
+    expect(screen.queryByRole("switch", { name: "Promotions" })).toBeNull();
+  });
+
   it("the Exceptions filter lists exceptions and, under their own heading, the ones that ended", async () => {
     await features();
     fireEvent.click(screen.getByRole("button", { name: "Exceptions 2" }));

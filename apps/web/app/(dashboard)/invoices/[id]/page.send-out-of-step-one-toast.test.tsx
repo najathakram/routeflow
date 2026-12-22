@@ -283,7 +283,7 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
 
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
     expect(allToastText()).toContain(
-      "You can send this invoice once its order is delivered or picked up. Edit the order to change items or prices; the invoice updates by itself.",
+      "You can send this invoice once its order is delivered or picked up. To change what's billed, edit the order. If the invoice doesn't match the order, choose Update from order.",
     );
     expect(allToastText()).not.toContain("smtp-fake-535");
     expect(mockToast).not.toHaveBeenCalled();

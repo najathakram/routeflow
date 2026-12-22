@@ -15,6 +15,7 @@ export type RefundErrorKind =
   | "paidWithCredit"
   | "exceedsCash"
   | "dayClosed"
+  | "saleVoided"
   | "failed";
 
 /** Every kind except "failed" / "exceedsCash" (retry) and "changed" (re-quote, fresh confirm) ends the refund here. */
@@ -29,6 +30,8 @@ export const TERMINAL_REFUND_ERRORS: ReadonlySet<RefundErrorKind> = new Set([
   "paidWithCredit",
   // SA-750r3: the day's close is in force, so Retry would be refused again: store credit, or close and refund on a later date.
   "dayClosed",
+  // R-4275: the sale's invoice is gone, so both the refund and store credit would be refused again
+  "saleVoided",
 ]);
 
 export const REFUND_COPY = {
@@ -63,6 +66,9 @@ export const REFUND_COPY = {
   /** The same refusal for a walk-in, who can't hold store credit: only the later date is left. */
   dayClosedWalkIn:
     "Return recorded. This day is closed, so the refund can't be paid out now. Open the return and record the refund on a later date.",
+  /** The server refuses the refund and the store credit for a source invoice that was voided or written off. */
+  saleVoided:
+    "Return recorded. This sale's invoice was voided or written off, so there's nothing to give back here. Open the return and choose Undo this return.",
   /** SA-727b: a saved REFUND-intent return with no refund yet (shown on the receipt; no amount paid). */
   pendingReceipt: "Return — refund pending, nothing paid out",
 } as const;
@@ -85,6 +91,7 @@ export const WALK_IN_REFUND_LINE: Record<RefundErrorKind, string> = {
   paidWithCredit: WALK_IN_NO_REFUND_LINE,
   exceedsCash: REFUND_COPY.exceedsCashWalkIn,
   dayClosed: REFUND_COPY.dayClosedWalkIn,
+  saleVoided: REFUND_COPY.saleVoided,
   failed: REFUND_COPY.failed,
 };
 
@@ -108,6 +115,8 @@ export function refundErrorKind(err: unknown): RefundErrorKind {
     return "exceedsCash";
   if (res?.status === 409 && res.data?.code === API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED)
     return "dayClosed";
+  if (res?.status === 409 && res.data?.code === API_ERROR_CODES.RETURN_NOTHING_BILLED)
+    return "saleVoided";
   return "failed";
 }
 

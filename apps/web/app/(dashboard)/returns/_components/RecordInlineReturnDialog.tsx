@@ -108,6 +108,7 @@ const PENDING_ON_CLOSE: ReadonlySet<RefundErrorKind> = new Set([
   "paidWithCredit",
   "exceedsCash",
   "dayClosed",
+  "saleVoided",
 ]);
 /** Refusals where the saved return can still be given as store credit (not a 403). */
 const CREDIT_INSTEAD: ReadonlySet<RefundErrorKind> = new Set([
@@ -793,7 +794,7 @@ function RefundChoice({
       <span className="text-danger">
         {startsSaved ? errorText.slice(SAVED.length).trim() : errorText}
       </span>
-      {error === "dayClosed" && returnHref && (
+      {(error === "dayClosed" || error === "saleVoided") && returnHref && (
         <>
           {" "}
           <Link href={returnHref} className="font-medium text-brand-600 underline">
