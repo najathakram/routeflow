@@ -1689,7 +1689,7 @@ export default function InvoiceDetailPage() {
               and Send is locked with its reason beside it; the note below explains (edit the order). */}
             {!folded && barEdit && <BarEditLink href={barEdit.href} label={barEdit.label} />}
             <OtherAction folded={folded} open={showOther}>
-              <UpdateFromOrderAction invoice={invoice} status={status} />
+              <UpdateFromOrderAction invoice={invoice} status={status} sale={hideReopen} />
             </OtherAction>
             {/* #2088: Send (DRAFT) / Email again (SENT/VIEWED/OVERDUE/PARTIAL/PAID), with the tracked state in the
               confirmation; a locked draft says why instead of hiding the action. Send reminder stays separate. */}

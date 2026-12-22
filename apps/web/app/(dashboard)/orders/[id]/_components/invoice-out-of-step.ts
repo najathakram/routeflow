@@ -69,4 +69,7 @@ export const OUT_OF_STEP_NOTICE_COPY = {
 export const LANDED_ON_INVOICE_COPY = {
   SENT: "This invoice doesn't match its order, and it has already been sent. Revert it to draft, then choose Update from order.",
   PAID: "This invoice doesn't match its order, and it already has a payment. Make a credit memo for anything you take off.",
+  // W-2616: an invoice-led sale has no Revert to draft.
+  SENT_SALE:
+    "This invoice doesn't match its order, and it has already been sent. Use the Edit button to change it.",
 } as const;

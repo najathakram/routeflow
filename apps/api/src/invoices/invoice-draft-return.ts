@@ -38,7 +38,7 @@ async function refuseSaleInvoice(prisma: InvoiceDraftReturnDeps["prisma"], order
   if (!tenantId || !(await confirmInvoiceLed(prisma, tenantId))) return;
   throw new ConflictException({
     code: API_ERROR_CODES.INVOICE_SALE_NO_DRAFT_RETURN,
-    message: "You can edit this invoice as it is. Press Edit.",
+    message: "You can edit this invoice as it is. Use the Edit button.",
   });
 }
 

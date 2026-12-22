@@ -31,7 +31,7 @@ const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs")
 const RUN = randomUUID().slice(0, 8);
 let seq = 0;
 
-const SENTENCE = "You can edit this invoice as it is. Press Edit.";
+const SENTENCE = "You can edit this invoice as it is. Use the Edit button.";
 
 describeDb("W-2616: a sale invoice never goes back to draft, real Postgres", () => {
   let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
