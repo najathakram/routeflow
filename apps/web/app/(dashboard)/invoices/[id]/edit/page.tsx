@@ -826,7 +826,8 @@ export default function EditInvoicePage() {
       id,
       expectedUpdatedAt: openedUpdatedAt.current,
       issueDate: issueDate || undefined,
-      dueDate: dueDate || undefined,
+      // W-2583: on a sent sale an emptied date is a change (null clears it); elsewhere it is left out, as before.
+      dueDate: dueDate || (saleEdit ? null : undefined),
       discount: invDiscount,
       shippingFee: shipping,
       notes: notes.trim(), // B1579: "" clears (W-663), as mobile edit already does
@@ -1226,6 +1227,7 @@ export default function EditInvoicePage() {
                 <label className="mb-1.5 block text-sm font-medium text-navy/80">Due date</label>
                 <input
                   type="date"
+                  aria-label="Due date"
                   value={dueDate}
                   min={issueDate || undefined}
                   onChange={(e) => {
