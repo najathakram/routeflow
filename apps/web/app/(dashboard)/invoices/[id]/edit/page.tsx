@@ -818,6 +818,7 @@ export default function EditInvoicePage() {
   } = invoiceFooterTotals(items.map(toTotalsLine), {
     discount: invDiscount,
     shipping,
+    isTaxExempt: customer?.isTaxExempt === true,
     discountBase: wireDiscountBase(invoice?.discountTaxBase), // SA-1141 R7: the document's own mode
   });
 

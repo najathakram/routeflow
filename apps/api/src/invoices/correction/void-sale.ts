@@ -101,7 +101,7 @@ export function judgeVoidSale(
       "This sale is part-way through delivery, so it cannot be voided from the invoice.",
     );
   const shipped = lines
-    .filter((l) => isShippedLine({ deliveredQty: deliveredOf(l, rows) }))
+    .filter((l) => isShippedLine({ productId: l.productId, deliveredQty: deliveredOf(l, rows) }))
     .map((l) => l.id);
   if (!delivered && shipped.length > 0)
     throw notASale("This sale has delivered goods but its order is not delivered. Open the order.");

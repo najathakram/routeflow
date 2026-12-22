@@ -285,7 +285,7 @@ describe("the invoice-led switch on the fee form", () => {
     expect(mockToast).toHaveBeenCalledTimes(1);
     expect(mockToast).toHaveBeenCalledWith({
       title:
-        "Products go on an invoice, so we moved your lines to New invoice. Line discounts, the deposit and tax choices didn't carry over. Check the total.",
+        "Products go on an invoice, so we moved your lines to New invoice. Line discounts, deposit changes and tax choices didn't carry over. Check the total.",
       variant: "info",
       duration: LONG_TOAST_MS,
     });
@@ -303,7 +303,7 @@ describe("the invoice-led switch on the fee form", () => {
     mockToast.mockClear();
     await user.click(screen.getByRole("button", { name: /^new invoice/i }));
     expect(mockToast).toHaveBeenCalledWith({
-      title: "The fee you previewed is still saved as a draft invoice.",
+      title: "Your fee is still saved as a draft invoice.",
       variant: "info",
       duration: LONG_TOAST_MS,
     });
