@@ -159,11 +159,13 @@ describe("the header is flat: a token background on a one-pixel line, no blur", 
 });
 
 describe("P13: the pricing label is one rule in site.css", () => {
-  it("is a pill with a copper dot in site.css and is gone from mobile.css", () => {
+  // owner 12-22 (unslop): section labels are plain text with the copper dot, no pill
+  it("is a plain label with a copper dot in site.css and is gone from mobile.css", () => {
     const d = rulesFor(SITE, ".pg-top .eyebrow")[0]!.decls;
     expect(d.display).toBe("inline-flex");
-    expect(d["border-radius"]).toBe("999px");
-    expect(d.background).toBe("var(--rf-soft)");
+    expect(d["border-radius"]).toBeUndefined();
+    expect(d.background).toBeUndefined();
+    expect(d.color).toBe("var(--rf-text)");
     expect(declOf(SITE, ".pg-top .eyebrow::before", "background")).toEqual(["var(--rf-accent)"]);
     expect(MOBILE).not.toContain(".pg-top .eyebrow");
   });
