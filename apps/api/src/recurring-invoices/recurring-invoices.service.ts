@@ -76,7 +76,7 @@ function withArchivedProducts<R extends { items: any[] }>(row: R) {
 const periodChanged = (nextRunAt: Date) =>
   new ConflictException({
     code: API_ERROR_CODES.RECURRING_PERIOD_CHANGED,
-    message: "This period was already billed. Nothing was billed now.",
+    message: "The schedule changed. Nothing was billed now.",
     nextRunAt: nextRunAt.toISOString(),
   });
 

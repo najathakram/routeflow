@@ -1207,10 +1207,10 @@ export function useActivateRecurringInvoice() {
 }
 
 /**
- * Run a template now. The server claims the cycle atomically before generating,
- * so a losing racer (a second "Run now" tap, or the daily cron) gets NO invoice
- * back — the response body is empty. Typed nullable so callers must branch;
- * axios yields `""` for that empty body, so guard on `inv?.id`, not `inv != null`.
+ * Run a template now. Send `nextRunAt`, the date the person saw (W-2594): the server bills only that period and
+ * answers 409 RECURRING_PERIOD_CHANGED, with the current date, when it is no longer the one due. An empty body means a
+ * sale whose order was saved and whose invoice wasn't made (or, for a press with no date, a lost claim). Typed nullable
+ * so callers must branch; axios yields `""` for that empty body, so guard on `inv?.id`, not `inv != null`.
  */
 export function useRunRecurringInvoice() {
   const qc = useQueryClient();

@@ -86,7 +86,10 @@ describe("Recurring invoices: row 510 manual Run Now", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
-  it("W-2594: a period already billed says so and names the next date", async () => {
+  it.each([
+    ["the period was billed", "2026-12-01T00:00:00.000Z", "Dec 1, 2026"],
+    ["the date moved without a bill", "2026-10-15T00:00:00.000Z", "Oct 15, 2026"],
+  ])("W-2594: %s: says the schedule changed and names the next run", async (_case, at, shown) => {
     const user = userEvent.setup();
     renderWithProviders(<RecurringInvoicesPage />);
     await user.click(await screen.findByRole("button", { name: /run now/i }));
@@ -94,14 +97,13 @@ describe("Recurring invoices: row 510 manual Run Now", () => {
       runMutate.mock.calls[0][1].onError({
         response: {
           status: 409,
-          data: { code: "RECURRING_PERIOD_CHANGED", nextRunAt: "2026-12-01T00:00:00.000Z" },
+          data: { code: "RECURRING_PERIOD_CHANGED", nextRunAt: at },
         },
       }),
     );
     expect(toast).toHaveBeenCalledTimes(1);
     expect(toast).toHaveBeenCalledWith({
-      title:
-        "This period was already billed. The next one is due Dec 1, 2026. Nothing was billed now.",
+      title: `The schedule changed since you opened this page. The next run is ${shown}. Nothing was billed now. Check this customer's invoices before you run it again.`,
       variant: "info",
     });
     expect(screen.queryByRole("dialog")).toBeNull();

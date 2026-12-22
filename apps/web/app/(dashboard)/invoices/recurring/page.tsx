@@ -72,7 +72,7 @@ export default function RecurringInvoicesPage() {
     // W-2594: name the period this row shows, so a second press can't bill the one after it
     runNow.mutate(rw.attach({ id: ri.id, nextRunAt: ri.nextRunAt }), {
       onSuccess: (inv) => {
-        // A named period that was already billed is a 409 (below), so an empty
+        // A named period that is no longer due is a 409 (below), so an empty
         // body means a sale whose order was saved and whose invoice wasn't made.
         if (!(inv as any)?.id) {
           toast({
@@ -93,7 +93,7 @@ export default function RecurringInvoicesPage() {
         const data = (err as any)?.response?.data;
         if (data?.code === API_ERROR_CODES.RECURRING_PERIOD_CHANGED) {
           toast({
-            title: `This period was already billed. The next one is due ${fmtCalendarDate(data.nextRunAt)}. Nothing was billed now.`,
+            title: `The schedule changed since you opened this page. The next run is ${fmtCalendarDate(data.nextRunAt)}. Nothing was billed now. Check this customer's invoices before you run it again.`,
             variant: "info",
           });
           return;
