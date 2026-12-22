@@ -55,7 +55,7 @@ const NOT_SHIPPED: readonly OrderStatus[] = CANCEL_CREDITS_FROM.filter(
   (s) => !SHIPPED_STATUSES.has(s),
 );
 
-type SaleLine = { id: string; qty: unknown; deliveredQty: unknown };
+type SaleLine = { id: string; productId?: string | null; qty: unknown; deliveredQty: unknown };
 
 const notASale = (message: string) =>
   new ConflictException({ code: API_ERROR_CODES.INVOICE_VOID_SALE_NOT_A_SALE, message });
@@ -88,7 +88,7 @@ export function judgeVoidSale(
       "This sale is part-way through delivery, so it cannot be voided from the invoice.",
     );
   const shipped = lines
-    .filter((l) => isShippedLine({ deliveredQty: deliveredOf(l, rows) }))
+    .filter((l) => isShippedLine({ productId: l.productId, deliveredQty: deliveredOf(l, rows) }))
     .map((l) => l.id);
   if (!delivered && shipped.length > 0)
     throw notASale("This sale has delivered goods but its order is not delivered. Open the order.");
@@ -113,7 +113,7 @@ const readSale = async (reader: any, orderId: string) => ({
   order: await reader.order.findUnique({ where: { id: orderId } }),
   lines: (await reader.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
-    select: { id: true, qty: true, deliveredQty: true },
+    select: { id: true, productId: true, qty: true, deliveredQty: true },
   })) as SaleLine[],
   basis: await deliveredBasisByLine(reader, orderId),
 });

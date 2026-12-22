@@ -97,6 +97,31 @@ describe("one rule for a cut that needs an answer (preview == save)", () => {
   });
 });
 
+describe("W-2606: a delivered charge has nothing to come back", () => {
+  const row = [
+    { id: "r9", orderItemId: "l9", productId: null, qty: 2, unitPrice: 15, description: "Pallet" },
+  ];
+  const fee = [{ id: "l9", productId: null, qty: 2, deliveredQty: 2 }];
+  const cut = [{ id: "r9", qty: 1, unitPrice: 15, description: "Pallet" }];
+  it("taking it off sends it as kept, with no answer", () => {
+    expect(toOrderEdit(row, fee, [], new Map())).toEqual([
+      { id: "l9", action: "CANCEL", billOnly: true },
+    ]);
+    expect(shippedCutsOf(row, fee, [])).toEqual([]);
+  });
+  it("cutting it sends it as kept and is not a shipped cut", () => {
+    const [entry] = toOrderEdit(row, fee, cut, new Map());
+    expect(entry).toMatchObject({ id: "l9", qty: 1, billOnly: true });
+    expect(entry.correctDelivered).toBeUndefined();
+    expect(shippedCutsOf(row, fee, cut)).toEqual([]);
+  });
+  it("an undelivered charge is taken off with no mark", () => {
+    expect(toOrderEdit(row, [{ ...fee[0], deliveredQty: 0 }], [], new Map())).toEqual([
+      { id: "l9", action: "CANCEL" },
+    ]);
+  });
+});
+
 describe("SHIPPED_LINE_ANSWER_VALUES parity (the API never value-imports @routeflow/types)", () => {
   it("equals the DTO's answers", () => {
     const shared = fs.readFileSync(
