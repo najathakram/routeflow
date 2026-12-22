@@ -1836,7 +1836,7 @@ export default function NewInvoicePage() {
                             <p className="mt-1 text-xs text-danger">{errors.depositDueDate}</p>
                           )}
                           {depositPercent === 0 && depositDueDate && (
-                            <p id="deposit-date-unused" className="mt-1 text-xs text-navy/60">
+                            <p id="deposit-date-unused" className="mt-1 text-xs text-navy/70">
                               No deposit, so this date isn&apos;t saved.
                             </p>
                           )}

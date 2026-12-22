@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Minus, Plus } from "lucide-react";
 import { Button } from "@routeflow/ui/web";
+import { sanitizeDecimalText } from "@/components/MoneyInput";
 
 /** The server's cap on a single add-on quantity (`EnableAddonDto` @Max(10000)). */
 export const ADDON_QTY_MAX = 10_000;
@@ -50,10 +51,13 @@ export function AddonQuantityStepper({
         value={text}
         disabled={disabled}
         onChange={(e) => {
-          const digits = e.target.value.replace(/\D/g, "").slice(0, 5);
-          if (digits === "") return setText("");
+          const typed = sanitizeDecimalText(e.target.value, 0);
+          const dot = typed.endsWith(".") ? "." : "";
+          const digits = typed.replace(".", "").slice(0, 5);
+          // A leading dot reads "0.": keep it on screen and let blur bring the last value back.
+          if (digits === "" || (dot && Number(digits) === 0)) return setText(typed);
           const next = clamp(Number(digits), max);
-          setText(next === Number(digits) ? digits : String(next));
+          setText(next === Number(digits) ? digits + dot : String(next));
           onChange(next);
         }}
         onBlur={() => setText(String(value))}
