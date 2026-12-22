@@ -67,7 +67,7 @@ describe("Receivable Summary footer (UX guide B7)", () => {
     renderWithProviders(<FinanceReportsPage />);
     await screen.findByText("Open invoices (overpayments not netted)");
     expect(cellOf("Open invoices (overpayments not netted)")).toBe("$100.00");
-    expect(cellOf("Unused credit notes")).toBe("$12.50");
+    expect(cellOf("Unused credit memos")).toBe("$12.50");
     expect(cellOf("Total (owed plus unused credit)")).toBe("$112.50");
     expect(screen.queryByText("Written-off invoices")).not.toBeInTheDocument();
   });
@@ -82,7 +82,7 @@ describe("Receivable Summary footer (UX guide B7)", () => {
     await screen.findByText("Written-off invoices");
     expect(cellOf("Open invoices (overpayments not netted)")).toBe("$100.00");
     expect(cellOf("Written-off invoices")).toBe("$40.00");
-    expect(cellOf("Unused credit notes")).toBe("$12.50");
+    expect(cellOf("Unused credit memos")).toBe("$12.50");
     expect(cellOf("Total (owed plus unused credit)")).toBe("$152.50");
   });
 

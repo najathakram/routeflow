@@ -169,7 +169,7 @@ describe("credit notes kit list parity", () => {
 
   it("pages through the list", () => {
     renderList();
-    expect(screen.getByText("Showing 1–20 of 45 credit notes")).toBeInTheDocument();
+    expect(screen.getByText("Showing 1–20 of 45 credit memos")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(new URLSearchParams(window.location.search).get("page")).toBe("2");
   });
@@ -223,7 +223,7 @@ describe("credit notes kit list parity", () => {
     useCreditNotes.mockReturnValue({ data: undefined, isLoading: false, isError: true });
     renderList();
     const pin = screen.getByTestId("kit-empty-pin");
-    expect(pin).toHaveTextContent("Failed to load credit notes");
+    expect(pin).toHaveTextContent("Failed to load credit memos");
     expect(pin.className).toContain("sticky");
     expect(pin.className).toContain("left-0");
     expect(pin.className).toContain("100vw");

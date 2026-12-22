@@ -1558,7 +1558,7 @@ export const INVOICE_TAX_STATE_STALE_COPY: Record<InvoiceTaxStateStalePath, stri
   DRAFT_MANUAL:
     "This draft's tax was saved by an older version and can't be recalculated safely. Create the draft again, or contact support.",
   ISSUED:
-    "This invoice's stored tax can't be recalculated safely. Issue a credit note or contact support.",
+    "This invoice's stored tax can't be recalculated safely. Issue a credit memo or contact support.",
 };
 
 /**

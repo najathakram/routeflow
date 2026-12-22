@@ -86,7 +86,7 @@ export function resolveOfflineRequest(
     throw refuse(
       BadRequestException,
       API_ERROR_CODES.OFFLINE_CREDITS_ONLINE_ONLY,
-      "Credit notes are applied online. Remove them and apply them once the order is saved.",
+      "Credit memos are applied online. Remove them and apply them once the order is saved.",
     );
   }
   if (dto.inlineReturn) {

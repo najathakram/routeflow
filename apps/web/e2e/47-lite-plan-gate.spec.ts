@@ -33,7 +33,7 @@ const SKIP_REASON = "PLAYWRIGHT_LITE_TENANT_SLUG not set — needs a dedicated L
  *  excluded too: catalog v13 gave LITE flag.returns, so a LITE tenant keeps it. */
 const GATED_LABELS = [
   "Estimates",
-  "Credit notes",
+  "Credit memos",
   "Suppliers",
   "Supplier bills",
   "Reports",

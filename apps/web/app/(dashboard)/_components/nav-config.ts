@@ -124,7 +124,7 @@ export const OPERATOR_NAV: NavEntry[] = [
         href: "/finance/payment-requests",
         icon: DollarSign,
       },
-      { kind: "leaf", label: "Credit notes", href: "/credit-notes", icon: Receipt },
+      { kind: "leaf", label: "Credit memos", href: "/credit-notes", icon: Receipt },
     ],
   },
   // Reports and Analytics (app-wide: Revenue, Products & Inventory, Customers, Operations) share one

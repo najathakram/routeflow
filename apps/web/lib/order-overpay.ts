@@ -64,7 +64,7 @@ export function parseOrderEditBelowCredit(err: unknown): BelowCredit | null {
     const who = str(d.productName) ?? "This item";
     return {
       href,
-      copy: `${who}'s unit can't change: ${cn ? "the credit note" : "the return"} already covers it.`,
+      copy: `${who}'s unit can't change: ${cn ? "the credit memo" : "the return"} already covers it.`,
     };
   }
   const low =
@@ -75,10 +75,10 @@ export function parseOrderEditBelowCredit(err: unknown): BelowCredit | null {
           ? "be removed" // no heirs: the line was deleted, not swapped
           : "change product"
         : `go below ${qty ?? "that"}`;
-  const what = cn ? "the credit note" : "the return";
+  const what = cn ? "the credit memo" : "the return";
   const name = str(d.productName) ?? "This item";
   const exit = `Change it back, or ${cn ? "void" : "cancel"} ${what} first.`;
   return { href, copy: `${name} can't ${low}: ${what} already covers it. ${exit}` };
 }
 const ORDER_BELOW_CREDIT_UNCITED_COPY =
-  "A credit note on this invoice isn't tied to a line, so its amounts can't be lowered. Fix or void the credit note first.";
+  "A credit memo on this invoice isn't tied to a line, so its amounts can't be lowered. Fix or void the credit memo first.";

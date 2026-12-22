@@ -286,7 +286,7 @@ describe("buildPriceAdjustmentUpdates: a pack-less legacy split is never re-pric
     });
   /** N1: the remedy depends on the invoice. A DRAFT can be edited; an issued invoice needs a credit note or a reissue. */
   const DRAFT_REMEDY = "Re-enter this line's quantity and price.";
-  const ISSUED_REMEDY = "Issue a credit note, or void and reissue the invoice.";
+  const ISSUED_REMEDY = "Issue a credit memo, or void and reissue the invoice.";
 
   it.each([
     ["DRAFT", DRAFT_REMEDY, ISSUED_REMEDY],
@@ -639,7 +639,7 @@ describe("InvoicesService.applyPriceAdjustment: stored rows and totals after rea
       subtotal,
       ...over,
     });
-  const ISSUED_REMEDY = "Issue a credit note, or void and reissue the invoice.";
+  const ISSUED_REMEDY = "Issue a credit memo, or void and reissue the invoice.";
   const DRAFT_REMEDY = "Re-enter this line's quantity and price.";
   /** A deep copy of a stored line, to prove an untouched row is byte-identical afterwards. */
   const snapshotOf = (invId: string, itemId: string) =>

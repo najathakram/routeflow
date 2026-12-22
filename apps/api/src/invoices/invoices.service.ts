@@ -3496,7 +3496,7 @@ export class InvoicesService {
     // canonical billing source and a second copy would double-bill the customer.
     if (inv.orderId !== null) {
       throw new BadRequestException(
-        "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit note instead.",
+        "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit memo instead.",
       );
     }
     unitAware.assertNoUnitAwareLines(inv.items, "duplicated"); // the copy drops the unit
@@ -4032,7 +4032,7 @@ export class InvoicesService {
       invoice.status === InvoiceStatus.VOID
     ) {
       throw new BadRequestException(
-        `Cannot adjust prices on a ${invoice.status} invoice. Issue a credit note instead.`,
+        `Cannot adjust prices on a ${invoice.status} invoice. Issue a credit memo instead.`,
       );
     }
     // units_v1: a bulk price is keyed by productId (a Case price would land on pack lines). The
@@ -4044,7 +4044,7 @@ export class InvoicesService {
     const nsfIds = new Set(invoice.items.filter((li) => isNsfLine(li)).map((li) => li.id));
     if (dto.items.some((i) => nsfIds.has(i.itemId))) {
       throw new BadRequestException(
-        "The NSF fee line can't be re-priced. Void the bounce or issue a credit note instead.",
+        "The NSF fee line can't be re-priced. Void the bounce or issue a credit memo instead.",
       );
     }
 

@@ -281,9 +281,9 @@ export function cutsOf(
 export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, string> = {
   ORDER_LINKED: "This invoice comes from an order. Change the order and the invoice updates.",
   PART_OF_ORDER:
-    "This invoice covers only part of its order, so changing the order won't update it. Void it and make a new one, or add a credit note.",
+    "This invoice covers only part of its order, so changing the order won't update it. Void it and make a new one, or add a credit memo.",
   ORDER_REOPENED_AFTER_PAYMENT:
-    "This order was reopened after this invoice was paid, so changing the order won't update it. Deliver the order again, or add a credit note.",
+    "This order was reopened after this invoice was paid, so changing the order won't update it. Deliver the order again, or add a credit memo.",
   NOT_ADMIN: "Only an admin can change an invoice that was already sent.",
   PAYING_CASH:
     "This customer has a cash payment waiting for your approval. Approve or reject it, then you can edit.",
@@ -291,15 +291,15 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
     "Your customer has an online payment open. You can edit once they pay, cancel it, or the link expires.",
   PENDING_PAYMENT:
     "A payment on this invoice is waiting to be confirmed. Confirm or remove it first, then edit.",
-  PAID: "This invoice already has a payment, so it can't be changed yet. Make a credit note instead.",
-  CREDIT: "This invoice has a credit note or a return against it, so it can't be changed yet.",
+  PAID: "This invoice already has a payment, so it can't be changed yet. Make a credit memo instead.",
+  CREDIT: "This invoice has a credit memo or a return against it, so it can't be changed yet.",
   VOID: "This invoice is void. Restore it first, then edit it.",
   WRITTEN_OFF: "This invoice was written off, so it can't be changed.",
   FILED: "This invoice sits in a tax month that was already filed.",
   ISSUE_DATE: "The invoice date can't be changed on a sent invoice yet.",
   DEPOSIT:
-    "The deposit terms stay as sent. Make a credit note or a new invoice to change what is owed.",
-  ZERO_TOTAL: "A sent invoice can't go to zero. Void it or add a credit note.",
+    "The deposit terms stay as sent. Make a credit memo or a new invoice to change what is owed.",
+  ZERO_TOTAL: "A sent invoice can't go to zero. Void it or add a credit memo.",
   UNIT_LINE: "A sent invoice with a line sold by a unit can't change its lines yet.",
   TOTAL_NOT_FROM_LINES: "This invoice's total is not what its lines add up to.",
 };

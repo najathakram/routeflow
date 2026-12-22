@@ -8,7 +8,7 @@ import { creditLimitSentence } from "./credit-limit-copy";
 export const INVOICE_EDIT_REFUSAL_COPY: Record<InvoiceEditBlockReason, string> = {
   ORDER_LINKED: "This invoice comes from an order. Change the order and the invoice updates.",
   PART_OF_ORDER:
-    "This invoice covers only part of its order. Void it and make a new one, or add a credit note.",
+    "This invoice covers only part of its order. Void it and make a new one, or add a credit memo.",
   ORDER_REOPENED_AFTER_PAYMENT:
     "This order was reopened after it was paid. Deliver it again, or give credit.",
   NOT_ADMIN: "Only an admin can change an invoice that was already sent.",
@@ -16,15 +16,15 @@ export const INVOICE_EDIT_REFUSAL_COPY: Record<InvoiceEditBlockReason, string> =
   PAYING_ONLINE:
     "The customer has an online payment open. You can edit once they pay, it's cancelled, or it expires.",
   PENDING_PAYMENT: "A payment is waiting to be confirmed. Confirm or remove it first, then edit.",
-  PAID: "This invoice has a payment, so it can't be changed yet. Add a credit note instead.",
+  PAID: "This invoice has a payment, so it can't be changed yet. Add a credit memo instead.",
   CREDIT: "A credit memo or return covers part of this invoice, so that part can't change.",
   VOID: "This invoice is void. Restore it first, then edit it.",
   WRITTEN_OFF: "This invoice was written off, so it can't be changed.",
   FILED: "This invoice is in a tax month that was already filed.",
   ISSUE_DATE: "The invoice date can't change on a sent invoice.",
   DEPOSIT:
-    "The deposit terms stay as sent. Add a credit note or a new invoice to change what is owed.",
-  ZERO_TOTAL: "A sent invoice can't go to zero. Void it or add a credit note.",
+    "The deposit terms stay as sent. Add a credit memo or a new invoice to change what is owed.",
+  ZERO_TOTAL: "A sent invoice can't go to zero. Void it or add a credit memo.",
   UNIT_LINE: "A sent invoice with a line sold by a unit can't change its lines yet.",
   TOTAL_NOT_FROM_LINES: "This invoice's total is not what its lines add up to.",
 };

@@ -496,7 +496,7 @@ export async function assertNoCutBelowCredit(
       : null; // none when only a return took from the line
     throw new ConflictException({
       code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
-      message: "This change cuts an invoice line below what a credit note or return already took.",
+      message: "This change cuts an invoice line below what a credit memo or return already took.",
       invoiceId: inv.id,
       uncited: !line, // a credit note citing no line: no cut of this invoice passes
       ...(line && {

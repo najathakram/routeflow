@@ -132,16 +132,16 @@ export const AUDIT_EVENT_REGISTRY = {
   ]),
   // Credit notes: the adopted rows keep SA-442's stored words.
   ...area("CREDIT", "CreditNote", FINANCE, [
-    ["credit-note.created", "optional", "Credit note created"],
-    ["credit-note.applied", "optional", "Credit note applied"],
-    ["credit-note.unapplied", "optional", "Credit note taken off an invoice"],
-    ["credit-note.cancelled", "optional", "Credit note cancelled"],
-    ["credit-note.capped", "none", "Credit note reduced to what was used"], // W-1504 PR-3b: invoice void, used note
+    ["credit-note.created", "optional", "Credit memo created"],
+    ["credit-note.applied", "optional", "Credit memo applied"],
+    ["credit-note.unapplied", "optional", "Credit memo taken off an invoice"],
+    ["credit-note.cancelled", "optional", "Credit memo cancelled"],
+    ["credit-note.capped", "none", "Credit memo reduced to what was used"], // W-1504 PR-3b: invoice void, used note
     // optional here: both credit-notes.controller void routes call assertReasonGiven; the cascade void with an invoice does not
-    ["credit-note.voided", "optional", "Credit note voided", { action: "VOIDED" }],
-    ["credit-note.edited", "none", "Credit note edited", { action: "EDITED" }],
-    ["credit-note.reissued", "optional", "Credit note reissued", { action: "REISSUED" }],
-    ["credit-note.superseded", "none", "Credit note replaced", { action: "SUPERSEDED" }],
+    ["credit-note.voided", "optional", "Credit memo voided", { action: "VOIDED" }],
+    ["credit-note.edited", "none", "Credit memo edited", { action: "EDITED" }],
+    ["credit-note.reissued", "optional", "Credit memo reissued", { action: "REISSUED" }],
+    ["credit-note.superseded", "none", "Credit memo replaced", { action: "SUPERSEDED" }],
   ]),
   // Customer credit (advance payments), SA-1549's entity type.
   ...area("CREDIT", "advance", FINANCE, [

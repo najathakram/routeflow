@@ -62,7 +62,7 @@ const STATUS_CHIPS: { value: string; label: string }[] = [
 // `GET /credit-notes` orders by date only, so no column declares a sort key (K11): no header
 // offers an order the server will not perform.
 export const CREDIT_NOTE_KIT_COLUMNS: readonly ListKitColumn[] = [
-  { id: "number", label: "Credit note", hideable: false },
+  { id: "number", label: "Credit memo", hideable: false },
   { id: "customer", label: "Customer", hideable: true },
   { id: "source", label: "Source", hideable: true },
   { id: "amount", label: "Amount", hideable: true },
@@ -87,7 +87,7 @@ export default function CreditNotesKitList({
   const router = useRouter();
   const { setTitle } = usePageTitle();
   React.useEffect(() => {
-    setTitle("Credit notes");
+    setTitle("Credit memos");
   }, [setTitle]);
 
   const store = useServerColumnStore("creditNotes");
@@ -141,7 +141,7 @@ export default function CreditNotesKitList({
     () => [
       {
         id: "number",
-        header: "Credit note",
+        header: "Credit memo",
         cell: ({ row }) => (
           <span className="font-mono text-xs font-semibold">{row.original.creditNoteNumber}</span>
         ),
@@ -202,8 +202,8 @@ export default function CreditNotesKitList({
         cell: ({ row }) => (
           <button
             type="button"
-            title="View credit note"
-            aria-label={`View credit note ${row.original.creditNoteNumber}`}
+            title="View credit memo"
+            aria-label={`View credit memo ${row.original.creditNoteNumber}`}
             onClick={(e) => {
               e.stopPropagation();
               router.push(`/credit-notes/${row.original.id}`);
@@ -301,12 +301,12 @@ export default function CreditNotesKitList({
     </div>
   );
   const emptyBody = isError ? (
-    <span className="text-sm text-danger">Failed to load credit notes. Please try again.</span>
+    <span className="text-sm text-danger">Failed to load credit memos. Please try again.</span>
   ) : hasActiveFilters ? (
     <EmptyState
       variant="invoices"
-      title="No matching credit notes"
-      description="No credit notes match your current search and filters."
+      title="No matching credit memos"
+      description="No credit memos match your current search and filters."
       action={
         <Button variant="secondary" size="sm" onClick={clearFilters}>
           Clear filters
@@ -316,8 +316,8 @@ export default function CreditNotesKitList({
   ) : (
     <EmptyState
       variant="invoices"
-      title="No credit notes yet"
-      description="Issue a credit note to refund or adjust a customer's balance."
+      title="No credit memos yet"
+      description="Issue a credit memo to refund or adjust a customer's balance."
       action={
         canCreate ? (
           <WriteButton size="sm" onClick={() => setIsCreateOpen(true)}>
@@ -335,7 +335,7 @@ export default function CreditNotesKitList({
         header={
           <>
             <PageHeader
-              title="Credit notes"
+              title="Credit memos"
               subtitle="Issued from returns, disputes and manual adjustments, applied against invoices automatically."
               action={
                 canCreate ? (
@@ -414,7 +414,7 @@ export default function CreditNotesKitList({
               limit={limit}
               total={meta.total}
               totalPages={meta.totalPages}
-              noun="credit notes"
+              noun="credit memos"
               limits={PAGE_SIZES}
               onLimitChange={setLimit}
             />

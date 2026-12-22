@@ -218,7 +218,7 @@ export async function assertSalesNotLockedForEdit(
     code: API_ERROR_CODES.FILED_PERIOD_LOCKED,
     message:
       `This change would move money in the ${hit.filing.periodKey} period, which is filed and locked. ` +
-      `Record a return or a credit note instead (it books into the current period).`,
+      `Record a return or a credit memo instead (it books into the current period).`,
     filingId: hit.filing.id,
     periodKey: hit.filing.periodKey,
   });

@@ -73,7 +73,7 @@ export const LINE_LOCKED_COPY: Record<Exclude<LineLockedReason, "ROLE" | "STATUS
   RETURN_REMAINDER:
     "Part of {item} was never delivered and part was returned, so its quantity can't be lowered here. Mark the order delivered again, then record a return.",
   RETURN_PRICE:
-    "{item} was returned at the old price. To change the price, issue a credit note for the difference.",
+    "{item} was returned at the old price. To change the price, issue a credit memo for the difference.",
   SPLIT_BILL:
     "Part of this order is billed on another invoice. Mark the order delivered again, then record a return or add a new order.",
   WRITTEN_OFF:
