@@ -8,6 +8,7 @@ import type { InvoicesService } from "../invoices/invoices.service";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { basisFromRows, evidenceOrigin, isEvidenceRow } from "../invoices/delivered-basis-by-line";
 import { assertOrderEditNotLocked } from "../regulated/filing-lock";
+import { editCopyFor } from "../invoices/invoice-order-match";
 import { assertNoWrittenOffInvoice } from "./edit-overpay-judge";
 import { newExcessMoves, type ExcessMoves } from "../invoices/excess-to-credit";
 import { settleRestatedMoneyInTx, type RestatedMoneyDeps } from "../invoices/restated-money";
@@ -400,7 +401,11 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       const needReview = (why: string) =>
         new ConflictException({
           code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
-          message: fill(UNPROJECTED_CUTTING_MESSAGE, { invoiceNumber: live[0].invoiceNumber }),
+          // W-2667: a buyer or driver gets their own sentence; "added on the invoice" isn't the only cause
+          message:
+            i.user?.role === UserRole.CUSTOMER || i.user?.role === UserRole.DRIVER
+              ? editCopyFor(i.user.role)
+              : fill(UNPROJECTED_CUTTING_MESSAGE, { invoiceNumber: live[0].invoiceNumber }),
           ...(i.correction ? { why } : {}), // W-1726 PR1b: the runner reads the reason
         });
       const sale = i.sale // IF-1S PR 3: the stock lines are this attempt's SALE rows (every writer holds the Order lock)

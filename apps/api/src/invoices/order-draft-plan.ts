@@ -3,7 +3,7 @@ import { isTerminalOrderStatus } from "../common/terminal-order-statuses";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { isSoleBillingDraftIn } from "./invoice-partition";
 import { handFeeIds } from "./resync-plan";
-import { followingPlan, splitDraftPairs, type SplitReconcileDeps } from "./split-draft-reconcile";
+import { splitDraftPairs, type SplitReconcileDeps } from "./split-draft-reconcile";
 
 /**
  * Which one invoice the pre-delivery reconcile rebuilds when there is no split: the open draft, else a sole issued
@@ -50,11 +50,9 @@ export async function planOrderDraft(
   deps: SplitReconcileDeps & { findOpenOrderDraft(orderId: string, tx: any): Promise<any> },
   orderId: string,
   db: any,
-  fullyBilled = false, // W-2667: the writer got `shortDraftIsPartial: false`, so hand-split drafts follow
 ): Promise<Array<{ invoiceId: string; projectedTotal: number }>> {
   let plan: { order: any; pairs: Array<{ draft: any; lines: any[] }> } | null =
     await splitDraftPairs(deps, orderId, db);
-  if (!plan && fullyBilled) plan = await followingPlan(deps, orderId, db);
   if (!plan) {
     const target = await soleDraftTarget(db, orderId, await deps.findOpenOrderDraft(orderId, db));
     if (!target || target.partial) return []; // nothing is rebuilt

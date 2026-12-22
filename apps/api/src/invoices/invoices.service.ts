@@ -1401,7 +1401,7 @@ export class InvoicesService {
   async projectEditedInvoiceTotals(
     tx: any,
     orderId: string,
-    scope: { resync: boolean; partials: boolean; draft?: boolean | "fullyBilled" }, // draft: the pre-delivery reconcile (W-2635)
+    scope: { resync: boolean; partials: boolean; draft?: boolean }, // draft: the pre-delivery reconcile (W-2635)
   ): Promise<Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }>> {
     if (scope.draft)
       return planOrderDraft(
@@ -1411,7 +1411,6 @@ export class InvoicesService {
         },
         orderId,
         tx,
-        scope.draft === "fullyBilled",
       );
     const out: Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }> = [];
     let rebuilt = false; // the re-sync will restate the invoices: the partial follow does not run (the writer's rule)

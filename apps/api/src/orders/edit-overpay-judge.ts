@@ -402,12 +402,6 @@ async function judgeTail(
     edit.sale === true ||
     edit.hasCorrectEntry === true ||
     (billedBefore && (await partDraftsFollow(tx, orderId))); // W-2667: the floors see the drafts' rebuild
-  // W-2667: with the switch on every invoice is restated, and the writer relinks exact pairs first
-  // (resyncOrderInvoicesForEdit). Relink here too, under the same locks, or the judges plan nothing.
-  if (edit.invoiceLed && !edit.postDeliveryEdit) {
-    await withOrderBillingLock(tx, deps.tenantId, orderId);
-    await relinkExactPairs(tx, orderId);
-  }
   const projected = await assertEditCannotOverpay(deps, tx, orderId, {
     resync, // the in-place re-sync will restate the invoices
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the
@@ -437,12 +431,16 @@ async function judgeTail(
     plan:
       resync || (edit.postDeliveryEdit && !edit.invoiceLed)
         ? undefined
-        : () =>
-            deps.invoices.projectEditedInvoiceTotals(tx, orderId, {
+        : async () => {
+            // W-2667: the restate relinks exact pairs first, so the plan must too. Only here: the floor has read its
+            // rows by now (they still match by product), and holds the billing lock.
+            if (edit.invoiceLed) await relinkExactPairs(tx, orderId);
+            return deps.invoices.projectEditedInvoiceTotals(tx, orderId, {
               resync: !!edit.invoiceLed,
               partials: false,
               draft: !edit.invoiceLed,
-            }),
+            });
+          },
     postDelivery: edit.postDeliveryEdit,
     locked: resync || staffEdit, // the overpay judge already holds the billing lock
     // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)

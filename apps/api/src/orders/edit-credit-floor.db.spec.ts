@@ -25,6 +25,7 @@ jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 
+import { partDraftsFollow } from "../invoices/split-draft-reconcile";
 import { Logger } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import { MovementType } from "@prisma/client";
@@ -1782,10 +1783,7 @@ describeDb(
           );
         const before = await stored();
         const planned: Record<string, number> = {};
-        const ask = async (
-          db: any,
-          scope: { resync: boolean; draft?: boolean | "fullyBilled" },
-        ) => {
+        const ask = async (db: any, scope: { resync: boolean; draft?: boolean }) => {
           for (const p of await invoicesService.projectEditedInvoiceTotals(db, s.order.id, {
             partials: false,
             ...scope,
@@ -1799,8 +1797,11 @@ describeDb(
         ];
         const spies = [
           jest.spyOn(svc, "reconcileOrderDraftInvoice").mockImplementation((async (...a: any[]) => {
-            const draft = a[1].shortDraftIsPartial === false ? "fullyBilled" : true; // the writer's flag
-            await ask(a[1].tx ?? prisma.forTenant(), { resync: false, draft });
+            const db = a[1].tx ?? prisma.forTenant();
+            // the judge's own route (W-2667): a fully billed order whose part drafts follow asks as a resync
+            const follows =
+              a[1].shortDraftIsPartial === false && (await partDraftsFollow(db, a[0]));
+            await ask(db, follows ? { resync: true } : { resync: false, draft: true });
             return draftWriter(...a);
           }) as any),
           jest.spyOn(svc, "resyncOrderInvoicesForEdit").mockImplementation((async (...a: any[]) => {
@@ -1867,34 +1868,148 @@ describeDb(
       120_000,
     );
 
+    /** W-2667: switch on, before delivery, a whole list re-creates the lines: what the save then stores. */
+    const newProduct = async (s: Seeded) =>
+      (
+        await prisma.product.create({
+          data: {
+            name: `C ${s.slug}`,
+            unit: "ea",
+            pricePerUnit: 10,
+            currentStock: 100,
+            tenantId: s.tenantId,
+          },
+        })
+      ).id;
+    const listOf = (s: Seeded, c?: { id: string; qty: number }) => [
+      { productId: s.pA.id, qty: 10 },
+      { productId: s.pB.id, qty: 10 },
+      ...(c ? [{ productId: c.id, qty: c.qty }] : []),
+    ];
+    const switchedOn = async (credit: "line" | "uncited" | "return", memo?: number) => {
+      const s = await seed({
+        order: "CONFIRMED",
+        invoice: "DRAFT",
+        credit,
+        ...(memo ? { cn: { qty: 4, amount: memo } } : {}),
+      });
+      if (memo) await creditIs(s, memo);
+      invoiceSwitch = "on";
+      return s;
+    };
+    const fullSave = (s: Seeded, items: object[], more: object = {}, opts?: object) =>
+      outcome(
+        tenantCtx.run(s.tenantId, () =>
+          orders.updateOrderItems(
+            s.order.id,
+            { replaceAll: true, items, ...more },
+            s.principal,
+            opts,
+          ),
+        ),
+      );
+    const total = async (s: Seeded) => Number((await invoiceRow(s.invoice.id)).total);
+
     it.each([
-      [0, "full", "saves 205.00", 205],
-      [30, "full", "is refused", 220],
-      [30, "one-line", "is refused", 220],
-      [210, "full", "is refused", 220],
+      ["uncited", 30, 2],
+      ["uncited", 30, 0],
+      ["line", 40, 5],
+      ["line", 40, 0],
+      ["return", undefined, 5],
+      ["return", undefined, 0],
     ] as const)(
-      "W-2667 switch on: fee 20 to 5 beside an untied %s memo, %s list, %s",
-      async (memo, list, _outcome, total) => {
-        const credit = memo ? "uncited" : "none";
-        const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", credit });
-        if (memo) await creditIs(s, memo);
+      "W-2667 switch on, full list: a %s credit (%s) with nothing lowered and %s of a new product saves",
+      async (credit, memo, qty) => {
+        const s = await switchedOn(credit, memo);
+        const c = qty ? { id: await newProduct(s), qty } : undefined;
+        expect(await fullSave(s, listOf(s, c))).toBe("resolved");
+        expect(await total(s)).toBe(200 + 10 * qty);
+      },
+      120_000,
+    );
+
+    it("W-2667 switch on, full list: a taxed order beside a line memo saves an added product", async () => {
+      const s = await switchedOn("line");
+      taxSetting = "10";
+      await prisma.order.update({ where: { id: s.order.id }, data: { tax: 20, total: 220 } });
+      await prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { taxAmount: 20, total: 220 },
+      });
+      const c = { id: await newProduct(s), qty: 5 };
+      expect(await fullSave(s, listOf(s, c))).toBe("resolved");
+      expect(await total(s)).toBe(275);
+    }, 120_000);
+
+    it.each(["CUSTOMER", "DRIVER", "staff new-order fold"] as const)(
+      "W-2667 switch on, full list beside a line memo: %s adds a product",
+      async (door) => {
+        const s = await switchedOn("line");
+        const c = { id: await newProduct(s), qty: 5 };
+        if (door === "CUSTOMER")
+          await prisma.order.update({ where: { id: s.order.id }, data: { status: "PENDING" } });
+        const got =
+          door === "staff new-order fold"
+            ? await fullSave(s, listOf(s, c), {}, { isCreateMerge: true })
+            : await wholeList(s, await as(s, door), [
+                [s.pA.id, 10],
+                [s.pB.id, 10],
+                [c.id, 5],
+              ]);
+        expect(got).toBe("resolved");
+        expect(await total(s)).toBe(250);
+      },
+      120_000,
+    );
+
+    // the fee is the only figure that falls, so the same list with the fee untouched saves
+    it.each([
+      [30, 5, 220],
+      [30, 20, 220],
+      [210, 5, 220],
+      [210, 20, 220],
+      [0, 5, 205],
+    ])(
+      "W-2667 switch on, full list beside an untied %s memo, fee 20 to %s: the invoice reads %s",
+      async (memo, fee, stored) => {
+        const s = memo
+          ? await switchedOn("uncited", memo)
+          : await seed({ order: "CONFIRMED", invoice: "DRAFT", credit: "none" });
         invoiceSwitch = "on";
         await money(s, { shippingFee: 20, total: 220 });
-        const items = [
-          { productId: s.pA.id, qty: 10 },
-          { productId: s.pB.id, qty: 10 },
-        ];
-        const got = await saveOrder(s, {
-          ...(list === "full" ? { replaceAll: true, items } : {}),
-          shippingFee: 5,
-        });
-        if (total === 205) expect(got).toBe("resolved");
-        else
+        const got = await fullSave(s, listOf(s), { shippingFee: fee });
+        if (memo && fee === 5)
           expect(got).toMatchObject({
             status: 409,
             body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT },
           });
-        expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(total);
+        else expect(got).toBe("resolved");
+        expect(await total(s)).toBe(stored);
+      },
+      120_000,
+    );
+
+    // the overpay answer on a part-paid deposit mirror, a full list cutting the fee
+    it.each([
+      [110, "uncited", "full"],
+      [110, "none", "full"],
+      [215, "none", "full"],
+      [215, "none", "one-line"],
+    ] as const)(
+      "W-2667 probe: switch on, deposit draft paid %s, credit %s, %s list, fee 20 to 5",
+      async (paid, credit, list) => {
+        const s = await seed({ order: "CONFIRMED", deposit: 50, invoice: "DRAFT", credit });
+        invoiceSwitch = "on";
+        await money(s, { shippingFee: 20, total: 220 });
+        await prisma.invoice.update({ where: { id: s.invoice.id }, data: { status: "PARTIAL" } });
+        await prisma.invoicePayment.create({
+          data: { tenantId: s.tenantId, invoiceId: s.invoice.id, amount: paid, method: "CASH" },
+        });
+        const got =
+          list === "full"
+            ? await fullSave(s, listOf(s), { shippingFee: 5 })
+            : await saveOrder(s, { shippingFee: 5 });
+        console.log("deposit", paid, credit, list, JSON.stringify(got), await total(s));
       },
       120_000,
     );
