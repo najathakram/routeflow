@@ -1,4 +1,4 @@
-import { API_ERROR_CODES } from "@routeflow/types";
+import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
 import type { Invoice, UpdateInvoiceItem } from "@/lib/api/invoices";
 import { isServerWordedEditRefusal } from "@/lib/issued-edit-local-refusal";
 import { isInvoiceStale } from "@/lib/invoice-stale";
@@ -47,6 +47,36 @@ export function headerOnlyBody(dto: {
     dueDate,
     paymentTermsLabel,
   };
+}
+
+/** What a refused line edit of a pending mirror gets, however the server says it; other codes are the review's. */
+export type MirrorStop = "stale" | "empties" | "ownInvoice";
+const STOPS: Record<string, MirrorStop> = {
+  [API_ERROR_CODES.ORDER_REVISION_STALE]: "stale",
+  [API_ERROR_CODES.ORDER_CHANGED_DURING_EDIT]: "stale",
+  [API_ERROR_CODES.INVOICE_STALE]: "stale",
+  [API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE]: "empties",
+  [API_ERROR_CODES.INVOICE_LINE_NEEDS_OWN_INVOICE]: "ownInvoice",
+};
+export const OWN_INVOICE_WORDS =
+  "A product you added needs a separate invoice. Take it off here, then add it on a new invoice.";
+
+/** The dry run answers 200 with `wouldRefuse`; no sale edit at all means the order was delivered meanwhile. */
+export function mirrorStopOfAnswer(p: InvoiceEditPreview): MirrorStop | null {
+  if (!p.saleEdit) return "stale";
+  return STOPS[p.saleEdit.byAnswer.CAME_BACK.wouldRefuse ?? p.wouldRefuse ?? ""] ?? null;
+}
+
+type Failed = { response?: { status?: number; data?: { code?: string } } } | null;
+
+/** The same for a thrown refusal. */
+export const mirrorStopOfError = (err: unknown): MirrorStop | null =>
+  STOPS[(err as Failed)?.response?.data?.code ?? ""] ?? null;
+
+/** A 400 with no code says nothing: a delivered order's unit line answers one, so read the invoice again. */
+export function isBare400(err: unknown): boolean {
+  const res = (err as Failed)?.response;
+  return res?.status === 400 && !res.data?.code;
 }
 
 /** The server's own sentence, for the refusals written for people (they name the line). Any other code: null. */
