@@ -198,6 +198,7 @@ import { currentTaxRate } from "../common/tax-rate";
 import { NotificationsService } from "../notifications/notifications.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { dueStamp } from "../invoices/invoice-due-dates";
+import { assertSaleLinesNotReturnedCheck } from "../invoices/nsf-line-tax-guard";
 import { sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
@@ -1444,10 +1445,9 @@ export class OrdersService implements OnApplicationBootstrap {
    * existing open order.
    */
   async createSale(dto: CreateSaleDto, user: JwtPayload, sale: SaleOptions = {}) {
-    // #2493: refuse a due date that names no real day (the DTO's @IsDateString passes
-    // `2026-02-31`) BEFORE the order is created and stock decremented; the invoice step would
-    // otherwise 400 and leave a DELIVERED order with no invoice.
+    // #2493: refuse an unreal due date (`2026-02-31`) before the order and its stock, not after a DELIVERED order.
     dueStamp(dto.dueDate, "dueDate");
+    assertSaleLinesNotReturnedCheck(dto.items); // W-2606: before any read or write
     // Row 735b: the picker's "today" is the tenant's day. The zone is read only when the picker sent a day.
     const saleZone =
       dto.deliveredOn != null || dto.orderDate != null
@@ -1503,8 +1503,7 @@ export class OrdersService implements OnApplicationBootstrap {
     //    OrderItem.invoicedQty (so a later delivery of a not-yet-delivered sale won't
     //    create a second invoice; on a replay it returns the existing invoices instead).
     // W4: may return >1 sibling invoice for a mixed regulated order (standard + category).
-    // Thread the operator's due date / terms / reference / subject through so the invoice matches the "New sale" screen,
-    // not the tenant default (client-blocking bug: label said one term, math used another).
+    // The operator's due date / terms / reference / subject win over the tenant default (label and math once disagreed).
     const invoices = await keepOrderOnInvoiceFailure(
       order.id,
       this.invoicesService.createInvoiceFromOrder(order.id, undefined, {
@@ -1515,6 +1514,7 @@ export class OrdersService implements OnApplicationBootstrap {
         subject: dto.subject,
         invoiceNotes: sale.invoiceNotes,
         plainTerms: sale.plainTerms,
+        keepDraft: sale.invoiceFirstDraft,
       }),
     );
 
@@ -2222,10 +2222,6 @@ export class OrdersService implements OnApplicationBootstrap {
         let lineIdentity: "stable" | "recreated" = "stable"; // B1050: deleteMany + re-create flips it
         let markerCarry: Map<string, number> | undefined; // SA-716 M2: the create-merge fold only
         const heldItems = await tx.orderItem.findMany(heldLinesOf(orderId)); // B709: the LOCKED lines
-        // SA-1149 F1: the ONE booked-floor rule, read once. The per-line floor and the stock settle see the same d (a legacy
-        // {q12, d0} on a DELIVERED non-route order reads as {q12, d12}).
-        const heldFloored = await heldAtBookedFloor(tx, orderId, heldItems);
-        const flooredDelivered = new Map(heldFloored.map((h) => [h.id, h.deliveredQty]));
         const authorOf = authorship.editedLineAuthors(heldItems, dto.items ?? [], user); // SA ruling #3418
         restrictionPlan?.assertHeld(heldItems);
         await assertNoMirrorAppearedUnderLock(tx, orderId, judgeEdit, order.status); // DRAFT edit vs a concurrent bill
@@ -2235,6 +2231,10 @@ export class OrdersService implements OnApplicationBootstrap {
         // to note / reason / rename so the write loop never reprices a delivered line (a CORRECT line's real change passes).
         const modes = await dl.assertLocked(tx, heldItems);
         dto.items = dl.reduce(modes, heldItems, dto.items) as typeof dto.items;
+        // SA-1149 F1: the ONE booked-floor rule, read once. The per-line floor and the stock settle see the same d (a legacy
+        // {q12, d0} on a DELIVERED non-route order reads as {q12, d12}).
+        const heldFloored = await heldAtBookedFloor(tx, orderId, heldItems);
+        const flooredDelivered = new Map(heldFloored.map((h) => [h.id, h.deliveredQty]));
         // B1607: an edit the in-place re-sync will restate (post-delivery, not partly invoiced: the same two facts
         // `judgeEditTail` reads) never reaches a WRITTEN_OFF invoice. Refused here, under the Order lock, before any write.
         if (postDeliveryEdit && !shouldSkipInPlaceResync(heldItems))

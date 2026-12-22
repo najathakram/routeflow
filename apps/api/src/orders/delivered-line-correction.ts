@@ -39,6 +39,7 @@ import {
   type DeliveredLockEntry,
   type DeliveredLockLine,
 } from "./delivered-line-lock";
+import { stampAddedCharges } from "./delivered-stamp";
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
 import { backToPending, restateMirrorInTx } from "../invoices/correction/mirror-door";
 import { saleHasSiblings } from "../invoices/correction/sale-invoice-links";
@@ -71,6 +72,7 @@ import {
 } from "../invoices/assert-part-keeps-a-line";
 import { bookedPieces } from "./order-stock";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
+import { heldWithCounts } from "./old-delivered-count";
 import { correctedDeliveredFor, heldDeliveredFor } from "./corrected-delivered";
 import { endCorrection, voidDraftInTx, type CorrectionInput } from "./correction-void-draft";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
@@ -156,6 +158,7 @@ export interface DeliveredLineEdit {
     routedByHeldLines: boolean;
     hasCorrectEntry: boolean;
     sale: boolean;
+    invoiceLed: boolean;
     markRestated: () => void;
     /** W-1900: this attempt's collector of excess-to-credit moves (see `judgeTail`). */
     excessToCredit: ExcessMoves;
@@ -198,6 +201,7 @@ export type CorrectionHeldLine = DeliveredLockLine & {
   unitsPerBox?: unknown;
   unitPrice?: unknown;
   productId?: string | null;
+  countFromInvoice?: true; // W-2598
 };
 
 /**
@@ -253,12 +257,13 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let inLockClass = inCorrectionLockClass(classInput); // widened by `assertPre` from the decider's answers
   // IF-1S PR 2 / W-2574: the switch, read once per request (the facts and the engine share the answer).
   let invoiceLedRead: Promise<boolean> | undefined;
+  let ledOn = false; // the read's answer, for the sync `judgeFlags`
   const ledRead = (): Promise<boolean> =>
     (invoiceLedRead ??= readInvoiceLed(
       i.deps,
       i.prisma as typeof i.prisma & Parameters<typeof readInvoiceLed>[1],
       tenantId,
-    ));
+    ).then((on) => (ledOn = on)));
   const ledByFacts = (modes: DeliveredModes) => factsOfModes(modes)?.invoiceLed ?? false;
   /** IF-1S PR 2 (R-680 N3): a DELIVERED line with no delivered figure is refused on an invoice-led sale. */
   const assertFigures = async (
@@ -269,6 +274,10 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     if (touchesFigurelessLine(status, held, i.dto.items) && (await ledRead()))
       assertDeliveredFiguresKnown(status, held, i.dto.items);
   };
+  /** W-2598: an old line with no delivered count is judged and settled at the billed quantity (the one rule's own file). */
+  const countsOf = (db: any, held: DeliveredModeInput["held"], status: string) =>
+    heldWithCounts(db, { id: i.order.id, status }, held, ledRead);
+  let untouchedOld: Array<{ id: string; deliveredQty?: unknown }> = []; // from the invoice; this save changes no quantity of it
   let returnsLockTaken = false;
   const changedDuringEdit = () =>
     new ConflictException({
@@ -299,7 +308,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     async assertPre() {
       assertDeliveredToShape(i.dto.items);
       assertBillOnlyShape(i.dto.items);
-      const held = i.order.lineItems ?? [];
+      const held = await countsOf(i.prisma.forTenant(), i.order.lineItems ?? [], i.order.status);
       const modes = await modesOn(i.prisma.forTenant(), held, i.order.status);
       inLockClass = inCorrectionLockClass(classInput, modes);
       await assertFigures(held, i.order.status, modes);
@@ -484,6 +493,17 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       partsBefore = await readPartLines(tx, i.order.id);
       // SA-1544 (ap): the routing input read before the transaction must still hold under the lock, for EVERY role.
       routingUnderLock(preHolds, held);
+      const counted = await countsOf(tx, held, lockedStatus);
+      held.forEach((l, n) => Object.assign(l, counted[n])); // the caller's rows: every later reader agrees
+      untouchedOld = counted.filter(
+        (l) =>
+          l.countFromInvoice &&
+          !named.some(
+            (e) =>
+              (e.id ?? e.orderItemId) === l.id &&
+              entryTouchesLine({ ...e, unitPrice: undefined }, l),
+          ),
+      );
       const modes = await modesOn(tx, held, lockedStatus);
       projectedPass = projectedNow != null && [...modes.values()].some((d) => d.mode === "CORRECT");
       await assertFigures(held, lockedStatus, modes);
@@ -503,7 +523,10 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         excessToCredit: excess,
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
-        sale: !!i.sale && !i.sale.mirror, // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not; W-2592: a mirror is judged as the order door's edit
+        // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not; W-2592: a mirror is judged as the
+        // order door's edit; W-2672: not a saved draft's, which nothing else projects (money received must still count)
+        sale: !!i.sale && (!i.sale.mirror || status === "DRAFT"),
+        invoiceLed: ledOn, // W-2635: the invoice is the sale, so this edit restates it whatever the credit check planned
         markRestated: () => {
           restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
         },
@@ -511,7 +534,14 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     },
     async applyCorrections(tx, modes, held) {
       if (i.sale || i.correction) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
-      return applyLineCorrections(tx, i, modes, held);
+      if (i.sale && !i.sale.mirror) await stampAddedCharges(tx, i.order.id, held);
+      const corrected = await applyLineCorrections(tx, i, modes, held);
+      if (untouchedOld.length === 0) return corrected;
+      // at the figure they already book: the settle moves nothing and the stamp leaves the line without a count (W-2598)
+      return new Map([
+        ...(corrected ?? []),
+        ...untouchedOld.map((l) => [l.id, Number(l.deliveredQty)] as const),
+      ]);
     },
   };
 }
@@ -802,6 +832,13 @@ async function applyLineCorrections(
   modes: DeliveredModes,
   held: ReadonlyArray<CorrectionHeldLine>,
 ): Promise<Map<string, number> | undefined> {
+  // W-2598: an old line that is never CORRECT below (a route sale's): its count, the billed quantity, becomes real here
+  for (const h of held.filter((l) => l.countFromInvoice && modes.get(l.id)?.mode !== "CORRECT")) {
+    const e = (i.dto.items ?? []).find((x) => (x.id ?? x.orderItemId) === h.id);
+    if (!e || !entryTouchesLine({ ...e, unitPrice: undefined }, h)) continue;
+    const where = { id: h.id, orderId: i.order.id };
+    await tx.orderItem.update({ where, data: { deliveredQty: h.deliveredQty } });
+  }
   const corrected = new Map<string, number>();
   const ids = held.filter((l) => modes.get(l.id)?.mode === "CORRECT").map((l) => l.id);
   if (ids.length === 0) return undefined; // an ordinary edit hands the stock settle exactly what it always did

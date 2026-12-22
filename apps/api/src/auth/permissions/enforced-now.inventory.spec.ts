@@ -24,8 +24,8 @@ const SITE_GROUP: Record<string, string> = {
   "invoices/issued-edit-permission.ts": "FINANCE",
   "invoices/payment-allocation.service.ts": "FINANCE",
   "orders/counter-sale/counter-sale.service.ts": "PRICING",
-  "orders/counter-sale/till-permission.guard.ts": "ORDERS",
-  "orders/fulfil-path-resolver.ts": "ORDERS",
+  "orders/counter-sale/till-permission.guard.ts": "COUNTER",
+  "orders/fulfil-path-resolver.ts": "COUNTER",
   "orders/order-date.ts": "ORDERS",
   "products/products.service.ts": "PRICING",
   "refunds/refunds.controller.ts": "FINANCE",
@@ -53,6 +53,15 @@ const callSites = (): string[] =>
     .sort();
 
 describe("ENFORCED_NOW inventory (W-1496 T0-web)", () => {
+  it("F17: Use the counter till and Void a counter sale are listed under COUNTER, not ORDERS (W-2229)", () => {
+    const actionsOf = (g: string) => ENFORCED_NOW.find((e) => e.group === g)?.actions ?? [];
+    expect(actionsOf("COUNTER")).toEqual(["Use the counter till", "Void a counter sale"]);
+    expect(actionsOf("ORDERS")).toEqual([
+      "Sell a restricted product with a reason",
+      "Set an order date",
+    ]);
+  });
+
   it("every file that calls operatorDeniedGroups or staffMay outside a spec maps to an ENFORCED_NOW entry", () => {
     const entries = new Set(ENFORCED_NOW.map((e) => e.group));
     const unmapped = callSites().filter((f) => !entries.has(SITE_GROUP[f] as never));

@@ -49,6 +49,8 @@
 //                    nothing was changed, fix the price (row 280).
 //   NSF_LINE_UNTAXED — `body.code` of the 400 when an invoice write gives the NSF fee line a
 //                    tax rate (#2656: the NSF line is never taxed; clients lock the field at 0).
+//   SALE_LINE_RETURNED_CHECK — `body.code` of the 400 when a sale carries an unlisted line named as the returned-check
+//                    fee (W-2606); nothing was created. The fee is added when the check is marked bounced.
 //   BARCODE_TAKEN — `body.code` of the 409 a product barcode write answers when another product
 //                    of the same tenant already holds the code (#2717 M1, SA-572b Q3); body also
 //                    carries `barcode` and the holder's `productId`.
@@ -325,6 +327,7 @@ export const API_ERROR_CODES = {
   ORDER_INVOICE_SETTLE_FAILED: "ORDER_INVOICE_SETTLE_FAILED",
   DELIVERY_DATE_IN_PAST: "DELIVERY_DATE_IN_PAST",
   NSF_LINE_UNTAXED: "NSF_LINE_UNTAXED",
+  SALE_LINE_RETURNED_CHECK: "SALE_LINE_RETURNED_CHECK",
   BARCODE_TAKEN: "BARCODE_TAKEN",
   CODE_TAKEN: "CODE_TAKEN",
   PRODUCT_CODE_IN_USE: "PRODUCT_CODE_IN_USE",
@@ -1300,8 +1303,6 @@ export const API_ERROR_CODES = {
   PERMISSION_DENIED: "PERMISSION_DENIED",
   /** 409 from PUT /users/:id/permissions: `expectedVersion` is stale (reload and retry). */
   PERMISSIONS_VERSION_CONFLICT: "PERMISSIONS_VERSION_CONFLICT",
-  /** 409 from PUT /users/:id/permissions: the write would switch off a group that stays locked on (Selling & orders). */
-  PERMISSION_GROUP_LOCKED: "PERMISSION_GROUP_LOCKED",
   /** 400 from PUT /users/:id/permissions: `granted` names a group `drawn` does not. */
   PERMISSIONS_GRANTED_NOT_DRAWN: "PERMISSIONS_GRANTED_NOT_DRAWN",
   /** 400 from GET and PUT /users/:id/permissions: the person is not an operator. */

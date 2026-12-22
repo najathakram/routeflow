@@ -20,8 +20,6 @@ const GATE_LANDS_LATER: Readonly<Record<string, string>> = {
     "SA-1050: PR-0 ships the group, denied by default, with no reader; PR-3's write-off and reinstate handlers gate on it",
   PAYMENT_SPLIT:
     "W-1469 H-4a: ships the group dark (denied to every operator: grant-required, no grant record) and not editable, with no reader; the hand-splitting handler gates on it (A3)",
-  COUNTER:
-    "W-1496 T3a: ships the group, on for everyone, with no reader; T3b moves USE_POS_MODE (and the till routes) onto it",
 };
 
 /** The groups a pinned map's values open ("A|B" = any-of, "A&B" = all-of); BASE, ADMIN and UNGUARDED open none. */
@@ -47,6 +45,34 @@ describe("operator permission coverage (spec §4.4)", () => {
   it("discovers a real controller surface (a spec that finds nothing must fail, L-202)", () => {
     expect(handlers.length).toBeGreaterThan(500);
     expect(Object.keys(discovered).length).toBeGreaterThan(400);
+  });
+
+  it("F22: the till routes are pinned COUNTER, by-key is BASE, pickup hand-over stays ORDERS, day-close and the receipt send stay ORDERS|FINANCE (W-2229)", () => {
+    const pick = (re: RegExp) =>
+      Object.fromEntries(Object.entries(PERMISSION_MAP).filter(([k]) => re.test(k)));
+    expect(
+      pick(
+        /^(CounterSaleController|CounterParkController|CounterDrawerController|CounterSaleVoidController)\./,
+      ),
+    ).toEqual({
+      "CounterDrawerController.correct": "ADMIN",
+      "CounterDrawerController.read": "COUNTER",
+      "CounterDrawerController.record": "COUNTER",
+      "CounterParkController.discard": "COUNTER",
+      "CounterParkController.list": "COUNTER",
+      "CounterParkController.park": "COUNTER",
+      "CounterParkController.resume": "COUNTER",
+      "CounterSaleController.byKey": "BASE",
+      "CounterSaleController.quickKeysGrid": "COUNTER",
+      "CounterSaleController.ring": "COUNTER",
+      "CounterSaleController.today": "COUNTER",
+      "CounterSaleVoidController.voidSale": "COUNTER",
+    });
+    expect(PERMISSION_MAP["PickupCompleteController.complete"]).toBe("ORDERS");
+    expect(PERMISSION_MAP["ReceiptController.send"]).toBe("ORDERS|FINANCE");
+    expect(Object.values(pick(/^CounterDayCloseController\./))).toEqual(
+      Array(6).fill("ORDERS|FINANCE"),
+    );
   });
 
   it("every handler an operator can reach names a group or is PermissionBase", () => {

@@ -114,6 +114,9 @@ export function OperatorPermissionsDialog({
   const isOn = (g: Group) => changes[g] ?? held.has(g);
   const editable = view.editable.filter(shown);
   const locked = view.locked.filter(shown);
+  // Display only: Counter sits right after Selling & orders; the order sent to the server is unchanged.
+  const drawnRows: Group[] = editable.filter((g) => g !== "COUNTER");
+  if (editable.includes("COUNTER")) drawnRows.splice(drawnRows.indexOf("ORDERS") + 1, 0, "COUNTER");
   const changed = editable.filter((g) => changes[g] !== undefined && changes[g] !== held.has(g));
   const off = changed.filter((g) => !isOn(g)).map(label);
   const on = changed.filter(isOn).map(label);
@@ -245,7 +248,7 @@ export function OperatorPermissionsDialog({
     >
       <p className="text-sm text-navy/80">{view.mode === "live" ? COPY.live : COPY.shadow}</p>
       <ul className="mt-2 divide-y divide-surface-border">
-        {editable.map((g) => row(g, false))}
+        {drawnRows.map((g) => row(g, false))}
         {locked.map((g) => row(g, true))}
       </ul>
     </Modal>

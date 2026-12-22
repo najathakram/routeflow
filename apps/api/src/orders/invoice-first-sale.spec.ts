@@ -139,6 +139,21 @@ describe("draftInvoiceFirstSale", () => {
     );
   });
 
+  it.each([
+    ["typed", "Leave at the back door", {}, "Leave at the back door"],
+    ["cleared", "", {}, ""],
+    [
+      "typed, with a repeating run's own",
+      "x",
+      { invoiceNotes: "From the template" },
+      "From the template",
+    ],
+  ])("W-2627: a %s customer note reaches the draft", async (_case, notes, internal, stored) => {
+    const o = fake();
+    await draftInvoiceFirstSale(o as never, dto({ asDraft: true, notes }), user, internal);
+    expect(o.createSale.mock.calls[0][2]).toMatchObject({ invoiceNotes: stored });
+  });
+
   it("W-2627: asDraft without an Idempotency-Key is 400 and nothing is created (it could never be issued)", async () => {
     const o = fake();
     await expect(

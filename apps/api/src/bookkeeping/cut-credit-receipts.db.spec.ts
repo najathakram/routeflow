@@ -1,8 +1,9 @@
 /**
  * W-1900, real Postgres: where the money counts after a cut on a PAID invoice. An October 100.00 CASH receipt is cut to 80.00
- * in December (the real order correction, harness of excess-to-credit.db.spec.ts): the cash flow and the dashboard read
- * October receipts as 80.00 (the lowered row keeps its paidAt), the cut adds nothing to December, the 20.00 is customer credit
- * held, and it counts as received in the month it is spent. Acme figures; one throwaway `qa-w1900b-<run>` tenant.
+ * in December (the real order correction, harness of excess-to-credit.db.spec.ts): the cash flow and the dashboard still
+ * read October receipts as 100.00 (W-2567: the lowered row plus the credit made from it, on the payment's day), the cut adds
+ * nothing to December, the 20.00 is customer credit held, and spending it adds nothing. Acme figures; one throwaway
+ * `qa-w1900b-<run>` tenant.
  */
 jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
@@ -320,7 +321,7 @@ describeDb("W-1900: receipts and credit held after a cut on a paid invoice", () 
       await tenantCtx.run(tenantId, () => readCustomerCreditHeld(prisma.forTenant() as never))
     ).rows.find((r) => r.customerId === customerId);
 
-  it("an October 100.00 CASH receipt cut to 80.00 in December reads 80.00 in October and credit held 20.00", async () => {
+  it("an October 100.00 CASH receipt cut to 80.00 in December still reads 100.00 in October, credit held 20.00", async () => {
     const base = await oct(); // the tenant is shared by the tests: every figure is a delta
     const yearReceipts = async () =>
       Number(
@@ -334,13 +335,13 @@ describeDb("W-1900: receipts and credit held after a cut on a paid invoice", () 
     const thisMonth = () => inRange(`${today.slice(0, 8)}01`, today).then((r) => r.totalIn);
     const monthBase = await thisMonth();
     await edit(w.o.id, cutDto(w.li.id, 8)); // wrong value on master: 409, October stays 100.00
-    expect((await oct()) - base).toBe(80);
+    expect((await oct()) - base).toBe(100);
     expect(await heldOf(w.customerId)).toMatchObject({ advances: 20 });
     expect((await thisMonth()) - monthBase).toBe(0); // the cut adds nothing to the month it was made in
-    expect((await yearReceipts()) - dashBase).toBe(80); // the dashboard reads the lowered row too
+    expect((await yearReceipts()) - dashBase).toBe(100); // the dashboard reads the same rule
   }, 60_000);
 
-  it("the 20.00 counts as received in the month it is spent: an advance applied in January reads 20.00 there", async () => {
+  it("spending the 20.00 adds nothing: an advance applied in January reads 0.00 there", async () => {
     const jan = () => inRange("2027-01-01", "2027-01-31").then((r) => r.totalIn);
     const [octBase, janBase] = [await oct(), await jan()];
     const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
@@ -369,11 +370,11 @@ describeDb("W-1900: receipts and credit held after a cut on a paid invoice", () 
       } as any,
     });
     await raw.advancePayment.update({ where: { id: adv.id }, data: { balance: 0 } });
-    expect((await jan()) - janBase).toBe(20);
-    expect((await oct()) - octBase).toBe(80);
+    expect((await jan()) - janBase).toBe(0);
+    expect((await oct()) - octBase).toBe(100);
   }, 60_000);
 
-  it("a receipt this week cut today reads 80.00 in this week's receipts (getSummary)", async () => {
+  it("a receipt this week cut today still reads 100.00 in this week's receipts (getSummary)", async () => {
     const week = async () =>
       Number((await tenantCtx.run(tenantId, () => (books() as any).getSummary())).paymentsThisWeek);
     const base = await week();
@@ -382,15 +383,15 @@ describeDb("W-1900: receipts and credit held after a cut on a paid invoice", () 
     });
     expect((await week()) - base).toBe(100); // wrong value on master: the cut is 409, the week keeps 100.00
     await edit(w.o.id, cutDto(w.li.id, 8));
-    expect((await week()) - base).toBe(80);
+    expect((await week()) - base).toBe(100);
   }, 60_000);
 
-  it("an invoice already 120.00 paid on 100.00, cut to 80.00: October reads 80.00, the 40.00 is credit (W-2591)", async () => {
+  it("an invoice already 120.00 paid on 100.00, cut to 80.00: October still reads 120.00, the 40.00 is credit", async () => {
     const base = await oct();
     const w = await world({ payments: [{ status: "PAID", amount: 120 }] });
     expect((await oct()) - base).toBe(120);
     await edit(w.o.id, cutDto(w.li.id, 8)); // was 409 heldBy ALREADY_OVERPAID, October kept 120.00
-    expect((await oct()) - base).toBe(80);
+    expect((await oct()) - base).toBe(120);
     // the one payment gave all 40.00, as its own sourced credit; nothing over and nothing due
     const inv = await raw.invoice.findFirstOrThrow({
       where: { id: w.invoiceId },

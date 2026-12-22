@@ -50,6 +50,7 @@ export const API_ERROR_CODES = {
   ORDER_INVOICE_SETTLE_FAILED: "ORDER_INVOICE_SETTLE_FAILED",
   DELIVERY_DATE_IN_PAST: "DELIVERY_DATE_IN_PAST",
   NSF_LINE_UNTAXED: "NSF_LINE_UNTAXED",
+  SALE_LINE_RETURNED_CHECK: "SALE_LINE_RETURNED_CHECK",
   BARCODE_TAKEN: "BARCODE_TAKEN",
   CODE_TAKEN: "CODE_TAKEN",
   PRODUCT_CODE_IN_USE: "PRODUCT_CODE_IN_USE",
@@ -1030,11 +1031,6 @@ export const API_ERROR_CODES = {
    * (`expectedVersion` is stale). Nothing was written; reload and retry.
    */
   PERMISSIONS_VERSION_CONFLICT: "PERMISSIONS_VERSION_CONFLICT",
-  /**
-   * 409 from PUT /users/:id/permissions: the write would switch off a group that stays locked on (Selling & orders, until
-   * the Counter switch exists, W-1496 T3b). Nothing was written.
-   */
-  PERMISSION_GROUP_LOCKED: "PERMISSION_GROUP_LOCKED",
   /** 400 from PUT /users/:id/permissions: `granted` names a group `drawn` does not. */
   PERMISSIONS_GRANTED_NOT_DRAWN: "PERMISSIONS_GRANTED_NOT_DRAWN",
   /** 400 from GET and PUT /users/:id/permissions: the person is not an operator, so they have no switches. */
