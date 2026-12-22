@@ -45,6 +45,17 @@ describe("CustomerOrderSuggestionsController", () => {
     const service = { getSuggestions: jest.fn().mockResolvedValue({ usuallyBuys: [] }) };
     const controller = new CustomerOrderSuggestionsController(service as any);
     expect(await controller.getSuggestions("c1")).toEqual({ usuallyBuys: [] });
-    expect(service.getSuggestions).toHaveBeenCalledWith("c1");
+    expect(service.getSuggestions).toHaveBeenCalledWith("c1", undefined);
+  });
+
+  it("passes one named order id, and ignores a repeated one", async () => {
+    const service = { getSuggestions: jest.fn().mockResolvedValue({}) };
+    const controller = new CustomerOrderSuggestionsController(service as any);
+    await controller.getSuggestions("c1", "o9");
+    await controller.getSuggestions("c1", ["o9", "o8"] as any);
+    expect(service.getSuggestions.mock.calls).toEqual([
+      ["c1", "o9"],
+      ["c1", undefined],
+    ]);
   });
 });

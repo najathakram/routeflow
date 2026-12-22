@@ -1,4 +1,4 @@
-import { Controller, Get, Param, UseGuards } from "@nestjs/common";
+import { Controller, Get, Param, Query, UseGuards } from "@nestjs/common";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { UserRole } from "@prisma/client";
 import type { OrderSuggestionsResponse } from "@routeflow/types";
@@ -25,7 +25,14 @@ export class CustomerOrderSuggestionsController {
   @Get(":customerId/order-suggestions")
   @CostRead(redactOrderSuggestions) // W-2210: the products map's averageCost
   @Roles(UserRole.OPERATOR)
-  getSuggestions(@Param("customerId") customerId: string): Promise<OrderSuggestionsResponse> {
-    return this.suggestions.getSuggestions(customerId);
+  getSuggestions(
+    @Param("customerId") customerId: string,
+    @Query("orderId") orderId?: string,
+  ): Promise<OrderSuggestionsResponse> {
+    // A repeated query key arrives as an array: ignored, never handed to the database.
+    return this.suggestions.getSuggestions(
+      customerId,
+      typeof orderId === "string" && orderId ? orderId : undefined,
+    );
   }
 }
