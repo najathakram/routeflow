@@ -172,4 +172,23 @@ describe("B1579 N2: the sale's invoice (createInvoiceFromOrder), the business de
     await service.createInvoiceFromOrder("ord-1");
     expect(db.invoices[0].notes).toBe("Order #ORD-1");
   });
+
+  // W-2540 PR-E1a: the sale's Reference / PO and Subject land on the invoice (the invoice create path stores them the same way).
+  it("a sale with a reference and subject stores both on the invoice", async () => {
+    await service.createInvoiceFromOrder("ord-1", undefined, {
+      referenceNumber: "PO-1234",
+      subject: "Spring restock",
+    });
+    expect(db.invoices[0].referenceNumber).toBe("PO-1234");
+    expect(db.invoices[0].subject).toBe("Spring restock");
+  });
+
+  it("a sale with blank or absent reference and subject stores neither (as today)", async () => {
+    await service.createInvoiceFromOrder("ord-1", undefined, {
+      referenceNumber: "  ",
+      subject: "",
+    });
+    expect(db.invoices[0].referenceNumber ?? null).toBeNull();
+    expect(db.invoices[0].subject ?? null).toBeNull();
+  });
 });

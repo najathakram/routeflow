@@ -1502,15 +1502,16 @@ export class OrdersService implements OnApplicationBootstrap {
     //    OrderItem.invoicedQty (so a later delivery of a not-yet-delivered sale won't
     //    create a second invoice; on a replay it returns the existing invoices instead).
     // W4: may return >1 sibling invoice for a mixed regulated order (standard + category).
-    // Thread the operator's chosen due date / terms through so the invoice matches what
-    // was shown on the "New sale" screen instead of silently falling back to the
-    // tenant default (client-blocking bug: label said one term, math used another).
+    // Thread the operator's due date / terms / reference / subject through so the invoice matches the "New sale" screen,
+    // not the tenant default (client-blocking bug: label said one term, math used another).
     const invoices = await keepOrderOnInvoiceFailure(
       order.id,
       this.invoicesService.createInvoiceFromOrder(order.id, undefined, {
         dueDate: dto.dueDate,
         terms: dto.terms,
         paymentTermsLabel: dto.paymentTermsLabel,
+        referenceNumber: dto.referenceNumber,
+        subject: dto.subject,
         invoiceNotes: sale.invoiceNotes,
         plainTerms: sale.plainTerms,
       }),
