@@ -1,4 +1,5 @@
 import type { API_ERROR_CODES } from "./error-codes";
+import type { ExcessHold } from "./order-edit-invoice-out-of-step";
 
 /**
  * SA-1029: the per-piece price printed beside a pack line (display only; never stored, summed or multiplied back).
@@ -259,6 +260,10 @@ export interface ShippedCut {
 export interface SaleEditAnswerPreview {
   route: InvoiceEditRoute;
   wouldRefuse: string | null;
+  /** W-2581: what holds the money on an `ORDER_EDIT_WOULD_OVERPAY`, as the save's 409 says it (`EXCESS_HOLD_SENTENCES`). */
+  heldBy?: ExcessHold;
+  /** W-2581: the save's own reason beside its code (an `InvoiceEditBlockReason` on `INVOICE_EDIT_REFUSED`). */
+  reason?: string;
   retryable: boolean;
   statusAfter: string | null;
   totalAfter: number | null;
@@ -275,7 +280,10 @@ export interface SaleEditAnswerPreview {
 
 export interface InvoiceSaleEditPreview {
   shippedCuts: ShippedCut[];
-  /** Both answers always present; identical when no shipped line is cut. */
+  /**
+   * Both answers always present; identical when no shipped line is cut. W-2581: a request that sends `shippedLines` is priced
+   * once with exactly those answers, and both entries hold that one result.
+   */
   byAnswer: Record<ShippedLineAnswerValue, SaleEditAnswerPreview>;
 }
 

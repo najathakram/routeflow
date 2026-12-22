@@ -223,6 +223,32 @@ describe("previewSaleEdit", () => {
     expect(out?.byAnswer.CAME_BACK).toMatchObject({ wouldRefuse: null, figures: { total: 52 } });
   });
 
+  it("W-2581: the lines' own answers are one run, read as the save reads them", async () => {
+    const update = jest.fn().mockRejectedValue(figures([{ productId: "pA", pieces: 2 }]));
+    const { deps, inv } = setup(update);
+    const dto = { ...cut, shippedLines: [{ orderItemId: "l1", answer: "CAME_BACK" }] };
+    const out = await previewSaleEdit(deps, inv, dto, {} as any);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0][1].items[0]).toMatchObject({ id: "l1", correctDelivered: true });
+    expect(out?.byAnswer.KEPT).toBe(out?.byAnswer.CAME_BACK);
+  });
+
+  it("W-2581: a refusal carries what holds it and its reason, and neither when the save gives none", async () => {
+    const body = { code: "ORDER_EDIT_WOULD_OVERPAY", heldBy: "WALK_IN", reason: "PAID" };
+    const { deps, inv } = setup(jest.fn().mockRejectedValue(new ConflictException(body)));
+    const out = await previewSaleEdit(deps, inv, cut, {} as any);
+    expect(out?.byAnswer.KEPT).toEqual({
+      figures: null,
+      wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY",
+      heldBy: "WALK_IN",
+      reason: "PAID",
+      retryable: false,
+    });
+    const bare = setup(jest.fn().mockRejectedValue(new ConflictException({ code: "X" })));
+    const plain = await previewSaleEdit(bare.deps, bare.inv, cut, {} as any);
+    expect(plain?.byAnswer.KEPT).toEqual({ figures: null, wouldRefuse: "X", retryable: false });
+  });
+
   it("a lock or busy error is retryable, never a refusal", async () => {
     for (const code of ["LOCK_UNAVAILABLE", "INVOICE_BUSY", "INVOICE_STALE"]) {
       const update = jest.fn().mockRejectedValue(new ConflictException({ code, message: "x" }));

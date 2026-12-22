@@ -22,7 +22,7 @@ const day = (v: unknown) => (v ? new Date(v as string).toISOString().slice(0, 10
 const num = (v: unknown) => Number(v ?? 0);
 
 /** The details an invoice-led sale can't take from the invoice, in plain words, each only when it really changed. */
-export function refusedDetails(inv: Record<string, any>, dto: UpdateInvoiceDto): string[] {
+function refusedDetails(inv: Record<string, any>, dto: UpdateInvoiceDto): string[] {
   const d = dto as Record<string, any>;
   const out: string[] = [];
   const ask = (key: string, name: string, same: (a: unknown, b: unknown) => boolean) => {
@@ -41,6 +41,22 @@ export function refusedDetails(inv: Record<string, any>, dto: UpdateInvoiceDto):
   return out;
 }
 
+/** Those details as one message, `null` when there are none. Tracking has its own door, so the words point to its card. */
+export function refusedWords(inv: Record<string, any>, dto: UpdateInvoiceDto): string | null {
+  const names = refusedDetails(inv, dto);
+  if (names.length === 0) return null;
+  const others = names.filter((n) => n !== "tracking");
+  const card = inv.shippingCarrier || inv.shippingTrackingNumber ? "invoice" : "order"; // on the invoice once saved
+  return [
+    others.length > 0 &&
+      `The ${new Intl.ListFormat("en").format(others)} can't change on a sent sale.`,
+    others.length < names.length && `Tracking is changed in the Shipment card on the ${card}.`,
+    `Put ${names.length > 1 ? "them" : "it"} back, then save your other changes.`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
 /** The details this save changes, as the columns to write; `null` when each one sent equals the stored one. */
 export function saleHeaderOf(
   inv: Record<string, any>,
@@ -57,11 +73,10 @@ export function saleHeaderOf(
     dueDate: dto.dueDate,
     paymentTermsLabel: sent.paymentTermsLabel,
   });
-  const data = invoiceHeaderData(
-    sent,
-    { dueDate: next.dueChanged ? next.dueDate : null, depositDueDate: null },
-    undefined,
-  );
+  const data = {
+    ...invoiceHeaderData(sent, { dueDate: null, depositDueDate: null }, undefined),
+    ...(next.changed && { dueDate: next.dueDate, paymentTermsLabel: next.label }), // W-2581: an emptied date too
+  };
   if (Object.keys(data).length === 0) return null;
   return { data, terms: next.changed ? next : null, actor };
 }

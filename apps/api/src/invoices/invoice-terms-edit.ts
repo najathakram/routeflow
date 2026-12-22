@@ -39,10 +39,10 @@ export interface InvoiceTermsDeps {
  * audit row (actor, before and after) in the same transaction, after the invoice row lock. "Changes" compares with the
  * stored values, so anyone else still corrects the reference and subject. A DRAFT is unchanged. A new term with no due
  * date in the request moves the due date to issue date + the term's days (the create path's arithmetic); an explicit
- * due date wins. The internalNotes breadcrumb stays. W-2580: who may change the terms is who may edit the issued invoice, one rule.
+ * due date wins; null empties it (W-2581). The internalNotes breadcrumb stays. W-2580: who may change the terms is who may edit the issued invoice, one rule.
  */
 export type InvoiceTermsInput = {
-  dueDate?: string;
+  dueDate?: string | null;
   paymentTermsLabel?: string;
   referenceNumber?: string;
   subject?: string;
@@ -61,18 +61,23 @@ export function nextTerms(
   inv: { paymentTermsLabel?: unknown; dueDate?: unknown; issueDate?: unknown },
   dto: InvoiceTermsInput,
 ) {
-  const label =
+  const sent =
     dto.paymentTermsLabel !== undefined
       ? labelOf(dto.paymentTermsLabel)
       : labelOf(inv.paymentTermsLabel);
   const oldDueDate = asDate(inv.dueDate);
   const issueDate = asDate(inv.issueDate);
-  const days = label !== labelOf(inv.paymentTermsLabel) ? termDays(label) : null;
+  const days = sent !== labelOf(inv.paymentTermsLabel) ? termDays(sent) : null;
+  // W-2581: null empties the due date, and its label goes with it (the two always agree: finance.prisma)
+  const emptied = dto.dueDate === null && oldDueDate != null && days == null;
+  const label = emptied ? null : sent;
   const dueDate = dto.dueDate
     ? calendarFieldStamp(dto.dueDate, "dueDate") // #2256
     : days != null && issueDate
       ? addCalendarDays(issueDate, days)
-      : oldDueDate;
+      : emptied
+        ? null
+        : oldDueDate;
   const dueChanged = isoDay(dueDate) !== isoDay(oldDueDate);
   return {
     label,
@@ -129,7 +134,9 @@ export async function updateInvoiceTerms(
         ...(next.dueChanged && { dueDate: next.dueDate }),
         // "" is how the Edit Terms modal CLEARS a field: store null, never an empty string. Absent (undefined) still
         // means "leave unchanged".
-        ...(dto.paymentTermsLabel !== undefined && { paymentTermsLabel: next.label }),
+        ...((dto.paymentTermsLabel !== undefined || next.changed) && {
+          paymentTermsLabel: next.label,
+        }),
         ...(dto.referenceNumber !== undefined && {
           referenceNumber: dto.referenceNumber || null,
         }),
