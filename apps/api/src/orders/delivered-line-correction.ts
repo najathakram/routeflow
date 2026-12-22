@@ -148,7 +148,7 @@ export interface DeliveredLineEdit {
     hasCorrectEntry: boolean;
     sale: boolean;
     /** W-2628: the invoice switch `assertPre` read (absent = off): a staff edit restates in this tx like a sale. */
-    led?: boolean;
+    invoiceLed?: boolean;
     markRestated: () => void;
     /** W-1900: this attempt's collector of excess-to-credit moves (see `judgeTail`). */
     excessToCredit: ExcessMoves;
@@ -471,7 +471,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
         sale: !!i.sale, // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not
-        ...(invoiceLed ? { led: true } : {}),
+        ...(invoiceLed ? { invoiceLed: true } : {}),
         markRestated: () => {
           restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
         },
