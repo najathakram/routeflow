@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  API_ERROR_CODES,
   type InvoiceEditPreview,
   type InvoiceStatus,
   type ShippedLineAnswerValue,
@@ -58,7 +59,11 @@ const ANSWERS: Array<{ value: ShippedLineAnswerValue; label: string }> = [
 const piecesWords = (n: number) =>
   n === 1 ? "1 piece goes back on the shelf" : `${n} pieces go back on the shelf`;
 /** The codes that mean "ask again", not "refused". */
-const ASK_AGAIN = new Set(["INVOICE_STALE", "LOCK_UNAVAILABLE", "INVOICE_BUSY"]);
+const ASK_AGAIN = new Set<string>([
+  API_ERROR_CODES.INVOICE_STALE,
+  API_ERROR_CODES.LOCK_UNAVAILABLE,
+  "INVOICE_BUSY",
+]);
 
 /**
  * W-1884: the money sentence over a credit-note route with something left to credit. Every figure is the server's (`paid`,
