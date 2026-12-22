@@ -219,6 +219,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await prisma.orderItem.deleteMany(w);
     await prisma.order.deleteMany(w);
     await prisma.customer.deleteMany(w);
+    await prisma.productUnit.deleteMany(w);
     await prisma.product.deleteMany(w);
     await prisma.policyValue.deleteMany(w);
     await prisma.user.deleteMany(w);
@@ -861,6 +862,9 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     expect(await deliveredAndQty(s.lineA.id)).toEqual({ qty: 18, d: 18 }); // wrong value: d 24
     expect(await onHand(s.pA.id)).toBe(82);
     expect(await invoiceQtyOf(s, s.pA.id)).toBe(18);
+    const billed = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice!.id } });
+    expect(Number((await lineOf(s.lineA.id)).subtotal)).toBe(7.5); // 1.5 boxes at 5.00
+    expect(Number(billed.total)).toBe(7.5);
     await expectParity(s);
     await expectReplayMovesNothing(s, split);
     await edit(s, [{ id: s.lineA.id, boxes: 2, pieces: 0, correctDelivered: true }]);
@@ -870,19 +874,41 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await expectParity(s);
   }, 120_000);
 
-  it("W-2537 unit line, no evidence row: cut 10 to 7 (came back): +3, delivered 7; raised back to 10: -3", async () => {
-    const s = await seed({ counted: 0 });
-    const cut = [{ id: s.lineA.id, qty: 7, correctDelivered: true }];
+  it("W-2537 unit line, no evidence row: 3 cases of 24 cut to 2 (came back): +24, delivered 48; raised back to 3: -24", async () => {
+    const s = await seed({ qA: 72, dA: 72, counted: 0 });
+    // This test's own records, re-shaped from 72 loose pieces into 3 Cases of 24 at 24.00 a Case.
+    await prisma.productUnit.create({
+      data: {
+        tenantId: s.tenantId,
+        productId: s.pA.id,
+        label: "Case",
+        factorToBase: 24,
+        price: "24.00",
+      },
+    });
+    const cases = { unitLabel: "Case", boxes: 3, pieces: 0, unitsPerBox: 24 };
+    const priced = { ...cases, unitPrice: 24, subtotal: 72 };
+    await prisma.orderItem.update({ where: { id: s.lineA.id }, data: priced });
+    await prisma.invoiceItem.updateMany({ where: { invoiceId: s.invoice!.id }, data: priced });
+    const money = { subtotal: 72, total: 72 };
+    await prisma.order.update({ where: { id: s.order.id }, data: money });
+    await prisma.invoice.update({ where: { id: s.invoice!.id }, data: money });
+    const lineNow = async () => {
+      const l = await lineOf(s.lineA.id);
+      return { unit: l.unitLabel, boxes: l.boxes, qty: Number(l.qty), d: Number(l.deliveredQty) };
+    };
+    const cut = [{ id: s.lineA.id, unitLabel: "Case", qty: 2, correctDelivered: true }];
     await edit(s, cut);
-    expect(await rowsBy(s)).toEqual([{ p: s.pA.id, q: 3 }]);
-    expect(await deliveredAndQty(s.lineA.id)).toEqual({ qty: 7, d: 7 }); // wrong value: d 10
-    expect(await onHand(s.pA.id)).toBe(93);
-    expect(await invoiceQtyOf(s, s.pA.id)).toBe(7);
+    expect(await rowsBy(s)).toEqual([{ p: s.pA.id, q: 24 }]);
+    expect(await lineNow()).toEqual({ unit: "Case", boxes: 2, qty: 48, d: 48 }); // wrong value: d 72
+    expect(await onHand(s.pA.id)).toBe(52);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(48);
     await expectParity(s);
     await expectReplayMovesNothing(s, cut);
-    await edit(s, [{ id: s.lineA.id, qty: 10, correctDelivered: true }]);
-    expect((await rowsBy(s)).map((r) => r.q)).toEqual([3, -3]); // wrong value: [3]
-    expect(await onHand(s.pA.id)).toBe(90);
+    await edit(s, [{ id: s.lineA.id, unitLabel: "Case", qty: 3, correctDelivered: true }]);
+    expect((await rowsBy(s)).map((r) => r.q)).toEqual([24, -24]); // wrong value: [24]
+    expect(await lineNow()).toEqual({ unit: "Case", boxes: 3, qty: 72, d: 72 });
+    expect(await onHand(s.pA.id)).toBe(28);
     await expectParity(s);
   }, 120_000);
 
