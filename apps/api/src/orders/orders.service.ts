@@ -172,7 +172,11 @@ import {
   type UpdateFulfillPathArgs,
   updateShipmentImpl,
 } from "./order-lifecycle";
-import { heldLinesOf, assertNoMirrorAppearedUnderLock } from "./order-edit-restrictions";
+import {
+  EXISTING_LINE_SELECT,
+  heldLinesOf,
+  assertNoMirrorAppearedUnderLock,
+} from "./order-edit-restrictions";
 import * as rGate from "./order-restriction-gate";
 import { restrictionChannelForPrincipal } from "../selling-restrictions/selling-restrictions.core";
 import { parseCommissionRatePct } from "./order-parsers";
@@ -3894,7 +3898,16 @@ export class OrdersService implements OnApplicationBootstrap {
           .revertLinkedInvoicesForOrderEdit(order.id, tx, { lockRows: true })
           .catch(paidOrderAtStop); // SA-1144 D6: the paid-order refusal, in the at-stop shape
 
-        const heldItems = await tx.orderItem.findMany(heldLinesOf(order.id)); // W-2610: with money
+        const heldItems = await tx.orderItem.findMany({
+          where: { orderId: order.id },
+          // W-2610: `subtotal` so the credit floor sees a money-only cut
+          select: {
+            ...EXISTING_LINE_SELECT,
+            deliveredQty: true,
+            promoFreeUnits: true,
+            subtotal: true,
+          },
+        });
         restrictionPlan?.assertHeld(heldItems);
 
         // ── G6 atomic claim: FIRST resolution wins and LOCKS ─────────────────
