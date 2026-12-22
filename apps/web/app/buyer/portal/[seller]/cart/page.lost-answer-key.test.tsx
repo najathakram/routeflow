@@ -266,12 +266,11 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     expect(stored()).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Empty cart" }));
     expect(stored()).toEqual([]);
-    expect(submitKeys()).toEqual([]);
     cleanup();
     seedCart();
     mount();
     await press(2);
-    expect(keyOf(1)).not.toBe(keyOf(0));
+    expect(keyOf(1)).toBe(keyOf(0));
   });
 
   it("an edited cart refusal with no order id links My orders instead", async () => {
@@ -542,12 +541,12 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     expect(submitKeys()).toEqual([]);
   });
 
-  it("a repeat that points to a REFUSED order keeps the cart and the key: the cancelled box", async () => {
+  it("a repeat that points to a REFUSED order keeps the cart and the key: the changed-cart box", async () => {
     dead("REFUSED");
     mount();
     await press(1);
-    expect((await failed()).textContent).toContain(CANCELLED);
-    expect(screen.getByRole("button", { name: "Order this cart" })).toBeTruthy();
+    expect((await failed()).textContent).toContain(MISMATCH);
+    expect(tooButton()).toBeTruthy();
     expect(stored()).toHaveLength(1);
     expect(submitKeys()).toHaveLength(1);
   });
@@ -556,7 +555,7 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
   const cached = (status: string) => (client: QueryClient) =>
     client.setQueryData(ORDER_KEY, { id: "o-9", status });
 
-  it.each(["CANCELLED", "REFUSED"])(
+  it.each(["CANCELLED"])(
     "a changed cart whose earlier order now reads %s: the cancelled box, over a cached answer",
     async (status) => {
       refused(mismatch);
@@ -578,6 +577,19 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
       expect(submitKeys()).toHaveLength(2);
     },
   );
+
+  it("a REFUSED earlier order keeps the changed-cart words and the warning line", async () => {
+    refused(mismatch);
+    get.mockResolvedValue({ data: { id: "o-9", status: "REFUSED" } });
+    mount();
+    await press(1);
+    await failed();
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(screen.getByRole("alert").textContent).toContain(MISMATCH);
+    expect(screen.getByText(/on top of your earlier order/)).toBeTruthy();
+    expect(tooButton()).toBeTruthy();
+  });
 
   it("a changed cart keeps today's words while the earlier order loads", async () => {
     refused(mismatch);
@@ -657,6 +669,7 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     expect((emptyButton() as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(emptyButton());
     expect(stored()).toEqual([]);
+    expect(submitKeys()).toHaveLength(1);
   });
 
   it("Send order looks off when it is off", async () => {
@@ -700,5 +713,124 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     fireEvent.click(bin());
     expect(stored()).toEqual([]);
     expect(submitKeys()).toEqual(keys);
+  });
+
+  const replayed = (id = "o-9", status = "PENDING") =>
+    post.mockResolvedValueOnce({ data: { id, orderNumber: "ORD-9", replayed: true, status } });
+  const placed = () => post.mockResolvedValueOnce({ data: { id: "o2", orderNumber: "ORD-2" } });
+  /** The buyer takes the only line out by hand, then fills the cart again. */
+  function binThenSameCart() {
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove Widget" })[0]!);
+    cleanup();
+    seedCart();
+    mount();
+  }
+
+  it("the next day's same cart: the box, nothing emptied; Order this cart too places it", async () => {
+    lost();
+    replayed();
+    placed();
+    mount();
+    await press(1);
+    await failed();
+    binThenSameCart();
+    await press(2);
+    expect((await failed()).textContent).toContain(MISMATCH);
+    expect(screen.queryByText("Order already placed")).toBeNull();
+    expect(screen.getByRole("link", { name: "Open that order" }).getAttribute("href")).toBe(
+      "/buyer/portal/acme/orders/o-9",
+    );
+    expect(stored()).toHaveLength(1);
+    expect(submitKeys()).toHaveLength(1);
+    pressToo();
+    await screen.findByText("Order placed");
+    expect(keyOf(2)).not.toBe(keyOf(0));
+    expect(stored()).toEqual([]);
+    expect(submitKeys()).toEqual([]);
+  });
+
+  it("Order this cart too landed unseen, Empty cart, the same cart: no third order", async () => {
+    refused(mismatch);
+    lost(); // "too" landed
+    refused(mismatch);
+    replayed("o2");
+    placed();
+    mount();
+    await press(1);
+    await failed();
+    pressToo();
+    await calls(2);
+    await screen.findByText(/failed to create order/i);
+    fireEvent.click(emptyButton());
+    cleanup();
+    seedCart();
+    mount();
+    await press(3);
+    await failed();
+    pressToo();
+    await screen.findByText(REPLAYED);
+    expect(keyOf(3)).toBe(keyOf(1));
+    expect(screen.getByRole("link", { name: "Open that order" }).getAttribute("href")).toBe(
+      "/buyer/portal/acme/orders/o2",
+    );
+    expect(stored()).toEqual([]);
+    expect(submitKeys()).toEqual([]);
+    cleanup();
+    seedCart();
+    mount();
+    await press(5);
+    await screen.findByText("Order placed");
+  });
+
+  it("the Shop bin and then Undo after a lost answer that landed: the box, one order", async () => {
+    lost();
+    replayed();
+    mount();
+    await press(1);
+    await failed();
+    cleanup();
+    shopBinThenPutBack();
+    mount();
+    await press(2);
+    expect((await failed()).textContent).toContain(MISMATCH);
+    expect(stored()).toHaveLength(1);
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+
+  it("lines binned and the first order never landed: the next cart is placed at once", async () => {
+    lost();
+    placed();
+    mount();
+    await press(1);
+    await failed();
+    binThenSameCart();
+    await press(2);
+    await screen.findByText("Order placed");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(submitKeys()).toEqual([]);
+  });
+
+  it("a marked key answered with a cancelled order: the cancelled box", async () => {
+    lost();
+    replayed("o-9", "CANCELLED");
+    mount();
+    await press(1);
+    await failed();
+    binThenSameCart();
+    await press(2);
+    expect((await failed()).textContent).toContain(CANCELLED);
+  });
+
+  it("marking a key does not restart its 24 hours", async () => {
+    lost();
+    mount();
+    await press(1);
+    await failed();
+    const held = () => JSON.parse(localStorage.getItem(submitKeys()[0]!)!);
+    const before = held();
+    const later = jest.spyOn(Date, "now").mockReturnValue(before.at + 60 * 60 * 1000);
+    fireEvent.click(screen.getAllByRole("button", { name: "Remove Widget" })[0]!);
+    later.mockRestore();
+    expect(held()).toEqual({ ...before, emptied: true });
   });
 });
