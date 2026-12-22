@@ -1,5 +1,5 @@
-import { summarizeByFamily, type CountableLine } from "@routeflow/pricing";
-import { productFamily, type DisplayProductLike } from "@/lib/product-display";
+import { productFamily, summarizeByFamily, type CountableLine } from "@routeflow/pricing";
+import type { DisplayProductLike } from "@/lib/product-display";
 
 export type ProductTotalsLine = Omit<CountableLine, "product"> & {
   productId?: string | null;

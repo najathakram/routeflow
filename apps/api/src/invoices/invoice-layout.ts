@@ -1,3 +1,5 @@
+import { parseProductTotalsPlaces, type ProductTotalsPlace } from "@routeflow/pricing";
+
 /**
  * The ONE reader of the tenant's invoice display switches (SystemConfig, Settings > Invoicing > Invoice layout).
  * Every renderer (PDF, email, reminder, receipt, invoice detail) and the settings controller go through here;
@@ -52,10 +54,17 @@ export const LINE_GROUPING_SEED_KEY = "invoice.showCategorySections";
 export const ACCOUNT_BALANCE_MODE_KEY = "invoice.accountBalanceMode";
 export type AccountBalanceMode = "owed" | "account";
 
+/**
+ * W-2719: where "Total by product" shows, a JSON list of the places that are ON
+ * (`parseProductTotalsPlaces`: never saved = the three screens; a saved [] = none).
+ */
+export const PRODUCT_TOTALS_PLACES_KEY = "invoice.productTotalsPlaces";
+
 export type InvoiceLayout = { [K in keyof typeof INVOICE_LAYOUT_KEYS]: boolean } & {
   accountBalanceMode: AccountBalanceMode;
   /** W-1486: trimmed; "" = nothing printed. */
   footerText: string;
+  productTotalsPlaces: ProductTotalsPlace[];
 };
 
 export function parseInvoiceLayout(
@@ -75,6 +84,7 @@ export function parseInvoiceLayout(
     footerText: (raw[INVOICE_TEXT_KEYS.footerText] ?? "").trim(),
     showCategorySummary: on("showCategorySummary"),
     accountBalanceMode: raw[ACCOUNT_BALANCE_MODE_KEY] === "account" ? "account" : "owed",
+    productTotalsPlaces: parseProductTotalsPlaces(raw[PRODUCT_TOTALS_PLACES_KEY]),
   };
 }
 
