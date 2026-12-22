@@ -32,7 +32,7 @@ export async function isInvoiceLed(
 /**
  * W-2553: a door that would otherwise bill without stock reads the switch from the database, never through
  * `isInvoiceLed`: that read is cached and answers "off" when it fails. No row or "off" is off, "on" is on; a failed
- * read or any other value throws. Callers: the repeating invoice run, the plain form's product guard
+ * read or any other value throws. Callers: the repeating invoice run
  * and the order edit engine (`readInvoiceLed`, which confirms a cached "off").
  */
 export const readInvoiceLedStrict = (

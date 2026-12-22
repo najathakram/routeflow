@@ -14,6 +14,8 @@ import {
   MOVE_PAID_REOPEN_ORDER_MESSAGE,
   MOVE_COUNTER_SALE_MESSAGE,
   MOVE_WRITTEN_OFF_MESSAGE,
+  MOVE_ASK_ADMIN_MESSAGE,
+  MOVE_VOID_PAYMENT_FIRST_MESSAGE,
   MOVE_VOID_FILED_PERIOD_COPY,
   moveInactiveMessage,
   OPEN_PAY_REQUEST_STATUSES,
@@ -41,6 +43,8 @@ const shared = require("@routeflow/types") as {
   INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY: { message: string };
   INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY: { message: string };
   INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY: { message: string };
+  INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE: string;
+  INVOICE_CUSTOMER_MOVE_VOID_PAYMENT_FIRST_MESSAGE: string;
 };
 
 describe("invoice customer move: the API's refusal union equals the shared one", () => {
@@ -69,6 +73,13 @@ describe("invoice customer move: the API's refusal union equals the shared one",
     );
     expect(MOVE_COUNTER_SALE_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY.message);
     expect(MOVE_WRITTEN_OFF_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY.message);
+  });
+
+  it("W-2616: the two sale sentences are the shared ones", () => {
+    expect(MOVE_ASK_ADMIN_MESSAGE).toBe(shared.INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE);
+    expect(MOVE_VOID_PAYMENT_FIRST_MESSAGE).toBe(
+      shared.INVOICE_CUSTOMER_MOVE_VOID_PAYMENT_FIRST_MESSAGE,
+    );
   });
 
   it("W-1909: the void FILED_PERIOD sentence and the named inactive sentence are the shared ones", () => {

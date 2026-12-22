@@ -3,8 +3,15 @@ import { Pencil, XCircle } from "lucide-react";
 import { TAP_TARGET, cn } from "@routeflow/ui/web";
 import type { InvoicePayment, InvoiceStatus } from "@/lib/api/invoices";
 
-/** A staff-editable payment row: not a credit note or advance, not void, on an open invoice. */
-export function isPaymentEditable(pmt: InvoicePayment, status: InvoiceStatus): boolean {
+/**
+ * A staff-editable payment row: not a credit note or advance, not void, on an open invoice. W-2616: also on a PAID
+ * invoice-led sale, which has no Reopen to go through.
+ */
+export function isPaymentEditable(
+  pmt: InvoicePayment,
+  status: InvoiceStatus,
+  saleInvoice = false,
+): boolean {
   const isVoided = pmt.status === "VOID";
   return (
     pmt.method !== "CREDIT_NOTE" &&
@@ -12,7 +19,7 @@ export function isPaymentEditable(pmt: InvoicePayment, status: InvoiceStatus): b
     !isVoided &&
     status !== "VOID" &&
     status !== "WRITTEN_OFF" &&
-    status !== "PAID"
+    (status !== "PAID" || saleInvoice)
   );
 }
 
@@ -21,16 +28,18 @@ export function PaymentRowActions({
   payment,
   invoiceStatus,
   isStaff,
+  saleInvoice = false,
   onEdit,
   onVoid,
 }: {
   payment: InvoicePayment;
   invoiceStatus: InvoiceStatus;
   isStaff: boolean;
+  saleInvoice?: boolean;
   onEdit: (payment: InvoicePayment) => void;
   onVoid: (payment: InvoicePayment) => void;
 }) {
-  if (!(isStaff && isPaymentEditable(payment, invoiceStatus))) return null;
+  if (!(isStaff && isPaymentEditable(payment, invoiceStatus, saleInvoice))) return null;
   return (
     <>
       <button

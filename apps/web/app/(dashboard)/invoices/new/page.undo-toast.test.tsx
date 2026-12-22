@@ -19,6 +19,7 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: { data: [{ id: "cust-1", businessName: "Acme Co" }] } }),
   useCustomerPrices: () => ({ data: [] }),
 }));
+let mockLed = false;
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn((url: string) =>
@@ -26,7 +27,7 @@ jest.mock("@/lib/api-client", () => ({
         data: url.startsWith("/products/barcode/")
           ? { id: "prod-1", name: "Gum", pricePerUnit: "5" }
           : url === "/settings"
-            ? { taxRate: 0 }
+            ? { taxRate: 0, invoiceLed: mockLed }
             : {},
       }),
     ),
@@ -105,6 +106,13 @@ describe("W-1870 r2 F13: the sale's success toast offers Undo", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockRevert.mockResolvedValue({});
+    mockLed = false;
+  });
+
+  it("W-2616: an invoice-led sale offers no Undo (a sale is edited as it stands)", async () => {
+    mockLed = true;
+    const toast = await recordSale({ status: "SENT" });
+    expect(toast.action).toBeUndefined();
   });
 
   it("the toast action is Undo, and clicking it posts the revert to draft for that invoice", async () => {

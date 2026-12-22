@@ -29,6 +29,8 @@
 //                    nothing written, retry is safe.
 //   INVOICE_VOID_DELIVERED_SALE — `body.code` of the 409 on the plain invoice void of an invoice-led business's delivered
 //                    sale (W-2620): Void sale is the door, because it asks what came back. Nothing written.
+//   INVOICE_SALE_NO_DRAFT_RETURN — `body.code` of the 409 on reopen and revert-to-draft of an invoice-led business's
+//                    sale invoice (W-2616): it is edited as it stands. Nothing written.
 //   INVOICE_EDIT_REFUSED — `body.code` of the 409 on PATCH /invoices/:id when an issued invoice cannot be edited in
 //                    place (SA-1508); `body.reason` is an `InvoiceEditBlockReason`, `body.message` plain words. Nothing written.
 //   UPDATE_FROM_ORDER_NOT_ALLOWED — `body.code` of the 409 on POST /invoices/:id/update-from-order (B1659) when the draft
@@ -315,6 +317,7 @@ export const API_ERROR_CODES = {
   INVOICE_PRODUCT_LINE_NEEDS_SALE: "INVOICE_PRODUCT_LINE_NEEDS_SALE",
   INVOICE_SWITCH_UNREADABLE: "INVOICE_SWITCH_UNREADABLE",
   INVOICE_VOID_DELIVERED_SALE: "INVOICE_VOID_DELIVERED_SALE",
+  INVOICE_SALE_NO_DRAFT_RETURN: "INVOICE_SALE_NO_DRAFT_RETURN",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
   // W-2588: an order delete refused because a payment on it is now customer credit (409, nothing written).
   ORDER_HAS_PAYMENT_CREDIT: "ORDER_HAS_PAYMENT_CREDIT",
@@ -487,6 +490,7 @@ export const API_ERROR_CODES = {
   /** B1595: an order edit cut an invoice line below what a live credit note or return already took. 409. */
   ORDER_EDIT_BELOW_CREDIT: "ORDER_EDIT_BELOW_CREDIT",
   ORDER_EDIT_EMPTIES_INVOICE: "ORDER_EDIT_EMPTIES_INVOICE",
+  ORDER_EDIT_EMPTIES_ONE_INVOICE: "ORDER_EDIT_EMPTIES_ONE_INVOICE",
   FULFIL_METHOD_NOT_OFFERED: "FULFIL_METHOD_NOT_OFFERED",
   ORDER_WITH_CARRIER_NO_CANCEL: "ORDER_WITH_CARRIER_NO_CANCEL",
   ORDER_WITH_CARRIER_NO_REDUCE: "ORDER_WITH_CARRIER_NO_REDUCE",
