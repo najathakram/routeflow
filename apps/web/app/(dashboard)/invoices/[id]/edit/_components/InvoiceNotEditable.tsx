@@ -19,7 +19,8 @@ export function InvoiceNotEditable({
   orderId?: string | null;
 }) {
   // The invoice page's own rule for its order link, plus the person's ORDERS permission.
-  const mayOpen = !useInvoiceFirstBusiness() && !useDeniedGroups().includes("ORDERS");
+  const invoiceFirst = useInvoiceFirstBusiness();
+  const mayOpen = !useDeniedGroups().includes("ORDERS") && !invoiceFirst;
   return (
     <div className="flex flex-col items-center gap-4 p-12 text-center">
       <p className="text-base font-medium text-navy">
