@@ -28,6 +28,12 @@ describe("Total by product on a sent invoice", () => {
     expect(block.className).toContain("print:hidden");
   });
 
+  it("shows nothing when the business has the invoices place off", () => {
+    const items = [line("a", "Mango", 12), line("b", "Mint", 8)];
+    const { container } = render(<CategorySummary invoice={{ showProductTotals: false, items }} />);
+    expect(container.textContent).toBe("");
+  });
+
   it("shows nothing for an invoice of single products", () => {
     const { container } = render(
       <CategorySummary invoice={{ items: [line("a", null, 1), line("b", null, 2)] }} />,
