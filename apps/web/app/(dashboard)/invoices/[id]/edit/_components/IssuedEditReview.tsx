@@ -154,6 +154,12 @@ export function IssuedEditReview({
       () => setRecheck("failed"),
     );
   };
+  // W-2602: "Save changes" can open this instead of saving: say so to a screen reader.
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  // Never off a notice that already took focus.
+  useEffect(() => {
+    if (document.activeElement === document.body) headingRef.current?.focus();
+  }, []);
   const statusRef = useRef<HTMLParagraphElement>(null);
   // W-2583: the memo button goes with the form, so focus lands on the check's status line.
   const focusCheck = useRef(false);
@@ -242,7 +248,9 @@ export function IssuedEditReview({
   const paidLabel = preview.paid > 0 && nonCash >= preview.paid ? "Credit used" : "Paid";
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
-      <h2 className="text-lg font-semibold text-navy">What changes</h2>
+      <h2 ref={headingRef} tabIndex={-1} className="text-lg font-semibold text-navy">
+        What changes
+      </h2>
       {mirror && canSave && (
         <div className="text-sm text-navy">
           <p>Order #{orderNumber} changes too.</p>

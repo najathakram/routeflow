@@ -251,6 +251,14 @@ describe("W-2602 quiet save", () => {
     expect(updateMutate).toHaveBeenCalledTimes(1);
   });
 
+  it("when the press opens the review instead, focus is on What changes", async () => {
+    mockInvoice = invoice({ order: { status: "CONFIRMED" } });
+    answers(preview());
+    renderWithProviders(<EditInvoicePage />);
+    await press("6");
+    expect(reviewStep()).toHaveFocus();
+  });
+
   it("a draft is never saved from the check", async () => {
     mockInvoice = invoice({ status: "DRAFT", editAction: undefined, issuedEditOn: false });
     renderWithProviders(<EditInvoicePage />);
@@ -373,6 +381,25 @@ describe("W-2634 a draft's free units stay with their product", () => {
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(updateMutate.mock.calls[0][0].items[0]).toMatchObject({
       productId: "p-gum",
+      promoFreeUnits: 2,
+    });
+  });
+
+  it("fixing a word without picking keeps them, and the total", async () => {
+    mockInvoice = invoice({
+      status: "DRAFT",
+      editAction: undefined,
+      issuedEditOn: false,
+      items: [{ ...line, qty: 12, unitPrice: 35, taxRate: 0, promoFreeUnits: 2 }],
+    });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.type(screen.getByDisplayValue("Gum"), " mint");
+    expect(screen.getAllByText("$350.00").length).toBeGreaterThan(0);
+    expect(screen.queryByText("$420.00")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(updateMutate.mock.calls[0][0].items[0]).toMatchObject({
+      description: "Gum mint",
       promoFreeUnits: 2,
     });
   });

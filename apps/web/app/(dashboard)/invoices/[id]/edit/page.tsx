@@ -443,7 +443,8 @@ function lineSplit(it: { qty: number; unitsPerBox?: number }): {
  * units − 1: the buyer always pays the N in every (N + M), so no line is all free.
  */
 function lineFreeUnits(it: LineItemState): number {
-  if (it.promoFreeUnits && it.productId !== it.promoProductId) return 0;
+  // A line being retyped has no product yet: its free units stay (the server keeps them too).
+  if (it.promoFreeUnits && it.productId && it.productId !== it.promoProductId) return 0;
   const stored = Math.max(0, Math.trunc(it.promoFreeUnits ?? 0));
   if (stored <= 0) return 0;
   const { boxes } = lineSplit(it);
@@ -569,6 +570,7 @@ const CHECKING = "Checking if your changes were saved. Keep this page open.";
 const CHECKING_REVIEW = "Checking this invoice for changes. Keep this page open.";
 const UNKNOWN_SAVE =
   "We couldn't tell if this was saved. Check your connection, then press Save changes again. It won't save twice.";
+const NOT_SAVED = "Nothing was saved. Check your connection, then try again.";
 const BACK_TO_DRAFT =
   "This invoice went back to draft while you were editing. Check it, then save.";
 const NOT_EDITABLE = "This invoice can't be changed any more. Your changes were not saved.";
@@ -578,6 +580,10 @@ const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const listed = (names: string[]) =>
   names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
 /** W-2602: a coded refusal the app-wide handler already put on screen; the page adds no second message. */
+const uncoded = (err: unknown) =>
+  !(err as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code;
+const noAnswer = (err: unknown) =>
+  uncoded(err) && !((err as { response?: { status?: number } }).response?.status! < 500);
 const appSaid = (err: unknown) => {
   const code = (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data?.code;
   return (
@@ -660,7 +666,10 @@ export default function EditInvoicePage() {
   const bare400 = (err: unknown) => pendingDraft && isBare400(err);
   const updateInvoice = useUpdateInvoice({ ownsLostSave: saleEdit, muted: bare400 });
   // IF-2.13: an issued edit asks the server what changes (nothing written), shows it, then saves.
-  const previewEdit = useInvoiceEditPreview((err) => isIssuedEditLocalRefusal(err) || bare400(err));
+  // A sent sale's check that gets no answer is worded here: the app-wide "refresh and check" would lose the typing.
+  const previewEdit = useInvoiceEditPreview(
+    (err) => isIssuedEditLocalRefusal(err) || bare400(err) || (saleEdit && noAnswer(err)),
+  );
   const recheckPreview = useInvoiceEditPreview(() => true);
   const [review, setReview] = React.useState<{ dto: any; preview: InvoiceEditPreview } | null>(
     null,
@@ -1085,8 +1094,14 @@ export default function EditInvoicePage() {
           setReview({ dto, preview: p });
         },
         onError: (err: any) => {
-          if (!saleEdit || again) return issuedError(err);
-          void recoverSave(false, CHECKING_REVIEW).then((ok) => ok || issuedError(err));
+          if (!saleEdit) return issuedError(err);
+          // No answer or a 5xx: a check writes nothing, so say that. An uncoded 4xx is the app-wide toast's alone.
+          const failed = () => {
+            if (!uncoded(err)) issuedError(err);
+            else if (noAnswer(err)) setNotice(NOT_SAVED);
+          };
+          if (again) return void failed();
+          void recoverSave(false, CHECKING_REVIEW).then((ok) => ok || failed());
         },
       });
       return;
