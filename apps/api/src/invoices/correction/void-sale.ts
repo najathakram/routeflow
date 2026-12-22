@@ -58,7 +58,7 @@ const NOT_SHIPPED: readonly OrderStatus[] = CANCEL_CREDITS_FROM.filter(
   (s) => !SHIPPED_STATUSES.has(s),
 );
 
-type SaleLine = { id: string; qty: unknown; deliveredQty: unknown; productId?: string };
+type SaleLine = { id: string; qty: unknown; deliveredQty: unknown; productId?: string | null };
 
 const notASale = (message: string) =>
   new ConflictException({ code: API_ERROR_CODES.INVOICE_VOID_SALE_NOT_A_SALE, message });
@@ -257,8 +257,13 @@ export async function voidSale(
         if (key && deps.idempotency) {
           await deps.idempotency.acquireLock(deps.idempotency.hashFor(key, tenantId, SCOPE), tx);
           const stored = await deps.idempotency.check(key, tenantId, `${SCOPE}:${id}`, tx);
-          if (stored) return { replayed: true };
+          if (stored)
+            return {
+              replayed: true,
+              credit: (stored as { takeBackCredit?: number }).takeBackCredit,
+            };
         }
+        let credit: number | undefined;
         const now = await readSale(tx, orderId);
         if (!now.order) throw new NotFoundException("Order not found");
         const judged = judgeVoidSale(
@@ -287,10 +292,10 @@ export async function voidSale(
             select: { updatedAt: true },
           });
           assertInvoiceCurrent(locked ?? {}, dto.expectedUpdatedAt); // the DTO requires it with takeBack
-          const products = [...cameBackLines.keys()].map(
-            (k) => now.lines.find((l) => l.id === k)!.productId!,
-          );
-          await takeBackPaymentsInTx(tx, { user, tenantId, timeZone: null }, id, products); // no zone: voided below
+          const products = [...cameBackLines.keys()]
+            .map((k) => now.lines.find((l) => l.id === k)?.productId ?? null)
+            .filter((p): p is string => p != null); // a custom line has no product, so no return of it
+          credit = await takeBackPaymentsInTx(tx, { user, tenantId, timeZone: null }, id, products); // no zone: voided below
         }
         const target = { id: orderId }; // a variable, so the caller pin reads the OPTIONS literal below
         await deps.orders.cancelOrderInTx(tx, target, {
@@ -305,7 +310,13 @@ export async function voidSale(
           keepDeliveredUnits: judged.delivered, // KEPT lines keep their units; B692 stays on
         });
         if (key && deps.idempotency)
-          await deps.idempotency.saveOrThrow(key, tenantId, `${SCOPE}:${id}`, { voided: true }, tx);
+          await deps.idempotency.saveOrThrow(
+            key,
+            tenantId,
+            `${SCOPE}:${id}`,
+            { voided: true, ...(credit == null ? {} : { takeBackCredit: credit }) },
+            tx,
+          );
         // The event the counter-sale void emits, queued for after the commit (a failing emit never fails the void).
         if (deps.gateway)
           after.defer(deps.gateway).emitOrderStatusChanged(tenantId, {
@@ -315,13 +326,15 @@ export async function voidSale(
             status: OrderStatus.CANCELLED,
             previousStatus: now.order.status,
           } as any);
-        return { replayed: false };
+        return { replayed: false, credit };
       },
       { isolationLevel: "Serializable", timeout: 15_000 },
     ),
   );
   if (!outcome.replayed) after.flush();
-  return deps.invoices.findOne(id, user);
+  const invoice = await deps.invoices.findOne(id, user);
+  // W-2588: the credit the take-back made (`VoidSaleTakeBackResult`), so the screen can say it after the save.
+  return outcome.credit == null ? invoice : { ...invoice, takeBackCredit: outcome.credit };
 }
 
 /** The OrdersModule provider: Nest wires OrdersService here (InvoicesService cannot import it: no module cycle). */

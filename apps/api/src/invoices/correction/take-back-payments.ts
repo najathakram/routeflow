@@ -2,6 +2,7 @@ import { ConflictException } from "@nestjs/common";
 import { ReturnStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { DEAD_RETURN_STATUSES } from "../../returns/return-statuses";
 import {
   isCountedByRunOrTill,
   moveInvoiceExcessToCreditInTx,
@@ -38,13 +39,28 @@ export async function takeBackPaymentsInTx(
       order: { select: { id: true, routeRunId: true, counterSale: true } },
     },
   });
+  // A credit memo made with products is an INLINE return whose note names no invoice: found through its items.
+  if (
+    await tx.return.findFirst({
+      where: {
+        kind: "INLINE",
+        creditNoteId: { not: null },
+        status: { notIn: DEAD_RETURN_STATUSES },
+        items: { some: { sourceOrderId: inv.orderId } },
+      },
+      select: { id: true },
+    })
+  )
+    throw refuse(
+      "This sale already has a credit memo for returned items. Cancel that credit memo first, then void the sale.",
+    );
   if (
     await tx.creditNote.findFirst({
       where: { ...sourcedLiveNotesWhere(invoiceId), amountUsed: { gt: 0 } },
     })
   )
     throw refuse(
-      "A credit memo on this sale was already used, so its money cannot also come back as credit. Open the credit memo to undo its use first.",
+      "A credit memo on this sale was already used. Remove the credit from the invoice it was used on, then void the sale.",
     );
   const back: Array<{ qty: unknown; product: { name: string } }> = cameBackProductIds.length
     ? await tx.returnItem.findMany({
@@ -67,7 +83,7 @@ export async function takeBackPaymentsInTx(
     const name = back[0].product.name;
     const qty = back.filter((b) => b.product.name === name).reduce((n, b) => n + Number(b.qty), 0);
     throw refuse(
-      `${qty} of ${name} already came back on a return, so it cannot come back to the shelf again. Mark that line Kept, then void the sale.`,
+      `${qty} of ${name} already came back on a return. Cancel or undo that return first, then void the sale.`,
     );
   }
   const rows = (await outsideRows(tx, invoiceId)).filter((r) => roundMoney(Number(r.amount)) > 0);
