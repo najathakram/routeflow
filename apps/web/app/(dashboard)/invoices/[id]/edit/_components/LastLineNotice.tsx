@@ -66,8 +66,8 @@ export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone
   const router = useRouter();
   const [only, them] =
     (invoice.items?.length ?? 0) > 1
-      ? ["These are the only lines", "them"]
-      : ["This is the only line", "it"];
+      ? ["These are the only products", "them"]
+      : ["This is the only product", "it"];
   return (
     <div
       role="status"

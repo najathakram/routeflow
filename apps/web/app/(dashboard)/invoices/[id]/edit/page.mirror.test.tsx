@@ -274,25 +274,31 @@ describe("pending mirror: lines editable", () => {
   });
 
   it.each([
-    [1, "This is the only line on this invoice. Void this invoice, then take it off on the order."],
+    [
+      1,
+      "This is the only product on this invoice. Void this invoice, then take it off on the order.",
+    ],
     [
       2,
-      "These are the only lines on this invoice. Void this invoice, then take them off on the order.",
+      "These are the only products on this invoice. Void this invoice, then take them off on the order.",
     ],
-  ])("%s line(s) all taken off: says the way out, holds Save, asks nothing", async (n, words) => {
-    mockInvoice = invoice({
-      items: [gum, { ...gum, id: "li-2", orderItemId: "oi-2" }].slice(0, n),
-    });
-    renderWithProviders(<EditInvoicePage />);
-    for (let i = 0; i < n; i++)
-      await user().click(screen.getAllByRole("button", { name: "Remove line" })[0]);
-    expect(screen.getByText(words)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-    expect(previewMutate).not.toHaveBeenCalled();
-    expect(updateMutate).not.toHaveBeenCalled();
-    await press("Void invoice");
-    expect(screen.getByText(/will be marked as void/i)).toBeInTheDocument();
-  });
+  ])(
+    "%s product(s) all taken off: says the way out, holds Save, asks nothing",
+    async (n, words) => {
+      mockInvoice = invoice({
+        items: [gum, { ...gum, id: "li-2", orderItemId: "oi-2" }].slice(0, n),
+      });
+      renderWithProviders(<EditInvoicePage />);
+      for (let i = 0; i < n; i++)
+        await user().click(screen.getAllByRole("button", { name: "Remove line" })[0]);
+      expect(screen.getByText(words)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+      expect(previewMutate).not.toHaveBeenCalled();
+      expect(updateMutate).not.toHaveBeenCalled();
+      await press("Void invoice");
+      expect(screen.getByText(/will be marked as void/i)).toBeInTheDocument();
+    },
+  );
 
   it("any other code keeps our own words", async () => {
     previewMutate.mockImplementation((_d, o) => o.onError(refusal("SOMETHING_ELSE")));
