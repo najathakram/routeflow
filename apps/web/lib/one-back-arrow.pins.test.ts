@@ -24,10 +24,28 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
 /** The shapes a left "back" arrow takes: the icon, the character before a word, or a chevron inside a link. */
 export function leftArrows(source: string): number {
   const code = source.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
-  const icons = code.match(/<ArrowLeft\b/g)?.length ?? 0;
+  // the canonical names plus whatever this file imports them as
+  const locals = (icon: RegExp) => {
+    const names = new Set<string>();
+    for (const [, list] of code.matchAll(/import\s*\{([^}]*)\}\s*from\s*["']lucide-react["']/g))
+      for (const spec of list!.split(",")) {
+        const [imported = "", local = imported] = spec.trim().split(/\s+as\s+/);
+        if (icon.test(imported)) names.add(local);
+      }
+    return names;
+  };
+  const tags = (names: Set<string>) => new RegExp(`<(?:${[...names].join("|")})\\b`, "g");
+  const arrows = locals(/^(Lucide)?(ArrowLeft|MoveLeft|CircleArrowLeft|ArrowLeftCircle)(Icon)?$/);
+  const chevrons = locals(/^(Lucide)?ChevronLeft(Icon)?$/).add("ChevronLeft");
+  const icons = code.match(tags(arrows.add("ArrowLeft")))?.length ?? 0;
   const chars = code.match(/(?:←|&larr;)\s*[A-Za-z{]/g)?.length ?? 0;
-  const chevronLinks = (code.match(/<(Link|NextLink|a)\b[\s\S]*?<\/\1>/g) ?? []).filter((l) =>
-    l.includes("<ChevronLeft"),
+  // a chevron is a pager until it sits in a link, or in a button that navigates
+  const chevronLinks = (
+    code.match(/<(Link|NextLink|a|button|Button)\b[\s\S]*?<\/\1>/g) ?? []
+  ).filter(
+    (el) =>
+      tags(chevrons).test(el) &&
+      (!/^<[bB]utton/.test(el) || /router\.(push|replace|back)|history\.back|href=/.test(el)),
   ).length;
   return icons + chars + chevronLinks;
 }

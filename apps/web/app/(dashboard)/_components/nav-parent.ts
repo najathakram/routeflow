@@ -1,4 +1,5 @@
 import type { PageParent } from "@/lib/page-parent";
+import { activeLeafHref } from "./nav-active";
 import type { NavLeaf } from "./nav-config";
 
 /**
@@ -17,20 +18,31 @@ const ROUTE_PARENTS: ReadonlyArray<[RegExp, string, string]> = [
     "Portal limits & rules",
   ],
   [/^\/compliance\/[^/]+$/, "/compliance", "Regulated items"],
+  // these two menu entries arrive with the add-ons query: named here so the header never flashes a bare arrow
+  [/^\/sales-agents\/[^/]+$/, "/sales-agents", "Sales agents"],
+  [/^\/finance\/commissions\/[^/]+$/, "/finance/commissions", "Commissions"],
   [/^\/insights\/products\/([^/]+)$/, "/products/$1", "Product"],
 ];
 
 /** `leaves` in order of preference (the person's own menu first). Null: no parent, so go back in history. */
-export function parentOf(pathname: string, leaves: readonly NavLeaf[]): PageParent | null {
+export function parentOf(
+  pathname: string,
+  leaves: readonly NavLeaf[],
+): Required<PageParent> | null {
   for (const [pattern, href, label] of ROUTE_PARENTS) {
     const match = pattern.exec(pathname);
     if (match) return { href: href.replace("$1", match[1] ?? ""), label };
   }
-  if (leaves.some((l) => l.href === pathname)) return null;
-  let best: NavLeaf | null = null;
-  for (const leaf of leaves) {
-    if (pathname.startsWith(leaf.href + "/") && leaf.href.length > (best?.href.length ?? 0))
-      best = leaf;
-  }
-  return best && { href: best.href, label: best.label };
+  const href = activeLeafHref([...leaves], pathname);
+  if (!href || href === pathname) return null;
+  return { href, label: leaves.find((l) => l.href === href)!.label };
+}
+
+/** The name of a page the header can speak of: a menu entry, or a fixed page of the table. */
+export function pageName(path: string, leaves: readonly NavLeaf[]): string | null {
+  return (
+    leaves.find((l) => l.href === path)?.label ??
+    ROUTE_PARENTS.find(([, href]) => href === path)?.[2] ??
+    null
+  );
 }

@@ -1,7 +1,7 @@
 import { act, render, screen, fireEvent } from "@testing-library/react";
 import { Package } from "lucide-react";
 import { leavingHref } from "@/app/(dashboard)/orders/[id]/edit-leave-guard";
-import { resetEntryTracking, useTrackEntry } from "@/lib/entry-from";
+import { useTrackEntry } from "@/lib/entry-from";
 import { HeaderBack } from "./HeaderBack";
 import type { NavLeaf } from "./nav-config";
 import { usePageParent, type PageParent } from "@/lib/page-parent";
@@ -109,7 +109,7 @@ describe("header back control (W-2538)", () => {
 
 describe("header back control and history (W-2538)", () => {
   function Shell() {
-    useTrackEntry(mockPathname);
+    useTrackEntry();
     return <HeaderBack leaves={LEAVES} />;
   }
   /** Client navigations in order: each one is a new history entry under the same mounted shell. */
@@ -155,7 +155,6 @@ describe("header back control and history (W-2538)", () => {
   }
 
   beforeEach(() => {
-    resetEntryTracking();
     mockBack.mockClear();
   });
 

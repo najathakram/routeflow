@@ -1,40 +1,53 @@
 import * as React from "react";
 
 /**
- * Which in-app page sits behind the current history entry (W-2538). "The last page seen" alone is wrong after a browser
- * Back or Forward, so the answer is stamped on the entry itself when it is first reached; the module copy survives a
- * same-page `router.replace`, which drops the stamp.
+ * Which in-app page sits behind the current history entry (W-2538). Only a push knows: it stamps the page being left
+ * on the entry it creates, so Back, Forward and a reload read the right answer off the entry itself. A replace leaves
+ * the entry behind where it was: it keeps the stamp on the same page and drops it when the page changes.
  */
 const KEY = "__rfFrom";
-let path: string | null = null;
-let from: string | null = null;
-let popped = false;
+const listeners = new Set<() => void>();
+// Next writes history inside an insertion effect, where React refuses a synchronous update.
+const changed = () => queueMicrotask(() => listeners.forEach((listener) => listener()));
+let watching = false;
 
-/** Mounted once, in the dashboard shell. */
-export function useTrackEntry(pathname: string) {
-  React.useEffect(() => {
-    const onPop = () => {
-      // a popstate that stays on the page (a guard's sentinel, a sheet closing) changes nothing
-      if (window.location.pathname !== path) popped = true;
-    };
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
-  React.useEffect(() => {
-    if (path === pathname) return;
-    const stamped = window.history.state?.[KEY] as string | undefined;
-    from = stamped ?? (popped ? null : path);
-    path = pathname;
-    popped = false;
-    if (from && !stamped) window.history.replaceState({ ...window.history.state, [KEY]: from }, "");
-  }, [pathname]);
+function watchHistory() {
+  if (watching) return;
+  watching = true;
+  const { history } = window;
+  const push = history.pushState;
+  const replace = history.replaceState;
+  history.pushState = function (data, unused, url) {
+    push.call(this, { ...data, [KEY]: window.location.pathname }, unused, url);
+    changed();
+  };
+  history.replaceState = function (data, unused, url) {
+    const samePage =
+      url == null || new URL(url, window.location.href).pathname === window.location.pathname;
+    const kept: string | undefined = samePage ? this.state?.[KEY] : undefined;
+    replace.call(this, kept || data?.[KEY] ? { ...data, [KEY]: kept } : data, unused, url);
+    changed();
+  };
 }
 
-export const cameFrom = () => from;
+/** Mounted once, in the dashboard shell. */
+export function useTrackEntry() {
+  React.useEffect(watchHistory, []);
+}
 
-export function resetEntryTracking() {
-  path = null;
-  from = null;
-  popped = false;
-  window.history.replaceState(null, "");
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  window.addEventListener("popstate", listener);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener("popstate", listener);
+  };
+}
+
+export function useCameFrom(): string | null {
+  return React.useSyncExternalStore(
+    subscribe,
+    () => (window.history.state?.[KEY] as string | undefined) ?? null,
+    () => null,
+  );
 }

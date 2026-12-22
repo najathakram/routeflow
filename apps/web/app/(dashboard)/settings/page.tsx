@@ -3074,7 +3074,7 @@ function SettingsPageInner() {
 
   const section = activeTab ? SECTIONS[activeTab] : undefined;
   const isStaff = user?.role !== "CUSTOMER" && user?.role !== "DRIVER";
-  usePageParent(section && isStaff ? { href: "/settings", label: "Settings" } : null);
+  usePageParent(section && isStaff ? { href: "/settings" } : null);
 
   // REG-B1013: a CUSTOMER or DRIVER manages only their own account — never the business hub, a
   // `?tab=` deep link into it (user management + Add User, invoicing, email ...), the Stripe card

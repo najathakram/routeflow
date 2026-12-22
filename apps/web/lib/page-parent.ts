@@ -1,7 +1,7 @@
 import * as React from "react";
 
 /** Where the header's back control goes, when the page knows better than its route does (W-2538). */
-export type PageParent = { href: string; label: string };
+export type PageParent = { href: string; label?: string };
 
 let current: PageParent | null = null;
 const listeners = new Set<() => void>();
@@ -14,12 +14,12 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
-/** A page names its parent; it is withdrawn when the page leaves. */
+/** A page names its parent (the menu's name when `label` is left out); it is withdrawn when the page leaves. */
 export function usePageParent(parent: PageParent | null) {
   const href = parent?.href;
   const label = parent?.label;
   React.useEffect(() => {
-    if (!href || !label) return;
+    if (!href) return;
     publish({ href, label });
     return () => publish(null);
   }, [href, label]);

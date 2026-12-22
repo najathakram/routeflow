@@ -237,6 +237,9 @@ export default function PaymentDetailPage() {
     return (
       <div className="p-6 text-center space-y-3">
         <p className="text-navy/70">Payment not found.</p>
+        <Button variant="secondary" href="/finance/payments">
+          Back to Payments
+        </Button>
       </div>
     );
   }
