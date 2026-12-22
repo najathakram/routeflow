@@ -97,6 +97,7 @@ import {
   recheckEmailedFingerprint,
   recordInvoiceEmailed,
   assertOrderInvoiceUnlockedFor,
+  isHeaderOnlyEdit,
   changedSinceSentNumbers,
   type SendEmailArgs,
 } from "./invoice-send-state";
@@ -2007,7 +2008,7 @@ export class InvoicesService {
         nextStatus = statusFromPayments(
           paid,
           pd.total,
-          pd.draft.dueDate ?? null,
+          opts.sale?.headerOf(pd.draft.id)?.dueDate ?? pd.draft.dueDate ?? null, // W-2580: the date this save leaves
           pd.draft.status,
           tz,
           "NOT_PAID",
@@ -2025,9 +2026,9 @@ export class InvoicesService {
           shippingFee: pd.shippingFee,
           total: pd.total,
           status: nextStatus,
-          // Invalidate a cached PDF only when the invoice is (re)opened as a DRAFT; a
-          // preserved finalized invoice keeps regenerating on demand anyway.
+          // A cached PDF is stale now, for a (re)opened DRAFT and for a finalized invoice (rendered again on demand).
           pdfUrl: null,
+          ...opts?.sale?.headerOf(pd.draft.id), // W-2580: the invoice's own details saved with its lines
           items: { create: createLines },
         },
         include: { items: true },
@@ -2671,9 +2672,9 @@ export class InvoicesService {
     assertNoDuplicateLineIds(dto.items, { keys: ["id"] }); // F3: the invoice line id only (orderItemId = source line)
     const inv = await this.findOneOrThrow(id); // a missing invoice is a 404 whatever else is wrong
     assertNoCustomerChangeInEdit(inv, dto); // W-1850 F4: a different customerId is a 400, never dropped
-    assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3); the IF-2p preview asks it too
     const viaSale = await this.saleEditor?.edit(inv, dto, actor); // IF-1S PR 3: an invoice-led sale edits as one order edit
     if (viaSale) return viaSale as Awaited<ReturnType<InvoicesService["findOne"]>>;
+    assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3), after the sale edit; the IF-2p preview asks it too
     // IF-2c: who may edit an issued invoice, read live once before the transaction (a DRAFT never asks).
     const mayEdit =
       inv.status !== InvoiceStatus.DRAFT &&
@@ -2685,7 +2686,7 @@ export class InvoicesService {
       (inv.status === InvoiceStatus.PAID || inv.status === InvoiceStatus.PARTIAL) &&
         (await readCorrectIssued(this.prisma.forTenant(), this.prisma.getTenantId())),
     ); // SA-1508: DRAFT, or an admin's issued edit
-    await this.assertOrderInvoiceUnlocked(inv);
+    await this.assertOrderInvoiceUnlocked(inv, { headerOnly: isHeaderOnlyEdit(dto) }); // W-2537 PR-B1
     resolveShipmentText(dto, inv); // row 507: a CHANGED formula-led carrier / tracking is a coded 400
     // B297 PR5 (D4a): a DRAFT can carry regulated SALE rows (split drafts book them at creation): a line,
     // discount or shipping edit re-syncs them, so it is refused when they sit in a LOCKED filing period.
@@ -2969,9 +2970,9 @@ export class InvoicesService {
 
   /**
    * Enforce "invoice after delivery": an order-linked DRAFT that is the order's
-   * pending mirror (no deliveryBatchId) cannot be sent or hand-edited until the
-   * order has been delivered. Pre-delivery the invoice mirrors the order — staff
-   * edit the order, not the invoice. Van sales (delivered now) and standalone
+   * pending mirror (no deliveryBatchId) cannot be sent, or have its lines or money
+   * edited, until delivery (header-only saves pass). Pre-delivery staff edit the
+   * order, not the invoice. Van sales (delivered now) and standalone
    * no-order invoices are unaffected.
    *
    * `opts.allowPreDelivery` (WP-D1) is a narrow escape hatch used ONLY by
@@ -2984,7 +2985,7 @@ export class InvoicesService {
    */
   private assertOrderInvoiceUnlocked(
     inv: Parameters<typeof assertOrderInvoiceUnlockedFor>[2],
-    opts?: { allowPreDelivery?: boolean },
+    opts?: { allowPreDelivery?: boolean; headerOnly?: boolean },
   ): Promise<void> {
     // #2088: the body moved to invoice-send-state.ts, beside `sendLocked` - ONE predicate for both.
     return assertOrderInvoiceUnlockedFor(this.prisma, this.featureConfig, inv, opts);
