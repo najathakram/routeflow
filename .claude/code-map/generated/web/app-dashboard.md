@@ -182,6 +182,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceLinePrice.tsx`: `InvoiceLinePrice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoicePreviewToggle.tsx`: `InvoicePreviewToggle({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/InvoiceTotalsSummary.tsx`: `interface InvoiceTotalsSummaryProps`, `InvoiceTotalsSummary({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/IssueDraftSale.tsx`: `useIssueDraftSale(invoice, {…})`
 - `apps/web/app/(dashboard)/invoices/[id]/MarkBouncedModal.tsx`: `MarkBouncedModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/RemoveCreditButton.tsx`: `RemoveCreditButton({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/StatusRibbon.tsx`: `StatusRibbon({…})`
@@ -239,6 +240,7 @@
 - `apps/web/app/(dashboard)/invoices/new/_components/LineUnitControl.tsx`: `LineUnitControl({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/NewSaleBarMore.tsx`: `interface BarAction`, `NewSaleBarMore({…})`, `newSaleBarActions(isSale, s)`
 - `apps/web/app/(dashboard)/invoices/new/_components/ProductSearchInput.tsx`: `ProductSearchInput({…})`
+- `apps/web/app/(dashboard)/invoices/new/_components/SaleBarActions.tsx`: `SALE_DRAFT_HINT_ID`, `saleDraftBlocked(items, categoryOf, deliveredOn, saleToday)`, `SaleBarActions({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/SaleUnknownPanel.tsx`: `SaleUnknownPanel({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/use-sale-submit.ts`: `interface LineItemState`, `SALE_BLOCKED_COPY`, `isCharge(it)`, `saleLineIssue(it)`, `saleLineMessage(it, canAddCharge)`, `soldLinesOf(lines)`, `useSaleSubmit({…})`
 - `apps/web/app/(dashboard)/invoices/new/invoice-catalog-price.ts`: `catalogPricing(product, o)`
@@ -668,6 +670,3 @@
 - `apps/web/app/(dashboard)/vendor-bills/_components/SupplierBillsFilter.tsx`: `useSupplierFilter()`, `useSupplierBills(params)`, `SupplierFilterSelect()`, `SupplierFilterChip({…})`, `SupplierNameLink({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/bill-scan.ts`: `resolveBillScan(code)`
 - `apps/web/app/(dashboard)/vendor-bills/bill-due.ts`: `isOverdue(bill, today)`, `billBalance(bill)`, `dueThisWeek(bill, today)`
-- `apps/web/app/(dashboard)/vendor-bills/page.tsx`: `ExpensesPage()`
-- `apps/web/app/(dashboard)/vendor-bills/po-ledger-total.ts`: `type POLedgerItem`, `interface PORow`, `poTotal(po)`
-- `apps/web/app/(dashboard)/vendor-bills/po-status.ts`: `PO_STATUS_FILTERS`, `billablePurchaseOrders(pos)`
