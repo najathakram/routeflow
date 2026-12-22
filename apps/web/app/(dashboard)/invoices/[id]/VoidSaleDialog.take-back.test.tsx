@@ -36,7 +36,7 @@ const REFUSALS = [
 ];
 const TAKE_BACK = "INVOICE_VOID_SALE_TAKE_BACK_REFUSED";
 const FALLBACK =
-  "This paid sale can't be taken back as credit in one step. Open its payments to see why.";
+  "This sale can't be voided in one step. Open its payments and credit memos to see why.";
 const STALE =
   "This invoice was changed by someone else since you opened it. Reload to see the latest, then re-apply your changes.";
 
@@ -80,6 +80,14 @@ describe("VoidSaleDialog: taking back a paid sale (W-2588)", () => {
       screen.getByText("Any stock taken for goods that never went out is put back."),
     ).toBeInTheDocument();
     expect(screen.queryByText(/becomes customer credit/)).toBeNull();
+  });
+
+  it("shows the server's sentence when an unpaid sale's plain Void sale is refused", async () => {
+    post.mockRejectedValueOnce(refusal(409, { code: TAKE_BACK, message: REFUSALS[0] }));
+    show({ ...paid, paidAmount: 0 });
+    fireEvent.click(voidBtn());
+    expect(await screen.findByRole("alert")).toHaveTextContent(REFUSALS[0]);
+    expect(post.mock.calls[0][1]).toEqual({ reason: "Back" });
   });
 
   it("presets Back on the shelf and sends takeBack, the page's token and one answer per line", async () => {
