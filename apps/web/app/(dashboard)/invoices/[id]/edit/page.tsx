@@ -9,20 +9,14 @@ import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
-import {
-  useInvoice,
-  useUpdateInvoice,
-  type Invoice,
-  type UpdateInvoiceItem,
-} from "@/lib/api/invoices";
-import { rebaseInvoiceEdit, type RebaseServer } from "@/lib/invoice-edit-rebase";
-import { LastLineNotice } from "./_components/LastLineNotice";
+import { useInvoice, useUpdateInvoice, type UpdateInvoiceItem } from "@/lib/api/invoices";
 import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./_components/IssuedEditReview";
 import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
+import { LastLineNotice } from "./_components/LastLineNotice";
 import { useStartCarry } from "./_components/useStartCarry";
 import {
   EditPriceAids,
@@ -339,8 +333,6 @@ interface LineItemState {
   /** Stored row id (SA-186). Sent back so the server matches THIS row, never by
    *  position or product. Absent on lines added in this session. */
   id?: string;
-  /** W-2583: the sale line behind this row (matches rows across a re-read). */
-  orderItemId?: string | null;
   /** W-2583: set on a sent sale's unit line; `qty` then counts this unit, never pieces. */
   unitLabel?: string;
   /** SA-184/189: a stored box line whose pack cannot be recovered (no snapshot,
@@ -456,80 +448,6 @@ function createEmptyItem(): LineItemState {
   };
 }
 
-/** One stored row as the form edits it. On a sent sale a unit line is edited as a count of its unit. */
-function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolean): LineItemState {
-  // Treat a line as box-split ONLY if it was STORED with a split, and
-  // use the sale-time snapshot upb — never the live product (which, if
-  // the product's packaging changed since, would re-price the line and
-  // show the per-box price as the whole line total). Selling-unit lines
-  // (boxes == null) stay non-boxed so qty × unitPrice is preserved.
-  // B674/SA-144: a legacy line (boxes stored, unitsPerBox never
-  // snapshotted) recovers its pack from its OWN split via
-  // packFromOwnSplit — never the live product, which is what silently
-  // re-split a repacked line's pieces on the next save.
-  // W-2583: a sent sale's unit line reads as a plain count of its unit (2 Cases = 2, never its pieces).
-  const unitLabel = sale && isUnitLine(stored) ? stored.unitLabel!.trim() : undefined;
-  const it = unitLabel
-    ? { ...stored, qty: Number(stored.boxes ?? stored.qty), boxes: null, pieces: null }
-    : stored;
-  const isBoxSplit = it.boxes != null;
-  const upb = Number(
-    it.unitsPerBox ?? packFromOwnSplit({ qty: it.qty, boxes: it.boxes, pieces: it.pieces }) ?? 0,
-  );
-  const locked = isBoxSplit && !(upb > 1);
-  return {
-    key: it.id,
-    id: it.id,
-    orderItemId: it.orderItemId,
-    unitLabel,
-    locked: locked || undefined,
-    storedBoxes: locked ? Number(it.boxes ?? 0) : undefined,
-    storedPieces: locked ? Number(it.pieces ?? 0) : undefined,
-    productId: it.productId,
-    description: it.description,
-    systemKind: it.systemKind ?? null,
-    qty: Number(it.qty),
-    unitPrice: Number(it.unitPrice),
-    offeredPrice: Number(it.unitPrice),
-    // #2656: the NSF fee line is never taxed — a legacy stored rate loads (and saves) as 0.
-    taxRate: isNsfLine(it) ? 0 : Number(it.taxRate ?? 0),
-    discount: Number(it.discount ?? 0),
-    unitsPerBox: isBoxSplit && upb > 1 ? upb : undefined,
-    notes: it.notes ?? undefined,
-    // BUY_N_GET_M snapshot + the whole-unit count it was earned at.
-    promoFreeUnits: it.promoFreeUnits ?? undefined,
-    promoBaseUnits: it.promoFreeUnits
-      ? Math.trunc(Number(isBoxSplit ? (it.boxes ?? 0) : it.qty) || 0)
-      : undefined,
-  };
-}
-
-/** The stored invoice as the form first shows it. */
-function hydrateForm(invoice: Invoice, sale: boolean) {
-  return {
-    header: {
-      issueDate: invoice.issueDate
-        ? invoice.issueDate.slice(0, 10)
-        : new Date().toISOString().slice(0, 10),
-      dueDate: invoice.dueDate ? invoice.dueDate.slice(0, 10) : "",
-      discount: roundMoney(Number(invoice.discount ?? 0)).toFixed(2),
-      shippingFee: roundMoney(Number(invoice.shippingFee ?? 0)).toFixed(2),
-      notes: invoice.notes ?? "",
-      terms: invoice.terms ?? "",
-      paymentTermsLabel: invoice.paymentTermsLabel ?? "",
-      referenceNumber: invoice.referenceNumber ?? "",
-      subject: invoice.subject ?? "",
-    },
-    lines: (invoice.items ?? []).map((it) => hydrateLine(it, sale)),
-  };
-}
-
-const serverState = (invoice: Invoice, sale: boolean): RebaseServer<LineItemState> => ({
-  ...hydrateForm(invoice, sale),
-  updatedAt: invoice.updatedAt,
-  payments: invoice.payments ?? [],
-});
-
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 /** B890: a line field with its own label below sm (the column header row is sm+ only). The input
@@ -560,7 +478,7 @@ export default function EditInvoicePage() {
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
 
-  const { data: invoice, isLoading, isError, refetch } = useInvoice(id);
+  const { data: invoice, isLoading, isError } = useInvoice(id);
   const queryClient = useQueryClient();
   // H4: the updatedAt the form was SEEDED from (a background refetch never moves it) and the 409 notice.
   const openedUpdatedAt = React.useRef<string | undefined>(undefined);
@@ -705,31 +623,76 @@ export default function EditInvoicePage() {
     !!invoice.orderId &&
     !!invoice.issuedEditOn &&
     invoice.editAction === "EDIT";
-  // W-2583: what the form was seeded from, to tell "their change" from "my typing" after a refused save.
-  const opened = React.useRef<RebaseServer<LineItemState>>();
-
-  function applyForm({ header, lines }: ReturnType<typeof hydrateForm>) {
-    setIssueDate(header.issueDate);
-    setDueDate(header.dueDate);
-    setDiscount(header.discount);
-    setShippingFee(header.shippingFee);
-    setNotes(header.notes);
-    setTerms(header.terms);
-    setPaymentTermsLabel(header.paymentTermsLabel);
-    setReferenceNumber(header.referenceNumber);
-    setSubject(header.subject);
-    setItems(lines);
-  }
 
   React.useEffect(() => {
     if (invoice && !initialized) {
       openedUpdatedAt.current = invoice.updatedAt;
-      opened.current = serverState(invoice, saleEdit);
-      const form = hydrateForm(invoice, saleEdit);
-      applyForm(form.lines.length > 0 ? form : { ...form, lines: [createEmptyItem()] });
+      setIssueDate(
+        invoice.issueDate ? invoice.issueDate.slice(0, 10) : new Date().toISOString().slice(0, 10),
+      );
+      setDueDate(invoice.dueDate ? invoice.dueDate.slice(0, 10) : "");
+      setDiscount(roundMoney(Number(invoice.discount ?? 0)).toFixed(2));
+      setShippingFee(roundMoney(Number(invoice.shippingFee ?? 0)).toFixed(2));
+      setNotes(invoice.notes ?? "");
+      setTerms(invoice.terms ?? "");
+      setPaymentTermsLabel(invoice.paymentTermsLabel ?? "");
+      setReferenceNumber(invoice.referenceNumber ?? "");
+      setSubject(invoice.subject ?? "");
+      setItems(
+        (invoice.items ?? []).length > 0
+          ? (invoice.items ?? []).map((stored) => {
+              // W-2583: a sent sale's unit line reads as a plain count of its unit (2 Cases = 2, never its pieces).
+              const unitLabel =
+                saleEdit && isUnitLine(stored) ? stored.unitLabel!.trim() : undefined;
+              const it = unitLabel
+                ? { ...stored, qty: Number(stored.boxes ?? stored.qty), boxes: null, pieces: null }
+                : stored;
+              // Treat a line as box-split ONLY if it was STORED with a split, and
+              // use the sale-time snapshot upb — never the live product (which, if
+              // the product's packaging changed since, would re-price the line and
+              // show the per-box price as the whole line total). Selling-unit lines
+              // (boxes == null) stay non-boxed so qty × unitPrice is preserved.
+              // B674/SA-144: a legacy line (boxes stored, unitsPerBox never
+              // snapshotted) recovers its pack from its OWN split via
+              // packFromOwnSplit — never the live product, which is what silently
+              // re-split a repacked line's pieces on the next save.
+              const isBoxSplit = it.boxes != null;
+              const upb = Number(
+                it.unitsPerBox ??
+                  packFromOwnSplit({ qty: it.qty, boxes: it.boxes, pieces: it.pieces }) ??
+                  0,
+              );
+              const locked = isBoxSplit && !(upb > 1);
+              return {
+                key: it.id,
+                id: it.id,
+                unitLabel,
+                locked: locked || undefined,
+                storedBoxes: locked ? Number(it.boxes ?? 0) : undefined,
+                storedPieces: locked ? Number(it.pieces ?? 0) : undefined,
+                productId: it.productId,
+                description: it.description,
+                systemKind: it.systemKind ?? null,
+                qty: Number(it.qty),
+                unitPrice: Number(it.unitPrice),
+                offeredPrice: Number(it.unitPrice),
+                // #2656: the NSF fee line is never taxed — a legacy stored rate loads (and saves) as 0.
+                taxRate: isNsfLine(it) ? 0 : Number(it.taxRate ?? 0),
+                discount: Number(it.discount ?? 0),
+                unitsPerBox: isBoxSplit && upb > 1 ? upb : undefined,
+                notes: it.notes ?? undefined,
+                // BUY_N_GET_M snapshot + the whole-unit count it was earned at.
+                promoFreeUnits: it.promoFreeUnits ?? undefined,
+                promoBaseUnits: it.promoFreeUnits
+                  ? Math.trunc(Number(isBoxSplit ? (it.boxes ?? 0) : it.qty) || 0)
+                  : undefined,
+              };
+            })
+          : [createEmptyItem()],
+      );
       setInitialized(true);
     }
-  }, [invoice, initialized, setTitle]);
+  }, [invoice, initialized, saleEdit, setTitle]);
 
   // ── Calculations ─────────────────────────────────────────────────────────────
 
@@ -854,27 +817,13 @@ export default function EditInvoicePage() {
     if (priceBlocked || termsInvalid) return;
     if (!validate()) return;
 
-    const dto = buildDto(formValue);
-
-    if (invoice && invoice.status !== "DRAFT") {
-      previewEdit.mutate(dto, {
-        onSuccess: (p) => setReview({ dto, preview: p }),
-        onError: (err: any) => issuedError(err),
-      });
-      return;
-    }
-    saveDto(dto);
-  }
-
-  function buildDto(v: typeof formValue) {
-    const { issueDate, dueDate, notes, terms, paymentTermsLabel, referenceNumber, subject } = v;
-    return {
+    const dto = {
       id,
       expectedUpdatedAt: openedUpdatedAt.current,
       issueDate: issueDate || undefined,
       dueDate: dueDate || undefined,
-      discount: parseFloat(v.discount) || 0,
-      shippingFee: parseFloat(v.shippingFee) || 0,
+      discount: invDiscount,
+      shippingFee: shipping,
       notes: notes.trim(), // B1579: "" clears (W-663), as mobile edit already does
       terms: terms.trim(),
       // Sent even when empty: "" is how this form CLEARS a stale label /
@@ -884,7 +833,7 @@ export default function EditInvoicePage() {
       paymentTermsLabel,
       referenceNumber: referenceNumber.trim(),
       subject: subject.trim(),
-      items: v.items.map((it): UpdateInvoiceItem => {
+      items: items.map((it): UpdateInvoiceItem => {
         // Send the boxed split so the server prorates (unitPrice is the BOX price).
         // Without boxes/pieces the server falls back to unitPrice*qty and over-charges.
         const { boxes, pieces } = lineSplit(it);
@@ -919,51 +868,15 @@ export default function EditInvoicePage() {
         };
       }),
     };
-  }
 
-  /**
-   * W-2583: after a refused or lost save of a sent sale, read the invoice again FIRST. Returns true when that read
-   * explains the failure (it did save, or someone else moved the invoice); never saves by itself.
-   */
-  async function recoverSave(): Promise<boolean> {
-    const read = await refetch();
-    if (read.isError || !read.data || !opened.current) return false;
-    const fresh = serverState(read.data, true);
-    const { items: lines, ...header } = formValue;
-    const outcome = rebaseInvoiceEdit(opened.current, { header, lines }, fresh);
-    if (outcome.kind === "unchanged") return false;
-    if (outcome.kind === "saved") {
-      toast({ title: "Saved", variant: "success" });
-      leave.leaveWithoutAsking(() => router.push(`/invoices/${id}?saved=issued`));
-      return true;
+    if (invoice && invoice.status !== "DRAFT") {
+      previewEdit.mutate(dto, {
+        onSuccess: (p) => setReview({ dto, preview: p }),
+        onError: (err: any) => issuedError(err),
+      });
+      return;
     }
-    openedUpdatedAt.current = fresh.updatedAt;
-    opened.current = fresh;
-    const next = outcome.kind === "changed" ? outcome.state : { header, lines };
-    const form = { header: next.header as typeof header, lines: next.lines };
-    applyForm(form);
-    setConsent(null);
-    setReview(null);
-    toast({
-      title:
-        outcome.kind === "payment"
-          ? `A payment of ${fmt.format(outcome.amount)} came in`
-          : "This invoice changed while you were editing",
-      description: "Your changes are kept. Check them and save again.",
-      variant: "info",
-    });
-    if (form.lines.length === 0) return true;
-    const dto = buildDto({ ...form.header, items: form.lines });
-    previewEdit.mutate(dto, {
-      onSuccess: (p) => setReview({ dto, preview: p }),
-      onError: (err: any) =>
-        toast({
-          title: "Couldn't review your changes",
-          description: safeTextErrorCopy(err) ?? "Try Review changes again.",
-          variant: "error",
-        }),
-    });
-    return true;
+    saveDto(dto);
   }
 
   // IF-2.13: a refused issued save keeps the input; the sentence is ours, from the reason, never the server's message.
@@ -1075,42 +988,36 @@ export default function EditInvoicePage() {
           );
         },
         onError: (err: any) => {
-          if (!saleEdit) return saveFailed(err, dto);
-          void recoverSave().then((explained) => explained || saveFailed(err, dto));
+          const c = err?.response?.data?.code;
+          if (
+            issued &&
+            (c === API_ERROR_CODES.INVOICE_EDIT_REFUSED ||
+              c === API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID ||
+              c === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED ||
+              c === API_ERROR_CODES.FILED_PERIOD_LOCKED)
+          )
+            return issuedError(err);
+          if (rw.handle(err, () => saveDto(dto))) return; // row 510
+          if (isInvoiceStale(err)) {
+            setStale(true); // H4: the notice owns it; no toast
+            return;
+          }
+          // A class-validator 400 carries `message` as a string[] when more than
+          // one constraint fails at once — join it into one readable sentence
+          // instead of handing the array straight to the toast (B788).
+          const message = err?.response?.data?.message;
+          toast({
+            title: "Failed to update invoice",
+            description:
+              safeTextErrorCopy(err) ??
+              (codedToastCopy(err) ||
+                (Array.isArray(message) ? message.join("; ") : message) ||
+                "Please try again."),
+            variant: "error",
+          });
         },
       },
     );
-  }
-
-  function saveFailed(err: any, dto: any) {
-    const c = err?.response?.data?.code;
-    if (
-      !!invoice &&
-      invoice.status !== "DRAFT" &&
-      (c === API_ERROR_CODES.INVOICE_EDIT_REFUSED ||
-        c === API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID ||
-        c === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED ||
-        c === API_ERROR_CODES.FILED_PERIOD_LOCKED)
-    )
-      return issuedError(err);
-    if (rw.handle(err, () => saveDto(dto))) return; // row 510
-    if (isInvoiceStale(err)) {
-      setStale(true); // H4: the notice owns it; no toast
-      return;
-    }
-    // A class-validator 400 carries `message` as a string[] when more than
-    // one constraint fails at once — join it into one readable sentence
-    // instead of handing the array straight to the toast (B788).
-    const message = err?.response?.data?.message;
-    toast({
-      title: "Failed to update invoice",
-      description:
-        safeTextErrorCopy(err) ??
-        (codedToastCopy(err) ||
-          (Array.isArray(message) ? message.join("; ") : message) ||
-          "Please try again."),
-      variant: "error",
-    });
   }
 
   // H4: Reload refetches the invoice, then re-seeds the form from it (and its updatedAt) for the user to re-apply.

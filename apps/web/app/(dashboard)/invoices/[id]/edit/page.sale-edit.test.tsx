@@ -1,11 +1,10 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { renderWithProviders, screen } from "@/test-utils/render";
 import EditInvoicePage from "./page";
 
 /** W-2583: the edit page of a SENT sale invoice (server says so: order-linked and editAction EDIT). */
 let mockInvoice: Record<string, unknown>;
-let mockFresh: Record<string, unknown> | undefined;
 const updateMutate = jest.fn();
 const previewMutate = jest.fn();
 const toast = jest.fn();
@@ -20,12 +19,7 @@ jest.mock("@routeflow/ui/web", () => ({
   useToast: () => ({ toast }),
 }));
 jest.mock("@/lib/api/invoices", () => ({
-  useInvoice: () => ({
-    data: mockInvoice,
-    isLoading: false,
-    isError: false,
-    refetch: async () => ({ data: mockFresh ?? mockInvoice, isError: false }),
-  }),
+  useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false }),
   useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
   useVoidSale: () => ({ mutateAsync: jest.fn(), isPending: false }),
 }));
@@ -48,6 +42,11 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
   InlineCreateProductModal: () => null,
 }));
 jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
+jest.mock("../../../credit-notes/_components/CreditMemoForm", () => ({
+  CreditMemoForm: ({ invoice }: { invoice: { invoiceNumber: string } }) => (
+    <div role="dialog" aria-label={`New credit memo for ${invoice.invoiceNumber}`} />
+  ),
+}));
 
 const caseLine = {
   id: "li-1",
@@ -67,6 +66,7 @@ const invoice = (extra: Record<string, unknown> = {}) => ({
   id: "inv-1",
   invoiceNumber: "INV-x",
   customerId: "c1",
+  customer: { id: "c1", businessName: "Acme" },
   orderId: "o1",
   status: "SENT",
   issueDate: "2026-09-20T00:00:00.000Z",
@@ -88,7 +88,6 @@ const review = async () => {
 beforeEach(() => {
   [updateMutate, previewMutate, toast].forEach((m) => m.mockReset());
   mockInvoice = invoice();
-  mockFresh = undefined;
 });
 
 describe("W-2583 sent sale edit", () => {
@@ -143,47 +142,31 @@ describe("W-2583 sent sale edit", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("Add at least one line item.")).toBeNull();
   });
+});
 
-  it("a stale save after a payment keeps the typing, names the amount and reviews again", async () => {
-    previewMutate.mockImplementation((_d, o) =>
-      o.onSuccess({
-        route: "in_place",
-        stockEffect: [],
-        resyncs: {},
-        totalBefore: 40,
-        totalAfter: 60,
-        subtotalAfter: 60,
-        taxAfter: 0,
-        taxBefore: 0,
-        taxDifference: 0,
-        paid: 0,
-        balanceAfter: 60,
-        excess: 0,
-        statusBefore: "SENT",
-        statusAfter: "SENT",
-      }),
-    );
-    updateMutate.mockImplementation((_d, o) =>
-      o.onError({ response: { status: 409, data: { code: "INVOICE_STALE" } } }),
-    );
+describe("W-2583 last-line notice buttons open the existing flows", () => {
+  const removeLast = async (extra: Record<string, unknown>) => {
+    mockInvoice = invoice(extra);
     renderWithProviders(<EditInvoicePage />);
     const user = userEvent.setup();
-    await user.clear(screen.getByLabelText("Qty"));
-    await user.type(screen.getByLabelText("Qty"), "3");
-    await review();
-    mockFresh = invoice({
-      updatedAt: "2026-12-02T00:00:00.000Z",
-      status: "PARTIAL",
-      payments: [{ id: "pay-1", amount: 50 }],
-    });
-    await user.click(screen.getByRole("button", { name: /save changes/i }));
-    await waitFor(() => expect(previewMutate).toHaveBeenCalledTimes(2));
-    expect(previewMutate.mock.calls[1][0]).toMatchObject({
-      expectedUpdatedAt: "2026-12-02T00:00:00.000Z",
-      items: [{ qty: 3 }],
-    });
-    expect(toast.mock.calls[0][0].title).toBe("A payment of $50.00 came in");
-    expect(updateMutate).toHaveBeenCalledTimes(1); // never saves by itself
+    await user.click(screen.getByRole("button", { name: "Remove line" }));
+    return user;
+  };
+
+  it.each([
+    ["paid", { status: "PAID", paidAmount: 40 }],
+    ["part-paid", { status: "PARTIAL", paidAmount: 10 }],
+  ])("Give credit memo on a %s sale", async (_n, extra) => {
+    const user = await removeLast({ ...extra, voidSaleOffered: true });
+    expect(screen.queryByRole("button", { name: "Void sale" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Give credit memo" }));
+    expect(screen.getByRole("dialog", { name: "New credit memo for INV-x" })).toBeInTheDocument();
+  });
+
+  it("Void sale on an unpaid sale", async () => {
+    const user = await removeLast({ paidAmount: 0, voidSaleOffered: true });
+    await user.click(screen.getByRole("button", { name: "Void sale" }));
+    expect(screen.getByRole("dialog", { name: "Void sale INV-x" })).toBeInTheDocument();
   });
 });
 
