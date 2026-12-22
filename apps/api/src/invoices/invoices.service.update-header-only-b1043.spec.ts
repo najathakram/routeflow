@@ -309,6 +309,29 @@ describe("InvoicesService.update() — B1043 the header-only PATCH on the one bu
       expect(resync).not.toHaveBeenCalled();
     });
 
+    it("W-2537 PR-B1: a notes-only save asks the pre-delivery lock as header-only, writes no order sync", async () => {
+      arrange({ orderId: "ord-1", subtotal: 100, taxAmount: 0, total: 100 }, [row()]);
+      const guard = jest
+        .spyOn(service as any, "assertOrderInvoiceUnlocked")
+        .mockResolvedValue(undefined);
+      const recompute = jest
+        .spyOn(service as any, "recomputeOrderFromInvoices")
+        .mockResolvedValue(undefined);
+      await service.update("inv-1", { notes: "Gate code 12", terms: "Net 15" });
+      expect(guard).toHaveBeenCalledWith(expect.anything(), { headerOnly: true });
+      expect(recompute).not.toHaveBeenCalled(); // order, its revision and stock are untouched
+    });
+
+    it("W-2537 PR-B1: a save with a discount is not header-only (the lock still applies)", async () => {
+      arrange({ orderId: "ord-1", subtotal: 100, taxAmount: 0, total: 100 }, [row()]);
+      const guard = jest
+        .spyOn(service as any, "assertOrderInvoiceUnlocked")
+        .mockResolvedValue(undefined);
+      jest.spyOn(service as any, "recomputeOrderFromInvoices").mockResolvedValue(undefined);
+      await service.update("inv-1", { discount: 1 });
+      expect(guard).toHaveBeenCalledWith(expect.anything(), { headerOnly: false });
+    });
+
     it("a refused PATCH recomputes nothing", async () => {
       arrange({ orderId: "ord-1", subtotal: 100, taxAmount: 4, total: 104 }, [row()]);
       jest.spyOn(service as any, "assertOrderInvoiceUnlocked").mockResolvedValue(undefined);

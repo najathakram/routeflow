@@ -611,6 +611,27 @@ export async function sendFieldsFor(
 }
 
 /**
+ * W-2537 PR-B1: a save is header-only when the body names no line, discount, shipping or deposit field (judged by
+ * fields PRESENT, L-435: an absent `items` is untouched, `[]` removes every line, a present null is not absent).
+ * Notes, terms, reference, subject, the dates and the terms label are what is left.
+ */
+export function isHeaderOnlyEdit(dto: {
+  items?: unknown;
+  discount?: unknown;
+  shippingFee?: unknown;
+  depositPercent?: unknown;
+  depositDueDate?: unknown;
+}): boolean {
+  return (
+    dto.items === undefined &&
+    dto.discount === undefined &&
+    dto.shippingFee === undefined &&
+    dto.depositPercent === undefined &&
+    dto.depositDueDate === undefined
+  );
+}
+
+/**
  * The refusal behind `sendLocked`: an order-linked DRAFT that mirrors an un-delivered order cannot be sent or edited
  * (400). `allowPreDelivery` is the narrow WP-D1 escape hatch for the deposit-collect-at-order issuance only.
  */
@@ -618,10 +639,13 @@ export async function assertOrderInvoiceUnlockedFor(
   prisma: PrismaLike,
   featureConfig: any,
   inv: { orderId: string | null; status: InvoiceStatus; deliveryBatchId: string | null },
-  opts?: { allowPreDelivery?: boolean },
+  opts?: { allowPreDelivery?: boolean; headerOnly?: boolean },
 ): Promise<void> {
   if (!inv.orderId || inv.status !== InvoiceStatus.DRAFT || inv.deliveryBatchId != null) return;
   if (opts?.allowPreDelivery) return;
+  // W-2537 PR-B1: a header-only save (notes, terms, dates, reference) never touches the order's lines or stock, so a
+  // pending mirror takes it. Only update() passes this; send() and every line save keep the refusal.
+  if (opts?.headerOnly) return;
   const order = await prisma.forTenant().order.findFirst({
     where: { id: inv.orderId },
     select: { status: true, orderNumber: true, fulfillPath: true },

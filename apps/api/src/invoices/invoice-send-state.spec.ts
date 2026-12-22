@@ -18,6 +18,7 @@ import {
   guardedEmail,
   invoiceFingerprint,
   invoiceFingerprintOf,
+  isHeaderOnlyEdit,
   recordInvoiceEmailed,
   recheckEmailedFingerprint,
   sendLockedByOrder,
@@ -391,6 +392,60 @@ describe("the refusal and the read share ONE predicate (sendLocked == what the s
       expect(fields.sendState.state).toBe("never");
     },
   );
+
+  // W-2537 PR-B1 (rows 1-3): notes, terms, dates and reference save on a pending mirror; lines still do not.
+  const mirrorPrisma = (findFirst: jest.Mock) =>
+    ({
+      getTenantId: () => "t-1",
+      forTenant: () => ({ order: { findFirst } }),
+    }) as never;
+
+  it("pending mirror: a header-only save (no items, discount or shippingFee) saves notes, terms and reference", async () => {
+    (resolvePendingMirror as jest.Mock).mockResolvedValue(true);
+    const findFirst = jest.fn().mockResolvedValue(order);
+    const dto = {
+      notes: "Gate code 12",
+      terms: "Net 15",
+      referenceNumber: "PO-7",
+      dueDate: "2026-12-30",
+    };
+    expect(isHeaderOnlyEdit(dto)).toBe(true);
+    await expect(
+      assertOrderInvoiceUnlockedFor(mirrorPrisma(findFirst), {}, draft, {
+        headerOnly: isHeaderOnlyEdit(dto),
+      }),
+    ).resolves.toBeUndefined();
+    expect(findFirst).not.toHaveBeenCalled(); // the order is not even read: nothing on it can change
+  });
+
+  it.each([
+    ["items", { items: [{ productId: "p-1", qty: 1 }] }],
+    ["an empty items list (removes every line)", { items: [] }],
+    ["discount", { discount: 0 }],
+    ["a null discount", { discount: null }],
+    ["shippingFee", { shippingFee: 0 }],
+    ["depositPercent", { depositPercent: 10 }],
+  ])(
+    "pending mirror: a save carrying %s, even unchanged, is not header-only",
+    async (_n, extra) => {
+      (resolvePendingMirror as jest.Mock).mockResolvedValue(true);
+      const dto = { notes: "x", ...extra };
+      expect(isHeaderOnlyEdit(dto)).toBe(false);
+      await expect(
+        assertOrderInvoiceUnlockedFor(mirrorPrisma(jest.fn().mockResolvedValue(order)), {}, draft, {
+          headerOnly: isHeaderOnlyEdit(dto),
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    },
+  );
+
+  it("send() on a pending mirror still refuses", async () => {
+    (resolvePendingMirror as jest.Mock).mockResolvedValue(true);
+    // send() passes no headerOnly, so the refusal and its copy stay exactly as before (L-406).
+    await expect(
+      assertOrderInvoiceUnlockedFor(mirrorPrisma(jest.fn().mockResolvedValue(order)), {}, draft),
+    ).rejects.toThrow(/can't be sent or edited until the order is delivered/);
+  });
 
   it("allowPreDelivery (the deposit-at-order issuance) bypasses only the refusal", async () => {
     (resolvePendingMirror as jest.Mock).mockResolvedValue(true);
