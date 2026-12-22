@@ -86,17 +86,20 @@ export async function judgeCutAgainstPaid(
   assertNotOverpaidByEdit(payments, newTotal, invoice.total);
 }
 
-/** After the invoice is rewritten: moves the excess, and puts the new status, token and payments on `after`. */
+/** After the invoice is rewritten: moves the excess, and puts the new status, token and payments on `after`. False: none. */
 export async function moveOrderlessCutInTx(
   tx: any,
   locked: LockedInvoiceForEdit,
   after: any,
   edit: IssuedEditCtx,
-): Promise<void> {
+): Promise<boolean> {
   const { invoice: before, payments } = locked;
   const total = roundMoney(Number(after.total));
   const plan = await planOrderlessCut(tx, before, payments, total, edit.tenantId);
-  if (!plan) return assertNotOverpaidByEdit(payments, total, before.total);
+  if (!plan) {
+    assertNotOverpaidByEdit(payments, total, before.total);
+    return false;
+  }
   const tenantId = edit.tenantId ?? null;
   const timeZone = await tenantTimeZone(
     { tenantConfig: tx.tenantConfig, getTenantId: () => tenantId },
@@ -123,4 +126,5 @@ export async function moveOrderlessCutInTx(
       creditCreated: credit,
     },
   ];
+  return true;
 }
