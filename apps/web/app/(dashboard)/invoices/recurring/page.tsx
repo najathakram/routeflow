@@ -15,6 +15,7 @@ import {
 import { useRouter } from "next/navigation";
 import { fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { describeRunFailure } from "@/lib/reason-copy";
+import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import { API_ERROR_CODES, isAlreadyBilledRunError } from "@routeflow/types";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 
@@ -95,6 +96,7 @@ export default function RecurringInvoicesPage() {
           toast({
             title: `The schedule changed since you opened this page. The next run is ${fmtCalendarDate(data.nextRunAt)}. Nothing was billed now. Check this customer's invoices before you run it again.`,
             variant: "info",
+            duration: LONG_TOAST_MS,
           });
           return;
         }

@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, act } from "@/test-utils/render";
+import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import RecurringInvoicesPage from "./page";
 
 /**
@@ -105,6 +106,7 @@ describe("Recurring invoices: row 510 manual Run Now", () => {
     expect(toast).toHaveBeenCalledWith({
       title: `The schedule changed since you opened this page. The next run is ${shown}. Nothing was billed now. Check this customer's invoices before you run it again.`,
       variant: "info",
+      duration: LONG_TOAST_MS, // about 30 words: the default 4 s is too short to read
     });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
