@@ -18,6 +18,9 @@ import { IssuedEditReview } from "./_components/IssuedEditReview";
 import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { useStartCarry } from "./_components/useStartCarry";
+import { AdvanceIds } from "../_components/CreditBackButton";
+import { useMayRefundMoney } from "@/lib/api/refunds";
+import { rememberSavedCredit } from "@/lib/credit-back";
 import {
   EditPriceAids,
   EditStockNote,
@@ -469,6 +472,9 @@ export default function EditInvoicePage() {
   const memoHold = React.useRef<MemoHold>({});
   const [stale, setStale] = React.useState(false);
   const updateInvoice = useUpdateInvoice();
+  // W-2603: the advance ids from before the save, read only for someone who may give money back.
+  const mayRefund = useMayRefundMoney();
+  const advanceIds = React.useRef<string[] | null>(null);
   // IF-2.13: an issued edit asks the server what changes (nothing written), shows it, then saves.
   const previewEdit = useInvoiceEditPreview();
   const [review, setReview] = React.useState<{ dto: any; preview: InvoiceEditPreview } | null>(
@@ -922,6 +928,7 @@ export default function EditInvoicePage() {
 
   function saveDto(dto: any) {
     const issued = !!invoice && invoice.status !== "DRAFT";
+    const before = advanceIds.current;
     updateInvoice.mutate(
       rw.attach(
         consent && issued
@@ -938,6 +945,7 @@ export default function EditInvoicePage() {
       ),
       {
         onSuccess: (saved) => {
+          if (invoice) rememberSavedCredit(id, invoice.customerId, before, saved);
           toast({
             title: "Invoice updated",
             description: issued
@@ -1653,6 +1661,9 @@ export default function EditInvoicePage() {
       />
       {rw.dialog}
       {leave.dialog}
+      {mayRefund && invoice?.customerId && (
+        <AdvanceIds key={invoice.customerId} customerId={invoice.customerId} into={advanceIds} />
+      )}
     </div>
   );
 }

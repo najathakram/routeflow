@@ -369,6 +369,8 @@ export interface AdvancePayment {
   reference?: string;
   notes?: string;
   createdAt: string;
+  /** The invoice payment this credit was made from; null for money received as an advance. */
+  sourcePaymentId?: string | null;
 }
 
 export function useCustomerAdvancePayments(customerId: string) {

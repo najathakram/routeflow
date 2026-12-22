@@ -76,6 +76,7 @@ import { invoiceEditHint, voidMenuHint } from "@/lib/invoice-edit-refusal-copy";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { InvoiceRevisionHistory } from "./_components/InvoiceRevisionHistory";
 import { RevisedSendPrompt } from "./_components/RevisedSendPrompt";
+import { CreditBackButton } from "./_components/CreditBackButton";
 import { WhatsNextBanner } from "./_components/WhatsNextBanner";
 import {
   BarButton,
@@ -1598,7 +1599,7 @@ export default function InvoiceDetailPage() {
     <div className="space-y-4 p-6">
       {/* Header row */}
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+        <div className="max-sm:w-full">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="font-mono text-xl font-semibold tracking-tight text-navy">
               {invoice.invoiceNumber}
@@ -1611,6 +1612,7 @@ export default function InvoiceDetailPage() {
               orderId={invoice.orderId}
             />
           </div>
+          <CreditBackButton invoice={invoice} />
           <RevisedSendPrompt
             show={savedIssued && invoice.sendState?.state === "changedSinceSent"}
             sending={sendInvoiceEmail.isPending}
