@@ -6,9 +6,11 @@ describe("orderInvoiceText", () => {
   const net30 = { defaultTerms: "Net 30", dueDays: 30 };
   const noBusinessText = { notes: null, terms: null };
   /** Order #7; `marker` = it began as an invoice-first draft (the one `order.invoice-first-draft` audit row). */
-  const billed = (marker = false) => {
+  const billed = (marker = false, mode = "off") => {
     const count = jest.fn(async () => (marker ? 1 : 0));
-    return { count, src: { db: { auditLog: { count } }, order: { id: "o7", orderNumber: 7 } } };
+    const featureConfig = { getEffectiveMode: async () => mode };
+    const order = { id: "o7", orderNumber: 7 };
+    return { count, src: { db: { auditLog: { count } }, order, featureConfig, tenantId: "t1" } };
   };
 
   it("an order-built invoice takes the default terms: due in 30 days, labelled Net 30", async () => {
@@ -40,6 +42,16 @@ describe("orderInvoiceText", () => {
         billed().src,
       ),
     ).toMatchObject({ dueDate: null, paymentTermsLabel: null, terms: "Net 15" });
+  });
+
+  it.each([
+    ["on", null],
+    ["off", "Order #7"],
+  ])("W-2584: with the invoice-led switch %s the default note is %s", async (mode, notes) => {
+    const text = (own: string | null) =>
+      orderInvoiceText({}, net30, { notes: own, terms: null }, issue, billed(false, mode).src);
+    expect((await text(null)).notes).toBe(notes);
+    expect((await text("Thank you from Acme")).notes).toBe("Thank you from Acme");
   });
 
   it("W-1855: an invoice-first sale's invoice built with no notes option (a rebuild after a void) never prints Order #N", async () => {

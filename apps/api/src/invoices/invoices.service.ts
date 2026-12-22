@@ -667,7 +667,7 @@ export class InvoicesService {
       { defaultTerms, dueDays },
       tenantDefaults,
       issueDate,
-      { db: this.prisma, order }, // W-1855: the marker commits with the order, before any invoice
+      { db: this.prisma, order, featureConfig: this.featureConfig, tenantId }, // W-1855: the marker commits before any invoice
     );
     // Deposit default ("X% upfront, remainder on terms"): applies ONLY when this invoice doesn't
     // already carry an explicit deposit — an explicit caller-supplied deposit
@@ -2008,7 +2008,7 @@ export class InvoicesService {
         nextStatus = statusFromPayments(
           paid,
           pd.total,
-          pd.draft.dueDate ?? null,
+          { ...pd.draft, ...opts.sale?.headerOf(pd.draft.id) }.dueDate ?? null, // W-2580: the date this save leaves
           pd.draft.status,
           tz,
           "NOT_PAID",
@@ -2026,9 +2026,9 @@ export class InvoicesService {
           shippingFee: pd.shippingFee,
           total: pd.total,
           status: nextStatus,
-          // Invalidate a cached PDF only when the invoice is (re)opened as a DRAFT; a
-          // preserved finalized invoice keeps regenerating on demand anyway.
+          // A cached PDF is stale now, for a (re)opened DRAFT and for a finalized invoice (rendered again on demand).
           pdfUrl: null,
+          ...opts?.sale?.headerOf(pd.draft.id), // W-2580: the invoice's own details saved with its lines
           items: { create: createLines },
         },
         include: { items: true },
@@ -2672,9 +2672,9 @@ export class InvoicesService {
     assertNoDuplicateLineIds(dto.items, { keys: ["id"] }); // F3: the invoice line id only (orderItemId = source line)
     const inv = await this.findOneOrThrow(id); // a missing invoice is a 404 whatever else is wrong
     assertNoCustomerChangeInEdit(inv, dto); // W-1850 F4: a different customerId is a 400, never dropped
-    assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3); the IF-2p preview asks it too
     const viaSale = await this.saleEditor?.edit(inv, dto, actor); // IF-1S PR 3: an invoice-led sale edits as one order edit
     if (viaSale) return viaSale as Awaited<ReturnType<InvoicesService["findOne"]>>;
+    assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3), after the sale edit; the IF-2p preview asks it too
     // IF-2c: who may edit an issued invoice, read live once before the transaction (a DRAFT never asks).
     const mayEdit =
       inv.status !== InvoiceStatus.DRAFT &&

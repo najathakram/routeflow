@@ -414,12 +414,12 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
   }
   type Seeded = Awaited<ReturnType<typeof seed>>;
 
-  /** The admin's per-line edit through the real order door: A 10 to 8. */
-  const cutA = (s: Seeded) =>
+  /** The admin's per-line edit through the real order door: A 10 to 12 (B1626: a credited line only goes up). */
+  const raiseA = (s: Seeded) =>
     tenantCtx.run(s.tenantId, () =>
       orders.updateOrderItems(
         s.order.id,
-        { replaceAll: false, items: [{ id: s.lineA.id, qty: 8 }] },
+        { replaceAll: false, items: [{ id: s.lineA.id, qty: 12 }] },
         s.principal,
       ),
     );
@@ -428,11 +428,11 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
       where: { invoiceId: s.invoice.id, orderItemId: s.lineA.id },
     });
 
-  it("REG-B1594 NEW-A live order door: a delivered order's credited line cut 10 to 8 by an admin: the credit-note item and the return item cite the invoice's live line for that order line", async () => {
+  it("REG-B1594 NEW-A live order door: a delivered order's credited line raised 10 to 12 by an admin: the credit-note item and the return item cite the invoice's live line for that order line", async () => {
     const s = await seed();
-    await cutA(s);
+    await raiseA(s);
     const live = await liveLineA(s);
-    expect(Number(live.qty)).toBe(8); // the edit reached the invoice
+    expect(Number(live.qty)).toBe(12); // the edit reached the invoice
     expect(live.id).not.toBe(s.invLineA.id); // the row is still re-created (FN-4)
     const cnItem = await prisma.creditNoteItem.findUniqueOrThrow({ where: { id: s.cnItemId } });
     const retItem = await prisma.returnItem.findUniqueOrThrow({ where: { id: s.returnItemId } });
@@ -443,19 +443,19 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
     });
   }, 90_000);
 
-  it("REG-B1594 NEW-A: after that edit a second credit note for 8 units of A on the invoice is refused CREDIT_NOTE_OVER_HEADROOM", async () => {
+  it("REG-B1594 NEW-A: after that edit a second credit note for 11 units of A on the invoice is refused CREDIT_NOTE_OVER_HEADROOM", async () => {
     const s = await seed();
-    await cutA(s);
+    await raiseA(s);
     const live = await liveLineA(s);
     const second = tenantCtx.run(s.tenantId, () =>
       creditNotes.create({
         customerId: s.customerId,
         invoiceId: s.invoice.id,
-        amount: 80,
-        items: [{ invoiceItemId: live.id, amount: 80, qty: 8 }],
+        amount: 110,
+        items: [{ invoiceItemId: live.id, amount: 110, qty: 11 }],
       } as any),
     );
-    // remaining 6 units / $60 ($20 prior on an $80 line). Wrong value: accepted (the prior credit cites a deleted id)
+    // remaining 10 units / $100 ($20 prior on a $120 line). Wrong value: accepted (the prior credit cites a deleted id)
     await expect(second).rejects.toMatchObject({
       response: expect.objectContaining({
         code: "CREDIT_NOTE_OVER_HEADROOM",
@@ -466,13 +466,13 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
 
   it("REG-B1595 M1 (R-1412): the floor follows a re-created line: edit 1 hands A's credit to its successor (#4890); the invoice back to draft, a cut of the successor below that credit is 409 CREDIT (B1536), nothing written", async () => {
     const s = await seed();
-    await cutA(s); // edit 1: A 10 to 8, the line re-created, the credit and the return re-cited (B1594)
+    await raiseA(s); // edit 1: A 10 to 12, the line re-created, the credit and the return re-cited (B1594)
     const live = await liveLineA(s);
     const lineB = await prisma.invoiceItem.findFirstOrThrow({
       where: { invoiceId: s.invoice.id, NOT: { id: live.id } },
     });
     const run = <T>(fn: () => Promise<T>) => tenantCtx.run(s.tenantId, fn);
-    // The order door cannot cut A again: A is delivered 8 on a DELIVERED order with a live return, so the delivered
+    // The order door does not cut A: A is on a DELIVERED order with a live return, so the delivered
     // lock answers first. The draft door can: the SENT invoice (no payments) goes back to DRAFT.
     await run(() => invoicesService.revertInvoiceToDraft(s.invoice.id));
     // B1659 (#5111): a whole-sale draft with delivery evidence is refused first, LINE_ALREADY_DELIVERED, before the floor
@@ -481,7 +481,7 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
     await prisma.deliveryMutation.deleteMany({ where: { tenantId: s.tenantId } });
     const before = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
 
-    // edit 2: the successor cut 8 to 1, below the 2 the credit note and the 1 the return took from it (both now cite it)
+    // edit 2: the successor cut 12 to 1, below the 2 the credit note and the 1 the return took from it (both now cite it)
     const second = run(() =>
       invoicesService.update(
         s.invoice.id,
@@ -513,7 +513,7 @@ describeDb("B1594: credits and returns follow a re-created invoice line, real Po
 
     // nothing written: the successor row, its citations and the invoice total are as edit 1 left them
     const after = await liveLineA(s);
-    expect({ id: after.id, qty: Number(after.qty) }).toEqual({ id: live.id, qty: 8 });
+    expect({ id: after.id, qty: Number(after.qty) }).toEqual({ id: live.id, qty: 12 });
     const cnItem = await prisma.creditNoteItem.findUniqueOrThrow({ where: { id: s.cnItemId } });
     const retItem = await prisma.returnItem.findUniqueOrThrow({ where: { id: s.returnItemId } });
     expect({ cn: cnItem.invoiceItemId, ret: retItem.sourceInvoiceItemId }).toEqual({
