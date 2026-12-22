@@ -40,7 +40,7 @@ describe("reason-copy (#1965)", () => {
   });
 });
 
-import { RETURN_REASON_VALUES } from "@routeflow/types";
+import { RECURRING_SALE_RUN_KEY_VALUES, RETURN_REASON_VALUES } from "@routeflow/types";
 import {
   RECORDS_FAILED_COPY,
   SCAN_FAILED_COPY,
@@ -94,6 +94,30 @@ describe("reason-copy: run failures, return reasons, save errors (#1965)", () =>
 
   it("describeRunFailure keys off the shared RUN_UNFINALIZED_PREFIX constant (REG-B106, no copied string)", () => {
     expect(describeRunFailure(`${RUN_UNFINALIZED_PREFIX} (invoice 1): x`).retryable).toBe(false);
+  });
+
+  // W-2573: a sale run that saved its order spent the cycle; "run it again" would bill the customer twice.
+  it("describeRunFailure: every sale run key is billed, never retryable and has its own sentence", () => {
+    const generic = describeRunFailure("boom").text;
+    const texts = RECURRING_SALE_RUN_KEY_VALUES.map((key) => {
+      const r = describeRunFailure(key);
+      expect(r.retryable).toBe(false);
+      expect(isRetryableRunFailure(key)).toBe(false);
+      expect(r.text).not.toBe(generic);
+      expect(r.text).not.toContain("RECURRING_SALE");
+      expect(r.text).toMatch(/Don't run it again\.$/);
+      return r.text;
+    });
+    expect(new Set(texts).size).toBe(RECURRING_SALE_RUN_KEY_VALUES.length);
+  });
+
+  it("a sale run key counts only as the whole lastError (old free text keeps today's answer)", () => {
+    for (const old of ["RECURRING_SALE_CREDIT: boom", "timeout in RECURRING_SALE_FAILED"]) {
+      expect(isRetryableRunFailure(old)).toBe(true);
+      expect(describeRunFailure(old).retryable).toBe(true);
+    }
+    expect(isRetryableRunFailure("")).toBe(false);
+    expect(isRetryableRunFailure(null)).toBe(false);
   });
 
   it("describeReturnReason: every ReturnReason has copy; an unknown value never echoes", () => {

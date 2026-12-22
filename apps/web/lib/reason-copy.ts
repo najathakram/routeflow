@@ -1,4 +1,8 @@
-import { API_ERROR_CODES } from "@routeflow/types";
+import {
+  API_ERROR_CODES,
+  RECURRING_SALE_RUN_KEY_VALUES,
+  type RecurringSaleRunKey,
+} from "@routeflow/types";
 import { SCAN_UNREADABLE_COPY } from "@routeflow/types/scan-refusal-copy";
 import { aiResetDay } from "./ai-paused";
 import { RUN_SEND_FAILED_PREFIX, RUN_UNFINALIZED_PREFIX } from "./api/invoices";
@@ -113,11 +117,28 @@ export function deliveryFixTarget(link: string): { label: string; href: string }
 const RUN_SUSPENDED = "Suspended:";
 
 /**
+ * W-2573: a sale run that stopped after saving its order. The order and any invoice are kept as drafts; such a draft
+ * invoice follows its order (no edit, no send), so the way to finish it is through that order.
+ */
+const RUN_SALE_COPY: Record<RecurringSaleRunKey, string> = {
+  RECURRING_SALE_CREDIT:
+    "This sale was saved as a draft because the customer is over their credit limit. Take a payment or raise the limit, then open the draft in Invoices, follow its order link and finish the order. Don't run it again.",
+  RECURRING_SALE_RESTRICTED:
+    "This sale was saved as a draft because a product on it is restricted for this customer. Open the draft in Invoices, follow its order link and finish the order. Don't run it again.",
+  RECURRING_SALE_FAILED:
+    "This sale was saved as a draft, but it couldn't be finished. Open the draft in Invoices, follow its order link and finish the order. Don't run it again.",
+  RECURRING_SALE_DRAFT_KEPT:
+    "The order was saved, but its invoice wasn't made. In Orders, open this customer's draft order, publish it, then make the invoice. Don't run it again.",
+};
+
+/**
  * A recurring invoice's `lastError` is free text from the API (an exception message). It is never
- * shown: known prefixes map to a fixed sentence, everything else to a generic one. `retryable`
- * mirrors `isRetryableRunFailure` (REG-B106): an unfinalized cycle is already billed, so no re-run.
+ * shown: known prefixes and sale-run keys map to a fixed sentence, everything else to a generic one.
+ * `retryable` mirrors `isRetryableRunFailure` (REG-B106): an already-billed cycle is never re-run.
  */
 export function describeRunFailure(lastError: string): { text: string; retryable: boolean } {
+  const saleKey = RECURRING_SALE_RUN_KEY_VALUES.find((key) => key === lastError);
+  if (saleKey) return { text: RUN_SALE_COPY[saleKey], retryable: false };
   if (lastError.startsWith(RUN_UNFINALIZED_PREFIX)) {
     return {
       text: "The invoice was created, but the run couldn't be finalized. Don't run it again.",
