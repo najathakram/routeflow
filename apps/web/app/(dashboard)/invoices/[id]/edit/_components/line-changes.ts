@@ -27,7 +27,10 @@ export function lineWords(l: Line, amount: unknown) {
     price,
     amount == null ? "-" : Number(amount).toFixed(2),
   ];
-  const money = [l.qty, l.boxes, l.pieces, l.unitPrice, l.discount, l.taxRate].join();
+  // What the save compares to keep a row. No unitsPerBox: a pack size alone re-prices nothing.
+  const money = [l.qty, l.boxes, l.pieces, l.unitPrice, l.discount ?? 0, l.taxRate ?? 0]
+    .map((v) => (v == null ? "" : Number(v)))
+    .join();
   return { id: l.id, key: l.key ?? l.id!, words, money };
 }
 type Words = ReturnType<typeof lineWords>;
@@ -44,14 +47,14 @@ function change(was?: Words, now?: Words): LineChange {
   };
 }
 
-export function lineChangesOf(stored: Words[], opened: Words[], typed: Words[]) {
+export function lineChangesOf(stored: Words[], typed: Words[]) {
   const find = (list: Words[], id?: string) => (id ? list.find((l) => l.id === id) : undefined);
   const same = (a: Words | undefined, b: Words) => a?.words.join() === b.words.join();
-  // While its money fields are as opened, the save keeps the stored row, amount included: only the name can differ.
+  // While its money fields equal the stored row's, the save keeps that row, amount included: only the name can differ.
   const saved = (l: Words) => {
     const was = find(stored, l.id);
-    const kept = was && find(opened, l.id)?.money === l.money;
-    return [was, kept ? { ...l, words: [l.words[0], ...was.words.slice(1)] } : l] as const;
+    const kept = was?.money === l.money;
+    return [was, was && kept ? { ...l, words: [l.words[0], ...was.words.slice(1)] } : l] as const;
   };
   return [
     ...typed

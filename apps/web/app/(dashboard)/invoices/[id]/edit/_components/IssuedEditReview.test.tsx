@@ -799,7 +799,7 @@ describe("IssuedEditReview changed lines (W-2705)", () => {
         saving={false}
         onSave={jest.fn()}
         onBack={jest.fn()}
-        lineChanges={lineChangesOf(before, before, after)}
+        lineChanges={lineChangesOf(before, after)}
       />,
     );
   it("names a rename, added and removed lines, and no unchanged one", () => {
@@ -818,8 +818,8 @@ describe("IssuedEditReview changed lines (W-2705)", () => {
   it("reads no stray space as a rename, and no missing amount as a number", () => {
     const stored = [lineWords({ id: "a", description: "Gum", qty: 1, unitPrice: 10 }, undefined)];
     const spaced = [lineWords({ id: "a", description: "Gum ", qty: 1, unitPrice: 10 }, 10)];
-    expect(lineChangesOf(stored, stored, spaced)).toEqual([]);
-    expect(lineChangesOf(stored, stored, [])[0].detail).toBe("Qty 1 · Price 10.00 · Amount -");
+    expect(lineChangesOf(stored, spaced)).toEqual([]);
+    expect(lineChangesOf(stored, [])[0].detail).toBe("Qty 1 · Price 10.00 · Amount -");
   });
   it("lists none where the edit can't be saved", () => {
     open("credit_note");

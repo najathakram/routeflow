@@ -1342,7 +1342,6 @@ export default function EditInvoicePage() {
             ? undefined
             : lineChangesOf(
                 (invoice.items ?? []).map((it) => lineWords(it, it.subtotal)),
-                hydrateForm(invoice, false).lines.map(formWords),
                 items.map(formWords),
               )
         }

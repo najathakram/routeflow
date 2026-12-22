@@ -185,6 +185,33 @@ describe("IF-2.13 editing an issued invoice", () => {
     expect(rows()).toEqual([expect.stringMatching(/^Gum/)]);
   });
 
+  /** An older row whose boxes and pieces (2 + 0) disagree with its quantity of 30 at 12 a box. */
+  const unevenLine = line("li-8", "Gum", {
+    qty: 30,
+    boxes: 2,
+    pieces: 0,
+    unitsPerBox: 12,
+    unitPrice: 120,
+    subtotal: 240,
+  });
+  const repriced = "Qty 2 boxes → 2 boxes + 6 pcs · Price 120.00 per box · Amount 240.00 → 300.00";
+
+  it("W-2705: a row the save re-prices is listed at the new amount, untouched", async () => {
+    await edit([unevenLine], async () => {});
+    expect(rows()).toEqual([`Gum${repriced}`]);
+  });
+
+  it("W-2705: a row the save re-prices is listed at the new amount, renamed", async () => {
+    await edit([unevenLine], () => retype(screen.getByDisplayValue("Gum"), "Gum mint"));
+    expect(rows()).toEqual([`Gum → Gum mint${repriced}`]);
+  });
+
+  it("W-2705: a fee line stored with a tax rate, which the form opens at 0, is not listed", async () => {
+    const fee = line("li-7", "Returned check fee", { systemKind: "NSF_FEE", taxRate: 5 });
+    await edit([fee], async () => {});
+    expect(screen.queryByRole("list", { name: "Lines that change" })).toBeNull();
+  });
+
   it("W-2705: an order's invoice lists nothing, even with a changed line", async () => {
     await edit([line("li-1", "Gum")], () => retype(screen.getByLabelText("Unit price"), "8"), {
       orderId: "o1",
