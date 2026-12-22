@@ -6,8 +6,8 @@ import EditInvoicePage from "./page";
 /**
  * #2717 M4a-1 / SA-595c (1): the invoice EDIT screen's row scanner resolves the scanned code's
  * LEVEL like the order screens. A distinct UNIT code puts ONE loose piece on the row; a distinct
- * BOX code puts a whole case (qty = pack); a SHARED code is a picker tap (the row's qty is left
- * alone); a upb <= 1 product keeps today's line. Sent as the boxed split, so nothing is hidden.
+ * BOX code puts a whole case (qty = pack); a SHARED code is a picker tap (another boxed product is
+ * 1 box); a upb <= 1 product keeps today's line. Sent as the boxed split, so nothing is hidden.
  */
 
 const updateMutate = jest.fn();

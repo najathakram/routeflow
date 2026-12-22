@@ -170,7 +170,7 @@ function ProductSearchInput({
     productId?: string,
     unitPrice?: number,
     unitsPerBox?: number,
-    /** #2717 M4a-1: the qty a SCAN put on the row (undefined = a tap / shared code: leave it). */
+    /** #2717 M4a-1: the qty a SCAN put on the row (undefined = a tap / shared code: another boxed product is 1 box). */
     scanQty?: number,
     /** W-1870: the picked catalog product (a fresh pick may start at the customer's last price). */
     product?: any,
@@ -2119,16 +2119,12 @@ export default function EditInvoicePage() {
                       unitPrice: tierPriceFor(product),
                       offeredPrice: tierPriceFor(product),
                       startedFrom: undefined,
-                      // W-2583/W-2680: on a sent sale, or over a product, a new product is a new line.
-                      ...(orderLines || !!item.productId
-                        ? {
-                            id: undefined,
-                            unitsPerBox: undefined,
-                            locked: undefined,
-                            attestedPack: undefined,
-                          }
-                        : {}),
-                      ...((orderLines || !!item.productId) && Number(product.unitsPerBox ?? 0) > 1
+                      // W-2680/W-2785: a created product is always a new line: no stored id, only its own pack.
+                      id: undefined,
+                      unitsPerBox: undefined,
+                      locked: undefined,
+                      attestedPack: undefined,
+                      ...(Number(product.unitsPerBox ?? 0) > 1
                         ? {
                             unitsPerBox: Number(product.unitsPerBox),
                             qty: oneBox(Number(product.unitsPerBox)),

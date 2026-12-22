@@ -255,6 +255,46 @@ describe("W-2680 typing in a product line's box", () => {
     expect(line).not.toHaveProperty("boxes");
   });
 
+  // A created product is always a new line: no stored id, and only its own pack (W-2680, W-2785).
+  const createOn = async (user: ReturnType<typeof userEvent.setup>, addLine = false) => {
+    if (addLine) await user.click(screen.getByRole("button", { name: /add line item/i }));
+    const inputs = screen.getAllByPlaceholderText(/search for a product|description \/ product/i);
+    await user.type(inputs.at(-1)!, "zz");
+    await user.click(await screen.findByRole("button", { name: /create new product/i }));
+    await user.click(screen.getByRole("button", { name: "Save new product" }));
+  };
+  const unboxed = { id: "p-new", name: "Acme New", pricePerUnit: 3, unitsPerBox: null };
+  const noProduct = () => invoice({ items: [{ ...cola, productId: null }] });
+
+  it.each([
+    ["not boxed, at 3.00", unboxed, "$360.00", { qty: 120, unitPrice: 3 }],
+    ["6 per box, at 36.00", undefined, "$36.00", { qty: 6, boxes: 1, pieces: 0 }],
+  ])(
+    "Create product on a stored boxed line with no product (%s) is a new line",
+    async (_name, created, shown, sent) => {
+      mockInvoice = noProduct();
+      if (created) mockCreated = created;
+      const user = open();
+      await createOn(user);
+      expect(total()).toBe(shown);
+      const [line] = await save(user);
+      expect(line).toMatchObject({ productId: "p-new", ...sent });
+      expect(line).not.toHaveProperty("id");
+      if (created) expect(line).not.toHaveProperty("boxes");
+    },
+  );
+
+  it.each([
+    ["boxed, is 1 box", undefined, "$276.00", { qty: 6, boxes: 1, pieces: 0, unitPrice: 36 }],
+    ["not boxed, stays 1", unboxed, "$243.00", { qty: 1, unitPrice: 3 }],
+  ])("Create product on an empty line, %s", async (_name, created, shown, sent) => {
+    if (created) mockCreated = created;
+    const user = open();
+    await createOn(user, true);
+    expect(total()).toBe(shown); // the 240.00 line plus the new one
+    expect((await save(user))[1]).toMatchObject({ productId: "p-new", ...sent });
+  });
+
   it("an unknown barcode, then closing the create window, keeps the pack", async () => {
     const user = open();
     await act(async () => mockOnScan!("000000000000"));
