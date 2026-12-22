@@ -18,6 +18,7 @@ import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
 import { shouldSkipInPlaceResync } from "./merge-idempotency";
 import { heldLinesOf } from "./order-edit-restrictions";
+import { draftBillsLessThanOrder } from "../invoices/invoice-partition";
 import {
   CORRECT_OVERPAY_MESSAGE,
   UNPROJECTED_ADDING_MESSAGE,
@@ -440,7 +441,7 @@ export async function assertNoCutBelowCredit(
     id: string;
     status: string;
     depositPercent: unknown;
-    total?: unknown;
+    shippingFee?: unknown;
     items?: Stored[];
   }> =
     (await tx.invoice.findMany({
@@ -449,20 +450,30 @@ export async function assertNoCutBelowCredit(
         id: true,
         status: true,
         depositPercent: true,
-        total: true,
+        shippingFee: true,
         // product.unitsPerBox: the stored line's axis falls back to its product's pack (sameAxis, as the headroom reads it)
         items: { include: { product: { select: { unitsPerBox: true } } } },
       },
       orderBy: { id: "asc" },
     })) ?? [];
   let after: ReadonlyArray<OrderLine> | undefined;
+  // W-2601: the fee is the one figure typed on this door that isn't a line; the edit has already written it on the order
+  const order = invoices.length
+    ? await tx.order.findFirst({ where: { id: orderId }, select: { shippingFee: true } })
+    : null;
+  const orderFee = roundMoney(Number(order?.shippingFee ?? 0));
+  // a partly invoiced order is not restated from the order's fee: each invoice keeps its own
+  const partly = draftBillsLessThanOrder(
+    invoices.flatMap((i) => i.items ?? []),
+    at.held.filter((l) => l.status !== "CANCELLED") as Array<{ id: string; qty?: unknown }>,
+  );
   for (const inv of invoices) {
     const items = inv.items ?? [];
-    const next = at.projected.find((p) => p.invoiceId === inv.id);
-    const plan = next?.lines;
+    const plan = at.projected.find((p) => p.invoiceId === inv.id)?.lines;
     const rewritten =
       inv.status === InvoiceStatus.DRAFT || (!at.postDelivery && inv.depositPercent != null);
-    if (!plan && !rewritten) continue; // nothing rewrites it, so no line of it can drop
+    if (!plan && !rewritten) continue; // nothing rewrites it, so nothing of it can drop
+    const lowersTotal = !partly && orderFee < roundMoney(Number(inv.shippingFee ?? 0));
     const changes: Parameters<typeof cutsOf>[1] = {};
     // per line: the free units a promotion moved onto it, and the price the line is written at
     const freed: Record<string, { units: number; price: number }> = {};
@@ -504,8 +515,6 @@ export async function assertNoCutBelowCredit(
       };
     }
     const cuts = cutsOf(items, changes);
-    // W-2601: a fee or discount change lowers no line, and an untied memo still holds the total
-    const lowersTotal = !!next && roundMoney(next.projectedTotal) < roundMoney(Number(inv.total));
     if (!lowersTotal && Object.keys(cuts).length === 0) continue;
     const credit = await creditByLineOf(
       tx,

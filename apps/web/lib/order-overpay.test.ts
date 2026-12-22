@@ -133,9 +133,9 @@ describe("REG-B1595 C4: parseOrderEditBelowCredit (fixed copy and the link, neve
     expect(got.copy).toMatch(/the return already covers it.*cancel the return first/);
     expect(got.copy).not.toMatch(/credit (note|memo)/);
   });
-  it("an uncited credit memo says lines can go up, names the way on; other codes are null", () => {
+  it("an uncited credit memo says the invoice can go up, names the way on; other codes are null", () => {
     expect(parseOrderEditBelowCredit(below({ uncited: true }))!.copy).toBe(
-      "A credit memo on this invoice isn't tied to a line, so lines can go up, not down. To take more back, give another credit memo.",
+      "A credit memo on this invoice isn't tied to a line, so this invoice can go up, not down. To take more back, give another credit memo.",
     );
     expect(parseOrderEditBelowCredit(e409())).toBeNull();
     expect(codedToastCopy(below())).not.toContain("server text");
