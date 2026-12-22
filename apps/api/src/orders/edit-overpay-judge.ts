@@ -412,8 +412,11 @@ async function judgeTail(
     held: edit.preEdit ?? edit.heldItems,
     feesBefore: edit.feesBefore,
     restates: edit.invoiceLed,
-    plan: () =>
-      deps.invoices.projectEditedInvoiceTotals(tx, orderId, { resync: true, partials: false }),
+    // a resync already asked it: at.projected is its whole answer
+    plan: resync
+      ? undefined
+      : () =>
+          deps.invoices.projectEditedInvoiceTotals(tx, orderId, { resync: true, partials: false }),
     postDelivery: edit.postDeliveryEdit,
     locked: resync || staffEdit, // the overpay judge already holds the billing lock
     // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)
@@ -566,10 +569,11 @@ export async function assertNoCutBelowCredit(
       (await (planned ??= at.plan?.() ?? Promise.resolve([]))).find((p) => p.invoiceId === inv.id);
     const newTotal = figured && roundMoney(figured.projectedTotal);
     const totalFalls = newTotal !== undefined && newTotal < stored - OVERPAID_EPSILON;
-    // a fee this save already took off; with no planned total, the order's fee against what its invoices bill
+    // a fee this save already took off, or an order fee below what the invoices bill. W-2601: a planned fall from
+    // tax drift or a cent alone is not a lower total beside an untied memo.
     const lowersTotal =
       fee < roundMoney(Number(at.feesBefore?.get(inv.id) ?? fee)) ||
-      (newTotal === undefined ? !keepsFee && orderFee < billedFees : totalFalls);
+      (orderFee < billedFees && (newTotal === undefined ? !keepsFee : totalFalls));
     // W-2601: free units moved by the promotion are not a staff cut; such a line keeps the quantity and money floors
     const moved = Object.fromEntries(
       items

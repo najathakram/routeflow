@@ -26,6 +26,11 @@ describe("invoice edit refusal copy (IF-2.13)", () => {
       "A credit memo or return already covers this draft invoice, so these amounts can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.",
     );
   });
+  it("a memo tied to no line is not said to cover this line (W-2635)", () => {
+    expect(reviewRefusal("ORDER_EDIT_BELOW_CREDIT", { uncited: true }).sentence).toMatch(
+      /isn't tied to a line/,
+    );
+  });
   it("an unknown reason gets the safe sentence", () => {
     expect(invoiceEditRefusalCopy("SOMETHING_NEW")).toBe(
       "This invoice can't be changed right now.",

@@ -441,7 +441,13 @@ describe("assertEditCannotOverpay", () => {
     it("W-2601 guard: a partly invoiced order keeps a draft's own fee when nothing restates it", async () => {
       const tx = door({ fee: 20, memo: [{ items: [] }] });
       tx.invoice.findMany = async () => [
-        { id: "inv-1", status: "DRAFT", shippingFee: 20, items: [{ ...doorLine, subtotal: 100 }] },
+        {
+          id: "inv-1",
+          status: "DRAFT",
+          shippingFee: 20,
+          total: 120,
+          items: [{ ...doorLine, subtotal: 100 }],
+        },
       ];
       const run = (billed: number, projected: Parameters<typeof judgeDoor>[1] | null) => {
         const line = { ...doorLine, id: "oi-1", qty: billed, subtotal: 100 };

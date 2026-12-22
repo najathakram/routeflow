@@ -673,7 +673,7 @@ describeDb(
       120_000,
     );
 
-    it("REG-W2601 short draft: before delivery a lone draft is rebuilt at the order's fee, so a fee cut is still refused", async () => {
+    it("REG-W2601 short draft: before delivery a lone draft is rebuilt at the order's fee, so a fee cut that raises it saves", async () => {
       const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", credit: "uncited" });
       await prisma.invoiceItem.updateMany({
         where: { invoiceId: s.invoice.id },
@@ -688,11 +688,8 @@ describeDb(
         data: { subtotal: 120, total: 140, shippingFee: 20 },
       });
 
-      expect(await saveOrder(s, { shippingFee: 0 })).toMatchObject({
-        status: 409,
-        body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT, uncited: true },
-      });
-      expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(140);
+      expect(await saveOrder(s, { shippingFee: 0 })).toBe("resolved");
+      expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(200);
     }, 120_000);
 
     it('REG-W2601 update from order: "Update from order" in the same save rewrites the draft, the fee cut is still refused', async () => {
@@ -1011,7 +1008,7 @@ describeDb(
       120_000,
     );
 
-    it("REG-W2635 split fee: a fee split over two invoices is compared as a sum, a lower order fee is refused", async () => {
+    it("REG-W2635 split fee: a lower order fee is refused only where it lowers the invoice holding the memo", async () => {
       const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", credit: "uncited" });
       const other = await prisma.invoice.create({
         data: {
@@ -1038,7 +1035,13 @@ describeDb(
         data: { subtotal: 100, shippingFee: 10, total: 110 },
       });
 
-      // Red: resolved, though 15.00 is below the 20.00 the two invoices bill.
+      // the first draft would take the whole 15.00 and rise: its memo doesn't hold the save back
+      await prisma.creditNote.update({ where: { id: s.cn1!.id }, data: { invoiceId: other.id } });
+      await prisma.creditNoteItem.updateMany({
+        where: { creditNoteId: s.cn1!.id },
+        data: { invoiceItemId: null },
+      });
+      // the second draft drops from 110.00 to 100.00 beside its memo
       expect(await saveOrder(s, { shippingFee: 15 })).toMatchObject({
         status: 409,
         body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT, uncited: true },
@@ -1275,6 +1278,244 @@ describeDb(
         ),
       ).toBe("resolved");
       expect(Number((await invoiceRow(invoice.id)).total)).toBe(33.33);
+    }, 120_000);
+
+    it.each(["line", "uncited"] as const)(
+      "REG-W2635 two drafts, %s memo: a fee cut that lands on the other draft saves",
+      async (credit) => {
+        const s = await seed({
+          order: "CONFIRMED",
+          invoice: "DRAFT",
+          credit,
+          cn: { qty: 10, amount: 100 },
+        });
+        await prisma.creditNote.update({ where: { id: s.cn1!.id }, data: { amount: 100 } });
+        const other = await prisma.invoice.create({
+          data: {
+            tenantId: s.tenantId,
+            customerId: s.customerId,
+            orderId: s.order.id,
+            invoiceNumber: `INV-W2635T-${RUN}-${tenantSeq}`,
+            status: "DRAFT",
+            subtotal: 200,
+            shippingFee: 20,
+            total: 220,
+          },
+        });
+        await prisma.orderItem.update({
+          where: { id: s.lineB.id },
+          data: { qty: 20, invoicedQty: 20, subtotal: 200 },
+        });
+        await prisma.invoiceItem.updateMany({
+          where: { orderItemId: s.lineB.id },
+          data: { invoiceId: other.id, qty: 20, subtotal: 200 },
+        });
+        await prisma.invoice.update({
+          where: { id: s.invoice.id },
+          data: { subtotal: 100, total: 100 },
+        });
+        await prisma.order.update({
+          where: { id: s.order.id },
+          data: { subtotal: 300, shippingFee: 20, total: 320 },
+        });
+
+        // Red: 409 "can't go below the $100.00", though this invoice stays at 100.00.
+        expect(await saveOrder(s, { shippingFee: 15 }, { id: s.lineB.id, qty: 20 })).toBe(
+          "resolved",
+        );
+        expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(100);
+      },
+      120_000,
+    );
+
+    /** A draft of A and B at 100.00 each, 10.00 off, beside a 100.00 memo on line A; C is a third product at 10.00. */
+    async function discounted(tax: 0 | 10) {
+      const s = await seed({
+        order: "CONFIRMED",
+        invoice: "DRAFT",
+        cn: { qty: 10, amount: 100 },
+      });
+      taxSetting = tax ? String(tax) : null;
+      await prisma.creditNote.update({ where: { id: s.cn1!.id }, data: { amount: 100 } });
+      const taxAmount = (190 * tax) / 100;
+      const total = 190 + taxAmount;
+      await prisma.order.update({
+        where: { id: s.order.id },
+        data: { discountAmount: 10, tax: taxAmount, total },
+      });
+      await prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { discount: 10, taxAmount, total },
+      });
+      const pC = await prisma.product.create({
+        data: {
+          name: `C ${s.slug}`,
+          unit: "ea",
+          pricePerUnit: 10,
+          currentStock: 100,
+          tenantId: s.tenantId,
+        },
+      });
+      const save = (items: object[]) =>
+        outcome(
+          tenantCtx.run(s.tenantId, () =>
+            orders.updateOrderItems(s.order.id, { replaceAll: false, items }, s.principal),
+          ),
+        );
+      return { s, pC, save };
+    }
+
+    it("REG-W2635 draft swap: B for C at the same money saves", async () => {
+      const { s, pC, save } = await discounted(0);
+
+      // Red: 409, the estimate counts B off and C not on.
+      expect(
+        await save([
+          { id: s.lineB.id, action: "CANCEL" },
+          { productId: pC.id, qty: 10 },
+        ]),
+      ).toBe("resolved");
+      expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(190);
+    }, 120_000);
+
+    it("REG-W2635 taxed draft: taking B off, which leaves 99.00 beside 100.00, is refused", async () => {
+      const { s, save } = await discounted(10);
+
+      // Red: resolved, the invoice drops to 99.00.
+      expect(await save([{ id: s.lineB.id, action: "CANCEL" }])).toMatchObject({
+        status: 409,
+        body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT, creditedTotal: 100 },
+      });
+      expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(209);
+    }, 120_000);
+
+    /** A draft of `count` lines of 100.00 at `rate` tax, on no order. */
+    async function taxedDraft(
+      t: { tenantId: string; customerId: string; pA: { id: string; name: string } },
+      count: number,
+      rate: number,
+    ) {
+      return prisma.invoice.create({
+        data: {
+          tenantId: t.tenantId,
+          customerId: t.customerId,
+          invoiceNumber: `INV-W2635X-${randomUUID().slice(0, 8)}`,
+          status: "DRAFT",
+          subtotal: 100 * count,
+          taxAmount: Math.round(10000 * count * rate) / 100,
+          total: Math.round(10000 * count * (1 + rate)) / 100,
+          items: {
+            create: Array.from({ length: count }, () => ({
+              tenantId: t.tenantId,
+              productId: t.pA.id,
+              description: t.pA.name,
+              qty: 10,
+              unitPrice: 10,
+              subtotal: 100,
+              taxRate: rate,
+            })),
+          } as any,
+        },
+        include: { items: true },
+      });
+    }
+
+    /** A live products memo: its note names no invoice, its return items name the lines. */
+    async function productsMemo(
+      t: { tenantId: string; customerId: string; pA: { id: string } },
+      parts: Array<{ lineId: string; subtotal: number; taxAmount: number }>,
+    ) {
+      const amount = parts.reduce((n, p) => n + p.subtotal + p.taxAmount, 0);
+      const note = await prisma.creditNote.create({
+        data: {
+          tenantId: t.tenantId,
+          customerId: t.customerId,
+          creditNoteNumber: `CN-W2635X-${randomUUID().slice(0, 8)}`,
+          amount,
+          status: "ISSUED",
+        },
+      });
+      const carrying = await prisma.order.create({
+        data: { tenantId: t.tenantId, customerId: t.customerId, subtotal: 0, total: 0 },
+      });
+      await prisma.return.create({
+        data: {
+          tenantId: t.tenantId,
+          customerId: t.customerId,
+          orderId: carrying.id,
+          reason: "DAMAGED",
+          status: "APPROVED",
+          kind: "INLINE",
+          creditNoteId: note.id,
+          returnNumber: `RTN-W2635X-${randomUUID().slice(0, 8)}`,
+          items: {
+            create: parts.map((p) => ({
+              tenantId: t.tenantId,
+              productId: t.pA.id,
+              qty: 1,
+              sourceInvoiceItemId: p.lineId,
+              subtotal: p.subtotal,
+              taxAmount: p.taxAmount,
+              categoryTax: 0,
+            })),
+          },
+        } as any,
+      });
+    }
+
+    const saveDraft = (t: { tenantId: string; principal: JwtPayload }, id: string, dto: object) =>
+      outcome(tenantCtx.run(t.tenantId, () => invoicesService.update(id, dto as any, t.principal)));
+    const belowSum = (creditedTotal: number) => ({
+      status: 409,
+      body: {
+        code: API_ERROR_CODES.INVOICE_EDIT_REFUSED,
+        creditedTotal,
+        message: `This invoice can't go below the $${creditedTotal.toFixed(2)} already credited on it.`,
+      },
+    });
+
+    it("REG-W2635 tax: a 2.00 discount under a 106.00 products memo is refused, naming 106.00", async () => {
+      const t = await tenant();
+      const inv = await taxedDraft(t, 1, 0.06);
+      await productsMemo(t, [{ lineId: inv.items[0].id, subtotal: 100, taxAmount: 6 }]);
+
+      // Red: resolved, the memo counted as 100.00.
+      expect(await saveDraft(t, inv.id, { discount: 2 })).toMatchObject(belowSum(106));
+      expect(Number((await invoiceRow(inv.id)).total)).toBe(106);
+    }, 120_000);
+
+    it("REG-W2635 tax: A returned (110.00), B off and 5.00 off is refused", async () => {
+      const t = await tenant();
+      const inv = await taxedDraft(t, 2, 0.1);
+      const [a] = inv.items;
+      await productsMemo(t, [{ lineId: a.id, subtotal: 100, taxAmount: 10 }]);
+      const items = [
+        {
+          id: a.id,
+          productId: t.pA.id,
+          description: a.description,
+          qty: 10,
+          unitPrice: 10,
+          taxRate: 0.1,
+        },
+      ];
+
+      // Red: resolved at 104.50.
+      expect(await saveDraft(t, inv.id, { items, discount: 5 })).toMatchObject(belowSum(110));
+      expect(Number((await invoiceRow(inv.id)).total)).toBe(220);
+    }, 120_000);
+
+    it("REG-W2635 tax: a return over two invoices counts only its own part on each", async () => {
+      const t = await tenant();
+      const [one, two] = [await taxedDraft(t, 1, 0.1), await taxedDraft(t, 1, 0.1)];
+      await productsMemo(
+        t,
+        [one, two].map((i) => ({ lineId: i.items[0].id, subtotal: 50, taxAmount: 5 })),
+      );
+
+      // Red: resolved, each counted as 50.00.
+      for (const inv of [one, two])
+        expect(await saveDraft(t, inv.id, { discount: 52 })).toMatchObject(belowSum(55));
     }, 120_000);
 
     /** W-2611: a products memo through the real capture (STORE_CREDIT): its note names no invoice, its return items name the line. */
