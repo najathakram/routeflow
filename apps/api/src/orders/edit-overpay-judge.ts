@@ -502,9 +502,9 @@ export async function assertNoCutBelowCredit(
       message:
         "by" in hit && hit.by === "lowered"
           ? "This change lowers an invoice line that a credit memo or return already covers."
-          : "This change cuts an invoice line below what a credit note or return already took.",
+          : "This change cuts an invoice line below what a credit memo or return already took.",
       invoiceId: inv.id,
-      uncited: !line, // a credit note citing no line: no cut of this invoice passes
+      uncited: !line, // a credit memo citing no line: no cut of this invoice passes
       ...(line && {
         creditNoteId: note?.creditNoteId ?? null,
         invoiceItemId: line.id,

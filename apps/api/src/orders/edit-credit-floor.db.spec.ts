@@ -461,7 +461,7 @@ describeDb(
           invoiceItemId: s.invLineA.id,
           orderItemId: s.lineA.id,
           creditNoteId: s.cn1!.id,
-          by: "qty",
+          by: "lowered",
           credited: { qty: 4, amount: 40 },
           next: { qty: 3, subtotal: 30 },
         },
@@ -582,7 +582,7 @@ describeDb(
         body: {
           code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
           invoiceItemId: s.invLineA.id,
-          by: "qty",
+          by: "lowered",
           credited: { qty: 2 },
         },
       });

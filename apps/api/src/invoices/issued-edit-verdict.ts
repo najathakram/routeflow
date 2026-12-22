@@ -148,7 +148,10 @@ export async function issuedEditVerdict(
     },
     {
       ...change,
-      ...(lineChanges && { lineChanges, cuts: cutsOf(locked.storedRows, lineChanges) }),
+      ...(lineChanges && { lineChanges: cutsOf(locked.storedRows, lineChanges) }),
+      lowersTotal:
+        change.newTotal !== undefined &&
+        roundMoney(change.newTotal) < roundMoney(Number(inv.total)),
       issueDateChanged: keys.includes("issueDate"),
       depositChanged: keys.includes("depositPercent") || keys.includes("depositDueDate"),
     },

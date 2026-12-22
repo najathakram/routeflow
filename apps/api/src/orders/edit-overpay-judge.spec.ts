@@ -358,7 +358,7 @@ describe("assertEditCannotOverpay", () => {
           invoiceId: "inv-1",
           invoiceItemId: "ii-1",
           orderItemId: "oi-1",
-          by: "qty",
+          by: role === "TENANT_ADMIN" ? "lowered" : "qty",
           credited: { qty: 70, amount: 70 },
           next: { qty: 60, subtotal: 60 },
         });

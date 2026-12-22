@@ -407,18 +407,28 @@ describeDb(
         await creditNote(s, 1, [{ invoiceItemId: s.rows[0].id, amount: 1 }]);
         await refusedUntouched(s, { items: screen(s, { qty: 1 }) }, refused("CREDIT"));
       });
-      it("a credit note whose item cites no line (invoiceItemId null) refuses a money edit", async () => {
+      it("REG-W2601: a credit memo whose item cites no line refuses a cut, never a raise", async () => {
         const s = await paidInvoice("credit-null-item", { status: "PARTIAL", paid: 50 });
         await creditNote(s, 5, [{ invoiceItemId: null, amount: 5 }]);
         // wrong value: 200, an uncited credit judged as no credit
-        await refusedUntouched(s, { items: screen(s, { qty: 12 }) }, refused("CREDIT"));
+        await refusedUntouched(s, { items: screen(s, { qty: 8 }) }, refused("CREDIT"));
+        // wrong value: 409 CREDIT, a raise refused too
+        await save(s, { items: screen(s, { qty: 12 }) });
+        expect(Number((await read(s))!.total)).toBe(120);
       });
-      it("a live credit note that cites no line refuses a money edit; a figure-free save passes", async () => {
+      it("REG-W2601: with that memo, a lower total by discount alone is refused", async () => {
+        const s = await paidInvoice("credit-uncited-disc", { status: "PARTIAL", paid: 50 });
+        await creditNote(s, 5);
+        await refusedUntouched(s, { items: screen(s), discount: 10 }, refused("CREDIT"));
+      });
+      it("REG-W2601: a live memo that cites no line lets a raise and a note through", async () => {
         const s = await paidInvoice("credit-uncited", { status: "PARTIAL", paid: 50 });
         await creditNote(s, 5);
-        await refusedUntouched(s, { items: screen(s, { qty: 12 }) }, refused("CREDIT"));
+        expect((await detail(s)).editBlocked ?? null).toBeNull(); // the screen opens
+        await save(s, { items: screen(s, { qty: 12 }) });
         await save(s, { notes: "figure-free" });
-        expect((await read(s))!.notes).toBe("figure-free");
+        const after = (await read(s))!;
+        expect([Number(after.total), after.notes]).toEqual([120, "figure-free"]);
       });
     });
 
