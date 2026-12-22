@@ -24,6 +24,7 @@ import {
   moneyBlockers,
   lockOrderForCancel,
 } from "../../orders/order-cancel-impact";
+import { readInvoiceLed } from "../../orders/delivered-line-facts";
 import { throwIfWithCarrier } from "../../orders/order-status-invoicing";
 import { CANCEL_CREDITS_FROM } from "../../orders/order-status-transitions";
 import { OrdersService } from "../../orders/orders.service";
@@ -32,7 +33,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import type { ShippedLineAnswer } from "../dto/update-invoice.dto";
 import type { VoidSaleDto } from "../dto/void-sale.dto";
 import { deliveredBasisByLine } from "../delivered-basis-by-line";
-import { isSaleEdit, type InvoiceLedConfig } from "../invoice-led";
+import type { InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
 import { isShippedLine } from "./invoice-line-to-order-edit";
 import { liveInvoicesOfSale, saleHasSiblings, type SaleInvoiceLink } from "./sale-invoice-links";
@@ -135,7 +136,11 @@ export async function assertVoidSaleAcceptable(
   answers: ReadonlyMap<string, ShippedLineAnswer> = new Map(),
 ): Promise<void> {
   // The sale test first: a tenant that is not invoice-led, or an order-less invoice, reads nothing more.
-  if (!(await isSaleEdit(featureConfig, tenantId, inv)))
+  if (
+    !inv.orderId ||
+    inv.status === "DRAFT" ||
+    !(await readInvoiceLed({ featureConfig }, reader, tenantId))
+  )
     throw notASale("This invoice is not a sale's invoice. Use Void invoice.");
   const orderId = inv.orderId as string;
   // B1607: a written-off invoice is never restated, and the void would leave its bad-debt entry standing (the route

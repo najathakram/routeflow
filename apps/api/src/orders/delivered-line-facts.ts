@@ -115,6 +115,14 @@ export async function readInvoiceLed(
 ): Promise<boolean> {
   if (!deps.featureConfig || !tenantId) return false;
   if (await isInvoiceLed(deps.featureConfig, tenantId)) return true;
+  return confirmInvoiceLed(prisma, tenantId);
+}
+
+/** The database's answer alone; a failed read is 503 "try again" (W-2620: the plain void's own read). */
+export async function confirmInvoiceLed(
+  prisma: Parameters<typeof readInvoiceLedStrict>[0],
+  tenantId: string,
+): Promise<boolean> {
   try {
     return await readInvoiceLedStrict(prisma, tenantId);
   } catch (err) {

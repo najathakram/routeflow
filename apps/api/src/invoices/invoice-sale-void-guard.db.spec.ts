@@ -1,0 +1,253 @@
+/**
+ * W-2620, real Postgres: an invoice-led business's DELIVERED sale is voided by Void sale (which asks what came back),
+ * never by the plain void (which leaves the goods off the shelf). The switch is read from the database.
+ *
+ * Collected only by jest.db.config.js. SAFETY: throwaway `qa-w2620-<run>-<n>` tenants approved by `assertTestTenant`;
+ * `afterAll` deletes exactly the tenants this run created, in FK order.
+ */
+jest.mock("./invoice-pdf.service", () => ({
+  InvoicePdfService: jest.fn().mockImplementation(() => ({ getOrGenerate: jest.fn() })),
+}));
+jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
+jest.mock("../notifications/notifications.service", () => ({
+  NotificationsService: jest.fn().mockImplementation(() => ({})),
+}));
+
+import { randomUUID } from "crypto";
+import { describeDb } from "../common/testing/db-spec";
+import { assertVoidSaleAcceptable } from "./correction/void-sale";
+import { buildInvoiceLedHarness } from "./correction/testing/invoice-led-db-harness";
+import { INVOICE_EDIT_MOVES_STOCK_KEY } from "./invoice-led";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+const RUN = randomUUID().slice(0, 8);
+let seq = 0;
+
+describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
+  let h: Awaited<ReturnType<typeof buildInvoiceLedHarness>>;
+  const tenants: string[] = [];
+
+  beforeAll(async () => {
+    h = await buildInvoiceLedHarness();
+  }, 120_000);
+  afterAll(async () => {
+    for (const tenantId of tenants) {
+      const w = { where: { tenantId } };
+      const p = h.prisma;
+      for (const model of [
+        p.auditLog,
+        p.stockMovement,
+        p.invoiceItem,
+        p.invoice,
+        p.orderItem,
+        p.order,
+        p.customer,
+        p.product,
+        p.tenantFeatureConfig,
+        p.user,
+      ])
+        // eslint-disable-next-line no-await-in-loop
+        await (model as any).deleteMany(w).catch(() => undefined);
+      // eslint-disable-next-line no-await-in-loop
+      await p.tenant.delete({ where: { id: tenantId } }).catch(() => undefined);
+    }
+    await h?.prisma.$disconnect();
+  }, 120_000);
+
+  /** A sale of 10 x $5 (shelf 100 -> 90) with one invoice. `mode` is the stored switch row (null = no row). */
+  async function seed(
+    o: {
+      mode?: string | null;
+      order?: "DELIVERED" | "CONFIRMED" | null;
+      deliveredQty?: number;
+      status?: "SENT" | "DRAFT" | "VOID";
+    } = {},
+  ) {
+    const { prisma } = h;
+    seq += 1;
+    const slug = assertTestTenant(`qa-w2620-${RUN}-${seq}`, "invoice-sale-void-guard.db.spec.ts");
+    const tenantId = (await prisma.tenant.create({ data: { slug, name: `w2620 ${slug}` } })).id;
+    tenants.push(tenantId);
+    const mode = o.mode === undefined ? "on" : o.mode;
+    if (mode)
+      await prisma.tenantFeatureConfig.create({
+        data: { tenantId, featureKey: INVOICE_EDIT_MOVES_STOCK_KEY, mode, reason: "seed" },
+      });
+    const user = async (tag: string, role: "CUSTOMER" | "TENANT_ADMIN") =>
+      (
+        await prisma.user.create({
+          data: {
+            email: `${tag}-${slug}@example.invalid`,
+            username: `${tag}-${slug}`,
+            role,
+            tenantId,
+          },
+        })
+      ).id;
+    const buyer = await user("c", "CUSTOMER");
+    const admin = await user("a", "TENANT_ADMIN");
+    const customer = await prisma.customer.create({
+      data: { userId: buyer, businessName: "Acme Retail", contactName: "Tester", tenantId },
+    });
+    const product = await prisma.product.create({
+      data: { name: `A ${slug}`, unit: "ea", pricePerUnit: 5, currentStock: 100, tenantId },
+    });
+    const status = o.order === undefined ? "DELIVERED" : o.order;
+    let orderId: string | null = null;
+    let lineId: string | null = null;
+    if (status) {
+      orderId = (
+        await prisma.order.create({
+          data: { customerId: customer.id, status, subtotal: 50, total: 50, tenantId },
+        })
+      ).id;
+      lineId = (
+        await prisma.orderItem.create({
+          data: {
+            tenantId,
+            orderId,
+            productId: product.id,
+            status,
+            qty: 10,
+            deliveredQty: o.deliveredQty ?? (status === "DELIVERED" ? 10 : 0),
+            invoicedQty: 10,
+            unitPrice: 5,
+            subtotal: 50,
+          },
+        })
+      ).id;
+      await h.bookSale(tenantId, orderId, [{ productId: product.id, qty: 10 }]);
+    }
+    const invoice = await prisma.invoice.create({
+      data: {
+        tenantId,
+        customerId: customer.id,
+        orderId,
+        invoiceNumber: `INV-W2620-${RUN}-${seq}`,
+        status: o.status ?? "SENT",
+        subtotal: 50,
+        total: 50,
+        items: {
+          create: [
+            {
+              tenantId,
+              orderItemId: lineId,
+              productId: product.id,
+              description: product.name,
+              qty: 10,
+              unitPrice: 5,
+              subtotal: 50,
+            },
+          ],
+        },
+      },
+    });
+    const admins = { sub: admin, role: "TENANT_ADMIN", tenantId } as never;
+    const inTenant = <T>(fn: () => Promise<T>) => h.tenantCtx.run(tenantId, fn);
+    /** The invoice's status, the shelf, and every row a void writes. */
+    const state = async () => ({
+      status: (await prisma.invoice.findUnique({ where: { id: invoice.id } }))!.status,
+      shelf: Number((await prisma.product.findUnique({ where: { id: product.id } }))!.currentStock),
+      moves: await prisma.stockMovement.count({ where: { tenantId } }),
+      audits: await prisma.auditLog.count({ where: { tenantId } }),
+      invoicedQty: lineId
+        ? Number((await prisma.orderItem.findUnique({ where: { id: lineId } }))!.invoicedQty)
+        : null,
+    });
+    return {
+      tenantId,
+      invoiceId: invoice.id,
+      orderId,
+      state,
+      inTenant,
+      voidIt: () => inTenant(() => h.invoicesService.voidInvoice(invoice.id, admins)),
+    };
+  }
+
+  const answer = (p: Promise<unknown>) =>
+    p.then(
+      () => null,
+      (e: any) => ({ status: e.getStatus?.(), ...(e.getResponse?.() as object) }),
+    );
+  const untouched = { status: "SENT", shelf: 90, moves: 1, audits: 0, invoicedQty: 10 };
+
+  it.each([
+    ["with a delivered count", 10],
+    ["old data: no delivered count", 0],
+  ])("refuses a delivered sale %s, the same way twice, and writes nothing", async (_n, qty) => {
+    const s = await seed({ deliveredQty: qty });
+    const expected = {
+      status: 409,
+      code: "INVOICE_VOID_DELIVERED_SALE",
+      message: "This sale was delivered. Use Void sale, so RouteFlow can ask what came back.",
+    };
+    expect(await answer(s.voidIt())).toEqual(expected);
+    expect(await answer(s.voidIt())).toEqual(expected);
+    expect(await s.state()).toEqual(untouched);
+  });
+
+  it("an unreadable switch says try again, and writes nothing", async () => {
+    const s = await seed({ mode: "broken" });
+    expect(await answer(s.voidIt())).toEqual({
+      status: 503,
+      code: "INVOICE_SWITCH_UNREADABLE",
+      message: "Nothing was saved. Please try again in a moment.",
+    });
+    expect(await s.state()).toEqual(untouched);
+  });
+
+  it.each([
+    ["sale not delivered yet", { order: "CONFIRMED" as const }],
+    ["switch off (no row)", { mode: null }],
+    ["switch off (stored)", { mode: "off" }],
+    ["invoice with no order, unreadable switch", { order: null, mode: "broken" }],
+    ["draft invoice", { status: "DRAFT" as const }],
+  ])("voids as before: %s", async (_n, opts) => {
+    const s = await seed(opts);
+    const before = await s.state();
+    expect(await answer(s.voidIt())).toBeNull();
+    const after = await s.state();
+    expect([after.status, after.shelf, after.moves]).toEqual(["VOID", before.shelf, before.moves]);
+  });
+
+  it("an already voided invoice keeps today's answer", async () => {
+    const s = await seed({ status: "VOID" });
+    const got = await answer(s.voidIt());
+    expect(got).not.toBeNull();
+    expect((got as any).code).not.toBe("INVOICE_VOID_DELIVERED_SALE");
+  });
+
+  describe("Void sale's own switch read", () => {
+    // The harness's cached read answers "unset", which is what a failed cached read answers.
+    const accept = async (s: Awaited<ReturnType<typeof seed>>) =>
+      s.inTenant(async () =>
+        assertVoidSaleAcceptable(
+          (h.orders as any).featureConfig,
+          s.tenantId,
+          h.prisma.forTenant(),
+          s.invoiceId,
+          { orderId: s.orderId, status: "SENT" },
+        ),
+      );
+
+    it("unreadable: try again, never 'use Void invoice'", async () => {
+      const s = await seed({ mode: "broken" });
+      expect(await answer(accept(s))).toMatchObject({
+        status: 503,
+        code: "INVOICE_SWITCH_UNREADABLE",
+      });
+    });
+
+    it("stored on: the sale is judged (it asks what came back)", async () => {
+      const s = await seed();
+      expect(await answer(accept(s))).toMatchObject({ code: "INVOICE_VOID_SALE_ANSWER_MISSING" });
+    });
+
+    it("no row: today's answer", async () => {
+      const s = await seed({ mode: null });
+      expect(await answer(accept(s))).toMatchObject({ code: "INVOICE_VOID_SALE_NOT_A_SALE" });
+    });
+  });
+});
