@@ -18,6 +18,7 @@ jest.mock("../notifications/notifications.service", () => ({
 import { randomUUID } from "crypto";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { describeDb } from "../common/testing/db-spec";
+import { linesOffered } from "../invoices/correction/mirror-door";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
 import { draftInvoiceFirstSale } from "./invoice-first-sale";
 import { InvoiceIssueSaleController } from "./invoice-issue-sale.controller";
@@ -38,6 +39,8 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     const w = { where: { tenantId } };
     await h.prisma.tenantFeatureConfig.deleteMany(w);
     await h.prisma.invoicePayment.deleteMany(w);
+    await h.prisma.creditNoteItem.deleteMany(w);
+    await h.prisma.creditNote.deleteMany(w);
     await h.prisma.regulatedSalesLedger.deleteMany(w);
     await h.prisma.auditLog.deleteMany(w);
     await h.prisma.stockMovement.deleteMany(w);
@@ -256,6 +259,13 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
       draft,
       issue,
       page,
+      // the invoice page's flag (the harness's invoice service has no switch reader to print it with)
+      offered: async (id: string) => {
+        const inv = await prisma.invoice.findUniqueOrThrow({ where: { id } });
+        const featureConfig = { getEffectiveMode: async () => "on" } as never;
+        const deps = { prisma: h.prisma, featureConfig };
+        return inTenant(() => linesOffered(deps, tenantId, inv, user));
+      },
       editTo8,
       invoiceNow,
       orderNow,
@@ -518,7 +528,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
   it("W-2672: cut A to 8 saves at once, no stock moves; issue then takes the saved lines once", async () => {
     const t = await seed();
     const d = await t.draftOf();
-    expect((await t.page(d.invoice.id)).linesEditableBeforeDelivery).toBe(true);
+    expect(await t.offered(d.invoice.id)).toBe(true);
     await t.save(d, t.qtyA(8));
     expect(await t.book(d)).toMatchObject({ status: "DRAFT", total: 50, shelf: 100, moves: 0 });
     await t.issue(await t.invoiceNow(d.invoice.id));
@@ -534,8 +544,9 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     expect((await t.book(d)).total).toBe(66);
     await t.save(d, (rows) => rows.map((r) => (t.isA(r) ? { ...r, unitPrice: 4 } : r)));
     expect((await t.book(d)).total).toBe(56);
-    await t.save(d, (rows) =>
-      rows.filter((r) => r.productId !== t.pB.id).map((r) => (t.isA(r) ? { ...b, id: r.id } : r)),
+    await t.save(
+      d,
+      (rows) => rows.filter((r) => r.productId !== t.pB.id).map((r) => (t.isA(r) ? b : r)), // no id: new
     );
     expect(await t.book(d)).toMatchObject({ total: 16, shelf: 100, moves: 0, status: "DRAFT" });
   }, 60_000);
@@ -648,38 +659,93 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     expect(await t.onHand()).toBe(100);
   }, 60_000);
 
+  const pay = async (
+    t: Awaited<ReturnType<typeof seed>>,
+    d: { invoice: any },
+    method: string,
+    amount: number,
+  ) =>
+    h.prisma.invoicePayment.create({
+      data: {
+        tenantId: t.tenantId,
+        invoiceId: d.invoice.id,
+        amount,
+        method: method as never,
+        status: "PAID",
+      },
+    });
+  const answer = (saving: Promise<unknown>) =>
+    saving.then(
+      () => "saved",
+      (e) => e.getResponse(),
+    );
+
   it.each([
-    ["a credit memo of 20 applied, total still above it", "CREDIT_NOTE", 20, "saved"],
-    ["a credit memo of 55 applied, total under it", "CREDIT_NOTE", 55, "refused"],
-    ["55 received, total under it", "CASH", 55, "refused"],
+    ["total still above it", 20],
+    ["total under it: released after the commit, as on the order page", 55],
   ])(
-    "W-2672: %s",
-    async (_n, method, amount, want) => {
+    "W-2672: a credit memo of another invoice applied, %s",
+    async (_n, amount) => {
       const t = await seed();
       const d = await t.draftOf();
-      await h.prisma.invoicePayment.create({
+      await pay(t, d, "CREDIT_NOTE", amount);
+      const settle = jest.spyOn((h.orders as any).creditNotes, "settleOrderCreditsInTx");
+      settle.mockClear();
+      await t.save(d, t.qtyA(8));
+      expect((await t.book(d)).total).toBe(50);
+      expect(settle).toHaveBeenCalledWith(expect.anything(), d.orderId, expect.anything());
+      settle.mockRestore();
+    },
+    60_000,
+  );
+
+  it("W-2672: 55 received, total under it: refused, nothing written", async () => {
+    const t = await seed();
+    const d = await t.draftOf();
+    await pay(t, d, "CASH", 55);
+    const before = await t.book(d);
+    expect(await answer(t.save(d, t.qtyA(8)))).toMatchObject({
+      code: "ORDER_EDIT_WOULD_OVERPAY",
+      paid: 55,
+      projectedTotal: 50,
+    });
+    expect(await t.book(d)).toEqual(before);
+  }, 60_000);
+
+  it.each([
+    ["naming the line", true],
+    ["naming no line", false],
+  ])(
+    "W-2672: a credit memo on this invoice %s refuses a cut",
+    async (_n, named) => {
+      const t = await seed();
+      const d = await t.draftOf();
+      const line = await h.prisma.invoiceItem.findFirstOrThrow({
+        where: { invoiceId: d.invoice.id, productId: { not: null } },
+      });
+      await h.prisma.creditNote.create({
         data: {
           tenantId: t.tenantId,
+          customerId: d.invoice.customerId,
           invoiceId: d.invoice.id,
-          amount: amount as number,
-          method: method as never,
-          status: "PAID",
+          creditNoteNumber: `CN-W2672-${randomUUID().slice(0, 8)}`,
+          amount: 45,
+          status: "ISSUED",
+          items: {
+            create: [
+              {
+                tenantId: t.tenantId,
+                invoiceItemId: named ? line.id : null,
+                qty: 9,
+                amount: 45,
+              },
+            ],
+          },
         },
       });
       const before = await t.book(d);
-      const got = await t.save(d, t.qtyA(8)).then(
-        () => "saved",
-        (e) => e.getResponse(),
-      );
-      const paid = await h.prisma.invoicePayment.findMany({ where: { invoiceId: d.invoice.id } });
-      expect(paid.map((p) => Number(p.amount))).toEqual([amount]);
-      if (want === "saved") {
-        expect(got).toBe("saved");
-        expect((await t.book(d)).total).toBe(50);
-      } else {
-        expect(got).toMatchObject({ code: expect.any(String), message: expect.any(String) });
-        expect(await t.book(d)).toEqual(before);
-      }
+      expect(await answer(t.save(d, t.qtyA(8)))).toMatchObject({ code: "ORDER_EDIT_BELOW_CREDIT" });
+      expect(await t.book(d)).toEqual(before);
     },
     60_000,
   );
