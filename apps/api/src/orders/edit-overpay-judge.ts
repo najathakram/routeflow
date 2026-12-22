@@ -15,6 +15,7 @@ import { assertEditReachesInvoices, isOutOfStepRefusal } from "../invoices/invoi
 import type { UpdateFromOrderService } from "../invoices/update-from-order";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
+import { partDraftsFollow } from "../invoices/split-draft-reconcile";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
 import { shouldSkipInPlaceResync } from "./merge-idempotency";
 import { heldLinesOf } from "./order-edit-restrictions";
@@ -282,11 +283,14 @@ export async function judgeEditTail(
   // Amendment 4: the full path, then always roll back; the 200 body names the code a real save would get.
   let wouldRefuse: UpdateFromOrderDryRunResult["wouldRefuse"] = done.wouldRefuse;
   if (!wouldRefuse)
-    await judgeTail(deps, tx, orderId, rest).catch((e) => {
-      const code = e instanceof HttpException ? (e.getResponse() as { code?: string })?.code : null;
-      if (!code) throw e;
-      wouldRefuse = code as UpdateFromOrderDryRunResult["wouldRefuse"];
-    });
+    await judgeTail(deps, tx, orderId, rest)
+      .then(() => edit.checkParts?.(tx))
+      .catch((e) => {
+        const code =
+          e instanceof HttpException ? (e.getResponse() as { code?: string })?.code : null;
+        if (!code) throw e;
+        wouldRefuse = code as UpdateFromOrderDryRunResult["wouldRefuse"];
+      });
   throw new EditDryRun({ dryRun: true, invoicePreview: done.preview, wouldRefuse });
 }
 
@@ -353,6 +357,10 @@ export type EditTailInput = {
   markRestated?: () => void;
   /** B1593 (R4): an invoice-led sale correction (PATCH /invoices/:id), restated in this tx delivered or not. */
   sale?: boolean;
+  /** W-2667: called before delivery when the held lines read as not partly billed; the after-save sync needs it. */
+  markFullyBilled?: () => void;
+  /** W-2646: the part check the real save runs after this judge; the dry run asks it before it stops. */
+  checkParts?: (tx: any) => Promise<void>;
   /** W-1900: the attempt's collector (see `OverpayJudgeScope.excessToCredit`); used only by a staff correction or sale edit. */
   excessToCredit?: ExcessMoves;
 };
@@ -373,10 +381,15 @@ async function judgeTail(
         throw await refusalWithPlan(e, tx, edit);
       },
     );
+  const billedBefore = !edit.postDeliveryEdit && !shouldSkipInPlaceResync(edit.heldItems);
+  if (billedBefore) edit.markFullyBilled?.();
   // B1593 (R4): the judge projects what the edit restates; a sale restates its invoice even when nothing was delivered
   // W-1726 a1: a CORRECT edit restates in its own tx whatever its pre-edit lines read, so it is judged with resync scope
   const resync =
-    (edit.postDeliveryEdit && !skip) || edit.sale === true || edit.hasCorrectEntry === true;
+    (edit.postDeliveryEdit && !skip) ||
+    edit.sale === true ||
+    edit.hasCorrectEntry === true ||
+    (billedBefore && (await partDraftsFollow(tx, orderId))); // W-2667: the floors see the drafts' rebuild
   const projected = await assertEditCannotOverpay(deps, tx, orderId, {
     resync, // the in-place re-sync will restate the invoices
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the

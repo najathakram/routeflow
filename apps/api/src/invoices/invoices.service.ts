@@ -1445,7 +1445,7 @@ export class InvoicesService {
   ) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const db = opts.tx;
-    const split = await reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts.basis, db);
+    const split = await reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts, db);
     if (split) return split;
 
     let draft = await this.findOpenOrderDraft(orderId, db);

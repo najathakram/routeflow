@@ -159,6 +159,8 @@ export interface DeliveredLineEdit {
     hasCorrectEntry: boolean;
     sale: boolean;
     markRestated: () => void;
+    markFullyBilled: () => void;
+    checkParts: (tx: any) => Promise<void>;
     /** W-1900: this attempt's collector of excess-to-credit moves (see `judgeTail`). */
     excessToCredit: ExcessMoves;
   };
@@ -185,7 +187,12 @@ export interface DeliveredLineEdit {
   /** W-1763: the rows the restating attempt rebuilt (carrying `restatedFrom`), for the edit response's notice; [] otherwise. */
   restatedRows(): any[];
   /** The post-commit routing's view of this attempt's in-tx restatement: `restatedInTx` with `restatedRows`. */
-  restatement(): { restatedInTx: boolean; restatedRows: any[]; skipInvoiceSync: boolean };
+  restatement(): {
+    restatedInTx: boolean;
+    restatedRows: any[];
+    skipInvoiceSync: boolean;
+    fullyBilledBefore: boolean;
+  };
   /** SA-1544 (as): the edit tx options, `EDIT_TX_BUDGET_MS` by lock class. */
   txOptions(): { timeout: number };
   /** Send the invoice-updated emits `restateInvoices` queued; call once, after the edit transaction has committed. */
@@ -283,6 +290,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let excess = newExcessMoves({}); // W-1900: the judge collects, `restateInvoices` runs or refuses (one per attempt)
   let partsBefore: PartLines | null = null; // W-2646: read under the Order lock, before the line writes
   let restatedByEdit = false; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
+  let fullyBilledBefore = false; // W-2667: set by the judge, per attempt
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
   const after = new AfterCommit();
   const named = i.dto.items ?? []; // W-1726 PR1b: the one line a runner's cut names (null when the edit names more)
@@ -316,6 +324,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       restatedInTx: restated || restatedByEdit,
       restatedRows,
       skipInvoiceSync: isStampedAnswerOnly(i.dto),
+      fullyBilledBefore,
     }),
     txOptions: () => ({
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
@@ -511,6 +520,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     judgeFlags: (held, status, carrier) => {
       restatedByEdit = false; // one answer per attempt: judged before restateInvoices, which resets `restated`
       excess = newExcessMoves(i.user ?? {});
+      fullyBilledBefore = false;
       return {
         excessToCredit: excess,
         routedByHeldLines: routedByHeldLines(status, carrier, held),
@@ -519,6 +529,10 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         markRestated: () => {
           restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
         },
+        markFullyBilled: () => {
+          fullyBilledBefore = true;
+        },
+        checkParts: (tx) => assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role),
       };
     },
     async applyCorrections(tx, modes, held) {

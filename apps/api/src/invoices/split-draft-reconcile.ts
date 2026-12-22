@@ -1,6 +1,11 @@
 import { InvoiceStatus } from "@prisma/client";
+import { orderLineTest } from "@routeflow/pricing";
+import { QTY_EPSILON } from "../orders/merge-idempotency";
+import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
-import { handFeeIds } from "./resync-plan";
+import { relinkExactPairs } from "./invoice-line-relink";
+import { isOpenOrderDraft } from "./invoice-partition";
+import { handFeeIds, loadResyncInputs } from "./resync-plan";
 
 /**
  * Extracted verbatim from InvoicesService (SA-760 R-1 / SA-763r P-3: invoices.service.ts is held under its
@@ -30,18 +35,30 @@ export interface SplitReconcileDeps {
  * single draft, a finalized invoice already billing part of the order, a group/draft
  * count mismatch, or an ambiguous category match) — the caller then falls back to the
  * legacy single-draft rebuild.
+ *
+ * W-2667: on the order basis, a caller that knows the order was fully billed before its edit passes
+ * `shortDraftIsPartial: false`; drafts split by hand then follow the order too (`handSplitPlan`).
  */
 export async function reconcileSplitOrderDrafts(
   deps: SplitReconcileDeps,
   orderId: string,
-  basis: "order" | "delivered",
+  opts: { basis: "order" | "delivered"; shortDraftIsPartial?: boolean },
   db: any,
 ): Promise<any[] | null> {
-  const plan = await splitDraftPairs(deps, orderId, db);
+  const { basis } = opts;
+  const split = await splitDraftPairs(deps, orderId, db);
+  let plan: { order: any; pairs: Array<{ draft: any; lines: any[]; feeIds?: string[] }> } | null =
+    null;
+  if (split) {
+    const feeIds = await handFeeIds(db, split.order, ...split.pairs.map((p) => p.draft)); // a hand-added fee stays on its draft (the writer takes each draft's own)
+    plan = { order: split.order, pairs: split.pairs.map((p) => ({ ...p, feeIds })) };
+  } else if (basis === "order" && opts.shortDraftIsPartial === false) {
+    if (!(await allOpenDrafts(db, orderId))) return null;
+    await relinkExactPairs(db, orderId); // a full-list save drops the links; only exact pairs come back
+    plan = await handSplitPlan(deps, orderId, db);
+  }
   if (!plan) return null;
-  const feeIds = await handFeeIds(db, plan.order, ...plan.pairs.map((p) => p.draft)); // a hand-added fee stays on its draft (the writer takes each draft's own)
-  const pairs = plan.pairs.map((p) => ({ ...p, feeIds }));
-  const rebuilt = await deps.rebuildSiblingDrafts(plan.order, pairs, basis, db);
+  const rebuilt = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, basis, db);
   // a line taken off is billed by no draft now: left as it was, its count would read as unclean on the next rebuild
   await db.orderItem.updateMany({
     where: { orderId, status: "CANCELLED", invoicedQty: { not: 0 } },
@@ -118,4 +135,82 @@ export async function splitDraftPairs(
   }
 
   return { order, pairs };
+}
+
+// Kept below splitDraftPairs: the B736 pin reads the first invoice query in this file.
+/** For a reader that only asks how the order groups: no writer, no warning. */
+export const readOnlySplitDeps: Pick<SplitReconcileDeps, "groupOrderLinesForInvoicing"> = {
+  groupOrderLinesForInvoicing: (items, db) =>
+    groupOrderLinesForInvoicing(items, db, () => undefined),
+};
+
+/** Two or more live invoices, every one an open draft. */
+async function allOpenDrafts(db: any, orderId: string): Promise<boolean> {
+  const invoices = await db.invoice.findMany({
+    where: { orderId, status: { not: InvoiceStatus.VOID } },
+    select: { status: true, deliveryBatchId: true },
+  });
+  return invoices.length > 1 && invoices.every(isOpenOrderDraft);
+}
+
+/** The after-delivery partition of hand-split drafts; NULL when it isn't clean (a line on two drafts, an unlinked row). */
+async function handSplitPlan(
+  deps: Pick<SplitReconcileDeps, "groupOrderLinesForInvoicing">,
+  orderId: string,
+  db: any,
+) {
+  const plan = await loadResyncInputs(db, orderId);
+  if (!plan) return null;
+  const groups = await deps.groupOrderLinesForInvoicing(
+    plan.order.lineItems.map((li: any) => ({ li, remainingQty: 1 })),
+    db,
+  );
+  return groups.length > 1 ? null : plan; // a category split keeps its own rule
+}
+
+/** W-2667: will the after-save rebuild reach this order's hand-split drafts? Reads only (the edit judge asks it). */
+export async function partDraftsFollow(db: any, orderId: string): Promise<boolean> {
+  return (
+    (await allOpenDrafts(db, orderId)) && !!(await handSplitPlan(readOnlySplitDeps, orderId, db))
+  );
+}
+
+/**
+ * W-2667: nothing rebuilt the part drafts. The first one holding a row the saved order no longer matches, or NULL.
+ * `billedBefore`: the order was fully billed before the edit, so a draft that now bills less is out of step too.
+ */
+export async function staleDraftOf(
+  db: any,
+  orderId: string,
+  billedBefore: boolean,
+): Promise<string | null> {
+  const invoices = await db.invoice.findMany({
+    where: { orderId, status: { not: InvoiceStatus.VOID } },
+    orderBy: { createdAt: "asc" },
+    select: {
+      id: true,
+      status: true,
+      deliveryBatchId: true,
+      items: { select: { orderItemId: true, productId: true, qty: true, description: true } },
+    },
+  });
+  if (invoices.length < 2 || !invoices.every(isOpenOrderDraft)) return null;
+  const lines = await db.orderItem.findMany({
+    where: { orderId },
+    select: { id: true, productId: true, name: true, status: true, qty: true },
+  });
+  const live = lines.filter((l: any) => l.status !== "CANCELLED");
+  const byId = new Map<string, any>(live.map((l: any) => [l.id, l]));
+  const isOrderLine = orderLineTest(live);
+  const billed = new Map<string, number>();
+  for (const it of invoices.flatMap((i: any) => i.items))
+    billed.set(it.orderItemId, (billed.get(it.orderItemId) ?? 0) + Number(it.qty));
+  const stale = (it: any) => {
+    if (!it.orderItemId) return isOrderLine(it);
+    const line = byId.get(it.orderItemId);
+    if (!line || line.productId !== it.productId) return true;
+    const over = billed.get(it.orderItemId)! - Number(line.qty);
+    return over > QTY_EPSILON || (billedBefore && over < -QTY_EPSILON);
+  };
+  return invoices.find((i: any) => i.items.some(stale))?.id ?? null;
 }
