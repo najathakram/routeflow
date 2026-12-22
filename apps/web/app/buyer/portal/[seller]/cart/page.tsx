@@ -573,130 +573,135 @@ export default function BuyerCartPage() {
         {/* min-w-0: below xl the grid is one auto column, which grew to the items table's 640px min-width and made the whole page (and the refusal banner) scroll sideways at 390px. */}
         <div className="min-w-0 xl:col-span-2">
           <div className="rounded-xl border border-surface-border bg-white overflow-hidden">
-            <div className="overflow-x-auto">
-              <table role="table" className="w-full max-md:block md:min-w-[640px]">
-                <thead role="rowgroup" className="max-md:hidden">
-                  <tr
-                    role="row"
-                    className="border-b border-surface-border bg-surface-raised text-xs text-navy/70 uppercase tracking-wider"
-                  >
-                    <th role="columnheader" className="px-4 py-2.5 text-left">
-                      Product
-                    </th>
-                    <th role="columnheader" className="px-4 py-2.5 text-center w-32">
-                      Qty
-                    </th>
-                    <th role="columnheader" className="px-4 py-2.5 text-right w-24">
-                      Price
-                    </th>
-                    <th role="columnheader" className="px-4 py-2.5 text-right w-24">
-                      Subtotal
-                    </th>
-                    <th role="columnheader" className="px-4 py-2.5 w-12"></th>
-                  </tr>
-                </thead>
-                <tbody role="rowgroup" className="divide-y divide-surface-border max-md:block">
-                  {lines.map((item) => {
-                    const priced = lineByProduct.get(item.productId);
-                    const price = priced?.net ?? 0;
-                    const original = priced?.original ?? null;
-                    const freeUnits = priced?.freeUnits ?? 0;
-                    return (
-                      <tr
-                        role="row"
-                        key={item.productId}
-                        className="hover:bg-surface-raised/50 max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-4 max-md:gap-y-2 max-md:p-3"
-                      >
-                        <td role="cell" className="px-4 py-3 max-md:w-full max-md:p-0">
-                          <div className="flex items-center gap-3">
-                            <div className="h-10 w-10 flex-shrink-0 rounded-lg bg-surface-raised flex items-center justify-center overflow-hidden">
-                              {item.thumbnailUrl ? (
-                                <img
-                                  src={item.thumbnailUrl}
-                                  alt=""
-                                  className="h-full w-full object-cover"
-                                  style={{
-                                    objectPosition: objectPositionForUrl(item.thumbnailUrl),
-                                  }}
-                                />
-                              ) : (
-                                <Package className="h-5 w-5 text-navy/15" />
-                              )}
-                            </div>
-                            <div>
-                              <p className="text-sm font-medium text-navy">{item.name}</p>
-                              <p className="text-xs text-navy/70">
-                                {
-                                  pricedPerLabel({ unit: item.unit, unitsPerBox: item.unitsPerBox })
-                                    .perText
-                                }
-                              </p>
-                              {freeUnits > 0 && (
-                                <p className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-buyer-50 px-1.5 py-0.5 text-[10px] font-semibold text-buyer-700">
-                                  {freeUnits} free
+            {/* A line edit during a send can drop the order key, and the answer may still be lost. */}
+            <fieldset disabled={createOrder.isPending} className="min-w-0 disabled:opacity-50">
+              <div className="overflow-x-auto">
+                <table role="table" className="w-full max-md:block md:min-w-[640px]">
+                  <thead role="rowgroup" className="max-md:hidden">
+                    <tr
+                      role="row"
+                      className="border-b border-surface-border bg-surface-raised text-xs text-navy/70 uppercase tracking-wider"
+                    >
+                      <th role="columnheader" className="px-4 py-2.5 text-left">
+                        Product
+                      </th>
+                      <th role="columnheader" className="px-4 py-2.5 text-center w-32">
+                        Qty
+                      </th>
+                      <th role="columnheader" className="px-4 py-2.5 text-right w-24">
+                        Price
+                      </th>
+                      <th role="columnheader" className="px-4 py-2.5 text-right w-24">
+                        Subtotal
+                      </th>
+                      <th role="columnheader" className="px-4 py-2.5 w-12"></th>
+                    </tr>
+                  </thead>
+                  <tbody role="rowgroup" className="divide-y divide-surface-border max-md:block">
+                    {lines.map((item) => {
+                      const priced = lineByProduct.get(item.productId);
+                      const price = priced?.net ?? 0;
+                      const original = priced?.original ?? null;
+                      const freeUnits = priced?.freeUnits ?? 0;
+                      return (
+                        <tr
+                          role="row"
+                          key={item.productId}
+                          className="hover:bg-surface-raised/50 max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-4 max-md:gap-y-2 max-md:p-3"
+                        >
+                          <td role="cell" className="px-4 py-3 max-md:w-full max-md:p-0">
+                            <div className="flex items-center gap-3">
+                              <div className="h-10 w-10 flex-shrink-0 rounded-lg bg-surface-raised flex items-center justify-center overflow-hidden">
+                                {item.thumbnailUrl ? (
+                                  <img
+                                    src={item.thumbnailUrl}
+                                    alt=""
+                                    className="h-full w-full object-cover"
+                                    style={{
+                                      objectPosition: objectPositionForUrl(item.thumbnailUrl),
+                                    }}
+                                  />
+                                ) : (
+                                  <Package className="h-5 w-5 text-navy/15" />
+                                )}
+                              </div>
+                              <div>
+                                <p className="text-sm font-medium text-navy">{item.name}</p>
+                                <p className="text-xs text-navy/70">
+                                  {
+                                    pricedPerLabel({
+                                      unit: item.unit,
+                                      unitsPerBox: item.unitsPerBox,
+                                    }).perText
+                                  }
                                 </p>
-                              )}
+                                {freeUnits > 0 && (
+                                  <p className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-buyer-50 px-1.5 py-0.5 text-[10px] font-semibold text-buyer-700">
+                                    {freeUnits} free
+                                  </p>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        </td>
-                        <td
-                          role="cell"
-                          className="px-4 py-3 max-md:w-full max-md:min-w-0 max-md:p-0"
-                        >
-                          <CartRowQty
-                            item={item}
-                            name={item.name}
-                            onCount={(n) => cart.updateQty(item.productId, n)}
-                            onUnit={(unit) => cart.setUnit(item.productId, unit)}
-                            onRemove={() => cart.removeItem(item.productId, true)}
-                          />
-                        </td>
-                        <td
-                          role="cell"
-                          className="px-4 py-3 text-right text-sm max-md:p-0 max-md:text-left"
-                        >
-                          <span className="block text-[10px] uppercase tracking-wider text-navy/60 md:hidden">
-                            Price
-                          </span>
-                          {priced?.unresolved ? (
-                            <span className="text-[11px] text-navy/50">Price unavailable</span>
-                          ) : original != null && original > price ? (
-                            <span className="flex flex-col items-end leading-tight">
-                              <span className="text-[11px] strike">{fmt(original)}</span>
-                              <span className="font-medium text-buyer-600">{fmt(price)}</span>
-                            </span>
-                          ) : (
-                            <span className="text-navy/70">{fmt(price)}</span>
-                          )}
-                        </td>
-                        <td
-                          role="cell"
-                          className="px-4 py-3 text-right text-sm font-medium text-navy max-md:p-0 max-md:text-left"
-                        >
-                          <span className="block text-[10px] font-normal uppercase tracking-wider text-navy/60 md:hidden">
-                            Subtotal
-                          </span>
-                          {priced?.unresolved ? (
-                            <span className="text-navy/40">—</span>
-                          ) : (
-                            fmt(priced?.lineSubtotal ?? 0)
-                          )}
-                        </td>
-                        <td role="cell" className="px-4 py-3 max-md:ml-auto max-md:p-0">
-                          <button
-                            onClick={() => cart.removeItem(item.productId, true)}
-                            aria-label={`Remove ${item.name}`}
-                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded p-1.5 text-navy/30 hover:bg-danger-bg hover:text-danger transition-colors"
+                          </td>
+                          <td
+                            role="cell"
+                            className="px-4 py-3 max-md:w-full max-md:min-w-0 max-md:p-0"
                           >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                            <CartRowQty
+                              item={item}
+                              name={item.name}
+                              onCount={(n) => cart.updateQty(item.productId, n)}
+                              onUnit={(unit) => cart.setUnit(item.productId, unit)}
+                              onRemove={() => cart.removeItem(item.productId, true)}
+                            />
+                          </td>
+                          <td
+                            role="cell"
+                            className="px-4 py-3 text-right text-sm max-md:p-0 max-md:text-left"
+                          >
+                            <span className="block text-[10px] uppercase tracking-wider text-navy/60 md:hidden">
+                              Price
+                            </span>
+                            {priced?.unresolved ? (
+                              <span className="text-[11px] text-navy/50">Price unavailable</span>
+                            ) : original != null && original > price ? (
+                              <span className="flex flex-col items-end leading-tight">
+                                <span className="text-[11px] strike">{fmt(original)}</span>
+                                <span className="font-medium text-buyer-600">{fmt(price)}</span>
+                              </span>
+                            ) : (
+                              <span className="text-navy/70">{fmt(price)}</span>
+                            )}
+                          </td>
+                          <td
+                            role="cell"
+                            className="px-4 py-3 text-right text-sm font-medium text-navy max-md:p-0 max-md:text-left"
+                          >
+                            <span className="block text-[10px] font-normal uppercase tracking-wider text-navy/60 md:hidden">
+                              Subtotal
+                            </span>
+                            {priced?.unresolved ? (
+                              <span className="text-navy/40">—</span>
+                            ) : (
+                              fmt(priced?.lineSubtotal ?? 0)
+                            )}
+                          </td>
+                          <td role="cell" className="px-4 py-3 max-md:ml-auto max-md:p-0">
+                            <button
+                              onClick={() => cart.removeItem(item.productId, true)}
+                              aria-label={`Remove ${item.name}`}
+                              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded p-1.5 text-navy/30 hover:bg-danger-bg hover:text-danger transition-colors"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </fieldset>
           </div>
         </div>
 
