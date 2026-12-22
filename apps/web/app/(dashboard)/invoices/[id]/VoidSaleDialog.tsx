@@ -15,6 +15,7 @@ import {
   type ShippedLineAnswerValue,
   type VoidSaleTakeBackResult,
 } from "@routeflow/types";
+import { useCreditNotes } from "@/lib/api/credit-notes";
 import { invalidateInvoiceMoney, useVoidSale, type Invoice } from "@/lib/api/invoices";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
@@ -33,7 +34,7 @@ type Err = {
 const bodyOf = (err: unknown) => (err as Err | null)?.response?.data;
 const statusOf = (err: unknown) => (err as Err | null)?.response?.status;
 
-const PAYMENTS_COPY = "A payment came in on this sale. Check it, then press Void sale again.";
+const CHANGED_COPY = "This sale changed. Check it, then press Void sale again.";
 const GENERIC_COPY = "Couldn't void this sale. Try again.";
 
 type SaleInvoice = Pick<
@@ -45,9 +46,23 @@ type SaleInvoice = Pick<
   | "paidAmount"
   | "customer"
   | "payments"
-  | "creditApplied"
   | "advanceApplied"
->;
+  | "routed"
+> & { order?: { counterSale?: boolean | null; fulfillPath?: string | null } | null };
+
+type Row = NonNullable<Invoice["payments"]>[number] & {
+  paymentGroupId?: string | null;
+  creditNote?: { id: string } | null;
+};
+const isMoneyRow = (p: Row) =>
+  p.status !== "VOID" && p.method !== "CREDIT_NOTE" && p.method !== "ADVANCE";
+/** Cash or a check taken on a run, or a till tender: the server refuses the take-back for these (record a return). */
+const countedByRunOrTill = (invoice: SaleInvoice, p: Row) =>
+  (invoice.routed === true && (p.method === "CASH" || p.method === "CHECK")) ||
+  ((invoice.order?.counterSale === true ||
+    (invoice.order?.fulfillPath === "PICKUP" && !!p.paymentGroupId)) &&
+    ["CASH", "CREDIT_CARD", "CHECK"].includes(p.method) &&
+    !(p.method === "CHECK" && !!p.checkStatus && p.checkStatus !== "RECORDED"));
 
 export function VoidSaleDialog({
   open,
@@ -66,10 +81,26 @@ export function VoidSaleDialog({
   const voidSale = useVoidSale();
   const queryClient = useQueryClient();
   // any money row, cleared or not: the server refuses an uncleared one in words ("Mark it cleared...")
-  const takeBack = !!invoice.payments?.some(
-    (p) => p.status !== "VOID" && p.method !== "CREDIT_NOTE" && p.method !== "ADVANCE",
-  );
-  const creditUsed = Number(invoice.creditApplied ?? 0) + Number(invoice.advanceApplied ?? 0) > 0;
+  const rows: Row[] = invoice.payments ?? [];
+  const takeBack = rows.some(isMoneyRow);
+  const promisesCredit =
+    Number(invoice.paidAmount ?? 0) > 0 &&
+    !invoice.customer?.isWalkIn &&
+    !rows.some((p) => isMoneyRow(p) && countedByRunOrTill(invoice, p));
+  // the memos that name this invoice are voided with it, used or not; an invoice read does not say which those are
+  const customerId = invoice.customer?.id;
+  const memos = useCreditNotes({ customerId, limit: 1000 }, { enabled: open && !!customerId }).data
+    ?.data;
+  const ownMemos = memos?.filter((m) => m.invoiceId === invoice.id && m.status !== "VOID") ?? [];
+  const otherCredit =
+    Number(invoice.advanceApplied ?? 0) > 0 ||
+    (!!memos &&
+      rows.some(
+        (p) =>
+          p.method === "CREDIT_NOTE" &&
+          p.status === "PAID" &&
+          !ownMemos.some((m) => m.id === p.creditNote?.id),
+      ));
   const cameBack = takeBack ? "Back on the shelf" : "Came back to the shelf";
   const [reason, setReason] = React.useState("");
   const [asked, setAsked] = React.useState<string[]>([]); // the shipped lines the server named
@@ -164,7 +195,7 @@ export function VoidSaleDialog({
           !body?.code && statusOf(err) === 400
             ? takeBack // with the take-back payments don't refuse, so it was something else
               ? VOID_SALE_FALLBACK_COPY
-              : PAYMENTS_COPY
+              : CHANGED_COPY
             : (voidSaleSentence(err) ?? genericToastCopy(err, GENERIC_COPY)),
         );
       }
@@ -207,10 +238,11 @@ export function VoidSaleDialog({
           This cancels the {invoiceFirst ? "sale" : "order"} and voids invoice{" "}
           {invoice.invoiceNumber} in one step. You can&apos;t undo this.
         </p>
-        {Number(invoice.paidAmount ?? 0) > 0 && !invoice.customer?.isWalkIn ? (
+        {promisesCredit ? (
           <p className="font-medium">What the customer paid becomes customer credit.</p>
         ) : null}
-        {creditUsed ? <p>Credit used on this sale goes back to the customer.</p> : null}
+        {otherCredit ? <p>Credit used on this sale goes back to the customer.</p> : null}
+        {ownMemos.length > 0 ? <p>The credit memo for this invoice is cancelled with it.</p> : null}
         {invoice.items?.some((i) => isNsfLine(i)) ? (
           <p>This also cancels the returned-check fee.</p>
         ) : null}

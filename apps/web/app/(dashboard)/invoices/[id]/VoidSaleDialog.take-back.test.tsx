@@ -237,11 +237,13 @@ describe("VoidSaleDialog: one round from the two reads (W-2588)", () => {
     expect(post.mock.calls[0][1]).toEqual({ reason: "Back" });
   });
 
-  it.each([[{ creditApplied: 20 }], [{ advanceApplied: 20 }]])(
+  const memoRow = (id: string) => ({ ...row("CREDIT_NOTE", "PAID"), id, creditNote: { id } });
+  it.each([[{ creditApplied: 20, payments: [memoRow("cn-other")] }], [{ advanceApplied: 20 }]])(
     "says credit used goes back: %o",
-    (used) => {
+    async (used) => {
+      get.mockResolvedValue({ data: { data: [] } });
       show({ ...unpaid, ...used });
-      expect(screen.getByText(CREDIT_BACK)).toBeInTheDocument();
+      expect(await screen.findByText(CREDIT_BACK)).toBeInTheDocument();
     },
   );
 
@@ -251,11 +253,7 @@ describe("VoidSaleDialog: one round from the two reads (W-2588)", () => {
   });
 
   it.each([
-    [
-      "no take-back was sent",
-      unpaid,
-      "A payment came in on this sale. Check it, then press Void sale again.",
-    ],
+    ["no take-back was sent", unpaid, "This sale changed. Check it, then press Void sale again."],
     ["the take-back was sent", paid, FALLBACK],
   ])("words an uncoded 400 when %s", async (_n, sale, words) => {
     post.mockRejectedValueOnce(refusal(400, {}));
@@ -327,5 +325,77 @@ describe("VoidSaleDialog: one round from the two reads (W-2588)", () => {
       expect(spy).toHaveBeenCalledWith({ queryKey: ["credit-notes"] });
     });
     spy.mockRestore();
+  });
+});
+
+describe("VoidSaleDialog: round five wording (W-2588)", () => {
+  const OWN = "The credit memo for this invoice is cancelled with it.";
+  const CREDIT_BACK = "Credit used on this sale goes back to the customer.";
+  const BECOMES = "What the customer paid becomes customer credit.";
+  const memos = (...list: object[]) =>
+    get.mockResolvedValue({ data: { data: list, meta: { total: list.length } } });
+  const applied = (id: string) => ({
+    ...paid,
+    paidAmount: 0,
+    creditApplied: 20,
+    payments: [{ id, amount: 20, method: "CREDIT_NOTE", status: "PAID", creditNote: { id } }],
+  });
+
+  it("says this invoice's own applied memo is cancelled, and promises nothing back", async () => {
+    memos({ id: "cn-own", invoiceId: "inv-1", status: "APPLIED" });
+    show(applied("cn-own"));
+    expect(await screen.findByText(OWN)).toBeInTheDocument();
+    expect(screen.queryByText(CREDIT_BACK)).toBeNull();
+    expect(get).toHaveBeenCalledWith("/credit-notes", {
+      params: { customerId: "c1", limit: 1000 },
+    });
+  });
+
+  it("says it for an own memo nobody has used, and still promises other credit back", async () => {
+    memos(
+      { id: "cn-own", invoiceId: "inv-1", status: "ISSUED" },
+      { id: "cn-other", invoiceId: "inv-9", status: "APPLIED" },
+    );
+    show(applied("cn-other"));
+    expect(await screen.findByText(OWN)).toBeInTheDocument();
+    expect(screen.getByText(CREDIT_BACK)).toBeInTheDocument();
+  });
+
+  it("ignores a void memo of this invoice", async () => {
+    memos({ id: "cn-own", invoiceId: "inv-1", status: "VOID" });
+    show(applied("cn-other"));
+    expect(await screen.findByText(CREDIT_BACK)).toBeInTheDocument();
+    expect(screen.queryByText(OWN)).toBeNull();
+  });
+
+  const tender = (method: string, extra: object = {}) => ({
+    id: "p1",
+    amount: 100,
+    method,
+    status: "PAID",
+    ...extra,
+  });
+  it.each([
+    ["a till sale", { order: { counterSale: true }, payments: [tender("CREDIT_CARD")] }],
+    [
+      "a pickup hand-over",
+      { order: { fulfillPath: "PICKUP" }, payments: [tender("CASH", { paymentGroupId: "g1" })] },
+    ],
+    ["cash on a run", { routed: true, payments: [tender("CASH")] }],
+    ["a check on a run", { routed: true, payments: [tender("CHECK")] }],
+  ])("promises no credit for %s", (_n, sale) => {
+    show({ ...paid, ...sale });
+    expect(screen.queryByText(BECOMES)).toBeNull();
+  });
+
+  it.each([
+    ["a card payment on a run order", { routed: true, payments: [tender("CREDIT_CARD")] }],
+    [
+      "a deposited till check",
+      { order: { counterSale: true }, payments: [tender("CHECK", { checkStatus: "DEPOSITED" })] },
+    ],
+  ])("still promises it for %s", (_n, sale) => {
+    show({ ...paid, ...sale });
+    expect(screen.getByText(BECOMES)).toBeInTheDocument();
   });
 });
