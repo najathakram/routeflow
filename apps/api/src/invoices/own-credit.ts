@@ -1,4 +1,5 @@
 import { remainingCapacity, roundMoney } from "@routeflow/pricing";
+import { REAL_INVOICE_STATUSES } from "../common/invoiced-sales";
 import {
   NOT_REVERSED_ADVANCE_WHERE,
   debitAdvanceBalanceInTx,
@@ -63,7 +64,7 @@ export async function useOwnCreditInTx(
     where: { id: invoiceId },
     select: { ...MONEY_SELECT, payments: true },
   });
-  if (!inv?.orderId || ["DRAFT", "VOID", "WRITTEN_OFF"].includes(inv.status)) return null;
+  if (!inv?.orderId || REAL_INVOICE_STATUSES.notIn.includes(inv.status)) return null;
   const want = Math.min(raise, remainingCapacity(Number(inv.total), inv.payments));
   if (!(want >= 0.01)) return null;
   const own = await ownCreditOf(tx, ctx.tenantId, inv);

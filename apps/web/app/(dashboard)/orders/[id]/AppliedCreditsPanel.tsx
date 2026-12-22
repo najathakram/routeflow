@@ -109,7 +109,7 @@ export function AppliedCreditsPanel({
           )
         }
         title="Remove this credit?"
-        description={`This will un-apply ${formatMoney(removing?.pairTotal ?? 0)} of ${removing?.creditNoteNumber ?? ""} from ${removing?.invoiceNumber ?? ""} and restore it to the credit note's balance.`}
+        description={`This will un-apply ${formatMoney(removing?.pairTotal ?? 0)} of ${removing?.creditNoteNumber ?? ""} from ${removing?.invoiceNumber ?? ""} and restore it to the credit memo's balance.`}
         confirmLabel="Remove credit"
         loading={unapply.isPending}
       />

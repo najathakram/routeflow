@@ -438,7 +438,7 @@ function LegacyImportBody({ section }: { section: ImportSection }) {
 const DOC_TYPE_LABELS: Record<DocumentNumberType, string> = {
   INVOICE: "Invoices",
   ESTIMATE: "Estimates",
-  CREDIT_NOTE: "Credit notes",
+  CREDIT_NOTE: "Credit memos",
 };
 
 interface NumberingDraft {

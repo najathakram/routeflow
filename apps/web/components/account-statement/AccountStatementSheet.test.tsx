@@ -463,7 +463,7 @@ describe("AccountStatementSheet", () => {
     const text = list.textContent ?? "";
     expect(text).toContain("Check 1042");
     expect(text).toContain("ACH / bank transfer");
-    expect(text).toContain("Credit note");
+    expect(text).toContain("Credit memo");
     expect(text).toContain("Advance");
     for (const raw of ["CHECK", "CREDIT_NOTE", "ADVANCE"]) {
       expect(text).not.toContain(raw);

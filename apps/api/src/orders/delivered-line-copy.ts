@@ -22,7 +22,7 @@ export const LOCKED_COPY = {
   RETURN_REMAINDER:
     "Part of {item} was never delivered and part was returned, so its quantity can't be lowered here. Mark the order delivered again, then record a return.",
   RETURN_PRICE:
-    "{item} was returned at the old price. To change the price, issue a credit note for the difference.",
+    "{item} was returned at the old price. To change the price, issue a credit memo for the difference.",
   SPLIT_BILL:
     "Part of this order is billed on another invoice. Mark the order delivered again, then record a return or add a new order.",
   WRITTEN_OFF:
@@ -67,7 +67,7 @@ export const CORRECT_OVERPAY_MESSAGE =
 export const UNPROJECTED_ADDING_MESSAGE =
   "Invoice {invoiceNumber} has a line that was added on the invoice itself, so changes here can't update it. Add these items on a new order.";
 export const UNPROJECTED_CUTTING_MESSAGE =
-  "Invoice {invoiceNumber} has a line that was added on the invoice itself, so changes here can't update it. To bill less, add a credit note.";
+  "Invoice {invoiceNumber} has a line that was added on the invoice itself, so changes here can't update it. To bill less, add a credit memo.";
 
 /** AD-3 placeholder until SA-C's words land. */
 export const EMPTIES_INVOICE_MESSAGE =

@@ -15,7 +15,8 @@ import {
 import { useRouter } from "next/navigation";
 import { fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { describeRunFailure } from "@/lib/reason-copy";
-import { isAlreadyBilledRunError } from "@routeflow/types";
+import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
+import { API_ERROR_CODES, isAlreadyBilledRunError } from "@routeflow/types";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -69,13 +70,17 @@ export default function RecurringInvoicesPage() {
   };
 
   const handleRunNow = (ri: RecurringInvoice) => {
-    runNow.mutate(rw.attach(ri.id), {
+    // W-2594: name the period this row shows, so a second press can't bill the one after it
+    runNow.mutate(rw.attach({ id: ri.id, nextRunAt: ri.nextRunAt }), {
       onSuccess: (inv) => {
-        // The server claims the cycle atomically, so a losing racer (a second
-        // tap, or the cron) gets an empty body back — never announce/navigate
-        // to an invoice that this call did not create.
+        // A named period that is no longer due is a 409 (below), so an empty
+        // body means a sale whose order was saved and whose invoice wasn't made.
         if (!(inv as any)?.id) {
-          toast({ title: "This cycle was already generated", variant: "info" });
+          toast({
+            title: "The order was saved, but its invoice wasn't made",
+            description: "See the note on this template.",
+            variant: "warning",
+          });
           return;
         }
         toast({
@@ -85,9 +90,19 @@ export default function RecurringInvoicesPage() {
         });
         router.push(`/invoices/${(inv as any).id}`);
       },
-      onError: (err) =>
-        rw.handle(err, () => handleRunNow(ri)) ||
-        toast({ title: "Failed to generate invoice", variant: "error" }),
+      onError: (err) => {
+        const data = (err as any)?.response?.data;
+        if (data?.code === API_ERROR_CODES.RECURRING_PERIOD_CHANGED) {
+          toast({
+            title: `The schedule changed since you opened this page. The next run is ${fmtCalendarDate(data.nextRunAt)}. Nothing was billed now. Check this customer's invoices before you run it again.`,
+            variant: "info",
+            duration: LONG_TOAST_MS,
+          });
+          return;
+        }
+        if (!rw.handle(err, () => handleRunNow(ri)))
+          toast({ title: "Failed to generate invoice", variant: "error" });
+      },
     });
   };
 

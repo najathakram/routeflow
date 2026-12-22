@@ -454,6 +454,12 @@
   font-weight: 500;
   color: var(--su-tx-2);
 }
+.su-fold > summary {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding-block: 12px;
+  cursor: pointer;
+}
 .su-rows {
   list-style: none;
   margin: 0;

@@ -17,7 +17,6 @@ import {
   XCircle,
   MoreHorizontal,
   ChevronDown,
-  Info,
   RotateCcw,
   Package,
   SlidersHorizontal,
@@ -60,7 +59,8 @@ import {
   type InvoicePayment,
   type CheckStatus,
 } from "@/lib/api/invoices";
-import { isPendingMirrorInvoice, pendingMirrorBannerTail } from "@/lib/invoice-pending-mirror";
+import { isPendingMirrorInvoice } from "@/lib/invoice-pending-mirror";
+import { useInvoiceFirstBusiness, useInvoiceLedSwitch } from "@/lib/invoice-first-business";
 import { InvoicePreviewToggle } from "./InvoicePreviewToggle";
 import { StatusRibbon } from "./StatusRibbon";
 import { useCounterSaleGate } from "@/lib/api/counter-sale";
@@ -158,6 +158,7 @@ import {
 } from "@/lib/tenant-timezone";
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
 import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
+import { PendingMirrorNote } from "./_components/PendingMirrorNote";
 import { VoidPaymentModal } from "./VoidPaymentModal";
 import { useVoidSaleMenu } from "./VoidSaleDialog";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
@@ -820,7 +821,6 @@ export default function InvoiceDetailPage() {
   const sendInvoiceReminder = useSendInvoiceReminder();
   const credit = useCreditLimitGuard(invoice?.customer?.id); // C-2: a send refused for credit
   const voidInvoice = useVoidInvoice({ localErrorToast: true });
-  const voidSaleUi = useVoidSaleMenu(invoice);
   const reopenInvoice = useReopenInvoice();
   const recordPayment = useRecordInvoicePayment();
   const { duplicate: duplicateInvoice, dialog: duplicateDialog } = useDuplicateInvoiceAction();
@@ -842,6 +842,9 @@ export default function InvoiceDetailPage() {
   // REG-B1: the API refuses every invoice write for a non-staff role; the web renders none of the controls.
   // SUPER_ADMIN satisfies OPERATOR in RolesGuard, so a raw platform session keeps the staff controls.
   const isStaff = seesStaffControls(user?.role);
+  const invoiceFirst = useInvoiceFirstBusiness({ enabled: isStaff }); // W-2557: hides order words only
+  const invoiceLed = useInvoiceLedSwitch({ enabled: isStaff });
+  const voidSaleUi = useVoidSaleMenu(invoice, invoiceFirst);
   const tenantDay = useTenantToday(isStaff); // W-1470 PR-3: the header badge's day count (staff only read /settings)
   const invoiceCc = useInvoiceCc({ enabled: isStaff }); // IF-8b: only staff read /settings (a customer viewing this page does not)
   const stampZone = useTenantTimeZone(seesHandOverStamp(user?.role)); // row 342: the hand-over time
@@ -1495,7 +1498,7 @@ export default function InvoiceDetailPage() {
           setRemovingCreditPayment(null);
           toast({
             title: "Credit removed",
-            description: "The credit note's balance has been restored.",
+            description: "The credit memo's balance has been restored.",
             variant: "success",
           });
         },
@@ -1514,6 +1517,10 @@ export default function InvoiceDetailPage() {
   // never rebuilds a line from { qty, unitPrice }: qty is in base pieces, a boxed line's unitPrice is per
   // box, so that rebuild billed 6 boxes of 12 at $40 ($240) as 72 x $40 = $2,880.
   const handleDuplicate = () => duplicateInvoice(invoice.id);
+  const hideReopen = invoiceLed && !!invoice.orderId; // W-2616: a sale's invoice is edited as it stands
+  const hideDuplicate =
+    invoiceFirst || (invoiceLed && !invoice.orderId && invoice.items?.some((it) => it.productId));
+  const reference = invoiceFirst ? invoice.referenceNumber : (invoice as any).orderNumber;
 
   const handleUpdateTerms = (fields: EditTermsFields) => {
     updateTerms.mutate(
@@ -1588,7 +1595,8 @@ export default function InvoiceDetailPage() {
             }
           : null;
   // Revert to draft: an open invoice (the shared open statuses) that is not PARTIAL, with no payment rows at all.
-  const showRevert = canRecordPayment && status !== "PARTIAL" && payments.length === 0;
+  const showRevert =
+    !invoiceFirst && canRecordPayment && status !== "PARTIAL" && payments.length === 0;
   const showAdjust =
     status !== "VOID" && status !== "WRITTEN_OFF" && status !== "PAID" && !isPendingMirror;
   const paymentPrimary = canRecordPayment && balanceDue > 0;
@@ -1609,7 +1617,7 @@ export default function InvoiceDetailPage() {
             <TenantInvoiceRevisionMarks
               revisedAt={invoice.revisedAt}
               overpaidBy={invoice.overpaidBy}
-              orderId={invoice.orderId}
+              orderId={invoiceFirst ? undefined : invoice.orderId}
             />
           </div>
           <CreditBackButton invoice={invoice} />
@@ -1629,8 +1637,10 @@ export default function InvoiceDetailPage() {
           )}
           <p className="mt-1 text-sm text-navy/70">
             {invoice.customer?.businessName ?? "—"}
-            {(invoice as any).orderNumber ? ` · from ${(invoice as any).orderNumber}` : ""} · issued{" "}
-            {fmtCalendarDate(invoice.issueDate ?? invoice.createdAt)}
+            {!invoiceFirst && (invoice as any).orderNumber
+              ? ` · from ${(invoice as any).orderNumber}`
+              : ""}{" "}
+            · issued {fmtCalendarDate(invoice.issueDate ?? invoice.createdAt)}
             {invoice.dueDate && showTerms ? ` · due ${fmtCalendarDate(invoice.dueDate)}` : ""}
           </p>
           {/* Row 342: where and by whom the linked order was handed over (staff reads only) */}
@@ -1846,7 +1856,7 @@ export default function InvoiceDetailPage() {
                       },
                     ]
                   : []),
-                { label: "Duplicate", onSelect: handleDuplicate },
+                ...(hideDuplicate ? [] : [{ label: "Duplicate", onSelect: handleDuplicate }]),
                 ...(issuedEditOn && !invoice.editAction && invoice.editBlocked
                   ? [
                       {
@@ -1864,11 +1874,15 @@ export default function InvoiceDetailPage() {
                   onSelect: afterMenuCloses(() => setIsEditTermsOpen(true)),
                   disabled: status === "VOID" || status === "WRITTEN_OFF",
                 },
-                {
-                  label: "Reopen invoice",
-                  onSelect: afterMenuCloses(() => setIsReopenOpen(true)),
-                  disabled: status !== "PAID",
-                },
+                ...(hideReopen
+                  ? []
+                  : [
+                      {
+                        label: "Reopen invoice",
+                        onSelect: afterMenuCloses(() => setIsReopenOpen(true)),
+                        disabled: status !== "PAID",
+                      },
+                    ]),
                 {
                   label: "Void invoice",
                   onSelect: afterMenuCloses(() => setIsVoidOpen(true)),
@@ -1947,21 +1961,12 @@ export default function InvoiceDetailPage() {
       ) : null}
 
       <UngroupedInvoiceNote staff={isStaff} lineGrouping={invoice.lineGrouping} />
-      {/* Pending mirror: explain that the invoice tracks the order until delivery. */}
       {isPendingMirror && (
-        <div className="flex items-start gap-3 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3">
-          <Info className="mt-0.5 h-5 w-5 shrink-0 text-brand-600" />
-          <div className="text-sm text-navy/80">
-            This invoice follows{" "}
-            <Link
-              href={`/orders/${invoice.orderId}`}
-              className="font-semibold text-brand-700 hover:underline"
-            >
-              order #{invoice.order?.orderNumber ?? ""}
-            </Link>
-            {pendingMirrorBannerTail(orderStoreOnly)}
-          </div>
-        </div>
+        <PendingMirrorNote
+          orderId={invoice.orderId}
+          orderNumber={invoice.order?.orderNumber}
+          orderStoreOnly={orderStoreOnly}
+        />
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
@@ -2018,7 +2023,7 @@ export default function InvoiceDetailPage() {
                       setIsRevertToDraftOpen(true);
                     }}
                     onVoid={() => setIsVoidOpen(true)}
-                    onReopen={() => setIsReopenOpen(true)}
+                    onReopen={hideReopen ? undefined : () => setIsReopenOpen(true)}
                     // W-1909: Unvoid now, after a void invoice moved; the move was the reason's occasion (W-1504 Flip)
                     onUnvoid={(v) =>
                       unvoid.mutateAsync({
@@ -2078,10 +2083,9 @@ export default function InvoiceDetailPage() {
                     {termsAndConditions}
                   </p>
                 )}
-                {(invoice as any).orderNumber && (
+                {reference && (
                   <p className="text-sm text-navy/70">
-                    <span className="font-medium text-navy">Reference:</span>{" "}
-                    {(invoice as any).orderNumber}
+                    <span className="font-medium text-navy">Reference:</span> {reference}
                   </p>
                 )}
               </div>
@@ -2277,7 +2281,7 @@ export default function InvoiceDetailPage() {
         {/* ── Sidebar (1/3) ── */}
         <div className="space-y-4">
           {/* Linked order */}
-          {(invoice as any).orderId && (
+          {(!invoiceFirst || isPendingMirror) && (invoice as any).orderId && (
             <Card title="Linked Order">
               <div className="flex items-center gap-3">
                 <Package className="h-4 w-4 text-navy/70" />
@@ -2638,7 +2642,7 @@ export default function InvoiceDetailPage() {
         onClose={() => setRemovingCreditPayment(null)}
         onConfirm={handleRemoveCredit}
         title="Remove this credit?"
-        description={`This will un-apply ${fmt(Number(removingCreditPayment?.amount ?? 0))} from this invoice and restore it to the credit note's balance.`}
+        description={`This will un-apply ${fmt(Number(removingCreditPayment?.amount ?? 0))} from this invoice and restore it to the credit memo's balance.`}
         confirmLabel="Remove credit"
         loading={unapplyCreditNote.isPending}
       />
@@ -2804,7 +2808,7 @@ export default function InvoiceDetailPage() {
         isPending={sendInvoice.isPending}
       />
 
-      {(invoice as any).orderId && (
+      {(!invoiceFirst || isPendingMirror) && (invoice as any).orderId && (
         <OrderPreviewModal
           open={orderPreviewOpen}
           onClose={() => setOrderPreviewOpen(false)}

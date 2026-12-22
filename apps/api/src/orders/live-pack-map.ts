@@ -66,7 +66,7 @@ export async function storedLinePackForEdit(
     throw new ConflictException({
       code: API_ERROR_CODES.STORED_LINE_PACK_UNREADABLE,
       message:
-        "This line's pack size can't be read from the sale, so its total was not changed. Use a return or a credit note to correct the amount.",
+        "This line's pack size can't be read from the sale, so its total was not changed. Use a return or a credit memo to correct the amount.",
     });
   }
   return { pack: stored.pack ?? 0, soldWithNoPack: stored.pack === null };

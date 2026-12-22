@@ -60,7 +60,7 @@ describeDb(
     /** SA-1156 E5r: the refusal the settle sends, as text (the pre-check runs the same predicate). */
     const SOURCE_GONE = { status: 409, code: "CREDIT_NOTE_SOURCE_GONE" };
     const SOURCE_GONE_TEXT =
-      "came from a deleted invoice. Void that credit note first, then try again.";
+      "came from a deleted invoice. Void that credit memo first, then try again.";
     const DOOR_SENTENCE =
       "This order's invoice can't change at the door. The office can add these items on a new order.";
 

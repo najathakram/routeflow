@@ -23,6 +23,10 @@
 //                    `expectedRevisionNumber` is behind the order's latest revision (nothing written; reload).
 //   INVOICE_STALE — `body.code` of the 409 on PATCH /invoices/:id when the client's `expectedUpdatedAt`
 //                    is not the invoice's current updatedAt (another save landed; nothing written; reload).
+//   INVOICE_PRODUCT_LINE_NEEDS_SALE — `body.code` of the 400 from POST /invoices, PATCH /invoices/:id and duplicate when an
+//                    invoice-led business adds a product line to an invoice with no order (that form takes no stock; W-2587).
+//   INVOICE_SWITCH_UNREADABLE — `body.code` of the 503 on an order line save when the invoice switch cannot be read (W-2574);
+//                    nothing written, retry is safe.
 //   INVOICE_EDIT_REFUSED — `body.code` of the 409 on PATCH /invoices/:id when an issued invoice cannot be edited in
 //                    place (SA-1508); `body.reason` is an `InvoiceEditBlockReason`, `body.message` plain words. Nothing written.
 //   UPDATE_FROM_ORDER_NOT_ALLOWED — `body.code` of the 409 on POST /invoices/:id/update-from-order (B1659) when the draft
@@ -296,6 +300,8 @@ export const API_ERROR_CODES = {
   INVOICE_VOID_SALE_ANSWER_MISSING: "INVOICE_VOID_SALE_ANSWER_MISSING",
   // W-2588: the take-back void refuses a paid sale it cannot turn into credit; the server's sentence says why.
   INVOICE_VOID_SALE_TAKE_BACK_REFUSED: "INVOICE_VOID_SALE_TAKE_BACK_REFUSED",
+  INVOICE_PRODUCT_LINE_NEEDS_SALE: "INVOICE_PRODUCT_LINE_NEEDS_SALE",
+  INVOICE_SWITCH_UNREADABLE: "INVOICE_SWITCH_UNREADABLE",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
   UPDATE_FROM_ORDER_NOT_ALLOWED: "UPDATE_FROM_ORDER_NOT_ALLOWED",
   UPDATE_FROM_ORDER_STALE: "UPDATE_FROM_ORDER_STALE",
@@ -683,6 +689,8 @@ export const API_ERROR_CODES = {
   FEATURE_KEY_UNKNOWN: "FEATURE_KEY_UNKNOWN",
   FEATURE_NOT_OVERRIDABLE: "FEATURE_NOT_OVERRIDABLE",
   FEATURE_MODE_REQUIRES: "FEATURE_MODE_REQUIRES",
+  // W-2545 R1: a new save of a choice whose registry row says it is not ready.
+  FEATURE_NOT_READY: "FEATURE_NOT_READY",
   FEATURE_REQUIRES_UNMET: "FEATURE_REQUIRES_UNMET",
   // W-1954 A1c: a free grant of a feature the plan lacks needs an end choice (a date, or null for no end).
   END_DATE_REQUIRED: "END_DATE_REQUIRED",
@@ -1487,6 +1495,8 @@ export const API_ERROR_CODES = {
   AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
   /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */
   SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
+  /** 409 from POST /recurring-invoices/:id/run (W-2594): the `nextRunAt` sent is no longer the period due (billed, or the schedule changed). Nothing was claimed or written; the body names the current `nextRunAt`. */
+  RECURRING_PERIOD_CHANGED: "RECURRING_PERIOD_CHANGED",
 } as const;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */
@@ -1560,7 +1570,7 @@ export const INVOICE_TAX_STATE_STALE_COPY: Record<InvoiceTaxStateStalePath, stri
   DRAFT_MANUAL:
     "This draft's tax was saved by an older version and can't be recalculated safely. Create the draft again, or contact support.",
   ISSUED:
-    "This invoice's stored tax can't be recalculated safely. Issue a credit note or contact support.",
+    "This invoice's stored tax can't be recalculated safely. Issue a credit memo or contact support.",
 };
 
 /**

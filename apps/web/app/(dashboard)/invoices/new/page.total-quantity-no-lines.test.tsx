@@ -107,7 +107,7 @@ describe("BF-9: Total quantity with no lines", () => {
     mockTenantToday = "2026-10-26";
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     const dt = await screen.findByText("Total quantity");
     expect(dt.parentElement).toHaveTextContent(/^Total quantity0$/);
   });
@@ -117,7 +117,7 @@ describe("BF-9: Total quantity with no lines", () => {
     mockTenantToday = "2026-10-26";
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     const row = (await screen.findByText("Total quantity")).parentElement!;
     expect(row.className).toContain("text-sm");
     expect(row.className).not.toContain("text-xs");
@@ -128,7 +128,7 @@ describe("BF-9: Total quantity with no lines", () => {
     mockTenantToday = "2026-10-26";
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     await screen.findByText("Total quantity");
     return user;
   };

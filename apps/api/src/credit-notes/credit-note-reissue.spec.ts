@@ -253,7 +253,7 @@ describe("CreditNoteReissueService (#2648)", () => {
     it.each([
       "Credit line li-9 is not on invoice inv-1",
       "Credit line amount must be greater than 0",
-      "Credit line amounts (25) must sum to the credit note amount (20)",
+      "Credit line amounts (25) must sum to the credit memo amount (20)",
     ])("a line-shape error is a 400, not a 409: %s", async (msg) => {
       creditNotes.validateAndBuildCnItems.mockRejectedValueOnce(
         cnBad(CODES.CREDIT_NOTE_LINE_INVALID, msg),
@@ -277,7 +277,7 @@ describe("CreditNoteReissueService (#2648)", () => {
         prisma.creditNote.findFirst.mockResolvedValue({ ...ORPHAN });
         await expect(service.reissue("cn-old", { amount: 500 }, "k", "u")).rejects.toThrow(
           new ConflictException(
-            "A credit note without a source invoice can't be increased; issue a separate credit.",
+            "A credit memo without a source invoice can't be increased; issue a separate credit.",
           ),
         );
         noWrites();
@@ -510,7 +510,7 @@ describe("CreditNoteReissueService (#2648)", () => {
     creditNotes.validateAndBuildCnItems.mockRejectedValueOnce(
       cnBad(
         CODES.CREDIT_NOTE_OVER_HEADROOM,
-        "Credit note amount (99) would exceed invoice total (50).",
+        "Credit memo amount (99) would exceed invoice total (50).",
       ),
     );
 
@@ -538,7 +538,7 @@ describe("CreditNoteReissueService (#2648)", () => {
     prisma.return.findFirst.mockResolvedValue({ returnNumber: "RET-0004" });
 
     await expect(service.reissue("cn-old", { amount: 20 }, "key-1", "u")).rejects.toThrow(
-      new ConflictException("This credit note backs a return (RET-0004). Edit the return instead."),
+      new ConflictException("This credit memo backs a return (RET-0004). Edit the return instead."),
     );
     expect(prisma.return.findFirst).toHaveBeenCalledWith({
       where: { creditNoteId: "cn-old", status: { notIn: DEAD_RETURN_STATUSES } },
@@ -552,22 +552,22 @@ describe("CreditNoteReissueService (#2648)", () => {
     creditNotes.voidWithReversalInTx.mockRejectedValueOnce(
       cnBad(
         CODES.CREDIT_NOTE_RETURN_BACKED,
-        "This credit note backs a return (RET-0005). Cancel the return instead of voiding its credit.",
+        "This credit memo backs a return (RET-0005). Cancel the return instead of voiding its credit.",
       ),
     );
     await expect(service.reissue("cn-old", { amount: 20 }, "key-1", "u")).rejects.toThrow(
-      new ConflictException("This credit note backs a return (RET-0005). Edit the return instead."),
+      new ConflictException("This credit memo backs a return (RET-0005). Edit the return instead."),
     );
 
     creditNotes.voidWithReversalInTx.mockRejectedValueOnce(
       cnBad(
         CODES.CREDIT_NOTE_CHANGED_CONCURRENTLY,
-        "This credit note changed while it was being voided. Nothing was changed; try again.",
+        "This credit memo changed while it was being voided. Nothing was changed; try again.",
       ),
     );
     await expect(service.reissue("cn-old", { amount: 20 }, "key-2", "u")).rejects.toThrow(
       new ConflictException(
-        "This credit note changed while it was being voided. Nothing was changed; try again.",
+        "This credit memo changed while it was being voided. Nothing was changed; try again.",
       ),
     );
   });

@@ -110,7 +110,7 @@ export function describeCancelImpact(impact: CancelImpactLike | undefined): Canc
     lines.push(`${plural(impact.invoicesToVoid.length, "invoice")} will be voided: ${numbers}.`);
   }
   for (const c of impact.creditsToRestore) {
-    lines.push(`${money(c.amount)} goes back to credit note ${c.creditNoteNumber}.`);
+    lines.push(`${money(c.amount)} goes back to credit memo ${c.creditNoteNumber}.`);
   }
   if (impact.advanceToRestore > 0.001) {
     lines.push(`${money(impact.advanceToRestore)} returns to the customer's advance balance.`);

@@ -102,7 +102,7 @@ export function useOrderOverpayGuard(
               className="inline-flex h-11 items-center rounded-md border px-3"
             >
               {credit.href.startsWith("/credit-notes")
-                ? "Open the credit note"
+                ? "Open the credit memo"
                 : "Open the invoice"}
             </Link>
           )}

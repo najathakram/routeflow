@@ -23,7 +23,7 @@ function installMatchMedia() {
 }
 
 const COLUMNS: readonly ListKitColumn[] = [
-  { id: "number", label: "Credit note", hideable: false },
+  { id: "number", label: "Credit memo", hideable: false },
   { id: "customer", label: "Customer", hideable: true },
   { id: "source", label: "Source", hideable: true },
 ];
@@ -48,7 +48,7 @@ describe("ColumnPicker", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: "Columns" }));
-    expect(screen.queryByRole("checkbox", { name: "Credit note" })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: "Credit memo" })).toBeNull();
     expect(screen.getByRole("checkbox", { name: "Customer" })).toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Source" })).not.toBeChecked();
   });

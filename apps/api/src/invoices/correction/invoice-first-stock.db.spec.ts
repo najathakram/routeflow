@@ -26,6 +26,7 @@ jest.mock("../../notifications/notifications.service", () => ({
 import { randomUUID } from "crypto";
 import { AUDIT_ACTIONS } from "../../audit/audit-actions.constant";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
+import { NSF_FEE_DESCRIPTION_PREFIX } from "@routeflow/pricing";
 import { describeDb } from "../../common/testing/db-spec";
 import { CreditNotesService } from "../../credit-notes/credit-notes.service";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
@@ -1674,6 +1675,80 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     90_000,
   );
 
+  describe("W-2614: a returned-check fee line stored with an old tax rate", () => {
+    /** The 50.00 sale with a 25.00 fee stored at 7%, its 1.75 in the invoice's tax, paid in full: 76.75. */
+    async function withTaxedFee(systemKind: "NSF_FEE" | null) {
+      const s = await seed({ shipped: false, paid: 76.75 });
+      const fee = await h.prisma.invoiceItem.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: s.invoice.id,
+          description: `${NSF_FEE_DESCRIPTION_PREFIX} check 1001`,
+          systemKind,
+          qty: 1,
+          unitPrice: 25,
+          subtotal: 25,
+          taxRate: 0.07,
+        },
+      });
+      await h.prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { subtotal: 75, taxAmount: 1.75, total: 76.75, status: "PAID" },
+      });
+      /** The lines as the edit page sends them: the fee always at rate 0. */
+      const sent = async (qty: number) =>
+        (await linesOf(s, { [s.pA.id]: { qty } })).map((it) =>
+          it.id === fee.id ? { ...it, taxRate: 0 } : it,
+        );
+      const feeRow = async () => {
+        const f = await h.prisma.invoiceItem.findUniqueOrThrow({ where: { id: fee.id } });
+        return [Number(f.subtotal), Number(f.taxRate)];
+      };
+      const figures = async () => {
+        const i = await h.prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+        return [Number(i.subtotal), Number(i.taxAmount), Number(i.total), i.status];
+      };
+      return { s, sent, feeRow, figures };
+    }
+
+    it.each([
+      ["stamped", "NSF_FEE" as const],
+      ["an old row with no systemKind", null],
+    ])(
+      "%s: a quantity change saves; the fee stays, its old tax leaves the total and becomes credit, as the preview said",
+      async (_what, systemKind) => {
+        const { s, sent, feeRow, figures } = await withTaxedFee(systemKind);
+        const { byAnswer } = (await previewOf(s, { items: await sent(8) })).saleEdit!;
+        expect(byAnswer.KEPT).toMatchObject({
+          wouldRefuse: null,
+          totalAfter: 65,
+          creditCreated: 11.75,
+        });
+        expect(await feeRow()).toEqual([25, 0.07]); // a preview writes nothing
+        await patch(s, { items: await sent(8), expectedUpdatedAt: await tokenOf(s.invoice.id) });
+        expect(await figures()).toEqual([65, 0, 65, "PAID"]);
+        expect(await feeRow()).toEqual([25, 0]);
+        const credit = await h.prisma.advancePayment.findMany({ where: { tenantId: s.tenantId } });
+        expect(credit.map((c) => Number(c.balance))).toEqual([11.75]);
+        await patch(s, { items: await sent(6), expectedUpdatedAt: await tokenOf(s.invoice.id) });
+        expect(await figures()).toEqual([55, 0, 55, "PAID"]);
+      },
+      90_000,
+    );
+
+    it("only the due date changes: saved, no line and no money moves", async () => {
+      const { s, sent, feeRow, figures } = await withTaxedFee("NSF_FEE");
+      await patch(s, {
+        items: await sent(10),
+        dueDate: "2026-12-31",
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      });
+      expect(await figures()).toEqual([75, 1.75, 76.75, "PAID"]);
+      expect(await feeRow()).toEqual([25, 0.07]);
+      expect(await h.prisma.advancePayment.count({ where: { tenantId: s.tenantId } })).toBe(0);
+    }, 90_000);
+  });
+
   it("a new price for a special-price customer: refused without a reason, saved with it, the reason and the user stored", async () => {
     const s = await seed({ shipped: false });
     await h.prisma.customer.update({
@@ -1949,6 +2024,15 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       coded(409, "ORDER_EDIT_BELOW_CREDIT", { invoiceItemId: invLineA.id, by: "lowered" }),
     );
     expect(await everyRow(s)).toEqual(before);
+    // W-2582: the preview hands the screen the same refusal, with the line's name and its memo.
+    const out = await previewOf(s, { items: await linesOf(s, { [s.pA.id]: { qty: 8 } }) });
+    const floor = {
+      by: "lowered",
+      productName: expect.any(String),
+      creditNoteId: expect.any(String),
+    };
+    expect(out.saleEdit?.byAnswer.KEPT).toMatchObject(floor);
+    expect(out.creditedBefore).toBe(10);
   }, 90_000);
 
   it("REG-B1626: an amount-only cut of the credited line is 409, 0 rows", async () => {

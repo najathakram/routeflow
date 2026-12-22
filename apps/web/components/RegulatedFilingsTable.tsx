@@ -186,7 +186,7 @@ export function RegulatedFilingsTable({
       >
         <p className="mb-3 text-sm text-navy/70">
           A locked filing is closed: it is never regenerated, changes that would move its
-          period&apos;s money are refused, and it cannot be unlocked. Returns and credit notes book
+          period&apos;s money are refused, and it cannot be unlocked. Returns and credit memos book
           into the current period.
         </p>
         <Textarea
