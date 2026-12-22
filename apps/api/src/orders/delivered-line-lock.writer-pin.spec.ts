@@ -100,6 +100,10 @@ const REGISTRY: Record<string, Entry> = {
     gateFile: "orders/order-cancel-tx.ts",
     reason: "B56: an order with delivered units cannot be cancelled (status flip of every line)",
   },
+  "orders/order-cancel-tx.ts::clearChargeDelivered": {
+    kind: "not-a-lock-column",
+    reason: "W-2711: void sale sets a charge line's deliveredQty to what its rows still say",
+  },
 
   // Columns outside the lock (quantity, price, unit, removal).
   "orders/delivered-line-correction.ts::applyLineCorrections": {
