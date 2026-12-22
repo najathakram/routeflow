@@ -90,7 +90,10 @@ export function summarizeLineCounts(lines: ReadonlyArray<CountableLine>): LineCo
     // BEFORE the boxed branch and counted in its own unit.
     const named = (li.unitLabel ?? "").trim();
     if (named) {
-      const count = unitLineCount(li);
+      // A part Case (SA-178) stores boxes=Cases and loose pieces: each counts in its own word.
+      const loose = num(li.pieces);
+      add(PIECE, loose);
+      const count = loose > 0 ? num(li.boxes) : unitLineCount(li);
       packWords.add(wordOf(named));
       if (count != null) add(wordOf(named), count);
       else {
