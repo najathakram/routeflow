@@ -6,6 +6,7 @@ import {
   loadInvoiceEditInputs,
   correctIssuedMatters,
   creditByLineOf,
+  cutsOf,
   readCorrectIssued,
   type InvoiceEditChange,
 } from "./invoice-edit-policy";
@@ -133,6 +134,8 @@ export async function issuedEditVerdict(
         })
       : { body: null, consented: false };
   const keys = headerKeysChanged(invoiceHeaderData(edit.dto, edit.due, edit.issueDate), inv);
+  const lineChanges =
+    correctIssued && change.lines ? lineChangesOf(locked.storedRows, change.lines) : null;
   const { blocked } = invoiceEditDecision(
     {
       admin,
@@ -145,9 +148,7 @@ export async function issuedEditVerdict(
     },
     {
       ...change,
-      ...(correctIssued && change.lines
-        ? { lineChanges: lineChangesOf(locked.storedRows, change.lines) }
-        : {}),
+      ...(lineChanges && { lineChanges, cuts: cutsOf(locked.storedRows, lineChanges) }),
       issueDateChanged: keys.includes("issueDate"),
       depositChanged: keys.includes("depositPercent") || keys.includes("depositDueDate"),
     },

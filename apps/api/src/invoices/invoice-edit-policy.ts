@@ -1,5 +1,5 @@
 import { ConflictException, Logger } from "@nestjs/common";
-import { InvoiceStatus } from "@prisma/client";
+import { InvoiceStatus, type Prisma } from "@prisma/client";
 import type {
   InvoiceEditAction,
   InvoiceEditBlocked,
@@ -98,6 +98,8 @@ export interface InvoiceEditChange {
     string,
     { qty: number; subtotal: number; productChanged?: boolean; unitChanged?: boolean }
   >;
+  /** W-2579: the lowered entries of `lineChanges` (`cutsOf`), where the save's `lineChanges` hold every line. */
+  cuts?: InvoiceEditChange["lineChanges"];
 }
 
 export interface InvoiceEditInputs {
@@ -174,7 +176,7 @@ export function invoiceEditDecision(
 ): InvoiceEditDecision {
   if (i.status === InvoiceStatus.DRAFT) {
     // B1536: a draft save's `lineChanges` are its cuts only (`cutsOf`); the detail read (none) is EDIT as before
-    if (Object.keys(change?.lineChanges ?? {}).length && creditRefusalOf(i, change))
+    if (Object.keys(change?.lineChanges ?? {}).length && creditRefusalOf(i, change, true))
       return refuse("CREDIT", i);
     return { action: i.orderId && i.pendingMirror ? "EDIT_ORDER" : "EDIT", blocked: null };
   }
@@ -216,7 +218,12 @@ export function invoiceEditDecision(
     if (!sale && live > confirmed) return refuse("PENDING_PAYMENT", i);
     if (!on && confirmed > 0) return refuse("PAID", i);
     // B1593 R2: a sale's credit is the engine's floor (edit-overpay-judge.ts assertNoCutBelowCredit, under the lock)
-    if (!sale && (on ? creditRefusalOf(i, change) : i.creditAgainst)) return refuse("CREDIT", i);
+    // W-2579: the invoice door is staff only; `cuts` are the lines this save lowers
+    const credit = on
+      ? (creditRefusalOf(i, change, false) ??
+        creditRefusalOf(i, { money, lineChanges: change?.cuts }, true))
+      : i.creditAgainst;
+    if (!sale && credit) return refuse("CREDIT", i);
     // B1593: a sale's unit line is the translator's (assertCarriable) and the unit-aware order engine's
     if (!sale && i.hasUnitLine) return refuse("UNIT_LINE", i);
     // B1593: the restatement rebuilds a sale from its lines; a line it cannot place is ORDER_INVOICES_NEED_REVIEW
@@ -232,15 +239,20 @@ const PAID_STATUSES: readonly string[] = [InvoiceStatus.PARTIAL, InvoiceStatus.P
  * IF-2a: does a money edit cut into what a credit note or a return already took? A cited line refuses when its new
  * quantity is below credited plus returned, its new subtotal is below the money credited, or its product changes
  * (treated as a removal). A credit note citing no line refuses every money edit (Lens Q1). Other lines, and
- * increases, pass. The detail read (no `lineChanges`) judges only the uncited case. B1595: says which line, and why.
+ * increases, pass. W-2579: on a STAFF edit a cited line may not go down at all; `lineChanges` must then be the cuts
+ * only (`cutsOf`), or the same units come off twice. The detail read (no `lineChanges`) judges only the uncited case. B1595: says which line, and why.
  */
 /** A credited quantity is Decimal(10,3); this is the credit headroom's own quantity allowance (line-credit-headroom.ts EPS). */
 const QTY_EPS = 0.001;
 
 export function creditRefusalOf(
   i: Pick<InvoiceEditInputs, "creditByLine" | "uncitedCredit">,
-  change?: InvoiceEditChange,
-): { lineId: string; by: "product" | "unit" | "qty" | "money" } | { uncited: true } | null {
+  change: InvoiceEditChange | undefined,
+  staffEdit: boolean,
+):
+  | { lineId: string; by: "product" | "unit" | "qty" | "money" | "lowered" }
+  | { uncited: true }
+  | null {
   if (i.uncitedCredit) return { uncited: true };
   const changes = change?.lineChanges ?? {};
   for (const [lineId, credited] of Object.entries(i.creditByLine ?? {})) {
@@ -256,6 +268,7 @@ export function creditRefusalOf(
       roundMoney(next.subtotal) + creditDriftTol(credited.items ?? 0)
     )
       return { lineId, by: "money" };
+    if (staffEdit) return { lineId, by: "lowered" };
   }
   return null;
 }
@@ -342,6 +355,10 @@ export function paymentCountsOf(rows: ReadonlyArray<{ status?: unknown }>): {
   return { live: live.length, confirmed: live.filter((p) => p.status === CONFIRMED_STATUS).length };
 }
 
+/** What a live credit memo and a live return are, for every read of what was already credited. */
+const LIVE_NOTE = { status: { not: "VOID" } } as const;
+const LIVE_RETURN: Prisma.ReturnWhereInput = { status: { notIn: ["REJECTED", "CANCELLED"] } };
+
 /**
  * Every read the decision needs, through `db` = the tenant-scoped client or the tenant transaction (never the base
  * client). The caller has already passed the admin check. `preloaded.payments` is the lock's own read, reused so a
@@ -371,13 +388,13 @@ export async function loadInvoiceEditInputs(
 
   const lineIds = (inv.items ?? []).map((l) => l.id);
   const creditNotes: number = await db.creditNote.count({
-    where: { invoiceId: inv.id, status: { not: "VOID" } },
+    where: { invoiceId: inv.id, ...LIVE_NOTE },
   });
   const returned: number = lineIds.length
     ? await db.returnItem.count({
         where: {
           sourceInvoiceItemId: { in: lineIds },
-          return: { status: { notIn: ["REJECTED", "CANCELLED"] } },
+          return: LIVE_RETURN,
         },
       })
     : 0;
@@ -411,6 +428,43 @@ export async function loadInvoiceEditInputs(
 }
 
 /**
+ * W-2582: what this invoice's own live credit memos add up to. A memo of an amount names the invoice. A memo by product
+ * names none: it hangs on an INLINE return whose items name this invoice's lines (or its order and no line). A sibling
+ * invoice's lines don't count. One query over the notes, so a memo both ways round counts once.
+ */
+export async function creditedOnInvoice(
+  db: any,
+  invoiceId: string,
+  orderId: string,
+  lineIds: string[],
+): Promise<number> {
+  const returns: Array<{ creditNoteId: string }> = await db.return.findMany({
+    where: {
+      ...LIVE_RETURN,
+      kind: "INLINE",
+      creditNoteId: { not: null },
+      items: {
+        some: {
+          OR: [
+            { sourceInvoiceItemId: { in: lineIds } },
+            { sourceInvoiceItemId: null, sourceOrderId: orderId },
+          ],
+        },
+      },
+    },
+    select: { creditNoteId: true },
+  });
+  const notes: Array<{ amount: unknown }> = await db.creditNote.findMany({
+    where: {
+      ...LIVE_NOTE,
+      OR: [{ invoiceId }, { id: { in: returns.map((r) => r.creditNoteId) } }],
+    },
+    select: { amount: true },
+  });
+  return roundMoney(notes.reduce((sum, n) => sum + Number(n.amount), 0));
+}
+
+/**
  * IF-2a: what live credit notes and returns already took from each line. `qty` is the credited quantity plus the
  * returned quantity (a return not REJECTED or CANCELLED); `amount` is the money credited. A return counts in pieces, so
  * it is put in the line's own unit with the headroom's `piecesPerQtyOf`; sums are kept to 3 places. A live credit note
@@ -424,14 +478,14 @@ export async function creditByLineOf(
   const notes: Array<{
     items: Array<{ invoiceItemId: string | null; qty: unknown; amount: unknown }>;
   }> = await db.creditNote.findMany({
-    where: { invoiceId, status: { not: "VOID" } },
+    where: { invoiceId, ...LIVE_NOTE },
     select: { items: { select: { invoiceItemId: true, qty: true, amount: true } } },
   });
   const returns: Array<{ sourceInvoiceItemId: string | null; qty: unknown }> = lineIds.length
     ? await db.returnItem.findMany({
         where: {
           sourceInvoiceItemId: { in: lineIds },
-          return: { status: { notIn: ["REJECTED", "CANCELLED"] } },
+          return: LIVE_RETURN,
         },
         select: { sourceInvoiceItemId: true, qty: true },
       })

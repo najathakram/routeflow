@@ -1,19 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
+import Link from "next/link";
 import {
-  SHIPPED_LINE_ANSWER_VALUES,
   type InvoiceEditPreview,
   type InvoiceStatus,
-  API_ERROR_CODES,
   type ShippedLineAnswerValue,
 } from "@routeflow/types";
 import { Button } from "@routeflow/ui/web";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
-import { invoiceRefusalSentence } from "@/lib/invoice-edit-refusal-copy";
+import { reviewRefusal } from "@/lib/invoice-edit-refusal-copy";
 import { formatMoney } from "@/lib/format";
 import type { MemoInvoice } from "../../../../credit-notes/_components/CreditMemoForm";
 import { CreditMemoForDifference, type MemoHold } from "./CreditMemoForDifference";
+import { DOOR_LINK, RefusalNotice } from "./RefusalNotice";
+import { piecesBack, useAnsweredPreview, type ReviewBody } from "./useAnsweredPreview";
 
 /**
  * IF-2.13: the "What changes" step of an issued edit. Every figure is the server's `/edit-preview` answer, shown as
@@ -49,16 +50,15 @@ const monthOf = (periodKey: string | null) => {
   return m ? `${MONTHS[Number(m[2]) - 1]} ${m[1]}` : "That month";
 };
 
-/** IF-1S.4 PR 4b: the words for each answer (the values are the DTO's enum, `SHIPPED_LINE_ANSWER_VALUES`). */
-const ANSWER_COPY: Record<ShippedLineAnswerValue, { label: string; hint: string }> = {
-  KEPT: { label: "They were kept", hint: "The customer keeps them. You bill less." },
-  CAME_BACK: {
-    label: "They came back",
-    hint: "You bill less and the pieces go back on the shelf.",
-  },
-};
-const OVERPAY_COPY =
-  "This would take the invoice below what was already paid. Add a credit memo for the difference instead.";
+/** W-2582: the two answers, the preset first (the values are the DTO's enum). */
+const ANSWERS: Array<{ value: ShippedLineAnswerValue; label: string }> = [
+  { value: "CAME_BACK", label: "Back on the shelf" },
+  { value: "KEPT", label: "Not back on the shelf" },
+];
+const piecesWords = (n: number) =>
+  n === 1 ? "1 piece goes back on the shelf" : `${n} pieces go back on the shelf`;
+/** The codes that mean "ask again", not "refused". */
+const ASK_AGAIN = new Set(["INVOICE_STALE", "LOCK_UNAVAILABLE", "INVOICE_BUSY"]);
 
 /**
  * W-1884: the money sentence over a credit-note route with something left to credit. Every figure is the server's (`paid`,
@@ -81,6 +81,7 @@ function sumsSentence(preview: InvoiceEditPreview, nonCashPaid: number): string 
 
 export function IssuedEditReview({
   preview: serverPreview,
+  body,
   saving,
   consent,
   stale,
@@ -91,6 +92,8 @@ export function IssuedEditReview({
   onRerunPreview,
 }: {
   preview: InvoiceEditPreview;
+  /** W-2582: the body the preview was asked with, sent again with the lines' answers. */
+  body: ReviewBody;
   saving: boolean;
   /** Set when the server asked for consent: its own figures, shown and echoed, never computed here. */
   consent?: { storedTotal: number; newTotal: number; cause?: string } | null;
@@ -105,7 +108,7 @@ export function IssuedEditReview({
   onBack: () => void;
   /** W-1722: this invoice and its customer; with them a below-paid edit offers the credit memo for the difference. */
   creditMemo?: {
-    customer: { id: string; businessName: string };
+    customer: { id: string; businessName: string; isWalkIn?: boolean };
     invoice: MemoInvoice;
     /** The invoice's `updatedAt` this review was opened on, sent with the memo so a changed invoice is refused. */
     invoiceUpdatedAt?: string;
@@ -115,18 +118,29 @@ export function IssuedEditReview({
     nonCashPaid?: number;
   };
   /** W-1884: re-run the edit preview on the same body; called when the server refuses a memo as more than is left to credit. */
-  onRerunPreview?: () => void;
+  onRerunPreview?: () => unknown;
 }) {
   const [reason, setReason] = useState("");
-  const [answer, setAnswer] = useState<ShippedLineAnswerValue>("KEPT");
-  // An invoice-led sale edit: the server priced each answer; show the chosen one's own figures, as given.
+  // W-2582: no memo is offered again until the server has answered, and a failed check is said here.
+  const [recheck, setRecheck] = useState<"checking" | "failed" | null>(null);
+  const askAgain = () => {
+    setRecheck("checking");
+    Promise.resolve(onRerunPreview?.()).then(
+      () => setRecheck(null),
+      () => setRecheck("failed"),
+    );
+  };
+  const statusRef = useRef<HTMLParagraphElement>(null);
+  // An invoice-led sale edit: the server priced the answers; show their own figures, as given.
   const sale = serverPreview.saleEdit;
   const cuts = sale?.shippedCuts ?? [];
-  const chosen = sale?.byAnswer[answer];
+  const answers = useAnsweredPreview(body, serverPreview, cuts);
+  const chosen = sale ? answers.chosen : undefined;
   const preview: InvoiceEditPreview = chosen
     ? {
         ...serverPreview,
-        route: chosen.route,
+        // A month filed since the check: the save's 409 set it, and no answer undoes it.
+        route: serverPreview.route === "dated_note" ? "dated_note" : chosen.route,
         statusAfter: chosen.statusAfter,
         totalAfter: chosen.totalAfter,
         subtotalAfter: chosen.subtotalAfter,
@@ -136,10 +150,49 @@ export function IssuedEditReview({
       }
     : serverPreview;
   const retryable = !!chosen?.retryable;
+  // A failed second check is a refusal when the server named one; anything else is "try again".
+  const failed = (answers.error as { response?: { status?: number; data?: any } } | null)?.response;
+  const failedCode: string | null =
+    failed && (failed.status ?? 500) < 500 && !ASK_AGAIN.has(failed.data?.code)
+      ? (failed.data?.code ?? null)
+      : null;
+  const unpriced = !!sale && !chosen;
+  // No figures and no refusal once the check stops (failed, offline, empty reply) is "try again".
+  const checkFailed = !!sale && !answers.checking && !failedCode && (unpriced || retryable);
   // W-1757: what the save would refuse, from the server's own judge. A consent ask is never one (it arrives as `consent`).
   const refusedReason = serverPreview.wouldRefuse ?? null;
+  const about = {
+    paid: serverPreview.paid,
+    walkIn: creditMemo?.customer.isWalkIn,
+    nonCash: creditMemo?.nonCashPaid,
+    creditedBefore: serverPreview.creditedBefore,
+  };
+  const saleRefusal = chosen?.wouldRefuse
+    ? reviewRefusal(chosen.wouldRefuse, { ...chosen, ...about })
+    : failedCode
+      ? reviewRefusal(failedCode, { ...failed?.data, ...about })
+      : null;
   const canSave =
-    preview.route === "in_place" && !retryable && !chosen?.wouldRefuse && !refusedReason;
+    !unpriced &&
+    preview.route === "in_place" &&
+    !retryable &&
+    !chosen?.wouldRefuse &&
+    !refusedReason;
+  // While a second check runs or has failed, Save stays where it is, switched off.
+  const showSave = canSave || (!!sale && !refusedReason && (answers.checking || checkFailed));
+  const memo =
+    creditMemo && !creditMemo.customer.isWalkIn
+      ? { customer: creditMemo.customer, invoice: creditMemo.invoice }
+      : undefined;
+  const planRefusal = refusedReason
+    ? reviewRefusal(refusedReason, { ...serverPreview.refusal, ...about, reason: undefined })
+    : null;
+  // A notice then leads with "Back to the invoice", so "Back to editing" steps down.
+  const backFirst =
+    (!!recheck || serverPreview.creditedBefore > 0) &&
+    [planRefusal, saleRefusal].some((r) => r?.door === "memo");
+  const credit = canSave ? chosen?.creditCreated : undefined;
+  const goesOut = !!chosen?.stock.some((r) => r.pieces < 0);
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
       <h2 className="text-lg font-semibold text-navy">What changes</h2>
@@ -179,6 +232,11 @@ export function IssuedEditReview({
           )}
         </>
       )}
+      {preview.route === "credit_note" && preview.excess <= 0 && (
+        <Link className={DOOR_LINK} href={`/invoices/${body.id}`}>
+          Open the invoice
+        </Link>
+      )}
       {preview.route === "credit_note" &&
         creditMemo &&
         preview.excess > 0 &&
@@ -192,64 +250,138 @@ export function IssuedEditReview({
               invoice={creditMemo.invoice}
               invoiceUpdatedAt={creditMemo.invoiceUpdatedAt}
               hold={creditMemo.hold}
-              onExcessRefused={onRerunPreview}
+              onExcessRefused={askAgain}
             />
           </div>
         )}
       {preview.route === "dated_note" && (
-        <p className="text-sm text-navy">
-          {monthOf(preview.periodKey)} is a filed tax month, so this invoice can&apos;t be changed
-          in place.
-        </p>
+        <div className="flex flex-col items-start gap-1">
+          <p className="text-sm text-navy">
+            {monthOf(preview.periodKey)} is a filed tax month, so this invoice can&apos;t be changed
+            in place.
+          </p>
+          <Link className={DOOR_LINK} href={`/invoices/${body.id}`}>
+            Open the invoice
+          </Link>
+        </div>
       )}
-      {cuts.length > 0 && (
-        <fieldset className="flex flex-col gap-2 text-sm text-navy" data-testid="shipped-answer">
-          <legend className="font-medium">What happened to them?</legend>
-          <ul className="flex flex-col gap-1 text-navy/80">
-            {cuts.map((c) => (
-              <li key={c.orderItemId} data-testid={`shipped-cut-${c.orderItemId}`}>
-                {c.description}: {c.delivered} delivered, on the invoice {c.qtyBefore} →{" "}
-                {c.qtyAfter}
-              </li>
-            ))}
-          </ul>
-          {SHIPPED_LINE_ANSWER_VALUES.map((v) => (
-            <label key={v} className="flex items-start gap-2">
-              <input
-                type="radio"
-                name="shipped-answer"
-                className="mt-1"
-                checked={answer === v}
-                onChange={() => setAnswer(v)}
-              />
-              <span>
-                {ANSWER_COPY[v].label}
-                <span className="block text-xs text-navy/70">{ANSWER_COPY[v].hint}</span>
-              </span>
-            </label>
-          ))}
+      {cuts.map((c) => (
+        <fieldset
+          key={c.orderItemId}
+          className="flex min-w-0 flex-col text-sm text-navy"
+          data-testid="shipped-answer"
+        >
+          <legend className="break-words font-medium">{c.description}</legend>
+          <p className="text-navy/80" data-testid={`shipped-cut-${c.orderItemId}`}>
+            {c.delivered} delivered, on the invoice {c.qtyBefore} → {c.qtyAfter}
+          </p>
+          {ANSWERS.map(({ value, label }) => {
+            const on = answers.shippedLines.some(
+              (l) => l.orderItemId === c.orderItemId && l.answer === value,
+            );
+            return (
+              <label key={value} className="flex min-h-[44px] items-center gap-3">
+                <input
+                  type="radio"
+                  name={`shelf-${c.orderItemId}`}
+                  className="h-4 w-4 shrink-0"
+                  checked={on}
+                  disabled={saving}
+                  onChange={() => answers.pick(c.orderItemId, value)}
+                />
+                <span>
+                  {label}
+                  <span className="block text-xs text-navy/70">
+                    {value === "CAME_BACK"
+                      ? piecesWords(piecesBack(c))
+                      : "Stock stays as it is. You bill less."}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
         </fieldset>
+      ))}
+      {planRefusal && (
+        <RefusalNotice
+          testId="issued-edit-would-refuse"
+          refusal={planRefusal}
+          invoiceId={body.id}
+          memo={memo}
+          earlier={serverPreview.creditedBefore}
+          onMemoClosed={askAgain}
+          checking={!!recheck}
+        />
       )}
-      {refusedReason && (
-        <p role="alert" className="text-sm text-danger" data-testid="issued-edit-would-refuse">
-          {invoiceRefusalSentence(refusedReason, serverPreview.refusal)}
+      {saleRefusal && (
+        <RefusalNotice
+          key={saleRefusal.sentence}
+          refusal={saleRefusal}
+          invoiceId={body.id}
+          memo={memo}
+          earlier={serverPreview.creditedBefore}
+          onMemoClosed={askAgain}
+          checking={!!recheck}
+        />
+      )}
+      {sale && (
+        // Kept mounted so a screen reader hears the words arrive; Try again moves focus here.
+        <p
+          ref={statusRef}
+          tabIndex={-1}
+          role="status"
+          className={answers.checking ? "text-sm text-navy" : "sr-only"}
+        >
+          {answers.checking ? "Checking what changes…" : ""}
         </p>
       )}
-      {retryable && (
-        <p role="status" className="text-sm text-navy">
-          We couldn&apos;t check this just now. Go back to editing and try again.
-        </p>
+      {checkFailed && (
+        <div role="alert" className="flex flex-col items-start gap-1">
+          <p className="text-sm text-navy">We couldn&apos;t check this just now.</p>
+          <Button
+            variant="secondary"
+            className="min-h-[44px]"
+            onClick={() => {
+              statusRef.current?.focus();
+              answers.retry();
+            }}
+          >
+            Try again
+          </Button>
+        </div>
       )}
-      {!retryable && chosen?.wouldRefuse && (
-        <p className="text-sm text-navy">
-          {chosen.wouldRefuse === API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY
-            ? OVERPAY_COPY
-            : "This change can't be saved."}
-        </p>
+      {recheck === "failed" && (
+        <div role="alert" className="flex flex-col items-start gap-1">
+          <p className="text-sm text-navy">We couldn&apos;t check this just now.</p>
+          <Button variant="secondary" className="min-h-[44px]" onClick={askAgain}>
+            Try again
+          </Button>
+        </div>
       )}
-      {!chosen && preview.route === "through_order" && (
+      {!sale && preview.route === "through_order" && (
         <p className="text-sm text-navy">This invoice changes through its order.</p>
       )}
+      {!sale && preview.stockOwner === "none" && preview.stockEffect.length > 0 && (
+        <div className="flex flex-col items-start text-xs text-navy/70">
+          <p>This invoice doesn&apos;t track stock, so nothing moves.</p>
+          <Link className={DOOR_LINK} href="/inventory">
+            Adjust stock in Inventory
+          </Link>
+        </div>
+      )}
+      {credit ? (
+        <div className="flex flex-col items-start text-sm text-navy" data-testid="credit-created">
+          <p className="font-medium">
+            {fmt(credit)} becomes credit for {creditMemo?.customer.businessName ?? "the customer"}
+          </p>
+          {creditMemo && (
+            <p className="text-xs text-navy/70">
+              After you save, find it on {creditMemo.customer.businessName}&apos;s Billing tab to
+              hand it back or use it.
+            </p>
+          )}
+        </div>
+      ) : null}
       {canSave && consent && (
         <p className="text-sm text-navy">
           This invoice&apos;s total was set{" "}
@@ -282,12 +414,13 @@ export function IssuedEditReview({
           </dd>
         </dl>
       )}
-      {canSave && chosen && (
+      {/* With cut lines on screen each one already says what goes back; only stock going out is added. */}
+      {canSave && chosen && (goesOut || cuts.length === 0) && (
         <p className="text-xs text-navy/70">
-          {chosen.stock.some((r) => r.pieces > 0)
-            ? "The pieces go back on the shelf."
-            : chosen.stock.some((r) => r.pieces < 0)
-              ? "Stock goes out."
+          {goesOut
+            ? "Stock goes out."
+            : chosen.stock.some((r) => r.pieces > 0)
+              ? "The pieces go back on the shelf."
               : "Stock doesn't change."}
         </p>
       )}
@@ -296,12 +429,7 @@ export function IssuedEditReview({
           Stock stays with the order. This edit doesn&apos;t move it.
         </p>
       )}
-      {canSave && !chosen && preview.stockEffect.length > 0 && preview.stockOwner === "none" && (
-        <p className="text-xs text-navy/70">
-          This invoice doesn&apos;t track stock, so nothing moves.
-        </p>
-      )}
-      {canSave && (
+      {showSave && (
         <label className="flex flex-col gap-1 text-sm text-navy">
           Why are you changing this? (optional)
           <input
@@ -315,23 +443,26 @@ export function IssuedEditReview({
         </label>
       )}
       <div className="flex gap-2">
-        {canSave && (
+        {showSave && (
           <Button
+            className="min-h-[44px]"
             onClick={() =>
               cuts.length > 0
-                ? onSave(
-                    reason.trim() || undefined,
-                    cuts.map((c) => ({ orderItemId: c.orderItemId, answer })),
-                  )
+                ? onSave(reason.trim() || undefined, answers.shippedLines)
                 : onSave(reason.trim() || undefined)
             }
             loading={saving}
-            disabled={saving}
+            disabled={saving || !canSave}
           >
             {consent ? `Save at ${fmt(consent.newTotal)}` : "Save changes"}
           </Button>
         )}
-        <Button variant={canSave ? "secondary" : "primary"} onClick={onBack} disabled={saving}>
+        <Button
+          className="min-h-[44px]"
+          variant={showSave || backFirst ? "secondary" : "primary"}
+          onClick={onBack}
+          disabled={saving}
+        >
           Back to editing
         </Button>
       </div>

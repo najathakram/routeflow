@@ -42,7 +42,7 @@ import { assertIssuedRaiseCredit, issuedEditCreditCheck } from "./invoice-credit
 import { issuedEditVerdict } from "./issued-edit-verdict";
 import { assertNsfLinesUntaxed } from "./nsf-line-tax-guard";
 import { loadOverride } from "./invoice-line-override";
-import { invoiceEditRefusal } from "./invoice-edit-policy";
+import { creditedOnInvoice, invoiceEditRefusal } from "./invoice-edit-policy";
 import { sentPieces } from "./order-carriable";
 import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { assertNoCustomerChangeInEdit } from "./invoice-customer-move";
@@ -123,13 +123,15 @@ export async function previewInvoiceEdit(
     totalBefore,
     taxBefore,
     paid,
-    creditedBefore: 0, // W-1884: only the non-order branch reads the live memos, below
+    creditedBefore: 0, // each branch below reads the live memos
     wouldRefuse: null,
     refusal: null,
   };
 
   // An order-linked invoice is corrected through its order: the order editor owns its figures and its stock.
   if (invoice.orderId) {
+    const lineIds = storedRows.map((r) => r.id);
+    base.creditedBefore = await creditedOnInvoice(db, id, invoice.orderId, lineIds);
     if (sale) return saleEditPreview(base, sale, storedRows, items, paid);
     const lines = items.map((it: any) => ({
       rowId: storedRows.some((r) => r.id === it.id) ? it.id : null,
@@ -347,6 +349,7 @@ function saleEditPreview(
       wouldRefuse: r.wouldRefuse,
       ...(r.heldBy ? { heldBy: r.heldBy } : {}),
       ...(r.reason ? { reason: r.reason } : {}),
+      ...r.floor,
       retryable: r.retryable,
       statusAfter: f ? f.status : null,
       totalAfter: f ? f.total : null,

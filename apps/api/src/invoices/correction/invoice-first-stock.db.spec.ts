@@ -1579,7 +1579,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
   // --- B1593: the sale edit's money refusals (decision 2026-12-02, PR 2 as shrunk by the sequencing addendum) ------------
 
   /** A live (ISSUED) credit note on the sale invoice: one item of 4 units / $20, citing line A's invoice line or no line. */
-  async function creditA(s: Seeded, cited = true) {
+  async function creditA(s: Seeded, cited = true, qty = 4, amount = 20) {
     const invLineA = await h.prisma.invoiceItem.findFirstOrThrow({
       where: { invoiceId: s.invoice.id, orderItemId: s.lineA.id },
     });
@@ -1589,11 +1589,11 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
         customerId: s.order.customerId,
         invoiceId: s.invoice.id,
         creditNoteNumber: `CN-B1593-${RUN}-${tenantSeq}-${randomUUID().slice(0, 4)}`,
-        amount: 20,
+        amount,
         status: "ISSUED",
         items: {
           create: [
-            { tenantId: s.tenantId, invoiceItemId: cited ? invLineA.id : null, qty: 4, amount: 20 },
+            { tenantId: s.tenantId, invoiceItemId: cited ? invLineA.id : null, qty, amount },
           ],
         },
       } as any,
@@ -1657,6 +1657,93 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     },
     90_000,
   );
+
+  // --- W-2579 (B1626): a staff edit never lowers a line with a live credit memo ----------------------------------------
+
+  /** Every row a sale edit can write, for this tenant. */
+  async function everyRow(s: Seeded) {
+    const w = { where: { tenantId: s.tenantId }, orderBy: { id: "asc" as const } };
+    const p = h.prisma;
+    return Promise.all(
+      [
+        p.order,
+        p.orderItem,
+        p.orderRevision,
+        p.invoice,
+        p.invoiceItem,
+        p.invoicePayment,
+        p.advancePayment,
+        p.creditNote,
+        p.creditNoteItem,
+        p.return,
+        p.returnItem,
+        p.stockMovement,
+        p.deliveryMutation,
+        p.product,
+        p.auditLog,
+        p.regulatedSalesLedger,
+      ].map((model: any) => model.findMany(w)),
+    );
+  }
+
+  it("REG-B1626: a line of 10 with 2 credited can't be cut to 8: 409, 0 rows", async () => {
+    const s = await seed();
+    const { invLineA } = await creditA(s, true, 2, 10);
+    const before = await everyRow(s);
+    // Today: saves (8 is above the 2 credited), the invoice reads 40.00 with 10.00 also credited.
+    await expect(cutA(s, 8)).rejects.toEqual(
+      coded(409, "ORDER_EDIT_BELOW_CREDIT", { invoiceItemId: invLineA.id, by: "lowered" }),
+    );
+    expect(await everyRow(s)).toEqual(before);
+    // W-2582: the preview hands the screen the same refusal, with the line's name and its memo.
+    const out = await previewOf(s, { items: await linesOf(s, { [s.pA.id]: { qty: 8 } }) });
+    const floor = {
+      by: "lowered",
+      productName: expect.any(String),
+      creditNoteId: expect.any(String),
+    };
+    expect(out.saleEdit?.byAnswer.KEPT).toMatchObject(floor);
+    expect(out.creditedBefore).toBe(10);
+  }, 90_000);
+
+  it("REG-B1626: an amount-only cut of the credited line is 409, 0 rows", async () => {
+    const s = await seed();
+    await creditA(s, true, 2, 10);
+    const before = await everyRow(s);
+    await expect(
+      patch(s, {
+        items: await linesOf(s, { [s.pA.id]: { unitPrice: 4 } }),
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      }),
+    ).rejects.toEqual(coded(409, "ORDER_EDIT_BELOW_CREDIT", { by: "lowered" }));
+    expect(await everyRow(s)).toEqual(before);
+  }, 90_000);
+
+  it("REG-B1626 guard: the credited line raised 10 to 12 passes", async () => {
+    const s = await seed();
+    await creditA(s, true, 2, 10);
+    await cutA(s, 12);
+    expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(60);
+  }, 90_000);
+
+  it("REG-B1626 guard: cutting another, uncredited line passes", async () => {
+    const s = await seed({ withB: true });
+    await creditA(s, true, 2, 10);
+    await patch(s, {
+      items: await linesOf(s, { [s.pB.id]: { qty: 3 } }),
+      shippedLines: [{ orderItemId: s.lineB.id, answer: "KEPT" }],
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(62);
+  }, 90_000);
+
+  it("REG-B1626 guard: a voided credit memo is not live, so the line can go down", async () => {
+    const s = await seed();
+    const { cn } = await creditA(s, true, 2, 10);
+    await h.prisma.creditNote.update({ where: { id: cn.id }, data: { status: "VOID" } });
+    await cutA(s, 8);
+    expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(40);
+  }, 90_000);
 
   it("REG-B1593 S5: a credit-note item citing no line refuses a cut of A 10 to 8, and an increase of A 10 to 12 still passes", async () => {
     const s = await seed();
