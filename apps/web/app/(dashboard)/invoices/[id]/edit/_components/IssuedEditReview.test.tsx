@@ -408,10 +408,10 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
 });
 
 describe("IssuedEditReview credit and holds (W-2582)", () => {
-  const credit = () =>
+  const credit = (moved: Record<string, number> = { creditCreated: 20 }) =>
     renderWithProviders(
       <IssuedEditReview
-        preview={salePreview(saleEdit({}, { creditCreated: 20 }))}
+        preview={salePreview(saleEdit({}, moved))}
         body={BODY}
         saving={false}
         onSave={jest.fn()}
@@ -427,6 +427,19 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
       "After you save, find it on acme's Billing tab to hand it back or use it.",
     );
     expect(within(box).queryByRole("link")).toBeNull();
+    expect(screen.queryByTestId("credit-returned")).toBeNull();
+  });
+  it.each([
+    ["beside new credit", { creditReturned: 40, creditCreated: 20 }],
+    ["alone", { creditReturned: 40 }],
+  ])("W-2591: applied credit that goes back is said, %s", (_name, moved) => {
+    credit(moved);
+    expect(screen.getByTestId("credit-returned")).toHaveTextContent(
+      "40.00 of applied credit goes back to acme",
+    );
+    expect(screen.queryAllByTestId("credit-created")).toHaveLength(
+      "creditCreated" in moved ? 1 : 0,
+    );
   });
 
   const hold = (extra: Record<string, unknown>, memo: any = MEMO) =>
@@ -468,24 +481,19 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
   });
   const held = (heldBy: string) => ({ wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy });
   const PROFIT = "Profit will still count the cost of these goods.";
-  const WEEK_ONE = `This is more than one payment can cover. Give a credit memo instead. ${PROFIT}`;
   const WALK_IN =
     "On the invoice, open View receipt and void the payment. Record what you kept, then make this change. If that day's till is closed, the payment can't be voided.";
   const sentence = () => screen.getByRole("alert").querySelector("p")!.textContent;
   it.each([
     [
-      "ALREADY_OVERPAID",
-      `This invoice is already paid more than it costs. Give a credit memo for the difference instead. ${PROFIT}`,
+      "PAYMENT_ON_RUN_OR_TILL",
+      `This money is on a till or a driver's run, so it can't become credit here. Give a credit memo instead. ${PROFIT}`,
     ],
     ["WALK_IN", WALK_IN],
     ["CREDIT_ON_ORDER", "This sale already has credit on it."],
   ])("%s says its own words", (heldBy, words) => {
     hold(held(heldBy));
     expect(sentence()).toBe(words);
-  });
-  it("the customer's own credit or an advance reads as more than one payment", () => {
-    hold(held("CREDIT_ON_ORDER"), { ...MEMO, nonCashPaid: 10 });
-    expect(sentence()).toBe(WEEK_ONE);
   });
   const WALKER = { ...MEMO, customer: { ...MEMO.customer, isWalkIn: true } };
   const UP = "so it can go up, not down.";
@@ -595,7 +603,9 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
     const rerun = jest.fn();
     renderWithProviders(
       <IssuedEditReview
-        preview={salePreview(saleEdit({}, { route: "through_order", ...held("WHOLE_PAYMENT") }))}
+        preview={salePreview(
+          saleEdit({}, { route: "through_order", ...held("PAYMENT_ON_RUN_OR_TILL") }),
+        )}
         body={BODY}
         saving={false}
         onSave={jest.fn()}
@@ -620,7 +630,9 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
     );
     renderWithProviders(
       <IssuedEditReview
-        preview={salePreview(saleEdit({}, { route: "through_order", ...held("WHOLE_PAYMENT") }))}
+        preview={salePreview(
+          saleEdit({}, { route: "through_order", ...held("PAYMENT_ON_RUN_OR_TILL") }),
+        )}
         body={BODY}
         saving={false}
         onSave={jest.fn()}
@@ -652,7 +664,9 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
   it("W-2583: after the form closes the status line says it is checking, and holds focus", async () => {
     renderWithProviders(
       <IssuedEditReview
-        preview={salePreview(saleEdit({}, { route: "through_order", ...held("WHOLE_PAYMENT") }))}
+        preview={salePreview(
+          saleEdit({}, { route: "through_order", ...held("PAYMENT_ON_RUN_OR_TILL") }),
+        )}
         body={BODY}
         saving={false}
         onSave={jest.fn()}
@@ -674,7 +688,10 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
     renderWithProviders(
       <IssuedEditReview
         preview={salePreview(
-          saleEdit({}, { route: "through_order", totalAfter: null, ...held("WHOLE_PAYMENT") }),
+          saleEdit(
+            {},
+            { route: "through_order", totalAfter: null, ...held("PAYMENT_ON_RUN_OR_TILL") },
+          ),
           { creditedBefore: 40 },
         )}
         body={BODY}
@@ -685,10 +702,12 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
       />,
     );
     expect(screen.getByRole("alert")).toHaveTextContent("Earlier credit memos from this invoice");
-    expect(screen.getByRole("alert")).toHaveTextContent("more than one payment can cover");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This money is on a till or a driver's run",
+    );
   });
-  it("week one: a cut bigger than any payment offers the credit memo and names the cost", async () => {
-    hold({ wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy: "WHOLE_PAYMENT" });
+  it("the last line of a paid sale offers the credit memo and names the cost", async () => {
+    hold({ wouldRefuse: "ORDER_EDIT_EMPTIES_INVOICE" });
     expect(screen.getByRole("alert")).toHaveTextContent(
       "This is more than one payment can cover. Give a credit memo instead. Profit will still count the cost of these goods.",
     );

@@ -147,6 +147,8 @@ function refusalOf(
 export const CHANGE_CUSTOMER_SHEET_CLASS =
   "max-md:fixed max-md:inset-0 max-md:top-0 max-md:h-[100dvh] max-md:max-h-none max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:data-[state=open]:slide-in-from-left-0 max-md:data-[state=open]:slide-in-from-top-0 max-md:data-[state=closed]:slide-out-to-left-0 max-md:data-[state=closed]:slide-out-to-top-0";
 
+const USE_VOID_SALE = "Use Void sale, then make a new invoice for the right customer.";
+
 const STEP_LABEL: Record<InvoiceCustomerMoveNextStep, string> = {
   REVERT_TO_DRAFT: "Revert to draft",
   OPEN_ORDER: "Open the order",
@@ -156,6 +158,7 @@ const STEP_LABEL: Record<InvoiceCustomerMoveNextStep, string> = {
 };
 
 export function ChangeCustomerDialog({
+  plainVoid = true,
   open,
   onClose: onCloseProp,
   invoice,
@@ -172,7 +175,14 @@ export function ChangeCustomerDialog({
   onClose: () => void;
   invoice: Pick<
     Invoice,
-    "id" | "status" | "updatedAt" | "orderId" | "customer" | "payments" | "sentAt"
+    | "id"
+    | "status"
+    | "updatedAt"
+    | "orderId"
+    | "customer"
+    | "payments"
+    | "sentAt"
+    | "voidSaleOffered"
   >;
   /** W-1909 PR-3: a tenant admin may move a SENT, unpaid invoice in one step (the server decides; this only shows the picker). */
   canMoveSent?: boolean;
@@ -180,6 +190,8 @@ export function ChangeCustomerDialog({
   routed?: boolean;
   /** W-1913: opens the Give credit form for this invoice; absent where the tenant cannot issue credit memos. */
   onGiveCredit?: () => void;
+  /** W-2588: false where the page offers no plain void, so no "Void this invoice" button either. */
+  plainVoid?: boolean;
   /** "order": opened from the order page, so a refusal never links back to the page the user is on. */
   from?: "order";
   /** REVERT_TO_DRAFT and VOID_INVOICE hand back to the page, which owns those flows. */
@@ -247,6 +259,8 @@ export function ChangeCustomerDialog({
   const paidByCheck = livePaid.some((p) => p.method === "CHECK" && p.checkStatus !== "CLEARED"); // a bounce can only come from a check not yet cleared
   const oldName = invoice.customer?.businessName ?? "the old customer";
   const held = heldPayments(invoice.payments);
+  const sentenceFor = (r: Refusal) =>
+    !plainVoid && r.nextStep === "VOID_INVOICE" ? USE_VOID_SALE : r.message;
 
   const debounced = useDebounce(term, 300);
   React.useEffect(() => {
@@ -494,7 +508,7 @@ export function ChangeCustomerDialog({
               role="alert"
               className="space-y-2 rounded-lg border border-danger/40 bg-danger/5 p-3"
             >
-              <p>{refusal.message}</p>
+              <p>{sentenceFor(refusal)}</p>
               {refusal.nextStep === "OPEN_ORDER" && invoice.orderId ? (
                 <a
                   className="inline-flex items-center text-brand-600 underline"
@@ -525,6 +539,9 @@ export function ChangeCustomerDialog({
             const walkIn = invoice.orderId != null && invoice.customer?.isWalkIn === true;
             if (invoice.status === "PAID" && walkIn && held !== "none" && held !== "credit")
               return <p>{INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY.message}</p>;
+            // no plain void here means the page offers Void sale: never send them to void the invoice
+            if (!plainVoid && (invoice.status === "PARTIAL" || held === "credit"))
+              return <p>{USE_VOID_SALE}</p>;
             if (held === "uncleared" && invoice.status !== "PAID")
               return <p>{INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message}</p>;
             if (held === "external" && sent)
@@ -537,7 +554,7 @@ export function ChangeCustomerDialog({
                 <>
                   <p>
                     {!onReopen
-                      ? "This invoice is paid, so its customer can't change. Use Void sale, then make a new invoice for the right customer."
+                      ? `This invoice is paid, so its customer can't change.${invoice.voidSaleOffered === true ? ` ${USE_VOID_SALE}` : ""}`
                       : invoice.orderId
                         ? INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY.message
                         : INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY.message}
@@ -561,9 +578,11 @@ export function ChangeCustomerDialog({
             return (
               <>
                 <p>{INVOICE_CUSTOMER_MOVE_PAID_NOTICE}</p>
-                <Button variant="secondary" size="sm" onClick={() => step("VOID_INVOICE")}>
-                  {STEP_LABEL.VOID_INVOICE}
-                </Button>
+                {plainVoid && (
+                  <Button variant="secondary" size="sm" onClick={() => step("VOID_INVOICE")}>
+                    {STEP_LABEL.VOID_INVOICE}
+                  </Button>
+                )}
               </>
             );
           })()}
@@ -702,7 +721,7 @@ export function ChangeCustomerDialog({
               <p>
                 {refusal.nextStep === "CREDIT_MEMO" && !onGiveCredit
                   ? `The invoice stays with ${oldName}${paidBy === "OLD_CUSTOMER" ? ", who paid it" : ""}.`
-                  : refusal.message}
+                  : sentenceFor(refusal)}
               </p>
               {refusal.openInvoice ? (
                 <a
@@ -736,7 +755,8 @@ export function ChangeCustomerDialog({
                     {`${STEP_LABEL.CREDIT_MEMO} to ${oldName}`}
                   </Button>
                 ) : null
-              ) : refusal.nextStep === "VOID_INVOICE" || refusal.nextStep === "REVERT_TO_DRAFT" ? (
+              ) : (refusal.nextStep === "VOID_INVOICE" && plainVoid) ||
+                refusal.nextStep === "REVERT_TO_DRAFT" ? (
                 <Button
                   variant="secondary"
                   size="sm"
@@ -769,6 +789,7 @@ export function ChangeCustomerAction({
   invoice: Pick<
     Invoice,
     | "id"
+    | "voidSaleOffered"
     | "status"
     | "updatedAt"
     | "orderId"
@@ -781,7 +802,8 @@ export function ChangeCustomerAction({
   readOnly: boolean;
   /** `after(true)` once the page reverted the invoice, `after(false)` when it was cancelled or refused. */
   onRevert: (after?: (reverted: boolean) => void) => void;
-  onVoid: () => void;
+  /** Absent = the page offers no plain void (W-2588). */
+  onVoid?: () => void;
   /** W-1909: the page's unvoid call, for "Unvoid now" after a void invoice moved. */
   onUnvoid?: (v: IdWithAck) => Promise<unknown>;
   onReopen?: () => void;
@@ -831,8 +853,9 @@ export function ChangeCustomerAction({
           invoice={invoice}
           onNextStep={(s) => {
             if (s === "REVERT_TO_DRAFT") onRevert((reverted) => setReopen(reverted));
-            else onVoid();
+            else onVoid?.();
           }}
+          plainVoid={!!onVoid}
           onUnvoid={onUnvoid}
           onReopen={onReopen}
           canMoveSent={canMoveSent}

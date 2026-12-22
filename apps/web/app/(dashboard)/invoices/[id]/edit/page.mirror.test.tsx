@@ -14,6 +14,7 @@ const toast = jest.fn();
 const push = jest.fn();
 const replace = jest.fn();
 const voidMutate = jest.fn();
+let mockOrder: Record<string, unknown> | undefined;
 
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "inv-1" }),
@@ -28,6 +29,10 @@ jest.mock("@/lib/api/invoices", () => ({
   useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false, refetch }),
   useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
   useVoidInvoice: () => ({ mutate: voidMutate, isPending: false }),
+}));
+jest.mock("@/lib/api/orders", () => ({
+  ...jest.requireActual("@/lib/api/orders"),
+  useOrder: (id: string) => ({ data: id ? mockOrder : undefined }),
 }));
 jest.mock("@/lib/api/invoice-issued-edit", () => ({
   useInvoiceEditPreview: () => ({ mutate: previewMutate, isPending: mockChecking }),
@@ -127,6 +132,7 @@ beforeEach(() => {
   [updateMutate, previewMutate, toast, push, replace].forEach((m) => m.mockReset());
   mockInvoice = invoice();
   mockChecking = false;
+  mockOrder = { id: "o1", orderCreditNotes: [] };
 });
 
 describe("pending mirror: lines editable", () => {
@@ -173,6 +179,19 @@ describe("pending mirror: lines editable", () => {
       expect.objectContaining({ title: "Saved. The order changed too." }),
     );
     await waitFor(() => expect(push).toHaveBeenCalledWith("/invoices/inv-1"));
+  });
+
+  // a picked memo settles after the save, so the dry run's balance is not what will be due
+  it.each([
+    ["no picked credit memo", [], 1],
+    ["a picked credit memo", [{ id: "ocn-1", creditNoteId: "cn-1" }], 0],
+  ])("%s: the review's balance row", async (_name, orderCreditNotes, rows) => {
+    mockOrder = { id: "o1", orderCreditNotes };
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(preview()));
+    renderWithProviders(<EditInvoicePage />);
+    await setQty("4");
+    await press("Save changes");
+    expect(screen.queryAllByText("New balance")).toHaveLength(rows);
   });
 
   it("says when the order goes back to Pending", async () => {

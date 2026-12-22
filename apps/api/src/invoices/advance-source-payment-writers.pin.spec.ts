@@ -37,7 +37,7 @@ export const SOURCE_PAYMENT_WRITERS: readonly { id: string; calls: number; reaso
     id: "invoices/excess-to-credit.ts#moveInvoiceExcessToCreditInTx",
     calls: 1,
     reason:
-      "W-1900: an order cut's excess of a PAID row, linked to that row (the same meaning as the group's own excess: it matches at row plus advance)",
+      "W-1900, W-2591: an order cut's excess of a PAID row, one advance per row lowered, linked to that row (the same meaning as the group's own excess: it matches at row plus advance)",
   },
 ];
 

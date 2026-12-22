@@ -6,6 +6,8 @@ import { useParams, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Search, Loader2 } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
+import { creditMovedWords } from "@/lib/credit-moved-words";
+import { useOrder } from "@/lib/api/orders";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
@@ -695,6 +697,9 @@ export default function EditInvoicePage() {
   // Its lines read and lock as a sent sale's do (unit lines count their unit).
   const orderLines = saleEdit || mirror;
   const orderNo = invoice?.order?.orderNumber ?? "";
+  // A credit memo picked on the order settles after the save: the dry run's balance can't count it.
+  const { data: order } = useOrder(mirror ? (invoice?.orderId ?? "") : "");
+  const hideBalance = mirror && !(order && !order.orderCreditNotes?.length);
   // A pickup order is handed over, never delivered (SA-1066 M3).
   const untilMoment = `until the order is ${invoice?.order?.fulfillPath === "PICKUP" ? "handed over" : "delivered"}`;
 
@@ -1238,6 +1243,7 @@ export default function EditInvoicePage() {
             status && status !== invoice?.status
               ? `Saved. The invoice is now ${status.toLowerCase().replace("partial", "part paid")}.`
               : "Saved.",
+            creditMovedWords(saved?.invoicesRestated ?? []),
             stockWords(stockRows.current, soldLines),
           ];
           toast({
@@ -1496,6 +1502,7 @@ export default function EditInvoicePage() {
         orderNumber={mirror ? orderNo : undefined}
         soldAs={soldLines}
         onStock={(rows) => (stockRows.current = rows)}
+        hideBalance={hideBalance}
         saving={updateInvoice.isPending || !!checking}
         initialReason={reviewReason.current}
         onReason={(v) => (reviewReason.current = v)}

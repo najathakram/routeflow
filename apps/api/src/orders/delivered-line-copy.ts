@@ -132,8 +132,6 @@ export function fill(
  * `invoices/excess-to-credit.spec.ts` (L-072); web imports the shared table.
  */
 export const EXCESS_HOLD_SENTENCES = {
-  ALREADY_OVERPAID:
-    "This invoice is already paid more than it costs. Record a refund or credit memo for the difference, then make this change.",
   CREDIT_ON_ORDER:
     "A credit memo or return already stands on this order. Void it, or record a return for the rest, then make this change.",
   WALK_IN: "Walk-in customers cannot hold credit. Record a refund for the difference instead.",
@@ -141,6 +139,4 @@ export const EXCESS_HOLD_SENTENCES = {
     "This invoice was paid in cash or by check on a delivery run or at the till. Record a return instead of cutting the order.",
   UNCONFIRMED:
     "This invoice is paid by a check that has not cleared. Mark the check cleared, then make this change.",
-  WHOLE_PAYMENT:
-    "The cut is larger than any one payment on this invoice. Void the payment, then make this change.",
 } as const;

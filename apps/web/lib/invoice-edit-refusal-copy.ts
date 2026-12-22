@@ -104,10 +104,6 @@ const LAST_LINE_PAID = `This is the invoice's last line. Give a credit memo inst
 
 /** One entry per hold: a new `ExcessHold` breaks the build here. Where it says nothing of its own, the shared sentence. */
 export const HOLD_REFUSALS: Record<ExcessHold, ReviewRefusal> = {
-  ALREADY_OVERPAID: {
-    sentence: `This invoice is already paid more than it costs. Give a credit memo for the difference instead. ${PROFIT}`,
-    door: "memo",
-  },
   CREDIT_ON_ORDER: {
     sentence: "This sale already has credit on it.",
     door: "memo",
@@ -122,7 +118,6 @@ export const HOLD_REFUSALS: Record<ExcessHold, ReviewRefusal> = {
     door: "memo",
   },
   UNCONFIRMED: { sentence: EXCESS_HOLD_SENTENCES.UNCONFIRMED, door: "invoice" },
-  WHOLE_PAYMENT: { sentence: MONEY_WEEK_ONE, door: "memo" },
 };
 
 /** Every other block reason's way on is the invoice itself. */
@@ -207,8 +202,6 @@ export function reviewRefusal(
     exposure?: number;
     /** A walk-in can't hold credit: the server refuses every memo, so none is offered. */
     walkIn?: boolean;
-    /** Applied credit or advance on the invoice: that hold is not an earlier memo's. */
-    nonCash?: number;
     /** `ORDER_EDIT_BELOW_CREDIT`'s own fields; `creditNoteId` is null with no memo line: a return, or a products memo. */
     by?: string;
     productName?: string;
@@ -217,10 +210,7 @@ export function reviewRefusal(
     creditedBefore?: number;
   } = {},
 ): ReviewRefusal {
-  const out =
-    extra.heldBy === "CREDIT_ON_ORDER" && (extra.nonCash ?? 0) > 0
-      ? HOLD_REFUSALS.WHOLE_PAYMENT
-      : refusalFor(code, extra);
+  const out = refusalFor(code, extra);
   if (!extra.walkIn || out.door !== "memo") return out;
   // Voiding the payment frees only a hold the money makes; any other refusal is still there afterwards.
   const block = code === API_ERROR_CODES.INVOICE_EDIT_REFUSED ? extra.reason : code;

@@ -29,6 +29,7 @@ import {
   type ReceiptTender,
 } from "@routeflow/types";
 import { roundMoney } from "@routeflow/pricing";
+import { MovedToCredit } from "@/components/MovedToCredit";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 
 const BANK_DATE_HELP =
@@ -59,6 +60,7 @@ function ReceiptLine({ status, amount }: { status: PaymentStatus; amount: number
       >
         {fmt(amount)}
       </span>
+      <MovedToCredit payment={{ amount, status }} />
     </span>
   );
 }
@@ -390,7 +392,10 @@ export default function PaymentDetailPage() {
               ) : (
                 <div className="flex justify-between py-1.5 text-[13.5px] text-navy/70">
                   <span>Amount received</span>
-                  <span className="money text-navy">{fmt(payment.amount)}</span>
+                  <span className="flex items-center gap-2">
+                    <MovedToCredit payment={payment} />
+                    <span className="money text-navy">{fmt(payment.amount)}</span>
+                  </span>
                 </div>
               )}
               {hasBankCharges && (

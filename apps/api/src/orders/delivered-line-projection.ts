@@ -1,5 +1,4 @@
 import { HttpException } from "@nestjs/common";
-import { BLOCKING_PAYMENT, CASH_METHOD_FILTER } from "@routeflow/pricing";
 import { creditByLineOf } from "../invoices/invoice-edit-policy";
 import type { DeliveredModeInput } from "./delivered-line-facts";
 import { entryChangesQuantity, type DeliveredLockEntry } from "./delivered-line-lock";
@@ -62,9 +61,9 @@ export async function projectedHeldForCut(
 }
 
 /**
- * True while any credit stands on the order: a live note, a return item citing an invoice line, an uncited note (the one
- * reader, `creditByLineOf`, L-368), or an applied CREDIT_NOTE / ADVANCE payment row. A cut under credit is B1626's and
- * keeps today's refusal (owner box 4).
+ * True while any credit stands on the order's lines: a live note, a return item citing an invoice line, or an uncited note
+ * (the one reader, `creditByLineOf`, L-368). A cut under credit is B1626's and keeps today's refusal (owner box 4). Credit
+ * APPLIED to an invoice as payment does not count (W-2591): the cut gives it back (`invoices/restated-money.ts`).
  */
 export async function creditStands(db: any, orderId: string): Promise<boolean> {
   const invoices: Array<{ id: string; items: Array<{ id: string }> }> = await db.invoice.findMany({
@@ -80,16 +79,7 @@ export async function creditStands(db: any, orderId: string): Promise<boolean> {
     );
     if (c.uncitedCredit || Object.keys(c.creditByLine ?? {}).length > 0) return true;
   }
-  if (invoices.length === 0) return false;
-  const applied = await db.invoicePayment.findFirst({
-    where: {
-      invoiceId: { in: invoices.map((i) => i.id) },
-      ...BLOCKING_PAYMENT,
-      NOT: { method: CASH_METHOD_FILTER },
-    },
-    select: { id: true },
-  });
-  return applied != null;
+  return false;
 }
 
 /** The a2 re-check: do the WRITTEN rows still satisfy the pass the decider gave? */
