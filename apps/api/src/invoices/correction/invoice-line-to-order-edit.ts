@@ -85,7 +85,8 @@ type SaleLine = {
   notes?: string | null;
 };
 type EditItem = NonNullable<UpdateInvoiceDto["items"]>[number];
-type Entry = Partial<UpdateOrderItemsDto["items"][number]> & Record<string, unknown>;
+type OrderEntry = Omit<Partial<UpdateOrderItemsDto["items"][number]>, "notes">;
+type Entry = OrderEntry & { notes?: string | null } & Record<string, unknown>;
 
 const lineRefused = (message: string) => new BadRequestException(message);
 
@@ -174,8 +175,10 @@ function removed(line: SaleLine, answers: ReadonlyMap<string, ShippedLineAnswer>
   const entry: Entry = { id: line.id, action: "CANCEL" };
   if (isShippedLine(line)) {
     const answer = answers.get(line.id);
-    if (answer === "KEPT") entry.billOnly = true;
-    else if (answer === "CAME_BACK") {
+    // W-2581: a kept unit line is named, or the unit writer refuses the take-off (UNIT_AWARE_LINE)
+    if (answer === "KEPT")
+      return { ...entry, billOnly: true, unitLabel: line.unitLabel ?? undefined };
+    if (answer === "CAME_BACK") {
       if (num(line.deliveredQty) > num(line.qty) + EPS)
         return { id: line.id, qty: 0, unitLabel: line.unitLabel, correctDelivered: true };
       entry.deliveredTo = 0;
