@@ -547,7 +547,9 @@ export function useUpdateInvoice() {
   return useMutation<
     Invoice,
     Error,
-    { id: string } & Partial<Omit<CreateInvoiceDto, "items">> & {
+    { id: string } & Partial<Omit<CreateInvoiceDto, "items" | "dueDate">> & {
+        /** null clears the due date of a sent sale. */
+        dueDate?: string | null;
         items?: UpdateInvoiceItem[];
         /** H4: the invoice's `updatedAt` when the editor opened it; behind the server's it is 409 INVOICE_STALE. */
         expectedUpdatedAt?: string;
