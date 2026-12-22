@@ -414,6 +414,33 @@ describe("U: the picker", () => {
     expect(posted()[0]).toMatchObject({ unitLabel: "Case", qty: 1 });
   });
 
+  it("W-2719: no Total by product while a line waits for its unit; it shows once resolved", async () => {
+    mockLadderFail = true;
+    const { user } = await open("sale");
+    const input = screen.getByPlaceholderText(/scan barcode, or type product name/i);
+    for (const [id, name] of [
+      ["p-24", "Soda"],
+      ["p-3", "Gum"],
+    ]) {
+      mockBarcodeProduct = {
+        ...BOXED,
+        id,
+        name,
+        variantName: name,
+        parentProductId: "fam",
+        parent: { name: "Acme Pod" },
+      };
+      await user.type(input, "CODE{Enter}");
+      await screen.findByDisplayValue(`Acme Pod - ${name}`);
+    }
+    const block = () => screen.queryByRole("region", { name: "Total by product" });
+    expect((await screen.findAllByText(/Couldn't load the selling units/)).length).toBe(2);
+    expect(block()).toBeNull();
+    mockLadderFail = false;
+    for (const retry of screen.getAllByRole("button", { name: /retry/i })) await user.click(retry);
+    await waitFor(() => expect(block()).not.toBeNull());
+  });
+
   it("U6: Save while units are still loading is blocked with the copy and sends nothing", async () => {
     mockLadder = [level({ isDefaultSelling: true })];
     let release!: () => void;
