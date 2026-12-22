@@ -1300,7 +1300,9 @@ export default function EditInvoicePage() {
           // W-1884: the server said less is left to credit than the review showed; ask the same preview again on the same body.
           // A failure rejects: the review says so itself, and no save toast shows, as nothing was saved.
           const dto = review.dto;
-          setReview({ dto, preview: await recheckPreview.mutateAsync(dto) });
+          const preview = await recheckPreview.mutateAsync(dto);
+          // "Back to editing" may have closed the review meanwhile; a late answer must not reopen it.
+          setReview((r) => (r?.dto === dto ? { dto, preview } : r));
         }}
         onSave={(reason, shippedLines) => {
           setNotice("");

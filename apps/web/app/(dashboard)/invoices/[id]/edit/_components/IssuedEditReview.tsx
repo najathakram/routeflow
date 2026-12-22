@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   type InvoiceEditPreview,
@@ -131,6 +131,16 @@ export function IssuedEditReview({
     );
   };
   const statusRef = useRef<HTMLParagraphElement>(null);
+  // W-2583: the memo button goes with the form, so focus lands on the check's status line.
+  const focusCheck = useRef(false);
+  const memoClosed = () => {
+    focusCheck.current = true;
+    askAgain();
+  };
+  useEffect(() => {
+    if (focusCheck.current) statusRef.current?.focus();
+    focusCheck.current = false;
+  }, [recheck]);
   // An invoice-led sale edit: the server priced the answers; show their own figures, as given.
   const sale = serverPreview.saleEdit;
   const cuts = sale?.shippedCuts ?? [];
@@ -309,7 +319,7 @@ export function IssuedEditReview({
           invoiceId={body.id}
           memo={memo}
           earlier={serverPreview.creditedBefore}
-          onMemoClosed={askAgain}
+          onMemoClosed={memoClosed}
           checking={!!recheck}
         />
       )}
@@ -320,21 +330,19 @@ export function IssuedEditReview({
           invoiceId={body.id}
           memo={memo}
           earlier={serverPreview.creditedBefore}
-          onMemoClosed={askAgain}
+          onMemoClosed={memoClosed}
           checking={!!recheck}
         />
       )}
-      {sale && (
-        // Kept mounted so a screen reader hears the words arrive; Try again moves focus here.
-        <p
-          ref={statusRef}
-          tabIndex={-1}
-          role="status"
-          className={answers.checking ? "text-sm text-navy" : "sr-only"}
-        >
-          {answers.checking ? "Checking what changes…" : ""}
-        </p>
-      )}
+      {/* Kept mounted so a screen reader hears the words arrive; Try again moves focus here. */}
+      <p
+        ref={statusRef}
+        tabIndex={-1}
+        role="status"
+        className={answers.checking || recheck === "checking" ? "text-sm text-navy" : "sr-only"}
+      >
+        {answers.checking || recheck === "checking" ? "Checking what changes…" : ""}
+      </p>
       {checkFailed && (
         <div role="alert" className="flex flex-col items-start gap-1">
           <p className="text-sm text-navy">We couldn&apos;t check this just now.</p>

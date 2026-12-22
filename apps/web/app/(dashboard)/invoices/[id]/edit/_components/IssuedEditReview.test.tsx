@@ -628,6 +628,44 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
     expect(screen.queryByText("We couldn't check this just now.")).toBeNull();
     expect(screen.getByRole("button", { name: "Give credit memo" })).toBeInTheDocument();
   });
+  it("W-2583: after the form closes the status line says it is checking, and holds focus", async () => {
+    renderWithProviders(
+      <IssuedEditReview
+        preview={salePreview(saleEdit({}, { route: "through_order", ...held("WHOLE_PAYMENT") }))}
+        body={BODY}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        creditMemo={MEMO}
+        onRerunPreview={() => new Promise<void>(() => undefined)}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Give credit memo" }));
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Checking what changes…");
+    await act(async () => new Promise((done) => setTimeout(done, 20)));
+    expect(status).toHaveFocus();
+  });
+  it("W-2583: an earlier memo still says why this change is refused", () => {
+    renderWithProviders(
+      <IssuedEditReview
+        preview={salePreview(
+          saleEdit({}, { route: "through_order", totalAfter: null, ...held("WHOLE_PAYMENT") }),
+          { creditedBefore: 40 },
+        )}
+        body={BODY}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        creditMemo={MEMO}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Earlier credit memos from this invoice");
+    expect(screen.getByRole("alert")).toHaveTextContent("more than one payment can cover");
+  });
   it("week one: a cut bigger than any payment offers the credit memo and names the cost", async () => {
     hold({ wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy: "WHOLE_PAYMENT" });
     expect(screen.getByRole("alert")).toHaveTextContent(
