@@ -38,6 +38,7 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
       const p = h.prisma;
       for (const model of [
         p.auditLog,
+        p.return,
         p.stockMovement,
         p.invoiceItem,
         p.invoice,
@@ -158,6 +159,7 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
     });
     return {
       tenantId,
+      customerId: customer.id,
       invoiceId: invoice.id,
       orderId,
       state,
@@ -186,6 +188,43 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
     expect(await answer(s.voidIt())).toEqual(expected);
     expect(await answer(s.voidIt())).toEqual(expected);
     expect(await s.state()).toEqual(untouched);
+  });
+
+  // Ruling 08:01Z: the plain void is closed only where Void sale is open.
+  it("on two invoices: Void sale does not take it, so the plain void answers as before", async () => {
+    const s = await seed();
+    await h.prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        orderId: s.orderId,
+        invoiceNumber: `INV-W2620-${RUN}-${seq}-2`,
+        status: "SENT",
+        subtotal: 0,
+        total: 0,
+      },
+    });
+    expect(await answer(s.voidIt())).toBeNull();
+    expect((await s.state()).status).toBe("VOID");
+  });
+
+  it("a cash refund on the order: the plain void answers as before (the cash refund refusal)", async () => {
+    const s = await seed();
+    await h.prisma.return.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        orderId: s.orderId,
+        returnNumber: `RET-W2620-${RUN}-${seq}`,
+        kind: "STANDARD",
+        status: "REFUNDED",
+        refundMethod: "EXTERNAL_REFUND",
+        refundedAt: new Date(),
+        reason: "DAMAGED",
+      },
+    });
+    expect(await answer(s.voidIt())).toMatchObject({ code: "INVOICE_HAS_CASH_REFUND" });
+    expect((await s.state()).status).toBe("SENT");
   });
 
   it("an unreadable switch says try again, and writes nothing", async () => {
