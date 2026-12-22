@@ -2006,7 +2006,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
         items: await linesOf(s, { [s.pA.id]: { qty: 12 } }),
         expectedUpdatedAt: await tokenOf(s.invoice.id),
       });
-    await raise(); // M0's base: 409 LINE_ALREADY_DELIVERED, every delivered line locked
+    await raise(); // saved on the base too (a locked line accepts a raise); the pins are stock and the memo
     expect(await onHand(s.pA.id)).toBe(90);
     expect(await invoiceQtyOf(s, s.pA.id)).toBe(12);
     expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(60);
