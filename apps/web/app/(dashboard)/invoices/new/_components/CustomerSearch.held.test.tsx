@@ -1,5 +1,6 @@
 import * as React from "react";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { renderWithProviders } from "@/test-utils/render";
 import { CustomerSearch } from "./CustomerSearch";
 
 /**
@@ -25,11 +26,12 @@ jest.mock("@/lib/api/customers", () => ({
 }));
 jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => [] }));
 jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
   useAuth: () => ({ user: { role: mockRole } }),
 }));
 
 function search(term: string) {
-  render(<CustomerSearch value={null} onSelect={jest.fn()} />);
+  renderWithProviders(<CustomerSearch value={null} onSelect={jest.fn()} />);
   fireEvent.change(screen.getByPlaceholderText(/search customers/i), { target: { value: term } });
   act(() => {
     jest.advanceTimersByTime(200);

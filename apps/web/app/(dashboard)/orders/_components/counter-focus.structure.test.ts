@@ -146,7 +146,7 @@ const doorCalls = (src: string): string[][] => {
   return calls;
 };
 
-describe("the new-customer door's focus return is the counter's alone (SA-1066 F21)", () => {
+describe("who asks the new-customer door to return focus (SA-1066 F21)", () => {
   const callers = () =>
     webSources()
       .filter((f) => path.basename(f) !== "useNewCustomerDoor.tsx")
@@ -169,8 +169,16 @@ describe("the new-customer door's focus return is the counter's alone (SA-1066 F
     expect(counter.calls[0][2].replace(/\s+/g, "")).toBe("()=>customerFindRef.current");
   });
 
+  it("W-2586: the invoice customer search, which sits in no dialog, passes its search box", () => {
+    const invoice = callers().find((c) => c.file === "CustomerSearch.tsx")!;
+    expect(invoice.calls).toHaveLength(1);
+    expect(invoice.calls[0]).toHaveLength(3);
+    expect(invoice.calls[0][2].replace(/\s+/g, "")).toBe("()=>inputRef.current");
+  });
+
   it("every other caller (the order builder included) passes none, so its focus is left to its own dialog", () => {
-    const others = callers().filter((c) => c.file !== "CounterSaleScreen.tsx");
+    const own = ["CounterSaleScreen.tsx", "CustomerSearch.tsx"];
+    const others = callers().filter((c) => !own.includes(c.file));
     expect(others.length).toBeGreaterThan(0);
     for (const o of others) for (const args of o.calls) expect(args.length).toBeLessThan(3);
   });

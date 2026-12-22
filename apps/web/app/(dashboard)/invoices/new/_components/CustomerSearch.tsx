@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { QueryClientContext } from "@tanstack/react-query";
+import { flushSync } from "react-dom";
 import { Search, Trash2 } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { type Customer } from "@/lib/api/customers";
@@ -18,7 +18,13 @@ import { useListboxNav } from "@/lib/use-listbox-nav";
 // The New sale / New invoice customer search (moved out of page.tsx unchanged, W-1870 PR-0 prefactor).
 
 /** Offered to who may create a customer: the rule `HeldCustomerRow` uses for Activate. */
-function AddCustomer({ name, onAdd }: { name: string; onAdd: (name: string) => void }) {
+function AddCustomer({
+  name,
+  onAdd,
+}: {
+  name: string;
+  onAdd: (name: string, opener: HTMLElement) => void;
+}) {
   const { user } = useAuth();
   const denied = useDeniedGroups();
   if (denied.includes("CUSTOMERS") || !seesStaffControls(user?.role)) return null;
@@ -27,9 +33,9 @@ function AddCustomer({ name, onAdd }: { name: string; onAdd: (name: string) => v
       <WriteButton
         type="button"
         variant="secondary"
-        className="min-h-[44px] w-full"
+        className="h-auto min-h-[44px] w-full whitespace-normal break-words py-2"
         title={addNewCustomerLabel(name).title}
-        onClick={() => onAdd(name)}
+        onClick={(e) => onAdd(name, e.currentTarget)}
       >
         {addNewCustomerLabel(name).label}
       </WriteButton>
@@ -71,21 +77,25 @@ export function CustomerSearch({
     setQuery("");
   };
 
-  // W-2586: New order's own add-customer window. An invoice needs no address, so the hook's default stands.
-  const door = useNewCustomerDoor<Customer>(pick);
+  // W-2586: New order's own add-customer window. An invoice needs no address. No dialog surrounds this search, so a
+  // dismissed window hands focus back itself. A save picks synchronously: the window must be gone before the page's
+  // next-frame move to the first line, which gives way to anything still holding focus.
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const door = useNewCustomerDoor<Customer>(
+    (c) => flushSync(() => pick(c)),
+    false,
+    () => inputRef.current,
+  );
   const doorOpen = React.useRef(false);
   doorOpen.current = door.modal !== null;
-  // Without a query client (a unit render) no permission can be read, so no Add.
-  const hasClient = !!React.useContext(QueryClientContext);
   const typed = query.trim();
   const offerAdd =
-    hasClient &&
     scope !== "all" &&
     typed !== "" &&
     query === debouncedQuery &&
     data !== undefined &&
     !pending &&
-    !heldMatches;
+    !heldMatches?.exactName;
 
   // ArrowDown / ArrowUp move the highlight, Enter picks it, Escape closes (W-1870 V7; the shared hook).
   const nav = useListboxNav({
@@ -137,6 +147,7 @@ export function CustomerSearch({
       <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy/30" />
         <input
+          ref={inputRef}
           type="text"
           placeholder="Search customers…"
           data-skip-target
@@ -164,11 +175,15 @@ export function CustomerSearch({
             <HeldCustomerRow held={heldMatches} />
           ) : null}
           {customers.length === 0 ? (
-            pending ? null : heldMatches ? (
-              <HeldCustomerRow held={heldMatches} />
-            ) : (
+            pending ? null : (
               <>
-                <p className="px-3 py-2 text-sm text-navy/70">{noCustomersText(debouncedQuery)}</p>
+                {heldMatches ? (
+                  <HeldCustomerRow held={heldMatches} />
+                ) : (
+                  <p role="status" className="px-3 py-2 text-sm text-navy/70">
+                    {noCustomersText(debouncedQuery)}
+                  </p>
+                )}
                 {offerAdd && <AddCustomer name={typed} onAdd={door.open} />}
               </>
             )
