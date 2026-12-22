@@ -17,6 +17,7 @@ const post = jest.fn();
 const mockRouterPush = jest.fn();
 const mockRouterReplace = jest.fn();
 let mockInvoice: Record<string, unknown>;
+let mockRole = "OPERATOR";
 
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
@@ -27,7 +28,7 @@ jest.mock("@/lib/auth-context", () => ({
   useAuth: () => ({
     isAuthenticated: true,
     isLoading: false,
-    user: { id: "u1", role: "OPERATOR", firstName: "Ada", lastName: "Op", email: "a@example.com" },
+    user: { id: "u1", role: mockRole, firstName: "Ada", lastName: "Op", email: "a@example.com" },
     logout: jest.fn(),
   }),
 }));
@@ -122,7 +123,10 @@ const mount = () =>
   });
 
 describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1659, lens-0845)", () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockRole = "OPERATOR";
+  });
 
   it("(i) Send by email: exactly the page's toast; the app-wide one stays quiet; nothing says 'open the invoice'", async () => {
     mockInvoice = draft("ap@acme.test");
@@ -201,4 +205,59 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
     expect(mockToast).not.toHaveBeenCalled();
     expect(allToastText()).not.toContain("RAW SERVER TEXT");
   });
+
+  const clickSend = async () => {
+    mount();
+    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+  };
+  const rejectSend = (code: string) =>
+    post.mockRejectedValue(
+      refusal(400, { code, message: "The invoice couldn't be emailed (smtp-fake-535)." }),
+    );
+
+  it.each([
+    ["OPERATOR", "Ask an account admin to set up email.", []],
+    ["TENANT_ADMIN", "Opening Email settings so you can configure it…", [["/settings?tab=email"]]],
+  ])(
+    "(vii) W-2549: EMAIL_NOT_CONFIGURED as %s is one toast, the page's",
+    async (role, description, pushes) => {
+      mockRole = role;
+      mockInvoice = draft("ap@acme.test");
+      rejectSend(API_ERROR_CODES.EMAIL_NOT_CONFIGURED);
+      await clickSend();
+
+      await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+      expect(mockToast).toHaveBeenCalledWith(
+        expect.objectContaining({ title: "Email isn't set up yet", description }),
+      );
+      expect(mockGlobalToast).not.toHaveBeenCalled();
+      expect(mockRouterPush.mock.calls).toEqual(pushes);
+    },
+  );
+
+  const ADMIN_WORDS =
+    "The email couldn't be sent. Check your email settings under Settings → Email, then try again. You can also print or download the invoice, then mark it as sent.";
+  const STAFF_WORDS =
+    "The email couldn't be sent. Ask an account admin to check the email settings. You can also print or download the invoice, then mark it as sent.";
+
+  it.each([
+    ["TENANT_ADMIN", "DRAFT", "Email failed — invoice not sent", ADMIN_WORDS],
+    ["OPERATOR", "DRAFT", "Email failed — invoice not sent", STAFF_WORDS],
+    ["TENANT_ADMIN", "SENT", "Email failed", ADMIN_WORDS],
+    ["OPERATOR", "SENT", "Email failed", STAFF_WORDS],
+  ])(
+    "(viii) W-2549: EMAIL_SEND_FAILED as %s on a %s invoice opens the modal only, no transport text",
+    async (role, status, title, words) => {
+      mockRole = role;
+      mockInvoice = { ...draft("ap@acme.test"), status };
+      rejectSend(API_ERROR_CODES.EMAIL_SEND_FAILED);
+      await clickSend();
+
+      const dialog = await screen.findByRole("dialog", { name: title });
+      expect(dialog).toHaveAccessibleDescription(words);
+      expect(document.body).not.toHaveTextContent("smtp-fake-535");
+      expect(mockToast).not.toHaveBeenCalled();
+      expect(mockGlobalToast).not.toHaveBeenCalled();
+    },
+  );
 });
