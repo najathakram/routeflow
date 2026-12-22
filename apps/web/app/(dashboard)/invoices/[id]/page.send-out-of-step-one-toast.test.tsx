@@ -187,8 +187,9 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
 
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
     expect(allToastText()).toContain(
-      "This was just emailed several times. Wait a few minutes, then send it again.",
+      "Too many email tries for this one just now. Wait 15 minutes, then send it again.",
     );
+    expect(mockToast).not.toHaveBeenCalled();
   });
 
   it("(vi) W-2529: an unhandled code is exactly one toast, never the raw server text", async () => {
@@ -200,5 +201,17 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
     expect(mockToast).not.toHaveBeenCalled();
     expect(allToastText()).not.toContain("RAW SERVER TEXT");
+  });
+
+  it("(vii) W-2529: an unhandled Mark as Sent error is exactly one toast, the app-wide one", async () => {
+    mockInvoice = draft(null);
+    post.mockRejectedValue(refusal(500, { message: "boom" }));
+    mount();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^send$/i }));
+    await user.click(await screen.findByRole("button", { name: /mark as sent/i }));
+
+    await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
+    expect(mockToast).not.toHaveBeenCalled();
   });
 });

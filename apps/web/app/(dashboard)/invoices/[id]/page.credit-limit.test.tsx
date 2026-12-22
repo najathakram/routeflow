@@ -20,6 +20,12 @@ const REFUSAL = {
 let mockInvoice: Record<string, unknown>;
 let mockRole = "TENANT_ADMIN";
 const mockPush = jest.fn();
+const mockToast = jest.fn();
+
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast: mockToast }),
+}));
 
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
@@ -129,6 +135,6 @@ describe("InvoiceDetailPage: a send refused for credit (C-2)", () => {
     await user.click(screen.getByRole("button", { name: /^send$/i }));
     await user.click(await screen.findByRole("button", { name: /mark as sent/i }));
     await expectCreditDialog();
-    expect(screen.queryByText(/^Failed$/)).not.toBeInTheDocument();
+    expect(mockToast).not.toHaveBeenCalled();
   });
 });
