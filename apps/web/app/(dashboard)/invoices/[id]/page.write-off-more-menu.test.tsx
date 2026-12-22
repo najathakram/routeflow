@@ -120,7 +120,7 @@ describe("invoices/[id]: Write off lives in the More menu (SA-1050 PR-A)", () =>
     mockStatus = "PAID";
     renderWithProviders(<InvoiceDetailPage />);
     await openMore();
-    await screen.findByRole("menuitem", { name: "Duplicate" });
+    await screen.findByRole("menuitem", { name: /void invoice/i });
     expect(screen.queryByRole("menuitem", { name: "Write off" })).not.toBeInTheDocument();
   });
 

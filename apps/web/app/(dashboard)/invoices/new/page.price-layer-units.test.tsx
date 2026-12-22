@@ -35,7 +35,10 @@ let mockLadderGate: Promise<void> | null = null;
 let mockLadderFail = false;
 let mockBarcodeProduct: Record<string, unknown> | undefined;
 let flagOn = true;
-jest.mock("@/lib/api/units-v2", () => ({ usePricesV2Enabled: () => flagOn }));
+jest.mock("@/lib/api/units-v2", () => ({
+  usePricesV2Enabled: () => flagOn,
+  usePricesV2Pending: () => false,
+}));
 let layerResponder: () => Promise<unknown> = () => Promise.resolve({ data: {} });
 const mockGet = jest.fn(async (url: string) => {
   if (url === "/customers/cust-1/price-layer") return layerResponder();
