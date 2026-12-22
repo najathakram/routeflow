@@ -71,11 +71,8 @@ async function assertMayEditBoth(
 ): Promise<void> {
   if (isAdminInTenant(actor, tenantId)) return;
   if (actor?.role === UserRole.OPERATOR) {
-    const denied = await operatorDeniedGroups(prisma as PrismaService, {
-      sub: actor.sub,
-      role: actor.role,
-      tenantId,
-    });
+    const { sub, role } = actor;
+    const denied = await operatorDeniedGroups(prisma as PrismaService, { sub, role, tenantId });
     if (!denied.includes("ORDERS") && !denied.includes("FINANCE")) return;
   }
   throw new ForbiddenException({
@@ -114,12 +111,11 @@ export async function assertMirrorTokens(
   inv: Record<string, any>,
   dto: UpdateInvoiceDto,
 ): Promise<void> {
-  const reload = (code: string, what: string) =>
-    new ConflictException({ code, message: `Reload this ${what}, then save again.` });
-  if (!dto.expectedUpdatedAt) throw reload(API_ERROR_CODES.INVOICE_STALE, "invoice");
+  const reload = (code: string) =>
+    new ConflictException({ code, message: "Reload this invoice, then save again." });
+  if (!dto.expectedUpdatedAt) throw reload(API_ERROR_CODES.INVOICE_STALE);
   assertInvoiceCurrent(inv, dto.expectedUpdatedAt);
-  if (dto.expectedOrderRevisionNumber == null)
-    throw reload(API_ERROR_CODES.ORDER_REVISION_STALE, "invoice");
+  if (dto.expectedOrderRevisionNumber == null) throw reload(API_ERROR_CODES.ORDER_REVISION_STALE);
   await assertRevisionCurrent(
     prisma.forTenant() as any,
     inv.orderId,
