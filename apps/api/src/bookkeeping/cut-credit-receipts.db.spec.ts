@@ -391,5 +391,16 @@ describeDb("W-1900: receipts and credit held after a cut on a paid invoice", () 
     expect((await oct()) - base).toBe(120);
     await edit(w.o.id, cutDto(w.li.id, 8)); // was 409 heldBy ALREADY_OVERPAID, October kept 120.00
     expect((await oct()) - base).toBe(80);
+    // the one payment gave all 40.00, as its own sourced credit; nothing over and nothing due
+    const inv = await raw.invoice.findFirstOrThrow({
+      where: { orderId: w.o.id },
+      include: { payments: true },
+    });
+    expect([Number(inv.total), inv.status]).toEqual([80, "PAID"]);
+    expect(inv.payments.map((p) => [p.status, Number(p.amount)])).toEqual([["PAID", 80]]);
+    const credit = await raw.advancePayment.findMany({
+      where: { sourcePaymentId: inv.payments[0].id },
+    });
+    expect(credit.map((c) => [Number(c.amount), Number(c.balance)])).toEqual([[40, 40]]);
   }, 60_000);
 });

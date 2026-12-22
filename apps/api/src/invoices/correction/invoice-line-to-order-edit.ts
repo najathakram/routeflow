@@ -6,7 +6,7 @@ import {
   Optional,
 } from "@nestjs/common"; // discount-source: exempt (maps an already-loaded invoice line to an order edit; reads no mode)
 import { roundMoney } from "@routeflow/pricing";
-import type { ShippedCut } from "@routeflow/types";
+import type { OrderEditInvoiceOutOfStep, ShippedCut } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
 import { mayEditIssuedInvoice } from "../issued-edit-permission";
@@ -322,13 +322,15 @@ export async function translateInvoiceEdit(
   const answers = new Map((dto.shippedLines ?? []).map((a) => [a.orderItemId, a.answer]));
   const items = toOrderEdit(stored, lines, dto.items!, answers);
   if (items.length === 0) return null; // nothing on the lines changed: today's answer
-  await editOrderOfSale(deps, orderId, items, actor, {
+  const edited: OrderEditInvoiceOutOfStep = await editOrderOfSale(deps, orderId, items, actor, {
     invoiceId: inv.id,
     expectedUpdatedAt: dto.expectedUpdatedAt!,
     reason: dto.revisionReason?.trim() || null,
     siblings: siblingTokens(live, inv.id), // IF-1S PR 8: every sibling is restated and token-checked
   });
-  return deps.invoices.findOne(inv.id, actor);
+  const invoice = await deps.invoices.findOne(inv.id, actor);
+  const restated = edited?.invoicesRestated; // W-2591: the save's answer names the credit it moved, as the order edit's does
+  return restated ? { ...invoice, invoicesRestated: restated } : invoice;
 }
 
 /**

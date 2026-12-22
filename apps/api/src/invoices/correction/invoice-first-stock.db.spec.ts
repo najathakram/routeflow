@@ -614,7 +614,14 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
         balanceAfter: 0,
         ...moved,
       });
-      await patch(s, { ...dto, expectedUpdatedAt: await tokenOf(s.invoice.id) });
+      const saved: any = await patch(s, {
+        ...dto,
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      });
+      expect(saved.id).toBe(s.invoice.id);
+      expect(saved.invoicesRestated).toEqual([
+        expect.objectContaining({ invoiceId: s.invoice.id, totalAfter: total, ...moved }),
+      ]);
       const inv = await invoiceOf(s.invoice.id);
       expect([Number(inv.total), inv.status]).toEqual([total, "PAID"]);
       expect((await own()).map((a) => Number(a.balance))).toEqual(left);
