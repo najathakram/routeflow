@@ -214,7 +214,7 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
       data: {
         tenantId: s.tenantId,
         customerId: s.customerId,
-        orderId: s.orderId,
+        orderId: s.orderId!,
         returnNumber: `RET-W2620-${RUN}-${seq}`,
         kind: "STANDARD",
         status: "REFUNDED",
