@@ -1195,6 +1195,8 @@ export default function EditInvoicePage() {
             setStale(true); // H4: the notice owns it; no toast
             return;
           }
+          // a pending draft, no code, no answer or a 5xx: the app-wide toast already says it
+          if (mirror && !c && !(err?.response?.status < 500)) return;
           // A class-validator 400 carries `message` as a string[] when more than
           // one constraint fails at once — join it into one readable sentence
           // instead of handing the array straight to the toast (B788).
