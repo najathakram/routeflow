@@ -16,10 +16,15 @@ export const mirrorLines = (
   i.editAction === "EDIT_ORDER" &&
   i.linesEditableBeforeDelivery === true;
 
+/** W-2672: a saved draft (the hidden order is DRAFT too) whose lines open here: saved at once, no order in the words. */
+export const savedDraftLines = (i: Parameters<typeof mirrorLines>[0]): boolean =>
+  mirrorLines(i) && i.order?.status === "DRAFT";
+
 /** Taken when the form opens: whether it is a pending mirror, whether its lines open here, and the order's revision. */
 export const mirrorState = (i: Invoice) => ({
   mirror: isPendingMirrorInvoice(i),
   lines: mirrorLines(i),
+  draft: savedDraftLines(i),
   revision: i.orderRevisionNumber,
 });
 

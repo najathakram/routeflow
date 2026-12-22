@@ -87,7 +87,9 @@ function feeRule(invoices: ResyncInvoice[], facts: KeepFacts, beforeDelivery: bo
   for (const key of [(s: string) => s, unitNameKey])
     for (const l of live) {
       if (l.productId || !l.id || !l.name || billed.has(l.id) || stoodFor.has(l.id)) continue;
-      const hits = [...typed].filter((it) => key(it.description ?? "") === key(l.name as string));
+      const named = [...typed].filter((it) => key(it.description ?? "") === key(l.name as string));
+      const copies = named.filter((it) => it.priceType === "MANUAL"); // the line's own row beats a typed twin
+      const hits = copies.length ? copies : named;
       const amount = roundMoney(Number(l.subtotal));
       const hit = hits.find((it) => roundMoney(Number(it.subtotal)) === amount) ?? hits[0];
       if (!hit) continue;

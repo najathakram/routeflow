@@ -34,6 +34,7 @@ import * as os from "os";
 import * as fs from "fs";
 import { Test } from "@nestjs/testing";
 import { randomUUID } from "crypto";
+import type { OrderItem } from "@prisma/client";
 import { orderInvoiceMismatch, sumInvoiceTotals } from "@routeflow/pricing";
 import { InvoicesService } from "./invoices.service";
 import { isOrderInStep } from "./invoice-order-match";
@@ -57,6 +58,8 @@ import { SellingRestrictionsService } from "../selling-restrictions/selling-rest
 import { EstimatesService } from "../estimates/estimates.service";
 import { NumberingService } from "../import/numbering.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { draftInvoiceFirstSale } from "../orders/invoice-first-sale";
+import { buildInvoiceLedHarness } from "./correction/testing/invoice-led-db-harness";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -599,7 +602,7 @@ describeDb(
             total: sum * (1 + rate),
           },
         });
-        const lines = [];
+        const lines: OrderItem[] = [];
         for (const g of goods)
           lines.push(
             await prisma.orderItem.create({
@@ -1052,6 +1055,61 @@ describeDb(
           60_000,
         );
 
+        /**
+         * "Delivery Fee" 15 added by the order writer (its row is MANUAL) and a second one typed on the invoice
+         * (STANDARD). A full replace that still holds the fee writes the lines again, so both rows are loose. Which row
+         * is then read first is not fixed; `resync-plan.spec.ts` holds both orders.
+         */
+        const twins = async (typed: number) => {
+          const w = await world();
+          await prisma.invoiceItem.delete({ where: { id: w.fee.id } });
+          await restate(w);
+          await w.edit({
+            replaceAll: false,
+            items: [{ name: "Delivery Fee", qty: 1, unitPrice: FEE }],
+          });
+          await prisma.invoiceItem.create({
+            data: {
+              tenantId: w.tenantId,
+              invoiceId: w.invs[0].id,
+              description: "Delivery Fee",
+              qty: 1,
+              unitPrice: typed,
+              subtotal: typed,
+            },
+          });
+          return w;
+        };
+
+        it.each([
+          ["goods 120", 12, FEE, FEE, "150.00"],
+          ["goods 120, the order's fee re-priced to 20 beside a typed 20", 12, 20, 20, "160.00"],
+          ["goods 140", 14, FEE, FEE, "170.00"],
+        ] as Array<[string, number, number, number, string]>)(
+          "two charges of one name through a full replace (%s): each billed once",
+          async (_label, qty, price, typed, expected) => {
+            const w = await twins(typed);
+            await w.edit({
+              replaceAll: true,
+              items: [
+                { productId: w.main.id, qty },
+                { name: "Delivery Fee", qty: 1, unitPrice: price },
+              ],
+            });
+            expect(await total(w)).toBe(expected);
+          },
+          60_000,
+        );
+
+        it("the line taken off, a typed twin beside its leftover row: 120.00 plus the typed fee", async () => {
+          const w = await twins(20);
+          await w.edit({
+            replaceAll: true,
+            items: [{ productId: w.main.id, qty: 12 }],
+          });
+          expect(await total(w)).toBe("140.00");
+        }, 60_000);
+
         it.each(["delivery fee", "Delivery Fee"])(
           "(b)/(c) a typed %j beside a billed line stays through two edits: 150.00, 170.00",
           async (typedName) => {
@@ -1256,3 +1314,187 @@ describeDb(
     });
   },
 );
+
+/**
+ * W-2743: a charge typed on the invoice page (W-2653 on a sent sale, W-2672 on a saved draft) goes through the order, so
+ * its row is linked and MANUAL. The rule that drops a loose MANUAL row must never reach it.
+ */
+describeDb("W-2743: a charge added on the invoice page survives the order's edits", () => {
+  let h: any;
+  let seq = 0;
+  const created: string[] = [];
+  beforeAll(async () => {
+    h = await buildInvoiceLedHarness();
+  }, 120_000);
+  afterAll(async () => {
+    for (const tenantId of created)
+      for (const model of [
+        "auditLog",
+        "systemConfig",
+        "tenantFeatureConfig",
+        "regulatedSalesLedger",
+        "stockMovement",
+        "invoiceItem",
+        "invoice",
+        "orderRevision",
+        "orderItem",
+        "order",
+        "customer",
+        "product",
+        "user",
+      ])
+        // eslint-disable-next-line no-await-in-loop
+        await h.prisma[model].deleteMany({ where: { tenantId } }).catch(() => undefined);
+    for (const id of created)
+      // eslint-disable-next-line no-await-in-loop
+      await h.prisma.tenant.delete({ where: { id } }).catch(() => undefined);
+    await h?.prisma.$disconnect();
+  }, 120_000);
+
+  async function world(extra: object) {
+    const prisma: any = h.prisma;
+    const slug = assertTestTenant(
+      `qa-b1659k-${RUN}-door-${++seq}`,
+      "resync-kept-fee-b1659k.db.spec.ts",
+    );
+    const tenantId = (await prisma.tenant.create({ data: { slug, name: slug } })).id;
+    created.push(tenantId);
+    h.switchOn.add(tenantId);
+    if ((extra as any).asDraft)
+      await prisma.tenantFeatureConfig.create({
+        data: { tenantId, featureKey: "invoice_edit_moves_stock", mode: "on", reason: "test" },
+      });
+    const user = async (tag: string, role: string) =>
+      (
+        await prisma.user.create({
+          data: {
+            email: `${tag}-${slug}@example.invalid`,
+            username: `${tag}-${slug}`,
+            role,
+            tenantId,
+          },
+        })
+      ).id;
+    const customer = await prisma.customer.create({
+      data: {
+        userId: await user("c", "CUSTOMER"),
+        businessName: "acme",
+        contactName: "T",
+        tenantId,
+      },
+    });
+    const product = await prisma.product.create({
+      data: { name: "acme cola", unit: "ea", pricePerUnit: 10, currentStock: 100, tenantId },
+    });
+    const me: any = {
+      sub: await user("a", "TENANT_ADMIN"),
+      role: "TENANT_ADMIN",
+      status: "ACTIVE",
+      forcePasswordChange: false,
+      tenantId,
+      tenantSlug: slug,
+    };
+    const run = <T>(fn: () => Promise<T>) => h.tenantCtx.run(tenantId, fn);
+    const sale: any = {
+      customerId: customer.id,
+      items: [{ productId: product.id, qty: 10 }],
+      ...extra,
+    };
+    await run(() =>
+      (extra as any).asDraft
+        ? draftInvoiceFirstSale(
+            h.orders,
+            { ...sale, deliveredNow: false, idempotencyKey: randomUUID() } as any,
+            me,
+          )
+        : h.orders.createSale(sale, me),
+    );
+    const inv = () =>
+      prisma.invoice.findFirstOrThrow({ where: { tenantId }, include: { items: true } });
+    const order = () =>
+      prisma.order.findFirstOrThrow({ where: { tenantId }, include: { lineItems: true } });
+    /** The invoice's total and how many charge rows it holds. */
+    const read = async () => {
+      const i = await inv();
+      return [Number(i.total), i.items.filter((r: any) => !r.productId).length];
+    };
+    const body = async (added: object[], change: (r: any) => any = (r) => r) => {
+      const i = await inv();
+      return {
+        items: [
+          ...i.items.map((r: any) =>
+            change({
+              id: r.id,
+              ...(r.productId ? { productId: r.productId } : {}),
+              description: r.description,
+              qty: Number(r.qty),
+              unitPrice: Number(r.unitPrice),
+            }),
+          ),
+          ...added,
+        ],
+        expectedUpdatedAt: i.updatedAt.toISOString(),
+        expectedOrderRevisionNumber:
+          (
+            await prisma.orderRevision.aggregate({
+              where: { orderId: i.orderId },
+              _max: { revisionNumber: true },
+            })
+          )._max.revisionNumber ?? 0,
+      } as any;
+    };
+    const lines = async () => (await order()).lineItems;
+    const edit = async (items: object[]) =>
+      run(async () => h.orders.updateOrderItems((await order()).id, { items } as any, me));
+    const goods = async () => (await lines()).find((l: any) => l.productId);
+    const id = (await inv()).id;
+    const save = async (added: object[], change?: (r: any) => any) =>
+      run(async () => h.invoicesService.update(id, await body(added, change), me));
+    return { id, me, run, inv, order, read, body, lines, goods, edit, save };
+  }
+  const charge = { description: "Delivery", qty: 1, unitPrice: 15 };
+  /** A sent sale of 100.00 with a 15.00 charge added, then voided. */
+  async function voidedWithCharge() {
+    const w = await world({ deliveredNow: true });
+    await w.save([charge]);
+    expect(await w.read()).toEqual([115, 1]);
+    await w.run(() => h.invoicesService.voidInvoice(w.id, undefined));
+    return { ...w, goodsId: (await w.goods()).id };
+  }
+  const goodsTo = (id: string, qty: number) => ({ id, qty, correctDelivered: true });
+
+  it("sent sale: void, goods change, un-void: the charge is there once", async () => {
+    const w = await voidedWithCharge();
+    await w.edit([goodsTo(w.goodsId, 12)]);
+    await w.run(() => h.invoicesService.unvoidInvoice(w.id));
+    expect(await w.read()).toEqual([115, 1]);
+    await w.edit([goodsTo(w.goodsId, 13)]);
+    expect(await w.read()).toEqual([145, 1]);
+  }, 120_000);
+
+  it("sent sale: the charge taken off the order while void: off the order, and no un-void", async () => {
+    const w = await voidedWithCharge();
+    const added = (await w.lines()).find((l: any) => !l.productId);
+    await w.edit([goodsTo(w.goodsId, 12), { id: added.id, action: "CANCEL", deliveredTo: 0 }]);
+    expect(Number((await w.order()).total)).toBe(120);
+    await expect(w.run(() => h.invoicesService.unvoidInvoice(w.id))).rejects.toThrow(
+      /holds less than this invoice bills/,
+    );
+    expect((await w.inv()).status).toBe("VOID");
+  }, 120_000);
+
+  it("saved draft: the typed charge is in the preview and stays once through goods changes", async () => {
+    const w = await world({ asDraft: true });
+    await w.save([charge]);
+    expect(await w.read()).toEqual([115, 1]);
+    const goods12 = (r: any) => (r.productId ? { ...r, qty: 12 } : r);
+    const seen: any = await w.run(async () =>
+      h.invoicesService.previewEdit(w.id, await w.body([], goods12), w.me),
+    );
+    expect(seen.saleEdit.byAnswer.KEPT.totalAfter).toBe(135);
+    await w.save([], goods12);
+    expect(await w.read()).toEqual([135, 1]);
+    await w.edit([{ id: (await w.goods()).id, qty: 13 }]);
+    expect(await w.read()).toEqual([145, 1]);
+  }, 120_000);
+});

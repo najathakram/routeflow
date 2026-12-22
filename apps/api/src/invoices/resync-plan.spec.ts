@@ -218,6 +218,21 @@ describe("partitionInvoiceLines: a hand-added fee line (B1659 fee exit, quick-14
     expect([kept(fee, draft([])), kept(loose, draft([]))]).toEqual([true, false]);
   });
 
+  it.each([15, 20])(
+    "W-2743: of two rows of the unbilled line's name the MANUAL one stands for it, in either order (typed %d)",
+    (amount) => {
+      const own = { ...fee, description: "New", priceType: "MANUAL", subtotal: 15 };
+      const hand = { ...fee, description: "New", priceType: "STANDARD", subtotal: amount };
+      for (const rows of [
+        [own, hand],
+        [hand, own],
+      ]) {
+        const kept = keptFeeLines([draft(rows)], facts([{ ...newLine, subtotal: amount }]), true);
+        expect([kept(hand, draft([])), kept(own, draft([]))]).toEqual([true, false]);
+      }
+    },
+  );
+
   it("control for (ii-iso): the same shape with Y linked on the DRAFT at its invoicedQty keeps the old line", () => {
     const items = [cola, yItem(5), oldItem];
     expect(

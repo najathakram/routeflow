@@ -3,6 +3,7 @@ import {
   formatLineCounts,
   formatLineWord,
   formatUnitCounts,
+  summarizeByFamily,
   summarizeLineCounts,
   type CountableLine,
 } from "./line-counts";
@@ -389,5 +390,113 @@ describe("fraction precision", () => {
     expect(text([{ qty: 0.004, unit: "kg" }])).toBe("1 line · 0.004 kg");
     expect(text([{ qty: 0.333, unit: "kg" }])).toBe("1 line · 0.333 kg");
     expect(text([{ qty: 1.25, unit: "kg" }])).toBe("1 line · 1.25 kg");
+  });
+});
+
+// W-2719: one row per product family; boxes and pieces stay apart, the total is stored qty.
+describe("summarizeByFamily", () => {
+  type L = CountableLine & { fam?: { key: string; name: string } | null };
+  const pod = { key: "f1", name: "Acme Pod" };
+  const boxed = (qty: number, boxes: number, pieces: number, pack = 10, fam = pod): L => ({
+    qty,
+    boxes,
+    pieces,
+    unitsPerBox: pack,
+    fam,
+  });
+  const single = (qty: number, over: Partial<L> = {}): L => ({
+    qty,
+    fam: pod,
+    product: { unit: "each", unitsPerBox: null },
+    ...over,
+  });
+  const rows = (lines: L[]) =>
+    summarizeByFamily(lines, (l) => l.fam).map((r) => [r.name, r.headline, r.detail]);
+
+  it("sums stored qty across flavors; the charge is its own last row", () => {
+    const lines = [boxed(20, 2, 0), boxed(5, 0, 5), boxed(6, 1, 0, 6), { qty: 1, fam: null } as L];
+    expect(rows(lines)).toEqual([
+      ["Acme Pod", "31 pcs", "3 boxes · 5 pcs"],
+      ["Other lines", "1 pc", null],
+    ]);
+  });
+
+  it("12 + 8 + 5 single scans on a pack of 10 is 25", () => {
+    const lines = [boxed(12, 1, 2), boxed(8, 0, 8), boxed(5, 0, 5)];
+    expect(rows(lines)).toEqual([["Acme Pod", "25 pcs", "1 box · 15 pcs"]]);
+    expect(rows([single(12), single(13)])).toEqual([["Acme Pod", "25 pcs", null]]);
+  });
+
+  it("shows words only when a line is not surely in pieces", () => {
+    const cases: L = { qty: 2, unitLabel: "Case", fam: pod };
+    expect(rows([boxed(10, 1, 0), cases])).toEqual([["Acme Pod", "1 box · 2 cases", null]]);
+    const kg = (qty: number) => single(qty, { product: { unit: "kg", unitsPerBox: null } });
+    expect(rows([kg(1), kg(1.5)])).toEqual([["Acme Pod", "2.5 kg", null]]);
+    const old = single(3, { product: { unit: "each", unitsPerBox: 10 } });
+    expect(rows([old, boxed(10, 1, 0)])).toEqual([]); // boxed now, no split: 3 boxes or 3 pcs?
+  });
+
+  // R-4456: three more lines that gave a wrong total.
+  it("a bare line packed when sold hides, though the product is no longer boxed", () => {
+    expect(rows([boxed(20, 2, 0), single(1, { unitsPerBox: 10 })])).toEqual([]);
+  });
+
+  it("a bare line of a boxed product hides whatever its unit word is", () => {
+    const bottle = single(1, { product: { unit: "bottle", unitsPerBox: 10 } });
+    expect(rows([boxed(20, 2, 0), bottle])).toEqual([]);
+  });
+
+  it("a piece-named unit counts only when it is known to hold one", () => {
+    const unit = (over: Partial<L>): L => ({ qty: 3, unitLabel: "Unit", fam: pod, ...over });
+    expect(rows([unit({ unitsPerBox: 12 }), single(4)])).toEqual([]);
+    expect(rows([unit({ unitFactor: 12 }), single(4)])).toEqual([]);
+    expect(rows([unit({}), single(4)])).toEqual([]);
+    expect(rows([unit({ unitFactor: 1 }), single(4)])).toEqual([["Acme Pod", "7 pcs", null]]);
+  });
+
+  it("groups by id, not name; unknown family or no family of two hides the block", () => {
+    const other = { key: "f2", name: "Acme Pod" };
+    expect(rows([single(1), single(2), single(3, { fam: other })])).toEqual([
+      ["Acme Pod", "3 pcs", null],
+      ["Acme Pod", "3 pcs", null],
+    ]);
+    expect(rows([single(1), single(2), single(3, { fam: undefined })])).toEqual([]);
+    expect(rows([single(1), single(2, { fam: other }), { qty: 1, fam: null } as L])).toEqual([]);
+    // a system line or an emptied row never blanks the block
+    const fee: L = { qty: 1, systemKind: "NSF_FEE", fam: undefined };
+    expect(rows([single(1), single(2), fee, single(0, { fam: undefined })])).toHaveLength(1);
+  });
+
+  it("the rows add up to the whole count", () => {
+    const lines = [boxed(20, 2, 0), boxed(5, 0, 5), single(4, { fam: null })];
+    const out = summarizeByFamily(lines, (l) => l.fam);
+    expect(out.reduce((s, r) => s + r.lines, 0)).toBe(summarizeLineCounts(lines).lines);
+  });
+});
+
+// R-4419: a part Case (SA-178) is stored boxes=cases, pieces=loose, unitLabel "Case".
+describe("a part-Case line keeps its loose pieces", () => {
+  const part = (boxes: number, pieces: number): CountableLine => ({
+    qty: boxes * 12 + pieces,
+    boxes,
+    pieces,
+    unitsPerBox: 12,
+    unitLabel: "Case",
+  });
+  const single4: CountableLine = { qty: 4, unit: "each" };
+  const fam = { key: "f", name: "Acme Pod" };
+
+  it.each([
+    ["1 Case + 5 pcs beside 2 Cases", [part(1, 5), part(2, 0)], "3 cases · 5 pcs"],
+    ["5 pcs beside 2 Cases", [part(0, 5), part(2, 0)], "2 cases · 5 pcs"],
+    ["5 pcs beside 4 singles", [part(0, 5), single4], "9 pcs"],
+    ["5 pcs and 3 pcs", [part(0, 5), part(0, 3)], "8 pcs"],
+  ])("Total by product: %s", (_name, lines, want) => {
+    expect(summarizeByFamily(lines, () => fam).map((r) => r.headline)).toEqual([want]);
+  });
+
+  it("the Items words say the same, and loose pieces are never also read as Cases", () => {
+    expect(formatInvoiceLineCounts([part(1, 5), part(2, 0)])).toBe("2 lines · 3 cases · 5 pcs");
+    expect(formatInvoiceLineCounts([part(0, 12)])).toBe("1 line · 12 pcs");
   });
 });

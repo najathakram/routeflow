@@ -226,7 +226,7 @@
 - `apps/web/lib/print-pdf-blob.ts`: `printPdfBlob(blob)`
 - `apps/web/lib/product-count-error.ts`: `COUNT_FRACTIONAL_PACK_COPY`, `countErrorText(err)`
 - `apps/web/lib/product-count.ts`: `interface CountUnitOption`, `COUNT_WHOLE_NUMBER_COPY`, `type CountMode`, `interface CountForm`, `interface CountLadderRow`, `countUnitOptions(product, ladder?)`, `formatStockQty(n)`, `baseWord(options)`, `stockWithWord(n, options)`, `countParts(form, options)`, `resultingStock(form, options, currentStock)`, `previewLines(form, options, currentStock)`, `rowProblem(option, text, options)`, `reasonHint(form)`, `noteHint(form)`, `belowZeroWarning(form, options, currentStock)`, `validateCount(form, options)`, `buildCountRequest(form, options)`, `todayISO(now)`
-- `apps/web/lib/product-display.ts`: `{displayProductName, PRODUCT_NAME_SEPARATOR}`, `{DisplayProductLike}`, `orderLineName(line)`, `invoiceLineLabel(line)`, `splitProductName(name)`
+- `apps/web/lib/product-display.ts`: `{displayProductName, productFamily, PRODUCT_NAME_SEPARATOR}`, `{DisplayProductLike}`, `orderLineName(line)`, `invoiceLineLabel(line)`, `splitProductName(name)`
 - `apps/web/lib/product-edit-unit.ts`: `packWordToSend(draftUnit, unitWhenEditStarted)`, `expectedPackFor(sent, opened)`
 - `apps/web/lib/product-family-cascade.ts`: `interface FamilyCascadePrompt`, `getFamilyCascadePrompt(err, action)`
 - `apps/web/lib/product-portal-visibility-ui.ts`: `interface PortalVisibilityRow`, `type PortalBadge`, `portalBadge(row)`, `HIDDEN_FROM_CUSTOMERS_LABEL`, `HIDDEN_FROM_CUSTOMERS_HELP`, `PORTAL_BADGE_LABEL`, `portalVisibleFilterParam(hiddenOnly)`, `canBulkSetPortalVisibility(role, selectedCount)`, `BULK_PORTAL_MAX`, `bulkPortalTooMany(selectedCount)`, `bulkPortalPayload(selected, portalVisible)`
@@ -246,6 +246,7 @@
 - `apps/web/lib/receivable-summary-total.ts`: `receivableSummaryBalanceTotal(rows)`, `receivableSummaryBreakdown(rows)`
 - `apps/web/lib/recent-contact.ts`: `DUPLICATE_OUTREACH_DAYS`, `CONTACT_NOT_RECORDED`, `useRecentContactCtx()`, `recentContactLine(last, ctx)`, `lastContactAgo(last, ctx)`, `isOwnEmailToday(last, ctx)`
 - `apps/web/lib/refocus-scanner.ts`: `insideClosingDialog(el)`, `isTextEntryElement(el)`, `isTextEntryActive(doc)`, `scheduleScannerRefocus(ref, delaysMs, opts)`
+- `apps/web/lib/refresh-no-answer.ts`: `serverDidNotJudge(err)`
 - `apps/web/lib/refund-line.ts`: `refundLineText(l, zone)`, `appliedMemoWords(paidOut, applied)`
 - `apps/web/lib/refund-slip.ts`: `interface RefundSlipProfile`, `interface RefundSlipLine`, `type RefundSlipPayout`, `interface RefundSlipModel`, `buildRefundSlip(input)`
 - `apps/web/lib/refund-toast.ts`: `refundSuccessToast(method, res)`

@@ -63,3 +63,40 @@ describe("InvoicesService.findOne paidOnline (W-2128)", () => {
     });
   });
 });
+
+describe("InvoicesService.findOne family name (W-2719)", () => {
+  const line = (id: string, parentTenant: string) => ({
+    id,
+    description: "Mango",
+    qty: 1,
+    product: {
+      id: `p-${id}`,
+      name: "Mango",
+      variantName: "Mango",
+      tenantId: "t1",
+      parentProductId: "fam",
+      parent: { name: "Acme Pod", tenantId: parentTenant },
+    },
+  });
+
+  it("drops a parent from another tenant and keeps this tenant's, by name only", async () => {
+    const service = serviceReturning(
+      {
+        id: "inv-1",
+        status: "SENT",
+        total: 2,
+        items: [line("a", "t2"), line("b", "t1")],
+        payments: [],
+      },
+      [],
+    );
+    const out = (await service.findOne("inv-1")) as unknown as {
+      items: Array<{ id: string; description: string; product: { parent: unknown } }>;
+    };
+    const byId = Object.fromEntries(out.items.map((i) => [i.id, i]));
+    expect(byId.a.product.parent).toBeNull();
+    expect(byId.a.description).toBe("Mango");
+    expect(byId.b.product.parent).toEqual({ name: "Acme Pod" });
+    expect(byId.b.description).toBe("Acme Pod - Mango");
+  });
+});

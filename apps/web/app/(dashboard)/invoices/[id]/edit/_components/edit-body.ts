@@ -26,6 +26,8 @@ export interface LineItemState {
   /** Operator-attested pack (integer >= 2) set by unlocking; sent as `unitsPerBox`. */
   attestedPack?: number;
   productId?: string;
+  /** W-2653: added by "Add a charge" on a sent sale: a typed fee line with no product. */
+  charge?: boolean;
   description: string;
   /** #2656: carried so the NSF fee line's tax rate can be locked at 0 (the server refuses > 0). */
   systemKind?: string | null;

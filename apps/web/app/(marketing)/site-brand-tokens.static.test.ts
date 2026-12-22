@@ -90,6 +90,10 @@ describe("T14a: the contract block of rf-graphics.css", () => {
     // SA-1203 A5: box art is kraft, not a copper tint; only these two values, SA-1203 A6 4(b)
     "--rf-box-front": "#9A8260",
     "--rf-box-side": "#6E5A40",
+    // owner 12-22: the site's one blue for buttons, links and labels, its deep shade and its on-panel shade
+    "--rf-blue": "#14467F",
+    "--rf-blue-deep": "#0F2F5C",
+    "--rf-blue-light": "#A9C8F0",
   };
   /** The old names are gone (lane 2.1b-last): nothing typed in the block may be a legacy alias. */
   const LEGACY_TYPED = new Set<string>();
@@ -145,20 +149,22 @@ describe("T14a: the contract block of rf-graphics.css", () => {
     const jobs: Record<string, string> = {
       "--rf-text": "var(--rf-ink)",
       "--rf-text-2": "var(--rf-steel)",
-      "--rf-btn": "var(--rf-ink)",
-      "--rf-btn-press": "var(--rf-ink-press)",
+      "--rf-btn": "var(--rf-blue)",
+      "--rf-btn-press": "var(--rf-blue-deep)",
       "--rf-btn-fg": "var(--rf-white)",
-      "--rf-panel": "var(--rf-ink)",
+      "--rf-panel": "var(--rf-blue-deep)",
       "--rf-on-panel": "var(--rf-white)",
       "--rf-on-panel-2": "var(--rf-bone)",
       "--rf-soft": "var(--rf-bone)",
-      "--rf-link": "var(--rf-copper-dark)",
-      "--rf-link-on-panel": "var(--rf-copper-light)",
+      "--rf-link": "var(--rf-blue)",
+      "--rf-link-on-panel": "var(--rf-blue-light)",
       // SA-1203 A5: the ring is ink, not the accent.
       "--rf-focus": "var(--rf-text)",
-      "--rf-accent": "var(--rf-copper)",
-      "--rf-accent-on-panel": "var(--rf-copper-light)",
-      "--rf-ring": "0 0 0 1px var(--rf-line)",
+      "--rf-accent": "var(--rf-blue)",
+      "--rf-accent-on-panel": "var(--rf-blue-light)",
+      // owner 12-22: the line carries a faint shadow
+      "--rf-ring":
+        "0 0 0 1px var(--rf-line),0 1px 2px color-mix(in srgb,var(--rf-ink) 5%,transparent),0 10px 24px -14px color-mix(in srgb,var(--rf-ink) 22%,transparent)",
     };
     for (const [name, value] of Object.entries(jobs)) expect(decls.get(name)?.[0]).toBe(value);
     for (const name of ["--rf-wh-work", "--rf-wh-sell", "--rf-wh-focus", "--rf-wh-focus-wall"]) {
@@ -172,7 +178,7 @@ describe("T14a: the contract block of rf-graphics.css", () => {
     );
     expect(block).toContain("--rf-h1:clamp(44px,5vw,72px);--rf-h1-tr:-.04em;");
     expect(block).toContain(
-      "--rf-r-stage:32px;--rf-r-card:24px;--rf-r-inner:18px;--rf-r-tile:12px;",
+      "--rf-r-stage:18px;--rf-r-card:14px;--rf-r-inner:12px;--rf-r-tile:9px;--rf-r-btn:10px;",
     );
   });
 

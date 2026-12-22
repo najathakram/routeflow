@@ -8,12 +8,13 @@ import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { ORDER_CHANGED_DURING_EDIT_MESSAGE } from "../../orders/delivered-line-copy";
 import { holdsLiveDeliveredLine } from "../../orders/delivered-line-lock";
 import { assertRevisionCurrent } from "../../orders/locked-edit-guards";
+import { issueSaleOffered, type IssuableInvoice } from "../../orders/invoice-issue-offer";
 import { shouldSkipInPlaceResync } from "../../orders/merge-idempotency";
 import { billsAtShipment } from "../../orders/order-status-invoicing";
 import type { PrismaService } from "../../prisma/prisma.service";
 import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
 import type { UpdateInvoiceDto } from "../dto/update-invoice.dto";
-import { readModeStrict, type InvoiceLedConfig } from "../invoice-led";
+import { readInvoiceLedStrict, readModeStrict, type InvoiceLedConfig } from "../invoice-led";
 import { RECONCILE_PARTIALS } from "../invoice-partition";
 import type { InvoicesService } from "../invoices.service";
 import { groupOrderLinesForInvoicing } from "../invoice-line-groups";
@@ -31,7 +32,7 @@ import type { SaleRevision, SaleRevisionInput } from "./sale-revision";
  */
 export const INVOICE_EDIT_BEFORE_DELIVERY_KEY = "invoice_edit_before_delivery";
 
-type DoorPrisma = Pick<PrismaService, "forTenant">;
+type DoorPrisma = Pick<PrismaService, "forTenant" | "getTenantId">;
 
 const isOpenStatus = (status: unknown) =>
   status === OrderStatus.PENDING || status === OrderStatus.CONFIRMED;
@@ -84,6 +85,7 @@ export async function billsWholeOrder(db: any, orderId: string): Promise<boolean
 /**
  * May this person change this invoice's lines before delivery? Asked by the save, the preview and the offer below.
  * `false` is today's answer (the 400 that points to the order). A caller the door is not for is refused with 403.
+ * W-2672: a saved draft (order DRAFT) opens by the switch alone, for whoever may issue it; anyone else gets today's 400.
  */
 export async function mirrorDoorOpen(
   deps: { prisma: DoorPrisma; featureConfig: InvoiceLedConfig },
@@ -94,16 +96,23 @@ export async function mirrorDoorOpen(
   if (!tenantId || !inv.orderId || inv.deliveryBatchId) return false;
   if (inv.status !== InvoiceStatus.DRAFT) return false;
   const db: any = deps.prisma.forTenant();
-  if (!(await readModeStrict(db, tenantId, INVOICE_EDIT_BEFORE_DELIVERY_KEY))) return false;
-  const order = await undeliveredOrder(db, inv.orderId);
-  if (!order || (await billsAtShipment(deps.featureConfig, tenantId, order, true))) return false;
+  const at = await db.order.findUnique({ where: { id: inv.orderId }, select: { status: true } }); // discount-source: exempt (status only)
+  const savedDraft = at?.status === OrderStatus.DRAFT;
+  if (savedDraft) {
+    if (!(await readInvoiceLedStrict(db, tenantId))) return false;
+    if (!(await issueSaleOffered(deps, actor, inv as IssuableInvoice))) return false;
+  } else {
+    if (!(await readModeStrict(db, tenantId, INVOICE_EDIT_BEFORE_DELIVERY_KEY))) return false;
+    const order = await undeliveredOrder(db, inv.orderId);
+    if (!order || (await billsAtShipment(deps.featureConfig, tenantId, order, true))) return false;
+  }
   const live = await liveInvoicesOfSale(db, inv.orderId);
   if (!isEditableSaleGroup(live) || live.some((i) => i.status !== InvoiceStatus.DRAFT))
     return false;
   if (!(await billsWholeOrder(db, inv.orderId))) return false;
   // a split whose lines no longer fall on its drafts (a category's invoice setting changed since) can't be restated
   if (live.length > 1 && !(await splitDraftPairs(GROUPING, inv.orderId, db))) return false;
-  await assertMayEditBoth(deps.prisma, actor, tenantId);
+  if (!savedDraft) await assertMayEditBoth(deps.prisma, actor, tenantId);
   return true;
 }
 
@@ -187,7 +196,10 @@ export async function restateMirrorInTx(p: {
   actor: string | null;
 }): Promise<any[]> {
   const { tx, orderId, input } = p;
-  if (!isOpenStatus(p.lockedStatus) || !(await undeliveredOrder(tx, orderId)))
+  const open =
+    p.lockedStatus === OrderStatus.DRAFT ||
+    (isOpenStatus(p.lockedStatus) && !!(await undeliveredOrder(tx, orderId)));
+  if (!open)
     throw new ConflictException({
       code: API_ERROR_CODES.ORDER_CHANGED_DURING_EDIT,
       message: ORDER_CHANGED_DURING_EDIT_MESSAGE,
