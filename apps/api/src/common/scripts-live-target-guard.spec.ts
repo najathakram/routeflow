@@ -184,6 +184,7 @@ const EXEMPT: Record<string, Reason> = {
   "apps/api/scripts/lib/dry-run-report.mjs": "read-only", // W-2168/W-2158: read-only session, readers name no write verb
   "apps/api/scripts/report-w2158-advance-pairs.mjs": "read-only", // W-2158 dry run, writes nothing
   "apps/api/scripts/report-w2168-remainder-invoices.mjs": "read-only", // W-2168 dry run, writes nothing
+  "apps/api/scripts/report-w2599-restated-months.mjs": "read-only", // W-2599: totals only, runs through lib/count-report.mjs
   "apps/api/scripts/t6-backfill-census.mjs": "read-only",
   "apps/api/scripts/t6-drop-guards.mjs": "schema-only",
   "apps/api/scripts/t6-null-census.mjs": "read-only",
