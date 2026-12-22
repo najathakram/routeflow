@@ -122,7 +122,7 @@ export const HOLD_REFUSALS: Record<ExcessHold, ReviewRefusal> = {
     door: "memo",
   },
   UNCONFIRMED: { sentence: EXCESS_HOLD_SENTENCES.UNCONFIRMED, door: "invoice" },
-  WHOLE_PAYMENT: { sentence: LAST_LINE_PAID, door: "memo" },
+  WHOLE_PAYMENT: { sentence: MONEY_WEEK_ONE, door: "memo" },
 };
 
 /** Every other block reason's way on is the invoice itself. */
