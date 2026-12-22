@@ -176,6 +176,7 @@
 - `apps/web/lib/mutation-error-toast.ts`: `HANDLED_CODES`, `handleMutationError(error, mutation, toast, router, readOnlyState?)`
 - `apps/web/lib/natural-date.ts`: `type DayOrder`, `interface NaturalDateOptions`, `parseNaturalDate(input, today, opts)`, `dayLabel(day, today)`, `weekdayShort(day)`, `relativeDaysLabel(day, today)`, `longDay(day)`, `monthYearLabel(key)`, `fullDayName(day)`, `looksLikeScanCode(text)`
 - `apps/web/lib/nav-shortcuts.ts`: `isEditableElement(el)`, `interface NavShortcutDeps`, `createNavShortcutHandler(deps)`
+- `apps/web/lib/new-client-id.ts`: `newClientId()`
 - `apps/web/lib/open-invoice-status.ts`: `OPEN_INVOICE_STATUS_LIST`, `isOpenInvoiceStatus(status)`
 - `apps/web/lib/order-builder-totals.ts`: `interface OrderBuilderLine`, `interface OrderBuilderTotalsContext`, `interface OrderBuilderTotals`, `orderBuilderTotals(lines, ctx)`
 - `apps/web/lib/order-cancel-copy.ts`: `cancelToastCopy(err)`, `cancelErrorToastProps(err, open)`
