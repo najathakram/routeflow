@@ -953,6 +953,10 @@ export default function EditInvoicePage() {
             !stale &&
             leave.asks() === asked &&
             ["DELIVERED", "PARTIALLY_DELIVERED"].includes(invoice.order?.status ?? "") &&
+            // A charge taken off or lowered in quantity is money the server's shipped cuts never name.
+            opened.current?.lines.every(
+              (l) => l.productId || items.some((i) => i.id === l.id && i.qty >= l.qty),
+            ) &&
             nothingSurprising(
               p,
               total,

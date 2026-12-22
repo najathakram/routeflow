@@ -186,6 +186,46 @@ describe("W-2602 quiet save", () => {
     expect(said()).toBe("Saved. The invoice is now overdue.");
   });
 
+  const charge = {
+    id: "li-2",
+    description: "Delivery charge",
+    qty: 2,
+    unitPrice: 5,
+    taxRate: 0,
+    discount: 0,
+  };
+  const withCharge = async (totalAfter: number, change: () => Promise<void>) => {
+    mockInvoice = invoice({ items: [line, charge] });
+    answers(preview({}, { totalAfter, stock: [] }));
+    renderWithProviders(<EditInvoicePage />);
+    await change();
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+  };
+  const retype = async (label: string, value: string) => {
+    await userEvent.clear(screen.getAllByLabelText(label)[1]);
+    await userEvent.type(screen.getAllByLabelText(label)[1], value);
+  };
+
+  it("taking a charge off shows the review and saves nothing", async () => {
+    await withCharge(44, () =>
+      userEvent.click(screen.getAllByRole("button", { name: "Remove line" })[1]),
+    );
+    expect(reviewStep()).toBeInTheDocument();
+    expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it("lowering a charge's quantity shows the review and saves nothing", async () => {
+    await withCharge(49, () => retype("Qty", "1"));
+    expect(reviewStep()).toBeInTheDocument();
+    expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it("a charge's new price saves quietly", async () => {
+    await withCharge(52, () => retype("Unit price", "4"));
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    expect(reviewStep()).toBeNull();
+  });
+
   it("lowering a delivered line shows the review and saves nothing", async () => {
     const cut = {
       orderItemId: "oi-1",

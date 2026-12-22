@@ -461,6 +461,8 @@ describe("W-2604 Undo after saving a sent sale", () => {
   });
 
   it("with give credit back: an older Undo pressed after it carries the older stamp, and is refused", async () => {
+    mockMayRefund = true;
+    mockAdvances = [{ id: "adv-old", amount: 9, balance: 9, sourcePaymentId: "pay-1" }];
     await raise();
     const older = await saveToast();
     cleanup();
@@ -473,6 +475,7 @@ describe("W-2604 Undo after saving a sent sale", () => {
     );
     expect(patch).toHaveBeenCalledTimes(1);
     expect(patch.mock.calls[0][1].expectedUpdatedAt).toBe(SAVED_AT);
+    expect(readCreditBack("inv-1")).toMatchObject({ amount: 3 }); // the refused Undo leaves it
   });
 
   it("an Undo save forgets an earlier give-back figure, as every save does", async () => {
@@ -483,7 +486,19 @@ describe("W-2604 Undo after saving a sent sale", () => {
       JSON.stringify({ customerId: "c1", before: [], amount: 3 }),
     );
     lastToast().action.onClick();
-    expect(readCreditBack("inv-1")).toBeNull();
+    await waitFor(() => expect(readCreditBack("inv-1")).toBeNull());
+  });
+
+  it("a lost reply to Undo forgets the give-back figure too", async () => {
+    await raise();
+    const saved = await saveToast();
+    sessionStorage.setItem(
+      "rf:credit-back:inv-1",
+      JSON.stringify({ customerId: "c1", before: [], amount: 3 }),
+    );
+    patch.mockRejectedValue(new Error("Network Error"));
+    saved.action.onClick();
+    await waitFor(() => expect(readCreditBack("inv-1")).toBeNull());
   });
 
   it("no Undo when a line was removed", async () => {

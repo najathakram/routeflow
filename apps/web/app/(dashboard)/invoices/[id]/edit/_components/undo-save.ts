@@ -116,16 +116,21 @@ export function undoOffer({
 
   const send = (shippedLines: Array<{ orderItemId: string; answer: "CAME_BACK" }>) => {
     const openInvoice = { label: "Open invoice", onClick: () => open(url) };
-    rememberSavedCredit(id, "", null, undefined); // every save first forgets the give-back figure
+    // The give-back figure goes once the Undo saved, or may have; a refused one leaves it.
+    const forget = () => rememberSavedCredit(id, "", null, undefined);
     void apiClient
       .patch(url, { ...body, ...(shippedLines.length ? { shippedLines } : {}) })
       .then(
-        () => toast({ title: "Change undone.", variant: "success" }),
+        () => {
+          forget();
+          toast({ title: "Change undone.", variant: "success" });
+        },
         (err: { response?: { status?: number; data?: { code?: string } } }) => {
           // No reply, or a gateway error: it may have been written. An unreadable switch is refused before any write.
           const lost =
             !(Number(err?.response?.status) < 500) &&
             err?.response?.data?.code !== API_ERROR_CODES.INVOICE_SWITCH_UNREADABLE;
+          if (lost) forget();
           toast({
             title: lost
               ? "We couldn't tell if this was undone. Open the invoice."
