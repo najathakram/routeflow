@@ -50,15 +50,24 @@ export async function returnedCost(
     select: { id: true },
   });
   const liveReturns = { status: { notIn: DEAD_RETURN_STATUSES } };
-  const first = await db.return.findMany({
-    where: {
-      OR: [
-        { ...liveReturns, creditNoteId: { in: inWindow.map((m) => m.id) } },
+  // Postgres takes 32,766 values in one statement: every id list below goes in batches, each value once
+  const unique = (ids: string[]) => chunks([...new Set(ids)]);
+  const first = (
+    await Promise.all(
+      [
+        ...unique(inWindow.map((m) => m.id)).map((ids) => ({
+          ...liveReturns,
+          creditNoteId: { in: ids },
+        })),
         { ...CASH_REFUNDED_RETURN_WHERE, refundedAt: window },
-      ],
-    },
-    select: { items: { where: { restock: true }, select: { productId: true } } },
-  });
+      ].map((where) =>
+        db.return.findMany({
+          where,
+          select: { items: { where: { restock: true }, select: { productId: true } } },
+        }),
+      ),
+    )
+  ).flat();
   const sold = [...new Set(first.flatMap((r) => r.items.map((i) => i.productId)))];
   if (sold.length === 0) return 0;
 
@@ -90,8 +99,6 @@ export async function returnedCost(
       },
     },
   });
-  // Postgres takes 32,766 values in one statement: every id list below goes in batches, each value once
-  const unique = (ids: string[]) => chunks([...new Set(ids)]);
   const memos = (
     await Promise.all(
       unique(returns.flatMap((r) => r.creditNoteId ?? [])).map((ids) =>
