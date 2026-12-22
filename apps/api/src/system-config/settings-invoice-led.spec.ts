@@ -1,6 +1,5 @@
 import { Test } from "@nestjs/testing";
 import { ConfigService } from "@nestjs/config";
-import { BadRequestException } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import { SettingsController } from "./settings.controller";
 import { SystemConfigService } from "./system-config.service";
@@ -64,11 +63,11 @@ describe("SettingsController: invoiceLed (W-2584)", () => {
     expect((await (await build(false)).getSettings()).invoiceLed).toBe(false);
   });
 
-  it("PATCH never stores it: a 400 and nothing is written", async () => {
+  it("PATCH never stores it: the other field is saved, the switch is not touched", async () => {
+    getEffectiveMode = jest.fn(async () => "off");
     const controller = await build();
-    await expect(
-      controller.updateSettings({ invoiceLed: true, taxRate: 5 }, admin),
-    ).rejects.toBeInstanceOf(BadRequestException);
-    expect(svc.set).not.toHaveBeenCalled();
+    await controller.updateSettings({ invoiceLed: true, taxRate: 5 }, admin);
+    expect(svc.set.mock.calls.map(([key]) => key)).toEqual(["settings.taxRate"]);
+    expect((await controller.getSettings()).invoiceLed).toBe(false);
   });
 });
