@@ -78,6 +78,7 @@ import {
   priceMoved,
   type LineItemState,
 } from "./_components/edit-body";
+import { undoOffer } from "./_components/undo-save";
 import { useBarHeightWithInset } from "../../new/use-bar-height";
 import { invoiceFooterTotals, wireDiscountBase } from "@/lib/discount-tax-base";
 import { displayProductName } from "@/lib/product-display";
@@ -1058,15 +1059,30 @@ export default function EditInvoicePage() {
               : "Saved.",
             stockWords(stockRows.current, soldLines),
           ];
-          toast({
+          const done = {
             title: orderToo ? "Saved. The order changed too." : "Invoice updated",
             description: orderToo
               ? undefined
               : issued
                 ? said.filter(Boolean).join(" ")
                 : "Draft invoice has been saved.",
-            variant: "success",
-          });
+            variant: "success" as const,
+          };
+          // W-2604: the one success path of a quiet and a reviewed save.
+          const offer =
+            saleEdit &&
+            undoOffer({
+              id,
+              opened: opened.current,
+              saved,
+              sent: dto,
+              check: review?.preview,
+              queryClient,
+              toast,
+              open: (path) => router.push(path),
+            });
+          if (offer) void offer.then((undo) => toast({ ...done, ...undo }));
+          else toast(done);
           leave.leaveWithoutAsking(() =>
             router.push(issued ? `/invoices/${id}?saved=issued` : `/invoices/${id}`),
           );

@@ -1,0 +1,152 @@
+import type { QueryClient } from "@tanstack/react-query";
+import { roundMoney } from "@routeflow/pricing";
+import {
+  API_ERROR_CODES,
+  type InvoiceEditPreview,
+  type SaleEditAnswerPreview,
+} from "@routeflow/types";
+import type { ToastData } from "@routeflow/ui/web";
+import { apiClient } from "@/lib/api-client";
+import { invalidateInvoiceMoney, type Invoice } from "@/lib/api/invoices";
+import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
+import type { RebaseServer } from "@/lib/invoice-edit-rebase";
+import { editBody, type LineItemState } from "./edit-body";
+
+/**
+ * W-2604: the success toast's Undo after saving a sent sale. Undo is a normal save of the earlier content, offered only
+ * when the server's own check says it gives back the figures and the exact stock. Anything unknown is no button.
+ */
+
+type Toast = (t: Omit<ToastData, "id">) => unknown;
+type Offer = Pick<ToastData, "action" | "duration">;
+
+/** The saved invoice's row behind each opened line; null when the save removed one (it would come back as a new line). */
+function savedRows(lines: readonly LineItemState[], saved: Invoice): LineItemState[] | null {
+  const left = [...(saved.items ?? [])];
+  const out: LineItemState[] = [];
+  for (const line of lines) {
+    const same = (r: (typeof left)[number]) =>
+      (r.productId ?? null) === (line.productId ?? null) &&
+      (line.orderItemId ? r.orderItemId === line.orderItemId : r.id === line.id);
+    let at = left.findIndex((r) => r.id === line.id && same(r));
+    if (at < 0) at = left.findIndex(same);
+    if (at < 0) return null;
+    const [row] = left.splice(at, 1);
+    out.push({ ...line, id: row!.id, orderItemId: row!.orderItemId });
+  }
+  return out;
+}
+
+/** The undo moves exactly what the save moved, the other way. */
+const opposite = (
+  saved: SaleEditAnswerPreview["stock"],
+  undo: SaleEditAnswerPreview["stock"],
+): boolean =>
+  saved.length === undo.length &&
+  saved.every((s) => undo.some((u) => u.productId === s.productId && u.pieces === -s.pieces));
+
+/** null: this save can't offer Undo, so the toast shows at once. */
+export function undoOffer({
+  id,
+  opened,
+  saved,
+  sent,
+  check,
+  queryClient,
+  toast,
+  open,
+}: {
+  id: string;
+  /** The invoice as the form was opened on it: what Undo goes back to. */
+  opened: RebaseServer<LineItemState> | undefined;
+  saved: Invoice | undefined;
+  /** The answers the save sent for shipped lines it cut. */
+  sent: { shippedLines?: Array<{ orderItemId: string; answer: string }> };
+  /** The check the save was made from. */
+  check: InvoiceEditPreview | undefined;
+  queryClient: QueryClient;
+  toast: Toast;
+  open: (path: string) => void;
+}): Promise<Offer> | null {
+  const sale = check?.saleEdit;
+  const answered = sent.shippedLines ?? [];
+  if (!opened || !saved?.updatedAt || !check || !sale) return null;
+  // Every cut line came back: after "Not back on the shelf" no save can restore the stock.
+  if (answered.some((a) => a.answer !== "CAME_BACK")) return null;
+  if (sale.shippedCuts.some((c) => !answered.some((a) => a.orderItemId === c.orderItemId)))
+    return null;
+  const did = sale.byAnswer.CAME_BACK;
+  const lines = savedRows(opened.lines, saved);
+  if (did.creditCreated || !lines) return null;
+
+  // The id goes in the URL; the server takes no `id` in the body.
+  const { id: _, ...body } = editBody({
+    id,
+    expectedUpdatedAt: saved.updatedAt,
+    header: opened.header as Parameters<typeof editBody>[0]["header"],
+    lines,
+    current: saved,
+    saleEdit: true,
+    orderLines: true,
+  });
+  const url = `/invoices/${id}`;
+
+  const send = (shippedLines: Array<{ orderItemId: string; answer: "CAME_BACK" }>) => {
+    const openInvoice = { label: "Open invoice", onClick: () => open(url) };
+    void apiClient
+      .patch(url, { ...body, ...(shippedLines.length ? { shippedLines } : {}) })
+      .then(
+        () => toast({ title: "Change undone.", variant: "success" }),
+        (err: { response?: { status?: number; data?: { code?: string } } }) => {
+          // No reply, or a gateway error: it may have been written. An unreadable switch is refused before any write.
+          const lost =
+            !(Number(err?.response?.status) < 500) &&
+            err?.response?.data?.code !== API_ERROR_CODES.INVOICE_SWITCH_UNREADABLE;
+          toast({
+            title: lost
+              ? "We couldn't tell if this was undone. Open the invoice."
+              : "Couldn't undo. The invoice is as you last saved it.",
+            variant: "error",
+            duration: LONG_TOAST_MS,
+            action: openInvoice,
+          });
+        },
+      )
+      .finally(() => invalidateInvoiceMoney(queryClient, id));
+  };
+
+  // A slow check must not hold the "saved" message for long.
+  return apiClient
+    .post<InvoiceEditPreview>(`${url}/edit-preview`, body, { timeout: 8_000 })
+    .then(({ data }): Offer => {
+      const back = data.saleEdit?.byAnswer.CAME_BACK;
+      const restores =
+        !!back &&
+        back.route === "in_place" &&
+        back.wouldRefuse === null &&
+        !back.retryable &&
+        !back.creditCreated &&
+        back.totalAfter === check.totalBefore &&
+        back.balanceAfter === Math.max(0, roundMoney(check.totalBefore - check.paid)) &&
+        back.statusAfter === check.statusBefore &&
+        opposite(did.stock, back.stock);
+      if (!restores) return {};
+      const shipped = data.saleEdit!.shippedCuts.map((c) => ({
+        orderItemId: c.orderItemId,
+        answer: "CAME_BACK" as const,
+      }));
+      let pressed = false;
+      return {
+        duration: LONG_TOAST_MS,
+        action: {
+          label: "Undo",
+          onClick: () => {
+            if (pressed) return;
+            pressed = true;
+            send(shipped);
+          },
+        },
+      };
+    })
+    .catch((): Offer => ({}));
+}
