@@ -13,6 +13,7 @@ import { invalidateInvoiceMoney, type Invoice } from "@/lib/api/invoices";
 import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import type { RebaseServer } from "@/lib/invoice-edit-rebase";
 import { editBody, type LineItemState } from "./edit-body";
+import { movedCredit } from "./nothing-surprising";
 
 /**
  * W-2604: the success toast's Undo after saving a sent sale. Undo is a normal save of the earlier content, offered only
@@ -56,10 +57,6 @@ function savedRows(lines: readonly LineItemState[], saved: Invoice): LineItemSta
   return out;
 }
 
-/** Credit made, used or given back, or a memo spent: a second save is not sure to put it back. */
-const movedCredit = (a: SaleEditAnswerPreview): boolean =>
-  !!(a.creditCreated || a.creditReturned || a.creditUsed || a.memoUsed);
-
 /** The undo moves exactly what the save moved, the other way. */
 const opposite = (
   saved: SaleEditAnswerPreview["stock"],
@@ -102,7 +99,7 @@ export function undoOffer({
   const did = sale.byAnswer.CAME_BACK;
   const lines = savedRows(opened.lines, saved);
   if (!lines || movedCredit(did) || creditMovedWords(saved.invoicesRestated ?? [])) return null;
-  if (did.orderBackToPending || saved.order?.status !== orderStatus) return null;
+  if (saved.order?.status === "PENDING" || saved.order?.status !== orderStatus) return null;
 
   // The id goes in the URL; the server takes no `id` in the body.
   const { id: _, ...body } = editBody({

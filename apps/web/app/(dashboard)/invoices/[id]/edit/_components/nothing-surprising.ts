@@ -1,6 +1,10 @@
 import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
 import { roundMoney } from "@routeflow/pricing";
-import type { InvoiceEditPreview } from "@routeflow/types";
+import type { InvoiceEditPreview, SaleEditAnswerPreview } from "@routeflow/types";
+
+/** Credit made, used or given back, or a memo spent. One list: no quiet save, and W-2604's Undo withheld. */
+export const movedCredit = (a: SaleEditAnswerPreview): boolean =>
+  !!(a.creditCreated || a.creditReturned || a.creditUsed || a.memoUsed);
 
 /**
  * W-2602: may this save go without the "What changes" step? Only the server's own answer says so, and anything missing
@@ -26,10 +30,7 @@ export function nothingSurprising(
     typeof kept.totalAfter === "number" &&
     roundMoney(kept.totalAfter) === roundMoney(shownTotal) &&
     sale.shippedCuts?.length === 0 &&
-    !kept.creditCreated &&
-    !kept.creditReturned &&
-    !kept.creditUsed &&
-    !kept.memoUsed &&
+    !movedCredit(kept) &&
     !!preview.statusBefore &&
     kept.statusAfter === preview.statusBefore &&
     preview.creditedBefore === 0 &&

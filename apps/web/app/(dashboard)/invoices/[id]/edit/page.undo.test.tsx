@@ -302,15 +302,28 @@ describe("W-2604 Undo after saving a sent sale", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
-  it("no Undo when the check says the save sends the order back to Pending, though the status reads the same", async () => {
-    checks(preview(44, 66, -2, [], { orderBackToPending: true }));
-    saves(saved([{ ...line, qty: 6 }]));
+  it("no Undo when a colleague confirmed a Pending order and the save put it back", async () => {
+    // The page was opened on Pending; the server, seeing Confirmed, saved and answered Pending again.
+    const order = { status: "PENDING" };
+    mockInvoice = { ...invoice(), order };
+    checks(preview(44, 66, -2));
+    saves({ ...saved([{ ...line, qty: 6 }]), order });
     undoCheck(preview(66, 44, 2, [cut(6, 4)]));
     renderWithProviders(<EditInvoicePage />);
     const user = await press("6");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await noUndo();
     expect(post).not.toHaveBeenCalled();
+  });
+
+  it("a part-paid sale that moves no credit can be undone: the check gives the old balance", async () => {
+    checks({ ...preview(44, 66, -2, [], { balanceAfter: 46 }), paid: 20, balanceAfter: 46 });
+    saves(saved([{ ...line, qty: 6 }]));
+    undoCheck(preview(66, 44, 2, [cut(6, 4)], { balanceAfter: 24 }));
+    renderWithProviders(<EditInvoicePage />);
+    await press("6");
+    await undo();
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
   });
 
   /** The line as opened, and the row the server's save gave back with another price. */
