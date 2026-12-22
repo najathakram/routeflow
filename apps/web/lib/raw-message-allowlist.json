@@ -77,7 +77,7 @@
   },
   "app/(dashboard)/invoices/[id]/edit/_components/mirror-edit.ts": {
     "count": 1,
-    "why": "B980 (W-2593, lead ruling): the server's own sentence for four coded line refusals (isServerWordedEditRefusal); it names the line"
+    "why": "B980 (W-2593, lead ruling): the server's own sentence for three coded line refusals of a pending draft (isServerWordedEditRefusal); it names the line"
   },
   "app/(dashboard)/invoices/[id]/edit/page.tsx": {
     "count": 1,

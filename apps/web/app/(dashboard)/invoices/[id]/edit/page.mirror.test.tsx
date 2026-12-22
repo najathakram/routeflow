@@ -302,6 +302,26 @@ describe("pending mirror: lines editable", () => {
     expect(toast).toHaveBeenCalledTimes(toasts);
   });
 
+  it.each([
+    ["delivered meanwhile", { pendingMirror: false, linesEditableBeforeDelivery: false }, 1, 0],
+    ["still a pending draft", {}, 0, 1],
+  ])("a 400 with no code at Save both, %s", async (_n, now, notices, toasts) => {
+    mockInvoice = invoice({
+      items: [{ ...gum, qty: 48, boxes: 2, pieces: 0, unitsPerBox: 24, unitLabel: "Case" }],
+    });
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(preview()));
+    refetch.mockResolvedValue({ data: invoice(now) });
+    renderWithProviders(<EditInvoicePage />);
+    await setQty("3");
+    await press("Save changes");
+    await press("Save both");
+    const [sent, on] = updateMutate.mock.calls[0];
+    const bare = { response: { status: 400, data: { message: "Bad Request" } } };
+    await act(async () => on.onError(bare, sent));
+    expect(screen.queryAllByTestId("invoice-stale-notice")).toHaveLength(notices);
+    expect(toast).toHaveBeenCalledTimes(toasts);
+  });
+
   const ONLY =
     "This is the only product on this invoice. Void this invoice, then take it off on the order.";
   const MANY =
@@ -315,13 +335,21 @@ describe("pending mirror: lines editable", () => {
     mockInvoice = invoice({
       items: [...[gum, { ...gum, id: "li-2", orderItemId: "oi-2" }].slice(0, n), fee],
     });
-    previewMutate.mockImplementation((_d, o) => o.onSuccess(refused("ORDER_EDIT_EMPTIES_INVOICE")));
+    // answered later, as a request is
+    previewMutate.mockImplementation((_d, o) =>
+      setTimeout(() => act(() => o.onSuccess(refused("ORDER_EDIT_EMPTIES_INVOICE")))),
+    );
     renderWithProviders(<EditInvoicePage />);
     for (let i = 0; i < n; i++) await removeFirst();
     await press("Save changes");
+    await screen.findByText(words);
     expect(screen.queryByTestId("issued-edit-review")).toBeNull();
-    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.getByText(words).parentElement).toHaveFocus();
     expect(screen.getByRole("button", { name: "Void invoice" })).toBeInTheDocument();
+    // asked again, it takes the eye again (it may have scrolled off a phone)
+    screen.getByPlaceholderText(/add any notes/i).focus();
+    await press("Save changes");
+    await waitFor(() => expect(screen.getByText(words).parentElement).toHaveFocus());
     expect(updateMutate).not.toHaveBeenCalled();
   });
 

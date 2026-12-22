@@ -54,6 +54,9 @@ export function LastLineNotice({ invoice, onDone }: { invoice: Invoice; onDone: 
   );
 }
 
+// Off screen on a phone otherwise; one stable ref, so it takes focus once per showing.
+const focusOnMount = (el: HTMLElement | null) => el?.focus();
+
 /**
  * W-2593: the last line taken off the draft of an undelivered order. The order keeps its last line while the invoice is
  * live, so the void comes first. The button only for who may void (the route is FINANCE's).
@@ -71,6 +74,8 @@ export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone
   return (
     <div
       role="status"
+      ref={focusOnMount}
+      tabIndex={-1}
       className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy"
     >
       <p>
