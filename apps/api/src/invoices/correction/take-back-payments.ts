@@ -45,6 +45,20 @@ async function ofSaleWhere(tx: any, orderId: string, cancelled = false) {
   return { OR: [{ sourceOrderId: orderId }, { productId: { in: sold }, return: { orderId } }] };
 }
 
+/**
+ * W-2658: locks this sale's inline returns before the Order lock (house order). A store credit or refund on one takes no
+ * returns lock, only the return's row: the void waits for it here, and its change then makes the void run again and see it.
+ */
+export async function lockInlineReturnsOfSale(tx: any, orderId: string): Promise<void> {
+  const rows: Array<{ returnId: string }> = await tx.returnItem.findMany({
+    where: { AND: [await ofSaleWhere(tx, orderId)], return: { kind: "INLINE" } },
+    select: { returnId: true },
+  });
+  const ids = rows.map((r) => r.returnId);
+  if (ids.length > 0)
+    await tx.$queryRaw`SELECT id FROM "Return" WHERE id = ANY(${ids}::text[]) ORDER BY id FOR UPDATE`;
+}
+
 /** The cancel's cash-refund refusal, plus a refund recorded on this order whose goods were priced from another sale. */
 export async function assertNoCashRefundOfSale(tx: any, orderId: string): Promise<void> {
   await assertNoCashRefundOnOrder(tx, orderId);

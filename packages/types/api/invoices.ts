@@ -265,6 +265,11 @@ export interface ShippedCut {
   delivered: number;
   qtyBefore: number;
   qtyAfter: number;
+  /**
+   * W-2598: an old sale with no delivered count: `delivered` is the billed quantity ("Counted from the invoice."). The void's
+   * `INVOICE_VOID_SALE_ANSWER_MISSING` lists such lines' ids under the same name.
+   */
+  countFromInvoice?: true;
 }
 
 /**

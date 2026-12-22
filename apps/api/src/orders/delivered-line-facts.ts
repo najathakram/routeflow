@@ -18,6 +18,7 @@ import {
   isLiveDeliveredLine,
   type DeliveredLockLine,
 } from "./delivered-line-lock";
+import { heldWithCounts } from "./old-delivered-count";
 import { shouldSkipInPlaceResync } from "./merge-idempotency";
 import * as carrierGuard from "./order-carrier-guard";
 
@@ -253,11 +254,13 @@ export async function attachLineEditModes(
   if (user.role === UserRole.CUSTOMER || user.role === UserRole.DRIVER) return;
   try {
     const held = order.lineItems ?? [];
+    const db = self.prisma.forTenant();
+    const led = () => isInvoiceLed(self.featureConfig, self.prisma.getTenantId());
     const modes = await deliveredLineModes({
       deps: self,
-      db: self.prisma.forTenant(),
+      db,
       order,
-      held,
+      held: await heldWithCounts(db, order, held, led), // W-2598: as the edit will judge it; the read keeps the stored figure
       status: order.status,
       user,
       tenantId: self.prisma.getTenantId(),

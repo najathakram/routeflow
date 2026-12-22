@@ -409,15 +409,21 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
     expect(early).toBe(false);
   }, 30_000);
 
+  // W-2598: an old sale with no delivered count is asked too, counted from its invoice.
   it.each([
-    ["KEPT", 90],
-    ["CAME_BACK", 100],
-  ] as const)("after the refusal, Void sale finishes (%s)", async (reply, shelf) => {
-    const s = await seed();
-    expect(await answer(s.voidIt())).toMatchObject({ code: "INVOICE_VOID_DELIVERED_SALE" });
-    expect(await answer(s.voidSale(reply))).toBeNull();
-    expect(await s.state()).toMatchObject({ status: "VOID", shelf });
-  });
+    ["KEPT", 90, "counted", {}],
+    ["CAME_BACK", 100, "counted", {}],
+    ["KEPT", 90, "old data: no delivered count", { deliveredQty: 0 }],
+    ["CAME_BACK", 100, "old data: no delivered count", { deliveredQty: 0 }],
+  ] as const)(
+    "after the refusal, Void sale finishes (%s, shelf %i, %s)",
+    async (reply, shelf, _n, opts) => {
+      const s = await seed(opts);
+      expect(await answer(s.voidIt())).toMatchObject({ code: "INVOICE_VOID_DELIVERED_SALE" });
+      expect(await answer(s.voidSale(reply))).toBeNull();
+      expect(await s.state()).toMatchObject({ status: "VOID", shelf });
+    },
+  );
 
   it.each(["CREDIT_NOTE", "ADVANCE"] as const)(
     "a sale paid only by %s: plain void is refused, Void sale finishes",
@@ -434,9 +440,7 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
     },
   );
 
-  // Void sale cannot cancel an order with no recorded quantities, so it is not offered and the plain void stays.
   it.each([
-    ["old data: no delivered count", { deliveredQty: 0 }],
     ["sale not delivered yet", { order: "CONFIRMED" as const }],
     ["switch off (no row)", { mode: null }],
     ["switch off (stored)", { mode: "off" }],
