@@ -179,7 +179,7 @@ export function CustomerStatementCard({
                   const meta = isInvoice
                     ? { label: "Invoice", cls: "bg-blue-100 text-blue-700" }
                     : tx.type === "CREDIT_NOTE"
-                      ? { label: "Credit note", cls: "bg-green-100 text-green-700" }
+                      ? { label: "Credit memo", cls: "bg-green-100 text-green-700" }
                       : { label: "Advance", cls: "bg-purple-100 text-purple-700" };
                   const remainingLabel = isInvoice
                     ? "owed"

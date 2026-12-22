@@ -264,6 +264,10 @@ export interface SaleEditAnswerPreview {
   heldBy?: ExcessHold;
   /** W-2581: the save's own reason beside its code (an `InvoiceEditBlockReason` on `INVOICE_EDIT_REFUSED`). */
   reason?: string;
+  /** W-2582: `ORDER_EDIT_BELOW_CREDIT`'s fields; `creditNoteId` is null when only a return took from the line. */
+  by?: string;
+  productName?: string;
+  creditNoteId?: string | null;
   retryable: boolean;
   statusAfter: string | null;
   totalAfter: number | null;
@@ -372,4 +376,27 @@ export interface InvoiceAddressSnapshot {
   city: string;
   state: string;
   zip: string;
+}
+
+/** W-2590: `GET /invoices/lowered-after-payment`, the admin's line for today. */
+export interface LoweredAfterPayment {
+  count: number;
+  total: number;
+  invoices: Array<{
+    invoiceId: string;
+    invoiceNumber: string;
+    customerName: string | null;
+    /** The business's day (YYYY-MM-DD) of the latest cut. */
+    day: string;
+    totalBefore: number;
+    totalAfter: number;
+    lowered: number;
+    /** True when `totalBefore` is what had been paid, a total the invoice never had. */
+    fromPaid: boolean;
+    /** Paid back to the customer out of the credit these cuts made. */
+    paidBack: number;
+    reason: string | null;
+    /** The editors, in the revision history's own terms. */
+    by: Array<{ byName: string | null; byUserId: string | null; bySupport: boolean }>;
+  }>;
 }

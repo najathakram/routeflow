@@ -203,7 +203,7 @@ export async function rebuildKeptItems(
     if (cited === 0) continue; // nothing reads its qty: free to change unit
     throw new ConflictException({
       code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
-      message: "This change cuts an invoice line below what a credit note or return already took.",
+      message: "This change cuts an invoice line below what a credit memo or return already took.",
       invoiceId,
       uncited: false,
       invoiceItemId: g.id,

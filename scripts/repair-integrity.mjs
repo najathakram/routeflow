@@ -210,7 +210,7 @@ export async function sourceDeletedNote(db, creditNoteId) {
 }
 
 export const sourceDeletedBlock = (number, amount) =>
-  `Credit note ${number} came from a deleted invoice (SOURCE_DELETED, B949): restoring ${Number(amount).toFixed(2)} to it would make it spendable without provenance. Void that credit note first (it un-applies its own payments), or escalate.`;
+  `Credit memo ${number} came from a deleted invoice (SOURCE_DELETED, B949): restoring ${Number(amount).toFixed(2)} to it would make it spendable without provenance. Void that credit memo first (it un-applies its own payments), or escalate.`;
 
 /** Full invoice money state: header, non-VOID paid sum, payment rows (ids/amounts only). */
 async function invoiceState(db, id, { lock = false } = {}) {

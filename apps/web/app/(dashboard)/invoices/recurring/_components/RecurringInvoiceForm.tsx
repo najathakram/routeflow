@@ -341,6 +341,8 @@ export function RecurringInvoiceForm({
     d.setDate(d.getDate() + 1);
     return d.toISOString().slice(0, 10);
   });
+  // W-2622: the date the form opened with (a later re-read of `initial` doesn't move it)
+  const [openedNextRunAt] = React.useState(nextRunAt);
   const [notes, setNotes] = React.useState(initial?.notes ?? "");
   const [terms, setTerms] = React.useState(initial?.terms ?? "");
   const [discount, setDiscount] = React.useState(String(initial?.discount ?? 0));
@@ -462,6 +464,10 @@ export function RecurringInvoiceForm({
         discount: Number(it.discount) || undefined,
       })),
     };
+
+    // W-2622: an edit that didn't touch the date must not write it back: the period may have been billed since.
+    if (isEdit && nextRunAt === openedNextRunAt)
+      delete (dto as Partial<CreateRecurringInvoiceDto>).nextRunAt;
 
     onSubmit(dto);
   }

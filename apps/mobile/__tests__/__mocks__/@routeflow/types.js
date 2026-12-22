@@ -28,7 +28,7 @@ module.exports = {
     "Part of this order was already delivered, so it can't be changed here. Contact the seller to change it.",
   // Hand copy of packages/types/api/orders.ts CREDITS_PENDING_COPY (B1205); byte-identical.
   CREDITS_PENDING_COPY:
-    "The order was saved, but the credit notes weren't applied yet. Someone in the office needs to apply them on the order.",
+    "The order was saved, but the credit memos weren't applied yet. Someone in the office needs to apply them on the order.",
   // Hand copy of packages/types/api/orders.ts BATCH_SHIP_MAX_ORDERS; pinned equal by
   // apps/api/src/orders/order-batch-ship.spec.ts (which `require`s THIS file).
   BATCH_SHIP_MAX_ORDERS: 50,
@@ -122,6 +122,8 @@ module.exports = {
     INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
     INVOICE_VOID_SALE_NOT_A_SALE: "INVOICE_VOID_SALE_NOT_A_SALE",
     INVOICE_VOID_SALE_ANSWER_MISSING: "INVOICE_VOID_SALE_ANSWER_MISSING",
+    INVOICE_PRODUCT_LINE_NEEDS_SALE: "INVOICE_PRODUCT_LINE_NEEDS_SALE",
+    INVOICE_SWITCH_UNREADABLE: "INVOICE_SWITCH_UNREADABLE",
     ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
     UPDATE_FROM_ORDER_NOT_ALLOWED: "UPDATE_FROM_ORDER_NOT_ALLOWED",
     UPDATE_FROM_ORDER_STALE: "UPDATE_FROM_ORDER_STALE",
@@ -759,6 +761,7 @@ module.exports = {
     INVOICE_TERMS_ADMIN_ONLY: "INVOICE_TERMS_ADMIN_ONLY",
     AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
     SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
+    RECURRING_PERIOD_CHANGED: "RECURRING_PERIOD_CHANGED",
   },
   // SA-814e: hand copy of packages/types/api/error-codes.ts (pinned to the API's literal by the API parity spec).
   FILING_STALE_COPY:
@@ -772,7 +775,7 @@ module.exports = {
     DRAFT_MANUAL:
       "This draft's tax was saved by an older version and can't be recalculated safely. Create the draft again, or contact support.",
     ISSUED:
-      "This invoice's stored tax can't be recalculated safely. Issue a credit note or contact support.",
+      "This invoice's stored tax can't be recalculated safely. Issue a credit memo or contact support.",
   },
   CHECK_TRANSITIONS: {
     RECORDED: ["DEPOSITED", "BOUNCED"],

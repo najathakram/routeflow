@@ -596,6 +596,19 @@ describe("FollowUpView Answer menu (W-1490 PR-A2)", () => {
     expect(modalProps).not.toHaveBeenCalled();
   });
 
+  it("W-2539: Already recorded names the method in words, never the stored code", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    mockAdvances = [{ ...advance(1, "20"), method: "CREDIT_CARD" }];
+    mockDrafts = [{ ...draft(1, "21"), method: "LEGACY_CODE" }, draft(2, "22")];
+    open("a");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Already recorded" }));
+    const panel = screen.getByRole("dialog", { name: /Payments on file/ });
+    expect(panel).toHaveTextContent("INV-D2 · Check");
+    expect(panel).toHaveTextContent("INV-D1 · Payment");
+    expect(panel).toHaveTextContent("Credit card");
+    expect(panel).not.toHaveTextContent(/CHECK|CREDIT_CARD|LEGACY_CODE/);
+  });
+
   it("caps the combined list at 20 and counts both: 25 rows show the latest 20 of 25", () => {
     mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
     mockAdvances = Array.from({ length: 15 }, (_, n) => advance(n, "10"));
