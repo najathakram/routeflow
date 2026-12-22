@@ -112,7 +112,14 @@ export function rebaseInvoiceEdit<L extends Line>(
     if (!b) {
       // Added here: if our unanswered save stored it, take that row's id, or the next save bills it twice.
       // After an answered refusal nothing of ours was stored, so a same-product line there is theirs: keep both.
-      const i = added.findIndex((l) => unanswered && m.productId && l.productId === m.productId);
+      // A charge has no product (W-2653): its name is what tells it apart.
+      const i = added.findIndex(
+        (l) =>
+          unanswered &&
+          (m.productId
+            ? l.productId === m.productId
+            : !l.productId && !!m.description && l.description === m.description),
+      );
       if (i < 0) return [m];
       const [stored] = added.splice(i, 1);
       return [{ ...m, id: stored.id, orderItemId: stored.orderItemId, notes: stored.notes }];
