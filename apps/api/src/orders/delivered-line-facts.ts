@@ -1,8 +1,9 @@
-import { Logger } from "@nestjs/common";
+import { Logger, ServiceUnavailableException } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { evidenceOrigin, isEvidenceRow, writtenOnRoute } from "../invoices/delivered-basis-by-line";
-import { isInvoiceLed } from "../invoices/invoice-led";
+import { isInvoiceLed, readInvoiceLedStrict } from "../invoices/invoice-led";
 import { mayEditIssuedInvoice } from "../invoices/issued-edit-permission";
 import { liveReturnWhere } from "../returns/live-return-guard";
 import {
@@ -57,6 +58,8 @@ export interface DeliveredModeInput {
    * on an invoice-led sale (the one branch that reads it).
    */
   mayEditIssued: () => Promise<boolean>;
+  /** W-2574: the edit's own switch read (`readInvoiceLed`). Absent = a page read, which keeps the cached answer. */
+  readLed?: () => Promise<boolean>;
 }
 
 const USER_ROLES: readonly string[] = Object.values(UserRole);
@@ -99,14 +102,29 @@ const factsByModes = new WeakMap<DeliveredModes, DeliveredLineFacts>();
 export const factsOfModes = (modes: DeliveredModes | undefined): DeliveredLineFacts | undefined =>
   modes ? factsByModes.get(modes) : undefined;
 
+const ledLog = new Logger("InvoiceLedRead");
+
 /**
- * IF-1S PR 2: the switch read for an edit whose order holds no live delivered line (no facts were loaded): the engine's
- * delivered-0 refusal and its always-restate. The same helper the facts read, so this file stays its one caller.
+ * W-2574: the switch read a WRITE decides by. The cached read answers "off" when it fails, so its "off" is confirmed from
+ * the database; a read that fails refuses the save instead of leaving the invoice behind the order.
  */
-export const readInvoiceLed = (
+export async function readInvoiceLed(
   deps: DeliveredModeInput["deps"],
+  prisma: Parameters<typeof readInvoiceLedStrict>[0],
   tenantId: string | null | undefined,
-) => isInvoiceLed(deps.featureConfig, tenantId);
+): Promise<boolean> {
+  if (!deps.featureConfig || !tenantId) return false;
+  if (await isInvoiceLed(deps.featureConfig, tenantId)) return true;
+  try {
+    return await readInvoiceLedStrict(prisma, tenantId);
+  } catch (err) {
+    ledLog.error(`invoice switch unreadable, save refused: ${String(err)}`);
+    throw new ServiceUnavailableException({
+      code: API_ERROR_CODES.INVOICE_SWITCH_UNREADABLE,
+      message: "Nothing was saved. Please try again in a moment.",
+    });
+  }
+}
 
 export async function loadDeliveredLineFacts(
   i: DeliveredModeInput,
@@ -142,7 +160,9 @@ export async function loadDeliveredLineFacts(
   });
   if (out) out.evidence = { rows };
   const stopStatus = head?.routeRunStopId ? (head.routeRunStop?.status ?? "PENDING") : null;
-  const invoiceLed = await isInvoiceLed(i.deps.featureConfig, i.tenantId); // IF-1S, off by default
+  const invoiceLed = await (i.readLed
+    ? i.readLed()
+    : isInvoiceLed(i.deps.featureConfig, i.tenantId)); // IF-1S, off by default
   const writtenOff = await i.db.invoice.findFirst({
     where: { orderId: i.order.id, status: InvoiceStatus.WRITTEN_OFF },
     select: { invoiceNumber: true },

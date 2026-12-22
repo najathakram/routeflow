@@ -22,6 +22,7 @@ const CALLERS = [
   "invoices/invoice-edit-policy.ts", // B1593 (P2): the detail read asks `isSaleEdit`, the translator's own test (no stock)
   "invoices/order-invoice-text.ts", // W-2584: the default "Order #N" note is left out with the switch on (words only, no stock)
   "system-config/settings.controller.ts", // W-2557: GET /settings carries the switch as a read-only display key (no stock)
+  "invoices/product-door-guard.ts", // W-2587 G1: the plain form and Duplicate ask strictly (refuses only; no stock write)
   "recurring-invoices/recurring-sale.ts", // IF-1S.R PR 1: the template list and detail ask the switch; W-2553: the run reads it strictly from the database (no stock write here)
 ];
 const NO_STOCK_WRITER = (rel: string) =>
