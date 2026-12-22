@@ -836,6 +836,85 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await expectParity(s);
   }, 120_000);
 
+  // W-2537 seat A: more corrected lines with no evidence row (stamped delivered figure only). The stamp must leave each one
+  // as the correction restated it, and must still stamp a line the same edit added.
+  const deliveredAndQty = async (id: string) => {
+    const l = await lineOf(id);
+    return { qty: Number(l.qty), d: Number(l.deliveredQty) };
+  };
+  const rowsBy = async (s: Seeded) =>
+    (await newRows(s)).map((r) => ({ p: r.productId, q: Number(r.quantity) }));
+
+  it("W-2537 box line, no evidence row: 2 boxes of 12 split to 1 box + 6 pieces (came back): +6, delivered 18; raised back to 2 boxes: -6", async () => {
+    const s = await seed({ qA: 24, dA: 24, counted: 0 });
+    // This test's own records, re-shaped from 24 loose pieces into 2 boxes of 12 at 5.00 a box.
+    const box = { boxes: 2, pieces: 0, unitsPerBox: 12, subtotal: 10 };
+    await prisma.product.update({ where: { id: s.pA.id }, data: { unitsPerBox: 12 } });
+    await prisma.orderItem.update({ where: { id: s.lineA.id }, data: box });
+    await prisma.invoiceItem.updateMany({ where: { invoiceId: s.invoice!.id }, data: box });
+    const money = { subtotal: 10, total: 10 };
+    await prisma.order.update({ where: { id: s.order.id }, data: money });
+    await prisma.invoice.update({ where: { id: s.invoice!.id }, data: money });
+    const split = [{ id: s.lineA.id, boxes: 1, pieces: 6, correctDelivered: true }];
+    await edit(s, split);
+    expect(await rowsBy(s)).toEqual([{ p: s.pA.id, q: 6 }]);
+    expect(await deliveredAndQty(s.lineA.id)).toEqual({ qty: 18, d: 18 }); // wrong value: d 24
+    expect(await onHand(s.pA.id)).toBe(82);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(18);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, split);
+    await edit(s, [{ id: s.lineA.id, boxes: 2, pieces: 0, correctDelivered: true }]);
+    expect((await rowsBy(s)).map((r) => r.q)).toEqual([6, -6]); // wrong value: [6]
+    expect(await deliveredAndQty(s.lineA.id)).toEqual({ qty: 24, d: 24 });
+    expect(await onHand(s.pA.id)).toBe(76);
+    await expectParity(s);
+  }, 120_000);
+
+  it("W-2537 unit line, no evidence row: cut 10 to 7 (came back): +3, delivered 7; raised back to 10: -3", async () => {
+    const s = await seed({ counted: 0 });
+    const cut = [{ id: s.lineA.id, qty: 7, correctDelivered: true }];
+    await edit(s, cut);
+    expect(await rowsBy(s)).toEqual([{ p: s.pA.id, q: 3 }]);
+    expect(await deliveredAndQty(s.lineA.id)).toEqual({ qty: 7, d: 7 }); // wrong value: d 10
+    expect(await onHand(s.pA.id)).toBe(93);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(7);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, cut);
+    await edit(s, [{ id: s.lineA.id, qty: 10, correctDelivered: true }]);
+    expect((await rowsBy(s)).map((r) => r.q)).toEqual([3, -3]); // wrong value: [3]
+    expect(await onHand(s.pA.id)).toBe(90);
+    await expectParity(s);
+  }, 120_000);
+
+  it("W-2537 one save, no evidence rows: A corrected 10 to 8, B raised 5 to 7, C added 3: rows +2, -2, -3; delivered 8, 7, 3", async () => {
+    const s = await seed({ counted: 0, withB: { d: 5 } });
+    await prisma.deliveryMutation.deleteMany({ where: { orderId: s.order.id } }); // this order's only row is B's
+    await edit(s, [
+      { id: s.lineA.id, qty: 8, correctDelivered: true },
+      { id: s.lineB.id, qty: 7, correctDelivered: true },
+      { productId: s.pC.id, qty: 3 },
+    ]);
+    const rows = await rowsBy(s);
+    expect(rows).toHaveLength(3);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { p: s.pA.id, q: 2 },
+        { p: s.pB.id, q: -2 },
+        { p: s.pC.id, q: -3 },
+      ]),
+    );
+    const added = await prisma.orderItem.findFirstOrThrow({
+      where: { orderId: s.order.id, productId: s.pC.id },
+    });
+    expect(await deliveredAndQty(s.lineA.id)).toEqual({ qty: 8, d: 8 }); // wrong value: d 10
+    expect(await deliveredAndQty(s.lineB.id)).toEqual({ qty: 7, d: 7 });
+    expect(await deliveredAndQty(added.id)).toEqual({ qty: 3, d: 3 }); // the added line is still stamped
+    expect(await onHand(s.pA.id)).toBe(92);
+    expect(await onHand(s.pB.id)).toBe(43);
+    expect(await onHand(s.pC.id)).toBe(37);
+    await expectParity(s);
+  }, 120_000);
+
   // --- R-681: the lock class follows the decider -----------------------------------------------------------------------
 
   it("R-681: an unrelated line add on an invoice-led DELIVERED order that holds a delivered line (admin): 200, one SALE -3 row", async () => {
