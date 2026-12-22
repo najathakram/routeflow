@@ -404,6 +404,9 @@ const CODE_COPY: Record<string, string> = {
   // SA-1506 AD-3 placeholder until SA-C words it.
   [API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE]:
     "This would leave the invoice with nothing on it. To bill nothing for this order, void the invoice.",
+  // W-2646: one draft of a split or part-billed order; a buyer or driver gets their own words (reason).
+  [API_ERROR_CODES.ORDER_EDIT_EMPTIES_ONE_INVOICE]:
+    "This is the only product on one of this order's invoices. Void that invoice, then take it off on the order.",
   HANDOFF_CODE_INVALID: "This sign-in link is invalid or has expired. Sign in again.",
   // SA-733r5 (billing go-live): a manual-pay account completes card setup through its RouteFlow contact, and a card
   // checkout already in progress blocks a second one. Fixed sentences; no ids.
@@ -731,6 +734,8 @@ export function codedToastCopy(err: unknown): string | null {
   const paymentRefusal = paymentRefusalCopy(err);
   if (paymentRefusal) return paymentRefusal;
   if (code === API_ERROR_CODES.INSUFFICIENT_STOCK) return STOCK_COPY;
+  if (code === API_ERROR_CODES.ORDER_EDIT_EMPTIES_ONE_INVOICE && data.reason === "ASK_OFFICE")
+    return "This product is on its own invoice. Ask the office to remove it.";
   // lens-1636: a refusal whose only way out is the invoice itself never says "update it from the order" (fixed words, B980).
   const changeInvoice: OrderEditNextStep = "CHANGE_INVOICE";
   if (code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW && data.nextStep === changeInvoice)

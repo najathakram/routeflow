@@ -82,6 +82,13 @@ export const HELD_LINE_SELECT = {
 } as const;
 
 /** The `findMany` args of that LOCKED read, for one order. */
+/** The at-stop door's held read (narrower than `heldLinesOf`: no invoiced count). */
+export const doorLinesOf = (orderId: string) =>
+  ({
+    where: { orderId },
+    select: { ...EXISTING_LINE_SELECT, deliveredQty: true, promoFreeUnits: true },
+  }) as const;
+
 export const heldLinesOf = (orderId: string) =>
   ({ where: { orderId }, select: HELD_LINE_SELECT }) as const;
 
