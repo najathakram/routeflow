@@ -593,11 +593,9 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     expect((await t.book(d)).total).toBe(62);
     await t.save(d, (rows) => rows.filter(t.isA));
     expect(await t.book(d)).toMatchObject({ total: 50, shelf: 100, moves: 0 });
-    const before = await t.book(d);
-    await expect(
-      t.save(d, (rows) => [...rows, { description: "Fuel", qty: 1, unitPrice: 2 }]),
-    ).rejects.toMatchObject({ response: { message: "A line added to a sale needs a product." } });
-    expect(await t.book(d)).toEqual(before);
+    // W-2653: a saved draft takes a new charge: money only, the shelf untouched
+    await t.save(d, (rows) => [...rows, { description: "Fuel", qty: 1, unitPrice: 2 }]);
+    expect(await t.book(d)).toMatchObject({ total: 52, shelf: 100, moves: 0 });
   }, 60_000);
 
   it("W-2672: a delivery day that has since passed still saves and issues", async () => {
