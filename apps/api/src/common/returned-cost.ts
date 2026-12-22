@@ -7,7 +7,9 @@ import {
   packFactor,
   packIntrosOf,
 } from "../products/pack-intro-undo";
+import { DEFAULT_SOLD_WINDOW_DAYS } from "../returns/inline-returns-quote.service";
 import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
+import { chunks } from "./id-chunks";
 import {
   ACCRUAL_CREDIT_NOTE_FILTER,
   ACCRUAL_REVENUE_STATUSES,
@@ -79,14 +81,18 @@ export async function returnedCost(
       },
     },
   });
-  const memos = await db.creditNote.findMany({
-    where: {
-      ...liveMemos,
-      id: { in: returns.map((r) => r.creditNoteId!) },
-      createdAt: { ...window, gte: undefined },
-    },
-    select: { id: true, createdAt: true },
-  });
+  // Postgres takes 32,766 values in one statement: every id list below goes in batches, each value once
+  const unique = (ids: string[]) => chunks([...new Set(ids)]);
+  const memos = (
+    await Promise.all(
+      unique(returns.flatMap((r) => r.creditNoteId ?? [])).map((ids) =>
+        db.creditNote.findMany({
+          where: { ...liveMemos, id: { in: ids }, createdAt: { ...window, gte: undefined } },
+          select: { id: true, createdAt: true },
+        }),
+      ),
+    )
+  ).flat();
   const memoAt = new Map(memos.map((m) => [m.id, m.createdAt.getTime()]));
 
   // one claim per returned line, in memo order; on one return a line naming its sale goes first
@@ -123,14 +129,16 @@ export async function returnedCost(
   );
   const boxesOf = (productId: string) => boxIntrosIn(intros.get(productId) ?? []);
 
-  const shelfRows = await db.stockMovement.findMany({
-    where: {
-      type: "RETURN",
-      reference: { in: claims.map((c) => c.reference) },
-      productId: { in: sold },
-    },
-    select: { reference: true, productId: true, quantity: true, createdAt: true },
-  });
+  const shelfRows = (
+    await Promise.all(
+      unique(claims.map((c) => c.reference)).map((references) =>
+        db.stockMovement.findMany({
+          where: { type: "RETURN", reference: { in: references }, productId: { in: sold } },
+          select: { reference: true, productId: true, quantity: true, createdAt: true },
+        }),
+      ),
+    )
+  ).flat();
   const shelf = new Map<string, number>();
   for (const row of shelfRows) {
     const key = `${row.reference} ${row.productId}`;
@@ -139,41 +147,47 @@ export async function returnedCost(
   }
 
   // census: X sold lines, for their cost only
-  const invoices = await db.invoice.findMany({
-    where: {
-      ...EXCLUDE_OPENING_INVOICES,
-      OR: [
-        { items: { some: { id: { in: claims.flatMap((c) => c.pinned ?? []) } } } },
-        { orderId: { in: claims.flatMap((c) => c.orderId ?? []) } },
-        {
-          customerId: {
-            in: claims.filter((c) => !c.pinned && !c.orderId).map((c) => c.customerId),
-          },
-          items: { some: { productId: { in: sold } } },
-        },
-      ],
-    },
-    select: {
-      status: true,
-      orderId: true,
-      customerId: true,
-      issueDate: true,
-      items: {
-        where: { productId: { in: sold } },
+  const anySales = claims.filter((c) => !c.pinned && !c.orderId);
+  const wanted = [
+    ...unique(claims.flatMap((c) => c.pinned ?? [])).map((ids) => ({
+      items: { some: { id: { in: ids } } },
+    })),
+    ...unique(claims.flatMap((c) => c.orderId ?? [])).map((ids) => ({ orderId: { in: ids } })),
+    ...unique(anySales.map((c) => c.customerId)).map((ids) => ({
+      customerId: { in: ids },
+      items: { some: { productId: { in: sold } } },
+    })),
+  ];
+  const found = await Promise.all(
+    wanted.map((where) =>
+      db.invoice.findMany({
+        where: { ...EXCLUDE_OPENING_INVOICES, ...where },
         select: {
           id: true,
-          productId: true,
-          qty: true,
-          boxes: true,
-          pieces: true,
-          unitsPerBox: true,
-          unitLabel: true,
-          createdAt: true,
-          product: { select: { unitsPerBox: true, isTobacco: true } },
+          status: true,
+          orderId: true,
+          customerId: true,
+          issueDate: true,
+          items: {
+            where: { productId: { in: sold } },
+            select: {
+              id: true,
+              productId: true,
+              qty: true,
+              boxes: true,
+              pieces: true,
+              unitsPerBox: true,
+              unitLabel: true,
+              createdAt: true,
+              product: { select: { unitsPerBox: true, isTobacco: true } },
+            },
+          },
         },
-      },
-    },
-  });
+      }),
+    ),
+  );
+  // two batches can answer with the same invoice
+  const invoices = [...new Map(found.flat().map((inv) => [inv.id, inv])).values()];
   const lines = invoices
     .filter((inv) => !(ACCRUAL_REVENUE_STATUSES.notIn as readonly string[]).includes(inv.status))
     .flatMap((inv) =>
@@ -196,28 +210,41 @@ export async function returnedCost(
     );
   };
 
-  const until = new Date(Math.max(0, ...lines.map((l) => l.issueDate.getTime())));
+  const until = new Date(lines.reduce((max, l) => Math.max(max, l.issueDate.getTime()), 0));
   const [costIndex, costFacts] = await Promise.all([
     fetchCostIndex(db, sold, until),
     fetchProductCostFacts(db, sold),
   ]);
 
+  const linesOf = new Map<string, typeof lines>(); // by product, once: not every line for every claim
+  for (const l of lines) {
+    const list = linesOf.get(l.productId!);
+    if (list) list.push(l);
+    else linesOf.set(l.productId!, [l]);
+  }
   const used = new Map<string, number>(); // line id -> pieces already given back
   let total = 0;
   for (const claim of claims) {
     const back = Math.max(0, shelf.get(`${claim.reference} ${claim.productId}`) ?? 0) * claim.share;
     // the pinned sale line; gone (edited or voided) or never stored: the sale order's lines; no sale named at all (sold
-    // before what the memo screen looks at): the customer's newest sales of the product before the memo, newest first
+    // before what the memo screen looks at): the customer's sales of the product before the memo: older than the screen looks first, newest first
     const pinned = claim.pinned != null && live.has(claim.pinned);
     const anySale = !claim.pinned && !claim.orderId;
-    const own = lines
+    // a sale older than the return screen looked at is the one a memo with no stored sale was given from
+    const lookBack = claim.memoAt - DEFAULT_SOLD_WINDOW_DAYS * 86_400_000;
+    const old = (l: (typeof lines)[number]) => Number(l.issueDate.getTime() < lookBack);
+    const own = (linesOf.get(claim.productId) ?? [])
       .filter((l) => {
-        if (l.productId !== claim.productId) return false;
         if (pinned) return l.id === claim.pinned;
         if (!anySale) return l.orderId != null && l.orderId === claim.orderId;
         return l.customerId === claim.customerId && l.issueDate.getTime() <= claim.memoAt;
       })
-      .sort((a, b) => b.issueDate.getTime() - a.issueDate.getTime() || b.id.localeCompare(a.id))
+      .sort(
+        (a, b) =>
+          old(b) - old(a) ||
+          b.issueDate.getTime() - a.issueDate.getTime() ||
+          b.id.localeCompare(a.id),
+      )
       .map((l) => {
         const pieces = piecesOf(l);
         return { line: l, pieces, left: pieces - (used.get(l.id) ?? 0) };
