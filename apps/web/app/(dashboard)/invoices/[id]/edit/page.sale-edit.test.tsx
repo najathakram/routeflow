@@ -1,10 +1,11 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import EditInvoicePage from "./page";
 
 /** W-2583: the edit page of a SENT sale invoice (server says so: order-linked and editAction EDIT). */
 let mockInvoice: Record<string, unknown>;
+let mockFresh: Record<string, unknown> | undefined;
 const updateMutate = jest.fn();
 const previewMutate = jest.fn();
 const toast = jest.fn();
@@ -19,7 +20,12 @@ jest.mock("@routeflow/ui/web", () => ({
   useToast: () => ({ toast }),
 }));
 jest.mock("@/lib/api/invoices", () => ({
-  useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false }),
+  useInvoice: () => ({
+    data: mockInvoice,
+    isLoading: false,
+    isError: false,
+    refetch: async () => ({ data: mockFresh ?? mockInvoice, isError: false }),
+  }),
   useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
   useVoidSale: () => ({ mutateAsync: jest.fn(), isPending: false }),
 }));
@@ -88,6 +94,7 @@ const review = async () => {
 beforeEach(() => {
   [updateMutate, previewMutate, toast].forEach((m) => m.mockReset());
   mockInvoice = invoice();
+  mockFresh = undefined;
 });
 
 describe("W-2583 sent sale edit", () => {
@@ -141,6 +148,71 @@ describe("W-2583 sent sale edit", () => {
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Add at least one line item.")).toBeNull();
+  });
+});
+
+describe("W-2583 a refused save reads the invoice again first", () => {
+  /** Type 3 Cases, review, then press Save against a server that answers 409 stale while holding `fresh`. */
+  const saveAgainst = async (fresh: Record<string, unknown>) => {
+    previewMutate.mockImplementation((_d, o) =>
+      o.onSuccess({
+        route: "in_place",
+        stockEffect: [],
+        resyncs: {},
+        totalBefore: 40,
+        totalAfter: 60,
+        paid: 0,
+        balanceAfter: 60,
+        excess: 0,
+        statusBefore: "SENT",
+        statusAfter: "SENT",
+        taxBefore: 0,
+        taxAfter: 0,
+        taxDifference: 0,
+      }),
+    );
+    updateMutate.mockImplementation((_d, o) =>
+      o.onError({ response: { status: 409, data: { code: "INVOICE_STALE" } } }),
+    );
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.clear(screen.getByLabelText("Qty"));
+    await user.type(screen.getByLabelText("Qty"), "3");
+    await review();
+    mockFresh = invoice({ updatedAt: "2026-12-02T00:00:00.000Z", ...fresh });
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+  };
+  const reviewedAgain = async () => {
+    await waitFor(() => expect(previewMutate).toHaveBeenCalledTimes(2));
+    expect(updateMutate).toHaveBeenCalledTimes(1); // never saves by itself
+    return previewMutate.mock.calls[1][0];
+  };
+
+  it("a payment landed: keeps the typing, names the amount and reviews again", async () => {
+    await saveAgainst({ status: "PARTIAL", payments: [{ id: "pay-1", amount: 50 }] });
+    expect(await reviewedAgain()).toMatchObject({
+      expectedUpdatedAt: "2026-12-02T00:00:00.000Z",
+      items: [{ qty: 3 }],
+    });
+    expect(toast.mock.calls[0][0].title).toBe("A payment of $50.00 came in");
+  });
+
+  it("Saved: the stored invoice already holds what was sent", async () => {
+    await saveAgainst({ items: [{ ...caseLine, qty: 72, boxes: 3 }] });
+    await waitFor(() => expect(toast).toHaveBeenCalled());
+    expect(toast.mock.calls.map((c) => c[0].title)).toEqual(["Saved"]);
+    expect(previewMutate).toHaveBeenCalledTimes(1);
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("someone else changed lines: typed line stays, their new line comes along", async () => {
+    const theirs = { ...caseLine, id: "li-2", orderItemId: "oi-2", productId: "p-2", unitPrice: 5 };
+    await saveAgainst({ items: [caseLine, theirs] });
+    expect((await reviewedAgain()).items).toMatchObject([
+      { id: "li-1", qty: 3, unitPrice: 20 },
+      { id: "li-2", qty: 2, unitPrice: 5 },
+    ]);
+    expect(toast.mock.calls[0][0].title).toBe("This invoice changed while you were editing");
   });
 });
 
