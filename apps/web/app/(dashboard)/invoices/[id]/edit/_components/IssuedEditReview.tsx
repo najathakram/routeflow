@@ -14,6 +14,7 @@ import { reviewRefusal } from "@/lib/invoice-edit-refusal-copy";
 import { formatMoney } from "@/lib/format";
 import type { MemoInvoice } from "../../../../credit-notes/_components/CreditMemoForm";
 import { CreditMemoForDifference, type MemoHold } from "./CreditMemoForDifference";
+import type { LineChange } from "./line-changes";
 import { DOOR_LINK, RefusalNotice } from "./RefusalNotice";
 import { piecesBack, useAnsweredPreview, type ReviewBody } from "./useAnsweredPreview";
 import { soldAs as soldAsOf, soldQty, stockCount, type SoldLine } from "./nothing-surprising";
@@ -101,6 +102,8 @@ export function IssuedEditReview({
   onRerunPreview,
   initialReason = "",
   onReason,
+  lineChanges = [],
+  saveFailed,
   orderNumber,
   soldAs = [],
   onStock,
@@ -137,6 +140,10 @@ export function IssuedEditReview({
   /** W-2583: the page holds the typed reason, so a second review still has it. */
   initialReason?: string;
   onReason?: (reason: string) => void;
+  /** W-2705: the lines changed on an invoice with no order. */
+  lineChanges?: LineChange[];
+  /** W-2705: the last save ended without success, so the list follows the stored invoice again. */
+  saveFailed?: boolean;
   /** W-2593: set only for an undelivered order's draft: saving changes the order too. */
   orderNumber?: string;
   /** W-2602: the invoice's lines, so counts read the way each line is sold. */
@@ -147,6 +154,9 @@ export function IssuedEditReview({
   hideBalance?: boolean;
 }) {
   const mirror = orderNumber !== undefined;
+  // W-2705: held from Save until it fails, so the saved invoice read before the page leaves can't rewrite the list.
+  const [atSave, setAtSave] = useState<LineChange[]>();
+  const changes = (!saveFailed && atSave) || lineChanges;
   const [reason, setReason] = useState(initialReason);
   // W-2582: no memo is offered again until the server has answered, and a failed check is said here.
   const [recheck, setRecheck] = useState<"checking" | "failed" | null>(null);
@@ -432,6 +442,16 @@ export function IssuedEditReview({
           </Link>
         </div>
       )}
+      {canSave && changes.length > 0 && (
+        <ul aria-label="Lines that change" className="flex flex-col gap-2 text-sm text-navy">
+          {changes.map((c) => (
+            <li key={c.key} className="break-words">
+              <p className="font-medium">{c.title}</p>
+              {c.detail}
+            </li>
+          ))}
+        </ul>
+      )}
       {returned ? (
         <p className="text-sm font-medium text-navy" data-testid="credit-returned">
           {fmt(returned)} of applied credit goes back to{" "}
@@ -529,6 +549,7 @@ export function IssuedEditReview({
             className="min-h-[44px]"
             onClick={() => {
               onStock?.(chosen?.stock ?? []);
+              setAtSave(lineChanges);
               if (cuts.length > 0) onSave(reason.trim() || undefined, answers.shippedLines);
               else onSave(reason.trim() || undefined);
             }}

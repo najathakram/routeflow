@@ -30,6 +30,7 @@ import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
 import { DOOR_LINK } from "./_components/RefusalNotice";
 import { useStartCarry } from "./_components/useStartCarry";
+import { lineChangesOf, lineWords } from "./_components/line-changes";
 import { ChargeNameField } from "./_components/ChargeNameField";
 import { isCharge, saleLineMessage } from "../../new/_components/use-sale-submit";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
@@ -392,6 +393,12 @@ function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
 function lineTotal(it: LineItemState): number {
   return computeInvoiceLineTotal(toTotalsLine(it));
 }
+
+/** W-2705: a form line in words; a locked line keeps its stored split. */
+const formWords = (it: LineItemState) => {
+  const split = it.locked ? { boxes: it.storedBoxes, pieces: it.storedPieces } : lineSplit(it);
+  return lineWords({ ...it, ...split }, lineTotal(it));
+};
 
 function createEmptyItem(): LineItemState {
   return {
@@ -1417,6 +1424,15 @@ export default function EditInvoicePage() {
         onStock={(rows) => (stockRows.current = rows)}
         hideBalance={hideBalance}
         saving={updateInvoice.isPending || !!checking}
+        saveFailed={updateInvoice.isError}
+        lineChanges={
+          invoice.orderId
+            ? undefined
+            : lineChangesOf(
+                (invoice.items ?? []).map((it) => lineWords(it, it.subtotal)),
+                items.map(formWords),
+              )
+        }
         initialReason={reviewReason.current}
         onReason={(v) => (reviewReason.current = v)}
         consent={consent}
