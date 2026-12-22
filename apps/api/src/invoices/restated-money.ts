@@ -27,8 +27,9 @@ type RebuiltRow = { id: string; total: unknown; restatedFrom?: { total: number }
  *     only after the commit; that run then finds nothing to do);
  *  2. the excess of the real payments becomes credit (the judge's collected moves);
  *  3. an invoice that went up takes back its own unspent credit;
- *  4. on the invoice door only, a credit memo picked on the order then pays what is left of the raise, as the settle after
- *     the commit would. Not on the order page: its save may be changing that very choice, and the stored one is the old one.
+ *  4. on every line save of the invoice door, a credit memo picked on the order then pays everything still due on the order's
+ *     invoices, up or down, as the settle after the commit would. Not on the order page: its save may be changing that
+ *     very choice, and the stored one is the old one.
  * What moved lands on the rebuilt row and in `excess.moved` (the dry run reads that), so a preview and a save agree.
  */
 export async function settleRestatedMoneyInTx(
@@ -87,7 +88,6 @@ export async function settleRestatedMoneyInTx(
   const memoPicked =
     !!c.sale &&
     !!creditNotes &&
-    raised.length > 0 &&
     (await tx.orderCreditNote.count({ where: { orderId: c.orderId } })) > 0;
   // ROW_LOCK_ORDER: a memo's row comes before an advance's, so the settle's own locks are taken before own credit is drawn
   if (memoPicked) await lockOrderCreditSettle(tx, c.tenantId, c.orderId);

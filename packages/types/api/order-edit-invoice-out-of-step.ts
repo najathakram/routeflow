@@ -28,7 +28,7 @@ export interface InvoiceRestated {
   creditReturned?: number;
   /** W-2591: the invoice went up and this much of the credit its own cuts had made paid for it; absent when none. */
   creditUsed?: number;
-  /** W-2591: the invoice went up and this much of a credit memo picked on its order paid for it; absent when none. */
+  /** W-2591: this much of a credit memo picked on the order paid what was still due on this invoice; absent when none. */
   memoUsed?: number;
 }
 

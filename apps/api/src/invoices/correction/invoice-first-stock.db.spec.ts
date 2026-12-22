@@ -646,7 +646,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     }
   }, 90_000);
 
-  describe("W-2591: a raise with a credit memo picked on the order: the preview shows what the save leaves", () => {
+  describe("W-2591: a line save with a credit memo picked on the order: the preview shows what the save leaves", () => {
     let real: CreditNotesService;
     let double: unknown;
     beforeAll(() => {
@@ -661,17 +661,19 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       h.orders.creditNotes = double;
     });
 
-    /** A memo picked on the order, settled once as the order page does. */
-    async function pickMemo(s: Seeded, amount: number) {
-      const memo = await h.prisma.creditNote.create({
-        data: {
-          tenantId: s.tenantId,
-          customerId: s.order.customerId,
-          creditNoteNumber: `CN-${s.invoice.invoiceNumber}`,
-          amount,
-          status: "ISSUED",
-        } as any,
-      });
+    /** A memo picked on the order (a new one, or one another order picked too), settled once as the order page does. */
+    async function pickMemo(s: Seeded, amount: number, existingId?: string) {
+      const memo = existingId
+        ? { id: existingId }
+        : await h.prisma.creditNote.create({
+            data: {
+              tenantId: s.tenantId,
+              customerId: s.order.customerId,
+              creditNoteNumber: `CN-${s.invoice.invoiceNumber}`,
+              amount,
+              status: "ISSUED",
+            } as any,
+          });
       await h.prisma.orderCreditNote.create({
         data: { tenantId: s.tenantId, orderId: s.order.id, creditNoteId: memo.id },
       });
@@ -682,13 +684,51 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       );
       return memo.id;
     }
+    /** A second unshipped sale of the same customer: `qty` of A at 5.00, one SENT invoice. */
+    async function secondSale(s: Seeded, qty: number): Promise<Seeded> {
+      const { tenantId } = s;
+      const total = qty * 5;
+      const line = { tenantId, productId: s.pA.id, qty, unitPrice: 5, subtotal: total };
+      const order = await h.prisma.order.create({
+        data: {
+          customerId: s.order.customerId,
+          status: "CONFIRMED",
+          subtotal: total,
+          total,
+          tenantId,
+        },
+      });
+      const lineA = await h.prisma.orderItem.create({
+        data: {
+          ...line,
+          orderId: order.id,
+          status: "CONFIRMED",
+          deliveredQty: 0,
+          invoicedQty: qty,
+        },
+      });
+      await h.bookSale(tenantId, order.id, [{ productId: s.pA.id, qty }]);
+      const invoice = await h.prisma.invoice.create({
+        data: {
+          tenantId,
+          customerId: s.order.customerId,
+          orderId: order.id,
+          invoiceNumber: `${s.invoice.invoiceNumber}-b`,
+          status: "SENT",
+          subtotal: total,
+          total,
+          items: { create: [{ ...line, orderItemId: lineA.id, description: s.pA.name }] } as any,
+        },
+      });
+      return { ...s, order, lineA, invoice };
+    }
     const setQty = async (s: Seeded, qty: number): Promise<any> =>
       patch(s, {
         items: await linesOf(s, { [s.pA.id]: { qty } }),
         expectedUpdatedAt: await tokenOf(s.invoice.id),
       });
-    /** Preview the raise, save it, and hold the two to the same figures. */
-    async function raise(s: Seeded, qty: number, want: Record<string, unknown>) {
+    /** Preview the new quantity, save it, and hold the two to the same figures. */
+    async function change(s: Seeded, qty: number, want: Record<string, unknown>) {
       const { balance, status, total, ...moved } = want as any;
       const dto = { items: await linesOf(s, { [s.pA.id]: { qty } }) };
       const { byAnswer } = (await previewOf(s, dto)).saleEdit!;
@@ -704,7 +744,8 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
         where: { id: s.invoice.id },
         include: { payments: true },
       });
-      const paid = inv.payments.reduce((t, p) => t + Number(p.amount), 0);
+      const live = inv.payments.filter((p) => p.status !== "VOID");
+      const paid = live.reduce((t, p) => t + Number(p.amount), 0);
       expect([Number(inv.total), inv.status, Number(inv.total) - paid]).toEqual([
         total,
         status,
@@ -713,7 +754,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       expect(saved.invoicesRestated).toEqual([
         expect.objectContaining({ toStatus: status, totalAfter: total, ...moved }),
       ]);
-      return inv.payments.map((p) => [p.method, Number(p.amount)]).sort();
+      return live.map((p) => [p.method, Number(p.amount)]).sort();
     }
     const usedOf = async (id: string) =>
       Number((await h.prisma.creditNote.findUniqueOrThrow({ where: { id } })).amountUsed);
@@ -723,19 +764,71 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       await setQty(s, 12);
       const memo = await pickMemo(s, 100);
       expect((await invoiceOf(s.invoice.id)).status).toBe("PAID");
-      const rows = await raise(s, 18, { total: 90, status: "PAID", balance: 0, memoUsed: 30 });
+      const rows = await change(s, 18, { total: 90, status: "PAID", balance: 0, memoUsed: 30 });
       expect(rows).toEqual([
         ["CREDIT_NOTE", 30],
         ["CREDIT_NOTE", 60],
       ]);
       expect(await usedOf(memo)).toBe(90);
+      // and cut again to 40.00: the money goes back to the memo, never into new customer credit
+      const cut = { total: 40, status: "PAID", balance: 0, creditReturned: 50 };
+      expect(await change(s, 8, cut)).toEqual([["CREDIT_NOTE", 40]]);
+      expect(await usedOf(memo)).toBe(40);
+      expect(await h.prisma.advancePayment.count({ where: { tenantId: s.tenantId } })).toBe(0);
+    }, 90_000);
+
+    it("the check beside the memo bounced, then the invoice is corrected down: the memo pays what is due, both ways", async () => {
+      const s = await seed({ shipped: false });
+      await setQty(s, 20); // 100.00
+      const check = await h.prisma.invoicePayment.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: s.invoice.id,
+          amount: 60,
+          method: "CHECK",
+          status: "PAID",
+          reference: "1001",
+        } as any,
+      });
+      const memo = await pickMemo(s, 100);
+      expect(await usedOf(memo)).toBe(40);
+      await h.tenantCtx.run(s.tenantId, () =>
+        h.invoicesService.setCheckStatus(
+          s.invoice.id,
+          check.id,
+          { status: "BOUNCED", nsfFeeAmount: 0 } as any,
+          s.principal("TENANT_ADMIN"),
+        ),
+      );
+      const rows = await change(s, 18, { total: 90, status: "PAID", balance: 0, memoUsed: 50 });
+      expect(rows).toEqual([
+        ["CREDIT_NOTE", 40],
+        ["CREDIT_NOTE", 50],
+      ]);
+      expect(await usedOf(memo)).toBe(90);
+    }, 90_000);
+
+    it("one memo picked on two orders: what a cut of the first gives back pays the second when it is cut", async () => {
+      const s1 = await seed({ shipped: false });
+      await setQty(s1, 16); // 80.00
+      const s2 = await secondSale(s1, 12); // 60.00
+      const memo = await pickMemo(s1, 100);
+      await pickMemo(s2, 100, memo);
+      expect(await usedOf(memo)).toBe(100);
+      await change(s1, 10, { total: 50, status: "PAID", balance: 0, creditReturned: 30 });
+      const rows = await change(s2, 10, { total: 50, status: "PAID", balance: 0, memoUsed: 30 });
+      expect(rows).toEqual([
+        ["CREDIT_NOTE", 20],
+        ["CREDIT_NOTE", 30],
+      ]);
+      expect(await usedOf(memo)).toBe(100);
     }, 90_000);
 
     it("own credit first, the memo for the rest, never past the total", async () => {
       const s = await seed({ shipped: false, paid: 50 });
       await setQty(s, 6); // 30.00: 20.00 of the cash is this invoice's credit
       const memo = await pickMemo(s, 100);
-      const rows = await raise(s, 14, {
+      const rows = await change(s, 14, {
         total: 70,
         status: "PAID",
         balance: 0,
@@ -753,7 +846,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     it("a memo that covers only part: the rest is due, both ways", async () => {
       const s = await seed({ shipped: false, paid: 50 });
       const memo = await pickMemo(s, 5);
-      await raise(s, 12, { total: 60, status: "PARTIAL", balance: 5, memoUsed: 5 });
+      await change(s, 12, { total: 60, status: "PARTIAL", balance: 5, memoUsed: 5 });
       expect(await usedOf(memo)).toBe(5);
     }, 90_000);
   });

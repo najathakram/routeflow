@@ -28,8 +28,8 @@ export function restatedOf(rows: ReadonlyArray<any> | null | undefined): Invoice
     const from = r?.restatedFrom;
     if (!from) continue;
     const totalAfter = Number(r.total);
-    // W-2591: an overpaid invoice can keep its total and still turn its extra into credit: that is reported too
-    if (from.total === totalAfter && !r.creditCreated && !r.creditReturned) continue;
+    // W-2591: an invoice can keep its total and still have money move (extra into credit, a picked memo paying): reported too
+    if (from.total === totalAfter && !r.creditCreated && !r.creditReturned && !r.memoUsed) continue;
     out.push({
       invoiceId: r.id,
       invoiceNumber: r.invoiceNumber ?? null,

@@ -57,17 +57,22 @@ describe("W-2591: settleRestatedMoneyInTx", () => {
     expect((await run({ user, from: 120 })).raised).toBe(0);
   });
 
-  it("a memo picked on the order: only an invoice save that went up settles it, its locks before own credit is drawn", async () => {
+  it("a memo picked on the order: every invoice save settles it, its locks before own credit is drawn", async () => {
     const user = { sub: "u", role: "TENANT_ADMIN" };
     expect((await run({ user, sale: true, picked: 1 })).calls).toEqual([
       ...["lock", "lock", "lock"], // Order, Invoice, CreditNote: held before the advance's row (ROW_LOCK_ORDER)
       "own credit",
       "settle",
     ]);
-    // the order page may be changing the choice in the same save; no memo picked; the total did not go up
+    // a cut or the same total settles it too: the memo may have money again (a bounced check, a cut elsewhere)
+    for (const from of [100, 120])
+      expect((await run({ user, sale: true, picked: 1, from })).calls).toEqual([
+        ...["lock", "lock", "lock"],
+        "settle",
+      ]);
+    // the order page may be changing the choice in the same save; no memo picked
     expect((await run({ user, picked: 1 })).calls).toEqual(["own credit"]);
     expect((await run({ user, sale: true })).calls).toEqual(["own credit"]);
-    expect((await run({ user, sale: true, picked: 1, from: 100 })).calls).toEqual([]);
   });
 
   it("the settle runs only when credit is applied AND the invoice is past its total", async () => {
@@ -90,6 +95,12 @@ describe("W-2591: the edit's answer names every money move", () => {
   it("an overpaid invoice whose total stayed still reports the credit it made", () => {
     expect(restatedOf([{ ...row, creditCreated: 20 }])).toEqual([
       expect.objectContaining({ totalBefore: 100, totalAfter: 100, creditCreated: 20 }),
+    ]);
+  });
+
+  it("an invoice whose total stayed and a picked memo paid is reported", () => {
+    expect(restatedOf([{ ...row, memoUsed: 30 }])).toEqual([
+      expect.objectContaining({ totalBefore: 100, totalAfter: 100, memoUsed: 30 }),
     ]);
   });
 
