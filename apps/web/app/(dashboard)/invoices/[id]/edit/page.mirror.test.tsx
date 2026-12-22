@@ -497,3 +497,57 @@ describe("pending mirror: lines not editable here", () => {
       expect(body).not.toHaveProperty(key);
   });
 });
+
+describe("saved draft (W-2672): the hidden order is a draft too", () => {
+  const draft = (extra: Record<string, unknown> = {}) =>
+    invoice({ order: { status: "DRAFT", orderNumber: "1042" }, ...extra });
+  beforeEach(() => {
+    mockInvoice = draft();
+  });
+
+  it("saves at once with the opened revision: no review, and no words about an order", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await setQty("4");
+    await press("Save changes");
+
+    expect(previewMutate).not.toHaveBeenCalled();
+    const [body, options] = updateMutate.mock.calls[0];
+    expect(body).toMatchObject({ expectedOrderRevisionNumber: 7 });
+    expect(body.items[0]).toMatchObject({ qty: 4 });
+    act(() => options.onSuccess({ status: "DRAFT" }));
+    expect(toast).toHaveBeenCalledWith({
+      title: "Invoice updated",
+      description: "Draft invoice has been saved.",
+      variant: "success",
+    });
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/invoices/inv-1"));
+  });
+
+  it("issued meanwhile: the stale notice with Reload, no toast", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await setQty("4");
+    await press("Save changes");
+    act(() => updateMutate.mock.calls[0][1].onError(refusal("ORDER_CHANGED_DURING_EDIT", 409)));
+    expect(screen.getByTestId("invoice-stale-notice")).toBeInTheDocument();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("every row taken off: asks for a line, no void notice, nothing sent", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await user().click(screen.getByRole("button", { name: "Remove line" }));
+    await press("Save changes");
+    expect(screen.getByText("Add at least one line item.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Void invoice" })).toBeNull();
+    expect(previewMutate).not.toHaveBeenCalled();
+    expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it("the locked date, discount and shipping say draft, not delivery", () => {
+    renderWithProviders(<EditInvoicePage />);
+    for (const what of ["issue date", "discount", "shipping"])
+      expect(
+        screen.getByText(new RegExp(`${what} can't be changed on a draft`, "i")),
+      ).toBeVisible();
+    expect(screen.queryByText(/until the order is/i)).toBeNull();
+  });
+});

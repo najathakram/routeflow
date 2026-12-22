@@ -655,11 +655,14 @@ export default function EditInvoicePage() {
   const [seeded, setSeeded] = React.useState<typeof live>();
   const mirror = !!(seeded ?? live)?.mirror;
   const mirrorEdit = !!(seeded ?? live)?.lines;
+  const savedDraft = !!(seeded ?? live)?.draft; // W-2672
   // Its lines read and lock as a sent sale's do (unit lines count their unit).
   const orderLines = saleEdit || mirror;
   const orderNo = invoice?.order?.orderNumber ?? "";
   // A pickup order is handed over, never delivered (SA-1066 M3).
-  const untilMoment = `until the order is ${invoice?.order?.fulfillPath === "PICKUP" ? "handed over" : "delivered"}`;
+  const untilMoment = savedDraft
+    ? "on a draft"
+    : `until the order is ${invoice?.order?.fulfillPath === "PICKUP" ? "handed over" : "delivered"}`;
 
   // Customer tier pricing (mirrors invoices/new): every product-selection path
   // below should price at this customer's tier, not the raw catalog price.
@@ -870,7 +873,8 @@ export default function EditInvoicePage() {
   // W-2583: a sent sale with only its fee line (or nothing) left has no goods to save.
   const noGoods = saleEdit && items.every((it) => isNsfLine(it));
   // W-2593: an empty list never reaches the server, so a pending mirror says its own way out and holds Save.
-  const emptied = mirrorEdit && items.length === 0;
+  // W-2672: not a saved draft, whose order nobody sees: it gets "Add at least one line item."
+  const emptied = mirrorEdit && !savedDraft && items.length === 0;
   const itemsErrorRef = React.useRef<HTMLParagraphElement>(null);
   React.useEffect(() => itemsErrorRef.current?.focus(), [errors]); // a refused Review must not look dead
 
@@ -1005,6 +1009,7 @@ export default function EditInvoicePage() {
         return saveDto(headerOnlyBody(dto));
       }
       const body = { ...dto, expectedOrderRevisionNumber: seeded?.revision };
+      if (savedDraft) return saveDto(body); // W-2672: nothing has moved, so nothing to review
       previewEdit.mutate(body, {
         onSuccess: (p) => {
           const stop = mirrorStopOfAnswer(p);
@@ -1147,7 +1152,7 @@ export default function EditInvoicePage() {
       {
         onSuccess: (saved) => {
           // only a mirror's line save carries the order's revision
-          const orderToo = dto.expectedOrderRevisionNumber !== undefined;
+          const orderToo = !savedDraft && dto.expectedOrderRevisionNumber !== undefined;
           toast({
             title: orderToo ? "Saved. The order changed too." : "Invoice updated",
             description: orderToo

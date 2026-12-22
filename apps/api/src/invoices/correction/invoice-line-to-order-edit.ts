@@ -12,6 +12,7 @@ import { FeatureConfigService } from "../../billing/feature-config.service";
 import { mayEditIssuedInvoice } from "../issued-edit-permission";
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
 import { requestsUnit } from "../../orders/unit-line-build";
+import { assertSaleDraftNotRegulated } from "../../orders/invoice-draft-regulated";
 import { OrdersService } from "../../orders/orders.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import type { ShippedLineAnswer, UpdateInvoiceDto } from "../dto/update-invoice.dto";
@@ -27,6 +28,7 @@ import { headerOnlyPart } from "../invoice-send-state";
 import { sentPieces, uncarriedFigures } from "../order-carriable";
 import { assertMirrorTokens, billsWholeOrder, mirrorDoorOpen } from "./mirror-door";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
+import { underSaleLock } from "./saved-draft-lock";
 import { isEditableSaleGroup, siblingTokens } from "./sibling-group";
 import {
   SaleEditDryRun,
@@ -388,6 +390,10 @@ async function readSaleEdit(
       notes: true,
     },
   });
+  // W-2672: a saved draft never takes a regulated sale, sent or already on it (the ledger books on the day of a save).
+  const onOrder = { where: { id: orderId }, select: { status: true } }; // discount-source: exempt (status only)
+  if (mirror && (await db.order.findUnique(onOrder))?.status === "DRAFT")
+    await assertSaleDraftNotRegulated(deps.prisma, [...lines, ...dto.items]);
   return { header, lineEdit: { orderId, live, lines, stored }, mirror };
 }
 
@@ -604,7 +610,9 @@ export class InvoiceSaleEditor implements OnModuleInit, SaleEditPort {
 
   edit(inv: Record<string, any>, dto: UpdateInvoiceDto, actor?: JwtPayload): Promise<unknown> {
     const { prisma, featureConfig, orders, invoices } = this;
-    return translateInvoiceEdit({ prisma, featureConfig, orders, invoices }, inv, dto, actor);
+    return underSaleLock(prisma, inv, dto, () =>
+      translateInvoiceEdit({ prisma, featureConfig, orders, invoices }, inv, dto, actor),
+    );
   }
 
   preview(inv: Record<string, any>, dto: UpdateInvoiceDto, actor?: JwtPayload) {

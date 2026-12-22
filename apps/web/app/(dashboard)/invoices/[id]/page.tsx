@@ -163,6 +163,7 @@ import {
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
 import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
 import { PendingMirrorNote } from "./_components/PendingMirrorNote";
+import { savedDraftLines } from "./edit/_components/mirror-edit";
 import { VoidPaymentModal } from "./VoidPaymentModal";
 import { useVoidSaleMenu } from "./VoidSaleDialog";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
@@ -1065,6 +1066,8 @@ export default function InvoiceDetailPage() {
   // the order and can't be edited or sent until the order is delivered. Edit the
   // order, not the invoice.
   const isPendingMirror = isPendingMirrorInvoice({ ...invoice, status });
+  // W-2672: a saved draft has no order anyone sees: no note, no locked Send, no "Update from order".
+  const savedDraft = savedDraftLines(invoice);
   const sendStateLine = invoiceSendStateLine(invoice.sendState); // #2088: "Emailed Oct 2 to x. Modified since."
 
   const canRecordPayment = isOpenInvoiceStatus(status);
@@ -1700,13 +1703,13 @@ export default function InvoiceDetailPage() {
               with its reason beside it; the note below says how to change what's billed. */}
             {!folded && barEdit && <BarEditLink href={barEdit.href} label={barEdit.label} />}
             <OtherAction folded={folded} open={showOther}>
-              <UpdateFromOrderAction invoice={invoice} status={status} />
+              <UpdateFromOrderAction invoice={invoice} status={status} hidden={savedDraft} />
             </OtherAction>
             {/* #2088: Send (DRAFT) / Email again (SENT/VIEWED/OVERDUE/PARTIAL/PAID), with the tracked state in the
               confirmation; a locked draft says why instead of hiding the action. Send reminder stays separate. */}
             {((status === "DRAFT" && !isPendingMirror) ||
               canEmailAgain(status) ||
-              invoice.sendLocked) && (
+              (invoice.sendLocked && !savedDraft)) && (
               <EmailInvoiceAction
                 sendState={invoice.sendState}
                 sendLocked={invoice.sendLocked}
@@ -1973,7 +1976,9 @@ export default function InvoiceDetailPage() {
       ) : null}
 
       <UngroupedInvoiceNote staff={isStaff} lineGrouping={invoice.lineGrouping} />
-      {isPendingMirror && <PendingMirrorNote invoice={invoice} orderStoreOnly={orderStoreOnly} />}
+      {isPendingMirror && !savedDraft && (
+        <PendingMirrorNote invoice={invoice} orderStoreOnly={orderStoreOnly} />
+      )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* ── Invoice document (2/3) ── */}
