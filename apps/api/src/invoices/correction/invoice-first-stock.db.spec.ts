@@ -1675,4 +1675,119 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     await expect(cutB4(s)).rejects.toEqual(locked);
     expect(await newRows(s)).toEqual([]);
   }, 120_000);
+  /** A credit note of `qty`/`amount` citing the invoice line of one order line. */
+  const creditLine = async (s: Seeded, orderItemId: string, qty: number, amount: number) =>
+    h.prisma.creditNote.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.order.customerId,
+        invoiceId: s.invoice.id,
+        creditNoteNumber: `CN-W2601-${RUN}-${tenantSeq}-${randomUUID().slice(0, 4)}`,
+        amount,
+        status: "ISSUED",
+        items: {
+          create: [
+            {
+              tenantId: s.tenantId,
+              invoiceItemId: (await invLineOf(s, orderItemId)).id,
+              qty,
+              amount,
+            },
+          ],
+        },
+      } as any,
+    });
+  /** The sale's invoice lines as the screen sends them back, with `qty` changed by invoice line id. */
+  const screenOf = async (s: Seeded, qty: Record<string, number> = {}) =>
+    (await linesOf(s)).map((l) => (l.id in qty ? { ...l, qty: qty[l.id] } : l));
+
+  it("REG-W2601: a stored 10.00 where 3 x 3.33 is 9.99, sent back unchanged, is not a lowered line", async () => {
+    const s = await seed({ withB: true, shipped: false });
+    await h.prisma.orderItem.update({
+      where: { id: s.lineB.id },
+      data: { qty: 3, invoicedQty: 3, unitPrice: 3.33, subtotal: 10 },
+    });
+    await h.prisma.invoiceItem.update({
+      where: { id: (await invLineOf(s, s.lineB.id)).id },
+      data: { qty: 3, unitPrice: 3.33, subtotal: 10 },
+    });
+    await h.prisma.order.update({ where: { id: s.order.id }, data: { subtotal: 60, total: 60 } });
+    await h.prisma.invoice.update({
+      where: { id: s.invoice.id },
+      data: { subtotal: 60, total: 60 },
+    });
+    await creditLine(s, s.lineB.id, 3, 10);
+    const a = (await invLineOf(s, s.lineA.id)).id;
+    await patch(s, {
+      items: await screenOf(s, { [a]: 11 }),
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    expect(Number((await lineOf(s.lineA.id)).qty)).toBe(11);
+    expect(Number((await lineOf(s.lineB.id)).qty)).toBe(3);
+  }, 90_000);
+
+  it("REG-W2601: a promotion's free unit moving onto a credited sibling line is not a lowered line", async () => {
+    const s = await seed({ shipped: false });
+    const prisma = h.prisma as any;
+    const second = await prisma.orderItem.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.order.id,
+        productId: s.pA.id,
+        status: "CONFIRMED",
+        qty: 10,
+        invoicedQty: 10,
+        unitPrice: 5,
+        subtotal: 50,
+        priceType: "STANDARD",
+        createdAt: new Date(Date.now() + 60_000),
+      },
+    });
+    await prisma.invoiceItem.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: s.invoice.id,
+        orderItemId: second.id,
+        productId: s.pA.id,
+        description: "A again",
+        qty: 10,
+        unitPrice: 5,
+        subtotal: 50,
+      },
+    });
+    await h.bookSale(s.tenantId, s.order.id, [{ productId: s.pA.id, qty: 10 }]);
+    // the older line holds the 4 free units 20 units earned (buy 4, get 1)
+    await prisma.orderItem.update({
+      where: { id: s.lineA.id },
+      data: { priceType: "STANDARD", promoFreeUnits: 4, subtotal: 30 },
+    });
+    await prisma.invoiceItem.update({
+      where: { id: (await invLineOf(s, s.lineA.id)).id },
+      data: { promoFreeUnits: 4, subtotal: 30 },
+    });
+    await prisma.order.update({ where: { id: s.order.id }, data: { subtotal: 80, total: 80 } });
+    await prisma.invoice.update({ where: { id: s.invoice.id }, data: { subtotal: 80, total: 80 } });
+    await creditLine(s, second.id, 5, 25);
+    const orders = h.orders as any;
+    const real = orders.promotionsService;
+    orders.promotionsService = {
+      activeForCatalog: async () => [
+        { id: "promo", type: "BUY_N_GET_M", value: 1, minQty: 4, scope: "ALL" },
+      ],
+    };
+    try {
+      const older = (await invLineOf(s, s.lineA.id)).id;
+      await patch(s, {
+        items: await screenOf(s, { [older]: 1 }),
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      });
+    } finally {
+      orders.promotionsService = real;
+    }
+    const after = await lineOf(second.id);
+    // the free unit did move: without it this test proves nothing
+    expect([Number(after.qty), Number(after.promoFreeUnits), Number(after.subtotal)]).toEqual([
+      10, 1, 45,
+    ]);
+  }, 90_000);
 });

@@ -421,6 +421,16 @@ describeDb(
         await creditNote(s, 5);
         await refusedUntouched(s, { items: screen(s), discount: 10 }, refused("CREDIT"));
       });
+      it("REG-W2601: an old line stored 10.00 where 3 x 3.33 is 9.99, sent back unchanged, is not lowered", async () => {
+        const s = await paidInvoice("credit-penny", { status: "PARTIAL", paid: 5 });
+        const data = { qty: 3, unitPrice: 3.33, subtotal: 10 };
+        await prisma.invoiceItem.update({ where: { id: s.rows[0].id }, data });
+        await prisma.invoice.update({ where: { id: s.inv.id }, data: { subtotal: 10, total: 10 } });
+        await creditNote(s, 10, [{ invoiceItemId: s.rows[0].id, qty: 3, amount: 10 }]);
+        await save(s, { items: screen(s, { qty: 3, unitPrice: 3.33 }), notes: "penny" });
+        const after = (await read(s))!;
+        expect([Number(after.total), after.notes]).toEqual([10, "penny"]);
+      });
       it("REG-W2601: a live memo that cites no line lets a raise and a note through", async () => {
         const s = await paidInvoice("credit-uncited", { status: "PARTIAL", paid: 50 });
         await creditNote(s, 5);

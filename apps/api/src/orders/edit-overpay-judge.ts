@@ -405,8 +405,11 @@ type OrderLine = {
   boxes?: number | null;
   pieces?: number | null;
   unitsPerBox?: number | null;
+  promoFreeUnits?: number | null;
 };
 type Stored = OrderLine & { id: string; description: string };
+const freeUnitsOf = (lines: ReadonlyArray<OrderLine>) =>
+  lines.reduce((n, l) => n + Number(l.promoFreeUnits ?? 0), 0);
 const figure = (lines: ReadonlyArray<OrderLine>) => ({
   qty: roundQty(lines.reduce((n, l) => n + Number(l.qty ?? 0), 0)),
   subtotal: roundMoney(lines.reduce((n, l) => n + Number(l.subtotal ?? 0), 0)),
@@ -452,6 +455,7 @@ export async function assertNoCutBelowCredit(
       inv.status === InvoiceStatus.DRAFT || (!at.postDelivery && inv.depositPercent != null);
     if (!plan && !rewritten) continue; // nothing rewrites it, so no line of it can drop
     const changes: Parameters<typeof cutsOf>[1] = {};
+    const freed: Record<string, number> = {}; // per line, the free units a promotion moved onto it
     for (const s of items) {
       if (!s.orderItemId && (plan || !s.productId)) continue; // a manual line or a fee
       const mine = (l: OrderLine) =>
@@ -462,6 +466,7 @@ export async function assertNoCutBelowCredit(
       if (plan) {
         const planned = plan.filter(mine);
         const heirs = figure(planned);
+        freed[s.id] = freeUnitsOf(planned) - freeUnitsOf([s]);
         changes[s.id] = {
           ...heirs,
           productChanged: heirs.productId !== (s.productId ?? null),
@@ -474,6 +479,7 @@ export async function assertNoCutBelowCredit(
         (await tx.orderItem.findMany(heldLinesOf(orderId))) ?? []);
       const [wasRows, nowRows] = [at.held.filter(mine), rows.filter(mine)];
       const [was, now] = [figure(wasRows), figure(nowRows)];
+      freed[s.id] = freeUnitsOf(nowRows) - freeUnitsOf(wasRows);
       changes[s.id] = {
         qty: roundQty(Math.max(0, Number(s.qty) - Math.max(0, was.qty - now.qty))),
         subtotal: roundMoney(Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal)),
@@ -488,7 +494,21 @@ export async function assertNoCutBelowCredit(
       inv.id,
       items.map((s) => s.id),
     );
-    const hit = creditRefusalOf(credit, { money: true, lineChanges: cuts }, at.staffEdit);
+    // W-2601: free units moved by the promotion are not a staff cut; such a line keeps the quantity and money floors
+    const moved = Object.fromEntries(
+      items
+        .filter((s) => {
+          const [next, gained] = [cuts[s.id], freed[s.id] ?? 0];
+          if (!next || next.productChanged || next.unitChanged || gained <= 0) return false;
+          const paid = roundMoney(next.subtotal + gained * Number((s as any).unitPrice));
+          return next.qty >= Number(s.qty) && paid >= roundMoney(Number(s.subtotal));
+        })
+        .map((s) => [s.id, cuts[s.id]]),
+    );
+    const rest = Object.fromEntries(Object.entries(cuts).filter(([id]) => !(id in moved)));
+    const hit =
+      creditRefusalOf(credit, { money: true, lineChanges: rest }, at.staffEdit) ??
+      creditRefusalOf(credit, { money: true, lineChanges: moved }, false);
     if (!hit) continue;
     const line = "lineId" in hit ? items.find((s) => s.id === hit.lineId) : undefined;
     const note: { creditNoteId: string } | null = line
