@@ -32,6 +32,7 @@ import {
   assertDeliveredFiguresKnown,
   assertDeliveredLinesUntouched,
   assertDeliveredToShape,
+  assertQtyNotBelowDelivered,
   entryChangesQuantity,
   entryTouchesLine,
   holdsLiveDeliveredLine,
@@ -188,6 +189,7 @@ export type CorrectionHeldLine = DeliveredLockLine & {
   unitsPerBox?: unknown;
   unitPrice?: unknown;
   productId?: string | null;
+  countFromInvoice?: true; // W-2598
 };
 
 /**
@@ -468,7 +470,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       // SA-1544 (ap): the routing input read before the transaction must still hold under the lock, for EVERY role.
       routingUnderLock(preHolds, held);
       const counted = await countsOf(tx, held, lockedStatus);
-      held.forEach((l, n) => Object.assign(l, { deliveredQty: counted[n].deliveredQty })); // the caller's rows: every later reader agrees
+      held.forEach((l, n) => Object.assign(l, counted[n])); // the caller's rows: every later reader agrees
       untouchedOld = counted.filter(
         (l) =>
           l.countFromInvoice &&
@@ -803,6 +805,15 @@ async function applyLineCorrections(
   modes: DeliveredModes,
   held: ReadonlyArray<CorrectionHeldLine>,
 ): Promise<Map<string, number> | undefined> {
+  // W-2598: an old line that is never CORRECT below (a route sale's) meets the floor of a counted one, then its count becomes real
+  for (const h of held.filter((l) => l.countFromInvoice && modes.get(l.id)?.mode !== "CORRECT")) {
+    const e = (i.dto.items ?? []).find((x) => (x.id ?? x.orderItemId) === h.id);
+    if (!e || !entryTouchesLine({ ...e, unitPrice: undefined }, h)) continue;
+    const where = { id: h.id, orderId: i.order.id };
+    const next = await tx.orderItem.findFirst({ where, select: { qty: true } });
+    assertQtyNotBelowDelivered(h.deliveredQty, h.qty, next?.qty, modes.get(h.id), !!e.billOnly);
+    await tx.orderItem.update({ where, data: { deliveredQty: h.deliveredQty } });
+  }
   const corrected = new Map<string, number>();
   const ids = held.filter((l) => modes.get(l.id)?.mode === "CORRECT").map((l) => l.id);
   if (ids.length === 0) return undefined; // an ordinary edit hands the stock settle exactly what it always did

@@ -259,15 +259,12 @@ export async function voidSale(
         const now = await readSale(tx, orderId);
         if (!now.order) throw new NotFoundException("Order not found");
         const judged = judgeVoidSale(id, orderId, now.live, now.order, now.lines, answers);
-        // The returns and the kept-column raise are written INSIDE the cancel (its own writer), after its B692 check.
+        // The figures and the returns are written INSIDE the cancel (its own writer), around its B692 check.
         const cameBackLines = new Map<string, number>();
         const keptLines = new Map<string, number>();
         for (const lineId of judged.shipped) {
           const line = now.lines.find((l) => l.id === lineId)!;
           const d = Number(line.deliveredQty);
-          // W-2598: the count becomes real first, so the cancel's own missing-quantities check (B692) reads it
-          if (line.countFromInvoice)
-            await tx.orderItem.update({ where: { id: lineId }, data: { deliveredQty: d } });
           // W-2588: with the take-back, pieces kept in an earlier edit stay kept (never above the line's qty).
           if (judged.cameBack.includes(lineId))
             cameBackLines.set(lineId, dto.takeBack ? Math.min(d, Number(line.qty)) : d);

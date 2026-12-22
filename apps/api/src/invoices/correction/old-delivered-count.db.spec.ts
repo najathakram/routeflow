@@ -60,11 +60,17 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
     await h.prisma.systemConfig.deleteMany(w);
     await h.prisma.stockMovement.deleteMany(w);
     await h.prisma.deliveryMutation.deleteMany(w);
+    await h.prisma.advancePayment.deleteMany(w);
+    await h.prisma.invoicePayment.deleteMany(w);
     await h.prisma.invoiceItem.deleteMany(w);
     await h.prisma.invoice.deleteMany(w);
     await h.prisma.orderRevision.deleteMany(w);
     await h.prisma.orderItem.deleteMany(w);
     await h.prisma.order.deleteMany(w);
+    await h.prisma.routeRunStop.deleteMany(w);
+    await h.prisma.routeRun.deleteMany(w);
+    await h.prisma.routeStop.deleteMany(w);
+    await h.prisma.route.deleteMany(w);
     await h.prisma.customer.deleteMany(w);
     await h.prisma.product.deleteMany(w);
     await h.prisma.user.deleteMany(w);
@@ -261,12 +267,13 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
       (p: any) => p.saleEdit,
     );
   };
-  const voidIt = (s: Seeded, answers: Record<number, Answer> = {}) =>
+  const voidIt = (s: Seeded, answers: Record<number, Answer> = {}, more: object = {}) =>
     as(s, () =>
       voider.voidSale(
         s.invoice.id,
         {
           reason: "test",
+          ...more,
           shippedLines: Object.entries(answers).map(([n, answer]) => ({
             orderItemId: s.ids[Number(n)],
             answer,
@@ -579,6 +586,74 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
       code: "INVOICE_VOID_SALE_NOT_A_SALE",
     });
     expect(await state(s)).toEqual({ rows: [], shelf: [90], counts: [0], total: "50.00" });
+  }, 90_000);
+
+  it.each([
+    ["no count", TEN],
+    ["a count", { ...TEN, count: 10 }],
+  ])(
+    "a sale delivered on a route, a line with %s: a cut is refused (the route's lock), a void that came back returns all 10",
+    async (_tag, line) => {
+      const s = await seed([line, line]);
+      const { tenantId } = s;
+      const { customerId } = s.order;
+      const route = await h.prisma.route.create({ data: { name: "R1", tenantId } as any });
+      const stop = await h.prisma.routeStop.create({
+        data: { routeId: route.id, customerId, stopNumber: 1, tenantId },
+      });
+      const run = await h.prisma.routeRun.create({
+        data: { routeId: route.id, status: "COMPLETED", scheduledDate: new Date(), tenantId },
+      });
+      const runStop = await h.prisma.routeRunStop.create({
+        data: {
+          routeRunId: run.id,
+          routeStopId: stop.id,
+          customerId,
+          stopNumber: 1,
+          status: "COMPLETED",
+          tenantId,
+        },
+      });
+      await h.prisma.order.update({
+        where: { id: s.order.id },
+        data: { routeRunId: run.id, routeRunStopId: runStop.id },
+      });
+      const before = await state(s);
+      for (const answer of ["KEPT", "CAME_BACK"] as const)
+        expect(await refusal(save(s, { 0: { qty: 8 } }, { 0: answer }))).toMatchObject({
+          status: 409,
+          code: "LINE_ALREADY_DELIVERED",
+        });
+      expect(await state(s)).toEqual(before);
+      await voidIt(s, { 0: "CAME_BACK", 1: "CAME_BACK" });
+      expect(await state(s)).toMatchObject({ rows: [10, 10], shelf: [100, 100] });
+    },
+    90_000,
+  );
+
+  it("a paid old sale taken back, came back: all 10 return once and the payment becomes credit", async () => {
+    const s = await seed([TEN]);
+    const pay = await h.prisma.invoicePayment.create({
+      data: {
+        invoiceId: s.invoice.id,
+        amount: 50,
+        method: "CASH",
+        status: "PAID",
+        tenantId: s.tenantId,
+      } as any,
+    });
+    const inv = await h.prisma.invoice.update({
+      where: { id: s.invoice.id },
+      data: { status: "PAID" },
+    });
+    await voidIt(
+      s,
+      { 0: "CAME_BACK" },
+      { takeBack: true, expectedUpdatedAt: inv.updatedAt.toISOString() },
+    );
+    expect(await state(s)).toMatchObject({ rows: [10], shelf: [100], counts: [0] });
+    const credit = await h.prisma.advancePayment.findMany({ where: { tenantId: s.tenantId } });
+    expect(credit.map((c) => [Number(c.amount), c.sourcePaymentId])).toEqual([[50, pay.id]]);
   }, 90_000);
 
   it("a partly delivered old order: a real cut save", async () => {
