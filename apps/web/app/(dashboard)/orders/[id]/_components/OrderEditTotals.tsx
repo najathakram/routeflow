@@ -10,8 +10,15 @@ export function OrderEditTotals({ orderId, items }: { orderId: string; items: Ed
     .filter((it) => !it.cancelled)
     .map((it) => {
       const row = stored.find((r) => r.id === it.id);
-      // a locked line can't be changed here, and its form count is not to be trusted: read the row
-      if ((it.countLocked || it.packLocked) && row) return row;
+      // a locked line can't be changed here, and its form count is not to be trusted; an untouched
+      // one must not be re-read with the pack the product got since: both are the stored row
+      const untouched =
+        it.productId === it.originalProductId &&
+        it.unitLabel === it.originalUnitLabel &&
+        it.qty === it.originalQty &&
+        it.unitsPerBox === it.originalUnitsPerBox &&
+        it.boxSplit === it.originalBoxSplit;
+      if (row && (it.countLocked || it.packLocked || untouched)) return row;
       const figures = { id: it.id, productId: it.productId, qty: it.qty };
       // a unit line holds the count of its unit, not pieces
       if (it.unitLabel) {

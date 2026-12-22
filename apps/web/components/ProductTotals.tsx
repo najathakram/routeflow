@@ -7,6 +7,7 @@ import {
   type ProductTotalsPlace,
 } from "@routeflow/pricing";
 import { apiClient } from "@/lib/api-client";
+import { useOptionalAuth } from "@/lib/auth-context";
 import { totalsProduct, type TotalsProduct } from "@/lib/totals-product";
 
 export type ProductTotalsLine = Omit<CountableLine, "product"> & {
@@ -28,9 +29,12 @@ const wrapBetween = (text: string) =>
 export function ProductTotals({
   lines,
   as: Heading = "h3",
+  adding = false,
 }: {
   lines: ReadonlyArray<ProductTotalsLine>;
   as?: "h3" | "h4";
+  /** A line is left out until its product is read: say so. */
+  adding?: boolean;
 }) {
   const rows = summarizeByFamily(lines, (line) =>
     line.productId || line.product ? productFamily(line.product) : null,
@@ -57,22 +61,30 @@ export function ProductTotals({
           </li>
         ))}
       </ul>
+      {adding && (
+        <p role="status" className="py-1 text-xs text-navy/70">
+          Adding the new product…
+        </p>
+      )}
     </section>
   );
 }
 
 /**
  * W-2719: whether this business shows the block in a place. Nothing while the setting loads (no flash
- * of a list it turned off); the default if it can't be read.
+ * of a list it turned off); the default if it can't be read. Never for a signed-in customer.
  */
 export function useProductTotalsPlace(place: ProductTotalsPlace): boolean {
+  // GET /settings is staff-only: a CUSTOMER never asks (and a refused read would show the default)
+  const isCustomer = useOptionalAuth()?.user?.role === "CUSTOMER";
   const { data, isError } = useQuery<{ productTotalsPlaces?: ProductTotalsPlace[] }>({
+    enabled: !isCustomer,
     queryKey: ["settings"],
     queryFn: () => apiClient.get("/settings").then((r) => r.data),
     staleTime: 60_000,
     retry: false,
   });
-  if (!data && !isError) return false;
+  if (isCustomer || (!data && !isError)) return false;
   return (data?.productTotalsPlaces ?? DEFAULT_PRODUCT_TOTALS_PLACES).includes(place);
 }
 
@@ -85,7 +97,7 @@ export function PlaceTotals({
 }
 
 /** The line figures the two edit screens hold. */
-interface EditedLine {
+export interface EditedLine {
   id?: string;
   productId?: string | null;
   systemKind?: string | null;
@@ -101,6 +113,8 @@ export interface StoredLine {
   id?: string;
   productId?: string | null;
   product?: unknown;
+  qty?: unknown;
+  boxes?: unknown;
   unitsPerBox?: unknown;
   unitLabel?: string | null;
   packLabel?: string | null;
@@ -139,6 +153,7 @@ export function EditedTotals({
   return (
     <ProductTotals
       as="h4"
+      adding={loading.size > 0}
       lines={lines
         .filter((l) => !loading.has(l.productId ?? ""))
         .map((l) => {

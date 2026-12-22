@@ -96,4 +96,5 @@ it("lines already counted stay while a new product loads (W-2719)", async () => 
   );
   await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/products/p3"));
   await waitFor(() => expect(block()).toHaveTextContent("Acme Pod5 pcs"));
+  expect(screen.getByRole("status")).toHaveTextContent("Adding the new product…");
 });

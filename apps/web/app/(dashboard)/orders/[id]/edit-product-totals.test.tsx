@@ -77,7 +77,7 @@ function Harness() {
 
 it("a box added by search counts as a whole box: 3 boxes, 30 pieces", async () => {
   renderWithProviders(<Harness />);
-  fireEvent.change(screen.getByPlaceholderText("Scan barcode or type name…"), {
+  fireEvent.change(screen.getByLabelText("Scan barcode or type name…"), {
     target: { value: "plu" },
   });
   fireEvent.mouseDown(await screen.findByRole("button", { name: /plum/i }));

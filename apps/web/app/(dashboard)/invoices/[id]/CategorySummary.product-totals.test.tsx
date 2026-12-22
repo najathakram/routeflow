@@ -1,6 +1,11 @@
 import { renderWithProviders as render, screen, waitFor, within } from "@/test-utils/render";
 import { CategorySummary } from "./CategorySummary";
 
+let mockRole = "OPERATOR";
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useOptionalAuth: () => ({ user: { role: mockRole } }),
+}));
 let mockPlaces: string[] | undefined;
 const mockGet = jest.fn(async () => ({ data: { productTotalsPlaces: mockPlaces } }));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: () => mockGet() } }));
@@ -43,6 +48,16 @@ describe("Total by product on a sent invoice", () => {
     await waitFor(() => expect(mockGet).toHaveBeenCalled());
     await new Promise((r) => setTimeout(r, 0));
     expect(container.textContent).toBe("");
+  });
+
+  it("a signed-in customer sees no block and asks for no settings", async () => {
+    mockRole = "CUSTOMER";
+    const items = [line("a", "Mango", 12), line("b", "Mint", 8)];
+    const { container } = render(<CategorySummary invoice={{ items }} />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.textContent).toBe("");
+    expect(mockGet).not.toHaveBeenCalled();
+    mockRole = "OPERATOR";
   });
 
   it("shows nothing for an invoice of single products", () => {
