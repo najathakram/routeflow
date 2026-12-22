@@ -74,4 +74,15 @@ describe("invoice PDF payment method words (W-2547)", () => {
     expect(texts).toContain("Credit CN-7 — Damaged case");
     expect(texts).toContain("Pending confirmation");
   });
+
+  it("W-2591: a payment moved whole to credit prints its 0.00 with words, and keeps its reference", () => {
+    const rows = render([
+      payment("pay-moved", "CHECK", { amount: 0, reference: "1042" }),
+      payment("pay-kept", "CASH", { amount: 30 }),
+    ]).filter((el) => el.key?.startsWith("pay-"));
+    const [moved, kept] = rows.map((row) => pdfTexts(walkPdfTree(row)));
+    expect(moved).toContain("Moved to credit");
+    expect(moved.join(" ")).toContain("1042");
+    expect(kept).not.toContain("Moved to credit");
+  });
 });

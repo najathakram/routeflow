@@ -192,6 +192,18 @@ describe("PD1: every figure on the page is the read's, to the cent", () => {
     expect(m.credits).toHaveLength(1);
   });
 
+  it("W-2591: a payment moved whole to credit says so beside its $0.00", () => {
+    const [check, credit] = statement().recentPayments;
+    const m = buildAccountStatementPdfModel(
+      statement({ recentPayments: [{ ...check, amount: 0 }, credit] }),
+    );
+    expect(m.payments[0]).toMatchObject({
+      what: "Check · 1042 · Invoice INV-1001 · Moved to credit",
+      amount: "$0.00",
+    });
+    expect(m.payments[1].what).not.toContain("Moved to credit");
+  });
+
   it("notes when the payments list was cut", () => {
     const m = buildAccountStatementPdfModel(statement({ recentPaymentsTruncated: true }));
     expect(m.paymentsNote).toBe("The latest 2 payments are shown.");
@@ -778,6 +790,19 @@ describe("W-1989: the activity page", () => {
       "Overpaid on INV-1001",
     ]);
     expect(m.payments).toEqual([]);
+  });
+
+  it("W-2591: a payment line moved whole to credit says so, at $0.00 with no minus", () => {
+    const v = activity();
+    (v as any).ledger.lines = [
+      line({ kind: "payment", method: "CHECK", reference: "1042", signed: -0 }),
+      line({ kind: "payment", method: "CHECK", reference: "1043", signed: -30 }),
+    ];
+    const rows = buildAccountStatementPdfModel(statement(), v).ledger!.rows;
+    expect(rows.map((r) => [r.what, r.amount])).toEqual([
+      ["Payment · Check · 1042 · INV-1001 · Moved to credit", "$0.00"],
+      ["Payment · Check · 1043 · INV-1001", "-$30.00"],
+    ]);
   });
 
   it("C1: the settled section of a period reads 'Paid in this period' under the aging grouping, 'Paid' under status", () => {

@@ -8,6 +8,7 @@ import {
   formatInvoiceLineCounts,
   formatPerBaseUnitPrice,
   invoiceTaxSplit,
+  movedToCreditWords,
   roundMoney,
   type PerBaseUnitPrice,
 } from "@routeflow/pricing";
@@ -1083,6 +1084,9 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
                         </Text>
                       ) : pmt.reference ? (
                         <Text style={{ fontSize: 8, color: GRAY }}>Ref: {pmt.reference}</Text>
+                      ) : null}
+                      {movedToCreditWords(pmt) ? (
+                        <Text style={{ fontSize: 8, color: GRAY }}>{movedToCreditWords(pmt)}</Text>
                       ) : null}
                     </View>
                     <View style={{ alignItems: "flex-end" }}>

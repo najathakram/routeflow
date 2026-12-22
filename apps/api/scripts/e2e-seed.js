@@ -1924,6 +1924,7 @@ const USED_ADVANCE_REFERENCE = "E2E-FIX-ADV-USED";
 const USED_CREDIT_NOTE_NUMBER = "E2E-FIX-CN-USED";
 const CREDIT_USED_INVOICE_NUMBER = "E2E-FIX-INV-CREDITUSED";
 const ONLINE_CARD_INVOICE_NUMBER = "E2E-FIX-INV-ONLINECARD";
+const MOVED_TO_CREDIT_INVOICE_NUMBER = "E2E-FIX-INV-MOVED";
 const ONLINE_CARD_GROUP_ID = "e2e-fix-group-onlinecard";
 const FREIGHT_PRODUCT = {
   sku: "E2E-FIX-FREIGHT",
@@ -2024,6 +2025,19 @@ async function ensureBetaStateFixtures2(tenantId) {
       data: { appliedToInvoiceId: usedInvoice.id },
     });
   }
+
+  // W-2591: an invoice cut to 30.00 after two payments: the check was moved whole to credit, so its row reads 0.00. Rows only:
+  // no credit is made here, so the customer's balance and every other fixture stay as they are.
+  await ensurePaidFixture(tenantId, customer.id, {
+    invoiceNumber: MOVED_TO_CREDIT_INVOICE_NUMBER,
+    status: "PAID",
+    description: "E2E Fixture Moved To Credit Line",
+    totalCents: 3000,
+    payments: [
+      { number: "E2E-FIX-PAY-006", cents: 3000, method: "CASH" },
+      { number: "E2E-FIX-PAY-007", cents: 0, method: "CHECK" },
+    ],
+  });
 
   // S3. A $24.00 invoice paid by one card payment; a SETTLED CARD request with the same payment group is what labels it online.
   // Rows only: no gateway is called or loaded. providerPaymentId is made up; stripeSessionId stays null.

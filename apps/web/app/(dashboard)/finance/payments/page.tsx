@@ -7,6 +7,7 @@ import { Paperclip, ArrowUp, ArrowDown, ChevronRight } from "lucide-react";
 import { CustomerSearchPicker } from "../../orders/_components/CustomerSearchPicker";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
+import { MovedToCredit } from "@/components/MovedToCredit";
 import { FiltersDisclosure, activeFilterCount } from "@/components/FiltersDisclosure";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
@@ -82,6 +83,13 @@ function SortIcon({ col, sortBy, sortDir }: { col: string; sortBy: string; sortD
 }
 
 // ─── Record Payment Modal ──────────────────────────────────────────────────────
+
+/** What a row prints: a receipt's whole total when it settled several invoices, else the payment's own amount. */
+const shownPayment = (p: {
+  amount: number;
+  status?: string;
+  receiptGroup?: { total: number } | null;
+}) => ({ amount: p.receiptGroup ? p.receiptGroup.total : p.amount, status: p.status });
 
 /** A labelled amount input (the two money fields of the Record payment form). */
 function MoneyField({
@@ -950,7 +958,7 @@ export default function FinancePaymentsPage() {
               href={`/finance/payments/${p.id}`}
               title={p.receiptGroup?.number ?? p.paymentNumber ?? p.reference ?? "—"}
               dimmed={p.status === "VOID"}
-              amount={fmt(p.receiptGroup ? p.receiptGroup.total : p.amount)}
+              amount={fmt(shownPayment(p).amount)}
               subtitle={p.invoice.customer?.businessName ?? "—"}
               badges={
                 <>
@@ -960,6 +968,7 @@ export default function FinancePaymentsPage() {
                     {METHOD_LABELS[p.method] ?? p.method}
                   </span>
                   <Badge status={(p.status ?? "PAID") as PaymentStatus} />
+                  <MovedToCredit payment={shownPayment(p)} />
                 </>
               }
               meta={
@@ -1129,7 +1138,10 @@ export default function FinancePaymentsPage() {
                       <Badge status={(p.status ?? "PAID") as PaymentStatus} />
                     </td>
                     <td className="px-4 py-3 text-right font-semibold text-success">
-                      {fmt(p.receiptGroup ? p.receiptGroup.total : p.amount)}
+                      {fmt(shownPayment(p).amount)}
+                      <span className="block">
+                        <MovedToCredit payment={shownPayment(p)} />
+                      </span>
                     </td>
                     <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="relative group inline-block">

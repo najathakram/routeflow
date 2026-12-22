@@ -3,6 +3,7 @@ import type {
   InvoiceAccountRow,
   InvoiceDisplayUnitView,
   InvoiceItemSystemKind,
+  InvoiceRestated,
   InvoiceSettingsDto,
   InvoiceStatus,
   LineComponentView,
@@ -545,7 +546,8 @@ export function useDuplicateInvoice() {
 export function useUpdateInvoice() {
   const qc = useQueryClient();
   return useMutation<
-    Invoice,
+    /** W-2591: a sale edit's answer also names the money it moved, as the order edit's does. */
+    Invoice & { invoicesRestated?: InvoiceRestated[] },
     Error,
     { id: string } & Partial<Omit<CreateInvoiceDto, "items">> & {
         items?: UpdateInvoiceItem[];

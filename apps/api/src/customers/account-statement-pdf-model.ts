@@ -1,4 +1,5 @@
 import { fmtPdfMoney } from "../common/pdf-money";
+import { movedToCreditWords } from "@routeflow/pricing";
 import type { AccountStatement, PaymentMethod } from "@routeflow/types";
 import { refundHow } from "../refunds/refund-how";
 import { fmtPdfDate } from "../common/pdf-date";
@@ -157,7 +158,13 @@ const ledgerWords = (e: LedgerEvent): string => {
     case "overpaid":
       return `Overpaid on ${e.invoiceNumber}`;
     default:
-      return `${LEDGER_WORDS[e.kind](e)} · ${e.invoiceNumber}`;
+      return [
+        LEDGER_WORDS[e.kind](e),
+        e.invoiceNumber,
+        e.kind === "payment" && movedToCreditWords({ amount: e.signed }),
+      ]
+        .filter(Boolean)
+        .join(" · ");
   }
 };
 const signedMoney = (n: number): string => (n < 0 ? `-${fmtMoney(n)}` : fmtMoney(n));
@@ -284,7 +291,12 @@ export function buildAccountStatementPdfModel(
     payments: (past || activity ? [] : s.recentPayments).map((p, idx) => ({
       key: `${p.date}-${p.invoiceNumber}-${idx}`,
       date: fmtPdfDate(p.date),
-      what: [methodWords(p.method), p.reference, `Invoice ${p.invoiceNumber}`]
+      what: [
+        methodWords(p.method),
+        p.reference,
+        `Invoice ${p.invoiceNumber}`,
+        movedToCreditWords(p),
+      ]
         .filter(Boolean)
         .join(" · "),
       amount: fmtMoney(p.amount),
