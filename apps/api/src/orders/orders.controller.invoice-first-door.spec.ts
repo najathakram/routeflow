@@ -35,12 +35,14 @@ describe("OrdersController: the invoice-first door (7b)", () => {
   let controller: OrdersController;
   let held: string[];
   let led: boolean;
+  let ownDraft: boolean;
   const createSale = jest.fn(async () => ({ id: "inv-plain" }));
   const changeStatus = jest.fn();
 
   beforeEach(async () => {
     held = ["FINANCE"];
     led = true;
+    ownDraft = false;
     jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
       controllers: [OrdersController],
@@ -51,6 +53,12 @@ describe("OrdersController: the invoice-first door (7b)", () => {
             createSale,
             changeStatus,
             featureConfig: { getEffectiveMode: async () => (led ? "on" : "off") },
+            prisma: {
+              forTenant: () => ({
+                order: { findFirst: async () => ({ id: "o1" }) },
+                auditLog: { count: async () => (ownDraft ? 1 : 0) },
+              }),
+            },
           },
         },
         { provide: ChangeRequestsService, useValue: {} },
@@ -164,6 +172,14 @@ describe("OrdersController: the invoice-first door (7b)", () => {
     const res = await controller.finalizeSell(" k1 ", billing, ack);
     expect(res).toMatchObject({ id: "inv-1" });
     expect(finalizeInvoiceFirstSale).toHaveBeenCalledWith(expect.anything(), billing, "k1", ack);
+  });
+
+  it("finalizeSell: a billing operator finishes their own saved draft while invoice-first is off", async () => {
+    led = false;
+    ownDraft = true;
+    await expect(controller.finalizeSell("k1", billing, {})).resolves.toMatchObject({
+      id: "inv-1",
+    });
   });
 
   it("finalizeSell: a billing operator is refused 403 while invoice-first is off", async () => {

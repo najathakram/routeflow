@@ -8,7 +8,7 @@
  * promotes once and a second finalize (and 20 parallel ones) resumes with no second stock row or send; (4) a crash mid-run
  * resumes (after the promote; before the invoice); (5) `asDraft` on a business that is not invoice-led is a 400 (a plain sale
  * rings exactly as before); (6) the restriction-override ack is required at finalize (the draft never stamps it); (7) finalize refuses
- * an unknown key and a non-invoice-led business; (8) W-1806: the finalize restamps a draft saved days ago onto the finalize
+ * an unknown key and an ordinary sale; (14) W-1805: a saved draft finishes with the switch off; (8) W-1806: the finalize restamps a draft saved days ago onto the finalize
  * day (Net 30 counts from it, money untouched) through the real update, EXCEPT an invoice that holds a regulated SALE row,
  * which keeps its issue date so it still equals the ledger row's soldAt (the ledger is append-only).
  *
@@ -471,7 +471,7 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect(done.status).toBe("SENT");
   }, 120_000);
 
-  it("(7) finalize refuses an unknown key (404) and a business that is not invoice-led (nothing delivered)", async () => {
+  it("(7) finalize refuses an unknown key (404) and, on a business that is not invoice-led, an ordinary sale (nothing delivered)", async () => {
     const t = await seed();
     await expect(t.finalize(`if1s7a-${randomUUID()}`)).rejects.toMatchObject({ status: 404 });
 
@@ -486,9 +486,32 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
       ),
     );
     const moved = (await off.moves()).length;
-    await expect(off.finalize(key)).rejects.toMatchObject({ status: 400 });
+    await expect(off.finalize(key)).rejects.toMatchObject({
+      status: 409,
+      response: { code: "COUNTER_SALE_KEY_CONFLICT" },
+    });
     expect((await off.orders(key))[0].status).toBe("PENDING");
     expect(await off.moves()).toHaveLength(moved);
+  }, 120_000);
+
+  it("(14) W-1805: a saved draft finishes after the switch went off (stock once, delivered, sent once); a new draft is 400", async () => {
+    const t = await seed();
+    const key = `if1s7a-${randomUUID()}`;
+    await t.draft(key);
+    h.switchOn.delete(t.tenantId);
+
+    await expect(t.draft(`if1s7a-${randomUUID()}`)).rejects.toMatchObject({
+      status: 400,
+      response: { code: "FEATURE_MODE" },
+    });
+    const done: any = await t.finalize(key);
+    expect(done.status).toBe("SENT");
+    await t.finalize(key); // a replay resumes: nothing taken or sent again
+    const [order] = await t.orders(key);
+    expect(order.status).toBe("DELIVERED");
+    expect(await t.invoicesOf(order.id)).toHaveLength(1);
+    expect(await t.moves()).toHaveLength(2);
+    expect(await t.onHand()).toEqual([97, 98]);
   }, 120_000);
 
   it("(8) W-1806: finalize restamps a draft saved 20 days ago (Net 30 from the finalize day); a regulated sibling keeps its issue date = its ledger soldAt", async () => {

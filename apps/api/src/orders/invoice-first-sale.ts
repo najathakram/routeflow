@@ -30,7 +30,8 @@ import { assertSaleReplayable, keepOrderOnInvoiceFailure, sendSale } from "./sal
  * Both run under ONE advisory lock, family `invoice-first-sale`, keyed `<tenantId>:<key>` (db-locks.ts), so two parallel first
  * submits of one key never both resume the sale. Send stays INSIDE it: markSent is once-only for the status, but the
  * INVOICE_SENT notice is decided from a pre-transaction read, so two parallel sends would tell the customer twice.
- * A business that is not invoice-led is refused (400 FEATURE_MODE) before anything is written; a route or counter sale never comes here.
+ * A business that is not invoice-led gets no NEW draft (400 FEATURE_MODE, nothing written); a saved, marked draft can
+ * always be finalized (W-1805). A route or counter sale never comes here.
  */
 export interface FinalizeAck {
   restrictionOverrides?: Array<{ lineKey: string; reason: string }>;
@@ -142,7 +143,7 @@ export async function finalizeInvoiceFirstSale(
   internal: FinalizeInternal = {},
 ) {
   const tenantId = tenantOf(orders, user);
-  if (!(await isInvoiceLed(orders.featureConfig, tenantId))) throw notInvoiceLed();
+  // W-1805: no switch test here. A saved draft is finished whatever the switch says now; the marker below refuses the rest.
   return underKey(tenantId, key, async () => {
     const db = orders.prisma.forTenant();
     const order = await db.order.findFirst({
