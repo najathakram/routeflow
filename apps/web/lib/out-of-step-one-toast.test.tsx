@@ -92,10 +92,9 @@ describe("B1659: an out-of-step refusal is one message on send and on pickup", (
       path.resolve(__dirname, "..", "app/(dashboard)/invoices/[id]/page.tsx"),
       "utf8",
     );
-    expect(page).toContain("useSendInvoice({ localErrorToast: invoicePageExplainsSendError })");
-    expect(page).toContain(
-      "useSendInvoiceEmail({ localErrorToast: invoicePageExplainsSendError })",
-    );
+    expect(page).toContain("const claimsSendError = useSendErrorClaim();");
+    expect(page).toContain("useSendInvoice({ localErrorToast: claimsSendError })");
+    expect(page).toContain("useSendInvoiceEmail({ localErrorToast: claimsSendError })");
     expect(invoicePageExplainsSendError(OUT_OF_STEP())).toBe(true);
     expect(invoicePageExplainsSendError(OTHER())).toBe(false);
   });

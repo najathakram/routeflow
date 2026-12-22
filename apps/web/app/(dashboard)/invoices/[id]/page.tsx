@@ -2,10 +2,10 @@
 
 import { invoiceItemDisplayLines, showPerPieceColumn } from "@/lib/invoice-item-display-lines";
 import {
-  invoicePageExplainsSendError,
   isSendOutOfStep,
   sendFailedCopy,
   sendOutOfStepToast,
+  useSendErrorClaim,
 } from "@/lib/invoice-send-refusal";
 import * as React from "react";
 import Link from "next/link";
@@ -824,8 +824,9 @@ export default function InvoiceDetailPage() {
   // is operator-only, and CUSTOMER-role users view this same document — the very
   // audience the tenant is hiding the struck-through original price from.
   const hideOriginal = invoice?.hideOriginalPrice === true;
-  const sendInvoice = useSendInvoice({ localErrorToast: invoicePageExplainsSendError });
-  const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: invoicePageExplainsSendError });
+  const claimsSendError = useSendErrorClaim();
+  const sendInvoice = useSendInvoice({ localErrorToast: claimsSendError });
+  const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: claimsSendError });
   const sendInvoiceReminder = useSendInvoiceReminder();
   const credit = useCreditLimitGuard(invoice?.customer?.id); // C-2: a send refused for credit
   const voidInvoice = useVoidInvoice({ localErrorToast: true });

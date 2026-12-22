@@ -237,9 +237,9 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
   );
 
   const ADMIN_WORDS =
-    "The email couldn't be sent. Check your email settings under Settings → Email, then try again. You can also print or download the invoice, then mark it as sent.";
+    "The email couldn't be sent. Check your email settings under Settings → Email, then try again. Also check that the customer's email address is right. You can also print or download the invoice, then mark it as sent.";
   const STAFF_WORDS =
-    "The email couldn't be sent. Ask an account admin to check the email settings. You can also print or download the invoice, then mark it as sent.";
+    "The email couldn't be sent. Ask an account admin to check the email settings. Also check that the customer's email address is right. You can also print or download the invoice, then mark it as sent.";
 
   // Already sent: there is nothing to mark, so the modal neither offers it nor mentions it.
   const ADMIN_SENT_WORDS = ADMIN_WORDS.replace(", then mark it as sent", "");
@@ -283,7 +283,7 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
 
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
     expect(allToastText()).toContain(
-      "This invoice can't be sent or edited until the order is delivered. Edit the order instead; the invoice updates automatically.",
+      "You can send this invoice once its order is delivered or picked up. To change items or prices, edit the order and the invoice updates by itself.",
     );
     expect(allToastText()).not.toContain("smtp-fake-535");
     expect(mockToast).not.toHaveBeenCalled();
