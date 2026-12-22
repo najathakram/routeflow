@@ -4,10 +4,6 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { run } from "./runner.mjs";
-import { BETA_WIDTHS } from "./config.mjs";
-
-// run() takes validated rows, which always carry widths
-const allWidths = (rows) => rows.map((r) => ({ widths: BETA_WIDTHS, ...r }));
 
 const USER = "uSeR-zq1";
 const PASS = "pAsS-zq2";
@@ -45,7 +41,7 @@ const go = async (env, tenant, onLaunch = () => {}) => {
   if (tenant) process.env.BETA_LOGIN_TENANT = tenant;
   else delete process.env.BETA_LOGIN_TENANT;
   const spec = {
-    rows: allWidths([{ name: "r", path: "/x", steps: [] }]),
+    rows: [{ name: "r", path: "/x", steps: [] }],
     outDir,
     baseUrl: "http://localhost:3001",
     slug: "e2e-routeflow",
@@ -94,7 +90,7 @@ test("a setup failure names the cause and never carries the user or pass", async
     }),
   };
   const spec = {
-    rows: allWidths([{ name: "r", path: "/x", steps: [] }]),
+    rows: [{ name: "r", path: "/x", steps: [] }],
     outDir,
     baseUrl: "http://localhost:3001",
     slug: "e2e-routeflow",
@@ -129,7 +125,7 @@ const run1 = async (user, pass, msg) => {
   };
   await run(
     {
-      rows: allWidths([{ name: "r", path: "/x", steps: [] }]),
+      rows: [{ name: "r", path: "/x", steps: [] }],
       outDir,
       baseUrl: "http://localhost:3001",
       slug: "e2e-routeflow",
@@ -195,7 +191,7 @@ const waitRun = async (step) => {
   };
   const r = await run(
     {
-      rows: allWidths([{ name: "r", path: "/x", steps: [step] }]),
+      rows: [{ name: "r", path: "/x", steps: [step] }],
       outDir,
       baseUrl: "http://localhost:3001",
       slug: "e2e-routeflow",
@@ -250,7 +246,7 @@ const loginRun = async (rows) => {
     }),
   };
   const spec = {
-    rows: allWidths(rows),
+    rows,
     outDir,
     baseUrl: "http://localhost:3001",
     slug: "e2e-routeflow",
@@ -321,7 +317,7 @@ const personaRun = async (rows, deps = {}) => {
     }),
   };
   const spec = {
-    rows: allWidths(rows),
+    rows,
     outDir,
     baseUrl: "http://localhost:3001",
     slug: "e2e-routeflow",
@@ -405,7 +401,7 @@ const expRun = async (
   };
   const r = await run(
     {
-      rows: allWidths([{ name: "r", path: "/x", steps: [], expect }]),
+      rows: [{ name: "r", path: "/x", steps: [], expect }],
       outDir,
       baseUrl: "http://localhost:3001",
       slug: "e2e-routeflow",
@@ -475,7 +471,7 @@ test("W-1907: every screenshot is taken with animations disabled", async () => {
   const outDir = mkdtempSync(path.join(tmpdir(), "beta-run-"));
   await run(
     {
-      rows: allWidths([{ name: "r", path: "/x", steps: [] }]),
+      rows: [{ name: "r", path: "/x", steps: [] }],
       outDir,
       baseUrl: "http://localhost:3001",
       slug: "e2e-routeflow",
