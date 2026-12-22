@@ -12,7 +12,7 @@ import { useVoidSaleMenu } from "../../VoidSaleDialog";
  */
 export function LastLineNotice({ invoice, onDone }: { invoice: Invoice; onDone: () => void }) {
   const { readOnly } = useReadOnlyGate();
-  const voidSale = useVoidSaleMenu(invoice);
+  const voidSale = useVoidSaleMenu(invoice, onDone);
   const voidItem = Number(invoice.paidAmount ?? 0) > 0 ? undefined : voidSale.items[0];
   return (
     <div
@@ -20,8 +20,9 @@ export function LastLineNotice({ invoice, onDone }: { invoice: Invoice; onDone: 
       className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy"
     >
       <p>
-        Everything came back? Give a credit memo instead. Profit will still count the cost of these
-        goods.
+        {voidItem
+          ? "Everything came back? Void this sale instead."
+          : "Everything came back? Give a credit memo instead. Profit will still count the cost of these goods."}
       </p>
       {voidItem ? (
         <Button
