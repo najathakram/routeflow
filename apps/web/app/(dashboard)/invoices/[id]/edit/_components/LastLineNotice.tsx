@@ -65,7 +65,7 @@ export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone
   const { toast } = useToast();
   const router = useRouter();
   const [only, them] =
-    (invoice.items?.length ?? 0) > 1
+    (invoice.items ?? []).filter((i) => i.orderItemId).length > 1
       ? ["These are the only products", "them"]
       : ["This is the only product", "it"];
   return (

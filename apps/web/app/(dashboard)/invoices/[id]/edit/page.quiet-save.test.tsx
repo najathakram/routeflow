@@ -275,3 +275,16 @@ describe("W-2634 a draft's free units stay with their product", () => {
     expect(updateMutate.mock.calls[0][0].items[0]).not.toHaveProperty("promoFreeUnits");
   });
 });
+
+describe("W-2602 a check that answers 200 with a refusal", () => {
+  it.each(["ORDER_EDIT_EMPTIES_INVOICE", "INVOICE_LINE_NEEDS_OWN_INVOICE"])(
+    "%s never saves quietly",
+    async (code) => {
+      answers(preview({ wouldRefuse: code }, { wouldRefuse: code }));
+      renderWithProviders(<EditInvoicePage />);
+      await press("6");
+      expect(screen.getByTestId("issued-edit-review")).toBeInTheDocument();
+      expect(updateMutate).not.toHaveBeenCalled();
+    },
+  );
+});

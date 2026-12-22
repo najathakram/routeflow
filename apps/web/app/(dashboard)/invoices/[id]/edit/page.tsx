@@ -44,8 +44,14 @@ import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry"
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
 import {
   headerOnlyBody,
+  isBare400,
   isEditStale,
+  mirrorLines,
   mirrorRefusalWords,
+  mirrorStopOfAnswer,
+  mirrorStopOfError,
+  OWN_INVOICE_WORDS,
+  type MirrorStop,
   mirrorState,
 } from "./_components/mirror-edit";
 import { hasUnitLine, isUnitLine, unitLabelsOf } from "@/lib/invoice-line-unit";
@@ -784,6 +790,8 @@ export default function EditInvoicePage() {
     [queryClient, id],
   );
   const [notice, setNotice] = React.useState("");
+  // The lines the server said would empty the draft; its notice goes once they change.
+  const [emptiedBy, setEmptiedBy] = React.useState<LineItemState[] | null>(null);
 
   function applyForm({ header, lines }: ReturnType<typeof hydrateForm>) {
     const set = {
@@ -1033,8 +1041,16 @@ export default function EditInvoicePage() {
       }
       const body = { ...dto, expectedOrderRevisionNumber: seeded?.revision };
       previewEdit.mutate(body, {
-        onSuccess: (p) => setReview({ dto: body, preview: p }),
-        onError: issuedError,
+        onSuccess: (p) => {
+          const stop = mirrorStopOfAnswer(p);
+          return stop ? stopMirror(stop) : setReview({ dto: body, preview: p });
+        },
+        onError: (err: unknown) => {
+          if (!isBare400(err)) return issuedError(err);
+          void refetch().then((r) =>
+            r.data && !mirrorLines(r.data) ? setStale(true) : issuedError(err),
+          );
+        },
       });
       return;
     }
@@ -1060,8 +1076,23 @@ export default function EditInvoicePage() {
     saveDto(dto);
   }
 
+  function stopMirror(stop: MirrorStop) {
+    if (stop === "stale") return setStale(true);
+    setReview(null);
+    if (stop === "ownInvoice") return setNotice(OWN_INVOICE_WORDS);
+    setEmptiedBy(items);
+  }
+
+  /** True when a pending mirror's thrown refusal has its own way on. */
+  function stoppedMirror(err: unknown): boolean {
+    const stop = mirror && mirrorStopOfError(err);
+    if (stop) stopMirror(stop);
+    return !!stop;
+  }
+
   // IF-2.13: a refused issued save keeps the input; the sentence is ours, from the reason, never the server's message.
   function issuedError(err: any) {
+    if (stoppedMirror(err)) return;
     const body = err?.response?.data;
     if (body?.code === API_ERROR_CODES.INVOICE_EDIT_REFUSED) {
       if (body.reason === "TOTAL_NOT_FROM_LINES" && body.storedTotal != null) {
@@ -1192,6 +1223,7 @@ export default function EditInvoicePage() {
             if (noAnswer) unanswered.current = true;
             return void recoverSave(noAnswer).then((ok) => ok || failed(err, false));
           }
+          if (stoppedMirror(err)) return;
           const c = err?.response?.data?.code;
           if (
             (issued || mirror) &&
@@ -1339,7 +1371,7 @@ export default function EditInvoicePage() {
 
   const shown = checking || notice;
   // Keys pressed after focus jumps to the notice must not be typed into fields that are about to change.
-  const held = saleEdit && (previewEdit.isPending || !!checking || quiet);
+  const held = orderLines && (previewEdit.isPending || !!checking || quiet);
   const noticeBox = shown ? (
     <p
       key={shown}
@@ -1854,10 +1886,12 @@ export default function EditInvoicePage() {
                   </div>
                 ))}
 
-                {emptied && (
+                {(emptied || emptiedBy === items) && (
                   <EmptyDraftNotice
                     invoice={invoice}
-                    onDone={() => leave.leaveWithoutAsking(() => router.push(`/invoices/${id}`))}
+                    onDone={() =>
+                      leave.leaveWithoutAsking(() => router.push(`/orders/${invoice.orderId}`))
+                    }
                   />
                 )}
 

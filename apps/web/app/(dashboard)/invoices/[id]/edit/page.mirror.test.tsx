@@ -6,6 +6,8 @@ import EditInvoicePage from "./page";
 
 /** W-2593: the draft invoice of an order not yet delivered, edited from the invoice. */
 let mockInvoice: Record<string, unknown>;
+let mockChecking = false;
+const refetch = jest.fn();
 const updateMutate = jest.fn();
 const previewMutate = jest.fn();
 const toast = jest.fn();
@@ -23,12 +25,12 @@ jest.mock("@routeflow/ui/web", () => ({
   useToast: () => ({ toast }),
 }));
 jest.mock("@/lib/api/invoices", () => ({
-  useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false, refetch: jest.fn() }),
+  useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false, refetch }),
   useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
   useVoidInvoice: () => ({ mutate: voidMutate, isPending: false }),
 }));
 jest.mock("@/lib/api/invoice-issued-edit", () => ({
-  useInvoiceEditPreview: () => ({ mutate: previewMutate, isPending: false }),
+  useInvoiceEditPreview: () => ({ mutate: previewMutate, isPending: mockChecking }),
 }));
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: undefined }),
@@ -124,6 +126,7 @@ const press = (name: RegExp | string) => user().click(screen.getByRole("button",
 beforeEach(() => {
   [updateMutate, previewMutate, toast, push, replace].forEach((m) => m.mockReset());
   mockInvoice = invoice();
+  mockChecking = false;
 });
 
 describe("pending mirror: lines editable", () => {
@@ -237,22 +240,151 @@ describe("pending mirror: lines editable", () => {
     },
   );
 
-  it("a stale order at the check shows the notice and keeps the typing", async () => {
+  // The dry run answers a refusal with 200 and `wouldRefuse`; only a token check or a validation throws.
+  const refused = (code: string) => {
+    const dead = { route: "through_order", statusAfter: null, totalAfter: null, wouldRefuse: code };
+    return { ...preview(dead), route: "through_order" };
+  };
+  const fee = { ...gum, id: "li-fee", orderItemId: null, productId: null, description: "Fee" };
+  const checkAt = async (given: unknown) => {
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(given));
+    renderWithProviders(<EditInvoicePage />);
+    await setQty("4");
+    await press("Save changes");
+  };
+  const staleShown = () => {
+    expect(screen.queryByTestId("issued-edit-review")).toBeNull();
+    expect(screen.getByTestId("invoice-stale-notice")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+    expect(screen.getByLabelText("Qty")).toHaveValue("4.000");
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+  };
+
+  it.each(["ORDER_REVISION_STALE", "ORDER_CHANGED_DURING_EDIT"])(
+    "%s answered at the check: the stale notice with Reload, no review",
+    async (code) => {
+      await checkAt(refused(code));
+      staleShown();
+    },
+  );
+
+  it("a stale order thrown at the check shows the notice and keeps the typing", async () => {
     previewMutate.mockImplementation((_d, o) => o.onError(refusal("ORDER_REVISION_STALE", 409)));
     renderWithProviders(<EditInvoicePage />);
     await setQty("4");
     await press("Save changes");
-    expect(screen.getByTestId("invoice-stale-notice")).toBeInTheDocument();
-    expect(screen.getByLabelText("Qty")).toHaveValue("4.000");
+    staleShown();
+  });
+
+  it("delivered meanwhile, answered with no sale edit: the stale notice with Reload", async () => {
+    await checkAt({ ...preview(), saleEdit: undefined, route: "through_order" });
+    staleShown();
+  });
+
+  it.each([
+    ["delivered meanwhile", { pendingMirror: false, linesEditableBeforeDelivery: false }, 1, 0],
+    ["still a pending draft", {}, 0, 1],
+  ])("a 400 with no code at the check, %s", async (_n, now, notices, toasts) => {
+    mockInvoice = invoice({
+      items: [{ ...gum, qty: 48, boxes: 2, pieces: 0, unitsPerBox: 24, unitLabel: "Case" }],
+    });
+    previewMutate.mockImplementation((_d, o) =>
+      o.onError({ response: { status: 400, data: { message: "Bad Request" } } }),
+    );
+    refetch.mockResolvedValue({ data: invoice(now) });
+    renderWithProviders(<EditInvoicePage />);
+    await setQty("3");
+    await press("Save changes");
+    await waitFor(() =>
+      expect(screen.queryAllByTestId("invoice-stale-notice")).toHaveLength(notices),
+    );
+    expect(toast).toHaveBeenCalledTimes(toasts);
+  });
+
+  const ONLY =
+    "This is the only product on this invoice. Void this invoice, then take it off on the order.";
+  const MANY =
+    "These are the only products on this invoice. Void this invoice, then take them off on the order.";
+  const removeFirst = () => user().click(screen.getAllByRole("button", { name: "Remove line" })[0]);
+
+  it.each([
+    [1, ONLY],
+    [2, MANY],
+  ])("%s product(s) off with a fee left: the way out, no review", async (n, words) => {
+    mockInvoice = invoice({
+      items: [...[gum, { ...gum, id: "li-2", orderItemId: "oi-2" }].slice(0, n), fee],
+    });
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(refused("ORDER_EDIT_EMPTIES_INVOICE")));
+    renderWithProviders(<EditInvoicePage />);
+    for (let i = 0; i < n; i++) await removeFirst();
+    await press("Save changes");
+    expect(screen.queryByTestId("issued-edit-review")).toBeNull();
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Void invoice" })).toBeInTheDocument();
     expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it("thrown at the save, the emptied refusal shows the same notice", async () => {
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(preview()));
+    renderWithProviders(<EditInvoicePage />);
+    await setQty("4");
+    await press("Save changes");
+    await press("Save both");
+    act(() => updateMutate.mock.calls[0][1].onError(refusal("ORDER_EDIT_EMPTIES_INVOICE", 409)));
+    expect(screen.getByText(ONLY)).toBeInTheDocument();
+    expect(screen.queryByTestId("issued-edit-review")).toBeNull();
+    expect(toast).not.toHaveBeenCalled();
+    expect(isIssuedEditLocalRefusal(refusal("ORDER_EDIT_EMPTIES_INVOICE"))).toBe(true);
+  });
+
+  const APART =
+    "A product you added needs a separate invoice. Take it off here, then add it on a new invoice.";
+  it.each<[string, () => void]>([
+    [
+      "answered",
+      () =>
+        previewMutate.mockImplementation((_d, o) =>
+          o.onSuccess(refused("INVOICE_LINE_NEEDS_OWN_INVOICE")),
+        ),
+    ],
+    [
+      "thrown",
+      () =>
+        previewMutate.mockImplementation((_d, o) =>
+          o.onError(refusal("INVOICE_LINE_NEEDS_OWN_INVOICE", 409)),
+        ),
+    ],
+  ])("a product needing its own invoice, %s: its sentence on the form", async (_n, arrange) => {
+    arrange();
+    renderWithProviders(<EditInvoicePage />);
+    await setQty("4");
+    await press("Save changes");
+    expect(screen.getByRole("alert")).toHaveTextContent(APART);
+    expect(screen.queryByTestId("issued-edit-review")).toBeNull();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("holds the form while the check runs, so typing is not lost", () => {
+    mockChecking = true;
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.getByLabelText("Qty").closest("[inert]")).not.toBeNull();
+  });
+
+  it("after Void from the emptied notice, goes to the order", async () => {
+    voidMutate.mockImplementation((_d, o) => o.onSuccess());
+    renderWithProviders(<EditInvoicePage />);
+    await removeFirst();
+    await press("Void invoice");
+    await user().type(screen.getByLabelText(/why are you voiding/i), "entered twice");
+    await user().click(screen.getAllByRole("button", { name: /void invoice/i }).at(-1)!);
+    expect(push).toHaveBeenCalledWith("/orders/o1");
   });
 
   it.each([
     "INVOICE_SALE_LINE_REFUSED",
     "INVOICE_SALE_DETAIL_REFUSED",
     "INVOICE_LINES_NOT_ALLOWED",
-    "INVOICE_LINE_NEEDS_OWN_INVOICE",
-    "ORDER_EDIT_EMPTIES_INVOICE",
   ])("%s: the server's sentence, at the check and at the save", async (code) => {
     previewMutate.mockImplementationOnce((_d, o) => o.onError(refusal(code)));
     previewMutate.mockImplementation((_d, o) => o.onSuccess(preview()));
