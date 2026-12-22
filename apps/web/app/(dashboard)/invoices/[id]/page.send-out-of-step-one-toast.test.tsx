@@ -289,6 +289,25 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
     expect(mockToast).not.toHaveBeenCalled();
   });
 
+  it.each([API_ERROR_CODES.EMAIL_SEND_FAILED, API_ERROR_CODES.EMAIL_NOT_CONFIGURED])(
+    "(x) W-2549: %s after the page is left is the app-wide toast, exactly once",
+    async (code) => {
+      mockInvoice = draft("ap@acme.test");
+      let reject!: (error: Error) => void;
+      post.mockReturnValue(new Promise((_resolve, rej) => (reject = rej)));
+      const view = mount();
+      await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+      await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+
+      view.unmount();
+      await act(async () => reject(refusal(400, { code, message: "RAW SERVER TEXT" })));
+
+      await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
+      expect(mockToast).not.toHaveBeenCalled();
+      expect(allToastText()).not.toContain("RAW SERVER TEXT");
+    },
+  );
+
   it("(vii) W-2529: an unhandled Mark as Sent error is exactly one toast, the app-wide one", async () => {
     mockInvoice = draft(null);
     post.mockRejectedValue(refusal(500, { message: "boom" }));
