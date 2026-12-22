@@ -136,9 +136,10 @@ const DRAFT = {
   items: [line("a"), line("b")],
   payments: [],
   orderId: "o-1",
+  order: { status: "DRAFT", orderNumber: "14" },
   orderRevisionNumber: 3,
   pendingMirror: true,
-  sendLocked: { reason: "BEFORE_DELIVERY" },
+  sendLocked: { reason: "SENDS_AFTER_DELIVERY" },
   issueSaleOffered: true,
 };
 const BODY = {
@@ -188,18 +189,38 @@ describe("W-2627: a saved invoice-first draft", () => {
     expect(within(bar()).getByRole("button", { name: "Issue invoice" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /email|send/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /update from order/i })).toBeNull();
-    expect(screen.queryByRole("link", { name: /^edit/i })).toBeNull();
+    expect(within(bar()).getByRole("link", { name: "Edit" })).toBeInTheDocument();
     expect(screen.queryByText("Linked Order")).toBeNull();
     expect(screen.queryByText(/this invoice follows/i)).toBeNull();
     expect(screen.getByTestId("whats-next-banner")).toHaveTextContent(/issue this invoice/i);
     expect(screen.getByTestId("whats-next-banner")).not.toHaveTextContent(/send it/i);
   });
 
-  it("offers no Edit or Send even where the server sends no pending-mirror lock", () => {
+  it("offers Edit but no Send even where the server sends no pending-mirror lock", () => {
     mockInvoice = { ...DRAFT, pendingMirror: false, sendLocked: null };
     mount();
-    expect(screen.queryByRole("link", { name: /^edit/i })).toBeNull();
+    expect(within(bar()).getByRole("link", { name: "Edit" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /email|send/i })).toBeNull();
+  });
+
+  it("a draft whose goods already left keeps Edit, has no Discard, and says stock went out", async () => {
+    // a repeating run that could not email leaves one (recurring-sale.db.spec.ts T15)
+    mockInvoice = {
+      ...DRAFT,
+      order: { ...DRAFT.order, status: "DELIVERED" },
+      pendingMirror: false,
+      sendLocked: null,
+    };
+    const { user } = mount();
+    expect(within(bar()).getByRole("link", { name: "Edit" })).toHaveAttribute(
+      "href",
+      "/invoices/inv-1/edit",
+    );
+    const dialog = await openConfirm(user);
+    expect(dialog).toHaveTextContent("Stock already went out. The invoice is marked sent");
+    expect(dialog).not.toHaveTextContent(/stock goes out now/i);
+    await user.click(within(dialog).getByRole("button", { name: "Not yet" }));
+    expect(await moreItems(user)).not.toContain("Discard draft");
   });
 
   it("flag off is today's page", async () => {

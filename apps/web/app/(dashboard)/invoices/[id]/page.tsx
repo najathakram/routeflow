@@ -1574,9 +1574,8 @@ export default function InvoiceDetailPage() {
     : 0;
 
   // W-1870 V8: one place decides what Edit is, what Adjust prices needs and which button leads (A3: one primary).
-  // W-2627: not on a draft sale: its order is still a draft, so the edit page would lock its lines.
   const barEdit =
-    status === "DRAFT" && !saleUi.issuable
+    status === "DRAFT"
       ? { label: "Edit", href: `/invoices/${invoice.id}/edit` }
       : issuedEditOn && invoice.editAction === "EDIT"
         ? { label: "Edit", href: `/invoices/${invoice.id}/edit` }

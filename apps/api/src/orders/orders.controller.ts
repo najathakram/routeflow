@@ -25,6 +25,7 @@ import { OrdersService } from "./orders.service";
 import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first-sale";
 import { requireIdempotencyKey } from "./counter-sale/required-idempotency-key";
 import { assertInvoiceFirstSaleDoor } from "./invoice-first-sale-gate";
+import { isInvoiceLed } from "../invoices/invoice-led";
 import { assertSaleDraftNotRegulated } from "./invoice-draft-regulated";
 import { RestrictionAckDto } from "../selling-restrictions/dto/restriction-ack.dto";
 import { EditDryRun } from "./edit-overpay-judge"; // B1659 C1b
@@ -547,7 +548,12 @@ export class OrdersController {
     const sale = idempotencyKey ? Object.assign(dto, { idempotencyKey }) : dto;
     // IF-1S.7 7a: `asDraft` saves an invoice-led business's sale as a draft (no stock); any other sale rings as before.
     return assertInvoiceFirstSaleDoor(this.saleDoor(), user).then(async () => {
-      if (!dto.asDraft) return this.ordersService.createSale(sale, user);
+      if (!dto.asDraft) {
+        // W-2627: an invoice-led business types the note for the invoice
+        const led = await isInvoiceLed(this.ordersService.featureConfig, user.tenantId);
+        const own = led ? [{ invoiceNotes: dto.notes ?? null }] : [];
+        return this.ordersService.createSale(sale, user, ...own);
+      }
       await assertSaleDraftNotRegulated(this.ordersService.prisma, dto.items); // W-2627: before any write
       return draftInvoiceFirstSale(this.ordersService, sale, user);
     });

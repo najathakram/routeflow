@@ -148,7 +148,7 @@ export function describeRunFailure(lastError: string): { text: string; retryable
   }
   if (lastError.startsWith(RUN_SEND_FAILED_PREFIX)) {
     return {
-      text: "The invoice was created, but its email could not be sent. It is a draft: open it and send it. Don't run it again.",
+      text: "The invoice was created, but its email could not be sent. It is a draft: open it and issue or send it. Don't run it again.",
       retryable: false,
     };
   }

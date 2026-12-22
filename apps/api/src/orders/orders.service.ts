@@ -1515,6 +1515,7 @@ export class OrdersService implements OnApplicationBootstrap {
         subject: dto.subject,
         invoiceNotes: sale.invoiceNotes,
         plainTerms: sale.plainTerms,
+        keepDraft: sale.invoiceFirstDraft,
       }),
     );
 

@@ -68,6 +68,8 @@ export function useIssueDraftSale(
   const unknown = React.useRef(false); // no answer: re-read when the confirm closes
 
   const issuable = isIssuable(invoice);
+  // The goods can be gone already: a repeating run that could not email leaves a delivered sale's draft.
+  const delivered = invoice?.order?.status === "DELIVERED";
 
   const open = async () => {
     setNotice("");
@@ -188,20 +190,21 @@ export function useIssueDraftSale(
         {notice}
       </p>
     ) : null,
-    items: issuable
-      ? [
-          ...voidSaleUi.items,
-          {
-            label: "Discard draft",
-            onClick: () => {
-              setError("");
-              setDiscard(invoice);
+    items:
+      issuable && !delivered // the server never deletes a delivered order
+        ? [
+            ...voidSaleUi.items,
+            {
+              label: "Discard draft",
+              onClick: () => {
+                setError("");
+                setDiscard(invoice);
+              },
+              danger: true,
+              disabled: readOnly,
             },
-            danger: true,
-            disabled: readOnly,
-          },
-        ]
-      : voidSaleUi.items,
+          ]
+        : voidSaleUi.items,
     dialog: (
       <>
         {voidSaleUi.dialog}
@@ -240,7 +243,9 @@ export function useIssueDraftSale(
                 {formatLineWord(summarizeLineCounts(confirm.items ?? []).lines)}
               </p>
               <p>
-                Stock goes out now, the invoice is marked sent
+                {confirm.order?.status === "DRAFT"
+                  ? "Stock goes out now, the invoice is marked sent"
+                  : "Stock already went out. The invoice is marked sent"}
                 {!email || isInternalEmail(email)
                   ? ". This customer has no email on file."
                   : ", and the customer gets your usual invoice notice."}
