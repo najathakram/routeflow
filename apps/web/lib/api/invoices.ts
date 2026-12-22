@@ -542,7 +542,7 @@ export function useDuplicateInvoice() {
   });
 }
 
-export function useUpdateInvoice() {
+export function useUpdateInvoice({ ownsLostSave = false } = {}) {
   const qc = useQueryClient();
   return useMutation<
     Invoice,
@@ -561,7 +561,14 @@ export function useUpdateInvoice() {
         shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
       }
   >({
-    meta: { localErrorToast: isIssuedEditLocalRefusal }, // IF-2.13: the editor words these itself
+    meta: {
+      // IF-2.13: the editor words these itself. W-2583: also a lost (uncoded) save, where it asked to.
+      localErrorToast: ownsLostSave
+        ? (err: unknown) =>
+            isIssuedEditLocalRefusal(err) ||
+            !(err as { response?: { data?: { code?: unknown } } }).response?.data?.code
+        : isIssuedEditLocalRefusal,
+    },
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}`, dto).then((r) => r.data),
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);

@@ -1,0 +1,134 @@
+import { rebaseInvoiceEdit, type RebaseServer } from "./invoice-edit-rebase";
+
+/** W-2583: after a refused or lost save the page reads the invoice again and these three cases decide what happens. */
+const line = (id: string, qty: number, unitPrice = 10) => ({
+  id,
+  orderItemId: `oi-${id}`,
+  productId: `p-${id}`,
+  qty,
+  unitPrice,
+  notes: undefined as string | undefined,
+});
+const server = (extra: Partial<RebaseServer<ReturnType<typeof line>>> = {}) => ({
+  updatedAt: "t1",
+  header: { notes: "", terms: "Net 30" },
+  lines: [line("a", 2), line("b", 3)],
+  payments: [] as Array<{ id: string; amount: number; status?: string; method?: string }>,
+  ...extra,
+});
+
+describe("rebaseInvoiceEdit", () => {
+  const base = server();
+  const mine = { header: { ...base.header }, lines: [line("a", 5), line("b", 3)] };
+
+  it("payment landed: only money moved, so the typing stays and the amount is reported", () => {
+    const fresh = server({
+      updatedAt: "t2",
+      payments: [
+        { amount: 50, status: "PAID", method: "CASH" },
+        { amount: 9, status: "VOID", method: "CASH" },
+      ],
+    });
+    expect(rebaseInvoiceEdit(base, mine, fresh)).toEqual({ kind: "payment", paid: 50, credit: 0 });
+  });
+
+  it("other person changed line 2: typed lines stay, their values win on untouched lines", () => {
+    const fresh = server({
+      updatedAt: "t2",
+      header: { notes: "their note", terms: "Net 30" },
+      lines: [line("a", 2), { ...line("b", 7), id: "b2" }],
+    });
+    const out = rebaseInvoiceEdit(base, mine, fresh);
+    expect(out.kind).toBe("changed");
+    if (out.kind !== "changed") return;
+    expect(out.state.lines.map((l) => [l.id, l.qty])).toEqual([
+      ["a", 5],
+      ["b2", 7],
+    ]);
+    expect(out.state.header).toEqual({ notes: "their note", terms: "Net 30" });
+  });
+
+  it("a line note is the other person's: every rebased line carries the stored one", () => {
+    const fresh = server({
+      updatedAt: "t2",
+      payments: [{ amount: 50, status: "PAID" }],
+      lines: [
+        { ...line("a", 2), notes: "back door" },
+        { ...line("b", 3), notes: "ring twice" },
+      ],
+    });
+    const out = rebaseInvoiceEdit(base, mine, fresh);
+    expect(out.kind === "changed" && out.state.lines).toMatchObject([
+      { id: "a", qty: 5, notes: "back door" },
+      { id: "b", qty: 3, notes: "ring twice" },
+    ]);
+  });
+
+  it("applied credit is not a payment, and an unconfirmed check is not named", () => {
+    const fresh = server({
+      updatedAt: "t2",
+      payments: [
+        { amount: 20, status: "PAID", method: "CREDIT_NOTE" },
+        { amount: 5, status: "PAID", method: "ADVANCE" },
+        { amount: 90, status: "DRAFT", method: "CHECK" },
+      ],
+    });
+    expect(rebaseInvoiceEdit(base, mine, fresh)).toEqual({ kind: "payment", paid: 0, credit: 25 });
+  });
+
+  it.each([
+    ["their price, my quantity", line("a", 5), line("a", 2, 12), [5, 12]],
+    ["their quantity, my price", line("a", 2, 12), line("a", 7), [7, 12]],
+  ])("merges by field: %s", (_n, typed, stored, expected) => {
+    const out = rebaseInvoiceEdit(
+      base,
+      { header: { ...base.header }, lines: [typed, line("b", 3)] },
+      server({ updatedAt: "t2", lines: [stored, line("b", 3)] }),
+    );
+    expect(
+      out.kind === "changed" && [out.state.lines[0].qty, out.state.lines[0].unitPrice],
+    ).toEqual(expected);
+  });
+
+  it("a line added here takes the id of the new stored line of the same product, one to one", () => {
+    const added = { productId: "p-c", qty: 1, unitPrice: 4 };
+    const fresh = server({
+      updatedAt: "t2",
+      header: { notes: "their note", terms: "Net 30" },
+      lines: [line("a", 2), line("b", 3), { ...line("c", 1, 4), id: "c9" }],
+    });
+    const out = rebaseInvoiceEdit(
+      base,
+      {
+        header: { ...base.header },
+        lines: [...base.lines, added as never, { ...added } as never],
+      },
+      fresh,
+      true,
+    );
+    expect(out.kind === "changed" && out.state.lines.map((l) => l.id)).toEqual([
+      "a",
+      "b",
+      "c9",
+      undefined,
+    ]);
+  });
+
+  it("same content stored: the lost save did land", () => {
+    const fresh = server({ updatedAt: "t2", lines: [{ ...line("a", 5), id: "a9" }, line("b", 3)] });
+    expect(rebaseInvoiceEdit(base, mine, fresh, true)).toEqual({ kind: "saved" });
+  });
+
+  it("after an answered refusal my new line and their new line are both kept", () => {
+    const out = rebaseInvoiceEdit(
+      base,
+      { header: { ...base.header }, lines: [...base.lines, { productId: "p-c", qty: 3 } as never] },
+      server({ updatedAt: "t2", lines: [...base.lines, line("c", 5)] }),
+    );
+    expect(out.kind === "changed" && out.state.lines.map((l) => l.qty)).toEqual([2, 3, 3, 5]);
+  });
+
+  it("nothing moved: the refusal stands", () => {
+    expect(rebaseInvoiceEdit(base, mine, server())).toEqual({ kind: "unchanged" });
+  });
+});
