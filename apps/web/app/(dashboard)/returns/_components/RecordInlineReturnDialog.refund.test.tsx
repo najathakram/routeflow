@@ -1338,7 +1338,7 @@ describe("SA-972: a walk-in's refund refusals never name store credit", () => {
 
 describe("a voided sale ends the refund (R-4275, R-4276)", () => {
   const LINE =
-    "Return recorded. This sale's invoice was voided or written off, so there's nothing to give back here. Open the return and choose Undo this return.";
+    "Return recorded. This sale's invoice was voided or written off, so there's nothing to give back here. Keep this return if the goods came back after that, or open it and choose Undo this return.";
   const expectEnded = async () => {
     await findLine(LINE);
     expect(screen.queryByText("SERVER RAW TEXT")).toBeNull();
@@ -1365,7 +1365,7 @@ describe("a voided sale ends the refund (R-4275, R-4276)", () => {
     );
     expect(onRecorded).toHaveBeenCalledWith(
       expect.objectContaining({ id: "ret-1" }),
-      expect.objectContaining({ resolution: "REFUND", pending: true }),
+      expect.objectContaining({ resolution: "REFUND", pending: true, saleVoided: true }),
     );
   });
 

@@ -124,6 +124,8 @@ export interface RecordedInfo {
   amount?: number;
   /** SA-727b: the return is saved but its refund is still pending (nothing paid out). */
   pending?: boolean;
+  /** Pending because the sale's invoice was voided or written off: no refund is coming. */
+  saleVoided?: boolean;
 }
 
 /** SA-929: what the SERVER recorded for a capture/store-credit answer. A return the server already refunded
@@ -334,6 +336,7 @@ export function RecordInlineReturnDialog({
         tender: effTender,
         amount: savedAmountOf(saved),
         pending: true,
+        ...(refundError === "saleVoided" && { saleVoided: true }),
       });
     }
     onClose();
