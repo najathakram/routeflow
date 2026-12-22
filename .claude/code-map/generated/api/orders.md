@@ -138,7 +138,7 @@
 - `apps/api/src/orders/invoice-draft-regulated.ts`: `assertSaleDraftNotRegulated(prisma, items)`
 - `apps/api/src/orders/invoice-first-origin.ts`: `recordInvoiceFirstDraft(tx, user, created, options?)`, `beganAsInvoiceFirstDraft(db, order, savedBy?)`, `notAnInvoiceFirstDraft()`
 - `apps/api/src/orders/invoice-first-sale-gate.ts`: `SALE_DOOR_DENIED_MESSAGE`, `assertInvoiceFirstSaleDoor(deps, user, finishingKey?)`, `typedInvoiceNotes(featureConfig, user, notes)`
-- `apps/api/src/orders/invoice-first-sale.ts`: `interface FinalizeAck`, `interface FinalizeInternal`, `draftInvoiceFirstSale(orders, dto, user, internal)`, `finalizeInvoiceFirstSale(orders, user, key, ack, internal)`
+- `apps/api/src/orders/invoice-first-sale.ts`: `interface FinalizeAck`, `underKey(tenantId, key, run)`, `interface FinalizeInternal`, `draftInvoiceFirstSale(orders, dto, user, internal)`, `finalizeInvoiceFirstSale(orders, user, key, ack, internal)`
 - `apps/api/src/orders/invoice-first-terms.ts`: `interface TermsOverrides`, `draftTermsOverrides(rows, issueDay)`, `interface RestampPatch`, `restampPatch(row, issueDay)`
 - `apps/api/src/orders/invoice-issue-offer.ts`: `type IssuableInvoice`, `type IssuableSale`, `readIssuableSale(db, invoice)`, `issueSaleOffered(deps, actor, invoice)`
 - `apps/api/src/orders/invoice-issue-sale.controller.ts`: `InvoiceIssueSaleController{issueSale(id, dto, user)}`
