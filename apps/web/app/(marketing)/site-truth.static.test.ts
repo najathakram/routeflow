@@ -19,7 +19,7 @@ describe("public site sentences the code backs", () => {
   // a shipping account. There is no "ready" step that unlocks it, and a delivery-only sentence is wrong for a carrier order.
   it("landing: the invoice follows delivery or shipment, never 'ready' or delivery alone", () => {
     const html = page("landing");
-    expect(html).toContain("<h3>The order is delivered or shipped.</h3>");
+    expect(html).toContain("<h3>The order is delivered or shipped</h3>");
     expect(html).not.toContain("<h3>The order is delivered.</h3>");
     expect(html).not.toMatch(/The order is ready/i);
   });
@@ -36,7 +36,7 @@ describe("public site sentences the code backs", () => {
   it("product: credit limits stop a change to an order, not a new order", () => {
     const html = page("product");
     expect(html).toContain(
-      `${BRAND.name} stops a change to an order that takes the store over it.`,
+      `If a change to an order would take the store over its limit, ${BRAND.name} stops the change.`,
     );
     expect(html).not.toMatch(/stop the order/i);
   });

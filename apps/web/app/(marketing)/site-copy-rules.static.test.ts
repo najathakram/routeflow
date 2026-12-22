@@ -113,7 +113,7 @@ describe("T41: plans differ by customers only", () => {
   it("the closing band says free and the 14 days in one sentence", () => {
     for (const p of PAGES.filter((x) => x !== "contact" && x !== "company")) {
       const html = served(p);
-      expect(html).toContain("free for 14 days.</h2><p>No card needed.</p>");
+      expect(html).toContain("free for 14 days</h2><p>No card needed.</p>");
       expect(html).not.toContain("free.</h2><p>14 days free. No card needed.</p>");
     }
   });
@@ -148,7 +148,7 @@ describe("T37 home: no sentence ends with the name (dotted fixture name)", () =>
     expect(text).not.toMatch(/FIXTURE\.TEST\s*[.!?]/);
     // the three lines that used to end with the name, as decided (Set 1)
     expect(text).toContain("What is FIXTURE.TEST for?");
-    expect(text).toContain("What FIXTURE.TEST helps you do.");
+    expect(text).toContain("What FIXTURE.TEST helps you do");
     expect(text).not.toContain("What is FIXTURE.TEST?");
     expect(text).not.toContain("Every step is in FIXTURE.TEST.");
     expect(text).not.toContain("What you can do with FIXTURE.TEST.");

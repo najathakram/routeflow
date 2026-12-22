@@ -37,7 +37,7 @@ describe("Company page", () => {
   });
 
   it("has the same heading on both pages, a plain sentence and not a quote", () => {
-    const h = "We built this with the people who use it every day.";
+    const h = "We built this with the people who use it every day"; // owner 12-21: headlines carry no period
     expect(home).toContain(`<h2 id="fd-h" class="fd-q">${h}</h2>`);
     expect(company).toContain(`<h2 id="story-h" class="co-q">${h}</h2>`);
     expect(home).not.toContain("fd-qm");
@@ -105,7 +105,7 @@ describe("Company page", () => {
       `We built ${BRAND.name} with wholesalers who use it every day, starting with my <span class="nb">co-founder’s</span> father.`,
     );
     expect(short[2]).toBe(
-      "It takes you from order to payment. If we don’t have something you need, tell us. We’ll customize it for your business at no cost.",
+      "It takes you from order to payment. If we don’t have something you need, tell us. We’ll customize it for your business at no cost, and we’ll tell you up front what we can do and when.",
     );
   });
 
@@ -121,7 +121,9 @@ describe("Company page", () => {
 
   it("has one h1, and the line the header and footer use for the company", () => {
     expect(company.match(/<h1\b/g)).toHaveLength(1);
-    expect(company).toContain("We make wholesalers’ lives easier.");
+    // owner 12-21: the company line is the founder story in one line, and the tagline left the site
+    expect(company).toContain('<h1 id="pd-h">Built with a wholesaler, for wholesalers</h1>');
+    expect(company).not.toContain("lives easier");
   });
 
   it("has no stock photo, photo credit, or image at all in the page body", () => {
@@ -132,8 +134,11 @@ describe("Company page", () => {
   });
 
   it("makes no claim the code does not prove (the old page's list of strengths is gone)", () => {
+    // "Built with" stays banned as a strength claim; the one allowed use is the owner-approved h1 (12-21),
+    // which the founder note backs ("So we built it with him").
+    const body = company.split("Built with a wholesaler, for wholesalers").join("");
     for (const gone of ["Ships fast", "Small by design", "Built with", "award", "trusted by"]) {
-      expect(company.toLowerCase()).not.toContain(gone.toLowerCase());
+      expect(body.toLowerCase()).not.toContain(gone.toLowerCase());
     }
   });
 

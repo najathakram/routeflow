@@ -52,7 +52,7 @@ export function SiteFrame({
                 <img src={SITE_BRAND.logo.onLight} width={28} height={28} alt="" />
                 <span>{SITE_BRAND.name}</span>
               </Link>
-              <p className="foot-about">We make wholesalers’ lives easier.</p>
+              <p className="foot-about">Orders, invoices, and payments for wholesalers.</p>
               <p className="foot-mail">
                 Email: <a href={`mailto:${SITE_EMAIL}`}>{SITE_EMAIL}</a>
               </p>
