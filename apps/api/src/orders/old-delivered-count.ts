@@ -16,8 +16,9 @@ export function withDeliveredCounts<T extends CountLine>(
   return lines.map((l) => {
     const own = basis.byLineId.get(l.id);
     const count = Math.max(Number(l.deliveredQty ?? 0), own ?? 0);
-    const live = status === "DELIVERED" && l.status !== "CANCELLED" && Number(l.qty) > EPS;
-    if (count > EPS || own !== undefined || !live) return { ...l, deliveredQty: count };
+    const live = l.status !== "CANCELLED" && Number(l.qty) > EPS;
+    if (status !== "DELIVERED" || count > EPS || own !== undefined || !live)
+      return { ...l, deliveredQty: count };
     return { ...l, deliveredQty: Number(l.qty), countFromInvoice: true as const };
   });
 }
