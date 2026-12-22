@@ -152,7 +152,7 @@ export function useSaleSubmit({
   unitRefusal,
 }: SaleSubmitDeps) {
   /** The ONE New sale request body: handleSubmitSale posts it and the footer prices it (W-1755). */
-  function saleBodyOf(lines: LineItemState[], send: boolean) {
+  function saleBodyOf(lines: LineItemState[], send: boolean, asDraft?: boolean) {
     // Only a genuinely backdated sale carries orderDate: on a deliveredNow sale the
     // server uses it as deliveredAt, so an untouched date must stay unsent to keep
     // deliveredAt at the full current timestamp rather than midnight UTC.
@@ -185,8 +185,10 @@ export function useSaleSubmit({
       adjustment,
       referenceNumber: reference,
       subject,
-      deliveredNow,
-      deliveredOn: deliveredOn || undefined,
+      // W-2627: a draft has no delivery and no delivery day (the server refuses one today or before).
+      deliveredNow: asDraft ? false : deliveredNow,
+      deliveredOn: asDraft ? undefined : deliveredOn || undefined,
+      asDraft,
       notes: notesWire(),
       orderDate: backdatedTo,
       dueDate: (terms || dueDateEditedRef.current) && dueDate ? dueDate : undefined,
@@ -201,7 +203,7 @@ export function useSaleSubmit({
    * invoice is always tied to an order. deliveredNow=true issues it immediately (van sale);
    * otherwise a PENDING order + DRAFT invoice is created (sent now only when `send`).
    */
-  function handleSubmitSale(send: boolean, lines: LineItemState[] = items) {
+  function handleSubmitSale(send: boolean, lines: LineItemState[] = items, asDraft?: boolean) {
     if (saleLocked || priceBlocked || lines.some((it) => saleLineIssue(it))) return;
     const saleLines = soldLinesOf(lines);
     // #2696(c) SA-558e: never send what the server refuses — a special price needs its reason.
@@ -223,7 +225,7 @@ export function useSaleSubmit({
       return;
     }
 
-    const saleDto = saleBodyOf(lines, send);
+    const saleDto = saleBodyOf(lines, send, asDraft);
     lastSaleRef.current = { saleDto, saleLines, send };
     postSale(saleDto, saleLines, send);
   }
@@ -251,11 +253,16 @@ export function useSaleSubmit({
           saleKey.settle({ ok: true });
           setSaleUnknown(null);
           draft.clear(); // the sale exists now (ROW 447)
-          toast({
-            title: deliveredNow ? "Invoice issued" : send ? "Invoice sent" : "Invoice saved",
-            variant: "success",
-            ...saleUndoAction(inv, body, revertToDraft.mutateAsync, toast, router.push),
-          });
+          // Read from the posted body: Try again resends it, whatever the form says by then.
+          toast(
+            body.asDraft
+              ? { title: "Draft saved", variant: "success" }
+              : {
+                  title: deliveredNow ? "Invoice issued" : send ? "Invoice sent" : "Invoice saved",
+                  variant: "success",
+                  ...saleUndoAction(inv, body, revertToDraft.mutateAsync, toast, router.push),
+                },
+          );
           router.push(`/invoices/${inv.id}`);
         },
         onError: (err: unknown) => {
