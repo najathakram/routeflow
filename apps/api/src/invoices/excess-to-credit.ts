@@ -84,7 +84,7 @@ export function isCountedByRunOrTill(
 }
 
 /** Outside money: the judge's own set, PAID plus the in-flight DRAFT / PENDING, external methods only. */
-const outsideRows = (tx: any, invoiceId: string): Promise<any[]> =>
+export const outsideRows = (tx: any, invoiceId: string): Promise<any[]> =>
   tx.invoicePayment.findMany({
     where: { invoiceId, ...BLOCKING_PAYMENT, method: CASH_METHOD_FILTER },
     orderBy: [{ paidAt: "desc" }, { id: "desc" }],
@@ -150,11 +150,13 @@ export async function planExcessMoveInTx(
  * The move, after the restate, in the same transaction and under the same locks. Re-reads the invoice and its rows
  * (L-426): the excess must still be the one the judge collected and the rows must still cover it, else 409
  * ORDER_INVOICES_NEED_REVIEW. Returns the credit made in all.
+ * W-2588: `wholePayment` (the take-back void only) moves the planned row alone and WHOLE: the excess must equal its amount.
  */
 export async function moveInvoiceExcessToCreditInTx(
   tx: any,
   ctx: { user: RecorderUser; tenantId: string | null; timeZone: string | null },
   move: PlannedExcessMove,
+  opts: { wholePayment?: boolean } = {},
 ): Promise<{ credit: number; status: string }> {
   const inv = await tx.invoice.findUnique({
     where: { id: move.invoiceId },
@@ -162,21 +164,26 @@ export async function moveInvoiceExcessToCreditInTx(
   });
   const rows = await outsideRows(tx, move.invoiceId);
   const paid = roundMoney(rows.reduce((sum, r) => sum + Number(r.amount), 0));
-  const same = !!inv?.order && roundMoney(paid - roundMoney(Number(inv.total))) === move.excess;
-  const plan = same ? sharesOfExcess(inv.order, rows, move.excess) : null;
+  const planned = rows.find((r) => r.id === move.rowId);
+  const expected = opts.wholePayment
+    ? Number(planned?.amount ?? 0)
+    : paid - Number(inv?.total ?? 0);
+  const plan =
+    !inv?.order || roundMoney(expected) !== move.excess
+      ? null
+      : opts.wholePayment
+        ? planned.status === "PAID" && { shares: [{ row: planned, amount: move.excess }] }
+        : sharesOfExcess(inv.order, rows, move.excess);
   if (!plan || "heldBy" in plan)
     throw new ConflictException({
       code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
       message: fill(UNPROJECTED_CUTTING_MESSAGE, { invoiceNumber: inv?.invoiceNumber }),
     });
   for (const { row, amount } of plan.shares) {
-    await lowerPaymentAmountInTx(
-      tx,
-      ctx.tenantId,
-      paymentAuditActor(ctx.user),
-      row,
-      roundMoney(Number(row.amount) - amount),
-    );
+    const left = roundMoney(Number(row.amount) - amount);
+    await lowerPaymentAmountInTx(tx, ctx.tenantId, paymentAuditActor(ctx.user), row, left, {
+      wholePayment: left === 0,
+    });
     await createAdvanceInTx(
       tx,
       {
