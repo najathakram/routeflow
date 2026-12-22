@@ -249,6 +249,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
           data: {
             tenantId,
             orderId: order.id,
+            position: items.length,
             productId: l.p.id,
             status: o.deliveredB && l.p === pB ? "DELIVERED" : "PENDING",
             qty: l.qty,
