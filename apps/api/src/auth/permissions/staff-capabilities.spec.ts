@@ -30,28 +30,29 @@ describe("staffMay (SA-762r Ruling A): one table, one helper", () => {
   it("an OPERATOR denied PRICING loses EDIT_LINE_PRICE but keeps VOID_SALE", () => {
     expect(staffMay("OPERATOR", "EDIT_LINE_PRICE", ["PRICING"])).toBe(false);
     expect(staffMay("OPERATOR", "VOID_SALE", ["PRICING"])).toBe(true);
-    expect(staffMay("OPERATOR", "VOID_SALE", ["ORDERS"])).toBe(false);
+    expect(staffMay("OPERATOR", "VOID_SALE", ["ORDERS"])).toBe(true);
+    expect(staffMay("OPERATOR", "VOID_SALE", ["COUNTER"])).toBe(false);
     expect(staffMay("OPERATOR", "EDIT_LINE_PRICE", ["ORDERS"])).toBe(true);
   });
 
   it("TENANT_ADMIN and SUPER_ADMIN ignore denials", () => {
     expect(staffMay("TENANT_ADMIN", "EDIT_LINE_PRICE", ["PRICING"])).toBe(true);
-    expect(staffMay("TENANT_ADMIN", "VOID_SALE", ["ORDERS", "PRICING"])).toBe(true);
-    expect(staffMay("SUPER_ADMIN", "VOID_SALE", ["ORDERS"])).toBe(true);
+    expect(staffMay("TENANT_ADMIN", "VOID_SALE", ["ORDERS", "COUNTER", "PRICING"])).toBe(true);
+    expect(staffMay("SUPER_ADMIN", "VOID_SALE", ["ORDERS", "COUNTER"])).toBe(true);
   });
 
   it("every action has a row, and the rows are exactly the action list", () => {
     expect(Object.keys(STAFF_CAPABILITY_RULES).sort()).toEqual([...STAFF_CAPABILITY_VALUES].sort());
     expect(STAFF_CAPABILITY_RULES.EDIT_LINE_PRICE.group).toBe("PRICING");
-    expect(STAFF_CAPABILITY_RULES.VOID_SALE.group).toBe("ORDERS");
+    expect(STAFF_CAPABILITY_RULES.VOID_SALE.group).toBe("COUNTER");
   });
 });
 
 describe("staffMay: the POS-mode rows (SA-763r)", () => {
-  it("USE_POS_MODE is OPERATOR + TENANT_ADMIN, group ORDERS; nobody else", () => {
+  it("USE_POS_MODE is OPERATOR + TENANT_ADMIN, group COUNTER; nobody else", () => {
     expect(STAFF_CAPABILITY_RULES.USE_POS_MODE).toEqual({
       roles: ["OPERATOR", "TENANT_ADMIN"],
-      group: "ORDERS",
+      group: "COUNTER",
     });
     for (const role of ["OPERATOR", "TENANT_ADMIN"])
       expect(staffMay(role, "USE_POS_MODE", [])).toBe(true);
@@ -60,10 +61,11 @@ describe("staffMay: the POS-mode rows (SA-763r)", () => {
     }
   });
 
-  it("an OPERATOR denied ORDERS loses USE_POS_MODE; a denied PRICING keeps it", () => {
-    expect(staffMay("OPERATOR", "USE_POS_MODE", ["ORDERS"])).toBe(false);
+  it("an OPERATOR denied COUNTER loses USE_POS_MODE; a denied ORDERS or PRICING keeps it", () => {
+    expect(staffMay("OPERATOR", "USE_POS_MODE", ["COUNTER"])).toBe(false);
+    expect(staffMay("OPERATOR", "USE_POS_MODE", ["ORDERS"])).toBe(true);
     expect(staffMay("OPERATOR", "USE_POS_MODE", ["PRICING", "FINANCE"])).toBe(true);
-    expect(staffMay("TENANT_ADMIN", "USE_POS_MODE", ["ORDERS"])).toBe(true);
+    expect(staffMay("TENANT_ADMIN", "USE_POS_MODE", ["ORDERS", "COUNTER"])).toBe(true);
   });
 
   it("EDIT_AFTER_FINAL is OPERATOR + TENANT_ADMIN, group FINANCE; nobody else", () => {

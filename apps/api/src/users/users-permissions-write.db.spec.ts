@@ -133,4 +133,31 @@ describeDb("W-1496 T0-web: operator permissions writer (real Postgres)", () => {
     const after = await prisma.user.findUniqueOrThrow({ where: { id: op.id } });
     expect(after.deniedPermissionGroups).toEqual(["PRICING"]);
   });
+
+  it("F18 (W-2229): Selling & orders off and Counter off are stored independently on the real row, and locked stays empty", async () => {
+    const t = await seedTenant("split");
+    const op = await mkUser(t.tenantId, "op", UserRole.OPERATOR);
+    const drawn = [...ALL, "COUNTER"] as never[];
+    const ordersOff = await asAdmin(t, () =>
+      writer.write(op.id, {
+        drawn,
+        granted: drawn.filter((g) => g !== ("ORDERS" as never)),
+        expectedVersion: op.permissionsVersion,
+      }),
+    );
+    expect(ordersOff.locked).toEqual([]);
+    const afterOrders = await prisma.user.findUniqueOrThrow({ where: { id: op.id } });
+    expect(afterOrders.deniedPermissionGroups).toEqual(["ORDERS"]);
+    expect(afterOrders.permissionsVersion).toBe(op.permissionsVersion + 1);
+    await asAdmin(t, () =>
+      writer.write(op.id, {
+        drawn,
+        granted: drawn.filter((g) => g !== ("COUNTER" as never)),
+        expectedVersion: afterOrders.permissionsVersion,
+      }),
+    );
+    const afterCounter = await prisma.user.findUniqueOrThrow({ where: { id: op.id } });
+    expect(afterCounter.deniedPermissionGroups).toEqual(["COUNTER"]);
+    expect(await auditRows(t.tenantId, op.id)).toHaveLength(2);
+  });
 });

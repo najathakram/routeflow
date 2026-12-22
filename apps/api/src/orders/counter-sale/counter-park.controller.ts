@@ -33,7 +33,7 @@ import { RequirePermission } from "../../auth/permissions/permission.decorators"
  * Registered right after `CounterSaleController` in OrdersModule; every path has the literal `counter-sale/parked`
  * segment, so neither `counter-sale/by-key/:key` nor `orders/:id` can take them (a route-table spec pins it).
  */
-@RequirePermission("ORDERS")
+@RequirePermission("COUNTER")
 @ApiTags("orders")
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard, RolesGuard, TillPermissionGuard)

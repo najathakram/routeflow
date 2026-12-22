@@ -20,7 +20,7 @@ jest.mock("@/lib/tenant-features", () => ({
     data: { capabilities: { fulfilment: { counter: "always", methods: ["PICKUP"] } } },
   }),
 }));
-let mockGroups = ["PRICING", "ORDERS", "FINANCE"];
+let mockGroups = ["PRICING", "ORDERS", "COUNTER", "FINANCE"];
 const get = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
@@ -38,7 +38,7 @@ jest.mock("./BuyerOversellCard", () => ({ BuyerOversellCard: () => <div>oversell
 
 beforeEach(() => {
   mockRole = "OPERATOR";
-  mockGroups = ["PRICING", "ORDERS", "FINANCE"];
+  mockGroups = ["PRICING", "ORDERS", "COUNTER", "FINANCE"];
   get.mockReset();
   get.mockImplementation((url: string) =>
     Promise.resolve({

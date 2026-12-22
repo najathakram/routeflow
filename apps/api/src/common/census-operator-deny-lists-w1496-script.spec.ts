@@ -146,6 +146,30 @@ describe("W-1496 T3a census script (operator deny lists)", () => {
     expect(res.zeroLogs).toEqual([]);
   });
 
+  it("F27: the census reports ordersDeniedCounterHeld and counterDeniedOrdersHeld by name, live operators only (W-2229)", () => {
+    const res = (() => {
+      const code = `
+import * as m from "${HREF}";
+const rows = [
+  { tenant_class: "live", role: "OPERATOR", orders_denied_counter_held: "2", counter_denied_orders_held: "3" },
+  { tenant_class: "live", role: "DRIVER", orders_denied_counter_held: "5", counter_denied_orders_held: "5" },
+  { tenant_class: "test", role: "OPERATOR", orders_denied_counter_held: "7", counter_denied_orders_held: "7" },
+];
+console.log(JSON.stringify({ sql: m.CENSUS_SQL, counts: m.counterSplitCounts?.(rows) ?? null }));`;
+      const r = spawnSync(process.execPath, ["--input-type=module", "-e", code], {
+        encoding: "utf8",
+        cwd: API_DIR,
+      });
+      if (r.status !== 0) throw new Error(r.stderr || `exit ${r.status}`);
+      return JSON.parse(r.stdout);
+    })();
+    expect(res.counts).toEqual({ ordersDeniedCounterHeld: 2, counterDeniedOrdersHeld: 3 });
+    expect(res.sql).toContain("AS orders_denied_counter_held");
+    expect(res.sql).toContain("AS counter_denied_orders_held");
+    // the two counts are read-only extras: the STOP verdict is still only the live ORDERS deny
+    expect(CODE_ONLY).toContain("counterSplit");
+  });
+
   it("puts the verdict in the printed result", () => {
     const res = run(`
       const client = { query: async (q) => {
