@@ -122,6 +122,10 @@ export interface InvoiceEditFields {
   issuedEditOn?: boolean;
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (an open invoice-led sale invoice; staff only). Never derived here. */
   voidSaleOffered?: boolean;
+  /** W-2627: the server's test for "Issue invoice" on a saved invoice-first draft (staff only). Never derived here. */
+  issueSaleOffered?: boolean;
+  /** The order's edit revision on a draft invoice (staff only), sent back as `expectedOrderRevisionNumber`. */
+  orderRevisionNumber?: number;
 }
 
 /** Why a money edit asks for consent: the tax was worked out the old way, or the stored total is not what the lines add up to. */
@@ -240,6 +244,15 @@ export type ShippedLineAnswerValue = (typeof SHIPPED_LINE_ANSWER_VALUES)[number]
 export interface VoidSaleRequest {
   reason?: string;
   shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
+  /** W-2588: each confirmed payment becomes customer credit in the same save. */
+  takeBack?: boolean;
+  /** The invoice's updatedAt as shown; required with `takeBack`. */
+  expectedUpdatedAt?: string;
+}
+
+/** W-2588: the void-sale answer is the invoice plus, with `takeBack`, the customer credit the save made. */
+export interface VoidSaleTakeBackResult {
+  takeBackCredit?: number;
 }
 
 /** One shipped line an invoice-led sale edit cuts or removes: a list, so a partial "some came back" is a later field. */

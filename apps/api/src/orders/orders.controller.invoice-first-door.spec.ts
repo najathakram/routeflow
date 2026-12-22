@@ -57,6 +57,7 @@ describe("OrdersController: the invoice-first door (7b)", () => {
             prisma: {
               forTenant: () => ({
                 order: { findFirst: async () => ({ id: "o1" }) },
+                product: { count: async () => 0 }, // W-2627: asDraft asks for tracked products
                 auditLog: { count: async () => (ownDraft ? 1 : 0) },
               }),
             },

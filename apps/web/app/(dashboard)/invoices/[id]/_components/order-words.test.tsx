@@ -127,7 +127,7 @@ const offered = async () => {
     duplicate: false,
   };
   await openMenu();
-  await screen.findByText("Void invoice");
+  await screen.findByText("Edit terms");
   found.duplicate = screen.queryByText("Duplicate") !== null;
   // Revert to draft sits behind "More options" on the bar
   fireEvent.click(screen.getByText("More options"));
@@ -219,6 +219,7 @@ describe("invoice page: order words for an invoice-first business", () => {
       balanceDue: "0.00",
       payments: [{ id: "p1", amount: "107.00", method: "CASH", status: "PAID" }],
       orderId,
+      voidSaleOffered: invoiceLed && !!orderId,
       ...(orderId ? {} : { orderNumber: undefined, order: null }),
     });
     await settled(await show());

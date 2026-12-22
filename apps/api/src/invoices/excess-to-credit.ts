@@ -74,7 +74,7 @@ export function isCountedByRunOrTill(
 }
 
 /** Outside money: the judge's own set, PAID plus the in-flight DRAFT / PENDING, external methods only. */
-const outsideRows = (tx: any, invoiceId: string): Promise<any[]> =>
+export const outsideRows = (tx: any, invoiceId: string): Promise<any[]> =>
   tx.invoicePayment.findMany({
     where: { invoiceId, ...BLOCKING_PAYMENT, method: CASH_METHOD_FILTER },
     orderBy: [{ paidAt: "desc" }, { id: "desc" }],
@@ -117,11 +117,13 @@ export async function planExcessMoveInTx(
 /**
  * The move, after the restate, in the same transaction and under the same locks. Re-reads the invoice and the planned row
  * (L-426): the excess must still be the one the judge collected, else 409 ORDER_INVOICES_NEED_REVIEW. Returns the credit.
+ * W-2588: `wholePayment` (the take-back void only) moves the WHOLE row: the excess must equal the row's own amount.
  */
 export async function moveInvoiceExcessToCreditInTx(
   tx: any,
   ctx: { user: RecorderUser; tenantId: string | null; timeZone: string | null },
   move: PlannedExcessMove,
+  opts: { wholePayment?: boolean } = {},
 ): Promise<{ credit: number; status: string }> {
   const inv = await tx.invoice.findUnique({
     where: { id: move.invoiceId },
@@ -140,7 +142,10 @@ export async function moveInvoiceExcessToCreditInTx(
   const row = rows.find((r) => r.id === move.rowId);
   const paid = roundMoney(rows.reduce((sum, r) => sum + Number(r.amount), 0));
   const total = roundMoney(Number(inv?.total ?? 0));
-  if (!inv || !row || row.status !== "PAID" || roundMoney(paid - total) !== move.excess)
+  const expected = opts.wholePayment
+    ? roundMoney(Number(row?.amount ?? 0))
+    : roundMoney(paid - total);
+  if (!inv || !row || row.status !== "PAID" || expected !== move.excess)
     throw new ConflictException({
       code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
       message: fill(UNPROJECTED_CUTTING_MESSAGE, { invoiceNumber: inv?.invoiceNumber }),
@@ -152,6 +157,7 @@ export async function moveInvoiceExcessToCreditInTx(
     paymentAuditActor(ctx.user),
     row,
     roundMoney(Number(row.amount) - excess),
+    opts,
   );
   await createAdvanceInTx(
     tx,
