@@ -1653,7 +1653,7 @@ export default function EditInvoicePage() {
                             productId,
                             unitPrice:
                               begin?.unitPrice ??
-                              (unitPrice !== undefined ? unitPrice : item.unitPrice),
+                              (swapped && unitPrice !== undefined ? unitPrice : item.unitPrice),
                             unitsPerBox: swapped
                               ? upb && upb > 1
                                 ? upb

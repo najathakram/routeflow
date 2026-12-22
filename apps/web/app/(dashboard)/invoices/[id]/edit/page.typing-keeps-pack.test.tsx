@@ -158,12 +158,36 @@ describe("W-2680 typing in a product line's box", () => {
     expect((await save(user))[0]).toMatchObject(kept);
   });
 
-  it("picking another boxed product makes a new line on its pack", async () => {
+  const setPrice = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.clear(screen.getByLabelText("Unit price"));
+    await user.type(screen.getByLabelText("Unit price"), "20");
+  };
+
+  it.each([
+    ["a draft", {}],
+    ["a sent sale", { status: "SENT", orderId: "o1", issuedEditOn: true, editAction: "EDIT" }],
+  ])("on %s, picking the same product again keeps a hand-set price", async (_name, extra) => {
+    mockInvoice = invoice(extra);
     const user = open();
+    await setPrice(user);
+    await user.type(box(), "x");
+    await user.click(await screen.findByRole("button", { name: /^acme cola/i }));
+    expect((await save(user))[0]).toMatchObject({ ...kept, unitPrice: 20 });
+  });
+
+  it("picking another boxed product makes a new line on its pack and price", async () => {
+    const user = open();
+    await setPrice(user);
     await user.type(box(), "x");
     await user.click(await screen.findByRole("button", { name: /^acme lime/i }));
     const [line] = await save(user);
-    expect(line).toMatchObject({ productId: "p-lime", qty: 120, boxes: 5, pieces: 0 });
+    expect(line).toMatchObject({
+      productId: "p-lime",
+      qty: 120,
+      boxes: 5,
+      pieces: 0,
+      unitPrice: 30,
+    });
     expect(line).not.toHaveProperty("id");
   });
 

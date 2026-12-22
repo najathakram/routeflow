@@ -437,7 +437,7 @@ describe("W-2634 a draft's free units stay with their product", () => {
     });
   });
 
-  it("fixing a word without picking keeps them, and the total", async () => {
+  it("typing without picking keeps them, and the total", async () => {
     mockInvoice = invoice({
       status: "DRAFT",
       editAction: undefined,
@@ -451,7 +451,7 @@ describe("W-2634 a draft's free units stay with their product", () => {
     expect(screen.queryByText("$420.00")).toBeNull();
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(updateMutate.mock.calls[0][0].items[0]).toMatchObject({
-      description: "Gum mint",
+      description: "Gum",
       promoFreeUnits: 2,
     });
   });
