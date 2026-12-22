@@ -3206,6 +3206,7 @@ export class InvoicesService {
     // R5: the email server was configured but the actual send did NOT succeed (bad SMTP credentials, Resend rejected the domain/key, etc.). Do NOT mark the
     // invoice SENT or return success: surface the real failure so the operator can fix it in Settings → Email rather than believing the customer received it.
     if (!sendResult.delivered) {
+      this.logger.warn(`Invoice ${id}: email send failed: ${sendResult.error}`); // W-2549: redacted at source
       throw new BadRequestException({
         code: API_ERROR_CODES.EMAIL_SEND_FAILED,
         message: `The invoice couldn't be emailed${sendResult.error ? ` (${sendResult.error})` : ""}. Check your email settings under Settings → Email and try again.`,
