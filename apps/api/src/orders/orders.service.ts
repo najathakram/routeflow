@@ -4270,15 +4270,6 @@ export class OrdersService implements OnApplicationBootstrap {
         await restrictionPlan?.stamp(tx, order.id); // row 510: the acknowledged stamp, with the line
         await settleSplitFreeUnits(tx, order.id, heldItems, buyerPromos);
         await this.syncCompositions(tx, order.id);
-        await assertAtStopKeepsCredit(
-          tx,
-          this.prisma.getTenantId(),
-          order.id,
-          heldItems,
-          resolver.role,
-          this.invoicesService,
-        ); // W-2610
-        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role);
         // ── Totals recompute — identical to updateOrderItems :2163-2168 ──────
         const activeItems = await tx.orderItem.findMany({
           where: { orderId: order.id, status: { not: "CANCELLED" } },
@@ -4288,6 +4279,15 @@ export class OrdersService implements OnApplicationBootstrap {
         // post-change set and fold Σ into the total (kept out of the `tax` column).
         const isTaxExempt = await customerIsTaxExempt(tx, order.customerId);
         await this.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt);
+        await assertAtStopKeepsCredit(
+          tx,
+          this.prisma.getTenantId(),
+          order.id,
+          heldItems,
+          resolver.role,
+          this.invoicesService,
+        ); // W-2610
+        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role);
         const shippingFee = Number((live as any).shippingFee ?? 0);
         const totals = editedOrderTotals(activeItems, live, {
           taxRate,

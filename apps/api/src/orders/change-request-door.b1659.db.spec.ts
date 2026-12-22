@@ -304,6 +304,7 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
     await raw.deliveryBatch.deleteMany({ where: { tenantId } });
     await raw.orderRevision.deleteMany({ where: { orderId: { in: orderIds } } });
     await raw.orderItem.deleteMany({ where: { orderId: { in: orderIds } } });
+    await raw.trackedCategory.deleteMany({ where: { tenantId } });
     await raw.order.deleteMany({ where: { id: { in: orderIds } } });
     await raw.routeRunStop.deleteMany({ where: { routeRunId: { in: runIds } } });
     await raw.routeRun.deleteMany({ where: { id: { in: runIds } } });
@@ -585,6 +586,132 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
     const err: any = await approveAs(cr.id, driver()).catch((e) => e);
     expect(err?.response?.code ?? "approved").toBe("ORDER_EDIT_BELOW_CREDIT");
     expect(await snapshot(s.orderId)).toEqual(before);
+  }, 60_000);
+
+  /** A second line on a mirror sale, on the order and its SENT invoice; the sale's new figures; a memo on one line. */
+  async function creditedSale(
+    second: Record<string, unknown>,
+    money: { subtotal: number; discount?: number; total: number },
+    memo: { on: "first" | "second"; qty: number; amount: number },
+  ) {
+    const s = await seed({ batch: false, mirror: true });
+    const first = await raw.orderItem.findFirstOrThrow({ where: { orderId: s.orderId } });
+    const b = await raw.orderItem.create({
+      data: { tenantId, orderId: s.orderId, invoicedQty: 0, ...second } as any,
+    });
+    await raw.order.update({
+      where: { id: s.orderId },
+      data: {
+        subtotal: money.subtotal,
+        discountAmount: money.discount ?? 0,
+        total: money.total,
+      },
+    });
+    await raw.invoiceItem.create({
+      data: {
+        tenantId,
+        invoiceId: s.invoiceId,
+        orderItemId: b.id,
+        productId: b.productId,
+        description: b.name ?? "B",
+        qty: b.qty,
+        unitPrice: b.unitPrice,
+        subtotal: b.subtotal,
+      } as any,
+    });
+    await raw.invoice.update({
+      where: { id: s.invoiceId },
+      data: {
+        status: "SENT",
+        subtotal: money.subtotal,
+        discount: money.discount ?? 0,
+        total: money.total,
+      },
+    });
+    const cited = await raw.invoiceItem.findFirstOrThrow({
+      where: { invoiceId: s.invoiceId, orderItemId: memo.on === "first" ? first.id : b.id },
+    });
+    await raw.creditNote.create({
+      data: {
+        tenantId,
+        customerId,
+        invoiceId: s.invoiceId,
+        creditNoteNumber: `CN-W2610-${run}-${n}`,
+        amount: memo.amount,
+        status: "ISSUED",
+        items: {
+          create: [{ tenantId, invoiceItemId: cited.id, qty: memo.qty, amount: memo.amount }],
+        },
+      },
+    });
+    /** The driver asks for a change of the second line, and it is approved at the stop. */
+    const driverChanges = async (type: "CHANGE_QTY" | "REMOVE_ITEM", newQty?: number) => {
+      const cr = await raw.changeRequest.create({
+        data: {
+          tenantId,
+          orderId: s.orderId,
+          type: type as any,
+          requestedByRole: "DRIVER",
+          orderItemId: b.id,
+          payload: { orderItemId: b.id, newQty },
+        } as any,
+      });
+      const before = await snapshot(s.orderId);
+      const answer = await approveAs(cr.id, driver()).then(
+        () => "approved",
+        (e: any) => e?.response?.code ?? e.message,
+      );
+      const order = await raw.order.findUniqueOrThrow({ where: { id: s.orderId } });
+      return { answer, total: Number(order.total), before, after: await snapshot(s.orderId) };
+    };
+    return { ...s, driverChanges };
+  }
+
+  // A 10 x 10.00 (credited) and B 10 x 10.00 with category tax, under an order discount; the driver cuts B to 1.
+  // Red: approved, the sale ends at `ends` beside the memo (the floor read B's tax for 10).
+  it.each([
+    { rate: 0.2, off: 100, credited: 30, pieces: 3, ends: 12 },
+    { rate: 0.4, off: 50, credited: 90, pieces: 9, ends: 64 },
+  ])(
+    "W-2610 the total floor reads the NEW category tax: a sale may not end at $ends beside $credited credited",
+    async ({ rate, off, credited, pieces }) => {
+      const category = await raw.trackedCategory.create({
+        data: { tenantId, name: `Excise ${run}-${rate}`, taxType: "PERCENT_OF_SALE", rate },
+      });
+      const total = 200 + rate * 100 - off;
+      const s = await creditedSale(
+        {
+          productId: await product(),
+          qty: 10,
+          unitPrice: 10,
+          subtotal: 100,
+          trackedCategoryId: category.id,
+          categoryTaxType: "PERCENT_OF_SALE",
+          categoryTaxRate: rate,
+          categoryTaxAmount: rate * 100,
+        },
+        { subtotal: 200, discount: off, total },
+        { on: "first", qty: pieces, amount: credited },
+      );
+      const got = await s.driverChanges("CHANGE_QTY", 1);
+      expect({ answer: got.answer, total: got.total }).toEqual({
+        answer: "ORDER_EDIT_BELOW_CREDIT",
+        total,
+      });
+      expect(got.after).toEqual(got.before);
+    },
+    60_000,
+  );
+
+  it("W-2610 a charge line under a memo cannot be taken off at the stop", async () => {
+    const s = await creditedSale(
+      { name: "Fuel", qty: 1, unitPrice: 10, subtotal: 10 },
+      { subtotal: 110, total: 110 },
+      { on: "second", qty: 1, amount: 10 },
+    );
+    const got = await s.driverChanges("REMOVE_ITEM");
+    expect(got.answer).toBe("ORDER_EDIT_BELOW_CREDIT");
+    expect(got.after).toEqual(got.before);
   }, 60_000);
 
   it("W-2610 the total floor at the stop: a discounted sale may not end below what was credited", async () => {
