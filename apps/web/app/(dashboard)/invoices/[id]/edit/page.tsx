@@ -590,6 +590,7 @@ export default function EditInvoicePage() {
   const updateInvoice = useUpdateInvoice({ ownsLostSave: saleEdit });
   // IF-2.13: an issued edit asks the server what changes (nothing written), shows it, then saves.
   const previewEdit = useInvoiceEditPreview();
+  const recheckPreview = useInvoiceEditPreview(() => true);
   const [review, setReview] = React.useState<{ dto: any; preview: InvoiceEditPreview } | null>(
     null,
   );
@@ -1264,13 +1265,18 @@ export default function EditInvoicePage() {
     const reviewStep = (
       <IssuedEditReview
         preview={review.preview}
+        body={review.dto}
         saving={updateInvoice.isPending || checking}
         consent={consent}
         stale={stale}
         creditMemo={
           invoice.customer
             ? {
-                customer: { id: invoice.customer.id, businessName: invoice.customer.businessName },
+                customer: {
+                  id: invoice.customer.id,
+                  businessName: invoice.customer.businessName,
+                  isWalkIn: invoice.customer.isWalkIn,
+                },
                 invoice: {
                   id: invoice.id,
                   invoiceNumber: invoice.invoiceNumber,
@@ -1290,13 +1296,11 @@ export default function EditInvoicePage() {
           setConsent(null);
           void reloadStale();
         }}
-        onRerunPreview={() => {
+        onRerunPreview={async () => {
           // W-1884: the server said less is left to credit than the review showed; ask the same preview again on the same body.
+          // A failure rejects: the review says so itself, and no save toast shows, as nothing was saved.
           const dto = review.dto;
-          previewEdit.mutate(dto, {
-            onSuccess: (p) => setReview({ dto, preview: p }),
-            onError: (err: any) => issuedError(err),
-          });
+          setReview({ dto, preview: await recheckPreview.mutateAsync(dto) });
         }}
         onSave={(reason, shippedLines) => {
           setNotice("");
