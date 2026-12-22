@@ -1,15 +1,15 @@
 import Link from "next/link";
 import { Info } from "lucide-react";
 import { pendingMirrorBannerTail } from "@/lib/invoice-pending-mirror";
+import type { Invoice } from "@/lib/api/invoices";
+import { mirrorLines } from "../edit/_components/mirror-edit";
 
 /** Pending mirror: explains that the invoice tracks the order until delivery. */
 export function PendingMirrorNote({
-  orderId,
-  orderNumber,
+  invoice,
   orderStoreOnly,
 }: {
-  orderId: string | null | undefined;
-  orderNumber: string | null | undefined;
+  invoice: Invoice;
   orderStoreOnly: boolean | null;
 }) {
   return (
@@ -17,10 +17,13 @@ export function PendingMirrorNote({
       <Info className="mt-0.5 h-5 w-5 shrink-0 text-brand-600" />
       <div className="text-sm text-navy/80">
         This invoice follows{" "}
-        <Link href={`/orders/${orderId}`} className="font-semibold text-brand-700 hover:underline">
-          order #{orderNumber ?? ""}
+        <Link
+          href={`/orders/${invoice.orderId}`}
+          className="font-semibold text-brand-700 hover:underline"
+        >
+          order #{invoice.order?.orderNumber ?? ""}
         </Link>
-        {pendingMirrorBannerTail(orderStoreOnly)}
+        {pendingMirrorBannerTail(orderStoreOnly, mirrorLines(invoice))}
       </div>
     </div>
   );

@@ -9,10 +9,29 @@ const LOCAL = new Set<string>([
   API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID,
   API_ERROR_CODES.FILED_PERIOD_LOCKED,
   API_ERROR_CODES.INVOICE_STALE,
+  API_ERROR_CODES.ORDER_REVISION_STALE,
+  API_ERROR_CODES.ORDER_CHANGED_DURING_EDIT,
 ]);
 
+/** W-2593: line refusals whose `message` the server writes for people; the editor shows it as sent. */
+const SERVER_WORDED = new Set<string>([
+  API_ERROR_CODES.INVOICE_SALE_LINE_REFUSED,
+  API_ERROR_CODES.INVOICE_SALE_DETAIL_REFUSED,
+  API_ERROR_CODES.INVOICE_LINES_NOT_ALLOWED,
+  API_ERROR_CODES.INVOICE_LINE_NEEDS_OWN_INVOICE,
+]);
+
+type Refused = { response?: { status?: number; data?: { code?: unknown } } } | null;
+
+export const isServerWordedEditRefusal = (err: unknown): boolean => {
+  const code = (err as Refused)?.response?.data?.code;
+  return typeof code === "string" && SERVER_WORDED.has(code);
+};
+
 export const isIssuedEditLocalRefusal = (err: unknown): boolean => {
-  const res = (err as { response?: { status?: number; data?: { code?: unknown } } } | null)
-    ?.response;
-  return res?.status === 409 && typeof res.data?.code === "string" && LOCAL.has(res.data.code);
+  const res = (err as Refused)?.response;
+  return (
+    isServerWordedEditRefusal(err) ||
+    (res?.status === 409 && typeof res.data?.code === "string" && LOCAL.has(res.data.code))
+  );
 };

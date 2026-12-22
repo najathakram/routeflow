@@ -1582,7 +1582,7 @@ export default function InvoiceDetailPage() {
 
   // W-1870 V8: one place decides what Edit is, what Adjust prices needs and which button leads (A3: one primary).
   const barEdit =
-    status === "DRAFT" && !isPendingMirror
+    status === "DRAFT"
       ? { label: "Edit", href: `/invoices/${invoice.id}/edit` }
       : issuedEditOn && invoice.editAction === "EDIT"
         ? { label: "Edit", href: `/invoices/${invoice.id}/edit` }
@@ -1685,8 +1685,8 @@ export default function InvoiceDetailPage() {
               </button>
             )}
 
-            {/* Pending mirror: this draft tracks an order not yet handed over or delivered. Edit is hidden
-              and Send is locked with its reason beside it; the note below explains (edit the order). */}
+            {/* Pending mirror: this draft tracks an order not yet handed over or delivered. Send is locked
+              with its reason beside it; the note below says how to change what's billed. */}
             {!folded && barEdit && <BarEditLink href={barEdit.href} label={barEdit.label} />}
             <OtherAction folded={folded} open={showOther}>
               <UpdateFromOrderAction invoice={invoice} status={status} />
@@ -1958,13 +1958,7 @@ export default function InvoiceDetailPage() {
       ) : null}
 
       <UngroupedInvoiceNote staff={isStaff} lineGrouping={invoice.lineGrouping} />
-      {isPendingMirror && (
-        <PendingMirrorNote
-          orderId={invoice.orderId}
-          orderNumber={invoice.order?.orderNumber}
-          orderStoreOnly={orderStoreOnly}
-        />
-      )}
+      {isPendingMirror && <PendingMirrorNote invoice={invoice} orderStoreOnly={orderStoreOnly} />}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* ── Invoice document (2/3) ── */}
