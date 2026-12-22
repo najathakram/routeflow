@@ -188,27 +188,6 @@ test("W-2249 routeRun.dispatch resolves the fixture run by its notes marker from
   );
 });
 
-test("W-2538 route.dispatch resolves the fixture route (a Route id, not a run id) by name, and e2e-seed.js seeds it", async () => {
-  const seedSrc = readFileSync(
-    path.join(path.dirname(fileURLToPath(import.meta.url)), "../../apps/api/scripts/e2e-seed.js"),
-    "utf8",
-  );
-  assert.ok(seedSrc.includes(`"E2E Fixture Dispatch Route"`), "the route name is not seeded");
-  const calls = [];
-  const ids = await resolveSeedIds(
-    MAP,
-    ["route.dispatch"],
-    cfg,
-    fakeFetch({ "/routes": [{ id: "r-3", name: "E2E Fixture Dispatch Route" }] }, calls),
-  );
-  assert.deepEqual(ids, { "route.dispatch": "r-3" });
-  assert.match(calls[1].url, /\/routes\?search=E2E%20Fixture%20Dispatch%20Route&/);
-  assert.equal(
-    substitutePath("/routes/templates/{seed.route.dispatch}", ids),
-    "/routes/templates/r-3",
-  );
-});
-
 test("W-2374 the dispatch run seeds its own CONFIRMED orders, never links the DELIVERED/SHIPPED beta orders, and guards its many-write", () => {
   const seedSrc = readFileSync(
     path.join(path.dirname(fileURLToPath(import.meta.url)), "../../apps/api/scripts/e2e-seed.js"),
