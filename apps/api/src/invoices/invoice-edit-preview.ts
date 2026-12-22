@@ -404,7 +404,12 @@ async function wouldRefuseOf(
   if (verdict.blocked)
     return verdict.blocked.reason === "TOTAL_NOT_FROM_LINES"
       ? null
-      : { reason: verdict.blocked.reason };
+      : {
+          reason: verdict.blocked.reason,
+          ...(verdict.blocked.creditedTotal !== undefined
+            ? { creditedTotal: verdict.blocked.creditedTotal }
+            : {}),
+        };
   if (!a.change.money) return null;
   const creditDeps = () => ({
     prisma: deps.prisma,

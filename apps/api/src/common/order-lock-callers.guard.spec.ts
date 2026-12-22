@@ -326,6 +326,7 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
         `${IS}#reconcileOrderDeliveredInvoicesLocked`,
         `${IS}#splitDeps`,
         `${IS}#projectEditedInvoiceTotals`, // planOnly: the overpay judge's read-only projection
+        "invoices/order-draft-plan.ts#planOrderDraft", // W-2635: planOnly too, reached only from the projection above
         // the deps-injected extraction (split-draft-reconcile.ts): its interface member and its one call
         "invoices/split-draft-reconcile.ts#rebuildSiblingDrafts",
         "invoices/split-draft-reconcile.ts#reconcileSplitOrderDrafts",

@@ -102,6 +102,8 @@ export interface InvoiceEditChange {
   >;
   /** W-2601: the save writes a lower total than the invoice holds (a discount or fee change lowers no line). */
   lowersTotal?: boolean;
+  /** W-2635: the projected total is lower, whatever caused it; only the credited-total floor reads it. */
+  totalFalls?: boolean;
 }
 
 export interface InvoiceEditInputs {
@@ -146,6 +148,8 @@ export interface InvoiceEditInputs {
   creditByLine?: Record<string, { qty: number; amount: number; items?: number }>;
   /** IF-2a: a live credit memo with an item that cites no line, or with no items (W-2601: nothing may go down). */
   uncitedCredit?: boolean;
+  /** W-2635: everything credited on the invoice, tax included (`creditByLineOf`). */
+  creditedSum?: number;
 }
 
 export interface InvoiceEditDecision {
@@ -164,10 +168,12 @@ const refuse = (
   reason: InvoiceEditBlockReason,
   i: Pick<InvoiceEditInputs, "orderId" | "orderNumber">,
   withOrder = false,
+  extra: Pick<InvoiceEditBlocked, "creditedTotal"> = {},
 ): InvoiceEditDecision => ({
   action: null,
   blocked: {
     reason,
+    ...extra,
     ...(withOrder && i.orderId ? { orderId: i.orderId, orderNumber: i.orderNumber ?? null } : {}),
   },
 });
@@ -178,8 +184,8 @@ export function invoiceEditDecision(
 ): InvoiceEditDecision {
   if (i.status === InvoiceStatus.DRAFT) {
     // B1536: a draft save's `lineChanges` are its cuts only (`cutsOf`); the detail read (none) is EDIT as before
-    if (Object.keys(change?.lineChanges ?? {}).length && creditRefusalOf(i, change, true))
-      return refuse("CREDIT", i);
+    const hit = creditRefusalOf(i, change, true);
+    if (hit) return refuse("CREDIT", i, false, creditedOf(hit));
     return { action: i.orderId && i.pendingMirror ? "EDIT_ORDER" : "EDIT", blocked: null };
   }
   if (i.status === InvoiceStatus.VOID) return refuse("VOID", i);
@@ -222,7 +228,8 @@ export function invoiceEditDecision(
     // B1593 R2: a sale's credit is the engine's floor (edit-overpay-judge.ts assertNoCutBelowCredit, under the lock)
     // W-2579: the invoice door is staff only
     const credit = on ? creditRefusalOf(i, change, true) : i.creditAgainst;
-    if (!sale && credit) return refuse("CREDIT", i);
+    if (!sale && credit)
+      return refuse("CREDIT", i, false, credit === true ? {} : creditedOf(credit));
     // B1593: a sale's unit line is the translator's (assertCarriable) and the unit-aware order engine's
     if (!sale && i.hasUnitLine) return refuse("UNIT_LINE", i);
     // B1593: the restatement rebuilds a sale from its lines; a line it cannot place is ORDER_INVOICES_NEED_REVIEW
@@ -232,6 +239,9 @@ export function invoiceEditDecision(
   return { action: "EDIT", blocked: null };
 }
 
+const creditedOf = (hit: NonNullable<ReturnType<typeof creditRefusalOf>>) =>
+  "belowCredited" in hit ? { creditedTotal: hit.belowCredited } : {};
+
 const PAID_STATUSES: readonly string[] = [InvoiceStatus.PARTIAL, InvoiceStatus.PAID];
 
 /**
@@ -239,18 +249,20 @@ const PAID_STATUSES: readonly string[] = [InvoiceStatus.PARTIAL, InvoiceStatus.P
  * (`cutsOf`). A cited line refuses when its product or unit changes; on a STAFF edit it may not go down at all
  * (W-2579: the same units would come off twice); on a driver's or buyer's when its new quantity is below credited plus
  * returned, or its new subtotal below the money credited. A memo citing no line refuses any save that lowers
- * something (W-2601). Other lines, raises and notes pass. B1595: says which line, and why.
+ * something (W-2601). A lower total (`lowersTotal` or `totalFalls`, with `newTotal`) may not fall below everything
+ * credited on the invoice, tax included (W-2635). Other lines, raises and notes pass. B1595: says which line, and why.
  */
 /** A credited quantity is Decimal(10,3); this is the credit headroom's own quantity allowance (line-credit-headroom.ts EPS). */
 const QTY_EPS = 0.001;
 
 export function creditRefusalOf(
-  i: Pick<InvoiceEditInputs, "creditByLine" | "uncitedCredit">,
+  i: Pick<InvoiceEditInputs, "creditByLine" | "uncitedCredit" | "creditedSum">,
   change: InvoiceEditChange | undefined,
   staffEdit: boolean,
 ):
   | { lineId: string; by: "product" | "unit" | "qty" | "money" | "lowered" }
   | { uncited: true }
+  | { belowCredited: number }
   | null {
   const changes = change?.lineChanges ?? {};
   if (i.uncitedCredit && (change?.lowersTotal || Object.keys(changes).length))
@@ -270,6 +282,16 @@ export function creditRefusalOf(
     )
       return { lineId, by: "money" };
   }
+  // W-2635: a discount, a fee or another line may not leave the total below what was already credited
+  const taken = Object.values(i.creditByLine ?? {});
+  const sum = i.creditedSum ?? 0;
+  const tol = creditDriftTol(taken.reduce((n, c) => n + (c.items ?? 0), 0)); // the line check's allowance
+  if (
+    (change?.lowersTotal || change?.totalFalls) &&
+    change.newTotal !== undefined &&
+    sum > roundMoney(change.newTotal) + tol
+  )
+    return { belowCredited: sum };
   return null;
 }
 
@@ -317,6 +339,12 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
   TOTAL_NOT_FROM_LINES: "This invoice's total is not what its lines add up to.",
 };
 
+/** W-2635: the server's words for a total below what was credited; the sum is also a field for the client's copy. */
+export const belowCreditedMessage = (total: number) =>
+  `This invoice can't go below the $${roundMoney(total).toFixed(2)} already credited on it.`;
+const DRAFT_CREDIT_MESSAGE =
+  "A credit memo or return already covers this draft invoice, so these amounts can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.";
+
 /**
  * The 409 of a refused issued edit: `code` INVOICE_EDIT_REFUSED, `reason` for the client's own copy, plain `message`.
  * Lives with its messages in this writer-free module so the IF-2p preview can give the save's own refusal
@@ -329,7 +357,14 @@ export function invoiceEditRefusal(
   return new ConflictException({
     code: API_ERROR_CODES.INVOICE_EDIT_REFUSED,
     reason: b.reason,
-    message: INVOICE_EDIT_REFUSAL_MESSAGES[b.reason],
+    message:
+      b.creditedTotal !== undefined
+        ? belowCreditedMessage(b.creditedTotal)
+        : b.draft
+          ? DRAFT_CREDIT_MESSAGE
+          : INVOICE_EDIT_REFUSAL_MESSAGES[b.reason],
+    ...(b.creditedTotal !== undefined ? { creditedTotal: b.creditedTotal } : {}),
+    ...(b.draft ? { draft: true } : {}),
     ...(b.orderId ? { orderId: b.orderId, orderNumber: b.orderNumber ?? null } : {}),
     ...(consent ?? {}),
   });
@@ -464,6 +499,27 @@ export async function creditedOnInvoice(
   return roundMoney(notes.reduce((sum, n) => sum + Number(n.amount), 0));
 }
 
+type TaxedRow = { subtotal?: unknown; taxAmount?: unknown; categoryTax?: unknown };
+type FrozenReturn = {
+  creditSubtotal?: unknown;
+  creditTax?: unknown;
+  creditCategoryTax?: unknown;
+  items?: TaxedRow[];
+};
+const withTax = (r: TaxedRow) =>
+  Number(r.subtotal ?? 0) + Number(r.taxAmount ?? 0) + Number(r.categoryTax ?? 0);
+/** A hold approved for less re-froze the return's own split, not its rows (SA-980): the share of them it credited. */
+function approvedShare(r: FrozenReturn | null | undefined): number {
+  const all = (r?.items ?? []).reduce((n, i) => n + withTax(i), 0);
+  if (r?.creditSubtotal == null || !(all > 0)) return 1;
+  const kept = withTax({
+    subtotal: r.creditSubtotal,
+    taxAmount: r.creditTax,
+    categoryTax: r.creditCategoryTax,
+  });
+  return Math.min(1, kept / all);
+}
+
 /**
  * IF-2a: what live credit notes and returns already took from each line. `qty` is the credited quantity plus the
  * returned quantity (a return not REJECTED or CANCELLED); `amount` is the money credited: note items plus the
@@ -476,23 +532,44 @@ export async function creditByLineOf(
   db: any,
   invoiceId: string,
   lineIds: string[],
-): Promise<Pick<InvoiceEditInputs, "creditByLine" | "uncitedCredit">> {
+): Promise<Pick<InvoiceEditInputs, "creditByLine" | "uncitedCredit" | "creditedSum">> {
   const notes: Array<{
+    amount?: unknown;
     items: Array<{ invoiceItemId: string | null; qty: unknown; amount: unknown }>;
   }> = await db.creditNote.findMany({
     where: { invoiceId, ...LIVE_NOTE },
-    select: { items: { select: { invoiceItemId: true, qty: true, amount: true } } },
+    select: { amount: true, items: { select: { invoiceItemId: true, qty: true, amount: true } } },
   });
-  const returns: Array<{ sourceInvoiceItemId: string | null; qty: unknown; subtotal?: unknown }> =
-    lineIds.length
-      ? await db.returnItem.findMany({
-          where: {
-            sourceInvoiceItemId: { in: lineIds },
-            return: LIVE_RETURN,
+  const returns: Array<{
+    sourceInvoiceItemId: string | null;
+    qty: unknown;
+    subtotal?: unknown;
+    taxAmount?: unknown;
+    categoryTax?: unknown;
+    return?: FrozenReturn | null;
+  }> = lineIds.length
+    ? await db.returnItem.findMany({
+        where: {
+          sourceInvoiceItemId: { in: lineIds },
+          return: LIVE_RETURN,
+        },
+        select: {
+          sourceInvoiceItemId: true,
+          qty: true,
+          subtotal: true,
+          taxAmount: true,
+          categoryTax: true,
+          return: {
+            select: {
+              creditSubtotal: true,
+              creditTax: true,
+              creditCategoryTax: true,
+              items: { select: { subtotal: true, taxAmount: true, categoryTax: true } },
+            },
           },
-          select: { sourceInvoiceItemId: true, qty: true, subtotal: true },
-        })
-      : [];
+        },
+      })
+    : [];
   const lines: Array<{
     id: string;
     qty: unknown;
@@ -537,7 +614,12 @@ export async function creditByLineOf(
     line.qty = roundQty(line.qty + Number(r.qty) / (perQty.get(r.sourceInvoiceItemId) ?? 1));
     line.amount = roundMoney(line.amount + Number(r.subtotal ?? 0));
   }
-  return { creditByLine, uncitedCredit };
+  // W-2635: the total's floor, tax included: each memo naming the invoice, and each return line of it (no money is in both)
+  const creditedSum = roundMoney(
+    notes.reduce((n, c) => n + Number(c.amount ?? 0), 0) +
+      returns.reduce((n, r) => n + withTax(r) * approvedShare(r.return), 0),
+  );
+  return { creditByLine, uncitedCredit, creditedSum };
 }
 
 /**

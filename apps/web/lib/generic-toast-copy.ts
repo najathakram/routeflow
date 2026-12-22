@@ -40,7 +40,7 @@ import { IMPORT_REFUSAL_COPY } from "./import-job-copy";
 import { COUNTER_SALE_DAY_CLOSED_COPY, DAY_CLOSED_FOR_PAYMENT_DATE_COPY } from "./day-closed-copy";
 import { CUSTOMER_CODE_COPY, KNOWN_SERVER_SENTENCES } from "./customer-form-error-copy";
 import { updateFromOrderCopy } from "./update-from-order-copy";
-import { ORDER_OVERPAY_GENERIC_COPY } from "./order-overpay";
+import { creditedTotalCopy, ORDER_OVERPAY_GENERIC_COPY } from "./order-overpay";
 import { parsePlanGate } from "./plan-gate";
 import { safeTextErrorCopy } from "./safe-text-error-copy";
 import { sellerUnavailableCopy } from "./seller-unavailable";
@@ -414,7 +414,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY]: ORDER_OVERPAY_GENERIC_COPY,
   // B1595: a surface with the fields uses parseOrderEditBelowCredit
   [API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT]:
-    "A credit memo or return already covers that line, so this change can't be saved. Change it back, or give another credit memo.",
+    "A credit memo or return on this invoice doesn't allow this change. Change it back.",
   // SA-1506 AD-3 placeholder until SA-C words it.
   [API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE]:
     "This would leave the invoice with nothing on it. To bill nothing for this order, void the invoice.",
@@ -530,6 +530,9 @@ const KNOWN_REFUSAL_SENTENCES: Record<string, string> = {
 /** W-2410: CODE_COPY as the coverage test reads it (read-only; the sentences stay here, one per code). */
 export const CODED_COPY: Readonly<Record<string, string>> = CODE_COPY;
 export const CODED_COPY_CODES: readonly string[] = Object.keys(CODE_COPY).sort();
+
+const DRAFT_CREDIT_COPY =
+  "A credit memo or return already covers this draft invoice, so these amounts can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.";
 
 const PLAN_COPY = "This isn't included in your current plan.";
 // SA-776: the owner's sentence, verbatim (shared with mobile); the reason line needs the subscription read.
@@ -780,6 +783,15 @@ export function codedToastCopy(err: unknown): string | null {
   const gate = parsePlanGate(err);
   if (gate && gate.code !== API_ERROR_CODES.PLAN_GATE_UNAVAILABLE) return PLAN_COPY;
   const code = typeof data.code === "string" ? data.code : "";
+  // W-2635: the two credit refusals that carry their own figure or kind of invoice
+  if (
+    (code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT ||
+      code === API_ERROR_CODES.INVOICE_EDIT_REFUSED) &&
+    typeof data.creditedTotal === "number"
+  )
+    return creditedTotalCopy(data.creditedTotal);
+  if (code === API_ERROR_CODES.INVOICE_EDIT_REFUSED && data.draft === true)
+    return DRAFT_CREDIT_COPY;
   // SA-1325 Q1 (SA-C): a plan pick while card-first is off is a 403 with a reason, no code; fixed words, shared with mobile
   if (data.reason === PLAN_PICK_OFF_REASON) return PLAN_PICK_OFF_SENTENCE;
   if (code === API_ERROR_CODES.ADDON_GATE) return PLAN_COPY;

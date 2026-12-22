@@ -21,6 +21,7 @@ export interface SplitReconcileDeps {
     pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }>,
     basis: "order" | "delivered",
     db: any,
+    opts?: { preserveStatus?: boolean; planOnly?: boolean },
   ): Promise<any[]>;
 }
 
@@ -53,7 +54,7 @@ export async function reconcileSplitOrderDrafts(
     plan = { order: split.order, pairs: split.pairs.map((p) => ({ ...p, feeIds })) };
   } else if (basis === "order" && opts.shortDraftIsPartial === false) {
     // no relink: a full-list save dropped the links, so it gets the notice; the judge asks this same partition
-    if (await allOpenDrafts(db, orderId)) plan = await handSplitPlan(deps, orderId, db);
+    plan = await followingPlan(deps, orderId, db);
   }
   if (!plan) return null;
   const rebuilt = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, basis, db);
@@ -168,9 +169,16 @@ async function handSplitPlan(
 
 /** W-2667: will the after-save rebuild reach this order's hand-split drafts? Reads only (the edit judge asks it). */
 export async function partDraftsFollow(db: any, orderId: string): Promise<boolean> {
-  return (
-    (await allOpenDrafts(db, orderId)) && !!(await handSplitPlan(readOnlySplitDeps, orderId, db))
-  );
+  return !!(await followingPlan(readOnlySplitDeps, orderId, db));
+}
+
+/** W-2667: the hand-split drafts' rebuild, the one answer the writer, the judge and the planner ask; NULL: none. */
+export async function followingPlan(
+  deps: Pick<SplitReconcileDeps, "groupOrderLinesForInvoicing">,
+  orderId: string,
+  db: any,
+) {
+  return (await allOpenDrafts(db, orderId)) ? handSplitPlan(deps, orderId, db) : null;
 }
 
 /**

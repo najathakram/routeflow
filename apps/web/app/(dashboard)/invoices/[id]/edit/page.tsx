@@ -1020,14 +1020,14 @@ export default function EditInvoicePage() {
           preview: {
             ...review.preview,
             wouldRefuse: body.reason,
-            refusal: { reason: body.reason },
+            refusal: { reason: body.reason, creditedTotal: body.creditedTotal },
           },
         });
         return;
       }
       toast({
         title: "Can't save this change",
-        description: invoiceEditRefusalCopy(body.reason),
+        description: invoiceEditRefusalCopy(body.reason, body),
         variant: "error",
       });
       return;
