@@ -8,6 +8,7 @@ import { OrderStatus } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
+import { calendarDateFromIso } from "../common/calendar-date";
 import { requireTenantContext } from "../common/require-tenant-context";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { orderInvoiceIssueDate } from "../invoices/invoice-issue-date";
@@ -87,6 +88,8 @@ export interface FinalizeInternal {
   oversellSource?: OversellSource;
   /** W-2627: the issue door's page-token check, run first under the sale lock. */
   check?: () => Promise<void>;
+  /** W-2627: the order revision the issue page showed, asserted again under the promote's claim. */
+  expectedRevision?: number;
 }
 
 /** POST /orders/sell with `asDraft`: the draft sale of an invoice-led business; any other business rings as before. `internal`: the recurring run's. */
@@ -155,20 +158,21 @@ export async function finalizeInvoiceFirstSale(
     const db = orders.prisma.forTenant();
     const order = await db.order.findFirst({
       where: { idempotencyKey: key },
-      select: { id: true, status: true, orderDate: true },
+      select: { id: true, status: true, orderDate: true, deliveredAt: true },
     });
     if (!order) throw new NotFoundException("No sale was saved under this key");
-    const now = new Date(); // W-1806: the ONE clock of this finalize: the delivery stamp, the issue day and the invoice build read it
+    // W-2627: a sale delivered before (reverted to draft, or a crash before the send) keeps counting from that day
+    const before = order.status === OrderStatus.DELIVERED ? order.deliveredAt : null;
+    const now = before ?? new Date(); // W-1806: the ONE clock of this finalize: the delivery stamp, the issue day and the invoice build read it
     await assertSaleReplayable(db, order); // voided / moved on: the coded conflicts; a DRAFT is unfinished, not changed
     // Only a sale that began as an invoice-first draft (create() wrote its marker): an ordinary keyed sale would skip the delivery credit gate and the stop check.
     if (!(await beganAsInvoiceFirstDraft(db, order))) throw notAnInvoiceFirstDraft();
     if (order.status === OrderStatus.DRAFT)
-      await orders.changeStatus(
-        order.id,
-        { status: OrderStatus.PENDING, ...ack },
-        user,
-        { silent: true, oversellSource: internal.oversellSource }, // the draft's customer is told by the invoice, not by an order-confirmed push
-      );
+      await orders.changeStatus(order.id, { status: OrderStatus.PENDING, ...ack }, user, {
+        silent: true, // the draft's customer is told by the invoice, not by an order-confirmed push
+        oversellSource: internal.oversellSource,
+        expectedRevision: internal.expectedRevision,
+      });
     if (order.status !== OrderStatus.DELIVERED)
       await markSaleDelivered(orders.prisma, order.id, now, OrderStatus.PENDING); // a cancel since the promote wins
     // The draft's own LIVE invoices (a VOID / WRITTEN_OFF one neither gives terms nor is restamped): an invoice built here
@@ -201,7 +205,11 @@ export async function finalizeInvoiceFirstSale(
     const invoices = await keepOrderOnInvoiceFailure(
       order.id,
       (async () => {
-        await restampDrafts(orders, db, user, own, issueDay);
+        const day = calendarDateFromIso(issueDay)!;
+        const stale = before
+          ? own.filter((r) => !r.issueDate || calendarDateFromIso(r.issueDate)! < day)
+          : own;
+        await restampDrafts(orders, db, user, stale, issueDay);
         // returns the existing ones; builds one a crash left out
         return orders.invoicesService.createInvoiceFromOrder(
           order.id,

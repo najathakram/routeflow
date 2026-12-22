@@ -23,6 +23,7 @@ import { IssueSaleDto } from "./dto/issue-sale.dto";
 import { finalizeInvoiceFirstSale } from "./invoice-first-sale";
 import { assertInvoiceFirstSaleDoor } from "./invoice-first-sale-gate";
 import { readIssuableSale } from "./invoice-issue-offer";
+import { assertRevisionCurrent } from "./locked-edit-guards";
 import { OrdersService } from "./orders.service";
 
 const notAvailable = () =>
@@ -70,16 +71,19 @@ export class InvoiceIssueSaleController {
       sale.key,
     );
     if (!sale.done) {
-      const { expectedUpdatedAt, ...ack } = dto;
+      const { expectedUpdatedAt, expectedOrderRevisionNumber: revision, ...ack } = dto;
       try {
         await finalizeInvoiceFirstSale(this.orders, user, sale.key, ack, {
           // Under the sale lock: a second press finds the sale done; any other change makes the page stale.
           check: async () => {
-            const current = await read();
-            if (!current) throw notAvailable();
-            if ((await readIssuableSale(db, current))?.done === false)
-              assertInvoiceCurrent(current, expectedUpdatedAt);
+            const current = await read(); // voided or discarded while this waited: not available
+            const under = current && (await readIssuableSale(db, current));
+            if (!under) throw notAvailable();
+            if (under.done) return;
+            assertInvoiceCurrent(current, expectedUpdatedAt);
+            await assertRevisionCurrent(db, current.orderId!, revision);
           },
+          expectedRevision: revision,
         });
       } catch (err) {
         if (!(await read())) throw notAvailable(); // discarded while this ran

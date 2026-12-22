@@ -39,6 +39,7 @@ export async function readIssuableSale(
   const done =
     order.status === OrderStatus.DELIVERED &&
     (await db.invoice.count({ where: { orderId, status: "DRAFT" } })) === 0;
+  if (!done && invoice.status !== "DRAFT") return null; // only a draft is issued from its page
   return { key: order.idempotencyKey, done };
 }
 

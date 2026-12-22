@@ -3,6 +3,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { AuthorizationGuardService } from "../authorizations/authorization-guard.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { SellingRestrictionsService } from "../selling-restrictions/selling-restrictions.service";
+import { assertRevisionCurrent } from "./locked-edit-guards";
 import * as rGate from "./order-restriction-gate";
 import { latestEditRevisionNumber } from "./order-revisions";
 import {
@@ -58,7 +59,9 @@ export async function assertJudgementHolds(
   tx: { orderRevision: { aggregate(args: any): Promise<any> } },
   orderId: string,
   activeItems: ReadonlyArray<{ productId: string | null }>,
+  expectedRevision?: number, // W-2627: what the Issue page showed
 ): Promise<void> {
+  await assertRevisionCurrent(tx, orderId, expectedRevision);
   if (
     !judged ||
     activeItems.some((li) => li.productId && !judged.productIds.has(li.productId)) ||
