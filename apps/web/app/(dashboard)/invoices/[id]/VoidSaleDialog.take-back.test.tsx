@@ -153,7 +153,7 @@ describe("VoidSaleDialog: taking back a paid sale (W-2588)", () => {
   });
 
   it("shows the credit made from the server's answer after the save", async () => {
-    post.mockResolvedValueOnce({ data: { creditMade: 73.5 } });
+    post.mockResolvedValueOnce({ data: { takeBackCredit: 73.5 } });
     function Menu() {
       const { items, dialog } = useVoidSaleMenu({ ...paid, voidSaleOffered: true } as any);
       return (

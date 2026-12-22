@@ -127,7 +127,7 @@ const offered = async () => {
     duplicate: false,
   };
   await openMenu();
-  await screen.findByText("Void invoice");
+  await screen.findByText("Edit terms");
   found.duplicate = screen.queryByText("Duplicate") !== null;
   // Revert to draft sits behind "More options" on the bar
   fireEvent.click(screen.getByText("More options"));

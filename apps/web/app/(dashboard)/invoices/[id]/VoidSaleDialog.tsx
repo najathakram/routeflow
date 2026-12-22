@@ -84,7 +84,7 @@ export function VoidSaleDialog({
     setError("");
     const text = reason.trim();
     try {
-      const saved: Invoice & { creditMade?: number } = await voidSale.mutateAsync({
+      const saved: Invoice & { takeBackCredit?: number } = await voidSale.mutateAsync({
         id: invoice.id,
         ...(text ? { reason: text } : {}),
         ...(takeBack ? { takeBack: true, expectedUpdatedAt: invoice.updatedAt } : {}),
@@ -97,7 +97,7 @@ export function VoidSaleDialog({
             }
           : {}),
       });
-      onVoided(saved?.creditMade);
+      onVoided(saved?.takeBackCredit);
     } catch (err) {
       const body = bodyOf(err);
       if (body?.code === API_ERROR_CODES.INVOICE_VOID_SALE_ANSWER_MISSING) {
@@ -236,7 +236,7 @@ export function VoidSaleDialog({
 
 /** W-2588 rule 11: true where plain "Void invoice" (and a draft's Delete) is not offered. */
 export const plainVoidGone = (
-  invoiceFirst: boolean,
+  invoiceFirst: boolean | undefined,
   invoice: { orderId?: string | null; order?: { status?: string | null } | null } | undefined,
 ) => invoiceFirst && !!invoice?.orderId && isPostDeliveryOrderStatus(invoice.order?.status);
 
