@@ -2671,9 +2671,9 @@ export class InvoicesService {
     assertNoDuplicateLineIds(dto.items, { keys: ["id"] }); // F3: the invoice line id only (orderItemId = source line)
     const inv = await this.findOneOrThrow(id); // a missing invoice is a 404 whatever else is wrong
     assertNoCustomerChangeInEdit(inv, dto); // W-1850 F4: a different customerId is a 400, never dropped
-    assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3); the IF-2p preview asks it too
     const viaSale = await this.saleEditor?.edit(inv, dto, actor); // IF-1S PR 3: an invoice-led sale edits as one order edit
     if (viaSale) return viaSale as Awaited<ReturnType<InvoicesService["findOne"]>>;
+    assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3), after the sale edit; the IF-2p preview asks it too
     // IF-2c: who may edit an issued invoice, read live once before the transaction (a DRAFT never asks).
     const mayEdit =
       inv.status !== InvoiceStatus.DRAFT &&

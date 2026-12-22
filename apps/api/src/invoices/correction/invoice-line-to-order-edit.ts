@@ -12,6 +12,7 @@ import { FeatureConfigService } from "../../billing/feature-config.service";
 import { mayEditIssuedInvoice } from "../issued-edit-permission";
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
 import { shouldSkipInPlaceResync } from "../../orders/merge-idempotency";
+import { requestsUnit } from "../../orders/unit-line-build";
 import { OrdersService } from "../../orders/orders.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import type { ShippedLineAnswer, UpdateInvoiceDto } from "../dto/update-invoice.dto";
@@ -23,7 +24,7 @@ import {
   assertModeUnderLock,
   invoiceEditRefusal,
 } from "../locked-invoice-edit";
-import { uncarriedFigures } from "../order-carriable";
+import { sentPieces, uncarriedFigures } from "../order-carriable";
 import { loadResyncInputs } from "../resync-plan";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
 import { assertNoWrittenOffSibling, isEditableSaleGroup, siblingTokens } from "./sibling-group";
@@ -62,6 +63,7 @@ type StoredRow = {
   taxRate?: unknown;
   promoFreeUnits?: number | null;
   unitLabel?: string | null;
+  unitsPerBox?: number | null;
   description?: string | null;
 };
 type SaleLine = { id: string; productId?: string | null; qty?: unknown; deliveredQty?: unknown };
@@ -77,13 +79,26 @@ function assertCarriable(it: EditItem, row: StoredRow | null): void {
     throw lineRefused(
       `On this sale a line's ${changed.join(", ")} can't change from the invoice. Change the quantity or the price.`,
     );
+  // W-2580: a line sent by its own unit name counts that unit; pieces, a split or part of a unit beside it is a guess
+  if (
+    requestsUnit(it) &&
+    (!Number.isInteger(num(it.qty)) || num(it.qty) <= 0 || num(it.boxes) > 0 || num(it.pieces) > 0)
+  )
+    throw lineRefused(
+      `A line sold by the ${it.unitLabel} takes a whole number of ${it.unitLabel} units, with no boxes or pieces.`,
+    );
 }
 
+/** A line sent by its unit name goes to the order engine the same way: the name and the count, never a split. */
 const figures = (it: EditItem): Entry => ({
   qty: num(it.qty),
   unitPrice: money(it.unitPrice),
-  ...(it.boxes != null ? { boxes: it.boxes } : {}),
-  ...(it.pieces != null ? { pieces: it.pieces } : {}),
+  ...(requestsUnit(it)
+    ? { unitLabel: it.unitLabel }
+    : {
+        ...(it.boxes != null ? { boxes: it.boxes } : {}),
+        ...(it.pieces != null ? { pieces: it.pieces } : {}),
+      }),
 });
 
 function added(it: EditItem): Entry {
@@ -135,7 +150,7 @@ function changedLine(
   const entry: Entry = { id: line.id, ...figures(it) };
   const delivered = num(line.deliveredQty);
   if (delivered <= EPS) return entry;
-  const next = num(it.qty);
+  const next = sentPieces(it, row);
   if (next > delivered + EPS) entry.correctDelivered = true;
   else if (needsShippedAnswer(delivered, num(row.qty), next)) {
     const answer = answers.get(line.id);
@@ -146,10 +161,12 @@ function changedLine(
 }
 
 const sameFigures = (it: EditItem, row: StoredRow) =>
-  Math.abs(num(it.qty) - num(row.qty)) <= EPS &&
+  Math.abs(sentPieces(it, row) - num(row.qty)) <= EPS &&
   money(it.unitPrice) === money(row.unitPrice) &&
-  (it.boxes == null || it.boxes === row.boxes) &&
-  (it.pieces == null || it.pieces === row.pieces);
+  (requestsUnit(it)
+    ? it.unitLabel!.trim() === row.unitLabel?.trim()
+    : (it.boxes == null || it.boxes === row.boxes) &&
+      (it.pieces == null || it.pieces === row.pieces));
 
 /**
  * The pure translation: the invoice's stored rows and the PATCH lines become the order entries, keyed by the sale's line
@@ -350,7 +367,7 @@ export function shippedCutsOf(
     if (!line || delivered <= EPS) continue;
     const it = itemById.get(row.id);
     const gone = !it || (!!it.productId && it.productId !== row.productId);
-    const qtyAfter = gone ? 0 : num(it.qty);
+    const qtyAfter = gone ? 0 : sentPieces(it, row);
     if (!needsShippedAnswer(delivered, num(row.qty), qtyAfter)) continue;
     cuts.push({
       orderItemId: line.id,
