@@ -24,6 +24,9 @@ jest.mock("./invoice-pdf.service", () => ({
 jest.mock("../storage/compress.util", () => ({
   compressDocument: jest.fn(),
 }));
+jest.mock("../notifications/notifications.service", () => ({
+  NotificationsService: jest.fn().mockImplementation(() => ({})),
+}));
 
 import { Test } from "@nestjs/testing";
 import { randomUUID } from "crypto";
@@ -31,6 +34,7 @@ import { sumInvoiceTotals } from "@routeflow/pricing";
 import { InvoicesService } from "./invoices.service";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { PrismaService } from "../prisma/prisma.service";
+import { OrdersService } from "../orders/orders.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { EmailService } from "../email/email.service";
@@ -474,6 +478,272 @@ describeDb(
         }, 60_000);
       });
     }
+
+    /**
+     * W-2743: the office edit (`updateOrderItems`, a real OrdersService over the real InvoicesService). An order of 10 x
+     * $10 (plus optional extra unlisted lines) with a DRAFT holding the goods and a hand-typed "Delivery fee" $15.00.
+     */
+    describe("W-2743: an order edit keeps the fee typed on the invoice", () => {
+      const FEE = 15;
+      let orders: any;
+      let taxSetting: string | null = null; // the tenant tax percent the order writer reads
+      beforeAll(() => {
+        orders = Object.assign(Object.create(OrdersService.prototype), {
+          prisma,
+          gateway: { emitOrderStatusChanged: jest.fn(), emitOrderCreated: jest.fn() },
+          systemConfig: {
+            get: async (k: string) => (k === "settings.taxRate" ? taxSetting : null),
+            getAll: async () => ({}),
+          },
+          entitlements: { hasFlag: async () => true },
+          sellingRestrictions: {
+            getPolicy: async () => ({ enabled: false, addressPrecedence: "BILLING_FIRST" }),
+            assertLinesSellable: async () => undefined,
+          },
+          authGuard: { assertAuthorizedOrThrow: async () => undefined },
+          promotionsService: { activeForCatalog: async () => [] },
+          tenantCtx,
+          invoicesService: invoices,
+          logger: { log: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
+          inlineReturns: {},
+          creditNotes: {
+            settleOrderCreditsInTx: async () => ({ applied: 0, unapplied: 0 }),
+            previewOrderCreditRelease: async () => [],
+            releaseOrderCreditsInTx: async () => undefined,
+          },
+          notifications: {
+            sendToCustomer: jest.fn().mockResolvedValue(undefined),
+            sendToUser: jest.fn().mockResolvedValue(1),
+          },
+          messaging: { notifyEvent: jest.fn().mockResolvedValue(undefined) },
+          oversellReader: { read: async () => false },
+        });
+      });
+
+      async function world(
+        o: {
+          rate?: number;
+          orderStatus?: string;
+          invoiceStatus?: string;
+          deposit?: number;
+          unlisted?: string[];
+          split?: boolean;
+        } = {},
+      ) {
+        seq += 1;
+        const slug = assertTestTenant(
+          `qa-b1659k-${RUN}-${seq}-w2743`,
+          "resync-kept-fee-b1659k.db.spec.ts",
+        );
+        const tenantId = (await prisma.tenant.create({ data: { slug, name: `K ${slug}` } })).id;
+        tenantIds.push(tenantId);
+        const user = await prisma.user.create({
+          data: { email: `${slug}@example.invalid`, username: slug, role: "OPERATOR", tenantId },
+        });
+        const customer = await prisma.customer.create({
+          data: { userId: user.id, businessName: "acme", contactName: "acme", tenantId },
+        });
+        const cat = o.split
+          ? await prisma.trackedCategory.create({
+              data: { tenantId, name: "Regulated acme", invoiceTreatment: "SEPARATE_INVOICE" },
+            })
+          : null;
+        const product = (name: string, trackedCategoryId?: string) =>
+          prisma.product.create({
+            data: {
+              tenantId,
+              name,
+              unit: "each",
+              pricePerUnit: 10,
+              currentStock: 90,
+              ...(trackedCategoryId ? { trackedCategoryId } : {}),
+            },
+          });
+        const main = await product("acme cola");
+        const goods = [
+          { productId: main.id, name: null as string | null, qty: 10, cat: null as string | null },
+        ];
+        for (const name of o.unlisted ?? [])
+          goods.push({ productId: null as any, name, qty: 1, cat: null });
+        if (cat) {
+          const reg = await product("acme regulated", cat.id);
+          goods.push({ productId: reg.id, name: null, qty: 2, cat: cat.id });
+        }
+        const rate = o.rate ?? 0;
+        taxSetting = rate ? String(rate * 100) : null;
+        const sum = goods.reduce((a, g) => a + g.qty * 10, 0);
+        const order = await prisma.order.create({
+          data: {
+            tenantId,
+            customerId: customer.id,
+            status: (o.orderStatus ?? "PENDING") as any,
+            subtotal: sum,
+            tax: sum * rate,
+            total: sum * (1 + rate),
+          },
+        });
+        const lines = [];
+        for (const g of goods)
+          lines.push(
+            await prisma.orderItem.create({
+              data: {
+                tenantId,
+                orderId: order.id,
+                productId: g.productId,
+                ...(g.name ? { name: g.name } : {}),
+                ...(g.cat ? { trackedCategoryId: g.cat } : {}),
+                qty: g.qty,
+                unitPrice: 10,
+                subtotal: g.qty * 10,
+                invoicedQty: g.qty,
+              },
+            }),
+          );
+        const invoice = async (mine: typeof lines, withFee: boolean) => {
+          const rows: any[] = mine.map((li) => ({
+            tenantId,
+            orderItemId: li.id,
+            productId: li.productId,
+            trackedCategoryId: li.trackedCategoryId,
+            description: li.name ?? "acme cola",
+            qty: li.qty,
+            unitPrice: 10,
+            subtotal: li.subtotal,
+            taxRate: rate,
+          }));
+          if (withFee)
+            rows.push({
+              tenantId,
+              description: "Delivery fee",
+              qty: 1,
+              unitPrice: FEE,
+              subtotal: FEE,
+              taxRate: rate,
+            });
+          const sub = rows.reduce((a, r) => a + Number(r.subtotal), 0);
+          return prisma.invoice.create({
+            data: {
+              tenantId,
+              customerId: customer.id,
+              orderId: order.id,
+              invoiceNumber: `INV-W2743-${randomUUID().slice(0, 8)}`,
+              status: (o.invoiceStatus ?? "DRAFT") as any,
+              ...(o.deposit ? { depositPercent: o.deposit } : {}),
+              subtotal: sub,
+              taxAmount: sub * rate,
+              total: sub * (1 + rate),
+              items: { create: rows },
+            },
+          });
+        };
+        const invs = cat
+          ? [
+              await invoice(
+                lines.filter((l) => !l.trackedCategoryId),
+                false,
+              ),
+              await invoice(
+                lines.filter((l) => l.trackedCategoryId),
+                true,
+              ),
+            ]
+          : [await invoice(lines, true)];
+        const fee = await prisma.invoiceItem.findFirstOrThrow({
+          where: { tenantId, description: "Delivery fee" },
+        });
+        const who = {
+          sub: user.id,
+          role: "OPERATOR",
+          status: "ACTIVE",
+          tenantId,
+          tenantSlug: slug,
+        };
+        const edit = (dto: any) =>
+          tenantCtx.run(tenantId, () => orders.updateOrderItems(order.id, dto, who));
+        /** [the live invoices' total, the order total + the fee and its tax, the fee row still there] */
+        const money = async () => {
+          const all = await prisma.invoice.findMany({ where: { orderId: order.id } });
+          const o2 = await prisma.order.findUniqueOrThrow({ where: { id: order.id } });
+          const kept = await prisma.invoiceItem.findUnique({ where: { id: fee.id } });
+          return [
+            all.reduce((a, i) => a + Number(i.total), 0).toFixed(2),
+            (Number(o2.total) + FEE * (1 + rate)).toFixed(2),
+            kept !== null,
+          ];
+        };
+        return { tenantId, order, lines, invs, main, fee, edit, money };
+      }
+
+      const setup = { replaceAll: false, items: [{ name: "Setup", qty: 1, unitPrice: 20 }] };
+
+      it("a new unlisted line: 135.00, the same fee row", async () => {
+        const w = await world();
+        await w.edit(setup);
+        expect(await w.money()).toEqual(["135.00", "135.00", true]);
+      }, 60_000);
+
+      it("the same with 8% on goods and fee", async () => {
+        const w = await world({ rate: 0.08 });
+        await w.edit(setup);
+        const [inv, expected, kept] = await w.money();
+        expect([inv, kept]).toEqual([expected, true]);
+        expect(inv).toBe("145.80");
+      }, 60_000);
+
+      it("a split sale with the fee on the second draft keeps it there", async () => {
+        const w = await world({ split: true });
+        await w.edit(setup);
+        expect(await w.money()).toEqual(["155.00", "155.00", true]);
+        const fee = await prisma.invoiceItem.findUniqueOrThrow({ where: { id: w.fee.id } });
+        expect(fee.invoiceId).toBe(w.invs[1].id);
+      }, 60_000);
+
+      it("a deposit invoice keeps the fee on a quantity change: 115.00, 10 to 12 = 135.00", async () => {
+        const w = await world({ invoiceStatus: "SENT", deposit: 25 });
+        await w.edit({ replaceAll: false, items: [{ id: w.lines[0].id, qty: 12 }] });
+        expect(await w.money()).toEqual(["135.00", "135.00", true]);
+      }, 60_000);
+
+      it("a full replace that keeps the unlisted line (a merge) keeps the fee", async () => {
+        const w = await world({ unlisted: ["Setup"] });
+        await w.edit({
+          replaceAll: true,
+          items: [
+            { productId: w.main.id, qty: 12 },
+            { name: "Setup", qty: 1, unitPrice: 10 },
+          ],
+        });
+        expect(await w.money()).toEqual(["145.00", "145.00", true]);
+      }, 60_000);
+
+      it("a full replace that renames the unlisted line never keeps its old row as a fee", async () => {
+        const w = await world({ unlisted: ["Setup"] });
+        await w.edit({
+          replaceAll: true,
+          items: [
+            { productId: w.main.id, qty: 10 },
+            { name: "Setup charge", qty: 1, unitPrice: 10 },
+          ],
+        });
+        const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: w.invs[0].id } });
+        expect(rows.map((r) => r.description).sort()).not.toContain("Setup");
+        expect(Number((await w.money())[0])).toBe(110); // as before this change: the fee is dropped
+      }, 60_000);
+
+      it("a delivered order with the fee on a DRAFT: the new line is billed, the fee kept", async () => {
+        const w = await world({ orderStatus: "DELIVERED" });
+        await w.edit(setup);
+        expect(await w.money()).toEqual(["135.00", "135.00", true]);
+      }, 60_000);
+
+      it("a delivered order with the fee on a SENT invoice is refused, nothing written", async () => {
+        const w = await world({ orderStatus: "DELIVERED", invoiceStatus: "SENT" });
+        await expect(w.edit(setup)).rejects.toMatchObject({
+          response: { code: "ORDER_INVOICES_NEED_REVIEW" },
+        });
+        expect(await w.money()).toEqual(["115.00", "115.00", true]);
+      }, 60_000);
+    });
 
     describe("straddle: the mode is the ORDER's own createdAt, never the clock (W-989)", () => {
       afterEach(() => {
