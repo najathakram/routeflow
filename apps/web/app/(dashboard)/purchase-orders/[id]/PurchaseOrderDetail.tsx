@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { ArrowLeft, Download, FileText, PackageCheck, Pencil, Send, X } from "lucide-react";
+import { Download, FileText, PackageCheck, Pencil, Send, X } from "lucide-react";
 import { Button, EmptyState, PageHeader, Skeleton, useToast } from "@routeflow/ui/web";
 import { poDisplayTotal } from "@routeflow/pricing";
 import { costHidden, PO_SEND_WORDS, poSendTo } from "@routeflow/types";
@@ -207,13 +207,6 @@ export function PurchaseOrderDetail({ id }: { id: string }) {
 
   return (
     <div className="space-y-5 p-6">
-      <Link
-        href="/purchase-orders"
-        className="inline-flex items-center gap-1 text-sm text-navy/70 hover:text-navy"
-      >
-        <ArrowLeft className="h-4 w-4" /> Back to purchase orders
-      </Link>
-
       <PageHeader
         title={po.poNumber}
         subtitle={po.supplier?.name ?? undefined}

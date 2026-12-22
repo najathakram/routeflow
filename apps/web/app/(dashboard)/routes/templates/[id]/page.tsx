@@ -2,10 +2,8 @@
 
 import { orderLineName } from "@/lib/product-display";
 import * as React from "react";
-import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  ArrowLeft,
   GripVertical,
   X,
   Plus,
@@ -770,14 +768,6 @@ export default function RouteTemplateDetailPage() {
     <div className="flex h-[calc(100vh-64px)] flex-col overflow-hidden">
       {/* ── Top bar ─────────────────────────────────────────────────────────── */}
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-surface-border bg-white px-6 py-3">
-        <Link
-          href="/routes"
-          className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-        >
-          <ArrowLeft className="h-4 w-4" /> Routes
-        </Link>
-        <div className="h-4 w-px bg-surface-border" />
-
         {/* Inline route name */}
         {editingName ? (
           <input

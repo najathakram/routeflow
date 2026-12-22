@@ -120,7 +120,7 @@ function taxOnScreen(): string {
 async function openForm(basis: RegExp) {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name: basis }));
+  await user.click(await screen.findByRole("button", { name: basis }));
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
   capturedOnScan!("012345678905");
@@ -142,7 +142,7 @@ async function typeAdjustment(user: ReturnType<typeof userEvent.setup>, value: s
 }
 
 async function submitSale(user: ReturnType<typeof userEvent.setup>): Promise<CreateSaleDto> {
-  await user.click(screen.getAllByRole("button", { name: /create sale/i })[0]);
+  await user.click(screen.getAllByRole("button", { name: /issue invoice/i })[0]);
   expect(saleMutate).toHaveBeenCalledTimes(1);
   return saleMutate.mock.calls[0][0] as CreateSaleDto;
 }
@@ -162,7 +162,7 @@ beforeEach(() => {
 
 describe("W-1755: New sale, the total on screen is the total the server saves", () => {
   it("REG-W-1755-SURCHARGE: a +5.00 Adjustment is posted as shippingFee, footer 15.80 = saved 15.80", async () => {
-    const user = await openForm(/new sale/i);
+    const user = await openForm(/^new invoice/i);
     await tickLineTax(user);
     await typeAdjustment(user, "5");
     const body = await submitSale(user);
@@ -172,7 +172,7 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
   });
 
   it("REG-W-1755-TAX-UNTICK: a sale line has no Tax checkbox, so tax can not be unticked off the footer", async () => {
-    const user = await openForm(/new sale/i);
+    const user = await openForm(/^new invoice/i);
     const box = screen.queryByRole("checkbox") as HTMLInputElement | null;
     if (box?.checked) await user.click(box); // the operator unticks Tax on the line
     const body = await submitSale(user);
@@ -182,24 +182,24 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
   });
 
   it("REG-W-1755-LINE-DISCOUNT: a $2.00 line discount typed on Other charge never reaches the sale footer", async () => {
-    const user = await openForm(/other charge/i);
+    const user = await openForm(/fee or correction/i);
     await tickLineTax(user);
     await user.type(screen.getByLabelText("Line discount"), "2");
     await user.click(screen.getByRole("button", { name: "Change" }));
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     const body = await submitSale(user);
     expectFooterIsSaved(body, false); // 10.80, not the discounted 8.64
     // and the hidden value is gone, so Save draft / Create invoice can never post it
     await user.click(screen.getByRole("button", { name: "Change" }));
     await user.click(
-      screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+      await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
     );
     expect((screen.getByLabelText("Line discount") as HTMLInputElement).value).toBe("");
   });
 
   it("REG-W-1755-EXEMPT: a tax-exempt customer's footer shows no tax, like the server", async () => {
     mockCustomer = { id: "cust-1", businessName: "Acme Co", isTaxExempt: true };
-    const user = await openForm(/new sale/i);
+    const user = await openForm(/^new invoice/i);
     await tickLineTax(user);
     const body = await submitSale(user);
     expectFooterIsSaved(body, true); // tax 0.00, total 10.00
@@ -207,7 +207,7 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
   });
 
   it("a line added AFTER choosing New sale is taxed on screen like the server, with no Tax box to untick", async () => {
-    const user = await openForm(/new sale/i);
+    const user = await openForm(/^new invoice/i);
     await user.click(screen.getAllByRole("button", { name: /add line item/i })[0]);
     capturedOnScan!("036000291452");
     await screen.findByDisplayValue("Gadget");
@@ -219,7 +219,7 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
   });
 
   it("a discount Adjustment (-3.00) is posted as discountAmount only, and the footer matches the save", async () => {
-    const user = await openForm(/new sale/i);
+    const user = await openForm(/^new invoice/i);
     await tickLineTax(user);
     await typeAdjustment(user, "-3");
     const body = await submitSale(user);
@@ -229,7 +229,7 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
   });
 
   it("no Adjustment posts neither discountAmount nor shippingFee", async () => {
-    const user = await openForm(/new sale/i);
+    const user = await openForm(/^new invoice/i);
     await tickLineTax(user);
     const body = await submitSale(user);
     expect(body).not.toHaveProperty("shippingFee");
@@ -238,14 +238,14 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
   });
 
   it("offers no line Discount cell and no Tax checkbox, which a sale cannot carry", async () => {
-    await openForm(/new sale/i);
+    await openForm(/^new invoice/i);
     expect(screen.queryByLabelText("Line discount")).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     expect(screen.queryByText("Discount", { selector: "span.text-right" })).not.toBeInTheDocument();
   });
 
   it("Other charge keeps its Discount and Tax cells, which count in its footer, and posts a surcharge", async () => {
-    const user = await openForm(/other charge/i);
+    const user = await openForm(/fee or correction/i);
     expect(screen.getByRole("checkbox")).toBeInTheDocument();
     const taxable = (screen.getByRole("checkbox") as HTMLInputElement).checked;
     await user.type(screen.getByLabelText("Line discount"), "2");
@@ -263,7 +263,7 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
   });
 
   it("Other charge posts a discount Adjustment as `discount` and a surcharge as `shippingFee`, same values as before", async () => {
-    const user = await openForm(/other charge/i);
+    const user = await openForm(/fee or correction/i);
     await typeAdjustment(user, "-3");
     await user.click(screen.getByRole("button", { name: /save as draft/i }));
     await waitFor(() => expect(invoiceMutate).toHaveBeenCalledTimes(1));
@@ -274,7 +274,7 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
   });
 
   it("Try again after an unknown outcome resends a body identical to the first, shippingFee included", async () => {
-    const user = await openForm(/new sale/i);
+    const user = await openForm(/^new invoice/i);
     await typeAdjustment(user, "5");
     const first = await submitSale(user);
     act(() =>

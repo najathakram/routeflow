@@ -211,22 +211,13 @@ describe("V8: the bar at 1440, 768 and 390", () => {
 
   // Master's own action set per status (the page before PR-5: every button, link and menu entry, hints dropped),
   // observed by rendering master's page.tsx through the same walk; the sets are literal so a loss shows as a diff.
-  const COMMON = [
-    "Invoices",
-    "Order SO-100",
-    "Preview",
-    "Draft",
-    "Final",
-    "More actions",
-    "Print",
-    "PDF",
-  ];
+  const COMMON = ["Order SO-100", "Preview", "Draft", "Final", "More actions", "Print", "PDF"];
   const MASTER: Record<string, string[]> = {
     DRAFT: [
       ...COMMON,
       "Adjust prices",
       "Change",
-      "Duplicate",
+      "Sell again",
       "Edit",
       "Edit terms",
       "Email invoice",
@@ -239,7 +230,7 @@ describe("V8: the bar at 1440, 768 and 390", () => {
       "Adjust prices",
       "Apply advance",
       "Change",
-      "Duplicate",
+      "Sell again",
       "Edit terms",
       "Email invoice",
       "Give credit",
@@ -256,7 +247,7 @@ describe("V8: the bar at 1440, 768 and 390", () => {
       "Adjust prices",
       "Apply advance",
       "Change",
-      "Duplicate",
+      "Sell again",
       "Edit terms",
       "Email invoice",
       "Give credit",
@@ -269,7 +260,7 @@ describe("V8: the bar at 1440, 768 and 390", () => {
     PAID: [
       ...COMMON,
       "Change",
-      "Duplicate",
+      "Sell again",
       "Edit terms",
       "Email invoice",
       "Give credit",
@@ -280,7 +271,7 @@ describe("V8: the bar at 1440, 768 and 390", () => {
     VOID: [
       "Change",
       ...COMMON,
-      "Duplicate",
+      "Sell again",
       "Edit terms",
       "Reopen invoice",
       "Unvoid",
@@ -407,7 +398,7 @@ describe("V10: Escape closes the menu", () => {
     const u = user();
     renderWithProviders(<InvoiceDetailPage />);
     await u.click(screen.getByRole("button", { name: "More actions" }));
-    expect(await screen.findByRole("menuitem", { name: "Duplicate" })).toBeInTheDocument();
+    expect(await screen.findByRole("menuitem", { name: "Sell again" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Apply advance" })).toBeInTheDocument();
     await u.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("menuitem")).not.toBeInTheDocument());
@@ -418,7 +409,7 @@ describe("V10: Escape closes the menu", () => {
     renderWithProviders(<InvoiceDetailPage />);
     const trigger = screen.getByRole("button", { name: "More actions" });
     await u.click(trigger);
-    await screen.findByRole("menuitem", { name: "Duplicate" });
+    await screen.findByRole("menuitem", { name: "Sell again" });
     await u.keyboard("{Escape}");
     await waitFor(() => expect(trigger).toHaveFocus());
   });

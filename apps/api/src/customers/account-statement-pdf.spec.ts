@@ -7,7 +7,11 @@
  */
 import { readFileSync } from "fs";
 import { join } from "path";
-import type { AccountStatement, AccountStatementInvoice } from "@routeflow/types";
+import {
+  PAYMENT_METHOD_LABELS,
+  type AccountStatement,
+  type AccountStatementInvoice,
+} from "@routeflow/types";
 
 let mockRendered: any[] = [];
 jest.mock("@react-pdf/renderer", () => ({
@@ -205,7 +209,7 @@ describe("PD3: nothing internal reaches the page", () => {
     });
     const text = allText(withTag);
     expect(text).toContain("Check · 1042 · Invoice INV-1001");
-    expect(text).toContain("Credit note · Invoice INV-1002");
+    expect(text).toContain("Credit memo · Invoice INV-1002");
     expect(text).not.toMatch(/CREDIT_NOTE|CHECK|ADVANCE|CREDIT_CARD|DRAFT/);
     expect(text).not.toMatch(/to collect/i);
   });
@@ -214,6 +218,19 @@ describe("PD3: nothing internal reaches the page", () => {
     expect(methodWords("SOMETHING_NEW")).toBe("Payment");
     expect(methodWords("ACH")).toBe("Bank transfer");
     expect(methodWords("ZELLE")).toBe("Zelle");
+  });
+
+  it("W-2539: prints an OTHER payment as Other, as the invoice and the monthly statement do", () => {
+    const s = statement();
+    s.recentPayments = [{ ...s.recentPayments[0], method: "OTHER", reference: null }];
+    expect(buildAccountStatementPdfModel(s).payments[0].what).toBe("Other · Invoice INV-1001");
+  });
+
+  it("W-2539: the document words match the shared payment labels, except ACH (intended)", () => {
+    const differ = Object.entries(PAYMENT_METHOD_LABELS)
+      .filter(([method, label]) => methodWords(method) !== label)
+      .map(([method, label]) => [method, methodWords(method), label]);
+    expect(differ).toEqual([["ACH", "Bank transfer", "ACH / bank transfer"]]);
   });
 });
 
@@ -628,7 +645,7 @@ describe("PB2: the model prints the view's sections, never its own sums", () => 
     const m = buildAccountStatementPdfModel(statement(), v);
     expect(m.payments).toEqual([]);
     // SA-C (deferred from PR-B): the credit detail rows stay on a past page, today's, never netted from any figure
-    expect(m.credits.map((c) => c.what)).toEqual(["Credit note · CN-7 · Damaged goods"]);
+    expect(m.credits.map((c) => c.what)).toEqual(["Credit memo · CN-7 · Damaged goods"]);
     expect(m.pastNote).toBe(
       "Payments are counted through Oct 15, 2026. Invoice totals are shown as they are today.",
     );

@@ -135,7 +135,7 @@ describe("REG-B1595 C4: the below-credit notice (409 ORDER_EDIT_BELOW_CREDIT)", 
     expect(notice).toHaveTextContent("Acme Cola");
     expect(notice).toHaveTextContent("below 4");
     expect(notice).not.toHaveTextContent("RAW SERVER TEXT");
-    expect(screen.getByRole("link", { name: "Open the credit note" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "Open the credit memo" })).toHaveAttribute(
       "href",
       "/credit-notes/cn-1",
     );

@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { Button, Badge, Card, StatCard, useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useTenantAddons } from "@/lib/api/tobacco";
@@ -193,14 +193,6 @@ function StatementDetailBody({ statement }: { statement: CommissionStatementDeta
         variant="danger"
         loading={voidStatement.isPending}
       />
-
-      <Link
-        href="/finance/commissions"
-        className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Commissions
-      </Link>
 
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">

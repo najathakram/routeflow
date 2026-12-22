@@ -14,6 +14,20 @@ import {
   type NavLeaf,
 } from "./nav-config";
 
+/** The two add-on entries. Exported so the header's parent table (nav-parent.ts) names them from here. */
+export const SALES_AGENTS_LEAF: NavLeaf = {
+  kind: "leaf",
+  label: "Sales agents",
+  href: "/sales-agents",
+  icon: Handshake,
+};
+export const COMMISSIONS_LEAF: NavLeaf = {
+  kind: "leaf",
+  label: "Commissions",
+  href: "/finance/commissions",
+  icon: BadgePercent,
+};
+
 /**
  * Everything the sidebar needs to decide which entries exist. The dashboard layout reads these
  * from its hooks and passes them in; this module reads nothing itself, so the whole menu is one
@@ -249,12 +263,6 @@ function buildBaseNav(ctx: OperatorNavContext): NavEntry[] {
     });
   }
 
-  const salesAgents: NavLeaf = {
-    kind: "leaf",
-    label: "Sales agents",
-    href: "/sales-agents",
-    icon: Handshake,
-  };
   if (addonsLoading) {
     // Sales Agents (+ its Commissions child inside Finance) pops in off the
     // same addons fetch as Dispatch — hold a skeleton at the leaf's position
@@ -272,21 +280,15 @@ function buildBaseNav(ctx: OperatorNavContext): NavEntry[] {
     // "Commissions" at the end of the Finance group. Same splice style as
     // the canActAsDriver Dispatch rewrite above — never mutate OPERATOR_NAV.
     base = base.flatMap((entry): NavEntry[] => {
-      if (entry.kind === "leaf" && entry.href === "/customers") return [entry, salesAgents];
+      if (entry.kind === "leaf" && entry.href === "/customers") return [entry, SALES_AGENTS_LEAF];
       if (entry.kind === "group" && entry.children.some((c) => c.href === "/customers")) {
         const i = entry.children.findIndex((c) => c.href === "/customers");
         const children = [...entry.children];
-        children.splice(i + 1, 0, salesAgents);
+        children.splice(i + 1, 0, SALES_AGENTS_LEAF);
         return [{ ...entry, children }];
       }
       if (entry.kind === "group" && entry.id === "finance") {
-        const child: NavLeaf = {
-          kind: "leaf",
-          label: "Commissions",
-          href: "/finance/commissions",
-          icon: BadgePercent,
-        };
-        return [{ ...entry, children: [...entry.children, child] }];
+        return [{ ...entry, children: [...entry.children, COMMISSIONS_LEAF] }];
       }
       return [entry];
     });

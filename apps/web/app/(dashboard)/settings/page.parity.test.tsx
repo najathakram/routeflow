@@ -97,7 +97,7 @@ describe("Settings page parity", () => {
     mockTab = "users";
     renderWithProviders(<SettingsPage />);
     expect(await screen.findByRole("heading", { name: "User management" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /All settings/ })).toHaveAttribute("href", "/settings");
+    expect(screen.queryByRole("link", { name: /All settings/ })).toBeNull();
   });
 
   it("?linked=google shows the connected toast and cleans the URL", async () => {

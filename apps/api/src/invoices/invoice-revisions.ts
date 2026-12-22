@@ -31,6 +31,22 @@ void allSourcesListed;
 const isRevisionSource = (v: unknown): v is InvoiceRevisionSource =>
   (REVISION_SOURCES as readonly unknown[]).includes(v);
 
+/** The editors' names, one tenant-scoped read: a removed user or another tenant's id has none. */
+export async function editorNamesOf(
+  db: Pick<RevisionsDb, "user">,
+  rows: Array<{ userId?: string | null }>,
+): Promise<Map<string, string | null>> {
+  const ids = [...new Set(rows.map((r) => r.userId).filter((v): v is string => !!v))];
+  const users =
+    ids.length && db.user
+      ? await db.user.findMany({
+          where: { id: { in: ids }, deletedAt: null },
+          select: { id: true, username: true },
+        })
+      : [];
+  return new Map(users.map((u) => [u.id, u.username ?? null]));
+}
+
 export async function readInvoiceRevisions(
   db: RevisionsDb,
   invoiceId: string,
@@ -43,15 +59,7 @@ export async function readInvoiceRevisions(
     select: { userId: true, impersonatedBy: true, createdAt: true, meta: true },
   });
   // IF-2.13: one tenant-scoped read names every editor; an unknown or removed user stays null (the screen says so).
-  const ids = [...new Set(rows.map((r) => r.userId).filter((v): v is string => !!v))];
-  const users =
-    ids.length && db.user
-      ? await db.user.findMany({
-          where: { id: { in: ids }, deletedAt: null },
-          select: { id: true, username: true },
-        })
-      : [];
-  const nameOf = new Map(users.map((u) => [u.id, u.username ?? null]));
+  const nameOf = await editorNamesOf(db, rows);
   return rows.map((r, i) => {
     const m = (r.meta ?? {}) as Record<string, any>;
     return {

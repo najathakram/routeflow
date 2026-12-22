@@ -3,7 +3,7 @@ import { roundMoney } from "@routeflow/pricing";
 
 /**
  * The order-linked DRAFT that mirrors an un-delivered order: it auto-syncs to the order and the API
- * refuses to edit or send it until the order is delivered (assertOrderInvoiceUnlocked). Shared by the
+ * refuses to send it, or edit its lines or money, until delivery (assertOrderInvoiceUnlocked). Shared by the
  * invoice detail page (hides Edit) and the edit route (redirects to the order) so they cannot drift (#2791).
  */
 export function isPendingMirrorInvoice(inv: {

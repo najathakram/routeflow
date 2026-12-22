@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft, FileText, Layers, Loader2, Package, Receipt, ShieldCheck } from "lucide-react";
+import { FileText, Layers, Loader2, Package, Receipt, ShieldCheck } from "lucide-react";
 import {
   Bar,
   BarChart,
@@ -131,12 +131,6 @@ export default function RegulatedSectionPage() {
   if (!category.data) {
     return (
       <div className="space-y-4 p-6">
-        <Link
-          href="/compliance"
-          className="inline-flex items-center gap-1 text-sm font-medium text-brand-600 hover:underline"
-        >
-          <ArrowLeft className="h-4 w-4" /> Regulated items
-        </Link>
         <div className="rounded-xl border border-dashed border-surface-border bg-surface-raised/40 py-16 text-center text-sm text-navy/70">
           This regulated type wasn&apos;t found. It may have been removed.
         </div>
@@ -149,12 +143,6 @@ export default function RegulatedSectionPage() {
   return (
     <div className="space-y-5 p-6">
       <div>
-        <Link
-          href="/compliance"
-          className="inline-flex items-center gap-1 text-xs font-medium text-brand-600 hover:underline"
-        >
-          <ArrowLeft className="h-3.5 w-3.5" /> Regulated items
-        </Link>
         <div className="mt-1">
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-5 w-5 text-brand-600" />

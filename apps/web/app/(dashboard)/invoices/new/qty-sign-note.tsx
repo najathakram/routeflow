@@ -1,7 +1,7 @@
 import * as React from "react";
 
 export const QTY_NEGATIVE_NOTE =
-  "Quantity can't be negative. Press Backspace to change it. To take items back, use a return or credit note.";
+  "Quantity can't be negative. Press Backspace to change it. To take items back, use a return or credit memo.";
 
 // One short line on the page; the rest is the tooltip and the screen-reader text (the Qty column is narrow).
 const QTY_NEGATIVE_NOTE_SHORT = "Quantity can't be negative.";

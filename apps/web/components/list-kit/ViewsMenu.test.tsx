@@ -37,7 +37,7 @@ jest.mock("next/navigation", () => {
 });
 
 const COLUMNS: readonly ListKitColumn[] = [
-  { id: "number", label: "Credit note", hideable: false },
+  { id: "number", label: "Credit memo", hideable: false },
   { id: "customer", label: "Customer", hideable: true },
 ];
 const PARAM_KEYS = ["status", "from", "to", "q"];

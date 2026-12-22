@@ -154,6 +154,38 @@ describe("previewSaleEdit", () => {
   }
   const cut = { items: [item("r1", 8, "pA", 5, "Acme crate"), keepB] } as any;
 
+  // W-2583: after someone else's save the screen's line ids can be gone: that is stale, not a bad request.
+  const OLD = "2026-11-30T10:00:00.000Z";
+  const gone = { items: [item("r1-old", 8, "pA", 5, "Acme crate"), keepB] } as any;
+
+  it("W-2583: a missing line id on an old token is 409 INVOICE_STALE, the engine never run", async () => {
+    const update = jest.fn();
+    const { deps, inv } = setup(update);
+    await expect(
+      previewSaleEdit(deps, inv, { ...gone, expectedUpdatedAt: OLD }, {} as any),
+    ).rejects.toMatchObject({ status: 409, response: { code: "INVOICE_STALE" } });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the current token", TOKEN.toISOString()],
+    ["no token", undefined],
+  ])("W-2583: a missing line id with %s stays the 400", async (_name, expectedUpdatedAt) => {
+    const { deps, inv } = setup(jest.fn());
+    await expect(
+      previewSaleEdit(deps, inv, { ...gone, expectedUpdatedAt }, {} as any),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: "A line on this save is not on the invoice. Reload the invoice.",
+    });
+  });
+
+  it("W-2583: an old token whose line ids all exist is answered as before", async () => {
+    const { deps, inv } = setup(jest.fn().mockRejectedValue(figures([])));
+    const out = await previewSaleEdit(deps, inv, { ...cut, expectedUpdatedAt: OLD }, {} as any);
+    expect(out?.byAnswer.KEPT.figures).toMatchObject({ total: 52 });
+  });
+
   it("runs the order edit once per answer as a dry run and returns the engine's figures for both", async () => {
     const update = jest.fn().mockImplementation(async (_o, dto) => {
       const kept = dto.items[0].billOnly === true;
@@ -223,6 +255,42 @@ describe("previewSaleEdit", () => {
     expect(out?.byAnswer.CAME_BACK).toMatchObject({ wouldRefuse: null, figures: { total: 52 } });
   });
 
+  it("W-2581: the lines' own answers are one run, read as the save reads them", async () => {
+    const update = jest.fn().mockRejectedValue(figures([{ productId: "pA", pieces: 2 }]));
+    const { deps, inv } = setup(update);
+    const dto = { ...cut, shippedLines: [{ orderItemId: "l1", answer: "CAME_BACK" }] };
+    const out = await previewSaleEdit(deps, inv, dto, {} as any);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update.mock.calls[0][1].items[0]).toMatchObject({ id: "l1", correctDelivered: true });
+    expect(out?.byAnswer.KEPT).toBe(out?.byAnswer.CAME_BACK);
+  });
+
+  it("W-2581: a refusal carries what holds it and its reason, and neither when the save gives none", async () => {
+    const body = { code: "ORDER_EDIT_WOULD_OVERPAY", heldBy: "WALK_IN", reason: "PAID" };
+    const { deps, inv } = setup(jest.fn().mockRejectedValue(new ConflictException(body)));
+    const out = await previewSaleEdit(deps, inv, cut, {} as any);
+    expect(out?.byAnswer.KEPT).toEqual({
+      figures: null,
+      wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY",
+      heldBy: "WALK_IN",
+      reason: "PAID",
+      retryable: false,
+    });
+    const bare = setup(jest.fn().mockRejectedValue(new ConflictException({ code: "X" })));
+    const plain = await previewSaleEdit(bare.deps, bare.inv, cut, {} as any);
+    expect(plain?.byAnswer.KEPT).toEqual({ figures: null, wouldRefuse: "X", retryable: false });
+  });
+
+  it("W-2582: a below-credit refusal carries the line's name and its memo, no other code does", async () => {
+    const floor = { by: "lowered", productName: "Gum", creditNoteId: null };
+    const run = (code: string) => {
+      const body = { code, ...floor };
+      const { deps, inv } = setup(jest.fn().mockRejectedValue(new ConflictException(body)));
+      return previewSaleEdit(deps, inv, cut, {} as any);
+    };
+    expect((await run("ORDER_EDIT_BELOW_CREDIT"))?.byAnswer.KEPT.floor).toEqual(floor);
+    expect((await run("ORDER_EDIT_WOULD_OVERPAY"))?.byAnswer.KEPT.floor).toBeUndefined();
+  });
   it("a lock or busy error is retryable, never a refusal", async () => {
     for (const code of ["LOCK_UNAVAILABLE", "INVOICE_BUSY", "INVOICE_STALE"]) {
       const update = jest.fn().mockRejectedValue(new ConflictException({ code, message: "x" }));
@@ -248,20 +316,21 @@ describe("previewSaleEdit", () => {
     await expect(previewSaleEdit(deps, inv, cut, {} as any)).rejects.toThrow("connection reset");
   });
 
-  it("switch off, header-only, or nothing changed: null, and the engine is never called", async () => {
+  it("switch off: null; nothing changed, with or without the lines (W-2580): the invoice's own figures; no engine call", async () => {
     const update = jest.fn();
     const off = setup(update, { on: false });
     expect(await previewSaleEdit(off.deps, off.inv, cut, {} as any)).toBeNull();
     const on = setup(update);
-    expect(await previewSaleEdit(on.deps, on.inv, {} as any, {} as any)).toBeNull();
-    expect(
-      await previewSaleEdit(
-        on.deps,
-        on.inv,
-        { items: stored.map((r) => ({ ...r })) } as any,
-        {} as any,
-      ),
-    ).toBeNull();
+    const inv = { ...on.inv, subtotal: "60", taxAmount: "2.5", total: "62.5" };
+    const own = {
+      figures: { status: "SENT", subtotal: 60, tax: 2.5, total: 62.5, stock: [] },
+      wouldRefuse: null,
+      retryable: false,
+    };
+    const asIs = { shippedCuts: [], byAnswer: { KEPT: own, CAME_BACK: own } };
+    for (const dto of [{}, { items: stored.map((r) => ({ ...r })) }])
+      // eslint-disable-next-line no-await-in-loop
+      expect(await previewSaleEdit(on.deps, inv, dto as any, {} as any)).toEqual(asIs);
     expect(update).not.toHaveBeenCalled();
   });
 

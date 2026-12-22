@@ -159,7 +159,7 @@ export const INVOICE_TEMPLATE_SECTIONS: readonly InvoiceTemplateSection[] = [
     id: "creditsApplied",
     group: "totals",
     label: "Credit and advance applied",
-    help: "Printed when a credit note or an advance pays part of the invoice.",
+    help: "Printed when a credit memo or an advance pays part of the invoice.",
     control: { kind: "locked" },
   },
   {

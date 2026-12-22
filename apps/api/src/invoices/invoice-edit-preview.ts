@@ -42,7 +42,8 @@ import { assertIssuedRaiseCredit, issuedEditCreditCheck } from "./invoice-credit
 import { issuedEditVerdict } from "./issued-edit-verdict";
 import { assertNsfLinesUntaxed } from "./nsf-line-tax-guard";
 import { loadOverride } from "./invoice-line-override";
-import { invoiceEditRefusal } from "./invoice-edit-policy";
+import { creditedOnInvoice, invoiceEditRefusal } from "./invoice-edit-policy";
+import { sentPieces } from "./order-carriable";
 import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { assertNoCustomerChangeInEdit } from "./invoice-customer-move";
 import { statusFromPayments } from "./invoice-status";
@@ -91,7 +92,10 @@ export async function previewInvoiceEdit(
   const invoice = await db.invoice.findUnique({ where: { id }, include: DISCOUNT_SOURCE_SELECT });
   if (!invoice) throw new NotFoundException("Invoice not found");
   assertNoCustomerChangeInEdit(invoice, dto); // W-1850 F4: the save's own 400
-  assertNoUnitLineOnIssuedEdit(items, invoice); // units_v1 (VU-4a, D3)
+  // IF-1S.4 PR 4a: an invoice-led sale edit is priced by the order engine's own dry run (rolled back), never planned here.
+  // Asked first, as the save does (W-2580): the sale edit asks who may edit itself and takes a line by its own unit.
+  const sale = invoice.orderId ? await deps.saleEditor?.preview(invoice, dto, actor) : null;
+  if (!sale) assertNoUnitLineOnIssuedEdit(items, invoice); // units_v1 (VU-4a, D3)
   // IF-2c: the preview states edit consequences (the filed period, the ledger resync, credit and stock), so it answers
   // only a caller the save would let edit this issued invoice, asked once before any line, payment or catalog read. The
   // refusal is the save's own (editModeOf). A DRAFT never asks; the status rules stay the save's (a cut below paid
@@ -119,15 +123,15 @@ export async function previewInvoiceEdit(
     totalBefore,
     taxBefore,
     paid,
-    creditedBefore: 0, // W-1884: only the non-order branch reads the live memos, below
+    creditedBefore: 0, // each branch below reads the live memos
     wouldRefuse: null,
     refusal: null,
   };
 
   // An order-linked invoice is corrected through its order: the order editor owns its figures and its stock.
   if (invoice.orderId) {
-    // IF-1S.4 PR 4a: an invoice-led sale edit is priced by the order engine's own dry run (rolled back), never planned here.
-    const sale = await deps.saleEditor?.preview(invoice, dto, actor);
+    const lineIds = storedRows.map((r) => r.id);
+    base.creditedBefore = await creditedOnInvoice(db, id, invoice.orderId, lineIds);
     if (sale) return saleEditPreview(base, sale, storedRows, items, paid);
     const lines = items.map((it: any) => ({
       rowId: storedRows.some((r) => r.id === it.id) ? it.id : null,
@@ -308,7 +312,8 @@ export async function previewInvoiceEdit(
 
 /**
  * The order-linked answer of an invoice-led sale edit: each answer's dry-run figures or the refusal the save would
- * answer (`in_place` only when that answer passes). The top-level figures are the KEPT answer's (the preselected one).
+ * answer (`in_place` only when that answer passes). The top-level figures are the KEPT answer's (the
+ * preselected one), or the lines' own answers when the request sends them (W-2581).
  */
 function saleEditPreview(
   base: Pick<
@@ -328,17 +333,23 @@ function saleEditPreview(
   items: any[],
   paid: number,
 ): InvoiceEditPreview {
-  const lines = items.map((it) => ({
-    rowId: storedRows.some((r) => r.id === it.id) ? (it.id as string) : null,
-    productId: it.productId,
-    description: it.description,
-    qty: Number(it.qty),
-  }));
+  const lines = items.map((it) => {
+    const row = storedRows.find((r) => r.id === it.id);
+    return {
+      rowId: row ? (it.id as string) : null,
+      productId: it.productId,
+      description: it.description,
+      qty: sentPieces(it, row),
+    };
+  });
   const answer = (r: SalePreview["byAnswer"][ShippedLineAnswerValue]): SaleEditAnswerPreview => {
     const f = r.figures;
     return {
       route: f ? "in_place" : "through_order",
       wouldRefuse: r.wouldRefuse,
+      ...(r.heldBy ? { heldBy: r.heldBy } : {}),
+      ...(r.reason ? { reason: r.reason } : {}),
+      ...r.floor,
       retryable: r.retryable,
       statusAfter: f ? f.status : null,
       totalAfter: f ? f.total : null,

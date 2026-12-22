@@ -21,8 +21,8 @@ const METHOD_WORDS: Record<PaymentMethod, string> = {
   ZELLE: "Zelle",
   ACH: "Bank transfer",
   CREDIT_CARD: "Credit card",
-  OTHER: "Payment",
-  CREDIT_NOTE: "Credit note",
+  OTHER: "Other",
+  CREDIT_NOTE: "Credit memo",
   ADVANCE: "Advance",
 };
 export const methodWords = (method: string): string =>
@@ -303,7 +303,7 @@ export function buildAccountStatementPdfModel(
       what: c.label
         ? `${c.label}, ${fmtPdfDate(c.date)}`
         : [
-            c.kind === "ADVANCE" ? "Advance" : "Credit note",
+            c.kind === "ADVANCE" ? "Advance" : "Credit memo",
             c.number,
             c.reason,
             c.expiresAt ? `Expires ${fmtPdfDate(c.expiresAt)}` : null,

@@ -33,6 +33,8 @@ export const API_ERROR_CODES = {
   INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
   INVOICE_VOID_SALE_NOT_A_SALE: "INVOICE_VOID_SALE_NOT_A_SALE",
   INVOICE_VOID_SALE_ANSWER_MISSING: "INVOICE_VOID_SALE_ANSWER_MISSING",
+  INVOICE_PRODUCT_LINE_NEEDS_SALE: "INVOICE_PRODUCT_LINE_NEEDS_SALE",
+  INVOICE_SWITCH_UNREADABLE: "INVOICE_SWITCH_UNREADABLE",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
   UPDATE_FROM_ORDER_NOT_ALLOWED: "UPDATE_FROM_ORDER_NOT_ALLOWED",
   UPDATE_FROM_ORDER_STALE: "UPDATE_FROM_ORDER_STALE",
@@ -392,6 +394,7 @@ export const API_ERROR_CODES = {
   EMAIL_SEND_FAILED: "EMAIL_SEND_FAILED",
   /** #2088: the same invoice was emailed too many times in a short window (429). */
   EMAIL_SEND_THROTTLED: "EMAIL_SEND_THROTTLED",
+  INVOICE_SENDS_AFTER_DELIVERY: "INVOICE_SENDS_AFTER_DELIVERY",
   // W-2474: emailing an estimate. Nothing was emailed for the first, second and fifth; the third and fourth say what the customer holds.
   ESTIMATE_ALREADY_SENT: "ESTIMATE_ALREADY_SENT",
   ESTIMATE_CHANGED: "ESTIMATE_CHANGED",
@@ -411,6 +414,8 @@ export const API_ERROR_CODES = {
   FEATURE_KEY_UNKNOWN: "FEATURE_KEY_UNKNOWN",
   FEATURE_NOT_OVERRIDABLE: "FEATURE_NOT_OVERRIDABLE",
   FEATURE_MODE_REQUIRES: "FEATURE_MODE_REQUIRES",
+  // W-2545 R1: a new save of a choice whose registry row says it is not ready.
+  FEATURE_NOT_READY: "FEATURE_NOT_READY",
   FEATURE_REQUIRES_UNMET: "FEATURE_REQUIRES_UNMET",
   // W-1954 A1c: a free grant of a feature the plan lacks needs an end choice (a date, or null for no end).
   END_DATE_REQUIRED: "END_DATE_REQUIRED",
@@ -1227,6 +1232,7 @@ export const API_ERROR_CODES = {
   AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
   /** 400 from bulk Set cost when one product appears twice in `items`: which cost wins is ambiguous, so nothing is written (W-1504 R-660). Send each product once. */
   SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
+  RECURRING_PERIOD_CHANGED: "RECURRING_PERIOD_CHANGED",
 } as const satisfies Record<string, ApiErrorCode>;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */

@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BETA_LOGINS } from "./config.mjs";
+import { BETA_BASE_URL, BETA_LOGINS, BETA_WIDTHS } from "./config.mjs";
 import {
   assertLocalBase,
   assertLogin,
@@ -14,10 +14,17 @@ import {
   setupError,
 } from "./capture.mjs";
 import { createCollector } from "./flow.mjs";
+import { loadLocalSaEnv } from "../lib/local-sa-env.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
 export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}) {
+  // W-2570: the platform-admin password is typed on the local stack's own address only
+  const saRow = rows.find((r) => BETA_LOGINS[r.login]?.platformAdmin);
+  if (saRow && !(URL.canParse(baseUrl) && new URL(baseUrl).origin === BETA_BASE_URL))
+    throw new Error(
+      `row ${saRow.name}: login platformAdmin is local only (${BETA_BASE_URL}); refusing this base URL`,
+    );
   assertLocalBase(baseUrl);
   assertLogin({ BETA_LOGIN_USER: user, BETA_LOGIN_PASS: pass });
   // one value for the login field and the x-tenant-slug header, approved once before the browser starts
@@ -32,6 +39,15 @@ export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}
     if (!Object.hasOwn(BETA_LOGINS, row.login))
       throw new Error(`row ${row.name}: unknown login ${JSON.stringify(row.login)}`);
     const p = BETA_LOGINS[row.login];
+    if (p.platformAdmin) {
+      const env = deps.env ?? process.env;
+      const { PLAYWRIGHT_SA_USERNAME: saUser, PLAYWRIGHT_SA_PASSWORD: saPass } = env;
+      if (!saUser || !saPass)
+        throw new Error(
+          `row ${row.name}: login platformAdmin needs PLAYWRIGHT_SA_USERNAME and PLAYWRIGHT_SA_PASSWORD (npm run local:sa); refusing to run`,
+        );
+      return { platformAdmin: true, user: saUser, pass: saPass };
+    }
     const workspace = loginTenant({ BETA_LOGIN_TENANT: p.tenant });
     return p.user
       ? { workspace, user: p.user, pass: readConst(p.passConst) }
@@ -48,12 +64,13 @@ export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}
   const browser = await chromium.launch();
   let failed = 0;
   for (const [ri, row] of rows.entries()) {
-    const { workspace, user, pass } = sessions[ri];
-    for (const width of row.widths) {
+    const { platformAdmin, workspace, user, pass } = sessions[ri];
+    for (const width of row.widths ?? BETA_WIDTHS) {
       const ctx = await browser.newContext({
         baseURL: baseUrl,
         viewport: { width, height: 900 },
-        extraHTTPHeaders: { "x-tenant-slug": workspace },
+        // a SUPER_ADMIN has no tenant: the web's admin login sends no tenant header
+        extraHTTPHeaders: platformAdmin ? {} : { "x-tenant-slug": workspace },
       });
       const page = await ctx.newPage();
       const col = createCollector();
@@ -105,12 +122,19 @@ export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}
       let rowOk = true;
       try {
         let t = Date.now();
-        await page.goto("/login");
-        await page.getByLabel("Workspace ID").fill(workspace);
-        await page.getByLabel("Username or email").fill(user);
-        await page.getByPlaceholder("Enter your password").fill(pass);
+        if (platformAdmin) {
+          await page.goto("/admin-login");
+          await page.getByPlaceholder("Platform admin username").fill(user);
+          await page.getByPlaceholder("Password", { exact: true }).fill(pass);
+        } else {
+          await page.goto("/login");
+          await page.getByLabel("Workspace ID").fill(workspace);
+          await page.getByLabel("Username or email").fill(user);
+          await page.getByPlaceholder("Enter your password").fill(pass);
+        }
         await page.getByRole("button", { name: "Sign in", exact: true }).click();
-        await page.waitForURL("**/dashboard", { timeout: 30_000 });
+        const home = platformAdmin ? "**/admin/dashboard" : "**/dashboard";
+        await page.waitForURL(home, { timeout: 30_000 });
         col.reset(); // a row is judged from its own goto onward
         note("login", true, t);
         t = Date.now();
@@ -171,6 +195,8 @@ export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const spec = JSON.parse(readFileSync(process.argv[2], "utf8"));
+  // cwd is the tick's tree, where `npm run local:sa` wrote the throwaway account
+  loadLocalSaEnv(process.env, path.resolve("local-assets", "local-sa.env"));
   const { failed } = await run({
     ...spec,
     user: process.env.BETA_LOGIN_USER,

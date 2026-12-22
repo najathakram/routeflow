@@ -38,7 +38,7 @@ const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs")
 const RUN = randomUUID().slice(0, 8);
 
 describeDb(
-  "a line is never credited past its value across credit notes AND return refunds — real Postgres",
+  "a line is never credited past its value across credit memos AND return refunds — real Postgres",
   () => {
     let prisma: PrismaService;
     let tenantCtx: TenantContextService;

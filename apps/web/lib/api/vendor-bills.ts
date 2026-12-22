@@ -469,6 +469,7 @@ export function useReceiveVendorBill() {
 export function useRevertVendorBillToDraft() {
   const qc = useQueryClient();
   return useMutation<VendorBill, Error, string>({
+    meta: { localErrorToast: true }, // its one caller words the error
     mutationFn: (id) => apiClient.post(`/vendor-bills/${id}/revert-to-draft`).then((r) => r.data),
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ["vendor-bills"] });
