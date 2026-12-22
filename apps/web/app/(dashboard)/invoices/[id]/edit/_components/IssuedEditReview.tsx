@@ -188,7 +188,6 @@ export function IssuedEditReview({
   const about = {
     paid: serverPreview.paid,
     walkIn: creditMemo?.customer.isWalkIn,
-    nonCash: creditMemo?.nonCashPaid,
     creditedBefore: serverPreview.creditedBefore,
   };
   const saleRefusal = chosen?.wouldRefuse
@@ -216,6 +215,7 @@ export function IssuedEditReview({
     (!!recheck || serverPreview.creditedBefore > 0) &&
     [planRefusal, saleRefusal].some((r) => r?.door === "memo");
   const credit = canSave ? chosen?.creditCreated : undefined;
+  const returned = canSave ? chosen?.creditReturned : undefined; // W-2591
   const goesOut = !!chosen?.stock.some((r) => r.pieces < 0);
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
@@ -397,6 +397,12 @@ export function IssuedEditReview({
           </Link>
         </div>
       )}
+      {returned ? (
+        <p className="text-sm font-medium text-navy" data-testid="credit-returned">
+          {fmt(returned)} of applied credit goes back to{" "}
+          {creditMemo?.customer.businessName ?? "the customer"}
+        </p>
+      ) : null}
       {credit ? (
         <div className="flex flex-col items-start text-sm text-navy" data-testid="credit-created">
           <p className="font-medium">

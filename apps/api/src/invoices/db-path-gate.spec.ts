@@ -29,6 +29,8 @@ const TX_FILES = [
   "apps/api/src/invoices/delivered-reconcile.ts",
   "apps/api/src/invoices/delivery-payment-writer.ts",
   "apps/api/src/invoices/excess-to-credit.ts", // W-1900: the cut's move runs in the caller's tx
+  "apps/api/src/invoices/own-credit.ts", // W-2591: a raise uses this invoice's own credit in the caller's tx
+  "apps/api/src/invoices/restated-money.ts", // W-2591: the money of a restated invoice, in the edit's tx
   "apps/api/src/invoices/payment-row-writer.ts", // W-1503 K2a: the one create door runs in the caller's tx
   "apps/api/src/invoices/written-off-grow.ts", // W-1797: grows the write-off in the caller's tx
   "apps/api/src/invoices/draft-order-restrictions.ts",
