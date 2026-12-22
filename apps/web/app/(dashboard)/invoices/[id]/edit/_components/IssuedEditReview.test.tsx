@@ -1,13 +1,11 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient } from "@tanstack/react-query";
+import { QueryClient, onlineManager } from "@tanstack/react-query";
 import { EXCESS_HOLD_VALUES, INVOICE_EDIT_BLOCK_REASONS } from "@routeflow/types";
 import { renderWithProviders, screen, within } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
 import { CODE_REFUSALS } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./IssuedEditReview";
-
-jest.mock("@/lib/api/refunds", () => ({ useMayRefundMoney: () => true }));
 
 const preview = (extra: Record<string, unknown> = {}) =>
   ({
@@ -190,7 +188,10 @@ let post: jest.SpyInstance;
 beforeEach(() => {
   post = jest.spyOn(apiClient, "post").mockResolvedValue(checked());
 });
-afterEach(() => post.mockRestore());
+afterEach(() => {
+  post.mockRestore();
+  onlineManager.setOnline(true);
+});
 
 describe("IssuedEditReview shelf question (W-2582)", () => {
   it("preset: Back on the shelf is chosen, first, counted, and sent", async () => {
@@ -234,7 +235,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
   });
   it("Save is off and no old total shows while checking; the typing stays", async () => {
     post.mockReturnValue(new Promise(() => {}));
-    saleShow(salePreview());
+    saleShow(salePreview(twoCuts()));
     const user = userEvent.setup();
     await user.type(screen.getByLabelText(/why are you changing this/i), "short");
     await user.click(radio(0, NOT_BACK));
@@ -243,6 +244,62 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     expect(screen.queryByText(/100\.00 →/)).toBeNull();
     expect(screen.getByLabelText(/why are you changing this/i)).toHaveValue("short");
   });
+  it("the same answer on every line is already priced: no new check", async () => {
+    saleShow(salePreview());
+    const user = userEvent.setup();
+    await user.click(radio(0, NOT_BACK));
+    expect(screen.getByText("100.00 → 80.00")).toBeInTheDocument();
+    await user.click(radio(0, BACK));
+    expect(screen.getByText("100.00 → 70.00")).toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
+  it("offline says so, with Try again and Save off", async () => {
+    onlineManager.setOnline(false);
+    saleShow(salePreview(twoCuts()));
+    await userEvent.setup().click(radio(0, NOT_BACK));
+    expect(screen.getByRole("alert")).toHaveTextContent("We couldn't check this just now.");
+    expect(saveButton()).toBeDisabled();
+  });
+  it("the answers are locked while saving", () => {
+    renderWithProviders(
+      <IssuedEditReview
+        preview={salePreview()}
+        body={BODY}
+        saving
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+      />,
+    );
+    for (const r of screen.getAllByRole("radio")) expect(r).toBeDisabled();
+  });
+  it("a month filed since the check stays filed: no Save", () => {
+    saleShow(salePreview(saleEdit(), { route: "dated_note", periodKey: "2026-03" }));
+    expect(screen.getByText(/March 2026 is a filed tax month/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
+  });
+  it("a refusal on an answer that would save in place blocks Save", () => {
+    saleShow(salePreview(saleEdit({}, { wouldRefuse: "INSUFFICIENT_STOCK" })));
+    expect(screen.getByRole("alert")).toHaveTextContent("enough stock");
+    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
+  });
+  it.each([
+    ["Stock goes out.", [{ productId: "p", pieces: -1 }], []],
+    ["Stock doesn't change.", [], []],
+    ["The pieces go back on the shelf.", [{ productId: "p", pieces: 2 }], []],
+  ])("with no cut line the stock sentence is: %s", (words, stock) => {
+    saleShow(salePreview({ shippedCuts: [], byAnswer: saleEdit({}, { stock }).byAnswer }));
+    expect(screen.getByText(words)).toBeInTheDocument();
+  });
+  it("with lines on screen only stock going out is added, never 'go back on the shelf'", () => {
+    const first = saleShow(salePreview(twoCuts()));
+    expect(screen.queryByText("The pieces go back on the shelf.")).toBeNull();
+    expect(screen.queryByText("Stock doesn't change.")).toBeNull();
+    expect(first).not.toHaveBeenCalled();
+  });
+  it("with lines on screen, stock going out is still said", () => {
+    saleShow(salePreview(saleEdit({}, { stock: [{ productId: "q", pieces: -1 }] })));
+    expect(screen.getByText("Stock goes out.")).toBeInTheDocument();
+  });
   it("an old reply doesn't win", async () => {
     let release: (v: unknown) => void = () => {};
     post.mockReturnValueOnce(new Promise((r) => (release = r)));
@@ -250,6 +307,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     saleShow(salePreview(twoCuts()));
     const user = userEvent.setup();
     await user.click(radio(0, NOT_BACK));
+    await user.click(radio(0, BACK));
     await user.click(radio(1, NOT_BACK));
     expect(await screen.findByText("100.00 → 61.00")).toBeInTheDocument();
     release(checked({ totalAfter: 99 }));
@@ -258,7 +316,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
   });
   it("a failed check says so, keeps the answer, and Try again asks again", async () => {
     post.mockRejectedValueOnce(new Error("offline"));
-    saleShow(salePreview());
+    saleShow(salePreview(twoCuts()));
     const user = userEvent.setup();
     await user.click(radio(0, NOT_BACK));
     await user.click(await screen.findByRole("button", { name: /try again/i }));
@@ -270,7 +328,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     post.mockRejectedValueOnce({
       response: { status: 409, data: { code: "INVOICE_EDIT_REFUSED", reason: "NOT_ADMIN" } },
     });
-    saleShow(salePreview());
+    saleShow(salePreview(twoCuts()));
     await userEvent.setup().click(radio(0, NOT_BACK));
     expect(await screen.findByRole("alert")).toHaveTextContent("Only an admin can change");
     expect(screen.getByRole("link", { name: "Open the invoice" })).toHaveAttribute(
@@ -296,13 +354,13 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     expect(await screen.findByText("100.00 → 75.00")).toBeInTheDocument();
     expect(post).toHaveBeenCalledWith("/invoices/inv-1/edit-preview", { items: [] });
   });
-  it("answers are kept on a second review of the same cut", async () => {
+  it("answers are kept on a second review of the same cut, not after the invoice moved", async () => {
     const queryClient = new QueryClient();
-    const view = () =>
+    const view = (expectedUpdatedAt = "t1") =>
       renderWithProviders(
         <IssuedEditReview
           preview={salePreview()}
-          body={BODY}
+          body={{ ...BODY, expectedUpdatedAt }}
           saving={false}
           onSave={jest.fn()}
           onBack={jest.fn()}
@@ -312,8 +370,11 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     const first = view();
     await userEvent.setup().click(radio(0, NOT_BACK));
     first.unmount();
-    view();
+    const again = view();
     expect(radio(0, NOT_BACK)).toBeChecked();
+    again.unmount();
+    view("t2");
+    expect(radio(0, BACK)).toBeChecked();
   });
   it("never says the invoice changes through its order", () => {
     saleShow(salePreview(saleEdit({}, { route: "through_order", retryable: false })));
@@ -337,21 +398,17 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
         creditMemo={MEMO}
       />,
     );
-  it("credit: 20.00 becomes credit for the customer, with Refund and Apply credit", () => {
+  it("credit: 20.00 becomes credit for the customer, with where to find it and no link", () => {
     credit();
     const box = screen.getByTestId("credit-created");
     expect(box).toHaveTextContent("20.00 becomes credit for acme");
-    expect(within(box).getByRole("link", { name: "Refund" })).toHaveAttribute(
-      "href",
-      "/customers/c1?tab=billing",
+    expect(box).toHaveTextContent(
+      "After you save, find it on acme's Billing tab to hand it back or use it.",
     );
-    expect(within(box).getByRole("link", { name: "Apply credit" })).toHaveAttribute(
-      "href",
-      "/customers/c1?tab=invoices",
-    );
+    expect(within(box).queryByRole("link")).toBeNull();
   });
 
-  const hold = (extra: Record<string, unknown>) =>
+  const hold = (extra: Record<string, unknown>, memo: any = MEMO) =>
     renderWithProviders(
       <IssuedEditReview
         preview={salePreview(saleEdit({}, { route: "through_order", totalAfter: null, ...extra }))}
@@ -359,7 +416,7 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
         saving={false}
         onSave={jest.fn()}
         onBack={jest.fn()}
-        creditMemo={MEMO}
+        creditMemo={memo}
       />,
     );
   const EVERY: Array<[string, Record<string, unknown>]> = [
@@ -369,21 +426,59 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
     ...INVOICE_EDIT_BLOCK_REASONS.map(
       (r) => [r, { wouldRefuse: "INVOICE_EDIT_REFUSED", reason: r }] as [string, any],
     ),
-    ...[...Object.keys(CODE_REFUSALS), "CREDIT_LIMIT_EXCEEDED", "ORDER_EDIT_EMPTIES_INVOICE"].map(
-      (c) => [c, { wouldRefuse: c }] as [string, any],
-    ),
+    ...[
+      ...Object.keys(CODE_REFUSALS),
+      "CREDIT_LIMIT_EXCEEDED",
+      "CREDIT_LIMIT_REFUSED",
+      "ORDER_EDIT_EMPTIES_INVOICE",
+    ].map((c) => [c, { wouldRefuse: c }] as [string, any]),
     ["a code nobody wrote words for", { wouldRefuse: "SOMETHING_NEW" }],
   ];
   it.each(EVERY)("every hold has a sentence and a button: %s", (_name, extra) => {
     hold(extra);
     const alert = screen.getByRole("alert");
     expect(alert.querySelector("p")!.textContent!.length).toBeGreaterThan(20);
-    expect(alert).not.toHaveTextContent("This change can't be saved.");
+    expect(alert).not.toHaveTextContent(/This change can't be saved\.|credit note/i);
     // its own door, else the review's "Back to editing" (then the primary way on)
     const own =
       within(alert).queryAllByRole("button").length + within(alert).queryAllByRole("link").length;
     if (own === 0) expect(screen.getByRole("button", { name: "Back to editing" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
+  });
+  const held = (heldBy: string) => ({ wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy });
+  const PROFIT = "Profit will still count the cost of these goods.";
+  const WEEK_ONE = `This is more than one payment can cover. Give a credit memo instead. ${PROFIT}`;
+  const WALK_IN =
+    "On the invoice, open View receipt and void the payment. Record what you kept, then make this change. If that day's till is closed, the payment can't be voided.";
+  const sentence = () => screen.getByRole("alert").querySelector("p")!.textContent;
+  it.each([
+    [
+      "ALREADY_OVERPAID",
+      `This invoice is already paid more than it costs. Give a credit memo for the difference instead. ${PROFIT}`,
+    ],
+    ["WALK_IN", WALK_IN],
+    ["CREDIT_ON_ORDER", "This sale already has credit on it."],
+  ])("%s says its own words", (heldBy, words) => {
+    hold(held(heldBy));
+    expect(sentence()).toBe(words);
+  });
+  it("the customer's own credit or an advance reads as more than one payment", () => {
+    hold(held("CREDIT_ON_ORDER"), { ...MEMO, nonCashPaid: 10 });
+    expect(sentence()).toBe(WEEK_ONE);
+  });
+  it("a walk-in is never offered a credit memo", () => {
+    hold(
+      { wouldRefuse: "LINE_ALREADY_DELIVERED" },
+      { ...MEMO, customer: { ...MEMO.customer, isWalkIn: true } },
+    );
+    expect(sentence()).toBe(WALK_IN);
+    expect(screen.queryByRole("button", { name: "Give credit memo" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open the invoice" })).toBeInTheDocument();
+  });
+  it("staff never read the buyer's credit-limit words", () => {
+    hold({ wouldRefuse: "CREDIT_LIMIT_REFUSED" });
+    expect(sentence()).toMatch(/credit limit/);
+    expect(sentence()).not.toMatch(/account manager/);
   });
   it("week one: a cut bigger than any payment offers the credit memo and names the cost", async () => {
     hold({ wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy: "WHOLE_PAYMENT" });

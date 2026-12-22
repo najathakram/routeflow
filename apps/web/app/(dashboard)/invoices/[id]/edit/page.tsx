@@ -1085,7 +1085,11 @@ export default function EditInvoicePage() {
         creditMemo={
           invoice.customer
             ? {
-                customer: { id: invoice.customer.id, businessName: invoice.customer.businessName },
+                customer: {
+                  id: invoice.customer.id,
+                  businessName: invoice.customer.businessName,
+                  isWalkIn: invoice.customer.isWalkIn,
+                },
                 invoice: {
                   id: invoice.id,
                   invoiceNumber: invoice.invoiceNumber,

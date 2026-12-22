@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Link from "next/link";
 import {
   type InvoiceEditPreview,
@@ -10,7 +10,6 @@ import {
 import { Button } from "@routeflow/ui/web";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
 import { reviewRefusal } from "@/lib/invoice-edit-refusal-copy";
-import { useMayRefundMoney } from "@/lib/api/refunds";
 import { formatMoney } from "@/lib/format";
 import type { MemoInvoice } from "../../../../credit-notes/_components/CreditMemoForm";
 import { CreditMemoForDifference, type MemoHold } from "./CreditMemoForDifference";
@@ -109,7 +108,7 @@ export function IssuedEditReview({
   onBack: () => void;
   /** W-1722: this invoice and its customer; with them a below-paid edit offers the credit memo for the difference. */
   creditMemo?: {
-    customer: { id: string; businessName: string };
+    customer: { id: string; businessName: string; isWalkIn?: boolean };
     invoice: MemoInvoice;
     /** The invoice's `updatedAt` this review was opened on, sent with the memo so a changed invoice is refused. */
     invoiceUpdatedAt?: string;
@@ -122,7 +121,7 @@ export function IssuedEditReview({
   onRerunPreview?: () => void;
 }) {
   const [reason, setReason] = useState("");
-  const mayRefund = useMayRefundMoney();
+  const statusRef = useRef<HTMLParagraphElement>(null);
   // An invoice-led sale edit: the server priced the answers; show their own figures, as given.
   const sale = serverPreview.saleEdit;
   const cuts = sale?.shippedCuts ?? [];
@@ -131,7 +130,8 @@ export function IssuedEditReview({
   const preview: InvoiceEditPreview = chosen
     ? {
         ...serverPreview,
-        route: chosen.route,
+        // A month filed since the check: the save's 409 set it, and no answer undoes it.
+        route: serverPreview.route === "dated_note" ? "dated_note" : chosen.route,
         statusAfter: chosen.statusAfter,
         totalAfter: chosen.totalAfter,
         subtotalAfter: chosen.subtotalAfter,
@@ -147,18 +147,24 @@ export function IssuedEditReview({
     failed && (failed.status ?? 500) < 500 && !ASK_AGAIN.has(failed.data?.code)
       ? (failed.data?.code ?? null)
       : null;
-  const checkFailed = retryable || (!!answers.error && !failedCode);
   const unpriced = !!sale && !chosen;
+  // No figures and no refusal once the check stops (failed, offline, empty reply) is "try again".
+  const checkFailed = !!sale && !answers.checking && !failedCode && (unpriced || retryable);
   // W-1757: what the save would refuse, from the server's own judge. A consent ask is never one (it arrives as `consent`).
   const refusedReason = serverPreview.wouldRefuse ?? null;
+  const about = {
+    paid: serverPreview.paid,
+    walkIn: creditMemo?.customer.isWalkIn,
+    nonCash: creditMemo?.nonCashPaid,
+  };
   const saleRefusal = chosen?.wouldRefuse
     ? reviewRefusal(chosen.wouldRefuse, {
+        ...about,
         reason: chosen.reason,
         heldBy: chosen.heldBy,
-        paid: serverPreview.paid,
       })
     : failedCode
-      ? reviewRefusal(failedCode, { ...failed?.data, paid: serverPreview.paid })
+      ? reviewRefusal(failedCode, { ...failed?.data, ...about })
       : null;
   const canSave =
     !unpriced &&
@@ -168,11 +174,12 @@ export function IssuedEditReview({
     !refusedReason;
   // While a second check runs or has failed, Save stays where it is, switched off.
   const showSave = canSave || (!!sale && !refusedReason && (answers.checking || checkFailed));
-  const memo = creditMemo
-    ? { customer: creditMemo.customer, invoice: creditMemo.invoice }
-    : undefined;
+  const memo =
+    creditMemo && !creditMemo.customer.isWalkIn
+      ? { customer: creditMemo.customer, invoice: creditMemo.invoice }
+      : undefined;
   const credit = canSave ? chosen?.creditCreated : undefined;
-  const creditHref = creditMemo ? `/customers/${creditMemo.customer.id}` : null;
+  const goesOut = !!chosen?.stock.some((r) => r.pieces < 0);
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
       <h2 className="text-lg font-semibold text-navy">What changes</h2>
@@ -266,6 +273,7 @@ export function IssuedEditReview({
                   name={`shelf-${c.orderItemId}`}
                   className="h-4 w-4 shrink-0"
                   checked={on}
+                  disabled={saving}
                   onChange={() => answers.pick(c.orderItemId, value)}
                 />
                 <span>
@@ -286,8 +294,8 @@ export function IssuedEditReview({
           testId="issued-edit-would-refuse"
           refusal={reviewRefusal(refusedReason, {
             ...serverPreview.refusal,
+            ...about,
             reason: undefined,
-            paid: serverPreview.paid,
           })}
           invoiceId={body.id}
           memo={memo}
@@ -301,15 +309,28 @@ export function IssuedEditReview({
           memo={memo}
         />
       )}
-      {answers.checking && (
-        <p role="status" className="text-sm text-navy">
-          Checking what changes…
+      {sale && (
+        // Kept mounted so a screen reader hears the words arrive; Try again moves focus here.
+        <p
+          ref={statusRef}
+          tabIndex={-1}
+          role="status"
+          className={answers.checking ? "text-sm text-navy" : "sr-only"}
+        >
+          {answers.checking ? "Checking what changes…" : ""}
         </p>
       )}
       {checkFailed && (
         <div role="alert" className="flex flex-col items-start gap-1">
           <p className="text-sm text-navy">We couldn&apos;t check this just now.</p>
-          <Button variant="secondary" className="min-h-[44px]" onClick={answers.retry}>
+          <Button
+            variant="secondary"
+            className="min-h-[44px]"
+            onClick={() => {
+              statusRef.current?.focus();
+              answers.retry();
+            }}
+          >
             Try again
           </Button>
         </div>
@@ -330,22 +351,11 @@ export function IssuedEditReview({
           <p className="font-medium">
             {fmt(credit)} becomes credit for {creditMemo?.customer.businessName ?? "the customer"}
           </p>
-          {creditHref && (
-            <>
-              <p className="text-xs text-navy/70">
-                After you save, you can hand it back or use it on another invoice.
-              </p>
-              <div className="flex gap-4">
-                {mayRefund && (
-                  <Link className={DOOR_LINK} href={`${creditHref}?tab=billing`} target="_blank">
-                    Refund
-                  </Link>
-                )}
-                <Link className={DOOR_LINK} href={`${creditHref}?tab=invoices`} target="_blank">
-                  Apply credit
-                </Link>
-              </div>
-            </>
+          {creditMemo && (
+            <p className="text-xs text-navy/70">
+              After you save, find it on {creditMemo.customer.businessName}&apos;s Billing tab to
+              hand it back or use it.
+            </p>
           )}
         </div>
       ) : null}
@@ -381,12 +391,13 @@ export function IssuedEditReview({
           </dd>
         </dl>
       )}
-      {canSave && chosen && (
+      {/* With cut lines on screen each one already says what goes back; only stock going out is added. */}
+      {canSave && chosen && (goesOut || cuts.length === 0) && (
         <p className="text-xs text-navy/70">
-          {chosen.stock.some((r) => r.pieces > 0)
-            ? "The pieces go back on the shelf."
-            : chosen.stock.some((r) => r.pieces < 0)
-              ? "Stock goes out."
+          {goesOut
+            ? "Stock goes out."
+            : chosen.stock.some((r) => r.pieces > 0)
+              ? "The pieces go back on the shelf."
               : "Stock doesn't change."}
         </p>
       )}
