@@ -23,6 +23,7 @@ export const RESYNC_ITEM_SELECT = {
   unitsPerBox: true,
   systemKind: true,
   description: true,
+  priceType: true, // W-2743: MANUAL on a loose row = it was copied from an order line
 } as const;
 
 type ResyncItem = NsfLineFacts & {
@@ -30,6 +31,7 @@ type ResyncItem = NsfLineFacts & {
   productId?: string | null;
   qty?: unknown;
   subtotal?: unknown;
+  priceType?: string | null;
 };
 type ResyncInvoice = { id: string; status?: string; items?: ResyncItem[] };
 
@@ -60,6 +62,9 @@ export type KeepFacts = {
  * E.g. a typed "Delivery fee", then "Delivery Fee" is ordered: that row is the line. Typed beside an already billed
  * "Delivery Fee", it is a second charge. Before delivery this covers exact names too; after delivery a row carrying a
  * line's exact name is read by `orderLineTest` as before.
+ *
+ * A MANUAL row is never a fee: the order writers store every unlisted line MANUAL and the invoice writers never give a
+ * typed row that type, so a loose one is what a removed order line left behind (void, order edit, un-void).
  */
 function feeRule(invoices: ResyncInvoice[], facts: KeepFacts, beforeDelivery: boolean) {
   const live = facts.lines.filter((l) => l.status !== "CANCELLED");
@@ -107,6 +112,7 @@ function feeRule(invoices: ResyncInvoice[], facts: KeepFacts, beforeDelivery: bo
     inv.status === InvoiceStatus.DRAFT &&
     !it.orderItemId &&
     !isNsfLine(it) &&
+    it.priceType !== "MANUAL" &&
     !standsFor.has(it) &&
     (beforeDelivery ? !it.productId : !isOrderLine(it));
   return { kept, standsFor };
@@ -279,6 +285,7 @@ export async function handFeeIds(
       subtotal: true,
       systemKind: true,
       description: true,
+      priceType: true,
     },
   });
   const lines = await db.orderItem.findMany({

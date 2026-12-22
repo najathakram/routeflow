@@ -169,6 +169,7 @@ export async function orderInvoiceReach(
           systemKind: true,
           description: true,
           qty: true,
+          priceType: true, // W-2743: the partition reads it
         },
       },
     },

@@ -986,6 +986,72 @@ describeDb(
           return w;
         };
 
+        /** The order writer adds "Setup" (a MANUAL row), then: void, order save, un-void, goods 12, deliver. */
+        it.each([
+          ["Install replaces Setup", "Install", false, "140.00"],
+          ["Install replaces Setup, typed fee", "Install", true, "155.00"],
+          ["Setup is only removed", null, false, "120.00"],
+          ["Setup is only removed, typed fee", null, true, "135.00"],
+        ])(
+          "R-4429 a removed order line never stays as a fee: %s",
+          async (_label, added, typedFee, expected) => {
+            const w = await world();
+            if (!typedFee) {
+              await prisma.invoiceItem.delete({ where: { id: w.fee.id } });
+              await restate(w);
+            }
+            await w.edit(setup);
+            await w.inTenant(() => invoices.voidInvoice(w.invs[0].id, undefined as any));
+            const setupLine = await prisma.orderItem.findFirstOrThrow({
+              where: { orderId: w.order.id, name: "Setup" },
+            });
+            await w.edit({
+              replaceAll: false,
+              items: [
+                { id: setupLine.id, action: "DELETE" },
+                ...(added ? [{ name: added, qty: 1, unitPrice: 20 }] : []),
+              ],
+            });
+            await w.inTenant(() => invoices.unvoidInvoice(w.invs[0].id));
+            await w.edit(goodsUp(w));
+            expect(await total(w)).toBe(expected);
+            expect(await names(w)).not.toContain("Setup");
+            await w.status({ status: "CONFIRMED" });
+            await w.status({ status: "DELIVERED" });
+            expect(await total(w)).toBe(expected);
+            expect(await mismatch(w)).toBeNull();
+          },
+          60_000,
+        );
+
+        /** The same full replaces as below, on rows the order writer made (MANUAL): nothing stale stays. */
+        it.each([
+          ["drops the only unlisted line", "Setup", [], "115.00"],
+          ["drops Extra and keeps Setup", "Extra", [["Setup", 10]], "125.00"],
+          [
+            "replaces Setup by the typed fee's name at 20",
+            "Setup",
+            [["Delivery fee", 20]],
+            "120.00",
+          ],
+        ] as Array<[string, string, Array<[string, number]>, string]>)(
+          "R-4429 a full replace that %s bills only what the order holds, and the fee",
+          async (_label, dropped, kept, expected) => {
+            const w = await world();
+            for (const name of [dropped, ...kept.map((k) => k[0]).filter((n) => n === "Setup")])
+              await w.edit({ replaceAll: false, items: [{ name, qty: 1, unitPrice: 10 }] });
+            await w.edit({
+              replaceAll: true,
+              items: [
+                { productId: w.main.id, qty: 10 },
+                ...kept.map(([name, unitPrice]) => ({ name, qty: 1, unitPrice })),
+              ],
+            });
+            expect((await w.money())[0]).toBe(expected);
+          },
+          60_000,
+        );
+
         it.each(["delivery fee", "Delivery Fee"])(
           "(b)/(c) a typed %j beside a billed line stays through two edits: 150.00, 170.00",
           async (typedName) => {
