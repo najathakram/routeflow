@@ -649,6 +649,20 @@ const DUPLICATE_FIELD: Record<string, string> = {
     "That barcode is already used by another product. Use a different barcode.",
 };
 
+/** W-2588: the take-back void's refusals (apps/api take-back-payments.ts) and its stale-token sentence, already product text. */
+const TAKE_BACK_SENTENCES: Record<string, string> = Object.fromEntries(
+  [
+    "A credit memo on this sale was already used, so its money cannot also come back as credit. Open the credit memo to undo its use first.",
+    "Walk-in customers cannot hold credit. Record a refund instead.",
+    "This sale was paid in cash or by check on a delivery run or at the till. Record a return instead.",
+    "A payment on this sale has not cleared. Mark it cleared, then void the sale.",
+    "This invoice was changed by someone else since you opened it. Reload to see the latest, then re-apply your changes.",
+  ].map((t) => [t, t]),
+);
+/** Carries a count and a product name, so it is matched by shape. */
+const ALREADY_CAME_BACK =
+  /^\d+(?:\.\d+)? of .+ already came back on a return, so it cannot come back to the shelf again\. Mark that line Kept, then void the sale\.$/su;
+
 /** A server sentence that is already product text, matched WHOLE against the two closed tables. */
 function sentenceForMessage(
   data: Record<string, unknown>,
@@ -656,6 +670,7 @@ function sentenceForMessage(
 ): string | null {
   const message = data.message;
   if (typeof message !== "string") return null;
+  if (only === TAKE_BACK_SENTENCES && ALREADY_CAME_BACK.test(message)) return message;
   if (only) return Object.prototype.hasOwnProperty.call(only, message) ? only[message] : null;
   if (Object.prototype.hasOwnProperty.call(KNOWN_SERVER_SENTENCES, message))
     return KNOWN_SERVER_SENTENCES[message];
@@ -676,6 +691,12 @@ function sentenceForMessage(
   if (liveBill)
     return `Supplier bill ${liveBill[1]} is linked to this purchase order. Void the bill first.`;
   return null;
+}
+
+/** W-2588: the server's own sentence for a take-back void refusal, or null (the caller falls back to fixed copy). */
+export function takeBackSentence(err: unknown): string | null {
+  const data = (err as { response?: { data?: Record<string, unknown> } } | null)?.response?.data;
+  return data ? sentenceForMessage(data, TAKE_BACK_SENTENCES) : null;
 }
 
 /**

@@ -3,14 +3,17 @@
 // IF-1S.5 PR 5b: "Void sale" on an invoice-led sale. Own file so the invoice page takes one menu item and one mount.
 // The server decides which lines shipped (409 INVOICE_VOID_SALE_ANSWER_MISSING names them) and refuses a came-back answer
 // for a delivery a driver recorded (409 LINE_ALREADY_DELIVERED); nothing is worked out here.
+// W-2588: a sale with money received sends takeBack (that money becomes the customer's credit) and the page's token.
 import * as React from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { API_ERROR_CODES, staffMay, type ShippedLineAnswerValue } from "@routeflow/types";
-import { useVoidSale, type Invoice } from "@/lib/api/invoices";
+import { invalidateInvoiceMoney, useVoidSale, type Invoice } from "@/lib/api/invoices";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { useOptionalAuth } from "@/lib/auth-context";
-import { genericToastCopy } from "@/lib/generic-toast-copy";
+import { fmt } from "@/lib/formatting";
+import { genericToastCopy, takeBackSentence } from "@/lib/generic-toast-copy";
 import { ReasonField } from "@/components/audit/ReasonField";
 
 type Err = {
@@ -23,6 +26,11 @@ const PAYMENTS_COPY =
   "This sale can't be voided while its invoice has payments. Refund or reverse them on the invoice, then void.";
 const GENERIC_COPY = "Couldn't void this sale. Try again.";
 
+type SaleInvoice = Pick<
+  Invoice,
+  "id" | "invoiceNumber" | "items" | "updatedAt" | "paidAmount" | "customer"
+>;
+
 export function VoidSaleDialog({
   open,
   invoice,
@@ -31,12 +39,15 @@ export function VoidSaleDialog({
   onVoided,
 }: {
   open: boolean;
-  invoice: Pick<Invoice, "id" | "invoiceNumber" | "items">;
+  invoice: SaleInvoice;
   invoiceFirst?: boolean;
   onClose: () => void;
   onVoided: () => void;
 }) {
   const voidSale = useVoidSale();
+  const queryClient = useQueryClient();
+  const paid = Number(invoice.paidAmount ?? 0); // the server's confirmed money received: what becomes credit
+  const takeBack = paid > 0;
   const [reason, setReason] = React.useState("");
   const [asked, setAsked] = React.useState<string[]>([]); // the shipped lines the server named
   const [answers, setAnswers] = React.useState<Record<string, ShippedLineAnswerValue>>({});
@@ -71,6 +82,7 @@ export function VoidSaleDialog({
       await voidSale.mutateAsync({
         id: invoice.id,
         ...(text ? { reason: text } : {}),
+        ...(takeBack ? { takeBack: true, expectedUpdatedAt: invoice.updatedAt } : {}),
         ...(asked.length > 0
           ? {
               shippedLines: asked.map((orderItemId) => ({
@@ -84,7 +96,25 @@ export function VoidSaleDialog({
     } catch (err) {
       const body = bodyOf(err);
       if (body?.code === API_ERROR_CODES.INVOICE_VOID_SALE_ANSWER_MISSING) {
-        setAsked(Array.isArray(body.orderItemIds) ? (body.orderItemIds as string[]) : []);
+        const ids = Array.isArray(body.orderItemIds) ? (body.orderItemIds as string[]) : [];
+        setAsked(ids);
+        if (takeBack)
+          // preset "Back on the shelf"; a line a driver recorded stays unanswered
+          setAnswers((a) => ({
+            ...Object.fromEntries(
+              ids.filter((id) => !refused.includes(id)).map((id) => [id, "CAME_BACK" as const]),
+            ),
+            ...a,
+          }));
+      } else if (body?.code === API_ERROR_CODES.INVOICE_STALE) {
+        // nothing was written: reload, and ask about the lines again against the reloaded sale
+        setAsked([]);
+        setAnswers({});
+        setRefused([]);
+        setError(takeBackSentence(err) ?? genericToastCopy(err, GENERIC_COPY));
+        invalidateInvoiceMoney(queryClient, invoice.id);
+      } else if (body?.code === API_ERROR_CODES.INVOICE_VOID_SALE_TAKE_BACK_REFUSED) {
+        setError(takeBackSentence(err) ?? genericToastCopy(err, GENERIC_COPY));
       } else if (body?.code === API_ERROR_CODES.LINE_ALREADY_DELIVERED) {
         // an older server names no lines: block Came back only on the lines this attempt answered Came back
         const ids = Array.isArray(body.orderItemIds)
@@ -98,6 +128,8 @@ export function VoidSaleDialog({
         );
         setError("A driver recorded this delivery, so it can't be taken back here. Choose Kept.");
       } else {
+        // a payment that landed on a sale this page showed as unpaid: reload, so the next try takes it back
+        if (!body?.code && statusOf(err) === 400) invalidateInvoiceMoney(queryClient, invoice.id);
         // B986: never the server's text. The payments refusal (cancelBlockers) is the one UNCODED 400; everything
         // else goes through the shared genericToastCopy (code table, key conflicts, status lines), with this
         // dialog's line for any other uncoded refusal.
@@ -146,6 +178,12 @@ export function VoidSaleDialog({
           This cancels the {invoiceFirst ? "sale" : "order"} and voids invoice{" "}
           {invoice.invoiceNumber} in one step. You can&apos;t undo this.
         </p>
+        {takeBack && !invoice.customer?.isWalkIn ? (
+          <p className="font-medium">
+            {fmt(paid)} becomes credit for {invoice.customer?.businessName ?? "the customer"}.
+          </p>
+        ) : null}
+        <p>Any stock taken for goods that never went out is put back.</p>
         {asked.length > 0 ? (
           <fieldset className="space-y-3">
             <legend className="font-semibold">Some of this sale was already delivered</legend>
@@ -170,12 +208,12 @@ export function VoidSaleDialog({
                   <input
                     type="radio"
                     name={`answer-${id}`}
-                    aria-label={`${nameOf(id)}: Came back`}
+                    aria-label={`${nameOf(id)}: ${takeBack ? "Back on the shelf" : "Came back"}`}
                     disabled={refused.includes(id)}
                     checked={answers[id] === "CAME_BACK"}
                     onChange={() => setAnswers((a) => ({ ...a, [id]: "CAME_BACK" }))}
                   />
-                  Came back to the shelf
+                  {takeBack ? "Back on the shelf" : "Came back to the shelf"}
                 </label>
               </div>
             ))}
@@ -203,8 +241,7 @@ export function VoidSaleDialog({
  * while read-only, like every write) and the dialog it opens. The page spreads `items` into its menu and renders `dialog`.
  */
 export function useVoidSaleMenu(
-  invoice:
-    Pick<Invoice, "id" | "invoiceNumber" | "items" | "voidSaleOffered" | "order"> | undefined,
+  invoice: (SaleInvoice & Pick<Invoice, "voidSaleOffered" | "order">) | undefined,
   invoiceFirst = false,
 ) {
   const [open, setOpen] = React.useState(false);
