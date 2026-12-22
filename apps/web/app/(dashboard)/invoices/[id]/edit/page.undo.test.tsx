@@ -1,6 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { cleanup, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { CreditBackButton } from "../_components/CreditBackButton";
 import EditInvoicePage from "./page";
 
 /**
@@ -15,6 +16,8 @@ const push = jest.fn();
 const post = jest.fn();
 const patch = jest.fn();
 const invalidate = jest.fn();
+let mockMayRefund = false;
+let mockAdvances: unknown[] = [];
 
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "inv-1" }),
@@ -43,7 +46,17 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: undefined }),
   useCustomer: () => ({ data: undefined, isLoading: false }),
   useCustomerPrices: () => ({ data: undefined, isLoading: false }),
+  useCustomerAdvancePayments: () => ({
+    data: mockAdvances,
+    isFetchedAfterMount: true,
+    refetch: jest.fn(),
+  }),
 }));
+jest.mock("@/lib/api/refunds", () => ({
+  useMayRefundMoney: () => mockMayRefund,
+  useRefundSheetState: () => [null, jest.fn(), jest.fn()],
+}));
+jest.mock("@/components/refunds/RefundCreditSheet", () => ({ RefundCreditSheet: () => null }));
 jest.mock("@/lib/api/products", () => ({
   useProductsByIds: () => ({ data: [] }),
   useProducts: () => ({ data: { data: [] } }),
@@ -166,6 +179,9 @@ const undo = async () => {
 beforeEach(() => {
   [updateMutate, previewMutate, toast, push, post, patch, invalidate].forEach((m) => m.mockReset());
   mockInvoice = invoice();
+  mockMayRefund = false;
+  mockAdvances = [];
+  sessionStorage.clear();
   patch.mockResolvedValue({ data: {} });
 });
 
@@ -411,6 +427,51 @@ describe("W-2604 Undo after saving a sent sale", () => {
     await press("6");
     await noUndo();
     expect(post).not.toHaveBeenCalled();
+  });
+
+  /** A save that turns $3 of the money paid on this invoice into credit. */
+  const saveMakingCredit = async () => {
+    checks(preview(44, 22, 2, [], { creditCreated: 3 }));
+    saves({
+      ...saved([{ ...line, qty: 2 }]),
+      invoicesRestated: [{ invoiceId: "inv-1", creditCreated: 3 }],
+    });
+    const page = renderWithProviders(<EditInvoicePage />);
+    const user = await press("2");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    return page;
+  };
+
+  it("with give credit back: that save offers no Undo, and its invoice page offers Give back", async () => {
+    mockMayRefund = true;
+    mockAdvances = [{ id: "adv-old", amount: 9, balance: 9, sourcePaymentId: "pay-1" }];
+    const page = await saveMakingCredit();
+    await noUndo();
+    expect(post).not.toHaveBeenCalled();
+    page.unmount();
+    mockAdvances = [
+      ...mockAdvances,
+      { id: "adv-new", amount: 3, balance: 3, sourcePaymentId: "pay-1" },
+    ];
+    renderWithProviders(
+      <CreditBackButton invoice={{ id: "inv-1", customerId: "c1", payments: [{ id: "pay-1" }] }} />,
+    );
+    expect(screen.getByRole("button", { name: "Give back $3.00" })).toBeInTheDocument();
+  });
+
+  it("with give credit back: an older Undo pressed after it carries the older stamp, and is refused", async () => {
+    await raise();
+    const older = await saveToast();
+    cleanup();
+    toast.mockClear();
+    await saveMakingCredit();
+    patch.mockRejectedValue({ response: { status: 409, data: { code: "INVOICE_STALE" } } });
+    older.action.onClick();
+    await waitFor(() =>
+      expect(lastToast().title).toBe("Couldn't undo. Open the invoice to see it as it is now."),
+    );
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(patch.mock.calls[0][1].expectedUpdatedAt).toBe(SAVED_AT);
   });
 
   it("no Undo when a line was removed", async () => {
