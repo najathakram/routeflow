@@ -24,6 +24,7 @@ import { OrdersService } from "../orders/orders.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "./invoices.service";
 import { EXCESS_HOLD_SENTENCES } from "../orders/delivered-line-copy";
+import { readLoweredAfterPayment } from "./lowered-after-payment";
 import {
   accruedCommission,
   collectionRatio,
@@ -356,6 +357,37 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
         where: { tenantId, action: "customer-credit.created", entityId: advances[0].id },
       }),
     ).toBe(1);
+  }, 60_000);
+
+  it("W-2590: the lowered-after-payment line reads what that real paid edit wrote, and its cash back", async () => {
+    const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+    await edit(w.o.id, cutDto(w.li.id, 8));
+    const [advance] = await advancesOf(w.customerId);
+    const refund = await raw.customerRefund.create({
+      data: {
+        tenantId,
+        customerId: w.customerId,
+        sourceKind: "ADVANCE",
+        advancePaymentId: advance.id,
+        amount: "15.00",
+        tender: "CASH",
+        status: "PAID",
+        reason: "acme",
+        requestedById: adminUserId,
+        requestedAt: new Date(),
+        refundedAt: new Date(),
+      } as any,
+    });
+    const got = await tenantCtx.run(tenantId, () => readLoweredAfterPayment(prisma));
+    await raw.customerRefund.delete({ where: { id: refund.id } });
+    expect(got.invoices.find((i) => i.invoiceId === w.invoiceId)).toMatchObject({
+      customerName: "Acme Retail",
+      totalBefore: 100,
+      totalAfter: 80,
+      lowered: 20,
+      paidBack: 15,
+      by: [{ byName: `a-${run}`, byUserId: adminUserId, bySupport: false }],
+    });
   }, 60_000);
 
   it("PAID 50.00 CASH + PENDING check 50.00 on 100.00, cut to 80.00: the cash row gives the 20.00; the check is untouched", async () => {

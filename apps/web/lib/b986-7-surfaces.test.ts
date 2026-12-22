@@ -35,7 +35,7 @@ describe("no raw server message on the orders + customers surfaces", () => {
     const want: Record<string, RegExp[]> = {
       "lib/order-error-text.ts": [/couldn't be marked as sent/, /email couldn't be sent/],
       [`${D}/orders/page.tsx`]: [/orders export couldn't be created/],
-      [`${D}/orders/_components/CreditNotePicker.tsx`]: [/credit note couldn't be created/],
+      [`${D}/orders/_components/CreditNotePicker.tsx`]: [/credit memo couldn't be created/],
       [`${D}/orders/_components/LicenseGuardModal.tsx`]: [
         /license couldn't be saved/,
         /override couldn't be recorded/,

@@ -7,7 +7,7 @@ import { API_ERROR_CODES } from "@routeflow/types";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import { useSendInvoice, useSendInvoiceEmail } from "@/lib/api/invoices";
 import { usePickupComplete } from "@/lib/api/counter-sale";
-import { isSendOutOfStep } from "./invoice-send-refusal";
+import { invoicePageExplainsSendError, isSendOutOfStep } from "./invoice-send-refusal";
 
 /**
  * B1659 PR-A (r2-a's BETA FAIL at 3c887ed050): a clerk-facing out-of-step refusal must be ONE message, in the surface's
@@ -87,12 +87,15 @@ describe("B1659: an out-of-step refusal is one message on send and on pickup", (
     expect(mockGlobalToast).not.toHaveBeenCalled();
   });
 
-  it("the invoice page opts both send mutations in with the shared predicate (never a bare `true`)", () => {
+  it("the invoice page opts both send mutations in with the page's shared send predicate (never a bare `true`)", () => {
     const page = fs.readFileSync(
       path.resolve(__dirname, "..", "app/(dashboard)/invoices/[id]/page.tsx"),
       "utf8",
     );
-    expect(page).toContain("useSendInvoice({ localErrorToast: isSendOutOfStep })");
-    expect(page).toContain("useSendInvoiceEmail({ localErrorToast: isSendOutOfStep })");
+    expect(page).toContain("const claimsSendError = useSendErrorClaim();");
+    expect(page).toContain("useSendInvoice({ localErrorToast: claimsSendError })");
+    expect(page).toContain("useSendInvoiceEmail({ localErrorToast: claimsSendError })");
+    expect(invoicePageExplainsSendError(OUT_OF_STEP())).toBe(true);
+    expect(invoicePageExplainsSendError(OTHER())).toBe(false);
   });
 });

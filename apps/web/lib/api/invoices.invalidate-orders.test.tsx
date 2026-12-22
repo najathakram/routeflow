@@ -84,7 +84,7 @@ const CASES: Array<[string, () => { mutateAsync: (v: any) => Promise<unknown> },
     useSetCheckStatus,
     { invoiceId: "inv-1", paymentId: "p-1", checkStatus: "CLEARED" },
   ],
-  ["apply credit note", useApplyCreditNote, { creditNoteId: "cn-1", invoiceId: "inv-1" }],
+  ["apply credit memo", useApplyCreditNote, { creditNoteId: "cn-1", invoiceId: "inv-1" }],
   [
     "apply advance",
     useApplyAdvanceToInvoice,

@@ -188,8 +188,8 @@ describe("useBuyerNotifications — credit notes (B546)", () => {
     expect(result.current.notifications[0]).toEqual(
       expect.objectContaining({
         type: "invoice",
-        title: "Credit note voided",
-        description: "Credit note CN-1 has been voided",
+        title: "Credit memo voided",
+        description: "Credit memo CN-1 has been voided",
       }),
     );
   });
