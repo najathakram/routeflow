@@ -244,6 +244,33 @@ describe("New supplier bill: only an exact scan adds a line (W-2561)", () => {
     expect(billed(dialog)).toEqual(["p1"]);
   });
 
+  it("names two families' same-named variants apart, in the choice and on the line", async () => {
+    const grape = (id: string, family: string) => ({
+      ...BAG,
+      id,
+      name: "Grape",
+      kind: "VARIANT",
+      parentProductId: `f-${id}`,
+      parent: { name: family },
+    });
+    const dialog = await scanFor("GRP", [grape("v1", "Acme Pop"), grape("v2", "Acme Soda")]);
+    expect(within(dialog).getByRole("button", { name: "Add Acme Pop - Grape" })).toBeVisible();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add Acme Soda - Grape" }));
+    expect(within(dialog).getByPlaceholderText(/Search product/)).toHaveValue("Acme Soda - Grape");
+    expect(billed(dialog)).toEqual(["v2"]);
+  });
+
+  it("Cancel puts the cursor back in the scan box for the next scan", async () => {
+    const dialog = await scanFor("BAG", [BAG]);
+    const cancel = within(within(dialog).getByRole("group", { name: "Did you mean" })).getByRole(
+      "button",
+      { name: "Cancel" },
+    );
+    cancel.focus();
+    fireEvent.click(cancel);
+    await waitFor(() => expect(within(dialog).getByPlaceholderText(/Scan barcode/)).toHaveFocus());
+  });
+
   it.each([
     ["several similar products", "ACME", PRODUCTS, []],
     [

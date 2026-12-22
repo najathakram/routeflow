@@ -1,5 +1,6 @@
 import * as React from "react";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { apiClient } from "@/lib/api-client";
 import { ProductCombobox, type ProductComboboxValue } from "./ProductCombobox";
 
 /**
@@ -23,6 +24,11 @@ jest.mock("@/components/BarcodeScannerButton", () => ({
     mockScan = onScan;
     return null;
   },
+}));
+const mockToast = jest.fn();
+jest.mock("@routeflow/ui/web", () => ({
+  ...jest.requireActual("@routeflow/ui/web"),
+  useToast: () => ({ toast: mockToast }),
 }));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn() } }));
 
@@ -123,22 +129,61 @@ describe("vendor-bills ProductCombobox keyboard + ARIA (W-758)", () => {
 });
 
 describe("vendor-bills ProductCombobox scan (W-2561)", () => {
+  const get = apiClient.get as jest.Mock;
+  /** The barcode lookup answers `hit` (404 without one); the product search answers `rows`. */
+  const answer = (hit: unknown, rows: unknown[] = []) =>
+    get.mockImplementation((url: string) => {
+      if (!url.startsWith("/products/barcode/")) return Promise.resolve({ data: { data: rows } });
+      return hit ? Promise.resolve({ data: hit }) : Promise.reject({ response: { status: 404 } });
+    });
   afterEach(() => {
     mockProducts = null;
   });
 
   it("an unknown code never picks the one similar product: it is offered in the list", async () => {
     mockProducts = [PRODUCTS[0]];
+    answer(null, mockProducts);
     const { input, onChange } = setup();
     await act(() => mockScan("MP"));
     expect(onChange).not.toHaveBeenCalled();
+    expect(mockToast).toHaveBeenCalledWith({ title: "Item not found: MP", variant: "error" });
     expect(input).toHaveValue("MP");
     expect(screen.getByRole("option", { name: /Mint Pod/ })).toBeInTheDocument();
   });
 
-  it("an exact SKU still picks its product", async () => {
+  it("an exact SKU picks its product, whatever the list was showing", async () => {
+    answer(null, PRODUCTS);
     const { onChange } = setup();
-    await act(() => mockScan("MG-1"));
+    await act(() => mockScan("mg-1"));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ productId: "p2" }));
   });
+
+  it("a family's own code picks nothing", async () => {
+    answer({ ...PRODUCTS[0], kind: "FAMILY" });
+    const { onChange } = setup();
+    await act(() => mockScan("FAM"));
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "an archived product",
+      () => answer({ ...PRODUCTS[0], isActive: false }),
+      /Mint Pod is archived/,
+    ],
+    ["a failed lookup", () => get.mockRejectedValue(new Error("offline")), /Scan lookup failed/],
+  ])(
+    "%s picks nothing, says why, and does not offer to create it",
+    async (_name, arrange, title) => {
+      arrange();
+      const { input, onChange } = setup();
+      await act(() => mockScan("X-9"));
+      expect(onChange).not.toHaveBeenCalled();
+      expect(mockToast).toHaveBeenCalledWith({
+        title: expect.stringMatching(title),
+        variant: "error",
+      });
+      expect(input).not.toHaveValue("X-9");
+    },
+  );
 });

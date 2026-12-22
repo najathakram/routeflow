@@ -64,13 +64,14 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
+import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { DuplicateBillBanner } from "./_components/DuplicateBillBanner";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
-import { sellableFlat, sellableOnly } from "@/lib/product-search-groups";
+import { sellableFlat } from "@/lib/product-search-groups";
 import {
   useExpenses,
   useExpenseCategories,
@@ -98,7 +99,6 @@ import {
 } from "@/lib/tenant-timezone";
 import { billBalance, dueThisWeek, isOverdue } from "./bill-due";
 import { apiClient } from "@/lib/api-client";
-import { archivedMessage, resolveProductByCode } from "@/lib/barcode-resolve";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import {
   SELECTABLE_PAYMENT_METHODS,
@@ -304,19 +304,11 @@ function CreateBillModal({
       if (!code.trim() && !picked) return;
       setScanMatches([]);
       let product = picked;
-      let miss = `Item not found: ${code.trim()}`;
+      let miss = "";
       if (!product) {
-        try {
-          const result = await resolveProductByCode<ProductOption>(code);
-          if (result.archived) miss = archivedMessage(result.product);
-          else if (!result.notFound) {
-            const matches = sellableOnly(result.matches ?? [result.product]);
-            if (result.ambiguous) setScanMatches(matches);
-            else product = matches[0];
-          }
-        } catch {
-          miss = "Scan lookup failed — try again";
-        }
+        const found = await resolveBillScan(code);
+        ({ product, miss } = found);
+        setScanMatches(found.matches ?? []);
       }
       if (!product) {
         toast({ title: miss, variant: "error" });
@@ -332,7 +324,11 @@ function CreateBillModal({
           ),
         );
       } else {
-        const newItem: LineItemRow = { productId: product.id, description: product.name, ...fresh };
+        const newItem: LineItemRow = {
+          productId: product.id,
+          description: displayProductName(product),
+          ...fresh,
+        };
         setLineItems((prev) => {
           // Replace a single empty item if present
           if (prev.length === 1 && !prev[0].productId && !prev[0].description) return [newItem];
@@ -669,9 +665,17 @@ function CreateBillModal({
           </div>
           {scanMatches.length > 0 && (
             <DidYouMeanPicker
-              matches={scanMatches}
-              onConfirm={(p) => handleBillScan("", p)}
-              onCancel={() => setScanMatches([])}
+              matches={scanMatches.map((p) => ({ id: p.id, name: displayProductName(p) }))}
+              onConfirm={(m) =>
+                handleBillScan(
+                  "",
+                  scanMatches.find((p) => p.id === m.id),
+                )
+              }
+              onCancel={() => {
+                setScanMatches([]);
+                scheduleScannerRefocus(scanInputRef, 50);
+              }}
             />
           )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
