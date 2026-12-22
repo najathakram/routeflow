@@ -263,7 +263,7 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
 
   it("(ix) W-2549: the delivery-lock refusal is one toast that says what to do", async () => {
     mockInvoice = draft("ap@acme.test");
-    rejectSend("SENDS_AFTER_DELIVERY");
+    rejectSend("INVOICE_SENDS_AFTER_DELIVERY");
     await clickSend();
 
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));

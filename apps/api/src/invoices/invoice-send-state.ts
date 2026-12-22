@@ -630,8 +630,9 @@ export async function assertOrderInvoiceUnlockedFor(
     order &&
     (await sendLockedByOrder({ featureConfig, tenantId: prisma.getTenantId() }, inv, order))
   ) {
-    throw new BadRequestException(
-      `This invoice mirrors order #${order.orderNumber ?? ""} and can't be sent or edited until the order is delivered. Edit the order instead — the invoice updates automatically.`,
-    );
+    throw new BadRequestException({
+      code: API_ERROR_CODES.INVOICE_SENDS_AFTER_DELIVERY,
+      message: `This invoice mirrors order #${order.orderNumber ?? ""} and can't be sent or edited until the order is delivered. Edit the order instead — the invoice updates automatically.`,
+    });
   }
 }

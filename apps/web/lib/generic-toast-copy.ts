@@ -268,6 +268,8 @@ const CODE_COPY: Record<string, string> = {
   // W-2528: shared by the invoice and estimate send, so the copy names neither.
   EMAIL_SEND_THROTTLED:
     "This was just emailed several times. Wait a few minutes, then send it again.",
+  [API_ERROR_CODES.INVOICE_SENDS_AFTER_DELIVERY]:
+    "This invoice can't be sent or edited until the order is delivered. Edit the order instead; the invoice updates automatically.",
   [API_ERROR_CODES.INVALID_LINE_SPLIT]:
     "That line split isn't valid. Check the quantities and try again.",
   [API_ERROR_CODES.SOURCE_LINE_AMBIGUOUS]:
