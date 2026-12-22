@@ -71,6 +71,7 @@ it.each<[string, Query, RegExp | null]>([
   const { container } = renderWithProviders(<FinanceDashboardPage />);
   expect(container.textContent).not.toContain("$0.00");
   if (says) expect(screen.getByRole("alert")).toHaveTextContent(says);
+  else expect(screen.queryByRole("alert")).toBeNull();
 });
 
 // jsdom has no layout: the pin is the wrapper; the phone view was checked in Chrome.

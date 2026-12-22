@@ -471,16 +471,16 @@ export default function FinanceDashboardPage() {
           <table className="w-full text-sm">
             <thead>
               <tr className="border-b border-surface-border bg-surface-raised">
-                <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
+                <th className="px-3 py-3 sm:px-5 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
                   Period
                 </th>
-                <th className="px-5 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
+                <th className="px-3 py-3 sm:px-5 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
                   Sales
                 </th>
-                <th className="px-5 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
+                <th className="px-3 py-3 sm:px-5 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
                   Receipts
                 </th>
-                <th className="px-5 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
+                <th className="px-3 py-3 sm:px-5 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
                   Due
                 </th>
               </tr>
@@ -490,16 +490,16 @@ export default function FinanceDashboardPage() {
                 const d = table?.[row.key];
                 return (
                   <tr key={row.key} className="hover:bg-surface-raised/50 transition-colors">
-                    <td className="px-5 py-3 font-medium text-navy">{row.label}</td>
-                    <td className="px-5 py-3 text-right font-mono tabular-nums text-navy">
+                    <td className="px-3 py-3 sm:px-5 font-medium text-navy">{row.label}</td>
+                    <td className="px-3 py-3 sm:px-5 text-right font-mono tabular-nums text-navy">
                       {fmt(d?.sales ?? 0)}
                     </td>
-                    <td className="px-5 py-3 text-right font-mono tabular-nums text-success">
+                    <td className="px-3 py-3 sm:px-5 text-right font-mono tabular-nums text-success">
                       {fmt(d?.receipts ?? 0)}
                     </td>
                     <td
                       className={cn(
-                        "px-5 py-3 text-right font-mono tabular-nums font-medium",
+                        "px-3 py-3 sm:px-5 text-right font-mono tabular-nums font-medium",
                         (d?.due ?? 0) > 0 ? "text-danger" : "text-navy/70",
                       )}
                     >
