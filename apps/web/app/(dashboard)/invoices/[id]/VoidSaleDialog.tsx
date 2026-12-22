@@ -6,6 +6,7 @@
 // W-2588: a sale with money received sends takeBack (that money becomes the customer's credit) and the page's token.
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { isNsfLine } from "@routeflow/pricing";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import {
   API_ERROR_CODES,
@@ -34,7 +35,15 @@ const GENERIC_COPY = "Couldn't void this sale. Try again.";
 
 type SaleInvoice = Pick<
   Invoice,
-  "id" | "invoiceNumber" | "items" | "updatedAt" | "paidAmount" | "customer"
+  | "id"
+  | "invoiceNumber"
+  | "items"
+  | "updatedAt"
+  | "paidAmount"
+  | "customer"
+  | "payments"
+  | "creditApplied"
+  | "advanceApplied"
 >;
 
 export function VoidSaleDialog({
@@ -53,7 +62,12 @@ export function VoidSaleDialog({
 }) {
   const voidSale = useVoidSale();
   const queryClient = useQueryClient();
-  const takeBack = Number(invoice.paidAmount ?? 0) > 0; // the server's confirmed money received
+  // any money row, cleared or not: the server refuses an uncleared one in words ("Mark it cleared...")
+  const takeBack = !!invoice.payments?.some(
+    (p) => p.status !== "VOID" && p.method !== "CREDIT_NOTE" && p.method !== "ADVANCE",
+  );
+  const creditUsed = Number(invoice.creditApplied ?? 0) + Number(invoice.advanceApplied ?? 0) > 0;
+  const cameBack = takeBack ? "Back on the shelf" : "Came back to the shelf";
   const [reason, setReason] = React.useState("");
   const [asked, setAsked] = React.useState<string[]>([]); // the shipped lines the server named
   const [answers, setAnswers] = React.useState<Record<string, ShippedLineAnswerValue>>({});
@@ -68,6 +82,10 @@ export function VoidSaleDialog({
     setError("");
   }, [open]);
   const sending = React.useRef(false); // a second click before the first settles is dropped
+  const delivered = React.useRef<HTMLFieldSetElement>(null);
+  React.useEffect(() => {
+    if (asked.length > 0) delivered.current?.focus();
+  }, [asked.length]);
 
   const nameOf = (orderItemId: string) =>
     invoice.items?.find((i) => i.orderItemId === orderItemId)?.description ?? "Item";
@@ -130,7 +148,12 @@ export function VoidSaleDialog({
         setError("A driver recorded this delivery, so it can't be taken back here. Choose Kept.");
       } else {
         // a payment that landed on a sale this page showed as unpaid: reload, so the next try takes it back
-        if (!body?.code && statusOf(err) === 400) invalidateInvoiceMoney(queryClient, invoice.id);
+        if (!body?.code && statusOf(err) === 400) {
+          invalidateInvoiceMoney(queryClient, invoice.id);
+          // the server names the lines again, so an old answer is never re-sent
+          setAsked([]);
+          setAnswers({});
+        }
         // B986: never the server's text. The payments refusal (cancelBlockers) is the one UNCODED 400; everything
         // else goes through the shared genericToastCopy (code table, key conflicts, status lines), with this
         // dialog's line for any other uncoded refusal.
@@ -179,16 +202,25 @@ export function VoidSaleDialog({
           This cancels the {invoiceFirst ? "sale" : "order"} and voids invoice{" "}
           {invoice.invoiceNumber} in one step. You can&apos;t undo this.
         </p>
-        {takeBack && !invoice.customer?.isWalkIn ? (
+        {Number(invoice.paidAmount ?? 0) > 0 && !invoice.customer?.isWalkIn ? (
           <p className="font-medium">What the customer paid becomes customer credit.</p>
         ) : null}
+        {creditUsed ? <p>Credit used on this sale goes back to the customer.</p> : null}
+        {invoice.items?.some((i) => isNsfLine(i)) ? (
+          <p>This also cancels the returned-check fee.</p>
+        ) : null}
         <p>Any stock taken for goods that never went out is put back.</p>
+        <p role="status" aria-live="polite" className="sr-only">
+          {asked.length > 0
+            ? "Some of this sale was already delivered. Choose what happens to each item."
+            : ""}
+        </p>
         {asked.length > 0 ? (
-          <fieldset className="space-y-3">
+          <fieldset ref={delivered} tabIndex={-1} className="space-y-3">
             <legend className="font-semibold">Some of this sale was already delivered</legend>
             <p className="text-navy/70">
-              For each item, say whether the customer kept it or it came back. If a driver recorded
-              the delivery, it can&apos;t be taken back here: choose Kept.
+              For each item, choose Kept by the customer or {cameBack}. If a driver recorded the
+              delivery, it can&apos;t be taken back here: choose Kept.
             </p>
             {asked.map((id) => (
               <div key={id} role="group" aria-label={nameOf(id)} className="space-y-1">
@@ -212,7 +244,7 @@ export function VoidSaleDialog({
                     checked={answers[id] === "CAME_BACK"}
                     onChange={() => setAnswers((a) => ({ ...a, [id]: "CAME_BACK" }))}
                   />
-                  {takeBack ? "Back on the shelf" : "Came back to the shelf"}
+                  {cameBack}
                 </label>
               </div>
             ))}
@@ -235,18 +267,29 @@ export function VoidSaleDialog({
   );
 }
 
-/** W-2588 rule 11: true where plain "Void invoice" (and a draft's Delete) is not offered. */
-export const plainVoidGone = (
+/** W-2588 rule 11: true where Void sale replaces plain "Void invoice". Never true where that would leave no way to void. */
+const plainVoidGone = (
   invoiceFirst: boolean | undefined,
-  invoice: { orderId?: string | null; order?: { status?: string | null } | null } | undefined,
-) => invoiceFirst && !!invoice?.orderId && isPostDeliveryOrderStatus(invoice.order?.status);
+  invoice:
+    | (Pick<Invoice, "voidSaleOffered" | "orderId"> & {
+        status?: string;
+        order?: { status?: string | null } | null;
+      })
+    | undefined,
+) =>
+  !!invoiceFirst &&
+  invoice?.voidSaleOffered === true &&
+  invoice.status !== "DRAFT" &&
+  !!invoice.orderId &&
+  isPostDeliveryOrderStatus(invoice.order?.status);
 
 /**
  * The page's whole share of this feature: the More-menu item (only where the server offered it: `voidSaleOffered`; disabled
  * while read-only, like every write) and the dialog it opens. The page spreads `items` into its menu and renders `dialog`.
  */
 export function useVoidSaleMenu(
-  invoice: (SaleInvoice & Pick<Invoice, "voidSaleOffered" | "order" | "orderId">) | undefined,
+  invoice:
+    (SaleInvoice & Pick<Invoice, "voidSaleOffered" | "order" | "orderId" | "status">) | undefined,
   invoiceFirst = false,
 ) {
   const [open, setOpen] = React.useState(false);

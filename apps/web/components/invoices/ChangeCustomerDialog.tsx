@@ -147,6 +147,8 @@ function refusalOf(
 export const CHANGE_CUSTOMER_SHEET_CLASS =
   "max-md:fixed max-md:inset-0 max-md:top-0 max-md:h-[100dvh] max-md:max-h-none max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:data-[state=open]:slide-in-from-left-0 max-md:data-[state=open]:slide-in-from-top-0 max-md:data-[state=closed]:slide-out-to-left-0 max-md:data-[state=closed]:slide-out-to-top-0";
 
+const USE_VOID_SALE = "Use Void sale, then make a new invoice for the right customer.";
+
 const STEP_LABEL: Record<InvoiceCustomerMoveNextStep, string> = {
   REVERT_TO_DRAFT: "Revert to draft",
   OPEN_ORDER: "Open the order",
@@ -250,6 +252,8 @@ export function ChangeCustomerDialog({
   const paidByCheck = livePaid.some((p) => p.method === "CHECK" && p.checkStatus !== "CLEARED"); // a bounce can only come from a check not yet cleared
   const oldName = invoice.customer?.businessName ?? "the old customer";
   const held = heldPayments(invoice.payments);
+  const sentenceFor = (r: Refusal) =>
+    !plainVoid && r.nextStep === "VOID_INVOICE" ? USE_VOID_SALE : r.message;
 
   const debounced = useDebounce(term, 300);
   React.useEffect(() => {
@@ -497,7 +501,7 @@ export function ChangeCustomerDialog({
               role="alert"
               className="space-y-2 rounded-lg border border-danger/40 bg-danger/5 p-3"
             >
-              <p>{refusal.message}</p>
+              <p>{sentenceFor(refusal)}</p>
               {refusal.nextStep === "OPEN_ORDER" && invoice.orderId ? (
                 <a
                   className="inline-flex items-center text-brand-600 underline"
@@ -528,6 +532,9 @@ export function ChangeCustomerDialog({
             const walkIn = invoice.orderId != null && invoice.customer?.isWalkIn === true;
             if (invoice.status === "PAID" && walkIn && held !== "none" && held !== "credit")
               return <p>{INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY.message}</p>;
+            // no plain void here means the page offers Void sale: never send them to void the invoice
+            if (!plainVoid && (invoice.status === "PARTIAL" || held === "credit"))
+              return <p>{USE_VOID_SALE}</p>;
             if (held === "uncleared" && invoice.status !== "PAID")
               return <p>{INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY.message}</p>;
             if (held === "external" && sent)
@@ -707,7 +714,7 @@ export function ChangeCustomerDialog({
               <p>
                 {refusal.nextStep === "CREDIT_MEMO" && !onGiveCredit
                   ? `The invoice stays with ${oldName}${paidBy === "OLD_CUSTOMER" ? ", who paid it" : ""}.`
-                  : refusal.message}
+                  : sentenceFor(refusal)}
               </p>
               {refusal.openInvoice ? (
                 <a

@@ -111,7 +111,9 @@ describe("ChangeCustomerDialog", () => {
     expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeEnabled();
   });
 
-  it("W-2588: where the page offers no plain void, there is no Void this invoice button", async () => {
+  const USE_VOID_SALE = "Use Void sale, then make a new invoice for the right customer.";
+
+  it("W-2588: where the page offers no plain void, a refusal says Use Void sale", async () => {
     mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
       h.onError({
         response: {
@@ -130,8 +132,33 @@ describe("ChangeCustomerDialog", () => {
     );
     await pickNew();
     fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("A payment or credit is recorded");
+    expect(screen.getByRole("alert")).toHaveTextContent(USE_VOID_SALE);
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/void it/i);
     expect(screen.queryByRole("button", { name: "Void this invoice" })).toBeNull();
+  });
+
+  it.each([
+    ["part paid", "PARTIAL", "CASH"],
+    ["part paid by credit only", "PARTIAL", "ADVANCE"],
+    ["paid by credit only", "PAID", "CREDIT_NOTE"],
+  ])("W-2588: %s with no plain void says Use Void sale", (_n, status, method) => {
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        plainVoid={false}
+        onClose={jest.fn()}
+        invoice={
+          {
+            ...invoice,
+            status,
+            payments: [{ id: "p1", amount: 5, method, status: "PAID" }],
+          } as any
+        }
+        onNextStep={jest.fn()}
+      />,
+    );
+    expect(screen.getByText(USE_VOID_SALE)).toBeInTheDocument();
+    expect(screen.queryByText(/void the invoice|void it and/i)).toBeNull();
   });
 
   it("a refusal shows its sentence and next-step button, and keeps the pick and the reason", async () => {

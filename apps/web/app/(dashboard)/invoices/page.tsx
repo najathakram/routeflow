@@ -57,8 +57,6 @@ import {
   InvoiceStatusText,
 } from "@/lib/invoice-status-display";
 import { useAuth } from "@/lib/auth-context";
-import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
-import { plainVoidGone } from "./[id]/VoidSaleDialog";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 
 /** Add calendar days to a YYYY-MM-DD date, in UTC end to end — mirrors
@@ -368,7 +366,6 @@ export default function InvoicesPage() {
   const { setTitle } = usePageTitle();
   const { user } = useAuth();
   const isCustomer = user?.role === "CUSTOMER";
-  const invoiceFirst = useInvoiceFirstBusiness({ enabled: !isCustomer }); // W-2588 rule 11
   // W-1470: the status word counts days on the TENANT's day (undefined while the zone loads: no count claimed).
   // GET /settings is staff-only: a CUSTOMER on this list never asks for the tenant day (no 403 per visit).
   const tenantDay = useTenantToday(!isCustomer);
@@ -463,7 +460,7 @@ export default function InvoicesPage() {
                 )}
               </button>
             )}
-            {!isCustomer && inv.status === "DRAFT" && !plainVoidGone(invoiceFirst, inv) && (
+            {!isCustomer && inv.status === "DRAFT" && (
               <button
                 title="Delete invoice"
                 aria-label={`Delete invoice ${inv.invoiceNumber}`}

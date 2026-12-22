@@ -156,6 +156,20 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
     },
   );
 
+  it.each([
+    ["a draft", "DRAFT", "DELIVERED", true],
+    ["a refused delivery", "SENT", "REFUSED", false],
+    ["a sale billed on two invoices", "SENT", "DELIVERED", false],
+  ])("W-2588: invoice-first, %s keeps plain Void invoice", async (_n, status, order, offered) => {
+    mockInvoiceFirst = true;
+    mockStatus = status;
+    mockOrderStatus = order;
+    mockOffered = offered;
+    renderWithProviders(<InvoiceDetailPage />);
+    await openMenu();
+    expect(await screen.findByText("Void invoice")).toBeInTheDocument();
+  });
+
   it("W-2588: a paid sale the server offers has Void sale, what the Change customer notice points at", async () => {
     mockStatus = "PAID";
     mockPaid = "107.00";

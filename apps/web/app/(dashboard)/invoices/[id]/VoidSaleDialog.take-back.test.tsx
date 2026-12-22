@@ -1,4 +1,6 @@
 import * as React from "react";
+import { QueryClient } from "@tanstack/react-query";
+import { NSF_FEE_DESCRIPTION_PREFIX, NSF_FEE_SYSTEM_KIND } from "@routeflow/pricing";
 import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
 import { useInvoice } from "@/lib/api/invoices";
@@ -16,6 +18,7 @@ const paid = {
   invoiceNumber: "INV-0014",
   updatedAt: T1,
   paidAmount: 100,
+  payments: [{ id: "p1", amount: 100, method: "CASH", status: "PAID" }],
   customer: { id: "c1", businessName: "acme" },
   items: [
     { id: "l1", orderItemId: "oi-1", description: "Apples 10kg" },
@@ -75,7 +78,7 @@ describe("VoidSaleDialog: taking back a paid sale (W-2588)", () => {
   });
 
   it("says what happens to goods that never went out", () => {
-    show({ ...paid, paidAmount: 0 });
+    show({ ...paid, paidAmount: 0, payments: [] });
     expect(
       screen.getByText("Any stock taken for goods that never went out is put back."),
     ).toBeInTheDocument();
@@ -84,7 +87,7 @@ describe("VoidSaleDialog: taking back a paid sale (W-2588)", () => {
 
   it("shows the server's sentence when an unpaid sale's plain Void sale is refused", async () => {
     post.mockRejectedValueOnce(refusal(409, { code: TAKE_BACK, message: REFUSALS[0] }));
-    show({ ...paid, paidAmount: 0 });
+    show({ ...paid, paidAmount: 0, payments: [] });
     fireEvent.click(voidBtn());
     expect(await screen.findByRole("alert")).toHaveTextContent(REFUSALS[0]);
     expect(post.mock.calls[0][1]).toEqual({ reason: "Back" });
@@ -194,14 +197,121 @@ describe("VoidSaleDialog: taking back a paid sale (W-2588)", () => {
   });
 
   it("reloads after the payments refusal (a payment landed on a sale shown as unpaid)", async () => {
-    get.mockResolvedValueOnce({ data: { ...paid, paidAmount: 0 } }).mockResolvedValue({
-      data: paid,
-    });
+    get
+      .mockResolvedValueOnce({ data: { ...paid, paidAmount: 0, payments: [] } })
+      .mockResolvedValue({
+        data: paid,
+      });
     post.mockRejectedValueOnce(refusal(400, {}));
     renderWithProviders(<Page />);
     await screen.findByText("Why are you voiding this sale?");
     typeReason();
     fireEvent.click(voidBtn());
     await screen.findByText("What the customer paid becomes customer credit.");
+  });
+});
+
+describe("VoidSaleDialog: one round from the two reads (W-2588)", () => {
+  const unpaid = { ...paid, paidAmount: 0, payments: [] as object[] };
+  const row = (method: string, status: string) => ({ id: method, amount: 100, method, status });
+  const CREDIT_BACK = "Credit used on this sale goes back to the customer.";
+  const FEE = "This also cancels the returned-check fee.";
+
+  it("sends the take-back for a check that has not cleared, without promising credit", async () => {
+    post.mockResolvedValueOnce({ data: {} });
+    show({ ...unpaid, payments: [row("CHECK", "PENDING")] });
+    expect(screen.queryByText(/becomes customer credit/)).toBeNull();
+    fireEvent.click(voidBtn());
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1]).toMatchObject({ takeBack: true, expectedUpdatedAt: T1 });
+  });
+
+  it("sends no take-back for void, credit memo and advance rows", async () => {
+    post.mockResolvedValueOnce({ data: {} });
+    show({
+      ...unpaid,
+      payments: [row("CASH", "VOID"), row("CREDIT_NOTE", "PAID"), row("ADVANCE", "PAID")],
+    });
+    fireEvent.click(voidBtn());
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1]).toEqual({ reason: "Back" });
+  });
+
+  it.each([[{ creditApplied: 20 }], [{ advanceApplied: 20 }]])(
+    "says credit used goes back: %o",
+    (used) => {
+      show({ ...unpaid, ...used });
+      expect(screen.getByText(CREDIT_BACK)).toBeInTheDocument();
+    },
+  );
+
+  it("says nothing about used credit when none was used", () => {
+    show({ ...unpaid, creditApplied: 0, advanceApplied: 0 });
+    expect(screen.queryByText(CREDIT_BACK)).toBeNull();
+  });
+
+  it.each([
+    [{ systemKind: NSF_FEE_SYSTEM_KIND, description: "Fee" }],
+    [{ systemKind: null, description: `${NSF_FEE_DESCRIPTION_PREFIX} #12` }],
+  ])("says the returned-check fee is cancelled too: %o", (fee) => {
+    show({ ...unpaid, items: [...paid.items, { id: "l3", ...fee }] });
+    expect(screen.getByText(FEE)).toBeInTheDocument();
+  });
+
+  it("says nothing about a fee when there is none", () => {
+    show(unpaid);
+    expect(screen.queryByText(FEE)).toBeNull();
+  });
+
+  it("moves focus to the delivered lines and announces them", async () => {
+    post.mockRejectedValueOnce(ANSWER_MISSING);
+    show();
+    fireEvent.click(voidBtn());
+    const group = await screen.findByRole("group", {
+      name: "Some of this sale was already delivered",
+    });
+    expect(group).toHaveFocus();
+    expect(screen.getByText(/already delivered\. Choose what happens/)).toHaveAttribute(
+      "aria-live",
+      "polite",
+    );
+  });
+
+  it("words the helper with the choice's own words", async () => {
+    post.mockRejectedValueOnce(ANSWER_MISSING);
+    show();
+    fireEvent.click(voidBtn());
+    expect(
+      await screen.findByText(/choose Kept by the customer or Back on the shelf\./),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/it came back/)).toBeNull();
+  });
+
+  it("drops the asked lines and answers after an uncoded 400", async () => {
+    post
+      .mockRejectedValueOnce(ANSWER_MISSING)
+      .mockRejectedValueOnce(refusal(400, {}))
+      .mockResolvedValueOnce({ data: {} });
+    show();
+    fireEvent.click(voidBtn());
+    await screen.findByText("Apples 10kg");
+    fireEvent.click(voidBtn());
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("radio")).toBeNull();
+    fireEvent.click(voidBtn());
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect(post.mock.calls[2][1]).not.toHaveProperty("shippedLines");
+  });
+
+  it("refreshes the customer and credit memo reads after the save", async () => {
+    const spy = jest.spyOn(QueryClient.prototype, "invalidateQueries");
+    post.mockResolvedValueOnce({ data: {} });
+    show();
+    fireEvent.click(voidBtn());
+    await waitFor(() => {
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["customers"] });
+      expect(spy).toHaveBeenCalledWith({ queryKey: ["credit-notes"] });
+    });
+    spy.mockRestore();
   });
 });
