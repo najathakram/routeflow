@@ -60,8 +60,8 @@ export function InvoiceBasisChooser({
       icon: ShoppingCart,
       title: "New invoice",
       desc: handedOverOnly
-        ? "Add products. Stock goes out when you issue it."
-        : "Add products now — delivered today, or billed before delivery.",
+        ? "Add products and charges. Stock goes out when you issue it."
+        : "Add products and charges — delivered today, or billed before delivery.",
     },
   ].filter((o) => !(invoiceFirst && o.key === "existing"));
   return (

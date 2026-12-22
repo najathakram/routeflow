@@ -6,6 +6,7 @@ import type { Customer } from "@/lib/api/customers";
 import type { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import type { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
 import type { UnknownSale } from "@routeflow/types/sale-attempt";
+import { roundMoney } from "@routeflow/pricing";
 import { buildSaleDto } from "@/lib/sale-dto";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { saleLineMovedOffSpecial, saleLineNeedsReason } from "@/lib/sale-line-pricing";
@@ -21,6 +22,8 @@ import {
 export interface LineItemState extends InvoiceUnitFields {
   discount: number;
   taxable: boolean;
+  /** W-2606: added by "Add a charge": a typed fee line with no product. */
+  charge?: boolean;
   category?: string; // product category — for the per-category margin floor
 }
 
@@ -30,15 +33,25 @@ export interface LineItemState extends InvoiceUnitFields {
  */
 const QTY_MISSING_COPY = "Enter a quantity of 1 or more, or remove this line.";
 const QTY_WHOLE_COPY = "Enter a whole number of 1 or more.";
-const PICK_PRODUCT_COPY = "Pick a product from the list, or remove this line.";
+const PICK_PRODUCT_COPY =
+  "Pick a product from the list, use “Add a charge” for a fee, or remove this line.";
+const CHARGE_COPY = "Enter a name and a price for this charge, or remove it.";
 export const SALE_BLOCKED_COPY = "Fix the marked line to create the sale.";
+/** W-2606: a marked line is a charge only while it has no product. */
+export const isCharge = (it: { charge?: boolean; productId?: string }): boolean =>
+  !!it.charge && !it.productId;
+
 export const saleLineIssue = (it: {
+  charge?: boolean;
   productId?: string;
   description?: string;
   unitPrice: number | string;
   qty: number | string;
 }): string | null => {
-  if (!it.productId) {
+  if (isCharge(it)) {
+    // asked for by the person, so an untouched charge is never silently ignored
+    if (!(it.description ?? "").trim() || !(Number(it.unitPrice) > 0)) return CHARGE_COPY;
+  } else if (!it.productId) {
     return (it.description ?? "").trim() !== "" || Number(it.unitPrice) > 0
       ? PICK_PRODUCT_COPY
       : null;
@@ -48,9 +61,20 @@ export const saleLineIssue = (it: {
   return Number.isInteger(q) ? null : QTY_WHOLE_COPY;
 };
 
-/** The lines a New sale sells: real products with a quantity (an order needs products). */
+/** The row's sentence. Without price rights there is no "Add a charge" button to point to. */
+export function saleLineMessage(
+  it: Parameters<typeof saleLineIssue>[0],
+  canAddCharge: boolean,
+): string | null {
+  const issue = saleLineIssue(it);
+  return issue === PICK_PRODUCT_COPY && !canAddCharge
+    ? "Pick a product from the list, or remove this line."
+    : issue;
+}
+
+/** The lines a New sale sells: products and charges with no issue. */
 export function soldLinesOf(lines: LineItemState[]): LineItemState[] {
-  return lines.filter((it) => it.productId && !saleLineIssue(it));
+  return lines.filter((it) => (it.productId || isCharge(it)) && !saleLineIssue(it));
 }
 
 type SaleRequest = CreateSaleDto & { paymentTermsLabel?: string };
@@ -135,20 +159,29 @@ export function useSaleSubmit({
     const backdatedTo = issueDate && issueDate !== saleToday ? issueDate : undefined;
     return buildSaleDto({
       customerId: customer?.id ?? "",
-      items: soldLinesOf(lines).map((it) => ({
-        productId: it.productId as string,
-        qty: Number(it.qty),
-        // A unit line omits unitPrice unless the operator moved it off the picked unit's price (the server
-        // prices it from the ladder; a typed price off it is a one-time DISCOUNTED / MANUAL price).
-        ...saleUnitPriceField(it),
-        ...unitPayload(it),
-        ...(saleLineMovedOffSpecial(it) && it.overrideReason?.trim()
-          ? { overrideReason: it.overrideReason.trim() }
-          : {}),
-        // Defense in depth (#1176 review): boxedUnitsPerBox() already keeps unitsPerBox out of
-        // item state for upb<=1, but a read site should never trust a single write-side guard.
-        ...((it.unitsPerBox ?? 0) > 1 ? { boxes: it.boxes ?? 0, pieces: it.pieces ?? 0 } : {}),
-      })),
+      items: soldLinesOf(lines).map((it) => {
+        // W-2606: the server's unlisted line: no stock, taxed at the regular rate.
+        if (isCharge(it))
+          return {
+            name: it.description.trim(),
+            unitPrice: roundMoney(Number(it.unitPrice)),
+            qty: Number(it.qty),
+          };
+        return {
+          productId: it.productId,
+          qty: Number(it.qty),
+          // A unit line omits unitPrice unless the operator moved it off the picked unit's price (the server
+          // prices it from the ladder; a typed price off it is a one-time DISCOUNTED / MANUAL price).
+          ...saleUnitPriceField(it),
+          ...unitPayload(it),
+          ...(saleLineMovedOffSpecial(it) && it.overrideReason?.trim()
+            ? { overrideReason: it.overrideReason.trim() }
+            : {}),
+          // Defense in depth (#1176 review): boxedUnitsPerBox() already keeps unitsPerBox out of
+          // item state for upb<=1, but a read site should never trust a single write-side guard.
+          ...((it.unitsPerBox ?? 0) > 1 ? { boxes: it.boxes ?? 0, pieces: it.pieces ?? 0 } : {}),
+        };
+      }),
       adjustment,
       referenceNumber: reference,
       subject,
@@ -180,7 +213,8 @@ export function useSaleSubmit({
 
     const errs: Record<string, string> = {};
     if (!customer) errs.customer = "Please select a customer.";
-    if (saleLines.length === 0)
+    // charges alone are a fee: an order needs a product
+    if (!saleLines.some((it) => it.productId))
       errs.items =
         "Add at least one product. (For a fee or charge with no products, go back and choose “Fee or correction”.)";
     if (Object.keys(errs).length > 0) {
