@@ -9,6 +9,7 @@ import {
   tenantTodayDay,
 } from "../common/calendar-date";
 import { FALLBACK_ZONE, tenantTimeZone } from "../common/tenant-time-zone";
+import { paidRefundsOfAdvances } from "../refunds/refund-reader";
 import { editorNamesOf } from "./invoice-revisions";
 
 const sum = (values: unknown[]) => roundMoney(values.reduce<number>((s, v) => s + Number(v), 0));
@@ -86,10 +87,11 @@ export async function readLoweredAfterPayment(
       db,
       touched.flatMap((i) => i.cuts),
     ),
-    db.customerRefund.findMany({
-      where: { advancePaymentId: { in: credits.map((c) => c.advanceId) }, status: "PAID" },
-      select: { advancePaymentId: true, amount: true },
-    }),
+    paidRefundsOfAdvances(
+      db,
+      prisma.getTenantId(),
+      credits.map((c) => c.advanceId),
+    ),
   ]);
   const invoiceOf = new Map<string, any>(invoices.map((i: any) => [i.id, i]));
 
