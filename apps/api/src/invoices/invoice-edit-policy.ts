@@ -1,5 +1,5 @@
 import { ConflictException, Logger } from "@nestjs/common";
-import { InvoiceStatus } from "@prisma/client";
+import { InvoiceStatus, type Prisma } from "@prisma/client";
 import type {
   InvoiceEditAction,
   InvoiceEditBlocked,
@@ -342,6 +342,10 @@ export function paymentCountsOf(rows: ReadonlyArray<{ status?: unknown }>): {
   return { live: live.length, confirmed: live.filter((p) => p.status === CONFIRMED_STATUS).length };
 }
 
+/** What a live credit memo and a live return are, for every read of what was already credited. */
+const LIVE_NOTE = { status: { not: "VOID" } } as const;
+const LIVE_RETURN: Prisma.ReturnWhereInput = { status: { notIn: ["REJECTED", "CANCELLED"] } };
+
 /**
  * Every read the decision needs, through `db` = the tenant-scoped client or the tenant transaction (never the base
  * client). The caller has already passed the admin check. `preloaded.payments` is the lock's own read, reused so a
@@ -371,13 +375,13 @@ export async function loadInvoiceEditInputs(
 
   const lineIds = (inv.items ?? []).map((l) => l.id);
   const creditNotes: number = await db.creditNote.count({
-    where: { invoiceId: inv.id, status: { not: "VOID" } },
+    where: { invoiceId: inv.id, ...LIVE_NOTE },
   });
   const returned: number = lineIds.length
     ? await db.returnItem.count({
         where: {
           sourceInvoiceItemId: { in: lineIds },
-          return: { status: { notIn: ["REJECTED", "CANCELLED"] } },
+          return: LIVE_RETURN,
         },
       })
     : 0;
@@ -411,6 +415,43 @@ export async function loadInvoiceEditInputs(
 }
 
 /**
+ * W-2582: what this invoice's own live credit memos add up to. A memo of an amount names the invoice. A memo by product
+ * names none: it hangs on an INLINE return whose items name this invoice's lines (or its order and no line). A sibling
+ * invoice's lines don't count. One query over the notes, so a memo both ways round counts once.
+ */
+export async function creditedOnInvoice(
+  db: any,
+  invoiceId: string,
+  orderId: string,
+  lineIds: string[],
+): Promise<number> {
+  const returns: Array<{ creditNoteId: string }> = await db.return.findMany({
+    where: {
+      ...LIVE_RETURN,
+      kind: "INLINE",
+      creditNoteId: { not: null },
+      items: {
+        some: {
+          OR: [
+            { sourceInvoiceItemId: { in: lineIds } },
+            { sourceInvoiceItemId: null, sourceOrderId: orderId },
+          ],
+        },
+      },
+    },
+    select: { creditNoteId: true },
+  });
+  const notes: Array<{ amount: unknown }> = await db.creditNote.findMany({
+    where: {
+      ...LIVE_NOTE,
+      OR: [{ invoiceId }, { id: { in: returns.map((r) => r.creditNoteId) } }],
+    },
+    select: { amount: true },
+  });
+  return roundMoney(notes.reduce((sum, n) => sum + Number(n.amount), 0));
+}
+
+/**
  * IF-2a: what live credit notes and returns already took from each line. `qty` is the credited quantity plus the
  * returned quantity (a return not REJECTED or CANCELLED); `amount` is the money credited. A return counts in pieces, so
  * it is put in the line's own unit with the headroom's `piecesPerQtyOf`; sums are kept to 3 places. A live credit note
@@ -424,14 +465,14 @@ export async function creditByLineOf(
   const notes: Array<{
     items: Array<{ invoiceItemId: string | null; qty: unknown; amount: unknown }>;
   }> = await db.creditNote.findMany({
-    where: { invoiceId, status: { not: "VOID" } },
+    where: { invoiceId, ...LIVE_NOTE },
     select: { items: { select: { invoiceItemId: true, qty: true, amount: true } } },
   });
   const returns: Array<{ sourceInvoiceItemId: string | null; qty: unknown }> = lineIds.length
     ? await db.returnItem.findMany({
         where: {
           sourceInvoiceItemId: { in: lineIds },
-          return: { status: { notIn: ["REJECTED", "CANCELLED"] } },
+          return: LIVE_RETURN,
         },
         select: { sourceInvoiceItemId: true, qty: true },
       })

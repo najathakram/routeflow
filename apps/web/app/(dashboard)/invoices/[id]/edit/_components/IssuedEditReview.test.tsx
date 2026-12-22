@@ -507,6 +507,50 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
     expect(sentence()).toMatch(/credit limit/);
     expect(sentence()).not.toMatch(/account manager/);
   });
+  it("after a memo, Back then Review names it and offers only another one, on the server's figure", () => {
+    renderWithProviders(
+      <IssuedEditReview
+        preview={salePreview(
+          saleEdit({}, { route: "through_order", totalAfter: null, ...held("CREDIT_ON_ORDER") }),
+          { creditedBefore: 40 },
+        )}
+        body={BODY}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        creditMemo={MEMO}
+      />,
+    );
+    expect(sentence()).toBe(
+      "Earlier credit memos from this invoice: $40.00. If that was for this change, you're done.",
+    );
+    expect(screen.getByRole("link", { name: "Back to the invoice" })).toHaveAttribute(
+      "href",
+      "/invoices/inv-1",
+    );
+    expect(screen.getByRole("button", { name: "Give another credit memo" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Give credit memo" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Open the invoice" })).toBeNull();
+  });
+  it("closing the credit memo form asks the server again, after either kind of memo", async () => {
+    const rerun = jest.fn();
+    renderWithProviders(
+      <IssuedEditReview
+        preview={salePreview(saleEdit({}, { route: "through_order", ...held("WHOLE_PAYMENT") }))}
+        body={BODY}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        creditMemo={MEMO}
+        onRerunPreview={rerun}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Give credit memo" }));
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    expect(rerun).toHaveBeenCalled();
+  });
   it("week one: a cut bigger than any payment offers the credit memo and names the cost", async () => {
     hold({ wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy: "WHOLE_PAYMENT" });
     expect(screen.getByRole("alert")).toHaveTextContent(

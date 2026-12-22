@@ -95,6 +95,8 @@ export type ReviewDoor = "memo" | "invoice" | "customer" | "back";
 export interface ReviewRefusal {
   sentence: string;
   door: ReviewDoor;
+  /** The sentence names the line and its memo already, so earlier memos don't reword it. */
+  named?: boolean;
 }
 
 const PROFIT = "Profit will still count the cost of these goods.";
@@ -254,6 +256,7 @@ function refusalFor(
       ? {
           sentence: `${extra.productName} already has a credit memo, so it can go up, not down. To take more back, give another credit memo.`,
           door: "memo",
+          named: true,
         }
       : {
           sentence: `${extra.productName} already has a return, so it can go up, not down. To take more back, add another return. To lower the price, give a credit memo.`,

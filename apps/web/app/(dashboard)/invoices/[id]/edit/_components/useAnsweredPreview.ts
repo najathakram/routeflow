@@ -41,7 +41,8 @@ export function useAnsweredPreview(
   const priced = preview.saleEdit?.byAnswer[all];
   const ask = !!priced?.retryable || shippedLines.some((l) => l.answer !== all);
   const query = useQuery({
-    queryKey: ["invoice-edit-answers", body, shippedLines],
+    // A memo given meanwhile changes `creditedBefore`, so a mixed set is asked again too.
+    queryKey: ["invoice-edit-answers", body, shippedLines, preview.creditedBefore],
     queryFn: async () => {
       const { id, ...dto } = body;
       const res = await apiClient.post<InvoiceEditPreview>(`/invoices/${id}/edit-preview`, {

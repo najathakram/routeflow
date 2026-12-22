@@ -295,6 +295,8 @@ export function IssuedEditReview({
           })}
           invoiceId={body.id}
           memo={memo}
+          earlier={serverPreview.creditedBefore}
+          onMemoClosed={onRerunPreview}
         />
       )}
       {saleRefusal && (
@@ -303,6 +305,8 @@ export function IssuedEditReview({
           refusal={saleRefusal}
           invoiceId={body.id}
           memo={memo}
+          earlier={serverPreview.creditedBefore}
+          onMemoClosed={onRerunPreview}
         />
       )}
       {sale && (
