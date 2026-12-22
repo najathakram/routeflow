@@ -516,7 +516,7 @@ export function useBuyerCreateOrder() {
           return r.data;
         })
         .catch((err: unknown) => {
-          // A refused second key has been used up (it landed): the next "too" is a new buy.
+          // A refused second key is finished with, unless the server was only busy: the next "too" mints a new one.
           const refusal = again ? buyerKeyRefusal(err) : null;
           if (refusal && refusal.kind !== "busy") clearBuyerSubmitKey(scope, key);
           throw err;

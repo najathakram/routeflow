@@ -311,7 +311,7 @@ export default function BuyerCartPage() {
     0,
   );
 
-  // While a send is running the box's way out is off: leaving or emptying would lose the key the answer needs.
+  // While a send is running the box's way out is off: its answer still has to be handled here, with this cart.
   const linkOffClass = createOrder.isPending ? "opacity-50" : "";
   const linkOffProps = createOrder.isPending
     ? {
@@ -417,6 +417,15 @@ export default function BuyerCartPage() {
     );
   }
 
+  const continueShopping = (
+    <Button
+      className="bg-buyer-500 hover:bg-buyer-600 focus-visible:ring-buyer-500"
+      onClick={() => router.push(`/buyer/portal/${sellerSlug}/shop`)}
+    >
+      <Store className="mr-1.5 h-4 w-4" /> Continue Shopping
+    </Button>
+  );
+
   // Ahead of the empty-cart view: the cart was just emptied.
   if (replayedOrderId) {
     return (
@@ -434,12 +443,7 @@ export default function BuyerCartPage() {
             >
               Open that order
             </Link>
-            <Button
-              className="bg-buyer-500 hover:bg-buyer-600 focus-visible:ring-buyer-500"
-              onClick={() => router.push(`/buyer/portal/${sellerSlug}/shop`)}
-            >
-              <Store className="mr-1.5 h-4 w-4" /> Continue Shopping
-            </Button>
+            {continueShopping}
           </div>
         </div>
       </div>
@@ -465,12 +469,7 @@ export default function BuyerCartPage() {
             >
               View order
             </Button>
-            <Button
-              className="bg-buyer-500 hover:bg-buyer-600 focus-visible:ring-buyer-500"
-              onClick={() => router.push(`/buyer/portal/${sellerSlug}/shop`)}
-            >
-              <Store className="mr-1.5 h-4 w-4" /> Continue Shopping
-            </Button>
+            {continueShopping}
           </div>
         </div>
       </div>
@@ -601,7 +600,7 @@ export default function BuyerCartPage() {
         {/* min-w-0: below xl the grid is one auto column, which grew to the items table's 640px min-width and made the whole page (and the refusal banner) scroll sideways at 390px. */}
         <div className="min-w-0 xl:col-span-2">
           <div className="rounded-xl border border-surface-border bg-white overflow-hidden">
-            {/* A line edit during a send can drop the order key, and the answer may still be lost. */}
+            {/* A line edit marks the order key, so the lines are locked while a send is running: its answer is not in yet. */}
             <fieldset disabled={createOrder.isPending} className="min-w-0 disabled:opacity-50">
               <div className="overflow-x-auto">
                 <table role="table" className="w-full max-md:block md:min-w-[640px]">

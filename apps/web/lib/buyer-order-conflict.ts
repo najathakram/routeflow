@@ -19,7 +19,7 @@ export const BUYER_ORDER_CONFLICT_NO_ID_COPY =
 /** W-2762: the answer was the order an earlier press had already made. */
 export const BUYER_ORDER_REPLAYED_COPY =
   "Your earlier order had already gone through. Nothing was added twice. A note or delivery choice you changed since then was not saved.";
-/** W-2762: the key's order holds another cart (changed since, or staff changed or cancelled the order). */
+/** W-2762: the key already made an order and this cart may not be it: changed since, a refused order, or emptied. */
 export const BUYER_ORDER_EDITED_COPY =
   "Your earlier order went through with what was in your cart then. Nothing more was sent.";
 export const BUYER_ORDER_CANCELLED_COPY =
