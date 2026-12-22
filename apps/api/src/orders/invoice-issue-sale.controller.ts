@@ -19,6 +19,7 @@ import { RequirePermission } from "../auth/permissions/permission.decorators";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { requireTenantContext } from "../common/require-tenant-context";
 import { assertInvoiceCurrent } from "../invoices/invoice-current";
+import { clearIssuedRunError } from "../recurring-invoices/recurring-run-issued";
 import { IssueSaleDto } from "./dto/issue-sale.dto";
 import { finalizeInvoiceFirstSale } from "./invoice-first-sale";
 import { assertInvoiceFirstSaleDoor } from "./invoice-first-sale-gate";
@@ -90,6 +91,7 @@ export class InvoiceIssueSaleController {
         throw err;
       }
     }
+    await clearIssuedRunError(db, sale.key); // W-2609: also when a second press finds the sale done
     return invoicesService.findOne(id, user);
   }
 }

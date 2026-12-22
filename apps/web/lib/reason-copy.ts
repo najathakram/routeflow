@@ -117,16 +117,17 @@ export function deliveryFixTarget(link: string): { label: string; href: string }
 const RUN_SUSPENDED = "Suspended:";
 
 /**
- * W-2573: a sale run that stopped after saving its order. The order and any invoice are kept as drafts; such a draft
- * invoice follows its order (no edit, no send), so the way to finish it is through that order.
+ * W-2573: a sale run that stopped after saving its order. The order and any invoice are kept as drafts. The draft
+ * invoice is finished from its own page (Issue invoice, W-2627), which also clears the message (W-2609). With no
+ * invoice (DRAFT_KEPT) the way is through the order.
  */
 const RUN_SALE_COPY: Record<RecurringSaleRunKey, string> = {
   RECURRING_SALE_CREDIT:
-    "This sale was saved as a draft because the customer is over their credit limit. Take a payment or raise the limit, then open the draft in Invoices, follow its order link, finish the order, then send the invoice. Don't run it again.",
+    "This sale was saved as a draft because the customer is over their credit limit. Take a payment or raise the limit, then open the draft in Invoices and issue it. Don't run it again.",
   RECURRING_SALE_RESTRICTED:
-    "This sale was saved as a draft because a product on it is restricted for this customer. Open the draft in Invoices, follow its order link, finish the order, then send the invoice. Don't run it again.",
+    "This sale was saved as a draft because a product on it is restricted for this customer. Open the draft in Invoices and issue it. Don't run it again.",
   RECURRING_SALE_FAILED:
-    "This sale was saved, but it couldn't be finished. Open the draft in Invoices, follow its order link, finish the order, then send the invoice. Don't run it again.",
+    "This sale was saved, but it couldn't be finished. Open the draft in Invoices and issue it. Don't run it again.",
   RECURRING_SALE_DRAFT_KEPT:
     "The order was saved, but its invoice wasn't made. In Orders, open this customer's draft order, publish it and finish the order. That makes the invoice; then send it. Don't run it again.",
 };
