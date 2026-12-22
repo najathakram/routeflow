@@ -41,6 +41,8 @@ export const HANDLED_CODES: readonly string[] = [
   // Row 510: a staff sale of a restricted product opens the warning dialog (useRestrictionWarningRetry), which
   // asks for a reason and resubmits; the generic toast would only say "Request failed with status code 409".
   API_ERROR_CODES.RESTRICTION_WARNING,
+  // W-2594: "Run now" on a period already billed: the recurring list says so and names the next date.
+  API_ERROR_CODES.RECURRING_PERIOD_CHANGED,
   // SA-946: a first pack on a product holding stock or cost: usePackReadingSave opens the question and re-sends.
   API_ERROR_CODES.PACK_READING_REQUIRED,
   // Credit limit: the order detail opens a guard dialog (the server's limit / exposure and a

@@ -106,14 +106,14 @@ const TIERED = { id: "prod-1", name: "Tiered Widget", pricePerUnit: "10", priceT
 async function openNewSale() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name: /new sale/i }));
+  await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
   const customerInput = screen.getByPlaceholderText(/search customers/i);
   await user.click(customerInput);
   await user.click(await screen.findByText("Acme Co"));
   return user;
 }
 const submitSale = (user: ReturnType<typeof userEvent.setup>) =>
-  user.click(screen.getByRole("button", { name: /create sale|save draft invoice/i }));
+  user.click(screen.getByRole("button", { name: /issue invoice|save draft invoice/i }));
 const sentItems = () =>
   (mockCreateSale.mock.calls[0][0] as { items: Array<Record<string, unknown>> }).items;
 

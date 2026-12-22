@@ -19,7 +19,7 @@ import { GUARDS_METADATA } from "@nestjs/common/constants";
 describe("FeatureConfigService", () => {
   let service: FeatureConfigService;
   let prisma: {
-    tenantFeatureConfig: { upsert: jest.Mock; deleteMany: jest.Mock };
+    tenantFeatureConfig: { upsert: jest.Mock; deleteMany: jest.Mock; findUnique: jest.Mock };
     tenant: { findUnique: jest.Mock };
   };
   let store: { getMode: jest.Mock; invalidate: jest.Mock };
@@ -30,7 +30,11 @@ describe("FeatureConfigService", () => {
 
   beforeEach(async () => {
     prisma = {
-      tenantFeatureConfig: { upsert: jest.fn(), deleteMany: jest.fn() },
+      tenantFeatureConfig: {
+        upsert: jest.fn(),
+        deleteMany: jest.fn(),
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
       // Fix round 1 (Opus review, item 4): set() checks the tenant exists before writing.
       tenant: {
         findUnique: jest
@@ -61,20 +65,57 @@ describe("FeatureConfigService", () => {
     service = module.get(FeatureConfigService);
   });
 
-  describe("set: invoice_edit_moves_stock (IF-1S switch)", () => {
-    it("stores 'on' and the switch reads true; an unknown mode is a 400", async () => {
-      await service.set("tenant-a", "invoice_edit_moves_stock", "on", "pilot", "admin-1");
+  describe("set: a mode row's stored value, and the invoice switch read (IF-1S)", () => {
+    it("stores 'on'; an unknown mode is a 400; the switch reads the stored 'on'", async () => {
+      await service.set("tenant-a", "mixed_packs", "on", "pilot", "admin-1");
       expect(prisma.tenantFeatureConfig.upsert).toHaveBeenCalledTimes(1);
+      await expect(
+        service.set("tenant-a", "mixed_packs", "maybe", "pilot", "admin-1"),
+      ).rejects.toBeInstanceOf(BadRequestException);
       store.getMode.mockResolvedValue({ value: "on", source: "TENANT" });
       expect(await isInvoiceLed(service, "tenant-a")).toBe(true);
-      await expect(
-        service.set("tenant-a", "invoice_edit_moves_stock", "maybe", "pilot", "admin-1"),
-      ).rejects.toBeInstanceOf(BadRequestException);
     });
 
     it("no stored row: the switch is off", async () => {
       store.getMode.mockResolvedValue(null);
       expect(await isInvoiceLed(service, "tenant-a")).toBe(false);
+    });
+  });
+
+  describe("a choice marked not ready (W-2545 R1)", () => {
+    const refused = [
+      ["catalog_varieties", "child_skus", "unset", "Product varieties"],
+      ["invoice_edit_moves_stock", "on", "off", "Invoice edits move stock"],
+    ] as const;
+
+    it.each(refused)(
+      "a new save to a refused choice is 409; the fallback and the stored value still save (%s)",
+      async (key, choice, fallback, label) => {
+        await expect(service.set("tenant-a", key, choice, "r", "admin-1")).rejects.toMatchObject({
+          status: 409,
+          response: {
+            code: "FEATURE_NOT_READY",
+            key,
+            mode: choice,
+            message: `${label} isn't ready yet, so it can't be turned on. Nothing was saved.`,
+          },
+        });
+        await expect(service.previewMode("tenant-a", key, choice)).rejects.toMatchObject({
+          status: 409,
+        });
+        expect(prisma.tenantFeatureConfig.upsert).not.toHaveBeenCalled();
+        expect(audit.log).not.toHaveBeenCalled();
+
+        await service.set("tenant-a", key, fallback, "r", "admin-1");
+        prisma.tenantFeatureConfig.findUnique.mockResolvedValue({ mode: choice });
+        await service.set("tenant-a", key, choice, "r", "admin-1");
+        expect(prisma.tenantFeatureConfig.upsert).toHaveBeenCalledTimes(2);
+      },
+    );
+
+    it("a marked row that is not refused keeps its choice (mixed_packs)", async () => {
+      await service.set("tenant-a", "mixed_packs", "on", "r", "admin-1");
+      expect(prisma.tenantFeatureConfig.upsert).toHaveBeenCalledTimes(1);
     });
   });
 

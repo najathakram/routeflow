@@ -77,7 +77,7 @@ async function openOtherCharge() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
   await user.click(
-    screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+    await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
   );
   return user;
 }
@@ -85,17 +85,17 @@ async function openOtherCharge() {
 describe("W-1870 r2: the title follows the basis, Adjustment shows its zero", () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it("the page title is New invoice on the chooser, New sale on a sale, Other charge on a charge", async () => {
+  it("the page title is New invoice on the chooser and a sale, Fee or correction on a fee", async () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
     expect(mockSetTitle).toHaveBeenLastCalledWith("New invoice");
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
-    expect(mockSetTitle).toHaveBeenLastCalledWith("New sale");
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
+    expect(mockSetTitle).toHaveBeenLastCalledWith("New invoice");
   });
 
-  it("Other charge sets the title Other charge", async () => {
+  it("the fee form sets the title Fee or correction", async () => {
     await openOtherCharge();
-    expect(mockSetTitle).toHaveBeenLastCalledWith("Other charge");
+    expect(mockSetTitle).toHaveBeenLastCalledWith("Fee or correction");
   });
 
   it("Adjustment renders 0.00 with a $ prefix", async () => {

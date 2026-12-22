@@ -10,11 +10,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { configuredTaxRateFraction } from "../common/tax-rate";
 import { unattendedPrincipal } from "../common/unattended-principal";
-import {
-  INVOICE_EDIT_MOVES_STOCK_KEY,
-  isInvoiceLed,
-  type InvoiceLedConfig,
-} from "../invoices/invoice-led";
+import { isInvoiceLed, readInvoiceLedStrict, type InvoiceLedConfig } from "../invoices/invoice-led";
 import { isNsfLine } from "../invoices/nsf-line";
 import {
   LINE_NAME_PRODUCT_SELECT,
@@ -369,21 +365,6 @@ function saleDraft(ri: any, ctx: RecurringSaleContext, key: string, ack: Restric
 }
 
 /**
- * W-2553: the run reads the switch from the database, never through `isInvoiceLed`: that read is cached and answers
- * "off" when it fails, so the run would bill on today's plain path, which takes no stock. No row or "off" is that path,
- * "on" is a sale; a failed read or any other value throws (before any write, so the caller gives the cycle back).
- */
-async function runsAsSale(prisma: PrismaService, tenantId: string): Promise<boolean> {
-  const row = await prisma.tenantFeatureConfig.findUnique({
-    where: { tenantId_featureKey: { tenantId, featureKey: INVOICE_EDIT_MOVES_STOCK_KEY } },
-    select: { mode: true },
-  });
-  if (!row || row.mode === "off") return false;
-  if (row.mode === "on") return true;
-  throw new Error(`Unknown invoice switch value "${row.mode}"`);
-}
-
-/**
  * IF-1S.R PR 3 (decision 2026-12-07, rules 1-9): the recurring run as an invoice-first SALE. Returns null when this template
  * keeps today's path (the tenant is not invoice-led, or `recurringSaleShape` says it takes no stock); nothing is written then.
  * Otherwise: draft (order + invoice, no stock), link the template, finalize (stock at the promote, delivered now, ONE email).
@@ -398,7 +379,7 @@ export async function runRecurringSale(
   run?: { actor: JwtPayload; ack?: RestrictionAck },
 ): Promise<{ invoice: any } | null> {
   const tenantId = d.prisma.getTenantId();
-  if (!tenantId || !(await runsAsSale(d.prisma, tenantId))) return null;
+  if (!tenantId || !(await readInvoiceLedStrict(d.prisma, tenantId))) return null;
   const ctx = (await loadRecurringSaleContexts(d.prisma, [ri]))(ri.customerId);
   if (!recurringSaleShape(ri, ctx)?.takesStock) return null;
   // never bill a stock-taking template without the order engine: a throw here, before any write, gives the cycle back
@@ -426,12 +407,12 @@ export async function runRecurringSale(
   try {
     invoice = await draftInvoiceFirstSale(d.orders, dto, user, internal);
     await db.invoice.update({ where: { id: invoice.id }, data: { recurringInvoiceId: ri.id } });
-    const sent = await finalizeInvoiceFirstSale(d.orders, user, key, run?.ack, {
+    await finalizeInvoiceFirstSale(d.orders, user, key, run?.ack, {
       email: true, // R5: sendEmail in place of sendSale
       oversellSource: run ? undefined : "template_cron", // Q2: billing never pauses; "Run now" stays a staff promote
     });
     await record(null);
-    return { invoice: sent ?? invoice };
+    return { invoice }; // W-2594: the invoice, never the email send's receipt: "Run now" answers with what it made
   } catch (err: any) {
     const order = await db.order.findFirst({
       where: { idempotencyKey: key },

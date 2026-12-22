@@ -1,15 +1,47 @@
 "use client";
 
 import * as React from "react";
+import { flushSync } from "react-dom";
 import { Search, Trash2 } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { type Customer } from "@/lib/api/customers";
 import { useSellableCustomers } from "@/lib/api/sellable-customers";
 import { HeldCustomerRow } from "@/components/customers/HeldCustomerRow";
-import { noCustomersText } from "@/lib/customer-search-copy";
+import { addNewCustomerLabel, noCustomersText } from "@/lib/customer-search-copy";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { useAuth } from "@/lib/auth-context";
+import { seesStaffControls } from "@/lib/default-unit-line";
+import { WriteButton } from "@/lib/read-only-gate";
+import { useNewCustomerDoor } from "../../../orders/_components/useNewCustomerDoor";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 
 // The New sale / New invoice customer search (moved out of page.tsx unchanged, W-1870 PR-0 prefactor).
+
+/** Offered to who may create a customer: the rule `HeldCustomerRow` uses for Activate. */
+function AddCustomer({
+  name,
+  onAdd,
+}: {
+  name: string;
+  onAdd: (name: string, opener: HTMLElement) => void;
+}) {
+  const { user } = useAuth();
+  const denied = useDeniedGroups();
+  if (denied.includes("CUSTOMERS") || !seesStaffControls(user?.role)) return null;
+  return (
+    <div className="px-3 pb-2">
+      <WriteButton
+        type="button"
+        variant="secondary"
+        className="h-auto min-h-[44px] w-full whitespace-normal break-words py-2"
+        title={addNewCustomerLabel(name).title}
+        onClick={(e) => onAdd(name, e.currentTarget)}
+      >
+        {addNewCustomerLabel(name).label}
+      </WriteButton>
+    </div>
+  );
+}
 
 export function CustomerSearch({
   value,
@@ -39,15 +71,37 @@ export function CustomerSearch({
   );
   const customers: Customer[] = data?.data ?? [];
 
+  const pick = (c: Customer) => {
+    onSelect(c);
+    setOpen(false);
+    setQuery("");
+  };
+
+  // W-2586: New order's own add-customer window. An invoice needs no address. No dialog surrounds this search, so a
+  // dismissed window hands focus back itself. A save picks synchronously: the window must be gone before the page's
+  // next-frame move to the first line, which gives way to anything still holding focus.
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const door = useNewCustomerDoor<Customer>(
+    (c) => flushSync(() => pick(c)),
+    false,
+    () => inputRef.current,
+  );
+  const doorOpen = React.useRef(false);
+  doorOpen.current = door.modal !== null;
+  const typed = query.trim();
+  const offerAdd =
+    scope !== "all" &&
+    typed !== "" &&
+    query === debouncedQuery &&
+    data !== undefined &&
+    !pending &&
+    !heldMatches?.exactName;
+
   // ArrowDown / ArrowUp move the highlight, Enter picks it, Escape closes (W-1870 V7; the shared hook).
   const nav = useListboxNav({
     items: customers,
     open,
-    onPick: (c) => {
-      onSelect(c);
-      setOpen(false);
-      setQuery("");
-    },
+    onPick: pick,
     onClose: () => setOpen(false),
     resetKey: query,
     idPrefix: "invoice-customer",
@@ -56,7 +110,8 @@ export function CustomerSearch({
   // Close on outside click
   React.useEffect(() => {
     function handle(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
+      // A click in the add window is not a click away: a cancel returns to the list and its button.
+      if (!doorOpen.current && ref.current && !ref.current.contains(e.target as Node)) {
         setOpen(false);
       }
     }
@@ -92,6 +147,7 @@ export function CustomerSearch({
       <div className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy/30" />
         <input
+          ref={inputRef}
           type="text"
           placeholder="Search customers…"
           data-skip-target
@@ -119,10 +175,17 @@ export function CustomerSearch({
             <HeldCustomerRow held={heldMatches} />
           ) : null}
           {customers.length === 0 ? (
-            pending ? null : heldMatches ? (
-              <HeldCustomerRow held={heldMatches} />
-            ) : (
-              <p className="px-3 py-2 text-sm text-navy/70">{noCustomersText(debouncedQuery)}</p>
+            pending ? null : (
+              <>
+                {heldMatches ? (
+                  <HeldCustomerRow held={heldMatches} />
+                ) : (
+                  <p role="status" className="px-3 py-2 text-sm text-navy/70">
+                    {noCustomersText(debouncedQuery)}
+                  </p>
+                )}
+                {offerAdd && <AddCustomer name={typed} onAdd={door.open} />}
+              </>
             )
           ) : (
             <ul id={nav.listId} role="listbox" className="max-h-48 overflow-y-auto">
@@ -138,11 +201,7 @@ export function CustomerSearch({
                       "flex w-full flex-col px-3 py-2 text-left hover:bg-surface-raised",
                       nav.highlight === i && "bg-surface-raised",
                     )}
-                    onClick={() => {
-                      onSelect(c);
-                      setOpen(false);
-                      setQuery("");
-                    }}
+                    onClick={() => pick(c)}
                   >
                     <span className="text-sm font-medium text-navy">{c.businessName}</span>
                     {c.contactName && <span className="text-xs text-navy/70">{c.contactName}</span>}
@@ -153,6 +212,7 @@ export function CustomerSearch({
           )}
         </div>
       )}
+      {door.modal}
     </div>
   );
 }

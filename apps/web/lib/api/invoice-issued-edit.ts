@@ -12,7 +12,10 @@ export function useInvoiceEditPreview(local: (err: unknown) => boolean = isIssue
   return useMutation<
     InvoiceEditPreview,
     Error,
-    { id: string } & Partial<Omit<CreateInvoiceDto, "items">> & { items: UpdateInvoiceItem[] }
+    { id: string } & Partial<Omit<CreateInvoiceDto, "items" | "dueDate">> & {
+        dueDate?: string | null;
+        items: UpdateInvoiceItem[];
+      }
   >({
     meta: { localErrorToast: local },
     mutationFn: ({ id, ...dto }) =>

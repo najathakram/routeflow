@@ -103,7 +103,7 @@ const WIDGET = { id: "prod-1", name: "Widget", pricePerUnit: "9.99" };
 const sendFailure = (data: Record<string, unknown>) => ({ response: { status: 400, data } });
 
 const submit = async (user: ReturnType<typeof userEvent.setup>) => {
-  await user.click(screen.getByRole("button", { name: /create sale & invoice/i }));
+  await user.click(screen.getByRole("button", { name: /issue invoice/i }));
 };
 const callOpts = (n: number) =>
   mockCreateSale.mock.calls[n][1] as {
@@ -116,7 +116,7 @@ const keyOf = (n: number) =>
 async function openSaleWithLine() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name: /new sale/i }));
+  await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
   capturedOnScan!("012345678905");
