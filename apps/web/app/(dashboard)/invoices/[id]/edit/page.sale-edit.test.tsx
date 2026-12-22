@@ -897,6 +897,51 @@ describe("W-2583 review round: a sent sale", () => {
     expect(screen.getByLabelText("Qty")).toBeInTheDocument();
   });
 
+  // W-2713: the pack field waits until it is left; a pack below 2 is refused, never turned into 2.
+  const lockedCase = { ...gum, qty: 4, boxes: 2, pieces: 1, unitPrice: 24 };
+
+  it("typing a two-digit pack on a locked line prices it on that pack, on leaving", async () => {
+    mockInvoice = invoice({ items: [lockedCase] });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    const pack = screen.getByPlaceholderText("Pcs / box");
+    await user.type(pack, "1");
+    expect(pack).toBeInTheDocument();
+    await user.keyboard("2");
+    expect(pack).toBeInTheDocument();
+    expect(pack).toHaveValue("12");
+    await user.tab();
+    expect(screen.queryByTestId("locked-line")).toBeNull();
+    expect(screen.getByTestId("line-amount")).toHaveTextContent("$50.00");
+    expect((await review()).items[0]).toMatchObject({ unitsPerBox: 12, boxes: 2, pieces: 1 });
+  });
+
+  it("Enter commits the pack", async () => {
+    mockInvoice = invoice({ items: [lockedCase] });
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.setup().type(screen.getByPlaceholderText("Pcs / box"), "12{Enter}");
+    expect(screen.getByTestId("line-amount")).toHaveTextContent("$50.00");
+  });
+
+  it("clicking Review straight after typing sends the pack", async () => {
+    mockInvoice = invoice({ items: [lockedCase] });
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.setup().type(screen.getByPlaceholderText("Pcs / box"), "12");
+    expect((await review()).items[0]).toMatchObject({ unitsPerBox: 12, boxes: 2, pieces: 1 });
+  });
+
+  it("a pack of 1 leaves the line locked and unpriced", async () => {
+    mockInvoice = invoice({ items: [lockedCase] });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.type(screen.getByPlaceholderText("Pcs / box"), "1");
+    await user.tab();
+    expect(screen.getByTestId("locked-line")).toBeInTheDocument();
+    const sent = (await review()).items[0];
+    expect(sent).toMatchObject({ boxes: 2, pieces: 1 });
+    expect(sent).not.toHaveProperty("unitsPerBox");
+  });
+
   it("Void sale tells the person what it does and goes to the invoice", async () => {
     mockInvoice = invoice({ paidAmount: 0, voidSaleOffered: true });
     renderWithProviders(<EditInvoicePage />);

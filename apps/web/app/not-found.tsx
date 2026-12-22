@@ -4,7 +4,7 @@ import { SiteFrame } from "@/components/site-frame/SiteFrame";
 // The 404 page wears the site frame (components/site-frame): same header and footer as every page.
 export default function NotFound() {
   return (
-    <SiteFrame>
+    <SiteFrame surface="app">
       <div className="rf-notfound">
         <p className="kick">404</p>
         <h1>We can’t find that page.</h1>

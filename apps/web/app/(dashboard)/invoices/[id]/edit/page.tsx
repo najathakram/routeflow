@@ -1044,14 +1044,14 @@ export default function EditInvoicePage() {
           preview: {
             ...review.preview,
             wouldRefuse: body.reason,
-            refusal: { reason: body.reason },
+            refusal: { reason: body.reason, creditedTotal: body.creditedTotal },
           },
         });
         return;
       }
       toast({
         title: "Can't save this change",
-        description: invoiceEditRefusalCopy(body.reason),
+        description: invoiceEditRefusalCopy(body.reason, body),
         variant: "error",
       });
       return;
@@ -1711,11 +1711,11 @@ export default function EditInvoicePage() {
                         </span>
                         <DecimalInput
                           decimals={0}
-                          min={2}
                           value={null}
                           placeholder="Pcs / box"
-                          onChange={(v) => {
-                            if (v != null && Number.isInteger(v) && v >= 2) {
+                          onChange={() => {}}
+                          onCommit={(v) => {
+                            if (Number.isInteger(v) && v >= 2) {
                               updateItem(item.key, {
                                 locked: false,
                                 unitsPerBox: v,

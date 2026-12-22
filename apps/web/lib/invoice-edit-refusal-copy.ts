@@ -5,7 +5,8 @@ import {
   type InvoiceEditBlockReason,
 } from "@routeflow/types";
 import { creditLimitSentence } from "./credit-limit-copy";
-import { CODED_COPY } from "./generic-toast-copy";
+import { creditedTotalCopy, ORDER_BELOW_CREDIT_UNCITED_COPY } from "./order-overpay";
+import { CODED_COPY, codedToastCopy } from "./generic-toast-copy";
 
 /** W-2579: a credited line only goes up; taking more back starts from the invoice. */
 const UP_ONLY = "so it can go up, not down. To take more back, give a credit memo.";
@@ -49,7 +50,16 @@ export function invoiceLockedCopy(reason: string | null | undefined): string {
 }
 
 /** The copy for a reason the server sent; an unknown future reason gets a safe sentence, never the server's message. */
-export function invoiceEditRefusalCopy(reason: string | null | undefined): string {
+export function invoiceEditRefusalCopy(
+  reason: string | null | undefined,
+  body?: { creditedTotal?: unknown; draft?: unknown },
+): string {
+  // W-2635: a refusal that carries its own figure, or is on a draft, has its own sentence
+  if (body?.creditedTotal !== undefined || body?.draft === true) {
+    const data = { ...body, code: API_ERROR_CODES.INVOICE_EDIT_REFUSED, reason };
+    const own = codedToastCopy({ response: { status: 409, data } });
+    if (own) return own;
+  }
   return (
     INVOICE_EDIT_REFUSAL_COPY[reason as InvoiceEditBlockReason] ??
     "This invoice can't be changed right now."
@@ -202,6 +212,10 @@ export function reviewRefusal(
     by?: string;
     productName?: string;
     creditNoteId?: string | null;
+    /** W-2635: a memo tied to no line refused it. */
+    uncited?: boolean;
+    /** W-2635: the total would fall below this much already credited. */
+    creditedTotal?: number;
     /** The server's figure for the whole invoice. */
     creditedBefore?: number;
   } = {},
@@ -246,6 +260,8 @@ function refusalFor(
             "Taking off the last line would leave nothing on the invoice. Void the sale instead.",
           door: "invoice",
         };
+  if (code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT && extra.uncited)
+    return { sentence: ORDER_BELOW_CREDIT_UNCITED_COPY, door: "invoice" };
   if (code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT && extra.by === "lowered") {
     if (extra.creditNoteId && extra.productName)
       return {
@@ -256,10 +272,12 @@ function refusalFor(
     // No memo line names it: a return, or a memo by product. The figure is the whole invoice's, so no line is claimed.
     return { ...CODE_REFUSALS[code], door: (extra.creditedBefore ?? 0) > 0 ? "memo" : "invoice" };
   }
+  if (code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT && extra.creditedTotal !== undefined)
+    return { sentence: creditedTotalCopy(extra.creditedTotal), door: "invoice", named: true };
   const block = code === API_ERROR_CODES.INVOICE_EDIT_REFUSED ? extra.reason : code;
   if (block && block in INVOICE_EDIT_REFUSAL_COPY)
     return {
-      sentence: invoiceEditRefusalCopy(block),
+      sentence: invoiceEditRefusalCopy(block, extra),
       door: BLOCK_DOORS[block as InvoiceEditBlockReason] ?? "invoice",
     };
   return (
