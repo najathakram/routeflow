@@ -87,8 +87,6 @@ export const INVOICE_EDIT_BLOCK_REASONS = [
   "PART_OF_ORDER",
   "ORDER_REOPENED_AFTER_PAYMENT",
   "NOT_ADMIN",
-  "PAYING_CASH",
-  "PAYING_ONLINE",
   "PENDING_PAYMENT",
   "PAID",
   "CREDIT",
@@ -193,6 +191,8 @@ export interface InvoiceEditPreview {
   balanceAfter: number | null;
   /** How far the new total falls below what was paid (0 when it does not). */
   excess: number;
+  /** W-2600: what the save would keep as customer credit on a paid invoice with no order; absent when none. */
+  creditCreated?: number;
   /** W-1884: the sum of the live (non-void) credit memos already made from this invoice; `excess` is net of it. */
   creditedBefore: number;
   /**
