@@ -450,6 +450,9 @@ export async function buildOperatorStatement(
   // false (LedgerTruncationNote on web, the mobile statement screen's line).
   const transactionsTruncated = invoicesTruncated || creditNotesTruncated || advancesTruncated;
 
+  // W-2649 (staff only): which rows the Open balance counts, read from its own rows, so the screen never calls another "owed"
+  const openIds = opts?.includeExposure ? new Set(openInvoices.map((i) => i.id)) : null;
+
   const transactions = [
     ...ledgerInvoicesWithPaid.map((i) => ({
       type: "INVOICE" as const,
@@ -459,6 +462,7 @@ export async function buildOperatorStatement(
       amount: roundMoney(Number(i.total)),
       runningBalance: -roundMoney(Number(i.total) - i.amountPaid),
       status: i.status,
+      ...(openIds ? { inOpenBalance: openIds.has(i.id) } : {}),
     })),
     ...ledgerCreditNotes.map((c) => {
       const remaining = creditNoteRemaining(c, now);
