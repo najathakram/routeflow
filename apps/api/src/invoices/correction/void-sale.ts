@@ -39,7 +39,7 @@ import { InvoicesService } from "../invoices.service";
 import { withDeliveredCounts } from "../../orders/old-delivered-count";
 import { isShippedLine } from "./invoice-line-to-order-edit";
 import { liveInvoicesOfSale, saleHasSiblings, type SaleInvoiceLink } from "./sale-invoice-links";
-import { takeBackPaymentsInTx } from "./take-back-payments";
+import { assertNoReturnCreditMemoInTx, takeBackPaymentsInTx } from "./take-back-payments";
 
 /**
  * IF-1S.5 PR 5a (decision 2026-12-01, "PR 5 - void sale"): cancel an invoice-led sale's order and void its one live
@@ -63,7 +63,7 @@ type SaleLine = {
   id: string;
   qty: unknown;
   deliveredQty: unknown;
-  productId?: string;
+  productId?: string | null;
   countFromInvoice?: true;
 };
 
@@ -178,7 +178,8 @@ export async function voidSaleAccepts(
   inv: { id: string; orderId?: string | null; status?: unknown },
 ): Promise<boolean> {
   try {
-    await assertVoidSaleAcceptable(featureConfig, tenantId, reader, inv.id, inv);
+    // W-2588: judged WITH the take-back, so Void sale shows on a paid sale (the save refuses in words what it can't take back)
+    await assertVoidSaleAcceptable(featureConfig, tenantId, reader, inv.id, inv, new Map(), true);
     return true;
   } catch (e) {
     if (!(e instanceof HttpException)) throw e;
@@ -254,8 +255,13 @@ export async function voidSale(
         if (key && deps.idempotency) {
           await deps.idempotency.acquireLock(deps.idempotency.hashFor(key, tenantId, SCOPE), tx);
           const stored = await deps.idempotency.check(key, tenantId, `${SCOPE}:${id}`, tx);
-          if (stored) return { replayed: true };
+          if (stored)
+            return {
+              replayed: true,
+              credit: (stored as { takeBackCredit?: number }).takeBackCredit,
+            };
         }
+        let credit: number | undefined;
         const now = await readSale(tx, orderId);
         if (!now.order) throw new NotFoundException("Order not found");
         const judged = judgeVoidSale(id, orderId, now.live, now.order, now.lines, answers);
@@ -270,16 +276,17 @@ export async function voidSale(
             cameBackLines.set(lineId, dto.takeBack ? Math.min(d, Number(line.qty)) : d);
           else keptLines.set(lineId, d);
         }
+        await assertNoReturnCreditMemoInTx(tx, orderId); // both paths, before the first move (nothing written yet)
         if (dto.takeBack) {
           const locked = await tx.invoice.findUnique({
             where: { id },
             select: { updatedAt: true },
           });
           assertInvoiceCurrent(locked ?? {}, dto.expectedUpdatedAt); // the DTO requires it with takeBack
-          const products = [...cameBackLines.keys()].map(
-            (k) => now.lines.find((l) => l.id === k)!.productId!,
-          );
-          await takeBackPaymentsInTx(tx, { user, tenantId, timeZone: null }, id, products); // no zone: voided below
+          const products = [...cameBackLines.keys()]
+            .map((k) => now.lines.find((l) => l.id === k)?.productId ?? null)
+            .filter((p): p is string => p != null); // a custom line has no product, so no return of it
+          credit = await takeBackPaymentsInTx(tx, { user, tenantId, timeZone: null }, id, products); // no zone: voided below
         }
         const target = { id: orderId }; // a variable, so the caller pin reads the OPTIONS literal below
         await deps.orders.cancelOrderInTx(tx, target, {
@@ -294,7 +301,13 @@ export async function voidSale(
           keepDeliveredUnits: judged.delivered, // KEPT lines keep their units; B692 stays on
         });
         if (key && deps.idempotency)
-          await deps.idempotency.saveOrThrow(key, tenantId, `${SCOPE}:${id}`, { voided: true }, tx);
+          await deps.idempotency.saveOrThrow(
+            key,
+            tenantId,
+            `${SCOPE}:${id}`,
+            { voided: true, ...(credit == null ? {} : { takeBackCredit: credit }) },
+            tx,
+          );
         // The event the counter-sale void emits, queued for after the commit (a failing emit never fails the void).
         if (deps.gateway)
           after.defer(deps.gateway).emitOrderStatusChanged(tenantId, {
@@ -304,13 +317,15 @@ export async function voidSale(
             status: OrderStatus.CANCELLED,
             previousStatus: now.order.status,
           } as any);
-        return { replayed: false };
+        return { replayed: false, credit };
       },
       { isolationLevel: "Serializable", timeout: 15_000 },
     ),
   );
   if (!outcome.replayed) after.flush();
-  return deps.invoices.findOne(id, user);
+  const invoice = await deps.invoices.findOne(id, user);
+  // W-2588: the credit the take-back made (`VoidSaleTakeBackResult`), so the screen can say it after the save.
+  return outcome.credit == null ? invoice : { ...invoice, takeBackCredit: outcome.credit };
 }
 
 /** The OrdersModule provider: Nest wires OrdersService here (InvoicesService cannot import it: no module cycle). */

@@ -246,6 +246,11 @@ export interface VoidSaleRequest {
   expectedUpdatedAt?: string;
 }
 
+/** W-2588: the void-sale answer is the invoice plus, with `takeBack`, the customer credit the save made. */
+export interface VoidSaleTakeBackResult {
+  takeBackCredit?: number;
+}
+
 /** One shipped line an invoice-led sale edit cuts or removes: a list, so a partial "some came back" is a later field. */
 export interface ShippedCut {
   orderItemId: string;
