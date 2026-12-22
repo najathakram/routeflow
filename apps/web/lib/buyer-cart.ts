@@ -265,12 +265,16 @@ export function useBuyerCart(buyerAccountId?: string, sellerSlug?: string) {
     [key],
   );
 
-  const clearCart = React.useCallback(() => {
-    const next = { items: [] };
-    if (key) writeCart(key, next);
-    setCart(next);
-    dropSubmitKey();
-  }, [key, dropSubmitKey]);
+  // `byBuyer`: the buyer emptied it. A placed order drops only the key it sent (lib/api/buyer.ts).
+  const clearCart = React.useCallback(
+    (byBuyer = false) => {
+      const next = { items: [] };
+      if (key) writeCart(key, next);
+      setCart(next);
+      if (byBuyer) dropSubmitKey();
+    },
+    [key, dropSubmitKey],
+  );
 
   const getItemQty = React.useCallback(
     (productId: string) => {

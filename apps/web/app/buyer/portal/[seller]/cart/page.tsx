@@ -26,9 +26,13 @@ import { CartQuoteSummary } from "../_components/CartQuoteSummary";
 import {
   BUYER_ORDER_CONFLICT_COPY,
   BUYER_ORDER_CONFLICT_NO_ID_COPY,
+  BUYER_ORDER_BUSY_COPY,
   BUYER_ORDER_EDITED_COPY,
+  BUYER_ORDER_NOT_SENT_COPY,
   BUYER_ORDER_REPLAYED_COPY,
-  buyerOrderConflict,
+  BUYER_ORDER_TOO_HINT,
+  buyerKeyRefusal,
+  type BuyerKeyRefusal,
 } from "@/lib/buyer-order-conflict";
 import {
   useBuyerProducts,
@@ -85,10 +89,8 @@ export default function BuyerCartPage() {
     null,
   );
   const [orderError, setOrderError] = React.useState<string | null>(null);
-  // An idempotency refusal means the order already exists: fixed copy, linked when its id is known.
-  const [conflict, setConflict] = React.useState<{ orderId?: string; edited?: boolean } | null>(
-    null,
-  );
+  // A refusal of this cart's order key (lib/buyer-order-conflict.ts): fixed copy and a way out.
+  const [conflict, setConflict] = React.useState<BuyerKeyRefusal | null>(null);
   // W-2762: the server answered with the order an earlier press had already made.
   const [replayedOrderId, setReplayedOrderId] = React.useState<string | null>(null);
 
@@ -279,11 +281,13 @@ export default function BuyerCartPage() {
     0,
   );
 
-  const handlePlaceOrder = async () => {
+  // `again`: "Order this cart too", always its own order. `fresh`: "Send order", after a key that is not ours.
+  const handlePlaceOrder = async (mode?: "again" | "fresh") => {
     // Never submit before the open-order read has succeeded: the label would be a guess.
     if (!activeReady) return;
     setOrderError(null);
-    setConflict(null);
+    // The box stays while "too" is sent: a lost answer is retried from it, with the same key.
+    if (mode !== "again") setConflict(null);
     try {
       const result = await createOrder.mutateAsync({
         items: cartOrderItems(lines),
@@ -292,7 +296,8 @@ export default function BuyerCartPage() {
         requestedDeliveryDate:
           sellerShowsRouteWording(capability) && deliveryDate ? deliveryDate : undefined,
         status: "PENDING",
-        forceNew,
+        forceNew: mode === "again" || forceNew,
+        ...(mode ? { [mode]: true } : {}),
         ...(fulfillPath ? { fulfillPath } : {}),
       });
 
@@ -302,7 +307,7 @@ export default function BuyerCartPage() {
 
       if (result?.replayed) {
         setReplayedOrderId(result.id);
-      } else if (mergeTarget) {
+      } else if (mergeTarget && mode !== "again") {
         // The server id is the truth; the client-derived merge target is only a fallback.
         router.push(`/buyer/portal/${sellerSlug}/orders/${result?.id ?? mergeTarget.id}`);
       } else {
@@ -310,10 +315,10 @@ export default function BuyerCartPage() {
       }
     } catch (err: any) {
       const data = err?.response?.data;
-      const existing = buyerOrderConflict(err);
-      if (existing) {
-        const edited = data?.code === API_ERROR_CODES.IDEMPOTENCY_KEY_CART_MISMATCH;
-        setConflict({ ...existing, edited });
+      const refusal = buyerKeyRefusal(err);
+      if (refusal) {
+        if (refusal.kind === "busy") setOrderError(BUYER_ORDER_BUSY_COPY);
+        else setConflict(refusal);
         return;
       }
       // A regulated line the buyer isn't licensed for (e.g. a stale cart item whose
@@ -374,13 +379,22 @@ export default function BuyerCartPage() {
           role="status"
           className="rounded-xl border border-surface-border bg-white p-8 text-center"
         >
-          <p className="text-sm text-navy mb-4">{BUYER_ORDER_REPLAYED_COPY}</p>
-          <Link
-            href={`/buyer/portal/${sellerSlug}/orders/${replayedOrderId}`}
-            className="inline-flex min-h-[44px] items-center font-medium text-buyer-700 underline"
-          >
-            Open that order
-          </Link>
+          <h2 className="text-xl font-bold text-navy mb-2">Order already placed</h2>
+          <p className="text-sm text-navy/70 mb-4">{BUYER_ORDER_REPLAYED_COPY}</p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <Link
+              href={`/buyer/portal/${sellerSlug}/orders/${replayedOrderId}`}
+              className="inline-flex min-h-[44px] items-center font-medium text-buyer-700 underline"
+            >
+              Open that order
+            </Link>
+            <Button
+              className="bg-buyer-500 hover:bg-buyer-600 focus-visible:ring-buyer-500"
+              onClick={() => router.push(`/buyer/portal/${sellerSlug}/shop`)}
+            >
+              <Store className="mr-1.5 h-4 w-4" /> Continue Shopping
+            </Button>
+          </div>
         </div>
       </div>
     );
@@ -769,7 +783,7 @@ export default function BuyerCartPage() {
             )}
             <Button
               className="min-h-[44px] w-full bg-buyer-500 hover:bg-buyer-600 focus-visible:ring-buyer-500"
-              onClick={handlePlaceOrder}
+              onClick={() => handlePlaceOrder()}
               loading={createOrder.isPending || (!activeReady && !activeFailed)}
               disabled={createOrder.isPending || !activeReady || !sellerAccepting}
               aria-describedby={sellerAccepting ? undefined : "seller-unavailable-line"}
@@ -782,41 +796,66 @@ export default function BuyerCartPage() {
             </Button>
           </div>
 
-          {conflict?.edited && (
+          {conflict && (
             <div role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger">
-              <p>{BUYER_ORDER_EDITED_COPY}</p>
-              <div className="flex flex-wrap items-center gap-4">
-                <Link
-                  href={`/buyer/portal/${sellerSlug}/orders${conflict.orderId ? `/${conflict.orderId}` : ""}`}
-                  className="inline-flex min-h-[44px] items-center font-medium underline"
-                >
-                  {conflict.orderId ? "Open that order" : "Check My orders"}
-                </Link>
+              {conflict.kind === "changed" && (
+                <>
+                  <p className="mb-2">{BUYER_ORDER_EDITED_COPY}</p>
+                  <Link
+                    href={`/buyer/portal/${sellerSlug}/orders${conflict.orderId ? `/${conflict.orderId}` : ""}`}
+                    className="inline-flex min-h-[44px] w-full items-center justify-center rounded-lg bg-buyer-500 px-3 text-sm font-medium text-white hover:bg-buyer-600"
+                  >
+                    {conflict.orderId ? "Open that order" : "Check My orders"}
+                  </Link>
+                </>
+              )}
+              {conflict.kind === "notSent" && <p>{BUYER_ORDER_NOT_SENT_COPY}</p>}
+              {(conflict.kind === "placed" || conflict.kind === "draft") &&
+                (conflict.orderId ? (
+                  <Link
+                    href={`/buyer/portal/${sellerSlug}/orders/${conflict.orderId}`}
+                    className="underline"
+                  >
+                    {BUYER_ORDER_CONFLICT_COPY}
+                  </Link>
+                ) : (
+                  BUYER_ORDER_CONFLICT_NO_ID_COPY
+                ))}
+              {conflict.kind === "draft" && <p>This cart was not sent.</p>}
+              {conflict.kind === "notSent" && (
                 <button
                   type="button"
-                  onClick={() => {
-                    cart.clearCart();
-                    setConflict(null);
-                  }}
+                  onClick={() => handlePlaceOrder("fresh")}
+                  disabled={createOrder.isPending || !sellerAccepting}
                   className="inline-flex min-h-[44px] items-center font-medium underline"
                 >
-                  Empty cart
+                  Send order
                 </button>
-              </div>
-            </div>
-          )}
-
-          {conflict && !conflict.edited && (
-            <div role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger">
-              {conflict.orderId ? (
-                <Link
-                  href={`/buyer/portal/${sellerSlug}/orders/${conflict.orderId}`}
-                  className="underline"
-                >
-                  {BUYER_ORDER_CONFLICT_COPY}
-                </Link>
-              ) : (
-                BUYER_ORDER_CONFLICT_NO_ID_COPY
+              )}
+              {(conflict.kind === "changed" || conflict.kind === "draft") && (
+                <>
+                  <div className="mt-2">
+                    <button
+                      type="button"
+                      onClick={() => handlePlaceOrder("again")}
+                      disabled={createOrder.isPending || !sellerAccepting}
+                      className="inline-flex min-h-[44px] items-center font-medium underline"
+                    >
+                      Order this cart too
+                    </button>
+                    <p>{BUYER_ORDER_TOO_HINT}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      cart.clearCart(true);
+                      setConflict(null);
+                    }}
+                    className="inline-flex min-h-[44px] items-center font-medium underline"
+                  >
+                    Empty cart
+                  </button>
+                </>
               )}
             </div>
           )}

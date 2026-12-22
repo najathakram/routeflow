@@ -4,7 +4,12 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { buyerApiClient } from "@/lib/buyer-api-client";
 import { getStoredActiveSeller, getStoredBuyerId } from "@/lib/buyer-auth";
-import { buyerSubmitKeyFor, buyerSubmitScope, clearBuyerSubmitKey } from "./buyer-submit-key";
+import {
+  BUYER_SUBMIT_AGAIN,
+  buyerSubmitKeyFor,
+  buyerSubmitScope,
+  clearBuyerSubmitKey,
+} from "./buyer-submit-key";
 import type { ExpiringAuthorization } from "./authorizations";
 import type { PromotionRule } from "@routeflow/pricing";
 import type {
@@ -16,7 +21,7 @@ import type {
   ReorderLinesResponse,
 } from "@routeflow/types";
 import type { ChangeRequest } from "@/lib/change-requests";
-import { buyerOrderConflict } from "@/lib/buyer-order-conflict";
+import { buyerKeyRefusal } from "@/lib/buyer-order-conflict";
 import { buyerEditOwnsToast } from "@/lib/buyer-edit-refusal-copy";
 import { isSellerUnavailableRefusal } from "@/lib/seller-unavailable";
 import {
@@ -462,9 +467,13 @@ export function useBuyerCreateOrder() {
     // The cart and shelf render their own sentence for the "order already placed" refusals and for a paused seller.
     meta: {
       localErrorToast: (err: unknown) =>
-        buyerOrderConflict(err) !== null || isSellerUnavailableRefusal(err),
+        buyerKeyRefusal(err) !== null || isSellerUnavailableRefusal(err),
     },
-    mutationFn: (data: {
+    mutationFn: ({
+      again,
+      fresh,
+      ...data
+    }: {
       items: Array<{
         productId: string;
         qty: number;
@@ -479,16 +488,28 @@ export function useBuyerCreateOrder() {
       forceNew?: boolean;
       /** order ahead: the buyer's pickup / ship choice; omitted = the server's own default */
       fulfillPath?: FulfilmentMethod;
+      /** "Order this cart too": its own key, beside the first one. Never sent to the server. */
+      again?: boolean;
+      /** The held key is someone else's: drop it before sending. Never sent to the server. */
+      fresh?: boolean;
     }) => {
       // B1094 / W-2762: one key until a save succeeds, so a retry of a lost answer applies once.
       const scope = buyerSubmitScope(getStoredBuyerId(), getStoredActiveSeller()?.tenant.id);
+      if (fresh) clearBuyerSubmitKey(scope);
+      const first = buyerSubmitKeyFor(data, scope);
+      const key = again ? buyerSubmitKeyFor(data, scope + BUYER_SUBMIT_AGAIN) : first;
       return buyerApiClient
-        .post("/buyer/orders", data, {
-          headers: { "Idempotency-Key": buyerSubmitKeyFor(data, scope) },
-        })
+        .post("/buyer/orders", data, { headers: { "Idempotency-Key": key } })
         .then((r) => {
-          clearBuyerSubmitKey(scope);
+          clearBuyerSubmitKey(scope, first);
+          clearBuyerSubmitKey(scope, key);
           return r.data;
+        })
+        .catch((err: unknown) => {
+          // A refused second key has been used up (it landed): the next "too" is a new buy.
+          const refusal = again ? buyerKeyRefusal(err) : null;
+          if (refusal && refusal.kind !== "busy") clearBuyerSubmitKey(scope, key);
+          throw err;
         });
     },
     onSuccess: () => {

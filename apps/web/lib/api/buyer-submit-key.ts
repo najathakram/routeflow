@@ -34,10 +34,15 @@ export function buyerSubmitScope(buyerId: string | null | undefined, sellerId?: 
   return `${buyerId ?? ""}|${sellerId ?? ""}`;
 }
 
+/** "Order this cart too" keeps its own key beside the first one, under this suffix. */
+export const BUYER_SUBMIT_AGAIN = "|again";
+
 export function buyerSubmitKeyFor(_payload: unknown, scope = ""): string {
   const name = PREFIX + scope;
   const held = read(name);
   if (held?.key && Date.now() - held.at < TTL_MS) return held.key;
+  // A new first key starts a new buy: a second key kept beside the old one goes with it.
+  if (!scope.endsWith(BUYER_SUBMIT_AGAIN)) drop(name + BUYER_SUBMIT_AGAIN);
   const next = { key: mintKey(), at: Date.now() };
   try {
     localStorage.setItem(name, JSON.stringify(next));
@@ -48,13 +53,27 @@ export function buyerSubmitKeyFor(_payload: unknown, scope = ""): string {
   return next.key;
 }
 
-/** That buy is over (it landed, or the buyer emptied the cart): the next one gets its own key. */
-export function clearBuyerSubmitKey(scope = ""): void {
-  unsaved.delete(PREFIX + scope);
+function drop(name: string): void {
+  unsaved.delete(name);
   try {
-    localStorage.removeItem(PREFIX + scope);
+    localStorage.removeItem(name);
   } catch {
     // storage blocked: nothing was kept there
+  }
+}
+
+/**
+ * That buy is over. With `sent`, only the key that was sent goes (another tab may hold a newer one);
+ * without it (the buyer emptied the cart) both go. The first key always takes the second with it.
+ */
+export function clearBuyerSubmitKey(scope = "", sent?: string): void {
+  const first = PREFIX + scope;
+  const again = first + BUYER_SUBMIT_AGAIN;
+  if (!sent || read(first)?.key === sent) {
+    drop(first);
+    drop(again);
+  } else if (read(again)?.key === sent) {
+    drop(again);
   }
 }
 
