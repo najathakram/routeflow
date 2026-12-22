@@ -332,6 +332,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
 
   it.each([
     ["untouched", undefined, ["2026-11-30", "2026-12-30"]],
+    ["reopened from paid", undefined, ["2026-11-30", "2026-12-30"]],
     [
       "corrected by a person",
       { issueDate: "2026-11-20", dueDate: "2026-12-20" },
@@ -339,7 +340,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     ],
   ])(
     "issue, revert, issue later, dates %s: they stay, stock moved once",
-    async (_n, fix, want) => {
+    async (name, fix, want) => {
       const t = await seed();
       const d = await t.draft();
       await t.issue(d.invoice);
@@ -353,7 +354,13 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
         where: { id: d.invoice.id },
         data: { issueDate: day("2026-11-30"), dueDate: day("2026-12-30") },
       });
-      await t.inTenant(() => h.invoicesService.revertInvoiceToDraft(d.invoice.id, t.user));
+      if (name === "reopened from paid") {
+        const where = { id: d.invoice.id };
+        await h.prisma.invoice.update({ where, data: { status: "PAID" } });
+        await t.inTenant(() => h.invoicesService.reopenInvoice(d.invoice.id, t.user));
+      } else {
+        await t.inTenant(() => h.invoicesService.revertInvoiceToDraft(d.invoice.id, t.user));
+      }
       if (fix) await t.inTenant(() => h.invoicesService.update(d.invoice.id, fix as never, t.user));
 
       const issued = await t.issue(await t.invoiceNow(d.invoice.id));

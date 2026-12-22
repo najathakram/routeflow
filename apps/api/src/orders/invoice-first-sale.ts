@@ -138,7 +138,7 @@ async function restampDrafts(
     where: { invoiceId: { in: patches.map((p) => p.id) }, entryType: "SALE" },
     select: { invoiceId: true },
   });
-  const returned: Array<{ entityId: string }> = await db.auditLog.findMany({
+  const returned: Array<{ entityId: string | null }> = await db.auditLog.findMany({
     where: {
       entityType: "invoice",
       entityId: { in: patches.map((p) => p.id) },
