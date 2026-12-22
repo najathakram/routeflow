@@ -107,8 +107,11 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
     await prisma?.$disconnect();
   });
 
-  /** A walk-in with two counter sales of the same product: A (newest) and B (older). */
-  async function seed(label: string) {
+  /** A walk-in with two counter sales of the same product: A (newest) and B (older). W-2663 passes a NAMED customer. */
+  async function seed(
+    label: string,
+    opts: { named?: boolean; priceB?: number; daysB?: number; paidB?: boolean } = {},
+  ) {
     seq += 1;
     const slug = assertTestTenant(
       `qa-sa740-${RUN}-${seq}-${label}`,
@@ -126,7 +129,7 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
         businessName: `walk-in ${label}`,
         contactName: `walk-in ${label}`,
         tenantId,
-        isWalkIn: true,
+        isWalkIn: !opts.named,
       } as any,
     });
     const product = await prisma.product.create({
@@ -138,18 +141,20 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
         currentStock: 0,
       } as any,
     });
-    const sale = async (tag: "A" | "B", daysAgo: number) => {
-      const issueDate = new Date(Date.now() - daysAgo * 86_400_000);
+    // one clock reading, so two sales "on the same day" tie exactly on issueDate
+    const now = Date.now();
+    const sale = async (tag: "A" | "B", daysAgo: number, price = 10, paid = true) => {
+      const issueDate = new Date(now - daysAgo * 86_400_000);
       const order = await prisma.order.create({
         data: {
           tenantId,
           customerId: customer.id,
           orderNumber: `ORD-SA740-${RUN}-${seq}-${tag}`,
-          subtotal: 100,
+          subtotal: price * 10,
           tax: 0,
-          total: 100,
+          total: price * 10,
           status: "DELIVERED",
-          counterSale: true,
+          counterSale: !opts.named,
         } as any,
       });
       await prisma.orderItem.create({
@@ -159,8 +164,8 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
           productId: product.id,
           name: product.name,
           qty: 10,
-          unitPrice: 10,
-          subtotal: 100,
+          unitPrice: price,
+          subtotal: price * 10,
         } as any,
       });
       const invoice = await prisma.invoice.create({
@@ -169,10 +174,10 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
           customerId: customer.id,
           orderId: order.id,
           invoiceNumber: `INV-SA740-${RUN}-${seq}-${tag}`,
-          status: "PAID",
-          subtotal: 100,
+          status: paid ? "PAID" : "SENT",
+          subtotal: price * 10,
           taxAmount: 0,
-          total: 100,
+          total: price * 10,
           issueDate,
         } as any,
       });
@@ -183,23 +188,24 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
           productId: product.id,
           description: "Widget",
           qty: 10,
-          unitPrice: 10,
-          subtotal: 100,
+          unitPrice: price,
+          subtotal: price * 10,
         },
       });
-      await prisma.invoicePayment.create({
-        data: {
-          tenantId,
-          invoiceId: invoice.id,
-          amount: 100,
-          method: "CASH",
-          status: "PAID",
-        } as any,
-      });
+      if (paid)
+        await prisma.invoicePayment.create({
+          data: {
+            tenantId,
+            invoiceId: invoice.id,
+            amount: price * 10,
+            method: "CASH",
+            status: "PAID",
+          } as any,
+        });
       return order.id;
     };
     const orderA = await sale("A", 0);
-    const orderB = await sale("B", 3);
+    const orderB = await sale("B", opts.daysB ?? 3, opts.priceB, opts.paidB);
     return {
       tenantId,
       userId: user.id,
@@ -226,7 +232,12 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
   const capture = (
     s: Seed,
     pieces: number,
-    over: { orderId: string; sourceOrderId?: string; resolution?: "STORE_CREDIT" | "REFUND" },
+    over: {
+      orderId: string;
+      sourceOrderId?: string;
+      preferOrderId?: string;
+      resolution?: "STORE_CREDIT" | "REFUND";
+    },
   ) =>
     inTenant(s, () =>
       inline.capture(
@@ -236,6 +247,7 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
           items: [{ productId: s.productId, qty: pieces, boxes: 0, pieces }],
           returnKey: `sa740-${RUN}-${++keySeq}`,
           ...(over.sourceOrderId ? { sourceOrderId: over.sourceOrderId } : {}),
+          ...(over.preferOrderId ? { preferOrderId: over.preferOrderId } : {}),
           resolution: over.resolution ?? "REFUND", // W-913: a walk-in return is a refund at the till; these cases test the source sale, not the resolution
         },
         staff(s),
@@ -340,5 +352,83 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
       }
     }
     expect(results.filter((r) => r.status === "fulfilled").length).toBeGreaterThanOrEqual(1);
+  }, 60_000);
+
+  // W-2663: a return started on an order's page takes that order's goods first. A preference, never a pin: a named
+  // customer, sale A today at $10, sale B three days older at $8 (10 pieces each), the return recorded on B.
+  const named = (label: string, extra: Parameters<typeof seed>[1] = {}) =>
+    seed(label, { named: true, priceB: 8, ...extra });
+  const taken = async (returnId: string) =>
+    (await items(returnId))
+      .map((i) => [i.sourceOrderId, Number(i.qty), Number(i.subtotal)])
+      .sort((a, b) => Number(b[1]) - Number(a[1]));
+
+  it("W-2663 1. the older sale named: its goods, its price, and the quote says the same as the capture", async () => {
+    const s = await named("prefer-older");
+    const quote = await inTenant(s, () =>
+      inline.quoteService.quote(
+        {
+          customerId: s.customerId,
+          items: [{ productId: s.productId, qty: 1, boxes: 0, pieces: 2 }],
+          preferOrderId: s.orderB,
+        },
+        staff(s),
+      ),
+    );
+    expect(quote.subtotal).toBe(16);
+    expect(quote.canRefund).toBe(true);
+    const r = await capture(s, 2, { orderId: s.orderB, preferOrderId: s.orderB });
+    expect(await taken(r.id)).toEqual([[s.orderB, 2, 16]]);
+  }, 60_000);
+
+  it("W-2663 2. more than that sale sold: the rest comes from the other sale", async () => {
+    const s = await named("prefer-spill");
+    const r = await capture(s, 12, { orderId: s.orderB, preferOrderId: s.orderB });
+    expect(await taken(r.id)).toEqual([
+      [s.orderB, 10, 80],
+      [s.orderA, 2, 20],
+    ]);
+  }, 60_000);
+
+  it("W-2663 3. that sale already fully returned: all from the other sale", async () => {
+    const s = await named("prefer-used-up");
+    await capture(s, 10, { orderId: s.orderB, preferOrderId: s.orderB });
+    const r = await capture(s, 2, { orderId: s.orderB, preferOrderId: s.orderB });
+    expect(await taken(r.id)).toEqual([[s.orderA, 2, 20]]);
+  }, 60_000);
+
+  it("W-2663 4. two sales on the same day, nothing named: the later created one", async () => {
+    const s = await named("same-day", { daysB: 0 }); // same issueDate, B created after A
+    // the rewrite moves B's row in the table, so an issueDate-only order no longer happens to return it first
+    await prisma.invoice.updateMany({
+      where: { orderId: s.orderB },
+      data: { createdAt: new Date(Date.now() + 1_000) },
+    });
+    const r = await capture(s, 2, { orderId: s.orderA });
+    expect(await taken(r.id)).toEqual([[s.orderB, 2, 16]]);
+  }, 60_000);
+
+  it("W-2663 5. an id that is not this customer's delivered order is ignored, never refused", async () => {
+    const s = await named("prefer-ignored");
+    const other = await named("prefer-other");
+    for (const preferOrderId of [other.orderB, "no-such-order"]) {
+      const r = await capture(s, 1, { orderId: s.orderB, preferOrderId });
+      expect(await taken(r.id)).toEqual([[s.orderA, 1, 10]]);
+    }
+    await prisma.order.update({ where: { id: s.orderB }, data: { status: "PENDING" } });
+    const r = await capture(s, 1, { orderId: s.orderA, preferOrderId: s.orderB });
+    expect(await taken(r.id)).toEqual([[s.orderA, 1, 10]]);
+  }, 60_000);
+
+  it("W-2663 6. that sale unpaid, a newer one paid: judged on the sale now tied (no cash)", async () => {
+    const s = await named("prefer-unpaid", { paidB: false });
+    const err = await fail(capture(s, 2, { orderId: s.orderB, preferOrderId: s.orderB }));
+    expect(codeOf(err)).toBe("REFUND_NEEDS_PAID_INVOICE");
+    const r = await capture(s, 2, {
+      orderId: s.orderB,
+      preferOrderId: s.orderB,
+      resolution: "STORE_CREDIT",
+    });
+    expect(await taken(r.id)).toEqual([[s.orderB, 2, 16]]);
   }, 60_000);
 });

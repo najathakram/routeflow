@@ -484,6 +484,7 @@ export class InlineReturnsService {
         items: dto.items,
         routeRunStopId: dto.routeRunStopId,
         sourceOrderId: dto.sourceOrderId,
+        preferOrderId: dto.preferOrderId,
       },
       user,
       tx,

@@ -517,6 +517,7 @@ describe("refund flow", () => {
     await screen.findByText("The refund amount changed. Check it and confirm again.");
     // a fresh quote was requested; no automatic second refund
     await waitFor(() => expect(quoteMutate).toHaveBeenCalledTimes(2));
+    expect(lastCall(quoteMutate)[0]).toMatchObject({ preferOrderId: "order-1" }); // W-2663
     expect(refundReturn).toHaveBeenCalledTimes(1);
     act(() => lastCall(quoteMutate)[1].onSuccess(quote({ total: 10.0, paidMethods: ["CARD"] })));
     const btn = await screen.findByRole("button", {

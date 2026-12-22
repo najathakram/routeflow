@@ -462,6 +462,19 @@ export class InlineReturnsQuoteService {
       requested: dto.sourceOrderId,
       defaultSourceOrderId: opts.defaultSourceOrderId,
     });
+    // W-2663: the order whose page the return was started on is taken from first. A preference, never a pin: an id that is not
+    // this customer's delivered order or counter sale is ignored, so the answer never tells a caller whether it exists.
+    const preferOrderId =
+      dto.preferOrderId && !sourceOrderId
+        ? await resolveSourceSale(db, {
+            customerId: dto.customerId,
+            isWalkIn: false,
+            requested: dto.preferOrderId,
+          }).catch((e) => {
+            if (e instanceof BadRequestException) return null;
+            throw e;
+          })
+        : null;
 
     const productIds = [...new Set(dto.items.map((i) => i.productId))];
 
@@ -508,6 +521,7 @@ export class InlineReturnsQuoteService {
     const matchingSet = await this.fetchMatchingSet(db, dto.customerId, productIds, productUpbMap, {
       excludeInvoiceIds,
       sourceOrderId,
+      preferOrderId,
       withPriorCredits: true, // B905: the pricing set telescopes over what each line already had credited
       seenOrderIds,
     });
@@ -1144,6 +1158,8 @@ export class InlineReturnsQuoteService {
       excludeInvoiceIds?: readonly string[];
       // SA-740: pin the matching set to ONE source sale (the walk-in rule, or a named customer who named one)
       sourceOrderId?: string | null;
+      // W-2663: this order's invoices go first; the same set otherwise
+      preferOrderId?: string | null;
       // B905: also read the pieces each line already had credited by live INLINE returns (one constant read)
       withPriorCredits?: boolean;
       // F8: filled with the order id of every invoice read, newest first (no extra read)
@@ -1173,7 +1189,8 @@ export class InlineReturnsQuoteService {
           },
         ],
       },
-      orderBy: { issueDate: "desc" },
+      // W-2663: definite, so two sales on one day are never the database's pick
+      orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       select: {
         orderId: true,
         subtotal: true,
@@ -1206,6 +1223,12 @@ export class InlineReturnsQuoteService {
         },
       },
     });
+
+    // a stable sort: only the preferred order's invoices move
+    if (o.preferOrderId) {
+      const rank = (inv: { orderId: string | null }) => Number(inv.orderId !== o.preferOrderId);
+      invoices.sort((a, b) => rank(a) - rank(b));
+    }
 
     const lines: CandidateInvoiceLine[] = [];
     // B786 Amendment 1: each product's pack introductions, read once and only for a line nothing else resolved
