@@ -708,19 +708,22 @@ export default function EditInvoicePage() {
   const [createProductTargetIdx, setCreateProductTargetIdx] = React.useState<number | null>(null);
 
   // W-2583: what the form was seeded from, to tell "their change" from "my typing" after a refused save.
-  const opened = React.useRef<RebaseServer<LineItemState>>();
+  const opened = React.useRef<RebaseServer<LineItemState>>(undefined);
   const [reviewAgain, setReviewAgain] = React.useState(false);
 
   function applyForm({ header, lines }: ReturnType<typeof hydrateForm>) {
-    setIssueDate(header.issueDate);
-    setDueDate(header.dueDate);
-    setDiscount(header.discount);
-    setShippingFee(header.shippingFee);
-    setNotes(header.notes);
-    setTerms(header.terms);
-    setPaymentTermsLabel(header.paymentTermsLabel);
-    setReferenceNumber(header.referenceNumber);
-    setSubject(header.subject);
+    const set = {
+      issueDate: setIssueDate,
+      dueDate: setDueDate,
+      discount: setDiscount,
+      shippingFee: setShippingFee,
+      notes: setNotes,
+      terms: setTerms,
+      paymentTermsLabel: setPaymentTermsLabel,
+      referenceNumber: setReferenceNumber,
+      subject: setSubject,
+    };
+    for (const k of Object.keys(set) as (keyof typeof set)[]) set[k](header[k]);
     setItems(lines);
   }
 
@@ -1098,7 +1101,7 @@ export default function EditInvoicePage() {
     if (!reviewAgain) return;
     setReviewAgain(false);
     handleSubmit();
-  }, [reviewAgain]);
+  }, [reviewAgain, handleSubmit]);
 
   // H4: Reload refetches the invoice, then re-seeds the form from it (and its updatedAt) for the user to re-apply.
   async function reloadStale() {

@@ -561,10 +561,11 @@ export function useUpdateInvoice({ ownsLostSave = false } = {}) {
   >({
     meta: {
       // IF-2.13: the editor words these itself. W-2583: also a lost (uncoded) save, where it asked to.
-      localErrorToast: (err: unknown) =>
-        isIssuedEditLocalRefusal(err) ||
-        (ownsLostSave &&
-          !(err as { response?: { data?: { code?: unknown } } }).response?.data?.code),
+      localErrorToast: ownsLostSave
+        ? (err: unknown) =>
+            isIssuedEditLocalRefusal(err) ||
+            !(err as { response?: { data?: { code?: unknown } } }).response?.data?.code
+        : isIssuedEditLocalRefusal,
     },
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}`, dto).then((r) => r.data),
     onSuccess: (_, { id }) => {
