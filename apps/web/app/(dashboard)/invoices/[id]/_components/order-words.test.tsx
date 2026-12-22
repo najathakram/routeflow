@@ -209,7 +209,7 @@ describe("invoice page: order words for an invoice-first business", () => {
     expect(await offered()).toEqual(EVERYTHING);
   });
 
-  it("a draft that still follows its order keeps its note, Edit on order and Update from order until editing before hand-over ships (W-2537)", async () => {
+  it("a draft that still follows its order keeps its note, order link, Linked Order card and Update from order until editing before hand-over ships (W-2537)", async () => {
     mockInvoice = invoice({
       status: "DRAFT",
       pendingMirror: true,
@@ -223,6 +223,7 @@ describe("invoice page: order words for an invoice-first business", () => {
     expect(link).toHaveAttribute("href", "/orders/o1");
     expect(link.parentElement).toHaveTextContent("To change what's billed, edit the order.");
     expect(screen.getByRole("button", { name: "Update from order" })).toBeInTheDocument();
+    expect(screen.getByText("Linked Order")).toBeInTheDocument();
   });
 
   it("Change customer can still return an open invoice to draft", async () => {

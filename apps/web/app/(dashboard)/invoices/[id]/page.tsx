@@ -2270,7 +2270,7 @@ export default function InvoiceDetailPage() {
         {/* ── Sidebar (1/3) ── */}
         <div className="space-y-4">
           {/* Linked order */}
-          {!invoiceFirst && (invoice as any).orderId && (
+          {(!invoiceFirst || isPendingMirror) && (invoice as any).orderId && (
             <Card title="Linked Order">
               <div className="flex items-center gap-3">
                 <Package className="h-4 w-4 text-navy/70" />
@@ -2798,7 +2798,7 @@ export default function InvoiceDetailPage() {
         isPending={sendInvoice.isPending}
       />
 
-      {!invoiceFirst && (invoice as any).orderId && (
+      {(!invoiceFirst || isPendingMirror) && (invoice as any).orderId && (
         <OrderPreviewModal
           open={orderPreviewOpen}
           onClose={() => setOrderPreviewOpen(false)}
