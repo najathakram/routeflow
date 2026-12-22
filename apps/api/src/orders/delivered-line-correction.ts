@@ -32,7 +32,6 @@ import {
   assertDeliveredFiguresKnown,
   assertDeliveredLinesUntouched,
   assertDeliveredToShape,
-  assertQtyNotBelowDelivered,
   entryChangesQuantity,
   entryTouchesLine,
   holdsLiveDeliveredLine,
@@ -805,13 +804,11 @@ async function applyLineCorrections(
   modes: DeliveredModes,
   held: ReadonlyArray<CorrectionHeldLine>,
 ): Promise<Map<string, number> | undefined> {
-  // W-2598: an old line that is never CORRECT below (a route sale's) meets the floor of a counted one, then its count becomes real
+  // W-2598: an old line that is never CORRECT below (a route sale's): its count, the billed quantity, becomes real here
   for (const h of held.filter((l) => l.countFromInvoice && modes.get(l.id)?.mode !== "CORRECT")) {
     const e = (i.dto.items ?? []).find((x) => (x.id ?? x.orderItemId) === h.id);
     if (!e || !entryTouchesLine({ ...e, unitPrice: undefined }, h)) continue;
     const where = { id: h.id, orderId: i.order.id };
-    const next = await tx.orderItem.findFirst({ where, select: { qty: true } });
-    assertQtyNotBelowDelivered(h.deliveredQty, h.qty, next?.qty, modes.get(h.id), !!e.billOnly);
     await tx.orderItem.update({ where, data: { deliveredQty: h.deliveredQty } });
   }
   const corrected = new Map<string, number>();

@@ -18,6 +18,7 @@ jest.mock("../../notifications/notifications.service", () => ({
 
 import { randomUUID } from "crypto";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
+import { AnalyticsService } from "../../analytics/analytics.service";
 import { describeDb } from "../../common/testing/db-spec";
 import { attachLineEditModes } from "../../orders/delivered-line-facts";
 import { assertCancelDeliveryStateUnderLock } from "../../orders/order-cancel-tx";
@@ -42,6 +43,8 @@ interface Line {
   boxes?: number;
   pack?: number;
   unitLabel?: string;
+  /** The product's average cost. */
+  cost?: number;
   /** The product of an earlier line (its index). */
   sameAs?: number;
 }
@@ -141,6 +144,7 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
                   unit: "ea",
                   pricePerUnit: l.price,
                   currentStock: 100,
+                  ...(l.cost ? { averageCost: l.cost } : {}),
                   tenantId,
                   ...(l.pack ? { unitsPerBox: l.pack } : {}),
                 },
@@ -315,6 +319,27 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
     };
   };
 
+  /** The new stock rows with their cost, and the profit card (the app's own reader). */
+  const costs = async (s: Seeded) => {
+    const moved = await h.prisma.stockMovement.findMany({
+      where: { tenantId: s.tenantId },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    const analytics = new AnalyticsService(
+      h.prisma,
+      { hasAddon: async () => false } as any,
+      {} as any,
+      {} as any,
+    );
+    const { revenue, cogs, grossProfit } = await as(s, () => analytics.getGrossMarginTrend());
+    return {
+      rows: moved.slice(s.baseline).map((m) => [Number(m.quantity), Number(m.unitCost)]),
+      revenue,
+      cogs,
+      grossProfit,
+    };
+  };
+
   // --- the sale edit from the invoice, and its preview --------------------------------------------------------------------
 
   it("a cut is asked, both answers are priced and the line says its count comes from the invoice", async () => {
@@ -364,11 +389,19 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
     expect(await state(s)).toMatchObject({ rows: [2, 8], shelf: [100] });
   }, 90_000);
 
-  it("cut 10 to 8, kept: the shelf stays, the bill drops, the count is written at the full 10", async () => {
-    const s = await seed([TEN]);
-    await save(s, { 0: { qty: 8 } }, { 0: "KEPT" });
-    expect(await state(s)).toEqual({ rows: [], shelf: [90], counts: [10], total: "40.00" });
-  }, 90_000);
+  it.each([
+    ["no count", {}],
+    ["a count", { count: 10 }],
+  ])(
+    "cut 10 to 8, kept, %s: shelf and cost rows stay, the bill drops, the count is the full 10",
+    async (_t, has) => {
+      const s = await seed([{ ...TEN, ...has, cost: 3 }]);
+      await save(s, { 0: { qty: 8 } }, { 0: "KEPT" });
+      expect(await state(s)).toEqual({ rows: [], shelf: [90], counts: [10], total: "40.00" });
+      expect(await costs(s)).toEqual({ rows: [], revenue: 40, cogs: 24, grossProfit: 16 });
+    },
+    90_000,
+  );
 
   it("taken off, came back and kept: 10 on the shelf, or none", async () => {
     const back = await seed([TEN, TEN]);
@@ -588,51 +621,106 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
     expect(await state(s)).toEqual({ rows: [], shelf: [90], counts: [0], total: "50.00" });
   }, 90_000);
 
+  /** The order was delivered by a completed stop of a run that is `status`. */
+  const onRoute = async (s: Seeded, status: "COMPLETED" | "IN_PROGRESS" = "COMPLETED") => {
+    const { tenantId } = s;
+    const { customerId } = s.order;
+    const route = await h.prisma.route.create({ data: { name: "R1", tenantId } as any });
+    const stop = await h.prisma.routeStop.create({
+      data: { routeId: route.id, customerId, stopNumber: 1, tenantId },
+    });
+    const run = await h.prisma.routeRun.create({
+      data: { routeId: route.id, status, scheduledDate: new Date(), tenantId },
+    });
+    const runStop = await h.prisma.routeRunStop.create({
+      data: {
+        routeRunId: run.id,
+        routeStopId: stop.id,
+        customerId,
+        stopNumber: 1,
+        status: "COMPLETED",
+        tenantId,
+      },
+    });
+    await h.prisma.order.update({
+      where: { id: s.order.id },
+      data: { routeRunId: run.id, routeRunStopId: runStop.id },
+    });
+    return runStop.id;
+  };
+
   it.each([
-    ["no count", TEN],
-    ["a count", { ...TEN, count: 10 }],
-  ])(
-    "a sale delivered on a route, a line with %s: a cut is refused (the route's lock), a void that came back returns all 10",
-    async (_tag, line) => {
+    ["no count and no row", TEN, false, "COMPLETED"],
+    ["no count and a driver's row of 10", TEN, true, "COMPLETED"],
+    ["a count", { ...TEN, count: 10 }, false, "COMPLETED"],
+    ["no count and no row, run still open", TEN, false, "IN_PROGRESS"],
+    ["no count and a driver's row of 10, run still open", TEN, true, "IN_PROGRESS"],
+  ] as const)(
+    "a route sale, a line with %s: every cut is refused (the route's lock); a void returns all 10, or is kept only when a driver recorded it",
+    async (_tag, line, driverRow, runStatus) => {
       const s = await seed([line, line]);
-      const { tenantId } = s;
-      const { customerId } = s.order;
-      const route = await h.prisma.route.create({ data: { name: "R1", tenantId } as any });
-      const stop = await h.prisma.routeStop.create({
-        data: { routeId: route.id, customerId, stopNumber: 1, tenantId },
-      });
-      const run = await h.prisma.routeRun.create({
-        data: { routeId: route.id, status: "COMPLETED", scheduledDate: new Date(), tenantId },
-      });
-      const runStop = await h.prisma.routeRunStop.create({
-        data: {
-          routeRunId: run.id,
-          routeStopId: stop.id,
-          customerId,
-          stopNumber: 1,
-          status: "COMPLETED",
-          tenantId,
-        },
-      });
-      await h.prisma.order.update({
-        where: { id: s.order.id },
-        data: { routeRunId: run.id, routeRunStopId: runStop.id },
-      });
-      const before = await state(s);
-      for (const answer of ["KEPT", "CAME_BACK"] as const)
-        expect(await refusal(save(s, { 0: { qty: 8 } }, { 0: answer }))).toMatchObject({
-          status: 409,
-          code: "LINE_ALREADY_DELIVERED",
+      const routeRunStopId = await onRoute(s, runStatus);
+      if (driverRow)
+        await h.prisma.deliveryMutation.createMany({
+          data: s.ids.map((orderItemId, n) => ({
+            tenantId: s.tenantId,
+            orderId: s.order.id,
+            orderItemId,
+            productId: s.products[n],
+            type: "DELIVERED",
+            quantityDelivered: 10,
+            routeRunStopId,
+          })) as any,
         });
+      const before = await state(s);
+      const orderPage = (more: object = {}) =>
+        as(s, () =>
+          h.orders.updateOrderItems(
+            s.order.id,
+            { replaceAll: false, items: [{ id: s.ids[0], qty: 8, ...more }] },
+            s.principal(),
+          ),
+        );
+      const cut = { 0: { qty: 8 } };
+      const refused: Record<string, any> = {
+        kept: await refusal(save(s, cut, { 0: "KEPT" })),
+        cameBack: await refusal(save(s, cut, { 0: "CAME_BACK" })),
+        noAnswer: await refusal(save(s, cut)),
+        order: await refusal(orderPage()),
+        orderKept: await refusal(orderPage({ billOnly: true })),
+        orderCameBack: await refusal(orderPage({ correctDelivered: true })),
+      };
+      const codes = Object.entries(refused).map(([k, v]) => [k, v.code ?? v]);
+      expect(Object.fromEntries(codes)).toEqual({
+        kept: "LINE_ALREADY_DELIVERED",
+        cameBack: "LINE_ALREADY_DELIVERED",
+        noAnswer: "LINE_ALREADY_DELIVERED",
+        order: "LINE_ALREADY_DELIVERED",
+        orderKept: "LINE_ALREADY_DELIVERED",
+        orderCameBack: "LINE_ALREADY_DELIVERED",
+      });
       expect(await state(s)).toEqual(before);
-      await voidIt(s, { 0: "CAME_BACK", 1: "CAME_BACK" });
-      expect(await state(s)).toMatchObject({ rows: [10, 10], shelf: [100, 100] });
+      if (!driverRow) {
+        await voidIt(s, { 0: "CAME_BACK", 1: "CAME_BACK" });
+        expect(await state(s)).toMatchObject({ rows: [10, 10], shelf: [100, 100] });
+        return;
+      }
+      // master's rule (IF-1S.5, `assertCameBackRestated`): goods a driver recorded are not undone from the invoice
+      expect(await refusal(voidIt(s, { 0: "CAME_BACK", 1: "KEPT" }))).toMatchObject({
+        status: 409,
+        code: "LINE_ALREADY_DELIVERED",
+        orderItemIds: [s.ids[0]],
+      });
+      expect(await state(s)).toEqual(before);
+      await voidIt(s, { 0: "KEPT", 1: "KEPT" });
+      expect(await state(s)).toMatchObject({ rows: [], shelf: [90, 90], counts: [10, 10] });
     },
     90_000,
   );
 
-  it("a paid old sale taken back, came back: all 10 return once and the payment becomes credit", async () => {
-    const s = await seed([TEN]);
+  it("a paid old sale taken back, came back: all 10 return once at cost, the payment becomes credit, no profit is left", async () => {
+    const s = await seed([{ ...TEN, cost: 3 }]);
+    expect(await costs(s)).toEqual({ rows: [], revenue: 50, cogs: 30, grossProfit: 20 });
     const pay = await h.prisma.invoicePayment.create({
       data: {
         invoiceId: s.invoice.id,
@@ -654,6 +742,7 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
     expect(await state(s)).toMatchObject({ rows: [10], shelf: [100], counts: [0] });
     const credit = await h.prisma.advancePayment.findMany({ where: { tenantId: s.tenantId } });
     expect(credit.map((c) => [Number(c.amount), c.sourcePaymentId])).toEqual([[50, pay.id]]);
+    expect(await costs(s)).toEqual({ rows: [[10, 3]], revenue: 0, cogs: 0, grossProfit: 0 });
   }, 90_000);
 
   it("a partly delivered old order: a real cut save", async () => {

@@ -1,4 +1,4 @@
-import { basisFromRows, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
+import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
 
 type CountLine = { id: string; status?: unknown; qty?: unknown; deliveredQty?: unknown };
 const EPS = 0.0005;
@@ -24,7 +24,7 @@ export function withDeliveredCounts<T extends CountLine>(
 
 /** The order edit's use of the rule (the translator, the engine, the order page): only a line with no count on an invoice-led DELIVERED sale changes. */
 export async function heldWithCounts<T extends CountLine>(
-  db: { deliveryMutation: { findMany(args: any): Promise<any[]> } },
+  db: Parameters<typeof deliveredBasisByLine>[0],
   order: { id: string; status: string },
   held: readonly T[],
   invoiceLed: () => Promise<boolean>,
@@ -32,10 +32,6 @@ export async function heldWithCounts<T extends CountLine>(
   const uncounted = (l: T) => l.status !== "CANCELLED" && !(Number(l.deliveredQty ?? 0) > 0);
   if (order.status !== "DELIVERED" || !held.some(uncounted) || !(await invoiceLed()))
     return [...held];
-  const rows = await db.deliveryMutation.findMany({
-    where: { orderId: order.id },
-    select: { orderItemId: true, type: true, quantityDelivered: true },
-  });
-  const counted = withDeliveredCounts(held, basisFromRows(rows), order.status);
+  const counted = withDeliveredCounts(held, await deliveredBasisByLine(db, order.id), order.status);
   return held.map((l, n) => (uncounted(l) ? counted[n] : l));
 }
