@@ -121,6 +121,25 @@ describeDb("e2e-seed.js W-2423 beta fixtures - real Postgres", () => {
   };
 
   // T3
+  it("e2e-invoiceled has the switch on and one delivered, sent, unpaid order invoice (W-2602)", async () => {
+    const t = await prisma.tenant.findUniqueOrThrow({ where: { slug: "e2e-invoiceled" } });
+    expect(t).toMatchObject({ class: "TEST", status: "ACTIVE" });
+    await expect(
+      prisma.tenantFeatureConfig.findUniqueOrThrow({
+        where: {
+          tenantId_featureKey: { tenantId: t.id, featureKey: "invoice_edit_moves_stock" },
+        },
+      }),
+    ).resolves.toMatchObject({ mode: "on" });
+    const invoice = await prisma.invoice.findFirstOrThrow({
+      where: { tenantId: t.id, invoiceNumber: "E2E-FIX-INV-LED" },
+      include: { order: true, payments: true },
+    });
+    expect(invoice.status).toBe("SENT");
+    expect(invoice.order?.status).toBe("DELIVERED");
+    expect(invoice.payments).toHaveLength(0);
+  });
+
   it("e2e-carrier is a carrier-only business: mode ship, no add-on, no override, no Stripe ids", async () => {
     const t = await prisma.tenant.findUniqueOrThrow({ where: { slug: "e2e-carrier" } });
     expect(t).toMatchObject({ class: "TEST", status: "ACTIVE", plan: "LITE" });

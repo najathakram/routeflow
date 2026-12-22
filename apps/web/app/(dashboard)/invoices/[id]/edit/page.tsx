@@ -2002,6 +2002,7 @@ export default function EditInvoicePage() {
                 <label className="mb-1.5 block text-sm font-medium text-navy/80">Notes</label>
                 <textarea
                   rows={3}
+                  aria-label="Notes"
                   placeholder="Add any notes for the customer…"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}

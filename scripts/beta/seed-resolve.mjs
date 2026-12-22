@@ -25,16 +25,25 @@ export async function resolveSeedIds(map, keys, cfg, fetchFn = fetch) {
   if (!keys.length) return ids;
   for (const k of keys) if (!map[k]) throw new Error(`seed key ${k} is not in seed-map.json`);
   const base = `${cfg.api.replace(/\/$/, "")}/api/v1`;
-  const login = await fetchFn(`${base}/auth/login`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-tenant-slug": cfg.slug },
-    body: JSON.stringify({ username: cfg.user, password: cfg.pass }),
-  });
-  if (!login.ok) throw new Error(`seed resolve: login as the test user failed`);
-  const { accessToken } = await login.json();
-  const headers = { authorization: `Bearer ${accessToken}`, "x-tenant-slug": cfg.slug };
+  // A key may name its own test workspace (`tenant`), whose admin the seed made with the same login.
+  const sessions = new Map();
+  const headersFor = async (slug) => {
+    if (sessions.has(slug)) return sessions.get(slug);
+    assertTestTenant(slug);
+    const login = await fetchFn(`${base}/auth/login`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-tenant-slug": slug },
+      body: JSON.stringify({ username: cfg.user, password: cfg.pass }),
+    });
+    if (!login.ok) throw new Error(`seed resolve: login as the test user failed`);
+    const { accessToken } = await login.json();
+    const headers = { authorization: `Bearer ${accessToken}`, "x-tenant-slug": slug };
+    sessions.set(slug, headers);
+    return headers;
+  };
   for (const k of keys) {
-    const { path: p, search, field, searchParam } = map[k];
+    const { path: p, search, field, searchParam, tenant } = map[k];
+    const headers = await headersFor(tenant ?? cfg.slug);
     // searchParam:false = the list endpoint has no `search` (it 400s on unknown params): list, then match the field.
     const q = searchParam === false ? "" : `search=${encodeURIComponent(search)}&`;
     const res = await fetchFn(`${base}${p}?${q}limit=50`, { headers });

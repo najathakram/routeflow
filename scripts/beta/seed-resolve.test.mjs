@@ -270,3 +270,13 @@ test("W-2423: the new keys are in the map, resolve through the API, and each val
   const ids = await resolveSeedIds(MAP, Object.keys(W2423_KEYS), cfg, fakeFetch(rowsByPath));
   assert.deepEqual(ids, Object.fromEntries(Object.keys(W2423_KEYS).map((k) => [k, `id-${k}`])));
 });
+test("a key that names its own workspace signs in there", async () => {
+  const calls = [];
+  const f = fakeFetch({ "/invoices": [{ id: "led-1", invoiceNumber: "E2E-FIX-INV-LED" }] }, calls);
+  const ids = await resolveSeedIds(MAP, ["invoice.led"], cfg, f);
+  assert.deepEqual(ids, { "invoice.led": "led-1" });
+  assert.deepEqual(
+    calls.map((c) => c.init.headers["x-tenant-slug"]),
+    ["e2e-invoiceled", "e2e-invoiceled"],
+  );
+});
