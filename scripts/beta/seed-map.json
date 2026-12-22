@@ -72,6 +72,11 @@
     "search": "E2E-FIX-ORD-OVERDUE",
     "field": "orderNumber"
   },
+  "invoice.pendingOrder": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-PENDMIRROR",
+    "field": "invoiceNumber"
+  },
   "invoice.paid": {
     "path": "/invoices",
     "search": "E2E-FIX-INV-PAID",
@@ -105,6 +110,11 @@
   "invoice.onlineCard": {
     "path": "/invoices",
     "search": "E2E-FIX-INV-ONLINECARD",
+    "field": "invoiceNumber"
+  },
+  "invoice.movedToCredit": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-MOVED",
     "field": "invoiceNumber"
   },
   "creditNote.used": {

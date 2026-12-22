@@ -17,6 +17,7 @@ import {
 import * as acct from "../customers/invoice-account-balance"; // SA-1197: the invoice account block
 import { withNoLongerFits } from "./confirmed-basis";
 import * as du from "./invoice-display-unit"; // SA-827 display units
+import { linesOffered } from "./correction/mirror-door";
 import { deriveInvoiceDetailFields } from "./invoice-detail-read";
 import { invoiceStaffDetailFields } from "./invoice-edit-policy";
 import { readInvoiceLayout } from "./invoice-layout";
@@ -158,6 +159,14 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
     ...(user?.role !== UserRole.CUSTOMER && inv.orderId && inv.status === InvoiceStatus.DRAFT
       ? {
           orderRevisionNumber: await latestEditRevisionNumber(db as any, inv.orderId),
+          linesEditableBeforeDelivery: deps.featureConfig
+            ? await linesOffered(
+                { prisma: deps.prisma, featureConfig: deps.featureConfig },
+                inv.tenantId,
+                inv,
+                user,
+              )
+            : false,
         }
       : {}),
   });

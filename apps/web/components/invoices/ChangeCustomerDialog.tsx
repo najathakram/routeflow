@@ -15,6 +15,7 @@ import {
   INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY,
   INVOICE_CUSTOMER_MOVE_PAID_NOTICE,
   INVOICE_CUSTOMER_MOVE_ADMIN_HINT,
+  INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE,
   INVOICE_CUSTOMER_MOVE_ONE_STEP_NOTICE,
   INVOICE_CUSTOMER_MOVE_NOT_SURE_HINT,
   INVOICE_CUSTOMER_MOVE_WHO_PAID_NO_AMOUNT,
@@ -42,6 +43,7 @@ import {
 import { roundMoney } from "@routeflow/pricing";
 import { sellableEmptyText, useSellableCustomers } from "@/lib/api/sellable-customers";
 import { useChangeCustomerOn } from "@/lib/client-switches";
+import { useInvoiceLedSwitch } from "@/lib/invoice-first-business";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
@@ -124,6 +126,7 @@ function refusalOf(
           orderLinked: body.orderLinked === true,
           orderStatus: body.orderStatus,
           onRoad: body.onRoad === true,
+          saleStep: body.saleStep,
           otherInvoice: body.otherInvoice,
         })
       : undefined;
@@ -243,9 +246,15 @@ export function ChangeCustomerDialog({
   const paidId = React.useId();
   const [paidBy, setPaidBy] = React.useState<InvoiceCustomerMovePaidBy | null>(null);
   const isVoid = invoice.status === "VOID";
+  // W-2616: an invoice-led sale is edited as it stands; no Revert to draft or Reopen is ever its next step.
+  const ledOn = useInvoiceLedSwitch({ enabled: !!invoice.orderId }) === true;
+  const sale = ledOn && !!invoice.orderId;
   // One step: an admin, a sent invoice and no payment row of any status on the page (an NSF line is the server's call).
+  // On a sale, voided rows don't count.
   const oneStep =
-    canMoveSent && revertable(invoice.status) && (invoice.payments?.length ?? 0) === 0;
+    canMoveSent &&
+    revertable(invoice.status) &&
+    (invoice.payments ?? []).every((p) => sale && p.status === "VOID");
   const paidAdmin = canMoveSent && invoice.status === "PAID";
   const reasonRequired = invoiceCustomerMoveNeedsReason({
     oneStep,
@@ -524,6 +533,12 @@ export function ChangeCustomerDialog({
         <div className="space-y-3 text-sm text-navy">
           {(() => {
             const sent = revertable(invoice.status);
+            const walkIn = invoice.orderId != null && invoice.customer?.isWalkIn === true;
+            if (invoice.status === "PAID" && walkIn && held !== "none" && held !== "credit")
+              return <p>{INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY.message}</p>;
+            // W-2616: on a sale, anyone who can't move it here is sent to an admin at once, never to a step first.
+            if (sale && !canMoveSent && invoice.status !== "WRITTEN_OFF")
+              return <p>{INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE}</p>;
             if (sent && (held === "none" || held === "unknown"))
               return (
                 <>
@@ -536,9 +551,6 @@ export function ChangeCustomerDialog({
                   </Button>
                 </>
               );
-            const walkIn = invoice.orderId != null && invoice.customer?.isWalkIn === true;
-            if (invoice.status === "PAID" && walkIn && held !== "none" && held !== "credit")
-              return <p>{INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY.message}</p>;
             // no plain void here means the page offers Void sale: never send them to void the invoice
             if (!plainVoid && (invoice.status === "PARTIAL" || held === "credit"))
               return <p>{USE_VOID_SALE}</p>;

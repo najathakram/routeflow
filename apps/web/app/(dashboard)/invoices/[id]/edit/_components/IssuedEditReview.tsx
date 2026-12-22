@@ -97,6 +97,8 @@ export function IssuedEditReview({
   onRerunPreview,
   initialReason = "",
   onReason,
+  orderNumber,
+  hideBalance,
 }: {
   preview: InvoiceEditPreview;
   /** W-2582: the body the preview was asked with, sent again with the lines' answers. */
@@ -129,7 +131,12 @@ export function IssuedEditReview({
   /** W-2583: the page holds the typed reason, so a second review still has it. */
   initialReason?: string;
   onReason?: (reason: string) => void;
+  /** W-2593: set only for an undelivered order's draft: saving changes the order too. */
+  orderNumber?: string;
+  /** W-2593: the dry run can't count a picked credit memo, so no balance is promised. */
+  hideBalance?: boolean;
 }) {
+  const mirror = orderNumber !== undefined;
   const [reason, setReason] = useState(initialReason);
   // W-2582: no memo is offered again until the server has answered, and a failed check is said here.
   const [recheck, setRecheck] = useState<"checking" | "failed" | null>(null);
@@ -184,7 +191,6 @@ export function IssuedEditReview({
   const about = {
     paid: serverPreview.paid,
     walkIn: creditMemo?.customer.isWalkIn,
-    nonCash: creditMemo?.nonCashPaid,
     creditedBefore: serverPreview.creditedBefore,
   };
   const saleRefusal = chosen?.wouldRefuse
@@ -212,10 +218,17 @@ export function IssuedEditReview({
     (!!recheck || serverPreview.creditedBefore > 0) &&
     [planRefusal, saleRefusal].some((r) => r?.door === "memo");
   const credit = canSave ? chosen?.creditCreated : undefined;
+  const returned = canSave ? chosen?.creditReturned : undefined; // W-2591
   const goesOut = !!chosen?.stock.some((r) => r.pieces < 0);
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
       <h2 className="text-lg font-semibold text-navy">What changes</h2>
+      {mirror && canSave && (
+        <div className="text-sm text-navy">
+          <p>Order #{orderNumber} changes too.</p>
+          {chosen?.orderBackToPending && <p>Order #{orderNumber} goes back to Pending.</p>}
+        </div>
+      )}
       {stale && (
         <div
           role="alert"
@@ -387,6 +400,12 @@ export function IssuedEditReview({
           </Link>
         </div>
       )}
+      {returned ? (
+        <p className="text-sm font-medium text-navy" data-testid="credit-returned">
+          {fmt(returned)} of applied credit goes back to{" "}
+          {creditMemo?.customer.businessName ?? "the customer"}
+        </p>
+      ) : null}
       {credit ? (
         <div className="flex flex-col items-start text-sm text-navy" data-testid="credit-created">
           <p className="font-medium">
@@ -423,8 +442,12 @@ export function IssuedEditReview({
           )}
           <dt>Paid</dt>
           <dd>{fmt(preview.paid)}</dd>
-          <dt>New balance</dt>
-          <dd>{fmt(preview.balanceAfter)}</dd>
+          {!hideBalance && (
+            <>
+              <dt>New balance</dt>
+              <dd>{fmt(preview.balanceAfter)}</dd>
+            </>
+          )}
           <dt>Status</dt>
           <dd>
             {STATUS[(preview.statusAfter ?? preview.statusBefore) as InvoiceStatus] ??
@@ -447,7 +470,7 @@ export function IssuedEditReview({
           Stock stays with the order. This edit doesn&apos;t move it.
         </p>
       )}
-      {showSave && (
+      {showSave && !mirror && (
         <label className="flex flex-col gap-1 text-sm text-navy">
           Why are you changing this? (optional)
           <input
@@ -475,7 +498,7 @@ export function IssuedEditReview({
             loading={saving}
             disabled={saving || !canSave}
           >
-            {consent ? `Save at ${fmt(consent.newTotal)}` : "Save changes"}
+            {consent ? `Save at ${fmt(consent.newTotal)}` : mirror ? "Save both" : "Save changes"}
           </Button>
         )}
         <Button
@@ -484,7 +507,7 @@ export function IssuedEditReview({
           onClick={onBack}
           disabled={saving}
         >
-          Back to editing
+          {mirror ? "Back" : "Back to editing"}
         </Button>
       </div>
     </div>

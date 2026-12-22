@@ -122,6 +122,8 @@ export interface InvoiceEditFields {
   issuedEditOn?: boolean;
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (an open invoice-led sale invoice; staff only). Never derived here. */
   voidSaleOffered?: boolean;
+  /** W-2592: the save's own test: this person may change this draft's lines here before delivery (staff, an order's draft only). */
+  linesEditableBeforeDelivery?: boolean;
   /** W-2627: the server's test for "Issue invoice" on a saved invoice-first draft (staff only). Never derived here. */
   issueSaleOffered?: boolean;
   /** The order's edit revision on a draft invoice (staff only), sent back as `expectedOrderRevisionNumber`. */
@@ -291,8 +293,14 @@ export interface SaleEditAnswerPreview {
   balanceAfter: number | null;
   /** The sale's stock rows this answer writes, in pieces (+ back on the shelf, - out). */
   stock: Array<{ productId: string; pieces: number }>;
-  /** W-1900: the excess of a paid row the save would keep as customer credit; absent when none. */
+  /** W-1900: the excess of the payments the save would keep as customer credit; absent when none. */
   creditCreated?: number;
+  /** W-2591: applied credit the save gives back, own credit a raise uses, and what a picked memo pays of what is due; absent when none. */
+  creditReturned?: number;
+  creditUsed?: number;
+  memoUsed?: number;
+  /** W-2592: the save puts the confirmed order back to Pending, to be confirmed again; absent when it doesn't. */
+  orderBackToPending?: boolean;
 }
 
 export interface InvoiceSaleEditPreview {

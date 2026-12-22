@@ -72,6 +72,7 @@ import { isStoreOnly } from "@/lib/counter-sale";
 import { canSendReminder } from "@/lib/invoice-reminder";
 import { canEmailAgain, invoiceSendStateLine, sendsAfterLabel } from "@/lib/invoice-send-state";
 import { PackingSlipButton } from "@/components/PackingSlipButton";
+import { MovedToCredit } from "@/components/MovedToCredit";
 import { EmailInvoiceAction } from "@/components/invoices/EmailInvoiceAction";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -1243,10 +1244,10 @@ export default function InvoiceDetailPage() {
           variant: "success",
         });
       },
-      onError: () => {
+      onError: (err) => {
         toast({
           title: "Failed to reopen invoice",
-          description: "Please try again.",
+          description: genericToastCopy(err, "Please try again."),
           variant: "error",
         });
       },
@@ -1573,8 +1574,9 @@ export default function InvoiceDetailPage() {
     : 0;
 
   // W-1870 V8: one place decides what Edit is, what Adjust prices needs and which button leads (A3: one primary).
+  // W-2627: not on a draft sale: its order is still a draft, so the edit page would lock its lines.
   const barEdit =
-    status === "DRAFT" && !isPendingMirror && !saleUi.issuable
+    status === "DRAFT" && !saleUi.issuable
       ? { label: "Edit", href: `/invoices/${invoice.id}/edit` }
       : issuedEditOn && invoice.editAction === "EDIT"
         ? { label: "Edit", href: `/invoices/${invoice.id}/edit` }
@@ -1586,7 +1588,7 @@ export default function InvoiceDetailPage() {
           : null;
   // Revert to draft: an open invoice (the shared open statuses) that is not PARTIAL, with no payment rows at all.
   const showRevert =
-    !invoiceFirst && canRecordPayment && status !== "PARTIAL" && payments.length === 0;
+    !(invoiceFirst || hideReopen) && canRecordPayment && status !== "PARTIAL" && !payments.length;
   const showAdjust =
     status !== "VOID" && status !== "WRITTEN_OFF" && status !== "PAID" && !isPendingMirror;
   const paymentPrimary = canRecordPayment && balanceDue > 0;
@@ -1678,10 +1680,16 @@ export default function InvoiceDetailPage() {
               </button>
             )}
 
-            {/* Pending mirror (order not delivered): no Edit, Send locked; the note below says why. */}
+            {/* Pending mirror: this draft tracks an order not yet handed over or delivered. Send is locked
+              with its reason beside it; the note below says how to change what's billed. */}
             {!folded && barEdit && <BarEditLink href={barEdit.href} label={barEdit.label} />}
             <OtherAction folded={folded} open={showOther}>
-              <UpdateFromOrderAction invoice={invoice} status={status} hidden={saleUi.issuable} />
+              <UpdateFromOrderAction
+                invoice={invoice}
+                status={status}
+                sale={hideReopen}
+                hidden={saleUi.issuable}
+              />
             </OtherAction>
             {/* #2088: Send / Email again; a locked draft says why, a draft sale (W-2627) has Issue instead. */}
             {!saleUi.issuable &&
@@ -1753,10 +1761,9 @@ export default function InvoiceDetailPage() {
               </BarButton>
             )}
 
-            {/* Revert to draft — an open, non-partial invoice with no payment ROWS at all:
-              revertInvoiceToDraft refuses on `invoicePayment.count > 0`, which
-              counts DRAFT and VOID rows too. Gating on amountPaid (a CONFIRMED
-              sum) would offer a button the server always rejects. */}
+            {/* Revert to draft — an open, non-partial invoice with no payment ROWS at all: the server refuses on
+              any non-VOID row, and gating on amountPaid (a CONFIRMED sum) would offer a button it rejects.
+              Never on an invoice-led sale (W-2616). */}
             {!folded && showRevert && (
               <OtherAction folded open={showOther}>
                 <Button
@@ -1959,11 +1966,7 @@ export default function InvoiceDetailPage() {
       <UngroupedInvoiceNote staff={isStaff} lineGrouping={invoice.lineGrouping} />
       {saleUi.notice}
       {isPendingMirror && !saleUi.issuable && (
-        <PendingMirrorNote
-          orderId={invoice.orderId}
-          orderNumber={invoice.order?.orderNumber}
-          orderStoreOnly={orderStoreOnly}
-        />
+        <PendingMirrorNote invoice={invoice} orderStoreOnly={orderStoreOnly} />
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
@@ -2334,7 +2337,7 @@ export default function InvoiceDetailPage() {
               <ul className="-mx-6 -mb-6 divide-y divide-surface-border">
                 {payments.map((pmt) => {
                   const isVoided = pmt.status === "VOID";
-                  const isEditable = isPaymentEditable(pmt, status);
+                  const isEditable = isPaymentEditable(pmt, status, hideReopen);
                   const checkStatusForRow = effectiveCheckStatus(pmt);
                   // P5-12: available on any CHECK payment that isn't voided yet — a
                   // paid invoice can still have its check advanced/bounced.
@@ -2398,6 +2401,7 @@ export default function InvoiceDetailPage() {
                               payment={pmt}
                               invoiceStatus={status}
                               isStaff={isStaff}
+                              saleInvoice={hideReopen}
                               onEdit={setEditingPayment}
                               onVoid={setDeletingPayment}
                             />
@@ -2413,6 +2417,7 @@ export default function InvoiceDetailPage() {
                             {paymentSourceLabel(pmt.method, pmt.paidOnline)}
                           </span>
                           {pmt.status === "DRAFT" && <DraftPaymentBadge />}
+                          <MovedToCredit payment={pmt} />
                           {checkStatusForRow && <CheckStatusBadge status={checkStatusForRow} />}
                           {pmt.reference && (
                             <span className="text-xs text-navy/70">· {pmt.reference}</span>

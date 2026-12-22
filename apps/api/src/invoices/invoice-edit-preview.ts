@@ -132,7 +132,7 @@ export async function previewInvoiceEdit(
   if (invoice.orderId) {
     const lineIds = storedRows.map((r) => r.id);
     base.creditedBefore = await creditedOnInvoice(db, id, invoice.orderId, lineIds);
-    if (sale) return saleEditPreview(base, sale, storedRows, items, paid);
+    if (sale) return saleEditPreview(base, sale, storedRows, items);
     const lines = items.map((it: any) => ({
       rowId: storedRows.some((r) => r.id === it.id) ? it.id : null,
       productId: it.productId,
@@ -331,7 +331,6 @@ function saleEditPreview(
   sale: NonNullable<Awaited<ReturnType<SaleEditPort["preview"]>>>,
   storedRows: any[],
   items: any[],
-  paid: number,
 ): InvoiceEditPreview {
   const lines = items.map((it) => {
     const row = storedRows.find((r) => r.id === it.id);
@@ -356,9 +355,13 @@ function saleEditPreview(
       subtotalAfter: f ? f.subtotal : null,
       taxAfter: f ? f.tax : null,
       taxDifference: f ? roundMoney(f.tax - base.taxBefore) : null,
-      balanceAfter: f ? Math.max(0, roundMoney(f.total - paid)) : null,
+      balanceAfter: f ? f.balance : null,
       stock: f ? f.stock : [],
       ...(f?.creditCreated ? { creditCreated: f.creditCreated } : {}),
+      ...(f?.creditReturned ? { creditReturned: f.creditReturned } : {}),
+      ...(f?.creditUsed ? { creditUsed: f.creditUsed } : {}),
+      ...(f?.memoUsed ? { memoUsed: f.memoUsed } : {}),
+      ...(f?.orderBackToPending ? { orderBackToPending: true } : {}),
     };
   };
   const byAnswer = { KEPT: answer(sale.byAnswer.KEPT), CAME_BACK: answer(sale.byAnswer.CAME_BACK) };

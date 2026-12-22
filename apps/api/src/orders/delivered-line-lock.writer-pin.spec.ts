@@ -177,6 +177,10 @@ const REGISTRY: Record<string, Entry> = {
     kind: "not-a-lock-column",
     reason: "invoicedQty only",
   },
+  "invoices/split-draft-reconcile.ts::reconcileSplitOrderDrafts": {
+    kind: "not-a-lock-column",
+    reason: "invoicedQty of a taken-off line reset only",
+  },
   "invoices/invoices.service.ts::resyncOrderInvoicesForEdit": {
     kind: "not-a-lock-column",
     reason: "invoicedQty reset only",

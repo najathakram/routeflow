@@ -112,6 +112,12 @@ export class UpdateInvoiceDto extends PartialType(
   @IsISO8601()
   expectedUpdatedAt?: string;
 
+  /** W-2592: the order's `orderRevisionNumber` as the page loaded it; required to change lines before delivery (else 409 ORDER_REVISION_STALE). */
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  expectedOrderRevisionNumber?: number;
+
   /** SA-1508: consent to line-based figures on an issued invoice whose stored total or tax its lines do not explain. */
   @IsOptional()
   @ValidateNested()

@@ -128,7 +128,7 @@ const REGISTRY: Record<string, Entry> = {
   "invoices/invoice-line-position.ts::restampKeptTail": {
     kind: "exempt",
     reason:
-      "W-1187: writes only InvoiceItem.position (a rebuild moves the kept NSF fee rows after the rebuilt lines); no qty, price or composition column",
+      "W-1187: writes only InvoiceItem.position (a rebuild moves the kept NSF fee rows after the rebuilt lines) and, W-2614, an old tax rate on that fee to 0; no qty, price or composition column",
   },
   "invoices/invoice-follow-order.ts::followOrderLineOrder": {
     kind: "exempt",
@@ -215,6 +215,10 @@ const REGISTRY: Record<string, Entry> = {
   "invoices/invoices.service.ts::adjustInvoicedQtyForInvoice": {
     kind: "exempt",
     reason: "invoicedQty only",
+  },
+  "invoices/split-draft-reconcile.ts::reconcileSplitOrderDrafts": {
+    kind: "exempt",
+    reason: "invoicedQty of a taken-off line reset only",
   },
   "invoices/invoices.service.ts::resyncOrderInvoicesForEdit": {
     kind: "exempt",

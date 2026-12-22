@@ -20,7 +20,7 @@ export type KeptLines = {
   keptSubtotal: number;
   keptTax: number;
   /** The kept rows as stored (NSF and hand-added fees), for the one stale-check sum (`restatedTaxOf`). */
-  keptRows: StoredTaxLine[];
+  keptRows: Array<StoredTaxLine & { id: string }>;
   feeCount: number;
 };
 
@@ -58,7 +58,7 @@ export async function keptLines(
     keepIds: [...nsf, ...fees].map((it) => it.id),
     keptSubtotal: roundMoney(nsf.reduce((n, it) => n + Number(it.subtotal), 0) + feeSum.subtotal),
     keptTax: feeSum.tax,
-    keptRows: [...nsf, ...fees] as StoredTaxLine[],
+    keptRows: [...nsf, ...fees] as KeptLines["keptRows"],
     feeCount: fees.length,
   };
 }

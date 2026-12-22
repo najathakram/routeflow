@@ -6,12 +6,11 @@ import {
   Optional,
 } from "@nestjs/common"; // discount-source: exempt (maps an already-loaded invoice line to an order edit; reads no mode)
 import { roundMoney } from "@routeflow/pricing";
-import type { ExcessHold, ShippedCut } from "@routeflow/types";
+import type { ExcessHold, OrderEditInvoiceOutOfStep, ShippedCut } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
 import { mayEditIssuedInvoice } from "../issued-edit-permission";
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
-import { shouldSkipInPlaceResync } from "../../orders/merge-idempotency";
 import { requestsUnit } from "../../orders/unit-line-build";
 import { OrdersService } from "../../orders/orders.service";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -19,13 +18,15 @@ import type { ShippedLineAnswer, UpdateInvoiceDto } from "../dto/update-invoice.
 import { invoiceEditDecision } from "../invoice-edit-policy";
 import { isSaleEdit, type InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
+import { isNsfLine, type InvoiceItemSystemKind } from "../nsf-line";
 import {
   assertInvoiceCurrent,
   assertModeUnderLock,
   invoiceEditRefusal,
 } from "../locked-invoice-edit";
+import { headerOnlyPart } from "../invoice-send-state";
 import { sentPieces, uncarriedFigures } from "../order-carriable";
-import { loadResyncInputs } from "../resync-plan";
+import { assertMirrorTokens, billsWholeOrder, mirrorDoorOpen } from "./mirror-door";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
 import { isEditableSaleGroup, siblingTokens } from "./sibling-group";
 import {
@@ -43,6 +44,7 @@ import {
   type SaleHeaderPrisma,
 } from "./sale-header-edit";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
 
 /**
  * IF-1S PR 3 (decision 2026-12-01, "PR 3 — translator"): an admin's line edit of an invoice-led sale's one live invoice,
@@ -75,6 +77,7 @@ type StoredRow = {
   unitsPerBox?: number | null;
   description?: string | null;
   notes?: string | null;
+  systemKind?: InvoiceItemSystemKind | null;
 };
 type SaleLine = {
   id: string;
@@ -88,7 +91,8 @@ type EditItem = NonNullable<UpdateInvoiceDto["items"]>[number];
 type OrderEntry = Omit<Partial<UpdateOrderItemsDto["items"][number]>, "notes">;
 type Entry = OrderEntry & { notes?: string | null } & Record<string, unknown>;
 
-const lineRefused = (message: string) => new BadRequestException(message);
+const lineRefused = (message: string, code: string = API_ERROR_CODES.INVOICE_SALE_LINE_REFUSED) =>
+  new BadRequestException({ code, message });
 
 /** W-2580: a line sent by its own unit name counts that unit; pieces, a split or part of a unit beside it is a guess. */
 const isUnclearUnit = (it: EditItem) =>
@@ -224,10 +228,14 @@ const sameFigures = (it: EditItem, row: StoredRow) =>
     : (it.boxes == null || it.boxes === row.boxes) &&
       (it.pieces == null || it.pieces === row.pieces));
 
-/** W-2580: a line sent back as stored. One that changes only its words or its note is not: it is judged as a line edit. */
+/**
+ * W-2580: a line sent back as stored. One that changes only its words or its note is not: it is judged as a line edit.
+ * W-2614: the returned-check fee is never taxed (SA-549) and the edit page sends 0 for it, so 0 is no change to an old rate.
+ */
 const sameLine = (it: EditItem, row: StoredRow) =>
   (!it.productId || it.productId === row.productId) &&
-  uncarriedFigures(it, row).length === 0 &&
+  uncarriedFigures(it, isNsfLine(row) && !num(it.taxRate) ? { ...row, taxRate: 0 } : row).length ===
+    0 &&
   !isUnclearUnit(it) &&
   text(it.notes) === text(row.notes) &&
   sameFigures(it, row);
@@ -290,7 +298,7 @@ export interface SaleEditDeps {
   prisma: Pick<PrismaService, "forTenant"> & SaleHeaderPrisma;
   featureConfig: InvoiceLedConfig;
   orders: Pick<OrdersService, "updateOrderItems">;
-  invoices: Pick<InvoicesService, "findOne">;
+  invoices: Pick<InvoicesService, "findOne" | "update">;
 }
 
 /** What the sale-edit checks read: the order, the sale's live invoices, its lines and the invoice's stored rows. */
@@ -305,12 +313,15 @@ interface SaleLineReads {
 interface SaleEditReads {
   header: SaleHeader | null;
   lineEdit: SaleLineReads | null;
+  /** W-2592: an undelivered order's draft, not a sent invoice. */
+  mirror: boolean;
 }
 
 /**
  * The translator's checks and reads, shared by the save and the preview (one body: the preview is a dry run of the save).
- * `null`: not a sale correction (no order, a draft, switch off): today's answer. `preview` skips the two token checks
- * (the preview is advisory; the save re-judges the token under the invoice lock), except when a sent line id is gone.
+ * `null`: not a sale correction (no order, switch off, a draft the mirror door doesn't take): today's answer.
+ * `preview` skips the token checks (the preview is advisory; the save re-judges the token under the invoice lock), except
+ * when a sent line id is gone.
  */
 async function readSaleEdit(
   deps: SaleEditDeps,
@@ -321,7 +332,8 @@ async function readSaleEdit(
 ): Promise<SaleEditReads | null> {
   const tenantId = deps.prisma.getTenantId();
   // order-less, a draft, or the switch off: today's answer (409 ORDER_LINKED for an issued sale invoice)
-  if (!(await isSaleEdit(deps.featureConfig, tenantId, inv))) return null;
+  const mirror = !!dto.items && (await mirrorDoorOpen(deps, tenantId, inv, actor));
+  if (!mirror && !(await isSaleEdit(deps.featureConfig, tenantId, inv))) return null;
   const orderId: string = inv.orderId;
   // VOID, WRITTEN_OFF and NOT_ADMIN refuse as today; ORDER_LINKED does not. B1593 (R3): status, PAID, FILED and
   // ZERO_TOTAL are judged at the write seam under the lock (`SaleRevision.assertEditable`), never on this read.
@@ -335,13 +347,15 @@ async function readSaleEdit(
     },
     { money: false },
   );
-  if (decision.blocked) throw invoiceEditRefusal(decision.blocked);
-  if (!preview) {
+  // a mirror is a draft: `mirrorDoorOpen` said who may edit it
+  if (!mirror && decision.blocked) throw invoiceEditRefusal(decision.blocked);
+  if (!preview && mirror) await assertMirrorTokens(deps.prisma, inv, dto);
+  else if (!preview) {
     assertModeUnderLock(inv, "ISSUED", dto.expectedUpdatedAt); // no token: 409 INVOICE_STALE before any write
     assertInvoiceCurrent(inv, dto.expectedUpdatedAt); // early answer; the engine re-checks it under the invoice lock
   }
   const refused = refusedWords(inv, dto);
-  if (refused) throw lineRefused(refused);
+  if (refused) throw lineRefused(refused, API_ERROR_CODES.INVOICE_SALE_DETAIL_REFUSED);
   const header = saleHeaderOf(inv, dto, actor);
 
   const db = deps.prisma.forTenant();
@@ -351,17 +365,26 @@ async function readSaleEdit(
   // W-2583: a save since the screen opened re-creates the lines it changes, so on an old token a gone id is stale.
   if (preview && dto.items?.some((it) => it.id && !stored.some((r) => r.id === it.id)))
     assertInvoiceCurrent(inv, dto.expectedUpdatedAt);
-  if (!dto.items || sameLines(stored, dto.items)) return { header, lineEdit: null };
+  if (!dto.items || sameLines(stored, dto.items)) return { header, lineEdit: null, mirror };
   const live = await liveInvoicesOfSale(db, orderId);
   if (!isEditableSaleGroup(live)) throw saleHasSiblings(orderId); // IF-1S PR 8: only one sibling group is one sale
-  // The restatement bills the whole sale: an invoice that bills only part of it cannot be its editor.
-  const plan = await loadResyncInputs(db, orderId);
-  if (!plan || shouldSkipInPlaceResync(plan.order.lineItems))
+  // The restatement bills the whole sale: an invoice that bills only part of it cannot be its editor (the mirror door asked).
+  if (!mirror && !(await billsWholeOrder(db, orderId)))
     throw invoiceEditRefusal({
       reason: "PART_OF_ORDER",
       orderId,
       orderNumber: inv.order?.orderNumber ?? null,
     });
+
+  // every product row of a mirror is linked (`billsWholeOrder`): a loose row is a fee, which only the invoice holds
+  const sent = (r: StoredRow) => dto.items!.find((it) => it.id === r.id);
+  const fee = stored.find((r) => !r.orderItemId && !(sent(r) && sameLine(sent(r)!, r)));
+  if (mirror && fee) {
+    const [does, back] = sent(fee) ? ["change", "back as it was"] : ["come off", "back"];
+    throw lineRefused(
+      `“${text(fee.description)}” was added by hand, so it can only ${does} after the goods are delivered. Put it ${back}, then save your other changes.`,
+    );
+  }
 
   const lines: SaleLine[] = await db.orderItem.findMany({
     where: { orderId },
@@ -374,24 +397,31 @@ async function readSaleEdit(
       notes: true,
     },
   });
-  return { header, lineEdit: { orderId, live, lines, stored } };
+  return { header, lineEdit: { orderId, live, lines, stored }, mirror };
 }
 
 /**
  * The ONE call into the order engine for a sale edit, the save's and the preview's (the "1 translator" site pinned by
- * buyer-edit-input.structure.spec.ts). Staff only: `readSaleEdit` has already required an admin (`mayEditIssuedInvoice`),
- * and the entries are built from the invoice's own rows, never from a buyer body.
+ * buyer-edit-input.structure.spec.ts). Staff only: `readSaleEdit` has already required an admin (`mayEditIssuedInvoice`)
+ * or, on a mirror, `mirrorDoorOpen`'s staff, and the entries are built from the invoice's own rows, never from a buyer body.
  */
-function editOrderOfSale(
+async function editOrderOfSale(
   deps: SaleEditDeps,
   orderId: string,
   items: Entry[],
   actor: JwtPayload | undefined,
   sale: SaleRevisionInput,
 ) {
+  if (sale.mirror)
+    // the draft door's own whole-invoice check; a sent invoice's runs in `assertEditable`
+    await assertSalesNotLockedForEdit(deps.prisma.forTenant() as any, {
+      tenantId: deps.prisma.getTenantId() as string,
+      invoiceId: sale.invoiceId,
+    });
+  const expectedRevisionNumber = sale.mirror?.orderRevision;
   return deps.orders.updateOrderItems(
     orderId,
-    { replaceAll: false, items } as unknown as UpdateOrderItemsDto,
+    { replaceAll: false, items, expectedRevisionNumber } as unknown as UpdateOrderItemsDto,
     actor,
     { sale },
   );
@@ -406,23 +436,29 @@ export async function translateInvoiceEdit(
 ): Promise<unknown> {
   const reads = await readSaleEdit(deps, inv, dto, actor, false);
   if (!reads) return null;
-  const { header, lineEdit } = reads;
+  const { header, lineEdit, mirror } = reads;
   if (!lineEdit) {
     const { expectedUpdatedAt } = dto;
-    if (header) await saveSaleHeader(deps.prisma, inv.id, dto, header, { expectedUpdatedAt });
+    const { invoices: invoicesService } = deps;
+    if (header && mirror)
+      await invoicesService.update(inv.id, headerOnlyPart(dto), actor); // W-2537 PR-B1: the draft's own details save
+    else if (header) await saveSaleHeader(deps.prisma, inv.id, dto, header, { expectedUpdatedAt });
     return deps.invoices.findOne(inv.id, actor); // nothing changed: nothing written, the invoice as it is
   }
   const { orderId, live, lines, stored } = lineEdit;
   const items = toOrderEdit(stored, lines, dto.items!, shippedAnswersOf(dto));
   if (items.length === 0) return null; // only a fee line was left out: today's answer
-  await editOrderOfSale(deps, orderId, items, actor, {
+  const edited = (await editOrderOfSale(deps, orderId, items, actor, {
     invoiceId: inv.id,
     expectedUpdatedAt: dto.expectedUpdatedAt!,
     reason: dto.revisionReason?.trim() || null,
     siblings: siblingTokens(live, inv.id), // IF-1S PR 8: every sibling is restated and token-checked
     header, // W-2580: the invoice's own details, written by the same restatement
-  });
-  return deps.invoices.findOne(inv.id, actor);
+    ...(mirror ? { mirror: { orderRevision: dto.expectedOrderRevisionNumber } } : {}),
+  })) as OrderEditInvoiceOutOfStep | undefined;
+  const invoice = await deps.invoices.findOne(inv.id, actor);
+  const restated = edited?.invoicesRestated; // W-2591: the save's answer names the credit it moved, as the order edit's does
+  return restated ? { ...invoice, invoicesRestated: restated } : invoice;
 }
 
 /**
@@ -525,14 +561,19 @@ export async function previewSaleEdit(
 ): Promise<SalePreview | null> {
   const reads = await readSaleEdit(deps, inv, dto, actor, true);
   if (!reads) return null;
-  const { header, lineEdit } = reads;
+  const { header, lineEdit, mirror } = reads;
   const expectedUpdatedAt = new Date(inv.updatedAt).toISOString();
   if (!lineEdit) {
-    const only = header
-      ? await dryRunOf(() =>
-          saveSaleHeader(deps.prisma, inv.id, dto, header, { expectedUpdatedAt, dryRun: true }),
-        )
-      : { figures: storedFigures(inv), wouldRefuse: null, retryable: false };
+    const only =
+      header && !mirror
+        ? await dryRunOf(() =>
+            saveSaleHeader(deps.prisma, inv.id, dto, header, { expectedUpdatedAt, dryRun: true }),
+          )
+        : {
+            figures: await storedFigures(deps.prisma.forTenant(), inv.id),
+            wouldRefuse: null,
+            retryable: false,
+          };
     return { shippedCuts: [], byAnswer: { KEPT: only, CAME_BACK: only } };
   }
   const { orderId, live, lines, stored } = lineEdit;
@@ -548,6 +589,7 @@ export async function previewSaleEdit(
         siblings: siblingTokens(live, inv.id),
         header,
         dryRun: true,
+        ...(mirror ? { mirror: { orderRevision: dto.expectedOrderRevisionNumber } } : {}),
       }),
     );
   };

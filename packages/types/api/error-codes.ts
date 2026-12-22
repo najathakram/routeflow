@@ -29,6 +29,8 @@
 //                    nothing written, retry is safe.
 //   INVOICE_VOID_DELIVERED_SALE — `body.code` of the 409 on the plain invoice void of an invoice-led business's delivered
 //                    sale (W-2620): Void sale is the door, because it asks what came back. Nothing written.
+//   INVOICE_SALE_NO_DRAFT_RETURN — `body.code` of the 409 on reopen and revert-to-draft of an invoice-led business's
+//                    sale invoice (W-2616): it is edited as it stands. Nothing written.
 //   INVOICE_EDIT_REFUSED — `body.code` of the 409 on PATCH /invoices/:id when an issued invoice cannot be edited in
 //                    place (SA-1508); `body.reason` is an `InvoiceEditBlockReason`, `body.message` plain words. Nothing written.
 //   UPDATE_FROM_ORDER_NOT_ALLOWED — `body.code` of the 409 on POST /invoices/:id/update-from-order (B1659) when the draft
@@ -298,6 +300,14 @@ export const API_ERROR_CODES = {
   // sale editor `path` ride the body). The sibling-group edit lands with IF-1S PR 8.
   INVOICE_SALE_HAS_SIBLINGS: "INVOICE_SALE_HAS_SIBLINGS",
   INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
+  // W-2592, a line edit from the invoice (`body.message` is plain words, nothing written). LINE_REFUSED: a line change the order
+  // can't take (400). DETAIL_REFUSED: a detail that can't change beside it, named in the message (400). LINES_NOT_ALLOWED:
+  // before delivery the caller must be able to change both orders and invoices (403). LINE_NEEDS_OWN_INVOICE: before delivery,
+  // a product added to a split sale needs a separate invoice the sale doesn't have; it goes on a new invoice (409).
+  INVOICE_SALE_LINE_REFUSED: "INVOICE_SALE_LINE_REFUSED",
+  INVOICE_SALE_DETAIL_REFUSED: "INVOICE_SALE_DETAIL_REFUSED",
+  INVOICE_LINES_NOT_ALLOWED: "INVOICE_LINES_NOT_ALLOWED",
+  INVOICE_LINE_NEEDS_OWN_INVOICE: "INVOICE_LINE_NEEDS_OWN_INVOICE",
   // IF-1S.5: POST /invoices/:id/void-sale. NOT_A_SALE: not an invoice-led sale the void can take (use Void invoice);
   // ANSWER_MISSING: a shipped line has no KEPT / CAME_BACK answer (the body lists `orderItemIds`).
   INVOICE_VOID_SALE_NOT_A_SALE: "INVOICE_VOID_SALE_NOT_A_SALE",
@@ -307,6 +317,7 @@ export const API_ERROR_CODES = {
   INVOICE_PRODUCT_LINE_NEEDS_SALE: "INVOICE_PRODUCT_LINE_NEEDS_SALE",
   INVOICE_SWITCH_UNREADABLE: "INVOICE_SWITCH_UNREADABLE",
   INVOICE_VOID_DELIVERED_SALE: "INVOICE_VOID_DELIVERED_SALE",
+  INVOICE_SALE_NO_DRAFT_RETURN: "INVOICE_SALE_NO_DRAFT_RETURN",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
   // W-2588: an order delete refused because a payment on it is now customer credit (409, nothing written).
   ORDER_HAS_PAYMENT_CREDIT: "ORDER_HAS_PAYMENT_CREDIT",
@@ -479,6 +490,7 @@ export const API_ERROR_CODES = {
   /** B1595: an order edit cut an invoice line below what a live credit note or return already took. 409. */
   ORDER_EDIT_BELOW_CREDIT: "ORDER_EDIT_BELOW_CREDIT",
   ORDER_EDIT_EMPTIES_INVOICE: "ORDER_EDIT_EMPTIES_INVOICE",
+  ORDER_EDIT_EMPTIES_ONE_INVOICE: "ORDER_EDIT_EMPTIES_ONE_INVOICE",
   FULFIL_METHOD_NOT_OFFERED: "FULFIL_METHOD_NOT_OFFERED",
   ORDER_WITH_CARRIER_NO_CANCEL: "ORDER_WITH_CARRIER_NO_CANCEL",
   ORDER_WITH_CARRIER_NO_REDUCE: "ORDER_WITH_CARRIER_NO_REDUCE",

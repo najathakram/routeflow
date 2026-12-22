@@ -150,7 +150,10 @@ describe("invoice-led: product on the plain form", () => {
     "an unreadable switch (%s) is an error, never a product line with no stock",
     async (mode) => {
       const d = door(mode, { orderId: null, items: [{ productId: "p1" }] });
-      await expect(d.create([product()])).rejects.toThrow();
+      await expect(d.create([product()])).rejects.toMatchObject({
+        status: 503,
+        response: { code: "INVOICE_SWITCH_UNREADABLE" },
+      });
       await expect(d.update({ items: [product(), product("p2")] })).rejects.toThrow();
       await expect(d.duplicate()).rejects.toThrow();
       expect(d.service.create).not.toHaveBeenCalled();

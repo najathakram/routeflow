@@ -273,6 +273,8 @@ export interface StatementTransaction {
   runningBalance: number;
   status?: string;
   expiresAt?: string | null;
+  /** Staff statement, invoice rows: the Open balance counts this invoice (absent from an older API). */
+  inOpenBalance?: boolean;
 }
 
 export interface CustomerStatement {
