@@ -28,7 +28,6 @@ import {
   type SoldLine,
 } from "./_components/nothing-surprising";
 import { HANDLED_CODES } from "@/lib/mutation-error-toast";
-import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
 import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
