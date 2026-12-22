@@ -1825,6 +1825,7 @@ export default function NewInvoicePage() {
                           <input
                             type="date"
                             value={depositDueDate}
+                            aria-describedby="deposit-date-unused"
                             onChange={(e) => setDepositDueDate(e.target.value)}
                             className={cn(
                               "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
@@ -1833,6 +1834,11 @@ export default function NewInvoicePage() {
                           />
                           {errors.depositDueDate && (
                             <p className="mt-1 text-xs text-danger">{errors.depositDueDate}</p>
+                          )}
+                          {depositPercent === 0 && depositDueDate && (
+                            <p id="deposit-date-unused" className="mt-1 text-xs text-navy/60">
+                              No deposit, so this date isn&apos;t saved.
+                            </p>
                           )}
                         </div>
                       </div>

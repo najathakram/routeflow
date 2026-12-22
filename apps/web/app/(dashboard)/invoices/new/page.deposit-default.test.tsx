@@ -170,7 +170,8 @@ describe("a deposit typed as 0%", () => {
     expect(screen.queryByText(note)).toBeNull(); // blank is not a typed 0
     await user.type(percent, "0");
     expect(screen.getByText(note)).toBeInTheDocument();
-    expect(screen.getByDisplayValue("2026-12-03")).toHaveAccessibleDescription(note);
+    const date = screen.getByText(note).parentElement!.querySelector("input");
+    expect(date).toHaveAccessibleDescription(note);
     await user.clear(percent);
     await user.type(percent, "25");
     expect(screen.queryByText(note)).toBeNull();
