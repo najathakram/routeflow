@@ -1,0 +1,121 @@
+import { NotFoundException } from "@nestjs/common"; // discount-source: exempt (writes no money; the stored discount is only compared with the one sent back)
+import { roundMoney } from "@routeflow/pricing";
+import type { JwtPayload } from "../../auth/jwt-payload.interface";
+import type { PrismaService } from "../../prisma/prisma.service";
+import type { UpdateInvoiceDto } from "../dto/update-invoice.dto";
+import { invoiceHeaderData } from "../invoice-edit-plan";
+import { lockInvoiceRow } from "../invoice-send-guard";
+import { auditTermsChanged, nextTerms } from "../invoice-terms-edit";
+import { afterIssuedEditInTx } from "../issued-invoice-edit";
+import { assertInvoiceCurrent, assertModeUnderLock } from "../locked-invoice-edit";
+import { SaleEditDryRun, type SaleEditDryRunFigures, type SaleHeader } from "./sale-revision";
+
+/**
+ * W-2580: the invoice's own details on an invoice-led sale (notes, terms, payment-terms label, Reference, Subject, due
+ * date). With a line change they ride in the order edit and are written by the restatement (`SaleRevision.headerOf`), in
+ * that one transaction. Alone, `saveSaleHeader` writes them here under the invoice lock and token the terms edit takes.
+ */
+const TEXTS = ["notes", "terms", "paymentTermsLabel", "referenceNumber", "subject"] as const;
+
+const text = (v: unknown) => String(v ?? "").trim();
+const day = (v: unknown) => (v ? new Date(v as string).toISOString().slice(0, 10) : null);
+const num = (v: unknown) => Number(v ?? 0);
+
+/** The details an invoice-led sale can't take from the invoice, in plain words, each only when it really changed. */
+export function refusedDetails(inv: Record<string, any>, dto: UpdateInvoiceDto): string[] {
+  const d = dto as Record<string, any>;
+  const out: string[] = [];
+  const ask = (key: string, name: string, same: (a: unknown, b: unknown) => boolean) => {
+    if (d[key] !== undefined && !same(d[key], inv[key]) && !out.includes(name)) out.push(name);
+  };
+  const sameMoney = (a: unknown, b: unknown) =>
+    a === null || roundMoney(num(a)) === roundMoney(num(b));
+  ask("discount", "discount", sameMoney);
+  ask("shippingFee", "shipping", sameMoney);
+  ask("issueDate", "invoice date", (a, b) => day(a) === day(b));
+  ask("depositPercent", "deposit", (a, b) => num(a) === num(b));
+  ask("depositDueDate", "deposit", (a, b) => day(a) === day(b));
+  ask("customerId", "customer", (a, b) => a === b);
+  for (const k of ["shippingCarrier", "shippingTrackingNumber"])
+    ask(k, "tracking", (a, b) => text(a) === text(b));
+  return out;
+}
+
+/** The details this save changes, as the columns to write; `null` when each one sent equals the stored one. */
+export function saleHeaderOf(
+  inv: Record<string, any>,
+  dto: UpdateInvoiceDto,
+  actor: JwtPayload | undefined,
+): SaleHeader | null {
+  const sent = Object.fromEntries(
+    TEXTS.filter((k) => dto[k] !== undefined && text(dto[k]) !== text(inv[k])).map((k) => [
+      k,
+      dto[k],
+    ]),
+  );
+  const next = nextTerms(inv, {
+    dueDate: dto.dueDate,
+    paymentTermsLabel: sent.paymentTermsLabel,
+  });
+  const data = invoiceHeaderData(
+    sent,
+    { dueDate: next.dueChanged ? next.dueDate : null, depositDueDate: null },
+    undefined,
+  );
+  if (Object.keys(data).length === 0) return null;
+  return { data, terms: next.changed ? next : null, actor };
+}
+
+/** An invoice's own figures as a preview answers them; the details move no stock. */
+export const storedFigures = (inv: Record<string, any>): SaleEditDryRunFigures => ({
+  status: String(inv.status),
+  subtotal: roundMoney(num(inv.subtotal)),
+  tax: roundMoney(num(inv.taxAmount)),
+  total: roundMoney(num(inv.total)),
+  stock: [],
+});
+
+export type SaleHeaderPrisma = Pick<PrismaService, "tenantTransaction" | "getTenantId">;
+
+/**
+ * The details alone: no order edit, no stock row, no money. The invoice row lock, then the token on the locked row, as
+ * the terms edit does; the status is re-judged for a moved due date and one `invoice.revised` row is written by the
+ * issued edit's own epilogue. `dryRun` (the preview) runs the same body and throws the figures, so nothing is kept.
+ */
+export async function saveSaleHeader(
+  prisma: SaleHeaderPrisma,
+  id: string,
+  dto: UpdateInvoiceDto,
+  header: SaleHeader,
+  opts: { expectedUpdatedAt: string | undefined; dryRun?: boolean },
+): Promise<void> {
+  const tenantId = prisma.getTenantId() ?? null;
+  await prisma.tenantTransaction(async (tx: any) => {
+    const invoice = await lockInvoiceRow(tx, id, null);
+    if (!invoice) throw new NotFoundException("Invoice not found");
+    assertModeUnderLock(invoice, "ISSUED", opts.expectedUpdatedAt);
+    assertInvoiceCurrent(invoice, opts.expectedUpdatedAt);
+    const storedRows = await tx.invoiceItem.findMany({ where: { invoiceId: id } });
+    const written = await tx.invoice.update({
+      where: { id },
+      data: { ...header.data, pdfUrl: null },
+      include: { items: true },
+    });
+    const after = await afterIssuedEditInTx(
+      {},
+      tx,
+      { invoice, storedRows, payments: invoice.payments, isTaxExempt: false },
+      written,
+      {
+        mode: "ISSUED",
+        actor: header.actor,
+        tenantId,
+        mayEdit: true, // the translator refused anyone else before the lock
+        dto,
+        due: { dueDate: header.terms?.dueDate ?? null, depositDueDate: null },
+      },
+    );
+    await auditTermsChanged(tx, tenantId, invoice, header.terms, header.actor, after.status);
+    if (opts.dryRun) throw new SaleEditDryRun(storedFigures(after));
+  });
+}

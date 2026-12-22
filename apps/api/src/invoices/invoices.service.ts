@@ -2007,7 +2007,7 @@ export class InvoicesService {
         nextStatus = statusFromPayments(
           paid,
           pd.total,
-          pd.draft.dueDate ?? null,
+          opts.sale?.headerOf(pd.draft.id)?.dueDate ?? pd.draft.dueDate ?? null, // W-2580: the date this save leaves
           pd.draft.status,
           tz,
           "NOT_PAID",
@@ -2025,9 +2025,9 @@ export class InvoicesService {
           shippingFee: pd.shippingFee,
           total: pd.total,
           status: nextStatus,
-          // Invalidate a cached PDF only when the invoice is (re)opened as a DRAFT; a
-          // preserved finalized invoice keeps regenerating on demand anyway.
+          // A cached PDF is stale now, for a (re)opened DRAFT and for a finalized invoice (rendered again on demand).
           pdfUrl: null,
+          ...opts?.sale?.headerOf(pd.draft.id), // W-2580: the invoice's own details saved with its lines
           items: { create: createLines },
         },
         include: { items: true },
