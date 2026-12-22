@@ -13,7 +13,12 @@ const row = (over: Record<string, unknown> = {}) =>
     ...over,
   }) as unknown as InvoicePayment;
 
-function renderActions(pmt: InvoicePayment, status: InvoiceStatus = "PARTIAL", isStaff = true) {
+function renderActions(
+  pmt: InvoicePayment,
+  status: InvoiceStatus = "PARTIAL",
+  isStaff = true,
+  saleInvoice = false,
+) {
   const onEdit = jest.fn();
   const onVoid = jest.fn();
   render(
@@ -21,6 +26,7 @@ function renderActions(pmt: InvoicePayment, status: InvoiceStatus = "PARTIAL", i
       payment={pmt}
       invoiceStatus={status}
       isStaff={isStaff}
+      saleInvoice={saleInvoice}
       onEdit={onEdit}
       onVoid={onVoid}
     />,
@@ -52,6 +58,15 @@ describe("PaymentRowActions", () => {
     renderActions(pmt, status, isStaff);
     expect(screen.queryByTitle("Edit payment")).toBeNull();
     expect(screen.queryByTitle("Void payment")).toBeNull();
+  });
+
+  it("W-2616: a PAID sale invoice shows Edit and Void; a voided or credit row still shows neither", () => {
+    renderActions(row(), "PAID", true, true);
+    expect(screen.getByTitle("Edit payment")).toBeInTheDocument();
+    expect(screen.getByTitle("Void payment")).toBeInTheDocument();
+    expect(isPaymentEditable(row({ status: "VOID" }), "PAID", true)).toBe(false);
+    expect(isPaymentEditable(row({ method: "CREDIT_NOTE" }), "PAID", true)).toBe(false);
+    expect(isPaymentEditable(row(), "WRITTEN_OFF", true)).toBe(false);
   });
 
   it("isPaymentEditable is true only for an open invoice's live, non-credit row", () => {

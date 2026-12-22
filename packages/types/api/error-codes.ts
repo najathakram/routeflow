@@ -29,6 +29,8 @@
 //                    nothing written, retry is safe.
 //   INVOICE_VOID_DELIVERED_SALE — `body.code` of the 409 on the plain invoice void of an invoice-led business's delivered
 //                    sale (W-2620): Void sale is the door, because it asks what came back. Nothing written.
+//   INVOICE_SALE_NO_DRAFT_RETURN — `body.code` of the 409 on reopen and revert-to-draft of an invoice-led business's
+//                    sale invoice (W-2616): it is edited as it stands. Nothing written.
 //   INVOICE_EDIT_REFUSED — `body.code` of the 409 on PATCH /invoices/:id when an issued invoice cannot be edited in
 //                    place (SA-1508); `body.reason` is an `InvoiceEditBlockReason`, `body.message` plain words. Nothing written.
 //   UPDATE_FROM_ORDER_NOT_ALLOWED — `body.code` of the 409 on POST /invoices/:id/update-from-order (B1659) when the draft
@@ -47,6 +49,8 @@
 //                    nothing was changed, fix the price (row 280).
 //   NSF_LINE_UNTAXED — `body.code` of the 400 when an invoice write gives the NSF fee line a
 //                    tax rate (#2656: the NSF line is never taxed; clients lock the field at 0).
+//   SALE_LINE_RETURNED_CHECK — `body.code` of the 400 when a sale carries an unlisted line named as the returned-check
+//                    fee (W-2606); nothing was created. The fee is added when the check is marked bounced.
 //   BARCODE_TAKEN — `body.code` of the 409 a product barcode write answers when another product
 //                    of the same tenant already holds the code (#2717 M1, SA-572b Q3); body also
 //                    carries `barcode` and the holder's `productId`.
@@ -313,6 +317,7 @@ export const API_ERROR_CODES = {
   INVOICE_PRODUCT_LINE_NEEDS_SALE: "INVOICE_PRODUCT_LINE_NEEDS_SALE",
   INVOICE_SWITCH_UNREADABLE: "INVOICE_SWITCH_UNREADABLE",
   INVOICE_VOID_DELIVERED_SALE: "INVOICE_VOID_DELIVERED_SALE",
+  INVOICE_SALE_NO_DRAFT_RETURN: "INVOICE_SALE_NO_DRAFT_RETURN",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
   // W-2588: an order delete refused because a payment on it is now customer credit (409, nothing written).
   ORDER_HAS_PAYMENT_CREDIT: "ORDER_HAS_PAYMENT_CREDIT",
@@ -322,6 +327,7 @@ export const API_ERROR_CODES = {
   ORDER_INVOICE_SETTLE_FAILED: "ORDER_INVOICE_SETTLE_FAILED",
   DELIVERY_DATE_IN_PAST: "DELIVERY_DATE_IN_PAST",
   NSF_LINE_UNTAXED: "NSF_LINE_UNTAXED",
+  SALE_LINE_RETURNED_CHECK: "SALE_LINE_RETURNED_CHECK",
   BARCODE_TAKEN: "BARCODE_TAKEN",
   CODE_TAKEN: "CODE_TAKEN",
   PRODUCT_CODE_IN_USE: "PRODUCT_CODE_IN_USE",
@@ -484,6 +490,7 @@ export const API_ERROR_CODES = {
   /** B1595: an order edit cut an invoice line below what a live credit note or return already took. 409. */
   ORDER_EDIT_BELOW_CREDIT: "ORDER_EDIT_BELOW_CREDIT",
   ORDER_EDIT_EMPTIES_INVOICE: "ORDER_EDIT_EMPTIES_INVOICE",
+  ORDER_EDIT_EMPTIES_ONE_INVOICE: "ORDER_EDIT_EMPTIES_ONE_INVOICE",
   FULFIL_METHOD_NOT_OFFERED: "FULFIL_METHOD_NOT_OFFERED",
   ORDER_WITH_CARRIER_NO_CANCEL: "ORDER_WITH_CARRIER_NO_CANCEL",
   ORDER_WITH_CARRIER_NO_REDUCE: "ORDER_WITH_CARRIER_NO_REDUCE",

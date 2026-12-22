@@ -20,7 +20,9 @@ import {
   useRevertInvoiceToDraft,
   type CreateInvoiceItem,
 } from "@/lib/api/invoices";
-import { lineRowGrid } from "./row-grid";
+import { LINE_ROW_CLASS, MOBILE_FIELD_LABEL, lineRowGrid } from "./row-grid";
+import { createEmptyItem, lineTotal, toTotalsLine } from "./line-item";
+import { ChargeLineRow } from "./_components/ChargeLineRow";
 import { useQtySignNote } from "./qty-sign-note";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 import {
@@ -78,7 +80,6 @@ import { getDaysForTerms, addDaysIso } from "@/lib/invoice-terms";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 import {
   computeInvoiceLineTotal,
-  type InvoiceTotalsLine,
   customerLinePrice,
   customerTierFor,
   normalizeBoxesPieces,
@@ -159,28 +160,15 @@ import {
 } from "./InvoiceDraftBanner";
 import {
   SALE_BLOCKED_COPY,
+  isCharge,
   saleLineIssue,
+  saleLineMessage,
   soldLinesOf,
   useSaleSubmit,
   type LineItemState,
 } from "./_components/use-sale-submit";
 
 // ─── Line item row ────────────────────────────────────────────────────────────
-
-/** Visible per-field label of the stacked (below md) line card; the table header carries them from md up. */
-const MOBILE_FIELD_LABEL = "mb-1 block text-xs font-medium text-navy/70 md:hidden";
-
-function createEmptyItem(): LineItemState {
-  return {
-    key: Math.random().toString(36).slice(2),
-    productId: undefined,
-    description: "",
-    qty: 1,
-    unitPrice: 0,
-    discount: 0,
-    taxable: false,
-  };
-}
 
 /**
  * B664: only unitsPerBox > 1 is real box packaging. A product can carry unitsPerBox = 1
@@ -196,30 +184,10 @@ function boxedUnitsPerBox(value: unknown): number | undefined {
   return Number.isFinite(n) && n > 1 ? n : undefined;
 }
 
-function toTotalsLine(item: LineItemState): InvoiceTotalsLine {
-  // Boxed lines go through the shared pricing helper (same as the backend + order builder).
-  // A plain qty*unitPrice OVER-charges boxed lines by unitsPerBox, because qty is
-  // total pieces while unitPrice is the box price (money-discipline rule).
-  return {
-    unitPrice: Number(item.unitPrice),
-    qty: Number(item.qty),
-    boxes: item.boxes ?? null,
-    pieces: item.pieces ?? null,
-    unitsPerBox: item.unitsPerBox ?? null,
-    discount: Number(item.discount),
-    taxable: item.taxable,
-  };
-}
-
-/** One line's post-discount, boxed-aware, rounded total. */
-function lineTotal(item: LineItemState): number {
-  return computeInvoiceLineTotal(toTotalsLine(item));
-}
-
 /** W-2585: said when product lines cannot stay on a fee or correction. */
 const PRODUCTS_ON_FEE_COPY =
-  "Products go on an invoice, so we moved your lines to New invoice. Line discounts, the deposit and tax choices didn't carry over. Check the total.";
-const FEE_DRAFT_KEPT_COPY = "The fee you previewed is still saved as a draft invoice.";
+  "Products go on an invoice, so we moved your lines to New invoice. Line discounts, deposit changes and tax choices didn't carry over. Check the total.";
+const FEE_DRAFT_KEPT_COPY = "Your fee is still saved as a draft invoice.";
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
@@ -916,6 +884,7 @@ export default function NewInvoicePage() {
         discount: footerWire.discountAmount ?? 0,
         shipping: footerWire.shippingFee ?? 0,
         taxRate,
+        isTaxExempt: customer?.isTaxExempt === true,
         discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped 'now'
       });
   // BF-9: the seeded blank row (qty 1) is not a line; count only rows the cashier has filled.
@@ -936,7 +905,8 @@ export default function NewInvoicePage() {
     const next = items[items.findIndex((it) => it.key === key) + 1];
     if (next) focusNewLine(next.key);
     else focusAddLineNextFrame();
-    setItems((prev) => prev.filter((it) => it.key !== key));
+    // only a charge row can remove the last line: the blank row takes its place
+    setItems((prev) => (prev.length > 1 ? prev.filter((i) => i.key !== key) : [createEmptyItem()]));
   }
 
   function pickCustomer(c: Customer | null) {
@@ -945,8 +915,8 @@ export default function NewInvoicePage() {
     else if (!c) focusSkipTargetNextFrame(); // Remove customer: focus the search
   }
 
-  function addItem() {
-    const item = createEmptyItem();
+  function addItem(extra?: Partial<LineItemState>) {
+    const item = { ...createEmptyItem(), ...extra };
     focusNewLine(item.key); // F05: typing continues in the new row's search
     setItems((prev) => [...prev, item]);
   }
@@ -1059,6 +1029,7 @@ export default function NewInvoicePage() {
       // Replace the seeded blank row if it's the only one and is empty.
       const onlyBlank =
         prev.length === 1 &&
+        !prev[0].charge &&
         !prev[0].productId &&
         !prev[0].description &&
         Number(prev[0].qty) <= 1 &&
@@ -1581,6 +1552,12 @@ export default function NewInvoicePage() {
       setItems((prev) => prev.map((it) => ({ ...it, discount: 0, taxable: true })));
       const said = [movedCopy, currentDraftId && FEE_DRAFT_KEPT_COPY].filter(Boolean).join(" ");
       if (said) toast({ title: said, variant: "info", duration: LONG_TOAST_MS });
+    } else {
+      // the sale's untouched blank row would refuse the save beside a real line
+      const real = items.filter(
+        (it) => it.productId || it.description.trim() || Number(it.unitPrice) > 0 || it.charge,
+      );
+      if (real.length) setItems(real);
     }
     setBasis(next);
     focusSkipTargetNextFrame(); // F01: the customer search, never BODY
@@ -2056,466 +2033,495 @@ export default function NewInvoicePage() {
                   <span />
                 </div>
 
-                {items.map((item) => (
-                  <div
-                    key={item.key}
-                    ref={(el) => {
-                      if (el) rowRefs.current.set(item.key, el);
-                      else rowRefs.current.delete(item.key);
-                    }}
-                    className={cn(
-                      // Below md: a 4-column stacked card (item + delete / qty + rate / discount + tax
-                      // / total). From md up: the table row it always was.
-                      "grid grid-cols-4 items-start max-md:scroll-mb-60 gap-x-2 gap-y-3 border-surface-border max-md:mb-3 max-md:rounded-lg max-md:border max-md:bg-white max-md:p-3 md:items-start md:gap-y-2 md:border-b md:pb-2",
-                      lineRowGrid(isSale, showAvgCost),
-                    )}
-                  >
-                    {/* Description / product search */}
+                {items.map((item) =>
+                  isSale && isCharge(item) ? (
+                    <ChargeLineRow
+                      key={item.key}
+                      item={item}
+                      rowRefs={rowRefs}
+                      showAvgCost={showAvgCost}
+                      total={fmt(shownLineTotal(item))}
+                      onChange={(patch) => updateItem(item.key, patch)}
+                      onRemove={() => removeItem(item.key)}
+                    />
+                  ) : (
                     <div
-                      className={cn(
-                        "group relative min-w-0 max-md:col-span-3 max-md:col-start-1 max-md:row-start-1",
-                      )}
+                      key={item.key}
+                      ref={(el) => {
+                        if (el) rowRefs.current.set(item.key, el);
+                        else rowRefs.current.delete(item.key);
+                      }}
+                      className={cn(LINE_ROW_CLASS, lineRowGrid(isSale, showAvgCost))}
                     >
-                      {noProducts ? (
-                        <input
-                          type="text"
-                          aria-label="Description"
-                          placeholder="Description…"
-                          value={item.description}
-                          onChange={(e) => updateItem(item.key, { description: e.target.value })}
-                          className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
-                        />
-                      ) : (
-                        <ProductSearchInput
-                          value={item.description}
-                          onCreateProduct={(searchTerm) => {
-                            const idx = items.findIndex((it) => it.key === item.key);
-                            const looksLikeSku = /^\d{6,}$/.test(searchTerm.trim());
-                            setCreateProductInitialName(looksLikeSku ? "" : searchTerm);
-                            setCreateProductInitialSku(looksLikeSku ? searchTerm.trim() : "");
-                            setCreateProductTargetIdx(idx);
-                            setCreateProductOpen(true);
-                          }}
-                          onBarcodeNotFound={(barcode) => {
-                            const idx = items.findIndex((it) => it.key === item.key);
-                            setCreateProductInitialName("");
-                            setCreateProductInitialSku(barcode);
-                            setCreateProductTargetIdx(idx);
-                            setCreateProductOpen(true);
-                          }}
-                          onChange={(
-                            desc,
-                            pid,
-                            price,
-                            avgCost,
-                            unitsPerBox,
-                            product,
-                            scanLevel,
-                          ) => {
-                            // #2696(c) SA-558e: a picked product prices at the customer's TIER (the
-                            // server's own baseline) — list for a tier customer would be refused.
-                            if (pid && pricingGate.blockPick) return false;
-                            if (pid && product) pickedProducts.current.set(pid, product);
-                            const layerLine = pid && product ? layerLineFor(product) : undefined;
-                            const pricing = layerLine
-                              ? {
-                                  tierPrice: layerLine.price,
-                                  listPrice: layerLine.listPrice ?? parseFloat(price),
-                                  isSpecialTier: layerLine.isSpecial,
-                                }
-                              : pid && product
-                                ? saleLinePricing(product, tierFor(pid))
-                                : undefined;
-                            const specialPrice = layerLine
-                              ? layerLine.price !== layerLine.listPrice
-                                ? layerLine.price
-                                : undefined
-                              : pricing && pricing.tierPrice !== pricing.listPrice
-                                ? pricing.tierPrice
-                                : pid
-                                  ? priceMap[pid]
-                                  : undefined;
-                            const effectivePrice = layerLine
-                              ? layerLine.price
-                              : (specialPrice ?? (price ? parseFloat(price) : item.unitPrice));
-                            const upb = boxedUnitsPerBox(unitsPerBox);
-                            updateItem(item.key, {
-                              description: desc,
-                              productId: pid || undefined,
-                              unitPrice: effectivePrice,
-                              pricing,
-                              overrideReason: undefined,
-                              regularPrice:
-                                specialPrice !== undefined
-                                  ? (layerLine?.listPrice ?? parseFloat(price))
-                                  : undefined,
-                              isSpecialPrice: specialPrice !== undefined,
-                              avgCost,
-                              unitsPerBox: upb,
-                              // a new product: the unit state of the old one is gone; staff start on the default unit
-                              unit: (product as any)?.unit ?? "each",
-                              listPrice: layerLine
-                                ? (layerLine.listPrice ?? (price ? parseFloat(price) : undefined))
-                                : price
-                                  ? parseFloat(price)
-                                  : undefined,
-                              priceType:
-                                layerLine?.priceType ??
-                                (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
-                              tierPrices: product
-                                ? {
-                                    pricePerUnit: (product as any).pricePerUnit,
-                                    priceTier2: (product as any).priceTier2,
-                                    priceTier3: (product as any).priceTier3,
-                                    priceTier4: (product as any).priceTier4,
-                                    priceTier5: (product as any).priceTier5,
-                                  }
-                                : undefined,
-                              unitLabel: undefined,
-                              packBase: undefined,
-                              packDisplay: undefined,
-                              pieceUnit: undefined,
-                              pieceUnitPrice: undefined,
-                              sellBy: undefined,
-                              priceEdited: false,
-                              startOnDefaultUnit: unitsOn && !!pid ? true : undefined,
-                              pendingTaps: unitsOn && !!pid ? 1 : undefined,
-                              ...startOf(
-                                pid,
-                                {
-                                  effectivePrice,
-                                  listPrice: price ? parseFloat(price) : undefined,
-                                  priceType:
-                                    layerLine?.priceType ??
-                                    (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
-                                  pricing,
-                                },
-                                !!layerLine,
-                                upb,
-                              ),
-                              ...(upb
-                                ? seedLineQty(upb, scanLevel)
-                                : { boxes: undefined, pieces: undefined, qty: item.qty || 1 }),
-                            });
-                          }}
-                        />
-                      )}
-                      {item.productId && item.description && (
-                        <span
-                          data-testid="line-name-mobile"
-                          data-name={item.description}
-                          aria-hidden="true"
-                          className="pointer-events-none absolute left-px right-[49px] top-px line-clamp-2 h-[42px] overflow-hidden rounded bg-white px-2.5 py-1 text-sm leading-4 text-navy after:content-[attr(data-name)] group-focus-within:hidden md:hidden"
-                        />
-                      )}
-                      {/* Sell-by picker (VU-4a): replaces the Case | Unit switch on a line that has a ladder
-                          (Box = Case mode, Piece = Unit mode). Everyone else keeps the switch. */}
-                      <LineUnitControl
-                        item={item}
-                        enabled={unitsOn}
-                        tier={tierFor(item.productId ?? "")}
-                        layer={priceLayer.layerOf(item.productId)}
-                        onChoose={setLineUnit}
-                        legacy={
-                          <>
-                            {/* {Pack} | {Base} sell-by toggle — UI-only; the payload always
-                                carries {qty, boxes, pieces} regardless of the mode. */}
-                            {item.unitsPerBox && item.unitsPerBox > 1 && (
-                              <div className="mt-1 inline-flex overflow-hidden rounded border border-surface-border text-[10px] font-medium">
-                                <button
-                                  type="button"
-                                  onClick={() => setLineSellBy(item.key, "case")}
-                                  className={cn(
-                                    "max-w-[104px] truncate whitespace-nowrap px-1.5 py-0.5 transition-colors max-md:min-h-11",
-                                    (item.sellBy ?? "case") === "case"
-                                      ? "bg-brand-500 text-white"
-                                      : "bg-white text-navy/70 hover:bg-surface-raised",
-                                  )}
-                                >
-                                  {pillLabel(w.pack.one)}
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setLineSellBy(item.key, "unit")}
-                                  className={cn(
-                                    "max-w-[104px] truncate whitespace-nowrap border-l border-surface-border px-1.5 py-0.5 transition-colors max-md:min-h-11",
-                                    item.sellBy === "unit"
-                                      ? "bg-brand-500 text-white"
-                                      : "bg-white text-navy/70 hover:bg-surface-raised",
-                                  )}
-                                >
-                                  {pillLabel(w.base.one)}
-                                </button>
-                              </div>
-                            )}
-                          </>
-                        }
-                      />
-                      {pendingUnitOf(item) && <PendingUnitStatus pending={pendingUnitOf(item)!} />}
-                    </div>
-
-                    {/* Qty — box/piece mode if unitsPerBox set, otherwise plain number */}
-                    <div
-                      data-qty-cell
-                      onBlur={() => qtyNote.release(item.key)}
-                      className="min-w-0 max-md:col-span-2 md:block"
-                    >
-                      <span className={MOBILE_FIELD_LABEL}>Qty</span>
-                      {item.unitLabel ? (
-                        <LevelCount
-                          item={item}
-                          enabled={unitsOn}
-                          locked={!!pendingUnitOf(item)}
-                          onCount={(n) => updateItem(item.key, { qty: n })}
-                        />
-                      ) : (item.unitsPerBox ?? 0) > 1 ? (
-                        item.sellBy === "unit" ? (
-                          <div className="flex flex-col gap-0.5">
-                            <input
-                              type="number"
-                              min={0}
-                              value={item.qty}
-                              onKeyDown={qtyNote.guard(item.key)}
-                              onChange={(e) =>
-                                setLineUnitQty(item.key, parseInt(e.target.value, 10) || 0)
-                              }
-                              onFocus={(e) => e.target.select()}
-                              className="aria-disabled:opacity-60 w-full rounded border border-surface-border bg-white px-1 py-1 text-center text-xs font-semibold text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
-                              readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
-                              aria-disabled={!!pendingUnitOf(item) || undefined}
-                              title={`Total ${w.base.lowerOther}`}
-                            />
-                            <span className="text-xs text-navy/70 text-right">
-                              {w.base.short.other}
-                            </span>
-                          </div>
-                        ) : (
-                          <div className="flex flex-col gap-0.5">
-                            <div className="flex flex-wrap items-center gap-0.5">
-                              <input
-                                type="number"
-                                min={0}
-                                value={item.boxes ?? 0}
-                                onKeyDown={qtyNote.guard(item.key)}
-                                onChange={(e) => {
-                                  const boxes = Math.max(0, parseInt(e.target.value, 10) || 0);
-                                  const pieces = item.pieces ?? 0;
-                                  updateItem(item.key, {
-                                    boxes,
-                                    qty: boxes * item.unitsPerBox! + pieces,
-                                  });
-                                }}
-                                onFocus={(e) => e.target.select()}
-                                className="aria-disabled:opacity-60 w-8 rounded border border-surface-border bg-white px-1 py-1 text-center text-xs font-semibold text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-11 [@media(hover:none)_and_(pointer:coarse)]:w-11"
-                                readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
-                                aria-disabled={!!pendingUnitOf(item) || undefined}
-                                title={w.pack.other}
-                              />
-                              <span className="text-[10px] text-navy/70">{w.pack.lower} +</span>
-                              <input
-                                type="number"
-                                min={0}
-                                max={(item.unitsPerBox ?? 0) - 1}
-                                value={item.pieces ?? 0}
-                                onKeyDown={qtyNote.guard(item.key)}
-                                onChange={(e) => {
-                                  const pieces = Math.max(0, parseInt(e.target.value, 10) || 0);
-                                  const boxes = item.boxes ?? 0;
-                                  updateItem(item.key, {
-                                    pieces,
-                                    qty: boxes * item.unitsPerBox! + pieces,
-                                  });
-                                }}
-                                onFocus={(e) => e.target.select()}
-                                className="aria-disabled:opacity-60 w-8 rounded border border-surface-border bg-white px-1 py-1 text-center text-xs font-semibold text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-11 [@media(hover:none)_and_(pointer:coarse)]:w-11"
-                                readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
-                                aria-disabled={!!pendingUnitOf(item) || undefined}
-                                title={`Extra ${w.base.lowerOther}`}
-                              />
-                            </div>
-                            <span className="text-xs text-navy/70 text-right">
-                              {item.qty} {w.baseShortFor(item.qty)}
-                            </span>
-                          </div>
-                        )
-                      ) : (
-                        <DecimalInput
-                          decimals={3}
-                          min={0}
-                          readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
-                          aria-disabled={!!pendingUnitOf(item) || undefined}
-                          value={item.qty}
-                          onKeyDown={qtyNote.guard(item.key)}
-                          onChange={(v) => updateItem(item.key, { qty: v ?? 0 })}
-                          aria-label="Qty"
-                          className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11 max-md:w-full"
-                        />
-                      )}
-                      {qtyNote.note(item.key)}
-                      {stockNote(item.key)}
-                    </div>
-
-                    {/* Unit price */}
-                    <div
-                      data-rate-cell
-                      className={isSale ? "max-md:contents" : "max-md:col-span-2"}
-                    >
-                      <div className={isSale ? "max-md:col-span-2" : undefined}>
-                        <span className={MOBILE_FIELD_LABEL}>Rate</span>
-                        <MoneyInput
-                          min={0}
-                          value={item.unitPrice}
-                          onChange={(v) => setLinePrice(item.key, v ?? 0)}
-                          readOnly={!!pendingUnitOf(item)}
-                          aria-disabled={!!pendingUnitOf(item) || undefined}
-                          aria-label="Unit price"
-                          className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
-                        />
-                        <StruckRegularPrice item={item} />
-                      </div>
-                      <div className={isSale ? "max-md:col-span-4 max-md:empty:hidden" : undefined}>
-                        <InvoiceLineAids
-                          scopeSelector="[data-rate-cell]"
-                          item={item}
-                          customer={customer}
-                          summary={priceSummary}
-                          locked={!!pendingUnitOf(item)}
-                          onUsePrice={setLinePrice}
-                          started={startedView(item)}
-                          onBackToTier={setLinePrice}
-                          avgCost={showAvgCost ? { value: item.avgCost } : undefined}
-                        />
-                        {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
-                          server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
-                        {saleLineMovedOffSpecial(item) && (
-                          <SaleReasonInput
-                            value={item.overrideReason}
-                            invalid={saleLineNeedsReason(item)}
-                            onChange={(v) => updateItem(item.key, { overrideReason: v })}
-                          />
-                        )}
-                        {item.unitsPerBox && item.unitsPerBox > 1 && item.unitPrice > 0 && (
-                          <p className="text-[11px] text-navy/70 text-right mt-0.5">
-                            ${perUnitPrice(item.unitPrice, item.unitsPerBox)?.toFixed(2)}/
-                            {w.base.short.one}
-                          </p>
-                        )}
-                        {/* Live cost & margin — the negotiation floor (shared component) */}
-                        <InvoiceLineCost
-                          item={item}
-                          floor={floorForCategory(marginConfig, item.category)}
-                          acked={floorAcked.has(item.key)}
-                          costShown={showAvgCost}
-                          cueSize="body"
-                          onSetToFloor={setLinePrice}
-                          onSellAnyway={(k) => setFloorAcked((prev) => new Set(prev).add(k))}
-                        />
-                      </div>
-                    </div>
-
-                    {/* Discount (not on a sale line, C-7) */}
-                    {!isSale && (
-                      <div className="max-md:col-span-2 md:contents">
-                        <span className={MOBILE_FIELD_LABEL}>Discount</span>
-                        <MoneyInput
-                          aria-label="Line discount"
-                          min={0}
-                          placeholder="0.00"
-                          value={item.discount || null}
-                          onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
-                          className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-full"
-                        />
-                      </div>
-                    )}
-
-                    {showAvgCost && (
+                      {/* Description / product search */}
                       <div
                         className={cn(
-                          "max-md:col-span-2 md:hidden 2xl:contents",
-                          isSale && "max-md:hidden",
+                          "group relative min-w-0 max-md:col-span-3 max-md:col-start-1 max-md:row-start-1",
                         )}
                       >
-                        <span className={MOBILE_FIELD_LABEL}>Avg cost</span>
-                        <span className="text-right text-xs text-navy/70 max-md:block max-md:text-sm">
-                          {avgCostText(item.avgCost, item.unitsPerBox, true)}
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Taxable checkbox (not on a sale line: the server taxes it, C-7) */}
-                    {!isSale && (
-                      <label className="flex cursor-pointer items-center justify-center max-md:col-span-2 max-md:min-h-11 max-md:justify-start max-md:gap-2 md:h-9">
-                        <input
-                          type="checkbox"
-                          checked={item.taxable}
-                          onChange={(e) => updateItem(item.key, { taxable: e.target.checked })}
-                          className="h-4 w-4 rounded border-surface-border text-brand-500 focus:ring-brand-500 max-md:h-5 max-md:w-5"
+                        {noProducts ? (
+                          <input
+                            type="text"
+                            aria-label="Description"
+                            placeholder="Description…"
+                            value={item.description}
+                            onChange={(e) => updateItem(item.key, { description: e.target.value })}
+                            className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
+                          />
+                        ) : (
+                          <ProductSearchInput
+                            value={item.description}
+                            onCreateProduct={(searchTerm) => {
+                              const idx = items.findIndex((it) => it.key === item.key);
+                              const looksLikeSku = /^\d{6,}$/.test(searchTerm.trim());
+                              setCreateProductInitialName(looksLikeSku ? "" : searchTerm);
+                              setCreateProductInitialSku(looksLikeSku ? searchTerm.trim() : "");
+                              setCreateProductTargetIdx(idx);
+                              setCreateProductOpen(true);
+                            }}
+                            onBarcodeNotFound={(barcode) => {
+                              const idx = items.findIndex((it) => it.key === item.key);
+                              setCreateProductInitialName("");
+                              setCreateProductInitialSku(barcode);
+                              setCreateProductTargetIdx(idx);
+                              setCreateProductOpen(true);
+                            }}
+                            onChange={(
+                              desc,
+                              pid,
+                              price,
+                              avgCost,
+                              unitsPerBox,
+                              product,
+                              scanLevel,
+                            ) => {
+                              // #2696(c) SA-558e: a picked product prices at the customer's TIER (the
+                              // server's own baseline) — list for a tier customer would be refused.
+                              if (pid && pricingGate.blockPick) return false;
+                              if (pid && product) pickedProducts.current.set(pid, product);
+                              const layerLine = pid && product ? layerLineFor(product) : undefined;
+                              const pricing = layerLine
+                                ? {
+                                    tierPrice: layerLine.price,
+                                    listPrice: layerLine.listPrice ?? parseFloat(price),
+                                    isSpecialTier: layerLine.isSpecial,
+                                  }
+                                : pid && product
+                                  ? saleLinePricing(product, tierFor(pid))
+                                  : undefined;
+                              const specialPrice = layerLine
+                                ? layerLine.price !== layerLine.listPrice
+                                  ? layerLine.price
+                                  : undefined
+                                : pricing && pricing.tierPrice !== pricing.listPrice
+                                  ? pricing.tierPrice
+                                  : pid
+                                    ? priceMap[pid]
+                                    : undefined;
+                              const effectivePrice = layerLine
+                                ? layerLine.price
+                                : (specialPrice ?? (price ? parseFloat(price) : item.unitPrice));
+                              const upb = boxedUnitsPerBox(unitsPerBox);
+                              updateItem(item.key, {
+                                description: desc,
+                                productId: pid || undefined,
+                                ...(pid ? { charge: undefined } : {}),
+                                unitPrice: effectivePrice,
+                                pricing,
+                                overrideReason: undefined,
+                                regularPrice:
+                                  specialPrice !== undefined
+                                    ? (layerLine?.listPrice ?? parseFloat(price))
+                                    : undefined,
+                                isSpecialPrice: specialPrice !== undefined,
+                                avgCost,
+                                unitsPerBox: upb,
+                                // a new product: the unit state of the old one is gone; staff start on the default unit
+                                unit: (product as any)?.unit ?? "each",
+                                listPrice: layerLine
+                                  ? (layerLine.listPrice ?? (price ? parseFloat(price) : undefined))
+                                  : price
+                                    ? parseFloat(price)
+                                    : undefined,
+                                priceType:
+                                  layerLine?.priceType ??
+                                  (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
+                                tierPrices: product
+                                  ? {
+                                      pricePerUnit: (product as any).pricePerUnit,
+                                      priceTier2: (product as any).priceTier2,
+                                      priceTier3: (product as any).priceTier3,
+                                      priceTier4: (product as any).priceTier4,
+                                      priceTier5: (product as any).priceTier5,
+                                    }
+                                  : undefined,
+                                unitLabel: undefined,
+                                packBase: undefined,
+                                packDisplay: undefined,
+                                pieceUnit: undefined,
+                                pieceUnitPrice: undefined,
+                                sellBy: undefined,
+                                priceEdited: false,
+                                startOnDefaultUnit: unitsOn && !!pid ? true : undefined,
+                                pendingTaps: unitsOn && !!pid ? 1 : undefined,
+                                ...startOf(
+                                  pid,
+                                  {
+                                    effectivePrice,
+                                    listPrice: price ? parseFloat(price) : undefined,
+                                    priceType:
+                                      layerLine?.priceType ??
+                                      (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
+                                    pricing,
+                                  },
+                                  !!layerLine,
+                                  upb,
+                                ),
+                                ...(upb
+                                  ? seedLineQty(upb, scanLevel)
+                                  : { boxes: undefined, pieces: undefined, qty: item.qty || 1 }),
+                              });
+                            }}
+                          />
+                        )}
+                        {item.productId && item.description && (
+                          <span
+                            data-testid="line-name-mobile"
+                            data-name={item.description}
+                            aria-hidden="true"
+                            className="pointer-events-none absolute left-px right-[49px] top-px line-clamp-2 h-[42px] overflow-hidden rounded bg-white px-2.5 py-1 text-sm leading-4 text-navy after:content-[attr(data-name)] group-focus-within:hidden md:hidden"
+                          />
+                        )}
+                        {/* Sell-by picker (VU-4a): replaces the Case | Unit switch on a line that has a ladder
+                          (Box = Case mode, Piece = Unit mode). Everyone else keeps the switch. */}
+                        <LineUnitControl
+                          item={item}
+                          enabled={unitsOn}
+                          tier={tierFor(item.productId ?? "")}
+                          layer={priceLayer.layerOf(item.productId)}
+                          onChoose={setLineUnit}
+                          legacy={
+                            <>
+                              {/* {Pack} | {Base} sell-by toggle — UI-only; the payload always
+                                carries {qty, boxes, pieces} regardless of the mode. */}
+                              {item.unitsPerBox && item.unitsPerBox > 1 && (
+                                <div className="mt-1 inline-flex overflow-hidden rounded border border-surface-border text-[10px] font-medium">
+                                  <button
+                                    type="button"
+                                    onClick={() => setLineSellBy(item.key, "case")}
+                                    className={cn(
+                                      "max-w-[104px] truncate whitespace-nowrap px-1.5 py-0.5 transition-colors max-md:min-h-11",
+                                      (item.sellBy ?? "case") === "case"
+                                        ? "bg-brand-500 text-white"
+                                        : "bg-white text-navy/70 hover:bg-surface-raised",
+                                    )}
+                                  >
+                                    {pillLabel(w.pack.one)}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setLineSellBy(item.key, "unit")}
+                                    className={cn(
+                                      "max-w-[104px] truncate whitespace-nowrap border-l border-surface-border px-1.5 py-0.5 transition-colors max-md:min-h-11",
+                                      item.sellBy === "unit"
+                                        ? "bg-brand-500 text-white"
+                                        : "bg-white text-navy/70 hover:bg-surface-raised",
+                                    )}
+                                  >
+                                    {pillLabel(w.base.one)}
+                                  </button>
+                                </div>
+                              )}
+                            </>
+                          }
                         />
-                        <span className="text-sm font-medium text-navy/70 md:hidden">Tax</span>
-                      </label>
-                    )}
+                        {pendingUnitOf(item) && (
+                          <PendingUnitStatus pending={pendingUnitOf(item)!} />
+                        )}
+                      </div>
 
-                    {/* From md up the line total is the Amount column, before the trash (W-1870 r2); below md the card carries it. */}
-                    <span
-                      data-testid="line-total-amount"
-                      className="hidden whitespace-nowrap pt-2 text-right text-sm font-medium text-navy md:block"
-                    >
-                      {isSale && saleLineIssue(item) ? "Not counted" : fmt(shownLineTotal(item))}
-                    </span>
+                      {/* Qty — box/piece mode if unitsPerBox set, otherwise plain number */}
+                      <div
+                        data-qty-cell
+                        onBlur={() => qtyNote.release(item.key)}
+                        className="min-w-0 max-md:col-span-2 md:block"
+                      >
+                        <span className={MOBILE_FIELD_LABEL}>Qty</span>
+                        {item.unitLabel ? (
+                          <LevelCount
+                            item={item}
+                            enabled={unitsOn}
+                            locked={!!pendingUnitOf(item)}
+                            onCount={(n) => updateItem(item.key, { qty: n })}
+                          />
+                        ) : (item.unitsPerBox ?? 0) > 1 ? (
+                          item.sellBy === "unit" ? (
+                            <div className="flex flex-col gap-0.5">
+                              <input
+                                type="number"
+                                min={0}
+                                value={item.qty}
+                                onKeyDown={qtyNote.guard(item.key)}
+                                onChange={(e) =>
+                                  setLineUnitQty(item.key, parseInt(e.target.value, 10) || 0)
+                                }
+                                onFocus={(e) => e.target.select()}
+                                className="aria-disabled:opacity-60 w-full rounded border border-surface-border bg-white px-1 py-1 text-center text-xs font-semibold text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
+                                readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
+                                aria-disabled={!!pendingUnitOf(item) || undefined}
+                                title={`Total ${w.base.lowerOther}`}
+                              />
+                              <span className="text-xs text-navy/70 text-right">
+                                {w.base.short.other}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="flex flex-col gap-0.5">
+                              <div className="flex flex-wrap items-center gap-0.5">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={item.boxes ?? 0}
+                                  onKeyDown={qtyNote.guard(item.key)}
+                                  onChange={(e) => {
+                                    const boxes = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                    const pieces = item.pieces ?? 0;
+                                    updateItem(item.key, {
+                                      boxes,
+                                      qty: boxes * item.unitsPerBox! + pieces,
+                                    });
+                                  }}
+                                  onFocus={(e) => e.target.select()}
+                                  className="aria-disabled:opacity-60 w-8 rounded border border-surface-border bg-white px-1 py-1 text-center text-xs font-semibold text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-11 [@media(hover:none)_and_(pointer:coarse)]:w-11"
+                                  readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
+                                  aria-disabled={!!pendingUnitOf(item) || undefined}
+                                  title={w.pack.other}
+                                />
+                                <span className="text-[10px] text-navy/70">{w.pack.lower} +</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={(item.unitsPerBox ?? 0) - 1}
+                                  value={item.pieces ?? 0}
+                                  onKeyDown={qtyNote.guard(item.key)}
+                                  onChange={(e) => {
+                                    const pieces = Math.max(0, parseInt(e.target.value, 10) || 0);
+                                    const boxes = item.boxes ?? 0;
+                                    updateItem(item.key, {
+                                      pieces,
+                                      qty: boxes * item.unitsPerBox! + pieces,
+                                    });
+                                  }}
+                                  onFocus={(e) => e.target.select()}
+                                  className="aria-disabled:opacity-60 w-8 rounded border border-surface-border bg-white px-1 py-1 text-center text-xs font-semibold text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-11 [@media(hover:none)_and_(pointer:coarse)]:w-11"
+                                  readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
+                                  aria-disabled={!!pendingUnitOf(item) || undefined}
+                                  title={`Extra ${w.base.lowerOther}`}
+                                />
+                              </div>
+                              <span className="text-xs text-navy/70 text-right">
+                                {item.qty} {w.baseShortFor(item.qty)}
+                              </span>
+                            </div>
+                          )
+                        ) : (
+                          <DecimalInput
+                            decimals={3}
+                            min={0}
+                            readOnly={!!pendingUnitOf(item) || qtyNote.locked(item.key)}
+                            aria-disabled={!!pendingUnitOf(item) || undefined}
+                            value={item.qty}
+                            onKeyDown={qtyNote.guard(item.key)}
+                            onChange={(v) => updateItem(item.key, { qty: v ?? 0 })}
+                            aria-label="Qty"
+                            className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11 max-md:w-full"
+                          />
+                        )}
+                        {qtyNote.note(item.key)}
+                        {stockNote(item.key)}
+                      </div>
 
-                    {/* Remove */}
-                    <button
-                      onClick={() => removeItem(item.key)}
-                      disabled={items.length === 1}
-                      className="flex items-center justify-center rounded p-1 text-navy/60 hover:text-danger transition-colors md:h-9 disabled:opacity-30 disabled:cursor-not-allowed max-md:col-start-4 max-md:row-start-1 max-md:h-11 max-md:w-11 max-md:justify-self-end"
-                      title="Remove item"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
+                      {/* Unit price */}
+                      <div
+                        data-rate-cell
+                        className={isSale ? "max-md:contents" : "max-md:col-span-2"}
+                      >
+                        <div className={isSale ? "max-md:col-span-2" : undefined}>
+                          <span className={MOBILE_FIELD_LABEL}>Rate</span>
+                          <MoneyInput
+                            min={0}
+                            value={item.unitPrice}
+                            onChange={(v) => setLinePrice(item.key, v ?? 0)}
+                            readOnly={!!pendingUnitOf(item)}
+                            aria-disabled={!!pendingUnitOf(item) || undefined}
+                            aria-label="Unit price"
+                            className="h-9 w-full rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 aria-disabled:opacity-60 max-md:h-11"
+                          />
+                          <StruckRegularPrice item={item} />
+                        </div>
+                        <div
+                          className={isSale ? "max-md:col-span-4 max-md:empty:hidden" : undefined}
+                        >
+                          <InvoiceLineAids
+                            scopeSelector="[data-rate-cell]"
+                            item={item}
+                            customer={customer}
+                            summary={priceSummary}
+                            locked={!!pendingUnitOf(item)}
+                            onUsePrice={setLinePrice}
+                            started={startedView(item)}
+                            onBackToTier={setLinePrice}
+                            avgCost={showAvgCost ? { value: item.avgCost } : undefined}
+                          />
+                          {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
+                          server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
+                          {saleLineMovedOffSpecial(item) && (
+                            <SaleReasonInput
+                              value={item.overrideReason}
+                              invalid={saleLineNeedsReason(item)}
+                              onChange={(v) => updateItem(item.key, { overrideReason: v })}
+                            />
+                          )}
+                          {item.unitsPerBox && item.unitsPerBox > 1 && item.unitPrice > 0 && (
+                            <p className="text-[11px] text-navy/70 text-right mt-0.5">
+                              ${perUnitPrice(item.unitPrice, item.unitsPerBox)?.toFixed(2)}/
+                              {w.base.short.one}
+                            </p>
+                          )}
+                          {/* Live cost & margin — the negotiation floor (shared component) */}
+                          <InvoiceLineCost
+                            item={item}
+                            floor={floorForCategory(marginConfig, item.category)}
+                            acked={floorAcked.has(item.key)}
+                            costShown={showAvgCost}
+                            cueSize="body"
+                            onSetToFloor={setLinePrice}
+                            onSellAnyway={(k) => setFloorAcked((prev) => new Set(prev).add(k))}
+                          />
+                        </div>
+                      </div>
 
-                    {/* Line total — inside the card below md (the desktop strip below is md-only) */}
-                    <div
-                      data-testid="line-total-mobile"
-                      className="flex items-center justify-between gap-2 text-sm font-semibold text-navy max-md:col-span-full md:hidden"
-                    >
-                      <span className="text-xs font-medium text-navy/70">Line total</span>
-                      {isSale && saleLineIssue(item) ? "Not counted" : fmt(shownLineTotal(item))}
+                      {/* Discount (not on a sale line, C-7) */}
+                      {!isSale && (
+                        <div className="max-md:col-span-2 md:contents">
+                          <span className={MOBILE_FIELD_LABEL}>Discount</span>
+                          <MoneyInput
+                            aria-label="Line discount"
+                            min={0}
+                            placeholder="0.00"
+                            value={item.discount || null}
+                            onChange={(v) => updateItem(item.key, { discount: v ?? 0 })}
+                            className="h-9 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11 max-md:w-full"
+                          />
+                        </div>
+                      )}
+
+                      {showAvgCost && (
+                        <div
+                          className={cn(
+                            "max-md:col-span-2 md:hidden 2xl:contents",
+                            isSale && "max-md:hidden",
+                          )}
+                        >
+                          <span className={MOBILE_FIELD_LABEL}>Avg cost</span>
+                          <span className="text-right text-xs text-navy/70 max-md:block max-md:text-sm">
+                            {avgCostText(item.avgCost, item.unitsPerBox, true)}
+                          </span>
+                        </div>
+                      )}
+
+                      {/* Taxable checkbox (not on a sale line: the server taxes it, C-7) */}
+                      {!isSale && (
+                        <label className="flex cursor-pointer items-center justify-center max-md:col-span-2 max-md:min-h-11 max-md:justify-start max-md:gap-2 md:h-9">
+                          <input
+                            type="checkbox"
+                            checked={item.taxable}
+                            onChange={(e) => updateItem(item.key, { taxable: e.target.checked })}
+                            className="h-4 w-4 rounded border-surface-border text-brand-500 focus:ring-brand-500 max-md:h-5 max-md:w-5"
+                          />
+                          <span className="text-sm font-medium text-navy/70 md:hidden">Tax</span>
+                        </label>
+                      )}
+
+                      {/* From md up the line total is the Amount column, before the trash (W-1870 r2); below md the card carries it. */}
+                      <span
+                        data-testid="line-total-amount"
+                        className="hidden whitespace-nowrap pt-2 text-right text-sm font-medium text-navy md:block"
+                      >
+                        {isSale && saleLineIssue(item) ? "Not counted" : fmt(shownLineTotal(item))}
+                      </span>
+
+                      {/* Remove */}
+                      <button
+                        onClick={() => removeItem(item.key)}
+                        disabled={items.length === 1}
+                        className="flex items-center justify-center rounded p-1 text-navy/60 hover:text-danger transition-colors md:h-9 disabled:opacity-30 disabled:cursor-not-allowed max-md:col-start-4 max-md:row-start-1 max-md:h-11 max-md:w-11 max-md:justify-self-end"
+                        title="Remove item"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+
+                      {/* Line total — inside the card below md (the desktop strip below is md-only) */}
+                      <div
+                        data-testid="line-total-mobile"
+                        className="flex items-center justify-between gap-2 text-sm font-semibold text-navy max-md:col-span-full md:hidden"
+                      >
+                        <span className="text-xs font-medium text-navy/70">Line total</span>
+                        {isSale && saleLineIssue(item) ? "Not counted" : fmt(shownLineTotal(item))}
+                      </div>
+                      {isSale && saleLineIssue(item) && (
+                        <p className="col-span-full text-xs font-medium text-danger">
+                          {saleLineMessage(item, priceEditAllowed)}
+                        </p>
+                      )}
                     </div>
-                    {isSale && saleLineIssue(item) && (
-                      <p className="col-span-full text-xs font-medium text-danger">
-                        {saleLineIssue(item)}
-                      </p>
-                    )}
-                  </div>
-                ))}
+                  ),
+                )}
 
                 <div className="mt-2 flex flex-wrap items-center gap-4">
                   <button
                     type="button"
                     data-add-line
-                    onClick={addItem}
+                    onClick={() => addItem()}
                     className="flex items-center gap-1.5 text-sm font-medium text-brand-500 hover:text-brand-600 transition-colors"
                   >
                     <Plus className="h-4 w-4" />
                     Add line item
                   </button>
-                  {/* Unlisted/custom line: invoice lines accept a free-text description
-                      with no productId, so this just adds a blank row to type into. */}
-                  <button
-                    type="button"
-                    onClick={addItem}
-                    disabled={!priceEditAllowed}
-                    title={
-                      priceEditAllowed
-                        ? "Add a free-text line that isn't in your product catalog"
-                        : PRICE_RIGHTS_COPY
-                    }
-                    className="flex items-center gap-1.5 text-sm font-medium text-navy/70 hover:text-navy transition-colors disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-navy/70"
-                  >
-                    <Pencil className="h-4 w-4" />
-                    Add custom item
-                  </button>
-                  {!priceEditAllowed && <p className="text-xs text-navy/60">{PRICE_RIGHTS_COPY}</p>}
+                  {isSale ? (
+                    // W-2606: hidden, not disabled, without price rights
+                    priceEditAllowed && (
+                      <button
+                        type="button"
+                        onClick={() => addItem({ charge: true, taxable: true })}
+                        className="flex items-center gap-1.5 text-sm font-medium text-navy/70 hover:text-navy transition-colors"
+                      >
+                        <Pencil className="h-4 w-4" />
+                        Add a charge
+                      </button>
+                    )
+                  ) : (
+                    <>
+                      {/* A free-text line with no productId: this just adds a blank row to type into. */}
+                      <button
+                        type="button"
+                        onClick={() => addItem()}
+                        disabled={!priceEditAllowed}
+                        title={
+                          priceEditAllowed
+                            ? "Add a free-text line that isn't in your product catalog"
+                            : PRICE_RIGHTS_COPY
+                        }
+                        className="flex items-center gap-1.5 text-sm font-medium text-navy/70 hover:text-navy transition-colors disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:text-navy/70"
+                      >
+                        <Pencil className="h-4 w-4" />
+                        Add custom item
+                      </button>
+                      {!priceEditAllowed && (
+                        <p className="text-xs text-navy/60">{PRICE_RIGHTS_COPY}</p>
+                      )}
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -2635,6 +2641,7 @@ export default function NewInvoicePage() {
                       ...item,
                       description: displayProductName(product),
                       productId: product.id,
+                      charge: undefined,
                       unitPrice: parseFloat(product.pricePerUnit) || 0,
                       unitsPerBox: upb,
                       boxes: upb ? 1 : undefined,

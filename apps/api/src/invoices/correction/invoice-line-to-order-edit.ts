@@ -159,9 +159,10 @@ function needsShippedAnswer(delivered: number, before: number, after: number): b
 }
 
 /** "A shipped line" (a delivered figure on record) is a whole-line take-off that needs an answer: the removal below and the void sale (IF-1S.5) both ask it. */
-export const isShippedLine = (line: Pick<SaleLine, "deliveredQty">) => {
+export const isShippedLine = (line: Pick<SaleLine, "productId" | "deliveredQty">) => {
   const d = num(line.deliveredQty);
-  return needsShippedAnswer(d, d, 0);
+  // W-2606: a charge (productId null) has no goods, so never shipped; undefined (not read) still counts, so it asks.
+  return line.productId !== null && needsShippedAnswer(d, d, 0);
 };
 
 /** W-2581: the save's and the preview's one reading of the lines' own answers. */
@@ -189,7 +190,7 @@ function removed(line: SaleLine, answers: ReadonlyMap<string, ShippedLineAnswer>
         return { id: line.id, qty: 0, unitLabel: line.unitLabel, correctDelivered: true };
       entry.deliveredTo = 0;
     }
-  }
+  } else if (num(line.deliveredQty) > EPS) entry.deliveredTo = 0; // a delivered charge: no goods stay with the customer
   return entry;
 }
 
@@ -198,6 +199,7 @@ function removed(line: SaleLine, answers: ReadonlyMap<string, ShippedLineAnswer>
  *  - above the delivered figure: more left than recorded, so the delivered figure follows (`correctDelivered`);
  *  - a cut: KEPT bills less and moves nothing (`billOnly`), CAME_BACK returns the pieces (`correctDelivered`), no answer
  *    is no mark, which the engine refuses with today's 409;
+ *  - a cut of a charge (no product): no goods, so the delivered figure follows it down with no question;
  *  - anything else (a price, or a raise back within what left): it bills only.
  */
 function changedLine(
@@ -211,11 +213,12 @@ function changedLine(
   if (delivered <= EPS) return entry;
   const next = sentPieces(it, row);
   if (next > delivered + EPS) entry.correctDelivered = true;
-  else if (needsShippedAnswer(delivered, num(row.qty), next)) {
+  else if (isShippedLine(line) && needsShippedAnswer(delivered, num(row.qty), next)) {
     const answer = answers.get(line.id);
     if (answer === "KEPT") entry.billOnly = true;
     else if (answer === "CAME_BACK") entry.correctDelivered = true;
-  } else entry.billOnly = true;
+  } else if (line.productId === null && next < num(row.qty) - EPS) entry.correctDelivered = true;
+  else entry.billOnly = true;
   return entry;
 }
 
@@ -480,7 +483,7 @@ export function shippedCutsOf(
   for (const row of stored) {
     const line = row.orderItemId ? lineById.get(row.orderItemId) : undefined;
     const delivered = num(line?.deliveredQty);
-    if (!line || delivered <= EPS) continue;
+    if (!line || !isShippedLine(line)) continue;
     const it = itemById.get(row.id);
     const gone = !it || (!!it.productId && it.productId !== row.productId);
     const qtyAfter = gone ? 0 : sentPieces(it, row);

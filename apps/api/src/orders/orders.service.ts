@@ -126,6 +126,7 @@ import {
 } from "./delivered-line-lock";
 import { confirmedEditReverts, deliveredLineEdit } from "./delivered-line-correction";
 import { lockEditedOrder, editGuards, assertStatusUnchanged } from "./replace-after-delivery";
+import { assertPartKeepsALine, readPartLines } from "../invoices/assert-part-keeps-a-line";
 import { assertBuyerEditInput } from "./buyer-edit-input";
 import { CANCELLABLE_FROM, assertOrderStatusTransition } from "./order-status-transitions";
 import { appendStatusNoteInTx, buildStatusUpdateData, claimData } from "./order-status-claim";
@@ -173,7 +174,7 @@ import {
   updateShipmentImpl,
 } from "./order-lifecycle";
 import {
-  EXISTING_LINE_SELECT,
+  doorLinesOf,
   heldLinesOf,
   assertNoMirrorAppearedUnderLock,
 } from "./order-edit-restrictions";
@@ -197,6 +198,7 @@ import { currentTaxRate } from "../common/tax-rate";
 import { NotificationsService } from "../notifications/notifications.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { dueStamp } from "../invoices/invoice-due-dates";
+import { assertSaleLinesNotReturnedCheck } from "../invoices/nsf-line-tax-guard";
 import { sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
@@ -1443,10 +1445,9 @@ export class OrdersService implements OnApplicationBootstrap {
    * existing open order.
    */
   async createSale(dto: CreateSaleDto, user: JwtPayload, sale: SaleOptions = {}) {
-    // #2493: refuse a due date that names no real day (the DTO's @IsDateString passes
-    // `2026-02-31`) BEFORE the order is created and stock decremented; the invoice step would
-    // otherwise 400 and leave a DELIVERED order with no invoice.
+    // #2493: refuse an unreal due date (`2026-02-31`) before the order and its stock, not after a DELIVERED order.
     dueStamp(dto.dueDate, "dueDate");
+    assertSaleLinesNotReturnedCheck(dto.items); // W-2606: before any read or write
     // Row 735b: the picker's "today" is the tenant's day. The zone is read only when the picker sent a day.
     const saleZone =
       dto.deliveredOn != null || dto.orderDate != null
@@ -3412,7 +3413,7 @@ export class OrdersService implements OnApplicationBootstrap {
             ...dl.judgeFlags(heldItems, order.status, carrier),
           },
         );
-        await dl.restateInvoices(tx, corrected); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
+        await dl.restateInvoices(tx, corrected, postDeliveryEdit && !skipInPlaceResync); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
         // B215: the merge's replay key commits in THIS transaction, atomically with the fold —
         // never a second, later commit that a crash or a post-commit throw can split off.
         if (opts?.idempotency) {
@@ -3898,11 +3899,9 @@ export class OrdersService implements OnApplicationBootstrap {
           .revertLinkedInvoicesForOrderEdit(order.id, tx, { lockRows: true })
           .catch(paidOrderAtStop); // SA-1144 D6: the paid-order refusal, in the at-stop shape
 
-        const heldItems = await tx.orderItem.findMany({
-          where: { orderId: order.id },
-          select: { ...EXISTING_LINE_SELECT, deliveredQty: true, promoFreeUnits: true },
-        });
+        const heldItems = await tx.orderItem.findMany(doorLinesOf(order.id));
         restrictionPlan?.assertHeld(heldItems);
+        const partsBefore = await readPartLines(tx, order.id); // W-2646
 
         // ── G6 atomic claim: FIRST resolution wins and LOCKS ─────────────────
         const claimed = await tx.changeRequest.updateMany({
@@ -4271,6 +4270,7 @@ export class OrdersService implements OnApplicationBootstrap {
         await restrictionPlan?.stamp(tx, order.id); // row 510: the acknowledged stamp, with the line
         await settleSplitFreeUnits(tx, order.id, heldItems, buyerPromos);
         await this.syncCompositions(tx, order.id);
+        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role);
         // ── Totals recompute — identical to updateOrderItems :2163-2168 ──────
         const activeItems = await tx.orderItem.findMany({
           where: { orderId: order.id, status: { not: "CANCELLED" } },
