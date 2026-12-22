@@ -7,6 +7,7 @@ const line = (id: string, qty: number, unitPrice = 10) => ({
   productId: `p-${id}`,
   qty,
   unitPrice,
+  notes: undefined as string | undefined,
 });
 const server = (extra: Partial<RebaseServer<ReturnType<typeof line>>> = {}) => ({
   updatedAt: "t1",

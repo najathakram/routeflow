@@ -344,6 +344,8 @@ interface LineItemState {
   /** Stored row id (SA-186). Sent back so the server matches THIS row, never by
    *  position or product. Absent on lines added in this session. */
   id?: string;
+  /** W-2583: the sale's line behind this row, which survives a save that rewrites the invoice's rows. */
+  orderItemId?: string | null;
   /** W-2583: set on a sent sale's unit line; `qty` then counts this unit, never pieces. */
   unitLabel?: string;
   /** SA-184/189: a stored box line whose pack cannot be recovered (no snapshot,
@@ -1106,11 +1108,13 @@ export default function EditInvoicePage() {
   }
 
   // W-2583: once the merged form has rendered, ask for the review again (an issued invoice only previews here).
+  const submitRef = React.useRef(handleSubmit);
+  submitRef.current = handleSubmit;
   React.useEffect(() => {
     if (!reviewAgain) return;
     setReviewAgain(false);
-    handleSubmit();
-  }, [reviewAgain, handleSubmit]);
+    submitRef.current();
+  }, [reviewAgain]);
 
   // H4: Reload refetches the invoice, then re-seeds the form from it (and its updatedAt) for the user to re-apply.
   async function reloadStale() {
