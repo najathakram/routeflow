@@ -240,4 +240,49 @@ describeDb("W-2762 — the same key never doubles; a new key adds (real Postgres
     expect(second).not.toHaveProperty("replayed");
     expect(await totals()).toEqual([3 * UNIT_PRICE, 3 * UNIT_PRICE]);
   }, 120_000);
+
+  // Guards (the server is unchanged here): the refusals the cart page answers, on real rows.
+  const refusal = (p: Promise<any>) => p.then(() => null).catch((e) => e?.response);
+
+  it("an open order of 2, press 3 (folded to 5), cart changed to 4: refused, still 5 at $50.00", async () => {
+    await submit([{ productId, qty: 2 }], {}, `k-${run}-10`);
+    await submit(cart(), {}, `k-${run}-11`);
+    const res = await refusal(submit([{ productId, qty: 4 }], {}, `k-${run}-11`));
+    expect(res).toMatchObject({ code: "IDEMPOTENCY_KEY_CONFLICT", reason: "CART_MISMATCH" });
+    expect(res.orderId).toBeTruthy();
+    expect(await units()).toEqual([[5]]);
+    expect(await totals()).toEqual([50]);
+  }, 120_000);
+
+  it("ordering the changed cart too (forceNew, new key) makes $30.00 and $40.00, once, never folded", async () => {
+    await submit(cart(), {}, `k-${run}-12`);
+    await refusal(submit([{ productId, qty: 4 }], {}, `k-${run}-12`));
+    const too = () => submit([{ productId, qty: 4 }], { forceNew: true }, `k-${run}-13`);
+    await too();
+    expect((await too()).replayed).toBe(true); // its own answer lost: no third order
+    await submit([{ productId, qty: 1 }], {}, `k-${run}-14`); // a later cart folds into the FIRST only
+    expect((await totals()).sort()).toEqual([40, 40]);
+    expect(await orderCount()).toBe(2);
+  }, 120_000);
+
+  it("a cancelled first order refuses the same cart, and a new key orders it again", async () => {
+    const first = await submit(cart(), {}, `k-${run}-15`);
+    await raw.order.update({ where: { id: first.id }, data: { status: "CANCELLED" } });
+    await raw.orderItem.updateMany({ where: { orderId: first.id }, data: { status: "CANCELLED" } });
+    const res = await refusal(submit(cart(), {}, `k-${run}-15`));
+    expect(res?.code).toBe("IDEMPOTENCY_KEY_CART_MISMATCH");
+    const again = await submit(cart(), { forceNew: true }, `k-${run}-16`);
+    expect(again.id).not.toBe(first.id);
+    expect(await orderCount()).toBe(2);
+  }, 120_000);
+
+  it("a first press FOLDED into an order that was then cancelled is refused too", async () => {
+    const first = await submit([{ productId, qty: 2 }], {}, `k-${run}-17`);
+    await submit(cart(), {}, `k-${run}-18`);
+    await raw.order.update({ where: { id: first.id }, data: { status: "CANCELLED" } });
+    await raw.orderItem.updateMany({ where: { orderId: first.id }, data: { status: "CANCELLED" } });
+    const res = await refusal(submit(cart(), {}, `k-${run}-18`));
+    expect(res).toMatchObject({ code: "IDEMPOTENCY_KEY_CART_MISMATCH", orderId: first.id });
+    expect(await orderCount()).toBe(1);
+  }, 120_000);
 });

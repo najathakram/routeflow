@@ -69,9 +69,9 @@ const signIn = (sub: string) =>
 const refused = (data: Record<string, unknown>) =>
   post.mockRejectedValueOnce(Object.assign(new Error("x"), { response: { status: 409, data } }));
 const MISMATCH =
-  "Your earlier order went through, so this changed cart was not sent. Open that order, then empty this cart and add only what is missing.";
+  "Your earlier order went through with what was in your cart then. This cart was not sent.";
 const REPLAYED =
-  "Your earlier order had already gone through. Nothing was added. A note or delivery choice you changed since then was not saved.";
+  "Your earlier order had already gone through. Nothing was added twice. A note or delivery choice you changed since then was not saved.";
 const lost = () => post.mockRejectedValueOnce(new Error("Network Error"));
 
 function mount() {
@@ -278,5 +278,168 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     fireEvent.click(screen.getAllByRole("button", { name: "Remove Widget" })[0]!);
     expect(stored()).toEqual([]);
     expect(submitKeys()).toEqual([]);
+  });
+
+  const mismatch = { code: "IDEMPOTENCY_KEY_CART_MISMATCH", orderId: "o-9" };
+  const tooButton = () => screen.getByRole("button", { name: "Order this cart too" });
+  const pressToo = () => fireEvent.click(tooButton());
+  const sent = (n: number) => post.mock.calls[n]![1] as Record<string, unknown>;
+  const calls = (n: number) => waitFor(() => expect(post).toHaveBeenCalledTimes(n));
+
+  it("a cart changed after a fold is the same refusal (IDEMPOTENCY_KEY_CONFLICT, CART_MISMATCH)", async () => {
+    refused({ code: "IDEMPOTENCY_KEY_CONFLICT", reason: "CART_MISMATCH", orderId: "o-9" });
+    mount();
+    await press(1);
+    expect((await failed()).textContent).toContain(MISMATCH);
+    expect(screen.getByRole("link", { name: "Open that order" })).toBeTruthy();
+    expect(tooButton()).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Empty cart" })).toBeTruthy();
+  });
+
+  it("Order this cart too: a new key, its own order, then the cart and both keys are gone", async () => {
+    refused(mismatch);
+    post.mockResolvedValueOnce({ data: { id: "o2", orderNumber: "ORD-2" } });
+    mount();
+    await press(1);
+    await failed();
+    expect(
+      screen.getByText("This orders everything in the cart again, on top of your earlier order."),
+    ).toBeTruthy();
+    pressToo();
+    await screen.findByText("Order placed");
+    expect(sent(1).forceNew).toBe(true);
+    expect(sent(1)).not.toHaveProperty("again");
+    expect(keyOf(1)).not.toBe(keyOf(0));
+    expect(stored()).toEqual([]);
+    expect(submitKeys()).toEqual([]);
+  });
+
+  it("Order this cart too with its own answer lost: the next press reuses that key", async () => {
+    refused(mismatch);
+    lost();
+    refused(mismatch);
+    lost();
+    mount();
+    await press(1);
+    await failed();
+    pressToo();
+    await calls(2);
+    await screen.findByText(/failed to create order/i);
+    pressToo(); // the box is still there
+    await calls(3);
+    expect(keyOf(2)).toBe(keyOf(1));
+    cleanup();
+    mount(); // after a reload the main button is refused again, and the box sends the same key
+    await press(4);
+    expect(keyOf(3)).toBe(keyOf(0));
+  });
+
+  it("Place order alone never sends Order this cart too", async () => {
+    refused(mismatch);
+    refused(mismatch);
+    mount();
+    await press(1);
+    await failed();
+    await press(2);
+    expect(sent(1).forceNew).toBe(false);
+    expect(keyOf(1)).toBe(keyOf(0));
+  });
+
+  it("Order this cart too refused as changed (it had landed): the next one is a new key", async () => {
+    refused(mismatch);
+    refused({ ...mismatch, orderId: "o-10" });
+    lost();
+    mount();
+    await press(1);
+    await failed();
+    pressToo();
+    await calls(2);
+    await waitFor(() =>
+      expect(screen.getByRole("link", { name: "Open that order" }).getAttribute("href")).toContain(
+        "o-10",
+      ),
+    );
+    pressToo();
+    await calls(3);
+    expect(keyOf(2)).not.toBe(keyOf(1));
+  });
+
+  it("opening the earlier order keeps the cart and the key", async () => {
+    refused(mismatch);
+    mount();
+    await press(1);
+    await failed();
+    fireEvent.click(screen.getByRole("link", { name: "Open that order" }));
+    expect(stored()).toHaveLength(1);
+    expect(submitKeys()).toHaveLength(1);
+  });
+
+  it.each([
+    ["held by another order", { code: "IDEMPOTENCY_KEY_CONFLICT", reason: "HELD_BY_OTHER_ORDER" }],
+    ["the new-order path's code", { code: "IDEMPOTENCY_KEY_OTHER_ORDER" }],
+    [
+      "the fold's uncoded refusal",
+      { message: "Idempotency-Key already used for a different order" },
+    ],
+  ])("a key %s: nothing was sent, and Send order uses a new key", async (_name, body) => {
+    refused(body);
+    lost();
+    mount();
+    await press(1);
+    const alert = await failed();
+    expect(alert.textContent).toContain("Your order was not sent. Your cart is unchanged.");
+    expect(alert.textContent).not.toMatch(/idempotency/i);
+    fireEvent.click(screen.getByRole("button", { name: "Send order" }));
+    await calls(2);
+    expect(keyOf(1)).not.toBe(keyOf(0));
+    expect(stored()).toHaveLength(1);
+  });
+
+  it.each([
+    [409, "MERGE_IN_PROGRESS"],
+    [503, "LOCK_UNAVAILABLE"],
+  ])("%s %s: says it is not sent yet, and the next press keeps the key", async (status, code) => {
+    post.mockRejectedValueOnce(
+      Object.assign(new Error("x"), {
+        response: { status, data: { code, message: "raw server text" } },
+      }),
+    );
+    lost();
+    mount();
+    await press(1);
+    expect((await failed()).textContent).toBe(
+      "Your order has not been sent yet: another change to your orders is still being saved. Wait a moment, then press the button again.",
+    );
+    await press(2);
+    expect(keyOf(1)).toBe(keyOf(0));
+  });
+
+  it("an earlier order saved as a draft keeps its words and gets the same way out", async () => {
+    refused({ code: "IDEMPOTENCY_KEY_DRAFT_MISMATCH", orderId: "o-9" });
+    mount();
+    await press(1);
+    expect((await failed()).textContent).toContain("This cart was not sent.");
+    expect(tooButton()).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Empty cart" })).toBeTruthy();
+  });
+
+  it("a replay drops only the key it sent, not a newer one from another tab", async () => {
+    post.mockImplementationOnce(async () => {
+      for (const k of submitKeys())
+        localStorage.setItem(k, JSON.stringify({ key: "other-tab", at: Date.now() }));
+      return { data: { id: "o1", orderNumber: "ORD-1", replayed: true } };
+    });
+    mount();
+    await press(1);
+    await screen.findByText(REPLAYED);
+    expect(submitKeys()).toHaveLength(1);
+  });
+
+  it("the earlier-order page has a heading and Continue Shopping", async () => {
+    post.mockResolvedValueOnce({ data: { id: "o1", orderNumber: "ORD-1", replayed: true } });
+    mount();
+    await press(1);
+    expect(await screen.findByRole("heading", { name: "Order already placed" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /continue shopping/i })).toBeTruthy();
   });
 });

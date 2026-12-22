@@ -93,7 +93,7 @@ describe("buyer cart — order already placed", () => {
     render(<BuyerCartPage />);
     await place();
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Your earlier order went through, so this changed cart was not sent. Open that order, then empty this cart and add only what is missing.",
+      "Your earlier order went through with what was in your cart then. This cart was not sent.",
     );
     expect(screen.getByRole("link", { name: "Open that order" })).toHaveAttribute(
       "href",
