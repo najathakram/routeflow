@@ -149,6 +149,7 @@ import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
 import { useDefaultDeposit } from "./use-default-deposit";
+import { useSellAgain } from "./use-sell-again";
 import { checkDraftReferences } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
 import {
@@ -1570,6 +1571,12 @@ export default function NewInvoicePage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the flag alone triggers the move
   }, [productsOnFee]);
 
+  const sellAgain = useSellAgain({
+    ...{ basis, setBasis, customer, setCustomer, items, setItems, tierFor, toast },
+    gate: pricingGate,
+    add: addProductFromCatalog,
+  });
+
   // Pick the basis first so every invoice (except the explicit exception) is tied to an order.
   if (basis === null)
     return (
@@ -1633,6 +1640,7 @@ export default function NewInvoicePage() {
         )}
       >
         {draftBanner}
+        {sellAgain}
         {/* Back to the basis chooser (IF-1b: in sale start mode it names the other two ways in) */}
         <button
           onClick={() => setBasis(null)}

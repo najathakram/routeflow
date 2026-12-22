@@ -141,7 +141,7 @@ const EVERYTHING = {
   revisedBadge: true,
   revisedLink: true,
   revertButton: true,
-  duplicate: true,
+  duplicate: false, // W-2605: this invoice has an order, so Sell again takes Duplicate's place
 };
 const NOTHING = {
   reference: false,
