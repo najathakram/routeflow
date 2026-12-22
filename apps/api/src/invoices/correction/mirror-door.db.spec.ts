@@ -741,10 +741,18 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     expect(b.order.revision).toBe(2);
   }, 120_000);
 
-  it("W-2635: a draft a credit memo already covers meets the credit floor", async () => {
+  it("REG-W2635 pin: taking B off a 60.00 draft under a 50.00 memo on A is refused", async () => {
     const s = await seed();
     const lineA = await h.prisma.invoiceItem.findFirstOrThrow({
       where: { invoiceId: s.invoice.id, productId: s.pA.id },
+    });
+    await h.prisma.order.update({
+      where: { id: s.order.id },
+      data: { discountAmount: 10, total: 60 },
+    });
+    await h.prisma.invoice.update({
+      where: { id: s.invoice.id },
+      data: { discount: 10, total: 60 },
     });
     await h.prisma.creditNote.create({
       data: {
@@ -752,20 +760,19 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
         customerId: (s.invoice as any).customerId,
         invoiceId: s.invoice.id,
         creditNoteNumber: `CN-W2635-${s.invoice.id.slice(0, 8)}`,
-        amount: 40,
+        amount: 50,
         status: "ISSUED",
         items: {
-          create: [{ tenantId: s.tenantId, invoiceItemId: lineA.id, qty: 8, amount: 40 }],
+          create: [{ tenantId: s.tenantId, invoiceItemId: lineA.id, qty: 10, amount: 50 }],
         },
       },
     });
 
-    expect(await outcome(byInvoice(s, { a: { qty: 6 } }))).toMatchObject({
+    expect(await outcome(byInvoice(s, { b: "REMOVE" }))).toMatchObject({
       status: 409,
       code: "ORDER_EDIT_BELOW_CREDIT",
     });
-    expect((await book(s)).invoices[0].total).toBe(70);
-    expect(await outcome(byInvoice(s, { a: { qty: 12 } }))).toBe("saved");
+    expect((await book(s)).invoices[0].total).toBe(60);
   }, 90_000);
 
   it("notes and due date ride with the line change", async () => {

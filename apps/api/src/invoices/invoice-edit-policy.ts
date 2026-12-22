@@ -499,6 +499,27 @@ export async function creditedOnInvoice(
   return roundMoney(notes.reduce((sum, n) => sum + Number(n.amount), 0));
 }
 
+type TaxedRow = { subtotal?: unknown; taxAmount?: unknown; categoryTax?: unknown };
+type FrozenReturn = {
+  creditSubtotal?: unknown;
+  creditTax?: unknown;
+  creditCategoryTax?: unknown;
+  items?: TaxedRow[];
+};
+const withTax = (r: TaxedRow) =>
+  Number(r.subtotal ?? 0) + Number(r.taxAmount ?? 0) + Number(r.categoryTax ?? 0);
+/** A hold approved for less re-froze the return's own split, not its rows (SA-980): the share of them it credited. */
+function approvedShare(r: FrozenReturn | null | undefined): number {
+  const all = (r?.items ?? []).reduce((n, i) => n + withTax(i), 0);
+  if (r?.creditSubtotal == null || !(all > 0)) return 1;
+  const kept = withTax({
+    subtotal: r.creditSubtotal,
+    taxAmount: r.creditTax,
+    categoryTax: r.creditCategoryTax,
+  });
+  return Math.min(1, kept / all);
+}
+
 /**
  * IF-2a: what live credit notes and returns already took from each line. `qty` is the credited quantity plus the
  * returned quantity (a return not REJECTED or CANCELLED); `amount` is the money credited: note items plus the
@@ -525,6 +546,7 @@ export async function creditByLineOf(
     subtotal?: unknown;
     taxAmount?: unknown;
     categoryTax?: unknown;
+    return?: FrozenReturn | null;
   }> = lineIds.length
     ? await db.returnItem.findMany({
         where: {
@@ -537,6 +559,14 @@ export async function creditByLineOf(
           subtotal: true,
           taxAmount: true,
           categoryTax: true,
+          return: {
+            select: {
+              creditSubtotal: true,
+              creditTax: true,
+              creditCategoryTax: true,
+              items: { select: { subtotal: true, taxAmount: true, categoryTax: true } },
+            },
+          },
         },
       })
     : [];
@@ -587,11 +617,7 @@ export async function creditByLineOf(
   // W-2635: the total's floor, tax included: each memo naming the invoice, and each return line of it (no money is in both)
   const creditedSum = roundMoney(
     notes.reduce((n, c) => n + Number(c.amount ?? 0), 0) +
-      returns.reduce(
-        (n, r) =>
-          n + Number(r.subtotal ?? 0) + Number(r.taxAmount ?? 0) + Number(r.categoryTax ?? 0),
-        0,
-      ),
+      returns.reduce((n, r) => n + withTax(r) * approvedShare(r.return), 0),
   );
   return { creditByLine, uncitedCredit, creditedSum };
 }

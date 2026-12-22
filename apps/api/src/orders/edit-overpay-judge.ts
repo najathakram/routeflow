@@ -24,7 +24,6 @@ import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
 import { shouldSkipInPlaceResync } from "./merge-idempotency";
 import { heldLinesOf } from "./order-edit-restrictions";
-import { draftBillsLessThanOrder } from "../invoices/invoice-partition";
 import {
   CORRECT_OVERPAY_MESSAGE,
   UNPROJECTED_ADDING_MESSAGE,
@@ -412,11 +411,16 @@ async function judgeTail(
     held: edit.preEdit ?? edit.heldItems,
     feesBefore: edit.feesBefore,
     restates: edit.invoiceLed,
-    // a resync already asked it: at.projected is its whole answer
-    plan: resync
-      ? undefined
-      : () =>
-          deps.invoices.projectEditedInvoiceTotals(tx, orderId, { resync: true, partials: false }),
+    // By the writer's own branch: a resync already asked (at.projected); after delivery nothing else is rebuilt
+    plan:
+      resync || (edit.postDeliveryEdit && !edit.invoiceLed)
+        ? undefined
+        : () =>
+            deps.invoices.projectEditedInvoiceTotals(tx, orderId, {
+              resync: !!edit.invoiceLed,
+              partials: false,
+              draft: !edit.invoiceLed,
+            }),
     postDelivery: edit.postDeliveryEdit,
     locked: resync || staffEdit, // the overpay judge already holds the billing lock
     // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)
@@ -498,11 +502,6 @@ export async function assertNoCutBelowCredit(
     ? await tx.order.findFirst({ where: { id: orderId }, select: { shippingFee: true } })
     : null;
   const orderFee = roundMoney(Number(order?.shippingFee ?? 0));
-  // a partly invoiced order: several invoices before delivery, or any after it, keep their own fee unless planned
-  const partly = draftBillsLessThanOrder(
-    invoices.flatMap((i) => i.items ?? []),
-    at.held.filter((l) => l.status !== "CANCELLED") as Array<{ id: string; qty?: unknown }>,
-  );
   // W-2635: a fee split over the order's invoices is compared as their sum, not invoice by invoice
   const billedFees = roundMoney(invoices.reduce((n, i) => n + Number(i.shippingFee ?? 0), 0));
   for (const inv of invoices) {
@@ -515,7 +514,6 @@ export async function assertNoCutBelowCredit(
       !!at.restates;
     if (!plan && !rewritten) continue; // nothing rewrites it, so nothing of it can drop
     const fee = roundMoney(Number(inv.shippingFee ?? 0));
-    const keepsFee = partly && !plan && !at.restates && (at.postDelivery || invoices.length > 1);
     const changes: Parameters<typeof cutsOf>[1] = {};
     // per line: the free units a promotion moved onto it, and the price the line is written at
     const freed: Record<string, { units: number; price: number }> = {};
@@ -564,16 +562,18 @@ export async function assertNoCutBelowCredit(
     );
     if (!credit.uncitedCredit && Object.keys(credit.creditByLine ?? {}).length === 0) continue;
     const stored = roundMoney(Number(inv.total ?? 0));
+    // the writer's rebuild first: a price-follow figure is what it writes only where it rebuilds nothing
     const figured =
-      projection ??
-      (await (planned ??= at.plan?.() ?? Promise.resolve([]))).find((p) => p.invoiceId === inv.id);
+      (await (planned ??= at.plan?.() ?? Promise.resolve([]))).find(
+        (p) => p.invoiceId === inv.id,
+      ) ?? projection;
     const newTotal = figured && roundMoney(figured.projectedTotal);
     const totalFalls = newTotal !== undefined && newTotal < stored - OVERPAID_EPSILON;
     // a fee this save already took off, or an order fee below what the invoices bill. W-2601: a planned fall from
-    // tax drift or a cent alone is not a lower total beside an untied memo.
+    // tax drift or a cent alone is not a lower total beside an untied memo. No figure: nothing rebuilds it.
     const lowersTotal =
       fee < roundMoney(Number(at.feesBefore?.get(inv.id) ?? fee)) ||
-      (orderFee < billedFees && (newTotal === undefined ? !keepsFee : totalFalls));
+      (orderFee < billedFees && totalFalls);
     // W-2601: free units moved by the promotion are not a staff cut; such a line keeps the quantity and money floors
     const moved = Object.fromEntries(
       items
