@@ -107,6 +107,11 @@
     "search": "E2E-FIX-INV-ONLINECARD",
     "field": "invoiceNumber"
   },
+  "invoice.movedToCredit": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-MOVED",
+    "field": "invoiceNumber"
+  },
   "creditNote.used": {
     "path": "/credit-notes",
     "search": "E2E-FIX-CN-USED",

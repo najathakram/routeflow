@@ -54,3 +54,17 @@ test("an unknown seed token is refused", () => {
     refused("row a: unknown seed token {seed.no.such.key}"),
   );
 });
+test("W-2541: rows that together miss a beta width are refused, naming it", () => {
+  const rows = [{ name: "a", path: "/x", widths: [1440] }];
+  assert.deepEqual(
+    validateBody(block(rows)),
+    refused("beta rows together must cover every width; missing 768/390"),
+  );
+});
+test("W-2541: rows that cover every width between them are ok", () => {
+  const rows = [
+    { name: "wide", path: "/x", widths: [1440, 768] },
+    { name: "phone", path: "/x", widths: [390] },
+  ];
+  assert.deepEqual(validateBody(block(rows)), { ok: true, rows: 2 });
+});

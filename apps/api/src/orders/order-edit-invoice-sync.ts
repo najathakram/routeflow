@@ -13,14 +13,14 @@ export interface InvoiceOutOfStep {
 export interface InvoiceSyncResult {
   issuedPartialsUnchanged: Array<{ invoiceId: string; invoiceNumber: string | null }>;
   invoiceOutOfStep?: InvoiceOutOfStep;
-  /** W-1763: issued invoices this edit restated (the stored total changed); set only when non-empty. */
+  /** W-1763: issued invoices this edit restated (the total changed or its money moved); set only when non-empty. */
   invoicesRestated?: InvoiceRestated[];
 }
 
 /**
  * W-1763: the restated rows (from `rebuildSiblingDrafts`, carrying the non-persisted `restatedFrom`) whose stored total
  * changed. A status-only change (every rebuild recomputes status: SENT to OVERDUE, an overpaid PAID to SENT) leaves the
- * customer's total as it was, so it is not reported. Stored numbers only, no new arithmetic.
+ * customer's total as it was, so it is not reported (unless its money moved). Stored numbers only, no new arithmetic.
  */
 export function restatedOf(rows: ReadonlyArray<any> | null | undefined): InvoiceRestated[] {
   const out: InvoiceRestated[] = [];
@@ -28,7 +28,8 @@ export function restatedOf(rows: ReadonlyArray<any> | null | undefined): Invoice
     const from = r?.restatedFrom;
     if (!from) continue;
     const totalAfter = Number(r.total);
-    if (from.total === totalAfter) continue;
+    // W-2591: an invoice can keep its total and still have money move (extra into credit, a picked memo paying): reported too
+    if (from.total === totalAfter && !r.creditCreated && !r.creditReturned && !r.memoUsed) continue;
     out.push({
       invoiceId: r.id,
       invoiceNumber: r.invoiceNumber ?? null,
@@ -37,6 +38,9 @@ export function restatedOf(rows: ReadonlyArray<any> | null | undefined): Invoice
       totalBefore: from.total,
       totalAfter,
       ...(r.creditCreated ? { creditCreated: r.creditCreated } : {}), // W-1900
+      ...(r.creditReturned ? { creditReturned: r.creditReturned } : {}), // W-2591
+      ...(r.creditUsed ? { creditUsed: r.creditUsed } : {}),
+      ...(r.memoUsed ? { memoUsed: r.memoUsed } : {}),
     });
   }
   return out;

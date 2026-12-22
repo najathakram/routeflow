@@ -248,6 +248,12 @@ const W2423_KEYS = {
     search: "E2E-FIX-INV-ONLINECARD",
     field: "invoiceNumber",
   },
+  // W-2591: a $0.00 payment row beside the payment that still pays the invoice
+  "invoice.movedToCredit": {
+    path: "/invoices",
+    search: "E2E-FIX-INV-MOVED",
+    field: "invoiceNumber",
+  },
   "creditNote.used": {
     path: "/credit-notes",
     search: "E2E-FIX-CN-USED",

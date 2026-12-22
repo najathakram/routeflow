@@ -170,7 +170,7 @@ export function editPaymentRowInTx(
 /**
  * W-1900: the order cut's door: lowers ONE PAID row's amount to `newAmount` (at least 0.01, below the stored amount) and
  * writes nothing else. A status key, a non-PAID row or a raise is a programming error (a plain Error, as `assertRecorder`).
- * W-2588: `wholePayment` (the take-back void only) lowers the row to exactly 0.00 instead; nothing else changes.
+ * W-2588: `wholePayment` (a take-back void, or a cut that needs all of it) lowers the row to exactly 0.00 instead; nothing else changes.
  */
 export function lowerPaymentAmountInTx(
   tx: any,

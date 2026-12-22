@@ -65,6 +65,7 @@ export const KEPT_CREDIT_UNDO_MAX_USES = 100;
  */
 export const KEPT_CREDIT_SPEND_SITES = [
   "customers/customers.service.ts#applyAdvancePaymentToInvoiceLocked",
+  "invoices/own-credit.ts#useOwnCreditInTx",
   "refunds/refund-writer.ts#payOutInTx",
 ] as const;
 
