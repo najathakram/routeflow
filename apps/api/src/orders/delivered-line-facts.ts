@@ -2,6 +2,7 @@ import { Logger, ServiceUnavailableException } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { txConflictState } from "../common/tx-retry";
 import { evidenceOrigin, isEvidenceRow, writtenOnRoute } from "../invoices/delivered-basis-by-line";
 import { isInvoiceLed, readInvoiceLedStrict } from "../invoices/invoice-led";
 import { mayEditIssuedInvoice } from "../invoices/issued-edit-permission";
@@ -126,6 +127,8 @@ export async function confirmInvoiceLed(
   try {
     return await readInvoiceLedStrict(prisma, tenantId);
   } catch (err) {
+    // A Serializable write conflict is the caller's retry, not an unreadable switch.
+    if (txConflictState(err)) throw err;
     ledLog.error(`invoice switch unreadable, save refused: ${String(err)}`);
     throw new ServiceUnavailableException({
       code: API_ERROR_CODES.INVOICE_SWITCH_UNREADABLE,

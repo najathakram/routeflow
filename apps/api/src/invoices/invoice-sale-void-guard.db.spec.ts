@@ -14,8 +14,9 @@ jest.mock("../notifications/notifications.service", () => ({
 }));
 
 import { randomUUID } from "crypto";
+import { IdempotencyService } from "../common/idempotency.service";
 import { describeDb } from "../common/testing/db-spec";
-import { assertVoidSaleAcceptable } from "./correction/void-sale";
+import { assertVoidSaleAcceptable, InvoiceSaleVoider } from "./correction/void-sale";
 import { buildInvoiceLedHarness } from "./correction/testing/invoice-led-db-harness";
 import { INVOICE_EDIT_MOVES_STOCK_KEY } from "./invoice-led";
 
@@ -39,6 +40,13 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
       for (const model of [
         p.auditLog,
         p.return,
+        p.regulatedSalesLedger,
+        p.creditNote,
+        p.systemConfig,
+        p.deliveryMutation,
+        p.invoicePayment,
+        p.advancePayment,
+        p.orderRevision,
         p.stockMovement,
         p.invoiceItem,
         p.invoice,
@@ -63,7 +71,9 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
       mode?: string | null;
       order?: "DELIVERED" | "CONFIRMED" | null;
       deliveredQty?: number;
-      status?: "SENT" | "DRAFT" | "VOID";
+      status?: "SENT" | "DRAFT" | "VOID" | "PAID";
+      /** Paid in full from the customer's own balance. */
+      paidBy?: "CREDIT_NOTE" | "ADVANCE";
     } = {},
   ) {
     const { prisma } = h;
@@ -145,6 +155,29 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
         },
       },
     });
+    let advanceId: string | null = null;
+    if (o.paidBy) {
+      const own = { customerId: customer.id, tenantId, amount: 50 };
+      const source =
+        o.paidBy === "ADVANCE"
+          ? {
+              advancePaymentId: (advanceId = (
+                await prisma.advancePayment.create({
+                  data: { ...own, balance: 0, method: "CASH" },
+                })
+              ).id),
+            }
+          : {
+              creditNoteId: (
+                await prisma.creditNote.create({
+                  data: { ...own, amountUsed: 50, creditNoteNumber: `CN-W2620-${RUN}-${seq}` },
+                })
+              ).id,
+            };
+      await prisma.invoicePayment.create({
+        data: { tenantId, invoiceId: invoice.id, amount: 50, method: o.paidBy, ...source },
+      });
+    }
     const admins = { sub: admin, role: "TENANT_ADMIN", tenantId } as never;
     const inTenant = <T>(fn: () => Promise<T>) => h.tenantCtx.run(tenantId, fn);
     /** The invoice's status, the shelf, and every row a void writes. */
@@ -164,6 +197,23 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
       orderId,
       state,
       inTenant,
+      advanceId: () => advanceId,
+      /** The other door, with an answer for the one shipped line. */
+      voidSale: (answer: "KEPT" | "CAME_BACK") =>
+        inTenant(() =>
+          new InvoiceSaleVoider(
+            h.prisma,
+            h.invoicesService,
+            h.orders,
+            { getEffectiveMode: async () => "on" },
+            { emitOrderStatusChanged: jest.fn() } as never,
+            new IdempotencyService(),
+          ).voidSale(
+            invoice.id,
+            { reason: "wrong sale", shippedLines: [{ orderItemId: lineId!, answer }] },
+            admins,
+          ),
+        ),
       voidIt: () => inTenant(() => h.invoicesService.voidInvoice(invoice.id, admins)),
     };
   }
@@ -175,11 +225,8 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
     );
   const untouched = { status: "SENT", shelf: 90, moves: 1, audits: 0, invoicedQty: 10 };
 
-  it.each([
-    ["with a delivered count", 10],
-    ["old data: no delivered count", 0],
-  ])("refuses a delivered sale %s, the same way twice, and writes nothing", async (_n, qty) => {
-    const s = await seed({ deliveredQty: qty });
+  it("refuses a delivered sale, the same way twice, and writes nothing", async () => {
+    const s = await seed();
     const expected = {
       status: 409,
       code: "INVOICE_VOID_DELIVERED_SALE",
@@ -238,6 +285,33 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
   });
 
   it.each([
+    ["KEPT", 90],
+    ["CAME_BACK", 100],
+  ] as const)("after the refusal, Void sale finishes (%s)", async (reply, shelf) => {
+    const s = await seed();
+    expect(await answer(s.voidIt())).toMatchObject({ code: "INVOICE_VOID_DELIVERED_SALE" });
+    expect(await answer(s.voidSale(reply))).toBeNull();
+    expect(await s.state()).toMatchObject({ status: "VOID", shelf });
+  });
+
+  it.each(["CREDIT_NOTE", "ADVANCE"] as const)(
+    "a sale paid only by %s: plain void is refused, Void sale finishes",
+    async (paidBy) => {
+      const s = await seed({ status: "PAID", paidBy });
+      expect(await answer(s.voidIt())).toMatchObject({ code: "INVOICE_VOID_DELIVERED_SALE" });
+      expect(await answer(s.voidSale("CAME_BACK"))).toBeNull();
+      expect(await s.state()).toMatchObject({ status: "VOID", shelf: 100 });
+      const id = s.advanceId();
+      if (id) {
+        const advance = await h.prisma.advancePayment.findUnique({ where: { id } });
+        expect(Number(advance!.balance)).toBe(50);
+      }
+    },
+  );
+
+  // Void sale cannot cancel an order with no recorded quantities, so it is not offered and the plain void stays.
+  it.each([
+    ["old data: no delivered count", { deliveredQty: 0 }],
     ["sale not delivered yet", { order: "CONFIRMED" as const }],
     ["switch off (no row)", { mode: null }],
     ["switch off (stored)", { mode: "off" }],

@@ -621,7 +621,7 @@ export async function invoiceStaffDetailFields(
     (correctIssued || (await readCorrectIssued(prisma.forTenant(), prisma.getTenantId())));
   // IF-1S.5 PR 5b: the void sale's own acceptance (`voidSaleAccepts`, the very code the route runs before any lock), so the
   // menu item shows where the route would take the invoice. Not admin-gated here: the route is FINANCE's. Loaded lazily:
-  // void-sale.ts imports InvoicesService, which imports this file. A tenant that is not invoice-led reads nothing.
+  // void-sale.ts imports InvoicesService, which imports this file. It reads the switch for every issued invoice with an order.
   const tenantId = prisma.getTenantId();
   const voidSaleOffered =
     !!tenantId &&
