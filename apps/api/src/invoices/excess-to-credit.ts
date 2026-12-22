@@ -52,7 +52,7 @@ export const newExcessMoves = (user: RecorderUser): ExcessMoves => ({
   moved: new Map(),
 });
 
-/** W-2600: a cut with no order has no Order ref, so its credit carries these words; `lowered-after-payment.ts` reads them. */
+/** Never reword: stored with each credit of a cut with no order; `lowered-after-payment.ts` finds old rows by it (W-2600). */
 export const LOWERED_CREDIT_REASON = "Kept as credit when a paid invoice was lowered";
 
 const ORDER_SELECT = { id: true, routeRunId: true, counterSale: true } as const;
