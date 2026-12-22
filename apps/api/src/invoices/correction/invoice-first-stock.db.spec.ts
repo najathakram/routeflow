@@ -31,6 +31,15 @@ import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { orderStockReference } from "../../orders/order-stock";
 import { readInvoiceRevisions } from "../invoice-revisions";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
+import { Logger } from "@nestjs/common";
+import { CreditNotesService } from "../../credit-notes/credit-notes.service";
+import { EncryptionService } from "../../common/encryption.service";
+import { IdempotencyService } from "../../common/idempotency.service";
+import { NumberingService } from "../../import/numbering.service";
+import { RegulatedLedgerService } from "../../regulated/regulated-ledger.service";
+import { InlineReturnsQuoteService } from "../../returns/inline-returns-quote.service";
+import { InlineReturnsService } from "../../returns/inline-returns.service";
+import { SystemConfigService } from "../../system-config/system-config.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
@@ -49,6 +58,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     await h.prisma.regulatedSalesLedger.deleteMany(w);
     await h.prisma.auditLog.deleteMany(w);
     await h.prisma.buyerPaymentRequest.deleteMany(w);
+    await h.prisma.orderCreditNote.deleteMany({ where: { order: { tenantId } } });
     await h.prisma.creditNoteItem.deleteMany(w);
     await h.prisma.creditNote.deleteMany(w);
     await h.prisma.systemConfig.deleteMany(w);
@@ -1482,4 +1492,187 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     expect(resync).toHaveBeenCalledTimes(1);
     await expectUntouched(s);
   }, 90_000);
+
+  // --- W-2601 (M6): a return or a credit memo on one line holds that line only -----------------------------------------
+
+  /** The Credit memo screen's own capture (goods back): a RECEIVED return citing the invoice line, and its credit. */
+  async function memoWithGoodsBack(s: Seeded, productId: string, pieces: number) {
+    const prisma = h.prisma as any;
+    const systemConfig = new SystemConfigService(
+      prisma,
+      new EncryptionService({ get: () => undefined } as any),
+    );
+    const numbering = new NumberingService(prisma);
+    const ledger = new RegulatedLedgerService(prisma);
+    const gateway = { emitCreditNoteCreated: jest.fn() };
+    const creditNotes = Object.assign(Object.create(CreditNotesService.prototype), {
+      prisma,
+      gateway,
+      ledger,
+      numbering,
+      commissionEngine: {
+        syncInvoiceCommissionSafe: async () => undefined,
+        syncOrderInvoices: async () => undefined,
+        removeInvoiceCommission: async () => undefined,
+      },
+      logger: new Logger("w2601-credit"),
+    });
+    const inline: any = Object.assign(Object.create(InlineReturnsService.prototype), {
+      prisma,
+      gateway,
+      ledger,
+      creditNotes,
+      numbering,
+      addonService: { hasAddon: async () => false },
+      quoteService: new (InlineReturnsQuoteService as any)(prisma, systemConfig, undefined, {
+        getEffectiveMode: async () => "ship",
+      }),
+      idempotency: new IdempotencyService(),
+    });
+    await h.tenantCtx.run(s.tenantId, () =>
+      inline.capture(
+        {
+          customerId: s.order.customerId,
+          orderId: s.order.id,
+          returnKey: `w2601-${randomUUID()}`,
+          resolution: "STORE_CREDIT",
+          items: [{ productId, boxes: 0, pieces, restock: true }],
+        },
+        s.principal("OPERATOR"),
+        "credit-memo",
+      ),
+    );
+    s.baseline = await h.prisma.stockMovement.count({ where: { tenantId: s.tenantId } });
+  }
+  const creditRows = async (s: Seeded) => ({
+    returns: await h.prisma.returnItem.findMany({
+      where: { tenantId: s.tenantId },
+      select: { qty: true, sourceInvoiceItemId: true, return: { select: { status: true } } },
+    }),
+    memos: await h.prisma.creditNote.findMany({
+      where: { tenantId: s.tenantId },
+      select: { amount: true, status: true },
+    }),
+  });
+  /** A return row written by hand: tied to `sourceInvoiceItemId`, or (null) to no line, as the order page's return is. */
+  const returnRow = (s: Seeded, sourceInvoiceItemId: string | null, status = "RECEIVED") =>
+    h.prisma.return.create({
+      data: {
+        tenantId: s.tenantId,
+        returnNumber: `RET-W2601-${randomUUID().slice(0, 8)}`,
+        orderId: s.order.id,
+        customerId: s.order.customerId,
+        reason: "DAMAGED",
+        status: status as any,
+        items: {
+          create: [{ tenantId: s.tenantId, productId: s.pA.id, qty: 2, sourceInvoiceItemId }],
+        },
+      } as any,
+    });
+  const invLineOf = (s: Seeded, orderItemId: string) =>
+    h.prisma.invoiceItem.findFirstOrThrow({ where: { invoiceId: s.invoice.id, orderItemId } });
+  const locked = coded(409, "LINE_ALREADY_DELIVERED");
+  const cutB4 = async (s: Seeded) =>
+    patch(s, {
+      items: await linesOf(s, { [s.pB.id]: { qty: 4 } }),
+      shippedLines: [{ orderItemId: s.lineB.id, answer: "KEPT" }],
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+
+  it("REG-W2601: 2 of 10 came back on a credit memo, A raised to 12: shelf 90, invoice bills 12, the memo stays; a second save changes nothing", async () => {
+    const s = await seed();
+    await memoWithGoodsBack(s, s.pA.id, 2);
+    expect(await onHand(s.pA.id)).toBe(92);
+    const before = await creditRows(s);
+    expect(before.returns).toEqual([
+      expect.objectContaining({ sourceInvoiceItemId: (await invLineOf(s, s.lineA.id)).id }),
+    ]);
+    const raise = async () =>
+      patch(s, {
+        items: await linesOf(s, { [s.pA.id]: { qty: 12 } }),
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      });
+    await raise(); // M0's base: 409 LINE_ALREADY_DELIVERED, every delivered line locked
+    expect(await onHand(s.pA.id)).toBe(90);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(12);
+    expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(60);
+    // the restatement may rewrite the invoice line: the return follows it, qty and memo as they were
+    const line = (await invLineOf(s, s.lineA.id)).id;
+    expect(await creditRows(s)).toEqual({
+      memos: before.memos,
+      returns: before.returns.map((r) => ({ ...r, sourceInvoiceItemId: line })),
+    });
+    await expectParity(s);
+    const rows = await newRows(s);
+    await raise();
+    expect(await newRows(s)).toEqual(rows);
+    expect(await onHand(s.pA.id)).toBe(90);
+  }, 120_000);
+
+  it("REG-W2601: the memo is on A, B is cut 5 to 4 with came back: shelf and money right, once", async () => {
+    const s = await seed({ withB: true });
+    await memoWithGoodsBack(s, s.pA.id, 2);
+    const cutB = async () =>
+      patch(s, {
+        items: await linesOf(s, { [s.pB.id]: { qty: 4 } }),
+        shippedLines: [{ orderItemId: s.lineB.id, answer: "CAME_BACK" }],
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      });
+    await cutB();
+    expect(await onHand(s.pB.id)).toBe(96);
+    expect(await onHand(s.pA.id)).toBe(92);
+    expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(66);
+    await expectParity(s);
+    const rows = await newRows(s);
+    await patch(s, {
+      items: await linesOf(s),
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    expect(await newRows(s)).toEqual(rows);
+  }, 120_000);
+
+  it("REG-W2601: the returned line itself can't go down: 409 lowered, nothing written", async () => {
+    const s = await seed();
+    await memoWithGoodsBack(s, s.pA.id, 2);
+    await expect(cutA(s, 9)).rejects.toEqual(
+      coded(409, "ORDER_EDIT_BELOW_CREDIT", { by: "lowered" }),
+    );
+    await expectUntouched(s);
+  }, 120_000);
+
+  it("W-2601 guard: a return that names no line keeps the lock on every delivered line; cancelled, the lines open again", async () => {
+    const s = await seed({ withB: true });
+    const ret = await returnRow(s, null);
+    await expect(cutB4(s)).rejects.toEqual(locked);
+    expect(await newRows(s)).toEqual([]);
+    await h.prisma.return.update({ where: { id: ret.id }, data: { status: "CANCELLED" } });
+    await cutB4(s);
+    expect(await onHand(s.pB.id)).toBe(95); // KEPT: nothing back on the shelf
+    expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(66);
+  }, 120_000);
+
+  it("W-2601 guard: a return naming a line of a voided invoice, or one of two returns naming none, keeps the lock", async () => {
+    const s = await seed({ withB: true });
+    await returnRow(s, (await invLineOf(s, s.lineA.id)).id);
+    const dead = await h.prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.order.customerId,
+        orderId: s.order.id,
+        invoiceNumber: `INV-W2601-${randomUUID().slice(0, 8)}`,
+        status: "VOID",
+        subtotal: 10,
+        total: 10,
+        items: {
+          create: [
+            { tenantId: s.tenantId, description: "old", qty: 2, unitPrice: 5, subtotal: 10 },
+          ],
+        },
+      } as any,
+      include: { items: true },
+    });
+    await returnRow(s, (dead as any).items[0].id);
+    await expect(cutB4(s)).rejects.toEqual(locked);
+    expect(await newRows(s)).toEqual([]);
+  }, 120_000);
 });
