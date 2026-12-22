@@ -1,4 +1,4 @@
-/* Marketing site, the shared stylesheet. Look: white-first, calm, big type, flat. Three backgrounds (white, bone, ink), buttons in ink,
+/* Marketing site, the shared stylesheet. Look: white-first, calm, big type, flat. Three backgrounds (white, bone, deep blue), buttons in blue,
    one blue for what you can click, no gradient or blur; the one edge is the one-pixel ring and its faint shadow.
    Colour: graphics/rf-graphics.css is the one source; a rule names a job token, never a palette colour.
    One shared file for every page. Motion states live in site.js; the default state here is the FINAL state. */
