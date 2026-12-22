@@ -1891,13 +1891,17 @@ export default function InvoiceDetailPage() {
                         disabled: status !== "PAID",
                       },
                     ]),
-                {
-                  label: "Void invoice",
-                  onSelect: afterMenuCloses(() => setIsVoidOpen(true)),
-                  danger: true,
-                  disabled: !canVoid || readOnlyGate.readOnly,
-                  hint: voidMenuHint(canVoid, status, readOnlyGate),
-                },
+                ...(voidSaleUi.noPlainVoid
+                  ? []
+                  : [
+                      {
+                        label: "Void invoice",
+                        onSelect: afterMenuCloses(() => setIsVoidOpen(true)),
+                        danger: true,
+                        disabled: !canVoid || readOnlyGate.readOnly,
+                        hint: voidMenuHint(canVoid, status, readOnlyGate),
+                      },
+                    ]),
                 ...voidSaleUi.items.map(({ onClick, ...item }) => ({
                   ...item,
                   onSelect: afterMenuCloses(onClick),
@@ -2030,7 +2034,7 @@ export default function InvoiceDetailPage() {
                       afterRevertRef.current = after ?? null;
                       setIsRevertToDraftOpen(true);
                     }}
-                    onVoid={() => setIsVoidOpen(true)}
+                    onVoid={voidSaleUi.noPlainVoid ? undefined : () => setIsVoidOpen(true)}
                     onReopen={hideReopen ? undefined : () => setIsReopenOpen(true)}
                     // W-1909: Unvoid now, after a void invoice moved; the move was the reason's occasion (W-1504 Flip)
                     onUnvoid={(v) =>

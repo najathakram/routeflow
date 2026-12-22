@@ -25,6 +25,7 @@ import {
   lockOrderAndInvoicesInTx,
   lockOrderForCancel,
 } from "../../orders/order-cancel-impact";
+import { readInvoiceLed } from "../../orders/delivered-line-facts";
 import { throwIfWithCarrier } from "../../orders/order-status-invoicing";
 import { CANCEL_CREDITS_FROM } from "../../orders/order-status-transitions";
 import { OrdersService } from "../../orders/orders.service";
@@ -34,11 +35,20 @@ import type { ShippedLineAnswer } from "../dto/update-invoice.dto";
 import type { VoidSaleDto } from "../dto/void-sale.dto";
 import { deliveredBasisByLine } from "../delivered-basis-by-line";
 import { assertInvoiceCurrent } from "../invoice-current";
-import { isSaleEdit, type InvoiceLedConfig } from "../invoice-led";
+import type { InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
 import { isShippedLine } from "./invoice-line-to-order-edit";
+import { lockReturnCustomersOf } from "../../returns/return-customer-lock";
 import { liveInvoicesOfSale, saleHasSiblings, type SaleInvoiceLink } from "./sale-invoice-links";
-import { assertNoReturnCreditMemoInTx, takeBackPaymentsInTx } from "./take-back-payments";
+import {
+  assertNoReturnCreditMemoInTx,
+  assertNotAlreadyReturnedInTx,
+  takeBackPaymentsInTx,
+} from "./take-back-payments";
+import {
+  cancelBlockedByMissingQuantities,
+  throwDeliveryQuantitiesMissing,
+} from "../../orders/order-pd-quantities";
 
 /**
  * IF-1S.5 PR 5a (decision 2026-12-01, "PR 5 - void sale"): cancel an invoice-led sale's order and void its one live
@@ -138,8 +148,13 @@ export async function assertVoidSaleAcceptable(
   answers: ReadonlyMap<string, ShippedLineAnswer> = new Map(),
   takeBack = false, // W-2588: the take-back turns the payments into credit under the lock, so they do not refuse it here
 ): Promise<void> {
-  // The sale test first: a tenant that is not invoice-led, or an order-less invoice, reads nothing more.
-  if (!(await isSaleEdit(featureConfig, tenantId, inv)))
+  // The sale test first: an order-less or draft invoice reads nothing. Any other reads the switch (the database, when the
+  // cached answer is not "on"), and a tenant that is not invoice-led reads nothing after that.
+  if (
+    !inv.orderId ||
+    inv.status === "DRAFT" ||
+    !(await readInvoiceLed({ featureConfig }, reader, tenantId))
+  )
     throw notASale("This invoice is not a sale's invoice. Use Void invoice.");
   const orderId = inv.orderId as string;
   // B1607: a written-off invoice is never restated, and the void would leave its bad-debt entry standing (the route
@@ -168,6 +183,9 @@ export async function assertVoidSaleAcceptable(
     answers,
     first.basis.byLineId,
   );
+  // Void sale cancels the order: one with no recorded quantities is refused here, so it is never offered.
+  if (await cancelBlockedByMissingQuantities(reader, { id: orderId, status: first.order.status }))
+    throwDeliveryQuantitiesMissing();
 }
 
 /**
@@ -251,6 +269,8 @@ export async function voidSale(
         // The cancel's own first statements, run up front: lock Order > Invoices, then refuse a payment or cash refund
         // BEFORE the came-back / kept writes below (the cancel runs them again, idempotently, under the same locks).
         // W-2588: the take-back locks the same rows without the payments refusal; the cancel re-runs it after the move.
+        // First the returns lock a credit memo capture takes, so none is priced on this sale while it is being voided.
+        await lockReturnCustomersOf(tx, [orderId]);
         if (dto.takeBack) await lockOrderAndInvoicesInTx(tx, orderId);
         else await lockOrderForCancel(tx, orderId);
         await assertNoCashRefundOnOrder(tx, orderId);
@@ -294,10 +314,13 @@ export async function voidSale(
             select: { updatedAt: true },
           });
           assertInvoiceCurrent(locked ?? {}, dto.expectedUpdatedAt); // the DTO requires it with takeBack
-          const products = [...cameBackLines.keys()]
-            .map((k) => now.lines.find((l) => l.id === k)?.productId ?? null)
-            .filter((p): p is string => p != null); // a custom line has no product, so no return of it
-          credit = await takeBackPaymentsInTx(tx, { user, tenantId, timeZone: null }, id, products); // no zone: voided below
+        }
+        const products = [...cameBackLines.keys()]
+          .map((k) => now.lines.find((l) => l.id === k)?.productId ?? null)
+          .filter((p): p is string => p != null); // a custom line has no product, so no return of it
+        await assertNotAlreadyReturnedInTx(tx, orderId, products); // both paths: never shelve the same goods twice
+        if (dto.takeBack) {
+          credit = await takeBackPaymentsInTx(tx, { user, tenantId, timeZone: null }, id); // no zone: voided below
         }
         const target = { id: orderId }; // a variable, so the caller pin reads the OPTIONS literal below
         await deps.orders.cancelOrderInTx(tx, target, {

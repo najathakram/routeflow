@@ -1907,6 +1907,8 @@ export class InlineReturnsService {
           })) ?? [];
         await lockRefundInvoices(tx, tenantId, [...new Set(lines.map((l) => l.invoiceId))]);
       }
+      // SA-1091: no store credit for goods whose sale has been voided or written off since (the same rows, already locked).
+      await assertInlineSourcesOpen(tx, tenantId, items);
 
       const amount = inlineReturnAmount(fresh);
       if (!(amount > 0.001)) {

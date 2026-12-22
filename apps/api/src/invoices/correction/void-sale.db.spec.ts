@@ -29,6 +29,7 @@ import { PrismaService } from "../../prisma/prisma.service";
 import { CreditNotesService } from "../../credit-notes/credit-notes.service";
 import { ReturnsService } from "../../returns/returns.service";
 import { ReturnUndoService } from "../../returns/return-undo";
+import { InlineReturnsService } from "../../returns/inline-returns.service";
 import { RegulatedLedgerService } from "../../regulated/regulated-ledger.service";
 import { CommissionEngineService } from "../../sales-agents/commission-engine.service";
 import { AuditService } from "../../audit/audit.service";
@@ -775,7 +776,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     });
 
   /** The real returns services on the harness's database (create, approve, receive, refund to credit, cancel, undo). */
-  let rs: { returns: any; undo: any };
+  let rs: { returns: any; undo: any; inline: InlineReturnsService };
   const returnsServices = async () => {
     if (rs) return rs;
     const gateway = new Proxy(
@@ -799,7 +800,19 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         },
       ],
     }).compile();
-    rs = { returns: mod.get(ReturnsService), undo: mod.get(ReturnUndoService) };
+    const inline: InlineReturnsService = Object.assign(
+      Object.create(InlineReturnsService.prototype),
+      {
+        prisma: h.prisma,
+        gateway,
+        ledger: mod.get(RegulatedLedgerService),
+        creditNotes: mod.get(CreditNotesService),
+        numbering: mod.get(NumberingService),
+        addonService: { hasAddon: async () => true },
+        idempotency: new IdempotencyService(),
+      },
+    );
+    rs = { returns: mod.get(ReturnsService), undo: mod.get(ReturnUndoService), inline };
     return rs;
   };
   /** Two of A back on the shelf through a real return: created, approved, received (restocked), optionally refunded to credit. */
@@ -844,6 +857,22 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
       expect((await credits(s)).filter((c) => c.from !== null).map((c) => c.amount)).toEqual([100]);
     }, 120_000);
 
+  it("W-2588 an UNPAID sale with goods already back on a return: came back is refused too, nothing written", async () => {
+    const s = await seed({ priceA: 10 });
+    await realReturn(s, false);
+    expect(await onHand(s.pA.id)).toBe(92); // 90 out + 2 back on the return
+    const before = await footprint(s);
+    let got: unknown = "NO_REFUSAL";
+    await run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer: "CAME_BACK" }] }).catch(
+      (e: any) => (got = e.getResponse?.()?.message ?? e.message),
+    );
+    expect({ got, shelf: await onHand(s.pA.id) }).toEqual({
+      got: `2 of ${s.pA.name} already came back on a return. Cancel or undo that return first, then void the sale.`,
+      shelf: 92,
+    });
+    expect(await footprint(s)).toEqual(before);
+  }, 120_000);
+
   it("W-2588 a return only requested (not yet received) gives way: the take-back goes through", async () => {
     const s = await seed({ priceA: 10, paid: 100 });
     await returnOf(s, "PENDING");
@@ -852,8 +881,62 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     expect(await onHand(s.pA.id)).toBe(100);
   }, 90_000);
 
+  it("W-2588 a refund still pending cannot become store credit once the take-back voided its sale", async () => {
+    const s = await seed({ priceA: 10, paid: 100 });
+    const line = await h.prisma.invoiceItem.findFirstOrThrow({
+      where: { invoiceId: s.invoice.id, productId: s.pA.id },
+    });
+    // two of A back on an inline return, captured for a refund nobody has recorded yet
+    const { id } = await h.prisma.return.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.order.id,
+        customerId: s.customerId,
+        reason: "DAMAGED",
+        status: "RECEIVED",
+        kind: "INLINE",
+        refundMethod: "EXTERNAL_REFUND",
+        creditSubtotal: 20,
+        items: {
+          create: [
+            {
+              tenantId: s.tenantId,
+              productId: s.pA.id,
+              qty: 2,
+              sourceOrderId: s.order.id,
+              sourceOrderItemId: s.lineA.id,
+              sourceInvoiceItemId: line.id,
+            },
+          ],
+        },
+      } as any,
+    });
+    await run(s, await takeBack(s, "KEPT"));
+    const credit = async () => {
+      const memos = await h.prisma.creditNote.findMany({
+        where: { tenantId: s.tenantId, status: { not: "VOID" } },
+      });
+      return (
+        (await credits(s)).reduce((sum, c) => sum + c.balance, 0) +
+        memos.reduce((sum, m) => sum + Number(m.amount) - Number(m.amountUsed), 0)
+      );
+    };
+    const row = () => h.prisma.return.findUniqueOrThrow({ where: { id } });
+    const before = await row();
+    const { inline } = await returnsServices();
+    let code: unknown = "NO_REFUSAL";
+    await h.tenantCtx
+      .run(s.tenantId, () => inline.storeCreditInstead(id, s.principal))
+      .catch((e: any) => (code = e.getResponse?.()?.code ?? e.message));
+    expect({ code, credit: await credit() }).toEqual({
+      code: "RETURN_NOTHING_BILLED",
+      credit: 100,
+    });
+    expect(await row()).toEqual(before);
+  }, 120_000);
+
   const INLINE_MEMO =
-    "This sale already has a credit memo for returned items. Cancel that credit memo first, then void the sale.";
+    "This sale already has a credit memo for returned items. Open that credit memo and choose Undo, then void the sale.";
   /** A credit memo made with products: an INLINE return whose note carries no invoice (as `mintStandaloneInTx` stores it). */
   const inlineMemo = async (
     s: Seeded,
@@ -986,7 +1069,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     const out = await refusal(
       h.tenantCtx.run(s.tenantId, () => h.orders.deleteOrder(s.order.id, s.principal)),
     );
-    expect(out).toEqual({ status: 409, code: "INVOICE_HAS_UNSPENT_CREDIT" });
+    expect(out).toEqual({ status: 409, code: "ORDER_HAS_PAYMENT_CREDIT" });
     expect(await payRows(s)).toEqual([{ ...pay, amount: 0, status: "PAID" }]); // the row the credit names, still confirmed
     expect(await credits(s)).toEqual([{ amount: 100, balance: 100, from: pay.id }]);
   }, 90_000);
