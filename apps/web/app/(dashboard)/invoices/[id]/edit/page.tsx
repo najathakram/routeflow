@@ -182,7 +182,7 @@ function ProductSearchInput({
   pricingPending: boolean;
   /** S19b: the customer's price layer failed to load (flag on). Selection stays held, but it is a failure, not a spinner. */
   pricingFailed?: boolean;
-  /** W-2583: typing only searches; the line's wording changes by picking a product. */
+  /** W-2583/W-2680: typing only searches (sent sale, mirror, any line with a product); wording changes by a pick. */
   keepWording?: boolean;
   /** W-2583: a unit line keeps its product and unit: text only, no search or scan. */
   fixedText?: boolean;
@@ -1596,7 +1596,7 @@ export default function EditInvoicePage() {
                   >
                     <div className="col-span-3 row-start-1 min-w-0 md:col-span-1 md:row-start-auto">
                       <ProductSearchInput
-                        keepWording={orderLines}
+                        keepWording={orderLines || !!item.productId}
                         fixedText={!!item.unitLabel || (orderLines && isNsfLine(item))}
                         value={item.description}
                         tierPriceFor={tierPriceFor}
@@ -2071,8 +2071,8 @@ export default function EditInvoicePage() {
                       unitPrice: tierPriceFor(product),
                       offeredPrice: tierPriceFor(product),
                       startedFrom: undefined,
-                      // W-2583: on a sent sale a new product is a new line, as a picked one is.
-                      ...(orderLines
+                      // W-2583/W-2680: on a sent sale, or over a product, a new product is a new line.
+                      ...(orderLines || !!item.productId
                         ? {
                             id: undefined,
                             unitsPerBox: undefined,
@@ -2080,7 +2080,7 @@ export default function EditInvoicePage() {
                             attestedPack: undefined,
                           }
                         : {}),
-                      ...(orderLines && Number(product.unitsPerBox ?? 0) > 1
+                      ...((orderLines || !!item.productId) && Number(product.unitsPerBox ?? 0) > 1
                         ? {
                             unitsPerBox: Number(product.unitsPerBox),
                             qty: oneBox(Number(product.unitsPerBox)),
