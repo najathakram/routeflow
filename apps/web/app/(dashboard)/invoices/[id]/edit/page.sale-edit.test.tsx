@@ -173,7 +173,33 @@ describe("W-2583 what a sent sale's save sends", () => {
     await emptyDueDate();
     await review();
     await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
-    expect(updateMutate.mock.calls[0][0]).toMatchObject({ dueDate: null, paymentTermsLabel: "" });
+    expect(updateMutate.mock.calls[0][0]).toMatchObject({ dueDate: null });
+    expect(updateMutate.mock.calls[0][0].paymentTermsLabel).toBeUndefined();
+  });
+
+  it("emptying the date also empties the terms picker, and no terms label is sent", async () => {
+    mockInvoice = invoice(dated);
+    await emptyDueDate();
+    expect(screen.getByRole("option", { name: "Select terms…" })).toHaveProperty("selected", true);
+    const dto = await review();
+    expect(dto.dueDate).toBeNull();
+    expect(dto.paymentTermsLabel).toBeUndefined();
+  });
+
+  it("a returned-check fee line keeps its stored tax rate through an unrelated edit", async () => {
+    const fee = {
+      id: "li-fee",
+      productId: null,
+      systemKind: "NSF_FEE",
+      description: "Returned check fee",
+      qty: 1,
+      unitPrice: 25,
+      taxRate: "0.08",
+    };
+    mockInvoice = invoice({ items: [caseLine, fee] });
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.setup().type(screen.getByPlaceholderText(/add any notes/i), "called");
+    expect((await review()).items[1]).toMatchObject({ id: "li-fee", taxRate: 0.08 });
   });
 
   it("a draft leaves an emptied date out, as before", async () => {

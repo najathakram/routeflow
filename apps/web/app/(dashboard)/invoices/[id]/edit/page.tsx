@@ -822,12 +822,13 @@ export default function EditInvoicePage() {
     if (priceBlocked || termsInvalid) return;
     if (!validate()) return;
 
+    // W-2583: on a sent sale an emptied date is a change (null clears it, and its term); elsewhere it is left out.
+    const dueCleared = saleEdit && !dueDate && !!invoice?.dueDate;
     const dto = {
       id,
       expectedUpdatedAt: openedUpdatedAt.current,
       issueDate: issueDate || undefined,
-      // W-2583: on a sent sale an emptied date is a change (null clears it); elsewhere it is left out, as before.
-      dueDate: dueDate || (saleEdit ? null : undefined),
+      dueDate: dueCleared ? null : dueDate || undefined,
       discount: invDiscount,
       shippingFee: shipping,
       notes: notes.trim(), // B1579: "" clears (W-663), as mobile edit already does
@@ -836,7 +837,7 @@ export default function EditInvoicePage() {
       // reference / subject (the server maps it to null). Collapsing them to
       // undefined would leave the old "Net 30" on an invoice whose due date the
       // operator just hand-typed, and make a blanked PO number reappear.
-      paymentTermsLabel,
+      paymentTermsLabel: dueCleared ? undefined : paymentTermsLabel,
       referenceNumber: referenceNumber.trim(),
       subject: subject.trim(),
       items: items.map((it): UpdateInvoiceItem => {
@@ -852,7 +853,14 @@ export default function EditInvoicePage() {
           qty: Number(it.qty),
           ...(it.unitLabel ? { unitLabel: it.unitLabel } : {}),
           unitPrice: Number(it.unitPrice),
-          taxRate: isNsfLine(it) ? 0 : it.taxRate != null ? Number(it.taxRate) : undefined, // #2656
+          // #2656: a fee line goes as 0; on a sent sale it goes back at its stored rate (a fee row must be unchanged).
+          taxRate: isNsfLine(it)
+            ? saleEdit
+              ? Number(invoice?.items?.find((x) => x.id === it.id)?.taxRate ?? 0)
+              : 0
+            : it.taxRate != null
+              ? Number(it.taxRate)
+              : undefined,
           discount:
             it.discount != null && Number(it.discount) !== 0 ? Number(it.discount) : undefined,
           ...(it.locked
