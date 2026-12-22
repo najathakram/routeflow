@@ -47,7 +47,7 @@ export async function reconcileSplitOrderDrafts(
 ): Promise<any[] | null> {
   const { basis } = opts;
   const split = await splitDraftPairs(deps, orderId, db);
-  let plan: { order: any; pairs: Array<{ draft: any; lines: any[]; feeIds?: string[] }> } | null =
+  let plan: { order: any; pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }> } | null =
     null;
   if (split) {
     const feeIds = await handFeeIds(db, split.order, ...split.pairs.map((p) => p.draft)); // a hand-added fee stays on its draft (the writer takes each draft's own)
