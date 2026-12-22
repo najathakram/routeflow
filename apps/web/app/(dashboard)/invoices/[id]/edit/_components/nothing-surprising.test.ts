@@ -23,9 +23,10 @@ const withKept = (extra: object) => ({
 const ask = (p: unknown, shown = 55, exemptButTaxed = false) =>
   nothingSurprising(p as InvoiceEditPreview, shown, exemptButTaxed);
 // A new credit or memo figure on the answer fails the web type check until it is listed here.
+// Not moves: the memo's id, and `creditedTotal`, which only comes with a refusal (`wouldRefuse`, already a surprise).
 type MoneyMove = Exclude<
   Extract<keyof SaleEditAnswerPreview, `credit${string}` | `memo${string}`>,
-  "creditNoteId" | "creditedTotal" // a refusal's figure: no money moves
+  "creditNoteId" | "creditedTotal"
 >;
 const moneyMoves: Record<MoneyMove, true> = {
   creditCreated: true,
