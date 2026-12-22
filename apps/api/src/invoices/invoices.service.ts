@@ -2008,7 +2008,7 @@ export class InvoicesService {
         nextStatus = statusFromPayments(
           paid,
           pd.total,
-          opts.sale?.headerOf(pd.draft.id)?.dueDate ?? pd.draft.dueDate ?? null, // W-2580: the date this save leaves
+          { ...pd.draft, ...opts.sale?.headerOf(pd.draft.id) }.dueDate ?? null, // W-2580: the date this save leaves
           pd.draft.status,
           tz,
           "NOT_PAID",
