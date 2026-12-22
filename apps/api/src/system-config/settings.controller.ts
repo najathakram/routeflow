@@ -9,6 +9,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Optional,
   Patch,
   Post,
   UseGuards,
@@ -26,6 +27,8 @@ import { secretPreview } from "../common/secret-at-rest";
 import { auditAiKeyChange } from "../common/claude-api-key";
 import { UpdateAnthropicKeyDto } from "./dto/update-anthropic-key.dto";
 import { PrismaService } from "../prisma/prisma.service";
+import { FeatureConfigService } from "../billing/feature-config.service";
+import { isInvoiceLed } from "../invoices/invoice-led";
 import { EmailService } from "../email/email.service";
 import { UpdateRouteSettingsDto } from "./dto/update-route-settings.dto";
 import { UpdateInvoiceSettingsDto } from "./dto/update-invoice-settings.dto";
@@ -79,6 +82,7 @@ export class SettingsController {
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
     private readonly quickKeys: QuickKeysSettingsService,
+    @Optional() private readonly featureConfig?: FeatureConfigService,
   ) {}
 
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
@@ -187,6 +191,8 @@ export class SettingsController {
       invoiceCcAutomaticSends: readCcAutomaticSends(
         await this.svc.get(INVOICE_CC_AUTOMATIC_CONFIG_KEY),
       ),
+      // W-2557: a read-only copy of the invoice-led switch, for the web's display key
+      invoiceLed: await isInvoiceLed(this.featureConfig, tenantId),
     };
   }
 
@@ -209,6 +215,11 @@ export class SettingsController {
     if (dto.navLayout !== undefined || dto[NAV_LAYOUT_CONFIG_KEY] !== undefined) {
       throw new BadRequestException(
         "navLayout is not saved by PATCH /settings. A tenant admin saves the sidebar layout with PATCH /settings/nav-layout.",
+      );
+    }
+    if (dto.invoiceLed !== undefined) {
+      throw new BadRequestException(
+        "invoiceLed is read-only. PATCH /settings does not change how the business sells.",
       );
     }
     // B1231: same story. The profile form sent these two and the save said "saved" while nothing changed.

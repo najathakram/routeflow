@@ -20,6 +20,7 @@ const CALLERS = [
   "invoices/correction/testing/invoice-led-db-harness.ts", // IF-1S PR 3: test harness, its fake config answers the key
   "invoices/correction/void-sale.ts", // IF-1S.5: void sale is an invoice-led sale action (isSaleEdit), no stock write of its own
   "invoices/invoice-edit-policy.ts", // B1593 (P2): the detail read asks `isSaleEdit`, the translator's own test (no stock)
+  "system-config/settings.controller.ts", // W-2557: GET /settings carries the switch as a read-only display key (no stock)
   "recurring-invoices/recurring-sale.ts", // IF-1S.R PR 1: the template list and detail ask the switch; W-2553: the run reads it strictly from the database (no stock write here)
   "tenants/tenants.controller.ts", // W-2590: me/features says a business is invoice-led (read-only, no stock)
 ];
