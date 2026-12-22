@@ -74,6 +74,12 @@ export const ADVANCE_BALANCE_WRITERS: readonly { id: string; calls: number; reas
     reason: "W-1554: the run reversal, conditional on the balance and reference it read",
   },
   {
+    id: "invoices/own-credit.ts#useOwnCreditInTx",
+    calls: 1,
+    reason:
+      "W-2591: a raised invoice uses the credit its own cut made, refused (409 ADVANCE_BALANCE_CHANGED) when it was spent meanwhile",
+  },
+  {
     id: "refunds/refund-writer.ts#payOutInTx",
     calls: 1,
     reason:

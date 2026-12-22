@@ -72,6 +72,7 @@ import { isStoreOnly } from "@/lib/counter-sale";
 import { canSendReminder } from "@/lib/invoice-reminder";
 import { canEmailAgain, invoiceSendStateLine, sendsAfterLabel } from "@/lib/invoice-send-state";
 import { PackingSlipButton } from "@/components/PackingSlipButton";
+import { MovedToCredit } from "@/components/MovedToCredit";
 import { EmailInvoiceAction } from "@/components/invoices/EmailInvoiceAction";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
@@ -2413,6 +2414,7 @@ export default function InvoiceDetailPage() {
                             {paymentSourceLabel(pmt.method, pmt.paidOnline)}
                           </span>
                           {pmt.status === "DRAFT" && <DraftPaymentBadge />}
+                          <MovedToCredit payment={pmt} />
                           {checkStatusForRow && <CheckStatusBadge status={checkStatusForRow} />}
                           {pmt.reference && (
                             <span className="text-xs text-navy/70">· {pmt.reference}</span>

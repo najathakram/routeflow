@@ -9,6 +9,7 @@ import { API_ERROR_CODES, type AccountStatement, type StatementViewDto } from "@
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { accountStatementKey, useAccountStatement } from "@/lib/api/account-statement";
 import { paymentMethodLabel } from "@/lib/payment-methods";
+import { MovedToCredit } from "@/components/MovedToCredit";
 import {
   STATEMENT_COPY,
   daysLateLabel,
@@ -260,7 +261,9 @@ export function AccountStatementBody({
                   {fmtCalendarDate(p.date)} · {paymentMethodLabel(p.method)}
                   {p.reference ? ` ${p.reference}` : ""} · {p.invoiceNumber}
                 </span>
-                <span className="font-medium tabular-nums">{fmt(p.amount)}</span>
+                <span className="font-medium tabular-nums">
+                  <MovedToCredit payment={p} /> {fmt(p.amount)}
+                </span>
               </li>
             ))}
           </ul>
