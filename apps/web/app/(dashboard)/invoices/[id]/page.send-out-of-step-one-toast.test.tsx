@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { act, screen, renderWithProviders, waitFor } from "@/test-utils/render";
+import { act, screen, renderWithProviders, waitFor, within } from "@/test-utils/render";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import InvoiceDetailPage from "./page";
@@ -240,11 +240,15 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
   const STAFF_WORDS =
     "The email couldn't be sent. Ask an account admin to check the email settings. You can also print or download the invoice, then mark it as sent.";
 
+  // Already sent: there is nothing to mark, so the modal neither offers it nor mentions it.
+  const ADMIN_SENT_WORDS = ADMIN_WORDS.replace(", then mark it as sent", "");
+  const STAFF_SENT_WORDS = STAFF_WORDS.replace(", then mark it as sent", "");
+
   it.each([
     ["TENANT_ADMIN", "DRAFT", "Email failed — invoice not sent", ADMIN_WORDS],
     ["OPERATOR", "DRAFT", "Email failed — invoice not sent", STAFF_WORDS],
-    ["TENANT_ADMIN", "SENT", "Email failed", ADMIN_WORDS],
-    ["OPERATOR", "SENT", "Email failed", STAFF_WORDS],
+    ["TENANT_ADMIN", "SENT", "Email failed", ADMIN_SENT_WORDS],
+    ["OPERATOR", "SENT", "Email failed", STAFF_SENT_WORDS],
   ])(
     "(viii) W-2549: EMAIL_SEND_FAILED as %s on a %s invoice opens the modal only, no transport text",
     async (role, status, title, words) => {
@@ -255,6 +259,16 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
 
       const dialog = await screen.findByRole("dialog", { name: title });
       expect(dialog).toHaveAccessibleDescription(words);
+      const offered = status === "DRAFT" ? 1 : 0;
+      const modal = within(dialog);
+      expect(modal.queryAllByRole("button", { name: "Mark as Sent" })).toHaveLength(offered);
+      expect(
+        modal.queryAllByText(
+          "Marking as sent only updates the invoice status — no email goes out.",
+        ),
+      ).toHaveLength(offered);
+      for (const name of ["Cancel", "Print", "Download PDF"])
+        expect(modal.getByRole("button", { name })).toBeInTheDocument();
       expect(document.body).not.toHaveTextContent("smtp-fake-535");
       expect(mockToast).not.toHaveBeenCalled();
       expect(mockGlobalToast).not.toHaveBeenCalled();
