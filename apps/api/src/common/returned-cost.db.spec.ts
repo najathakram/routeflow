@@ -550,6 +550,18 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
     expect((await b.profit()).returned).toBe(6);
   }, 60_000);
 
+  it("an old invoice's goods cost their own sale, and leave the newer one: 20.00 then 30.00", async () => {
+    const b = await business({ recent: true }); // the newer sale: last month, cost 3.00
+    await b.costFrom("2000-01-01", 2);
+    await b.costFrom(day(-2, 1), 3);
+    const old = await b.sale(day(-5, 10));
+    // the form lists the old invoice's lines; the save matches 90 days, so it stores no sale
+    await b.withProducts(old.orderId, 10, { at: TODAY });
+    expect((await b.profit(THIS)).returned).toBe(20);
+    await b.withProducts(b.second.orderId, 10, { at: IN_NEXT, reason: `the newer ones ${RUN}` });
+    expect((await b.profit(NEXT)).returned).toBe(30);
+  }, 60_000);
+
   it("an invoice voided and the order billed again still takes 6.00; not billed again, 0.00", async () => {
     const b = await business({ recent: true });
     const s = await b.sale(day(0, 1));
