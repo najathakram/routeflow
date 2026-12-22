@@ -28,12 +28,7 @@ import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
 import { DOOR_LINK } from "./_components/RefusalNotice";
 import { useStartCarry } from "./_components/useStartCarry";
-import {
-  EditPriceAids,
-  EditStockNote,
-  useEditLineAids,
-  type StartedFrom,
-} from "./_components/EditLineAids";
+import { EditPriceAids, EditStockNote, useEditLineAids } from "./_components/EditLineAids";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
 import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";

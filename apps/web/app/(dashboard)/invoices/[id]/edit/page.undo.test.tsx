@@ -299,6 +299,17 @@ describe("W-2604 Undo after saving a sent sale", () => {
     expect(post).not.toHaveBeenCalled();
   });
 
+  it("no Undo when the check says the save sends the order back to Pending, though the status reads the same", async () => {
+    checks(preview(44, 66, -2, [], { orderBackToPending: true }));
+    saves(saved([{ ...line, qty: 6 }]));
+    undoCheck(preview(66, 44, 2, [cut(6, 4)]));
+    renderWithProviders(<EditInvoicePage />);
+    const user = await press("6");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await noUndo();
+    expect(post).not.toHaveBeenCalled();
+  });
+
   /** The line as opened, and the row the server's save gave back with another price. */
   const repriced = async (
     opened: { unitPrice?: number; priceType?: string; overrideReason?: string },

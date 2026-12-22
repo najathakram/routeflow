@@ -95,7 +95,8 @@ export function undoOffer({
   if (answered.some((a) => a.answer !== "CAME_BACK")) return null;
   const did = sale.byAnswer.CAME_BACK;
   const lines = savedRows(opened.lines, saved);
-  if (did.creditCreated || !lines || saved.order?.status !== orderStatus) return null;
+  if (did.creditCreated || !lines || did.orderBackToPending || saved.order?.status !== orderStatus)
+    return null;
 
   // The id goes in the URL; the server takes no `id` in the body.
   const { id: _, ...body } = editBody({
