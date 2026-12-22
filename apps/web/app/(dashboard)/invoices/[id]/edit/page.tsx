@@ -67,11 +67,11 @@ import { EDIT_LINE_GRID } from "../../new/row-grid";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
+import { editTotalsLines } from "./_components/edit-totals-lines";
+import { EditedTotals } from "@/components/ProductTotals";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 
 import { EditSaveBar } from "./_components/EditSaveBar";
-import { editTotalsLines } from "./_components/edit-totals-lines";
-import { EditedTotals } from "@/components/ProductTotals";
 import { useBarHeightWithInset } from "../../new/use-bar-height";
 import { invoiceFooterTotals, wireDiscountBase } from "@/lib/discount-tax-base";
 import { displayProductName } from "@/lib/product-display";
