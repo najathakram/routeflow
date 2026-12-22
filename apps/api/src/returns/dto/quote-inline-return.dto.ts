@@ -114,8 +114,8 @@ export class QuoteInlineReturnDto {
   sourceOrderId?: string;
 
   /**
-   * W-2663: the order whose page the return was started on. Its goods are taken first, then the other sales as usual. A
-   * preference, never a limit: an id that is not this customer's delivered order or counter sale is ignored.
+   * W-2663: the order whose page the return was started on. All of its goods are taken first, then the other sales as usual.
+   * A preference, never a limit: an id that carries none of this customer's matched sales changes nothing.
    */
   @IsOptional()
   @IsString()

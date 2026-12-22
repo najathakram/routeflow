@@ -462,19 +462,6 @@ export class InlineReturnsQuoteService {
       requested: dto.sourceOrderId,
       defaultSourceOrderId: opts.defaultSourceOrderId,
     });
-    // W-2663: the order whose page the return was started on is taken from first. A preference, never a pin: an id that is not
-    // this customer's delivered order or counter sale is ignored, so the answer never tells a caller whether it exists.
-    const preferOrderId =
-      dto.preferOrderId && !sourceOrderId
-        ? await resolveSourceSale(db, {
-            customerId: dto.customerId,
-            isWalkIn: false,
-            requested: dto.preferOrderId,
-          }).catch((e) => {
-            if (e instanceof BadRequestException) return null;
-            throw e;
-          })
-        : null;
 
     const productIds = [...new Set(dto.items.map((i) => i.productId))];
 
@@ -521,7 +508,6 @@ export class InlineReturnsQuoteService {
     const matchingSet = await this.fetchMatchingSet(db, dto.customerId, productIds, productUpbMap, {
       excludeInvoiceIds,
       sourceOrderId,
-      preferOrderId,
       withPriorCredits: true, // B905: the pricing set telescopes over what each line already had credited
       seenOrderIds,
     });
@@ -799,19 +785,30 @@ export class InlineReturnsQuoteService {
       });
 
       // F8 (owner R3 = A): pieces that left on a matched sale but were never billed come back at 0.00 and go back in stock.
-      // They are taken from each source order's gap (newest sale first; the pinned sale alone when one is pinned) through the
+      // They are taken from each source order's gap (W-2663 group first, else newest sale first; a pinned sale alone) through the
       // one take function. A driver takes them first; every other role takes them only from what is past the billed lines (the
       // overflow).
       const gapOrders = gapOrderIds;
+      // W-2663: the order the return was started on runs the staff steps below alone, then the other sales take what is left.
+      // A preference, never a pin: an id none of this customer's matched sales carries changes nothing.
+      const first = dto.preferOrderId;
+      const staffGroups =
+        first && gapOrders.includes(first)
+          ? [[first], gapOrders.filter((id) => id !== first)]
+          : [gapOrders];
       // W-2146 O1: a non-driver first takes the units handed over above the ordered qty (`overDelivery`), then billed lines.
       const neverBilledTaken: Array<{
         sourceOrderId: string;
         pieces: number;
         overDelivery: boolean;
       }> = [];
-      const takeGap = async (want: number, overDelivery = false): Promise<number> => {
+      const takeGap = async (
+        want: number,
+        overDelivery = false,
+        orders: readonly string[] = gapOrders,
+      ): Promise<number> => {
         let left = want;
-        for (const orderId of gapOrders) {
+        for (const orderId of orders) {
           if (!(left > 1e-6)) break;
           const t = takeNeverBilledPieces(await gapOf(orderId), item.productId, left, overDelivery);
           if (t > 0) {
@@ -831,22 +828,22 @@ export class InlineReturnsQuoteService {
           requestedPieces - taken,
         );
       } else {
-        const extra = await takeGap(requestedPieces, true);
-        allocated = allocateReturnedPieces(
-          matchingSet,
-          remainingByKey,
-          item.productId,
-          requestedPieces - extra,
-        );
-        const over = allocated.find((c) => !c.line);
-        if (over) {
-          const taken = await takeGap(over.pieces);
-          const left = Math.round((over.pieces - taken) * 1000) / 1000;
-          allocated =
-            left > 1e-6
-              ? allocated.map((c) => (c === over ? { ...c, pieces: left } : c))
-              : allocated.filter((c) => c !== over);
+        allocated = [];
+        let want = requestedPieces;
+        for (const orders of staffGroups) {
+          const extra = await takeGap(want, true, orders);
+          const part = allocateReturnedPieces(
+            matchingSet.filter((l) => orders.includes(l.sourceOrderId)),
+            remainingByKey,
+            item.productId,
+            want - extra,
+          );
+          allocated.push(...part.filter((c) => c.line));
+          const over = part.find((c) => !c.line)?.pieces ?? 0;
+          want = over ? Math.round((over - (await takeGap(over, false, orders))) * 1000) / 1000 : 0;
         }
+        // past every sale: the one chunk with no line
+        if (want > 1e-6) allocated.push({ line: null, pieces: want });
       }
       // SA-740: a walk-in never gets an unreferenced chunk (cash out with no sale behind it): over the sale is a 409.
       if (walkIn) assertWalkInCoveredBySale(item.productId, productName, allocated);
@@ -1158,8 +1155,6 @@ export class InlineReturnsQuoteService {
       excludeInvoiceIds?: readonly string[];
       // SA-740: pin the matching set to ONE source sale (the walk-in rule, or a named customer who named one)
       sourceOrderId?: string | null;
-      // W-2663: this order's invoices go first; the same set otherwise
-      preferOrderId?: string | null;
       // B905: also read the pieces each line already had credited by live INLINE returns (one constant read)
       withPriorCredits?: boolean;
       // F8: filled with the order id of every invoice read, newest first (no extra read)
@@ -1223,12 +1218,6 @@ export class InlineReturnsQuoteService {
         },
       },
     });
-
-    // a stable sort: only the preferred order's invoices move
-    if (o.preferOrderId) {
-      const rank = (inv: { orderId: string | null }) => Number(inv.orderId !== o.preferOrderId);
-      invoices.sort((a, b) => rank(a) - rank(b));
-    }
 
     const lines: CandidateInvoiceLine[] = [];
     // B786 Amendment 1: each product's pack introductions, read once and only for a line nothing else resolved

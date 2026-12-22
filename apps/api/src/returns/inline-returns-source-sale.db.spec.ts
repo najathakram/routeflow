@@ -95,6 +95,7 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
       await prisma.invoicePayment.deleteMany(where).catch(swallow);
       await prisma.invoiceItem.deleteMany(where).catch(swallow);
       await prisma.invoice.deleteMany(where).catch(swallow);
+      await prisma.deliveryMutation.deleteMany(where).catch(swallow);
       await prisma.orderItem.deleteMany(where).catch(swallow);
       await prisma.order.deleteMany(where).catch(swallow);
       await prisma.stockMovement.deleteMany({ where: { product: { tenantId } } }).catch(swallow);
@@ -408,16 +409,65 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
     expect(await taken(r.id)).toEqual([[s.orderB, 2, 16]]);
   }, 60_000);
 
-  it("W-2663 5. an id that is not this customer's delivered order is ignored, never refused", async () => {
+  it("W-2663 5. an id that is none of this customer's sales changes nothing and is never refused", async () => {
     const s = await named("prefer-ignored");
     const other = await named("prefer-other");
     for (const preferOrderId of [other.orderB, "no-such-order"]) {
       const r = await capture(s, 1, { orderId: s.orderB, preferOrderId });
       expect(await taken(r.id)).toEqual([[s.orderA, 1, 10]]);
     }
-    await prisma.order.update({ where: { id: s.orderB }, data: { status: "PENDING" } });
-    const r = await capture(s, 1, { orderId: s.orderA, preferOrderId: s.orderB });
-    expect(await taken(r.id)).toEqual([[s.orderA, 1, 10]]);
+  }, 60_000);
+
+  it("W-2663 5b. a shipped order with a sent invoice goes first too", async () => {
+    const s = await named("prefer-shipped", { paidB: false });
+    await prisma.order.update({ where: { id: s.orderB }, data: { status: "OUT_FOR_DELIVERY" } });
+    const r = await capture(s, 2, {
+      orderId: s.orderB,
+      preferOrderId: s.orderB,
+      resolution: "STORE_CREDIT",
+    });
+    expect(await taken(r.id)).toEqual([[s.orderB, 2, 16]]);
+  }, 60_000);
+
+  /** The sale's bill names its order line, and `shipped` pieces left on that line: the rest was never billed. */
+  const wentOut = async (orderId: string, shipped: number) => {
+    const line = await prisma.orderItem.findFirstOrThrow({ where: { orderId } });
+    await prisma.invoiceItem.updateMany({
+      where: { invoice: { orderId } },
+      data: { orderItemId: line.id },
+    });
+    await prisma.orderItem.update({
+      where: { id: line.id },
+      data: { deliveredQty: shipped, status: "DELIVERED" },
+    });
+    return line.id;
+  };
+
+  it("W-2663 7. the other sale's counted extras wait: the opened order's billed goods come first", async () => {
+    const s = await named("prefer-extras");
+    const orderItemId = await wentOut(s.orderA, 12);
+    await prisma.deliveryMutation.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.orderA,
+        orderItemId,
+        productId: s.productId,
+        type: "DELIVERED",
+        quantityDelivered: 12,
+      },
+    });
+    const r = await capture(s, 2, { orderId: s.orderB, preferOrderId: s.orderB });
+    expect(await taken(r.id)).toEqual([[s.orderB, 2, 16]]);
+  }, 60_000);
+
+  it("W-2663 8. the opened order's never-billed pieces come before any other sale", async () => {
+    const s = await named("prefer-unbilled");
+    await wentOut(s.orderB, 12); // went out with 12, no delivery count, billed 10
+    const r = await capture(s, 12, { orderId: s.orderB, preferOrderId: s.orderB });
+    expect(await taken(r.id)).toEqual([
+      [s.orderB, 10, 80],
+      [s.orderB, 2, 0],
+    ]);
   }, 60_000);
 
   it("W-2663 6. that sale unpaid, a newer one paid: judged on the sale now tied (no cash)", async () => {
