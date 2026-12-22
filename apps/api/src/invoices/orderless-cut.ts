@@ -1,7 +1,11 @@
 import { CASH_METHOD_FILTER, roundMoney } from "@routeflow/pricing";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { moveInvoiceExcessToCreditInTx, planExcessMoveInTx } from "./excess-to-credit";
-import { EDITABLE_ISSUED_STATUSES, readCorrectIssued } from "./invoice-edit-policy";
+import {
+  EDITABLE_ISSUED_STATUSES,
+  paymentCountsOf,
+  readCorrectIssued,
+} from "./invoice-edit-policy";
 import {
   assertNotOverpaidByEdit,
   type EditMode,
@@ -16,6 +20,8 @@ import { sumConfirmed } from "./payment-predicates";
  * (`excess-to-credit.ts`), in the edit's transaction. One planner for the save and the preview. This module takes no lock
  * and opens no transaction.
  */
+
+// discount-source: exempt (moves payments after the edit wrote its total; reads no discount mode)
 
 type Payment = { amount: unknown; status: unknown; method?: unknown };
 type Invoice = {
@@ -33,14 +39,15 @@ function excessOf(invoice: Invoice, payments: readonly Payment[], newTotal: numb
   if (invoice.orderId || !PAID_UP.includes(invoice.status)) return 0;
   if (!(roundMoney(newTotal) < roundMoney(Number(invoice.total)))) return 0;
   // Only confirmed outside money: a payment still to clear, applied credit or an advance keeps today's refusal.
-  const live = payments.filter((p) => p.status !== "VOID");
-  if (live.some((p) => p.status !== "PAID" || CASH_METHOD_FILTER.notIn.includes(p.method as never)))
-    return 0;
-  return Math.max(0, roundMoney(sumConfirmed(live as any) - roundMoney(newTotal)));
+  const { live, confirmed } = paymentCountsOf(payments);
+  const applied = (p: Payment) =>
+    p.status === "PAID" && CASH_METHOD_FILTER.notIn.includes(p.method as never);
+  if (live > confirmed || payments.some(applied)) return 0;
+  return Math.max(0, roundMoney(sumConfirmed(payments as any) - roundMoney(newTotal)));
 }
 
 /** The move this cut would make, or null (today's answer). Reads only. */
-export async function planOrderlessCutInTx(
+export async function planOrderlessCut(
   db: any,
   invoice: Invoice,
   payments: readonly Payment[],
@@ -73,7 +80,7 @@ export async function judgeCutAgainstPaid(
   const { invoice, payments } = locked;
   if (
     mode === "ISSUED" &&
-    (await planOrderlessCutInTx(tx, invoice, payments, newTotal, invoice.tenantId))
+    (await planOrderlessCut(tx, invoice, payments, newTotal, invoice.tenantId))
   )
     return;
   assertNotOverpaidByEdit(payments, newTotal, invoice.total);
@@ -88,7 +95,7 @@ export async function moveOrderlessCutInTx(
 ): Promise<void> {
   const { invoice: before, payments } = locked;
   const total = roundMoney(Number(after.total));
-  const plan = await planOrderlessCutInTx(tx, before, payments, total, edit.tenantId);
+  const plan = await planOrderlessCut(tx, before, payments, total, edit.tenantId);
   if (!plan) return assertNotOverpaidByEdit(payments, total, before.total);
   const tenantId = edit.tenantId ?? null;
   const timeZone = await tenantTimeZone(
