@@ -901,16 +901,41 @@ describe("IssuedEditReview changed lines (W-2705)", () => {
         .getAllByRole("listitem")
         .map((r) => r.textContent),
     ).toEqual([
-      "Gum → Gum mintQty 10 · Price 10.00 · Amount 100.00",
-      "Cola (added)Qty 10 · Price 10.00 · Amount 100.00",
-      "Mints (removed)Qty 10 · Price 10.00 · Amount 100.00",
+      "Gum → Gum mintQty 10 · Price $10.00 · Amount $100.00",
+      "Cola (added)Qty 10 · Price $10.00 · Amount $100.00",
+      "Mints (removed)Qty 10 · Price $10.00 · Amount $100.00",
     ]);
   });
   it("reads no stray space as a rename, and no missing amount as a number", () => {
     const stored = [lineWords({ id: "a", description: "Gum", qty: 1, unitPrice: 10 }, undefined)];
     const spaced = [lineWords({ id: "a", description: "Gum ", qty: 1, unitPrice: 10 }, 10)];
     expect(lineChangesOf(stored, spaced)).toEqual([]);
-    expect(lineChangesOf(stored, [])[0].detail).toBe("Qty 1 · Price 10.00 · Amount -");
+    expect(lineChangesOf(stored, [])[0].detail).toBe("Qty 1 · Price $10.00 · Amount -");
+  });
+  it("gives a swapped line's two rows their own keys", () => {
+    const error = jest.spyOn(console, "error");
+    const swapped = [{ ...line("a", "Cola"), id: undefined }];
+    renderWithProviders(
+      <IssuedEditReview
+        preview={preview({ route: "in_place" })}
+        body={BODY}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        lineChanges={lineChangesOf([line("a", "Gum")], swapped)}
+      />,
+    );
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(error.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    error.mockRestore();
+  });
+  it("lists nothing for a row removed and added back as it was, only for the same product", () => {
+    const row = (id: string | undefined, productId: string) => ({
+      ...lineWords({ key: "k", productId, description: "Gum", qty: 1, unitPrice: 24 }, 24),
+      id,
+    });
+    expect(lineChangesOf([row("a", "p1")], [row(undefined, "p1")])).toEqual([]);
+    expect(lineChangesOf([row("a", "p1")], [row(undefined, "p2")])).toHaveLength(2);
   });
   it("lists none where the edit can't be saved", () => {
     open("credit_note");

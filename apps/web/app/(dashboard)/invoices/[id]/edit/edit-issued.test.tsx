@@ -7,6 +7,7 @@ import EditInvoicePage from "./page";
 /** IF-2.13: the editor opens an issued invoice, shows the server's "What changes" before any write, and saves from it. */
 let mockInvoice: Record<string, unknown>;
 const updateMutate = jest.fn();
+let mockSaveFailed = false;
 const previewMutate = jest.fn();
 const toast = jest.fn();
 const push = jest.fn();
@@ -22,7 +23,12 @@ jest.mock("@routeflow/ui/web", () => ({
 }));
 jest.mock("@/lib/api/invoices", () => ({
   useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false }),
-  useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
+  useUpdateInvoice: () => ({
+    mutate: updateMutate,
+    mutateAsync: jest.fn(),
+    isPending: false,
+    isError: mockSaveFailed,
+  }),
 }));
 jest.mock("@/lib/api/invoice-issued-edit", () => ({
   useInvoiceEditPreview: () => ({ mutate: previewMutate, isPending: false }),
@@ -86,6 +92,7 @@ describe("IF-2.13 editing an issued invoice", () => {
   beforeEach(() => {
     [updateMutate, previewMutate, toast, push].forEach((m) => m.mockReset());
     mockInvoice = invoice();
+    mockSaveFailed = false;
   });
 
   it("the editor opens a PAID invoice when issuedEditOn and EDIT", () => {
@@ -134,7 +141,7 @@ describe("IF-2.13 editing an issued invoice", () => {
 
   it("W-2705: an invoice with no order names the changed line, old and new", async () => {
     await edit([line("li-1", "Gum")], () => retype(screen.getByLabelText("Unit price"), "8"));
-    expect(rows()).toEqual(["GumQty 10 · Price 10.00 → 8.00 · Amount 100.00 → 80.00"]);
+    expect(rows()).toEqual(["GumQty 10 · Price $10.00 → $8.00 · Amount $100.00 → $80.00"]);
   });
 
   it("W-2705: a boxed line reads boxes and pieces at the box price", async () => {
@@ -148,7 +155,7 @@ describe("IF-2.13 editing an issued invoice", () => {
     });
     await edit([boxed], () => retype(screen.getByLabelText("Pieces"), "6"));
     expect(rows()).toEqual([
-      "GumQty 2 boxes → 2 boxes + 6 pcs · Price 120.00 per box · Amount 240.00 → 300.00",
+      "GumQty 2 boxes → 2 boxes + 6 pcs · Price $120.00 per box · Amount $240.00 → $300.00",
     ]);
   });
 
@@ -165,9 +172,7 @@ describe("IF-2.13 editing an issued invoice", () => {
 
   it("W-2705: renaming a locked line keeps the stored amount", async () => {
     await edit([lockedLine], () => retype(screen.getByDisplayValue("Cola"), "Cola 12oz"));
-    expect(rows()).toEqual([
-      "Cola → Cola 12ozQty 0 boxes + 6 pcs · Price 24.00 per box · Amount 12.00",
-    ]);
+    expect(rows()).toEqual(["Cola → Cola 12ozQty 6 pcs · Price $24.00 per box · Amount $12.00"]);
   });
 
   it("W-2705: a wrong pack size on a locked line changes nothing, so nothing is listed", async () => {
@@ -196,7 +201,8 @@ describe("IF-2.13 editing an issued invoice", () => {
     unitPrice: 120,
     subtotal: 240,
   });
-  const repriced = "Qty 2 boxes → 2 boxes + 6 pcs · Price 120.00 per box · Amount 240.00 → 300.00";
+  const repriced =
+    "Qty 2 boxes → 2 boxes + 6 pcs · Price $120.00 per box · Amount $240.00 → $300.00";
 
   it("W-2705: a row the save re-prices is listed at the new amount, untouched", async () => {
     await edit([unevenLine], async () => {});
@@ -224,21 +230,21 @@ describe("IF-2.13 editing an issued invoice", () => {
       await user.type(screen.getAllByPlaceholderText("Description / product…").at(-1)!, "Delivery");
       await retype(screen.getAllByLabelText("Unit price").at(-1)!, "10");
     });
-    expect(rows()).toEqual(["Delivery (added)Qty 1 · Price 10.00 · Amount 10.00"]);
+    expect(rows()).toEqual(["Delivery (added)Qty 1 · Price $10.00 · Amount $10.00"]);
   });
 
   it("W-2705: a changed charge shows its old and new amount", async () => {
     await edit([line("li-1", "Gum"), charge], () =>
       retype(screen.getAllByLabelText("Unit price")[1]!, "15"),
     );
-    expect(rows()).toEqual(["DeliveryQty 1 · Price 10.00 → 15.00 · Amount 10.00 → 15.00"]);
+    expect(rows()).toEqual(["DeliveryQty 1 · Price $10.00 → $15.00 · Amount $10.00 → $15.00"]);
   });
 
   it("W-2705: a removed charge is listed as removed", async () => {
     await edit([line("li-1", "Gum"), charge], () =>
       userEvent.setup().click(screen.getAllByRole("button", { name: "Remove line" })[1]!),
     );
-    expect(rows()).toEqual(["Delivery (removed)Qty 1 · Price 10.00 · Amount 10.00"]);
+    expect(rows()).toEqual(["Delivery (removed)Qty 1 · Price $10.00 · Amount $10.00"]);
   });
 
   it("W-2705: an untouched charge is not listed", async () => {
@@ -246,6 +252,53 @@ describe("IF-2.13 editing an issued invoice", () => {
       retype(screen.getAllByLabelText("Unit price")[0]!, "8"),
     );
     expect(rows()).toEqual([expect.stringMatching(/^Gum/)]);
+  });
+
+  /** Opens the review of Gum's price 10 -> 8; `reread` then hands the page a newer stored invoice. */
+  const reviewPrice = async () => {
+    mockInvoice = invoice({ items: [line("li-1", "Gum")] });
+    previewMutate.mockImplementation((_dto, o) => o.onSuccess(preview()));
+    const view = renderWithProviders(<EditInvoicePage />);
+    await retype(screen.getByLabelText("Unit price"), "8");
+    await userEvent.setup().click(screen.getByRole("button", { name: /review changes/i }));
+    return (items: unknown[]) => {
+      mockInvoice = invoice({ items });
+      view.rerender(<EditInvoicePage />);
+    };
+  };
+
+  it("W-2705: the list stays as saved when the saved invoice is read", async () => {
+    const reread = await reviewPrice();
+    const shown = rows();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Save changes" }));
+    reread([line("li-2", "Gum", { unitPrice: 8, subtotal: 80 })]);
+    expect(rows()).toEqual(shown);
+  });
+
+  it("W-2705: after a refused save, a re-read moves the list's old figures again", async () => {
+    updateMutate.mockImplementation((_dto, o) => {
+      mockSaveFailed = true;
+      o.onError({ response: { status: 500, data: {} } });
+    });
+    const reread = await reviewPrice();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Save changes" }));
+    reread([line("li-1", "Gum", { unitPrice: 9, subtotal: 90 })]);
+    expect(rows()).toEqual(["GumQty 10 · Price $9.00 → $8.00 · Amount $90.00 → $80.00"]);
+  });
+
+  it("W-2705: before Save, a re-read invoice moves the list's old figures", async () => {
+    const reread = await reviewPrice();
+    reread([line("li-1", "Gum", { unitPrice: 9, subtotal: 90 })]);
+    expect(rows()).toEqual(["GumQty 10 · Price $9.00 → $8.00 · Amount $90.00 → $80.00"]);
+  });
+
+  it("W-2705: back, another edit and review again lists the new change", async () => {
+    await reviewPrice();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Back to editing" }));
+    await retype(screen.getByLabelText("Unit price"), "7");
+    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    expect(rows()).toEqual(["GumQty 10 · Price $10.00 → $7.00 · Amount $100.00 → $70.00"]);
   });
 
   it("W-2705: an order's invoice lists nothing, even with a changed line", async () => {

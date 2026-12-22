@@ -1424,6 +1424,7 @@ export default function EditInvoicePage() {
         onStock={(rows) => (stockRows.current = rows)}
         hideBalance={hideBalance}
         saving={updateInvoice.isPending || !!checking}
+        saveFailed={updateInvoice.isError}
         lineChanges={
           invoice.orderId
             ? undefined
