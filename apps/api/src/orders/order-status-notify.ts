@@ -29,6 +29,8 @@ export interface ChangeStatusOpts {
   handOver?: boolean;
   /** IF-1S.R PR 3: the oversell source of a DRAFT -> PENDING promote ("template_cron" for the recurring run); absent = "promotion". */
   oversellSource?: OversellSource;
+  /** W-2627: a DRAFT promote refuses (409 ORDER_REVISION_STALE) unless the order is still at this revision. */
+  expectedRevision?: number;
 }
 
 /**
