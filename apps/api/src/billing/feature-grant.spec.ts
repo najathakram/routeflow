@@ -54,6 +54,7 @@ describe("registry `grant` declaration (WP7 T12)", () => {
         "catalog_varieties",
         "mixed_packs",
         "invoice_edit_moves_stock",
+        "invoice_edit_before_delivery",
         "routes_dispatch",
         "fulfilment_model",
         "counter_sales",

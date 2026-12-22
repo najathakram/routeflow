@@ -216,6 +216,10 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason: "invoicedQty only",
   },
+  "invoices/split-draft-reconcile.ts::reconcileSplitOrderDrafts": {
+    kind: "exempt",
+    reason: "invoicedQty of a taken-off line reset only",
+  },
   "invoices/invoices.service.ts::resyncOrderInvoicesForEdit": {
     kind: "exempt",
     reason: "invoicedQty reset only",

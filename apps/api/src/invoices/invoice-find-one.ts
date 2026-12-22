@@ -17,6 +17,7 @@ import {
 import * as acct from "../customers/invoice-account-balance"; // SA-1197: the invoice account block
 import { withNoLongerFits } from "./confirmed-basis";
 import * as du from "./invoice-display-unit"; // SA-827 display units
+import { linesOffered } from "./correction/mirror-door";
 import { deriveInvoiceDetailFields } from "./invoice-detail-read";
 import { invoiceStaffDetailFields } from "./invoice-edit-policy";
 import { readInvoiceLayout } from "./invoice-layout";
@@ -28,6 +29,7 @@ import { listRowFlags } from "./invoice-row-flags";
 import { resolveInvoiceVariant } from "./invoice-stage";
 import { resolvePendingMirror } from "./pending-mirror";
 import { onlinePaymentGroups } from "../payment-requests/online-payment-kind";
+import { latestEditRevisionNumber } from "../orders/order-revisions";
 
 /**
  * Moved verbatim out of `invoices.service.ts` (size ratchet, W-1898). `InvoicesService.findOne` is a
@@ -153,5 +155,12 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
     ...(user?.role === UserRole.CUSTOMER
       ? {}
       : await invoiceStaffDetailFields(deps.prisma, deps.featureConfig, user, inv)), // + SA-1508 editAction / editBlocked
+    // W-2592: the order's edit revision, sent back as `expectedOrderRevisionNumber` with a line edit before delivery
+    ...(user?.role !== UserRole.CUSTOMER && inv.orderId && inv.status === InvoiceStatus.DRAFT
+      ? {
+          orderRevisionNumber: await latestEditRevisionNumber(db as any, inv.orderId),
+          linesEditableBeforeDelivery: await linesOffered(deps, inv.tenantId, inv, user),
+        }
+      : {}),
   });
 }
