@@ -48,8 +48,10 @@ export type KeepFacts = {
 /**
  * B1659 PR-K: the hand-added fee lines a restate KEEPS (INV-1 (a): they are not order lines): an unlinked, non-NSF line
  * that fails `orderLineTest`, when ALL hold. (i) it sits on a DRAFT; (ii) every live custom order line is linked by a
- * line on a live invoice (a renamed one, B1138, stays loud); (iii) the counts are clean (linked billed qty equals invoicedQty on
- * every live line, and no cancelled line with invoicedQty > 0 lacks a linked line). The discount mode is not read (W-989).
+ * line on a live invoice, or a loose row carries its exact name (that row is the line), or some linked line has
+ * invoicedQty > 0 (the save kept the lines, so an unbilled one is new, W-2743); a renamed one where neither holds (B1138)
+ * stays loud; (iii) the counts are clean (linked billed qty equals invoicedQty on every live line, and no cancelled line
+ * with invoicedQty > 0 lacks a linked line). The discount mode is not read (W-989).
  */
 export function keptFeeLines(
   invoices: ResyncInvoice[],
@@ -58,13 +60,21 @@ export function keptFeeLines(
   if (!facts) return () => false;
   const live = facts.lines.filter((l) => l.status !== "CANCELLED");
   const billed = new Map<string, number>();
+  const looseNames = new Set<string>();
   for (const inv of invoices)
     for (const it of inv.items ?? []) {
-      if (!it.orderItemId) continue;
+      if (!it.orderItemId) {
+        if (it.description) looseNames.add(it.description);
+        continue;
+      }
       billed.set(it.orderItemId, (billed.get(it.orderItemId) ?? 0) + Number(it.qty ?? 0));
     }
+  const survived = facts.lines.some(
+    (l) => billed.has(l.id ?? "") && Number(l.invoicedQty ?? 0) > 0,
+  );
   const clean =
-    live.every((l) => l.productId || billed.has(l.id ?? "")) &&
+    (survived ||
+      live.every((l) => l.productId || billed.has(l.id ?? "") || looseNames.has(l.name ?? ""))) &&
     live.every(
       (l) => Math.abs((billed.get(l.id ?? "") ?? 0) - Number(l.invoicedQty ?? 0)) <= 0.001,
     ) &&
@@ -217,12 +227,13 @@ export async function loadResyncInputs(
 /**
  * B1659 PR-K: the fee rows of the order's DRAFTS (its sole one, or every sibling of a split: the counts are the order's)
  * the pre-delivery reconcile (B1661) keeps, by the SAME rule and facts as the partition above (rule (i) to (iii)); empty
- * when nothing vouches for them.
+ * when nothing vouches for them. Every invoice given is one being rebuilt before delivery, so rule (i) counts it as a
+ * DRAFT: an issued deposit mirror keeps its fee too (W-2743).
  */
 export async function handFeeIds(
   db: any,
   order: any,
-  ...drafts: Array<{ id: string; status?: string }>
+  ...drafts: Array<{ id: string }>
 ): Promise<string[]> {
   const items = await db.invoiceItem.findMany({
     where: { invoiceId: { in: drafts.map((d) => d.id) } },
@@ -240,9 +251,9 @@ export async function handFeeIds(
     where: { orderId: order.id },
     select: { id: true, name: true, productId: true, status: true, invoicedQty: true },
   });
-  const invoices = drafts.map(({ id, status }) => ({
+  const invoices = drafts.map(({ id }) => ({
     id,
-    status,
+    status: InvoiceStatus.DRAFT,
     items: items.filter((it: any) => it.invoiceId === id),
   }));
   const kept = keptFeeLines(invoices, { lines });
