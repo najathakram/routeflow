@@ -5,8 +5,8 @@
 /* ---------- the top of each page: white, closed by a line ---------- */
 .pd .pd-top{background:var(--rf-white);border-bottom:1px solid var(--rf-line)}
 
-/* ---------- kicker labels: plain text and a copper dot (owner 12-22: no pill) ---------- */
-.pd .kick{display:inline-flex;align-items:center;gap:8px;font-size:15px;line-height:1.2;color:var(--rf-text)}
+/* ---------- kicker labels: plain text and a dot in the accent colour (owner 12-22: no pill) ---------- */
+.pd .kick{display:inline-flex;align-items:center;gap:8px;font-size:15px;line-height:1.2;color:var(--rf-accent)}
 .pd .kick::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--rf-accent)}
 
 /* ---------- bands: white and bone, the same on every page ---------- */

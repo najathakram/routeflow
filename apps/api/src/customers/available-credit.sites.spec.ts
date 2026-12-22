@@ -141,6 +141,8 @@ const ADVANCE_READERS: Record<string, string> = {
   "invoices/kept-credit-undo.ts":
     "W-1473 C3 + W-1899: finds the credit kept from a bounced or voided receipt, to freeze it",
   "invoices/invoices.service.ts": "writers, restores and voids of advances",
+  "invoices/money-received.ts":
+    "W-2567: money received; linked credit at its first amount while it stands (loadAdvanceSpendability), offers nothing",
   "invoices/own-credit.ts":
     "W-2591: a raised invoice uses the credit its own cut made, via filterAvailableAdvances",
   "invoices/payment-list-query.ts": "OFFERS: the Payments tile, via filterAvailableAdvances",

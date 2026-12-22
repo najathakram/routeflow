@@ -69,7 +69,7 @@ describe("W-1870 r2 invoice edit: product search debounce", () => {
     jest.useFakeTimers();
     const { fireEvent, act } = require("@testing-library/react");
     renderWithProviders(<EditInvoicePage />);
-    fireEvent.change(screen.getAllByPlaceholderText("Description / product…")[0], {
+    fireEvent.change(screen.getAllByPlaceholderText("Search for a product")[0], {
       target: { value: "wid" },
     });
     act(() => {

@@ -44,6 +44,7 @@ import {
 } from "@routeflow/pricing";
 import type { ArAgingColumnWire, ArAgingCustomerRowWire } from "@routeflow/types";
 import { buildRefundHistory, voidDatedIn } from "./refund-history";
+import { loadMoneyReceived } from "../invoices/money-received";
 import { paidPayoutsInWindow, paidPayoutsOfNotes, payoutTotal } from "../refunds/refund-reader";
 import {
   readReceivables,
@@ -1259,19 +1260,10 @@ export class BookkeepingService implements OnModuleInit {
       !!to,
     );
 
-    const CfPayStatus = PaymentStatus;
-    const [payments, expenses, bills, supplierCredits, notePayouts] = await Promise.all([
+    const money = await loadMoneyReceived(this.prisma.forTenant()); // W-2567
+    const [payments, expenses, bills, supplierCredits, payouts] = await Promise.all([
       this.prisma.forTenant().invoicePayment.findMany({
-        // B421: cash-flow's "totalIn" is money genuinely received — a
-        // CREDIT_NOTE application is never cash, but an ADVANCE application
-        // is (bookkeeping never reads AdvancePayment directly, so this row
-        // is the only place that already-real cash is ever recorded; see
-        // RECEIVED_METHOD_FILTER's own doc). Excludes ONLY CREDIT_NOTE.
-        where: {
-          status: CfPayStatus.PAID,
-          method: RECEIVED_METHOD_FILTER,
-          ...settledDateFilter({ gte: fromDate, lte: toDate }),
-        },
+        where: money.where(settledDateFilter({ gte: fromDate, lte: toDate })),
         orderBy: { paidAt: "asc" },
       }),
       this.prisma.forTenant().expense.findMany({
@@ -1294,20 +1286,22 @@ export class BookkeepingService implements OnModuleInit {
         where: { receivedAt: { gte: fromDate, lte: toDate }, method: RECEIVED_METHOD_FILTER },
         orderBy: { receivedAt: "asc" },
       }),
-      // SA-1552 R1: credit-memo money paid out. ADVANCE payouts stay out while B441 stands (the advance's cash in is not
-      // counted either); B441's fix adds both sides together.
+      // SA-1552 R1 + W-2567: credit paid out is money out. A plain deposit's payout stays out while B441 stands (its cash
+      // in is not counted either).
       paidPayoutsInWindow(this.prisma.forTenant(), this.requireTenantId(), {
         from: fromDate,
         to: new Date(toDate.getTime() + 1), // the window's end is inclusive
-      }).then((rows) => rows.filter((r) => r.sourceKind === "CREDIT_NOTE")),
+      }).then((rows) =>
+        rows.filter((r) => r.sourceKind === "CREDIT_NOTE" || r.advancePayment?.sourcePaymentId),
+      ),
     ]);
 
-    const totalIn = payments.reduce((s, p) => s + Number(p.amount), 0);
+    const totalIn = payments.reduce((s, p) => s + money.amountOf(p), 0);
     const totalOut =
       expenses.reduce((s, e) => s + Number(e.amount), 0) +
       bills.reduce((s, b) => s + Number(b.amount), 0) +
       supplierCredits.reduce((s, c) => s + Number(c.amount), 0) +
-      payoutTotal(notePayouts);
+      payoutTotal(payouts);
     return {
       totalIn,
       totalOut,
@@ -1322,7 +1316,8 @@ export class BookkeepingService implements OnModuleInit {
     const month = tenantPeriod("month", tz, now); // SA-906: this month to date on the tenant's own calendar
     const sevenDaysAgo = new Date(now.getTime() - 7 * 86_400_000);
 
-    const [netSales, receivables, paymentsThisWeekResult, overdueCount] = await Promise.all([
+    const money = await loadMoneyReceived(this.prisma.forTenant()); // W-2567
+    const [netSales, receivables, paymentsThisWeek, overdueCount] = await Promise.all([
       // B440: totalRevenue is accrual net sales (this month to date), never
       // a cash/paidAt-windowed aggregate.
       fetchAccrualNetSales(this.prisma.forTenant(), this.requireTenantId(), this.windowOf(month), {
@@ -1331,20 +1326,8 @@ export class BookkeepingService implements OnModuleInit {
       // SA-1551 R2: what is owed is the one reader's `owed` (CONFIRMED payments only, each invoice clamped at 0), the
       // same figure as getMobileDashboard and getFinanceDashboard's aging total.
       readReceivables(this.prisma, this.receivablesScope(tz, now)),
-      // F03/R1/T-B11s: weekly receipts are CONFIRMED (PAID) money only —
-      // getCashFlow's basis, not the historical "everything but VOID" one.
-      // B421: same RECEIVED_METHOD_FILTER as getCashFlow.totalIn — a
-      // CREDIT_NOTE application is not a "receipt", an ADVANCE application is.
-      // check-payments PR-2b (M2): collected basis is settledAt ?? paidAt,
-      // same as getCashFlow — never the raw recorded (createdAt) date.
-      this.prisma.forTenant().invoicePayment.aggregate({
-        where: {
-          ...CONFIRMED_PAYMENT,
-          method: RECEIVED_METHOD_FILTER,
-          ...settledDateFilter({ gte: sevenDaysAgo, lte: now }),
-        },
-        _sum: { amount: true },
-      }),
+      // F03/R1/T-B11s + W-2567: money received (CONFIRMED only), on the settledAt ?? paidAt basis (M2).
+      money.total(settledDateFilter({ gte: sevenDaysAgo, lte: now })),
       // SA-770 (row 294): overdue = past its due day AND a balance is owed (the one SQL predicate),
       // so an overpaid or exactly-paid invoice that is not yet PAID is not counted.
       overdueInvoiceCount(this.prisma, this.requireTenantId(), overdueCutoff(now, tz), {
@@ -1366,7 +1349,7 @@ export class BookkeepingService implements OnModuleInit {
       creditNotes: netSales.creditNotes,
       externalRefunds: netSales.externalRefunds,
       outstandingReceivables,
-      paymentsThisWeek: Number(paymentsThisWeekResult._sum.amount ?? 0),
+      paymentsThisWeek,
       overdueCount,
     };
   }
@@ -1384,7 +1367,8 @@ export class BookkeepingService implements OnModuleInit {
     const receipts = this.receiptsWindow("year", new Date()); // collected money: master's year to now (SA-1057 F-4)
     const tenantId = this.requireTenantId();
 
-    const [invoiceAgg, paymentAgg, expenseAgg, receivables, netSales, badDebtExpense] =
+    const money = await loadMoneyReceived(this.prisma.forTenant()); // W-2567
+    const [invoiceAgg, totalCollected, expenseAgg, receivables, netSales, badDebtExpense] =
       await Promise.all([
         // Total invoiced (YTD, non-draft/void)
         // census: X YTD total invoiced is sales
@@ -1398,20 +1382,8 @@ export class BookkeepingService implements OnModuleInit {
           },
           _sum: { total: true },
         }),
-        // Total collected (YTD invoice payments) — CONFIRMED (PAID) only (F03/R1/
-        // T-B11s): an unconfirmed DRAFT payment is not money in hand any more than
-        // a VOID (bounced, P5-12) one is; this must match getCashFlow's basis.
-        // B421: same RECEIVED_METHOD_FILTER — a CREDIT_NOTE application was
-        // never "collected", an ADVANCE application already was (at deposit time).
-        // check-payments PR-2b (M2): collected basis is settledAt ?? paidAt.
-        this.prisma.forTenant().invoicePayment.aggregate({
-          where: {
-            ...CONFIRMED_PAYMENT,
-            method: RECEIVED_METHOD_FILTER,
-            ...settledDateFilter(receipts),
-          },
-          _sum: { amount: true },
-        }),
+        // Total collected (YTD): money received (W-2567), CONFIRMED only (F03), settledAt ?? paidAt (M2)
+        money.total(settledDateFilter(receipts)),
         // Total expenses (YTD)
         this.prisma.forTenant().expense.aggregate({
           where: { deletedAt: null, date: { gte: startOfYear } },
@@ -1428,7 +1400,6 @@ export class BookkeepingService implements OnModuleInit {
       ]);
 
     const totalInvoiced = Number(invoiceAgg._sum.total ?? 0);
-    const totalCollected = Number(paymentAgg._sum.amount ?? 0);
     const totalExpenses = Number(expenseAgg._sum.amount ?? 0);
     const totalOutstanding = receivables.summary.owed;
 
@@ -1501,6 +1472,7 @@ export class BookkeepingService implements OnModuleInit {
       ...oldestRaw.map((o) => o.customerId),
     ]);
     const nameOf = (id: string) => rankNames.get(id) ?? "";
+    const money = await loadMoneyReceived(this.prisma.forTenant()); // W-2567: once, for all 17 windows
     const monthlyData: Array<{ month: string; sales: number; receipts: number; expenses: number }> =
       [];
     // B440: gross/creditNotes/externalRefunds summed across the 12 buckets,
@@ -1518,7 +1490,7 @@ export class BookkeepingService implements OnModuleInit {
       const rawMEnd = this.windowOf(monthPeriod).lte;
       const mEnd = rawMEnd > todayEnd ? todayEnd : rawMEnd;
       const receiptsBucket = this.receiptsWindow({ month: m }, now); // receipts: master's UTC month, capped at now
-      const [netSales, receiptsAgg, expensesAgg] = await Promise.all([
+      const [netSales, receipts, expensesAgg] = await Promise.all([
         // B440: sales is accrual net sales, not the inline gross aggregate.
         fetchAccrualNetSales(
           this.prisma.forTenant(),
@@ -1526,18 +1498,8 @@ export class BookkeepingService implements OnModuleInit {
           { gte: mStart, lte: mEnd },
           { timeZone: tz },
         ),
-        // F03/R1/T-B11s: receipts are CONFIRMED (PAID) money only — matches
-        // getCashFlow's basis, not the historical "everything but VOID" one.
-        // B421: same RECEIVED_METHOD_FILTER as getCashFlow.totalIn.
-        // check-payments PR-2b (M2): collected basis is settledAt ?? paidAt.
-        this.prisma.forTenant().invoicePayment.aggregate({
-          where: {
-            ...CONFIRMED_PAYMENT,
-            method: RECEIVED_METHOD_FILTER,
-            ...settledDateFilter(receiptsBucket),
-          },
-          _sum: { amount: true },
-        }),
+        // F03/R1/T-B11s + W-2567: receipts are money received, on the settledAt ?? paidAt basis (M2)
+        money.total(settledDateFilter(receiptsBucket)),
         this.prisma.forTenant().expense.aggregate({
           where: { deletedAt: null, date: { gte: mStart, lte: mEnd } },
           _sum: { amount: true },
@@ -1549,7 +1511,7 @@ export class BookkeepingService implements OnModuleInit {
       monthlyData.push({
         month: mStart.toLocaleString("default", { month: "short" }),
         sales: netSales.net,
-        receipts: Number(receiptsAgg._sum.amount ?? 0),
+        receipts,
         expenses: Number(expensesAgg._sum.amount ?? 0),
       });
     }
@@ -1574,7 +1536,7 @@ export class BookkeepingService implements OnModuleInit {
     const getPeriodSummary = async (kind: "today" | "week" | "month" | "quarter" | "year") => {
       const from = tenantPeriod(kind, tz, now).days.gte; // sales and due: the tenant's period
       const receiptsPeriod = this.receiptsWindow(kind, now); // receipts: master's bounds (SA-1057 F-4)
-      const [netSales, r] = await Promise.all([
+      const [netSales, receipts] = await Promise.all([
         // B440: sales is accrual net sales, not the inline gross aggregate —
         // same fix as the monthlySales loop above.
         fetchAccrualNetSales(
@@ -1583,23 +1545,14 @@ export class BookkeepingService implements OnModuleInit {
           { gte: from, lte: todayEnd },
           { timeZone: tz },
         ),
-        // F03/R1/T-B11s: same CONFIRMED (PAID) basis as monthlySales.totalReceipts.
-        // B421: same RECEIVED_METHOD_FILTER too.
-        // check-payments PR-2b (M2): collected basis is settledAt ?? paidAt.
-        this.prisma.forTenant().invoicePayment.aggregate({
-          where: {
-            ...CONFIRMED_PAYMENT,
-            method: RECEIVED_METHOD_FILTER,
-            ...settledDateFilter(receiptsPeriod),
-          },
-          _sum: { amount: true },
-        }),
+        // same money-received rule as monthlySales.totalReceipts
+        money.total(settledDateFilter(receiptsPeriod)),
       ]);
       // what is still owed on the invoices issued in this period: the same rows as the aging, issueDate >= the period start
       const due = summarizeReceivables(
         receivables.rows.filter((r) => r.kind === "OWED" && r.issueDate >= from),
       ).owed;
-      return { sales: netSales.net, receipts: Number(r._sum.amount ?? 0), due };
+      return { sales: netSales.net, receipts, due };
     };
     const [today, thisWeek, thisMonth, thisQuarter, thisYear] = await Promise.all([
       getPeriodSummary("today"),
@@ -2048,15 +2001,10 @@ export class BookkeepingService implements OnModuleInit {
       new Date(),
       !!to,
     ); // receipts keep master's bounds (SA-1057 F-4)
-    // B421: a "Payments Received" report — a CREDIT_NOTE application is not
-    // a payment received (it's a credit extended), so it belongs in neither
-    // the listed rows nor the total. ADVANCE stays (already-real cash).
+    // B421 + W-2567: the rows are money received; a payment's row carries the credit made from it.
+    const money = await loadMoneyReceived(this.prisma.forTenant());
     const payments = await this.prisma.forTenant().invoicePayment.findMany({
-      where: {
-        status: PaymentStatus.PAID,
-        method: RECEIVED_METHOD_FILTER,
-        ...settledDateFilter({ gte: fromDate, lte: toDate }),
-      },
+      where: money.where(settledDateFilter({ gte: fromDate, lte: toDate })),
       include: {
         invoice: {
           select: {
@@ -2075,14 +2023,14 @@ export class BookkeepingService implements OnModuleInit {
       data: payments.map((p) => ({
         id: p.id,
         createdAt: effectiveDate(p),
-        amount: Number(p.amount),
+        amount: money.amountOf(p),
         method: p.method,
         reference: p.reference,
         invoiceId: p.invoiceId,
         invoiceNumber: p.invoice.invoiceNumber,
         customer: p.invoice.customer,
       })),
-      total: payments.reduce((s, p) => s + Number(p.amount), 0),
+      total: payments.reduce((s, p) => s + money.amountOf(p), 0),
       period: { from: fromDate, to: toDate },
     };
   }
