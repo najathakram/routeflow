@@ -28,6 +28,7 @@ import { assertQtyNotBelowDelivered, isLiveDeliveredLine } from "./delivered-lin
 import { OrderStatus, type Prisma } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
+import { assertRevisionCurrent } from "./locked-edit-guards";
 import { saleOrderChangedConflict } from "./sale-replay-guard";
 import type { PrismaService } from "../prisma/prisma.service";
 
@@ -321,12 +322,14 @@ export async function stampDeliveredAfterEdit(
  * It bypasses changeStatus on purpose (that fires a second draft invoice), so it books the stamp itself.
  * `from` (IF-1S.7 7b, the invoice-first finalize): the status the caller expects. The write is then a compare-and-set on it,
  * so a cancel that landed since is never written over with DELIVERED: 409, and nothing (the stamp included) is written.
+ * `expectedRevision` (W-2706): the order revision the Issue page showed; an edit since is 409 ORDER_REVISION_STALE the same way.
  */
 export async function markSaleDelivered(
   prisma: Pick<PrismaService, "tenantTransaction">,
   orderId: string,
   deliveredAt: Date,
   from?: OrderStatus,
+  expectedRevision?: number,
 ): Promise<void> {
   await prisma.tenantTransaction(async (tx) => {
     // ONE status write (SA-1134 R-1): with `from` it is a compare-and-set, and no row matching is Prisma's P2025 (B1095).
@@ -339,6 +342,7 @@ export async function markSaleDelivered(
       if (!from || (e as { code?: string } | null)?.code !== "P2025") throw e;
       throw saleOrderChangedConflict();
     }
+    await assertRevisionCurrent(tx, orderId, expectedRevision); // W-2706: under the row lock the write took
     await stampDeliveredInFull(tx, orderId, "entry");
   });
 }

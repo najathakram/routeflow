@@ -422,4 +422,64 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     expect(await t.onHand()).toBe(100);
     expect(send).not.toHaveBeenCalled();
   }, 60_000);
+
+  it("W-2706: on a Pending sale, an edit landing between the check and the delivery is 409, nothing sent", async () => {
+    const t = await seed();
+    const d = await t.draft();
+    await t.inTenant(() =>
+      h.orders.changeStatus(d.orderId, { status: "PENDING" }, t.user, { silent: true }),
+    );
+    const shown = await t.page(d.invoice.id);
+    // the delivery write is the issue's first tenant transaction here (no promote)
+    const real = h.prisma.tenantTransaction.bind(h.prisma);
+    jest.spyOn(h.prisma, "tenantTransaction").mockImplementationOnce(async (...args: any[]) => {
+      await t.editTo8(d.orderId);
+      return (real as any)(...args);
+    });
+    const send = spySend();
+
+    await expect(t.issue(shown, shown.orderRevisionNumber)).rejects.toMatchObject(stale);
+
+    expect((await t.orderNow(d.orderId))!.status).toBe("PENDING");
+    expect(await t.onHand()).toBe(92); // the edit's own 3 more, nothing from the issue
+    expect(send).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it.each(["a draft order", "a pending order", "a delivered order with a draft invoice"])(
+    "W-2706: %s, an edit landing right before the send is 409: the invoice is not sent although the order changed",
+    async (path) => {
+      const t = await seed();
+      const d = await t.draft();
+      if (path === "a pending order")
+        await t.inTenant(() =>
+          h.orders.changeStatus(d.orderId, { status: "PENDING" }, t.user, { silent: true }),
+        );
+      if (path === "a delivered order with a draft invoice") {
+        await t.issue(d.invoice);
+        await t.inTenant(() => h.invoicesService.revertInvoiceToDraft(d.invoice.id, t.user));
+      }
+      const shown = await t.page(d.invoice.id);
+      const real = h.invoicesService.send.bind(h.invoicesService);
+      spySend().mockImplementationOnce(async (...args) => {
+        const [line] = await h.prisma.invoiceItem.findMany({ where: { invoiceId: d.invoice.id } });
+        const items = [
+          {
+            id: line.id,
+            productId: t.pA.id,
+            description: line.description,
+            qty: 8,
+            unitPrice: Number(line.unitPrice),
+          },
+        ];
+        await h.invoicesService.update(d.invoice.id, { items } as never, t.user);
+        return real(...args);
+      });
+
+      await expect(t.issue(shown, shown.orderRevisionNumber)).rejects.toMatchObject(stale);
+
+      expect((await t.invoiceNow(d.invoice.id)).status).toBe("DRAFT");
+      expect(await t.onHand()).toBe(92); // the 5 sold and the edit's 3 more, once each
+    },
+    60_000,
+  );
 });
