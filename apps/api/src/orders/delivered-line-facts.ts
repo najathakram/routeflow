@@ -31,6 +31,7 @@ type FactsDb = {
   deliveryMutation: { findMany(args: any): Promise<any[]> };
   return: { count(args: any): Promise<number> };
   invoice: { findFirst(args: any): Promise<{ invoiceNumber: string } | null> };
+  invoiceItem: { findMany(args: any): Promise<Array<{ id: string }>> };
   order: { findUnique(args: any): Promise<any> };
 };
 
@@ -189,7 +190,7 @@ export async function loadDeliveredLineFacts(
     orderRouteRows: rows.some((m) => writtenOnRoute(m)), // SA-1546 (be): any stop or driver row, evidence or not
     routeLineIds,
     officeLineIds,
-    liveReturn: (await i.db.return.count({ where: liveReturnWhere([i.order.id]) })) > 0,
+    liveReturn: await holdingReturn(i.db, i.order.id, invoiceLed),
     partlyInvoiced: shouldSkipInPlaceResync(i.projected ?? i.held),
     writtenOffInvoiceNumber: writtenOff?.invoiceNumber ?? null,
     shipmentBilled: (await carrierGuard.carrierEditGuard(i.deps, i.order)).withCarrier,
@@ -197,6 +198,28 @@ export async function loadDeliveredLineFacts(
     mayCorrectIssued: invoiceLed && (await i.mayEditIssued()), // IF-2c: the issued-invoice edit policy's one answer
     restockAdminOnly: false, // IF-1S box 1: the admin-only limit's settings row lands in a later slice
   };
+}
+
+/**
+ * The return that locks every delivered line: any live one (SA-1101 A-6). W-2601: on an invoice-led sale, only one that
+ * can't be tied to a line, i.e. with no items or an item naming no line of this sale's live invoices; a tied return
+ * holds its own line, through the credit floor (`creditRefusalOf`, which counts returns by that line).
+ */
+async function holdingReturn(db: FactsDb, orderId: string, invoiceLed: boolean): Promise<boolean> {
+  const live = liveReturnWhere([orderId]);
+  if (!invoiceLed) return (await db.return.count({ where: live })) > 0;
+  const lines = await db.invoiceItem.findMany({
+    where: { invoice: { orderId, status: { not: InvoiceStatus.VOID } } },
+    select: { id: true },
+  });
+  const untied = {
+    OR: [
+      { sourceInvoiceItemId: null }, // SQL `NOT IN` never matches a null
+      { sourceInvoiceItemId: { notIn: lines.map((l) => l.id) } },
+    ],
+  };
+  const where = { AND: [live, { OR: [{ items: { none: {} } }, { items: { some: untied } }] }] };
+  return (await db.return.count({ where })) > 0;
 }
 
 /** Every delivered line of the order (struck-off ones included, they keep the legacy rules) -> its decision. */
