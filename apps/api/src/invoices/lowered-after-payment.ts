@@ -43,13 +43,14 @@ export async function readLoweredAfterPayment(
   if (!lowered.length) return { count: 0, total: 0, invoices: [] };
 
   const ids = lowered.map((i) => i.invoiceId);
-  // The credit a cut made names both its payment and its invoice (excess-to-credit.ts).
+  // The credit a cut made names its payment, invoice and order (excess-to-credit.ts).
   const credits: Array<{ advanceId: string; invoiceId: string }> = (
     await today("customer-credit.created")
   ).flatMap((r: any) => {
     const refs: Array<{ type: string; id: string }> = r.meta?.refs ?? [];
     const invoiceId = refs.find((x) => x.type === "Invoice" && ids.includes(x.id))?.id;
-    const fromCut = invoiceId && refs.some((x) => x.type === "InvoicePayment");
+    // An overpayment names payments and invoices too; only a cut also names the order.
+    const fromCut = invoiceId && refs.some((x) => x.type === "Order");
     return fromCut ? [{ advanceId: r.entityId, invoiceId }] : [];
   });
   const [invoices, users, refunds] = await Promise.all([

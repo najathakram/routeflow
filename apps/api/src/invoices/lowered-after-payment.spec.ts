@@ -18,17 +18,18 @@ const revised = (inv: string, before: number, after: number, paid: unknown, extr
   meta: { totalBefore: before, totalAfter: after, before: { paid } },
   ...extra,
 });
-const credit = (advanceId: string, invoiceId: string, fromPayment = true) => ({
+/** The refs each real writer puts on its `customer-credit.created` row. */
+const REFS = {
+  cut: ["InvoicePayment", "Invoice", "Order"], // excess-to-credit.ts
+  overpayment: ["InvoicePayment", "Invoice"], // standalone-payment-writer.ts
+  door: ["Invoice"], // delivery-payment-writer.ts
+};
+const credit = (advanceId: string, invoiceId: string, from: keyof typeof REFS = "cut") => ({
   tenantId: "t1",
   action: "customer-credit.created",
   entityId: advanceId,
   createdAt: at("15"),
-  meta: {
-    refs: [
-      ...(fromPayment ? [{ type: "InvoicePayment", id: "p1" }] : []),
-      { type: "Invoice", id: invoiceId },
-    ],
-  },
+  meta: { refs: REFS[from].map((type) => ({ type, id: type === "Invoice" ? invoiceId : "x" })) },
 });
 
 /** A tenant client over in-memory rows: only the filters the reader uses. */
@@ -137,13 +138,23 @@ describe("W-2590 invoices lowered after payment", () => {
 
   it("money paid back is the paid refunds of the credit that cut made, no other", async () => {
     const got = await read(
-      world("t1", [revised("a", 100, 80, 100), credit("adv1", "a"), credit("door", "a", false)], {
-        refunds: [
-          { tenantId: "t1", advancePaymentId: "adv1", status: "PAID", amount: "15.00" },
-          { tenantId: "t1", advancePaymentId: "adv1", status: "REQUESTED", amount: "5.00" },
-          { tenantId: "t1", advancePaymentId: "door", status: "PAID", amount: "9.00" },
+      world(
+        "t1",
+        [
+          revised("a", 100, 80, 100),
+          credit("adv1", "a"),
+          credit("door", "a", "door"),
+          credit("over", "a", "overpayment"),
         ],
-      }),
+        {
+          refunds: [
+            { tenantId: "t1", advancePaymentId: "adv1", status: "PAID", amount: "15.00" },
+            { tenantId: "t1", advancePaymentId: "adv1", status: "REQUESTED", amount: "5.00" },
+            { tenantId: "t1", advancePaymentId: "door", status: "PAID", amount: "9.00" },
+            { tenantId: "t1", advancePaymentId: "over", status: "PAID", amount: "7.00" },
+          ],
+        },
+      ),
     );
     expect(got.invoices[0].paidBack).toBe(15);
   });
@@ -153,6 +164,16 @@ describe("W-2590 invoices lowered after payment", () => {
       revised("a", 100, 80, 100, { createdAt: new Date("2026-03-10T03:00:00.000Z") }), // the 9th in Chicago
     ]);
     expect((await read(p)).count).toBe(0);
+  });
+
+  it("a cut just before the business's midnight counts for that day only", async () => {
+    // 23:59 on the 10th in Chicago (daylight time, UTC-5).
+    const p = world("t1", [
+      revised("a", 100, 80, 100, { createdAt: new Date("2026-03-11T04:59:00.000Z") }),
+    ]);
+    expect((await read(p)).count).toBe(1);
+    const nextDay = await readLoweredAfterPayment(p as never, new Date("2026-03-11T05:01:00.000Z"));
+    expect(nextDay.count).toBe(0);
   });
 
   it("two businesses never mix", async () => {
