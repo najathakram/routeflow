@@ -179,10 +179,10 @@ describe("invoice page: order words for an invoice-first business", () => {
     expect(await offered()).toEqual(NOTHING);
   });
 
-  it("invoice-first: no Edit on order on an issued invoice", async () => {
-    mockInvoice = invoice({ issuedEditOn: true, editAction: "EDIT_ORDER" });
+  it("invoice-first: Reference shows what the person typed, not the order number", async () => {
+    mockInvoice = invoice({ referenceNumber: "PO-7781" });
     await settled(await show());
-    expect(screen.queryByRole("link", { name: "Edit on order" })).not.toBeInTheDocument();
+    expect(screen.getByText("Reference:").parentElement).toHaveTextContent("Reference: PO-7781");
   });
 
   it("switch on, start mode chooser still does", async () => {
@@ -205,6 +205,34 @@ describe("invoice page: order words for an invoice-first business", () => {
     });
     await settled(await show());
     expect((await offered()).duplicate).toBe(shown);
+  });
+
+  it.each([
+    ["switch on, invoice of a sale", true, "o1", false],
+    ["switch on, no order", true, null, true],
+    ["switch off", false, "o1", true],
+  ])("Reopen invoice on a paid invoice, %s", async (_name, invoiceLed, orderId, shown) => {
+    answer({ invoiceLed, invoiceStartMode: "chooser" });
+    mockInvoice = invoice({
+      status: "PAID",
+      paidAmount: "107.00",
+      balanceDue: "0.00",
+      payments: [{ id: "p1", amount: "107.00", method: "CASH", status: "PAID" }],
+      orderId,
+      ...(orderId ? {} : { orderNumber: undefined, order: null }),
+    });
+    await settled(await show());
+    fireEvent.click(screen.getByRole("button", { name: "Change" }));
+    const sheet = await screen.findByRole("dialog", { name: "Change customer" });
+    expect(within(sheet).queryByRole("button", { name: "Reopen invoice" }) !== null).toBe(shown);
+    // the sentence never says to reopen when nothing here can
+    expect(/reopen the invoice/.test(sheet.textContent ?? "")).toBe(shown);
+    expect(/Use Void sale, then make a new invoice/.test(sheet.textContent ?? "")).toBe(!shown);
+    fireEvent.keyDown(sheet, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await openMenu();
+    await screen.findByText("Void invoice");
+    expect(screen.queryByText("Reopen invoice") !== null).toBe(shown);
   });
 
   it("switch off still does", async () => {
@@ -251,9 +279,9 @@ describe("invoice page: order words for an invoice-first business", () => {
   });
 
   it.each([
-    ["invoice-first", INVOICE_FIRST, false],
-    ["orders first", { invoiceLed: false }, true],
-  ])("%s: a refused unvoid of a moved order offers Open the order: %s", async (_n, s, button) => {
+    ["invoice-first", INVOICE_FIRST],
+    ["orders first", { invoiceLed: false }],
+  ])("%s: a refused unvoid of a moved order offers Open the order", async (_n, s) => {
     answer(s);
     mockInvoice = invoice({ status: "VOID", balanceDue: "0.00" });
     mockPost.mockRejectedValue(refusal(409, { code: API_ERROR_CODES.ORDER_CUSTOMER_CHANGED }));
@@ -265,7 +293,7 @@ describe("invoice page: order words for an invoice-first business", () => {
     const buttons = screen.getAllByRole("button", { name: "Unvoid" });
     fireEvent.click(buttons[buttons.length - 1]);
     expect(await screen.findByText(/now belongs to another customer/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Open the order" }) !== null).toBe(button);
+    expect(screen.getByRole("button", { name: "Open the order" })).toBeInTheDocument();
   });
 
   it.each([
