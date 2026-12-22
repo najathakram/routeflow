@@ -1689,7 +1689,7 @@ export class InvoicesService {
     // Provenance is a clean per-line partition only for createSplitInvoices siblings / a lone mirror.
     // BAIL (leave the invoices as created, never a double) when it is not: an untracked line, a
     // line also billed by a finalized invoice, or a line shared by two open drafts (SA-681).
-    const { feeIds, orderRows } = await deliveryKeptRows(db, orderId, invoices, drafts); // W-2757
+    const { feeIds, orderRows } = await deliveryKeptRows(db, orderId, invoices); // W-2757
     if (!isCleanDraftPartition(orderRows)) return null;
 
     const order = await db.order.findUnique({
@@ -1789,7 +1789,7 @@ export class InvoicesService {
     // Keyed on the BILLING MOMENT: an order settled at SHIPMENT (and really shipped) is not restated at DELIVERED.
     if (await settledAtShipment(this.featureConfig, this.prisma.getTenantId(), order)) return null;
 
-    const { feeIds } = await deliveryKeptRows(db, orderId, nonVoid, nonVoid); // W-2757
+    const { feeIds } = await deliveryKeptRows(db, orderId, nonVoid); // W-2757
     return this.rebuildSiblingDrafts(
       order,
       [{ draft: mirror, lines: order.lineItems, feeIds }],

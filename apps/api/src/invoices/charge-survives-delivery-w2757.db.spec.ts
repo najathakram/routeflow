@@ -578,6 +578,95 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
     expect(r.fees.map((f) => f.id)).toEqual([feeId]);
   });
 
+  /** Undo of the stop: nothing is delivered any more, and the drafts are rebuilt from the order. */
+  const undo = async (s: W) => {
+    await prisma.orderItem.updateMany({ where: { orderId: s.orderId }, data: { deliveredQty: 0 } });
+    await tenantCtx.run(s.tenantId, () =>
+      invoices.reconcileOrderDeliveredInvoices(s.orderId, undefined, true),
+    );
+  };
+  const UNLISTED: Line = { name: "Acme Setup", qty: 1, price: 30 };
+
+  // A refused visit leaves no billed line; the unlisted one must not make the sale unclean (lead ruling, W-2757).
+  describe.each(SHAPES)("everything refused, %s", (_label, shape) => {
+    it.each([
+      ["goods and an unlisted line", [{}, UNLISTED], [10, 1], 145],
+      ["an unlisted line only", [UNLISTED], [1], 45],
+    ])("then delivered, %s", async (_l, lines, full, total) => {
+      const s = await world({ ...shape, lines });
+      const feeId = await plant(s);
+      await deliver(s, ...full.map(() => 0));
+      expect((await read(s)).total).toBe(15);
+      await deliver(s, ...full);
+      const r = await read(s);
+      expect(r.total).toBe(total);
+      expect(r.fees.map((f) => f.id)).toEqual([feeId]);
+    });
+
+    it("then Undo", async () => {
+      const s = await world({ ...shape, lines: [{}, UNLISTED] });
+      const feeId = await plant(s);
+      await deliver(s, 0, 0);
+      await undo(s);
+      // Undo never rebuilds an issued deposit mirror (`undo-draft-rebuild.ts`): it waits for the next delivery.
+      if ("invoices" in shape) {
+        expect((await read(s)).total).toBe(15);
+        await deliver(s, 10, 1);
+      }
+      const r = await read(s);
+      expect(r.total).toBe(145);
+      expect(r.fees.map((f) => f.id)).toEqual([feeId]);
+    });
+  });
+
+  // A full replace also leaves no linked row and nothing billed. Its loose rows are still never a typed charge, so the
+  // draft stays as it is.
+  it.each([
+    ["a product row", {}, {}],
+    ["an unlisted (MANUAL) row", UNLISTED, { priceType: "MANUAL" }],
+  ])("a full replace that left %s is not taken for a refused visit", async (_l, line, mark) => {
+    const s = await world({ lines: [line] });
+    await plant(s);
+    const before = (await read(s)).total;
+    await prisma.invoiceItem.update({
+      where: { id: s.itemIds[0] },
+      data: { orderItemId: null, ...mark } as any,
+    });
+    await prisma.orderItem.delete({ where: { id: s.lineIds[0] } });
+    const next = await prisma.orderItem.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.orderId,
+        name: "Acme Install",
+        qty: 4,
+        unitPrice: 5,
+        subtotal: 20,
+        invoicedQty: 0,
+      },
+    });
+    await deliver({ ...s, lineIds: [next.id] }, 4);
+    const r = await read(s);
+    expect(r.total).toBe(before);
+    expect(r.items.map((i) => i.id)).toContain(s.itemIds[0]);
+  });
+
+  // W-2836: a kept row on an already SENT sibling doesn't stop the draft's rebuild, and stays where it is.
+  it.each([
+    ["a typed charge", { description: "Delivery fee" }],
+    ["a returned-check fee", { description: "Returned check fee", systemKind: "NSF_FEE" }],
+  ])("%s on a SENT sibling: the draft still bills what came", async (_l, row) => {
+    const s = await world({
+      lines: [{}, { draft: 1 }],
+      invoices: [{}, { status: "SENT" }],
+    });
+    const feeId = await plant(s, row, 1);
+    await deliver(s, 6, 10);
+    expect((await read(s, 0)).total).toBe(60);
+    const sibling = await read(s, 1);
+    expect(sibling.total).toBe(115);
+    expect(sibling.items.map((i) => i.id)).toContain(feeId);
+  });
+
   it("an unlisted line delivered 0 then delivered is billed once, the charge once", async () => {
     const s = await world({ lines: [{}, { name: "Acme Setup", qty: 1, price: 30 }] });
     await plant(s);

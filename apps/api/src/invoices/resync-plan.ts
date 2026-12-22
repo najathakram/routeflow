@@ -47,6 +47,8 @@ export type KeepFacts = {
     invoicedQty?: unknown;
     subtotal?: unknown;
   }>;
+  /** W-2757, set by `deliveryKeptRows` alone: nothing is billed, so an unbilled unlisted line is no sign of a replace. */
+  nothingBilled?: boolean;
 };
 
 /**
@@ -94,9 +96,9 @@ function feeRule(invoices: ResyncInvoice[], facts: KeepFacts, beforeDelivery: bo
       stoodFor.add(l.id);
     }
 
-  const survived = facts.lines.some(
-    (l) => billed.has(l.id ?? "") && Number(l.invoicedQty ?? 0) > 0,
-  );
+  const survived =
+    facts.nothingBilled ||
+    facts.lines.some((l) => billed.has(l.id ?? "") && Number(l.invoicedQty ?? 0) > 0);
   const clean =
     (survived ||
       live.every((l) => l.productId || billed.has(l.id ?? "") || stoodFor.has(l.id ?? ""))) &&
@@ -314,8 +316,8 @@ export async function handFeeIds(
  * W-2757: what a DELIVERY rebuild keeps on the invoices it rebuilds. `feeIds`: the returned-check rows, and the
  * hand-added fees `keptFeeLines` vouches for over ALL the order's live invoices (never the drafts alone: a finalized
  * sibling's billed lines count too). `orderRows`: the same invoices without those rows, for the partition check. The
- * rebuilt ones count as DRAFT for rule (i), an issued deposit mirror included (W-2743). Nothing is read unless a
- * rebuilt invoice holds an unlinked row.
+ * rule reads every invoice as DRAFT here, an issued deposit mirror included (W-2743) and a SENT sibling too (W-2836).
+ * Nothing is read unless an invoice holds an unlinked row.
  */
 export async function deliveryKeptRows<
   T extends {
@@ -323,9 +325,9 @@ export async function deliveryKeptRows<
     status: InvoiceStatus;
     items?: Array<{ orderItemId?: string | null }>;
   },
->(db: any, orderId: string, invoices: T[], rebuilt: ReadonlyArray<{ id: string }>) {
-  const ids = new Set(rebuilt.map((r) => r.id));
-  const loose = (i: T) => ids.has(i.id) && (i.items ?? []).some((it) => !it.orderItemId);
+>(db: any, orderId: string, invoices: T[]) {
+  // Any live invoice, the rebuilt ones or not (W-2836): a kept row on a SENT sibling must not stop the rebuild.
+  const loose = (i: T) => (i.items ?? []).some((it) => !it.orderItemId);
   if (!invoices.some(loose)) return { feeIds: [] as string[], orderRows: invoices };
   const rows: Array<ResyncItem & { id: string; invoiceId: string }> = await db.invoiceItem.findMany(
     {
@@ -336,10 +338,13 @@ export async function deliveryKeptRows<
   const lines = await db.orderItem.findMany({ where: { orderId } }); // ALL lines, cancelled ones too (`KeepFacts`)
   const full = invoices.map((i) => ({
     id: i.id,
-    status: ids.has(i.id) ? InvoiceStatus.DRAFT : i.status,
+    status: InvoiceStatus.DRAFT, // the fee rule reads typed rows on any invoice here
     items: rows.filter((r) => r.invoiceId === i.id),
   }));
-  const vouched = keptFeeLines(full, { lines });
+  // A fully refused visit leaves no billed line at all (R-4500, R-4501).
+  const nothingBilled =
+    !rows.some((r) => r.orderItemId) && lines.every((l: any) => !(Number(l.invoicedQty ?? 0) > 0));
+  const vouched = keptFeeLines(full, { lines, nothingBilled });
   const feeIds: string[] = [];
   const orderRows = full.map((inv, n) => ({
     ...invoices[n],

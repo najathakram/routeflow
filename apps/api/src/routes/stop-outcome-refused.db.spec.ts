@@ -346,7 +346,7 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
   type Seeded = Awaited<ReturnType<typeof seedStop>>;
 
   /** RO-8's steps, shared with RO-16: Deliver again -> the old run ends -> createRun sweeps the order -> start -> full close. */
-  async function deliverAgainAndCloseInFull(s: Seeded, line: string) {
+  async function deliverAgainAndCloseInFull(s: Seeded, line: string, more: unknown[] = []) {
     const refused = await orderRow(s.orders.A.id);
     // Deliver again = the same call OrdersService.changeStatus ends in (REFUSED -> CONFIRMED), on the real row.
     await tenantCtx.run(s.tenantId, async () =>
@@ -396,7 +396,7 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
       routesService.completeWithPayment(
         next.id,
         swept.routeRunStopId!,
-        { deliveries: [deliver(line, 10)] } as never,
+        { deliveries: [deliver(line, 10), ...more] } as never,
         OPERATOR,
       ),
     );
@@ -485,6 +485,52 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
     tenantCtx.run(s.tenantId, () => routesService.reopenStop(s.run.id, s.runStop.id, OPERATOR));
   const mutationRows = (s: Seeded) =>
     prisma.deliveryMutation.count({ where: { routeRunStopId: s.runStop.id } });
+  // W-2757: an unlisted line and a typed charge on the draft; refused, delivered again, closed in full. All is billed.
+  it("W-2757: a typed charge and an unlisted line are billed after a refused visit and Deliver again", async () => {
+    const s = await seedStop("w2757", [{ key: "A", lines: [{ qty: 10, price: 10 }] }]);
+    const { id: orderId, lineIds } = s.orders.A;
+    const invoice = await prisma.invoice.findFirstOrThrow({ where: { orderId } });
+    const setup = await prisma.orderItem.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId,
+        name: "Acme Setup",
+        qty: 1,
+        unitPrice: 30,
+        subtotal: 30,
+        invoicedQty: 1,
+      },
+    });
+    for (const row of [
+      { description: "Acme Setup", unitPrice: 30, orderItemId: setup.id, priceType: "MANUAL" },
+      { description: "Delivery fee", unitPrice: 15 },
+    ])
+      await prisma.invoiceItem.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: invoice.id,
+          qty: 1,
+          taxRate: 0,
+          subtotal: row.unitPrice,
+          ...row,
+        } as any,
+      });
+    await prisma.order.update({ where: { id: orderId }, data: { subtotal: 130, total: 130 } });
+    await prisma.invoice.update({ where: { id: invoice.id }, data: { subtotal: 145, total: 145 } });
+
+    await tenantCtx.run(s.tenantId, () =>
+      routesService.completeWithPayment(
+        s.run.id,
+        s.runStop.id,
+        { deliveries: [refuse(lineIds[0]), refuse(setup.id)] } as never,
+        OPERATOR,
+      ),
+    );
+    expect(await liveInvoiceTotal(orderId)).toBe(15);
+    await deliverAgainAndCloseInFull(s, lineIds[0], [deliver(setup.id, 1)]);
+    expect(await liveInvoiceTotal(orderId)).toBe(145);
+  });
+
   const UNDO_STOP_409 = {
     status: 409,
     response: {
