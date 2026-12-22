@@ -175,7 +175,12 @@ export interface DeliveredLineEdit {
    * ORDER_INVOICES_NEED_REVIEW; EVERY throw propagates untouched (SA-1544 (aq)), so a lock or timeout error
    * (40P01, 40001, P2034, P2028) reaches `retryStockTx`. Sets `restatedInTx()` when it restated.
    */
-  restateInvoices(tx: any, corrected: Map<string, number> | undefined): Promise<void>;
+  restateInvoices(
+    tx: any,
+    corrected: Map<string, number> | undefined,
+    /** The after-save resync will run: it rebuilds an emptied draft to 0.00 (W-2646). */
+    resyncFollows?: boolean,
+  ): Promise<void>;
   /** SA-1544 (ar): this attempt restated the invoices inside the edit tx, so the post-commit tail neither resyncs nor follows prices. */
   restatedInTx(): boolean;
   /** W-1763: the rows the restating attempt rebuilt (carrying `restatedFrom`), for the edit response's notice; [] otherwise. */
@@ -316,7 +321,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     txOptions: () => ({
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
     }),
-    async restateInvoices(tx, corrected) {
+    async restateInvoices(tx, corrected, resyncFollows) {
       // IF-1S.4 PR 4a: a preview stops here, whatever the restatement did: it reads the figures and throws, so the tx rolls back
       const dryRunStop = async (db: any): Promise<void> => {
         if (!i.sale?.dryRun) return;
@@ -363,9 +368,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       }
       const led = !!i.sale || (await ledRead()); // a sale correction always restates its invoice
       if ((!corrected || corrected.size === 0) && !led) {
-        // W-2646: this edit rebuilds no invoice in this tx. A delivered order's post-commit resync does.
-        if (lockedStatus !== OrderStatus.DELIVERED)
-          await assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role);
+        // W-2646: this edit rebuilds no invoice in this tx.
+        if (!resyncFollows) await assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role);
         return ended(tx);
       }
       const live: Array<{

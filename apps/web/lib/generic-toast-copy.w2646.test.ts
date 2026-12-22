@@ -9,9 +9,18 @@ const refusal = (data: object) => ({
 });
 
 describe("W-2646: emptying one invoice of an order", () => {
-  it("tells staff to void that invoice first", () => {
-    expect(codedToastCopy(refusal({ invoiceNumber: "INV-2" }))).toBe(
-      "This is the only product on one of this order's invoices. Void that invoice, then take it off on the order.",
+  it("names the invoice to staff", () => {
+    expect(codedToastCopy(refusal({ invoiceNumber: "INV-2", products: 1 }))).toBe(
+      "This is the only product on invoice INV-2. Void that invoice, then make this change on the order.",
+    );
+    expect(codedToastCopy(refusal({ invoiceNumber: "INV-2", products: 2 }))).toBe(
+      "These are the only products on invoice INV-2. Void that invoice, then make this change on the order.",
+    );
+  });
+
+  it("without a usable number, says one of the order's invoices", () => {
+    expect(codedToastCopy(refusal({}))).toBe(
+      "This is the only product on one of this order's invoices. Void that invoice, then make this change on the order.",
     );
   });
 

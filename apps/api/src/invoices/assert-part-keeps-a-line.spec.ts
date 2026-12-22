@@ -9,6 +9,7 @@ const line = (id: string, more = {}) => ({
   ...more,
 });
 const invoice = (invoiceNumber: string, ids: Array<string | null>, status = "DRAFT") => ({
+  id: invoiceNumber,
   invoiceNumber,
   status,
   items: ids.map((orderItemId) => ({ orderItemId })),
@@ -40,7 +41,7 @@ describe("assertPartKeepsALine (W-2646)", () => {
         code: "ORDER_EDIT_EMPTIES_ONE_INVOICE",
         invoiceNumber: "INV-2",
         message:
-          "This is the only product on invoice INV-2. Void that invoice, then take it off on the order.",
+          "This is the only product on invoice INV-2. Void that invoice, then make this change on the order.",
       },
     });
   });
@@ -51,7 +52,7 @@ describe("assertPartKeepsALine (W-2646)", () => {
     await expect(
       assertPartKeepsALine(tx(parts, [line("a")]), "o", held, "TENANT_ADMIN"),
     ).rejects.toThrow(
-      "These are the only products on invoice INV-2. Void that invoice, then take them off on the order.",
+      "These are the only products on invoice INV-2. Void that invoice, then make this change on the order.",
     );
   });
 

@@ -1232,7 +1232,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
 
   const ONE = "ORDER_EDIT_EMPTIES_ONE_INVOICE";
   const onlyOn = (no: string) =>
-    `This is the only product on invoice ${no}. Void that invoice, then take it off on the order.`;
+    `This is the only product on invoice ${no}. Void that invoice, then make this change on the order.`;
   /** A staff save from the order page that lists every line it keeps. */
   const replaceAll = (s: Seeded, lines: Array<[{ id: string }, number]>) =>
     h.tenantCtx.run(s.tenantId, () =>
@@ -1282,6 +1282,70 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       code: "ORDER_EDIT_REVERTS_SENT_INVOICE",
     });
     expect(await everything(s)).toEqual(before);
+  }, 90_000);
+
+  it.each<[string, Role]>([
+    ["staff who confirm", "TENANT_ADMIN"],
+    ["a buyer", "CUSTOMER"],
+  ])(
+    "W-2646 the emptied part was SENT and goes back to draft (%s): 409, nothing written",
+    async (_n, role) => {
+      const s = await seed({ split: true });
+      await h.prisma.invoice.update({ where: { id: s.sibling!.id }, data: { status: "SENT" } });
+      const before = await everything(s);
+      const strike = h.tenantCtx.run(s.tenantId, () =>
+        h.orders.updateOrderItems(
+          s.order.id,
+          {
+            replaceAll: false,
+            items: [{ id: s.items[1].id, action: "CANCEL" }],
+            ...(role === "CUSTOMER" ? {} : { ackSentRevert: true }),
+          },
+          s.principal(role),
+        ),
+      );
+      expect(await outcome(strike)).toMatchObject({ status: 409, code: ONE });
+      expect(await everything(s)).toEqual(before);
+    },
+    90_000,
+  );
+
+  const substituteB = (s: Seeded, to: { id: string }) =>
+    h.tenantCtx.run(s.tenantId, () =>
+      h.orders.updateOrderItems(
+        s.order.id,
+        { replaceAll: false, items: [{ id: s.items[1].id, substituteProductId: to.id }] },
+        s.principal(),
+      ),
+    );
+
+  it("W-2646 a substitute from outside the part's category: 409, nothing written", async () => {
+    const s = await seed({ split: true });
+    const before = await everything(s);
+    expect(await outcome(substituteB(s, s.pC))).toEqual({
+      status: 409,
+      code: ONE,
+      message: onlyOn(s.sibling!.invoiceNumber),
+    });
+    expect(await everything(s)).toEqual(before);
+  }, 90_000);
+
+  it("W-2646 a substitute inside the part's category: saved, the part bills the new product", async () => {
+    const s = await seed({ split: true });
+    expect(await outcome(substituteB(s, s.pE))).toBe("saved");
+    const rows = await h.prisma.invoiceItem.findMany({ where: { invoiceId: s.sibling!.id } });
+    expect(rows.map((r: any) => r.productId)).toEqual([s.pE.id]);
+  }, 90_000);
+
+  it("W-2646 out for delivery: the resync empties the part, so the save goes through", async () => {
+    const s = await seed({
+      split: true,
+      status: "OUT_FOR_DELIVERY",
+      path: "ROUTE",
+      run: "IN_PROGRESS",
+    });
+    expect(await outcome(strikeB(s))).toBe("saved");
+    expect(await totals(s)).toEqual([50, 0]);
   }, 90_000);
 
   it("W-2646 a buyer is told to ask the office", async () => {
@@ -1429,32 +1493,25 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     expect(await totals(s)).toEqual([50]);
   }, 90_000);
 
-  it.each<[string, Shape]>([
-    ["names the invoice", { split: true, credited: 4 }],
-    ["was made from products", { split: true, credited: 4, memoAlone: true }],
+  it.each<[string, Shape, string]>([
+    ["names the invoice", { split: true, credited: 4 }, "VOID"],
+    ["was made from products", { split: true, credited: 4, memoAlone: true }, "ISSUED"],
   ])(
     "W-2646 a credit memo that %s: 409 here, then void and remove",
-    async (_n, shape) => {
+    async (_n, shape, note) => {
       const s = await seed({ ...shape, lineC: true });
       // the credited product (A) is the only goods of its part once C is gone
       expect(await outcome(byOrder(s, { c: "REMOVE" }))).toBe("saved");
-      const before = await everything(s);
       const refused: any = await outcome(byOrder(s, { a: "REMOVE" }));
       const voided: any = await outcome(voidPart(s, s.invoice.id));
       const removed: any = await outcome(byOrder(s, { a: "REMOVE" }));
       const notes = await h.prisma.creditNote.findMany({ where: { tenantId: s.tenantId } });
-      console.log(
-        "W-2646 memo",
-        JSON.stringify({
-          refused,
-          voided,
-          removed,
-          notes: notes.map((n: any) => [n.status, Number(n.amount)]),
-          live: await totals(s),
-          unchanged: before.book.order.total,
-        }),
-      );
-      expect(refused).toMatchObject({ status: 409 });
+      expect(refused).toMatchObject({ status: 409, code: "ORDER_EDIT_BELOW_CREDIT" });
+      expect(voided).toBe("saved");
+      expect(removed).toBe("saved");
+      // as voiding any invoice today: a memo that names it is voided, a products memo stays issued
+      expect(notes.map((n: any) => n.status)).toEqual([note]);
+      expect(await totals(s)).toEqual([20]);
     },
     90_000,
   );
