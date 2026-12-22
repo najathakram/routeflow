@@ -92,3 +92,17 @@ export async function lockEditedOrder(
   const n = Number(row?.total);
   return Number.isFinite(n) ? roundMoney(n) : Number.NaN;
 }
+
+/**
+ * W-2627: call right after `lockEditedOrder`. `read` is the status the edit judged before the lock (stock settle, mirror
+ * and restriction checks all follow it). A promote or cancel that committed in between would skip or double the stock
+ * settle, so it is 409 and nothing is written.
+ */
+export async function assertStatusUnchanged(tx: any, orderId: string, read: string): Promise<void> {
+  const row = await tx.order.findUnique({ where: { id: orderId }, select: { status: true } });
+  if (row?.status && row.status !== read)
+    throw new ConflictException({
+      code: API_ERROR_CODES.ORDER_CHANGED_DURING_EDIT,
+      message: "The order changed while you were editing it — review it and try again.",
+    });
+}
