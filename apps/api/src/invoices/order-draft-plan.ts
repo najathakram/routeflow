@@ -47,10 +47,7 @@ export async function soleDraftTarget(db: any, orderId: string, openDraft: any) 
 
 /** W-2635: what the pre-delivery reconcile would write on each invoice it rebuilds, by its own branches. Reads only. */
 export async function planOrderDraft(
-  deps: Pick<SplitReconcileDeps, "groupOrderLinesForInvoicing"> & {
-    findOpenOrderDraft(orderId: string, tx: any): Promise<any>;
-    planSiblingDrafts(order: any, pairs: any[], db: any): Promise<any[]>;
-  },
+  deps: SplitReconcileDeps & { findOpenOrderDraft(orderId: string, tx: any): Promise<any> },
   orderId: string,
   db: any,
 ): Promise<Array<{ invoiceId: string; projectedTotal: number }>> {
@@ -73,10 +70,12 @@ export async function planOrderDraft(
     plan = { order, pairs: [{ draft, lines: order.lineItems }] }; // every live line, links ignored
   }
   const feeIds = await handFeeIds(db, plan.order, ...plan.pairs.map((p) => p.draft));
-  const rows = await deps.planSiblingDrafts(
+  const rows = await deps.rebuildSiblingDrafts(
     plan.order,
     plan.pairs.map((p) => ({ ...p, feeIds })),
+    "order",
     db,
+    { preserveStatus: true, planOnly: true },
   );
   return rows.map((p) => ({ invoiceId: p.id, projectedTotal: p.total }));
 }

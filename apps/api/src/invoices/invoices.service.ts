@@ -1408,11 +1408,6 @@ export class InvoicesService {
         {
           ...this.splitDeps(),
           findOpenOrderDraft: (id, db) => this.findOpenOrderDraft(id, db),
-          planSiblingDrafts: (order, pairs, db) =>
-            this.rebuildSiblingDrafts(order, pairs, "order", db, {
-              preserveStatus: true,
-              planOnly: true,
-            }),
         },
         orderId,
         tx,
@@ -1439,8 +1434,8 @@ export class InvoicesService {
   private splitDeps(): SplitReconcileDeps {
     return {
       groupOrderLinesForInvoicing: (items, db) => this.groupOrderLinesForInvoicing(items, db),
-      rebuildSiblingDrafts: (order, pairs, basis, db) =>
-        this.rebuildSiblingDrafts(order, pairs, basis, db),
+      rebuildSiblingDrafts: (order, pairs, basis, db, opts) =>
+        this.rebuildSiblingDrafts(order, pairs, basis, db, opts),
     };
   }
 

@@ -57,6 +57,8 @@ export interface OverpayJudgeScope {
   resync: boolean;
   /** A staff edit whose DRAFT partials the price-follow will re-price. */
   partials: boolean;
+  /** W-2635: the pre-delivery reconcile's own plan (the credit floor asks it). */
+  draft?: boolean;
   /** SA-956: the Order row's total before this edit wrote, read in-tx under the Order lock (the fallback judges a CUT only). */
   priorOrderTotal?: number;
   /**

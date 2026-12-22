@@ -463,7 +463,8 @@ describe("assertEditCannotOverpay", () => {
         });
       };
       const lowered = { response: { uncited: true } };
-      await expect(run(10, null)).rejects.toMatchObject(lowered); // the draft bills the whole order
+      // W-2635: no planned figure means no writer rebuilds it, whatever the order bills
+      await expect(run(10, null)).resolves.toBeUndefined();
       await expect(run(15, null)).resolves.toBeUndefined(); // partly invoiced: it keeps its fee
       await expect(run(15, { subtotal: 100 })).rejects.toMatchObject(lowered); // planned: the order's fee
     });
