@@ -205,7 +205,7 @@ describe("VoidSaleDialog", () => {
     expect(voidBtn()).toBeEnabled();
   });
 
-  const PAYMENTS = /can't be voided while its invoice has payments/i;
+  const PAYMENTS = /a payment came in on this sale/i;
   const GENERIC = "Couldn't void this sale. Try again.";
   const attempt = async (err: unknown) => {
     post.mockRejectedValueOnce(err);
