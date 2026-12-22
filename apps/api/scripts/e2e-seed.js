@@ -2031,7 +2031,7 @@ async function ensureBetaStateFixtures2(tenantId) {
   await ensurePaidFixture(tenantId, customer.id, {
     invoiceNumber: MOVED_TO_CREDIT_INVOICE_NUMBER,
     status: "PAID",
-    description: "E2E Fixture Moved To Credit Line",
+    description: "E2E Fixture Cut Line",
     totalCents: 3000,
     payments: [
       { number: "E2E-FIX-PAY-006", cents: 3000, method: "CASH" },
