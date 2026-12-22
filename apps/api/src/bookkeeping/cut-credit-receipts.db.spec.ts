@@ -393,7 +393,7 @@ describeDb("W-1900: receipts and credit held after a cut on a paid invoice", () 
     expect((await oct()) - base).toBe(80);
     // the one payment gave all 40.00, as its own sourced credit; nothing over and nothing due
     const inv = await raw.invoice.findFirstOrThrow({
-      where: { orderId: w.o.id },
+      where: { id: w.invoiceId },
       include: { payments: true },
     });
     expect([Number(inv.total), inv.status]).toEqual([80, "PAID"]);

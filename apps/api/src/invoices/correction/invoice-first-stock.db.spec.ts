@@ -798,19 +798,19 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     90_000,
   );
 
-  it("W-2581: the preview says why a cut of a paid sale is held (two payments of 20.00, cut to 5.00), as the save does", async () => {
+  it("W-2581: the preview says why a cut of a paid sale is held (20.00 of cash beside a 20.00 check still to clear, cut to 5.00), as the save does", async () => {
     const s = await seed({ paid: 20 });
     await h.prisma.invoicePayment.create({
       data: {
         tenantId: s.tenantId,
         invoiceId: s.invoice.id,
         amount: "20.00",
-        method: "CASH",
-        status: "PAID",
+        method: "CHECK",
+        status: "PENDING", // W-2591: two PAID payments now give together, so only uncleared money holds this cut
       } as any,
     });
     const items = await linesOf(s, { [s.pA.id]: { qty: 1 } });
-    const held = { wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy: "WHOLE_PAYMENT" };
+    const held = { wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy: "UNCONFIRMED" };
     const out = await previewOf(s, { items });
     expect(out.saleEdit?.byAnswer).toMatchObject({ KEPT: held, CAME_BACK: held }); // wrong value: heldBy undefined
     await expect(

@@ -883,15 +883,10 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
   });
 
   describe("races (the invoice row lock serializes a cut and a staff edit)", () => {
-    const sumMoney = async (invoiceId: string, customerId: string) => {
+    const moneyOf = async (invoiceId: string, customerId: string) => {
       const rows = await raw.invoicePayment.findMany({ where: { invoiceId } });
       const adv = await advancesOf(customerId);
-      return [
-        rows.reduce((t, r) => t + Number(r.amount), 0) +
-          adv.reduce((t, a) => t + Number(a.amount), 0),
-        rows,
-        adv,
-      ] as const;
+      return [rows, adv] as const;
     };
 
     it("a cut and a staff edit of R to a DIFFERENT amount in parallel: one order wins, never both (no double credit)", async () => {
@@ -907,7 +902,7 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
           ),
         ),
       ]);
-      const [, rows, adv] = await sumMoney(w.invoiceId, w.customerId);
+      const [rows, adv] = await moneyOf(w.invoiceId, w.customerId);
       const money = [rows.map((r) => Number(r.amount)), adv.map((a) => Number(a.amount))];
       if (settled[1].status === "rejected") {
         // the cut committed first: its kept credit locks the amount edit
@@ -921,7 +916,7 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
       }
     }, 60_000);
 
-    it("two concurrent cuts are accepted in turn (the second is not blocked); the row ends at the lower total and the credit is the money the row gave up", async () => {
+    it("two concurrent cuts are accepted in turn (the second is not blocked); the row ends at the lower total and every dollar is on the invoice or in unspent credit", async () => {
       const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
       const settled = await Promise.allSettled([
         edit(w.o.id, cutDto(w.li.id, 8)),
@@ -929,12 +924,31 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
       ]);
       // both are accepted: the invoice row lock runs them in turn; a refused-both run fails here
       expect(settled.map((x) => x.status)).toEqual(["fulfilled", "fulfilled"]);
-      const [total, rows, adv] = await sumMoney(w.invoiceId, w.customerId);
-      expect(total).toBe(100);
-      expect(rows.map((r) => Number(r.amount))).toEqual([60]); // the lower cut wins; a later raise to 80.00 never lifts the row
-      // 8 then 6: two advances of 20.00; 6 then 8 (a raise): one advance of 40.00. Never a double credit.
-      const credits = adv.map((a) => Number(a.amount)).sort((x, y) => x - y);
-      expect([[40], [20, 20]]).toContainEqual(credits);
+      const [rows, adv] = await moneyOf(w.invoiceId, w.customerId);
+      const state = {
+        rows: rows.map((r) => [r.method, Number(r.amount)]).sort(),
+        credits: adv.map((a) => [Number(a.amount), Number(a.balance)]),
+      };
+      // the lower cut wins the row; W-2591: a raise back to 80.00 uses 20.00 of the 40.00 the first cut kept
+      expect([
+        {
+          rows: [["CASH", 60]],
+          credits: [
+            [20, 20],
+            [20, 20],
+          ],
+        }, // 8 then 6
+        {
+          rows: [
+            ["ADVANCE", 20],
+            ["CASH", 60],
+          ],
+          credits: [[40, 20]],
+        }, // 6 then 8
+      ]).toContainEqual(state);
+      // the 100.00 received is on the invoice or still unspent, never both
+      const onInvoice = rows.reduce((t, r) => t + Number(r.amount), 0);
+      expect(onInvoice + adv.reduce((t, a) => t + Number(a.balance), 0)).toBe(100);
     }, 60_000);
   });
 });
