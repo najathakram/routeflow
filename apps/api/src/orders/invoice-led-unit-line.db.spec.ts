@@ -44,12 +44,14 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
   let prisma: PrismaService;
   let tenantCtx: TenantContextService;
   let orders: any;
+  let invoicesService: Awaited<ReturnType<typeof buildInvoiceLedHarness>>["invoicesService"];
   let switchOn: Set<string>;
   let bookSale: Awaited<ReturnType<typeof buildInvoiceLedHarness>>["bookSale"];
   const createdTenantIds: string[] = [];
 
   beforeAll(async () => {
-    ({ prisma, tenantCtx, orders, switchOn, bookSale } = await buildInvoiceLedHarness());
+    ({ prisma, tenantCtx, orders, invoicesService, switchOn, bookSale } =
+      await buildInvoiceLedHarness());
   }, 120_000);
 
   afterAll(async () => {
@@ -335,4 +337,49 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     expect(await billOf(s)).toEqual(billFor(CASES)); // the refused edit bills nothing new
     await expectParity(s);
   }, 90_000);
+
+  // W-2580 step 0 proof: what PATCH /invoices/:id answers for the edit page's own body, which names no unit.
+  it.each([
+    ["48 pieces with a 2-Case split", { qty: 48, boxes: 2, pieces: 0 }],
+    ["48 pieces, no split", { qty: 48 }],
+    ["2 (Cases), no split", { qty: 2 }],
+    ["a new price on the stored split", { qty: 72, boxes: 3, pieces: 0, unitPrice: 20 }],
+  ])(
+    "guard: the invoice save sends the Case line without its unit name (%s): 409 UNIT_AWARE_LINE, nothing moves",
+    async (_what, change) => {
+      const s = await seed();
+      const start = await onHand(s);
+      const inv = await prisma.invoice.findUniqueOrThrow({
+        where: { id: s.invoice.id },
+        include: { items: true },
+      });
+      const row = inv.items[0];
+      await expect(
+        tenantCtx.run(s.tenantId, () =>
+          invoicesService.update(
+            s.invoice.id,
+            {
+              items: [
+                {
+                  id: row.id,
+                  productId: row.productId!,
+                  description: row.description ?? undefined,
+                  unitPrice: CASE_PRICE,
+                  ...change,
+                },
+              ],
+              shippedLines: [{ orderItemId: s.line.id, answer: "CAME_BACK" }],
+              expectedUpdatedAt: inv.updatedAt.toISOString(),
+            },
+            s.principal,
+          ),
+        ),
+      ).rejects.toMatchObject({ status: 409, response: { code: "UNIT_AWARE_LINE" } });
+      expect(await rowsOf(s)).toEqual([]);
+      expect(await onHand(s)).toBe(start);
+      expect(await billOf(s)).toEqual(billFor(CASES));
+      await expectParity(s);
+    },
+    90_000,
+  );
 });
