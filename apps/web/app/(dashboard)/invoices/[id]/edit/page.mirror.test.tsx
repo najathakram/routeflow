@@ -551,6 +551,18 @@ describe("saved draft (W-2672): the hidden order is a draft too", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
+  it("issued by someone else while open: Review changes shows Reload and saves nothing", async () => {
+    const { rerender } = renderWithProviders(<EditInvoicePage />);
+    mockInvoice = draft({ status: "SENT", issuedEditOn: true, editAction: "EDIT" });
+    rerender(<EditInvoicePage />);
+    await setQty("4");
+    await press("Review changes");
+
+    expect(screen.getByTestId("invoice-stale-notice")).toBeInTheDocument();
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(previewMutate).not.toHaveBeenCalled();
+  });
+
   it("every row taken off: asks for a line, no void notice, nothing sent", async () => {
     renderWithProviders(<EditInvoicePage />);
     await user().click(screen.getByRole("button", { name: "Remove line" }));

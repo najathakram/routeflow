@@ -1010,6 +1010,8 @@ export default function EditInvoicePage() {
     };
 
     if (mirror) {
+      // W-2672: issued since this page opened: reload, never save the sent invoice unreviewed
+      if (savedDraft && invoice?.status !== "DRAFT") return setStale(true);
       // Lines untouched (or not editable here): the invoice's own details save alone, with no review.
       if (!mirrorEdit || JSON.stringify(items) === JSON.stringify(opened.current?.lines)) {
         return saveDto(headerOnlyBody(dto));

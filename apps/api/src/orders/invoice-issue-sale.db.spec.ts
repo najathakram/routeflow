@@ -16,6 +16,7 @@ jest.mock("../notifications/notifications.service", () => ({
 }));
 
 import { randomUUID } from "crypto";
+import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { describeDb } from "../common/testing/db-spec";
 import { linesOffered } from "../invoices/correction/mirror-door";
@@ -708,20 +709,61 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     );
 
   it.each([
-    ["total still above it", 20],
-    ["total under it: released after the commit, as on the order page", 55],
+    ["total still above it", 20, { paid: 20, balance: 30, used: 20, status: "APPLIED" }],
+    [
+      "total under it: released after the commit, as on the order page",
+      55,
+      { paid: 50, balance: 0, used: 50, status: "ISSUED" }, // the other 5.00 is credit again
+    ],
   ])(
     "W-2672: a credit memo of another invoice applied, %s",
-    async (_n, amount) => {
+    async (_n, amount, want) => {
       const t = await seedStored();
       const d = await t.draftOf();
-      await pay(t, d, "CREDIT_NOTE", amount);
-      const settle = jest.spyOn((h.orders as any).creditNotes, "settleOrderCreditsInTx");
-      settle.mockClear();
+      const memo = await h.prisma.creditNote.create({
+        data: {
+          tenantId: t.tenantId,
+          customerId: d.invoice.customerId,
+          creditNoteNumber: `CN-W2672-${randomUUID().slice(0, 8)}`,
+          amount,
+          amountUsed: amount,
+          status: "APPLIED",
+        },
+      });
+      const applied = await pay(t, d, "CREDIT_NOTE", amount);
+      await h.prisma.invoicePayment.update({
+        where: { id: applied.id },
+        data: { creditNoteId: memo.id },
+      });
+      // the harness stubs the settle; this case runs the real one, so the end figures are the stored ones
+      const real = new CreditNotesService(
+        h.prisma,
+        {} as never,
+        {} as never,
+        { syncInvoiceCommissionSafe: async () => undefined } as never,
+        {} as never,
+      );
+      const settle = jest
+        .spyOn((h.orders as any).creditNotes, "settleOrderCreditsInTx")
+        .mockImplementation((...args: any[]) =>
+          (real.settleOrderCreditsInTx as any).apply(real, args),
+        );
       await t.save(d, t.qtyA(8));
-      expect((await t.book(d)).total).toBe(50);
-      expect(settle).toHaveBeenCalledWith(expect.anything(), d.orderId, expect.anything());
       settle.mockRestore();
+
+      const total = (await t.book(d)).total;
+      const payments = await h.prisma.invoicePayment.findMany({
+        where: { invoiceId: d.invoice.id, status: { not: "VOID" } },
+      });
+      const paid = payments.reduce((sum, p) => sum + Number(p.amount), 0);
+      const after = await h.prisma.creditNote.findUniqueOrThrow({ where: { id: memo.id } });
+      expect([total, paid, total - paid, Number(after.amountUsed), after.status]).toEqual([
+        50,
+        want.paid,
+        want.balance,
+        want.used,
+        want.status,
+      ]);
     },
     60_000,
   );
