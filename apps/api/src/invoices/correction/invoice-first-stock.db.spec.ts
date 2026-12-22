@@ -2280,7 +2280,6 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       };
       const start = await state();
       for (const qty of [to, back]) {
-        // eslint-disable-next-line no-await-in-loop
         await patch(s, {
           items: await linesOf(s, { [s.pA.id]: { qty } }),
           expectedUpdatedAt: await tokenOf(s.invoice.id),
