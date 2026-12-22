@@ -15,6 +15,8 @@ import {
   INVOICE_CUSTOMER_MOVE_UNCLEARED_COPY,
   INVOICE_CUSTOMER_MOVE_PAID_NOTICE,
   INVOICE_CUSTOMER_MOVE_ADMIN_HINT,
+  INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE,
+  INVOICE_CUSTOMER_MOVE_VOID_PAYMENT_FIRST_MESSAGE,
   INVOICE_CUSTOMER_MOVE_ONE_STEP_NOTICE,
   INVOICE_CUSTOMER_MOVE_NOT_SURE_HINT,
   INVOICE_CUSTOMER_MOVE_WHO_PAID_NO_AMOUNT,
@@ -42,6 +44,7 @@ import {
 import { roundMoney } from "@routeflow/pricing";
 import { sellableEmptyText, useSellableCustomers } from "@/lib/api/sellable-customers";
 import { useChangeCustomerOn } from "@/lib/client-switches";
+import { useInvoiceLedSwitch } from "@/lib/invoice-first-business";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { useDebounce } from "@/lib/hooks/useDebounce";
 import { isOpenInvoiceStatus } from "@/lib/open-invoice-status";
@@ -124,6 +127,7 @@ function refusalOf(
           orderLinked: body.orderLinked === true,
           orderStatus: body.orderStatus,
           onRoad: body.onRoad === true,
+          saleStep: body.saleStep,
           otherInvoice: body.otherInvoice,
         })
       : undefined;
@@ -243,9 +247,15 @@ export function ChangeCustomerDialog({
   const paidId = React.useId();
   const [paidBy, setPaidBy] = React.useState<InvoiceCustomerMovePaidBy | null>(null);
   const isVoid = invoice.status === "VOID";
+  // W-2616: an invoice-led sale is edited as it stands; no Revert to draft or Reopen is ever its next step.
+  const ledOn = useInvoiceLedSwitch({ enabled: !!invoice.orderId }) === true;
+  const sale = ledOn && !!invoice.orderId;
   // One step: an admin, a sent invoice and no payment row of any status on the page (an NSF line is the server's call).
+  // On a sale, voided rows don't count.
   const oneStep =
-    canMoveSent && revertable(invoice.status) && (invoice.payments?.length ?? 0) === 0;
+    canMoveSent &&
+    revertable(invoice.status) &&
+    (invoice.payments ?? []).every((p) => sale && p.status === "VOID");
   const paidAdmin = canMoveSent && invoice.status === "PAID";
   const reasonRequired = invoiceCustomerMoveNeedsReason({
     oneStep,
@@ -525,7 +535,9 @@ export function ChangeCustomerDialog({
           {(() => {
             const sent = revertable(invoice.status);
             if (sent && (held === "none" || held === "unknown"))
-              return (
+              return sale ? (
+                <p>{INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE}</p>
+              ) : (
                 <>
                   <p>{invoiceCustomerMoveSentNotice(oldName)}</p>
                   {!canMoveSent && (invoice.payments?.length ?? 0) === 0 ? (
@@ -550,7 +562,9 @@ export function ChangeCustomerDialog({
               invoice.status === "PAID" &&
               (held === "external" || held === "unknown" || held === "uncleared")
             )
-              return (
+              return sale ? (
+                <p>{INVOICE_CUSTOMER_MOVE_VOID_PAYMENT_FIRST_MESSAGE}</p>
+              ) : (
                 <>
                   <p>
                     {!onReopen

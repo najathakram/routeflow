@@ -148,6 +148,8 @@ const CODE_COPY: Record<string, string> = {
   // W-2620: the plain void never asks what came back, so a delivered sale is voided by Void sale.
   [API_ERROR_CODES.INVOICE_VOID_DELIVERED_SALE]:
     "This sale was delivered. Use Void sale, so RouteFlow can ask what came back.",
+  // W-2616: an invoice-led sale never goes back to draft.
+  [API_ERROR_CODES.INVOICE_SALE_NO_DRAFT_RETURN]: "You can edit this invoice as it is. Press Edit.",
   // W-2574 (503): a line save that could not read the invoice switch; refused before any write, so a retry is safe.
   [API_ERROR_CODES.INVOICE_SWITCH_UNREADABLE]:
     "Your settings couldn't be loaded. Nothing was saved. Try again in a moment.",

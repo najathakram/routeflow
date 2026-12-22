@@ -1,6 +1,8 @@
-import { BadRequestException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import type { AuditActor } from "../audit/request-actor";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { confirmInvoiceLed } from "../orders/delivered-line-facts";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { auditInvoiceBackToDraft, invoiceAuditSnapshot } from "./invoice-audit";
 import * as du from "./invoice-display-unit"; // SA-827 display units
@@ -23,6 +25,21 @@ export interface InvoiceDraftReturnDeps {
   findOneOrThrow: (id: string) => Promise<any>;
   /** W-1504 PR-2 (R4): who moved the invoice back to DRAFT, for its audit row. */
   actor: AuditActor;
+}
+
+/**
+ * W-2616 (ruling 2026-12-22 06:46Z): an invoice-led business's sale (an invoice with an order) is edited as it stands, so
+ * neither route takes it back to draft. After the route's own refusals, before any write; a failed switch read is 503. The
+ * one-step customer move shares `returnToDraftInTx`, not these routes.
+ */
+async function refuseSaleInvoice(prisma: InvoiceDraftReturnDeps["prisma"], orderId: unknown) {
+  if (!orderId) return;
+  const tenantId = prisma.getTenantId();
+  if (!tenantId || !(await confirmInvoiceLed(prisma, tenantId))) return;
+  throw new ConflictException({
+    code: API_ERROR_CODES.INVOICE_SALE_NO_DRAFT_RETURN,
+    message: "You can edit this invoice as it is. Press Edit.",
+  });
 }
 
 /**
@@ -58,6 +75,7 @@ export async function revertInvoiceToDraftFlow(deps: InvoiceDraftReturnDeps, id:
       .invoicePayment.count({ where: { invoiceId: id, status: { not: "VOID" } } }),
   );
   if (refused) throw new BadRequestException(refused);
+  await refuseSaleInvoice(deps.prisma, inv.orderId);
   // Sales agents & commissions: revert + resync are one atomic unit — a
   // DRAFT invoice targets zero commission.
   return deps.prisma.tenantTransaction(async (tx: any) => {
@@ -83,7 +101,8 @@ export async function revertInvoiceToDraftFlow(deps: InvoiceDraftReturnDeps, id:
  * InvoicesService. Hardening it is its own item and needs its own ROW_LOCK_SITES row.
  */
 export async function reopenInvoiceFlow(deps: InvoiceDraftReturnDeps, id: string) {
-  await loadReopenableInvoice(deps.prisma.forTenant(), id); // PAID only; W-861: never a paid walk-in sale
+  const inv = await loadReopenableInvoice(deps.prisma.forTenant(), id); // PAID only; W-861: never a paid walk-in sale
+  await refuseSaleInvoice(deps.prisma, inv.orderId);
 
   // Sales agents & commissions: PAID→DRAFT is the nastiest clawback path —
   // if commission was already claimed, sync emits the negative adjustment
