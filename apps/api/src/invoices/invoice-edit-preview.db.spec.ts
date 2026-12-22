@@ -206,6 +206,28 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
     expect(p.reductionLines).toBeUndefined(); // a moved cut leaves nothing to memo
   });
 
+  it.each([
+    ["a paid invoice cut to 80.00", "PAID", 100, 8],
+    ["a part-paid invoice (60.00) cut to 50.00", "PARTIAL", 60, 5],
+  ] as const)(
+    "W-2707: %s previews Paid, as the save writes it",
+    async (_name, status, paid, qty) => {
+      const s = await paidInvoice(`w2707-${paid}`, { status, paid });
+      const body = { items: screen(s, { qty }) };
+      const p = await preview(s, body);
+      await save(s, body);
+      expect((await read(s))!.status).toBe("PAID"); // control: what the save writes
+      expect(p).toMatchObject({ statusAfter: "PAID", balanceAfter: 0 });
+    },
+  );
+
+  it("W-2707: a part-paid invoice cut to what is still above the paid amount stays part paid", async () => {
+    const s = await paidInvoice("w2707-part", { status: "PARTIAL", paid: 60 });
+    const p = await preview(s, { items: screen(s, { qty: 8 }) });
+    expect(p).toMatchObject({ statusAfter: "PARTIAL", balanceAfter: 20 });
+    expect(p.creditCreated).toBeUndefined();
+  });
+
   describe("W-1884: the excess nets the memos already made from this invoice", () => {
     let cnSeq = 0;
     const memo = (s: S, amount: number, o: { status?: "ISSUED" | "APPLIED" | "VOID" } = {}) =>
