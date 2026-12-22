@@ -1,9 +1,14 @@
 import * as React from "react";
+import { declaredParentNow } from "./page-parent";
 
 /**
  * Which in-app page sits behind the current history entry (W-2538). Only a push knows: it stamps the page being left
  * on the entry it creates, so Back, Forward and a reload read the right answer off the entry itself. A replace leaves
  * the entry behind where it was: it keeps the stamp on the same page and drops it when the page changes.
+ *
+ * The stamp is the pathname, so a list keeps counting as itself whatever its query. The exception is a screen that names
+ * its own pathname as its parent (a settings `?tab=`): it is not that page, so it is stamped with its query and matches
+ * neither a parent nor a menu name.
  */
 const KEY = "__rfFrom";
 const listeners = new Set<() => void>();
@@ -18,7 +23,9 @@ function watchHistory() {
   const push = history.pushState;
   const replace = history.replaceState;
   history.pushState = function (data, unused, url) {
-    push.call(this, { ...data, [KEY]: window.location.pathname }, unused, url);
+    const { pathname, search } = window.location;
+    const screen = declaredParentNow()?.href === pathname;
+    push.call(this, { ...data, [KEY]: screen ? pathname + search : pathname }, unused, url);
     changed();
   };
   history.replaceState = function (data, unused, url) {

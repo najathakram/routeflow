@@ -14,6 +14,9 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 
+/** For code outside React: what the page on screen has declared right now. */
+export const declaredParentNow = () => current;
+
 /** A page names its parent (the menu's name when `label` is left out); it is withdrawn when the page leaves. */
 export function usePageParent(parent: PageParent | null) {
   const href = parent?.href;
