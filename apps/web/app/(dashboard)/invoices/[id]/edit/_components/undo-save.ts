@@ -3,10 +3,12 @@ import { roundMoney } from "@routeflow/pricing";
 import {
   API_ERROR_CODES,
   type InvoiceEditPreview,
+  type InvoiceRestated,
   type SaleEditAnswerPreview,
 } from "@routeflow/types";
 import type { ToastData } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
+import { creditMovedWords } from "@/lib/credit-moved-words";
 import { invalidateInvoiceMoney, type Invoice } from "@/lib/api/invoices";
 import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
 import type { RebaseServer } from "@/lib/invoice-edit-rebase";
@@ -54,6 +56,10 @@ function savedRows(lines: readonly LineItemState[], saved: Invoice): LineItemSta
   return out;
 }
 
+/** Credit made, used or given back, or a memo spent: a second save is not sure to put it back. */
+const movedCredit = (a: SaleEditAnswerPreview): boolean =>
+  !!(a.creditCreated || a.creditReturned || a.creditUsed || a.memoUsed);
+
 /** The undo moves exactly what the save moved, the other way. */
 const opposite = (
   saved: SaleEditAnswerPreview["stock"],
@@ -79,7 +85,7 @@ export function undoOffer({
   opened: RebaseServer<LineItemState> | undefined;
   /** The order's status before the save: a save that moved it can't be undone by another. */
   orderStatus: string | undefined;
-  saved: Invoice | undefined;
+  saved: (Invoice & { invoicesRestated?: InvoiceRestated[] | null }) | undefined;
   /** The answers the save sent for shipped lines it cut. */
   sent: { shippedLines?: Array<{ orderItemId: string; answer: string }> };
   /** The check the save was made from. */
@@ -95,8 +101,8 @@ export function undoOffer({
   if (answered.some((a) => a.answer !== "CAME_BACK")) return null;
   const did = sale.byAnswer.CAME_BACK;
   const lines = savedRows(opened.lines, saved);
-  if (did.creditCreated || !lines || did.orderBackToPending || saved.order?.status !== orderStatus)
-    return null;
+  if (!lines || movedCredit(did) || creditMovedWords(saved.invoicesRestated ?? [])) return null;
+  if (did.orderBackToPending || saved.order?.status !== orderStatus) return null;
 
   // The id goes in the URL; the server takes no `id` in the body.
   const { id: _, ...body } = editBody({
@@ -144,7 +150,7 @@ export function undoOffer({
         back.route === "in_place" &&
         back.wouldRefuse === null &&
         !back.retryable &&
-        !back.creditCreated &&
+        !movedCredit(back) &&
         back.totalAfter === check.totalBefore &&
         back.balanceAfter === Math.max(0, roundMoney(check.totalBefore - check.paid)) &&
         back.statusAfter === check.statusBefore &&

@@ -276,6 +276,9 @@ describe("W-2604 Undo after saving a sent sale", () => {
     ["the total would not come back", preview(66, 45, 2)],
     ["it would refuse", preview(66, 44, 2, [], { wouldRefuse: "ORDER_EDIT_BELOW_CREDIT" })],
     ["it would make credit", preview(66, 44, 2, [], { creditCreated: 5 })],
+    ["it would use the customer's credit", preview(66, 44, 2, [], { creditUsed: 5 })],
+    ["it would give applied credit back", preview(66, 44, 2, [], { creditReturned: 5 })],
+    ["it would spend a credit memo", preview(66, 44, 2, [], { memoUsed: 5 })],
     ["it could not tell", preview(66, 44, 2, [], { retryable: true })],
     ["a payment landed", preview(66, 44, 2, [], { balanceAfter: 24 })],
     ["the status would differ", preview(66, 44, 2, [], { statusAfter: "OVERDUE" })],
@@ -366,6 +369,33 @@ describe("W-2604 Undo after saving a sent sale", () => {
     renderWithProviders(<EditInvoicePage />);
     const user = await press("6");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await noUndo();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it.each(["creditUsed", "creditReturned", "memoUsed"])(
+    "no Undo when the check says the save moves credit (%s), and nothing is asked",
+    async (field) => {
+      checks(preview(44, 66, -2, [], { [field]: 3 }));
+      saves(saved([{ ...line, qty: 6 }]));
+      undoCheck(preview(66, 44, 2, [cut(6, 4)]));
+      renderWithProviders(<EditInvoicePage />);
+      const user = await press("6");
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await noUndo();
+      expect(post).not.toHaveBeenCalled();
+    },
+  );
+
+  it("no Undo when the save's own answer says credit moved, though the check saw none", async () => {
+    checks(preview(44, 66, -2));
+    saves({
+      ...saved([{ ...line, qty: 6 }]),
+      invoicesRestated: [{ invoiceId: "inv-1", creditUsed: 5 }],
+    });
+    undoCheck(preview(66, 44, 2, [cut(6, 4)]));
+    renderWithProviders(<EditInvoicePage />);
+    await press("6");
     await noUndo();
     expect(post).not.toHaveBeenCalled();
   });
