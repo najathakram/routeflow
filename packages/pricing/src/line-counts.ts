@@ -140,6 +140,24 @@ export function summarizeLineCounts(lines: ReadonlyArray<CountableLine>): LineCo
   };
 }
 
+/**
+ * A line with no split and no unit name of a product sold in packs (as sold, or now): its qty may count
+ * boxes (Edit order before W-2776) or pieces, so no total may claim either. The unit "box" settles it
+ * only when the line was packed: the product's word may have changed since.
+ */
+function isUnclearLine(li: CountableLine): boolean {
+  if (!(num(li.qty) > 0)) return false;
+  const bare = li.boxes == null && li.pieces == null && !(li.unitLabel ?? "").trim();
+  const packed = num(li.unitsPerBox) > 1;
+  const boxed = packed || num(li.product?.unitsPerBox) > 1;
+  return bare && boxed && !(packed && wordOf(li.unit ?? li.product?.unit) === BOX);
+}
+
+/** W-2776: the ORDER's reading of an unclear line, the same as its own row's: the qty counts boxes. */
+export function boxesIfUnclear<L extends CountableLine>(li: L): L {
+  return isUnclearLine(li) ? { ...li, boxes: li.qty, pieces: 0 } : li;
+}
+
 /** "1 line", "12 lines", "0 lines". */
 export function formatLineWord(n: number): string {
   return n === 1 ? "1 line" : `${n} lines`;
@@ -175,38 +193,37 @@ export function formatLineCounts(c: LineCounts): string {
  * OWN selling unit: `unit`, else the live `product.unit` (drafts and issued invoices alike), else
  * pieces (a manual line, or a generic word). Known seam: an issued line reads the LIVE unit, so a
  * catalog unit edit shows on a reprint; a later step snapshots product.unit at issue (no field yet).
- * A system line (the NSF fee) is skipped.
+ * A system line (the NSF fee) is skipped. One unclear line (W-2776) and the row shows the lines only.
  */
 export function formatInvoiceLineCounts(items: ReadonlyArray<CountableLine>): string {
-  return formatLineCounts(
-    summarizeLineCounts(
-      items.map(
-        ({
-          qty,
-          boxes,
-          pieces,
-          unitsPerBox,
-          unitLabel,
-          packLabel,
-          baseLabel,
-          unit,
-          product,
-          systemKind,
-        }) => ({
-          qty,
-          boxes,
-          pieces,
-          unitsPerBox,
-          unitLabel,
-          packLabel,
-          baseLabel,
-          unit,
-          product: { unit: product?.unit },
-          systemKind,
-        }),
-      ),
+  const counts = summarizeLineCounts(
+    items.map(
+      ({
+        qty,
+        boxes,
+        pieces,
+        unitsPerBox,
+        unitLabel,
+        packLabel,
+        baseLabel,
+        unit,
+        product,
+        systemKind,
+      }) => ({
+        qty,
+        boxes,
+        pieces,
+        unitsPerBox,
+        unitLabel,
+        packLabel,
+        baseLabel,
+        unit,
+        product: { unit: product?.unit, unitsPerBox: product?.unitsPerBox },
+        systemKind,
+      }),
     ),
   );
+  return items.some(isUnclearLine) ? formatLineWord(counts.lines) : formatLineCounts(counts);
 }
 
 /** W-2719: the product family a line counts under. */
@@ -263,12 +280,7 @@ export function summarizeByFamily<L extends CountableLine>(
       if (num(li.qty) > 0 && !String(li.systemKind ?? "").trim()) return [];
       continue;
     }
-    // Edit order stores an added box as qty 1 with no split: a missing total beats a wrong one.
-    const bare = li.boxes == null && li.pieces == null && !named;
-    const boxed = num(li.unitsPerBox) > 1 || num(li.product?.unitsPerBox) > 1; // as sold, or now
-    // "box" reads as whole boxes only if the line was packed: the product's word may have changed since
-    const boxes = num(li.unitsPerBox) > 1 && wordOf(li.unit ?? li.product?.unit) === BOX;
-    if (bare && boxed && !boxes) return [];
+    if (isUnclearLine(li)) return []; // a missing total beats a wrong one
     const fam = familyOf(li);
     if (fam === undefined) return [];
     if (fam === null) loose.push(li);

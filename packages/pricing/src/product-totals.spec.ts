@@ -1,3 +1,4 @@
+import { formatInvoiceLineCounts } from "./line-counts";
 import {
   DEFAULT_PRODUCT_TOTALS_PLACES,
   PRODUCT_TOTALS_PLACES,
@@ -51,5 +52,12 @@ describe("parseProductTotalsPlaces (W-2719 part 2)", () => {
       "counter",
       "receipt",
     ]);
+  });
+});
+
+describe("the invoice's Items row (W-2719, W-2776)", () => {
+  it("shows the lines only when one line is unclear", () => {
+    const packed = { qty: 2, unit: "each", product: { unit: "each", unitsPerBox: 10 } };
+    expect(formatInvoiceLineCounts([packed, { qty: 3, unit: "each" }])).toBe("2 lines");
   });
 });
