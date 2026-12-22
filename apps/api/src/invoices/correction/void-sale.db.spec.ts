@@ -599,7 +599,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     stock: (await newRows(s)).length,
     audit: await h.prisma.auditLog.count({ where: { tenantId: s.tenantId } }),
   });
-  const TAKE_BACK_REFUSED = { status: 409, code: "INVOICE_VOID_SALE_NOT_A_SALE" };
+  const TAKE_BACK_REFUSED = { status: 409, code: "INVOICE_VOID_SALE_TAKE_BACK_REFUSED" };
 
   it("W-2588 paid 100.00 in full: one save makes 100.00 of credit naming the payment, the shelf is back, the invoice void", async () => {
     const s = await seed({ priceA: 10, paid: 100 });
@@ -747,21 +747,42 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     expect(await onHand(s.pA.id)).toBe(98);
   }, 90_000);
 
-  it("W-2588 pieces already on a live return never go back twice: a came-back line with a live return is refused, nothing written", async () => {
-    const s = await seed({ priceA: 10, paid: 100 });
-    await h.prisma.return.create({
+  const returnOf = (s: Seeded, status: string) =>
+    h.prisma.return.create({
       data: {
         tenantId: s.tenantId,
         orderId: s.order.id,
         customerId: s.customerId,
         reason: "DAMAGED",
-        status: "PENDING",
+        status,
+        refundMethod: "EXTERNAL_REFUND",
         items: { create: [{ tenantId: s.tenantId, productId: s.pA.id, qty: 2 }] },
       } as any,
     });
+
+  it("W-2588 goods already back on a received return: refused in words (how many, which product), nothing written; marking the line Kept then goes through", async () => {
+    const s = await seed({ priceA: 10, paid: 100 });
+    await returnOf(s, "RECEIVED");
     const before = await footprint(s);
-    expect(await refusal(run(s, await takeBack(s)))).toEqual(TAKE_BACK_REFUSED);
+    let message = "";
+    await run(s, await takeBack(s)).catch((e: any) => {
+      expect(e.getResponse().code).toBe("INVOICE_VOID_SALE_TAKE_BACK_REFUSED");
+      message = e.getResponse().message;
+    });
+    expect(message).toContain(`2 of ${s.pA.name} already came back on a return`);
+    expect(message).toContain("Mark that line Kept");
     expect(await footprint(s)).toEqual(before);
+    await run(s, await takeBack(s, "KEPT")); // the sentence's next step
+    expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "CANCELLED" });
+    expect((await credits(s)).map((c) => c.amount)).toEqual([100]);
+  }, 90_000);
+
+  it("W-2588 a return only requested (not yet received) gives way: the take-back goes through", async () => {
+    const s = await seed({ priceA: 10, paid: 100 });
+    await returnOf(s, "PENDING");
+    await run(s, await takeBack(s));
+    expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "CANCELLED" });
+    expect(await onHand(s.pA.id)).toBe(100);
   }, 90_000);
 
   it("W-2588 a check that bounces after the take-back removes its credit once (balance 0, never twice)", async () => {

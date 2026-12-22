@@ -1,7 +1,7 @@
 import { ConflictException } from "@nestjs/common";
+import { ReturnStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
-import { returnedPiecesByProduct } from "../../returns/returns-pieces.util";
 import {
   isCountedByRunOrTill,
   moveInvoiceExcessToCreditInTx,
@@ -17,9 +17,11 @@ import type { RecorderUser } from "../payment-row-writer";
  * the invoice is NOT touched here: the void's wallet release hands it back, as today. Takes no lock, opens no transaction.
  */
 
-/** The void sale's own refusal code (its web copy opens the order); the message names the reason. */
 const refuse = (message: string) =>
-  new ConflictException({ code: API_ERROR_CODES.INVOICE_VOID_SALE_NOT_A_SALE, message });
+  new ConflictException({ code: API_ERROR_CODES.INVOICE_VOID_SALE_TAKE_BACK_REFUSED, message });
+
+/** Goods REALLY back: a return still only requested (pending, approved, in transit) gives way and never blocks. */
+const BACK_ON_A_RETURN = [ReturnStatus.RECEIVED, ReturnStatus.REFUNDED, ReturnStatus.PROCESSED];
 
 /** Refuses what the take-back cannot turn into credit (nothing written yet), then moves each payment. Returns the credit made. */
 export async function takeBackPaymentsInTx(
@@ -44,11 +46,30 @@ export async function takeBackPaymentsInTx(
     throw refuse(
       "A credit memo on this sale was already used, so its money cannot also come back as credit. Open the credit memo to undo its use first.",
     );
-  const returned = await returnedPiecesByProduct(tx, inv.orderId);
-  if (cameBackProductIds.some((p) => returned[p] != null))
+  const back: Array<{ qty: unknown; product: { name: string } }> = cameBackProductIds.length
+    ? await tx.returnItem.findMany({
+        where: {
+          productId: { in: cameBackProductIds },
+          OR: [
+            {
+              return: { orderId: inv.orderId, kind: "STANDARD", status: { in: BACK_ON_A_RETURN } },
+            },
+            {
+              sourceOrderId: inv.orderId,
+              return: { kind: "INLINE", status: { in: BACK_ON_A_RETURN } },
+            },
+          ],
+        },
+        select: { qty: true, product: { select: { name: true } } },
+      })
+    : [];
+  if (back.length > 0) {
+    const name = back[0].product.name;
+    const qty = back.filter((b) => b.product.name === name).reduce((n, b) => n + Number(b.qty), 0);
     throw refuse(
-      "Some of these goods are already on a return, so they cannot come back to the shelf again. Open the return to finish it first.",
+      `${qty} of ${name} already came back on a return, so it cannot come back to the shelf again. Mark that line Kept, then void the sale.`,
     );
+  }
   const rows = (await outsideRows(tx, invoiceId)).filter((r) => roundMoney(Number(r.amount)) > 0);
   if (rows.length === 0) return 0;
   if (inv.customer?.isWalkIn === true)

@@ -367,6 +367,9 @@ const CODE_COPY: Record<string, string> = {
   // IF-1S.5 5b (B986): the invoice "Void sale" dialog's refusals, by code (it reads this table, never the server's text).
   [API_ERROR_CODES.INVOICE_VOID_SALE_NOT_A_SALE]:
     "This invoice can't be voided as a sale. Open its order to see why, or use Void invoice if it has no order.",
+  // W-2588: the fallback only; the Void sale dialog (W3) shows the server's own sentence, which names the reason.
+  [API_ERROR_CODES.INVOICE_VOID_SALE_TAKE_BACK_REFUSED]:
+    "This paid sale can't be taken back as credit in one step. Open its payments to see why.",
   [API_ERROR_CODES.INVOICE_SALE_HAS_SIBLINGS]:
     "This sale is billed on more than one invoice, so it can't be changed from one of them. Open the order to handle it.",
   [API_ERROR_CODES.INVOICE_ALREADY_WRITTEN_OFF]:
