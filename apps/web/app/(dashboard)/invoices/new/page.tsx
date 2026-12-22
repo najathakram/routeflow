@@ -217,7 +217,7 @@ function lineTotal(item: LineItemState): number {
 
 /** W-2585: said when product lines cannot stay on a fee or correction. */
 const PRODUCTS_ON_FEE_COPY =
-  "Lines with products go on an invoice. Remove them to make a fee or correction.";
+  "Lines with products go on an invoice. Remove them to make a fee or correction. Line discounts don't carry over.";
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
