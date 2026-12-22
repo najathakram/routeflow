@@ -656,12 +656,11 @@ export default function EditInvoicePage() {
   const saleEdit = !!invoice && isSentSale(invoice);
   // A sent sale words its own lost save (it may have landed), so the app-wide toast stays off for it.
   const pendingDraft = !!invoice && mirrorState(invoice).mirror;
-  const updateInvoice = useUpdateInvoice({ ownsLostSave: saleEdit || pendingDraft });
+  // on a pending draft this page words a bare 400 itself; no answer keeps the app-wide toast
+  const bare400 = (err: unknown) => pendingDraft && isBare400(err);
+  const updateInvoice = useUpdateInvoice({ ownsLostSave: saleEdit, muted: bare400 });
   // IF-2.13: an issued edit asks the server what changes (nothing written), shows it, then saves.
-  const previewEdit = useInvoiceEditPreview(
-    // on a pending draft this page words a bare 400 itself
-    (err) => isIssuedEditLocalRefusal(err) || (pendingDraft && isBare400(err)),
-  );
+  const previewEdit = useInvoiceEditPreview((err) => isIssuedEditLocalRefusal(err) || bare400(err));
   const recheckPreview = useInvoiceEditPreview(() => true);
   const [review, setReview] = React.useState<{ dto: any; preview: InvoiceEditPreview } | null>(
     null,
