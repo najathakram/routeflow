@@ -5,6 +5,7 @@ const line = (id: string, qty: number, unitPrice = 10) => ({
   id,
   orderItemId: `oi-${id}`,
   productId: `p-${id}`,
+  description: id.toUpperCase(),
   qty,
   unitPrice,
   notes: undefined as string | undefined,
@@ -126,6 +127,72 @@ describe("rebaseInvoiceEdit", () => {
       server({ updatedAt: "t2", lines: [...base.lines, line("c", 5)] }),
     );
     expect(out.kind === "changed" && out.state.lines.map((l) => l.qty)).toEqual([2, 3, 3, 5]);
+  });
+
+  const moved = (lines: ReturnType<typeof line>[], notes = "") =>
+    server({ updatedAt: "t2", header: { notes, terms: "Net 30" }, lines });
+
+  it.each([
+    [
+      "we changed the same field",
+      [line("a", 5), line("b", 3)],
+      [line("a", 4), line("b", 3)],
+      ["A"],
+    ],
+    ["they took off a line I changed", [line("a", 5), line("b", 3)], [line("b", 3)], ["A"]],
+    ["they changed a line I took off", [line("b", 3)], [line("a", 4), line("b", 3)], ["A"]],
+    ["two lines", [line("a", 5), line("b", 6)], [line("a", 4), line("b", 7)], ["A", "B"]],
+  ])("names every clash: %s", (_n, typed, stored, clash) => {
+    const out = rebaseInvoiceEdit(
+      base,
+      { header: { ...base.header }, lines: typed },
+      moved(stored),
+    );
+    expect(out).toMatchObject({ kind: "changed", clash });
+  });
+
+  it("names an invoice field we both changed", () => {
+    const out = rebaseInvoiceEdit(
+      base,
+      { header: { notes: "mine", terms: "Net 30" }, lines: base.lines },
+      moved(base.lines, "theirs"),
+    );
+    expect(out).toMatchObject({ kind: "changed", clash: ["the notes"] });
+  });
+
+  it("an equal change is not a clash, and a cut says so", () => {
+    const typed = { header: { ...base.header }, lines: [line("a", 1), line("b", 3)] };
+    expect(rebaseInvoiceEdit(base, typed, moved([line("a", 1), line("b", 3)]))).toMatchObject({
+      clash: [],
+      same: [{ name: "A", orderItemId: "oi-a", qty: 1, lowered: true }],
+    });
+  });
+
+  it("my unanswered save landed and something else changed: no clash, my cut is listed as stored", () => {
+    const out = rebaseInvoiceEdit(base, mine, moved([line("a", 5), line("b", 3)], "theirs"), true);
+    expect(out).toMatchObject({ kind: "changed", clash: [], same: [{ name: "A", qty: 5 }] });
+  });
+
+  it("an equal cut is recorded on its own when only the prices differ", () => {
+    const out = rebaseInvoiceEdit(
+      base,
+      { header: { ...base.header }, lines: [line("a", 1, 12), line("b", 3)] },
+      moved([line("a", 1, 9), line("b", 3)]),
+    );
+    expect(out).toMatchObject({
+      clash: ["A"],
+      same: [{ name: "A", orderItemId: "oi-a", qty: 1, lowered: true }],
+    });
+  });
+
+  it("a removed line stays off when nothing compared was changed on it", () => {
+    const touched = { ...line("a", 2), overrideReason: "match" }; // price typed, then put back
+    const out = rebaseInvoiceEdit(
+      base,
+      { header: { ...base.header }, lines: [touched, line("b", 5)] },
+      moved([line("b", 3)]),
+    );
+    expect(out.kind === "changed" && out.state.lines.map((l) => l.id)).toEqual(["b"]);
   });
 
   it("nothing moved: the refusal stands", () => {

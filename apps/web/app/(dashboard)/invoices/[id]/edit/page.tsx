@@ -15,7 +15,7 @@ import {
   type Invoice,
   type UpdateInvoiceItem,
 } from "@/lib/api/invoices";
-import { rebaseInvoiceEdit, type RebaseServer } from "@/lib/invoice-edit-rebase";
+import { rebaseInvoiceEdit, type RebaseServer, type SameChange } from "@/lib/invoice-edit-rebase";
 import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
@@ -550,14 +550,37 @@ const CHECKING = "Checking if your changes were saved. Keep this page open.";
 const CHECKING_REVIEW = "Checking this invoice for changes. Keep this page open.";
 const UNKNOWN_SAVE =
   "We couldn't tell if this was saved. Check your connection, then press Save changes again. It won't save twice.";
-const THEIRS_IN = "Their changes are in too. Yours are kept. Check the new total, then save again.";
 const BACK_TO_DRAFT =
   "This invoice went back to draft while you were editing. Check it, then save.";
 const NOT_EDITABLE = "This invoice can't be changed any more. Your changes were not saved.";
 const DRAFT_NOT_SAVED =
   "This invoice went back to draft while you were editing. Your changes were not saved.";
-const UPDATED =
-  "This invoice was updated while you were editing. Your changes are kept. Check them and save again.";
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const listed = (names: string[]) =>
+  names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+/** W-2583: what to say after a merge, never who did it: after an unanswered save it may have been this person. */
+function changedNotice(
+  o: { clash: string[]; same: SameChange[] },
+  asked: Set<string>, // the lines whose shelf question the refused save asked
+): string {
+  const cuts = o.same.filter((s) => s.lowered && asked.has(s.orderItemId ?? ""));
+  const rest = o.same.filter((s) => !cuts.includes(s) && !s.clashed).map((s) => s.name);
+  const plural = rest.length > 1 || /^the .*(notes|terms)$/.test(rest[0] ?? "");
+  const said = [
+    o.clash.length &&
+      `${capital(listed(o.clash))} changed while you were editing. Yours is kept. Check the new total, then save again.`,
+    ...cuts.map(
+      (s) =>
+        `${s.name} is already ${s.qty ? `lowered to ${s.qty}` : "taken off"}, and what went back on the shelf is already chosen.`,
+    ),
+    rest.length &&
+      `${capital(listed(rest))} already ${plural ? "have" : "has"} this change. Check the new total, then save again.`,
+  ].filter(Boolean);
+  return (
+    said.join(" ") ||
+    "This invoice changed while you were editing. You see the newest version, with what you typed."
+  );
+}
 /** A stable ref: each new notice is mounted afresh (keyed by its words) and takes focus. */
 const focusOnMount = (el: HTMLElement | null) => el?.focus();
 
@@ -1182,15 +1205,10 @@ export default function EditInvoicePage() {
     else if (!isSentSale(fresh)) setNotice(NOT_EDITABLE);
     else {
       setReviewAgain(true);
-      if (outcome.kind === "changed")
-        setNotice(
-          outcome.clash
-            ? `You both changed ${outcome.clash}. Yours is kept. Check it, then save again.`
-            : outcome.untouched
-              ? UPDATED
-              : THEIRS_IN,
-        );
-      else {
+      if (outcome.kind === "changed") {
+        const cuts = review?.preview.saleEdit?.shippedCuts ?? [];
+        setNotice(changedNotice(outcome, new Set(cuts.map((c) => c.orderItemId))));
+      } else {
         const named = [
           outcome.paid && `A payment of ${fmt.format(outcome.paid)} came in.`,
           outcome.credit &&
@@ -1246,6 +1264,8 @@ export default function EditInvoicePage() {
   }
 
   const shown = checking || notice;
+  // Keys pressed after focus jumps to the notice must not be typed into fields that are about to change.
+  const held = saleEdit && (previewEdit.isPending || !!checking);
   const noticeBox = shown ? (
     <p
       key={shown}
@@ -1279,6 +1299,7 @@ export default function EditInvoicePage() {
         <InvoiceNotEditable
           invoiceId={id}
           reason={invoice.issuedEditOn ? invoice.editBlocked?.reason : null}
+          orderId={invoice.editBlocked?.orderId ?? invoice.orderId}
         />
       </>
     );
@@ -1400,7 +1421,7 @@ export default function EditInvoicePage() {
             />
           )}
           {/* Dates */}
-          <Card title="Invoice dates">
+          <Card title="Invoice dates" inert={held}>
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
               <div>
                 <label className="mb-1.5 block text-sm font-medium text-navy/80">Issue date</label>
@@ -1459,7 +1480,7 @@ export default function EditInvoicePage() {
           </Card>
 
           {/* Line items */}
-          <Card title="Line items">
+          <Card title="Line items" inert={held}>
             <div className="space-y-2">
               {errors.items && (
                 <p
@@ -1828,7 +1849,7 @@ export default function EditInvoicePage() {
           />
 
           {/* Notes & Terms */}
-          <Card title="Notes and terms">
+          <Card title="Notes and terms" inert={held}>
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div>
@@ -1886,7 +1907,7 @@ export default function EditInvoicePage() {
         {/* ── Right column (1/4, from xl) ── */}
         <div className="space-y-4 xl:col-span-1">
           {/* Adjustments */}
-          <Card title="Adjustments">
+          <Card title="Adjustments" inert={held}>
             <div className="space-y-3">
               <div>
                 <label className="mb-1.5 block text-sm font-medium text-navy/80">

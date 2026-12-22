@@ -436,7 +436,9 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     await reviewedAgain();
     expect(toast).not.toHaveBeenCalled();
     expect(
-      screen.getByText("You both changed Orange juice. Yours is kept. Check it, then save again."),
+      screen.getByText(
+        "Orange juice already has this change. Check the new total, then save again.",
+      ),
     ).toBeInTheDocument();
   });
 
@@ -453,12 +455,12 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     },
   );
 
-  it("only the version moved: says the invoice was updated", async () => {
+  it("only the version moved: says the invoice changed", async () => {
     await saveAgainst({});
     await reviewedAgain();
     expect(
       screen.getByText(
-        "This invoice was updated while you were editing. Your changes are kept. Check them and save again.",
+        "This invoice changed while you were editing. You see the newest version, with what you typed.",
       ),
     ).toBeInTheDocument();
   });
@@ -466,7 +468,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
   it("the notice takes focus", async () => {
     await saveAgainst({});
     await reviewedAgain();
-    expect(screen.getByText(/this invoice was updated/i)).toHaveFocus();
+    expect(screen.getByText(/this invoice changed/i)).toHaveFocus();
   });
 
   it("keeps the typed reason on the second review", async () => {
@@ -497,19 +499,19 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     expect(screen.queryByTestId("invoice-stale-notice")).toBeNull();
   });
 
-  it("keeps what is typed while a refused Review is read again, and says it is checking", async () => {
+  it("keeps what was typed when a refused Review is read again, and says it is checking", async () => {
     previewMutate.mockImplementationOnce((_d, o) => o.onError(stale()));
     previewMutate.mockImplementation((_d, o) => o.onSuccess(preview));
     let answer: (v: unknown) => void = () => undefined;
-    mockRefetch.mockReturnValue(new Promise((done) => (answer = done)));
+    mockRefetch.mockImplementation(() => new Promise((done) => (answer = done)));
     renderWithProviders(<EditInvoicePage />);
     const user = userEvent.setup();
+    await user.clear(screen.getByLabelText("Qty"));
+    await user.type(screen.getByLabelText("Qty"), "4");
     await review();
     expect(
       screen.getByText("Checking this invoice for changes. Keep this page open."),
     ).toBeInTheDocument();
-    await user.clear(screen.getByLabelText("Qty"));
-    await user.type(screen.getByLabelText("Qty"), "4");
     mockInvoice = invoice({ updatedAt: "2026-12-02T00:00:00.000Z" });
     await act(async () => answer({ data: mockInvoice, isError: false }));
     await waitFor(() => expect(previewMutate).toHaveBeenCalledTimes(2));
@@ -525,6 +527,193 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     ).toBeInTheDocument();
   });
 
+  const cut = {
+    route: "in_place",
+    wouldRefuse: null,
+    retryable: false,
+    statusAfter: "SENT",
+    totalAfter: 20,
+    subtotalAfter: 20,
+    taxAfter: 0,
+    taxDifference: 0,
+    balanceAfter: 20,
+    stock: [],
+  };
+  const shelfPreview = {
+    ...preview,
+    stockOwner: "order",
+    orderId: "o1",
+    saleEdit: {
+      shippedCuts: [
+        {
+          orderItemId: "oi-1",
+          description: "Orange juice",
+          delivered: 48,
+          qtyBefore: 2,
+          qtyAfter: 1,
+        },
+      ],
+      byAnswer: { KEPT: cut, CAME_BACK: cut },
+    },
+  };
+  const notBack = () => screen.getByRole("radio", { name: /^not back on the shelf/i });
+  /** Cut 2 Cases to 1 and review; the save is refused as stale. */
+  const reviewACut = async () => {
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(shelfPreview));
+    updateMutate.mockImplementation((_d, o) => o.onError(stale()));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup({ advanceTimers: (ms) => jest.advanceTimersByTime(ms) });
+    await user.clear(screen.getByLabelText("Qty"));
+    await user.type(screen.getByLabelText("Qty"), "1");
+    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    return user;
+  };
+
+  it("a shelf answer is still there six minutes later", async () => {
+    jest.useFakeTimers();
+    try {
+      const user = await reviewACut();
+      await user.click(notBack());
+      await act(async () => jest.advanceTimersByTime(6 * 60_000));
+      mockFresh = invoice({ updatedAt: "2026-12-02T00:00:00.000Z" });
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      await waitFor(() => expect(previewMutate).toHaveBeenCalledTimes(2));
+      await user.click(screen.getByRole("button", { name: /save changes/i }));
+      expect(updateMutate.mock.calls[1][0].shippedLines).toEqual([
+        { orderItemId: "oi-1", answer: "KEPT" },
+      ]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("my cut is already stored: says the shelf answer is already chosen", async () => {
+    const user = await reviewACut();
+    mockFresh = invoice({
+      updatedAt: "2026-12-02T00:00:00.000Z",
+      items: [{ ...caseLine, qty: 24, boxes: 1 }],
+    });
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(
+      await screen.findByText(
+        "Orange juice is already lowered to 1, and what went back on the shelf is already chosen.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("names a line and an invoice field that both of us changed", async () => {
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(preview));
+    updateMutate.mockImplementation((_d, o) => o.onError(stale()));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.clear(screen.getByLabelText("Qty"));
+    await user.type(screen.getByLabelText("Qty"), "3");
+    fireEvent.change(screen.getByLabelText(/due date/i), { target: { value: "2026-12-30" } });
+    await review();
+    mockFresh = invoice({
+      updatedAt: "2026-12-02T00:00:00.000Z",
+      dueDate: "2026-12-31T00:00:00.000Z",
+      items: [{ ...caseLine, qty: 96, boxes: 4 }],
+    });
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(
+      await screen.findByText(
+        "The due date and Orange juice changed while you were editing. Yours is kept. Check the new total, then save again.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("my lost save had landed and something else changed: blames nobody", async () => {
+    await saveAgainst({ ...landed, notes: "their note" }, lost());
+    await reviewedAgain();
+    expect(
+      screen.getByText(
+        "Orange juice already has this change. Check the new total, then save again.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/someone|you both|their/i)).toBeNull();
+  });
+
+  it("a shipped line taken off twice says the shelf is already chosen", async () => {
+    const gum = {
+      id: "li-2",
+      orderItemId: "oi-2",
+      productId: "p-2",
+      description: "Gum",
+      qty: 4,
+      unitPrice: 1,
+    };
+    mockInvoice = invoice({ items: [caseLine, gum] });
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(shelfPreview));
+    updateMutate.mockImplementation((_d, o) => o.onError(stale()));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getAllByRole("button", { name: "Remove line" })[0]!);
+    await review();
+    mockFresh = invoice({ updatedAt: "2026-12-02T00:00:00.000Z", items: [gum] });
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(
+      await screen.findByText(
+        "Orange juice is already taken off, and what went back on the shelf is already chosen.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("forgets the unanswered save once the invoice has moved, so their added line stays theirs", async () => {
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(preview));
+    updateMutate.mockImplementationOnce((_d, o) => o.onError(lost()));
+    updateMutate.mockImplementation((_d, o) => o.onError(stale()));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    await user.type(screen.getAllByPlaceholderText(/search for a product/i).at(-1)!, "Mint");
+    await user.click(await screen.findByRole("button", { name: /^mint/i }));
+    await review();
+    mockFresh = invoice({ updatedAt: "2026-12-02T00:00:00.000Z", notes: "their note" });
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(previewMutate).toHaveBeenCalledTimes(2));
+    mockFresh = invoice({
+      updatedAt: "2026-12-03T00:00:00.000Z",
+      notes: "their note",
+      items: [
+        caseLine,
+        {
+          id: "li-9",
+          orderItemId: "oi-9",
+          productId: "p-mint",
+          description: "Mint",
+          qty: 5,
+          unitPrice: 3,
+        },
+      ],
+    });
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(previewMutate).toHaveBeenCalledTimes(3));
+    expect(
+      previewMutate.mock.calls[2][0].items.map((i: { productId: string; qty: number }) => [
+        i.productId,
+        i.qty,
+      ]),
+    ).toEqual([
+      ["p-oj", 2],
+      ["p-mint", 1],
+      ["p-mint", 5],
+    ]);
+  });
+
+  it("holds the fields inert while it reads the invoice again", async () => {
+    previewMutate.mockImplementationOnce((_d, o) => o.onError(stale()));
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(preview));
+    let answer: (v: unknown) => void = () => undefined;
+    mockRefetch.mockImplementation(() => new Promise((done) => (answer = done)));
+    renderWithProviders(<EditInvoicePage />);
+    await review();
+    expect(screen.getByLabelText("Qty").closest("[inert]")).not.toBeNull();
+    expect(screen.getByText(/checking this invoice/i).closest("[inert]")).toBeNull();
+    await act(async () => answer({ data: mockInvoice, isError: false }));
+    expect(screen.queryByRole("alert")?.closest("[inert]") ?? null).toBeNull();
+  });
+
   it("someone else changed lines: typed line stays, their new line comes along", async () => {
     const theirs = { ...caseLine, id: "li-2", orderItemId: "oi-2", productId: "p-2", unitPrice: 5 };
     await saveAgainst({ items: [caseLine, theirs] });
@@ -534,11 +723,11 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     ]);
     expect(
       screen.getByText(
-        "Their changes are in too. Yours are kept. Check the new total, then save again.",
+        "This invoice changed while you were editing. You see the newest version, with what you typed.",
       ),
     ).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole("button", { name: "Back to editing" }));
-    expect(screen.queryByText(/their changes are in too/i)).toBeNull();
+    expect(screen.queryByText(/this invoice changed/i)).toBeNull();
   });
 });
 
@@ -706,6 +895,16 @@ describe("W-2583 guards: not a sent sale, as before", () => {
     mockInvoice = invoice({ editAction: "EDIT_ORDER", editBlocked: { reason: "ORDER_LINKED" } });
     renderWithProviders(<EditInvoicePage />);
     expect(screen.queryByRole("button", { name: /review changes/i })).toBeNull();
+  });
+
+  it("an order-linked invoice's locked page offers the order", () => {
+    mockInvoice = invoice({
+      editAction: "EDIT_ORDER",
+      editBlocked: { reason: "ORDER_LINKED", orderId: "o1" },
+    });
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.getByRole("link", { name: "Open order" })).toHaveAttribute("href", "/orders/o1");
+    expect(screen.getByRole("link", { name: "Back to invoice" })).toBeInTheDocument();
   });
 
   it("an order-less invoice keeps every field open and one line minimum", () => {

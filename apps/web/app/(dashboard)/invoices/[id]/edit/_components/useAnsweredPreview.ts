@@ -61,6 +61,8 @@ export function useAnsweredPreview(
     pick: (orderItemId: string, answer: ShippedLineAnswerValue) => {
       const next = { ...picked, [orderItemId]: answer };
       setPicked(next);
+      // Nothing watches this key, so it would be dropped after five minutes; the page removes it.
+      client.setQueryDefaults(memory, { gcTime: Infinity });
       client.setQueryData(memory, next);
     },
     /** The figures to show: none while checking or after a failed check, so old ones never look final. */
