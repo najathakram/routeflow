@@ -621,6 +621,7 @@ describeDb(
               held: [],
               postDelivery: false,
               locked: false,
+              staffEdit: true,
             }),
           ),
         );
@@ -664,6 +665,7 @@ describeDb(
             held: [],
             postDelivery: false,
             locked: false,
+            staffEdit: true,
           }),
         ),
       );

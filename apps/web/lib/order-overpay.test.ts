@@ -98,6 +98,14 @@ describe("REG-B1595 C4: parseOrderEditBelowCredit (fixed copy and the link, neve
     const swap = below({ by: "product", next: { qty: 10, subtotal: 100 } });
     expect(parseOrderEditBelowCredit(swap)!.copy).toMatch(/can't change product:/);
   });
+  it("REG-B1626: a staff cut of a credited line says it can't be lowered, not a quantity floor", () => {
+    expect(parseOrderEditBelowCredit(below({ by: "lowered" }))!.copy).toBe(
+      "Acme Cola can't be lowered: the credit memo already covers part of it. Change it back, or void the credit memo first.",
+    );
+    expect(parseOrderEditBelowCredit(below({ by: "lowered", creditNoteId: null }))!.copy).toBe(
+      "Acme Cola can't be lowered: the return already covers part of it. Change it back, or cancel the return first.",
+    );
+  });
   // B1595 M2 (R-1781, T5): a unit or pack change on a cited line is refused, never converted
   it("a unit change says the unit cannot change, and links the credit note (or the invoice for a return)", () => {
     const cn = parseOrderEditBelowCredit(below({ by: "unit" }))!;

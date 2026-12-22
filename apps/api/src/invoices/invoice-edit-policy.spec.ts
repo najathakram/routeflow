@@ -593,7 +593,7 @@ describe("REG-B1536: the DRAFT branch refuses a cut below credit, never an incre
   it("a unit change on a credited line is a cut even when the qty and money rise, refused by unit", () => {
     const next = { l1: { qty: 20, subtotal: 200, unitChanged: true } };
     expect(cutsOf(stored, next)).toEqual(next);
-    expect(creditRefusalOf(credited, { money: true, lineChanges: next })).toEqual({
+    expect(creditRefusalOf(credited, { money: true, lineChanges: next }, true)).toEqual({
       lineId: "l1",
       by: "unit",
     });
@@ -602,6 +602,7 @@ describe("REG-B1536: the DRAFT branch refuses a cut below credit, never an incre
       creditRefusalOf(
         { creditByLine: {}, uncitedCredit: false },
         { money: true, lineChanges: { l2: { qty: 20, subtotal: 200, unitChanged: true } } },
+        true,
       ),
     ).toBeNull();
   });

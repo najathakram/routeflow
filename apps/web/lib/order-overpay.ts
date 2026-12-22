@@ -67,6 +67,13 @@ export function parseOrderEditBelowCredit(err: unknown): BelowCredit | null {
       copy: `${who}'s unit can't change: ${cn ? "the credit note" : "the return"} already covers it.`,
     };
   }
+  if (d.by === "lowered") {
+    // W-2579: a staff edit may not cut a credited line at all, so no floor figure is true
+    const who = str(d.productName) ?? "This item";
+    const memo = cn ? "the credit memo" : "the return";
+    const exit = `Change it back, or ${cn ? "void" : "cancel"} ${memo} first.`;
+    return { href, copy: `${who} can't be lowered: ${memo} already covers part of it. ${exit}` };
+  }
   const low =
     d.by === "money" && amount !== null
       ? `be billed below ${fmt(amount)}`

@@ -388,6 +388,7 @@ async function judgeTail(
     held: edit.preEdit ?? edit.heldItems,
     postDelivery: edit.postDeliveryEdit,
     locked: resync || staffEdit, // the overpay judge already holds the billing lock
+    staffEdit, // W-2579: a driver's or buyer's edit keeps the credited-quantity floor
   });
   return skip;
 }
@@ -413,7 +414,7 @@ const figure = (lines: ReadonlyArray<OrderLine>) => ({
 
 /**
  * B1595 (B1593 decision R2 + addendum): no order-door edit may cut an invoice line below what a live credit note or
- * return took from it (`creditRefusalOf`); increases pass (`cutsOf`). Judged under the billing lock, before any
+ * return took from it (`creditRefusalOf`; W-2579: a staff edit may not cut it at all); increases pass (`cutsOf`). Judged under the billing lock, before any
  * restatement. A projected invoice is judged on the re-sync's planned rows; an unprojected one only when a writer still
  * rewrites it after commit (a DRAFT, or before delivery the issued deposit mirror), on its own order line's cut.
  */
@@ -426,6 +427,7 @@ export async function assertNoCutBelowCredit(
     held: readonly OrderLine[];
     postDelivery: boolean;
     locked: boolean;
+    staffEdit: boolean;
   },
 ): Promise<void> {
   if (!at.locked) await withOrderBillingLock(tx, tenantId, orderId);
@@ -485,7 +487,7 @@ export async function assertNoCutBelowCredit(
       inv.id,
       items.map((s) => s.id),
     );
-    const hit = creditRefusalOf(credit, { money: true, lineChanges: cuts });
+    const hit = creditRefusalOf(credit, { money: true, lineChanges: cuts }, at.staffEdit);
     if (!hit) continue;
     const line = "lineId" in hit ? items.find((s) => s.id === hit.lineId) : undefined;
     const note: { creditNoteId: string } | null = line
@@ -496,7 +498,10 @@ export async function assertNoCutBelowCredit(
       : null; // none when only a return took from the line
     throw new ConflictException({
       code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
-      message: "This change cuts an invoice line below what a credit note or return already took.",
+      message:
+        "by" in hit && hit.by === "lowered"
+          ? "This change lowers an invoice line that a credit memo or return already covers."
+          : "This change cuts an invoice line below what a credit note or return already took.",
       invoiceId: inv.id,
       uncited: !line, // a credit note citing no line: no cut of this invoice passes
       ...(line && {
@@ -504,7 +509,7 @@ export async function assertNoCutBelowCredit(
         invoiceItemId: line.id,
         orderItemId: line.orderItemId ?? null,
         productName: line.description,
-        by: "by" in hit ? hit.by : null, // "qty" | "money" | "product": which floor refused
+        by: "by" in hit ? hit.by : null, // "qty" | "money" | "product" | "unit" | "lowered": which floor refused
         credited: credit.creditByLine?.[line.id],
         next: { qty: cuts[line.id].qty, subtotal: cuts[line.id].subtotal },
       }),
