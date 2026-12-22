@@ -45,11 +45,12 @@ if (needsHeavySlot(process.env)) {
   const code = await runInOwnSlot({
     waitBeforeSlot,
     withSlot: withHeavySlot,
-    runChild: async () => {
-      const r = await spawnAsync(process.execPath, [
-        fileURLToPath(import.meta.url),
-        ...process.argv.slice(2),
-      ]);
+    runChild: async (childEnv) => {
+      const r = await spawnAsync(
+        process.execPath,
+        [fileURLToPath(import.meta.url), ...process.argv.slice(2)],
+        { env: { ...process.env, ...childEnv } },
+      );
       return r.status ?? 1;
     },
   });

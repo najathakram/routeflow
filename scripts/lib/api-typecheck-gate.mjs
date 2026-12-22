@@ -21,7 +21,10 @@
 // queued, 2 pushes). Past the bound it FAILS loud with exit 75. A ratchet that takes its own slot first runs
 // waitBeforeSlot: holding nothing, it waits until no live process holds the step 1 lock (never taking it: a verify that
 // holds a slot could then wait on a lock whose holder waits for a slot), then for the RAM floor, both up to the max wait
-// (W-2633, 12-22: three of four slots held checks that only waited). Steps 1 and 2 in the slot then only catch a race.
+// (W-2633, 12-22: three of four slots held checks that only waited). Several waiters see the lock free at once, so the
+// child in that slot (marked RF_API_TYPECHECK_OWN_SLOT) tries the lock ONCE: busy means exit 77, the slot is given back
+// and the wait starts again outside, all under one max wait (R-4455). A check inside a slot it did not take for itself
+// (a verify) keeps the step 1 wait.
 import os from "node:os";
 import path from "node:path";
 import {
@@ -46,6 +49,8 @@ export const DEFAULT_MAX_WAIT_MIN = 180;
 export const DEFAULT_RAM_WAIT_MIN = 10;
 export const RAM_WAIT_ENV = "RF_API_TYPECHECK_RAM_WAIT_MIN";
 export const GATE_TIMEOUT_EXIT_CODE = 75;
+export const LOCK_BUSY_EXIT_CODE = 77; // own-slot child only: never the check's result, runInOwnSlot retries
+export const OWN_SLOT_ENV = "RF_API_TYPECHECK_OWN_SLOT";
 export const GATE_LABEL = Object.freeze({
   prefix: "api-typecheck",
   holder: "another API type check",
@@ -150,14 +155,16 @@ export async function waitBeforeSlot({
   floorInfo = () => freeFloor({ env }),
   pollMs = POLL_MS,
   waitLineMs = WAIT_LINE_MS,
+  start = now(),
 } = {}) {
   if (!needsGate(env)) return { ok: true };
   const { bytes: floor, source: floorSource } = floorInfo();
-  const start = now();
   const deadline = start + maxWaitMs(env);
   const lockPath = path.join(dir, LOCK_NAME);
   const waited = () => Math.round((now() - start) / 1000);
   let lastLine = -Infinity;
+  // `start` is the first call's: after a give-back the same max wait goes on.
+  if (now() >= deadline) return lockTimedOut(waited(), "the API type-check lock");
   // A dead holder or an earlier boot's is not waited for: the gate in the slot breaks that lock.
   for (let o; (o = readOwner(lockPath)) && pidAlive(o.pid, o.bootAt);) {
     if (now() >= deadline) return lockTimedOut(waited(), "the API type-check lock");
@@ -253,6 +260,13 @@ export async function enterApiTypecheckGate({
   const waited = () => Math.round((now() - start) / 1000);
 
   while (!tryLock(lockPath)) {
+    if (env[OWN_SLOT_ENV])
+      return {
+        ok: false,
+        code: LOCK_BUSY_EXIT_CODE,
+        reason:
+          "api-typecheck: another API type check took the lock first; giving the heavy slot back.",
+      };
     if (now() >= deadline) return lockTimedOut(waited(), "the API type-check lock");
     if (due()) {
       log(lockWaitLine(readOwner(lockPath), waited(), lockPath));
