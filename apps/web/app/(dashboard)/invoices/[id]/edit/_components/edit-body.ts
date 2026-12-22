@@ -1,0 +1,193 @@
+import { isNsfLine, normalizeBoxesPieces } from "@routeflow/pricing";
+import type { Invoice, UpdateInvoiceItem } from "@/lib/api/invoices";
+import type { StartedFrom } from "./EditLineAids";
+
+/**
+ * The edit form's line, and the body a save of the form sends. One builder, so the save and W-2604's Undo (the same
+ * body built from the invoice as the form opened on it) cannot drift apart.
+ */
+
+export interface LineItemState {
+  key: string;
+  /** Stored row id (SA-186). Sent back so the server matches THIS row, never by
+   *  position or product. Absent on lines added in this session. */
+  id?: string;
+  /** W-2583: the sale's line behind this row, which survives a save that rewrites the invoice's rows. */
+  orderItemId?: string | null;
+  /** W-2583: set on a sent sale's unit line; `qty` then counts this unit, never pieces. */
+  unitLabel?: string;
+  /** SA-184/189: a stored box line whose pack cannot be recovered (no snapshot,
+   *  split not derivable). Shown read-only until the operator sets the pack. */
+  locked?: boolean;
+  /** The stored figures of a locked line, re-sent verbatim so it stays untouched. */
+  storedBoxes?: number;
+  storedPieces?: number;
+  /** Operator-attested pack (integer >= 2) set by unlocking; sent as `unitsPerBox`. */
+  attestedPack?: number;
+  productId?: string;
+  description: string;
+  /** #2656: carried so the NSF fee line's tax rate can be locked at 0 (the server refuses > 0). */
+  systemKind?: string | null;
+  qty: number;
+  unitPrice: number;
+  taxRate: number;
+  discount: number;
+  /** Set when the product has box packaging (unitsPerBox > 1). `qty` stays in
+   *  total pieces; boxes/pieces are derived from it so boxed lines prorate. */
+  unitsPerBox?: number;
+  /** Per-line note (buyer-visible) — MUST round-trip: the update endpoint
+   *  delete-and-recreates items, so dropping this wipes order-carried notes. */
+  notes?: string;
+  /** BUY_N_GET_M snapshot carried from the order line: whole free selling units.
+   *  MUST round-trip for the same reason as `notes` — but this one is MONEY: drop
+   *  it and an agreed 12-boxes-2-free line re-prices from $350 to $420 on save. */
+  promoFreeUnits?: number;
+  /** Whole selling units the snapshot above was earned at, so a qty edit rescales
+   *  it instead of handing over free units the new quantity never earned. */
+  promoBaseUnits?: number;
+  /** H3b: the price this line was offered at (the stored price on load, the tier price on a pick). A
+   *  Reason field shows once the price moves off it; the server judges the move against the customer's
+   *  tier price (a special price needs the reason). */
+  offeredPrice?: number;
+  overrideReason?: string;
+  /** W-1870: set while the price is the customer's last price from a fresh pick; any price change clears it. */
+  startedFrom?: StartedFrom;
+}
+
+/** H3b: this product line's price has moved off the price it was offered at (half a cent, pricing's own band). */
+export const priceMoved = (it: LineItemState): boolean =>
+  !!it.productId &&
+  it.offeredPrice != null &&
+  Math.abs(Number(it.unitPrice) - it.offeredPrice) >= 0.005;
+
+/**
+ * Boxed split for a line, derived from its `qty` (total pieces) + `unitsPerBox`.
+ * Returns nulls for non-boxed lines so callers pass through to `unitPrice * qty`.
+ * Mirrors the invoice CREATE page + the server, which prorate a boxed line as
+ * `unitPrice * (boxes + pieces / unitsPerBox)` (unitPrice is the BOX price).
+ */
+export function lineSplit(it: { qty: number; unitsPerBox?: number }): {
+  boxes: number | null;
+  pieces: number | null;
+} {
+  const upb = Number(it.unitsPerBox ?? 0);
+  if (upb > 1) {
+    const s = normalizeBoxesPieces({ qty: it.qty, unitsPerBox: upb });
+    return { boxes: s.boxes, pieces: s.pieces };
+  }
+  return { boxes: null, pieces: null };
+}
+
+/**
+ * BUY_N_GET_M free units for this line, rescaled when the operator edits the qty.
+ * The snapshot was earned at `promoBaseUnits` whole selling units, so a shrunk line
+ * earns proportionally fewer and a grown one never earns MORE than was agreed
+ * (mirrors the order engine's `rescaleBogoFreeUnits` fallback). Capped at
+ * units − 1: the buyer always pays the N in every (N + M), so no line is all free.
+ */
+export function lineFreeUnits(it: LineItemState): number {
+  const stored = Math.max(0, Math.trunc(it.promoFreeUnits ?? 0));
+  if (stored <= 0) return 0;
+  const { boxes } = lineSplit(it);
+  const units = Math.trunc(Number(boxes != null ? boxes : it.qty) || 0);
+  if (units <= 0) return 0;
+  const base = Math.max(0, Math.trunc(it.promoBaseUnits ?? units));
+  const earned = base > 0 ? Math.floor((stored * units) / base) : stored;
+  return Math.min(stored, earned, units - 1);
+}
+
+/** The invoice's own details as the form holds them. */
+export type EditHeader = Record<
+  | "issueDate"
+  | "dueDate"
+  | "discount"
+  | "shippingFee"
+  | "notes"
+  | "terms"
+  | "paymentTermsLabel"
+  | "referenceNumber"
+  | "subject",
+  string
+>;
+
+export function editBody({
+  id,
+  expectedUpdatedAt,
+  header,
+  lines,
+  current,
+  saleEdit,
+  orderLines,
+}: {
+  id: string;
+  expectedUpdatedAt: string | undefined;
+  header: EditHeader;
+  lines: readonly LineItemState[];
+  /** The stored invoice this body is a change to. */
+  current: Pick<Invoice, "items" | "dueDate"> | undefined;
+  saleEdit: boolean;
+  orderLines: boolean;
+}) {
+  const { issueDate, dueDate, notes, terms, referenceNumber, subject, paymentTermsLabel } = header;
+  // W-2583: on a sent sale an emptied date is a change (null clears it, and its term); elsewhere it is left out.
+  const dueCleared = saleEdit && !dueDate && !!current?.dueDate;
+  return {
+    id,
+    expectedUpdatedAt,
+    issueDate: issueDate || undefined,
+    dueDate: dueCleared ? null : dueDate || undefined,
+    discount: parseFloat(header.discount) || 0,
+    shippingFee: parseFloat(header.shippingFee) || 0,
+    notes: notes.trim(), // B1579: "" clears (W-663), as mobile edit already does
+    terms: terms.trim(),
+    // Sent even when empty: "" is how this form CLEARS a stale label /
+    // reference / subject (the server maps it to null). Collapsing them to
+    // undefined would leave the old "Net 30" on an invoice whose due date the
+    // operator just hand-typed, and make a blanked PO number reappear.
+    paymentTermsLabel: dueCleared ? undefined : paymentTermsLabel,
+    referenceNumber: referenceNumber.trim(),
+    subject: subject.trim(),
+    items: lines.map((it): UpdateInvoiceItem => {
+      // Send the boxed split so the server prorates (unitPrice is the BOX price).
+      // Without boxes/pieces the server falls back to unitPrice*qty and over-charges.
+      const { boxes, pieces } = lineSplit(it);
+      // W-2583: a unit line sends its stored unit name and the count; the server takes no split or free units with it.
+      // On a sent sale the order engine works the free units out; a rescaled figure is refused.
+      const freeUnits = orderLines || it.unitLabel ? 0 : lineFreeUnits(it);
+      return {
+        ...(it.id ? { id: it.id } : {}),
+        productId: it.productId,
+        description: it.description,
+        qty: Number(it.qty),
+        ...(it.unitLabel ? { unitLabel: it.unitLabel } : {}),
+        unitPrice: Number(it.unitPrice),
+        // #2656: a fee line goes as 0; on a sent sale it goes back at its stored rate (a fee row must be unchanged).
+        taxRate: isNsfLine(it)
+          ? orderLines
+            ? Number(current?.items?.find((x) => x.id === it.id)?.taxRate ?? 0)
+            : 0
+          : it.taxRate != null
+            ? Number(it.taxRate)
+            : undefined,
+        discount:
+          it.discount != null && Number(it.discount) !== 0 ? Number(it.discount) : undefined,
+        ...(it.locked
+          ? { boxes: it.storedBoxes ?? 0, pieces: it.storedPieces ?? 0 }
+          : // Row 688: any boxed line posts its split, product or not; a bare qty re-bills qty × box price.
+            it.unitsPerBox && boxes != null
+            ? { boxes, pieces: pieces ?? 0 }
+            : {}),
+        // SA-189: only an operator-attested pack is ever sent.
+        ...(it.attestedPack ? { unitsPerBox: it.attestedPack } : {}),
+        // H3b: why the price moved off the customer's special price (the server decides if it needs one).
+        ...(priceMoved(it) && it.overrideReason?.trim()
+          ? { overrideReason: it.overrideReason.trim() }
+          : {}),
+        // Round-trip the BUY_N_GET_M snapshot — the server replaces every line.
+        ...(freeUnits > 0 ? { promoFreeUnits: freeUnits } : {}),
+        // Round-trip the per-line note — the server recreates all items on update.
+        ...(it.notes?.trim() ? { notes: it.notes.trim() } : {}),
+      };
+    }),
+  };
+}
