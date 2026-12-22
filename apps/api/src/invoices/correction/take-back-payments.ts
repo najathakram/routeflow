@@ -1,5 +1,5 @@
 import { ConflictException } from "@nestjs/common";
-import { ReturnStatus } from "@prisma/client";
+import { OrderStatus, ReturnStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { DEAD_RETURN_STATUSES } from "../../returns/return-statuses";
@@ -72,6 +72,9 @@ export async function assertSaleNotTakenBack(
   returnId: string,
   orderId: string,
 ): Promise<void> {
+  // A reopened sale is live again and refunds as usual. Every caller holds the order lock.
+  const order = await tx.order.findUnique({ where: { id: orderId }, select: { status: true } });
+  if (order?.status !== OrderStatus.CANCELLED) return;
   const rows: Array<{ id: string }> =
     (await tx.invoicePayment.findMany({
       where: { invoice: { orderId, status: "VOID" } },
@@ -92,7 +95,7 @@ export async function assertSaleNotTakenBack(
     throw new ConflictException({
       code: API_ERROR_CODES.RETURN_NOTHING_BILLED,
       message:
-        "The sale this return was recorded on was voided and its money is already customer credit. Cancel the return.",
+        "The sale this return was recorded on was voided and its money is already customer credit. Cancel the return, and record it on the other order if the goods are from another sale.",
     });
 }
 

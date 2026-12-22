@@ -5,6 +5,7 @@ import { OrdersService } from "./orders.service";
 import { InvoiceSaleEditor } from "../invoices/correction/invoice-line-to-order-edit";
 import { InvoiceSaleVoider } from "../invoices/correction/void-sale";
 import { InvoiceVoidSaleController } from "../invoices/correction/void-sale.controller";
+import { InvoiceIssueSaleController } from "./invoice-issue-sale.controller";
 import { ChangeRequestsService } from "./change-requests.service";
 import { OrdersController } from "./orders.controller";
 import { AuthModule } from "../auth/auth.module";
@@ -104,6 +105,7 @@ import { StorageModule } from "../storage/storage.module";
     CounterSaleController,
     CounterSaleVoidController,
     InvoiceVoidSaleController,
+    InvoiceIssueSaleController, // W-2627: issue a saved invoice-first draft
     CounterParkController,
     CounterDayCloseController,
     CounterDrawerController,

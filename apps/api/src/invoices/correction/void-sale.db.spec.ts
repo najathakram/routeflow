@@ -1160,6 +1160,80 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     expect((await credits(s)).map((c) => c.balance)).toEqual([100]);
   }, 150_000);
 
+  it("W-2588 r4 a taken-back sale reopened, delivered and paid again refunds a return as usual", async () => {
+    const s = await seed({ priceA: 10, paid: 100 });
+    const tenantId = s.tenantId;
+    await run(s, await takeBack(s, "KEPT"));
+    await h.tenantCtx.run(tenantId, () => h.orders.reopenOrder(s.order.id, s.principal));
+    await h.prisma.order.update({ where: { id: s.order.id }, data: { status: "DELIVERED" } });
+    await h.prisma.orderItem.updateMany({
+      where: { orderId: s.order.id },
+      data: { status: "DELIVERED" },
+    });
+    const invoice = await h.prisma.invoice.create({
+      data: {
+        tenantId,
+        customerId: s.customerId,
+        orderId: s.order.id,
+        invoiceNumber: `INV-W2588-${randomUUID().slice(0, 8)}`,
+        status: "PAID",
+        subtotal: 100,
+        total: 100,
+      },
+    });
+    const line = await h.prisma.invoiceItem.create({
+      data: {
+        tenantId,
+        invoiceId: invoice.id,
+        orderItemId: s.lineA.id,
+        productId: s.pA.id,
+        description: "again",
+        qty: 10,
+        unitPrice: 10,
+        subtotal: 100,
+      } as any,
+    });
+    await h.prisma.invoicePayment.create({
+      data: { tenantId, invoiceId: invoice.id, amount: 100, method: "CASH" },
+    });
+    const { id } = await h.prisma.return.create({
+      data: {
+        tenantId,
+        orderId: s.order.id,
+        customerId: s.customerId,
+        reason: "DAMAGED",
+        status: "RECEIVED",
+        kind: "INLINE",
+        refundMethod: "EXTERNAL_REFUND",
+        creditSubtotal: 20,
+        items: {
+          create: [
+            {
+              tenantId,
+              productId: s.pA.id,
+              qty: 2,
+              sourceOrderId: s.order.id,
+              sourceOrderItemId: s.lineA.id,
+              sourceInvoiceItemId: line.id,
+            },
+          ],
+        },
+      } as any,
+    });
+    const { inline } = await returnsServices();
+    const got = await refusalOf(
+      h.tenantCtx.run(tenantId, () =>
+        inline.refund(id, { tender: "CASH", expectedAmount: 20 } as any, s.principal),
+      ),
+    );
+    const row = await h.prisma.return.findUniqueOrThrow({ where: { id } });
+    expect({ got, paid: !!row.refundedAt, tender: row.refundTender }).toEqual({
+      got: "NO_REFUSAL",
+      paid: true,
+      tender: "CASH",
+    });
+  }, 150_000);
+
   const INLINE_MEMO =
     "This sale already has a credit memo for returned items. Open that credit memo and choose Undo, then void the sale.";
   /** A credit memo made with products: an INLINE return whose note carries no invoice (as `mintStandaloneInTx` stores it). */

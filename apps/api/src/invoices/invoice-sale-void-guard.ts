@@ -2,6 +2,7 @@ import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, OrderStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { confirmInvoiceLed } from "../orders/delivered-line-facts";
+import type * as TakeBack from "./correction/take-back-payments";
 import type * as VoidSale from "./correction/void-sale";
 import { externalPaidOn, voidRefusal } from "./invoice-send-guard";
 
@@ -28,6 +29,10 @@ export async function lockedVoidRefusal(
       // Loaded on use: void-sale imports InvoicesService, which imports this file through invoice-void-tx (a cycle).
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { voidSaleAccepts } = require("./correction/void-sale") as typeof VoidSale;
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const money = require("./correction/take-back-payments") as typeof TakeBack;
+      // Void sale is not offered after such a refund, so the plain void asks the same question itself.
+      await money.assertNoCashRefundOfSale(db, inv.orderId);
       // The database just said the switch is on; Void sale's test is told so, not left to its cached read.
       const on = { getEffectiveMode: async () => "on" };
       const sale = { id: inv.id, orderId: inv.orderId, status: locked.status };
