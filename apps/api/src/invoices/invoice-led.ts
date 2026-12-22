@@ -7,7 +7,7 @@
  * - Read by a closed caller list and by no stock writer (`invoice-led.census.spec.ts`): the switch decides what a line
  *   edit may do (`deliveredLineEditMode`); it never reaches `applyStockMovements`.
  * - The key is the registered mode-only row `invoice_edit_moves_stock` (billing/feature-registry.ts, off/on). Turning it on
- *   for a live business is the owner's yes, after IF-1S PRs 0-5 and PR 8 are on master.
+ *   for a live business is the owner's yes, per tenant (IF-1S PRs 0-5 and PR 8 are on master).
  */
 export const INVOICE_EDIT_MOVES_STOCK_KEY = "invoice_edit_moves_stock";
 

@@ -4,8 +4,8 @@
  * ("came back": one SALE row returns the pieces), a DELIVERED line with no delivered figure is refused, and DELIVERED joins
  * the correction lock class when the decider can answer CORRECT there (R-681).
  *
- * The switch (`invoice_edit_moves_stock`) is on through the orders service's own `featureConfig` read (no registry row: the
- * owner's v1 hold), per tenant; the "switch off" cases read "unset", which is what every live tenant reads today.
+ * The switch (`invoice_edit_moves_stock`) is on through the orders service's own `featureConfig` read (a registered mode-only
+ * row, off for every tenant until the owner turns it on), per tenant; the "switch off" cases read "unset", which is what every live tenant reads today.
  *
  * Every case ends with the per-order parity the ledger script cannot see: Σ the order's SALE rows (`ORDER:<orderId>`) per
  * product = -Σ pieces of max(qty, deliveredQty) over its lines, and the replayed request moves nothing.
@@ -731,7 +731,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
   /** The real hand-over of a store-pickup order: `PickupCompleteService` over the harness's real OrdersService (no payment: on account). */
   const pickupComplete = (s: Seeded) =>
     tenantCtx.run(s.tenantId, () =>
-      new (PickupCompleteService as any)(
+      new PickupCompleteService(
         orders,
         invoicesService,
         prisma,
@@ -747,6 +747,9 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     expect((await prisma.order.findUniqueOrThrow({ where: { id: s.order.id } })).status).toBe(
       "DELIVERED",
     );
+    expect((await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice!.id } })).status).toBe(
+      "SENT",
+    ); // the hand-over sends the draft
     expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(10); // wrong value: 0 (B1063)
     expect(await newRows(s)).toEqual([]); // the hand-over moves no stock; the create's -10 stays
     expect(await onHand(s.pA.id)).toBe(90);
@@ -763,13 +766,28 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     expect(await invoiceQtyOf(s, s.pA.id)).toBe(8);
     await expectParity(s);
     await expectReplayMovesNothing(s, kept); // the same edit twice moves stock once (here: not at all)
-    // came back, then restored: nets to zero
+    // came back (8 to 6): one +2 row, then raised back to 10 with the came-back mark: the pickup-only path (a stamped delivered figure, no
+    // DeliveryMutation row), so the stamp runs after the edit; the two rows net to zero
     const back = [{ id: s.lineA.id, qty: 6, correctDelivered: true }];
     await edit(s, back);
     expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual([2]);
     expect(await onHand(s.pA.id)).toBe(92);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(6);
     await expectParity(s);
     await expectReplayMovesNothing(s, back);
+    // an unmarked raise of a delivered line is refused like an unmarked cut, nothing written
+    await expect(edit(s, [{ id: s.lineA.id, qty: 10 }])).rejects.toEqual(
+      conflictCode("LINE_ALREADY_DELIVERED"),
+    );
+    expect((await newRows(s)).length).toBe(1);
+    const raise = [{ id: s.lineA.id, qty: 10, correctDelivered: true }];
+    await edit(s, raise);
+    expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual([2, -2]);
+    expect(await onHand(s.pA.id)).toBe(90);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(10);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(10);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, raise);
 
     // Legacy hand-over (before 2026-10-09): the same order with its delivered figure never stamped.
     const old = await seed({ pickup: true });
