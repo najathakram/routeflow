@@ -119,7 +119,8 @@ export async function draftInvoiceFirstSale(
  * `soldAt` = its issue date (invoices.service.ts:1227, writeSaleEntries) and the ledger is append-only (no function
  * re-dates a row), so moving only the invoice would leave its date and its ledger row on different days. Those drafts keep
  * the dates they were saved with, exactly as on master; which date a re-dated regulated invoice should file under is a
- * separate ruling (see the PR body). The ledger is read only when something would move.
+ * separate ruling (see the PR body). Nor a draft that was issued once and returned (W-2627): a person may have chosen its
+ * dates since. Both are read only when something would move.
  */
 async function restampDrafts(
   orders: OrdersService,
@@ -137,9 +138,17 @@ async function restampDrafts(
     where: { invoiceId: { in: patches.map((p) => p.id) }, entryType: "SALE" },
     select: { invoiceId: true },
   });
-  const regulated = new Set(held.map((r) => r.invoiceId));
+  const returned: Array<{ entityId: string }> = await db.auditLog.findMany({
+    where: {
+      entityType: "invoice",
+      entityId: { in: patches.map((p) => p.id) },
+      action: { in: ["invoice.reverted-to-draft", "invoice.reopened"] }, // written in the move's own tx
+    },
+    select: { entityId: true },
+  });
+  const kept = new Set([...held.map((r) => r.invoiceId), ...returned.map((r) => r.entityId)]);
   for (const { id, patch } of patches)
-    if (!regulated.has(id)) await orders.invoicesService.update(id, patch, user);
+    if (!kept.has(id)) await orders.invoicesService.update(id, patch, user);
 }
 
 /** Finalize the draft sale stored under `key`: promote (stock), deliver now, send. Returns the primary invoice. */

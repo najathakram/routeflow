@@ -72,7 +72,10 @@ function fake(
         order: { findFirst: jest.fn(async () => order) },
         invoice: { findMany: invoiceFindMany },
         regulatedSalesLedger: { findMany: ledgerFindMany },
-        auditLog: { count: jest.fn(async () => (opts.origin === "unmarked" ? 0 : 1)) },
+        auditLog: {
+          count: jest.fn(async () => (opts.origin === "unmarked" ? 0 : 1)),
+          findMany: jest.fn(async () => []),
+        },
       }),
     },
     createSale: jest.fn(async (dto: unknown, _user?: unknown, _sale?: unknown) => {

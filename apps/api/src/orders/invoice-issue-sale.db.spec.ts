@@ -330,33 +330,42 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     expect(next.invoice.invoiceNumber).toMatch(/0*1$/);
   }, 60_000);
 
-  it("issue, revert, issue on a later day: both dates stay, stock moved once", async () => {
-    const t = await seed();
-    const d = await t.draft();
-    await t.issue(d.invoice);
-    // the sale was delivered and issued three weeks ago, on Net 30
-    const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
-    await h.prisma.order.update({
-      where: { id: d.orderId },
-      data: { deliveredAt: new Date("2026-11-30T12:00:00.000Z") },
-    });
-    await h.prisma.invoice.update({
-      where: { id: d.invoice.id },
-      data: { issueDate: day("2026-11-30"), dueDate: day("2026-12-30") },
-    });
-    await t.inTenant(() => h.invoicesService.revertInvoiceToDraft(d.invoice.id, t.user));
+  it.each([
+    ["untouched", undefined, ["2026-11-30", "2026-12-30"]],
+    [
+      "corrected by a person",
+      { issueDate: "2026-11-20", dueDate: "2026-12-20" },
+      ["2026-11-20", "2026-12-20"],
+    ],
+  ])(
+    "issue, revert, issue later, dates %s: they stay, stock moved once",
+    async (_n, fix, want) => {
+      const t = await seed();
+      const d = await t.draft();
+      await t.issue(d.invoice);
+      // the sale was delivered and issued three weeks ago, on Net 30
+      const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+      await h.prisma.order.update({
+        where: { id: d.orderId },
+        data: { deliveredAt: new Date("2026-11-30T12:00:00.000Z") },
+      });
+      await h.prisma.invoice.update({
+        where: { id: d.invoice.id },
+        data: { issueDate: day("2026-11-30"), dueDate: day("2026-12-30") },
+      });
+      await t.inTenant(() => h.invoicesService.revertInvoiceToDraft(d.invoice.id, t.user));
+      if (fix) await t.inTenant(() => h.invoicesService.update(d.invoice.id, fix as never, t.user));
 
-    const issued = await t.issue(await t.invoiceNow(d.invoice.id));
+      const issued = await t.issue(await t.invoiceNow(d.invoice.id));
 
-    expect(issued.status).toBe("SENT");
-    const now = await t.invoiceNow(d.invoice.id);
-    expect([now.issueDate, now.dueDate].map((x) => x!.toISOString().slice(0, 10))).toEqual([
-      "2026-11-30",
-      "2026-12-30",
-    ]);
-    expect(await t.moves()).toHaveLength(1);
-    expect(await t.onHand()).toBe(95);
-  }, 60_000);
+      expect(["SENT", "OVERDUE"]).toContain(issued.status); // a due date in the past reads overdue
+      const now = await t.invoiceNow(d.invoice.id);
+      expect([now.issueDate, now.dueDate].map((x) => x!.toISOString().slice(0, 10))).toEqual(want);
+      expect(await t.moves()).toHaveLength(1);
+      expect(await t.onHand()).toBe(95);
+    },
+    60_000,
+  );
 
   const stale = { status: 409, response: { code: "ORDER_REVISION_STALE" } };
 
