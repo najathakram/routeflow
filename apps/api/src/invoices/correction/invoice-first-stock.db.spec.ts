@@ -1918,4 +1918,42 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     expect(resync).toHaveBeenCalledTimes(1);
     await expectUntouched(s);
   }, 90_000);
+
+  // W-2604: Undo is this pair of saves. Nothing may be left over, or the screen's button would promise what it can't do.
+  it.each([
+    ["a raise", 12, 10],
+    ["a lower that came back", 8, 10],
+  ])(
+    "W-2604 %s, then the save back to 10: stock, totals, status and order quantities equal the start",
+    async (_what, to, back) => {
+      const s = await seed({});
+      const state = async () => {
+        const inv = await invoiceOf(s.invoice.id);
+        const line = await lineOf(s.lineA.id);
+        return {
+          onHand: await onHand(s.pA.id),
+          total: Number(inv.total),
+          tax: Number(inv.taxAmount),
+          status: inv.status,
+          billed: await invoiceQtyOf(s, s.pA.id),
+          ordered: Number(line.qty),
+          delivered: Number(line.deliveredQty),
+        };
+      };
+      const start = await state();
+      for (const qty of [to, back]) {
+        // eslint-disable-next-line no-await-in-loop
+        await patch(s, {
+          items: await linesOf(s, { [s.pA.id]: { qty } }),
+          expectedUpdatedAt: await tokenOf(s.invoice.id),
+          ...(qty < (await state()).billed
+            ? { shippedLines: [{ orderItemId: s.lineA.id, answer: "CAME_BACK" }] }
+            : {}),
+        });
+      }
+      expect(await state()).toEqual(start);
+      await expectParity(s);
+    },
+    90_000,
+  );
 });
