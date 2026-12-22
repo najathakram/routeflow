@@ -4,6 +4,9 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { confirmInvoiceLed } from "../orders/delivered-line-facts";
 import { externalPaidOn, voidRefusal } from "./invoice-send-guard";
 
+/** A draft was never issued and a void one is already voided: both keep today's answer. */
+const NO_GOODS: InvoiceStatus[] = [InvoiceStatus.DRAFT, InvoiceStatus.VOID];
+
 /**
  * W-2620: `voidInvoice`'s refusals on the LOCKED row, before any write. An invoice-led business's delivered sale is voided
  * by Void sale, which asks what came back; the plain void would leave the goods off the shelf. Then the money refusal
@@ -14,7 +17,7 @@ export async function lockedVoidRefusal(
   inv: { orderId?: string | null; tenantId: string },
   locked: { status: InvoiceStatus; payments?: Parameters<typeof externalPaidOn>[0] },
 ): Promise<string | null> {
-  if (inv.orderId && locked.status !== "DRAFT" && locked.status !== "VOID") {
+  if (inv.orderId && !NO_GOODS.includes(locked.status)) {
     const order = await db.order.findUnique({
       where: { id: inv.orderId },
       select: { status: true },
