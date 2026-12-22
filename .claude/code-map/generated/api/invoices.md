@@ -16,6 +16,7 @@
 - `apps/api/src/invoices/correction/sale-header-edit.ts`: `refusedWords(inv, dto)`, `saleHeaderOf(inv, dto, actor)`, `storedFigures(db, id)`, `type SaleHeaderPrisma`, `saveSaleHeader(prisma, id, dto, header, opts)`
 - `apps/api/src/invoices/correction/sale-invoice-links.ts`: `interface SaleInvoiceLink`, `liveInvoicesOfSale(db, orderId)`, `saleHasSiblings(orderId)`
 - `apps/api/src/invoices/correction/sale-revision.ts`: `interface SaleRevisionInput`, `interface SaleHeader`, `interface SaleEditDryRunFigures`, `dryRunMoneyOf(db, invoiceId)`, `SaleEditDryRun`, `interface SaleRevision`, `type SaleRevisionAuditExtra`, `saleRowsByProduct(db, orderId)`, `stockLinesOf(before, after)`, `saleRevisionOf(input, stock, tenantId?)`, `interface SaleEditPort`
+- `apps/api/src/invoices/correction/saved-draft-lock.ts`: `underSaleLock(prisma, inv, dto, run)`
 - `apps/api/src/invoices/correction/sibling-group.ts`: `interface SaleInvoiceFacts`, `isEditableSaleGroup(live)`, `siblingTokens(live, editedInvoiceId)`, `assertEachSiblingKeepsALine(tx, orderId, live)`
 - `apps/api/src/invoices/correction/take-back-payments.ts`: `lockInlineReturnsOfSale(tx, orderId)`, `assertNoCashRefundOfSale(tx, orderId)`, `assertSaleNotTakenBack(tx, returnId, orderId)`, `assertNoReturnCreditMemoInTx(tx, orderId)`, `assertNotAlreadyReturnedInTx(tx, orderId, productIds)`, `takeBackPaymentsInTx(tx, ctx, invoiceId)`
 - `apps/api/src/invoices/correction/void-sale.controller.ts`: `InvoiceVoidSaleController{voidSale(id, dto, user, rawKey?)}`
