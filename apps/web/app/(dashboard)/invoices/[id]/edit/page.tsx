@@ -1122,8 +1122,8 @@ export default function EditInvoicePage() {
     toast({
       title: "Failed to update invoice",
       description:
-        mirrorRefusalWords(err, mirror) ??
         safeTextErrorCopy(err) ??
+        mirrorRefusalWords(err, mirror) ??
         (codedToastCopy(err) || "Please try again."),
       variant: "error",
     });
@@ -1203,8 +1203,8 @@ export default function EditInvoicePage() {
           toast({
             title: "Failed to update invoice",
             description:
-              mirrorRefusalWords(err, mirror) ??
               safeTextErrorCopy(err) ??
+              mirrorRefusalWords(err, mirror) ??
               (codedToastCopy(err) ||
                 (Array.isArray(message) ? message.join("; ") : message) ||
                 "Please try again."),
