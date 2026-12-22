@@ -554,7 +554,7 @@ export class OrdersController {
 
   /**
    * IF-1S.7 7b: finalize the draft sale saved under this Idempotency-Key (required): promote it (stock is taken there),
-   * deliver it now and send its invoice, resuming wherever a crash stopped. Billing may call it only while invoice-first is on.
+   * deliver it now and send its invoice, resuming wherever a crash stopped. Billing: invoice-first on, or their own draft.
    */
   @Post("sell/finalize")
   @RequirePermission("ORDERS", "FINANCE")
@@ -567,12 +567,13 @@ export class OrdersController {
     @Body() ack: RestrictionAckDto,
   ) {
     const key = requireIdempotencyKey(rawIdempotencyKey, "finalize a sale");
-    await assertInvoiceFirstSaleDoor(this.saleDoor(), user);
+    await assertInvoiceFirstSaleDoor(this.saleDoor(), user, key);
     return finalizeInvoiceFirstSale(this.ordersService, user, key, ack);
   }
 
   private saleDoor() {
-    return { permissions: this.permissions, featureConfig: this.ordersService.featureConfig };
+    const { featureConfig, prisma } = this.ordersService;
+    return { permissions: this.permissions, featureConfig, prisma };
   }
 
   /** #3168: mark several carrier orders shipped in one request (per-order outcomes, never all-or-nothing). */

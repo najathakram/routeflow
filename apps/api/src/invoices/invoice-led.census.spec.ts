@@ -15,7 +15,7 @@ const KEY_FILES = ["invoices/invoice-led.ts", "billing/feature-registry.ts"];
 const CALLERS = [
   "orders/delivered-line-facts.ts",
   "orders/invoice-first-sale-gate.ts", // IF-1S.7 7b: the FINANCE door asks the switch (no stock write here)
-  "orders/invoice-first-sale.ts", // IF-1S.7 7a: the draft / finalize of an invoice-led sale asks the switch (no stock write here)
+  "orders/invoice-first-sale.ts", // IF-1S.7 7a: a new invoice-first draft asks the switch, its finalize does not (W-1805); no stock write here
   "invoices/correction/invoice-line-to-order-edit.ts", // IF-1S PR 3: the sale translator answers null with the switch off
   "invoices/correction/testing/invoice-led-db-harness.ts", // IF-1S PR 3: test harness, its fake config answers the key
   "invoices/correction/void-sale.ts", // IF-1S.5: void sale is an invoice-led sale action (isSaleEdit), no stock write of its own
