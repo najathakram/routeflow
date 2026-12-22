@@ -684,6 +684,8 @@ export const API_ERROR_CODES = {
   FEATURE_KEY_UNKNOWN: "FEATURE_KEY_UNKNOWN",
   FEATURE_NOT_OVERRIDABLE: "FEATURE_NOT_OVERRIDABLE",
   FEATURE_MODE_REQUIRES: "FEATURE_MODE_REQUIRES",
+  // W-2545 R1: a new save of a choice whose registry row says it is not ready.
+  FEATURE_NOT_READY: "FEATURE_NOT_READY",
   FEATURE_REQUIRES_UNMET: "FEATURE_REQUIRES_UNMET",
   // W-1954 A1c: a free grant of a feature the plan lacks needs an end choice (a date, or null for no end).
   END_DATE_REQUIRED: "END_DATE_REQUIRED",
