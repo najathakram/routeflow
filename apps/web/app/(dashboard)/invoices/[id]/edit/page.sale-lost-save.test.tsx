@@ -4,6 +4,7 @@ import { MutationCache, QueryClient } from "@tanstack/react-query";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { handleMutationError } from "@/lib/mutation-error-toast";
 import { apiClient } from "@/lib/api-client";
+import { readCreditBack, rememberSavedCredit } from "@/lib/credit-back";
 import EditInvoicePage from "./page";
 
 /** W-2583: a lost save that did land says "Saved" alone: the app-wide error toast never shows first. */
@@ -138,6 +139,17 @@ it("a lost save that landed shows only Saved", async () => {
   await user.click(screen.getByRole("button", { name: /save changes/i }));
   await waitFor(() => expect(toast.mock.calls.map((c) => c[0].title)).toContain("Saved"));
   expect(toast.mock.calls.map((c) => c[0].title)).toEqual(["Saved"]);
+});
+
+it("a lost save that landed forgets an earlier give-back figure", async () => {
+  rememberSavedCredit("inv-1", "c1", [], {
+    invoicesRestated: [{ invoiceId: "inv-1", creditCreated: 30 }],
+  });
+  (apiClient.patch as jest.Mock).mockRejectedValue(new Error("Network Error"));
+  const user = await open("3")();
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
+  await waitFor(() => expect(toast.mock.calls.map((c) => c[0].title)).toContain("Saved"));
+  expect(readCreditBack("inv-1")).toBeNull();
 });
 
 const refusal = (status: number, data: Record<string, unknown>) => ({

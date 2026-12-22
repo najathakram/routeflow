@@ -30,7 +30,15 @@ import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
 import { DOOR_LINK } from "./_components/RefusalNotice";
 import { useStartCarry } from "./_components/useStartCarry";
-import { EditPriceAids, EditStockNote, useEditLineAids } from "./_components/EditLineAids";
+import { AdvanceIds } from "../_components/CreditBackButton";
+import { useMayRefundMoney } from "@/lib/api/refunds";
+import { rememberSavedCredit } from "@/lib/credit-back";
+import {
+  EditPriceAids,
+  EditStockNote,
+  useEditLineAids,
+  type StartedFrom,
+} from "./_components/EditLineAids";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
 import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
@@ -571,6 +579,9 @@ export default function EditInvoicePage() {
   // on a pending draft this page words a bare 400 itself; no answer keeps the app-wide toast
   const bare400 = (err: unknown) => pendingDraft && isBare400(err);
   const updateInvoice = useUpdateInvoice({ ownsLostSave: saleEdit, muted: bare400 });
+  // W-2603: the advance ids from before the save, read only for someone who may give money back.
+  const mayRefund = useMayRefundMoney();
+  const advanceIds = React.useRef<string[] | null>(null);
   // IF-2.13: an issued edit asks the server what changes (nothing written), shows it, then saves.
   // A sent sale's check that gets no answer is worded here: the app-wide "refresh and check" would lose the typing.
   const previewEdit = useInvoiceEditPreview(
@@ -1077,6 +1088,7 @@ export default function EditInvoicePage() {
 
   function saveDto(dto: any) {
     const issued = !!invoice && invoice.status !== "DRAFT";
+    const before = advanceIds.current;
     updateInvoice.mutate(
       rw.attach(
         consent && issued
@@ -1093,6 +1105,7 @@ export default function EditInvoicePage() {
       ),
       {
         onSuccess: (saved) => {
+          if (invoice) rememberSavedCredit(id, invoice.customerId, before, saved);
           // only a mirror's line save carries the order's revision
           const orderToo = dto.expectedOrderRevisionNumber !== undefined;
           const status = String(saved?.status ?? "");
@@ -1216,6 +1229,8 @@ export default function EditInvoicePage() {
       return noAnswer;
     }
     if (outcome.kind === "saved") {
+      // W-2603: this path skips onSuccess, so forget any earlier give-back figure here too.
+      rememberSavedCredit(id, fresh.customerId, null, undefined);
       toast({ title: "Saved", variant: "success" });
       leave.leaveWithoutAsking(() => router.push(`/invoices/${id}?saved=issued`));
       return true;
@@ -2089,6 +2104,9 @@ export default function EditInvoicePage() {
       />
       {rw.dialog}
       {leave.dialog}
+      {mayRefund && invoice?.customerId && (
+        <AdvanceIds key={invoice.customerId} customerId={invoice.customerId} into={advanceIds} />
+      )}
     </div>
   );
 }
