@@ -109,6 +109,7 @@ describe("W-2590 invoices lowered after payment", () => {
           customerName: "Acme a",
           day: "2026-03-10",
           reason: null,
+          fromPaid: false,
           totalBefore: 100,
           totalAfter: 80,
           lowered: 20,
@@ -146,6 +147,27 @@ describe("W-2590 invoices lowered after payment", () => {
   ])("a raise does not hide a later cut: raised to 150, paid, cut to %s", async (to, by) => {
     const got = await read(world("t1", [revised("a", 100, 150, 100), revised("a", 150, to, 150)]));
     expect([got.count, got.total, got.invoices[0].totalBefore]).toEqual([1, by, 150]);
+  });
+
+  it("says when the from figure is what had been paid, not a total the invoice had", async () => {
+    // 100.00 paid, raised to 150.00, 20.00 more paid, lowered to 110.00: the invoice never read 120.00.
+    const got = await read(world("t1", [revised("a", 100, 150, 100), revised("a", 150, 110, 120)]));
+    expect(got.invoices[0]).toMatchObject({
+      totalBefore: 120,
+      totalAfter: 110,
+      lowered: 10,
+      fromPaid: true,
+    });
+  });
+
+  it("names only who lowered it, not who raised it back", async () => {
+    const rows = [
+      revised("a", 100, 80, 100),
+      credit("adv1", "a"),
+      revised("a", 80, 100, 80, { userId: "u2" }),
+    ];
+    const got = await read(world("t1", rows, { refunds: [paidBackOf("adv1", "20.00")] }));
+    expect(got.invoices[0].by).toEqual([who("sam", "u1")]);
   });
 
   it("an unpaid typo raise that is put back is nothing", async () => {

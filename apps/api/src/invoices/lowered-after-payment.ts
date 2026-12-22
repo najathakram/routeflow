@@ -59,7 +59,9 @@ export async function readLoweredAfterPayment(
       const totalAfter = roundMoney(rows[rows.length - 1].meta.totalAfter);
       const cuts = rows.filter((r) => r.meta.totalAfter < r.meta.totalBefore);
       const lowered = Math.max(0, sum([totalBefore, -totalAfter]));
-      return { invoiceId, totalBefore, totalAfter, lowered, cuts };
+      // The invoice may never have read this: it is then only what had been paid.
+      const fromPaid = !rows.some((r) => roundMoney(r.meta.totalBefore) === totalBefore);
+      return { invoiceId, totalBefore, totalAfter, lowered, fromPaid, cuts };
     })
     .filter((i) => i.cuts.length);
   if (!touched.length) return none;

@@ -29,6 +29,7 @@ const one = {
       totalBefore: 100,
       totalAfter: 80,
       lowered: 20,
+      fromPaid: false,
       paidBack: 15,
       by: [{ byName: "sam", byUserId: "u1", bySupport: false }],
     },
@@ -63,7 +64,9 @@ describe("LoweredAfterPaymentLine", () => {
     mockGet.mockResolvedValue({ data: { count: 1, total: 0, invoices: [row] } });
     renderWithProviders(<LoweredAfterPaymentLine />);
     fireEvent.click(await screen.findByRole("button", { name: /in the last 7 days: 1/ }));
-    expect(screen.getByText(/Raised back to \$100\.00, by sam/)).toBeInTheDocument();
+    expect(
+      screen.getByText("Lowered, then raised back to $100.00. Lowered by sam"),
+    ).toBeInTheDocument();
     expect(screen.getByText("$20.00 paid back")).toBeInTheDocument();
     expect(screen.queryByText(/lower:/)).toBeNull();
     expect(screen.queryByText(/Reason:/)).toBeNull();
@@ -81,6 +84,28 @@ describe("LoweredAfterPaymentLine", () => {
     expect(
       screen.getByText(/by A removed user, System, kim · RouteFlow support/),
     ).toBeInTheDocument();
+  });
+
+  it("says 'below what was paid' when the invoice never had the from figure", async () => {
+    const row = {
+      ...one.invoices[0],
+      totalBefore: 120,
+      totalAfter: 110,
+      lowered: 10,
+      fromPaid: true,
+    };
+    mockGet.mockResolvedValue({ data: { count: 1, total: 10, invoices: [row] } });
+    renderWithProviders(<LoweredAfterPaymentLine />);
+    fireEvent.click(await screen.findByRole("button", { name: /in the last 7 days: 1/ }));
+    expect(screen.getByText("$10.00 below what was paid, now $110.00, by sam")).toBeInTheDocument();
+  });
+
+  it("goes away when the switch goes off after it loaded", async () => {
+    const { rerender } = renderWithProviders(<LoweredAfterPaymentLine />);
+    expect(await screen.findByRole("button", { name: LINE })).toBeInTheDocument();
+    led = false;
+    rerender(<LoweredAfterPaymentLine />);
+    expect(screen.queryByRole("button", { name: LINE })).toBeNull();
   });
 
   it("is absent at 0", async () => {

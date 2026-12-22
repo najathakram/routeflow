@@ -387,6 +387,8 @@ export interface LoweredAfterPayment {
     totalBefore: number;
     totalAfter: number;
     lowered: number;
+    /** True when `totalBefore` is what had been paid, a total the invoice never had. */
+    fromPaid: boolean;
     /** Paid back to the customer out of the credit these cuts made. */
     paidBack: number;
     reason: string | null;
