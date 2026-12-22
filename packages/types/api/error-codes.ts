@@ -23,6 +23,10 @@
 //                    `expectedRevisionNumber` is behind the order's latest revision (nothing written; reload).
 //   INVOICE_STALE — `body.code` of the 409 on PATCH /invoices/:id when the client's `expectedUpdatedAt`
 //                    is not the invoice's current updatedAt (another save landed; nothing written; reload).
+//   INVOICE_PRODUCT_LINE_NEEDS_SALE — `body.code` of the 400 from POST /invoices, PATCH /invoices/:id and duplicate when an
+//                    invoice-led business adds a product line to an invoice with no order (that form takes no stock; W-2587).
+//   INVOICE_SWITCH_UNREADABLE — `body.code` of the 503 on an order line save when the invoice switch cannot be read (W-2574);
+//                    nothing written, retry is safe.
 //   INVOICE_EDIT_REFUSED — `body.code` of the 409 on PATCH /invoices/:id when an issued invoice cannot be edited in
 //                    place (SA-1508); `body.reason` is an `InvoiceEditBlockReason`, `body.message` plain words. Nothing written.
 //   UPDATE_FROM_ORDER_NOT_ALLOWED — `body.code` of the 409 on POST /invoices/:id/update-from-order (B1659) when the draft
@@ -296,6 +300,8 @@ export const API_ERROR_CODES = {
   INVOICE_VOID_SALE_ANSWER_MISSING: "INVOICE_VOID_SALE_ANSWER_MISSING",
   // W-2588: the take-back void refuses a paid sale it cannot turn into credit; the server's sentence says why.
   INVOICE_VOID_SALE_TAKE_BACK_REFUSED: "INVOICE_VOID_SALE_TAKE_BACK_REFUSED",
+  INVOICE_PRODUCT_LINE_NEEDS_SALE: "INVOICE_PRODUCT_LINE_NEEDS_SALE",
+  INVOICE_SWITCH_UNREADABLE: "INVOICE_SWITCH_UNREADABLE",
   ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
   UPDATE_FROM_ORDER_NOT_ALLOWED: "UPDATE_FROM_ORDER_NOT_ALLOWED",
   UPDATE_FROM_ORDER_STALE: "UPDATE_FROM_ORDER_STALE",
