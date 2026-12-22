@@ -33,12 +33,7 @@ import { useStartCarry } from "./_components/useStartCarry";
 import { AdvanceIds } from "../_components/CreditBackButton";
 import { useMayRefundMoney } from "@/lib/api/refunds";
 import { rememberSavedCredit } from "@/lib/credit-back";
-import {
-  EditPriceAids,
-  EditStockNote,
-  useEditLineAids,
-  type StartedFrom,
-} from "./_components/EditLineAids";
+import { EditPriceAids, EditStockNote, useEditLineAids } from "./_components/EditLineAids";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { INVOICE_STALE_COPY } from "@/lib/invoice-stale";
 import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
