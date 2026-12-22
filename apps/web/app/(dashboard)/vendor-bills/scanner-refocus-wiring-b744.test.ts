@@ -24,9 +24,9 @@ describe("B744 — vendor-bills scanner re-arm wiring (REG-B744)", () => {
     expect(src.match(BARE_REARM) ?? []).toEqual([]);
   });
 
-  it("routes both scan-handler re-arms (not-found and after-add) through the helper at 50 ms", () => {
+  it("routes every scan re-arm (not-found, after-add, picker cancel) through the helper at 50 ms", () => {
     expect(src.match(/scheduleScannerRefocus\(\s*scanInputRef\s*,\s*50\s*\)/g) ?? []).toHaveLength(
-      2,
+      3,
     );
   });
 });

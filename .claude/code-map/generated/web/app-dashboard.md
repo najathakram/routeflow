@@ -653,6 +653,7 @@
 - `apps/web/app/(dashboard)/vendor-bills/_components/DuplicateBillBanner.tsx`: `DuplicateBillBanner({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/ProductCombobox.tsx`: `interface ProductOption`, `interface ProductComboboxValue`, `ProductCombobox({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/SupplierBillsFilter.tsx`: `useSupplierFilter()`, `useSupplierBills(params)`, `SupplierFilterSelect()`, `SupplierFilterChip({…})`, `SupplierNameLink({…})`
+- `apps/web/app/(dashboard)/vendor-bills/_components/bill-scan.ts`: `resolveBillScan(code)`
 - `apps/web/app/(dashboard)/vendor-bills/bill-due.ts`: `isOverdue(bill, today)`, `billBalance(bill)`, `dueThisWeek(bill, today)`
 - `apps/web/app/(dashboard)/vendor-bills/page.tsx`: `ExpensesPage()`
 - `apps/web/app/(dashboard)/vendor-bills/po-ledger-total.ts`: `type POLedgerItem`, `interface PORow`, `poTotal(po)`
