@@ -181,7 +181,7 @@ describe("runRecurringSale reads the switch strictly from the database", () => {
     const deps = { prisma: prisma as any, featureConfig, logger: { warn: jest.fn() } as any };
     for (const row of [null, { mode: "off" }]) {
       prisma.tenantFeatureConfig.findUnique.mockResolvedValue(row);
-      await expect(runRecurringSale(deps, monthly(), new Date(0))).resolves.toBeNull();
+      await expect(runRecurringSale(deps, template([line(1)]), new Date(0))).resolves.toBeNull();
     }
     prisma.tenantFeatureConfig.findUnique.mockResolvedValue({ mode: "on" });
     await expect(runRecurringSale(deps, template([line(1)]), new Date(0))).rejects.toThrow(
