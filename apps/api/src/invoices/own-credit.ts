@@ -89,7 +89,7 @@ export async function useOwnCreditInTx(
         { type: "Invoice", id: invoiceId },
         { type: "InvoicePayment", id: row.id },
       ],
-      reason: `${roundMoney(amount).toFixed(2)} of this invoice's credit was used`,
+      reason: `$${roundMoney(amount).toFixed(2)} of this invoice's credit was used`,
     });
     left = roundMoney(left - amount);
   }

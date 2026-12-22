@@ -794,7 +794,7 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
         );
         expect(history.entries.map((e) => [e.action, e.reason])).toContainEqual([
           "customer-credit.applied",
-          "40.00 of this invoice's credit was used",
+          "$40.00 of this invoice's credit was used",
         ]);
       }, 60_000);
 
