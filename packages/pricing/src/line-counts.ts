@@ -141,13 +141,16 @@ export function summarizeLineCounts(lines: ReadonlyArray<CountableLine>): LineCo
 }
 
 /**
- * A line with no split and no unit name of a product sold in packs (as sold, or now) whose unit is not
- * "box": its qty may count boxes (Edit order before W-2776) or pieces, so no total may claim either.
+ * A line with no split and no unit name of a product sold in packs (as sold, or now): its qty may count
+ * boxes (Edit order before W-2776) or pieces, so no total may claim either. The unit "box" settles it
+ * only when the line was packed: the product's word may have changed since.
  */
 function isUnclearLine(li: CountableLine): boolean {
+  if (!(num(li.qty) > 0)) return false;
   const bare = li.boxes == null && li.pieces == null && !(li.unitLabel ?? "").trim();
-  const boxed = num(li.unitsPerBox) > 1 || num(li.product?.unitsPerBox) > 1;
-  return bare && boxed && wordOf(li.unit ?? li.product?.unit) !== BOX;
+  const packed = num(li.unitsPerBox) > 1;
+  const boxed = packed || num(li.product?.unitsPerBox) > 1;
+  return bare && boxed && !(packed && wordOf(li.unit ?? li.product?.unit) === BOX);
 }
 
 /** W-2776: the ORDER's reading of an unclear line, the same as its own row's: the qty counts boxes. */
@@ -273,7 +276,11 @@ export function summarizeByFamily<L extends CountableLine>(
     const named = (li.unitLabel ?? "").trim();
     const size = li.unitsPerBox ?? li.unitFactor;
     if (named && wordOf(named) === PIECE && (size == null || num(size) !== 1)) return [];
-    if (!summarizeLineCounts([li]).lines) continue; // a system line, or nothing to count
+    if (!summarizeLineCounts([li]).byUnit.length) {
+      // a system line or an emptied row; a quantity nothing counted would make the total short
+      if (num(li.qty) > 0 && !String(li.systemKind ?? "").trim()) return [];
+      continue;
+    }
     if (isUnclearLine(li)) return []; // a missing total beats a wrong one
     const fam = familyOf(li);
     if (fam === undefined) return [];

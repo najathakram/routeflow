@@ -526,3 +526,25 @@ describe("a bare line of a boxed product (W-2776)", () => {
       expect(boxesIfUnclear(li)).toBe(li);
   });
 });
+
+// W-2776 / W-2719: the joint unclear-line rule.
+describe("the unclear-line rule: quantity, the word box, an uncounted quantity (W-2776)", () => {
+  const split = { qty: 10, boxes: 1, pieces: 0, unitsPerBox: 10, unit: "each" };
+
+  it("a bare line of quantity 0 does not hide the others' units", () => {
+    expect(formatInvoiceLineCounts([split, { qty: 0, unitsPerBox: 10, unit: "each" }])).toBe(
+      "1 line · 1 box",
+    );
+  });
+  it('the unit "box" with no saved pack is unclear', () => {
+    const relabelled = { qty: 2, product: { unit: "Box", unitsPerBox: 10 } };
+    expect(formatInvoiceLineCounts([split, relabelled])).toBe("2 lines");
+  });
+  it("a quantity nothing counted empties the family rows", () => {
+    const loose = { qty: 2, unit: "each" };
+    const uncounted = { qty: 25, unitsPerBox: 12, unitLabel: "Case" };
+    expect(
+      summarizeByFamily([loose, loose, uncounted], () => ({ key: "f", name: "Acme" })),
+    ).toEqual([]);
+  });
+});
