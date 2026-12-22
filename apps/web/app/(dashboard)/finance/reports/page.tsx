@@ -1705,6 +1705,10 @@ function ExpensesByCustomerReport({ from, to }: { from?: string; to?: string }) 
   );
 }
 
+// W-2565: how cost of goods reads now
+const RETURNED_COST_NOTE =
+  "Since 22 December 2026, goods that came back on a credit memo and went on the shelf no longer count as cost. Past months changed too.";
+
 function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = useProfitAndLoss(from, to);
   void isFetching;
@@ -1715,6 +1719,7 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
     revenue: number;
     cogs: number;
     landedCostTrueUp?: number;
+    returnedCost?: number;
     grossProfit: number;
     operatingExpenses: number;
     badDebtExpense?: number;
@@ -1783,6 +1788,16 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
                 </td>
               </tr>
             ) : null}
+            {d.returnedCost ? (
+              <tr>
+                <td className="px-4 py-2 pl-12 text-xs text-navy/60">
+                  Goods back on the shelf, from credit memos
+                </td>
+                <td className="px-4 py-2 text-right text-xs text-navy/60">
+                  of which {fmt(-d.returnedCost)}
+                </td>
+              </tr>
+            ) : null}
             <tr className="bg-surface-raised/50">
               <td className="px-4 py-2.5 font-semibold text-navy">Gross Profit</td>
               <td className="px-4 py-2.5 text-right font-semibold text-navy">
@@ -1824,6 +1839,7 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
             </tr>
           </tbody>
         </table>
+        <p className="px-4 py-3 text-xs text-navy/70">{RETURNED_COST_NOTE}</p>
       </div>
     </div>
   );

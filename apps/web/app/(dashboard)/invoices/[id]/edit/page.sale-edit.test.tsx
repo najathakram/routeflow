@@ -165,9 +165,7 @@ describe("W-2583 sent sale edit", () => {
     renderWithProviders(<EditInvoicePage />);
     await userEvent.setup().click(screen.getByRole("button", { name: "Remove line" }));
     expect(
-      screen.getByText(
-        "Everything came back? Give a credit memo instead. Profit will still count the cost of these goods.",
-      ),
+      screen.getByText("Everything came back? Give a credit memo instead."),
     ).toBeInTheDocument();
     expect(screen.queryByText("Add at least one line item.")).toBeNull();
   });

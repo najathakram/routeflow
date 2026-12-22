@@ -25,7 +25,7 @@ const ask = (p: unknown, shown = 55, exemptButTaxed = false) =>
 // A new credit or memo figure on the answer fails the web type check until it is listed here.
 type MoneyMove = Exclude<
   Extract<keyof SaleEditAnswerPreview, `credit${string}` | `memo${string}`>,
-  "creditNoteId"
+  "creditNoteId" | "creditedTotal" // a refusal's figure: no money moves
 >;
 const moneyMoves: Record<MoneyMove, true> = {
   creditCreated: true,

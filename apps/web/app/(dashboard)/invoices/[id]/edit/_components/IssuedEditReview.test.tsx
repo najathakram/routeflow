@@ -494,14 +494,13 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
     expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
   });
   const held = (heldBy: string) => ({ wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy });
-  const PROFIT = "Profit will still count the cost of these goods.";
   const WALK_IN =
     "On the invoice, open View receipt and void the payment. Record what you kept, then make this change. If that day's till is closed, the payment can't be voided.";
   const sentence = () => screen.getByRole("alert").querySelector("p")!.textContent;
   it.each([
     [
       "PAYMENT_ON_RUN_OR_TILL",
-      `This money is on a till or a driver's run, so it can't become credit here. Give a credit memo instead. ${PROFIT}`,
+      `This money is on a till or a driver's run, so it can't become credit here. Give a credit memo instead.`,
     ],
     ["WALK_IN", WALK_IN],
     ["CREDIT_ON_ORDER", "This sale already has credit on it."],
@@ -720,10 +719,10 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
       "This money is on a till or a driver's run",
     );
   });
-  it("the last line of a paid sale offers the credit memo and names the cost", async () => {
+  it("the last line of a paid sale offers the credit memo", async () => {
     hold({ wouldRefuse: "ORDER_EDIT_EMPTIES_INVOICE" });
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "This is the invoice's last line. Give a credit memo instead. Profit will still count the cost of these goods.",
+      "This is the invoice's last line. Give a credit memo instead.",
     );
     await userEvent.setup().click(screen.getByRole("button", { name: "Give credit memo" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
