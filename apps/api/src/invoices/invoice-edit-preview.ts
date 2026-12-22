@@ -81,8 +81,8 @@ export async function previewInvoiceEdit(
   actor: { sub?: string; role?: string | null; tenantId?: string | null } | undefined,
 ): Promise<InvoiceEditPreview> {
   const items = dto.items;
-  if (!items?.length)
-    throw new BadRequestException("Send the invoice's lines to see what the edit changes.");
+  const noLines = "Send the invoice's lines to see what the edit changes.";
+  if (!items) throw new BadRequestException(noLines);
   // The save's refusals, from the save's own checks and in its order: the preview is a dry run of the save, so the same
   // body gets the same answer (only the save's below-paid 409 becomes the credit-note route, by design).
   assertFiniteInvoiceInput(dto); // N4
@@ -95,6 +95,7 @@ export async function previewInvoiceEdit(
   // IF-1S.4 PR 4a: an invoice-led sale edit is priced by the order engine's own dry run (rolled back), never planned here.
   // Asked first, as the save does (W-2580): the sale edit asks who may edit itself and takes a line by its own unit.
   const sale = invoice.orderId ? await deps.saleEditor?.preview(invoice, dto, actor) : null;
+  if (!sale && !items.length) throw new BadRequestException(noLines); // a sale answers its last line taken off itself
   if (!sale) assertNoUnitLineOnIssuedEdit(items, invoice); // units_v1 (VU-4a, D3)
   // IF-2c: the preview states edit consequences (the filed period, the ledger resync, credit and stock), so it answers
   // only a caller the save would let edit this issued invoice, asked once before any line, payment or catalog read. The
