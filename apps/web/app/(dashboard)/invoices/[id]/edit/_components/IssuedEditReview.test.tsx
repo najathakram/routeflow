@@ -408,10 +408,10 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
 });
 
 describe("IssuedEditReview credit and holds (W-2582)", () => {
-  const credit = () =>
+  const credit = (moved: Record<string, number> = { creditCreated: 20 }) =>
     renderWithProviders(
       <IssuedEditReview
-        preview={salePreview(saleEdit({}, { creditCreated: 20 }))}
+        preview={salePreview(saleEdit({}, moved))}
         body={BODY}
         saving={false}
         onSave={jest.fn()}
@@ -427,6 +427,19 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
       "After you save, find it on acme's Billing tab to hand it back or use it.",
     );
     expect(within(box).queryByRole("link")).toBeNull();
+    expect(screen.queryByTestId("credit-returned")).toBeNull();
+  });
+  it.each([
+    ["beside new credit", { creditReturned: 40, creditCreated: 20 }],
+    ["alone", { creditReturned: 40 }],
+  ])("W-2591: applied credit that goes back is said, %s", (_name, moved) => {
+    credit(moved);
+    expect(screen.getByTestId("credit-returned")).toHaveTextContent(
+      "40.00 of applied credit goes back to acme",
+    );
+    expect(screen.queryAllByTestId("credit-created")).toHaveLength(
+      "creditCreated" in moved ? 1 : 0,
+    );
   });
 
   const hold = (extra: Record<string, unknown>, memo: any = MEMO) =>
