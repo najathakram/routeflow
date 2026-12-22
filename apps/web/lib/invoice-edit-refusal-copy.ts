@@ -99,7 +99,6 @@ export interface ReviewRefusal {
 }
 
 const PROFIT = "Profit will still count the cost of these goods.";
-const MONEY_WEEK_ONE = `This is more than one payment can cover. Give a credit memo instead. ${PROFIT}`;
 const LAST_LINE_PAID = `This is the invoice's last line. Give a credit memo instead. ${PROFIT}`;
 
 /** One entry per hold: a new `ExcessHold` breaks the build here. Where it says nothing of its own, the shared sentence. */

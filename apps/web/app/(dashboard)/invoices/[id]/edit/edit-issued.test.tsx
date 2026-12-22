@@ -195,12 +195,10 @@ describe("IF-2.13 editing an issued invoice", () => {
     await review();
     const save = screen.getByRole("button", { name: /save changes/i });
     await userEvent.setup().click(save);
-    expect(toast.mock.calls[0][0].description).toBe(
-      "Saved. The invoice is now paid. $70.00 is now customer credit.",
-    );
+    expect(toast.mock.calls[0][0].description).toBe("Saved. $70.00 is now customer credit.");
     updateMutate.mockImplementation((_d, o) => o.onSuccess(saved({})));
     await userEvent.setup().click(save);
-    expect(toast.mock.calls[1][0].description).toBe("Saved. The invoice is now paid.");
+    expect(toast.mock.calls[1][0].description).toBe("Saved.");
   });
 
   it("cut below what was paid: no save, back to editing", async () => {

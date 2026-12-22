@@ -709,7 +709,7 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
   it("the last line of a paid sale offers the credit memo and names the cost", async () => {
     hold({ wouldRefuse: "ORDER_EDIT_EMPTIES_INVOICE" });
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "This is more than one payment can cover. Give a credit memo instead. Profit will still count the cost of these goods.",
+      "This is the invoice's last line. Give a credit memo instead. Profit will still count the cost of these goods.",
     );
     await userEvent.setup().click(screen.getByRole("button", { name: "Give credit memo" }));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
