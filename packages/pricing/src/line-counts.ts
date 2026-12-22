@@ -1,3 +1,4 @@
+import { legacyLinePieces } from "./legacy-line-pieces";
 import { unitLineCount } from "./unit-line-count";
 import { INVARIANT_UNIT_WORDS, plural, unitWords } from "./unit-words";
 
@@ -22,7 +23,7 @@ export interface CountableLine {
   baseLabel?: string | null;
   /** The selling unit of an unboxed line ("each", "bottle", "kg"). */
   unit?: string | null;
-  product?: { unit?: string | null } | null;
+  product?: { unit?: string | null; unitsPerBox?: unknown } | null;
   /** A system-written line (the NSF bounce fee): never goods, never counted. */
   systemKind?: string | null;
 }
@@ -201,4 +202,88 @@ export function formatInvoiceLineCounts(items: ReadonlyArray<CountableLine>): st
       ),
     ),
   );
+}
+
+/** W-2719: the product family a line counts under. */
+export interface LineFamily {
+  key: string;
+  name: string;
+}
+
+export interface FamilyRow extends LineFamily {
+  lines: number;
+  /** "25 pcs" when every line is surely in pieces, else today's unit words ("3 cases", "2.5 kg"). */
+  headline: string;
+  /** The boxes and loose pieces under a total; null when they say nothing more. */
+  detail: string | null;
+}
+
+/** The STORED qty, only when it is surely a piece count; else null. */
+function surePieces(li: CountableLine): number | null {
+  if ((li.unitLabel ?? "").trim()) return null;
+  const split = li.boxes != null || li.pieces != null;
+  const word = split ? li.baseLabel : (li.unit ?? li.product?.unit);
+  if (wordOf(word) !== PIECE) return null;
+  const read = legacyLinePieces(
+    {
+      qty: Number(li.qty),
+      boxes: split ? num(li.boxes) : null,
+      pieces: split ? num(li.pieces) : null,
+    },
+    null,
+    // omitted when the pack size was not read: never a guess
+    { productPackNow: li.product?.unitsPerBox as number | null | undefined },
+  );
+  return "pieces" in read ? read.pieces : null;
+}
+
+/**
+ * W-2719: one row per product family, in first-seen order; lines with no product go in one last row,
+ * "Other lines", so the rows add up to the line count. `familyOf`: null = no product, undefined = a
+ * product whose family isn't known, which empties the answer (a short total is worse than none).
+ * Empty too unless some family has two or more counted lines.
+ */
+export function summarizeByFamily<L extends CountableLine>(
+  lines: ReadonlyArray<L>,
+  familyOf: (line: L) => LineFamily | null | undefined,
+): FamilyRow[] {
+  const groups = new Map<string, { name: string; lines: L[] }>();
+  const loose: L[] = [];
+  for (const li of lines) {
+    if (!summarizeLineCounts([li]).lines) continue; // a system line, or nothing to count
+    const fam = familyOf(li);
+    if (fam === undefined) return [];
+    if (fam === null) loose.push(li);
+    else {
+      const g = groups.get(fam.key);
+      if (g) g.lines.push(li);
+      else groups.set(fam.key, { name: fam.name, lines: [li] });
+    }
+  }
+  if (![...groups.values()].some((g) => g.lines.length > 1)) return [];
+  const rows = [...groups].map(([key, g]): FamilyRow => {
+    const counts = summarizeLineCounts(g.lines);
+    const words = formatUnitCounts(counts);
+    const each = g.lines.map(surePieces);
+    const total = each.every((n) => n != null)
+      ? each.reduce<number>((s, n) => s + (n as number), 0)
+      : null;
+    const headline =
+      total == null
+        ? words
+        : formatUnitCounts({ ...counts, byUnit: [{ word: PIECE, count: total }] });
+    const detail = headline === words ? null : words;
+    return { key, name: g.name, lines: counts.lines, headline, detail };
+  });
+  if (loose.length) {
+    const counts = summarizeLineCounts(loose);
+    rows.push({
+      key: "",
+      name: "Other lines",
+      lines: counts.lines,
+      headline: formatUnitCounts(counts),
+      detail: null,
+    });
+  }
+  return rows;
 }
