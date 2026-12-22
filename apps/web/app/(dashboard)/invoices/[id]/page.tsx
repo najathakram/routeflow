@@ -27,7 +27,6 @@ import {
   SlidersHorizontal,
   Paperclip,
   X,
-  Clock,
   Wallet,
 } from "lucide-react";
 import { Button, Card, Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
@@ -167,6 +166,7 @@ import { PendingMirrorNote } from "./_components/PendingMirrorNote";
 import { VoidPaymentModal } from "./VoidPaymentModal";
 import { useVoidSaleMenu } from "./VoidSaleDialog";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
+import { DraftPaymentBadge } from "./DraftPaymentBadge";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { voidReasonRequiredCopy } from "@/lib/void-reason-required";
@@ -266,25 +266,6 @@ function CheckStatusBadge({ status }: { status: CheckStatus }) {
       {status === "BOUNCED" && <XCircle className="h-3 w-3" />}
       {status === "CLEARED" && <CheckCircle2 className="h-3 w-3" />}
       {meta.label}
-    </span>
-  );
-}
-
-/**
- * F03/R2 (REG-B11) — a payment recorded with `status: "DRAFT"` has NOT been
- * confirmed and is excluded from every CONFIRMED_PAYMENT sum on the server
- * (balanceDue, dashboards, PDF, email — invoices.service.ts's payment
- * predicate). Money still owed can otherwise look paid here, so the row must
- * say so instead of rendering identically to a confirmed payment.
- */
-function DraftPaymentBadge() {
-  return (
-    <span
-      className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-700"
-      title="Not yet confirmed — this amount is not counted toward the balance due"
-    >
-      <Clock className="h-3 w-3" />
-      Draft — unconfirmed
     </span>
   );
 }
