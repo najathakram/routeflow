@@ -420,8 +420,9 @@ export async function translateInvoiceEdit(
   const { header, lineEdit, mirror } = reads;
   if (!lineEdit) {
     const { expectedUpdatedAt } = dto;
+    const { invoices: invoicesService } = deps;
     if (header && mirror)
-      await deps.invoices.update(inv.id, headerOnlyPart(dto), actor); // W-2537 PR-B1: the draft's own details save
+      await invoicesService.update(inv.id, headerOnlyPart(dto), actor); // W-2537 PR-B1: the draft's own details save
     else if (header) await saveSaleHeader(deps.prisma, inv.id, dto, header, { expectedUpdatedAt });
     return deps.invoices.findOne(inv.id, actor); // nothing changed: nothing written, the invoice as it is
   }
