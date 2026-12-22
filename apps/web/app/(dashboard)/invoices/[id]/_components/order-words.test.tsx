@@ -227,6 +227,7 @@ describe("invoice page: order words for an invoice-first business", () => {
     expect(within(sheet).queryByRole("button", { name: "Reopen invoice" }) !== null).toBe(shown);
     // the sentence never says to reopen when nothing here can
     expect(/reopen the invoice/.test(sheet.textContent ?? "")).toBe(shown);
+    expect(/Use Void sale, then make a new invoice/.test(sheet.textContent ?? "")).toBe(!shown);
     fireEvent.keyDown(sheet, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await openMenu();
