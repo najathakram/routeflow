@@ -141,7 +141,7 @@ import {
 import { startedView, useInvoiceLineStart } from "../_components/invoice-line-start";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { getTenantCookie } from "@/lib/tenant-cookie";
-import { codedToastCopy } from "@/lib/generic-toast-copy";
+import { LONG_TOAST_MS, codedToastCopy } from "@/lib/generic-toast-copy";
 import { useInvoiceFirstBusiness, useInvoiceLedSwitch } from "@/lib/invoice-first-business";
 import { DeliveryQuestion } from "./_components/DeliveryQuestion";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
@@ -217,7 +217,8 @@ function lineTotal(item: LineItemState): number {
 
 /** W-2585: said when product lines cannot stay on a fee or correction. */
 const PRODUCTS_ON_FEE_COPY =
-  "Lines with products go on an invoice. Remove them to make a fee or correction. Line discounts don't carry over.";
+  "Products go on an invoice, so we moved your lines to New invoice. Line discounts, the deposit and tax choices didn't carry over. Check the total.";
+const FEE_DRAFT_KEPT_COPY = "The fee you previewed is still saved as a draft invoice.";
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
@@ -1574,9 +1575,12 @@ export default function NewInvoicePage() {
 
   // W-1755: a sale line has no discount or per-line tax, so choosing New sale clears whatever an earlier
   // "Fee or correction" pass left on the lines; hidden state can never reach a sale request.
-  function pickBasis(next: InvoiceBasis) {
-    if (next === "newSale")
+  function pickBasis(next: InvoiceBasis, movedCopy?: string) {
+    if (next === "newSale") {
       setItems((prev) => prev.map((it) => ({ ...it, discount: 0, taxable: true })));
+      const said = [movedCopy, currentDraftId && FEE_DRAFT_KEPT_COPY].filter(Boolean).join(" ");
+      if (said) toast({ title: said, variant: "info", duration: LONG_TOAST_MS });
+    }
     setBasis(next);
     focusSkipTargetNextFrame(); // F01: the customer search, never BODY
   }
@@ -1586,8 +1590,7 @@ export default function NewInvoicePage() {
   const productsOnFee = ledOn && basis === "standalone" && items.some((i) => i.productId);
   React.useEffect(() => {
     if (!productsOnFee) return;
-    pickBasis("newSale");
-    toast({ title: PRODUCTS_ON_FEE_COPY, variant: "info" });
+    pickBasis("newSale", PRODUCTS_ON_FEE_COPY);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the flag alone triggers the move
   }, [productsOnFee]);
 
