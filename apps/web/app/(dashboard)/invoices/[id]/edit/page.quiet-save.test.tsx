@@ -1,4 +1,5 @@
 import * as React from "react";
+import Link from "next/link";
 import userEvent from "@testing-library/user-event";
 import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
@@ -337,7 +338,7 @@ describe("W-2602 what keeps the review", () => {
     renderWithProviders(
       <AppRouterContext.Provider value={router as never}>
         <RecordKitProvider>
-          <a href="/customers">Customers</a>
+          <Link href="/customers">Customers</Link>
           <EditInvoicePage />
         </RecordKitProvider>
       </AppRouterContext.Provider>,
