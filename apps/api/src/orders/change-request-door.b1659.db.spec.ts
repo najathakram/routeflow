@@ -591,7 +591,7 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
   /** A second line on a mirror sale, on the order and its SENT invoice; the sale's new figures; a memo on one line. */
   async function creditedSale(
     second: Record<string, unknown>,
-    money: { subtotal: number; discount?: number; total: number },
+    money: { subtotal: number; discount?: number; tax?: number; total: number },
     memo: { on: "first" | "second"; qty: number; amount: number },
   ) {
     const s = await seed({ batch: false, mirror: true });
@@ -604,6 +604,7 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
       data: {
         subtotal: money.subtotal,
         discountAmount: money.discount ?? 0,
+        tax: money.tax ?? 0,
         total: money.total,
       },
     });
@@ -625,6 +626,7 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
         status: "SENT",
         subtotal: money.subtotal,
         discount: money.discount ?? 0,
+        taxAmount: money.tax ?? 0,
         total: money.total,
       },
     });
@@ -667,41 +669,89 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
     return { ...s, driverChanges };
   }
 
-  // A 10 x 10.00 (credited) and B 10 x 10.00 with category tax, under an order discount; the driver cuts B to 1.
-  // Red: approved, the sale ends at `ends` beside the memo (the floor read B's tax for 10).
-  it.each([
-    { rate: 0.2, off: 100, credited: 30, pieces: 3, ends: 12 },
-    { rate: 0.4, off: 50, credited: 90, pieces: 9, ends: 64 },
-  ])(
-    "W-2610 the total floor reads the NEW category tax: a sale may not end at $ends beside $credited credited",
-    async ({ rate, off, credited, pieces }) => {
+  /** The stop's sales tax rate for one case; the rest of the file sells with none. */
+  async function atTaxRate<T>(rate: number, run: () => Promise<T>): Promise<T> {
+    orders.getTaxRate = async () => rate;
+    try {
+      return await run();
+    } finally {
+      delete orders.getTaxRate;
+    }
+  }
+  /** A 10 x 10.00 (credited) and B 10 x 10.00, under an order discount; `salesTax` / `categoryTax` = the sale's rates. */
+  async function twoLines(o: {
+    salesTax: number;
+    categoryTax: number;
+    off: number;
+    credited: number;
+    pieces: number;
+  }) {
+    const line: Record<string, unknown> = {
+      productId: await product(),
+      qty: 10,
+      unitPrice: 10,
+      subtotal: 100,
+    };
+    if (o.categoryTax) {
+      const rate = o.categoryTax;
       const category = await raw.trackedCategory.create({
-        data: { tenantId, name: `Excise ${run}-${rate}`, taxType: "PERCENT_OF_SALE", rate },
+        data: { tenantId, name: `Excise ${run}-${n}`, taxType: "PERCENT_OF_SALE", rate },
       });
-      const total = 200 + rate * 100 - off;
-      const s = await creditedSale(
-        {
-          productId: await product(),
-          qty: 10,
-          unitPrice: 10,
-          subtotal: 100,
-          trackedCategoryId: category.id,
-          categoryTaxType: "PERCENT_OF_SALE",
-          categoryTaxRate: rate,
-          categoryTaxAmount: rate * 100,
-        },
-        { subtotal: 200, discount: off, total },
-        { on: "first", qty: pieces, amount: credited },
-      );
-      const got = await s.driverChanges("CHANGE_QTY", 1);
-      expect({ answer: got.answer, total: got.total }).toEqual({
-        answer: "ORDER_EDIT_BELOW_CREDIT",
-        total,
+      Object.assign(line, {
+        trackedCategoryId: category.id,
+        categoryTaxType: "PERCENT_OF_SALE",
+        categoryTaxRate: rate,
+        categoryTaxAmount: rate * 100,
       });
-      expect(got.after).toEqual(got.before);
+    }
+    const tax = o.salesTax * (200 - o.off);
+    const total = 200 - o.off + tax + o.categoryTax * 100;
+    const sale = await creditedSale(
+      line,
+      { subtotal: 200, discount: o.off, tax, total },
+      { on: "first", qty: o.pieces, amount: o.credited },
+    );
+    return { ...sale, total };
+  }
+
+  // The driver cuts B to 1. Red: approved, the sale ends at `ends` beside the memo (the floor read an old figure).
+  it.each([
+    { tax: "category", salesTax: 0, categoryTax: 0.2, off: 100, credited: 30, pieces: 3, ends: 12 },
+    { tax: "category", salesTax: 0, categoryTax: 0.4, off: 50, credited: 90, pieces: 9, ends: 64 },
+    { tax: "sales", salesTax: 0.2, categoryTax: 0, off: 100, credited: 20, pieces: 2, ends: 12 },
+  ])(
+    "W-2610 the total floor reads the NEW $tax tax: a sale may not end at $ends beside $credited credited",
+    async (o) => {
+      const s = await twoLines(o);
+      await atTaxRate(o.salesTax, async () => {
+        const got = await s.driverChanges("CHANGE_QTY", 1);
+        expect({ answer: got.answer, total: got.total }).toEqual({
+          answer: "ORDER_EDIT_BELOW_CREDIT",
+          total: s.total,
+        });
+        expect(got.after).toEqual(got.before);
+        // the figure the refusal kept out: with the memo gone the same request saves at it
+        await raw.creditNote.updateMany({
+          where: { invoiceId: s.invoiceId },
+          data: { status: "VOID" },
+        });
+        const freed = await s.driverChanges("CHANGE_QTY", 1);
+        expect({ answer: freed.answer, total: freed.total }).toEqual({
+          answer: "approved",
+          total: o.ends,
+        });
+      });
     },
     60_000,
   );
+
+  it("W-2610 a tax rate raised since the sale: the stop saves the cut the order page saves", async () => {
+    const o = { salesTax: 0, categoryTax: 0, off: 50, credited: 63, pieces: 7 };
+    const s = await twoLines(o);
+    const got = await atTaxRate(0.1, () => s.driverChanges("CHANGE_QTY", 1));
+    // Red: refused, the floor still taxed the sale at none (60.00 beside 63.00).
+    expect({ answer: got.answer, total: got.total }).toEqual({ answer: "approved", total: 66 });
+  }, 60_000);
 
   it("W-2610 a charge line under a memo cannot be taken off at the stop", async () => {
     const s = await creditedSale(

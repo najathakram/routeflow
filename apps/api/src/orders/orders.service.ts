@@ -4279,15 +4279,6 @@ export class OrdersService implements OnApplicationBootstrap {
         // post-change set and fold Σ into the total (kept out of the `tax` column).
         const isTaxExempt = await customerIsTaxExempt(tx, order.customerId);
         await this.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt);
-        await assertAtStopKeepsCredit(
-          tx,
-          this.prisma.getTenantId(),
-          order.id,
-          heldItems,
-          resolver.role,
-          this.invoicesService,
-        ); // W-2610
-        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role);
         const shippingFee = Number((live as any).shippingFee ?? 0);
         const totals = editedOrderTotals(activeItems, live, {
           taxRate,
@@ -4332,6 +4323,15 @@ export class OrdersService implements OnApplicationBootstrap {
           },
         });
 
+        await assertAtStopKeepsCredit(
+          tx,
+          this.prisma.getTenantId(),
+          order.id,
+          heldItems,
+          resolver.role,
+          this.invoicesService,
+        ); // W-2610
+        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role);
         // SA-1156 E5 (door)
         const shrinking = await settleShrinkPayments(tx, order.id, total);
         await assertNoSourceGoneRestore(tx, shrinking).catch(paidOrderAtStop); // SA-1156 E5d
