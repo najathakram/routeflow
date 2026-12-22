@@ -191,7 +191,7 @@ export class SettingsController {
       invoiceCcAutomaticSends: readCcAutomaticSends(
         await this.svc.get(INVOICE_CC_AUTOMATIC_CONFIG_KEY),
       ),
-      // W-2557: a read-only copy of the invoice-led switch, for the web's display key
+      // W-2557: a read-only copy of the invoice-led switch, for the web's display key (PATCH stores named fields only)
       invoiceLed: await isInvoiceLed(this.featureConfig, tenantId),
     };
   }
@@ -215,11 +215,6 @@ export class SettingsController {
     if (dto.navLayout !== undefined || dto[NAV_LAYOUT_CONFIG_KEY] !== undefined) {
       throw new BadRequestException(
         "navLayout is not saved by PATCH /settings. A tenant admin saves the sidebar layout with PATCH /settings/nav-layout.",
-      );
-    }
-    if (dto.invoiceLed !== undefined) {
-      throw new BadRequestException(
-        "invoiceLed is read-only. PATCH /settings does not change how the business sells.",
       );
     }
     // B1231: same story. The profile form sent these two and the save said "saved" while nothing changed.
