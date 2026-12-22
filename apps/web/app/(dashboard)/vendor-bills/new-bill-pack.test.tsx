@@ -207,3 +207,103 @@ describe("New supplier bill: case size (W-2135 PR-A)", () => {
     expect(within(dialog).getByText("Qty (Box)")).toBeInTheDocument();
   });
 });
+
+describe("New supplier bill: only an exact scan adds a line (W-2561)", () => {
+  const [COLA, , BAG] = PRODUCTS;
+  const FAMILY = { id: "f1", name: "Acme Pop", unit: "piece", kind: "FAMILY", sku: "POP" };
+  /** Scan a code the barcode lookup misses (unless `get` says otherwise); the search answers with `rows`. */
+  async function scanFor(code: string, rows: unknown[], get?: () => Promise<unknown>) {
+    mockGet.mockImplementation(
+      get ??
+        ((url: string) =>
+          url.startsWith("/products/barcode/")
+            ? Promise.reject({ response: { status: 404 } })
+            : Promise.resolve({ data: { data: rows } })),
+    );
+    const dialog = await openDialog();
+    const input = within(dialog).getByPlaceholderText(/Scan barcode/);
+    fireEvent.change(input, { target: { value: code } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(input).toHaveValue(""));
+    return dialog;
+  }
+  /** The products the bill would send; none when its only line is still empty. */
+  const billed = (dialog: HTMLElement) => {
+    submit(dialog);
+    return (mockCreateBill.mock.calls[0]?.[0].items ?? []).map((i: any) => i.productId);
+  };
+
+  it("an unknown code with one similar product adds nothing until staff confirm it", async () => {
+    const dialog = await scanFor("BAG", [{ ...BAG, sku: "BAG-1" }]);
+    expect(billed(dialog)).toEqual([]);
+    expect(screen.getByText("Item not found: BAG")).toBeInTheDocument();
+    expect(within(dialog).getByText("Did you mean Acme Bag?")).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add" }));
+    expect(within(dialog).getByPlaceholderText(/Search product/)).toHaveValue("Acme Bag");
+    expect(within(dialog).queryByRole("group", { name: "Did you mean" })).toBeNull();
+    expect(billed(dialog)).toEqual(["p1"]);
+  });
+
+  it("names two families' same-named variants apart, in the choice and on the line", async () => {
+    const grape = (id: string, family: string) => ({
+      ...BAG,
+      id,
+      name: "Grape",
+      kind: "VARIANT",
+      parentProductId: `f-${id}`,
+      parent: { name: family },
+    });
+    const dialog = await scanFor("GRP", [grape("v1", "Acme Pop"), grape("v2", "Acme Soda")]);
+    expect(within(dialog).getByRole("button", { name: "Add Acme Pop - Grape" })).toBeVisible();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Add Acme Soda - Grape" }));
+    expect(within(dialog).getByPlaceholderText(/Search product/)).toHaveValue("Acme Soda - Grape");
+    expect(billed(dialog)).toEqual(["v2"]);
+  });
+
+  it("Cancel puts the cursor back in the scan box for the next scan", async () => {
+    const dialog = await scanFor("BAG", [BAG]);
+    const cancel = within(within(dialog).getByRole("group", { name: "Did you mean" })).getByRole(
+      "button",
+      { name: "Cancel" },
+    );
+    cancel.focus();
+    fireEvent.click(cancel);
+    await waitFor(() => expect(within(dialog).getByPlaceholderText(/Scan barcode/)).toHaveFocus());
+  });
+
+  it.each([
+    ["several similar products", "ACME", PRODUCTS, []],
+    [
+      "a multipack barcode on the second row",
+      "M-6",
+      [BAG, { ...COLA, barcodes: [{ code: "M-6" }] }],
+      ["p5"],
+    ],
+    [
+      "a variant SKU in another letter case",
+      "pop-l",
+      [FAMILY, { ...BAG, id: "v1", sku: "POP-L" }],
+      ["v1"],
+    ],
+    ["a family's own code", "POP", [FAMILY], []],
+  ])("%s", async (_name, code, rows, expected) => {
+    expect(billed(await scanFor(code, rows))).toEqual(expected);
+  });
+
+  it.each([
+    [
+      "an archived product is named",
+      () => Promise.resolve({ data: { ...BAG, isActive: false } }),
+      /Acme Bag is archived/,
+    ],
+    [
+      "a failed lookup asks for a retry",
+      () => Promise.reject(new Error("offline")),
+      /Scan lookup failed/,
+    ],
+  ])("%s, and adds nothing", async (_name, get, message) => {
+    const dialog = await scanFor("B-1", [], get);
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(billed(dialog)).toEqual([]);
+  });
+});
