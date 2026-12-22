@@ -125,6 +125,19 @@ describe("FinancePaymentsPage — phone cards", () => {
     expect(within(screen.getByRole("table")).getAllByText("Moved to credit")).toHaveLength(1);
   });
 
+  it("W-2591: Bank date and Reference leave the table below lg, so Amount fits a tablet", () => {
+    renderWithProviders(<FinancePaymentsPage />);
+    const [head, ...rows] = within(screen.getByRole("table")).getAllByRole("row");
+    const below = (row: HTMLElement) =>
+      [...row.children].flatMap((c, i) =>
+        /\bhidden\b.*\blg:table-cell\b/.test(c.className) ? [i] : [],
+      );
+    const named = (text: RegExp) => [...head.children].findIndex((c) => text.test(c.textContent!));
+    const hidden = [named(/^Bank date/), named(/^Reference$/)];
+    expect(hidden).not.toContain(-1);
+    for (const row of [head, ...rows]) expect(below(row)).toEqual(hidden);
+  });
+
   it("puts View invoice and Void on the card, Void last and 16px from its neighbour, no View receipt", async () => {
     const user = userEvent.setup();
     const { container } = renderWithProviders(<FinancePaymentsPage />);

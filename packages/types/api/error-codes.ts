@@ -296,6 +296,14 @@ export const API_ERROR_CODES = {
   // sale editor `path` ride the body). The sibling-group edit lands with IF-1S PR 8.
   INVOICE_SALE_HAS_SIBLINGS: "INVOICE_SALE_HAS_SIBLINGS",
   INVOICE_EDIT_REFUSED: "INVOICE_EDIT_REFUSED",
+  // W-2592, a line edit from the invoice (`body.message` is plain words, nothing written). LINE_REFUSED: a line change the order
+  // can't take (400). DETAIL_REFUSED: a detail that can't change beside it, named in the message (400). LINES_NOT_ALLOWED:
+  // before delivery the caller must be able to change both orders and invoices (403). LINE_NEEDS_OWN_INVOICE: before delivery,
+  // a product added to a split sale needs a separate invoice the sale doesn't have; it goes on a new invoice (409).
+  INVOICE_SALE_LINE_REFUSED: "INVOICE_SALE_LINE_REFUSED",
+  INVOICE_SALE_DETAIL_REFUSED: "INVOICE_SALE_DETAIL_REFUSED",
+  INVOICE_LINES_NOT_ALLOWED: "INVOICE_LINES_NOT_ALLOWED",
+  INVOICE_LINE_NEEDS_OWN_INVOICE: "INVOICE_LINE_NEEDS_OWN_INVOICE",
   // IF-1S.5: POST /invoices/:id/void-sale. NOT_A_SALE: not an invoice-led sale the void can take (use Void invoice);
   // ANSWER_MISSING: a shipped line has no KEPT / CAME_BACK answer (the body lists `orderItemIds`).
   INVOICE_VOID_SALE_NOT_A_SALE: "INVOICE_VOID_SALE_NOT_A_SALE",

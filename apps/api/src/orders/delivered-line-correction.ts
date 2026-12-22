@@ -40,6 +40,7 @@ import {
   type DeliveredLockLine,
 } from "./delivered-line-lock";
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
+import { backToPending, restateMirrorInTx } from "../invoices/correction/mirror-door";
 import { saleHasSiblings } from "../invoices/correction/sale-invoice-links";
 import {
   assertEachSiblingKeepsALine,
@@ -97,7 +98,10 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 export interface DeliveredLineEditInput {
   deps: DeliveredModeInput["deps"] &
     RestatedMoneyDeps & {
-      invoicesService?: Pick<InvoicesService, "resyncOrderInvoicesForEdit" | "voidInvoiceInTx">;
+      invoicesService?: Pick<
+        InvoicesService,
+        "resyncOrderInvoicesForEdit" | "voidInvoiceInTx" | "reconcileOrderDraftInvoice"
+      >;
     };
   /** The pre-tx order read (with `lineItems`). */
   order: DeliveredModeInput["order"] & {
@@ -311,6 +315,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           ...(await dryRunMoneyOf(db, i.sale.invoiceId)),
           stock: stockLinesOf(saleBefore ?? new Map(), await saleRowsByProduct(db, i.order.id)),
           ...excess.moved.get(i.sale.invoiceId),
+          ...(i.sale.mirror ? await backToPending(db, i.order.id, lockedStatus) : {}),
         });
       };
       // W-1726 PR1b: a runner's void-and-cut ends every exit the same way (not restated = 409; a dry run rolls back)
@@ -363,8 +368,9 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if (live.length === 0 && i.sale) await saleRevisionOf(i.sale, [], tenantId).assertCurrent(tx);
       if (live.length === 0) return ended(tx); // nothing bills these pieces: nothing to restate
       if (i.sale && !isEditableSaleGroup(live)) throw saleHasSiblings(i.order.id); // PR 3 / PR 8: re-judged under the lock
-      if (i.sale) await assertEachSiblingKeepsALine(tx, i.order.id, live); // PR 8: no sibling restated empty
-      if (led) await assertInvoiceKeepsALine(tx, i.order.id, "billed"); // a "kept" take-off of every line is the void
+      const mirror = !!i.sale?.mirror; // W-2592: `restateMirrorInTx` judges a draft by the lines it will bill
+      if (i.sale && !mirror) await assertEachSiblingKeepsALine(tx, i.order.id, live); // PR 8: no sibling restated empty
+      if (led && !mirror) await assertInvoiceKeepsALine(tx, i.order.id, "billed"); // a "kept" take-off of every line is the void
       const needReview = (why: string) =>
         new ConflictException({
           code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
@@ -378,13 +384,24 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             tenantId,
           )
         : undefined;
-      const rebuilt = await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
-        i.order.id,
-        tx,
-        after,
-        i.user?.sub ?? null,
-        sale,
-      ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
+      const rebuilt = i.sale?.mirror // W-2592: an undelivered order's draft keeps its own writer
+        ? await restateMirrorInTx({
+            tx,
+            after,
+            invoices: i.deps.invoicesService!,
+            orderId: i.order.id,
+            lockedStatus,
+            input: i.sale,
+            sale: sale!,
+            actor: i.user?.sub ?? null,
+          })
+        : await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
+            i.order.id,
+            tx,
+            after,
+            i.user?.sub ?? null,
+            sale,
+          ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
       if (rebuilt === null) {
         await assertNoWrittenOffInvoice(tx, i.order.id); // B1652: a written-off invoice says so, in its own words
         throw needReview("the invoices cannot be restated"); // an unclean partition
@@ -404,16 +421,19 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       }
       restated = true;
       restatedRows = rebuilt;
-      // W-1900 / W-2591: money follows the new totals, in this tx (before `ended` reads the collector)
-      await settleRestatedMoneyInTx(tx, {
-        deps: i.deps,
-        orderId: i.order.id,
-        tenantId,
-        sale: !!i.sale,
-        user: i.user,
-        excess,
-        rebuilt,
-      });
+      // W-1900 / W-2591: money follows the new totals, in this tx (before `ended` reads the collector). W-2592: not on a
+      // mirror, a draft that isn't a sent sale yet: the judge collected no move for it, and its credit is settled after the
+      // commit, as on the order page.
+      if (!mirror)
+        await settleRestatedMoneyInTx(tx, {
+          deps: i.deps,
+          orderId: i.order.id,
+          tenantId,
+          sale: !!i.sale,
+          user: i.user,
+          excess,
+          rebuilt,
+        });
       await ended(tx);
     },
     flushAfterCommit() {
@@ -467,7 +487,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         excessToCredit: excess,
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
-        sale: !!i.sale, // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not
+        sale: !!i.sale && !i.sale.mirror, // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not; W-2592: a mirror is judged as the order door's edit
         markRestated: () => {
           restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
         },
