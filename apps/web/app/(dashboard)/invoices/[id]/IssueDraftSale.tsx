@@ -77,13 +77,13 @@ export function useIssueDraftSale(
       const answer = await query.refetch({ cancelRefetch: false }); // joins the read already running
       setWaiting(false);
       if (answer.isError) {
-        toast({ title: "Couldn't read this invoice. Refresh and try again.", variant: "error" });
+        setNotice("Couldn't read this invoice. Refresh and try again.");
         return;
       }
       read = answer.data;
     }
     if (!isIssuable(read)) {
-      toast({ title: "This invoice can't be issued now. Check it first.", variant: "error" });
+      setNotice("This invoice can't be issued now. Check it first.");
       return;
     }
     setError("");

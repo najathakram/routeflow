@@ -274,15 +274,20 @@ describe("W-2627: a saved invoice-first draft", () => {
   });
 
   it.each([
-    ["the read fails", { data: DRAFT, isError: true }],
-    ["it can no longer be issued", { data: { ...DRAFT, status: "SENT" }, isError: false }],
-  ])("does not open when %s, and says so once", async (_why, result) => {
+    ["the read fails", { data: DRAFT, isError: true }, "Couldn't read this invoice."],
+    [
+      "it can no longer be issued",
+      { data: { ...DRAFT, status: "SENT" }, isError: false },
+      "This invoice can't be issued now.",
+    ],
+  ])("does not open when %s, and says so once", async (_why, result, words) => {
     mockFetching = true;
     mockRefetch.mockResolvedValue(result);
     const { user } = mount();
     await user.click(issueButton()!);
-    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
-    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "error" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(words);
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(toasts()).toBe(0);
     expect(confirm()).toBeNull();
     expect(mockPost).not.toHaveBeenCalled();
   });
