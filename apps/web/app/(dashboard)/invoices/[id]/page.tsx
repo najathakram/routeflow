@@ -1514,6 +1514,7 @@ export default function InvoiceDetailPage() {
   // B644: the SERVER duplicates (it copies each line's stored boxes/pieces/subtotal verbatim). The web
   // never rebuilds a line from { qty, unitPrice }: qty is in base pieces, a boxed line's unitPrice is per
   // box, so that rebuild billed 6 boxes of 12 at $40 ($240) as 72 x $40 = $2,880.
+  const hideReopen = invoiceLed && !!invoice.orderId; // W-2616: a sale's invoice is edited as it stands
   const hideDuplicate =
     invoiceFirst || (invoiceLed && !invoice.orderId && invoice.items?.some((it) => it.productId));
   const reference = invoiceFirst ? invoice.referenceNumber : (invoice as any).orderNumber;
@@ -1871,11 +1872,15 @@ export default function InvoiceDetailPage() {
                   onSelect: afterMenuCloses(() => setIsEditTermsOpen(true)),
                   disabled: status === "VOID" || status === "WRITTEN_OFF",
                 },
-                {
-                  label: "Reopen invoice",
-                  onSelect: afterMenuCloses(() => setIsReopenOpen(true)),
-                  disabled: status !== "PAID",
-                },
+                ...(hideReopen
+                  ? []
+                  : [
+                      {
+                        label: "Reopen invoice",
+                        onSelect: afterMenuCloses(() => setIsReopenOpen(true)),
+                        disabled: status !== "PAID",
+                      },
+                    ]),
                 {
                   label: "Void invoice",
                   onSelect: afterMenuCloses(() => setIsVoidOpen(true)),
@@ -2016,7 +2021,7 @@ export default function InvoiceDetailPage() {
                       setIsRevertToDraftOpen(true);
                     }}
                     onVoid={() => setIsVoidOpen(true)}
-                    onReopen={() => setIsReopenOpen(true)}
+                    onReopen={hideReopen ? undefined : () => setIsReopenOpen(true)}
                     // W-1909: Unvoid now, after a void invoice moved; the move was the reason's occasion (W-1504 Flip)
                     onUnvoid={(v) =>
                       unvoid.mutateAsync({

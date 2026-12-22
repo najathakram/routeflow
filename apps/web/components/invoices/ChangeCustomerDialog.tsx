@@ -536,9 +536,11 @@ export function ChangeCustomerDialog({
               return (
                 <>
                   <p>
-                    {invoice.orderId
-                      ? INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY.message
-                      : INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY.message}
+                    {!onReopen
+                      ? "This invoice is paid, so it can't change customer yet."
+                      : invoice.orderId
+                        ? INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY.message
+                        : INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY.message}
                   </p>
                   {onReopen ? (
                     <Button
