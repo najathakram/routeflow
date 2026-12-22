@@ -750,6 +750,7 @@ function NoEmailModal({
   isPending: boolean;
 }) {
   const sendFailed = reason?.kind === "send-failed";
+  const alreadySent = reason?.kind === "send-failed" && reason.alreadySent;
   const returnFocus = useFocusReturn(undefined, { focusFirst: true });
   return (
     <Modal
@@ -783,17 +784,21 @@ function NoEmailModal({
           >
             Download PDF
           </Button>
-          <Button variant="primary" onClick={onMarkSent} loading={isPending}>
-            Mark as Sent
-          </Button>
+          {!alreadySent && (
+            <Button variant="primary" onClick={onMarkSent} loading={isPending}>
+              Mark as Sent
+            </Button>
+          )}
         </>
       }
     >
-      <p className="text-sm text-navy/70">
-        {sendFailed
-          ? "Marking as sent only updates the invoice status — no email goes out."
-          : "Add an email address to this customer's profile to send invoices by email in the future."}
-      </p>
+      {!alreadySent && (
+        <p className="text-sm text-navy/70">
+          {sendFailed
+            ? "Marking as sent only updates the invoice status — no email goes out."
+            : "Add an email address to this customer's profile to send invoices by email in the future."}
+        </p>
+      )}
     </Modal>
   );
 }
@@ -1145,7 +1150,7 @@ export default function InvoiceDetailPage() {
             return;
           }
           if (code === "EMAIL_SEND_FAILED") {
-            // Nothing was written, so the status is unchanged (R5 honesty). Offer Mark as Sent so a broken
+            // Nothing was written, so the status is unchanged (R5 honesty). A draft offers Mark as Sent, so a broken
             // mail transport can't leave the invoice stuck and payments locked.
             setSendBlocked(sendFailedCopy(isAccountAdmin(user), status !== "DRAFT"));
             return;

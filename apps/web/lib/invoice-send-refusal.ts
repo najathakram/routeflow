@@ -25,16 +25,18 @@ export const invoicePageExplainsSendError = (err: unknown): boolean => {
 
 /**
  * W-2549: the send-failed modal, in fixed words (the server sentence embeds the raw transport error). `alreadySent`: a
- * failed "Email again" writes nothing, so the invoice stays sent and the title must not say otherwise.
+ * failed "Email again" writes nothing, so the invoice stays sent: the title must not say otherwise, and the modal has
+ * nothing to mark as sent.
  */
 export const sendFailedCopy = (isAdmin: boolean, alreadySent: boolean) => ({
   kind: "send-failed" as const,
+  alreadySent,
   title: alreadySent ? "Email failed" : "Email failed — invoice not sent",
   description: `${
     isAdmin
       ? CODED_COPY[API_ERROR_CODES.EMAIL_SEND_FAILED]
       : "The email couldn't be sent. Ask an account admin to check the email settings."
-  } You can also print or download the invoice, then mark it as sent.`,
+  } You can also print or download the invoice${alreadySent ? "" : ", then mark it as sent"}.`,
 });
 
 export const SEND_OUT_OF_STEP_TOAST = {
