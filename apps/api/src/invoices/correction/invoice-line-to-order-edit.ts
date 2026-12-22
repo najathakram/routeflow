@@ -11,7 +11,6 @@ import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
 import { mayEditIssuedInvoice } from "../issued-edit-permission";
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
-import { shouldSkipInPlaceResync } from "../../orders/merge-idempotency";
 import { requestsUnit } from "../../orders/unit-line-build";
 import { OrdersService } from "../../orders/orders.service";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -26,8 +25,7 @@ import {
 } from "../locked-invoice-edit";
 import { headerOnlyPart } from "../invoice-send-state";
 import { sentPieces, uncarriedFigures } from "../order-carriable";
-import { loadResyncInputs } from "../resync-plan";
-import { assertMirrorTokens, mirrorDoorOpen } from "./mirror-door";
+import { assertMirrorTokens, billsWholeOrder, mirrorDoorOpen } from "./mirror-door";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
 import { assertNoWrittenOffSibling, isEditableSaleGroup, siblingTokens } from "./sibling-group";
 import {
@@ -324,7 +322,7 @@ async function readSaleEdit(
 ): Promise<SaleEditReads | null> {
   const tenantId = deps.prisma.getTenantId();
   // order-less, a draft, or the switch off: today's answer (409 ORDER_LINKED for an issued sale invoice)
-  const mirror = await mirrorDoorOpen(deps, tenantId, inv, dto, actor);
+  const mirror = !!dto.items && (await mirrorDoorOpen(deps, tenantId, inv, actor));
   if (!mirror && !(await isSaleEdit(deps.featureConfig, tenantId, inv))) return null;
   const orderId: string = inv.orderId;
   // VOID, WRITTEN_OFF and NOT_ADMIN refuse as today; ORDER_LINKED does not. B1593 (R3): status, PAID, FILED and
@@ -358,14 +356,20 @@ async function readSaleEdit(
   const live = await liveInvoicesOfSale(db, orderId);
   if (!isEditableSaleGroup(live)) throw saleHasSiblings(orderId); // IF-1S PR 8: only one sibling group is one sale
   assertNoWrittenOffSibling(live); // plan-w1504: a written-off sibling closes the whole sale
-  // The restatement bills the whole sale: an invoice that bills only part of it cannot be its editor.
-  const plan = await loadResyncInputs(db, orderId);
-  if (!plan || shouldSkipInPlaceResync(plan.order.lineItems))
+  // The restatement bills the whole sale: an invoice that bills only part of it cannot be its editor (the mirror door asked).
+  if (!mirror && !(await billsWholeOrder(db, orderId)))
     throw invoiceEditRefusal({
       reason: "PART_OF_ORDER",
       orderId,
       orderNumber: inv.order?.orderNumber ?? null,
     });
+
+  // every product row of a mirror is linked (`billsWholeOrder`): a loose row is a fee, which only the invoice holds
+  const loose = stored.find((r) => !r.orderItemId && !dto.items!.some((it) => it.id === r.id));
+  if (mirror && loose)
+    throw lineRefused(
+      `“${text(loose.description)}” isn't on the order, so it can't be taken off before the order is delivered.`,
+    );
 
   const lines: SaleLine[] = await db.orderItem.findMany({
     where: { orderId },

@@ -1,5 +1,6 @@
 import { InvoiceStatus } from "@prisma/client";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
+import { handFeeIds } from "./resync-plan";
 
 /**
  * Extracted verbatim from InvoicesService (SA-760 R-1 / SA-763r P-3: invoices.service.ts is held under its
@@ -13,7 +14,7 @@ export interface SplitReconcileDeps {
   ): Promise<Array<{ trackedCategoryId: string | null; category: any; items: any[] }>>;
   rebuildSiblingDrafts(
     order: any,
-    pairs: Array<{ draft: any; lines: any[] }>,
+    pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }>,
     basis: "order" | "delivered",
     db: any,
   ): Promise<any[]>;
@@ -90,11 +91,12 @@ export async function reconcileSplitOrderDrafts(
     if (c === undefined || draftByCat.has(c)) return null; // ambiguous / duplicate
     draftByCat.set(c, d);
   }
-  const pairs: Array<{ draft: any; lines: any[] }> = [];
+  const feeIds = await handFeeIds(db, order, ...drafts); // a hand-added fee stays on its draft (the writer takes each draft's own)
+  const pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }> = [];
   for (const g of groups) {
     const d = draftByCat.get(g.trackedCategoryId ?? null);
     if (!d) return null; // a group with no matching draft
-    pairs.push({ draft: d, lines: g.items.map((x: any) => x.li) });
+    pairs.push({ draft: d, lines: g.items.map((x: any) => x.li), feeIds });
   }
 
   return deps.rebuildSiblingDrafts(order, pairs, basis, db);

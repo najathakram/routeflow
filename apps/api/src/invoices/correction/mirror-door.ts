@@ -8,6 +8,7 @@ import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { ORDER_CHANGED_DURING_EDIT_MESSAGE } from "../../orders/delivered-line-copy";
 import { holdsLiveDeliveredLine } from "../../orders/delivered-line-lock";
 import { assertRevisionCurrent } from "../../orders/locked-edit-guards";
+import { shouldSkipInPlaceResync } from "../../orders/merge-idempotency";
 import { billsAtShipment } from "../../orders/order-status-invoicing";
 import type { PrismaService } from "../../prisma/prisma.service";
 import type { UpdateInvoiceDto } from "../dto/update-invoice.dto";
@@ -15,6 +16,7 @@ import type { InvoiceLedConfig } from "../invoice-led";
 import { RECONCILE_PARTIALS } from "../invoice-partition";
 import type { InvoicesService } from "../invoices.service";
 import { assertInvoiceCurrent } from "../locked-invoice-edit";
+import { loadResyncInputs } from "../resync-plan";
 import { liveInvoicesOfSale } from "./sale-invoice-links";
 import { isEditableSaleGroup } from "./sibling-group";
 import type { SaleRevision, SaleRevisionInput } from "./sale-revision";
@@ -81,26 +83,32 @@ async function assertMayEditBoth(
   });
 }
 
+/** The sale's invoices bill every line of the order in full, each row linked: a restatement can stand in for them. */
+export async function billsWholeOrder(db: any, orderId: string): Promise<boolean> {
+  const plan = await loadResyncInputs(db, orderId);
+  return !!plan && !shouldSkipInPlaceResync(plan.order.lineItems);
+}
+
 /**
- * Is this save a line edit of an undelivered order's draft that the door takes? `false` is today's answer (the 400 that
- * points to the order). A caller the door is not for is refused with 403.
+ * May this person change this invoice's lines before delivery? Asked by the save, the preview and the detail read's offer.
+ * `false` is today's answer (the 400 that points to the order). A caller the door is not for is refused with 403.
  */
 export async function mirrorDoorOpen(
   deps: { prisma: DoorPrisma; featureConfig: InvoiceLedConfig },
   tenantId: string | null | undefined,
   inv: Record<string, any>,
-  dto: UpdateInvoiceDto,
   actor: JwtPayload | undefined,
 ): Promise<boolean> {
-  if (!tenantId || !dto.items || !inv.orderId || inv.deliveryBatchId) return false;
+  if (!tenantId || !inv.orderId || inv.deliveryBatchId) return false;
   if (inv.status !== InvoiceStatus.DRAFT) return false;
   const db: any = deps.prisma.forTenant();
   if (!(await modeOn(db, tenantId))) return false;
   const order = await undeliveredOrder(db, inv.orderId);
-  if (!order || (await billsAtShipment(deps.featureConfig, tenantId, order))) return false;
+  if (!order || (await billsAtShipment(deps.featureConfig, tenantId, order, true))) return false;
   const live = await liveInvoicesOfSale(db, inv.orderId);
   if (!isEditableSaleGroup(live) || live.some((i) => i.status !== InvoiceStatus.DRAFT))
     return false;
+  if (!(await billsWholeOrder(db, inv.orderId))) return false;
   await assertMayEditBoth(deps.prisma, actor, tenantId);
   return true;
 }
@@ -125,8 +133,8 @@ export async function assertMirrorTokens(
 
 /**
  * The draft restated by its own writer in the order edit's transaction, after the engine took the Order and invoice locks.
- * `lockedStatus` is the order's status as read under that lock (the edit may since have put it back to PENDING). `null`:
- * the invoices can't be restated, which the caller refuses.
+ * `lockedStatus` is the order's status as read under that lock (the edit may since have put it back to PENDING). Lines
+ * that no longer fit the sale's drafts (a separate-invoice category none of them bills) are refused.
  */
 export async function restateMirrorInTx(p: {
   tx: any;
@@ -137,7 +145,7 @@ export async function restateMirrorInTx(p: {
   input: SaleRevisionInput;
   sale: SaleRevision;
   actor: string | null;
-}): Promise<any[] | null> {
+}): Promise<any[]> {
   const { tx, orderId, input } = p;
   if (!isOpenStatus(p.lockedStatus) || !(await undeliveredOrder(tx, orderId)))
     throw new ConflictException({
@@ -151,7 +159,12 @@ export async function restateMirrorInTx(p: {
     after: p.after,
     actor: p.actor,
   });
-  if (rows === null || rows === RECONCILE_PARTIALS) return null;
+  if (rows === null || rows === RECONCILE_PARTIALS)
+    throw new ConflictException({
+      code: API_ERROR_CODES.INVOICE_SPLIT_NEEDS_ORDER,
+      message:
+        "This change needs a separate invoice that this sale doesn't have, so it can't be made here. Make the change on the order.",
+    });
   const header = p.sale.headerOf(input.invoiceId);
   if (header) await tx.invoice.update({ where: { id: input.invoiceId }, data: header });
   return [rows].flat();
