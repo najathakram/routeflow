@@ -207,7 +207,9 @@ function ProductSearchInput({
             ? PRICE_LAYER_FAILED_COPY
             : pricingPending
               ? "Loading customer pricing…"
-              : "Description / product…"
+              : keepWording
+                ? "Search for a product"
+                : "Description / product…"
         }
         value={query}
         onChange={(e) => {
@@ -805,17 +807,24 @@ export default function EditInvoicePage() {
     if (days !== null && issueDate) setDueDate(addDaysIso(issueDate, days));
   }
 
+  // W-2583: a sent sale with only its fee line (or nothing) left has no goods to save.
+  const noGoods = saleEdit && items.every((it) => isNsfLine(it));
+  const itemsErrorRef = React.useRef<HTMLParagraphElement>(null);
+  React.useEffect(() => itemsErrorRef.current?.focus(), [errors]); // a refused Review must not look dead
+
   // ── Validation ────────────────────────────────────────────────────────────────
 
   function validate() {
     const errs: Record<string, string> = {};
     if (!issueDate) errs.issueDate = "Issue date is required.";
-    // W-2583: a sent sale with no lines shows its own notice (LastLineNotice) instead.
-    if (items.length === 0 && saleEdit) return false;
+    // W-2583: a sent sale with no goods lines shows its own notice (LastLineNotice) instead.
+    if (noGoods) return false;
     if (items.length === 0) errs.items = "Add at least one line item.";
     for (const it of items) {
       if (!it.description.trim()) {
-        errs.items = "All line items must have a description.";
+        errs.items = saleEdit
+          ? "Pick a product from the list for every line. A sent sale can't take a free-text line."
+          : "All line items must have a description.";
         break;
       }
       if (Number(it.qty) <= 0) {
@@ -885,7 +894,8 @@ export default function EditInvoicePage() {
         // Without boxes/pieces the server falls back to unitPrice*qty and over-charges.
         const { boxes, pieces } = lineSplit(it);
         // W-2583: a unit line sends its stored unit name and the count; the server takes no split or free units with it.
-        const freeUnits = it.unitLabel ? 0 : lineFreeUnits(it);
+        // On a sent sale the order engine works the free units out; a rescaled figure is refused.
+        const freeUnits = saleEdit || it.unitLabel ? 0 : lineFreeUnits(it);
         return {
           ...(it.id ? { id: it.id } : {}),
           productId: it.productId,
@@ -1341,7 +1351,16 @@ export default function EditInvoicePage() {
           {/* Line items */}
           <Card title="Line items">
             <div className="space-y-2">
-              {errors.items && <p className="text-xs text-danger">{errors.items}</p>}
+              {errors.items && (
+                <p
+                  ref={saleEdit ? itemsErrorRef : undefined}
+                  role={saleEdit ? "alert" : undefined}
+                  tabIndex={-1}
+                  className="text-xs text-danger"
+                >
+                  {errors.items}
+                </p>
+              )}
               {saleEdit && (
                 <ReadOnlyWhy>
                   Wording, line discount and tax stay as billed on a sent sale.
@@ -1373,7 +1392,7 @@ export default function EditInvoicePage() {
                   <div className="col-span-3 row-start-1 min-w-0 md:col-span-1 md:row-start-auto">
                     <ProductSearchInput
                       keepWording={saleEdit}
-                      fixedText={!!item.unitLabel}
+                      fixedText={!!item.unitLabel || (saleEdit && isNsfLine(item))}
                       value={item.description}
                       tierPriceFor={tierPriceFor}
                       pricingPending={tierPricingPending}
@@ -1444,6 +1463,9 @@ export default function EditInvoicePage() {
                         });
                       }}
                     />
+                    {saleEdit && isNsfLine(item) && (
+                      <ReadOnlyWhy>The returned-check fee can&apos;t be changed here.</ReadOnlyWhy>
+                    )}
                   </div>
                   {/* Editable while typing — commit numbers live, format on blur only
                       (the old parseFloat(...) || 0 bindings collapsed "2." and turned
@@ -1502,6 +1524,7 @@ export default function EditInvoicePage() {
                         ) : (
                           <DecimalInput
                             aria-label="Qty"
+                            disabled={saleEdit && isNsfLine(item)}
                             decimals={3}
                             min={0}
                             value={item.qty}
@@ -1514,6 +1537,7 @@ export default function EditInvoicePage() {
                       <MobileField label="Unit price" className="col-span-2 md:col-span-1">
                         <MoneyInput
                           aria-label="Unit price"
+                          disabled={saleEdit && isNsfLine(item)}
                           min={0}
                           value={item.unitPrice}
                           onChange={(v) =>
@@ -1588,7 +1612,7 @@ export default function EditInvoicePage() {
                   </div>
                   <button
                     onClick={() => removeItem(item.key)}
-                    disabled={!saleEdit && items.length === 1}
+                    disabled={saleEdit ? isNsfLine(item) : items.length === 1}
                     aria-label="Remove line"
                     className="col-start-4 row-start-1 flex items-center justify-end self-center md:self-start md:mt-1.5 rounded p-1 text-navy/30 transition-colors hover:text-danger disabled:cursor-not-allowed disabled:opacity-30 md:col-start-auto md:row-start-auto md:justify-center"
                   >
@@ -1601,7 +1625,7 @@ export default function EditInvoicePage() {
                 </div>
               ))}
 
-              {saleEdit && items.length === 0 && (
+              {noGoods && (
                 <LastLineNotice
                   invoice={invoice}
                   onDone={() => leave.leaveWithoutAsking(() => router.push(`/invoices/${id}`))}
@@ -1815,6 +1839,8 @@ export default function EditInvoicePage() {
                       unitPrice: tierPriceFor(product),
                       offeredPrice: tierPriceFor(product),
                       startedFrom: undefined,
+                      // W-2583: on a sent sale a new product is a new line, as a picked one is.
+                      ...(saleEdit ? { id: undefined, unitsPerBox: undefined } : {}),
                       ...(saleEdit && Number(product.unitsPerBox ?? 0) > 1
                         ? {
                             unitsPerBox: Number(product.unitsPerBox),
