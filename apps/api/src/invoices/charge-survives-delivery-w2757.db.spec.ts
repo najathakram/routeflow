@@ -600,9 +600,14 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
       where: { id: s.itemIds[1] },
       data: { orderItemId: null, priceType: "MANUAL" },
     });
+    // Renamed on the order since, so its name no longer says it is a line: only MANUAL does.
+    await prisma.orderItem.update({
+      where: { id: s.lineIds[1] },
+      data: { name: "Acme Install", invoicedQty: 0 },
+    });
     await deliver(s, 6, 1);
     const r = await read(s);
-    expect(r.named("Acme Setup")).toHaveLength(1);
+    expect(r.named("Acme Setup").length + r.named("Acme Install").length).toBe(1);
     expect(r.total).toBe(total);
   });
 
