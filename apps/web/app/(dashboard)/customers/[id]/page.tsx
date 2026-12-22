@@ -11,7 +11,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { contactPersonPayload } from "@/lib/contact-person-payload";
 import {
-  ArrowLeft,
   Star,
   MapPin,
   Plus,
@@ -2285,17 +2284,6 @@ function CustomerDetailPageInner({ id }: { id: string }) {
 
   return (
     <div className="space-y-5 p-6">
-      {/* Back + header row */}
-      <div className="flex items-start gap-4">
-        <Link
-          href="/customers"
-          className="mt-0.5 flex items-center gap-1.5 text-sm text-navy/70 transition-colors hover:text-navy"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Customers
-        </Link>
-      </div>
-
       {/* REG-B170: removed customers previously looked fully live here — no indication, and
           restore was reachable only within the 8-second Undo toast right after removal. */}
       {isRemoved && (

@@ -1,12 +1,10 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import * as Tabs from "@radix-ui/react-tabs";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
-  ArrowLeft,
   Phone,
   Truck,
   Calendar,
@@ -182,15 +180,6 @@ export default function DriverDetailPage() {
 
   return (
     <div className="space-y-5 p-6">
-      {/* Back */}
-      <Link
-        href="/drivers"
-        className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Drivers
-      </Link>
-
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div>

@@ -1,10 +1,8 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
-  ArrowLeft,
   Package2,
   UserCheck,
   XCircle,
@@ -454,13 +452,6 @@ export default function DispatchPage() {
         <div className="no-print sticky top-0 z-10 border-b border-surface-border bg-white px-6 py-4">
           <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
             <div className="flex flex-1 flex-col gap-2">
-              <Link
-                href={`/routes/${id}`}
-                className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-navy/70 transition-colors hover:text-navy"
-              >
-                <ArrowLeft className="h-3.5 w-3.5" />
-                Route detail
-              </Link>
               <div className="flex flex-wrap items-center gap-3">
                 <h1 className="text-xl font-semibold tracking-[-0.01em] text-navy">
                   {run.route?.name ?? "Route"}

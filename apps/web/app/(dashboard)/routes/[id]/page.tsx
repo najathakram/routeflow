@@ -2,10 +2,8 @@
 
 import { MovedFromLine } from "./MovedFromLine";
 import * as React from "react";
-import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import {
-  ArrowLeft,
   CheckCircle2,
   Circle,
   Loader2,
@@ -1068,14 +1066,6 @@ export default function RouteRunDetailPage() {
       {/* Top bar */}
       <div className="shrink-0 border-b border-surface-border bg-white px-4 py-4 md:px-6">
         <div className="flex flex-wrap items-center gap-4 md:flex-nowrap">
-          <Link
-            href="/routes"
-            className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Routes
-          </Link>
-          <div className="hidden h-4 w-px bg-surface-border md:block" />
           <div className="flex w-full flex-wrap items-center gap-3 md:w-auto md:flex-1">
             <h1 className="text-lg font-bold text-navy">{run.route?.name ?? "Route"}</h1>
             <Badge

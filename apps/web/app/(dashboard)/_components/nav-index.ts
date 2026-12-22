@@ -89,6 +89,7 @@ export const NAV_ALIASES: Readonly<Record<string, readonly string[]>> = {
   "/deliveries": ["Order delivery", "Trips", "Deliveries"],
   "/settings": ["Settings"],
   "/vendor-bills": ["Expenses"],
+  "/credit-notes": ["Credit notes"],
   "/finance/dashboard": ["Overview", "Finance overview"],
   "/finance/payments": ["Payments", "Payments received"],
   "/insights": ["look up find scan barcode sales history demand trend buyers"],

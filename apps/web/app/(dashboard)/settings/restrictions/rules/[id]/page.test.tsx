@@ -160,10 +160,7 @@ describe("rule detail: what it shows", () => {
     for (const n of [1, 2, 3])
       expect(screen.getByText(`Sample Pod - Flavor ${n}`)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Lift rule" })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /Portal limits & rules/ })).toHaveAttribute(
-      "href",
-      "/settings/restrictions/rules",
-    );
+    expect(screen.queryByRole("link", { name: /Portal limits & rules/ })).toBeNull();
   });
 
   it("shows the read-only settings with an Edit settings button, and the history", async () => {
