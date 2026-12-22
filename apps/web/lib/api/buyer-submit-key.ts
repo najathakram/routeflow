@@ -1,5 +1,5 @@
 /**
- * B1094 / W-2754: the `Idempotency-Key` for `POST /buyer/orders`. One key per buyer and seller, kept on
+ * B1094 / W-2762: the `Idempotency-Key` for `POST /buyer/orders`. One key per buyer and seller, kept on
  * the device and reused until a save succeeds (24 hours at most), whatever the cart says by then: a lost
  * answer followed by a reload, a sign-in or an edited note must not add the same cart twice. The server
  * replays the same cart under that key and refuses a changed one. Dropped on success (a replay is one),

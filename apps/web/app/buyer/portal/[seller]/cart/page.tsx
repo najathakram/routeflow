@@ -89,7 +89,7 @@ export default function BuyerCartPage() {
   const [conflict, setConflict] = React.useState<{ orderId?: string; edited?: boolean } | null>(
     null,
   );
-  // W-2754: the server answered with the order an earlier press had already made.
+  // W-2762: the server answered with the order an earlier press had already made.
   const [replayedOrderId, setReplayedOrderId] = React.useState<string | null>(null);
 
   // Order ahead: the seller's offer from the ONE buyer capability source (GET /buyer/capabilities).

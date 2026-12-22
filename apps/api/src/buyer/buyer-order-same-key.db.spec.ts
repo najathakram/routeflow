@@ -1,8 +1,8 @@
 /**
- * W-2754: on POST /buyer/orders the SAME Idempotency-Key never doubles an order and says `replayed: true`;
+ * W-2762: on POST /buyer/orders the SAME Idempotency-Key never doubles an order and says `replayed: true`;
  * a NEW key is a new buy and adds. Real BuyerController.createOrder and OrdersService on real Postgres,
  * on both paths (folded into the open order, and a new order).
- * SAFETY: one throwaway qa-w2754-<run> tenant; afterAll deletes exactly this run's rows.
+ * SAFETY: one throwaway qa-w2762-<run> tenant; afterAll deletes exactly this run's rows.
  */
 jest.mock("../invoices/invoices.service", () => ({
   InvoicesService: jest.fn().mockImplementation(() => ({})),
@@ -31,7 +31,7 @@ const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs")
 
 const UNIT_PRICE = 10;
 
-describeDb("W-2754 — the same key never doubles; a new key adds (real Postgres)", () => {
+describeDb("W-2762 — the same key never doubles; a new key adds (real Postgres)", () => {
   let pool: Pool;
   let raw: PrismaClient;
   let prisma: PrismaService;
@@ -39,7 +39,7 @@ describeDb("W-2754 — the same key never doubles; a new key adds (real Postgres
   let orders: any;
   let controller: any;
   const run = randomUUID().slice(0, 8);
-  const slug = assertTestTenant(`qa-w2754-${run}`, "buyer-order-same-key.db.spec.ts");
+  const slug = assertTestTenant(`qa-w2762-${run}`, "buyer-order-same-key.db.spec.ts");
   let tenantId = "";
   let buyerUserId = "";
   let customerId = "";
@@ -138,7 +138,7 @@ describeDb("W-2754 — the same key never doubles; a new key adds (real Postgres
       logger: new Logger("BuyerController"),
     });
 
-    tenantId = (await raw.tenant.create({ data: { slug, name: `W-2754 ${slug}` } })).id;
+    tenantId = (await raw.tenant.create({ data: { slug, name: `W-2762 ${slug}` } })).id;
     buyerUserId = (
       await raw.user.create({
         data: {

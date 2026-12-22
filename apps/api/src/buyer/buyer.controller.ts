@@ -903,7 +903,7 @@ export class BuyerController {
             pendingBefore: [],
           });
           const stored = await this.ordersService.findOne(mergedOrderId, makePseudoUser(ctx));
-          // W-2754: the buyer is told nothing was added.
+          // W-2762: the buyer is told nothing was added.
           return { ...toCustomerOrder(stored), replayed: true };
         }
         // Sweep any other PENDING orders for this customer into the winner. The
@@ -956,7 +956,7 @@ export class BuyerController {
       status: dto.status ?? "PENDING",
       ...(dto.fulfillPath ? { fulfillPath: dto.fulfillPath } : {}),
     };
-    // W-2754: a replayed key answers `replayed: true`, so the buyer is told nothing was added.
+    // W-2762: a replayed key answers `replayed: true`, so the buyer is told nothing was added.
     let replayed: { replayed?: true } = {};
     const createOptions = {
       // B1239: forceNew is the buyer's explicit "create new order instead" — the new order is kept

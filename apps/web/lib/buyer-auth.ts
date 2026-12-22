@@ -151,7 +151,7 @@ export async function buyerRegister(
   return data;
 }
 
-/** `"session-expired"` is a forced sign-in, not the buyer leaving: the order submit keys stay (W-2754). */
+/** `"session-expired"` is a forced sign-in, not the buyer leaving: the order submit keys stay (W-2762). */
 export async function buyerLogout(reason?: "session-expired"): Promise<void> {
   try {
     const token = localStorage.getItem(BUYER_KEYS.accessToken);

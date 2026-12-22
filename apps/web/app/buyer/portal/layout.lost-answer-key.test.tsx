@@ -1,5 +1,5 @@
 /**
- * W-2754: the answer is lost, the session expires, the buyer presses "Sign in again" on the banner,
+ * W-2762: the answer is lost, the session expires, the buyer presses "Sign in again" on the banner,
  * signs back in, puts the same items back and orders. The same key must go out, so the server keeps
  * one order. Real auth provider, real layout, real cart page; only the network and reads are stubbed.
  */

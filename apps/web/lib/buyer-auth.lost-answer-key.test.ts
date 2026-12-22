@@ -1,5 +1,5 @@
 /**
- * W-2754: a forced sign-in is not a logout. The submit key survives a failed token refresh and the
+ * W-2762: a forced sign-in is not a logout. The submit key survives a failed token refresh and the
  * expired-session sign-in; only the buyer's own Sign out drops it.
  */
 jest.mock("axios", () => {

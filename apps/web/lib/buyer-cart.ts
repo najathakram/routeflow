@@ -170,7 +170,7 @@ export function useBuyerCart(buyerAccountId?: string, sellerSlug?: string) {
     [key],
   );
 
-  // W-2754: a cart the BUYER emptied is a finished buy, so its order submit key goes with it.
+  // W-2762: a cart the BUYER emptied is a finished buy, so its order submit key goes with it.
   const dropSubmitKey = React.useCallback(() => {
     clearBuyerSubmitKey(buyerSubmitScope(getStoredBuyerId(), getStoredActiveSeller()?.tenant.id));
   }, []);

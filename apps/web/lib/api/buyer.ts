@@ -480,7 +480,7 @@ export function useBuyerCreateOrder() {
       /** order ahead: the buyer's pickup / ship choice; omitted = the server's own default */
       fulfillPath?: FulfilmentMethod;
     }) => {
-      // B1094 / W-2754: one key until a save succeeds, so a retry of a lost answer applies once.
+      // B1094 / W-2762: one key until a save succeeds, so a retry of a lost answer applies once.
       const scope = buyerSubmitScope(getStoredBuyerId(), getStoredActiveSeller()?.tenant.id);
       return buyerApiClient
         .post("/buyer/orders", data, {

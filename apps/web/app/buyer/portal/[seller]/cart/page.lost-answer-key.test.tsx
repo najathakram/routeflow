@@ -3,7 +3,7 @@ import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/re
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 /**
- * W-2754: a buyer presses Place order, the answer is lost, and presses again. The second press must carry the SAME
+ * W-2762: a buyer presses Place order, the answer is lost, and presses again. The second press must carry the SAME
  * Idempotency-Key, or the API folds the same cart into the open order a second time.
  * "Reload" is jest.resetModules (the key module's memory is gone); only React and React Query are kept across it.
  */
@@ -105,7 +105,7 @@ beforeEach(() => {
   seedCart();
 });
 
-describe("W-2754 buyer cart: the same order, pressed again after a lost answer", () => {
+describe("W-2762 buyer cart: the same order, pressed again after a lost answer", () => {
   it("reload: the second press sends the first key", async () => {
     lost();
     lost();

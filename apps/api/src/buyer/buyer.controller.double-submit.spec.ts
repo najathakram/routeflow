@@ -181,7 +181,10 @@ describe("B1094 — BuyerController.createOrder double submit", () => {
       ]);
       expect(qtyOf(orders.get("ord-open")!)).toBe(5);
       expect(folds).toBe(1);
-      expect(a).toEqual(b); // both callers are answered with the one order (equal customer-facing copies)
+      // Both callers get the one order; nothing here fixes which one wins the lock, so exactly one is the replay.
+      const [fresh, replay] = "replayed" in (a as object) ? [b, a] : [a, b];
+      expect(fresh).not.toHaveProperty("replayed");
+      expect(replay).toEqual({ ...fresh, replayed: true });
       expect(svc.mergeAllPendingForCustomer).toHaveBeenCalledTimes(1); // the replay does no sweep
     });
 
