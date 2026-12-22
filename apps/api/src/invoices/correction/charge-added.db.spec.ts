@@ -200,11 +200,16 @@ describeDb("W-2653: a charge added to an issued invoice, real Postgres", () => {
     const s = await sell();
     expect(await s.money()).toEqual({ total: 21.6, tax: 1.6, status: "SENT" });
     const stock = await s.stockRows();
+    // the order's revision moves with the added charge, so an editor holding the earlier one goes stale
+    const revisions = async () =>
+      (h.prisma as any).orderRevision.count({ where: { orderId: (await s.order()).id } });
+    const before = await revisions();
     const dto = await s.bodyOf([CHARGE]);
     const p: any = await s.preview(dto);
     expect(p.saleEdit.byAnswer.KEPT.totalAfter).toBe(32.4);
     expect(p.saleEdit.shippedCuts).toEqual([]);
     await s.save(dto);
+    expect(await revisions()).toBe(before + 1);
     expect(await s.money()).toEqual({ total: 32.4, tax: 2.4, status: "SENT" });
     expect(Number((await s.order()).total)).toBe(32.4);
     expect(await s.chargeLines()).toEqual([{ status: expect.any(String), qty: 1, delivered: 1 }]);
