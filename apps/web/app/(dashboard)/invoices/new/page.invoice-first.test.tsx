@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 import { invoiceDraftKey } from "@/lib/invoice-draft-storage";
-import { codedToastCopy } from "@/lib/generic-toast-copy";
+import { LONG_TOAST_MS, codedToastCopy } from "@/lib/generic-toast-copy";
 
 /**
  * W-2585: the delivery question, the invoice-led switch's dead ends, invoice words, and coded refusals on
@@ -40,9 +40,14 @@ jest.mock("@/lib/api/products", () => ({
   useCreateProduct: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
 }));
 const mockCreateInvoice = jest.fn();
+const mockSavePreviewDraft = jest.fn();
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
-  useCreateInvoice: () => ({ mutate: mockCreateInvoice, mutateAsync: jest.fn(), isPending: false }),
+  useCreateInvoice: () => ({
+    mutate: mockCreateInvoice,
+    mutateAsync: mockSavePreviewDraft,
+    isPending: false,
+  }),
   useUpdateInvoice: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
   useCreateInvoiceFromOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useInvoiceSettings: () => ({ data: undefined }),
@@ -277,7 +282,31 @@ describe("the invoice-led switch on the fee form", () => {
     await release({ invoiceLed: true });
     expect(await screen.findByRole("heading", { name: "New invoice" })).toBeInTheDocument();
     expect(screen.getByDisplayValue("Late fee")).toBeInTheDocument(); // the typed line is kept
-    expect(mockToast).toHaveBeenCalledWith(expect.objectContaining({ variant: "info" }));
+    expect(mockToast).toHaveBeenCalledTimes(1);
+    expect(mockToast).toHaveBeenCalledWith({
+      title:
+        "Products go on an invoice, so we moved your lines to New invoice. Line discounts, the deposit and tax choices didn't carry over. Check the total.",
+      variant: "info",
+      duration: LONG_TOAST_MS,
+    });
+  });
+
+  it("a fee saved by Preview is named when the form moves to New invoice", async () => {
+    mockSavePreviewDraft.mockResolvedValue({ id: "inv-9" });
+    seed({ lines: [FEE_LINE] });
+    const user = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await user.click(await screen.findByRole("button", { name: "Restore" }));
+    await user.click((await screen.findAllByRole("button", { name: /preview/i }))[0]);
+    await waitFor(() => expect(mockSavePreviewDraft).toHaveBeenCalledTimes(1));
+    await user.click(await screen.findByRole("button", { name: "Change" }));
+    mockToast.mockClear();
+    await user.click(screen.getByRole("button", { name: /^new invoice/i }));
+    expect(mockToast).toHaveBeenCalledWith({
+      title: "The fee you previewed is still saved as a draft invoice.",
+      variant: "info",
+      duration: LONG_TOAST_MS,
+    });
   });
 
   it("a restored fee-only draft stays on the fee form", async () => {

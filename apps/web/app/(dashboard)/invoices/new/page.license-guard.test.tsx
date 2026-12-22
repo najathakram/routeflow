@@ -2,6 +2,7 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor, act } from "@/test-utils/render";
 import NewInvoicePage from "./page";
+import { codedToastCopy } from "@/lib/generic-toast-copy";
 
 /**
  * C-1 PR 1b on the New invoice page: a create the API refuses with 409 REGULATED_AUTH_REQUIRED opens the License modal
@@ -121,6 +122,19 @@ describe("C-1 PR 1b - New invoice page license guard", () => {
     expect(screen.queryByRole("button", { name: /Remove Tobacco items/ })).not.toBeInTheDocument();
     expect(mockToast).not.toHaveBeenCalledWith(
       expect.objectContaining({ title: "License required for a regulated line" }),
+    );
+  });
+
+  it("a coded bill-an-order refusal shows its own sentence", async () => {
+    const coded = {
+      response: { status: 409, data: { code: "ORDER_INVOICES_NEED_REVIEW", message: "raw" } },
+    };
+    const user = await pickCustomer(/bill an order/i);
+    await user.click(await screen.findByRole("button", { name: "Bill whole order" }));
+    act(() => fromOrderMutate.mock.calls[0][1].onError(coded));
+    expect(codedToastCopy(coded)).toBeTruthy();
+    expect(mockToast).toHaveBeenCalledWith(
+      expect.objectContaining({ description: codedToastCopy(coded), variant: "error" }),
     );
   });
 

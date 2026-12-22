@@ -11,6 +11,7 @@ import { type Customer } from "@/lib/api/customers";
 import { SplitInvoiceModal } from "../../../orders/_components/SplitInvoiceModal";
 import { toSplitInvoiceLine, type SplitInvoiceLine } from "@/lib/split-invoice-line";
 import { fmt } from "@/lib/formatting";
+import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { CustomerSearch } from "./CustomerSearch";
 import { useInvoiceLicenseGuard } from "./InvoiceLicenseGuard";
 
@@ -41,7 +42,11 @@ export function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
       },
       onError: (err: any) => {
         if (licenseGuard.handle(err, () => billWhole(orderId), orderId)) return; // C-1: the License modal, ORDER scope
-        toast({ title: "Could not create the invoice", variant: "error" });
+        toast({
+          title: "Could not create the invoice",
+          description: codedToastCopy(err) ?? undefined,
+          variant: "error",
+        });
       },
     });
   };
