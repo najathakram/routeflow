@@ -25,6 +25,7 @@ import {
   lockOrderAndInvoicesInTx,
   lockOrderForCancel,
 } from "../../orders/order-cancel-impact";
+import { readInvoiceLed } from "../../orders/delivered-line-facts";
 import { throwIfWithCarrier } from "../../orders/order-status-invoicing";
 import { CANCEL_CREDITS_FROM } from "../../orders/order-status-transitions";
 import { OrdersService } from "../../orders/orders.service";
@@ -34,11 +35,15 @@ import type { ShippedLineAnswer } from "../dto/update-invoice.dto";
 import type { VoidSaleDto } from "../dto/void-sale.dto";
 import { deliveredBasisByLine } from "../delivered-basis-by-line";
 import { assertInvoiceCurrent } from "../invoice-current";
-import { isSaleEdit, type InvoiceLedConfig } from "../invoice-led";
+import type { InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
 import { isShippedLine } from "./invoice-line-to-order-edit";
 import { liveInvoicesOfSale, saleHasSiblings, type SaleInvoiceLink } from "./sale-invoice-links";
 import { assertNoReturnCreditMemoInTx, takeBackPaymentsInTx } from "./take-back-payments";
+import {
+  cancelBlockedByMissingQuantities,
+  throwDeliveryQuantitiesMissing,
+} from "../../orders/order-pd-quantities";
 
 /**
  * IF-1S.5 PR 5a (decision 2026-12-01, "PR 5 - void sale"): cancel an invoice-led sale's order and void its one live
@@ -138,8 +143,13 @@ export async function assertVoidSaleAcceptable(
   answers: ReadonlyMap<string, ShippedLineAnswer> = new Map(),
   takeBack = false, // W-2588: the take-back turns the payments into credit under the lock, so they do not refuse it here
 ): Promise<void> {
-  // The sale test first: a tenant that is not invoice-led, or an order-less invoice, reads nothing more.
-  if (!(await isSaleEdit(featureConfig, tenantId, inv)))
+  // The sale test first: an order-less or draft invoice reads nothing. Any other reads the switch (the database, when the
+  // cached answer is not "on"), and a tenant that is not invoice-led reads nothing after that.
+  if (
+    !inv.orderId ||
+    inv.status === "DRAFT" ||
+    !(await readInvoiceLed({ featureConfig }, reader, tenantId))
+  )
     throw notASale("This invoice is not a sale's invoice. Use Void invoice.");
   const orderId = inv.orderId as string;
   // B1607: a written-off invoice is never restated, and the void would leave its bad-debt entry standing (the route
@@ -168,6 +178,9 @@ export async function assertVoidSaleAcceptable(
     answers,
     first.basis.byLineId,
   );
+  // Void sale cancels the order: one with no recorded quantities is refused here, so it is never offered.
+  if (await cancelBlockedByMissingQuantities(reader, { id: orderId, status: first.order.status }))
+    throwDeliveryQuantitiesMissing();
 }
 
 /**
