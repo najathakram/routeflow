@@ -373,11 +373,16 @@ export interface LoweredAfterPayment {
   invoices: Array<{
     invoiceId: string;
     invoiceNumber: string;
+    customerName: string | null;
+    /** The business's day (YYYY-MM-DD) of the latest cut. */
+    day: string;
     totalBefore: number;
     totalAfter: number;
     lowered: number;
     /** Paid back to the customer out of the credit these cuts made. */
     paidBack: number;
-    by: string[];
+    reason: string | null;
+    /** The editors, in the revision history's own terms. */
+    by: Array<{ byName: string | null; byUserId: string | null; bySupport: boolean }>;
   }>;
 }

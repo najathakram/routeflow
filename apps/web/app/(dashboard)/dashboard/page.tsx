@@ -267,9 +267,6 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* ── Invoices lowered after payment today (W-2590) ── */}
-      <LoweredAfterPaymentLine />
-
       {/* ── Mode switcher (dual-role users only) ── */}
       {canActAsDriver && (
         <div className="-mb-3 flex justify-end">
@@ -321,6 +318,9 @@ export default function DashboardPage() {
           <ReadOnlyHint />
         </div>
       )}
+
+      {/* ── Invoices lowered after payment (W-2590), below the greeting so its buttons stay still ── */}
+      <LoweredAfterPaymentLine />
 
       {/* ── The widgets: stat cards, pipeline, finance, urgent, routes, drivers, low stock, recent orders ── */}
       <EditChrome edit={edit} ctx={ctx} principal={principal} permsState={permsState} />

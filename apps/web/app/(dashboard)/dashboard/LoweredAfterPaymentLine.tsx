@@ -6,20 +6,23 @@ import { cn } from "@routeflow/ui/web";
 import type { LoweredAfterPayment } from "@routeflow/types";
 import { apiClient } from "@/lib/api-client";
 import { useAuth } from "@/lib/auth-context";
+import { formatDayLabel } from "@/lib/day-label";
 import { formatMoney } from "@/lib/format";
+import { useInvoiceLedSwitch } from "@/lib/invoice-first-business";
 import { getTenantCookie } from "@/lib/tenant-cookie";
-import { useTenantFeatures } from "@/lib/tenant-features";
+import { revisionAuthor } from "../invoices/[id]/_components/InvoiceRevisionHistory";
 import { PanelLoadError } from "./_widgets/shared";
 
-/** W-2590: today's invoices lowered after payment, for the admin of an invoice-led business. Nothing at 0. */
+/** W-2590: the last 7 days' invoices lowered after payment, for the admin of an invoice-led business. Nothing at 0. */
 export function LoweredAfterPaymentLine() {
   const [open, setOpen] = React.useState(false);
   const { user } = useAuth();
-  const invoiceLed = useTenantFeatures().data?.modes?.invoice_led === "on";
+  const isAdmin = user?.role === "TENANT_ADMIN";
+  const invoiceLed = useInvoiceLedSwitch({ enabled: isAdmin });
   const { data, isError, isFetching, refetch } = useQuery<LoweredAfterPayment>({
     queryKey: ["tenant", getTenantCookie(), "lowered-after-payment"],
     queryFn: () => apiClient.get("/invoices/lowered-after-payment").then((r) => r.data),
-    enabled: invoiceLed && user?.role === "TENANT_ADMIN",
+    enabled: isAdmin && !!invoiceLed,
   });
   const box = "rounded-lg border border-surface-border bg-white text-sm text-navy";
   if (isError && !data)
@@ -42,7 +45,8 @@ export function LoweredAfterPaymentLine() {
         className="flex min-h-[44px] w-full items-center justify-between gap-3 px-4 py-2 text-left font-medium"
       >
         <span>
-          Invoices lowered after payment: {data.count}, {formatMoney(data.total)} in total
+          Invoices lowered after payment in the last 7 days: {data.count}, {formatMoney(data.total)}{" "}
+          in total
         </span>
         <ChevronDown className={cn("h-4 w-4 shrink-0", open && "rotate-180")} aria-hidden />
       </button>
@@ -56,11 +60,17 @@ export function LoweredAfterPaymentLine() {
               >
                 {i.invoiceNumber}
               </Link>
-              <p>
-                {formatMoney(i.lowered)} lower: {formatMoney(i.totalBefore)} to{" "}
-                {formatMoney(i.totalAfter)}, by {i.by.join(", ")}
+              <p className="text-navy/70">
+                {[i.customerName, formatDayLabel(i.day)].filter(Boolean).join(" · ")}
               </p>
-              {i.paidBack > 0 && <p>{formatMoney(i.paidBack)} paid back to the customer</p>}
+              <p>
+                {i.lowered > 0
+                  ? `${formatMoney(i.lowered)} lower: ${formatMoney(i.totalBefore)} to ${formatMoney(i.totalAfter)}`
+                  : `Raised back to ${formatMoney(i.totalAfter)}`}
+                , by {i.by.map(revisionAuthor).join(", ")}
+              </p>
+              {i.paidBack > 0 && <p>{formatMoney(i.paidBack)} paid back</p>}
+              {i.reason && <p className="text-navy/70">Reason: {i.reason}</p>}
             </li>
           ))}
         </ul>

@@ -4,12 +4,12 @@ import { LoweredAfterPaymentLine } from "./LoweredAfterPaymentLine";
 
 /** W-2590: the admin's one line for invoices lowered after payment, and what it opens to. */
 let role = "TENANT_ADMIN";
-let modes: Record<string, string> = {};
+let led = true;
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
   useAuth: () => ({ user: { id: "u1", role, tenantSlug: "acme" } }),
 }));
-jest.mock("@/lib/tenant-features", () => ({ useTenantFeatures: () => ({ data: { modes } }) }));
+jest.mock("@/lib/invoice-first-business", () => ({ useInvoiceLedSwitch: () => led }));
 const mockGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
@@ -23,19 +23,22 @@ const one = {
     {
       invoiceId: "a",
       invoiceNumber: "INV-1001",
+      customerName: "Acme Retail",
+      day: "2026-03-09",
+      reason: "Damaged in transit",
       totalBefore: 100,
       totalAfter: 80,
       lowered: 20,
       paidBack: 15,
-      by: ["sam"],
+      by: [{ byName: "sam", byUserId: "u1", bySupport: false }],
     },
   ],
 };
-const LINE = /Invoices lowered after payment: 1, \$20\.00 in total/;
+const LINE = /Invoices lowered after payment in the last 7 days: 1, \$20\.00 in total/;
 
 beforeEach(() => {
   role = "TENANT_ADMIN";
-  modes = { invoice_led: "on" };
+  led = true;
   mockGet.mockReset().mockResolvedValue({ data: one });
 });
 const settle = () => act(async () => {});
@@ -49,8 +52,35 @@ describe("LoweredAfterPaymentLine", () => {
     fireEvent.click(line);
     expect(screen.getByRole("link", { name: "INV-1001" })).toHaveAttribute("href", "/invoices/a");
     expect(screen.getByText(/\$100\.00 to \$80\.00, by sam/)).toBeInTheDocument();
-    expect(screen.getByText(/\$15\.00 paid back to the customer/)).toBeInTheDocument();
+    expect(screen.getByText("$15.00 paid back")).toBeInTheDocument();
+    expect(screen.getByText(/Acme Retail · Mar 9/)).toBeInTheDocument();
+    expect(screen.getByText("Reason: Damaged in transit")).toBeInTheDocument();
     expect(mockGet).toHaveBeenCalledWith("/invoices/lowered-after-payment");
+  });
+
+  it("a row raised back says so, with the money paid back", async () => {
+    const row = { ...one.invoices[0], totalAfter: 100, lowered: 0, paidBack: 20, reason: null };
+    mockGet.mockResolvedValue({ data: { count: 1, total: 0, invoices: [row] } });
+    renderWithProviders(<LoweredAfterPaymentLine />);
+    fireEvent.click(await screen.findByRole("button", { name: /in the last 7 days: 1/ }));
+    expect(screen.getByText(/Raised back to \$100\.00, by sam/)).toBeInTheDocument();
+    expect(screen.getByText("$20.00 paid back")).toBeInTheDocument();
+    expect(screen.queryByText(/lower:/)).toBeNull();
+    expect(screen.queryByText(/Reason:/)).toBeNull();
+  });
+
+  it("names the editor in the revision history's words", async () => {
+    const by = [
+      { byName: null, byUserId: "gone", bySupport: false },
+      { byName: null, byUserId: null, bySupport: false },
+      { byName: "kim", byUserId: "u2", bySupport: true },
+    ];
+    mockGet.mockResolvedValue({ data: { ...one, invoices: [{ ...one.invoices[0], by }] } });
+    renderWithProviders(<LoweredAfterPaymentLine />);
+    fireEvent.click(await screen.findByRole("button", { name: LINE }));
+    expect(
+      screen.getByText(/by A removed user, System, kim · RouteFlow support/),
+    ).toBeInTheDocument();
   });
 
   it("is absent at 0", async () => {
@@ -62,12 +92,12 @@ describe("LoweredAfterPaymentLine", () => {
   });
 
   it.each([
-    ["a business that is not invoice-led", "TENANT_ADMIN", {}],
-    ["a clerk", "OPERATOR", { invoice_led: "on" }],
-    ["a driver", "DRIVER", { invoice_led: "on" }],
-  ])("asks nothing and shows nothing for %s", async (_who, r, m) => {
+    ["a business that is not invoice-led", "TENANT_ADMIN", false],
+    ["a clerk", "OPERATOR", true],
+    ["a driver", "DRIVER", true],
+  ])("asks nothing and shows nothing for %s", async (_who, r, on) => {
     role = r as string;
-    modes = m as Record<string, string>;
+    led = on as boolean;
     const { container } = renderWithProviders(<LoweredAfterPaymentLine />);
     await settle();
     expect(mockGet).not.toHaveBeenCalled();
