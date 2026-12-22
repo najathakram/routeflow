@@ -189,8 +189,66 @@ it("the check after a re-read that gets no answer says the same, once", async ()
   const user = await open("5")();
   await user.click(await screen.findByRole("button", { name: /save changes/i }));
   await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(2));
-  expect(await screen.findByText(NOT_SAVED)).toBeVisible();
+  expect(await screen.findByText(new RegExp(NOT_SAVED))).toBeVisible();
   expect(said()).toEqual([]);
+});
+
+// Delivered, so a plain change saves at once; the footer (5 x 10.00) is the server's total.
+const delivered = { order: { status: "DELIVERED" } };
+const keptAnswer = {
+  route: "in_place",
+  wouldRefuse: null,
+  retryable: false,
+  statusAfter: "SENT",
+  totalAfter: 50,
+  stock: [],
+};
+const quietAnswer = {
+  data: {
+    route: "in_place",
+    statusBefore: "SENT",
+    wouldRefuse: null,
+    stockEffect: [],
+    resyncs: {},
+    creditedBefore: 0,
+    totalBefore: 20,
+    totalAfter: 50,
+    paid: 0,
+    balanceAfter: 50,
+    saleEdit: { shippedCuts: [], byAnswer: { KEPT: keptAnswer, CAME_BACK: keptAnswer } },
+  },
+};
+
+it("a refused save then a 502 check keeps what changed, and the next press reviews", async () => {
+  mockRealPreview = true;
+  mockInvoice = invoice(delivered);
+  mockRead = { ...mockFresh, ...delivered };
+  (apiClient.post as jest.Mock)
+    .mockResolvedValueOnce(quietAnswer)
+    .mockRejectedValueOnce(refusal(502, {}))
+    .mockResolvedValue(quietAnswer);
+  (apiClient.patch as jest.Mock).mockRejectedValue(refusal(409, { code: "INVOICE_STALE" }));
+  const user = await open("5")();
+  const notice = await screen.findByText(new RegExp(NOT_SAVED));
+  expect(notice).toHaveTextContent(/changed while you were editing/);
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
+  expect(await screen.findByRole("heading", { name: "What changes" })).toBeInTheDocument();
+  expect(apiClient.patch).toHaveBeenCalledTimes(1);
+});
+
+it("after a save with no reply, a failed check never says nothing was saved", async () => {
+  mockRealPreview = true;
+  mockInvoice = mockRead = invoice(delivered);
+  (apiClient.post as jest.Mock)
+    .mockResolvedValueOnce(quietAnswer)
+    .mockRejectedValue(new Error("Network Error"));
+  (apiClient.patch as jest.Mock).mockRejectedValue(new Error("Network Error"));
+  const user = await open("5")();
+  await user.click(await screen.findByRole("button", { name: "Back to editing" }));
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
+  await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText(/couldn't tell if this was saved/)).toBeVisible();
+  expect(screen.queryByText(/Nothing was saved/)).toBeNull();
 });
 
 // W-2593: a pending draft does not reread on no answer, so only its bare 400 is the page's to word.
