@@ -708,6 +708,8 @@ export default function EditInvoicePage() {
   const [checking, setChecking] = React.useState(""); // the words shown while reading again
   /** W-2583: a save on this page got no answer, and the invoice has not moved since. */
   const unanswered = React.useRef(false);
+  /** W-2602: a save was refused and no check has answered since, so nothing saves quietly. */
+  const reviewNext = React.useRef(false);
   const reviewReason = React.useRef("");
   // The shelf picks outlive a second review, never the page.
   React.useEffect(
@@ -939,6 +941,7 @@ export default function EditInvoicePage() {
           if (
             saleEdit &&
             !again &&
+            !reviewNext.current &&
             !consent &&
             !stale &&
             leave.asks() === asked &&
@@ -948,6 +951,7 @@ export default function EditInvoicePage() {
             stockRows.current = p.saleEdit!.byAnswer.KEPT.stock ?? [];
             setQuiet(true);
           }
+          reviewNext.current = false;
           setReview({ dto, preview: p });
         },
         onError: (err: any) => {
@@ -955,7 +959,11 @@ export default function EditInvoicePage() {
           // No answer or a 5xx: a check writes nothing, so say that. An uncoded 4xx is the app-wide toast's alone.
           const failed = () => {
             if (!uncoded(err)) issuedError(err);
-            else if (noAnswer(err)) setNotice(NOT_SAVED);
+            else if (noAnswer(err)) {
+              // Added to what a re-read said; after a lost save, "nothing was saved" may be untrue.
+              const words = unanswered.current ? UNKNOWN_SAVE : NOT_SAVED;
+              setNotice((n) => (n.includes(words) ? n : [n, words].filter(Boolean).join(" ")));
+            }
           };
           if (again) return void failed();
           void recoverSave(false, CHECKING_REVIEW).then((ok) => ok || failed());
@@ -1120,6 +1128,7 @@ export default function EditInvoicePage() {
         },
         onError: function failed(err: any, again?: unknown) {
           setQuiet(false); // W-2602: the review opens, with today's handling
+          reviewNext.current = true;
           // W-2583: a sent sale reads the invoice again FIRST; only an unexplained failure carries on below.
           if (saleEdit && again !== false) {
             // lost, 502, 503, 504; an unreadable switch is refused before any write
