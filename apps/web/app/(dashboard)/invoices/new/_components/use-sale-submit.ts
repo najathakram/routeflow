@@ -7,6 +7,7 @@ import type { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-r
 import type { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
 import type { UnknownSale } from "@routeflow/types/sale-attempt";
 import { buildSaleDto } from "@/lib/sale-dto";
+import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { saleLineMovedOffSpecial, saleLineNeedsReason } from "@/lib/sale-line-pricing";
 import { reasonRequiredMessage } from "@/lib/staff-price-override";
 import { priceRightsRefusalCopy } from "@/lib/price-rights-copy";
@@ -67,6 +68,8 @@ interface SaleSubmitDeps {
   termsWire: () => string | undefined;
   notesWire: () => string | undefined;
   adjustment: number;
+  reference: string;
+  subject: string;
   deliveredNow: boolean;
   deliveredOn: string;
   setErrors: (errors: Record<string, string>) => void;
@@ -108,6 +111,8 @@ export function useSaleSubmit({
   termsWire,
   notesWire,
   adjustment,
+  reference,
+  subject,
   deliveredNow,
   deliveredOn,
   setErrors,
@@ -145,6 +150,8 @@ export function useSaleSubmit({
         ...((it.unitsPerBox ?? 0) > 1 ? { boxes: it.boxes ?? 0, pieces: it.pieces ?? 0 } : {}),
       })),
       adjustment,
+      referenceNumber: reference,
+      subject,
       deliveredNow,
       deliveredOn: deliveredOn || undefined,
       notes: notesWire(),
@@ -175,7 +182,7 @@ export function useSaleSubmit({
     if (!customer) errs.customer = "Please select a customer.";
     if (saleLines.length === 0)
       errs.items =
-        "Add at least one product. (For a fee or charge with no products, go back and choose “Other charge”.)";
+        "Add at least one product. (For a fee or charge with no products, go back and choose “Fee or correction”.)";
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
       toast({ title: errs.customer ?? errs.items, variant: "error" });
@@ -211,7 +218,7 @@ export function useSaleSubmit({
           setSaleUnknown(null);
           draft.clear(); // the sale exists now (ROW 447)
           toast({
-            title: deliveredNow ? "Sale recorded" : send ? "Invoice sent" : "Invoice saved",
+            title: deliveredNow ? "Invoice issued" : send ? "Invoice sent" : "Invoice saved",
             variant: "success",
             ...saleUndoAction(inv, body, revertToDraft.mutateAsync, toast, router.push),
           });
@@ -234,6 +241,7 @@ export function useSaleSubmit({
             description:
               priceRightsRefusalCopy(err) ??
               unitRefusal(err, saleLines) ??
+              codedToastCopy(err) ??
               "Please check your inputs and try again.",
             variant: "error",
           });

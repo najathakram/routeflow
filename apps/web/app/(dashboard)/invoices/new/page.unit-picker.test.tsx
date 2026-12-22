@@ -130,8 +130,8 @@ async function open(basis: "sale" | "other", tier?: number) {
   const user = userEvent.setup();
   const view = renderWithProviders(<NewInvoicePage />);
   await user.click(
-    screen.getByRole("button", {
-      name: basis === "sale" ? /new sale/i : /other charge \(a fee or correction with no order\)/i,
+    await screen.findByRole("button", {
+      name: basis === "sale" ? /^new invoice/i : /^fee or correction \(no products\)$/i,
     }),
   );
   await user.click(screen.getByPlaceholderText(/search customers/i));
@@ -540,7 +540,7 @@ describe("S: submit paths", () => {
     createSaleMutate.mockImplementation((_d, o) =>
       o.onError(refusal(API_ERROR_CODES.UNIT_NOT_OFFERED)),
     );
-    await sale.user.click(screen.getByRole("button", { name: /create sale & invoice/i }));
+    await sale.user.click(screen.getByRole("button", { name: /issue invoice/i }));
     expect(await screen.findByText(OFFERED)).toBeInTheDocument();
     expect(screen.getByText("Could not create the sale")).toBeInTheDocument();
   });
@@ -550,7 +550,7 @@ describe("S: submit paths", () => {
     await scan(user, BOXED);
     await pick(user, "Soda", "Case");
     expect(screen.queryByLabelText("Reason (required)")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /create sale & invoice/i }));
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
     const items = () => (createSaleMutate.mock.calls.at(-1)![0] as { items: any[] }).items;
     expect(items()[0]).toMatchObject({ productId: "p-24", qty: 1, unitLabel: "Case" });
     expect("unitPrice" in items()[0]).toBe(false);
@@ -558,7 +558,7 @@ describe("S: submit paths", () => {
     await typeInto(user, screen.getByLabelText("Unit price"), "20");
     expect(await screen.findByLabelText("Reason (required)")).toBeInTheDocument();
     await typeInto(user, screen.getByLabelText("Reason (required)"), "Spot deal");
-    await user.click(screen.getByRole("button", { name: /create sale & invoice/i }));
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
     expect(items()[0]).toMatchObject({ unitLabel: "Case", unitPrice: 20 });
   });
 });

@@ -122,7 +122,7 @@ function order(line: Record<string, unknown>) {
 async function openSplitModal() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name: /bill an existing order/i }));
+  await user.click(await screen.findByRole("button", { name: /bill an order/i }));
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
   await user.click(await screen.findByRole("button", { name: /choose items/i }));

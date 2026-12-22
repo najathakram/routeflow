@@ -7,6 +7,8 @@ export interface SaleDtoInput {
   items: CreateSaleDto["items"];
   /** The footer's signed "Adjustment": negative = order discount, positive = surcharge (untaxed shipping fee). */
   adjustment: number;
+  referenceNumber?: string;
+  subject?: string;
   deliveredNow: boolean;
   deliveredOn?: string;
   notes?: string;
@@ -17,7 +19,11 @@ export interface SaleDtoInput {
   send: boolean;
 }
 
-export type SaleBody = CreateSaleDto & { paymentTermsLabel?: string };
+export type SaleBody = CreateSaleDto & {
+  paymentTermsLabel?: string;
+  referenceNumber?: string;
+  subject?: string;
+};
 
 /**
  * The ONE mapping of the builder's signed "Adjustment" onto the wire: negative = an order or invoice discount,
@@ -41,6 +47,8 @@ export function adjustmentWire(adjustment: number): {
  * A sale line has no discount or per-line tax slot (OrderItemDto), so none is ever sent.
  */
 export function buildSaleDto(i: SaleDtoInput): SaleBody {
+  const referenceNumber = i.referenceNumber?.trim();
+  const subject = i.subject?.trim();
   return {
     customerId: i.customerId,
     items: i.items,
@@ -49,6 +57,8 @@ export function buildSaleDto(i: SaleDtoInput): SaleBody {
     // (deliveredNow above is still sent for backward compat with older callers).
     ...(i.deliveredOn ? { deliveredOn: i.deliveredOn } : {}), // empty until the tenant's day is known: then nothing is sent
     notes: i.notes,
+    ...(referenceNumber ? { referenceNumber } : {}),
+    ...(subject ? { subject } : {}),
     ...adjustmentWire(i.adjustment),
     ...(i.orderDate ? { orderDate: i.orderDate } : {}),
     // Only a due date some term actually produced: the operator's pick, their hand-typed date, or the tenant

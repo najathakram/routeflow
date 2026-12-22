@@ -6,7 +6,7 @@ import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { avgCostText } from "@/components/CostPerBox";
 import { useBarHeightWithInset } from "./use-bar-height";
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Plus, Pencil, Trash2, Search, Eye, Download, Check } from "lucide-react";
+import { ArrowLeft, Plus, Pencil, Trash2, Search, Eye, Download } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
@@ -64,10 +64,11 @@ import { displayProductName } from "@/lib/product-display";
 import { sellableFlat } from "@/lib/product-search-groups";
 import { bumpInvoiceLine, scanLevelForHit, seedLineQty } from "../invoice-scan-level";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
-import { fmt, fmtCalendarDate } from "@/lib/formatting";
+import { fmt } from "@/lib/formatting";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import {
   InvoiceBasisChooser,
+  useHandedOverOnly,
   useInvoiceStartBasis,
   type InvoiceBasis,
 } from "./_components/InvoiceBasisChooser";
@@ -140,6 +141,9 @@ import {
 import { startedView, useInvoiceLineStart } from "../_components/invoice-line-start";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { getTenantCookie } from "@/lib/tenant-cookie";
+import { codedToastCopy } from "@/lib/generic-toast-copy";
+import { useInvoiceFirstBusiness, useInvoiceLedSwitch } from "@/lib/invoice-first-business";
+import { DeliveryQuestion } from "./_components/DeliveryQuestion";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
@@ -211,6 +215,10 @@ function lineTotal(item: LineItemState): number {
   return computeInvoiceLineTotal(toTotalsLine(item));
 }
 
+/** W-2585: said when product lines cannot stay on a fee or correction. */
+const PRODUCTS_ON_FEE_COPY =
+  "Lines with products go on an invoice. Remove them to make a fee or correction.";
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function NewInvoicePage() {
@@ -239,7 +247,11 @@ export default function NewInvoicePage() {
   const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
   const barOn = basis !== null && basis !== "existing" && actionBarH > 0;
   useMainScrollPadding(barOn ? actionBarH + 16 : 0); // F02
-  const saleStart = useInvoiceStartBasis(setBasis); // IF-1b: a `sale` business opens on the New sale form
+  const { saleStart, startLoading } = useInvoiceStartBasis(setBasis); // IF-1b: `sale` opens on the sale form
+  // Unknown (loading or a failed read) is never "on".
+  const invoiceFirst = useInvoiceFirstBusiness() === true;
+  const ledOn = useInvoiceLedSwitch() === true;
+  const handedOverOnly = useHandedOverOnly();
   // New-sale only: are the goods going out today? Yes = van/cash sale (order
   // delivered + invoice sent now); No = bill before delivery (PENDING order + draft).
   const [deliveredNow, setDeliveredNow] = React.useState(true);
@@ -298,7 +310,7 @@ export default function NewInvoicePage() {
   const [previewLoading, setPreviewLoading] = React.useState(false);
 
   React.useEffect(() => {
-    const named = { newSale: "New sale", standalone: "Other charge" } as const;
+    const named = { newSale: "New invoice", standalone: "Fee or correction" } as const;
     setTitle(basis === "newSale" || basis === "standalone" ? named[basis] : "New invoice");
   }, [setTitle, basis]);
 
@@ -849,6 +861,8 @@ export default function NewInvoicePage() {
     termsWire,
     notesWire,
     adjustment,
+    reference,
+    subject,
     deliveredNow,
     deliveredOn,
     setErrors,
@@ -1372,6 +1386,7 @@ export default function NewInvoicePage() {
           invoiceCreateKeyCopy(err) ??
           staleCopy(err) ??
           unitRefusal(err, lines) ??
+          codedToastCopy(err) ??
           "Check your inputs and try again.",
         variant: "error",
       });
@@ -1420,6 +1435,7 @@ export default function NewInvoicePage() {
           invoiceCreateKeyCopy(err) ??
           staleCopy(err) ??
           unitRefusal(err, lines) ??
+          codedToastCopy(err) ??
           "Please try again.",
         variant: "error",
       });
@@ -1494,6 +1510,7 @@ export default function NewInvoicePage() {
               description:
                 staleCopy(err) ??
                 unitRefusal(err, lines) ??
+                codedToastCopy(err) ??
                 "Please check your inputs and try again.",
               variant: "error",
             });
@@ -1547,6 +1564,7 @@ export default function NewInvoicePage() {
           description:
             priceRightsRefusalCopy(err) ??
             unitRefusal(err, lines) ??
+            codedToastCopy(err) ??
             "Please check your inputs and try again.",
           variant: "error",
         });
@@ -1555,7 +1573,7 @@ export default function NewInvoicePage() {
   }
 
   // W-1755: a sale line has no discount or per-line tax, so choosing New sale clears whatever an earlier
-  // "Other charge" pass left on the lines; hidden state can never reach a sale request.
+  // "Fee or correction" pass left on the lines; hidden state can never reach a sale request.
   function pickBasis(next: InvoiceBasis) {
     if (next === "newSale")
       setItems((prev) => prev.map((it) => ({ ...it, discount: 0, taxable: true })));
@@ -1563,18 +1581,29 @@ export default function NewInvoicePage() {
     focusSkipTargetNextFrame(); // F01: the customer search, never BODY
   }
 
+  // With the invoice-led switch on the server refuses product lines on a fee, so they are never left on one: the
+  // form moves to the invoice with every line, whenever the answer (or a restored draft) arrives.
+  const productsOnFee = ledOn && basis === "standalone" && items.some((i) => i.productId);
+  React.useEffect(() => {
+    if (!productsOnFee) return;
+    pickBasis("newSale");
+    toast({ title: PRODUCTS_ON_FEE_COPY, variant: "info" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the flag alone triggers the move
+  }, [productsOnFee]);
+
   // Pick the basis first so every invoice (except the explicit exception) is tied to an order.
   if (basis === null)
     return (
       <>
         <div className="mx-auto max-w-2xl px-6 pt-6">{draftBanner}</div>
-        <InvoiceBasisChooser onPick={pickBasis} />
+        <InvoiceBasisChooser onPick={pickBasis} loading={startLoading} />
       </>
     );
   if (basis === "existing") return <ExistingOrderInvoiceFlow onBack={() => setBasis(null)} />;
 
   // basis === "newSale" | "standalone" — both share the customer + line-item form below.
   const isSale = basis === "newSale";
+  const noProducts = ledOn && !isSale;
   const barActions = newSaleBarActions(isSale, {
     preview: {
       run: () => withResolvedItems((l) => handlePreview(l)),
@@ -1631,93 +1660,35 @@ export default function NewInvoicePage() {
           className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
         >
           <ArrowLeft className="h-4 w-4" />
-          {saleStart && isSale ? "Bill an existing order / Other charge" : "Change"}
+          {!(saleStart && isSale)
+            ? "Change"
+            : invoiceFirst
+              ? "Fee or correction"
+              : "Bill an order / Fee or correction"}
         </button>
 
         <h1 tabIndex={-1} data-page-heading className="text-2xl font-bold text-navy outline-none">
-          {isSale ? "New sale" : "Other charge"}
+          {isSale ? "New invoice" : "Fee or correction"}
         </h1>
 
         {isSale ? (
-          <div className="flex flex-col gap-3 rounded-xl border border-surface-border bg-white p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <p className="text-sm font-semibold text-navy">Going out today?</p>
-              <p className="text-sm text-navy/70">
-                {!deliveredOn || !saleToday
-                  ? ""
-                  : deliveredOn > saleToday
-                    ? `Scheduled — the order is created and delivers on ${fmtCalendarDate(deliveredOn)}.`
-                    : deliveredOn === saleToday
-                      ? "Delivered today — the order is marked delivered and the invoice is issued now."
-                      : `Delivered — the order is marked delivered on ${fmtCalendarDate(deliveredOn)} and the invoice is issued now.`}
-              </p>
-            </div>
-            <div className="flex shrink-0 flex-wrap items-end gap-2 max-md:grid max-md:w-full max-md:grid-cols-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setDeliveredNow(true);
-                  if (saleToday) {
-                    deliveredOnPicked.current = true;
-                    setDeliveredOn(saleToday);
-                  }
-                }}
-                className={cn(
-                  "flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium transition-colors",
-                  deliveredNow
-                    ? "border-brand-500 bg-brand-50 text-brand-700"
-                    : "border-surface-border bg-white text-navy/70 hover:text-navy",
-                )}
-              >
-                {deliveredNow && <Check className="h-4 w-4" />} Yes, delivered today
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setDeliveredNow(false);
-                  // Deliver-later defaults to tomorrow, but only if the field isn't
-                  // already scheduled in the future — don't clobber a chosen date.
-                  if (saleToday) {
-                    setDeliveredOn((prev) => (prev > saleToday ? prev : addDaysIso(saleToday, 1)));
-                    deliveredOnPicked.current = true;
-                  }
-                }}
-                className={cn(
-                  "flex items-center gap-1.5 rounded-lg border px-3 py-2 text-sm font-medium transition-colors",
-                  !deliveredNow
-                    ? "border-brand-500 bg-brand-50 text-brand-700"
-                    : "border-surface-border bg-white text-navy/70 hover:text-navy",
-                )}
-              >
-                {!deliveredNow && <Check className="h-4 w-4" />} No, deliver later
-              </button>
-              <div className="max-md:col-span-2">
-                <label className="mb-1 block text-[11px] font-medium text-navy/60">
-                  Delivery date
-                </label>
-                <input
-                  type="date"
-                  value={deliveredOn}
-                  onChange={(e) => {
-                    const value = e.target.value;
-                    if (!value) return;
-                    // The date drives the semantics: a future pick auto-switches to
-                    // deliver-later, and stepping it back to today/the past switches
-                    // back to delivered (possibly backdated) — the two buttons above
-                    // just reflect this, they don't independently gate it.
-                    deliveredOnPicked.current = true;
-                    setDeliveredOn(value);
-                    if (saleToday) setDeliveredNow(value <= saleToday);
-                  }}
-                  className="h-9 w-32 rounded-lg border border-surface-border bg-white px-2 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-                />
-              </div>
-            </div>
-          </div>
+          // Pickup only and invoice-first: nothing to ask, unless the form already holds another day.
+          handedOverOnly && deliveredNow && (!deliveredOn || deliveredOn === saleToday) ? null : (
+            <DeliveryQuestion
+              invoiceFirst={invoiceFirst}
+              saleToday={saleToday}
+              deliveredNow={deliveredNow}
+              setDeliveredNow={setDeliveredNow}
+              deliveredOn={deliveredOn}
+              setDeliveredOn={setDeliveredOn}
+              pickedRef={deliveredOnPicked}
+            />
+          )
         ) : (
           <div className="rounded-xl border border-warning/30 bg-warning-bg/40 px-4 py-3 text-sm text-navy/80">
-            This invoice won’t be linked to an order. Use it only for one-off charges — a fee, a
-            correction, or a charge with no products.
+            {invoiceFirst
+              ? "Use this only for one-off charges: a fee, a correction, or a charge with no products."
+              : "This invoice won’t be linked to an order. Use it only for one-off charges — a fee, a correction, or a charge with no products."}
           </div>
         )}
 
@@ -1908,129 +1879,132 @@ export default function NewInvoicePage() {
                     Scan a barcode (or type a name/SKU and press Enter) and the
                     matched product is added as a new line item, then the input
                     re-focuses so the operator can keep scanning. */}
-                <div className="relative mb-3">
-                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-navy/70" />
-                  <input
-                    ref={scanInputRef}
-                    type="search"
-                    value={scanQuery}
-                    onChange={(e) => setScanQuery(e.target.value)}
-                    onKeyDown={(e) => {
-                      // ArrowDown from the untouched first-row highlight must land on row 2.
-                      if (e.key === "ArrowDown" && scanListOpen && scanNav.highlight < 0) {
-                        scanNav.setHighlight(0);
-                      }
-                      // An arrow-highlighted row is picked here and the key is consumed.
-                      if (scanNav.onKeyDown(e)) return;
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        // Treat the typed text as a scan code (exact barcode / SKU wins); with
-                        // nothing exact, add the first row the dropdown shows. The shown list is
-                        // only trusted once it was built from this exact text (debounce settled).
-                        const settled = scanListOpen && debouncedScanQuery === scanQuery;
-                        void handleScanCode(
-                          scanQuery,
-                          settled ? { all: scanFlat, first: scanSuggestions[0] } : undefined,
-                        );
-                      }
-                    }}
-                    {...scanNav.inputProps}
-                    aria-activedescendant={
-                      scanListOpen ? scanNav.optionId(scanHighlight) : undefined
-                    }
-                    placeholder="Scan barcode, or type product name / SKU and press Enter…"
-                    className="h-10 w-full rounded-lg border border-surface-border bg-white pl-9 pr-9 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-                  />
-                  {scanQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setScanQuery("")}
-                      className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-navy/30 transition-colors hover:bg-surface-raised hover:text-navy"
-                      aria-label="Clear"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                  {/* Live suggestion dropdown */}
-                  {scanListOpen && (
-                    <div
-                      ref={scanListRef}
-                      className="absolute left-0 right-0 top-full z-50 mt-1 max-h-72 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-lg"
-                    >
-                      <p className="border-b border-surface-border px-3 py-1 text-[10px] font-medium uppercase tracking-wide text-navy/70">
-                        {scanSuggestions.length} suggestion{scanSuggestions.length === 1 ? "" : "s"}
-                        <span className="ml-2 normal-case text-navy/30">
-                          (Enter or click to add)
-                        </span>
-                      </p>
-                      <ul
-                        id={scanNav.listId}
-                        role="listbox"
-                        aria-label="Product suggestions"
-                        className="py-1"
-                      >
-                        {scanSuggestions.map((p: any, i: number) => {
-                          const alreadyAdded = items.some((it) => it.productId === p.id);
-                          return (
-                            <li key={p.id} role="presentation">
-                              <button
-                                type="button"
-                                role="option"
-                                id={scanNav.optionId(i)}
-                                aria-selected={i === scanHighlight}
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  pickScanSuggestion(p);
-                                }}
-                                className={cn(
-                                  "flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-navy transition-colors hover:bg-brand-50",
-                                  i === scanHighlight && "bg-brand-50",
-                                )}
-                              >
-                                <div className="min-w-0 flex-1">
-                                  {(() => {
-                                    const display = displayProductName(p);
-                                    return (
-                                      <p className="truncate font-medium" title={display}>
-                                        {display}
-                                      </p>
-                                    );
-                                  })()}
-                                  <p className="truncate text-[11px] text-navy/70">
-                                    {p.sku ? (
-                                      <span className="font-mono">{p.sku}</span>
-                                    ) : (
-                                      <span className="italic">no SKU</span>
-                                    )}
-                                    {Number(p.unitsPerBox ?? 0) > 1 ? (
-                                      <span>
-                                        {" "}
-                                        · {p.unitsPerBox} {w.base.short.other} per {w.pack.lower}
-                                      </span>
-                                    ) : null}
-                                  </p>
-                                </div>
-                                <div className="text-right">
-                                  <p className="text-xs font-medium text-navy/70 tabular-nums">
-                                    ${parseFloat(String(p.pricePerUnit ?? 0)).toFixed(2)}
-                                  </p>
-                                  <p
-                                    className={cn(
-                                      "text-[10px]",
-                                      alreadyAdded ? "text-amber-600" : "text-brand-600",
-                                    )}
-                                  >
-                                    {alreadyAdded ? "Already added · +1" : "Add →"}
-                                  </p>
-                                </div>
-                              </button>
-                            </li>
+                {noProducts ? null : (
+                  <div className="relative mb-3">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-navy/70" />
+                    <input
+                      ref={scanInputRef}
+                      type="search"
+                      value={scanQuery}
+                      onChange={(e) => setScanQuery(e.target.value)}
+                      onKeyDown={(e) => {
+                        // ArrowDown from the untouched first-row highlight must land on row 2.
+                        if (e.key === "ArrowDown" && scanListOpen && scanNav.highlight < 0) {
+                          scanNav.setHighlight(0);
+                        }
+                        // An arrow-highlighted row is picked here and the key is consumed.
+                        if (scanNav.onKeyDown(e)) return;
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          // Treat the typed text as a scan code (exact barcode / SKU wins); with
+                          // nothing exact, add the first row the dropdown shows. The shown list is
+                          // only trusted once it was built from this exact text (debounce settled).
+                          const settled = scanListOpen && debouncedScanQuery === scanQuery;
+                          void handleScanCode(
+                            scanQuery,
+                            settled ? { all: scanFlat, first: scanSuggestions[0] } : undefined,
                           );
-                        })}
-                      </ul>
-                    </div>
-                  )}
-                </div>
+                        }
+                      }}
+                      {...scanNav.inputProps}
+                      aria-activedescendant={
+                        scanListOpen ? scanNav.optionId(scanHighlight) : undefined
+                      }
+                      placeholder="Scan barcode, or type product name / SKU and press Enter…"
+                      className="h-10 w-full rounded-lg border border-surface-border bg-white pl-9 pr-9 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+                    />
+                    {scanQuery && (
+                      <button
+                        type="button"
+                        onClick={() => setScanQuery("")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-0.5 text-navy/30 transition-colors hover:bg-surface-raised hover:text-navy"
+                        aria-label="Clear"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                    {/* Live suggestion dropdown */}
+                    {scanListOpen && (
+                      <div
+                        ref={scanListRef}
+                        className="absolute left-0 right-0 top-full z-50 mt-1 max-h-72 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-lg"
+                      >
+                        <p className="border-b border-surface-border px-3 py-1 text-[10px] font-medium uppercase tracking-wide text-navy/70">
+                          {scanSuggestions.length} suggestion
+                          {scanSuggestions.length === 1 ? "" : "s"}
+                          <span className="ml-2 normal-case text-navy/30">
+                            (Enter or click to add)
+                          </span>
+                        </p>
+                        <ul
+                          id={scanNav.listId}
+                          role="listbox"
+                          aria-label="Product suggestions"
+                          className="py-1"
+                        >
+                          {scanSuggestions.map((p: any, i: number) => {
+                            const alreadyAdded = items.some((it) => it.productId === p.id);
+                            return (
+                              <li key={p.id} role="presentation">
+                                <button
+                                  type="button"
+                                  role="option"
+                                  id={scanNav.optionId(i)}
+                                  aria-selected={i === scanHighlight}
+                                  onMouseDown={(e) => {
+                                    e.preventDefault();
+                                    pickScanSuggestion(p);
+                                  }}
+                                  className={cn(
+                                    "flex w-full items-center gap-3 px-3 py-2 text-left text-sm text-navy transition-colors hover:bg-brand-50",
+                                    i === scanHighlight && "bg-brand-50",
+                                  )}
+                                >
+                                  <div className="min-w-0 flex-1">
+                                    {(() => {
+                                      const display = displayProductName(p);
+                                      return (
+                                        <p className="truncate font-medium" title={display}>
+                                          {display}
+                                        </p>
+                                      );
+                                    })()}
+                                    <p className="truncate text-[11px] text-navy/70">
+                                      {p.sku ? (
+                                        <span className="font-mono">{p.sku}</span>
+                                      ) : (
+                                        <span className="italic">no SKU</span>
+                                      )}
+                                      {Number(p.unitsPerBox ?? 0) > 1 ? (
+                                        <span>
+                                          {" "}
+                                          · {p.unitsPerBox} {w.base.short.other} per {w.pack.lower}
+                                        </span>
+                                      ) : null}
+                                    </p>
+                                  </div>
+                                  <div className="text-right">
+                                    <p className="text-xs font-medium text-navy/70 tabular-nums">
+                                      ${parseFloat(String(p.pricePerUnit ?? 0)).toFixed(2)}
+                                    </p>
+                                    <p
+                                      className={cn(
+                                        "text-[10px]",
+                                        alreadyAdded ? "text-amber-600" : "text-brand-600",
+                                      )}
+                                    >
+                                      {alreadyAdded ? "Already added · +1" : "Add →"}
+                                    </p>
+                                  </div>
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Avg cost toggle */}
                 <div className="flex items-center justify-between mb-2">
@@ -2091,111 +2065,130 @@ export default function NewInvoicePage() {
                         "group relative min-w-0 max-md:col-span-3 max-md:col-start-1 max-md:row-start-1",
                       )}
                     >
-                      <ProductSearchInput
-                        value={item.description}
-                        onCreateProduct={(searchTerm) => {
-                          const idx = items.findIndex((it) => it.key === item.key);
-                          const looksLikeSku = /^\d{6,}$/.test(searchTerm.trim());
-                          setCreateProductInitialName(looksLikeSku ? "" : searchTerm);
-                          setCreateProductInitialSku(looksLikeSku ? searchTerm.trim() : "");
-                          setCreateProductTargetIdx(idx);
-                          setCreateProductOpen(true);
-                        }}
-                        onBarcodeNotFound={(barcode) => {
-                          const idx = items.findIndex((it) => it.key === item.key);
-                          setCreateProductInitialName("");
-                          setCreateProductInitialSku(barcode);
-                          setCreateProductTargetIdx(idx);
-                          setCreateProductOpen(true);
-                        }}
-                        onChange={(desc, pid, price, avgCost, unitsPerBox, product, scanLevel) => {
-                          // #2696(c) SA-558e: a picked product prices at the customer's TIER (the
-                          // server's own baseline) — list for a tier customer would be refused.
-                          if (pid && pricingGate.blockPick) return false;
-                          if (pid && product) pickedProducts.current.set(pid, product);
-                          const layerLine = pid && product ? layerLineFor(product) : undefined;
-                          const pricing = layerLine
-                            ? {
-                                tierPrice: layerLine.price,
-                                listPrice: layerLine.listPrice ?? parseFloat(price),
-                                isSpecialTier: layerLine.isSpecial,
-                              }
-                            : pid && product
-                              ? saleLinePricing(product, tierFor(pid))
-                              : undefined;
-                          const specialPrice = layerLine
-                            ? layerLine.price !== layerLine.listPrice
-                              ? layerLine.price
-                              : undefined
-                            : pricing && pricing.tierPrice !== pricing.listPrice
-                              ? pricing.tierPrice
-                              : pid
-                                ? priceMap[pid]
-                                : undefined;
-                          const effectivePrice = layerLine
-                            ? layerLine.price
-                            : (specialPrice ?? (price ? parseFloat(price) : item.unitPrice));
-                          const upb = boxedUnitsPerBox(unitsPerBox);
-                          updateItem(item.key, {
-                            description: desc,
-                            productId: pid || undefined,
-                            unitPrice: effectivePrice,
-                            pricing,
-                            overrideReason: undefined,
-                            regularPrice:
-                              specialPrice !== undefined
-                                ? (layerLine?.listPrice ?? parseFloat(price))
-                                : undefined,
-                            isSpecialPrice: specialPrice !== undefined,
+                      {noProducts ? (
+                        <input
+                          type="text"
+                          aria-label="Description"
+                          placeholder="Description…"
+                          value={item.description}
+                          onChange={(e) => updateItem(item.key, { description: e.target.value })}
+                          className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500 max-md:h-11"
+                        />
+                      ) : (
+                        <ProductSearchInput
+                          value={item.description}
+                          onCreateProduct={(searchTerm) => {
+                            const idx = items.findIndex((it) => it.key === item.key);
+                            const looksLikeSku = /^\d{6,}$/.test(searchTerm.trim());
+                            setCreateProductInitialName(looksLikeSku ? "" : searchTerm);
+                            setCreateProductInitialSku(looksLikeSku ? searchTerm.trim() : "");
+                            setCreateProductTargetIdx(idx);
+                            setCreateProductOpen(true);
+                          }}
+                          onBarcodeNotFound={(barcode) => {
+                            const idx = items.findIndex((it) => it.key === item.key);
+                            setCreateProductInitialName("");
+                            setCreateProductInitialSku(barcode);
+                            setCreateProductTargetIdx(idx);
+                            setCreateProductOpen(true);
+                          }}
+                          onChange={(
+                            desc,
+                            pid,
+                            price,
                             avgCost,
-                            unitsPerBox: upb,
-                            // a new product: the unit state of the old one is gone; staff start on the default unit
-                            unit: (product as any)?.unit ?? "each",
-                            listPrice: layerLine
-                              ? (layerLine.listPrice ?? (price ? parseFloat(price) : undefined))
-                              : price
-                                ? parseFloat(price)
-                                : undefined,
-                            priceType:
-                              layerLine?.priceType ??
-                              (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
-                            tierPrices: product
+                            unitsPerBox,
+                            product,
+                            scanLevel,
+                          ) => {
+                            // #2696(c) SA-558e: a picked product prices at the customer's TIER (the
+                            // server's own baseline) — list for a tier customer would be refused.
+                            if (pid && pricingGate.blockPick) return false;
+                            if (pid && product) pickedProducts.current.set(pid, product);
+                            const layerLine = pid && product ? layerLineFor(product) : undefined;
+                            const pricing = layerLine
                               ? {
-                                  pricePerUnit: (product as any).pricePerUnit,
-                                  priceTier2: (product as any).priceTier2,
-                                  priceTier3: (product as any).priceTier3,
-                                  priceTier4: (product as any).priceTier4,
-                                  priceTier5: (product as any).priceTier5,
+                                  tierPrice: layerLine.price,
+                                  listPrice: layerLine.listPrice ?? parseFloat(price),
+                                  isSpecialTier: layerLine.isSpecial,
                                 }
-                              : undefined,
-                            unitLabel: undefined,
-                            packBase: undefined,
-                            packDisplay: undefined,
-                            pieceUnit: undefined,
-                            pieceUnitPrice: undefined,
-                            sellBy: undefined,
-                            priceEdited: false,
-                            startOnDefaultUnit: unitsOn && !!pid ? true : undefined,
-                            pendingTaps: unitsOn && !!pid ? 1 : undefined,
-                            ...startOf(
-                              pid,
-                              {
-                                effectivePrice,
-                                listPrice: price ? parseFloat(price) : undefined,
-                                priceType:
-                                  layerLine?.priceType ??
-                                  (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
-                                pricing,
-                              },
-                              !!layerLine,
-                              upb,
-                            ),
-                            ...(upb
-                              ? seedLineQty(upb, scanLevel)
-                              : { boxes: undefined, pieces: undefined, qty: item.qty || 1 }),
-                          });
-                        }}
-                      />
+                              : pid && product
+                                ? saleLinePricing(product, tierFor(pid))
+                                : undefined;
+                            const specialPrice = layerLine
+                              ? layerLine.price !== layerLine.listPrice
+                                ? layerLine.price
+                                : undefined
+                              : pricing && pricing.tierPrice !== pricing.listPrice
+                                ? pricing.tierPrice
+                                : pid
+                                  ? priceMap[pid]
+                                  : undefined;
+                            const effectivePrice = layerLine
+                              ? layerLine.price
+                              : (specialPrice ?? (price ? parseFloat(price) : item.unitPrice));
+                            const upb = boxedUnitsPerBox(unitsPerBox);
+                            updateItem(item.key, {
+                              description: desc,
+                              productId: pid || undefined,
+                              unitPrice: effectivePrice,
+                              pricing,
+                              overrideReason: undefined,
+                              regularPrice:
+                                specialPrice !== undefined
+                                  ? (layerLine?.listPrice ?? parseFloat(price))
+                                  : undefined,
+                              isSpecialPrice: specialPrice !== undefined,
+                              avgCost,
+                              unitsPerBox: upb,
+                              // a new product: the unit state of the old one is gone; staff start on the default unit
+                              unit: (product as any)?.unit ?? "each",
+                              listPrice: layerLine
+                                ? (layerLine.listPrice ?? (price ? parseFloat(price) : undefined))
+                                : price
+                                  ? parseFloat(price)
+                                  : undefined,
+                              priceType:
+                                layerLine?.priceType ??
+                                (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
+                              tierPrices: product
+                                ? {
+                                    pricePerUnit: (product as any).pricePerUnit,
+                                    priceTier2: (product as any).priceTier2,
+                                    priceTier3: (product as any).priceTier3,
+                                    priceTier4: (product as any).priceTier4,
+                                    priceTier5: (product as any).priceTier5,
+                                  }
+                                : undefined,
+                              unitLabel: undefined,
+                              packBase: undefined,
+                              packDisplay: undefined,
+                              pieceUnit: undefined,
+                              pieceUnitPrice: undefined,
+                              sellBy: undefined,
+                              priceEdited: false,
+                              startOnDefaultUnit: unitsOn && !!pid ? true : undefined,
+                              pendingTaps: unitsOn && !!pid ? 1 : undefined,
+                              ...startOf(
+                                pid,
+                                {
+                                  effectivePrice,
+                                  listPrice: price ? parseFloat(price) : undefined,
+                                  priceType:
+                                    layerLine?.priceType ??
+                                    (specialPrice !== undefined ? "SPECIAL" : "STANDARD"),
+                                  pricing,
+                                },
+                                !!layerLine,
+                                upb,
+                              ),
+                              ...(upb
+                                ? seedLineQty(upb, scanLevel)
+                                : { boxes: undefined, pieces: undefined, qty: item.qty || 1 }),
+                            });
+                          }}
+                        />
+                      )}
                       {item.productId && item.description && (
                         <span
                           data-testid="line-name-mobile"
@@ -2666,7 +2659,7 @@ export default function NewInvoicePage() {
                   loading={createSale.isPending}
                   disabled={createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked}
                 >
-                  {saleStart ? "Create invoice" : "Create sale & invoice"}
+                  Issue invoice
                 </WriteButton>
               ) : (
                 // Deliver later → only create the draft. It mirrors the order and

@@ -87,7 +87,7 @@ const refusal = {
 async function pickCustomer(basis: RegExp) {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name: basis }));
+  await user.click(await screen.findByRole("button", { name: basis }));
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
   return user;
@@ -100,7 +100,7 @@ beforeEach(() => {
 
 describe("C-1 PR 1b - New invoice page license guard", () => {
   it("W1: a plain create refused for a license opens the License modal, not an error toast", async () => {
-    const user = await pickCustomer(/other charge/i);
+    const user = await pickCustomer(/fee or correction/i);
     capturedOnScan!("012345678905");
     await screen.findByDisplayValue("Widget");
     await user.click(screen.getByRole("button", { name: /save and send/i }));
@@ -113,7 +113,7 @@ describe("C-1 PR 1b - New invoice page license guard", () => {
   });
 
   it("W2: a bill-an-order refusal opens the modal (no Remove exit) instead of the dead-end toast", async () => {
-    const user = await pickCustomer(/bill an existing order/i);
+    const user = await pickCustomer(/bill an order/i);
     await user.click(await screen.findByRole("button", { name: "Bill whole order" }));
     expect(fromOrderMutate).toHaveBeenCalledWith("ord-9", expect.anything());
     act(() => fromOrderMutate.mock.calls[0][1].onError(refusal));
@@ -125,7 +125,7 @@ describe("C-1 PR 1b - New invoice page license guard", () => {
   });
 
   it("any other bill-an-order failure still toasts", async () => {
-    const user = await pickCustomer(/bill an existing order/i);
+    const user = await pickCustomer(/bill an order/i);
     await user.click(await screen.findByRole("button", { name: "Bill whole order" }));
     act(() => fromOrderMutate.mock.calls[0][1].onError(new Error("boom")));
     expect(mockToast).toHaveBeenCalledWith(
