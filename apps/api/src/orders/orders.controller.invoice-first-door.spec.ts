@@ -24,7 +24,8 @@ import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first
 
 /**
  * IF-1S.7 7b: POST /orders/sell and the new POST /orders/sell/finalize open to ORDERS or FINANCE, behind the invoice-first
- * door. A billing (FINANCE-only) operator reaches the draft and the finalize only while invoice-first is on; a draft moves
+ * door. A billing (FINANCE-only) operator reaches the draft only while invoice-first is on, and the finalize also for a
+ * draft they saved (W-1805); a draft moves
  * no stock (the controller never promotes or delivers: only the finalize does).
  */
 const billing = { sub: "u-bill", role: "OPERATOR", tenantId: "t1" } as JwtPayload;

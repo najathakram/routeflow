@@ -8,6 +8,7 @@ import { OrderStatus } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
+import { requireTenantContext } from "../common/require-tenant-context";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { orderInvoiceIssueDate } from "../invoices/invoice-issue-date";
 import { INVOICE_EDIT_MOVES_STOCK_KEY, isInvoiceLed } from "../invoices/invoice-led";
@@ -142,6 +143,7 @@ export async function finalizeInvoiceFirstSale(
   ack: FinalizeAck = {},
   internal: FinalizeInternal = {},
 ) {
+  requireTenantContext(orders.prisma);
   const tenantId = tenantOf(orders, user);
   // W-1805: no switch test here. A saved draft is finished whatever the switch says now; the marker below refuses the rest.
   return underKey(tenantId, key, async () => {

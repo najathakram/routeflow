@@ -31,6 +31,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { describeDb } from "../common/testing/db-spec";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
 import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first-sale";
+import { assertInvoiceFirstSaleDoor } from "./invoice-first-sale-gate";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -504,14 +505,91 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
       status: 400,
       response: { code: "FEATURE_MODE" },
     });
+    // the Billing door, over the real rows: only the draft this user saved opens it
+    const colleague = await h.prisma.user.create({
+      data: {
+        email: `b-${t.tenantId}@example.invalid`,
+        username: `b-${t.tenantId}`,
+        role: "OPERATOR",
+        tenantId: t.tenantId,
+      },
+    });
+    const theirs = `if1s7a-${randomUUID()}`;
+    const ordinary = `if1s7a-${randomUUID()}`;
+    h.switchOn.add(t.tenantId);
+    await t.inTenant(() =>
+      draftInvoiceFirstSale(
+        h.orders,
+        {
+          customerId: t.customerId,
+          items: t.items,
+          deliveredNow: false,
+          idempotencyKey: theirs,
+          asDraft: true,
+        } as never,
+        { ...t.user, sub: colleague.id },
+      ),
+    );
+    await t.inTenant(() =>
+      h.orders.createSale(
+        {
+          customerId: t.customerId,
+          items: t.items,
+          deliveredNow: false,
+          idempotencyKey: ordinary,
+        } as never,
+        t.user,
+      ),
+    );
+    h.switchOn.delete(t.tenantId);
+    const door = (k: string) =>
+      t.inTenant(() =>
+        assertInvoiceFirstSaleDoor(
+          {
+            permissions: {
+              mode: () => "live",
+              hasAny: async (_u: unknown, groups: readonly string[]) => groups.includes("FINANCE"),
+            } as never,
+            featureConfig: h.orders.featureConfig,
+            prisma: h.prisma,
+          },
+          t.user,
+          k,
+        ),
+      );
+    await expect(door(key)).resolves.toBeUndefined();
+    await expect(door(theirs)).rejects.toMatchObject({ status: 403 });
+    await expect(door(ordinary)).rejects.toMatchObject({ status: 403 });
+
+    const send = jest.spyOn(h.orders.invoicesService, "send");
+    const before = (await t.moves()).length;
+    const onHand = await t.onHand();
     const done: any = await t.finalize(key);
     expect(done.status).toBe("SENT");
     await t.finalize(key); // a replay resumes: nothing taken or sent again
+    expect(send).toHaveBeenCalledTimes(1);
     const [order] = await t.orders(key);
     expect(order.status).toBe("DELIVERED");
     expect(await t.invoicesOf(order.id)).toHaveLength(1);
-    expect(await t.moves()).toHaveLength(2);
-    expect(await t.onHand()).toEqual([97, 98]);
+    expect(await t.moves()).toHaveLength(before + 2);
+    expect(await t.onHand()).toEqual([onHand[0] - 3, onHand[1] - 2]);
+  }, 120_000);
+
+  it("(15) finalize asks for a business in context, as the other doors do", async () => {
+    const t = await seed();
+    const key = `if1s7a-${randomUUID()}`;
+    await t.draft(key);
+    const [drafted] = await t.orders(key);
+    await t.inTenant(() =>
+      h.orders.changeStatus(drafted.id, { status: "PENDING" } as never, t.user, { silent: true }),
+    );
+
+    await expect(finalizeInvoiceFirstSale(h.orders, t.user, key)).rejects.toMatchObject({
+      status: 403,
+      response: { code: "TENANT_CONTEXT_REQUIRED" },
+    });
+    expect((await t.orders(key))[0].status).toBe("PENDING");
+    expect((await t.invoicesOf(drafted.id)).map((i) => i.status)).toEqual(["DRAFT"]);
   }, 120_000);
 
   it("(8) W-1806: finalize restamps a draft saved 20 days ago (Net 30 from the finalize day); a regulated sibling keeps its issue date = its ledger soldAt", async () => {
