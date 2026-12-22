@@ -9,7 +9,7 @@ import { creditedTotalCopy, ORDER_BELOW_CREDIT_UNCITED_COPY } from "./order-over
 import { CODED_COPY, codedToastCopy } from "./generic-toast-copy";
 
 /** W-2579: a credited line only goes up; taking more back starts from the invoice. */
-const UP_ONLY = "so it can go up, not down. To take more back, use Give credit on the invoice.";
+const UP_ONLY = "so it can go up, not down. To take more back, give a credit memo.";
 
 /**
  * IF-2.13: the words for every reason an issued invoice can't be edited. The server sends a `reason`, never the words
@@ -106,7 +106,7 @@ export interface ReviewRefusal {
 }
 
 const PROFIT = "Profit will still count the cost of these goods.";
-const MONEY_WEEK_ONE = `This is more than one payment can cover. Give a credit memo instead. ${PROFIT}`;
+const LAST_LINE_PAID = `This is the invoice's last line. Give a credit memo instead. ${PROFIT}`;
 
 /** One entry per hold: a new `ExcessHold` breaks the build here. Where it says nothing of its own, the shared sentence. */
 export const HOLD_REFUSALS: Record<ExcessHold, ReviewRefusal> = {
@@ -254,7 +254,7 @@ function refusalFor(
     return { sentence: creditLimitSentence(extra.limit, extra.exposure), door: "customer" };
   if (code === API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE)
     return (extra.paid ?? 0) > 0
-      ? { sentence: MONEY_WEEK_ONE, door: "memo" }
+      ? { sentence: LAST_LINE_PAID, door: "memo" }
       : {
           sentence:
             "Taking off the last line would leave nothing on the invoice. Void the sale instead.",
