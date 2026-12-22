@@ -273,6 +273,7 @@ export async function judgeEditTail(
     preEdit: edit.heldItems,
     feesBefore,
     excessToCredit: undefined,
+    invoiceLed: undefined, // W-2628: projecting the rewritten invoice would hide its cut from the floor
   }; // W-1900: "Update from order" keeps the refusal
   if (iu.block.dryRun !== true) {
     await judgeTail(deps, tx, orderId, rest);

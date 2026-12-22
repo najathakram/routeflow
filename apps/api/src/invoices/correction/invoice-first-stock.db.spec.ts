@@ -37,7 +37,6 @@ import { SYSTEM_RECORDER } from "../payment-row-writer";
 import { saleHeaderOf, saveSaleHeader } from "./sale-header-edit";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 import { Logger } from "@nestjs/common";
-import { CreditNotesService } from "../../credit-notes/credit-notes.service";
 import { EncryptionService } from "../../common/encryption.service";
 import { IdempotencyService } from "../../common/idempotency.service";
 import { NumberingService } from "../../import/numbering.service";

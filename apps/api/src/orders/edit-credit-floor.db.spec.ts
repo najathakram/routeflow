@@ -54,6 +54,7 @@ import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { applyStockMovements } from "../inventory/stock-movements";
 import { assertNoCutBelowCredit } from "./edit-overpay-judge";
+import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../invoices/invoice-led";
 import { OrdersService } from "./orders.service";
 import { orderStockReference } from "./order-stock";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
@@ -714,6 +715,55 @@ describeDb(
           (e: any) => e.result?.wouldRefuse ?? e.response ?? e.message,
         );
       expect(answer).toBe(API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT);
+    }, 120_000);
+
+    it("REG-W2628 update from order, invoice-led: the rewritten draft is still floored against the lines before the edit", async () => {
+      const s = await seed({
+        order: "CONFIRMED",
+        invoice: "DRAFT",
+        credit: "uncited",
+        bInvoiced: 0,
+        cn: { qty: 9, amount: 90 },
+      });
+      // a one-line order: the draft of 100.00 bills all of it
+      await prisma.orderItem.update({
+        where: { id: s.lineB.id },
+        data: { status: "CANCELLED", qty: 0, subtotal: 0 },
+      });
+      await prisma.order.update({ where: { id: s.order.id }, data: { subtotal: 100, total: 100 } });
+      const door = orders as any;
+      door.fromOrder = new UpdateFromOrderService(door.prisma, door.invoicesService);
+      const unled = door.featureConfig;
+      door.featureConfig = {
+        getEffectiveMode: async (_t: string, key: string) =>
+          key === INVOICE_EDIT_MOVES_STOCK_KEY ? "on" : "unset",
+      };
+      try {
+        const answer = await tenantCtx
+          .run(s.tenantId, () =>
+            orders.updateOrderItems(
+              s.order.id,
+              {
+                replaceAll: false,
+                items: [{ id: s.lineA.id, qty: 2 }],
+                invoiceUpdate: {
+                  invoiceId: s.invoice.id,
+                  choices: { [`order:${s.lineA.id}`]: "USE_ORDER" },
+                  dryRun: true,
+                },
+              },
+              s.principal,
+            ),
+          )
+          .then(
+            () => "saved",
+            (e: any) => e.result?.wouldRefuse ?? e.response?.code ?? e.message,
+          );
+        // Red: null (the save would go through: a draft of 20.00 under a memo of 90.00).
+        expect(answer).toBe(API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT);
+      } finally {
+        door.featureConfig = unled;
+      }
     }, 120_000);
 
     it("REG-B1595 return: a return citing the line, with no credit note, refuses the cut and names no credit note", async () => {

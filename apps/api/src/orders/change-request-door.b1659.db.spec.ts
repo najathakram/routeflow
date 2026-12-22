@@ -431,7 +431,10 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
    * A SENT mirror of the 10 x 10.00 line, a credit memo (issued, not applied) of 2 naming its invoice line, and a pending
    * CHANGE_QTY to `newQty`. `free`: the line was sold with 1 unit free (90.00 on the order, the invoice and the line).
    */
-  async function seedCredited(newQty: number, opts: { free?: boolean; memo?: number } = {}) {
+  async function seedCredited(
+    newQty: number,
+    opts: { free?: boolean; memo?: number; uncited?: boolean; remove?: boolean } = {},
+  ) {
     const s = await seed({ batch: false, mirror: true });
     const line = await raw.orderItem.findFirstOrThrow({ where: { orderId: s.orderId } });
     const total = opts.free ? 90 : 100;
@@ -460,7 +463,14 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
         amount: opts.memo ?? 20,
         status: "ISSUED",
         items: {
-          create: [{ tenantId, invoiceItemId: item.id, qty: 2, amount: opts.memo ?? 20 }],
+          create: [
+            {
+              tenantId,
+              invoiceItemId: opts.uncited ? null : item.id,
+              qty: 2,
+              amount: opts.memo ?? 20,
+            },
+          ],
         },
       },
     });
@@ -468,7 +478,7 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
       data: {
         tenantId,
         orderId: s.orderId,
-        type: "CHANGE_QTY" as any,
+        type: (opts.remove ? "REMOVE_ITEM" : "CHANGE_QTY") as any,
         requestedByRole: "DRIVER",
         orderItemId: line.id,
         payload: { orderItemId: line.id, newQty },
@@ -503,6 +513,14 @@ describeDb("B1659: a door add-on asks the reach rule before it writes", () => {
 
   it("W-2610 an admin's cut of a credited line is refused (staff: any cut)", async () => {
     await expectFloorRefusal(await seedCredited(8), admin(), "lowered");
+  }, 60_000);
+
+  it("W-2610 a memo naming no line refuses a driver's cut", async () => {
+    await expectFloorRefusal(await seedCredited(8, { uncited: true }), driver(), undefined as any);
+  }, 60_000);
+
+  it("W-2610 removing a covered line at the stop is refused", async () => {
+    await expectFloorRefusal(await seedCredited(0, { remove: true }), driver(), "product");
   }, 60_000);
 
   it("W-2610 guard: a driver's 10 to 8 saves, an admin's raise saves", async () => {

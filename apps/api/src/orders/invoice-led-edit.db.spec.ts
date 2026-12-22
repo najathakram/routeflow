@@ -1417,6 +1417,21 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     expect(await depositMoney(s)).toEqual({ total: 40, status: "PAID", paid: [40], credit: [20] });
   }, 90_000);
 
+  it("W-2628: a delivery fee lowered on a delivered, paid sale: Paid, the difference kept as credit", async () => {
+    const s = await seed({ paid: 60 });
+    const fee = { shippingFee: 10, total: 60 };
+    await prisma.order.update({ where: { id: s.order.id }, data: fee });
+    await prisma.invoice.update({ where: { id: s.invoice!.id }, data: fee });
+    await tenantCtx.run(s.tenantId, () =>
+      orders.updateOrderItems(
+        s.order.id,
+        { replaceAll: false, items: [{ id: s.lineA.id, qty: 10 }], shippingFee: 0 },
+        s.principal("OPERATOR"),
+      ),
+    ); // Before: 409 ORDER_EDIT_WOULD_OVERPAY
+    expect(await depositMoney(s)).toEqual({ total: 50, status: "PAID", paid: [50], credit: [10] });
+  }, 90_000);
+
   it("W-2628: an uncleared check holds that cut: 409 and nothing written", async () => {
     const s = await depositSale({ check: true });
     const before = await depositMoney(s);
