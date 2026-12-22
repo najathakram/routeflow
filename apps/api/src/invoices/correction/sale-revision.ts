@@ -34,6 +34,8 @@ export interface SaleRevisionInput {
    * `SaleEditDryRun` (the transaction rolls back); only `previewSaleEdit` sets it.
    */
   dryRun?: boolean;
+  /** W-2592: an undelivered order's draft (mirror-door.ts), with the order revision the page holds (a preview may hold none). */
+  mirror?: { orderRevision?: number };
 }
 
 /** W-2580: the changed detail columns, the payment terms they leave (null: unchanged) and who saved them. */
@@ -52,6 +54,8 @@ export interface SaleEditDryRunFigures {
   stock: Array<{ productId: string; pieces: number }>;
   /** W-1900: what a real save would keep as customer credit (the excess of an already-paid invoice); absent when none. */
   creditCreated?: number;
+  /** W-2592: the save puts the CONFIRMED order back to PENDING; absent when it doesn't. */
+  orderBackToPending?: boolean;
 }
 
 /** The dry run's answer travels as this error, thrown inside the edit transaction so it rolls back (like `EditDryRun`). */

@@ -215,18 +215,20 @@ export async function loadResyncInputs(
 }
 
 /**
- * B1659 PR-K: the fee rows of the order's sole DRAFT the pre-delivery reconcile (B1661) keeps, by the SAME rule and
- * facts as the partition above (rule (i) to (iii)); empty when nothing vouches for them.
+ * B1659 PR-K: the fee rows of the order's DRAFTS (its sole one, or every sibling of a split: the counts are the order's)
+ * the pre-delivery reconcile (B1661) keeps, by the SAME rule and facts as the partition above (rule (i) to (iii)); empty
+ * when nothing vouches for them.
  */
 export async function handFeeIds(
   db: any,
   order: any,
-  draft: { id: string; status?: string },
+  ...drafts: Array<{ id: string; status?: string }>
 ): Promise<string[]> {
   const items = await db.invoiceItem.findMany({
-    where: { invoiceId: draft.id },
+    where: { invoiceId: { in: drafts.map((d) => d.id) } },
     select: {
       id: true,
+      invoiceId: true,
       orderItemId: true,
       productId: true,
       qty: true,
@@ -238,7 +240,13 @@ export async function handFeeIds(
     where: { orderId: order.id },
     select: { id: true, name: true, productId: true, status: true, invoicedQty: true },
   });
-  const inv = { id: draft.id, status: draft.status, items };
-  const kept = keptFeeLines([inv], { lines });
-  return items.filter((it: any) => kept(it, inv)).map((it: any) => it.id);
+  const invoices = drafts.map(({ id, status }) => ({
+    id,
+    status,
+    items: items.filter((it: any) => it.invoiceId === id),
+  }));
+  const kept = keptFeeLines(invoices, { lines });
+  return invoices.flatMap((inv) =>
+    inv.items.filter((it: any) => kept(it, inv)).map((it: any) => it.id),
+  );
 }
