@@ -288,3 +288,100 @@ describe("follow line from the unset mode itself (W-1954 A2c, round 4)", () => {
     });
   });
 });
+
+describe("unfinished features (W-2545 R1)", () => {
+  const cfg = (fallbackMode: string, choice: string) => ({
+    fallbackMode,
+    modes: [
+      { key: fallbackMode, label: "Fallback", lifecycle: "ga" },
+      { key: choice, label: "Chosen", lifecycle: "ga" },
+    ],
+  });
+  const marked = (key: string, label: string, extra: object) =>
+    reg(key, label, {
+      grant: { override: false, plan: false, mode: true },
+      ...extra,
+    } as never);
+  const snap = (stored: string | null) => ({
+    ...SNAPSHOT,
+    registry: [
+      marked("catalog_varieties", "Product varieties", {
+        incomplete: { missing: "m", plain: "Plain varieties.", refuse: true },
+        config: cfg("unset", "child_skus"),
+      }),
+      marked("mixed_packs", "Mixed packs", {
+        incomplete: { missing: "m", plain: "Plain packs." },
+        config: cfg("unset", "child_skus"),
+      }),
+    ],
+    effective: ["catalog_varieties", "mixed_packs"].map((key) =>
+      eff(key, {
+        serving: true,
+        served: true,
+        mode: {
+          value: stored ?? "unset",
+          effective: stored ?? "unset",
+          source: stored ? "TENANT" : "REGISTRY_DEFAULT",
+          allowed: [],
+          blocked: [],
+        },
+      }),
+    ),
+  });
+  const find = (stored: string | null, key: string) =>
+    buildRows(snap(stored)).find((r) => r.key === key)!;
+
+  it("an unfinished row says Not ready yet and offers no refused choice", () => {
+    const r = find(null, "catalog_varieties");
+    expect(r.status).toBe("Not ready yet");
+    expect(r.note).toBe("Plain varieties.");
+    expect(r.mode).toBeNull();
+    expect(r.follow).toBeNull();
+  });
+
+  it("one that is already on says so and offers only the stored value and the way back", () => {
+    const r = find("child_skus", "catalog_varieties");
+    expect(r.status).toBe("On, but not ready yet");
+    expect(r.note).toBe(
+      "Plain varieties. You can turn this off. You can't turn it back on until it's ready.",
+    );
+    expect(r.mode!.options.map((o) => o.key)).toEqual(["unset", "child_skus"]);
+  });
+
+  it("a marked row that is not refused gets the label and keeps its choice", () => {
+    const r = find(null, "mixed_packs");
+    expect(r.status).toBe("Not ready yet");
+    expect(r.note).toBe("Plain packs.");
+    expect(r.mode!.options.map((o) => o.key)).toEqual(["unset", "child_skus"]);
+  });
+});
+
+describe("Nothing to set here (W-2545 R1)", () => {
+  const none = { override: false, plan: false, mode: false };
+  const rows = buildRows({
+    ...SNAPSHOT,
+    registry: [
+      reg("flag.settlement", "Driver run settlement", { grant: none } as never),
+      reg("flag.api_sso", "API / SSO access", {
+        grant: none,
+        incomplete: { missing: "m", plain: "This isn't built yet." },
+      } as never),
+      reg("flag.units_v1", "Multi-level units", {
+        purpose: "release",
+        release: { stage: "per_tenant_legacy" },
+      } as never),
+    ],
+    effective: ["flag.settlement", "flag.api_sso", "flag.units_v1"].map((key) => eff(key)),
+  });
+
+  it("folds what has nothing to press, out of every filter and its count", () => {
+    expect(rows.map((r) => [r.status, r.fold, r.control])).toEqual([
+      ["Every business has this.", true, "none"],
+      ["Not ready yet", true, "none"],
+      ["Off · Needs a data step first", true, "none"],
+    ]);
+    for (const f of ["all", "on", "off", "exceptions"] as const) {
+      expect(filterRows(rows, f)).toEqual({ current: [], ended: [] });
+    }
+  });
+});

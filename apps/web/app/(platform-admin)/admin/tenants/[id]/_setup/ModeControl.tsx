@@ -48,12 +48,18 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
     } catch (err) {
       const code = (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data
         ?.code;
+      if (code === API_ERROR_CODES.FEATURE_NOT_READY) {
+        setPicked(null);
+        onChanged();
+      }
       setError(
-        code === API_ERROR_CODES.FULFILMENT_MODE_NEEDS_FLEET
-          ? "This business has no delivery fleet, so Delivery and shipping can't be turned on yet."
-          : code === API_ERROR_CODES.FULFILMENT_CARRIER_IN_TRANSIT
-            ? "A carrier shipment is still in transit. Change the mode once it is delivered."
-            : "Could not apply that change. Try again.",
+        code === API_ERROR_CODES.FEATURE_NOT_READY
+          ? `${label} isn't ready yet, so it can't be turned on. Nothing was saved.`
+          : code === API_ERROR_CODES.FULFILMENT_MODE_NEEDS_FLEET
+            ? "This business has no delivery fleet, so Delivery and shipping can't be turned on yet."
+            : code === API_ERROR_CODES.FULFILMENT_CARRIER_IN_TRANSIT
+              ? "A carrier shipment is still in transit. Change the mode once it is delivered."
+              : "Could not apply that change. Try again.",
       );
     } finally {
       setBusy(false);

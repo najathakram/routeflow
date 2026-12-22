@@ -181,7 +181,7 @@ export class FeatureConfigService {
 
   /**
    * The checks every writer shares (`set()` and `setAuditedInTx()`): unknown key / mode -> 400, an
-   * unavailable mode -> 400, own delivery without a fleet -> 409, a mode whose `requires.allOf`
+   * unavailable mode -> 400, a new save of a not-ready choice -> 409, own delivery without a fleet -> 409, a mode whose `requires.allOf`
    * names an entitlement the tenant does NOT hold -> 409 naming the first missing key, an unknown
    * tenant -> 404. Reads only; writes nothing.
    */
@@ -233,6 +233,20 @@ export class FeatureConfigService {
     });
     if (!tenant) {
       throw new NotFoundException(`Tenant "${tenantId}" not found`);
+    }
+
+    // W-2545 R1: the fallback and the value already stored always save; anything else is a new pick.
+    if (
+      row.incomplete?.refuse &&
+      mode !== row.config.fallbackMode &&
+      mode !== (await this.storedMode(tenantId, key))
+    ) {
+      throw new ConflictException({
+        code: API_ERROR_CODES.FEATURE_NOT_READY,
+        key,
+        mode,
+        message: `${row.label} isn't ready yet, so it can't be turned on. Nothing was saved.`,
+      });
     }
   }
 

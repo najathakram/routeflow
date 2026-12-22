@@ -73,6 +73,7 @@ export function FeaturesSection({
 }) {
   const { current, ended } = filterRows(rows, filter);
   const count = (f: RowFilter) => filterRows(rows, f).current.length;
+  const folded = filter === "all" ? rows.filter((r) => r.fold) : [];
   return (
     <>
       <div className="su-filters" role="group" aria-label="Show">
@@ -100,6 +101,12 @@ export function FeaturesSection({
           <h3 className="su-gh">Ended in the last 30 days</h3>
           <Rows rows={ended} a={actions} />
         </div>
+      ) : null}
+      {folded.length ? (
+        <details className="su-group">
+          <summary className="su-gh">{`Nothing to set here (${folded.length})`}</summary>
+          <Rows rows={folded} a={actions} />
+        </details>
       ) : null}
     </>
   );

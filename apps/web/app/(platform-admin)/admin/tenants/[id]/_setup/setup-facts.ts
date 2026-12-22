@@ -60,7 +60,10 @@ export function buildFacts(
   const planName = pricing.planName ?? planLabel(pricing.planKey ?? tenant.planKey);
   const eachMonth = pricing.monthly == null ? null : formatUsd(pricing.monthly);
   const special = pricing.override.monthly;
-  const needsSetup = rows.find((r) => r.state === "needs_setup");
+  // a choice the server refuses is never the next thing to do
+  const needsSetup = rows.find(
+    (r) => r.state === "needs_setup" && !defs.get(r.key)?.incomplete?.refuse,
+  );
 
   return {
     planName,
