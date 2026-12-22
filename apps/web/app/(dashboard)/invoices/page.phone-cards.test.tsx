@@ -100,6 +100,27 @@ describe("InvoicesPage — phone cards", () => {
     expect(within(cards[1]).getByText("$75.00")).toBeInTheDocument();
   });
 
+  it("W-2588: an invoice-first business has no Delete on a delivered sale's draft", async () => {
+    mockApiGet.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url === "/settings" ? { invoiceLed: true, invoiceStartMode: "sale" } : {},
+      }),
+    );
+    mockUseInvoices.mockReturnValue({
+      data: {
+        data: [{ ...INVOICES[1], orderId: "o1", order: { status: "DELIVERED" } }],
+        meta: { total: 1, page: 1, limit: 20, totalPages: 1 },
+      },
+      isLoading: false,
+      isError: false,
+    });
+    renderWithProviders(<InvoicesPage />);
+    await waitFor(() =>
+      expect(screen.queryAllByRole("button", { name: "Delete invoice INV-B" })).toHaveLength(0),
+    );
+    mockApiGet.mockReset();
+  });
+
   it("puts every row action on the card, outside the link", () => {
     const { container } = renderWithProviders(<InvoicesPage />);
     const list = container.querySelector("ul.md\\:hidden") as HTMLElement;

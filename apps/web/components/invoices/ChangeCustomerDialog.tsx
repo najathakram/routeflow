@@ -156,6 +156,7 @@ const STEP_LABEL: Record<InvoiceCustomerMoveNextStep, string> = {
 };
 
 export function ChangeCustomerDialog({
+  plainVoid = true,
   open,
   onClose: onCloseProp,
   invoice,
@@ -180,6 +181,8 @@ export function ChangeCustomerDialog({
   routed?: boolean;
   /** W-1913: opens the Give credit form for this invoice; absent where the tenant cannot issue credit memos. */
   onGiveCredit?: () => void;
+  /** W-2588: false where the page offers no plain void, so no "Void this invoice" button either. */
+  plainVoid?: boolean;
   /** "order": opened from the order page, so a refusal never links back to the page the user is on. */
   from?: "order";
   /** REVERT_TO_DRAFT and VOID_INVOICE hand back to the page, which owns those flows. */
@@ -559,9 +562,11 @@ export function ChangeCustomerDialog({
             return (
               <>
                 <p>{INVOICE_CUSTOMER_MOVE_PAID_NOTICE}</p>
-                <Button variant="secondary" size="sm" onClick={() => step("VOID_INVOICE")}>
-                  {STEP_LABEL.VOID_INVOICE}
-                </Button>
+                {plainVoid && (
+                  <Button variant="secondary" size="sm" onClick={() => step("VOID_INVOICE")}>
+                    {STEP_LABEL.VOID_INVOICE}
+                  </Button>
+                )}
               </>
             );
           })()}
@@ -734,7 +739,8 @@ export function ChangeCustomerDialog({
                     {`${STEP_LABEL.CREDIT_MEMO} to ${oldName}`}
                   </Button>
                 ) : null
-              ) : refusal.nextStep === "VOID_INVOICE" || refusal.nextStep === "REVERT_TO_DRAFT" ? (
+              ) : (refusal.nextStep === "VOID_INVOICE" && plainVoid) ||
+                refusal.nextStep === "REVERT_TO_DRAFT" ? (
                 <Button
                   variant="secondary"
                   size="sm"
@@ -779,7 +785,8 @@ export function ChangeCustomerAction({
   readOnly: boolean;
   /** `after(true)` once the page reverted the invoice, `after(false)` when it was cancelled or refused. */
   onRevert: (after?: (reverted: boolean) => void) => void;
-  onVoid: () => void;
+  /** Absent = the page offers no plain void (W-2588). */
+  onVoid?: () => void;
   /** W-1909: the page's unvoid call, for "Unvoid now" after a void invoice moved. */
   onUnvoid?: (v: IdWithAck) => Promise<unknown>;
   onReopen?: () => void;
@@ -829,8 +836,9 @@ export function ChangeCustomerAction({
           invoice={invoice}
           onNextStep={(s) => {
             if (s === "REVERT_TO_DRAFT") onRevert((reverted) => setReopen(reverted));
-            else onVoid();
+            else onVoid?.();
           }}
+          plainVoid={!!onVoid}
           onUnvoid={onUnvoid}
           onReopen={onReopen}
           canMoveSent={canMoveSent}

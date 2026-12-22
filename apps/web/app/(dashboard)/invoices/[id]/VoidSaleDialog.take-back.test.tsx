@@ -1,10 +1,8 @@
 import * as React from "react";
-import * as fs from "fs";
-import * as path from "path";
 import { fireEvent, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
 import { useInvoice } from "@/lib/api/invoices";
-import { VoidSaleDialog } from "./VoidSaleDialog";
+import { VoidSaleDialog, useVoidSaleMenu } from "./VoidSaleDialog";
 
 /** W-2588 (decision 2026-12-22, rule 7): "Void sale" takes back a whole paid sale in one step. */
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
@@ -30,11 +28,24 @@ const ANSWER_MISSING = refusal(409, {
   code: "INVOICE_VOID_SALE_ANSWER_MISSING",
   orderItemIds: ["oi-1", "oi-2"],
 });
-const CAME_BACK_ALREADY =
-  "2 of Apples 10kg already came back on a return, so it cannot come back to the shelf again. Mark that line Kept, then void the sale.";
+// The server's sentences are shown as sent, so these need not match the server's wording to prove it.
+const REFUSALS = [
+  "This sale already has a credit memo for returned items. Cancel that credit memo first, then void the sale.",
+  "2 of Apples 10kg already came back on a return. Cancel or undo that return first, then void the sale.",
+  "Remove the credit from the invoice it was used on, then void the sale.",
+];
+const TAKE_BACK = "INVOICE_VOID_SALE_TAKE_BACK_REFUSED";
+const FALLBACK =
+  "This paid sale can't be taken back as credit in one step. Open its payments to see why.";
 const STALE =
   "This invoice was changed by someone else since you opened it. Reload to see the latest, then re-apply your changes.";
 
+function Page() {
+  const { data } = useInvoice("inv-1");
+  return data ? (
+    <VoidSaleDialog open invoice={data} onClose={jest.fn()} onVoided={jest.fn()} />
+  ) : null;
+}
 const show = (invoice: object = paid) => {
   renderWithProviders(
     <VoidSaleDialog open invoice={invoice as any} onClose={jest.fn()} onVoided={jest.fn()} />,
@@ -52,14 +63,15 @@ beforeEach(() => {
 });
 
 describe("VoidSaleDialog: taking back a paid sale (W-2588)", () => {
-  it("says what becomes of the money before the button, from the invoice's paid figure", () => {
+  it("says what becomes of the money before the button, computing no amount", () => {
     show();
-    expect(screen.getByText("$100.00 becomes credit for acme.")).toBeInTheDocument();
+    expect(screen.getByText("What the customer paid becomes customer credit.")).toBeInTheDocument();
+    expect(screen.queryByText(/\$/)).toBeNull();
   });
 
   it("has no money line for an unpaid sale or a walk-in", () => {
     show({ ...paid, customer: { businessName: "Walk-in", isWalkIn: true } });
-    expect(screen.queryByText(/becomes credit/)).toBeNull();
+    expect(screen.queryByText(/becomes customer credit/)).toBeNull();
   });
 
   it("says what happens to goods that never went out", () => {
@@ -67,7 +79,7 @@ describe("VoidSaleDialog: taking back a paid sale (W-2588)", () => {
     expect(
       screen.getByText("Any stock taken for goods that never went out is put back."),
     ).toBeInTheDocument();
-    expect(screen.queryByText(/becomes credit/)).toBeNull();
+    expect(screen.queryByText(/becomes customer credit/)).toBeNull();
   });
 
   it("presets Back on the shelf and sends takeBack, the page's token and one answer per line", async () => {
@@ -96,53 +108,79 @@ describe("VoidSaleDialog: taking back a paid sale (W-2588)", () => {
     });
   });
 
-  it("shows the server's sentence for a take-back refusal, and the fallback only without one", async () => {
-    const code = "INVOICE_VOID_SALE_TAKE_BACK_REFUSED";
-    post
-      .mockRejectedValueOnce(refusal(409, { code, message: CAME_BACK_ALREADY }))
-      .mockRejectedValueOnce(refusal(409, { code }));
+  it("keeps the answers through a refusal and shows each server sentence as sent", async () => {
+    post.mockRejectedValueOnce(ANSWER_MISSING);
+    for (const message of REFUSALS)
+      post.mockRejectedValueOnce(refusal(409, { code: TAKE_BACK, message }));
+    post.mockRejectedValueOnce(refusal(409, { code: TAKE_BACK }));
     show();
     fireEvent.click(voidBtn());
-    expect(await screen.findByRole("alert")).toHaveTextContent(CAME_BACK_ALREADY);
-    await waitFor(() => expect(voidBtn()).toBeEnabled());
-    fireEvent.click(voidBtn());
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "This paid sale can't be taken back as credit in one step. Open its payments to see why.",
-      ),
-    );
+    await screen.findByText("Apples 10kg");
+    fireEvent.click(radio(/Pears 5kg: Kept/));
+    for (const message of [...REFUSALS, FALLBACK]) {
+      await waitFor(() => expect(voidBtn()).toBeEnabled());
+      fireEvent.click(voidBtn());
+      await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(message));
+      expect(radio(/Apples 10kg: Back on the shelf/)).toBeChecked();
+      expect(radio(/Pears 5kg: Kept/)).toBeChecked();
+    }
   });
 
-  it("on a stale 409 shows the server's sentence, reloads the invoice and sends the new token", async () => {
-    get
-      .mockResolvedValueOnce({ data: paid })
-      .mockResolvedValue({ data: { ...paid, updatedAt: T2, paidAmount: 150 } });
+  it("on a stale 409 shows the server's sentence, reloads, keeps the answers and sends the new token", async () => {
+    get.mockResolvedValueOnce({ data: paid }).mockResolvedValue({
+      data: { ...paid, updatedAt: T2, invoiceNumber: "INV-0014-R" },
+    });
     post
       .mockRejectedValueOnce(ANSWER_MISSING)
       .mockRejectedValueOnce(refusal(409, { code: "INVOICE_STALE", message: STALE }))
       .mockResolvedValueOnce({ data: {} });
-    function Page() {
-      const { data } = useInvoice("inv-1");
-      return data ? (
-        <VoidSaleDialog open invoice={data} onClose={jest.fn()} onVoided={jest.fn()} />
-      ) : null;
-    }
     renderWithProviders(<Page />);
-    await screen.findByText("$100.00 becomes credit for acme.");
+    await screen.findByText("Why are you voiding this sale?");
     typeReason();
     fireEvent.click(voidBtn());
     await screen.findByText("Apples 10kg");
+    fireEvent.click(radio(/Pears 5kg: Kept/));
     fireEvent.click(voidBtn());
     expect(await screen.findByRole("alert")).toHaveTextContent(STALE);
-    await screen.findByText("$150.00 becomes credit for acme.");
-    expect(screen.queryByText("Apples 10kg")).toBeNull(); // asked again against the reloaded sale
+    await screen.findByRole("dialog", { name: "Void sale INV-0014-R" });
+    expect(radio(/Pears 5kg: Kept/)).toBeChecked();
     fireEvent.click(voidBtn());
     await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
     expect(post.mock.calls[2][1]).toEqual({
-      reason: "Back",
-      takeBack: true,
+      ...post.mock.calls[1][1],
       expectedUpdatedAt: T2,
     });
+  });
+
+  it("shows the credit made from the server's answer after the save", async () => {
+    post.mockResolvedValueOnce({ data: { creditMade: 73.5 } });
+    function Menu() {
+      const { items, dialog } = useVoidSaleMenu({ ...paid, voidSaleOffered: true } as any);
+      return (
+        <>
+          <button onClick={items[0]?.onClick}>open</button>
+          {dialog}
+        </>
+      );
+    }
+    renderWithProviders(<Menu />);
+    fireEvent.click(screen.getByRole("button", { name: "open" }));
+    typeReason();
+    fireEvent.click(voidBtn());
+    expect(await screen.findByText(/\$73\.50 is now customer credit/)).toBeInTheDocument();
+  });
+
+  it("when the server cannot read the switch, says try again and never names plain Void", async () => {
+    post.mockRejectedValueOnce(
+      refusal(409, {
+        code: "INVOICE_VOID_SALE_NOT_A_SALE",
+        message: "This invoice is not a sale's invoice. Use Void invoice.",
+      }),
+    );
+    show();
+    fireEvent.click(voidBtn());
+    expect(await screen.findByRole("alert")).toHaveTextContent("Try again in a moment.");
+    expect(screen.queryByText(/void invoice/i)).toBeNull();
   });
 
   it("reloads after the payments refusal (a payment landed on a sale shown as unpaid)", async () => {
@@ -150,31 +188,10 @@ describe("VoidSaleDialog: taking back a paid sale (W-2588)", () => {
       data: paid,
     });
     post.mockRejectedValueOnce(refusal(400, {}));
-    function Page() {
-      const { data } = useInvoice("inv-1");
-      return data ? (
-        <VoidSaleDialog open invoice={data} onClose={jest.fn()} onVoided={jest.fn()} />
-      ) : null;
-    }
     renderWithProviders(<Page />);
     await screen.findByText("Why are you voiding this sale?");
     typeReason();
     fireEvent.click(voidBtn());
-    await screen.findByText("$100.00 becomes credit for acme.");
-  });
-
-  it("the sentences it shows are still the server's own, word for word", () => {
-    const api = (f: string) =>
-      fs.readFileSync(path.join(__dirname, "../../../../../api/src/invoices", f), "utf8");
-    const take = api("correction/take-back-payments.ts");
-    for (const s of [
-      "A credit memo on this sale was already used, so its money cannot also come back as credit. Open the credit memo to undo its use first.",
-      "already came back on a return, so it cannot come back to the shelf again. Mark that line Kept, then void the sale.",
-      "Walk-in customers cannot hold credit. Record a refund instead.",
-      "This sale was paid in cash or by check on a delivery run or at the till. Record a return instead.",
-      "A payment on this sale has not cleared. Mark it cleared, then void the sale.",
-    ])
-      expect(take).toContain(s);
-    expect(api("invoice-current.ts")).toContain(STALE);
+    await screen.findByText("What the customer paid becomes customer credit.");
   });
 });

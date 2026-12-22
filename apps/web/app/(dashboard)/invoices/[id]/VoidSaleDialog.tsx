@@ -7,13 +7,18 @@
 import * as React from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
-import { API_ERROR_CODES, staffMay, type ShippedLineAnswerValue } from "@routeflow/types";
+import {
+  API_ERROR_CODES,
+  isPostDeliveryOrderStatus,
+  staffMay,
+  type ShippedLineAnswerValue,
+} from "@routeflow/types";
 import { invalidateInvoiceMoney, useVoidSale, type Invoice } from "@/lib/api/invoices";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { fmt } from "@/lib/formatting";
-import { genericToastCopy, takeBackSentence } from "@/lib/generic-toast-copy";
+import { genericToastCopy, voidSaleSentence } from "@/lib/generic-toast-copy";
 import { ReasonField } from "@/components/audit/ReasonField";
 
 type Err = {
@@ -42,12 +47,12 @@ export function VoidSaleDialog({
   invoice: SaleInvoice;
   invoiceFirst?: boolean;
   onClose: () => void;
-  onVoided: () => void;
+  /** `credit`: what the server says it turned into customer credit, when it did. */
+  onVoided: (credit?: number) => void;
 }) {
   const voidSale = useVoidSale();
   const queryClient = useQueryClient();
-  const paid = Number(invoice.paidAmount ?? 0); // the server's confirmed money received: what becomes credit
-  const takeBack = paid > 0;
+  const takeBack = Number(invoice.paidAmount ?? 0) > 0; // the server's confirmed money received
   const [reason, setReason] = React.useState("");
   const [asked, setAsked] = React.useState<string[]>([]); // the shipped lines the server named
   const [answers, setAnswers] = React.useState<Record<string, ShippedLineAnswerValue>>({});
@@ -79,7 +84,7 @@ export function VoidSaleDialog({
     setError("");
     const text = reason.trim();
     try {
-      await voidSale.mutateAsync({
+      const saved: Invoice & { creditMade?: number } = await voidSale.mutateAsync({
         id: invoice.id,
         ...(text ? { reason: text } : {}),
         ...(takeBack ? { takeBack: true, expectedUpdatedAt: invoice.updatedAt } : {}),
@@ -92,12 +97,12 @@ export function VoidSaleDialog({
             }
           : {}),
       });
-      onVoided();
+      onVoided(saved?.creditMade);
     } catch (err) {
       const body = bodyOf(err);
       if (body?.code === API_ERROR_CODES.INVOICE_VOID_SALE_ANSWER_MISSING) {
         const ids = Array.isArray(body.orderItemIds) ? (body.orderItemIds as string[]) : [];
-        setAsked(ids);
+        setAsked((a) => [...new Set([...a, ...ids])]); // after a reload the server names only the new lines
         if (takeBack)
           // preset "Back on the shelf"; a line a driver recorded stays unanswered
           setAnswers((a) => ({
@@ -107,14 +112,9 @@ export function VoidSaleDialog({
             ...a,
           }));
       } else if (body?.code === API_ERROR_CODES.INVOICE_STALE) {
-        // nothing was written: reload, and ask about the lines again against the reloaded sale
-        setAsked([]);
-        setAnswers({});
-        setRefused([]);
-        setError(takeBackSentence(err) ?? genericToastCopy(err, GENERIC_COPY));
+        // nothing was written: reload; the answers already given stay
+        setError(voidSaleSentence(err) ?? genericToastCopy(err, GENERIC_COPY));
         invalidateInvoiceMoney(queryClient, invoice.id);
-      } else if (body?.code === API_ERROR_CODES.INVOICE_VOID_SALE_TAKE_BACK_REFUSED) {
-        setError(takeBackSentence(err) ?? genericToastCopy(err, GENERIC_COPY));
       } else if (body?.code === API_ERROR_CODES.LINE_ALREADY_DELIVERED) {
         // an older server names no lines: block Came back only on the lines this attempt answered Came back
         const ids = Array.isArray(body.orderItemIds)
@@ -136,7 +136,7 @@ export function VoidSaleDialog({
         setError(
           !body?.code && statusOf(err) === 400
             ? PAYMENTS_COPY
-            : genericToastCopy(err, GENERIC_COPY),
+            : (voidSaleSentence(err) ?? genericToastCopy(err, GENERIC_COPY)),
         );
       }
     } finally {
@@ -179,9 +179,7 @@ export function VoidSaleDialog({
           {invoice.invoiceNumber} in one step. You can&apos;t undo this.
         </p>
         {takeBack && !invoice.customer?.isWalkIn ? (
-          <p className="font-medium">
-            {fmt(paid)} becomes credit for {invoice.customer?.businessName ?? "the customer"}.
-          </p>
+          <p className="font-medium">What the customer paid becomes customer credit.</p>
         ) : null}
         <p>Any stock taken for goods that never went out is put back.</p>
         {asked.length > 0 ? (
@@ -236,18 +234,26 @@ export function VoidSaleDialog({
   );
 }
 
+/** W-2588 rule 11: true where plain "Void invoice" (and a draft's Delete) is not offered. */
+export const plainVoidGone = (
+  invoiceFirst: boolean,
+  invoice: { orderId?: string | null; order?: { status?: string | null } | null } | undefined,
+) => invoiceFirst && !!invoice?.orderId && isPostDeliveryOrderStatus(invoice.order?.status);
+
 /**
  * The page's whole share of this feature: the More-menu item (only where the server offered it: `voidSaleOffered`; disabled
  * while read-only, like every write) and the dialog it opens. The page spreads `items` into its menu and renders `dialog`.
  */
 export function useVoidSaleMenu(
-  invoice: (SaleInvoice & Pick<Invoice, "voidSaleOffered" | "order">) | undefined,
+  invoice: (SaleInvoice & Pick<Invoice, "voidSaleOffered" | "order" | "orderId">) | undefined,
   invoiceFirst = false,
 ) {
   const [open, setOpen] = React.useState(false);
   const { readOnly } = useReadOnlyGate();
   const denied = useDeniedGroups();
   const role = useOptionalAuth()?.user?.role;
+  // W-2588 rule 11: an invoice-first business's delivered sale has no plain void (POST /invoices/:id/void never restocks)
+  const noPlainVoid = plainVoidGone(invoiceFirst, invoice);
   const till = invoice?.order?.counterSale === true || invoice?.order?.fulfillPath === "PICKUP";
   // the route is FINANCE's, and a till sale also needs VOID_SALE (the server still decides)
   const mayVoid = !denied.includes("FINANCE") && (!till || staffMay(role, "VOID_SALE", denied));
@@ -262,15 +268,16 @@ export function useVoidSaleMenu(
       invoice={invoice}
       invoiceFirst={invoiceFirst}
       onClose={() => setOpen(false)}
-      onVoided={() => {
+      onVoided={(credit) => {
         setOpen(false);
+        const money = credit ? ` ${fmt(credit)} is now customer credit.` : "";
         toast({
           title: "Sale voided",
-          description: `Invoice ${invoice.invoiceNumber} is void${invoiceFirst ? "." : " and its order is cancelled."}`,
+          description: `Invoice ${invoice.invoiceNumber} is void${invoiceFirst ? "." : " and its order is cancelled."}${money}`,
           variant: "info",
         });
       }}
     />
   ) : null;
-  return { items, dialog };
+  return { items, dialog, noPlainVoid };
 }

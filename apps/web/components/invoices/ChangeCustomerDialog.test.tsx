@@ -111,6 +111,29 @@ describe("ChangeCustomerDialog", () => {
     expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeEnabled();
   });
 
+  it("W-2588: where the page offers no plain void, there is no Void this invoice button", async () => {
+    mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+      h.onError({
+        response: {
+          data: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason: "PAYMENT_RECORDED" },
+        },
+      }),
+    );
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        plainVoid={false}
+        onClose={jest.fn()}
+        invoice={invoice}
+        onNextStep={jest.fn()}
+      />,
+    );
+    await pickNew();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("A payment or credit is recorded");
+    expect(screen.queryByRole("button", { name: "Void this invoice" })).toBeNull();
+  });
+
   it("a refusal shows its sentence and next-step button, and keeps the pick and the reason", async () => {
     mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
       h.onError({

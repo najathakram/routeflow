@@ -11,6 +11,12 @@ import InvoiceDetailPage from "./page";
 let mockStatus = "SENT";
 let mockOffered: boolean | undefined = true;
 let mockDenied: string[] = [];
+let mockInvoiceFirst = false;
+let mockOrderStatus = "CONFIRMED";
+jest.mock("@/lib/invoice-first-business", () => ({
+  useInvoiceFirstBusiness: () => mockInvoiceFirst,
+  useInvoiceLedSwitch: () => mockInvoiceFirst,
+}));
 jest.mock("@/lib/api/my-permissions", () => ({
   ...jest.requireActual("@/lib/api/my-permissions"),
   useDeniedGroups: () => mockDenied,
@@ -65,6 +71,7 @@ jest.mock("@/lib/api/invoices", () => {
         items: [],
         payments: [],
         orderId: "o1",
+        order: { status: mockOrderStatus },
         voidSaleOffered: mockOffered,
       },
       isLoading: false,
@@ -99,6 +106,8 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
     mockReadOnly = false;
     mockOffered = true;
     mockDenied = [];
+    mockInvoiceFirst = false;
+    mockOrderStatus = "CONFIRMED";
     seedSession("OPERATOR");
   });
   afterEach(() => seedSession(null));
@@ -128,6 +137,22 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
     await screen.findByText("Void invoice");
     expect(screen.queryByText("Void sale")).not.toBeInTheDocument();
   });
+
+  it.each([
+    [true, "DELIVERED", false],
+    [true, "CONFIRMED", true],
+    [false, "DELIVERED", true],
+  ])(
+    "W-2588: invoice-first %s, order %s: plain Void invoice offered %s",
+    async (first, status, offered) => {
+      mockInvoiceFirst = first;
+      mockOrderStatus = status;
+      renderWithProviders(<InvoiceDetailPage />);
+      await openMenu();
+      await screen.findByText("Void sale");
+      expect(screen.queryByText("Void invoice") !== null).toBe(offered);
+    },
+  );
 
   it("is disabled while the workspace is read-only", async () => {
     mockReadOnly = true;
