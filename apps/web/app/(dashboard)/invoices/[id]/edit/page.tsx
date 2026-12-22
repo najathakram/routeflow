@@ -15,7 +15,7 @@ import {
   type Invoice,
   type UpdateInvoiceItem,
 } from "@/lib/api/invoices";
-import { rebaseInvoiceEdit, type RebaseServer } from "@/lib/invoice-edit-rebase";
+import { rebaseInvoiceEdit, type RebaseServer, type SameChange } from "@/lib/invoice-edit-rebase";
 import { API_ERROR_CODES, type InvoiceEditPreview } from "@routeflow/types";
 import { useInvoiceEditPreview } from "@/lib/api/invoice-issued-edit";
 import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
@@ -552,6 +552,26 @@ const DRAFT_NOT_SAVED =
   "This invoice went back to draft while you were editing. Your changes were not saved.";
 const UPDATED =
   "This invoice was updated while you were editing. Your changes are kept. Check them and save again.";
+const listed = (names: string[]) =>
+  names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+/** W-2583: what to say after a merge. `asked` holds the lines whose shelf question the refused review asked. */
+function changedNotice(
+  o: { clash: string[]; same: SameChange[]; untouched: boolean },
+  asked: Set<string>,
+): string {
+  const shelf = o.same.filter((s) => s.lowered && asked.has(s.orderItemId ?? ""));
+  const rest = o.same.filter((s) => !shelf.includes(s));
+  const said = [
+    o.clash.length &&
+      `You both changed ${listed(o.clash)}. Yours is kept. Check the new total, then save again.`,
+    ...shelf.map(
+      (s) =>
+        `Someone already lowered ${s.name} to ${s.qty} and chose what went back on the shelf. If that's wrong, adjust the stock in Inventory. Save again if you changed anything else.`,
+    ),
+    rest.length && `Someone already made the same change to ${listed(rest.map((s) => s.name))}.`,
+  ].filter(Boolean);
+  return said.join(" ") || (o.untouched ? UPDATED : THEIRS_IN);
+}
 /** A stable ref: each new notice is mounted afresh (keyed by its words) and takes focus. */
 const focusOnMount = (el: HTMLElement | null) => el?.focus();
 
@@ -1160,15 +1180,10 @@ export default function EditInvoicePage() {
     else if (!isSentSale(fresh)) setNotice(NOT_EDITABLE);
     else {
       setReviewAgain(true);
-      if (outcome.kind === "changed")
-        setNotice(
-          outcome.clash
-            ? `You both changed ${outcome.clash}. Yours is kept. Check it, then save again.`
-            : outcome.untouched
-              ? UPDATED
-              : THEIRS_IN,
-        );
-      else {
+      if (outcome.kind === "changed") {
+        const cuts = review?.preview.saleEdit?.shippedCuts ?? [];
+        setNotice(changedNotice(outcome, new Set(cuts.map((c) => c.orderItemId))));
+      } else {
         const named = [
           outcome.paid && `A payment of ${fmt.format(outcome.paid)} came in.`,
           outcome.credit &&
@@ -1225,6 +1240,8 @@ export default function EditInvoicePage() {
   }
 
   const shown = checking || notice;
+  // Keys pressed after focus jumps to the notice must not be typed into fields that are about to change.
+  const held = saleEdit && (previewEdit.isPending || !!checking);
   const noticeBox = shown ? (
     <p
       key={shown}
@@ -1272,6 +1289,7 @@ export default function EditInvoicePage() {
         <InvoiceNotEditable
           invoiceId={id}
           reason={invoice.issuedEditOn ? invoice.editBlocked?.reason : null}
+          orderId={invoice.editBlocked?.orderId ?? invoice.orderId}
         />
       </>
     );
@@ -1390,7 +1408,7 @@ export default function EditInvoicePage() {
             }} // H4: re-seed the form and its token from the moved invoice
           />
           {/* Dates */}
-          <Card title="Invoice dates">
+          <Card title="Invoice dates" inert={held}>
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
               <div>
                 <label className="mb-1.5 block text-sm font-medium text-navy/80">Issue date</label>
@@ -1446,7 +1464,7 @@ export default function EditInvoicePage() {
           </Card>
 
           {/* Line items */}
-          <Card title="Line items">
+          <Card title="Line items" inert={held}>
             <div className="space-y-2">
               {errors.items && (
                 <p
@@ -1795,7 +1813,7 @@ export default function EditInvoicePage() {
           />
 
           {/* Notes & Terms */}
-          <Card title="Notes and terms">
+          <Card title="Notes and terms" inert={held}>
             <div className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div>
@@ -1853,7 +1871,7 @@ export default function EditInvoicePage() {
         {/* ── Right column (1/4, from xl) ── */}
         <div className="space-y-4 xl:col-span-1">
           {/* Adjustments */}
-          <Card title="Adjustments">
+          <Card title="Adjustments" inert={held}>
             <div className="space-y-3">
               <div>
                 <label className="mb-1.5 block text-sm font-medium text-navy/80">
