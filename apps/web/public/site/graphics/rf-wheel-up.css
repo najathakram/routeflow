@@ -15,7 +15,7 @@
 .rfw-tip.on{opacity:1}
 /* One reading column beside the wheel, every beat, where the hero's words were. */
 .rfw-words{position:absolute;inset:0;z-index:3;pointer-events:none}
-.rfw-title{margin:0;font-weight:650;line-height:1.06;letter-spacing:-.034em;text-wrap:balance}
+.rfw-title{margin:0;font-weight:560;line-height:1.06;letter-spacing:-.034em;text-wrap:balance}
 .rfw-sub{margin:14px 0 0;font-size:clamp(18px,1.45vw,21px);line-height:1.35;letter-spacing:-.01em;color:var(--rf-text-2);text-wrap:pretty}
 .rfw-eye{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:15px;line-height:1.3;font-weight:500;color:var(--muted)}
 .rfw-t .rfw-eye::before{content:"";flex:none;width:9px;height:9px;border-radius:50%;background:var(--rf-accent)}
@@ -37,9 +37,9 @@
 .uc-card .rfw-row{min-height:34px;padding:4px 0}
 .uc-card .rfw-row.t .m{font-size:16px;letter-spacing:0}
 .rfw-hd{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding-bottom:10px}
-.rfw-id b{display:block;font-size:17px;font-weight:600;letter-spacing:-.01em}
+.rfw-id b{display:block;font-size:17px;font-weight:500;letter-spacing:-.01em}
 .rfw-id span{display:block;margin-top:1px;font-size:15px;color:var(--c-mu)}
-.rfw-pill{flex:none;display:inline-flex;align-items:center;gap:6px;height:21px;padding:0 9px;border-radius:999px;background:#dcfce7;color:#15803d;font-size:11px;line-height:1;font-weight:600;letter-spacing:.03em;text-transform:uppercase;white-space:nowrap}
+.rfw-pill{flex:none;display:inline-flex;align-items:center;gap:6px;height:21px;padding:0 9px;border-radius:999px;background:#dcfce7;color:#15803d;font-size:12px;line-height:1;font-weight:500;letter-spacing:0;white-space:nowrap}
 .rfw-pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
 .rfw-pill.was{background:var(--c-so);color:var(--c-mu)}
 /* Status colours follow the app (packages/ui/src/web/Badge.tsx). Draft is grey, Pending and Sent amber, Confirmed and in-progress blue, Paid, Received, Approved green. */
@@ -48,13 +48,13 @@
 .rfw-row{display:flex;align-items:center;gap:12px;min-height:38px;padding:5px 0;border-top:1px solid var(--c-li)}
 .rfw-row .n{flex:1;min-width:0}.rfw-row .q{color:var(--c-mu)}
 .rfw-row .m{font-variant-numeric:tabular-nums;font-weight:500;text-align:right;white-space:nowrap}
-.rfw-row.t{font-weight:600}.rfw-row.t .m{font-weight:600;font-size:17px;letter-spacing:-.01em}
+.rfw-row.t{font-weight:500}.rfw-row.t .m{font-weight:500;font-size:17px;letter-spacing:-.01em}
 .rfw-row.g4{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1.2fr) 4.5em 5em;column-gap:10px}
 .rfw-row.g4 .q,.rfw-row.g4 .m{text-align:right}.rfw-row.g4 .n,.rfw-row.g4 .n+.q{text-align:left}
 @media (max-width:480px){.rfw-row.g4{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 3.6em 4.2em;column-gap:6px;font-size:13px}}
 .rfw-tk{display:block;width:20px;height:20px}
 .rfw-tk path{fill:none;stroke:var(--rf-paid);stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:1}
-.rfw-big{display:flex;align-items:baseline;gap:10px;padding:0 0 8px;font-size:clamp(38px,3.4vw,48px);line-height:1.05;font-weight:600;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
+.rfw-big{display:flex;align-items:baseline;gap:10px;padding:0 0 8px;font-size:clamp(38px,3.4vw,48px);line-height:1.05;font-weight:560;letter-spacing:-.035em;font-variant-numeric:tabular-nums}
 .rfw-big small{font-size:17px;font-weight:500;letter-spacing:-.01em;color:var(--c-mu)}
 .rfw-list{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .rfw-keys{display:none}
@@ -77,7 +77,7 @@
 .rfw-w.f{fill:var(--rf-wh-focus);stroke:var(--rf-wh-focus)}
 .rfw-ln{fill:none;stroke:var(--rf-line);stroke-width:22;stroke-linejoin:round}
 .rfw-hub{fill:var(--rf-panel)}
-.rfw-lb{fill:var(--rf-text);font-size:31px;font-weight:600;letter-spacing:-.01em;text-anchor:middle}
+.rfw-lb{fill:var(--rf-text);font-size:31px;font-weight:560;letter-spacing:-.01em;text-anchor:middle}
 .rfw-icw{transform:translateY(-24px) scale(1.3)}
 .rfw-i2w{transform:scale(1.25)}
 .rfw-ic{fill:none;stroke:var(--rf-text);stroke-linecap:round;stroke-linejoin:round}

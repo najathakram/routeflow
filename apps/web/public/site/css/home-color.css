@@ -3,16 +3,14 @@
    Text stays ink, grey text is the steel job colour, and a colour is never the only carrier of meaning.
    Motion is pointer and scroll, and runs for everyone. */
 
-/* ---------- kicker pills: the small label above each heading ---------- */
+/* ---------- kicker labels: the small label above each heading, plain text and a copper dot (owner 12-22: no pill) ---------- */
 .home .hx .kick,.home #sell .kick,.home #journey .kick,.home #stores .kick,.home #counter .kick,.home #use-cases .kick{
-  display:inline-flex;align-items:center;gap:9px;padding:6px 16px 6px 13px;border-radius:999px;font-size:15px;line-height:1.2;
-  background:var(--rf-soft);color:var(--rf-text);margin-bottom:18px;
+  display:inline-flex;align-items:center;gap:9px;font-size:15px;line-height:1.2;
+  color:var(--rf-text);margin-bottom:18px;
 }
 .home .hx .kick::before,.home #sell .kick::before,.home #journey .kick::before,.home #stores .kick::before,.home #counter .kick::before,.home #use-cases .kick::before{
   content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--rf-accent);
 }
-/* on a bone band the pill turns white and takes the line */
-.home #sell .kick,.home #journey .kick,.home #counter .kick{background:var(--rf-white);box-shadow:var(--rf-ring)}
 
 /* ---------- bands: white and bone, alternating ---------- */
 .home .jr{background:var(--rf-soft)}

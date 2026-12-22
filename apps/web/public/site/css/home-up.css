@@ -48,7 +48,7 @@
 /* ---------- plans: each card shows its one difference ---------- */
 .pm{margin:18px 0 26px}
 .pm-n{font-size:17px;line-height:1.3}
-.pm-n b{font-weight:650;font-variant-numeric:tabular-nums}
+.pm-n b{font-weight:560;font-variant-numeric:tabular-nums}
 .pm-bar{display:block;height:8px;margin-top:10px;border-radius:4px;background:var(--rf-soft);overflow:hidden}
 .pm-bar i{display:block;width:calc(var(--v)*100%);height:100%;border-radius:4px;background:var(--rf-accent);transform-origin:0 50%}
 .featured .pm-bar{background:rgba(255,255,255,.22)}
@@ -64,11 +64,11 @@
 #stores,#founder,#faq{scroll-margin-top:var(--rf-header-h)}
 
 /* ---------- under the story: what each part does (visually hidden while the story plays, a plain list without script and in print) ---------- */
-.sy-ph{margin:0 0 4px;font-size:clamp(24px,3vw,32px);line-height:1.15;font-weight:650;letter-spacing:-.02em;color:var(--rf-text)}
+.sy-ph{margin:0 0 4px;font-size:clamp(24px,3vw,32px);line-height:1.15;font-weight:560;letter-spacing:-.02em;color:var(--rf-text)}
 .sy-eye{margin:24px 0 0;font-size:15px;font-weight:500;color:var(--rf-text-2)}
 .sy-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 32px;margin:8px 0 0;padding:0;list-style:none}
 .sy-list li{padding:11px 0;border-top:1px solid var(--line);font-size:17px;line-height:1.3}
-.sy-list b{display:block;font-weight:600;letter-spacing:-.01em}
+.sy-list b{display:block;font-weight:500;letter-spacing:-.01em}
 .sy-list span{display:block;margin-top:2px;font-size:16px;color:var(--rf-text-2)}
 @media (max-width:899.98px){.sy-list{grid-template-columns:minmax(0,1fr)}}
 

@@ -255,12 +255,12 @@ describe("review fixes: disc, hero figure, dark-panel pairs", () => {
     const sub = ruleFor("public/site/css/product.css", ".pd-deep .sub")[0].decls;
     expect(sub.color).toBe("var(--rf-on-panel-2)");
     expect(ratio(JOB["var(--rf-panel)"], JOB[sub.color])).toBeGreaterThanOrEqual(4.5);
-    // the label on the dark panel is a bone pill with ink text, so its pair is ink on bone
+    // owner 12-22 (unslop): the label has no pill any more, so on the dark panel its pair is on-panel text on the panel
     const kickBg = ruleFor("public/site/css/color-deep.css", ".pd .kick")[0].decls.background;
     const kickFg = ruleFor("public/site/css/product.css", ".pd-head--deep .kick")[0].decls.color;
-    expect(kickBg).toBe("var(--rf-soft)");
-    expect(kickFg).toBe("var(--rf-text)");
-    expect(ratio(JOB[kickBg], JOB[kickFg])).toBeGreaterThanOrEqual(4.5);
+    expect(kickBg).toBeUndefined();
+    expect(kickFg).toBe("var(--rf-on-panel)");
+    expect(ratio(JOB["var(--rf-panel)"], JOB[kickFg])).toBeGreaterThanOrEqual(4.5);
   });
 
   it("the legal table does not double its last line against the wrapper ring", () => {

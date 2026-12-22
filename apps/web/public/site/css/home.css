@@ -15,17 +15,17 @@
 /* ---------- app kit: one look for every product screen (modelled on apps/web) ---------- */
 .a-line{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1.2fr) auto;gap:14px;align-items:center;padding:11px 14px;border-top:1px solid var(--app-line)}
 .a-line:first-child{border-top:0}
-.a-nm{font-weight:600;font-size:14px;color:var(--app-ink)}
+.a-nm{font-weight:500;font-size:14px;color:var(--app-ink)}
 .a-pr{font-size:12.5px;color:var(--app-ink-3);margin-top:2px}
 .a-q>p:first-child{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--app-ink-2);flex-wrap:wrap}
-.a-qf{display:inline-grid;place-items:center;min-width:38px;height:30px;padding:0 6px;border:1px solid var(--app-line-2);border-radius:6px;font-size:14px;font-weight:600;color:var(--app-ink);font-variant-numeric:tabular-nums;background:var(--rf-white)}
+.a-qf{display:inline-grid;place-items:center;min-width:38px;height:30px;padding:0 6px;border:1px solid var(--app-line-2);border-radius:6px;font-size:14px;font-weight:500;color:var(--app-ink);font-variant-numeric:tabular-nums;background:var(--rf-white)}
 .a-help{font-size:12px;color:var(--app-ink-3);margin-top:5px}
-.a-amt{font-weight:600;font-size:14.5px;font-variant-numeric:tabular-nums;text-align:right;min-width:64px}
+.a-amt{font-weight:500;font-size:14.5px;font-variant-numeric:tabular-nums;text-align:right;min-width:64px}
 
 /* ---------- 1. Hero ---------- */
 .hx{position:relative;background:var(--rf-white)}
 .hx-cta{display:flex;align-items:center;flex-wrap:wrap;gap:12px 28px;margin-top:34px}
-.hx-more{display:inline-flex;align-items:center;gap:6px;min-height:44px;font-weight:600;font-size:18px;color:var(--rf-link);text-decoration:none}
+.hx-more{display:inline-flex;align-items:center;gap:6px;min-height:44px;font-weight:500;font-size:18px;color:var(--rf-link);text-decoration:none}
 .hx-more .ico{width:18px;height:18px;transition:transform .2s var(--ease)}
 .hx-more:hover .ico{transform:translateX(3px)}
 
@@ -47,7 +47,7 @@
 .a-line--big{border:0;padding:16px 16px 10px}
 .a-line--big .a-nm{font-size:17px;letter-spacing:-.01em}
 .a-line--big .a-pr{font-size:14px}
-.a-line--big .a-amt{font-size:22px;font-weight:700;letter-spacing:-.012em}
+.a-line--big .a-amt{font-size:22px;font-weight:560;letter-spacing:-.012em}
 .a-line--big .a-qf{min-width:46px;height:38px;font-size:17px;letter-spacing:-.01em}
 .a-line--big .a-q>p:first-child{font-size:15px}
 .a-line--big .a-help{font-size:13.5px}
@@ -56,9 +56,9 @@
 .sl-tiers{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;list-style:none;margin:0;padding:0}
 .tier{position:relative;background:var(--rf-white);border-radius:var(--r);box-shadow:var(--rf-ring);padding:18px 18px 20px;font-family:var(--app)}
 .tier-ic{display:block;width:44px;height:44px;padding:10px;border-radius:var(--rf-r-tile);background:var(--rf-soft);color:var(--rf-text);stroke-width:1.8;margin-bottom:16px}
-.tier-n{font-size:17px;font-weight:600;letter-spacing:-.01em}
+.tier-n{font-size:17px;font-weight:500;letter-spacing:-.01em}
 .tier-p{margin-top:12px;font-size:15px;color:var(--app-ink-2)}
-.tier-p b{font-size:34px;font-weight:700;letter-spacing:-.03em;color:var(--app-ink);font-variant-numeric:tabular-nums;margin-right:4px}
+.tier-p b{font-size:34px;font-weight:560;letter-spacing:-.03em;color:var(--app-ink);font-variant-numeric:tabular-nums;margin-right:4px}
 .tier-b{margin-top:4px;font-size:14px;color:var(--app-ink-3);font-variant-numeric:tabular-nums}
 .sl-prod{grid-column:2;margin-top:-36px;font-size:15px;color:var(--rf-text-2)}
 
@@ -68,12 +68,12 @@
 /* ---------- 5. Stores ---------- */
 .st{background:var(--rf-white)}
 .st .kick{color:var(--rf-text)}
-.st-note{margin-top:14px;font-size:17px;font-weight:600;color:var(--rf-text)}
+.st-note{margin-top:14px;font-size:17px;font-weight:500;color:var(--rf-text)}
 /* Three of each, drawn as one masked shape, so there is no offset copy of a shadow. */
 
 /* ---------- 6. Counter ---------- */
 .ct{background:var(--rf-soft)}
-.ct-note{margin-top:16px;font-size:17px;font-weight:600;color:var(--ink)}
+.ct-note{margin-top:16px;font-size:17px;font-weight:500;color:var(--ink)}
 
 /* ---------- 8b. Use cases, by name ---------- */
 .inc{background:var(--rf-white);padding:clamp(100px,11vw,150px) 0 clamp(64px,7vw,96px);scroll-margin-top:var(--rf-header-h)}
@@ -87,7 +87,7 @@
 .inc-i h3{margin-top:16px}
 .inc-i p{margin-top:6px;font-size:16px;line-height:1.45;color:var(--rf-text-2)}
 .inc-plus{display:none}
-.inc-label{margin-top:clamp(48px,6vw,72px);text-align:center;font-size:var(--rf-h4);line-height:1.15;font-weight:650;letter-spacing:-.02em}
+.inc-label{margin-top:clamp(48px,6vw,72px);text-align:center;font-size:var(--rf-h4);line-height:1.15;font-weight:560;letter-spacing:-.02em}
 .inc-more{margin-top:24px;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
 .inc-more .inc-i{padding:22px 24px;border-radius:var(--r);background:var(--rf-soft)}
 .inc-more .cap{margin-top:10px;background:var(--rf-white)}
@@ -100,14 +100,14 @@
 /* ---------- 9. Founder ---------- */
 .fd{background:var(--rf-white)}
 .fd-in{max-width:880px;padding:clamp(100px,11vw,160px) 0}
-.fd-q{font-size:clamp(40px,5.6vw,84px);line-height:1.04;letter-spacing:-.04em;font-weight:650;text-wrap:balance}
+.fd-q{font-size:clamp(40px,5.6vw,84px);line-height:1.04;letter-spacing:-.04em;font-weight:560;text-wrap:balance}
 .fd-note{margin-top:clamp(36px,4vw,56px);font-size:clamp(19px,1.45vw,21px);line-height:1.62;color:var(--rf-text-2);max-width:37em}
 .fd-note p+p{margin-top:1em}
 .fd-note:focus{outline:none}
-.fd-note a{color:var(--rf-link);font-weight:600;text-underline-offset:3px}
+.fd-note a{color:var(--rf-link);font-weight:500;text-underline-offset:3px}
 .fd-sig{display:flex;align-items:center;gap:16px;margin-top:36px}
-.fd-mono{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:var(--rf-panel);color:var(--rf-on-panel);font-weight:650;font-size:18px;letter-spacing:.02em;--rf-focus:var(--rf-on-panel)}
-.fd-sig b{display:block;font-size:18px;font-weight:650}
+.fd-mono{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:var(--rf-panel);color:var(--rf-on-panel);font-weight:560;font-size:18px;letter-spacing:.02em;--rf-focus:var(--rf-on-panel)}
+.fd-sig b{display:block;font-size:18px;font-weight:560}
 .fd-sig span span{display:block;font-size:16px;color:var(--rf-text-2)}
 
 /* ---------- 10. Pricing (generated block, restyled for home) ---------- */
@@ -127,7 +127,7 @@
 .end .btn{margin-top:36px;color:var(--rf-text)}
 .end .btn .ico{width:18px;height:18px}
 .end-mail{margin-top:22px;font-size:16px;color:var(--rf-on-panel-2)}
-.end-mail a{color:var(--rf-link-on-panel);font-weight:600;text-underline-offset:3px}
+.end-mail a{color:var(--rf-link-on-panel);font-weight:500;text-underline-offset:3px}
 
 /* ---------- motion layouts: >= 900px wide and tall enough, with JS motion. Pins hold one composed screen each. ---------- */
 
@@ -181,13 +181,13 @@
   .sl-a{grid-template-columns:1fr;gap:18px;padding:60px 0 24px}
   .sl-art{max-width:400px;margin:0 auto 10px}
   .sl-big{display:flex;justify-content:space-between;align-items:baseline;gap:12px;padding-top:12px;border-top:2px solid var(--ink)}
-  .sl-big span{font-size:20px;line-height:1.2;font-weight:600;letter-spacing:-.012em}
-  .sl-big b{font-size:30px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+  .sl-big span{font-size:20px;line-height:1.2;font-weight:500;letter-spacing:-.012em}
+  .sl-big b{font-size:30px;font-weight:560;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
   .sl-b{grid-template-columns:1fr;gap:6px;padding:28px 0 60px}
   .sl-tiers{grid-template-columns:1fr;gap:0}
   .tier{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:12px 0;background:none;border-radius:0;box-shadow:none;border-bottom:1px solid var(--line)}
   .tier-ic,.tier-b{display:none}
-  .tier-n{font-size:18px;font-weight:600}
+  .tier-n{font-size:18px;font-weight:500}
   .tier-p{margin:0;font-size:15px;color:var(--rf-text-2)}
   .tier-p b{font-size:24px;letter-spacing:-.02em;margin-right:4px}
   .sl-prod{grid-column:1;margin-top:10px;font-size:15px}
@@ -208,13 +208,13 @@
   .inc-i,.inc-more .inc-i{padding:0;border-radius:0;background:none;border-bottom:1px solid var(--rf-line)}
   .inc summary{display:flex;align-items:center;flex-wrap:wrap;gap:0 10px;min-height:48px;padding:6px 0;cursor:pointer}
   .inc-i .inc-ic,.inc-more .inc-ic{flex:none;width:26px;height:26px;padding:5px;border-radius:8px}
-  .inc-i h3{flex:1 1 0;min-width:0;margin:0;font-size:17px;font-weight:600;letter-spacing:-.01em}
+  .inc-i h3{flex:1 1 0;min-width:0;margin:0;font-size:17px;font-weight:500;letter-spacing:-.01em}
   .inc-plus{display:block;flex:none;order:3;width:20px;height:20px;color:var(--rf-text);transition:transform .3s var(--ease)}
   .inc details[open] .inc-plus{transform:rotate(45deg)}
   .inc-i p{margin:0;padding:0 30px 14px 36px;font-size:16px;line-height:1.4}
   .inc-more summary::after{content:"";order:3;flex-basis:100%;height:0}
   .inc-more .cap{order:4;margin:0 0 6px 36px;background:var(--rf-soft)}
-  .inc-label{margin-top:24px;text-align:left;font-size:17px;font-weight:600;letter-spacing:-.01em;color:var(--rf-text-2)}
+  .inc-label{margin-top:24px;text-align:left;font-size:17px;font-weight:500;letter-spacing:-.01em;color:var(--rf-text-2)}
 
   /* Founder */
   .fd-in{padding:60px 0}
@@ -222,7 +222,7 @@
   .fd-short,.fd-note{margin-top:18px;font-size:19px;line-height:1.42}
   .fd-short p+p,.fd-note p+p{margin-top:.6em}
   .fd-short{color:var(--rf-text-2)}
-  .fd-more{align-items:center;min-height:44px;margin-top:6px;padding:0;border:0;background:none;font:inherit;font-size:18px;font-weight:600;color:var(--rf-link);cursor:pointer}
+  .fd-more{align-items:center;min-height:44px;margin-top:6px;padding:0;border:0;background:none;font:inherit;font-size:18px;font-weight:500;color:var(--rf-link);cursor:pointer}
   .js .fd:not(.open) .fd-note{display:none}
   .js .fd:not(.open) .fd-short{display:block}
   .js .fd-more{display:inline-flex}
@@ -232,7 +232,7 @@
 
   /* Price and risk */
   .home #pricing .pg-notes,.home #pricing .pl-more .link .ico,.home #pricing .eyebrow{display:none}
-  .home #pricing .pl-inc a{color:var(--rf-link);font-weight:600;text-underline-offset:3px}
+  .home #pricing .pl-inc a{color:var(--rf-link);font-weight:500;text-underline-offset:3px}
   .home #pricing .pl-more{text-align:left;margin-top:10px!important}
 
   /* FAQ and the last call */
