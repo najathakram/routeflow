@@ -108,9 +108,19 @@ describe("header back control (W-2538)", () => {
 });
 
 describe("header back control and history (W-2538)", () => {
+  /** As the settings page does: a `?tab=` screen names the hub at its own pathname as its parent. */
+  function SettingsStub() {
+    usePageParent(window.location.search.includes("tab=") ? { href: "/settings" } : null);
+    return null;
+  }
   function Shell() {
     useTrackEntry();
-    return <HeaderBack leaves={LEAVES} />;
+    return (
+      <>
+        <HeaderBack leaves={LEAVES} />
+        {mockPathname === "/settings" && <SettingsStub />}
+      </>
+    );
   }
   /** Client navigations in order: each one is a new history entry under the same mounted shell. */
   function visit(...paths: string[]) {
@@ -267,5 +277,27 @@ describe("header back control and history (W-2538)", () => {
     shell.rerender(<Shell />);
     await act(async () => window.history.pushState({}, "", mockPathname));
     expect(screen.getByRole("link", { name: "Back to Dispatch" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["one screen to the next", ["/settings", "/settings?tab=profile", "/settings?tab=users"]],
+    ["a screen to a settings sub-page", ["/settings?tab=profile", "/settings/units"]],
+  ])("settings, %s: the arrow opens the hub, not the screen behind", (_, paths) => {
+    visit(...paths);
+    const up = screen.getByRole("link", { name: "Back to Settings" });
+    expect(up).toHaveAttribute("href", "/settings");
+    expect(fireEvent.click(up)).toBe(true);
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/settings", "/settings?tab=users", "Settings"],
+    ["/settings", "/settings/units", "Settings"],
+    ["/invoices?status=SENT", "/invoices/inv-1", "Invoices"],
+    ["/vendor-bills?tab=other", "/vendor-bills/b-1", "Supplier bills"],
+  ])("%s is the parent of %s: back keeps what was on it", (from, to, label) => {
+    visit(from, to);
+    fireEvent.click(screen.getByRole("link", { name: `Back to ${label}` }));
+    expect(mockBack).toHaveBeenCalledTimes(1);
   });
 });
