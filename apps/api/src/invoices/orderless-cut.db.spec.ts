@@ -15,6 +15,7 @@ jest.mock("../storage/compress.util", () => ({
 }));
 
 import { describeDb } from "../common/testing/db-spec";
+import { readLoweredAfterPayment } from "./lowered-after-payment";
 import {
   issuedEditDbHarness,
   type IssuedEditSeed as S,
@@ -28,6 +29,7 @@ describeDb("W-2600: a paid invoice with no order can be lowered below what was p
         where: { tenantId },
         data: { advancePaymentId: null },
       });
+      await p.customerRefund.deleteMany({ where: { tenantId } });
       await p.advancePayment.deleteMany({ where: { tenantId } });
     },
   });
@@ -189,6 +191,35 @@ describeDb("W-2600: a paid invoice with no order can be lowered below what was p
     expect(await h.ctx.prisma.buyerPaymentRequest.findUnique({ where: { id: open.id } })).toEqual(
       open,
     );
+  });
+
+  it("the lowered-after-payment list knows this credit: paid back shows, also after a raise", async () => {
+    const s = await paid("list", [100]);
+    await save(s, to(s, 70));
+    const [advance] = (await state(s)).advances;
+    await h.ctx.prisma.customerRefund.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        sourceKind: "ADVANCE",
+        advancePaymentId: advance.id,
+        amount: "30.00",
+        tender: "CASH",
+        status: "PAID",
+        reason: "acme",
+        requestedById: s.actor("TENANT_ADMIN").sub,
+        requestedAt: new Date(),
+        refundedAt: new Date(),
+      } as any,
+    });
+    const list = () => run(s.tenantId, async () => readLoweredAfterPayment(h.ctx.prisma));
+    expect((await list()).invoices).toMatchObject([
+      { invoiceId: s.inv.id, lowered: 30, paidBack: 30 },
+    ]);
+    await save(s, to(s, 100));
+    expect((await list()).invoices).toMatchObject([
+      { invoiceId: s.inv.id, lowered: 0, paidBack: 30 },
+    ]);
   });
 
   describe("kept as today: refused, nothing written", () => {

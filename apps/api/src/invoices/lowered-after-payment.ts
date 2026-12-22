@@ -10,6 +10,7 @@ import {
 } from "../common/calendar-date";
 import { FALLBACK_ZONE, tenantTimeZone } from "../common/tenant-time-zone";
 import { paidRefundsOfAdvances } from "../refunds/refund-reader";
+import { LOWERED_CREDIT_REASON } from "./excess-to-credit";
 import { editorNamesOf } from "./invoice-revisions";
 
 const sum = (values: unknown[]) => roundMoney(values.reduce<number>((s, v) => s + Number(v), 0));
@@ -68,14 +69,16 @@ export async function readLoweredAfterPayment(
   if (!touched.length) return none;
 
   const ids = touched.map((i) => i.invoiceId);
-  // The credit a cut made names its payment, invoice and order (excess-to-credit.ts).
+  // The credit a cut made names its payment and invoice, and its order or, with no order, the mark (excess-to-credit.ts).
   const credits: Array<{ advanceId: string; invoiceId: string }> = (
     await inWindow("customer-credit.created")
   ).flatMap((r: any) => {
     const refs: Array<{ type: string; id: string }> = r.meta?.refs ?? [];
     const invoiceId = refs.find((x) => x.type === "Invoice" && ids.includes(x.id))?.id;
-    // An overpayment names payments and invoices too; only a cut also names the order.
-    const fromCut = invoiceId && refs.some((x) => x.type === "Order");
+    // An overpayment names payments and invoices too; only a cut also names the order or carries the mark.
+    const fromCut =
+      invoiceId &&
+      (refs.some((x) => x.type === "Order") || r.meta.reason === LOWERED_CREDIT_REASON);
     return fromCut ? [{ advanceId: r.entityId, invoiceId }] : [];
   });
   const [invoices, names, refunds] = await Promise.all([

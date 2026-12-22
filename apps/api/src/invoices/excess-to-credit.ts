@@ -52,6 +52,9 @@ export const newExcessMoves = (user: RecorderUser): ExcessMoves => ({
   moved: new Map(),
 });
 
+/** W-2600: a cut with no order has no Order ref, so its credit carries these words; `lowered-after-payment.ts` reads them. */
+export const LOWERED_CREDIT_REASON = "Kept as credit when a paid invoice was lowered";
+
 const ORDER_SELECT = { id: true, routeRunId: true, counterSale: true } as const;
 /** The invoice columns a money move reads. */
 export const MONEY_SELECT = {
@@ -209,6 +212,7 @@ export async function moveInvoiceExcessToCreditInTx(
           // only an order cut names the order: `own-credit.ts` reads it
           ...(inv.orderId ? [{ type: "Order", id: inv.orderId }] : []),
         ],
+        ...(inv.orderId ? {} : { reason: LOWERED_CREDIT_REASON }),
       },
     );
   }

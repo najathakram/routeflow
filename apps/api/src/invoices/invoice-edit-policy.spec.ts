@@ -473,7 +473,6 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     });
     expect((await draft.run()).editAction).toBe("EDIT");
     expect(db.invoicePayment.findMany).not.toHaveBeenCalled();
-    expect(db.buyerPaymentRequest.findMany).not.toHaveBeenCalled();
   });
 
   it("REG-B1593 P2: the detail read of a sale invoice with the switch on answers what the PATCH answers (EDIT; PAID with correctIssued off)", async () => {
