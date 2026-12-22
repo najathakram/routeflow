@@ -9,10 +9,13 @@ import type { InvoiceEditPreview } from "@routeflow/types";
 export function nothingSurprising(
   preview: InvoiceEditPreview | null | undefined,
   shownTotal: number,
+  /** The footer and the save both drop the stored tax now, so the totals agree: ask anyway. */
+  exemptButTaxed: boolean,
 ): boolean {
   const sale = preview?.saleEdit;
   const kept = sale?.byAnswer?.KEPT;
   return (
+    !exemptButTaxed &&
     !!sale &&
     !!kept &&
     preview.route === "in_place" &&
@@ -24,6 +27,9 @@ export function nothingSurprising(
     roundMoney(kept.totalAfter) === roundMoney(shownTotal) &&
     sale.shippedCuts?.length === 0 &&
     !kept.creditCreated &&
+    !kept.creditReturned &&
+    !kept.creditUsed &&
+    !kept.memoUsed &&
     !!preview.statusBefore &&
     kept.statusAfter === preview.statusBefore &&
     preview.creditedBefore === 0 &&

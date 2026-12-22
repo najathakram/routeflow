@@ -12,6 +12,7 @@ let mockFresh: Record<string, unknown> | undefined;
 const updateMutate = jest.fn();
 const previewMutate = jest.fn();
 const toast = jest.fn();
+let mockCustomer: Record<string, unknown> | undefined;
 
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "inv-1" }),
@@ -55,7 +56,7 @@ jest.mock("@/lib/api/invoice-issued-edit", () => ({
 }));
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: undefined }),
-  useCustomer: () => ({ data: undefined, isLoading: false }),
+  useCustomer: () => ({ data: mockCustomer, isLoading: false }),
   useCustomerPrices: () => ({ data: undefined, isLoading: false }),
 }));
 jest.mock("@/lib/api/products", () => ({
@@ -155,6 +156,7 @@ beforeEach(() => {
   [updateMutate, previewMutate, toast].forEach((m) => m.mockReset());
   mockInvoice = invoice();
   mockFresh = undefined;
+  mockCustomer = undefined;
 });
 
 describe("W-2602 quiet save", () => {
@@ -317,6 +319,16 @@ describe("W-2602 what keeps the review", () => {
   it.each(["CONFIRMED", "OUT_FOR_DELIVERY"])("an order that is %s", async (status) => {
     mockInvoice = invoice({ order: { status } });
     answers(preview());
+    renderWithProviders(<EditInvoicePage />);
+    await press("6");
+    expect(reviewStep()).toBeInTheDocument();
+    expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it("a customer who became exempt after the invoice was taxed", async () => {
+    mockInvoice = invoice({ taxAmount: 4 });
+    mockCustomer = { id: "c1", businessName: "Acme", isTaxExempt: true };
+    answers(preview({ totalAfter: 60 }, { totalAfter: 60 }));
     renderWithProviders(<EditInvoicePage />);
     await press("6");
     expect(reviewStep()).toBeInTheDocument();
