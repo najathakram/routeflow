@@ -63,6 +63,7 @@ import { ImportController } from "../import/import.controller";
 import { ImportService } from "../import/import.service";
 import { ProductImportJobService } from "../import/product-import-job.service";
 import { listenOnLoopback } from "../common/testing/listen-loopback";
+import { PrismaService } from "../prisma/prisma.service";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const request = require("supertest");
@@ -452,6 +453,7 @@ describe("POST /invoices/payments/:paymentId/image", () => {
       { provide: InvoiceCustomerMove, useValue: {} },
       { provide: InvoiceReminderEmailService, useValue: {} },
       { provide: UpdateFromOrderService, useValue: {} },
+      { provide: PrismaService, useValue: {} },
     ]);
   });
 

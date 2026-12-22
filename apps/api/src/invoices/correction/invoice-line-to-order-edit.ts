@@ -460,6 +460,8 @@ export interface SaleAnswerRun {
   /** W-2581: the refusal's own details, when the save's body carries them. */
   heldBy?: ExcessHold;
   reason?: string;
+  /** W-2582: `ORDER_EDIT_BELOW_CREDIT`'s fields, for the screen's own words. */
+  floor?: { by?: string; productName?: string; creditNoteId?: string | null };
   retryable: boolean;
 }
 export interface SalePreview {
@@ -481,18 +483,23 @@ async function dryRunOf(edit: () => Promise<unknown>): Promise<SaleAnswerRun> {
   } catch (e) {
     if (e instanceof SaleEditDryRun)
       return { figures: e.figures, wouldRefuse: null, retryable: false };
-    type RefusalBody = { code?: string; heldBy?: ExcessHold; reason?: string };
+    type RefusalBody = { code?: string; heldBy?: ExcessHold; reason?: string } & NonNullable<
+      SaleAnswerRun["floor"]
+    >;
     const body = e instanceof HttpException ? (e.getResponse() as RefusalBody) : null;
     const code = body?.code;
     if (!code) throw e;
     if (TRANSIENT_CODES.has(code) || (e as HttpException).getStatus() === 503)
       return { figures: null, wouldRefuse: null, retryable: true };
-    const { heldBy, reason } = body;
+    const { heldBy, reason, by, productName, creditNoteId } = body;
     return {
       figures: null,
       wouldRefuse: code,
       ...(heldBy ? { heldBy } : {}),
       ...(reason ? { reason } : {}),
+      ...(code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT
+        ? { floor: { by, productName, creditNoteId } }
+        : {}),
       retryable: false,
     };
   }

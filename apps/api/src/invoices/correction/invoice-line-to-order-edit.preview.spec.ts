@@ -274,6 +274,16 @@ describe("previewSaleEdit", () => {
     expect(plain?.byAnswer.KEPT).toEqual({ figures: null, wouldRefuse: "X", retryable: false });
   });
 
+  it("W-2582: a below-credit refusal carries the line's name and its memo, no other code does", async () => {
+    const floor = { by: "lowered", productName: "Gum", creditNoteId: null };
+    const run = (code: string) => {
+      const body = { code, ...floor };
+      const { deps, inv } = setup(jest.fn().mockRejectedValue(new ConflictException(body)));
+      return previewSaleEdit(deps, inv, cut, {} as any);
+    };
+    expect((await run("ORDER_EDIT_BELOW_CREDIT"))?.byAnswer.KEPT.floor).toEqual(floor);
+    expect((await run("ORDER_EDIT_WOULD_OVERPAY"))?.byAnswer.KEPT.floor).toBeUndefined();
+  });
   it("a lock or busy error is retryable, never a refusal", async () => {
     for (const code of ["LOCK_UNAVAILABLE", "INVOICE_BUSY", "INVOICE_STALE"]) {
       const update = jest.fn().mockRejectedValue(new ConflictException({ code, message: "x" }));
