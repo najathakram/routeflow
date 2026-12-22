@@ -8,6 +8,7 @@ import {
 } from "@routeflow/types";
 import type { ToastData } from "@routeflow/ui/web";
 import { apiClient } from "@/lib/api-client";
+import { rememberSavedCredit } from "@/lib/credit-back";
 import { creditMovedWords } from "@/lib/credit-moved-words";
 import { invalidateInvoiceMoney, type Invoice } from "@/lib/api/invoices";
 import { LONG_TOAST_MS } from "@/lib/generic-toast-copy";
@@ -115,6 +116,7 @@ export function undoOffer({
 
   const send = (shippedLines: Array<{ orderItemId: string; answer: "CAME_BACK" }>) => {
     const openInvoice = { label: "Open invoice", onClick: () => open(url) };
+    rememberSavedCredit(id, "", null, undefined); // every save first forgets the give-back figure
     void apiClient
       .patch(url, { ...body, ...(shippedLines.length ? { shippedLines } : {}) })
       .then(

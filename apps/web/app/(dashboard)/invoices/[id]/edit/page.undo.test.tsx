@@ -2,6 +2,7 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { cleanup, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { CreditBackButton } from "../_components/CreditBackButton";
+import { readCreditBack } from "@/lib/credit-back";
 import EditInvoicePage from "./page";
 
 /**
@@ -472,6 +473,17 @@ describe("W-2604 Undo after saving a sent sale", () => {
     );
     expect(patch).toHaveBeenCalledTimes(1);
     expect(patch.mock.calls[0][1].expectedUpdatedAt).toBe(SAVED_AT);
+  });
+
+  it("an Undo save forgets an earlier give-back figure, as every save does", async () => {
+    await raise();
+    await saveToast();
+    sessionStorage.setItem(
+      "rf:credit-back:inv-1",
+      JSON.stringify({ customerId: "c1", before: [], amount: 3 }),
+    );
+    lastToast().action.onClick();
+    expect(readCreditBack("inv-1")).toBeNull();
   });
 
   it("no Undo when a line was removed", async () => {
