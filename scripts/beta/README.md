@@ -7,7 +7,7 @@ A UI PR gets one BETA line per head, built by code (`post.mjs`), counted by `scr
 Put one fenced block in the PR body. Rows run at 1440, 768 and 390 px (or a row's own `widths`) on the `e2e-routeflow` test tenant:
 
     ```beta-captures
-    [{"name":"edit-review","path":"/invoices/{seed.invoice.issued}/edit",
+    [{"name":"edit-review","path":"/invoices/{seed.invoice.paid}/edit",
       "steps":[{"click":{"role":"button","name":"Review changes"}},{"waitFor":{"text":"What changes"}}]}]
     ```
 
