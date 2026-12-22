@@ -70,6 +70,8 @@ import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 
 import { EditSaveBar } from "./_components/EditSaveBar";
+import { editTotalsLines } from "./_components/edit-totals-lines";
+import { EditedTotals } from "@/components/ProductTotals";
 import { useBarHeightWithInset } from "../../new/use-bar-height";
 import { invoiceFooterTotals, wireDiscountBase } from "@/lib/discount-tax-base";
 import { displayProductName } from "@/lib/product-display";
@@ -1860,6 +1862,11 @@ export default function EditInvoicePage() {
                   <Plus className="h-4 w-4" />
                   Add line item
                 </button>
+                <EditedTotals
+                  place="invoices"
+                  lines={editTotalsLines(items, invoice.items ?? [])}
+                  stored={invoice.items ?? []}
+                />
               </fieldset>
             </div>
           </Card>

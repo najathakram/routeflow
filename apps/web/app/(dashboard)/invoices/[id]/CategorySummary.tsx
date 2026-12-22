@@ -16,6 +16,7 @@ export function CategorySummary({
     lineGrouping?: string | null;
     subtotal?: unknown;
     showCategorySummary?: boolean;
+    showProductTotals?: boolean;
   } | null;
 }) {
   // W-1367 PR-3: the tenant's live `showCategorySummary` switch (off by default) gates the block.
@@ -24,7 +25,8 @@ export function CategorySummary({
     : null;
   return (
     <>
-      <ProductTotals lines={invoice?.items ?? []} />
+      {/* W-2719: the "invoices" place; an API that doesn't say is the default, on */}
+      {invoice?.showProductTotals !== false && <ProductTotals lines={invoice?.items ?? []} />}
       {rows && (
         <div className="mt-4 flex justify-end" data-testid="category-summary">
           <div className="w-full max-w-xs text-sm">
