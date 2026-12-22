@@ -124,6 +124,8 @@ export interface InvoiceEditFields {
   voidSaleOffered?: boolean;
   /** W-2627: the server's test for "Issue invoice" on a saved invoice-first draft (staff only). Never derived here. */
   issueSaleOffered?: boolean;
+  /** The order's edit revision on a draft invoice (staff only), sent back as `expectedOrderRevisionNumber`. */
+  orderRevisionNumber?: number;
 }
 
 /** Why a money edit asks for consent: the tax was worked out the old way, or the stored total is not what the lines add up to. */

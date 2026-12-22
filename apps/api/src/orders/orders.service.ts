@@ -1684,7 +1684,7 @@ export class OrdersService implements OnApplicationBootstrap {
               });
             // The Lane R check ran outside this tx: a product added since (a concurrent draft
             // edit) was never judged — roll back (the claim above included) and promote again.
-            await assertJudgementHolds(judged, tx, id, activeItems);
+            await assertJudgementHolds(judged, tx, id, activeItems, opts.expectedRevision);
             // Row 510: the override re-judged under the claim (a stamp cleared since the pre-read re-warns).
             const stamped = await rGate.recheck(tx, judged?.decision, id, judged?.productIds);
             const stockLines = activeItems.filter((li): li is StockLine => !!li.productId);

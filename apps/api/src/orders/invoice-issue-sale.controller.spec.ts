@@ -35,6 +35,8 @@ type Case = {
   /** the operator's groups */
   held?: string[];
   savedBy?: string;
+  /** the order's latest edit revision */
+  revision?: number;
 };
 
 function fake(c: Case = {}) {
@@ -45,6 +47,9 @@ function fake(c: Case = {}) {
     updatedAt: new Date(AT),
   };
   const db = {
+    orderRevision: {
+      aggregate: jest.fn(async () => ({ _max: { revisionNumber: c.revision ?? null } })),
+    },
     invoice: {
       findFirst: jest.fn(async () => invoice),
       count: jest.fn(async () => c.drafts ?? (invoice.status === "DRAFT" ? 1 : 0)),
@@ -89,7 +94,11 @@ function fake(c: Case = {}) {
 }
 
 const issue = (f: ReturnType<typeof fake>, user = admin, expectedUpdatedAt = AT) =>
-  f.controller.issueSale("inv-1", { expectedUpdatedAt, warningHash: "h" }, user);
+  f.controller.issueSale(
+    "inv-1",
+    { expectedUpdatedAt, expectedOrderRevisionNumber: 0, warningHash: "h" },
+    user,
+  );
 const offered = (f: ReturnType<typeof fake>, user: JwtPayload | undefined = admin) =>
   issueSaleOffered(f, user, f.invoice);
 
@@ -127,6 +136,10 @@ describe("POST /invoices/:id/issue-sale", () => {
     ["a cancelled sale", { orderStatus: "CANCELLED" }],
     ["a sale staff moved on", { orderStatus: "CONFIRMED" }],
     ["a void invoice", { invoiceStatus: "VOID" }],
+    [
+      "a sent invoice whose sibling is still a draft",
+      { orderStatus: "DELIVERED", invoiceStatus: "SENT", drafts: 1 },
+    ],
   ])("%s: 409 INVOICE_ISSUE_NOT_AVAILABLE, nothing run, flag false", async (_name, c) => {
     const f = fake(c);
     await expect(issue(f)).rejects.toMatchObject({
@@ -144,6 +157,18 @@ describe("POST /invoices/:id/issue-sale", () => {
     });
   });
 
+  it("the pressed invoice voided while waiting for the lock is INVOICE_ISSUE_NOT_AVAILABLE", async () => {
+    const f = fake();
+    jest.mocked(finalizeInvoiceFirstSale).mockImplementationOnce(async (...args) => {
+      f.invoice.status = "VOID";
+      await args[4]!.check!();
+      return null as never;
+    });
+    await expect(issue(f)).rejects.toMatchObject({
+      response: { code: "INVOICE_ISSUE_NOT_AVAILABLE" },
+    });
+  });
+
   it("an issued sale returns the invoice, runs no finalize (whatever the old token) and is not offered", async () => {
     const f = fake({ orderStatus: "DELIVERED", invoiceStatus: "SENT" });
     await expect(issue(f, admin, "2026-01-01T00:00:00.000Z")).resolves.toMatchObject({
@@ -156,10 +181,6 @@ describe("POST /invoices/:id/issue-sale", () => {
   it.each<[string, Case]>([
     ["delivered but still a draft invoice", { orderStatus: "DELIVERED" }],
     ["promoted, not delivered", { orderStatus: "PENDING" }],
-    [
-      "two invoices, one still to send",
-      { orderStatus: "DELIVERED", invoiceStatus: "SENT", drafts: 1 },
-    ],
   ])("a half-done sale (%s) is offered and finished", async (_name, c) => {
     const f = fake(c);
     await expect(offered(f)).resolves.toBe(true);

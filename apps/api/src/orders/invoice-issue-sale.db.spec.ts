@@ -21,6 +21,7 @@ import { describeDb } from "../common/testing/db-spec";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
 import { draftInvoiceFirstSale } from "./invoice-first-sale";
 import { InvoiceIssueSaleController } from "./invoice-issue-sale.controller";
+import { latestEditRevisionNumber } from "./order-revisions";
 import { OrdersController } from "./orders.controller";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -134,15 +135,23 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
       return { key, invoice, orderId: invoice.orderId as string };
     };
     const door = new InvoiceIssueSaleController(h.orders);
-    const issue = (inv: { id: string; updatedAt: Date | string }) =>
-      inTenant(
-        () =>
-          door.issueSale(
-            inv.id,
-            { expectedUpdatedAt: new Date(inv.updatedAt).toISOString() },
-            user,
-          ) as Promise<any>,
-      );
+    // `revision` is the one the page showed; a caller that says nothing holds the current one
+    const issue = (inv: { id: string; updatedAt: Date | string }, revision?: number) =>
+      inTenant(async () => {
+        const { orderId } = await prisma.invoice.findUniqueOrThrow({ where: { id: inv.id } });
+        const dto = {
+          expectedUpdatedAt: new Date(inv.updatedAt).toISOString(),
+          expectedOrderRevisionNumber:
+            revision ?? (await latestEditRevisionNumber(prisma as any, orderId!)),
+        };
+        return (await door.issueSale(inv.id, dto as never, user)) as any;
+      });
+    const page = (id: string): Promise<any> => inTenant(() => h.invoicesService.findOne(id, user));
+    const editTo8 = async (orderId: string) => {
+      const line = (await prisma.orderItem.findFirstOrThrow({ where: { orderId } })).id;
+      const items = [{ id: line, productId: pA.id, qty: 8 }];
+      await inTenant(() => h.orders.updateOrderItems(orderId, { items } as never, user));
+    };
     const invoiceNow = (id: string) => prisma.invoice.findUniqueOrThrow({ where: { id } });
     const orderNow = (id: string) =>
       prisma.order.findUnique({ where: { id }, include: { lineItems: true } });
@@ -156,6 +165,8 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
       dto,
       draft,
       issue,
+      page,
+      editTo8,
       invoiceNow,
       orderNow,
       moves,
@@ -317,5 +328,78 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     // the number sequence was not used: the next draft takes the first number
     const next = await t.draft();
     expect(next.invoice.invoiceNumber).toMatch(/0*1$/);
+  }, 60_000);
+
+  it("issue, revert, issue on a later day: both dates stay, stock moved once", async () => {
+    const t = await seed();
+    const d = await t.draft();
+    await t.issue(d.invoice);
+    // the sale was delivered and issued three weeks ago, on Net 30
+    const day = (iso: string) => new Date(`${iso}T00:00:00.000Z`);
+    await h.prisma.order.update({
+      where: { id: d.orderId },
+      data: { deliveredAt: new Date("2026-11-30T12:00:00.000Z") },
+    });
+    await h.prisma.invoice.update({
+      where: { id: d.invoice.id },
+      data: { issueDate: day("2026-11-30"), dueDate: day("2026-12-30") },
+    });
+    await t.inTenant(() => h.invoicesService.revertInvoiceToDraft(d.invoice.id, t.user));
+
+    const issued = await t.issue(await t.invoiceNow(d.invoice.id));
+
+    expect(issued.status).toBe("SENT");
+    const now = await t.invoiceNow(d.invoice.id);
+    expect([now.issueDate, now.dueDate].map((x) => x!.toISOString().slice(0, 10))).toEqual([
+      "2026-11-30",
+      "2026-12-30",
+    ]);
+    expect(await t.moves()).toHaveLength(1);
+    expect(await t.onHand()).toBe(95);
+  }, 60_000);
+
+  const stale = { status: 409, response: { code: "ORDER_REVISION_STALE" } };
+
+  it("a colleague saved 8, the invoice not rebuilt yet: 409, nothing leaves the shelf", async () => {
+    const t = await seed();
+    const d = await t.draft();
+    const shown = await t.page(d.invoice.id);
+    jest
+      .spyOn(h.orders as any, "reconcileOrderAfterEdit")
+      .mockResolvedValue({ issuedPartialsUnchanged: [] });
+    await t.editTo8(d.orderId);
+    // the gap: the order is committed, the invoice still carries the token the page holds
+    await h.prisma.invoice.update({
+      where: { id: d.invoice.id },
+      data: { updatedAt: shown.updatedAt },
+    });
+    const send = spySend();
+
+    await expect(t.issue(shown, shown.orderRevisionNumber)).rejects.toMatchObject(stale);
+
+    expect((await t.orderNow(d.orderId))!.status).toBe("DRAFT");
+    expect(await t.onHand()).toBe(100);
+    expect(send).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it("an edit landing between the check and the promote is 409 at the claim", async () => {
+    const t = await seed();
+    const d = await t.draft();
+    const shown = await t.page(d.invoice.id);
+    jest
+      .spyOn(h.orders as any, "reconcileOrderAfterEdit")
+      .mockResolvedValue({ issuedPartialsUnchanged: [] });
+    const real = h.orders.changeStatus.bind(h.orders);
+    jest.spyOn(h.orders, "changeStatus").mockImplementationOnce(async (...args: any[]) => {
+      await t.editTo8(d.orderId);
+      return (real as any)(...args);
+    });
+    const send = spySend();
+
+    await expect(t.issue(shown, shown.orderRevisionNumber)).rejects.toMatchObject(stale);
+
+    expect((await t.orderNow(d.orderId))!.status).toBe("DRAFT");
+    expect(await t.onHand()).toBe(100);
+    expect(send).not.toHaveBeenCalled();
   }, 60_000);
 });
