@@ -115,6 +115,49 @@ describe("rebaseInvoiceEdit", () => {
     ]);
   });
 
+  it("W-2653: a charge my unanswered save stored is taken once, by its name", () => {
+    const base = server();
+    const charge = { ...line("", 1), id: undefined, productId: undefined, description: "Delivery" };
+    const stored = { ...line("li-9", 1), productId: undefined, description: "Delivery" };
+    const out = rebaseInvoiceEdit(
+      base,
+      { header: base.header, lines: [...base.lines, charge as never] },
+      server({ updatedAt: "2026-01-02", lines: [...base.lines, stored as never, line("li-8", 3)] }),
+      true,
+    );
+    expect(out.kind).toBe("changed");
+    if (out.kind !== "changed") return;
+    expect(out.state.lines.filter((l) => l.description === "Delivery")).toHaveLength(1);
+  });
+
+  it("W-2653: a charge the server trimmed and taxed is taken once, with the stored rate", () => {
+    const base = server();
+    const charge = {
+      ...line("", 1),
+      id: undefined,
+      productId: undefined,
+      description: "Delivery ",
+      taxRate: 0,
+    };
+    const stored = {
+      ...line("li-9", 1),
+      productId: undefined,
+      description: "Delivery",
+      taxRate: 0.08,
+    };
+    const out = rebaseInvoiceEdit(
+      base,
+      { header: base.header, lines: [...base.lines, charge as never] },
+      server({ updatedAt: "2026-01-02", lines: [...base.lines, stored as never, line("li-8", 3)] }),
+      true,
+    );
+    expect(out.kind).toBe("changed");
+    if (out.kind !== "changed") return;
+    const delivery = out.state.lines.filter((l) => l.description?.trim() === "Delivery");
+    expect(delivery).toHaveLength(1);
+    expect(delivery[0]).toMatchObject({ id: "li-9", taxRate: 0.08 });
+  });
+
   it("same content stored: the lost save did land", () => {
     const fresh = server({ updatedAt: "t2", lines: [{ ...line("a", 5), id: "a9" }, line("b", 3)] });
     expect(rebaseInvoiceEdit(base, mine, fresh, true)).toEqual({ kind: "saved" });
@@ -197,5 +240,18 @@ describe("rebaseInvoiceEdit", () => {
 
   it("nothing moved: the refusal stands", () => {
     expect(rebaseInvoiceEdit(base, mine, server())).toEqual({ kind: "unchanged" });
+  });
+});
+
+describe("W-2602 an added line someone then set to another count", () => {
+  it("is named as a clash after my unanswered save", () => {
+    const added = { ...line("c", 1), id: undefined as unknown as string };
+    const out = rebaseInvoiceEdit(
+      server(),
+      { header: { ...server().header }, lines: [...server().lines, added] },
+      server({ updatedAt: "t2", lines: [...server().lines, line("c", 5)] }),
+      true,
+    );
+    expect(out).toMatchObject({ kind: "changed", clash: ["C"] });
   });
 });

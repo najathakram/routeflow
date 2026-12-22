@@ -16,8 +16,10 @@ import {
   SITE_BRAND,
   SITE_OVERLAY_KEYS,
   loadPalette,
+  loadSitePalette,
   pageTitle,
   paletteCss,
+  sitePalette,
   validateBrand,
   validatePalette,
 } from "@routeflow/types/brand";
@@ -202,5 +204,41 @@ describe("the palette reader", () => {
     expect(() => validatePalette({ color: { "Bad Key": "#000000" } })).toThrow('"Bad Key"');
     expect(() => validatePalette({ color: { ink: "red" } })).toThrow('"ink"');
     expect(() => validatePalette({ color: { ink: "#000;}</style><script>" } })).toThrow('"ink"');
+  });
+});
+
+describe("the site's colour layer (palette.json `site`)", () => {
+  const PALETTE = JSON.parse(
+    fs.readFileSync(path.resolve(__dirname, "../../../packages/types/brand/palette.json"), "utf8"),
+  ) as { color: Record<string, string>; site: Record<string, string> };
+
+  it("owner 12-21: the site's two blues carry 15 points more saturation, same hue and lightness", () => {
+    expect(PALETTE.site).toEqual({ ink: "#0A162A", steel: "#4A6485" });
+    // The app's own colours stay as they were.
+    expect(PALETTE.color.ink).toBe("#0E1726");
+    expect(PALETTE.color.steel).toBe("#5A6675");
+  });
+
+  it("loadSitePalette lays the site layer over the colours, key by key, and freezes the result", () => {
+    const site = loadSitePalette();
+    expect(site.color).toEqual({ ...PALETTE.color, ...PALETTE.site });
+    expect(Object.keys(site.color)).toEqual(Object.keys(PALETTE.color));
+    expect(Object.isFrozen(site)).toBe(true);
+    expect(Object.isFrozen(site.color)).toBe(true);
+    // loadPalette stays the app's palette.
+    expect(loadPalette().color).toEqual(PALETTE.color);
+  });
+
+  it("sitePalette of a palette with no site layer is the palette's own colours", () => {
+    const plain = validatePalette({ color: { ink: "#000000" } });
+    expect(sitePalette(plain).color).toEqual({ ink: "#000000" });
+  });
+
+  it("refuses a site colour the palette does not have, a bad value, or a site that is not an object", () => {
+    const color = { ink: "#000000" };
+    expect(() => validatePalette({ color, site: { copper: "#111111" } })).toThrow('"copper"');
+    expect(() => validatePalette({ color, site: { ink: "blue" } })).toThrow('"ink"');
+    expect(() => validatePalette({ color, site: { ink: "#000;}</style>" } })).toThrow('"ink"');
+    expect(() => validatePalette({ color, site: ["#111111"] })).toThrow(/site/);
   });
 });

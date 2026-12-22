@@ -13,8 +13,13 @@ const updateMutate = jest.fn();
 const previewMutate = jest.fn();
 const toast = jest.fn();
 const push = jest.fn();
+let mockPriceAllowed = true;
 const createdProduct = { id: "p-new", name: "New soda", pricePerUnit: 3, unitsPerBox: null };
 
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  usePriceEditAllowed: () => mockPriceAllowed,
+}));
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "inv-1" }),
   useRouter: () => ({ push, replace: jest.fn(), back: jest.fn() }),
@@ -104,7 +109,7 @@ const invoice = (extra: Record<string, unknown> = {}) => ({
 });
 
 const review = async () => {
-  await userEvent.setup().click(screen.getByRole("button", { name: /review changes/i }));
+  await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
   return previewMutate.mock.calls.at(-1)![0];
 };
 
@@ -113,6 +118,7 @@ beforeEach(() => {
   mockInvoice = invoice();
   mockFresh = undefined;
   mockError = false;
+  mockPriceAllowed = true;
   mockRefetch.mockReset().mockImplementation(async () => {
     if (mockFresh) mockInvoice = mockFresh;
     return { data: mockInvoice, isError: false };
@@ -565,7 +571,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     const user = userEvent.setup({ advanceTimers: (ms) => jest.advanceTimersByTime(ms) });
     await user.clear(screen.getByLabelText("Qty"));
     await user.type(screen.getByLabelText("Qty"), "1");
-    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
     return user;
   };
 
@@ -596,7 +602,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(
       await screen.findByText(
-        "Orange juice is already lowered to 1, and what went back on the shelf is already chosen.",
+        "Orange juice is already lowered to 1 Case, and what went back on the shelf is already chosen.",
       ),
     ).toBeInTheDocument();
   });
@@ -655,6 +661,31 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     expect(
       await screen.findByText(
         "Orange juice is already taken off, and what went back on the shelf is already chosen.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("a line with nothing shipped, taken off twice, says it is already taken off", async () => {
+    const gum = {
+      id: "li-2",
+      orderItemId: "oi-2",
+      productId: "p-2",
+      description: "Gum",
+      qty: 4,
+      unitPrice: 1,
+    };
+    mockInvoice = invoice({ items: [caseLine, gum] });
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(preview));
+    updateMutate.mockImplementation((_d, o) => o.onError(stale()));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getAllByRole("button", { name: "Remove line" })[0]!);
+    await review();
+    mockFresh = invoice({ updatedAt: "2026-12-02T00:00:00.000Z", items: [gum] });
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(
+      await screen.findByText(
+        "Orange juice is already taken off. Check the new total, then save again.",
       ),
     ).toBeInTheDocument();
   });
@@ -781,10 +812,10 @@ describe("W-2583 review round: a sent sale", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /add line item/i }));
     await user.type(screen.getAllByPlaceholderText("Search for a product").at(-1)!, "Handling");
-    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
     const refusal = screen.getByRole("alert");
     expect(refusal).toHaveTextContent(
-      "Pick a product from the list for every line. A sent sale can't take a free-text line.",
+      "Pick a product from the list, use “Add a charge” for a fee, or remove this line.",
     );
     expect(refusal).toHaveFocus();
   });
@@ -911,6 +942,25 @@ describe("W-2583 review round: a sent sale", () => {
     expect(sent).not.toHaveProperty("unitsPerBox");
   });
 
+  // W-2722: a refused pack says why, tied to the field, until a new value is typed.
+  it("a refused pack says so next to the field, and a valid one clears it", async () => {
+    mockInvoice = invoice({ items: [lockedCase] });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    const pack = screen.getByRole("textbox", { name: "Pieces per box" });
+    expect(pack).not.toHaveAttribute("aria-invalid");
+    await user.type(pack, "1");
+    expect(screen.queryByText("Enter 2 or more")).toBeNull();
+    await user.tab();
+    expect(screen.getByText("Enter 2 or more")).toHaveAttribute("role", "alert");
+    expect(pack).toHaveAttribute("aria-invalid", "true");
+    expect(pack).toHaveAccessibleDescription("Enter 2 or more");
+    await user.type(pack, "12");
+    expect(screen.queryByText("Enter 2 or more")).toBeNull();
+    await user.tab();
+    expect(screen.queryByTestId("locked-line")).toBeNull();
+  });
+
   it("Void sale tells the person what it does and goes to the invoice", async () => {
     mockInvoice = invoice({ paidAmount: 0, voidSaleOffered: true });
     renderWithProviders(<EditInvoicePage />);
@@ -939,7 +989,7 @@ describe("W-2583 guards: not a sent sale, as before", () => {
   it("switch off (the server offers the order edit): not editable", () => {
     mockInvoice = invoice({ editAction: "EDIT_ORDER", editBlocked: { reason: "ORDER_LINKED" } });
     renderWithProviders(<EditInvoicePage />);
-    expect(screen.queryByRole("button", { name: /review changes/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
   });
 
   it("an order-linked invoice's locked page offers the order", () => {
@@ -958,5 +1008,64 @@ describe("W-2583 guards: not a sent sale, as before", () => {
     expect(screen.getByLabelText("Disc. $")).toBeEnabled();
     expect(screen.getByLabelText("Tax %")).toBeEnabled();
     expect(screen.getByRole("button", { name: "Remove line" })).toBeDisabled();
+  });
+});
+
+describe("W-2653 a charge on a sent sale", () => {
+  const addCharge = async () => {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Add a charge" }));
+    return user;
+  };
+  const stored = {
+    id: "li-9",
+    orderItemId: "oi-9",
+    productId: null,
+    description: "Delivery",
+    qty: 1,
+    unitPrice: 10,
+    taxRate: 0,
+    discount: 0,
+  };
+
+  it("sends a name, a quantity and a price, with no product and no id", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    const user = await addCharge();
+    await user.type(screen.getByLabelText("Charge name"), "Delivery");
+    await user.type(screen.getAllByLabelText("Unit price")[1], "10");
+    const dto = await review();
+    expect(dto.items[1]).toMatchObject({ description: "Delivery", qty: 1, unitPrice: 10 });
+    expect(dto.items[1].id).toBeUndefined();
+    expect(dto.items[1].productId).toBeUndefined();
+  });
+
+  it("an untouched charge says what it needs, and nothing is asked of the server", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    const user = await addCharge();
+    await user.click(screen.getByRole("button", { name: /save changes|review changes/i }));
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Enter a name and a price for this charge, or remove it.",
+    );
+    expect(previewMutate).not.toHaveBeenCalled();
+  });
+
+  it("labels the name field, and keeps the label once something is typed", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    const user = await addCharge();
+    await user.type(screen.getByLabelText("Charge name"), "Delivery");
+    expect(screen.getByText("Charge name")).toBeInTheDocument();
+  });
+
+  it("is not offered without the price right", () => {
+    mockPriceAllowed = false;
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.queryByRole("button", { name: "Add a charge" })).not.toBeInTheDocument();
+  });
+
+  it("a stored charge keeps its name", () => {
+    mockInvoice = invoice({ items: [caseLine, stored] });
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.getByText("Delivery")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Delivery")).not.toBeInTheDocument();
   });
 });

@@ -12,7 +12,7 @@ import { createHash } from "crypto";
 import { closestIllustration } from "../../e2e/helpers/site-figure-scope";
 import { readServedSitePage } from "@/lib/read-site-page";
 import { brandTokensTag, STATIC_SITE_PAGE_NAMES } from "@/lib/static-site-page";
-import { loadPalette } from "@routeflow/types/brand";
+import { loadSitePalette } from "@routeflow/types/brand";
 import { KNOWN_AT_RULES, readCss, readStyleAttr, type CssRule } from "./site-css-rules";
 
 const WEB = path.resolve(__dirname, "../..");
@@ -216,12 +216,8 @@ describe("review fixes: disc, hero figure, dark-panel pairs", () => {
     const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
     return (hi + 0.05) / (lo + 0.05);
   };
-  const PAL = JSON.parse(
-    fs.readFileSync(
-      path.resolve(__dirname, "../../../../packages/types/brand/palette.json"),
-      "utf8",
-    ),
-  ).color as Record<string, string>;
+  // The colours the site is served: the `site` layer over the palette (owner 12-21).
+  const PAL = loadSitePalette().color as Record<string, string>;
   // Job token to palette colour (the job table in rf-graphics.css).
   const JOB: Record<string, string> = {
     "var(--rf-text)": PAL.ink,
@@ -259,12 +255,20 @@ describe("review fixes: disc, hero figure, dark-panel pairs", () => {
     const sub = ruleFor("public/site/css/product.css", ".pd-deep .sub")[0].decls;
     expect(sub.color).toBe("var(--rf-on-panel-2)");
     expect(ratio(JOB["var(--rf-panel)"], JOB[sub.color])).toBeGreaterThanOrEqual(4.5);
-    // the label on the dark panel is a bone pill with ink text, so its pair is ink on bone
+    // owner 12-22 (unslop): the label has no pill any more, so on the dark panel its pair is on-panel text on the panel
     const kickBg = ruleFor("public/site/css/color-deep.css", ".pd .kick")[0].decls.background;
-    const kickFg = ruleFor("public/site/css/product.css", ".pd-head--deep .kick")[0].decls.color;
-    expect(kickBg).toBe("var(--rf-soft)");
-    expect(kickFg).toBe("var(--rf-text)");
-    expect(ratio(JOB[kickBg], JOB[kickFg])).toBeGreaterThanOrEqual(4.5);
+    const deepKick = ".pd .pd-head--deep .kick";
+    const kickFg = ruleFor("public/site/css/product.css", deepKick)[0].decls.color;
+    // color-deep.css loads after product.css and sets `.pd .kick` to ink, so this rule has to be the
+    // more specific one: at equal weight the label came out ink on ink (found 12-21)
+    const classes = (s: string) => (s.match(/\.[\w-]+/g) ?? []).length;
+    expect(ruleFor("public/site/css/color-deep.css", ".pd .kick")[0].decls.color).toBe(
+      "var(--rf-text)",
+    );
+    expect(classes(deepKick)).toBeGreaterThan(classes(".pd .kick"));
+    expect(kickBg).toBeUndefined();
+    expect(kickFg).toBe("var(--rf-on-panel)");
+    expect(ratio(JOB["var(--rf-panel)"], JOB[kickFg])).toBeGreaterThanOrEqual(4.5);
   });
 
   it("the legal table does not double its last line against the wrapper ring", () => {
@@ -491,7 +495,8 @@ const palettePageSignature = (css: string) =>
 let paletteSignatureCache: string | null = null;
 const expectedPaletteSignature = () => {
   if (paletteSignatureCache) return paletteSignatureCache;
-  const tag = new JSDOM(brandTokensTag(loadPalette())).window.document.querySelector("style");
+  // The pages are served the site's palette (palette.json `site` over `color`, owner 12-21).
+  const tag = new JSDOM(brandTokensTag(loadSitePalette())).window.document.querySelector("style");
   return (paletteSignatureCache = palettePageSignature(tag?.textContent ?? ""));
 };
 
@@ -883,7 +888,7 @@ const COPPER_ALLOW: Array<[source: string, selectors: string, property: string, 
   ["css/company.css", ".co-body a", "color", LINK],
   [
     "css/home-color.css",
-    ".home .hx .kick::before, .home #sell .kick::before, .home #journey .kick::before, .home #stores .kick::before, .home #counter .kick::before, .home #use-cases .kick::before",
+    ".home .hx .kick::before, .home #sell .kick::before, .home #journey .kick::before, .home #stores .kick::before, .home #counter .kick::before, .home #delivery .kick::before, .home #use-cases .kick::before, .home #pricing .eyebrow::before",
     "background",
     DOT,
   ],
@@ -1668,7 +1673,11 @@ describe("T17 static: copper only in listed jobs, never a status", () => {
       expect(auditSources(inp)).toEqual([]);
     });
     it("35: a palette value with one extra letter s is red under the palette rule", () => {
-      const inp = inPalette((c) => c.replace("--brand-ink:#0E1726", "--brand-ink:#0E1726s"));
+      const ink = `--brand-ink:${loadSitePalette().color.ink}`;
+      const inp = inPalette((c) => {
+        expect(c).toContain(ink); // the plant must hit the served value, or it proves nothing
+        return c.replace(ink, `${ink}s`);
+      });
       expect(rules(inp)).toContain("rule=palette-content-mismatch");
     });
     it("36: a decoded data-url stroke that is not a palette colour is red", () => {
