@@ -2970,9 +2970,9 @@ export class InvoicesService {
 
   /**
    * Enforce "invoice after delivery": an order-linked DRAFT that is the order's
-   * pending mirror (no deliveryBatchId) cannot be sent or hand-edited until the
-   * order has been delivered. Pre-delivery the invoice mirrors the order — staff
-   * edit the order, not the invoice. Van sales (delivered now) and standalone
+   * pending mirror (no deliveryBatchId) cannot be sent, or have its lines or money
+   * edited, until delivery (header-only saves pass). Pre-delivery staff edit the
+   * order, not the invoice. Van sales (delivered now) and standalone
    * no-order invoices are unaffected.
    *
    * `opts.allowPreDelivery` (WP-D1) is a narrow escape hatch used ONLY by

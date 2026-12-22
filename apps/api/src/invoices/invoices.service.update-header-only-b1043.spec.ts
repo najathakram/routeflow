@@ -333,6 +333,38 @@ describe("InvoicesService.update() — B1043 the header-only PATCH on the one bu
     });
   });
 
+  describe("W-2537 PR-B1: what else the real lock still refuses on a pending mirror", () => {
+    const pendingMirror = () => {
+      arrange({ orderId: "ord-1" }, [row()]);
+      prisma.order.findFirst.mockResolvedValue({
+        status: "PENDING",
+        orderNumber: "1042",
+        fulfillPath: null,
+        lineItems: [],
+      });
+    };
+    const refused = {
+      status: 400,
+      message: expect.stringContaining("can't be sent or edited until the order is delivered"),
+    };
+
+    it.each([
+      ["issueDate alone", { issueDate: "2026-11-20" }],
+      ["notes plus issueDate", { notes: "Gate code 12", issueDate: "2026-11-20" }],
+      ["depositDueDate alone", { depositDueDate: "2026-12-30" }],
+    ])("refuses %s", async (_n, dto) => {
+      pendingMirror();
+      await expect(service.update("inv-1", dto)).rejects.toMatchObject(refused);
+      nothingWritten();
+    });
+
+    it("send() itself still refuses", async () => {
+      pendingMirror();
+      await expect(service.send("inv-1")).rejects.toMatchObject(refused);
+      nothingWritten();
+    });
+  });
+
   describe("side effects (parity with the items branch)", () => {
     it("recomputes the linked order once, and never touches the regulated ledger for unchanged lines", async () => {
       arrange({ orderId: "ord-1", subtotal: 100, taxAmount: 0, total: 100 }, [row()]);
