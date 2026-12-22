@@ -1212,7 +1212,7 @@ export default function NewInvoicePage() {
       if (depositPercent != null && depositPercent > 0 && !depositDueDate) {
         errs.depositDueDate = "Deposit due date is required.";
       }
-      if (depositDueDate && !(depositPercent != null && depositPercent > 0)) {
+      if (depositDueDate && depositPercent == null) {
         errs.depositPercent = "Enter a deposit percentage.";
       }
     }
@@ -1806,7 +1806,6 @@ export default function NewInvoicePage() {
                           </label>
                           <DecimalInput
                             decimals={2}
-                            min={0.01}
                             max={99.99}
                             value={depositPercent}
                             onChange={setDepositPercent}

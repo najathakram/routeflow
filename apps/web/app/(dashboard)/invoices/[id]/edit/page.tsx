@@ -66,6 +66,7 @@ import { scanRowQty } from "../../invoice-scan-level";
 import { EDIT_LINE_GRID } from "../../new/row-grid";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
+import { LockedPackInput } from "./LockedPackInput";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 
@@ -1690,11 +1691,7 @@ export default function EditInvoicePage() {
                           {Number(item.unitPrice).toFixed(2)} — set the box and piece count for this
                           line to edit it.
                         </span>
-                        <DecimalInput
-                          decimals={0}
-                          value={null}
-                          placeholder="Pcs / box"
-                          onChange={() => {}}
+                        <LockedPackInput
                           onCommit={(v) => {
                             if (Number.isInteger(v) && v >= 2) {
                               updateItem(item.key, {
@@ -1705,7 +1702,6 @@ export default function EditInvoicePage() {
                               });
                             }
                           }}
-                          className="h-8 w-24 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy"
                         />
                       </div>
                     ) : (
