@@ -240,6 +240,16 @@ describe("W-2602 quiet save", () => {
     expect(updateMutate).toHaveBeenCalledTimes(1);
   });
 
+  it("a connection lost during a quiet save says it couldn't tell, never Saved or Failed", async () => {
+    answers(preview());
+    updateMutate.mockImplementation((_d, o) => o.onError(new Error("Network Error")));
+    renderWithProviders(<EditInvoicePage />);
+    await press("6");
+    expect(await screen.findByText(/couldn't tell if this was saved/i)).toBeInTheDocument();
+    expect(toast).not.toHaveBeenCalled();
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+  });
+
   it("a draft is never saved from the check", async () => {
     mockInvoice = invoice({ status: "DRAFT", editAction: undefined, issuedEditOn: false });
     renderWithProviders(<EditInvoicePage />);
