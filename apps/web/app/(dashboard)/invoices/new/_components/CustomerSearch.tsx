@@ -1,15 +1,41 @@
 "use client";
 
 import * as React from "react";
+import { QueryClientContext } from "@tanstack/react-query";
 import { Search, Trash2 } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { type Customer } from "@/lib/api/customers";
 import { useSellableCustomers } from "@/lib/api/sellable-customers";
 import { HeldCustomerRow } from "@/components/customers/HeldCustomerRow";
-import { noCustomersText } from "@/lib/customer-search-copy";
+import { addNewCustomerLabel, noCustomersText } from "@/lib/customer-search-copy";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { useAuth } from "@/lib/auth-context";
+import { seesStaffControls } from "@/lib/default-unit-line";
+import { WriteButton } from "@/lib/read-only-gate";
+import { useNewCustomerDoor } from "../../../orders/_components/useNewCustomerDoor";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 
 // The New sale / New invoice customer search (moved out of page.tsx unchanged, W-1870 PR-0 prefactor).
+
+/** Offered to who may create a customer: the rule `HeldCustomerRow` uses for Activate. */
+function AddCustomer({ name, onAdd }: { name: string; onAdd: (name: string) => void }) {
+  const { user } = useAuth();
+  const denied = useDeniedGroups();
+  if (denied.includes("CUSTOMERS") || !seesStaffControls(user?.role)) return null;
+  return (
+    <div className="px-3 pb-2">
+      <WriteButton
+        type="button"
+        variant="secondary"
+        className="min-h-[44px] w-full"
+        title={addNewCustomerLabel(name).title}
+        onClick={() => onAdd(name)}
+      >
+        {addNewCustomerLabel(name).label}
+      </WriteButton>
+    </div>
+  );
+}
 
 export function CustomerSearch({
   value,
@@ -39,15 +65,33 @@ export function CustomerSearch({
   );
   const customers: Customer[] = data?.data ?? [];
 
+  const pick = (c: Customer) => {
+    onSelect(c);
+    setOpen(false);
+    setQuery("");
+  };
+
+  // W-2586: New order's own add-customer window. An invoice needs no address, so the hook's default stands.
+  const door = useNewCustomerDoor<Customer>(pick);
+  const doorOpen = React.useRef(false);
+  doorOpen.current = door.modal !== null;
+  // Without a query client (a unit render) no permission can be read, so no Add.
+  const hasClient = !!React.useContext(QueryClientContext);
+  const typed = query.trim();
+  const offerAdd =
+    hasClient &&
+    scope !== "all" &&
+    typed !== "" &&
+    query === debouncedQuery &&
+    data !== undefined &&
+    !pending &&
+    !heldMatches;
+
   // ArrowDown / ArrowUp move the highlight, Enter picks it, Escape closes (W-1870 V7; the shared hook).
   const nav = useListboxNav({
     items: customers,
     open,
-    onPick: (c) => {
-      onSelect(c);
-      setOpen(false);
-      setQuery("");
-    },
+    onPick: pick,
     onClose: () => setOpen(false),
     resetKey: query,
     idPrefix: "invoice-customer",
@@ -56,7 +100,8 @@ export function CustomerSearch({
   // Close on outside click
   React.useEffect(() => {
     function handle(e: MouseEvent) {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
+      // A click in the add window is not a click away: a cancel returns to the list and its button.
+      if (!doorOpen.current && ref.current && !ref.current.contains(e.target as Node)) {
         setOpen(false);
       }
     }
@@ -122,7 +167,10 @@ export function CustomerSearch({
             pending ? null : heldMatches ? (
               <HeldCustomerRow held={heldMatches} />
             ) : (
-              <p className="px-3 py-2 text-sm text-navy/70">{noCustomersText(debouncedQuery)}</p>
+              <>
+                <p className="px-3 py-2 text-sm text-navy/70">{noCustomersText(debouncedQuery)}</p>
+                {offerAdd && <AddCustomer name={typed} onAdd={door.open} />}
+              </>
             )
           ) : (
             <ul id={nav.listId} role="listbox" className="max-h-48 overflow-y-auto">
@@ -138,11 +186,7 @@ export function CustomerSearch({
                       "flex w-full flex-col px-3 py-2 text-left hover:bg-surface-raised",
                       nav.highlight === i && "bg-surface-raised",
                     )}
-                    onClick={() => {
-                      onSelect(c);
-                      setOpen(false);
-                      setQuery("");
-                    }}
+                    onClick={() => pick(c)}
                   >
                     <span className="text-sm font-medium text-navy">{c.businessName}</span>
                     {c.contactName && <span className="text-xs text-navy/70">{c.contactName}</span>}
@@ -153,6 +197,7 @@ export function CustomerSearch({
           )}
         </div>
       )}
+      {door.modal}
     </div>
   );
 }
