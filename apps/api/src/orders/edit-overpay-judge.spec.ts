@@ -441,7 +441,13 @@ describe("assertEditCannotOverpay", () => {
     it("W-2601 guard: a partly invoiced order keeps a draft's own fee when nothing restates it", async () => {
       const tx = door({ fee: 20, memo: [{ items: [] }] });
       tx.invoice.findMany = async () => [
-        { id: "inv-1", status: "DRAFT", shippingFee: 20, items: [{ ...doorLine, subtotal: 100 }] },
+        {
+          id: "inv-1",
+          status: "DRAFT",
+          shippingFee: 20,
+          total: 120,
+          items: [{ ...doorLine, subtotal: 100 }],
+        },
       ];
       const run = (billed: number, projected: Parameters<typeof judgeDoor>[1] | null) => {
         const line = { ...doorLine, id: "oi-1", qty: billed, subtotal: 100 };
@@ -457,7 +463,8 @@ describe("assertEditCannotOverpay", () => {
         });
       };
       const lowered = { response: { uncited: true } };
-      await expect(run(10, null)).rejects.toMatchObject(lowered); // the draft bills the whole order
+      // W-2635: no planned figure means no writer rebuilds it, whatever the order bills
+      await expect(run(10, null)).resolves.toBeUndefined();
       await expect(run(15, null)).resolves.toBeUndefined(); // partly invoiced: it keeps its fee
       await expect(run(15, { subtotal: 100 })).rejects.toMatchObject(lowered); // planned: the order's fee
     });

@@ -87,4 +87,14 @@ describe("OrdersService.createSale — the invoice step fails after the order co
       paymentTermsLabel: "Net 30",
     });
   });
+
+  it("W-2627: an invoice-first draft asks for an invoice that stays a draft", async () => {
+    const { h, invoices } = await setup();
+    await h.service.createSale(dto, operatorPayload as never, { invoiceFirstDraft: true });
+    expect(invoices.createInvoiceFromOrder).toHaveBeenCalledWith(
+      "ord-1",
+      undefined,
+      expect.objectContaining({ keepDraft: true }),
+    );
+  });
 });

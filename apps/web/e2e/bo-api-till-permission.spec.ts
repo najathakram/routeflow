@@ -1,8 +1,8 @@
 /**
- * BO-07 (D3): the till permission per operator. An OPERATOR whose admin switched the ORDERS group off
+ * BO-07 (D3): the till permission per operator. An OPERATOR whose admin switched the COUNTER group off
  *   - sees no Counter entry in the nav (rail at lg+, drawer below),
  *   - reaches /orders/counter-sale and gets the plain no-access panel (no sale UI, no error toast),
- *   - is refused by the API on the till (403 PERMISSION_DENIED, groups ["ORDERS"]).
+ *   - is refused by the API on the till (403 PERMISSION_DENIED, groups ["COUNTER"]).
  * At 390 / 768 / 1440 px, no horizontal overflow.
  *
  * LOCAL LANE ONLY, same guards as 71-73: the tenant is put on the in_store_shipping_retailer profile (counter on) and restored
@@ -32,7 +32,7 @@ const { localConnectionConfig } = req("../../api/scripts/lib/local-db-target.cjs
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL ?? "";
 const COUNTER = "/orders/counter-sale";
-const NO_ACCESS = "Your admin hasn't turned on selling for your account.";
+const NO_ACCESS = "Your admin hasn't turned on the counter till for your account.";
 const VIEWPORTS = [
   { name: "390", width: 390, height: 844 },
   { name: "768", width: 768, height: 1024 },
@@ -86,7 +86,7 @@ test.beforeAll(async () => {
     if (r.rows.length !== 1) throw new Error("the seeded operator was not found");
     return r.rows[0];
   });
-  await setDenied(["ORDERS"]);
+  await setDenied(["COUNTER"]);
 });
 
 test.afterAll(async () => {
@@ -110,7 +110,7 @@ for (const vp of VIEWPORTS) {
   test.describe(`BO-07 till permission @ ${vp.name}`, () => {
     test.use({ viewport: { width: vp.width, height: vp.height } });
 
-    test("the nav has no Counter entry for an operator without ORDERS", async ({
+    test("the nav has no Counter entry for an operator without COUNTER", async ({
       page,
       context,
     }) => {
@@ -148,7 +148,7 @@ for (const vp of VIEWPORTS) {
   });
 }
 
-test("the API refuses the till for an operator without ORDERS (403 PERMISSION_DENIED)", async ({
+test("the API refuses the till for an operator without COUNTER (403 PERMISSION_DENIED)", async ({
   page,
   context,
 }) => {
@@ -162,5 +162,5 @@ test("the API refuses the till for an operator without ORDERS (403 PERMISSION_DE
   expect(res.status()).toBe(403);
   const body = await res.json();
   expect(body.code).toBe("PERMISSION_DENIED");
-  expect(body.groups).toEqual(["ORDERS"]);
+  expect(body.groups).toEqual(["COUNTER"]);
 });

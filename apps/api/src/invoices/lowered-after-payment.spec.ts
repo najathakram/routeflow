@@ -260,6 +260,17 @@ describe("W-2590 invoices lowered after payment", () => {
     expect(got.invoices[0].paidBack).toBe(15);
   });
 
+  it("knows the credit of a cut with no order by its mark: paid back shows, raised back or not", async () => {
+    const made = credit("adv1", "a", "overpayment"); // the same refs as an overpayment's
+    const marked = {
+      ...made,
+      meta: { ...made.meta, reason: "Kept as credit when a paid invoice was lowered" },
+    };
+    const rows = [revised("a", 100, 70, 100), marked, revised("a", 70, 100, 70)];
+    const got = await read(world("t1", rows, { refunds: [paidBackOf("adv1", "30.00")] }));
+    expect(got.invoices).toMatchObject([{ lowered: 0, totalAfter: 100, paidBack: 30 }]);
+  });
+
   it("covers the last 7 days in the business's own zone", async () => {
     // Now is the 10th in Chicago: the window opens on the 4th at 00:00 there (06:00Z, before the clocks move).
     const p = world("t1", [

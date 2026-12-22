@@ -121,6 +121,17 @@ describe("OrdersController: the invoice-first door (7b)", () => {
     expect(Reflect.getMetadata("__httpCode__", OrdersController.prototype.sell)).toBeUndefined();
   });
 
+  it("W-2627: a plain sale carries the typed customer note to its invoice only while invoice-first is on", async () => {
+    held = ["ORDERS"];
+    await controller.sell(dto({ notes: "Leave at the back door" }), billing, "k1");
+    expect((createSale.mock.calls[0] as unknown[])[2]).toEqual({
+      invoiceNotes: "Leave at the back door",
+    });
+    led = false;
+    await controller.sell(dto({ notes: "Leave at the back door" }), billing, "k1");
+    expect((createSale.mock.calls[1] as unknown[])[2]).toBeUndefined();
+  });
+
   it("(b) the same billing operator, invoice-first OFF: that plain sale delivered now is refused 403, naming both doors", async () => {
     led = false;
     await expect(

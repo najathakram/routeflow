@@ -10,6 +10,7 @@ import { sendAfterCommit } from "./send-after-commit";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
+import { judgeCutAgainstPaid } from "./orderless-cut";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { detachInvoiceCollectionsRows } from "../collections/collections-rows-lifecycle";
 import * as unitAware from "../orders/unit-aware-guard";
@@ -181,6 +182,7 @@ import {
   withOrderBillingLock,
 } from "./order-billing-lock";
 import { reconcileSplitOrderDrafts, type SplitReconcileDeps } from "./split-draft-reconcile";
+import { planOrderDraft, soleDraftTarget } from "./order-draft-plan";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import type { SaleEditPort, SaleRevision } from "./correction/sale-revision";
 import * as invAudit from "./invoice-audit";
@@ -209,7 +211,6 @@ import {
   RECONCILE_PARTIALS,
   draftBillsLessThanOrder,
   isCleanDraftPartition,
-  isSoleBillingDraftIn,
   placeUnbilledLinesFor,
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
@@ -257,7 +258,6 @@ import {
   zeroExemptCategoryTax,
 } from "./manual-invoice-context";
 import {
-  assertNotOverpaidByEdit,
   assertEditableUnderLock,
   assertModeUnderLock,
   assertSameOrderLink,
@@ -309,10 +309,7 @@ import { assertInvoiceDeletable } from "./invoice-delete-guard";
 import { assertPartialRequestShape, bumpInvoicedQtyCas } from "./partial-invoice-cas";
 import { orderInvoiceIssueDate } from "./invoice-issue-date";
 import { SYSTEM_RECORDER, type PaymentRecorder } from "./payment-row-writer";
-import {
-  isPostDeliveryOrderStatus,
-  isTerminalOrderStatus,
-} from "../common/terminal-order-statuses";
+import { isPostDeliveryOrderStatus } from "../common/terminal-order-statuses";
 import {
   writeInvoicePayment,
   updatePayment,
@@ -739,10 +736,10 @@ export class InvoicesService {
     // (reconcileSplitOrderDrafts / reconcileOrderDeliveredInvoices) only ever
     // rebuilds open DRAFTs. Issuing the siblings here would freeze them against
     // later order edits. DELIBERATE LIMITATION: a split order keeps DRAFT mirrors
-    // and collects its deposit the normal way (after delivery); only a
-    // single-invoice order gets deposit-at-placement issuance.
+    // and collects its deposit the normal way (after delivery).
     if (
       !txClient &&
+      !overrides?.keepDraft &&
       created.length === 1 &&
       depositFields.depositPercent != null &&
       !isPostDeliveryOrderStatus(order.status) &&
@@ -1404,8 +1401,17 @@ export class InvoicesService {
   async projectEditedInvoiceTotals(
     tx: any,
     orderId: string,
-    scope: { resync: boolean; partials: boolean },
+    scope: { resync: boolean; partials: boolean; draft?: boolean }, // draft: the pre-delivery reconcile (W-2635)
   ): Promise<Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }>> {
+    if (scope.draft)
+      return planOrderDraft(
+        {
+          ...this.splitDeps(),
+          findOpenOrderDraft: (id, db) => this.findOpenOrderDraft(id, db),
+        },
+        orderId,
+        tx,
+      );
     const out: Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }> = [];
     let rebuilt = false; // the re-sync will restate the invoices: the partial follow does not run (the writer's rule)
     if (scope.resync) {
@@ -1428,8 +1434,8 @@ export class InvoicesService {
   private splitDeps(): SplitReconcileDeps {
     return {
       groupOrderLinesForInvoicing: (items, db) => this.groupOrderLinesForInvoicing(items, db),
-      rebuildSiblingDrafts: (order, pairs, basis, db) =>
-        this.rebuildSiblingDrafts(order, pairs, basis, db),
+      rebuildSiblingDrafts: (order, pairs, basis, db, opts) =>
+        this.rebuildSiblingDrafts(order, pairs, basis, db, opts),
     };
   }
 
@@ -1448,39 +1454,10 @@ export class InvoicesService {
     const split = await reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts.basis, db);
     if (split) return split;
 
-    let draft = await this.findOpenOrderDraft(orderId, db);
-    let isDepositMirror = false;
-    if (!draft) {
-      const orderGate = await db.order.findFirst({
-        where: { id: orderId }, // discount-source: exempt (an order status gate; no mode read)
-        select: { status: true },
-      });
-      if (orderGate && !isTerminalOrderStatus(orderGate.status)) {
-        const nonVoid = await db.invoice.findMany({
-          where: { orderId, status: { not: InvoiceStatus.VOID } },
-          include: { payments: true },
-        });
-        const DEPOSIT_MIRROR_STATUSES: InvoiceStatus[] = [
-          InvoiceStatus.SENT,
-          InvoiceStatus.VIEWED,
-          InvoiceStatus.PARTIAL,
-          InvoiceStatus.OVERDUE,
-        ];
-        if (
-          nonVoid.length === 1 &&
-          nonVoid[0].deliveryBatchId == null &&
-          nonVoid[0].depositPercent != null &&
-          DEPOSIT_MIRROR_STATUSES.includes(nonVoid[0].status)
-        ) {
-          draft = nonVoid[0];
-          isDepositMirror = true;
-        }
-      }
-    }
-    if (!draft) return null;
-    if (!isDepositMirror && !(await isSoleBillingDraftIn(db, orderId, draft.id))) {
-      return RECONCILE_PARTIALS; // SA-681
-    }
+    const target = await soleDraftTarget(db, orderId, await this.findOpenOrderDraft(orderId, db));
+    if (!target) return null;
+    const { draft, isDepositMirror } = target;
+    if (target.partial) return RECONCILE_PARTIALS; // SA-681
     const priorItems = await db.invoiceItem.findMany({
       where: { invoiceId: draft.id },
       // 683 (SA-789 F2): the regulated content too, compared after the re-create below
@@ -2822,7 +2799,7 @@ export class InvoicesService {
           { discount: invDiscount, subtotal, total },
           storedInvoiceTotals(cur),
         ); // B1030 / SA-651: not worse than stored, before any write
-        assertNotOverpaidByEdit(locked.payments, total, cur.total); // B1046
+        await judgeCutAgainstPaid(tx, locked, total, mode); // B1046, W-2600
         await assertEditableUnderLock(tx, locked, edit, {
           money: true,
           newTotal: total,
@@ -2928,7 +2905,7 @@ export class InvoicesService {
               { discount: totals.discount, subtotal, total: totals.total },
               storedInvoiceTotals(locked.invoice),
             ); // B1030 / SA-651
-            assertNotOverpaidByEdit(locked.payments, totals.total, locked.invoice.total); // B1046
+            await judgeCutAgainstPaid(tx, locked, totals.total, mode); // B1046, W-2600
             await assertEditableUnderLock(tx, locked, edit, {
               money: true,
               newTotal: totals.total,

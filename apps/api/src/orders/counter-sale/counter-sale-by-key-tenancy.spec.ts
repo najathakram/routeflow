@@ -6,7 +6,10 @@
  * Scope: this spec pins ONLY the tenant-scoped key lookup. byKey additionally requires
  * Order.counterSale === true (asserted in counter-sale.service.spec).
  */
+import * as fs from "fs";
+import * as path from "path";
 import { loadReplayCandidateByKey } from "../merge-idempotency";
+import { buildCounterSaleResponse } from "./counter-sale-readback";
 
 const NO_CUSTOMER = "00000000-0000-0000-0000-000000000000";
 
@@ -111,5 +114,45 @@ describe("the by-key lookup: both stores, tenant-scoped", () => {
   it("an unknown key finds nothing in either store", async () => {
     const w = world([{ id: "o", tenantId: "tA", idempotencyKey: "x", customerId: "c1" }], []);
     expect(await loadReplayCandidateByKey(w.deps("tA") as never, "nope", NO_CUSTOMER)).toBeNull();
+  });
+});
+
+/**
+ * G9 (guard, W-2229): by-key is PermissionBase (any operator, whatever the till's group says), so what it answers must never
+ * grow beyond the one `CounterSaleResponse` shape the ring answers. A field added to that shape is a reviewed change here.
+ */
+const ALLOWED_RESPONSE_KEYS = [
+  "orderId", "orderNumber", "invoiceId", "invoiceIds", "invoiceNumber", "total", "paid", "balanceDue",
+  "change", "paymentId", "checkReference", "method", "paymentRecorded", "toCollect", "paymentErrorCode",
+  "cashTendered", "tax", "charges", "taxRatePercent", "lines", "replayed", "creditOverLimit",
+  "returnItems", "returnedTotal", "returnedByTender", "returnedCredit", "returnedCash", "returnedElsewhere",
+]; // prettier-ignore
+
+describe("G9: by-key answers no field beyond CounterSaleResponse", () => {
+  it("the read-back builder, replayed, names only the pinned response fields", () => {
+    const res = buildCounterSaleResponse({
+      order: { id: "o1", orderNumber: "ORD-1", tax: 1 },
+      invoices: [
+        {
+          id: "i1",
+          invoiceNumber: "INV-1",
+          total: 10,
+          status: "PAID",
+          payments: [{ id: "p1", amount: 10, method: "CASH", status: "CONFIRMED" }],
+          items: [{ productId: "pr1", unitPrice: 10 }],
+        },
+      ],
+      replayed: true,
+    });
+    const extra = Object.keys(res).filter((k) => !ALLOWED_RESPONSE_KEYS.includes(k));
+    expect(extra).toEqual([]);
+  });
+
+  it("byKey returns the response itself (or the response plus creditOverLimit) and nothing else", () => {
+    const src = fs.readFileSync(path.join(__dirname, "counter-sale.service.ts"), "utf8");
+    const body = src.slice(src.indexOf("async byKey("));
+    const tail = body.slice(0, body.indexOf("\n  }\n"));
+    expect(tail).toContain("return creditOverLimit ? { ...response, creditOverLimit } : response;");
+    expect(tail.match(/\breturn\b/g)).toHaveLength(1);
   });
 });

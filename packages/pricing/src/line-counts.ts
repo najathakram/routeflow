@@ -16,7 +16,7 @@ export interface CountableLine {
   boxes?: unknown;
   pieces?: unknown;
   unitsPerBox?: unknown;
-  /** units_v1 named selling unit ("Case", "Pallet"): stored boxes = count, pieces = 0, qty = count x factor. */
+  /** units_v1 named selling unit ("Case", "Pallet"): stored boxes = count, qty in pieces; a part unit also has loose pieces. */
   unitLabel?: string | null;
   /** The product's own pack / base words (till snapshot). */
   packLabel?: string | null;
@@ -86,7 +86,7 @@ export function summarizeLineCounts(lines: ReadonlyArray<CountableLine>): LineCo
       buckets.set(word, (buckets.get(word) ?? 0) + n);
       added = true;
     };
-    // A named-unit line is stored boxes=count, pieces=0, qty=count x factor, so it is checked
+    // A named-unit line stores boxes=count (a part unit also loose pieces), so it is checked
     // BEFORE the boxed branch and counted in its own unit.
     const named = (li.unitLabel ?? "").trim();
     if (named) {

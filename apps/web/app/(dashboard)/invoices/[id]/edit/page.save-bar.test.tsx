@@ -112,12 +112,26 @@ describe("W-1870 r2 invoice edit: Save stays in reach", () => {
     expect(updateMutate).toHaveBeenCalledTimes(1);
   });
 
-  it("an issued invoice's primary is Review changes, in the same bar", () => {
+  it("an issued invoice with no order: the primary is Review changes, in the same bar", () => {
     mockInvoice = draft([line("li-1")], { status: "PAID", issuedEditOn: true, editAction: "EDIT" });
     renderWithProviders(<EditInvoicePage />);
     expect(screen.getByTestId("edit-save-bar")).toContainElement(
       screen.getByRole("button", { name: "Review changes" }),
     );
+  });
+
+  it("on a sent sale the press can store, so the primary says Save changes", () => {
+    mockInvoice = draft([line("li-1")], {
+      status: "SENT",
+      orderId: "o1",
+      issuedEditOn: true,
+      editAction: "EDIT",
+    });
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.getByTestId("edit-save-bar")).toContainElement(
+      screen.getByRole("button", { name: "Save changes" }),
+    );
+    expect(screen.queryByRole("button", { name: "Review changes" })).toBeNull();
   });
 
   it("the heading carries the invoice number once", () => {

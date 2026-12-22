@@ -56,7 +56,14 @@ jest.mock("@routeflow/types/brand/load", () => {
   const palette = actual.validatePalette({
     color: { ink: "#010203", white: "#fefdfc", bone: "#0a0b0c", "copper-light": "#1a2b3c" },
   });
-  return { ...actual, loadBrand: () => fixture, loadPalette: () => palette };
+  // The site's pages read loadSitePalette(), which calls loadPalette() inside the module, so the
+  // fixture stands in for both.
+  return {
+    ...actual,
+    loadBrand: () => fixture,
+    loadPalette: () => palette,
+    loadSitePalette: () => actual.sitePalette(palette),
+  };
 });
 
 let ogElement: unknown;
