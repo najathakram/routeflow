@@ -576,7 +576,7 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
       countFromInvoice: [s.ids[0]],
     });
     await voidIt(s, { 0: "CAME_BACK" });
-    expect(await state(s)).toMatchObject({ rows: [4], shelf: [100], counts: [0, 1] }); // the charge reads as a new sale's does
+    expect(await state(s)).toMatchObject({ rows: [4], shelf: [100], counts: [0, 0] }); // W-2711: a voided sale leaves the charge undelivered
   }, 90_000);
 
   it("the same sale edited: a cut asks about the pieces only; the charge changes or comes off with no question and no stock", async () => {
