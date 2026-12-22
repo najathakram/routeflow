@@ -192,4 +192,15 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
       "This was just emailed several times. Wait a few minutes, then send it again.",
     );
   });
+
+  it("(vi) W-2529: an unhandled code is exactly one toast, never the raw server text", async () => {
+    mockInvoice = draft("ap@acme.test");
+    post.mockRejectedValue(refusal(400, { code: "SOMETHING_NEW", message: "RAW SERVER TEXT" }));
+    mount();
+    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    expect(mockToast.mock.calls.length + mockGlobalToast.mock.calls.length).toBe(1);
+    expect(allToastText()).not.toContain("RAW SERVER TEXT");
+  });
 });
