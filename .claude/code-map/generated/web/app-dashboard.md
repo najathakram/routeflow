@@ -126,8 +126,10 @@
 - `apps/web/app/(dashboard)/finance/payments/pick-customer.helper.tsx`: `pickPaymentCustomer(name)`
 - `apps/web/app/(dashboard)/finance/payments/review/page.tsx`: `ReviewPaymentsPage()`
 - `apps/web/app/(dashboard)/finance/reports/_components/ApAgingReport.tsx`: `ApAgingReport()`
+- `apps/web/app/(dashboard)/finance/reports/_components/BackorderReport.tsx`: `BackorderReport({…})`
 - `apps/web/app/(dashboard)/finance/reports/_components/BadDebtsReport.tsx`: `UNDATED_NOTE`, `BadDebtsReport({…})`
 - `apps/web/app/(dashboard)/finance/reports/_components/CustomerCreditHeldReport.tsx`: `CustomerCreditHeldReport()`
+- `apps/web/app/(dashboard)/finance/reports/_components/ErrorState.tsx`: `ErrorState({…})`
 - `apps/web/app/(dashboard)/finance/reports/_components/ReportPicker.tsx`: `ReportPicker({…})`
 - `apps/web/app/(dashboard)/finance/reports/_components/ReportSkeleton.tsx`: `ReportSkeleton()`
 - `apps/web/app/(dashboard)/finance/reports/page.tsx`: `FinanceReportsPage()`
