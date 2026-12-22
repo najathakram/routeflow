@@ -1,4 +1,4 @@
-import { ConflictException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
 import type { LadderUnit } from "@routeflow/pricing";
 import { resolveLineUnits } from "../products/line-units";
 import type { LineEditDecision } from "./delivered-line-edit-mode";
@@ -108,5 +108,73 @@ describe("IF-1S PR 6: the restated-entry strip keeps a unit line's label", () =>
       expect(
         reduceDeliveredLineEntries(order, [held], [entry], new Map([["L1", d]]), true),
       ).toEqual([entry]); // today (CORRECT): unitLabel stripped
+  });
+});
+
+describe("W-2801 / W-2816: a new price alone never changes how much a unit line holds", () => {
+  const CASE_OF_12: LadderUnit[] = [{ ...units[0], factorToBase: 12 }];
+  /** 3 Cases of 12 + 8 pcs, delivered short of a fourth Case. */
+  const part = { ...held, unitsPerBox: 12, pieces: 8, qty: 44, deliveredQty: 44 };
+  const modes = new Map([["L1", CORRECT]]);
+
+  const carried = (line: Record<string, unknown>) =>
+    reduceDeliveredLineEntries(
+      { status: "DELIVERED" },
+      [{ ...part, ...line }],
+      [{ id: "L1", unitLabel: "Case", unitPrice: 30 }],
+      modes,
+      true,
+    );
+
+  it.each([
+    ["3 Cases", { pieces: 0, qty: 36 }, 3], // before: 36
+    ["3 Cases + 8 pcs", {}, 3], // before: 44
+    ["5 of the base unit", { boxes: null, pieces: null, unitsPerBox: 1, qty: 5 }, 5],
+    ["a boxed line of 3 boxes", { unitLabel: null, pieces: 0, qty: 36 }, 36],
+    ["a blank unit name", { unitLabel: " ", pieces: 0, qty: 36 }, 36],
+  ])(
+    "a price-only entry on %s carries its count, a line without a unit its pieces",
+    (_w, line, qty) => {
+      expect(carried(line)).toEqual([expect.objectContaining({ unitPrice: 30, qty })]);
+    },
+  );
+
+  it("a line with no whole Case has no count: 409, never its 8 pieces as 8 Cases", () => {
+    expect(() => carried({ boxes: 0, qty: 8 })).toThrow(ConflictException);
+  });
+
+  async function written(item: Record<string, unknown>, line = {}, isSubstitute = false) {
+    const row = { ...part, priceType: "STANDARD", ...line };
+    const ctx = { ...ctxWith(modes), ladders: new Map([["p1", CASE_OF_12]]) };
+    ctx.held = new Map([["L1", row]]);
+    ctx.flooredDelivered = new Map();
+    const sent = { id: "L1", unitLabel: "Case", correctDelivered: true, ...item };
+    const resolved = resolveLineUnits(product, CASE_OF_12, sent, row);
+    await updateUnitLine(ctx, "L1", product, resolved, sent, isSubstitute, row.qty);
+    const { qty, boxes, pieces, subtotal } = ctx.tx.orderItem.update.mock.calls[0][0].data;
+    return [qty, boxes, pieces, subtotal];
+  }
+
+  it.each([
+    ["a higher price", { qty: 3, unitPrice: 30 }, [44, 3, 8, 110]], // before: 36 pieces, 90.00
+    ["a lower price", { qty: 3, unitPrice: 20 }, [44, 3, 8, 73.33]],
+    ["a price of 0.00", { qty: 3, unitPrice: 0 }, [44, 3, 8, 0]],
+    ["no price", { qty: 3 }, [44, 3, 8, 88]],
+    ["its unit in other letters", { qty: 3, unitLabel: " case" }, [44, 3, 8, 88]],
+    ["one Case more", { qty: 4, unitPrice: 30 }, [48, 4, 0, 120]],
+    ["one Case less", { qty: 2 }, [24, 2, 0, 48]],
+  ])("3 Cases + 8 pcs sent with %s", async (_what, item, after) => {
+    expect(await written(item)).toEqual(after);
+  });
+
+  it("the pieces stay at the line's own pack when the Case was resized, and a substitute is a new line", async () => {
+    const resized = { unitsPerBox: 10, qty: 38 };
+    expect(await written({ qty: 3, unitPrice: 30 }, resized)).toEqual([38, 3, 8, 114]);
+    expect(await written({ qty: 3 }, {}, true)).toEqual([36, 3, 0, 72]);
+  });
+
+  it("guard: pieces or a split beside the count stay refused", async () => {
+    for (const beside of [{ pieces: 8 }, { boxes: 3 }])
+      await expect(written({ qty: 3, ...beside })).rejects.toThrow(BadRequestException);
   });
 });

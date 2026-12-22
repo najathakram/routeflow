@@ -47,11 +47,13 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
   let invoicesService: Awaited<ReturnType<typeof buildInvoiceLedHarness>>["invoicesService"];
   let switchOn: Set<string>;
   let bookSale: Awaited<ReturnType<typeof buildInvoiceLedHarness>>["bookSale"];
+  let salesTax: string | null = null; // the business's percent (W-2801's taxed case sets it)
   const createdTenantIds: string[] = [];
 
   beforeAll(async () => {
     ({ prisma, tenantCtx, orders, invoicesService, switchOn, bookSale } =
       await buildInvoiceLedHarness());
+    orders.systemConfig.get = async (key: string) => (key === "settings.taxRate" ? salesTax : null);
   }, 120_000);
 
   afterAll(async () => {
@@ -76,12 +78,26 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     await prisma.customer.deleteMany(w);
     await prisma.productUnit.deleteMany(w);
     await prisma.product.deleteMany(w);
+    await prisma.trackedCategory.deleteMany(w);
     await prisma.user.deleteMany(w);
     await prisma.tenant.delete({ where: { id: tenantId } });
   }
 
+  interface SeedOptions {
+    on?: boolean;
+    plain?: boolean;
+    /** W-2801: the line as the order and the invoice store it, when it isn't the 3 Cases of 24. */
+    shape?: Record<string, unknown>;
+    /** Header figures of the order and of the invoice, over the line's own total. */
+    order?: Record<string, unknown>;
+    invoice?: Record<string, unknown>;
+    /** A tax per piece, already on the line as sold. */
+    perPiece?: number;
+    role?: "TENANT_ADMIN" | "OPERATOR";
+  }
+
   /** A DELIVERED office sale (no route) of 3 Cases of 24, its SENT invoice, and the create settle's SALE row (-72). */
-  async function seed(opts: { on?: boolean; plain?: boolean } = {}) {
+  async function seed(opts: SeedOptions = {}) {
     tenantSeq += 1;
     const slug = assertTestTenant(
       `qa-if1s6-${RUN}-${tenantSeq}`,
@@ -102,20 +118,69 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
         })
       ).id;
     const buyer = await user("c", "CUSTOMER");
-    const admin = await user("a", "TENANT_ADMIN");
+    const role = opts.role ?? "TENANT_ADMIN";
+    const staff = await user("a", role);
     const customer = await prisma.customer.create({
       data: { userId: buyer, businessName: "Acme Retail", contactName: "Tester", tenantId },
     });
+    const category = opts.perPiece
+      ? await prisma.trackedCategory.create({
+          data: {
+            tenantId,
+            name: `Excise ${slug}`,
+            taxType: "EXCISE_PER_UNIT",
+            rate: opts.perPiece,
+            invoiceTreatment: "LINE_TAX",
+          },
+        })
+      : null;
+    const shape: any = {
+      unitLabel: "Case",
+      boxes: CASES,
+      pieces: 0,
+      unitsPerBox: PACK,
+      qty: CASES * PACK,
+      unitPrice: CASE_PRICE,
+      subtotal: CASES * CASE_PRICE,
+      ...(category && {
+        trackedCategoryId: category.id,
+        categoryTaxType: category.taxType,
+        categoryTaxRate: category.rate,
+        categoryPriceIncludesTax: false,
+      }),
+      ...opts.shape,
+    };
     const product = await prisma.product.create({
-      data: { name: `Widget ${slug}`, unit: "ea", pricePerUnit: 1, currentStock: 500, tenantId },
+      data: {
+        name: `Widget ${slug}`,
+        unit: "ea",
+        pricePerUnit: 1,
+        unitsPerBox: shape.unitLabel === "Case" ? null : 12,
+        currentStock: 500,
+        trackedCategoryId: category?.id,
+        tenantId,
+      },
     });
     const caseUnit = await prisma.productUnit.create({
-      data: { tenantId, productId: product.id, label: "Case", factorToBase: PACK, price: "24.00" },
+      data: {
+        tenantId,
+        productId: product.id,
+        label: shape.unitLabel ?? "Case",
+        factorToBase: shape.unitsPerBox ?? PACK,
+        price: "24.00",
+      },
     });
-    const pieces = CASES * PACK;
-    const total = CASES * CASE_PRICE;
+    const pieces: number = shape.qty;
+    const total: number = shape.subtotal;
     const order = await prisma.order.create({
-      data: { customerId: customer.id, status: "DELIVERED", subtotal: total, total, tenantId },
+      data: {
+        customerId: customer.id,
+        status: "DELIVERED",
+        subtotal: total,
+        total,
+        tenantId,
+        ...opts.order,
+      },
     });
     const line = await prisma.orderItem.create({
       data: {
@@ -123,15 +188,9 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
         orderId: order.id,
         productId: product.id,
         status: "DELIVERED",
-        unitLabel: "Case",
-        boxes: CASES,
-        pieces: 0,
-        unitsPerBox: PACK,
-        qty: pieces,
         deliveredQty: pieces,
         invoicedQty: pieces,
-        unitPrice: CASE_PRICE,
-        subtotal: total,
+        ...shape,
       },
     });
     await prisma.deliveryMutation.create({
@@ -157,6 +216,7 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
         status: "SENT",
         subtotal: total,
         total,
+        ...opts.invoice,
         items: {
           create: [
             {
@@ -164,13 +224,7 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
               orderItemId: line.id,
               productId: product.id,
               description: product.name,
-              unitLabel: "Case",
-              qty: pieces,
-              boxes: CASES,
-              pieces: 0,
-              unitsPerBox: PACK,
-              unitPrice: CASE_PRICE,
-              subtotal: total,
+              ...shape,
             },
           ],
         } as any,
@@ -208,9 +262,9 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
       return added;
     }
     const principal = {
-      sub: admin,
-      username: `tenant_admin-${slug}`,
-      role: "TENANT_ADMIN",
+      sub: staff,
+      username: `staff-${slug}`,
+      role,
       status: "ACTIVE",
       forcePasswordChange: false,
       tenantId,
@@ -640,5 +694,290 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
         message: "Selling by a unit can't be set on an invoice edit yet.",
       });
     expect(await billOf(s)).toEqual(billFor(CASES));
+  }, 90_000);
+
+  // --- W-2801 / W-2816: a new price alone never changes how much a unit line holds ------------------------------------
+
+  /** 3 Cases of 12 at 24.00, and the same with 8 loose pieces (a short delivery of a fourth Case). */
+  const WHOLE = { unitsPerBox: 12, qty: 36 };
+  const PART = { unitsPerBox: 12, pieces: 8, qty: 44, subtotal: 88 };
+  const BOXED = { ...WHOLE, unitLabel: null };
+  const SINGLE = {
+    ...{ unitLabel: null, boxes: null, pieces: null, unitsPerBox: null },
+    ...{ qty: 5, unitPrice: 5, subtotal: 25 },
+  };
+  const EACH = { ...SINGLE, unitLabel: "Each", unitsPerBox: 1 };
+
+  /** [pieces, Cases, loose pieces, amount] on the order line and on the invoice's, the delivered figure and the bill. */
+  const figuresOf = async (s: Seeded) => {
+    const n = (v: unknown) => (v == null ? null : Number(v));
+    const of = (l: any) => l && [n(l.qty), n(l.boxes), n(l.pieces), n(l.subtotal)];
+    const l = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.line.id } });
+    const inv = await prisma.invoice.findUnique({
+      where: { id: s.invoice.id },
+      include: { items: { where: { orderItemId: s.line.id } } },
+    });
+    const invoice = inv ? { line: of(inv.items[0]), total: Number(inv.total) } : null;
+    return { line: of(l), delivered: Number(l.deliveredQty), invoice, stock: await rowsOf(s) };
+  };
+  const held = (qty: number, boxes: number | null, pieces: number | null, subtotal: number) => ({
+    line: [qty, boxes, pieces, subtotal],
+    delivered: qty,
+    invoice: { line: [qty, boxes, pieces, subtotal], total: subtotal },
+    stock: [],
+  });
+  /** The order screen's own entry for a price alone on a delivered line: no quantity (`buildItemUpdates`). */
+  const priceOnly = (s: Seeded, unitPrice: number, more: Record<string, unknown> = {}) => [
+    {
+      id: s.line.id,
+      action: "UPDATE",
+      productId: s.product.id,
+      ...(s.line.unitLabel ? { unitLabel: s.line.unitLabel } : {}),
+      unitPrice,
+      overrideReason: "Agreed price",
+      ...more,
+    },
+  ];
+
+  it.each([
+    ["3 Cases", WHOLE, 30, held(36, 3, 0, 90)], // before: 432 pieces, 1080.00, 396 more off the shelf
+    ["3 Cases + 8 pcs", PART, 30, held(44, 3, 8, 110)], // before: 528 pieces, 1320.00
+    ["3 Cases + 8 pcs, a lower price", PART, 20, held(44, 3, 8, 73.33)],
+    ["3 Cases + 8 pcs, the stored price", PART, 24, held(44, 3, 8, 88)],
+    ["a boxed line of 3 boxes", BOXED, 30, held(36, 3, 0, 90)],
+    ["a single line of 5", SINGLE, 6, held(5, null, null, 30)],
+    ["5 of the base unit", EACH, 6, held(5, null, null, 30)],
+  ])(
+    "W-2816: order screen, a new price alone on %s: the quantity and the stock stay",
+    async (_what, shape, price, after) => {
+      const s = await seed({ shape });
+      await edit(s, priceOnly(s, price));
+      expect(await figuresOf(s)).toEqual(after);
+      await expectReplayMovesNothing(s, priceOnly(s, price));
+    },
+    90_000,
+  );
+
+  /** The invoice screen's body for this line: a unit line by its count, any other line by its pieces and split. */
+  const sentBody = (s: Seeded, change: Record<string, unknown>, answer: Answer = "KEPT") => {
+    const { unitLabel, qty, boxes, pieces, unitsPerBox } = s.line;
+    const own = unitLabel
+      ? { unitLabel, qty: boxes ?? Number(qty) }
+      : { unitLabel: undefined, qty: Number(qty), ...(boxes && { boxes, pieces, unitsPerBox }) };
+    return bodyOf(s, { ...own, ...change }, { answer });
+  };
+  /** Preview, then save: the total the review promised is the total stored. Returns what the review asked about. */
+  async function saveAsPromised(s: Seeded, body: any, answer: Answer = "KEPT") {
+    const { shippedCuts, byAnswer } = (await preview(s, body)).saleEdit!;
+    await save(s, body);
+    const after = await figuresOf(s);
+    expect(byAnswer[answer]).toMatchObject({
+      wouldRefuse: null,
+      totalAfter: after.invoice!.total,
+    });
+    return { after, cuts: shippedCuts ?? [] };
+  }
+
+  it.each([
+    ["3 Cases", WHOLE, 30, held(36, 3, 0, 90)],
+    ["3 Cases + 8 pcs", PART, 30, held(44, 3, 8, 110)], // before: 36 pieces, 90.00
+    ["3 Cases + 8 pcs, a lower price", PART, 20, held(44, 3, 8, 73.33)], // before: 36 pieces, 60.00
+    ["3 Cases + 8 pcs, the stored price", PART, 24, held(44, 3, 8, 88)],
+    ["a boxed line of 3 boxes", BOXED, 30, held(36, 3, 0, 90)],
+    ["a single line of 5", SINGLE, 6, held(5, null, null, 30)],
+    ["5 of the base unit", EACH, 6, held(5, null, null, 30)],
+  ])(
+    "W-2801: invoice screen, a new price alone on %s: the quantity and the stock stay, and nothing is asked",
+    async (_what, shape, unitPrice, after) => {
+      for (const answer of ["CAME_BACK", "KEPT"] as const) {
+        const s = await seed({ shape });
+        const done = await saveAsPromised(s, await sentBody(s, { unitPrice }, answer), answer);
+        expect(done).toEqual({ after, cuts: [] });
+        await expectParity(s);
+      }
+    },
+    90_000,
+  );
+
+  it.each([
+    ["the due date", { dueDate: "2027-01-15T00:00:00.000Z" }, {}],
+    ["the invoice's note", { notes: "Leave at the back door" }, {}],
+    ["the line's own note", {}, { notes: "Top shelf" }],
+  ])(
+    "W-2801: 3 Cases + 8 pcs, only %s changed: 44 pieces stay and the review asks nothing",
+    async (_what, header, line) => {
+      const s = await seed({ shape: PART });
+      const done = await saveAsPromised(s, { ...(await sentBody(s, line)), ...header });
+      expect(done).toEqual({ after: held(44, 3, 8, 88), cuts: [] }); // before: asked about 8 pieces
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  it.each([
+    ["4", { qty: 4 }, "KEPT", 48, 4, 96, 48, -4],
+    ["4 at a new price", { qty: 4, unitPrice: 30 }, "KEPT", 48, 4, 120, 48, -4],
+    ["2, came back", { qty: 2 }, "CAME_BACK", 24, 2, 48, 24, 20],
+    ["2, kept", { qty: 2 }, "KEPT", 24, 2, 48, 44, 0],
+    ["2 at a new price, came back", { qty: 2, unitPrice: 30 }, "CAME_BACK", 24, 2, 60, 24, 20],
+  ] as const)(
+    "guard: 3 Cases + 8 pcs counted as %s on the invoice is whole Cases, as before",
+    async (_what, change, answer, qty, boxes, total, delivered, moved) => {
+      const s = await seed({ shape: PART });
+      const { after } = await saveAsPromised(s, await sentBody(s, change, answer), answer);
+      expect(after).toEqual({
+        ...held(qty, boxes, 0, total),
+        delivered,
+        stock: moved ? [{ type: "SALE", q: moved }] : [],
+      });
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  it.each([
+    ["4", { qty: 4 }, 48, 4, 96, -4],
+    ["4 at a new price", { qty: 4, unitPrice: 30, overrideReason: "Agreed" }, 48, 4, 120, -4],
+    ["2", { qty: 2 }, 24, 2, 48, 20],
+  ])(
+    "guard: 3 Cases + 8 pcs counted as %s on the order is whole Cases, as before",
+    async (_what, change, qty, boxes, total, moved) => {
+      const s = await seed({ shape: PART });
+      await edit(s, [{ id: s.line.id, unitLabel: "Case", correctDelivered: true, ...change }]);
+      expect(await figuresOf(s)).toEqual({
+        ...held(qty, boxes, 0, total),
+        stock: [{ type: "SALE", q: moved }],
+      });
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  it("W-2801: a price of 0.00 on 3 Cases + 8 pcs beside a billed line: 44 pieces for nothing, on both screens", async () => {
+    const after = { ...held(44, 3, 8, 0), invoice: { line: [44, 3, 8, 0], total: 20 } };
+    const byInvoice = await seed({ shape: PART, plain: true });
+    const free = await sentBody(byInvoice, { unitPrice: 0 });
+    expect(await saveAsPromised(byInvoice, free)).toEqual({ after, cuts: [] });
+    const byOrder = await seed({ shape: PART, plain: true });
+    await edit(byOrder, priceOnly(byOrder, 0));
+    expect(await figuresOf(byOrder)).toEqual(after);
+  }, 90_000);
+
+  it.each([
+    ["a tax per piece", { perPiece: 0.1, shape: { ...PART, categoryTaxAmount: 4.4 } }, 4.4, 114.4],
+    [
+      "sales tax",
+      {
+        percent: "10",
+        shape: { ...PART, taxRate: 0.1 },
+        order: { taxRate: 0.1, tax: 8.8 },
+        invoice: { taxAmount: 8.8 },
+      },
+      8.8,
+      121,
+    ],
+    [
+      "a discount on the sale",
+      { shape: PART, order: { discountAmount: 10 }, invoice: { discount: 10 } },
+      -10,
+      100,
+    ],
+  ])(
+    "W-2801: 3 Cases + 8 pcs with %s: the new total is worked out on 44 pieces, on both screens",
+    async (
+      _what,
+      { percent = null, ...opts }: SeedOptions & { percent?: string | null },
+      over,
+      total,
+    ) => {
+      salesTax = percent;
+      const seeded = () =>
+        seed({
+          ...opts,
+          order: { ...opts.order, total: 88 + over },
+          invoice: { ...opts.invoice, total: 88 + over },
+        });
+      const after = { ...held(44, 3, 8, 110), invoice: { line: [44, 3, 8, 110], total } };
+      const byInvoice = await seeded();
+      const taxRate = Number(byInvoice.line.taxRate ?? 0);
+      const body = await sentBody(byInvoice, { unitPrice: 30, taxRate });
+      expect(await saveAsPromised(byInvoice, body)).toEqual({ after, cuts: [] });
+      const byOrder = await seeded();
+      await edit(byOrder, priceOnly(byOrder, 30));
+      expect(await figuresOf(byOrder)).toEqual(after);
+      salesTax = null;
+    },
+    90_000,
+  );
+
+  it.each([["SENT"], ["PARTIAL"]] as const)(
+    "W-2801: 3 Cases + 8 pcs on a %s invoice: a new price keeps the 44 pieces, on both screens",
+    async (status) => {
+      const seeded = async () => {
+        const s = await seed({ shape: PART, invoice: { status } });
+        if (status === "PARTIAL")
+          await prisma.invoicePayment.create({
+            data: {
+              tenantId: s.tenantId,
+              invoiceId: s.invoice.id,
+              amount: 10,
+              method: "CASH",
+              status: "PAID",
+            },
+          });
+        return s;
+      };
+      const byInvoice = await seeded();
+      const body = await sentBody(byInvoice, { unitPrice: 30 });
+      expect((await saveAsPromised(byInvoice, body)).after).toEqual(held(44, 3, 8, 110));
+      const byOrder = await seeded();
+      await edit(byOrder, priceOnly(byOrder, 30));
+      expect(await figuresOf(byOrder)).toEqual(held(44, 3, 8, 110));
+      for (const s of [byInvoice, byOrder])
+        expect(await prisma.invoice.findUnique({ where: { id: s.invoice.id } })).toMatchObject({
+          status,
+        });
+    },
+    90_000,
+  );
+
+  it("W-2816: 3 Cases + 8 pcs on a draft invoice: the order's new price keeps the 44 pieces; the draft itself still refuses a unit", async () => {
+    const s = await seed({ shape: PART, invoice: { status: "DRAFT" } });
+    await expect(save(s, await sentBody(s, { unitPrice: 30 }))).rejects.toMatchObject({
+      status: 400,
+    });
+    await edit(s, priceOnly(s, 30));
+    expect(await figuresOf(s)).toEqual(held(44, 3, 8, 110));
+  }, 90_000);
+
+  it("guard: an operator may not reprice a delivered 3 Cases + 8 pcs on either screen, and nothing moves", async () => {
+    const s = await seed({ shape: PART, role: "OPERATOR" });
+    await expect(edit(s, priceOnly(s, 30))).rejects.toMatchObject({ status: 400 });
+    const body = await sentBody(s, { unitPrice: 30 });
+    await expect(save(s, body)).rejects.toMatchObject({ status: 409 });
+    expect(await figuresOf(s)).toEqual(held(44, 3, 8, 88));
+  }, 90_000);
+
+  it("guard: a delivered 3 Cases + 8 pcs sent by another unit is refused on both screens, as before", async () => {
+    const s = await seed({ shape: PART });
+    const { id: productId } = s.product;
+    await prisma.productUnit.create({
+      data: { tenantId: s.tenantId, productId, label: "Pack", factorToBase: 6, price: "12.00" },
+    });
+    const asPacks = { unitLabel: "Pack", qty: 3 };
+    await expect(save(s, await sentBody(s, asPacks))).rejects.toMatchObject({ status: 400 });
+    await expect(
+      edit(s, [{ id: s.line.id, correctDelivered: true, ...asPacks }]),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await figuresOf(s)).toEqual(held(44, 3, 8, 88));
+  }, 90_000);
+
+  it("W-2816: 8 loose pieces and no whole Case has no count: a new price alone is refused, nothing moves", async () => {
+    const s = await seed({ shape: { unitsPerBox: 12, boxes: 0, pieces: 8, qty: 8, subtotal: 16 } });
+    await expect(edit(s, priceOnly(s, 30))).rejects.toMatchObject({
+      status: 409,
+      response: { code: "UNIT_AWARE_LINE" },
+    }); // before: 8 Cases, 96 pieces, 240.00
+    expect(await figuresOf(s)).toEqual(held(8, 0, 8, 16));
   }, 90_000);
 });

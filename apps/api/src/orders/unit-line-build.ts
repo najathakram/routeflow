@@ -11,10 +11,12 @@ import {
   computeCategoryTax,
   computeLineSubtotalStrict,
   isSpecialPrice,
+  lineAmbiguity,
   normalizeBoxesPieces,
   heldLevelState,
   heldSnapshotPrices,
   resolveUnitPrice,
+  unitLineCount,
   unitNameKey,
   type CategoryTaxSnapshot,
   type CategoryTaxType,
@@ -34,7 +36,7 @@ import {
 } from "../products/line-units";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertPriceEditAllowed, specialPriceReasonRequired } from "./staff-override";
-import { norm } from "./unit-label-norm";
+import { keepsHeldUnit, norm } from "./unit-label-norm";
 
 /**
  * units_v1, step 4b-2 — building ONE order line that is sold by a non-pack unit (a Case, a Pallet,
@@ -147,6 +149,38 @@ const toLadderProduct = (p: UnitLineProduct): LadderProduct => ({
 /** true when the request asks to sell by a named unit (`""`/null/undefined = the pack). */
 export const requestsUnit = (item: { unitLabel?: string | null } | null | undefined): boolean =>
   (item?.unitLabel ?? "").trim() !== "";
+
+/** A line's quantity as stored: base pieces, and their split into whole units and loose pieces. */
+export interface LineSplit {
+  qty: number;
+  boxes: number | null;
+  pieces: number | null;
+}
+
+/** The columns of a stored order or invoice line its split is read from. */
+export interface HeldSplitLine {
+  qty?: unknown;
+  boxes?: number | null;
+  pieces?: number | null;
+  unitsPerBox?: unknown;
+  unitLabel?: string | null;
+}
+
+/**
+ * W-2801: the split a stored unit line KEEPS when it is sent by its own unit with the count it already has. A count can't say
+ * the loose pieces of "3 Cases + 8 pcs", so reading an unchanged 3 as whole Cases would cut them. Null when the entry says
+ * something else (another count or unit), or the line has no loose pieces or a split that disagrees with its own `qty`: it
+ * is then counted in whole units.
+ */
+export function keptLooseSplit(
+  sent: { qty?: unknown; unitLabel?: string | null },
+  held: HeldSplitLine | null | undefined,
+): LineSplit | null {
+  if (!held || !requestsUnit(sent) || !keepsHeldUnit(sent.unitLabel, held.unitLabel)) return null;
+  if (!held.pieces || unitLineCount(held) !== Number(sent.qty)) return null;
+  const split = { qty: Number(held.qty), boxes: held.boxes ?? null, pieces: held.pieces };
+  return lineAmbiguity({ ...split, unitsPerBox: Number(held.unitsPerBox) }) ? null : split;
+}
 
 /** true when `resolveLineUnits` decided this line is NOT the pack — the only lines built here. */
 export const isUnitAware = (resolved: ResolvedLineUnits): boolean => resolved.unitLabel != null;
@@ -375,6 +409,8 @@ export function buildUnitLine(input: {
   repriceTierOnQtyOnly?: boolean;
   /** The line being rewritten, when one exists (see {@link UnitSnapshotLine}). */
   existing?: UnitSnapshotLine | null;
+  /** W-2801: the stored quantity this rewrite keeps ({@link keptLooseSplit}); null counts `item.qty` whole units. */
+  keptSplit?: LineSplit | null;
 }): UnitLineData {
   const { product, units, resolved, item, tier, taxFor } = input;
   const ladderProduct = toLadderProduct(product);
@@ -393,12 +429,14 @@ export function buildUnitLine(input: {
   // than the old `Math.trunc`, which used to silently bill 1 for a typed 1.5 on the EDIT
   // path (CREATE's own DTO is already `@IsInt`, so it never reached here truncated).
   const factor = resolved.unitsPerBox;
-  let split: { boxes: number | null; pieces: number | null; qty: number };
+  let split: LineSplit;
   try {
-    split = buildLine({
-      axis: { kind: "unit", label, count: Number(item.qty), factorToBase: factor },
-      unitPrice: 0,
-    });
+    split =
+      input.keptSplit ??
+      buildLine({
+        axis: { kind: "unit", label, count: Number(item.qty), factorToBase: factor },
+        unitPrice: 0,
+      });
   } catch (e) {
     if (e instanceof AmbiguousLineError) {
       throw new BadRequestException(

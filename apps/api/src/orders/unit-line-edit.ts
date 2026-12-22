@@ -8,9 +8,11 @@ import {
 import {
   assertMayUseUnits,
   buildUnitLine,
+  type HeldSplitLine,
   type StoredUnitLine,
   type UnitSnapshotLine,
   categoryTaxForLine,
+  keptLooseSplit,
   loadUnitLadders,
   requestsUnit,
   type UnitLineProduct,
@@ -502,6 +504,9 @@ export async function updateUnitLine(
     repriceTierOnQtyOnly: ctx.repriceTierOnQtyOnly,
     // units P0b: a SUBSTITUTE is a different product: the old line's snapshot says nothing about it
     existing: isSubstitute ? undefined : (ctx.held?.get(lineId) as UnitSnapshotLine | undefined),
+    keptSplit: isSubstitute
+      ? null
+      : keptLooseSplit(item, ctx.held?.get(lineId) as HeldSplitLine | undefined),
   });
   if (!isSubstitute) {
     const held = ctx.held?.get(lineId) as any;
