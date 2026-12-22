@@ -1,5 +1,13 @@
 import * as React from "react";
-import { act, render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import {
+  act,
+  render,
+  renderHook,
+  screen,
+  fireEvent,
+  waitFor,
+  cleanup,
+} from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 
 /**
@@ -31,10 +39,11 @@ jest.mock("@/lib/api/buyer-capabilities", () => ({
 }));
 
 const post = jest.fn();
+const get = jest.fn(); // only the earlier order is read through the client here
 jest.mock("@/lib/buyer-api-client", () => ({
   __esModule: true,
-  buyerApiClient: { post: (...a: unknown[]) => post(...a), get: jest.fn() },
-  default: { post: (...a: unknown[]) => post(...a), get: jest.fn() },
+  buyerApiClient: { post: (...a: unknown[]) => post(...a), get: (...g: unknown[]) => get(...g) },
+  default: { post: (...a: unknown[]) => post(...a), get: (...g: unknown[]) => get(...g) },
 }));
 
 const catalog = {
@@ -75,9 +84,12 @@ const REPLAYED =
   "Your earlier order had already gone through. Nothing was added twice. A note or delivery choice you changed since then was not saved.";
 const lost = () => post.mockRejectedValueOnce(new Error("Network Error"));
 
-function mount() {
+function mount(prime?: (client: QueryClient) => void) {
   const Page = require("./page").default as React.ComponentType;
-  const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+  const client = new QueryClient({
+    defaultOptions: { mutations: { retry: false }, queries: { retry: false, staleTime: 60_000 } },
+  });
+  prime?.(client);
   return render(
     <QueryClientProvider client={client}>
       <Page />
@@ -101,6 +113,8 @@ const failed = () => screen.findByRole("alert");
 beforeEach(() => {
   jest.resetModules();
   post.mockReset();
+  get.mockReset();
+  get.mockImplementation(() => new Promise(() => undefined));
   capability = undefined;
   jest.restoreAllMocks(); // a failed storage case must not leave setItem throwing
   localStorage.clear();
@@ -272,14 +286,61 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     expect(screen.getByRole("button", { name: "Empty cart" })).toBeTruthy();
   });
 
-  it("the buyer removing the last line drops the key", async () => {
+  it.each(["the bin", "minus at 1"])(
+    "the buyer taking the last line out with %s keeps the key",
+    async (how) => {
+      localStorage.setItem(
+        CART,
+        JSON.stringify({ items: [{ productId: "p1", qty: 1, name: "Widget", unit: "Each" }] }),
+      );
+      lost();
+      mount();
+      await press(1);
+      await failed();
+      const name = how === "the bin" ? "Remove Widget" : "Decrease Widget";
+      fireEvent.click(screen.getAllByRole("button", { name })[0]!);
+      expect(stored()).toEqual([]);
+      expect(submitKeys()).toHaveLength(1);
+    },
+  );
+
+  /** The Shop's bin and its Undo, through the same cart hook the Shop page uses. */
+  function shopBinThenPutBack() {
+    const { useBuyerCart } = require("@/lib/buyer-cart");
+    const shop = renderHook(() => useBuyerCart("b1", "acme"));
+    const line = (shop.result.current as any).items[0];
+    act(() => (shop.result.current as any).updateQty("p1", 0));
+    expect(stored()).toEqual([]);
+    act(() => (shop.result.current as any).addItem(line));
+    expect(stored()).toHaveLength(1);
+    shop.unmount();
+  }
+
+  it("the Shop bin and then Undo: the next press sends the first key", async () => {
+    lost();
     lost();
     mount();
     await press(1);
     await failed();
-    fireEvent.click(screen.getAllByRole("button", { name: "Remove Widget" })[0]!);
-    expect(stored()).toEqual([]);
-    expect(submitKeys()).toEqual([]);
+    cleanup();
+    shopBinThenPutBack();
+    mount();
+    await press(2);
+    expect(keyOf(1)).toBe(keyOf(0));
+  });
+
+  it("the only line binned and added again while the answer is pending, then lost: same key", async () => {
+    let fail!: (e: Error) => void;
+    post.mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)));
+    lost();
+    mount();
+    await press(1);
+    cleanup(); // over to the Shop
+    shopBinThenPutBack();
+    await act(async () => fail(new Error("Network Error")));
+    mount();
+    await press(2);
+    expect(keyOf(1)).toBe(keyOf(0));
   });
 
   const mismatch = { code: "IDEMPOTENCY_KEY_CART_MISMATCH", orderId: "o-9" };
@@ -481,14 +542,63 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     expect(submitKeys()).toEqual([]);
   });
 
-  it("a repeat that points to a REFUSED order keeps the cart and the key: the changed-cart box", async () => {
+  it("a repeat that points to a REFUSED order keeps the cart and the key: the cancelled box", async () => {
     dead("REFUSED");
     mount();
     await press(1);
-    expect((await failed()).textContent).toContain(MISMATCH);
-    expect(tooButton()).toBeTruthy();
+    expect((await failed()).textContent).toContain(CANCELLED);
+    expect(screen.getByRole("button", { name: "Order this cart" })).toBeTruthy();
     expect(stored()).toHaveLength(1);
     expect(submitKeys()).toHaveLength(1);
+  });
+
+  const ORDER_KEY = ["buyer", "order", "o-9"];
+  const cached = (status: string) => (client: QueryClient) =>
+    client.setQueryData(ORDER_KEY, { id: "o-9", status });
+
+  it.each(["CANCELLED", "REFUSED"])(
+    "a changed cart whose earlier order now reads %s: the cancelled box, over a cached answer",
+    async (status) => {
+      refused(mismatch);
+      lost();
+      get.mockResolvedValue({ data: { id: "o-9", status } });
+      mount(cached("PENDING"));
+      await press(1);
+      await screen.findByText(CANCELLED);
+      expect(get).toHaveBeenCalledWith("/buyer/orders/o-9");
+      expect(screen.getByRole("link", { name: "Open that order" })).toBeTruthy();
+      expect(screen.queryByText(/on top of your earlier order/)).toBeNull();
+      expect(emptyButton()).toBeTruthy();
+      expect(stored()).toHaveLength(1);
+      expect(submitKeys()).toHaveLength(1);
+      fireEvent.click(screen.getByRole("button", { name: "Order this cart" }));
+      await calls(2);
+      expect(sent(1).forceNew).toBe(true);
+      expect(keyOf(1)).not.toBe(keyOf(0));
+      expect(submitKeys()).toHaveLength(2);
+    },
+  );
+
+  it("a changed cart keeps today's words while the earlier order loads", async () => {
+    refused(mismatch);
+    mount(cached("CANCELLED")); // only a fresh answer counts
+    await press(1);
+    expect((await failed()).textContent).toContain(MISMATCH);
+    await waitFor(() => expect(get).toHaveBeenCalledWith("/buyer/orders/o-9"));
+    expect(screen.getByRole("alert").textContent).toContain(MISMATCH);
+    expect(tooButton()).toBeTruthy();
+  });
+
+  it("a changed cart keeps today's words when the earlier order cannot be read", async () => {
+    refused(mismatch);
+    get.mockRejectedValue(new Error("Network Error"));
+    mount(cached("CANCELLED"));
+    await press(1);
+    await failed();
+    await waitFor(() => expect(get).toHaveBeenCalled());
+    await act(async () => undefined);
+    expect(screen.getByRole("alert").textContent).toContain(MISMATCH);
+    expect(tooButton()).toBeTruthy();
   });
 
   it("Order this cart too answered with a cancelled order: the first key stays, the next press is new", async () => {
@@ -589,6 +699,6 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     expect(stored()).toMatchObject([{ qty: 2 }]);
     fireEvent.click(bin());
     expect(stored()).toEqual([]);
-    expect(submitKeys()).toEqual([]);
+    expect(submitKeys()).toEqual(keys);
   });
 });
