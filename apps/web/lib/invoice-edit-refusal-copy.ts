@@ -21,9 +21,6 @@ export const INVOICE_EDIT_REFUSAL_COPY: Record<InvoiceEditBlockReason, string> =
   ORDER_REOPENED_AFTER_PAYMENT:
     "This order was reopened after it was paid. Deliver it again, or give credit.",
   NOT_ADMIN: "Only an admin can change an invoice that was already sent.",
-  PAYING_CASH: "A cash payment is waiting for approval. Approve or reject it, then you can edit.",
-  PAYING_ONLINE:
-    "The customer has an online payment open. You can edit once they pay, it's cancelled, or it expires.",
   PENDING_PAYMENT: "A payment is waiting to be confirmed. Confirm or remove it first, then edit.",
   PAID: "This invoice has a payment, so it can't be changed yet. Add a credit memo instead.",
   CREDIT: `A credit memo or return covers part of this invoice, ${UP_ONLY}`,

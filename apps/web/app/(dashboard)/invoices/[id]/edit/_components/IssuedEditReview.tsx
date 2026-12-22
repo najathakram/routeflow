@@ -419,6 +419,11 @@ export function IssuedEditReview({
           )}
         </div>
       ) : null}
+      {canSave && !sale && preview.creditCreated ? (
+        <p className="text-sm font-medium text-navy" data-testid="paid-cut-credit">
+          {formatMoney(preview.creditCreated)} becomes customer credit.
+        </p>
+      ) : null}
       {canSave && consent && (
         <p className="text-sm text-navy">
           This invoice&apos;s total was set{" "}

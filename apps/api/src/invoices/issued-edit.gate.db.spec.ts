@@ -92,7 +92,7 @@ describeDb("an admin edits an issued invoice in place - real Postgres (SA-1508 g
     await refusedUntouched(confirmed, { items: screen(confirmed, { qty: 3 }) }, refused("PAID"));
 
     const request = await seed("request");
-    await prisma.buyerPaymentRequest.create({
+    const open = await prisma.buyerPaymentRequest.create({
       data: {
         tenantId: request.tenantId,
         customerId: request.customerId,
@@ -101,7 +101,11 @@ describeDb("an admin edits an issued invoice in place - real Postgres (SA-1508 g
         amount: 100,
       },
     });
-    await refusedUntouched(request, { items: screen(request, { qty: 3 }) }, refused("PAYING_CASH"));
+    // W-2600: an open request no longer refuses the edit, and the save leaves it as it was
+    await save(request, { items: screen(request, { qty: 3 }) });
+    const saved = await prisma.invoice.findUnique({ where: { id: request.inv.id } });
+    expect(Number(saved!.total)).toBe(150);
+    expect(await prisma.buyerPaymentRequest.findUnique({ where: { id: open.id } })).toEqual(open);
 
     const credit = await seed("credit");
     await prisma.creditNote.create({

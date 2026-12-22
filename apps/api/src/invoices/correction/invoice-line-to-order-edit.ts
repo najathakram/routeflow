@@ -11,6 +11,7 @@ import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
 import { mayEditIssuedInvoice } from "../issued-edit-permission";
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
+import { heldWithCounts } from "../../orders/old-delivered-count";
 import { requestsUnit } from "../../orders/unit-line-build";
 import { OrdersService } from "../../orders/orders.service";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -87,6 +88,8 @@ type SaleLine = {
   productId?: string | null;
   qty?: unknown;
   deliveredQty?: unknown;
+  /** W-2598: no count on record, so `deliveredQty` is the billed quantity (`withDeliveredCounts`). */
+  countFromInvoice?: true;
   unitLabel?: string | null;
   notes?: string | null;
 };
@@ -439,10 +442,11 @@ async function readSaleEdit(
       `“${text(byHand.description)}” was added by hand, so a charge can't be added to this draft. Bill the charge on a new invoice.`,
     );
 
-  const lines: SaleLine[] = await db.orderItem.findMany({
+  const rows = await db.orderItem.findMany({
     where: { orderId },
     select: {
       id: true,
+      status: true,
       productId: true,
       qty: true,
       deliveredQty: true,
@@ -450,6 +454,16 @@ async function readSaleEdit(
       notes: true,
     },
   });
+  const { status } = await db.order.findUniqueOrThrow({
+    where: { id: orderId }, // discount-source: exempt (status only)
+    select: { status: true },
+  });
+  const lines: SaleLine[] = await heldWithCounts(
+    db,
+    { id: orderId, status },
+    rows,
+    async () => true,
+  );
   return { header, lineEdit: { orderId, live, lines, stored }, mirror };
 }
 
@@ -541,6 +555,7 @@ export function shippedCutsOf(
       delivered,
       qtyBefore: num(row.qty),
       qtyAfter,
+      ...(line.countFromInvoice ? { countFromInvoice: true as const } : {}),
     });
   }
   return cuts;
