@@ -1,5 +1,5 @@
 // The capture-row contract: a ```beta-captures JSON block in a PR body. No arbitrary code: six step verbs only.
-import { BETA_LOGINS, BETA_MAX_ROWS } from "./config.mjs";
+import { BETA_LOGINS, BETA_MAX_ROWS, BETA_WIDTHS } from "./config.mjs";
 
 /** One exhaustive map: verb -> shape check on its argument. A new verb is one entry here. */
 export const STEP_VERBS = {
@@ -34,7 +34,7 @@ export function parseRows(body) {
   return rows;
 }
 
-/** Throws naming the row on any refusal; returns rows with `{seed.*}` resolved and `surface` defaulted to web. */
+/** Throws naming the row on any refusal; returns rows with `{seed.*}` resolved, `surface` defaulted to web and `widths` to BETA_WIDTHS. */
 export function validateRows(rows, seedMap) {
   if (rows.length > BETA_MAX_ROWS) throw new Error(`${rows.length} rows: at most ${BETA_MAX_ROWS}`);
   return rows.map((row, i) => {
@@ -47,6 +47,14 @@ export function validateRows(rows, seedMap) {
       throw new Error(
         `row ${name}: unknown login ${JSON.stringify(row.login)} (${Object.keys(BETA_LOGINS).join(", ")})`,
       );
+    const { widths = BETA_WIDTHS } = row;
+    if (
+      !Array.isArray(widths) ||
+      !widths.length ||
+      !widths.every((w) => BETA_WIDTHS.includes(w)) ||
+      new Set(widths).size !== widths.length
+    )
+      throw new Error(`row ${name}: widths must be a non-empty list of ${BETA_WIDTHS.join("/")}`);
     const path = row.path.replace(/\{seed\.([^}]+)\}/g, (_, key) => {
       if (!(key in seedMap)) throw new Error(`row ${name}: unknown seed token {seed.${key}}`);
       // A string value is a literal; an object entry (scripts/beta/seed-map.json) is looked up after the seed, so the token stays.
@@ -75,7 +83,7 @@ export function validateRows(rows, seedMap) {
           `row ${name}: step ${JSON.stringify(step)} is not in the vocabulary (${Object.keys(STEP_VERBS).join(", ")})`,
         );
     }
-    return { ...row, path, surface: "web", steps: row.steps ?? [] };
+    return { ...row, path, surface: "web", steps: row.steps ?? [], widths };
   });
 }
 

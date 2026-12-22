@@ -1,11 +1,11 @@
-// Playwright runner: signs in as the seeded local test admin and walks each row at every width.
+// Playwright runner: signs in as the seeded local test admin and walks each row at each of its widths.
 // Run as a child process: node runner.mjs <spec.json>. Playwright comes from apps/web's install; no new dependency.
 import { locate } from "./steps.mjs";
 import { createRequire } from "node:module";
 import { readFileSync, writeFileSync, mkdirSync, appendFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { BETA_LOGINS, BETA_WIDTHS } from "./config.mjs";
+import { BETA_LOGINS } from "./config.mjs";
 import {
   assertLocalBase,
   assertLogin,
@@ -49,7 +49,7 @@ export async function run({ rows, outDir, baseUrl, slug, user, pass }, deps = {}
   let failed = 0;
   for (const [ri, row] of rows.entries()) {
     const { workspace, user, pass } = sessions[ri];
-    for (const width of BETA_WIDTHS) {
+    for (const width of row.widths) {
       const ctx = await browser.newContext({
         baseURL: baseUrl,
         viewport: { width, height: 900 },
