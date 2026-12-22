@@ -62,6 +62,21 @@ describe("FeatureConfigController", () => {
     expect((result as { value: string }).value).toBe("scheduled");
   });
 
+  it("W-2589: PUT passes `acknowledged` through to the write", async () => {
+    const { controller, featureConfig } = make();
+    featureConfig.set.mockResolvedValue(undefined);
+    featureConfig.getState.mockResolvedValue({ value: "on" });
+
+    await controller.setState(
+      "tenant-a",
+      "invoice_edit_moves_stock",
+      { mode: "on", reason: "asked", acknowledged: true },
+      admin,
+    );
+
+    expect(featureConfig.set.mock.calls[0].slice(5)).toEqual([undefined, true]);
+  });
+
   it("PUT propagates a 409/400 from the service untouched (never swallowed)", async () => {
     const { controller, featureConfig } = make();
     const conflict = Object.assign(new Error("conflict"), { status: 409 });

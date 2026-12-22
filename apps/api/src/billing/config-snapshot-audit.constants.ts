@@ -29,14 +29,16 @@ export function heldAuditMeta(
     held: held.map((h) =>
       h.kind === "override"
         ? { kind: h.kind, featureKey: h.featureKey, overrideKind: h.overrideKind, reason: h.reason }
-        : {
-            kind: h.kind,
-            featureKey: h.featureKey,
-            from: h.from,
-            to: h.to,
-            reason: h.reason,
-            ...(h.count === undefined ? {} : { count: h.count }),
-          },
+        : h.kind === "invoice_switch"
+          ? { ...h }
+          : {
+              kind: h.kind,
+              featureKey: h.featureKey,
+              from: h.from,
+              to: h.to,
+              reason: h.reason,
+              ...(h.count === undefined ? {} : { count: h.count }),
+            },
     ),
   };
 }
