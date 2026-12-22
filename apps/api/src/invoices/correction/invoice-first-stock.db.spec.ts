@@ -340,7 +340,18 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
   /** The invoice's stored lines as the edit screen sends them back (with their ids), `change` applied per product. */
   async function linesOf(
     s: Seeded,
-    change: Record<string, { qty?: number; unitPrice?: number } | "REMOVE"> = {},
+    change: Record<
+      string,
+      | {
+          qty?: number;
+          unitPrice?: number;
+          boxes?: number;
+          pieces?: number;
+          notes?: string;
+          overrideReason?: string;
+        }
+      | "REMOVE"
+    > = {},
     invoiceId = s.invoice.id,
   ) {
     const rows = await h.prisma.invoiceItem.findMany({
@@ -357,6 +368,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
           description: r.description,
           qty: Number(r.qty),
           unitPrice: Number(r.unitPrice),
+          ...(r.notes ? { notes: r.notes } : {}), // as the edit page sends a line's note back
           ...(c && c !== "REMOVE" ? c : {}),
         };
       });
@@ -1275,6 +1287,188 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     ).rejects.toEqual(refused("NOT_ADMIN"));
     expect(await headerOf(s.invoice.id)).toEqual(BLANK);
   }, 90_000);
+
+  // --- W-2581: a line's own note and the reason for a price ride with the line -------------------------------------------
+
+  type LineChange = NonNullable<Parameters<typeof linesOf>[1]>[string];
+  /** Both rows of line A: the sale's line and its invoice line. */
+  const lineAOf = async (s: Seeded) => {
+    const line = await lineOf(s.lineA.id);
+    const row = (await invoiceOf(s.invoice.id)).items.find((i) => i.orderItemId === s.lineA.id)!;
+    return { line, row };
+  };
+  const notesOfA = async (s: Seeded) => {
+    const { line, row } = await lineAOf(s);
+    return { order: line.notes, invoice: row.notes };
+  };
+  const saveA = async (s: Seeded, change: LineChange, more: Record<string, unknown> = {}) =>
+    patch(s, {
+      items: await linesOf(s, { [s.pA.id]: change }),
+      ...more,
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+
+  it.each([true, false])(
+    "a line's own note alone (shipped %s): saved with the line, 0 stock rows, same total; cleared the same way",
+    async (shipped) => {
+      const s = await seed({ shipped, paid: 20 });
+      const money = await moneyOf(s.invoice.id);
+      const body = { items: await linesOf(s, { [s.pA.id]: { notes: "Blue ones" } }) };
+      expect((await preview(s, body)).saleEdit?.byAnswer.KEPT).toMatchObject({
+        wouldRefuse: null,
+        totalAfter: 50,
+        stock: [],
+      });
+      expect(await notesOfA(s)).toEqual({ order: null, invoice: null }); // the preview writes nothing
+      await saveA(s, { notes: "Blue ones" }); // before: 409 ORDER_LINKED
+      expect(await notesOfA(s)).toEqual({ order: "Blue ones", invoice: "Blue ones" });
+      await saveA(s, { notes: undefined }); // the edit page leaves an emptied note out
+      expect(await notesOfA(s)).toEqual({ order: null, invoice: null });
+      expect(await newRows(s)).toEqual([]);
+      expect(await moneyOf(s.invoice.id)).toEqual(money);
+      expect(await revisedRows(s)).toHaveLength(2);
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  it.each([
+    ["KEPT", []],
+    ["CAME_BACK", [2]],
+  ] as const)(
+    "a line's note beside its own cut, %s: both saved, the invoice's notes too",
+    async (answer, rows) => {
+      const s = await seed();
+      await saveA(
+        s,
+        { qty: 8, notes: "Two were broken" },
+        { notes: "Call first", shippedLines: [{ orderItemId: s.lineA.id, answer }] },
+      ); // before: 200 and the line's note was gone
+      expect(await notesOfA(s)).toEqual({ order: "Two were broken", invoice: "Two were broken" });
+      expect((await headerOf(s.invoice.id)).notes).toBe("Call first");
+      expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual(rows);
+      expect(await invoiceQtyOf(s, s.pA.id)).toBe(8);
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  it("a note on one line while another line is cut, and on a line added in the same save", async () => {
+    const s = await seed({ shipped: false, withB: true });
+    const items = await linesOf(s, { [s.pA.id]: { notes: "Blue ones" }, [s.pB.id]: { qty: 4 } });
+    await patch(s, {
+      items: [
+        ...items,
+        { productId: s.pC.id, description: "C", qty: 1, unitPrice: 5, notes: "New here" },
+      ],
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    expect(await notesOfA(s)).toEqual({ order: "Blue ones", invoice: "Blue ones" });
+    const added = (await invoiceOf(s.invoice.id)).items.find((i) => i.productId === s.pC.id);
+    expect(added?.notes).toBe("New here");
+    await expectParity(s);
+  }, 90_000);
+
+  it("a note only the invoice line holds (typed on an old draft) stays when another line is cut", async () => {
+    const s = await seed({ shipped: false, withB: true });
+    const { row } = await lineAOf(s);
+    await h.prisma.invoiceItem.update({ where: { id: row.id }, data: { notes: "From the draft" } });
+    await patch(s, {
+      items: await linesOf(s, { [s.pB.id]: { qty: 4 } }),
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    expect((await notesOfA(s)).invoice).toBe("From the draft");
+  }, 90_000);
+
+  it.each([
+    ["note", { notes: "Waived" }],
+    ["wording", { description: "Late charge" }],
+  ])(
+    "a changed %s on a line that is not on the sale (a fee) is refused in words, never dropped",
+    async (_what, change) => {
+      const s = await seed({ shipped: false });
+      const fee = await h.prisma.invoiceItem.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: s.invoice.id,
+          description: "Fee",
+          systemKind: "NSF_FEE",
+          qty: 1,
+          unitPrice: 0,
+          subtotal: 0,
+        },
+      });
+      const items = (await linesOf(s, { [s.pA.id]: { qty: 8 } })).map((it) =>
+        it.id === fee.id ? { ...it, ...change } : it,
+      );
+      const expectedUpdatedAt = await tokenOf(s.invoice.id);
+      for (const ask of [preview, patch])
+        // eslint-disable-next-line no-await-in-loop
+        await expect(ask(s, { items, expectedUpdatedAt })).rejects.toMatchObject({
+          status: 400,
+          message: "This line is not part of the sale and can't change here.",
+        });
+      await expectUntouched(s);
+    },
+    90_000,
+  );
+
+  it("a new price for a special-price customer: refused without a reason, saved with it, the reason and the user stored", async () => {
+    const s = await seed({ shipped: false });
+    await h.prisma.customer.update({
+      where: { id: s.order.customerId },
+      data: { pricingTier: 3 },
+    });
+    await h.prisma.product.update({ where: { id: s.pA.id }, data: { priceTier3: "4.00" } });
+    const REFUSED = /^A reason is required to change A .* it's this customer's special price/;
+    await expect(saveA(s, { unitPrice: 4.5 })).rejects.toMatchObject({
+      message: expect.stringMatching(REFUSED),
+    });
+    await expectUntouched(s);
+    await saveA(s, { unitPrice: 4.5, overrideReason: " Agreed by phone " }); // before: refused all the same
+    const { line, row } = await lineAOf(s);
+    for (const l of [line, row])
+      expect({ ...l, unitPrice: Number(l.unitPrice) }).toMatchObject({
+        unitPrice: 4.5,
+        overrideReason: "Agreed by phone",
+        overriddenBy: s.users.TENANT_ADMIN,
+      });
+    expect((await moneyOf(s.invoice.id)).total).toBe(45);
+    expect(await newRows(s)).toEqual([]);
+  }, 90_000);
+
+  it("a reason sent beside an unchanged price changes nothing about it (its author stays)", async () => {
+    const s = await seed({ shipped: false });
+    await saveA(s, { qty: 8, overrideReason: "Not a new price" });
+    expect((await lineAOf(s)).line).toMatchObject({ overrideReason: null, overriddenBy: null });
+  }, 90_000);
+
+  it.each([
+    ["with its box size", 5],
+    ["with no box size on the row", null],
+  ])(
+    "an old boxed line stored with 2 boxes and no pieces, %s, only the invoice's notes changed: 0 stock rows, same total",
+    async (_what, unitsPerBox) => {
+      const s = await seed();
+      await h.prisma.product.update({
+        where: { id: s.pA.id },
+        data: { unitsPerBox: 5, pricePerUnit: 25 },
+      });
+      const boxed = { boxes: 2, pieces: null, unitsPerBox, unitPrice: 25 }; // 2 boxes of 5 at $25 = the same $50
+      await h.prisma.orderItem.update({ where: { id: s.lineA.id }, data: boxed });
+      const { row } = await lineAOf(s);
+      await h.prisma.invoiceItem.update({ where: { id: row.id }, data: boxed });
+      const money = await moneyOf(s.invoice.id);
+      // the edit page posts a boxed line's split, a missing count of pieces as 0
+      await saveA(s, { boxes: 2, pieces: 0 }, { notes: "Leave at the back door" });
+      expect((await headerOf(s.invoice.id)).notes).toBe("Leave at the back door");
+      expect(await newRows(s)).toEqual([]);
+      expect(await moneyOf(s.invoice.id)).toEqual(money);
+      expect(await invoiceQtyOf(s, s.pA.id)).toBe(10);
+      await expectParity(s);
+    },
+    90_000,
+  );
 
   // --- filed month: characterise master's order-edit answer first --------------------------------------------------------
 
