@@ -223,3 +223,25 @@ it("StrictMode's second run keeps one wait", async () => {
   await wait(2_000);
   expect(post).toHaveBeenCalledTimes(1);
 });
+
+it("a 200 without a token (a proxy's page) is no answer: it waits, and nothing is stored", async () => {
+  post.mockResolvedValueOnce({ data: "<html>Bad gateway</html>" });
+  open();
+  await wait(0);
+  expect(shows()).toMatch(/^waiting/);
+  expect(localStorage.getItem(OP_KEYS.accessToken)).toBeNull();
+  expect(localStorage.getItem(OP_KEYS.refreshToken)).toBe("old");
+  post.mockResolvedValue(pair("u1", "r2"));
+  await wait(2_000);
+  expect(shows()).toBe("u1");
+});
+
+it("only the access token changed meanwhile: the late answer is still dropped", async () => {
+  const old = heldRefresh();
+  open();
+  localStorage.setItem(OP_KEYS.accessToken, access("new"));
+  await old.answer(pair("old-user", "old-r2"));
+  expect(shows()).toMatch(/^new/);
+  expect(localStorage.getItem(OP_KEYS.accessToken)).toBe(access("new"));
+  expect(localStorage.getItem(OP_KEYS.refreshToken)).toBe("old");
+});

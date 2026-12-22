@@ -7,7 +7,7 @@ import { getImpersonation, clearImpersonation } from "./impersonation";
 import { clearAllLiveCarts, liveCartKey } from "./counter-live-cart-keys";
 import { parkStoredLiveCarts } from "./counter-live-cart-park";
 import { clearAllInvoiceDrafts, resumeInvoiceDraftWrites } from "./invoice-draft-storage";
-import { serverDidNotJudge } from "./refresh-no-answer";
+import { requireToken, serverDidNotJudge } from "./refresh-no-answer";
 
 export { OP_PRESENCE_COOKIE, clearOpPresenceCookie } from "./presence-cookies";
 
@@ -160,11 +160,15 @@ export async function refreshTokens(): Promise<AuthResponse | null> {
     typeof window !== "undefined" ? localStorage.getItem(OP_KEYS.refreshToken) : null;
   if (!refreshToken) return null;
   // Signed in, signed out or renewed meanwhile (here or in another tab): this answer is about a session that is gone.
-  const replaced = () => localStorage.getItem(OP_KEYS.refreshToken) !== refreshToken;
+  const accessToken = localStorage.getItem(OP_KEYS.accessToken);
+  const replaced = () =>
+    localStorage.getItem(OP_KEYS.refreshToken) !== refreshToken ||
+    localStorage.getItem(OP_KEYS.accessToken) !== accessToken;
   try {
     const { data } = await apiClient.post<AuthResponse>("/auth/refresh", {
       refreshToken,
     });
+    requireToken(data);
     if (replaced()) return null;
     localStorage.setItem(OP_KEYS.accessToken, data.accessToken);
     localStorage.setItem(OP_KEYS.refreshToken, data.refreshToken);

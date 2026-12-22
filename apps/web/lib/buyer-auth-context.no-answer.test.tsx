@@ -144,3 +144,26 @@ it("unmount: no more requests", async () => {
   await wait(60_000);
   expect(post).toHaveBeenCalledTimes(1);
 });
+
+it("a 200 without a token (a proxy's page) is no answer: it waits, and nothing is stored", async () => {
+  post.mockResolvedValueOnce({ data: "<html>Bad gateway</html>" });
+  open();
+  await wait(0);
+  expect(shows()).toMatch(/^waiting/);
+  expect(localStorage.getItem(BUYER_KEYS.accessToken)).toBeNull();
+  expect(localStorage.getItem(BUYER_KEYS.refreshToken)).toBe("old");
+  post.mockResolvedValue(pair("b1", "r2"));
+  await wait(2_000);
+  expect(shows()).toBe("b1 ready 1");
+});
+
+it("only the access token changed meanwhile: the late answer is still dropped", async () => {
+  let answer!: (r: unknown) => void;
+  post.mockImplementationOnce(() => new Promise((yes) => (answer = yes)) as never);
+  open();
+  localStorage.setItem(BUYER_KEYS.accessToken, access("new"));
+  await act(async () => answer(pair("old-buyer", "old-r2")));
+  expect(shows()).toMatch(/^new/);
+  expect(localStorage.getItem(BUYER_KEYS.accessToken)).toBe(access("new"));
+  expect(localStorage.getItem(BUYER_KEYS.refreshToken)).toBe("old");
+});

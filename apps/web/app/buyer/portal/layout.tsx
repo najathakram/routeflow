@@ -174,7 +174,7 @@ export default function BuyerPortalLayout({ children }: { children: React.ReactN
     !pathname.includes("/cart") &&
     !/\/shop\/?$/.test(pathname);
   const { notifications, unreadCount, markAllRead, clearAll, sessionExpired } =
-    useBuyerNotifications(activeSeller?.tenant.id ?? null);
+    useBuyerNotifications(activeSeller?.tenant.id ?? null, isAuthenticated);
   const { data: expiring = [] } = useBuyerExpiringAuthorizations(!!activeSeller);
   const bellCount = unreadCount + expiring.length;
   const [sellersOpen, setSellersOpen] = React.useState(false);

@@ -7,6 +7,7 @@ import { z } from "zod";
 import { useRouter } from "next/navigation";
 import { PasswordInput, Button } from "@routeflow/ui/web";
 import { AuthShell, PasswordChecklist } from "@/components/auth";
+import { ConnectingNote } from "@/components/ConnectingNote";
 import { useAuth } from "@/lib/auth-context";
 import { changePassword } from "@/lib/auth";
 import { newPasswordSchema, passwordErrorMessage } from "@/lib/password-policy";
@@ -61,7 +62,13 @@ export default function ChangePasswordPage() {
     }
   };
 
-  if (isLoading || !isAuthenticated) return null;
+  if (isLoading)
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-surface-raised">
+        <ConnectingNote />
+      </div>
+    );
+  if (!isAuthenticated) return null;
 
   return (
     <AuthShell

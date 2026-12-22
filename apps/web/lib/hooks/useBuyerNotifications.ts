@@ -69,8 +69,9 @@ function saveToStorage(key: string | null, notifications: BuyerNotification[]) {
  * @param sellerTenantId the active seller's `tenant.id` (the portal layout passes its
  *   `activeSeller`); omitted, the stored active seller is read. Switching seller reloads that
  *   seller's own list.
+ * @param live false while the session is still being checked: no socket on a token that may be over (W-2741).
  */
-export function useBuyerNotifications(sellerTenantId?: string | null) {
+export function useBuyerNotifications(sellerTenantId?: string | null, live = true) {
   // #2167: the socket's token expired and could not be refreshed, so live updates have stopped.
   const [sessionExpired, setSessionExpired] = React.useState(false);
   const qc = useQueryClient();
@@ -126,6 +127,7 @@ export function useBuyerNotifications(sellerTenantId?: string | null) {
   // Connect to WebSocket using the buyer's access token (A5: canonical
   // accessor — the legacy literal is unset for password logins).
   React.useEffect(() => {
+    if (!live) return;
     if (typeof window === "undefined") return;
     if (!getBuyerAccessToken()) return;
 
@@ -241,7 +243,7 @@ export function useBuyerNotifications(sellerTenantId?: string | null) {
       // connectSocket returns any live socket as-is). Mirrors useRealtimeUpdates' cleanup.
       disconnectSocket();
     };
-  }, [push, qc]);
+  }, [push, qc, live]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 
