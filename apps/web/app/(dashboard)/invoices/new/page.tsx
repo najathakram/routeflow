@@ -148,6 +148,7 @@ import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
 import { useDefaultDeposit } from "./use-default-deposit";
+import { useSellAgain } from "./use-sell-again";
 import { checkDraftReferences } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
 import {
@@ -1593,6 +1594,13 @@ export default function NewInvoicePage() {
     pickBasis("newSale", PRODUCTS_ON_FEE_COPY);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the flag alone triggers the move
   }, [productsOnFee]);
+
+  // W-2605: ?customerId=&orderId= (Sell again, and the customer page's New invoice link).
+  useSellAgain({
+    ...{ basis, setBasis, customer, setCustomer, items, setItems, tierFor, toast },
+    blocked: pricingGate.blockPick,
+    add: addProductFromCatalog,
+  });
 
   // Pick the basis first so every invoice (except the explicit exception) is tied to an order.
   if (basis === null)
