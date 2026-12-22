@@ -1561,6 +1561,12 @@ export default function EditInvoicePage() {
                   Wording, line discount and tax can&apos;t be changed from the invoice.
                 </ReadOnlyWhy>
               )}
+              {!orderLines && items.some((it) => it.productId) && (
+                <ReadOnlyWhy>
+                  Typing in a product line only searches. For your own wording, add a line without a
+                  product.
+                </ReadOnlyWhy>
+              )}
               {mirror && !mirrorEdit && (
                 <p className="text-sm text-navy/80">
                   The items can&apos;t be changed here before delivery. Change them on the order.{" "}
@@ -1620,7 +1626,7 @@ export default function EditInvoicePage() {
                         onChange={(description, productId, unitPrice, upb, scanQty, picked) => {
                           // Re-picking the SAME product keeps the row's own pack (never the live one); a real swap is a
                           // NEW line (SA-186): no stored id, and the picker's pack.
-                          const swapped = productId !== item.productId;
+                          const swapped = (productId ?? null) !== (item.productId ?? null);
                           // W-1870: only a fresh pick may start at the last price; a saved line's price is never replaced.
                           const begin =
                             swapped && picked
@@ -1661,8 +1667,8 @@ export default function EditInvoicePage() {
                               : item.unitsPerBox,
                             // A scanned distinct UNIT / BOX code sets the qty (one piece / a case).
                             ...(swapped && scanQty !== undefined ? { qty: scanQty } : {}),
-                            // W-2583: on a sent sale, picking a boxed product means 1 box, not 1 piece.
-                            ...(orderLines && swapped && scanQty === undefined && upb && upb > 1
+                            // W-2583/W-2562: picking a boxed product means 1 box, not 1 piece.
+                            ...(swapped && scanQty === undefined && upb && upb > 1
                               ? { qty: oneBox(upb) }
                               : {}),
                           });

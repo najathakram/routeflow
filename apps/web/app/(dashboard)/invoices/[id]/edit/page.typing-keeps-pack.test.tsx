@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { act, renderWithProviders, screen } from "@/test-utils/render";
+import { act, cleanup, renderWithProviders, screen } from "@/test-utils/render";
 import EditInvoicePage from "./page";
 
 /**
@@ -38,6 +38,7 @@ jest.mock("@/lib/api/products", () => ({
       data: [
         { id: "p-cola", name: "Acme Cola", pricePerUnit: 24, unitsPerBox: 12 },
         { id: "p-lime", name: "Acme Lime", pricePerUnit: 30, unitsPerBox: 24 },
+        { id: "p-ten", name: "Acme Ten", pricePerUnit: 24, unitsPerBox: 10 },
       ],
     },
   }),
@@ -61,7 +62,8 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
 jest.mock("@/components/BarcodeScannerButton", () => ({
   BarcodeScannerButton: (p: { onScan: (code: string) => void }) => {
     mockOnScan = p.onScan;
-    return null;
+    const Real = jest.requireActual("@/components/BarcodeScannerButton").BarcodeScannerButton;
+    return <Real {...p} />;
   },
 }));
 
@@ -191,6 +193,44 @@ describe("W-2680 typing in a product line's box", () => {
     expect(line).not.toHaveProperty("id");
   });
 
+  it("a boxed pick on an added line is 1 box, and picking it again keeps the count", async () => {
+    const user = open();
+    await user.click(screen.getByRole("button", { name: /add line item/i }));
+    const pick = async () => {
+      const added = screen.getAllByPlaceholderText(/search for a product|description \/ product/i);
+      await user.type(added.at(-1)!, "x");
+      await user.click(await screen.findByRole("button", { name: /^acme ten/i }));
+    };
+    await pick();
+    expect(total()).toBe("$264.00"); // the 240.00 line plus 1 box at 24.00
+    const boxes = screen.getAllByLabelText("Boxes").at(-1)!;
+    await user.clear(boxes);
+    await user.type(boxes, "3");
+    await pick();
+    expect((await save(user))[1]).toMatchObject({
+      productId: "p-ten",
+      qty: 30,
+      boxes: 3,
+      pieces: 0,
+    });
+  });
+
+  const HINT = /typing in a product line only searches/i;
+
+  it("says so under the items on a draft with a product line, not on a sent sale", () => {
+    open();
+    expect(screen.getByText(HINT)).toBeInTheDocument();
+    cleanup();
+    mockInvoice = invoice({
+      status: "SENT",
+      orderId: "o1",
+      issuedEditOn: true,
+      editAction: "EDIT",
+    });
+    open();
+    expect(screen.queryByText(HINT)).toBeNull();
+  });
+
   const create = async (user: ReturnType<typeof userEvent.setup>) => {
     await user.type(box(), "zz");
     await user.click(await screen.findByRole("button", { name: /create new product/i }));
@@ -222,6 +262,15 @@ describe("W-2680 typing in a product line's box", () => {
     expect((await save(user))[0]).toMatchObject(kept);
   });
 
+  it("a USB scanner's unknown code typed into the box keeps the line", async () => {
+    const user = open();
+    await user.type(box(), "000000000000{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Close new product" }));
+    expect(box()).toHaveValue("Acme Cola");
+    expect(total()).toBe("$240.00");
+    expect((await save(user))[0]).toMatchObject(kept);
+  });
+
   it.each([
     ["a new empty line", 1],
     ["a stored line with no product", 0],
@@ -234,6 +283,14 @@ describe("W-2680 typing in a product line's box", () => {
     await user.type(input, "Delivery");
     await user.tab();
     expect(input).toHaveValue("Delivery");
-    expect((await save(user))[index]).toMatchObject({ description: "Delivery" });
+    // A stored line has 10 boxes: typing its wording must not turn them into 120 units.
+    if (index === 0) {
+      expect(total()).toBe("$240.00");
+      expect(screen.queryByText(HINT)).toBeNull();
+    }
+    expect((await save(user))[index]).toMatchObject({
+      description: "Delivery",
+      ...(index === 0 ? { id: "li-1", qty: 120, boxes: 10, pieces: 0 } : {}),
+    });
   });
 });
