@@ -22,6 +22,7 @@ import { roundMoney } from "@routeflow/pricing";
 import { creditDriftTol, piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { roundQty } from "../common/invoiced-sales";
 import { isSaleEdit } from "./invoice-led";
+import { issueSaleOffered } from "../orders/invoice-issue-offer";
 // discount-source: exempt (its invoice is findOne's read, which selects order.createdAt and estimate.createdAt; a manual invoice only)
 
 /**
@@ -649,6 +650,7 @@ export async function invoiceStaffDetailFields(
     ...send,
     issuedEditOn,
     voidSaleOffered: await voidSaleOffered,
+    issueSaleOffered: await issueSaleOffered({ prisma, featureConfig }, actor, inv),
     editAction: d.action,
     editBlocked: d.blocked,
     restampRate: rate?.restampRate ?? null,

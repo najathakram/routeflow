@@ -125,7 +125,7 @@ import {
   ORDER_HAS_NO_LIVE_DELIVERED_LINE,
 } from "./delivered-line-lock";
 import { confirmedEditReverts, deliveredLineEdit } from "./delivered-line-correction";
-import { lockEditedOrder, editGuards } from "./replace-after-delivery";
+import { lockEditedOrder, editGuards, assertStatusUnchanged } from "./replace-after-delivery";
 import { assertBuyerEditInput } from "./buyer-edit-input";
 import { CANCELLABLE_FROM, assertOrderStatusTransition } from "./order-status-transitions";
 import { appendStatusNoteInTx, buildStatusUpdateData, claimData } from "./order-status-claim";
@@ -2173,9 +2173,8 @@ export class OrdersService implements OnApplicationBootstrap {
       : [];
     const settlePromos = buyerPromos.length ? buyerPromos : bogoPromos; // row 355 settle list
 
-    // WP3: resolved on its own pooled connection BEFORE the tx opens, like the
-    // reference reads above — the credit guard runs inside the transaction and
-    // must not issue a non-transactional query from in there.
+    // WP3: resolved on its own pooled connection BEFORE the tx opens, like the reference reads above: the
+    // credit guard runs inside the transaction and must not issue a non-transactional query from in there.
     const creditMode = await this.resolveCreditMode();
 
     // WS9: resolved ONCE, before the tx opens (so before any FOR UPDATE); only the boolean enters
@@ -2216,6 +2215,7 @@ export class OrdersService implements OnApplicationBootstrap {
           lockCreditInTx(tx, "order.edit", creditMode, order),
         ); // advisory FIRST (SA-1506 M5: + the returns lock for the lock class; W-1963 C3: then customer-credit)
         const priorOrderTotal = await lockEditedOrder(tx, orderId, this.prisma.getTenantId()); // Order row (+ invoices: walk-in); SA-944 recheck; SA-956 total
+        await assertStatusUnchanged(tx, orderId, order.status); // W-2627: promoted or cancelled meanwhile
         await assertCreditKeyCurrent(tx, orderId, order.customerId); // C3: a customer move since the read is a retryable conflict
         await assertRevisionCurrent(tx, orderId, dto.expectedRevisionNumber); // row 372: stale -> 409, nothing written
         let lineIdentity: "stable" | "recreated" = "stable"; // B1050: deleteMany + re-create flips it
