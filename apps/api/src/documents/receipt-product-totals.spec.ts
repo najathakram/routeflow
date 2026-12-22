@@ -1,3 +1,4 @@
+import { Logger } from "@nestjs/common";
 import { buildCounterReceipt, receiptModelFromOrder } from "../../../web/lib/counter-receipt";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { readReceiptProductTotals, receiptProductTotals } from "./receipt-product-totals";
@@ -119,10 +120,14 @@ describe("receipt: Total by product (W-2719)", () => {
       expect(prisma.order.findFirst).not.toHaveBeenCalled();
     });
 
-    it("never fails a finished sale", async () => {
+    it("never fails a finished sale, and says why the list is missing", async () => {
+      const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
       const prisma = db('["receipt"]');
       prisma.order.findFirst.mockRejectedValue(new Error("down"));
       await expect(readReceiptProductTotals(prisma, "o")).resolves.toEqual({});
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toContain("down");
+      warn.mockRestore();
     });
   });
 });

@@ -152,9 +152,15 @@ export class PackingSlipService {
         })) as PackingSlipSeller | null)
       : null;
 
-    const productTotals =
-      !!this.systemConfig &&
-      (await readInvoiceLayout(this.systemConfig)).productTotalsPlaces.includes("packingSlip");
+    // W-2719: the list is an extra; a failed settings read leaves it off and the slip still prints
+    let productTotals = false;
+    try {
+      productTotals =
+        !!this.systemConfig &&
+        (await readInvoiceLayout(this.systemConfig)).productTotalsPlaces.includes("packingSlip");
+    } catch (err) {
+      this.logger.warn(`Packing slip prints without "Total by product": ${String(err)}`);
+    }
     const pages = buildSlipPages(include, cfg ?? {}, { productTotals });
     let pdf: Buffer;
     try {

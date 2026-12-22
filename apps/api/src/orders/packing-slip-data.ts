@@ -12,6 +12,7 @@ import { LIVE_BACKORDER_ORDER_STATUSES } from "./backorder-marker";
 import {
   LINE_NAME_PRODUCT_SELECT,
   displayLineDescription,
+  lineDisplayName,
   type LooseLineProduct,
 } from "../invoices/invoice-line-name";
 import { invoiceLinesInOrder } from "../invoices/invoice-line-position";
@@ -239,7 +240,7 @@ export function packLinesFor(
   return o.items
     .filter((i) => i.status !== "CANCELLED")
     .map((i) => ({
-      name: displayLineDescription(i.name, i.product) ?? i.product?.name ?? "Item",
+      name: lineDisplayName(i) ?? "Item",
       sku: i.product?.unitSku ?? i.product?.sku ?? null,
       qtyText: invoiceLineQtyText({
         qty: num(i.qty),

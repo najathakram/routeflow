@@ -54,15 +54,19 @@ describe("paperProductTotals (W-2719)", () => {
   });
 
   it("claims no total when the pack size was not read", () => {
-    const line = (id: string) => {
-      const l = flavor(id, id);
-      return { ...l, product: { ...l.product, unitsPerBox: undefined }, qty: 3 };
+    const rows = (unitsPerBox: number | null | undefined) => {
+      const line = (id: string, over: object) => {
+        const l = flavor(id, id);
+        return { ...l, product: { ...l.product, unitsPerBox }, ...over };
+      };
+      return paperProductTotals([
+        line("a", { qty: 20, boxes: 2, pieces: 0, unitsPerBox: undefined }),
+        line("b", { qty: 3, boxes: null, pieces: null, unitsPerBox: undefined }),
+      ])[0];
     };
-    // no split and no pack size: the unit words, never a claimed piece total
-    expect(paperProductTotals([line("a"), line("b")])[0]).toMatchObject({
-      headline: "6 pcs",
-      detail: null,
-    });
+    // unread is not "no pack size": only a pack size that was read as none may add up the pieces
+    expect(rows(undefined)).toMatchObject({ headline: "2 boxes · 3 pcs", detail: null });
+    expect(rows(null).headline).toBe("23 pcs");
   });
 
   it("reads the pack size for an invoice, without changing what a sent copy hashes", () => {

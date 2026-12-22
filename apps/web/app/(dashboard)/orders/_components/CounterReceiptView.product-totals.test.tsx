@@ -35,7 +35,22 @@ describe("CounterReceiptView: Total by product (W-2719)", () => {
     const block = screen.getByTestId("receipt-product-totals");
     expect(block).not.toHaveClass("print:hidden");
     expect(within(block).getByRole("heading", { name: "Total by product" })).toBeInTheDocument();
-    expect(block).toHaveTextContent("Acme Pod25 pcs2 boxes · 5 pcs");
+    expect(block).toHaveTextContent("Acme Pod25 pcs2 boxes · 5 pcs", { normalizeWhitespace: true });
+  });
+
+  it("lets a long list of units wrap between units, so the name keeps its width", () => {
+    const headline = "2 boxes · 12 display cases · 12.5 kg · 5 pcs";
+    render(
+      <CounterReceiptView
+        model={model([{ key: "f", name: "Acme Pod", lines: 4, headline, detail: null }])}
+      />,
+    );
+    const units = within(screen.getByTestId("receipt-product-totals")).getByText(/display/);
+    expect(units).toHaveClass("max-w-[65%]");
+    expect(units).not.toHaveClass("whitespace-nowrap");
+    expect(units.textContent).toBe(
+      "2\u00a0boxes · 12\u00a0display\u00a0cases · 12.5\u00a0kg · 5\u00a0pcs",
+    );
   });
 
   it("prints nothing extra when the server sent none", () => {

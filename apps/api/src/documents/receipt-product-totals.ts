@@ -1,8 +1,11 @@
+import { Logger } from "@nestjs/common";
 import type { FamilyRow } from "@routeflow/pricing";
 import { LINE_NAME_PRODUCT_SELECT } from "../invoices/invoice-line-name";
 import { PRODUCT_TOTALS_PLACES_KEY, parseInvoiceLayout } from "../invoices/invoice-layout";
 import { paperProductTotals, type PaperLine } from "../invoices/paper-product-totals";
 import { ORDER_LINE_ORDER_BY } from "../orders/line-position";
+
+const logger = new Logger("ReceiptProductTotals");
 
 /** The product facts a receipt line reads: its names (both tenant ids ride for the guard) and what the count needs. */
 export const RECEIPT_PRODUCT_SELECT = {
@@ -55,7 +58,8 @@ export async function readReceiptProductTotals(
     });
     const rows = receiptProductTotals(order?.lineItems ?? []);
     return rows.length ? { productTotals: rows } : {};
-  } catch {
+  } catch (err) {
+    logger.warn(`Receipt of order ${orderId} prints without "Total by product": ${String(err)}`);
     return {};
   }
 }

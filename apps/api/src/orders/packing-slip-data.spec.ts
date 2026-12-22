@@ -459,6 +459,25 @@ describe("W-2719 Total by product on a slip", () => {
     expect(page.productTotals?.map((r) => r.name)).toEqual(["Grape"]);
   });
 
+  it("names an order slip's lines with their family, so they match the rows", () => {
+    const typed = {
+      name: "Loose candy",
+      productId: null,
+      product: null,
+      qty: 1,
+      status: "PENDING",
+    };
+    const foreign = line("c", "Mint", 1, { product: flavor("c", "Mint", "t2") });
+    const nameless = { name: null, productId: null, product: null, qty: 1, status: "PENDING" };
+    const o = order({ items: [line("a", "Grape", 1), foreign, typed, nameless] } as never);
+    expect(packLinesFor({ kind: "order", order: o }).map((l) => l.name)).toEqual([
+      "Acme Pod - Grape",
+      "Mint",
+      "Loose candy",
+      "Item",
+    ]);
+  });
+
   it("reads what the count needs, and no money column", () => {
     for (const select of [PACKING_SLIP_LINE_SELECT, PACKING_SLIP_INVOICE_LINE_SELECT]) {
       expect(select).toMatchObject({

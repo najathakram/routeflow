@@ -15,7 +15,7 @@ export type ProductTotalsLine = Omit<CountableLine, "product"> & {
 };
 
 /** A part never breaks ("25 pcs"); a long list of units may wrap between parts. */
-const wrapBetween = (text: string) =>
+export const wrapBetween = (text: string) =>
   text
     .split(" · ")
     .map((part) => part.replace(/ /g, "\u00a0"))

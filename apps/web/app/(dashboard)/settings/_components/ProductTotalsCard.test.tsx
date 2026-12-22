@@ -42,7 +42,9 @@ describe("ProductTotalsCard (W-2719)", () => {
     mockSettings = { productTotalsPlaces: ["counter"] };
     renderWithProviders(<ProductTotalsCard />);
     const printed = screen.getByRole("group", { name: "Printed" });
-    expect(printed).toHaveAccessibleDescription("Your customers see these.");
+    expect(printed).toHaveAccessibleDescription(
+      "Your customers see these. Older invoices show it too when opened, printed or sent again.",
+    );
     expect(
       within(printed)
         .getAllByRole("checkbox")

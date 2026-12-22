@@ -1,6 +1,7 @@
 import React from "react";
 import { Text, View, StyleSheet } from "@react-pdf/renderer";
 import type { FamilyRow } from "@routeflow/pricing";
+import { wrapBetween } from "./paper-product-totals";
 
 /**
  * W-2719: "Total by product" on the invoice PDF and the packing slip; the rows come from
@@ -12,9 +13,9 @@ const styles = StyleSheet.create({
   heading: { fontSize: 9, fontFamily: "Helvetica-Bold", marginBottom: 3 },
   row: { flexDirection: "row", paddingVertical: 2 },
   name: { flex: 1, fontSize: 9, paddingRight: 8 },
-  count: { flexShrink: 0, alignItems: "flex-end" },
-  headline: { fontSize: 9 },
-  detail: { fontSize: 7, color: "#666" },
+  count: { maxWidth: "65%", flexShrink: 0, alignItems: "flex-end" },
+  headline: { fontSize: 9, textAlign: "right" },
+  detail: { fontSize: 7, color: "#666", textAlign: "right" },
 });
 
 export function PdfProductTotals({ rows }: { rows?: ReadonlyArray<FamilyRow> }) {
@@ -23,8 +24,8 @@ export function PdfProductTotals({ rows }: { rows?: ReadonlyArray<FamilyRow> }) 
     <View key={row.key} style={styles.row} wrap={false}>
       <Text style={styles.name}>{row.name}</Text>
       <View style={styles.count}>
-        <Text style={styles.headline}>{row.headline}</Text>
-        {row.detail ? <Text style={styles.detail}>{row.detail}</Text> : null}
+        <Text style={styles.headline}>{wrapBetween(row.headline)}</Text>
+        {row.detail ? <Text style={styles.detail}>{wrapBetween(row.detail)}</Text> : null}
       </View>
     </View>
   );

@@ -31,3 +31,10 @@ export function paperProductTotals(lines: ReadonlyArray<PaperLine>): FamilyRow[]
     });
   });
 }
+
+/** A part never breaks ("25 pcs"); a long list of units may wrap between parts (the screen's rule). */
+export const wrapBetween = (text: string): string =>
+  text
+    .split(" · ")
+    .map((part) => part.replace(/ /g, "\u00a0"))
+    .join(" · ");

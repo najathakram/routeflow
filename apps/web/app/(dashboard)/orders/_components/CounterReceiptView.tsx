@@ -10,6 +10,7 @@ import {
 import { describeReturnReason } from "@/lib/reason-copy";
 import { returnedItemQtyText } from "@/lib/return-line-qty";
 import { ReadOnlyHint, WriteLink } from "@/lib/read-only-gate";
+import { wrapBetween } from "@/components/ProductTotals";
 
 /**
  * The ONE printable receipt view: the live receipt and the Today's-sales reprint both render through it, so a reprint can
@@ -155,11 +156,11 @@ export function CounterReceiptView({
             {m.productTotals.map((row) => (
               <li key={row.key} className="flex justify-between gap-2 py-0.5">
                 <span className="min-w-0 break-words">{row.name}</span>
-                <span className="shrink-0 whitespace-nowrap text-right tabular-nums">
-                  {row.headline}
+                <span className="max-w-[65%] shrink-0 text-right tabular-nums">
+                  {wrapBetween(row.headline)}
                   {row.detail ? (
                     <span className="block text-xs text-navy/60 print:text-black">
-                      {row.detail}
+                      {wrapBetween(row.detail)}
                     </span>
                   ) : null}
                 </span>
