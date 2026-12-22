@@ -343,7 +343,7 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
  */
 /** W-2635: the server's words for a total below what was credited; the sum is also a field for the client's copy. */
 export const belowCreditedMessage = (total: number) =>
-  `This invoice can't go below the $${total.toFixed(2)} already credited on it.`;
+  `This invoice can't go below the $${roundMoney(total).toFixed(2)} already credited on it.`;
 const DRAFT_CREDIT_MESSAGE =
   "A credit memo or return already covers this draft invoice, so its total can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.";
 
