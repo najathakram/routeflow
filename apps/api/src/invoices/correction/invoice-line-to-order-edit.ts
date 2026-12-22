@@ -27,7 +27,7 @@ import { headerOnlyPart } from "../invoice-send-state";
 import { sentPieces, uncarriedFigures } from "../order-carriable";
 import { assertMirrorTokens, billsWholeOrder, mirrorDoorOpen } from "./mirror-door";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
-import { assertNoWrittenOffSibling, isEditableSaleGroup, siblingTokens } from "./sibling-group";
+import { isEditableSaleGroup, siblingTokens } from "./sibling-group";
 import {
   SaleEditDryRun,
   type SaleEditDryRunFigures,
@@ -311,7 +311,8 @@ interface SaleEditReads {
 /**
  * The translator's checks and reads, shared by the save and the preview (one body: the preview is a dry run of the save).
  * `null`: not a sale correction (no order, switch off, a draft the mirror door doesn't take): today's answer.
- * `preview` skips only the token checks (the preview is advisory; the save re-judges the token under the invoice lock).
+ * `preview` skips the token checks (the preview is advisory; the save re-judges the token under the invoice lock), except
+ * when a sent line id is gone.
  */
 async function readSaleEdit(
   deps: SaleEditDeps,
@@ -352,10 +353,12 @@ async function readSaleEdit(
   const stored: StoredRow[] = dto.items
     ? await db.invoiceItem.findMany({ where: { invoiceId: inv.id } })
     : [];
+  // W-2583: a save since the screen opened re-creates the lines it changes, so on an old token a gone id is stale.
+  if (preview && dto.items?.some((it) => it.id && !stored.some((r) => r.id === it.id)))
+    assertInvoiceCurrent(inv, dto.expectedUpdatedAt);
   if (!dto.items || sameLines(stored, dto.items)) return { header, lineEdit: null, mirror };
   const live = await liveInvoicesOfSale(db, orderId);
   if (!isEditableSaleGroup(live)) throw saleHasSiblings(orderId); // IF-1S PR 8: only one sibling group is one sale
-  assertNoWrittenOffSibling(live); // plan-w1504: a written-off sibling closes the whole sale
   // The restatement bills the whole sale: an invoice that bills only part of it cannot be its editor (the mirror door asked).
   if (!mirror && !(await billsWholeOrder(db, orderId)))
     throw invoiceEditRefusal({

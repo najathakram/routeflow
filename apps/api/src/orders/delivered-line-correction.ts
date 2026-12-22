@@ -48,7 +48,6 @@ import { backToPending, restateMirrorInTx } from "../invoices/correction/mirror-
 import { saleHasSiblings } from "../invoices/correction/sale-invoice-links";
 import {
   assertEachSiblingKeepsALine,
-  assertNoWrittenOffSibling,
   isEditableSaleGroup,
 } from "../invoices/correction/sibling-group";
 import {
@@ -395,7 +394,6 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if (live.length === 0 && i.sale) await saleRevisionOf(i.sale, [], tenantId).assertCurrent(tx);
       if (live.length === 0) return ended(tx); // nothing bills these pieces: nothing to restate
       if (i.sale && !isEditableSaleGroup(live)) throw saleHasSiblings(i.order.id); // PR 3 / PR 8: re-judged under the lock
-      if (i.sale) assertNoWrittenOffSibling(live); // PR 8 (plan-w1504): re-judged under the lock
       const mirror = !!i.sale?.mirror; // W-2592: `restateMirrorInTx` judges a draft by the lines it will bill
       if (i.sale && !mirror) await assertEachSiblingKeepsALine(tx, i.order.id, live); // PR 8: no sibling restated empty
       if (led && !mirror) await assertInvoiceKeepsALine(tx, i.order.id, "billed"); // a "kept" take-off of every line is the void

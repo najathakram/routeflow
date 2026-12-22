@@ -354,7 +354,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     expect(await screen.findByText("100.00 → 75.00")).toBeInTheDocument();
     expect(post).toHaveBeenCalledWith("/invoices/inv-1/edit-preview", { items: [] });
   });
-  it("answers are kept on a second review of the same cut, not after the invoice moved", async () => {
+  it("answers are kept on a second review, also after the invoice moved", async () => {
     const queryClient = new QueryClient();
     const view = (expectedUpdatedAt = "t1") =>
       renderWithProviders(
@@ -374,7 +374,28 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     expect(radio(0, NOT_BACK)).toBeChecked();
     again.unmount();
     view("t2");
-    expect(radio(0, BACK)).toBeChecked();
+    expect(radio(0, NOT_BACK)).toBeChecked();
+  });
+  it("W-2583: a kept line holds its answer and only a newly asked line gets the default", async () => {
+    const queryClient = new QueryClient();
+    const view = (se: ReturnType<typeof saleEdit>) =>
+      renderWithProviders(
+        <IssuedEditReview
+          preview={salePreview(se)}
+          body={BODY}
+          saving={false}
+          onSave={jest.fn()}
+          onBack={jest.fn()}
+        />,
+        { queryClient },
+      );
+    post.mockReturnValue(new Promise(() => {}));
+    const first = view(saleEdit());
+    await userEvent.setup().click(radio(0, NOT_BACK));
+    first.unmount();
+    view(twoCuts());
+    expect(radio(0, NOT_BACK)).toBeChecked();
+    expect(radio(1, BACK)).toBeChecked();
   });
   it("never says the invoice changes through its order", () => {
     saleShow(salePreview(saleEdit({}, { route: "through_order", retryable: false })));
@@ -627,6 +648,44 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
     await act(async () => settle[1].ok());
     expect(screen.queryByText("We couldn't check this just now.")).toBeNull();
     expect(screen.getByRole("button", { name: "Give credit memo" })).toBeInTheDocument();
+  });
+  it("W-2583: after the form closes the status line says it is checking, and holds focus", async () => {
+    renderWithProviders(
+      <IssuedEditReview
+        preview={salePreview(saleEdit({}, { route: "through_order", ...held("WHOLE_PAYMENT") }))}
+        body={BODY}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        creditMemo={MEMO}
+        onRerunPreview={() => new Promise<void>(() => undefined)}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Give credit memo" }));
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Checking what changes…");
+    await act(async () => new Promise((done) => setTimeout(done, 20)));
+    expect(status).toHaveFocus();
+  });
+  it("W-2583: an earlier memo still says why this change is refused", () => {
+    renderWithProviders(
+      <IssuedEditReview
+        preview={salePreview(
+          saleEdit({}, { route: "through_order", totalAfter: null, ...held("WHOLE_PAYMENT") }),
+          { creditedBefore: 40 },
+        )}
+        body={BODY}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        creditMemo={MEMO}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Earlier credit memos from this invoice");
+    expect(screen.getByRole("alert")).toHaveTextContent("more than one payment can cover");
   });
   it("week one: a cut bigger than any payment offers the credit memo and names the cost", async () => {
     hold({ wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy: "WHOLE_PAYMENT" });
