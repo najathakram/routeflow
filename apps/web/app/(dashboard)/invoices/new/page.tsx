@@ -20,7 +20,6 @@ import {
   useRevertInvoiceToDraft,
   type CreateInvoiceItem,
 } from "@/lib/api/invoices";
-import { saleUndoAction } from "./sale-undo";
 import { lineRowGrid } from "./row-grid";
 import { useQtySignNote } from "./qty-sign-note";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
@@ -91,7 +90,7 @@ import {
   type SellLevel,
 } from "@routeflow/pricing";
 import { invoiceFooterTotals, newDocumentDiscountBase } from "@/lib/discount-tax-base";
-import { adjustmentWire, buildSaleDto } from "@/lib/sale-dto";
+import { adjustmentWire } from "@/lib/sale-dto";
 import { saleLinesOf } from "@/lib/sale-lines";
 import { useAuth } from "@/lib/auth-context";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
@@ -114,7 +113,6 @@ import {
   mergeIntoPackLine,
   mergeResolvedInvoiceLines,
   hasPackSnapshot,
-  saleUnitPriceField,
   toUnitLine,
   unitPayload,
   unitProductIds,
@@ -122,7 +120,6 @@ import {
   unitViews,
   updateViews,
   withTypedPrice,
-  type InvoiceUnitFields,
 } from "./invoice-line-unit-adapter";
 import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
@@ -155,41 +152,18 @@ import {
   draftNoticeCopy,
   draftSummary,
 } from "./InvoiceDraftBanner";
+import {
+  SALE_BLOCKED_COPY,
+  saleLineIssue,
+  soldLinesOf,
+  useSaleSubmit,
+  type LineItemState,
+} from "./_components/use-sale-submit";
 
 // ─── Line item row ────────────────────────────────────────────────────────────
 
-interface LineItemState extends InvoiceUnitFields {
-  discount: number;
-  taxable: boolean;
-  category?: string; // product category — for the per-category margin floor
-}
-
 /** Visible per-field label of the stacked (below md) line card; the table header carries them from md up. */
 const MOBILE_FIELD_LABEL = "mb-1 block text-xs font-medium text-navy/70 md:hidden";
-
-/**
- * W-1870 V1: why a New sale line cannot be sold, or null. THE one predicate: a line the sale sends, the footer counts and
- * Create allows is a line with no issue; a blank untouched row is ignored. A sale never drops a line silently.
- */
-const QTY_MISSING_COPY = "Enter a quantity of 1 or more, or remove this line.";
-const QTY_WHOLE_COPY = "Enter a whole number of 1 or more.";
-const PICK_PRODUCT_COPY = "Pick a product from the list, or remove this line.";
-const SALE_BLOCKED_COPY = "Fix the marked line to create the sale.";
-const saleLineIssue = (it: {
-  productId?: string;
-  description?: string;
-  unitPrice: number | string;
-  qty: number | string;
-}): string | null => {
-  if (!it.productId) {
-    return (it.description ?? "").trim() !== "" || Number(it.unitPrice) > 0
-      ? PICK_PRODUCT_COPY
-      : null;
-  }
-  const q = Number(it.qty);
-  if (!(q > 0)) return QTY_MISSING_COPY;
-  return Number.isInteger(q) ? null : QTY_WHOLE_COPY;
-};
 
 function createEmptyItem(): LineItemState {
   return {
@@ -862,6 +836,34 @@ export default function NewInvoicePage() {
     if (days !== null && d) setDueDate(addDaysIso(d, days));
   }
 
+  const { saleBodyOf, handleSubmitSale, postSale } = useSaleSubmit({
+    items,
+    customer,
+    saleLocked,
+    priceBlocked,
+    issueDate,
+    dueDate,
+    dueDateEditedRef,
+    saleToday,
+    terms,
+    termsWire,
+    notesWire,
+    adjustment,
+    deliveredNow,
+    deliveredOn,
+    setErrors,
+    setSaleUnknown,
+    lastSaleRef,
+    saleKey,
+    createSale,
+    rw,
+    draft,
+    revertToDraft,
+    toast,
+    router,
+    unitRefusal,
+  });
+
   // ── Calculations ────────────────────────────────────────────────────────────
 
   // The builder's "Adjustment" is signed: negative is an invoice discount, positive a surcharge
@@ -1444,131 +1446,6 @@ export default function NewInvoicePage() {
         variant: "error",
       });
     }
-  }
-
-  /** The lines a New sale sells: real products with a quantity (an order needs products). */
-  function soldLinesOf(lines: LineItemState[]): LineItemState[] {
-    return lines.filter((it) => it.productId && !saleLineIssue(it));
-  }
-
-  /** The ONE New sale request body: handleSubmitSale posts it and the footer prices it (W-1755). */
-  function saleBodyOf(lines: LineItemState[], send: boolean) {
-    // Only a genuinely backdated sale carries orderDate: on a deliveredNow sale the
-    // server uses it as deliveredAt, so an untouched date must stay unsent to keep
-    // deliveredAt at the full current timestamp rather than midnight UTC.
-    const backdatedTo = issueDate && issueDate !== saleToday ? issueDate : undefined;
-    return buildSaleDto({
-      customerId: customer?.id ?? "",
-      items: soldLinesOf(lines).map((it) => ({
-        productId: it.productId as string,
-        qty: Number(it.qty),
-        // A unit line omits unitPrice unless the operator moved it off the picked unit's price (the server
-        // prices it from the ladder; a typed price off it is a one-time DISCOUNTED / MANUAL price).
-        ...saleUnitPriceField(it),
-        ...unitPayload(it),
-        ...(saleLineMovedOffSpecial(it) && it.overrideReason?.trim()
-          ? { overrideReason: it.overrideReason.trim() }
-          : {}),
-        // Defense in depth (#1176 review): boxedUnitsPerBox() already keeps unitsPerBox out of
-        // item state for upb<=1, but a read site should never trust a single write-side guard.
-        ...((it.unitsPerBox ?? 0) > 1 ? { boxes: it.boxes ?? 0, pieces: it.pieces ?? 0 } : {}),
-      })),
-      adjustment,
-      deliveredNow,
-      deliveredOn: deliveredOn || undefined,
-      notes: notesWire(),
-      orderDate: backdatedTo,
-      dueDate: (terms || dueDateEditedRef.current) && dueDate ? dueDate : undefined,
-      terms: termsWire(),
-      paymentTermsLabel: terms || undefined,
-      send,
-    });
-  }
-
-  /**
-   * "New sale" submit — creates an order AND its invoice (POST /orders/sell) so the
-   * invoice is always tied to an order. deliveredNow=true issues it immediately (van sale);
-   * otherwise a PENDING order + DRAFT invoice is created (sent now only when `send`).
-   */
-  function handleSubmitSale(send: boolean, lines: LineItemState[] = items) {
-    if (saleLocked || priceBlocked || lines.some((it) => saleLineIssue(it))) return;
-    const saleLines = soldLinesOf(lines);
-    // #2696(c) SA-558e: never send what the server refuses — a special price needs its reason.
-    const needsReason = saleLines.find(saleLineNeedsReason);
-    if (needsReason) {
-      toast({ title: reasonRequiredMessage(needsReason.description), variant: "error" });
-      return;
-    }
-
-    const errs: Record<string, string> = {};
-    if (!customer) errs.customer = "Please select a customer.";
-    if (saleLines.length === 0)
-      errs.items =
-        "Add at least one product. (For a fee or charge with no products, go back and choose “Other charge”.)";
-    if (Object.keys(errs).length > 0) {
-      setErrors(errs);
-      toast({ title: errs.customer ?? errs.items, variant: "error" });
-      return;
-    }
-
-    const saleDto = saleBodyOf(lines, send);
-    lastSaleRef.current = { saleDto, saleLines, send };
-    postSale(saleDto, saleLines, send);
-  }
-
-  /**
-   * Posts the sale under its Idempotency-Key (row 485). The same cart retried sends the SAME key, so the
-   * server resumes the stored sale. An UNKNOWN outcome (a 5xx, a dropped connection, an error that names a
-   * committed order or invoice) locks the cart behind SaleUnknownPanel; a success or a definitive refusal
-   * unlocks it.
-   */
-  function postSale(
-    saleDto: CreateSaleDto & { paymentTermsLabel?: string },
-    saleLines: LineItemState[],
-    send: boolean,
-  ) {
-    // Row 510: a resubmit after the restriction warning carries the ack, so it is a new payload (a new key).
-    const body = rw.attach(saleDto) as CreateSaleDto & { paymentTermsLabel?: string };
-    // Try again after an unknown outcome must resend exactly what was sent (the ack included), under the held key.
-    if (lastSaleRef.current) lastSaleRef.current = { ...lastSaleRef.current, saleDto: body };
-    const idempotencyKey = saleKey.keyFor(JSON.stringify(body));
-    createSale.mutate(
-      { ...body, idempotencyKey },
-      {
-        onSuccess: (inv) => {
-          saleKey.settle({ ok: true });
-          setSaleUnknown(null);
-          draft.clear(); // the sale exists now (ROW 447)
-          toast({
-            title: deliveredNow ? "Sale recorded" : send ? "Invoice sent" : "Invoice saved",
-            variant: "success",
-            ...saleUndoAction(inv, body, revertToDraft.mutateAsync, toast, router.push),
-          });
-          router.push(`/invoices/${inv.id}`);
-        },
-        onError: (err: unknown) => {
-          saleKey.settle({ ok: false, error: err });
-          const unknown = saleKey.unknown();
-          setSaleUnknown(unknown);
-          if (unknown) {
-            // SA ruling (train S2): the outcome is unknown, so the sale may be committed. Drop the local draft:
-            // the in-memory locked cart keeps "Try again" with the held key, while a restore on a fresh page
-            // would mint a new key and could duplicate a committed sale.
-            draft.clear();
-            return; // locked: the panel offers Try again / Open / Start a new sale
-          }
-          if (rw.handle(err, () => postSale(saleDto, saleLines, send))) return; // row 510
-          toast({
-            title: "Could not create the sale",
-            description:
-              priceRightsRefusalCopy(err) ??
-              unitRefusal(err, saleLines) ??
-              "Please check your inputs and try again.",
-            variant: "error",
-          });
-        },
-      },
-    );
   }
 
   function handleSubmit(sendNow: boolean, lines: LineItemState[] = items, live = currentDraftId) {
