@@ -355,7 +355,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.BILL_POSTED_USE_VOID]:
     "A received or paid bill can't be deleted. Void it if it is still open; a void bill is kept for the record.",
   [API_ERROR_CODES.ORDER_HAS_PAYMENT_CREDIT]:
-    "A payment on this order became customer credit, so the order can't be deleted. Keep it cancelled instead.",
+    "A payment on this order became customer credit, so the order can't be deleted. Open the order and keep it cancelled instead.",
   INVOICE_HAS_UNSPENT_CREDIT:
     "This invoice has unspent credit. Release or use it first, then try again.",
   // SA-1050 A-1 (draft copy, finished in the apple-write pass): the delete door's refusal of a written-off history.

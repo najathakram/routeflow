@@ -243,7 +243,7 @@ export function VoidSaleDialog({
         ) : null}
         {otherCredit ? <p>Credit used on this sale goes back to the customer.</p> : null}
         {ownMemos.length > 0 ? (
-          <p>Unused credit from this invoice's credit memo is cancelled with it.</p>
+          <p>Unused credit from this invoice&apos;s credit memo is cancelled with it.</p>
         ) : null}
         {invoice.items?.some((i) => isNsfLine(i)) ? (
           <p>This also cancels the returned-check fee.</p>
