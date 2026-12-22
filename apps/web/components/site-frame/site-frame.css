@@ -166,6 +166,23 @@
    12-21 restyle (owner: marketing site only). site.css loads after this file, so each selector is one
    step stronger than the rule it answers; the bare-element ones stay weaker than a utility class.
    site-frame.test.tsx pins every website rule that reaches these pages: when one changes, answer it here. */
+/* The site's blue, tighter corners and card shadow (owner, 2026-12-22) stop here: these are the values the app's pages had. */
+.rf-frame--app {
+  --rf-btn: var(--rf-ink);
+  --rf-btn-press: var(--rf-ink-press);
+  --rf-link: var(--rf-copper-dark);
+  --rf-accent: var(--rf-text);
+  --rf-ring: 0 0 0 1px var(--rf-line);
+  --rf-r-card: 24px;
+  --rf-r-inner: 18px;
+  --rf-r-tile: 12px;
+  --rf-r-btn: 999px;
+}
+@media (max-width: 899.98px) {
+  .rf-frame--app {
+    --rf-r-card: 20px;
+  }
+}
 .rf-frame--app .brand {
   font-weight: 650;
 }
