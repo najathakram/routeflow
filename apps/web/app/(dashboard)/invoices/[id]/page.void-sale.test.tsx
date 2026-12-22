@@ -13,6 +13,7 @@ let mockOffered: boolean | undefined = true;
 let mockDenied: string[] = [];
 let mockInvoiceFirst = false;
 let mockOrderStatus = "CONFIRMED";
+let mockPaid = "0.00";
 jest.mock("@/lib/invoice-first-business", () => ({
   useInvoiceFirstBusiness: () => mockInvoiceFirst,
   useInvoiceLedSwitch: () => mockInvoiceFirst,
@@ -63,7 +64,7 @@ jest.mock("@/lib/api/invoices", () => {
         invoiceNumber: "INV-0014",
         status: mockStatus,
         total: "107.00",
-        paidAmount: "0.00",
+        paidAmount: mockPaid,
         balanceDue: mockStatus === "PAID" ? "0.00" : "107.00",
         issueDate: "2026-09-01T00:00:00.000Z",
         customerId: "c1",
@@ -108,6 +109,7 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
     mockDenied = [];
     mockInvoiceFirst = false;
     mockOrderStatus = "CONFIRMED";
+    mockPaid = "0.00";
     seedSession("OPERATOR");
   });
   afterEach(() => seedSession(null));
@@ -153,6 +155,18 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
       expect(screen.queryByText("Void invoice") !== null).toBe(offered);
     },
   );
+
+  it("W-2588: a paid sale the server offers has Void sale, what the Change customer notice points at", async () => {
+    mockStatus = "PAID";
+    mockPaid = "107.00";
+    mockInvoiceFirst = true;
+    mockOrderStatus = "DELIVERED";
+    renderWithProviders(<InvoiceDetailPage />);
+    await openMenu();
+    expect(await screen.findByText("Void sale")).toBeInTheDocument();
+    expect(screen.queryByText("Reopen invoice")).not.toBeInTheDocument();
+    expect(screen.queryByText("Void invoice")).not.toBeInTheDocument();
+  });
 
   it("is disabled while the workspace is read-only", async () => {
     mockReadOnly = true;

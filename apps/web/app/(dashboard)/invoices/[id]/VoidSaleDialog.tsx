@@ -12,6 +12,7 @@ import {
   isPostDeliveryOrderStatus,
   staffMay,
   type ShippedLineAnswerValue,
+  type VoidSaleTakeBackResult,
 } from "@routeflow/types";
 import { invalidateInvoiceMoney, useVoidSale, type Invoice } from "@/lib/api/invoices";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
@@ -84,7 +85,7 @@ export function VoidSaleDialog({
     setError("");
     const text = reason.trim();
     try {
-      const saved: Invoice & { takeBackCredit?: number } = await voidSale.mutateAsync({
+      const saved: Invoice & VoidSaleTakeBackResult = await voidSale.mutateAsync({
         id: invoice.id,
         ...(text ? { reason: text } : {}),
         ...(takeBack ? { takeBack: true, expectedUpdatedAt: invoice.updatedAt } : {}),
