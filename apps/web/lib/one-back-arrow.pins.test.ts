@@ -46,6 +46,24 @@ describe("one back arrow (W-2538)", () => {
     expect(leftArrows("<NextLink href={LIST}>\n  &larr; Rules\n</NextLink>")).toBe(1);
     expect(leftArrows("<button>\n  ← Back\n</button>")).toBe(1);
     expect(leftArrows('<Link href="/x"><ChevronLeft /> X</Link>')).toBe(1);
+    const lucide = (names: string) => `import { ${names} } from "lucide-react";\n`;
+    expect(leftArrows(lucide("ArrowLeft as Back") + "<Back />")).toBe(1);
+    expect(
+      leftArrows(lucide("ArrowLeftIcon, LucideArrowLeft") + "<ArrowLeftIcon /><LucideArrowLeft />"),
+    ).toBe(2);
+    expect(
+      leftArrows(
+        lucide("MoveLeft, CircleArrowLeft, ArrowLeftCircle as Up") +
+          "<MoveLeft /><CircleArrowLeft /><Up />",
+      ),
+    ).toBe(3);
+    expect(
+      leftArrows(
+        lucide("ChevronLeft as Prev") +
+          '<Button onClick={() => router.push("/x")}><Prev /></Button>',
+      ),
+    ).toBe(1);
+    expect(leftArrows("<Button onClick={() => setPage(1)}><ChevronLeft /></Button>")).toBe(0);
     expect(leftArrows("// ← old\n<button onClick={prev}><ChevronLeft /></button>")).toBe(0);
   });
 

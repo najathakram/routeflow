@@ -1,7 +1,9 @@
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent } from "@testing-library/react";
+import { Package } from "lucide-react";
 import { leavingHref } from "@/app/(dashboard)/orders/[id]/edit-leave-guard";
 import { resetEntryTracking, useTrackEntry } from "@/lib/entry-from";
 import { HeaderBack } from "./HeaderBack";
+import type { NavLeaf } from "./nav-config";
 import { usePageParent, type PageParent } from "@/lib/page-parent";
 
 let mockPathname = "/dashboard";
@@ -10,6 +12,12 @@ jest.mock("next/navigation", () => ({
   usePathname: () => mockPathname,
   useRouter: () => ({ back: mockBack }),
 }));
+
+/** The person's menu entries the full operator menu does not carry. */
+const LEAVES: NavLeaf[] = [
+  { kind: "leaf", label: "My Routes", href: "/routes/my-runs", icon: Package },
+  { kind: "leaf", label: "Product insights", href: "/insights", icon: Package },
+];
 
 function at(pathname: string) {
   mockPathname = pathname;
@@ -30,6 +38,9 @@ describe("header back control (W-2538)", () => {
     ["/insights/products/p-1", "Product", "/products/p-1"],
     ["/finance/payments/pay-1", "Payments", "/finance/payments"],
     ["/settings/activity", "Settings", "/settings"],
+    ["/sales-agents/a-1", "Sales agents", "/sales-agents"],
+    ["/finance/commissions/s-1", "Commissions", "/finance/commissions"],
+    ["/credit-notes/cn-1", "Credit memos", "/credit-notes"],
     ["/settings/restrictions/rules/r-1", "Portal limits & rules", "/settings/restrictions/rules"],
   ])("%s shows %s linking to %s", (pathname, label, href) => {
     at(pathname);
@@ -54,6 +65,24 @@ describe("header back control (W-2538)", () => {
     at("/invoices");
     expect(screen.queryByRole("link")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("a page may give only the address: the menu names it", () => {
+    mockPathname = "/settings";
+    function Page() {
+      usePageParent({ href: "/settings" });
+      return null;
+    }
+    render(
+      <>
+        <HeaderBack leaves={[]} />
+        <Page />
+      </>,
+    );
+    expect(screen.getByRole("link", { name: "Back to Settings" })).toHaveAttribute(
+      "href",
+      "/settings",
+    );
   });
 
   it("a page can name its own parent, and it is dropped when the page leaves", () => {
@@ -81,24 +110,39 @@ describe("header back control (W-2538)", () => {
 describe("header back control and history (W-2538)", () => {
   function Shell() {
     useTrackEntry(mockPathname);
-    return <HeaderBack leaves={[]} />;
+    return <HeaderBack leaves={LEAVES} />;
   }
   /** Client navigations in order: each one is a new history entry under the same mounted shell. */
   function visit(...paths: string[]) {
     let shell: ReturnType<typeof render> | null = null;
     for (const path of paths) {
-      mockPathname = path;
-      window.history.pushState({}, "", path);
-      if (shell) shell.rerender(<Shell />);
-      else shell = render(<Shell />);
+      mockPathname = path.split("?")[0]!;
+      if (shell) {
+        window.history.pushState({}, "", path);
+        shell.rerender(<Shell />);
+      } else {
+        window.history.replaceState(null, "", path);
+        shell = render(<Shell />);
+      }
     }
     return shell!;
   }
-  /** Browser Back or Forward onto an entry that carries what was stamped on it. */
-  function popTo(shell: ReturnType<typeof render>, path: string, from: string) {
-    mockPathname = path;
-    window.history.replaceState({ __rfFrom: from }, "", path);
-    fireEvent.popState(window);
+  /** A `router.replace`: the entry behind stays where it was, and Next drops custom state. */
+  function replaceWith(shell: ReturnType<typeof render>, path: string) {
+    mockPathname = path.split("?")[0]!;
+    window.history.replaceState({}, "", path);
+    shell.rerender(<Shell />);
+  }
+  /** The browser's Back button. */
+  async function browserBack(shell: ReturnType<typeof render>) {
+    await act(async () => {
+      const popped = new Promise((done) =>
+        window.addEventListener("popstate", done, { once: true }),
+      );
+      window.history.go(-1);
+      await popped;
+    });
+    mockPathname = window.location.pathname;
     shell.rerender(<Shell />);
   }
   const link = () => screen.getByRole("link", { name: "Back to Invoices" });
@@ -154,17 +198,75 @@ describe("header back control and history (W-2538)", () => {
     expectFollowsHref();
   });
 
-  it("browser Back onto the page from the list does not count as coming from it", () => {
+  it("browser Back onto the page from the list does not count as coming from it", async () => {
     const shell = visit("/customers/c-1", "/invoices/inv-1", "/invoices");
     // the entry behind the detail page is the customer, although the last page seen was the list
-    popTo(shell, "/invoices/inv-1", "/customers/c-1");
+    await browserBack(shell);
     expectFollowsHref();
   });
 
-  it("list, detail, edit, then browser Back still knows the list is behind the detail", () => {
+  it("list, detail, edit, then browser Back still knows the list is behind the detail", async () => {
     const shell = visit("/invoices", "/invoices/inv-1", "/invoices/inv-1/edit");
-    popTo(shell, "/invoices/inv-1", "/invoices");
+    await browserBack(shell);
     fireEvent.click(link());
     expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("list, detail, Back, another row: still a push, so still back to the list", async () => {
+    const shell = visit("/invoices", "/invoices/inv-1");
+    await browserBack(shell);
+    mockPathname = "/invoices/inv-2";
+    window.history.pushState({}, "", mockPathname);
+    shell.rerender(<Shell />);
+    fireEvent.click(link());
+    expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("a list that replaces itself into a detail page is not behind it", () => {
+    const shell = visit("/customers/c-1", "/invoices");
+    replaceWith(shell, "/invoices/inv-1");
+    expectFollowsHref();
+  });
+
+  it("a replace that stays on the page (a tab, a filter) keeps the list behind", () => {
+    const shell = visit("/invoices", "/invoices/inv-1");
+    replaceWith(shell, "/invoices/inv-1?tab=payments");
+    fireEvent.click(link());
+    expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("a push to the same page with a new search has that page behind it, not the list", () => {
+    visit("/customers", "/customers/c-1", "/customers/c-1?tab=addresses");
+    const up = screen.getByRole("link", { name: "Back to Customers" });
+    expect(up).toHaveAttribute("href", "/customers");
+    expect(fireEvent.click(up)).toBe(true);
+    expect(mockBack).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["/dispatch", "/routes/r-1", "Dispatch"],
+    ["/dispatch", "/routes/r-1/dispatch", "Dispatch"],
+    ["/routes/my-runs", "/routes/r-1", "My Routes"],
+    ["/insights", "/insights/products/p-1", "Product insights"],
+    ["/inventory/stock-counts", "/products/p-1", "Stock counts"],
+  ])("from %s, %s names it (%s) and goes back to it", (from, to, label) => {
+    visit(from, to);
+    const up = screen.getByRole("link", { name: `Back to ${label}` });
+    expect(up).toHaveAttribute("href", from);
+    fireEvent.click(up);
+    expect(mockBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("a detail page behind has no menu name: the parent link stays", () => {
+    visit("/customers/c-1", "/invoices/inv-1");
+    expectFollowsHref();
+  });
+
+  it("the name follows the push that lands after the render, as Next does it", async () => {
+    const shell = visit("/dispatch");
+    mockPathname = "/routes/r-1";
+    shell.rerender(<Shell />);
+    await act(async () => window.history.pushState({}, "", mockPathname));
+    expect(screen.getByRole("link", { name: "Back to Dispatch" })).toBeInTheDocument();
   });
 });
