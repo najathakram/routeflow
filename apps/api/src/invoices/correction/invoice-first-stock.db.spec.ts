@@ -1695,6 +1695,15 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       coded(409, "ORDER_EDIT_BELOW_CREDIT", { invoiceItemId: invLineA.id, by: "lowered" }),
     );
     expect(await everyRow(s)).toEqual(before);
+    // W-2582: the preview hands the screen the same refusal, with the line's name and its memo.
+    const out = await previewOf(s, { items: await linesOf(s, { [s.pA.id]: { qty: 8 } }) });
+    const floor = {
+      by: "lowered",
+      productName: expect.any(String),
+      creditNoteId: expect.any(String),
+    };
+    expect(out.saleEdit?.byAnswer.KEPT).toMatchObject(floor);
+    expect(out.creditedBefore).toBe(10);
   }, 90_000);
 
   it("REG-B1626: an amount-only cut of the credited line is 409, 0 rows", async () => {

@@ -94,6 +94,7 @@ const MEMO = {
 const show = (p: any, creditMemo: any = MEMO) =>
   renderWithProviders(
     <IssuedEditReview
+      body={{ id: "inv-1", items: [] }}
       preview={p}
       saving={false}
       onSave={jest.fn()}
@@ -441,6 +442,7 @@ describe("W-1884 r2: a refusal re-runs the preview, so the screen cap is the ser
     const [p, setP] = React.useState(preview({ excess: 20, creditedBefore: 0 }));
     return (
       <IssuedEditReview
+        body={{ id: "inv-1", items: [] }}
         preview={p}
         saving={false}
         onSave={jest.fn()}
@@ -492,6 +494,7 @@ describe("W-1722 fix round 2: the prompt survives Back and Review", () => {
     const [on, setOn] = React.useState(true);
     return on ? (
       <IssuedEditReview
+        body={{ id: "inv-1", items: [] }}
         preview={p}
         saving={false}
         onSave={jest.fn()}

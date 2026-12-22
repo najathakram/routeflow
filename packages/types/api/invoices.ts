@@ -273,6 +273,10 @@ export interface SaleEditAnswerPreview {
   heldBy?: ExcessHold;
   /** W-2581: the save's own reason beside its code (an `InvoiceEditBlockReason` on `INVOICE_EDIT_REFUSED`). */
   reason?: string;
+  /** W-2582: `ORDER_EDIT_BELOW_CREDIT`'s fields; `creditNoteId` is null when only a return took from the line. */
+  by?: string;
+  productName?: string;
+  creditNoteId?: string | null;
   retryable: boolean;
   statusAfter: string | null;
   totalAfter: number | null;
