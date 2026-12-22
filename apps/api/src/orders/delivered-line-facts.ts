@@ -2,6 +2,7 @@ import { Logger, ServiceUnavailableException } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { txConflictState } from "../common/tx-retry";
 import { evidenceOrigin, isEvidenceRow, writtenOnRoute } from "../invoices/delivered-basis-by-line";
 import { isInvoiceLed, readInvoiceLedStrict } from "../invoices/invoice-led";
 import { mayEditIssuedInvoice } from "../invoices/issued-edit-permission";
@@ -110,15 +111,25 @@ const ledLog = new Logger("InvoiceLedRead");
  * the database; a read that fails refuses the save instead of leaving the invoice behind the order.
  */
 export async function readInvoiceLed(
-  deps: DeliveredModeInput["deps"],
+  deps: Pick<DeliveredModeInput["deps"], "featureConfig">,
   prisma: Parameters<typeof readInvoiceLedStrict>[0],
   tenantId: string | null | undefined,
 ): Promise<boolean> {
   if (!deps.featureConfig || !tenantId) return false;
   if (await isInvoiceLed(deps.featureConfig, tenantId)) return true;
+  return confirmInvoiceLed(prisma, tenantId);
+}
+
+/** The database's answer alone; a failed read is 503 "try again" (W-2620: the plain void's own read). */
+export async function confirmInvoiceLed(
+  prisma: Parameters<typeof readInvoiceLedStrict>[0],
+  tenantId: string,
+): Promise<boolean> {
   try {
     return await readInvoiceLedStrict(prisma, tenantId);
   } catch (err) {
+    // A Serializable write conflict is the caller's retry, not an unreadable switch.
+    if (txConflictState(err)) throw err;
     ledLog.error(`invoice switch unreadable, save refused: ${String(err)}`);
     throw new ServiceUnavailableException({
       code: API_ERROR_CODES.INVOICE_SWITCH_UNREADABLE,

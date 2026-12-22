@@ -759,7 +759,12 @@ export function useVoidSale() {
           .then((r) => r.data),
       );
     },
-    onSuccess: (_, v) => invalidateInvoiceMoney(qc, v.id),
+    onSuccess: (_, v) => {
+      invalidateInvoiceMoney(qc, v.id);
+      // the take-back and the wallet release change the customer's credit
+      qc.invalidateQueries({ queryKey: ["customers"] });
+      qc.invalidateQueries({ queryKey: ["credit-notes"] });
+    },
   });
 }
 
