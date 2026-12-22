@@ -48,6 +48,10 @@ export const ORDER_OVERPAY_GENERIC_COPY = orderOverpayCopy({
   excess: null,
 });
 
+/** W-2635: the server's sum, for a total that would fall below what was already credited. */
+export const creditedTotalCopy = (total: number) =>
+  `This invoice can't go below the ${fmt(total)} already credited on it.`;
+
 /** B1595: `409 ORDER_EDIT_BELOW_CREDIT` (a cut below what a credit memo or return took): fixed copy and where to go. */
 type BelowCredit = { copy: string; href: string | null };
 export function parseOrderEditBelowCredit(err: unknown): BelowCredit | null {
@@ -56,6 +60,8 @@ export function parseOrderEditBelowCredit(err: unknown): BelowCredit | null {
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : null);
   const [cn, inv] = [str(d.creditNoteId), str(d.invoiceId)];
   const href = cn ? `/credit-notes/${cn}` : inv ? `/invoices/${inv}` : null;
+  const total = num(d.creditedTotal);
+  if (total !== null) return { href, copy: creditedTotalCopy(total) };
   if (d.uncited === true) return { href, copy: ORDER_BELOW_CREDIT_UNCITED_COPY };
   const c = (d.credited ?? {}) as Record<string, unknown>;
   const [qty, amount] = [num(c.qty), num(c.amount)];

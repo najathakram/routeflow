@@ -392,7 +392,8 @@ export class UpdateFromOrderService {
         invoice.id,
         invoice.items.map((it: any) => it.id),
       );
-      if (creditRefusalOf(credit, { money: true, lowersTotal: true }, true)) return "CITED";
+      if (creditRefusalOf(credit, { money: true, lowersTotal: true }, true))
+        return "CREDITED_TOTAL";
     }
     await tx.invoiceItem.deleteMany({ where: { invoiceId: invoice.id, id: { in: del } } });
     await stampOrderItemLinks(tx, invoice.id, links);

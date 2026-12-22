@@ -5,6 +5,7 @@ import {
   invoiceEditHint,
   invoiceEditRefusalCopy,
   invoiceLockedCopy,
+  reviewRefusal,
 } from "./invoice-edit-refusal-copy";
 
 describe("invoice edit refusal copy (IF-2.13)", () => {
@@ -14,6 +15,15 @@ describe("invoice edit refusal copy (IF-2.13)", () => {
     }
     expect(Object.keys(INVOICE_EDIT_REFUSAL_COPY).sort()).toEqual(
       [...INVOICE_EDIT_BLOCK_REASONS].sort(),
+    );
+  });
+  it("W-2635: the credited sum and the draft have their own sentence, neither names a button", () => {
+    const sum = "This invoice can't go below the $90.00 already credited on it.";
+    expect(invoiceEditRefusalCopy("CREDIT", { creditedTotal: 90 })).toBe(sum);
+    expect(reviewRefusal("CREDIT", { creditedTotal: 90 }).sentence).toBe(sum);
+    expect(reviewRefusal("ORDER_EDIT_BELOW_CREDIT", { creditedTotal: 90 }).sentence).toBe(sum);
+    expect(invoiceEditRefusalCopy("CREDIT", { draft: true })).toBe(
+      "A credit memo or return already covers this draft invoice, so its total can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.",
     );
   });
   it("an unknown reason gets the safe sentence", () => {

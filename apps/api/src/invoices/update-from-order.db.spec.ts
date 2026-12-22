@@ -796,13 +796,18 @@ describeDb("Update from order (B1659 PR-C1)", () => {
       },
     });
     const before = await snapshot(s);
+    const LOWERS_WORDS =
+      "This update would lower an invoice that already has a credit memo. Void the credit memo first, or leave the invoice as it is.";
     // Red: no refusal, newInvoiceTotal 50.00 (the order's fee was removed).
     const p = await preview(s);
-    expect(p).toMatchObject({ refusal: { reason: "CITED" }, newInvoiceTotal: null });
+    expect(p).toMatchObject({
+      refusal: { reason: "CREDITED_TOTAL", message: LOWERS_WORDS },
+      newInvoiceTotal: null,
+    });
     const err = await applyAll(s, {}, { expectedNewTotal: 50, expectedOrderTotal: 50 }).catch(
       (e: any) => e.getResponse(),
     );
-    expect(err).toMatchObject({ code: "UPDATE_FROM_ORDER_NOT_ALLOWED", reason: "CITED" });
+    expect(err).toMatchObject({ code: "UPDATE_FROM_ORDER_NOT_ALLOWED", reason: "CREDITED_TOTAL" });
     expect(await snapshot(s)).toEqual(before);
     // a higher order fee raises the invoice: it applies
     await prisma.order.update({ where: { id: s.orderId }, data: { shippingFee: 8, total: 58 } });
@@ -810,6 +815,29 @@ describeDb("Update from order (B1659 PR-C1)", () => {
     expect(n((await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoiceId } })).total)).toBe(
       58,
     );
+  });
+
+  it("REG-W2635: a memo naming a line keeps the older sentence, a raise included", async () => {
+    const s = await seed("named", [[10, 5, true, true]], { fee: false });
+    const item = await prisma.invoiceItem.findFirstOrThrow({ where: { invoiceId: s.invoiceId } });
+    await prisma.creditNote.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        invoiceId: s.invoiceId,
+        creditNoteNumber: `CN-W2635N-${RUN}-${seq}`,
+        amount: 5,
+        status: "ISSUED",
+        items: { create: [{ tenantId: s.tenantId, invoiceItemId: item.id, qty: 1, amount: 5 }] },
+      },
+    });
+    await prisma.order.update({ where: { id: s.orderId }, data: { shippingFee: 8, total: 58 } });
+
+    expect((await preview(s)).refusal).toMatchObject({
+      reason: "CITED",
+      message:
+        "A credit memo or a return names a line on this invoice, so it can't be updated from the order. Use a credit memo for the change.",
+    });
   });
 
   it("C1-11: a DELIVERED order with evidence for 6 of 10 bills 6", async () => {

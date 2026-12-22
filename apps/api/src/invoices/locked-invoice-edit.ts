@@ -388,7 +388,7 @@ async function assertDraftKeepsCredit(
     { admin: true, status: InvoiceStatus.DRAFT, orderId: locked.invoice.orderId, ...credit },
     { money: true, lineChanges: cuts, lowersTotal, newTotal },
   );
-  if (blocked) throw invoiceEditRefusal(blocked);
+  if (blocked) throw invoiceEditRefusal({ ...blocked, draft: true });
 }
 
 export { lineChangesOf }; // moved to issued-edit-verdict.ts (W-1757); the save's own callers keep this path

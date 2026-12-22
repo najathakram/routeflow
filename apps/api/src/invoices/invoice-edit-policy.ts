@@ -101,6 +101,8 @@ export interface InvoiceEditChange {
   >;
   /** W-2601: the save writes a lower total than the invoice holds (a discount or fee change lowers no line). */
   lowersTotal?: boolean;
+  /** W-2635: the projected total is lower, whatever caused it; only the credited-total floor reads it. */
+  totalFalls?: boolean;
 }
 
 export interface InvoiceEditInputs {
@@ -163,10 +165,12 @@ const refuse = (
   reason: InvoiceEditBlockReason,
   i: Pick<InvoiceEditInputs, "orderId" | "orderNumber">,
   withOrder = false,
+  extra: Pick<InvoiceEditBlocked, "creditedTotal"> = {},
 ): InvoiceEditDecision => ({
   action: null,
   blocked: {
     reason,
+    ...extra,
     ...(withOrder && i.orderId ? { orderId: i.orderId, orderNumber: i.orderNumber ?? null } : {}),
   },
 });
@@ -177,7 +181,8 @@ export function invoiceEditDecision(
 ): InvoiceEditDecision {
   if (i.status === InvoiceStatus.DRAFT) {
     // B1536: a draft save's `lineChanges` are its cuts only (`cutsOf`); the detail read (none) is EDIT as before
-    if (creditRefusalOf(i, change, true)) return refuse("CREDIT", i);
+    const hit = creditRefusalOf(i, change, true);
+    if (hit) return refuse("CREDIT", i, false, creditedOf(hit));
     return { action: i.orderId && i.pendingMirror ? "EDIT_ORDER" : "EDIT", blocked: null };
   }
   if (i.status === InvoiceStatus.VOID) return refuse("VOID", i);
@@ -220,7 +225,8 @@ export function invoiceEditDecision(
     // B1593 R2: a sale's credit is the engine's floor (edit-overpay-judge.ts assertNoCutBelowCredit, under the lock)
     // W-2579: the invoice door is staff only
     const credit = on ? creditRefusalOf(i, change, true) : i.creditAgainst;
-    if (!sale && credit) return refuse("CREDIT", i);
+    if (!sale && credit)
+      return refuse("CREDIT", i, false, credit === true ? {} : creditedOf(credit));
     // B1593: a sale's unit line is the translator's (assertCarriable) and the unit-aware order engine's
     if (!sale && i.hasUnitLine) return refuse("UNIT_LINE", i);
     // B1593: the restatement rebuilds a sale from its lines; a line it cannot place is ORDER_INVOICES_NEED_REVIEW
@@ -230,6 +236,9 @@ export function invoiceEditDecision(
   return { action: "EDIT", blocked: null };
 }
 
+const creditedOf = (hit: NonNullable<ReturnType<typeof creditRefusalOf>>) =>
+  "belowCredited" in hit ? { creditedTotal: hit.belowCredited } : {};
+
 const PAID_STATUSES: readonly string[] = [InvoiceStatus.PARTIAL, InvoiceStatus.PAID];
 
 /**
@@ -237,8 +246,8 @@ const PAID_STATUSES: readonly string[] = [InvoiceStatus.PARTIAL, InvoiceStatus.P
  * (`cutsOf`). A cited line refuses when its product or unit changes; on a STAFF edit it may not go down at all
  * (W-2579: the same units would come off twice); on a driver's or buyer's when its new quantity is below credited plus
  * returned, or its new subtotal below the money credited. A memo citing no line refuses any save that lowers
- * something (W-2601). A lower total (`lowersTotal` with `newTotal`) may not fall below the money credited on the invoice's
- * lines (W-2635). Other lines, raises and notes pass. B1595: says which line, and why.
+ * something (W-2601). A lower total (`lowersTotal` or `totalFalls`, with `newTotal`) may not fall below the money
+ * credited on the invoice's lines (W-2635). Other lines, raises and notes pass. B1595: says which line, and why.
  */
 /** A credited quantity is Decimal(10,3); this is the credit headroom's own quantity allowance (line-credit-headroom.ts EPS). */
 const QTY_EPS = 0.001;
@@ -250,15 +259,11 @@ export function creditRefusalOf(
 ):
   | { lineId: string; by: "product" | "unit" | "qty" | "money" | "lowered" }
   | { uncited: true }
-  | { belowCredited: true }
+  | { belowCredited: number }
   | null {
   const changes = change?.lineChanges ?? {};
   if (i.uncitedCredit && (change?.lowersTotal || Object.keys(changes).length))
     return { uncited: true };
-  // W-2635: a discount or fee cut lowers no line, yet may not leave the total below what was already credited
-  const credited = Object.values(i.creditByLine ?? {}).reduce((n, c) => n + c.amount, 0);
-  if (change?.lowersTotal && roundMoney(change.newTotal ?? credited) < roundMoney(credited))
-    return { belowCredited: true };
   for (const [lineId, credited] of Object.entries(i.creditByLine ?? {})) {
     const next = changes[lineId];
     if (!next) continue;
@@ -274,6 +279,16 @@ export function creditRefusalOf(
     )
       return { lineId, by: "money" };
   }
+  // W-2635: a discount, a fee or another line may not leave the total below what was already credited
+  const taken = Object.values(i.creditByLine ?? {});
+  const sum = roundMoney(taken.reduce((n, c) => n + c.amount, 0));
+  const tol = creditDriftTol(taken.reduce((n, c) => n + (c.items ?? 0), 0)); // the line check's allowance
+  if (
+    (change?.lowersTotal || change?.totalFalls) &&
+    change.newTotal !== undefined &&
+    sum > roundMoney(change.newTotal) + tol
+  )
+    return { belowCredited: sum };
   return null;
 }
 
@@ -326,6 +341,12 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
  * Lives with its messages in this writer-free module so the IF-2p preview can give the save's own refusal
  * (`locked-invoice-edit.ts` re-exports it for its callers).
  */
+/** W-2635: the server's words for a total below what was credited; the sum is also a field for the client's copy. */
+export const belowCreditedMessage = (total: number) =>
+  `This invoice can't go below the $${total.toFixed(2)} already credited on it.`;
+const DRAFT_CREDIT_MESSAGE =
+  "A credit memo or return already covers this draft invoice, so its total can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.";
+
 export function invoiceEditRefusal(
   b: InvoiceEditBlocked,
   consent?: InvoiceEditConsentBody | null,
@@ -333,7 +354,14 @@ export function invoiceEditRefusal(
   return new ConflictException({
     code: API_ERROR_CODES.INVOICE_EDIT_REFUSED,
     reason: b.reason,
-    message: INVOICE_EDIT_REFUSAL_MESSAGES[b.reason],
+    message:
+      b.creditedTotal !== undefined
+        ? belowCreditedMessage(b.creditedTotal)
+        : b.draft
+          ? DRAFT_CREDIT_MESSAGE
+          : INVOICE_EDIT_REFUSAL_MESSAGES[b.reason],
+    ...(b.creditedTotal !== undefined ? { creditedTotal: b.creditedTotal } : {}),
+    ...(b.draft ? { draft: true } : {}),
     ...(b.orderId ? { orderId: b.orderId, orderNumber: b.orderNumber ?? null } : {}),
     ...(consent ?? {}),
   });

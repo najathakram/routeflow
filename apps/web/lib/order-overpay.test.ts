@@ -72,8 +72,17 @@ describe("orderOverpayCopy", () => {
 describe("REG-B1626: the generic below-credit toast", () => {
   it("is true for any role and says credit memo", () => {
     expect(codedToastCopy(e409({ code: "ORDER_EDIT_BELOW_CREDIT", message: RAW }))).toBe(
-      "A credit memo or return already covers that line, so this change can't be saved. Change it back, or give another credit memo.",
+      "A credit memo or return on this invoice doesn't allow this change. Change it back.",
     );
+  });
+  it("W-2635: a total below what was credited says the server's sum", () => {
+    const d = { code: "ORDER_EDIT_BELOW_CREDIT", message: RAW, creditedTotal: 90 };
+    const words = "This invoice can't go below the $90.00 already credited on it.";
+    expect(codedToastCopy(e409(d))).toBe(words);
+    expect(parseOrderEditBelowCredit(e409({ ...d, invoiceId: "inv-1" }))).toEqual({
+      href: "/invoices/inv-1",
+      copy: words,
+    });
   });
 });
 

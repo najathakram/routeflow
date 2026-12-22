@@ -17,6 +17,7 @@ const NEXT: Record<UpdateFromOrderRefusal, UpdateFromOrderNextStep | null> = {
   BATCH: "OPEN_INVOICE",
   GROUP: "OPEN_INVOICE",
   CITED: "CREDIT_MEMO",
+  CREDITED_TOTAL: "CREDIT_MEMO",
   WRITTEN_OFF: "OPEN_ORDER",
   UNLINKED_ELSEWHERE: "OPEN_INVOICE",
 };
@@ -32,7 +33,9 @@ const WORDS: Record<UpdateFromOrderRefusal, string> = {
   GROUP:
     "This invoice is one of a group, so it can't be updated from the order. Change its lines on the invoice.",
   CITED:
-    "This update would lower an invoice that already has a credit memo or a return. Void the credit memo first, or leave the invoice as it is.",
+    "A credit memo or a return names a line on this invoice, so it can't be updated from the order. Use a credit memo for the change.",
+  CREDITED_TOTAL:
+    "This update would lower an invoice that already has a credit memo. Void the credit memo first, or leave the invoice as it is.",
   WRITTEN_OFF:
     "Another invoice of this order is written off, so this one can't be updated from the order. Open the order to review it.",
   UNLINKED_ELSEWHERE:

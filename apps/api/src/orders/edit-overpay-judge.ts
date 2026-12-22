@@ -10,7 +10,12 @@ import {
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { roundQty } from "../common/invoiced-sales";
 import { sameAxis } from "../invoices/kept-invoice-lines";
-import { creditByLineOf, creditRefusalOf, cutsOf } from "../invoices/invoice-edit-policy";
+import {
+  belowCreditedMessage,
+  creditByLineOf,
+  creditRefusalOf,
+  cutsOf,
+} from "../invoices/invoice-edit-policy";
 import { assertEditReachesInvoices, isOutOfStepRefusal } from "../invoices/invoice-order-match";
 import type { UpdateFromOrderService } from "../invoices/update-from-order";
 import { notAllowed } from "../invoices/update-from-order-refusal";
@@ -464,6 +469,7 @@ export async function assertNoCutBelowCredit(
     status: string;
     depositPercent: unknown;
     shippingFee?: unknown;
+    total?: unknown;
     items?: Stored[];
   }> =
     (await tx.invoice.findMany({
@@ -473,6 +479,7 @@ export async function assertNoCutBelowCredit(
         status: true,
         depositPercent: true,
         shippingFee: true,
+        total: true,
         // product.unitsPerBox: the stored line's axis falls back to its product's pack (sameAxis, as the headroom reads it)
         items: { include: { product: { select: { unitsPerBox: true } } } },
       },
@@ -493,15 +500,15 @@ export async function assertNoCutBelowCredit(
   const billedFees = roundMoney(invoices.reduce((n, i) => n + Number(i.shippingFee ?? 0), 0));
   for (const inv of invoices) {
     const items = inv.items ?? [];
-    const plan = at.projected.find((p) => p.invoiceId === inv.id)?.lines;
-    const feeFalls = !!at.restates && orderFee < billedFees;
+    const projection = at.projected.find((p) => p.invoiceId === inv.id);
+    const plan = projection?.lines;
     const rewritten =
       inv.status === InvoiceStatus.DRAFT ||
       (!at.postDelivery && inv.depositPercent != null) ||
-      feeFalls;
+      !!at.restates;
     if (!plan && !rewritten) continue; // nothing rewrites it, so nothing of it can drop
     const fee = roundMoney(Number(inv.shippingFee ?? 0));
-    const keepsFee = partly && !plan && !feeFalls && (at.postDelivery || invoices.length > 1);
+    const keepsFee = partly && !plan && !at.restates && (at.postDelivery || invoices.length > 1);
     const lowersTotal =
       fee < roundMoney(Number(at.feesBefore?.get(inv.id) ?? fee)) ||
       (!keepsFee && orderFee < billedFees);
@@ -546,7 +553,10 @@ export async function assertNoCutBelowCredit(
       };
     }
     const cuts = cutsOf(items, changes);
-    if (!lowersTotal && Object.keys(cuts).length === 0) continue;
+    const stored = roundMoney(Number(inv.total ?? 0));
+    const projected = projection && roundMoney(projection.projectedTotal);
+    const fallen = projected !== undefined && projected < stored - OVERPAID_EPSILON;
+    if (!lowersTotal && !fallen && Object.keys(cuts).length === 0) continue;
     const credit = await creditByLineOf(
       tx,
       inv.id,
@@ -565,10 +575,29 @@ export async function assertNoCutBelowCredit(
         .map((s) => [s.id, cuts[s.id]]),
     );
     const rest = Object.fromEntries(Object.entries(cuts).filter(([id]) => !(id in moved)));
+    // W-2635: an invoice restated with no projection: its total less what the cuts and the fee take off it
+    const feeDrop = !keepsFee ? Math.max(0, billedFees - orderFee) : 0;
+    const cutDrop = Object.entries(rest).reduce(
+      (n, [id, c]) => n + Number(items.find((s) => s.id === id)?.subtotal ?? 0) - c.subtotal,
+      0,
+    );
+    const newTotal = projected ?? roundMoney(stored - cutDrop - feeDrop);
+    const totalFalls = newTotal < stored - OVERPAID_EPSILON;
     const hit =
-      creditRefusalOf(credit, { money: true, lineChanges: rest, lowersTotal }, at.staffEdit) ??
-      creditRefusalOf(credit, { money: true, lineChanges: moved }, false);
+      creditRefusalOf(
+        credit,
+        { money: true, lineChanges: rest, lowersTotal, totalFalls, newTotal },
+        at.staffEdit,
+      ) ?? creditRefusalOf(credit, { money: true, lineChanges: moved }, false);
     if (!hit) continue;
+    if ("belowCredited" in hit)
+      throw new ConflictException({
+        code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
+        message: belowCreditedMessage(hit.belowCredited),
+        invoiceId: inv.id,
+        uncited: false,
+        creditedTotal: hit.belowCredited,
+      });
     const line = "lineId" in hit ? items.find((s) => s.id === hit.lineId) : undefined;
     const note: { creditNoteId: string } | null = line
       ? await tx.creditNoteItem.findFirst({

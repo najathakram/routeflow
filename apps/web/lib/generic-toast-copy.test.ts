@@ -1291,7 +1291,7 @@ describe("genericToastCopy: B1659 C2-8 Update from order codes", () => {
     ],
     [
       { code: "UPDATE_FROM_ORDER_NOT_ALLOWED", reason: "CITED" },
-      "This update would lower an invoice that already has a credit memo or a return. Void the credit memo first, or leave the invoice as it is.",
+      "A credit memo or return names a line on this invoice, so it can't be updated from the order.",
     ],
   ])("%j has its own sentence, never the generic 409", (data, copy) => {
     expect(genericToastCopy(err(409, data))).toBe(copy);

@@ -993,7 +993,15 @@ describeDb(
         const total = async () => Number((await invoiceRow(invoice.id)).total);
 
         // Red: resolved, and the total drops to 100.00 (fee) or 104.00 (discount) beside the 5.00 memo.
-        expect(await save({ shippingFee: 0 })).toMatchObject(refused);
+        expect(await save({ shippingFee: 0 })).toMatchObject({
+          ...refused,
+          body: {
+            ...refused.body,
+            draft: true,
+            message:
+              "A credit memo or return already covers this draft invoice, so its total can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.",
+          },
+        });
         expect(await save({ shippingFee: 5, discount: 1 })).toMatchObject(refused);
         expect(await total()).toBe(105);
         expect(await save({ notes: "acme" })).toBe("resolved");
@@ -1064,6 +1072,82 @@ describeDb(
       expect(await saveOrder(s)).toBe("resolved");
     }, 120_000);
 
+    it.each(["unset", "on"] as const)(
+      "REG-W2635 order edit, switch %s: a cut to another line may not take the total below what was credited",
+      async (setting) => {
+        // the switch locks delivered lines, so its sale is cut before delivery
+        const order = setting === "on" ? "CONFIRMED" : "DELIVERED";
+        const s = await seed({ order, cn: { qty: 0, amount: 90 } });
+        invoiceSwitch = setting;
+        await prisma.creditNote.update({ where: { id: s.cn1!.id }, data: { amount: 90 } });
+        const invLineB = await prisma.invoiceItem.findFirstOrThrow({
+          where: { invoiceId: s.invoice.id, orderItemId: s.lineB.id },
+        });
+        await prisma.creditNoteItem.updateMany({
+          where: { creditNoteId: s.cn1!.id },
+          data: { invoiceItemId: invLineB.id },
+        });
+        await prisma.order.update({
+          where: { id: s.order.id },
+          data: { discountAmount: 80, total: 120 },
+        });
+        await prisma.invoice.update({
+          where: { id: s.invoice.id },
+          data: { discount: 80, total: 120 },
+        });
+
+        // Red: resolved, the invoice is restated to 50.00 beside 90.00 credited on the other line.
+        expect(
+          await saveOrder(s, { ackSentRevert: true }, { id: s.lineA.id, qty: 3 }),
+        ).toMatchObject({
+          status: 409,
+          body: {
+            code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
+            uncited: false,
+            creditedTotal: 90,
+            message: "This invoice can't go below the $90.00 already credited on it.",
+          },
+        });
+        expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(120);
+        expect(await lineQty(s.lineA.id)).toBe(10);
+      },
+      120_000,
+    );
+
+    it.each([
+      ["quantity", "uncited"],
+      ["quantity", "line"],
+      ["price", "uncited"],
+      ["price", "line"],
+    ] as const)(
+      "REG-W2635 delivered, partly invoiced, switch on: a lower %s meets the floor (%s memo)",
+      async (what, credit) => {
+        const s = await seed({ credit, bInvoiced: 5 });
+        invoiceSwitch = "on";
+        await prisma.invoiceItem.updateMany({
+          where: { orderItemId: s.lineB.id },
+          data: { qty: 5, subtotal: 50 },
+        });
+        await prisma.invoice.update({
+          where: { id: s.invoice.id },
+          data: { subtotal: 150, total: 150 },
+        });
+        const line =
+          what === "quantity"
+            ? { id: s.lineA.id, qty: 3 }
+            : { id: s.lineA.id, qty: 10, unitPrice: 3 };
+
+        // Red: resolved, the invoice is restated to 130.00 beside 40.00 of credit.
+        expect(await saveOrder(s, {}, line)).toMatchObject({
+          status: 409,
+          body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT, uncited: credit === "uncited" },
+        });
+        expect(Number((await invoiceRow(s.invoice.id)).total)).toBe(150);
+        expect(await saveOrder(s)).toBe("resolved");
+      },
+      120_000,
+    );
+
     it.each(["DRAFT", "SENT"] as const)(
       "REG-W2635 credited total (%s): beside a line memo, a discount may not take the total below what was credited",
       async (status) => {
@@ -1119,22 +1203,79 @@ describeDb(
         };
         const total = async () => Number((await invoiceRow(invoice.id)).total);
 
-        const first = await memo(10);
+        await memo(10);
         expect(await save(20)).toBe("resolved"); // 80.00 is above the 10.00 credited
-        await prisma.creditNoteItem.updateMany({
-          where: { creditNoteId: first.id },
-          data: { amount: 90 },
-        });
+        await memo(80);
         // Red: resolved, the total drops to 70.00 beside 90.00 of credit.
         expect(await save(30)).toMatchObject({
           status: 409,
-          body: { code: API_ERROR_CODES.INVOICE_EDIT_REFUSED, reason: "CREDIT" },
+          body: {
+            code: API_ERROR_CODES.INVOICE_EDIT_REFUSED,
+            reason: "CREDIT",
+            creditedTotal: 90,
+            message: "This invoice can't go below the $90.00 already credited on it.",
+          },
         });
         expect(await total()).toBe(80);
         expect(await save(5)).toBe("resolved"); // a raise always passes
       },
       120_000,
     );
+
+    it("REG-W2635 rounding: a fee taken off a line credited three cents over it (four memo items) saves", async () => {
+      const t = await tenant();
+      const invoice = await prisma.invoice.create({
+        data: {
+          tenantId: t.tenantId,
+          customerId: t.customerId,
+          invoiceNumber: `INV-W2635R-${RUN}-${tenantSeq}`,
+          status: "DRAFT",
+          subtotal: 33.33,
+          shippingFee: 5,
+          total: 38.33,
+          items: {
+            create: {
+              tenantId: t.tenantId,
+              productId: t.pA.id,
+              description: t.pA.name,
+              qty: 1,
+              unitPrice: 33.33,
+              subtotal: 33.33,
+            },
+          } as any,
+        },
+        include: { items: true },
+      });
+      const line = invoice.items[0];
+      await prisma.creditNote.create({
+        data: {
+          tenantId: t.tenantId,
+          customerId: t.customerId,
+          invoiceId: invoice.id,
+          creditNoteNumber: `CN-W2635R-${RUN}-${tenantSeq}`,
+          amount: 33.36,
+          status: "ISSUED",
+          items: {
+            create: [0, 1, 2, 3].map(() => ({
+              tenantId: t.tenantId,
+              invoiceItemId: line.id,
+              qty: 0,
+              amount: 8.34,
+            })),
+          },
+        },
+      });
+
+      // Red: 409, though the same 3 cents pass the line check.
+      expect(
+        await outcome(
+          tenantCtx.run(t.tenantId, () =>
+            invoicesService.update(invoice.id, { shippingFee: 0 } as any, t.principal),
+          ),
+        ),
+      ).toBe("resolved");
+      expect(Number((await invoiceRow(invoice.id)).total)).toBe(33.33);
+    }, 120_000);
 
     /** W-2611: a products memo through the real capture (STORE_CREDIT): its note names no invoice, its return items name the line. */
     async function capture(
