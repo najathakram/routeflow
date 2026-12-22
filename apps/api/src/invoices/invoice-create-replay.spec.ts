@@ -233,28 +233,27 @@ describe("IF-1a: the controller threads the Idempotency-Key header", () => {
     {} as never,
     {} as never,
     {} as never,
-    {} as never, // PrismaService (W-2587)
   );
   const user = { sub: "u-1" } as any;
   const call = (header?: string) => (controller.create as any)({ items: [] }, user, header);
 
   beforeEach(() => svc.create.mockClear());
 
-  it("3c. a header reaches the service as opts.idempotencyKey; none (or blank) leaves it undefined", async () => {
-    await call(" key-9 ");
+  it("3c. a header reaches the service as opts.idempotencyKey; none (or blank) leaves it undefined", () => {
+    call(" key-9 ");
     expect(svc.create.mock.calls[0][2]).toEqual({
       source: "request",
       warnSite: "invoices.manual",
       idempotencyKey: "key-9",
     });
-    await call("  ");
-    await call(undefined);
+    call("  ");
+    call(undefined);
     expect(svc.create.mock.calls[1][2].idempotencyKey).toBeUndefined();
     expect(svc.create.mock.calls[2][2].idempotencyKey).toBeUndefined();
   });
 
-  it("3d. a malformed header is a 400 before the service runs", async () => {
-    await expect(call("has space")).rejects.toThrow("Idempotency-Key");
+  it("3d. a malformed header is a 400 before the service runs", () => {
+    expect(() => call("has space")).toThrow("Idempotency-Key");
     expect(svc.create).not.toHaveBeenCalled();
   });
 });

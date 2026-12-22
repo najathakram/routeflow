@@ -52,7 +52,6 @@ describe("the staff payment routes pass the staff flag to the service", () => {
       {} as never,
       {} as never,
       {} as never,
-      {} as never, // PrismaService (W-2587)
     );
     const dto = { amount: 10, method: "CHECK", reference: "R-1", recordAnyway: true } as never;
     await c.recordPayment("inv-1", dto, user, "key-1");
@@ -71,7 +70,6 @@ describe("the staff payment routes pass the staff flag to the service", () => {
       {} as never,
       {} as never,
       {} as never,
-      {} as never, // PrismaService (W-2587)
     );
     const dto = { customerId: "c1", totalAmount: 10, recordAnyway: true } as never;
     await c.recordStandalonePayment(dto, user, "key-2");
@@ -105,7 +103,6 @@ describe("the staff payment routes pass the staff flag to the service", () => {
       {} as never,
       {} as never,
       {} as never,
-      {} as never, // PrismaService (W-2587)
     );
     const dto = { amount: 10, method: "CHECK", reference: "R-1", recordAnyway: true } as never;
     await c.updatePayment("inv-1", "pay-1", dto, user);

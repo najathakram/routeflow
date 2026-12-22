@@ -28,8 +28,6 @@ import { refDedupeFromRequest } from "./payment-ref-dedupe";
 import { assertReasonGiven } from "../audit/audit-event";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "./invoices.service";
-import { PrismaService } from "../prisma/prisma.service";
-import { assertDuplicateTakesNoProducts, assertNoNewProductLines } from "./product-door-guard";
 import { UpdateFromOrderService } from "./update-from-order";
 import { InvoiceCustomerMove } from "./invoice-customer-move";
 import { ChangeInvoiceCustomerDto } from "./dto/change-invoice-customer.dto";
@@ -70,17 +68,15 @@ export class InvoicesController {
     private readonly fromOrder: UpdateFromOrderService,
     private readonly customerMove: InvoiceCustomerMove,
     private readonly reminderEmail: InvoiceReminderEmailService,
-    private readonly prisma: PrismaService,
   ) {}
 
   @Post()
-  async create(
+  create(
     @Body() dto: CreateInvoiceDto,
     @CurrentUser() user: JwtPayload,
     // IF-1a: optional (an old client is unchanged); a retry with the same key and body returns the first invoice.
     @Headers("idempotency-key") rawIdempotencyKey?: string,
   ) {
-    await assertNoNewProductLines(this.prisma, dto.items); // W-2587 G1: before any read of the key
     return this.invoicesService.create(dto, user, {
       source: "request",
       warnSite: "invoices.manual", // SA-982 PR-2: a client write
@@ -230,7 +226,7 @@ export class InvoicesController {
     return this.invoicesService.findOne(id, user);
   }
 
-  @Patch(":id") async update(
+  @Patch(":id") update(
     @Param("id") id: string,
     @Body() dto: UpdateInvoiceDto,
     @CurrentUser() user: JwtPayload,
@@ -238,7 +234,6 @@ export class InvoicesController {
     @Headers("x-app-version") appVersion?: string,
     @Headers("x-client") xClient?: string,
   ) {
-    await assertNoNewProductLines(this.prisma, dto.items, id); // W-2587 G1
     // SA-837 row 500 step 1: the client identity only feeds the missing-token warn log.
     return this.invoicesService.update(id, dto, user, { userAgent, appVersion, xClient });
   }
@@ -370,12 +365,11 @@ export class InvoicesController {
   @Post(":id/reopen") reopenInvoice(@Param("id") id: string, @CurrentUser() user: JwtPayload) {
     return this.invoicesService.reopenInvoice(id, user);
   }
-  @Post(":id/duplicate") async duplicate(
+  @Post(":id/duplicate") duplicate(
     @Param("id") id: string,
     @Body() dto: DuplicateInvoiceDto,
     @CurrentUser() user: JwtPayload,
   ) {
-    await assertDuplicateTakesNoProducts(this.prisma, id); // W-2587 G1
     return this.invoicesService.duplicate(id, user, dto);
   }
 

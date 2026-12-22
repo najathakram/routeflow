@@ -12,7 +12,6 @@ import { InvoiceCustomerMove } from "./invoice-customer-move";
 import { InvoiceReminderEmailService } from "./invoice-reminder-email";
 import { CreateInvoiceDto } from "./dto/create-invoice.dto";
 import { UpdateInvoiceDto } from "./dto/update-invoice.dto";
-import { PrismaService } from "../prisma/prisma.service";
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const request = require("supertest");
@@ -43,7 +42,6 @@ describe("POST /invoices: carrier / tracking text (controller level)", () => {
         { provide: InvoiceCustomerMove, useValue: {} },
         { provide: InvoiceReminderEmailService, useValue: {} },
         { provide: UpdateFromOrderService, useValue: {} },
-        { provide: PrismaService, useValue: {} },
       ],
     })
       .overrideGuard(JwtAuthGuard)

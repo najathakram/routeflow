@@ -1,5 +1,3 @@
-import type { PrismaService } from "../prisma/prisma.service";
-
 /**
  * IF-1S (decision 2026-12-01, invoice-based sales that move stock): the cached read of the tenant switch that says a
  * business's sales are invoice-led (the repeating run reads the stored value itself). While it is off, nothing changes.
@@ -27,24 +25,6 @@ export async function isInvoiceLed(
   } catch {
     return false;
   }
-}
-
-/**
- * W-2553: a door that would otherwise bill without stock reads the switch from the database, never through
- * `isInvoiceLed`: that read is cached and answers "off" when it fails. No row or "off" is off, "on" is on; a failed
- * read or any other value throws. Callers: the repeating invoice run and the plain form's product guard.
- */
-export async function readInvoiceLedStrict(
-  prisma: Pick<PrismaService, "tenantFeatureConfig">,
-  tenantId: string,
-): Promise<boolean> {
-  const row = await prisma.tenantFeatureConfig.findUnique({
-    where: { tenantId_featureKey: { tenantId, featureKey: INVOICE_EDIT_MOVES_STOCK_KEY } },
-    select: { mode: true },
-  });
-  if (!row || row.mode === "off") return false;
-  if (row.mode === "on") return true;
-  throw new Error(`Unknown invoice switch value "${row.mode}"`);
 }
 
 /**

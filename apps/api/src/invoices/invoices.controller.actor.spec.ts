@@ -22,7 +22,6 @@ describe("InvoicesController — the acting user reaches create/update (H3b)", (
     {} as never,
     {} as never,
     {} as never,
-    {} as never, // PrismaService (W-2587)
   );
   const user = { sub: "user-1" } as JwtPayload;
 
@@ -83,7 +82,6 @@ describe("InvoicesController.sendEmail - copyActorId (W-1443)", () => {
     {} as never,
     {} as never,
     {} as never,
-    {} as never, // PrismaService (W-2587)
   );
   beforeEach(() => jest.clearAllMocks());
 
@@ -117,7 +115,6 @@ describe("InvoicesController.recordStandalonePayment - handSplit (W-1503 A3)", (
     {} as never,
     {} as never,
     {} as never,
-    {} as never, // PrismaService (W-2587)
   );
 
   it("passes the acting user as the hand-split principal, with SEEN_MATCHES", async () => {

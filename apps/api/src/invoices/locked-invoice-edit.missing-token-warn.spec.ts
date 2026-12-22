@@ -111,7 +111,6 @@ describe("row 500 step 1 - missing expectedUpdatedAt is reported, never refused"
       {} as never,
       {} as never,
       {} as never,
-      {} as never, // PrismaService (W-2587)
     );
     const dto = { items: [] } as never;
     const user = { sub: "user-1" };
