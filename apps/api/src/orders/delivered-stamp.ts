@@ -83,6 +83,9 @@ const keyOf = (productId: string | null | undefined) => productId ?? UNLISTED;
  *    deleted rows' deliveredQty, captured by `captureRecreatedCarry` BEFORE the delete), then the entry rule.
  * "edit" and "recreated" act only while the order (read under the caller's lock) is DELIVERED.
  *
+ * `corrected` (edit only): the lines this same edit corrected (`applyLineCorrections` restated their delivered figure); the
+ * stamp leaves them as corrected, or a came-back cut would be raised again by the pre-edit held qty.
+ *
  * Returns how many lines were raised.
  */
 export async function stampDeliveredInFull(
@@ -95,6 +98,7 @@ export async function stampDeliveredInFull(
   orderId: string,
   mode: "edit",
   held: HeldLine[],
+  corrected?: ReadonlyMap<string, number>,
 ): Promise<number>;
 export async function stampDeliveredInFull(
   tx: Prisma.TransactionClient,
@@ -107,6 +111,7 @@ export async function stampDeliveredInFull(
   orderId: string,
   mode: "entry" | "edit" | "recreated",
   arg?: HeldLine[] | RecreatedCarry,
+  corrected?: ReadonlyMap<string, number>,
 ): Promise<number> {
   const head = await tx.order.findFirst({
     where: { id: orderId },
@@ -129,6 +134,7 @@ export async function stampDeliveredInFull(
   } else if (mode === "edit") {
     const heldQty = new Map((arg as HeldLine[]).map((h) => [h.id, Number(h.qty)]));
     for (const li of active) {
+      if (corrected?.has(li.id)) continue; // this edit's own correction (delivered already restated): never re-raised (W-2537)
       targets.set(
         li.id,
         Math.max(Number(li.deliveredQty), heldQty.get(li.id) ?? 0, Number(li.qty)),
@@ -303,8 +309,9 @@ export async function stampDeliveredAfterEdit(
   orderId: string,
   held: HeldLine[],
   lineIdentity: "stable" | "recreated",
+  corrected?: ReadonlyMap<string, number>,
 ): Promise<number> {
-  if (lineIdentity === "stable") return stampDeliveredInFull(tx, orderId, "edit", held);
+  if (lineIdentity === "stable") return stampDeliveredInFull(tx, orderId, "edit", held, corrected);
   const carry = carries.get(tx);
   return carry ? stampDeliveredInFull(tx, orderId, "recreated", carry) : 0;
 }
