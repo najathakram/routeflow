@@ -11,6 +11,7 @@ import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
 import { mayEditIssuedInvoice } from "../issued-edit-permission";
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
+import { heldWithCounts } from "../../orders/old-delivered-count";
 import { requestsUnit } from "../../orders/unit-line-build";
 import { OrdersService } from "../../orders/orders.service";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -84,6 +85,8 @@ type SaleLine = {
   productId?: string | null;
   qty?: unknown;
   deliveredQty?: unknown;
+  /** W-2598: no count on record, so `deliveredQty` is the billed quantity (`withDeliveredCounts`). */
+  countFromInvoice?: true;
   unitLabel?: string | null;
   notes?: string | null;
 };
@@ -386,10 +389,11 @@ async function readSaleEdit(
     );
   }
 
-  const lines: SaleLine[] = await db.orderItem.findMany({
+  const rows = await db.orderItem.findMany({
     where: { orderId },
     select: {
       id: true,
+      status: true,
       productId: true,
       qty: true,
       deliveredQty: true,
@@ -397,6 +401,16 @@ async function readSaleEdit(
       notes: true,
     },
   });
+  const { status } = await db.order.findUniqueOrThrow({
+    where: { id: orderId }, // discount-source: exempt (status only)
+    select: { status: true },
+  });
+  const lines: SaleLine[] = await heldWithCounts(
+    db,
+    { id: orderId, status },
+    rows,
+    async () => true,
+  );
   return { header, lineEdit: { orderId, live, lines, stored }, mirror };
 }
 
@@ -488,6 +502,7 @@ export function shippedCutsOf(
       delivered,
       qtyBefore: num(row.qty),
       qtyAfter,
+      ...(line.countFromInvoice ? { countFromInvoice: true as const } : {}),
     });
   }
   return cuts;
@@ -501,7 +516,13 @@ export interface SaleAnswerRun {
   heldBy?: ExcessHold;
   reason?: string;
   /** W-2582: `ORDER_EDIT_BELOW_CREDIT`'s fields, for the screen's own words. */
-  floor?: { by?: string; productName?: string; creditNoteId?: string | null };
+  floor?: {
+    by?: string;
+    productName?: string;
+    creditNoteId?: string | null;
+    creditedTotal?: number;
+    uncited?: boolean;
+  };
   retryable: boolean;
 }
 export interface SalePreview {
@@ -531,14 +552,14 @@ async function dryRunOf(edit: () => Promise<unknown>): Promise<SaleAnswerRun> {
     if (!code) throw e;
     if (TRANSIENT_CODES.has(code) || (e as HttpException).getStatus() === 503)
       return { figures: null, wouldRefuse: null, retryable: true };
-    const { heldBy, reason, by, productName, creditNoteId } = body;
+    const { heldBy, reason, by, productName, creditNoteId, creditedTotal, uncited } = body;
     return {
       figures: null,
       wouldRefuse: code,
       ...(heldBy ? { heldBy } : {}),
       ...(reason ? { reason } : {}),
       ...(code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT
-        ? { floor: { by, productName, creditNoteId } }
+        ? { floor: { by, productName, creditNoteId, creditedTotal, uncited } }
         : {}),
       retryable: false,
     };

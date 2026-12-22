@@ -67,6 +67,7 @@ import { scanRowQty } from "../../invoice-scan-level";
 import { EDIT_LINE_GRID } from "../../new/row-grid";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
+import { LockedPackInput } from "./LockedPackInput";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 
@@ -1026,14 +1027,14 @@ export default function EditInvoicePage() {
           preview: {
             ...review.preview,
             wouldRefuse: body.reason,
-            refusal: { reason: body.reason },
+            refusal: { reason: body.reason, creditedTotal: body.creditedTotal },
           },
         });
         return;
       }
       toast({
         title: "Can't save this change",
-        description: invoiceEditRefusalCopy(body.reason),
+        description: invoiceEditRefusalCopy(body.reason, body),
         variant: "error",
       });
       return;
@@ -1686,13 +1687,9 @@ export default function EditInvoicePage() {
                           {Number(item.unitPrice).toFixed(2)} — set the box and piece count for this
                           line to edit it.
                         </span>
-                        <DecimalInput
-                          decimals={0}
-                          min={2}
-                          value={null}
-                          placeholder="Pcs / box"
-                          onChange={(v) => {
-                            if (v != null && Number.isInteger(v) && v >= 2) {
+                        <LockedPackInput
+                          onCommit={(v) => {
+                            if (Number.isInteger(v) && v >= 2) {
                               updateItem(item.key, {
                                 locked: false,
                                 unitsPerBox: v,
@@ -1701,7 +1698,6 @@ export default function EditInvoicePage() {
                               });
                             }
                           }}
-                          className="h-8 w-24 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy"
                         />
                       </div>
                     ) : (

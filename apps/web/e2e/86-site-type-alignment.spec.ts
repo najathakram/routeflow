@@ -5,7 +5,7 @@
  *
  * Which lane fixes which id, and in which wave:
  *   T49  P12  signup terms line          lane 2.6a (front door)        wave 1b  app/(auth)/signup/page.tsx
- *   T50  P13  pricing eyebrow pill       lane 2.1b (site css)          wave 2   css/site.css, css/mobile.css
+ *   T50  P13  pricing eyebrow label      lane 2.1b (site css)          wave 2   css/site.css, css/mobile.css
  *   T51  P14  plan-table header baseline lane 2.1b (site css)          wave 2   css/site.css
  *   T52  P15  product headline last line lane 2.1b then 2.3-inner      wave 2 (.nb in site.css), wave 3 (product.html)
  *   T53  P16  product card top / eyebrow lane 2.1a (colour css)        wave 1b  css/product.css
@@ -74,20 +74,33 @@ test("P12 signup terms line left-aligned, no lone last word", async ({ page }) =
   expect(problems, `/signup terms @1440x900: ${problems.join("; ")}`).toEqual([]);
 });
 
-type Pill = { display: string; radius: number; padding: string; font: string; bg: string };
+type Label = {
+  display: string;
+  padding: string;
+  font: string;
+  bg: string;
+  dot: string;
+  copper: string;
+};
 
-async function eyebrow(page: Page, w: number, h: number): Promise<Pill> {
+async function eyebrow(page: Page, w: number, h: number): Promise<Label> {
   await open(page, "/pricing", w, h);
   return page.evaluate(() => {
     const el = document.querySelector(".pg-top .eyebrow");
     if (!el) throw new Error("no .pg-top .eyebrow");
     const s = getComputedStyle(el);
+    const d = getComputedStyle(el, "::before");
+    const probe = el.appendChild(document.createElement("i"));
+    probe.style.color = "var(--rf-accent)";
+    const copper = getComputedStyle(probe).color;
+    probe.remove();
     return {
       display: s.display,
-      radius: parseFloat(s.borderTopLeftRadius) || 0,
       padding: s.padding,
       font: s.fontSize,
       bg: s.backgroundColor,
+      dot: `${d.width} ${d.height} ${d.borderTopLeftRadius} ${d.backgroundColor}`,
+      copper,
     };
   });
 }
@@ -96,17 +109,17 @@ test("P13 pricing eyebrow identical at 1440 and 393", async ({ page }) => {
   const wide = await eyebrow(page, 1440, 900);
   const narrow = await eyebrow(page, 393, 844);
   const problems: string[] = [];
-  for (const k of ["display", "padding", "font"] as const) {
+  for (const k of ["display", "padding", "font", "dot"] as const) {
     if (wide[k] !== narrow[k]) problems.push(`${k}: 1440=${wide[k]} 393=${narrow[k]}`);
   }
   for (const [n, p] of [
     ["1440", wide],
     ["393", narrow],
   ] as const) {
-    if (p.radius < 999) problems.push(`${n} border-radius ${p.radius}px, not a pill`);
-    if (p.bg === "rgba(0, 0, 0, 0)" || p.bg === "transparent") {
-      problems.push(`${n} background-color is ${p.bg}`);
-    }
+    // Owner 12-22: plain section labels, so no pill fill or padding, only the copper dot.
+    if (p.bg !== "rgba(0, 0, 0, 0)") problems.push(`${n} background-color is ${p.bg}`);
+    if (p.padding !== "0px") problems.push(`${n} padding is ${p.padding}`);
+    if (p.dot !== `10px 10px 50% ${p.copper}`) problems.push(`${n} dot is ${p.dot}`);
   }
   expect(problems, `/pricing eyebrow: ${problems.join("; ")}`).toEqual([]);
 });

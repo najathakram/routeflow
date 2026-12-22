@@ -143,12 +143,14 @@ import { startedView, useInvoiceLineStart } from "../_components/invoice-line-st
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { LONG_TOAST_MS, codedToastCopy } from "@/lib/generic-toast-copy";
-import { useInvoiceFirstBusiness, useInvoiceLedSwitch } from "@/lib/invoice-first-business";
+import { useInvoiceFirstRead, useInvoiceLedSwitch } from "@/lib/invoice-first-business";
+import { SALE_DRAFT_HINT_ID, SaleBarActions, saleDraftBlocked } from "./_components/SaleBarActions";
 import { DeliveryQuestion } from "./_components/DeliveryQuestion";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
 import { useDefaultDeposit } from "./use-default-deposit";
+import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
 import { checkDraftReferences } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
@@ -218,8 +220,8 @@ export default function NewInvoicePage() {
   const barOn = basis !== null && basis !== "existing" && actionBarH > 0;
   useMainScrollPadding(barOn ? actionBarH + 16 : 0); // F02
   const { saleStart, startLoading } = useInvoiceStartBasis(setBasis); // IF-1b: `sale` opens on the sale form
-  // Unknown (loading or a failed read) is never "on".
-  const invoiceFirst = useInvoiceFirstBusiness() === true;
+  // Unknown (loading or a failed read) is never "on". While it loads, the sale buttons are held (W-2627).
+  const { invoiceFirst, loading: settingsLoading } = useInvoiceFirstRead();
   const ledOn = useInvoiceLedSwitch() === true;
   const handedOverOnly = useHandedOverOnly();
   // New-sale only: are the goods going out today? Yes = van/cash sale (order
@@ -1212,7 +1214,7 @@ export default function NewInvoicePage() {
       if (depositPercent != null && depositPercent > 0 && !depositDueDate) {
         errs.depositDueDate = "Deposit due date is required.";
       }
-      if (depositDueDate && !(depositPercent != null && depositPercent > 0)) {
+      if (depositDueDate && depositPercent == null) {
         errs.depositPercent = "Enter a deposit percentage.";
       }
     }
@@ -1591,6 +1593,14 @@ export default function NewInvoicePage() {
   // basis === "newSale" | "standalone" — both share the customer + line-item form below.
   const isSale = basis === "newSale";
   const noProducts = ledOn && !isSale;
+  const saleBusy =
+    createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked || settingsLoading;
+  // W-2627: an invoice-first business can save today's sale as a draft invoice and issue it later.
+  const offersSaleDraft = isSale && invoiceFirst && deliveredNow;
+  const draftBlocked = offersSaleDraft
+    ? saleDraftBlocked(items, categoryOfPicked, deliveredOn, saleToday)
+    : null;
+  const saveSaleDraft = () => withResolvedItems((l) => handleSubmitSale(false, l, true));
   const barActions = newSaleBarActions(isSale, {
     preview: {
       run: () => withResolvedItems((l) => handlePreview(l)),
@@ -1606,6 +1616,13 @@ export default function NewInvoicePage() {
       disabled: createInvoice.isPending || updateInvoice.isPending || saveBlocked,
     },
     cancel: { run: () => router.push("/invoices") },
+    saleDraft: offersSaleDraft
+      ? {
+          run: saveSaleDraft,
+          disabled: saleBusy || !!draftBlocked,
+          hint: draftBlocked ?? undefined,
+        }
+      : undefined,
   });
 
   return (
@@ -1790,71 +1807,18 @@ export default function NewInvoicePage() {
                   </div>
                 </div>
 
-                {/* Deposit schedule — deliberately minimal (Tier 1): a percent
-                    of the total due by a separate date, e.g. "50% up front,
-                    50% after Net 60". The dollar amount is always derived
-                    server-side from depositPercent × total, never stored.
-                    Standalone invoices only — a "new sale" posts through
-                    CreateSaleDto, which has no deposit fields. */}
-                {!isSale &&
-                  (depositOpen ? (
-                    <div className="space-y-2 rounded-lg border border-surface-border bg-surface-raised p-3">
-                      <div className="grid grid-cols-2 gap-4">
-                        <div>
-                          <label className="mb-1.5 block text-sm font-medium text-navy/80">
-                            Deposit %
-                          </label>
-                          <DecimalInput
-                            decimals={2}
-                            min={0.01}
-                            max={99.99}
-                            value={depositPercent}
-                            onChange={setDepositPercent}
-                            className={cn(
-                              "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
-                              errors.depositPercent ? "border-danger" : "border-surface-border",
-                            )}
-                          />
-                          {errors.depositPercent && (
-                            <p className="mt-1 text-xs text-danger">{errors.depositPercent}</p>
-                          )}
-                        </div>
-                        <div>
-                          <label className="mb-1.5 block text-sm font-medium text-navy/80">
-                            Deposit due date
-                          </label>
-                          <input
-                            type="date"
-                            value={depositDueDate}
-                            onChange={(e) => setDepositDueDate(e.target.value)}
-                            className={cn(
-                              "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
-                              errors.depositDueDate ? "border-danger" : "border-surface-border",
-                            )}
-                          />
-                          {errors.depositDueDate && (
-                            <p className="mt-1 text-xs text-danger">{errors.depositDueDate}</p>
-                          )}
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={removeDeposit}
-                        className="text-xs font-medium text-navy/50 hover:text-danger transition-colors"
-                      >
-                        Remove deposit
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setDepositOpen(true)}
-                      className="flex items-center gap-1.5 text-sm font-medium text-brand-500 hover:text-brand-600 transition-colors"
-                    >
-                      <Plus className="h-4 w-4" />
-                      Add deposit
-                    </button>
-                  ))}
+                {!isSale && (
+                  <DepositSchedule
+                    depositOpen={depositOpen}
+                    depositPercent={depositPercent}
+                    depositDueDate={depositDueDate}
+                    errors={errors}
+                    setDepositPercent={setDepositPercent}
+                    setDepositDueDate={setDepositDueDate}
+                    setDepositOpen={setDepositOpen}
+                    removeDeposit={removeDeposit}
+                  />
+                )}
               </div>
             </Card>
 
@@ -2667,30 +2631,25 @@ export default function NewInvoicePage() {
         style={{ left: shell.left, right: shell.right }}
         className="fixed bottom-0 right-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
       >
+        {draftBlocked && (
+          <p id={SALE_DRAFT_HINT_ID} className="mx-auto mb-2 max-w-7xl text-xs text-navy/70">
+            {draftBlocked}
+          </p>
+        )}
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 max-md:flex-nowrap">
           <div className="flex min-w-0 flex-wrap items-center gap-2 max-md:flex-nowrap">
             {isSale ? (
-              deliveredNow ? (
-                <WriteButton
-                  className="min-h-11"
-                  onClick={() => withResolvedItems((l) => handleSubmitSale(true, l))}
-                  loading={createSale.isPending}
-                  disabled={createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked}
-                >
-                  Issue invoice
-                </WriteButton>
-              ) : (
-                // Deliver later → only create the draft. It mirrors the order and
-                // becomes sendable after the order is delivered (never sent here).
-                <WriteButton
-                  className="min-h-11"
-                  onClick={() => withResolvedItems((l) => handleSubmitSale(false, l))}
-                  loading={createSale.isPending}
-                  disabled={createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked}
-                >
-                  Save draft invoice
-                </WriteButton>
-              )
+              <SaleBarActions
+                invoiceFirst={invoiceFirst}
+                deliveredNow={deliveredNow}
+                pending={
+                  createSale.isPending ? (createSale.variables?.asDraft ? "draft" : "sale") : null
+                }
+                disabled={saleBusy}
+                draftBlocked={draftBlocked}
+                onSell={(send) => withResolvedItems((l) => handleSubmitSale(send, l))}
+                onSaveDraft={saveSaleDraft}
+              />
             ) : (
               <>
                 <Button

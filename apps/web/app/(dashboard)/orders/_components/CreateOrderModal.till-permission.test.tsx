@@ -11,7 +11,7 @@ import { apiClient } from "@/lib/api-client";
 window.HTMLElement.prototype.scrollIntoView = jest.fn();
 
 let mockPrefs: Record<string, string> = {};
-let mockGroups = ["PRICING", "ORDERS", "FINANCE"];
+let mockGroups = ["PRICING", "ORDERS", "COUNTER", "FINANCE"];
 let mockRole: string = "OPERATOR";
 jest.mock("@/lib/auth-context", () => {
   const actual = jest.requireActual("@/lib/auth-context");
@@ -88,7 +88,7 @@ beforeEach(() => {
   mockPrefs = {};
   mockRole = "OPERATOR";
   mockActive = undefined;
-  mockGroups = ["PRICING", "ORDERS", "FINANCE"];
+  mockGroups = ["PRICING", "ORDERS", "COUNTER", "FINANCE"];
   get.mockImplementation((url: string) =>
     Promise.resolve({
       data:
@@ -148,6 +148,20 @@ describe("CreateOrderModal: POS mode switch and the operator's till permission",
     await act(async () => {});
     expect(screen.queryByRole("switch", { name: /store pickup/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Confirm and invoice" })).not.toBeInTheDocument();
+  });
+
+  it("F21: holding ORDERS but not COUNTER: no Store pickup switch (W-2229)", async () => {
+    mockGroups = ["PRICING", "ORDERS", "FINANCE"];
+    renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
+    await waitFor(() => expect(get).toHaveBeenCalledWith("/users/me/permissions"));
+    await act(async () => {});
+    expect(screen.queryByRole("switch", { name: /store pickup/i })).not.toBeInTheDocument();
+  });
+
+  it("F21: holding COUNTER but not ORDERS: the Store pickup switch is offered (W-2229)", async () => {
+    mockGroups = ["PRICING", "COUNTER", "FINANCE"];
+    renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
+    expect(await screen.findByRole("switch", { name: /store pickup/i })).toBeInTheDocument();
   });
 
   it("an operator with ORDERS: the switch is offered", async () => {

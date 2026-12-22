@@ -1503,8 +1503,7 @@ export class OrdersService implements OnApplicationBootstrap {
     //    OrderItem.invoicedQty (so a later delivery of a not-yet-delivered sale won't
     //    create a second invoice; on a replay it returns the existing invoices instead).
     // W4: may return >1 sibling invoice for a mixed regulated order (standard + category).
-    // Thread the operator's due date / terms / reference / subject through so the invoice matches the "New sale" screen,
-    // not the tenant default (client-blocking bug: label said one term, math used another).
+    // The operator's due date / terms / reference / subject win over the tenant default (label and math once disagreed).
     const invoices = await keepOrderOnInvoiceFailure(
       order.id,
       this.invoicesService.createInvoiceFromOrder(order.id, undefined, {
@@ -1515,6 +1514,7 @@ export class OrdersService implements OnApplicationBootstrap {
         subject: dto.subject,
         invoiceNotes: sale.invoiceNotes,
         plainTerms: sale.plainTerms,
+        keepDraft: sale.invoiceFirstDraft,
       }),
     );
 
@@ -2222,10 +2222,6 @@ export class OrdersService implements OnApplicationBootstrap {
         let lineIdentity: "stable" | "recreated" = "stable"; // B1050: deleteMany + re-create flips it
         let markerCarry: Map<string, number> | undefined; // SA-716 M2: the create-merge fold only
         const heldItems = await tx.orderItem.findMany(heldLinesOf(orderId)); // B709: the LOCKED lines
-        // SA-1149 F1: the ONE booked-floor rule, read once. The per-line floor and the stock settle see the same d (a legacy
-        // {q12, d0} on a DELIVERED non-route order reads as {q12, d12}).
-        const heldFloored = await heldAtBookedFloor(tx, orderId, heldItems);
-        const flooredDelivered = new Map(heldFloored.map((h) => [h.id, h.deliveredQty]));
         const authorOf = authorship.editedLineAuthors(heldItems, dto.items ?? [], user); // SA ruling #3418
         restrictionPlan?.assertHeld(heldItems);
         await assertNoMirrorAppearedUnderLock(tx, orderId, judgeEdit, order.status); // DRAFT edit vs a concurrent bill
@@ -2235,6 +2231,10 @@ export class OrdersService implements OnApplicationBootstrap {
         // to note / reason / rename so the write loop never reprices a delivered line (a CORRECT line's real change passes).
         const modes = await dl.assertLocked(tx, heldItems);
         dto.items = dl.reduce(modes, heldItems, dto.items) as typeof dto.items;
+        // SA-1149 F1: the ONE booked-floor rule, read once. The per-line floor and the stock settle see the same d (a legacy
+        // {q12, d0} on a DELIVERED non-route order reads as {q12, d12}).
+        const heldFloored = await heldAtBookedFloor(tx, orderId, heldItems);
+        const flooredDelivered = new Map(heldFloored.map((h) => [h.id, h.deliveredQty]));
         // B1607: an edit the in-place re-sync will restate (post-delivery, not partly invoiced: the same two facts
         // `judgeEditTail` reads) never reaches a WRITTEN_OFF invoice. Refused here, under the Order lock, before any write.
         if (postDeliveryEdit && !shouldSkipInPlaceResync(heldItems))

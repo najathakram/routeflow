@@ -23,10 +23,8 @@ const ALL = [
   "ORDERS", "DISPATCH", "CUSTOMERS", "CATALOG", "PRICING", "REGULATED", "FINANCE",
   "NOTIFICATIONS", "REPORTS", "BAD_DEBT", "COUNTER",
 ]; // prettier-ignore
-const EDITABLE = ALL_PERMISSION_GROUPS.filter(
-  (g) => !["ORDERS", "COUNTER", "PAYMENT_SPLIT"].includes(g),
-);
-const VIEW_EXTRA = { editable: EDITABLE, locked: ["ORDERS"], enforcedNow: ENFORCED_NOW };
+const EDITABLE = ALL_PERMISSION_GROUPS.filter((g) => !["PAYMENT_SPLIT"].includes(g));
+const VIEW_EXTRA = { editable: EDITABLE, locked: [], enforcedNow: ENFORCED_NOW };
 const without = (...off: string[]) => ALL.filter((g) => !off.includes(g));
 const row = (denied: string[] = [], version = 0) => ({
   role: "OPERATOR", status: "ACTIVE", isAdmin: false, canActAsDriver: false,
@@ -123,26 +121,59 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
     expect(prisma.auditLog.create).not.toHaveBeenCalled();
   });
 
-  it("switching Selling & orders off is a 409 PERMISSION_GROUP_LOCKED with no read, write or audit", async () => {
+  it("F4: Selling & orders off is stored, not refused: 200, the version goes up one, one audit row (W-2229)", async () => {
+    stored(row([]), row(["ORDERS"], 1));
     const res = await put({ drawn: ALL, granted: without("ORDERS"), expectedVersion: 0 }).expect(
-      409,
+      200,
     );
-    expect(res.body.code).toBe("PERMISSION_GROUP_LOCKED");
-    expect(prisma.user.findFirst).not.toHaveBeenCalled();
-    expect(prisma.user.updateMany).not.toHaveBeenCalled();
-    expect(prisma.auditLog.create).not.toHaveBeenCalled();
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "op1", role: "OPERATOR", permissionsVersion: 0 },
+      data: { deniedPermissionGroups: ["ORDERS"], permissionsVersion: { increment: 1 } },
+    });
+    expect(res.body.version).toBe(1);
+    expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
   });
 
-  it("a group the editor does not draw (COUNTER) keeps its stored state, whatever granted says", async () => {
-    stored(row(["COUNTER"]), row(["COUNTER", "REPORTS"], 1));
-    await put({
-      drawn: ALL,
-      granted: without("REPORTS", "COUNTER").concat("COUNTER"),
-      expectedVersion: 0,
-    }).expect(200);
+  it("F3: Counter off is stored: the version goes up one and one audit row is written (W-2229)", async () => {
+    stored(row([]), row(["COUNTER"], 1));
+    const res = await put({ drawn: ALL, granted: without("COUNTER"), expectedVersion: 0 }).expect(
+      200,
+    );
+    expect(prisma.user.updateMany).toHaveBeenCalledWith({
+      where: { id: "op1", role: "OPERATOR", permissionsVersion: 0 },
+      data: { deniedPermissionGroups: ["COUNTER"], permissionsVersion: { increment: 1 } },
+    });
+    expect(res.body.version).toBe(1);
+    expect(prisma.auditLog.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("F5: Counter off leaves every other stored denial as it was and does not touch Selling & orders (W-2229)", async () => {
+    stored(row(["REPORTS"]), row(["REPORTS", "COUNTER"], 1));
+    await put({ drawn: ALL, granted: without("COUNTER", "REPORTS"), expectedVersion: 0 }).expect(
+      200,
+    );
     expect(prisma.user.updateMany.mock.calls[0][0].data.deniedPermissionGroups).toEqual([
       "REPORTS",
       "COUNTER",
+    ]);
+  });
+
+  it("F5: Selling & orders off leaves every other stored denial as it was and does not touch Counter (W-2229)", async () => {
+    stored(row(["REPORTS"]), row(["REPORTS", "ORDERS"], 1));
+    await put({ drawn: ALL, granted: without("ORDERS", "REPORTS"), expectedVersion: 0 }).expect(
+      200,
+    );
+    expect(prisma.user.updateMany.mock.calls[0][0].data.deniedPermissionGroups).toEqual([
+      "ORDERS",
+      "REPORTS",
+    ]);
+  });
+
+  it("F6: a save that draws and grants Counter clears a stored Counter denial (W-2229)", async () => {
+    stored(row(["COUNTER", "REPORTS"]), row(["REPORTS"], 1));
+    await put({ drawn: ALL, granted: without("REPORTS"), expectedVersion: 0 }).expect(200);
+    expect(prisma.user.updateMany.mock.calls[0][0].data.deniedPermissionGroups).toEqual([
+      "REPORTS",
     ]);
   });
 
@@ -269,7 +300,8 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
     prisma.user.findFirst.mockResolvedValue(row());
     const { body } = await request(app.getHttpServer()).get("/users/op1/permissions").expect(200);
     expect(body.editable).toEqual(EDITABLE);
-    expect(body.locked).toEqual(["ORDERS"]);
+    expect(body.editable).toEqual(expect.arrayContaining(["ORDERS", "COUNTER"])); // F1
+    expect(body.locked).toEqual([]);
     const all = [...body.editable, ...body.locked, ...NON_EDITABLE_PERMISSION_GROUPS];
     expect([...all].sort()).toEqual([...ALL_PERMISSION_GROUPS].sort());
   });
@@ -281,6 +313,22 @@ describe("PUT/GET /users/:id/permissions (W-1496 T0)", () => {
     stored(row([]), row([]));
     const put1 = await put({ drawn: ALL, granted: ALL, expectedVersion: 0 }).expect(200);
     expect(put1.body.enforcedNow).toEqual(ENFORCED_NOW);
+  });
+
+  it("F2: locked is empty on GET and on PUT (W-2229)", async () => {
+    prisma.user.findFirst.mockResolvedValue(row());
+    const got = await request(app.getHttpServer()).get("/users/op1/permissions").expect(200);
+    expect(got.body.locked).toEqual([]);
+    stored(row([]), row([], 0));
+    const res = await put({ drawn: ALL, granted: ALL, expectedVersion: 0 }).expect(200);
+    expect(res.body.locked).toEqual([]);
+  });
+
+  it("F7: the non-editable groups are PAYMENT_SPLIT alone, and GET lists Counter as editable (W-2229)", async () => {
+    expect([...NON_EDITABLE_PERMISSION_GROUPS]).toEqual(["PAYMENT_SPLIT"]);
+    prisma.user.findFirst.mockResolvedValue(row());
+    const { body } = await request(app.getHttpServer()).get("/users/op1/permissions").expect(200);
+    expect(body.editable).toContain("COUNTER");
   });
 
   it("the API's non-editable set equals the groups the shared registry marks editable: false", () => {

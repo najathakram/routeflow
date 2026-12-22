@@ -718,19 +718,19 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
 
   // --- a DELIVERED line with no delivered figure (B1063 shape), beside the lock-class case (R-680 N3) -----------------
 
-  it("delivered-0 (a): no line has a delivered figure, cut 10 to 8: 409 ORDER_DELIVERY_QUANTITIES_MISSING, 0 rows", async () => {
+  it("delivered-0 (a): no line has a delivered figure, cut 10 to 8 is asked like a counted line: 409 LINE_ALREADY_DELIVERED, 0 rows", async () => {
     const s = await seed({ dA: 0 });
     await expect(edit(s, [{ id: s.lineA.id, qty: 8 }])).rejects.toEqual(
-      conflictCode("ORDER_DELIVERY_QUANTITIES_MISSING"),
+      conflictCode("LINE_ALREADY_DELIVERED"),
     ); // wrong value: 200 with a +2 row
     expect(await newRows(s)).toEqual([]);
     await expectParity(s);
   }, 90_000);
 
-  it("delivered-0 (b): A delivered, B has delivered 0, cut B 5 to 3: 409 ORDER_DELIVERY_QUANTITIES_MISSING, 0 rows", async () => {
+  it("delivered-0 (b): A delivered, B has delivered 0, cut B 5 to 3 is asked like a counted line: 409 LINE_ALREADY_DELIVERED, 0 rows", async () => {
     const s = await seed({ withB: { d: 0 } });
     await expect(edit(s, [{ id: s.lineB!.id, qty: 3 }])).rejects.toEqual(
-      conflictCode("ORDER_DELIVERY_QUANTITIES_MISSING"),
+      conflictCode("LINE_ALREADY_DELIVERED"),
     ); // wrong values: 200 with a +2 row (B1063), or 409 ORDER_CHANGED_DURING_EDIT
     expect(await newRows(s)).toEqual([]);
     await expectParity(s);
@@ -750,7 +750,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
       ).complete(s.order.id, {} as never, s.principal("TENANT_ADMIN"), `key-${s.order.id}`),
     );
 
-  it("PICKUP order through pickup-complete: a cut asks kept or came back; a legacy deliveredQty-0 line answers 409 ORDER_DELIVERY_QUANTITIES_MISSING", async () => {
+  it("PICKUP order through pickup-complete: a cut asks kept or came back; a legacy deliveredQty-0 line is asked the same way", async () => {
     // Stamped hand-over (after 2026-10-09): delivered 10 from the hand-over itself, no stock row of its own.
     const s = await seed({ pickup: true });
     await pickupComplete(s);
@@ -804,7 +804,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await pickupComplete(old);
     await prisma.orderItem.update({ where: { id: old.lineA.id }, data: { deliveredQty: 0 } });
     await expect(edit(old, [{ id: old.lineA.id, qty: 8 }])).rejects.toEqual(
-      conflictCode("ORDER_DELIVERY_QUANTITIES_MISSING"),
+      conflictCode("LINE_ALREADY_DELIVERED"),
     ); // wrong value: 200 with a +2 row (the line reads as never delivered)
     expect(await newRows(old)).toEqual([]);
     // a price-only edit passes and moves nothing

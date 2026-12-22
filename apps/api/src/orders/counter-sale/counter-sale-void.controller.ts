@@ -17,7 +17,7 @@ import { RequirePermission } from "../../auth/permissions/permission.decorators"
  * VOID_SALE) is judged again in the service. Its own controller so the register's controller keeps its shape; the
  * path has two segments after `counter-sale`, so no `orders/:id` route can take it.
  */
-@RequirePermission("ORDERS")
+@RequirePermission("COUNTER")
 @ApiTags("orders")
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)

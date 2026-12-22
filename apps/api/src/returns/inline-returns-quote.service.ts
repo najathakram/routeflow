@@ -785,23 +785,40 @@ export class InlineReturnsQuoteService {
       });
 
       // F8 (owner R3 = A): pieces that left on a matched sale but were never billed come back at 0.00 and go back in stock.
-      // They are taken from each source order's gap (newest sale first; the pinned sale alone when one is pinned) through the
+      // They are taken from each source order's gap (W-2663 group first, else newest sale first; a pinned sale alone) through the
       // one take function. A driver takes them first; every other role takes them only from what is past the billed lines (the
       // overflow).
       const gapOrders = gapOrderIds;
+      // W-2663: the order the return was started on runs the staff steps below alone, then the other sales take what is left.
+      // A preference, never a pin: an id none of this customer's matched sales carries changes nothing.
+      const first = dto.preferOrderId;
+      const staffGroups =
+        first && gapOrders.includes(first)
+          ? [[first], gapOrders.filter((id) => id !== first)]
+          : [gapOrders];
       // W-2146 O1: a non-driver first takes the units handed over above the ordered qty (`overDelivery`), then billed lines.
       const neverBilledTaken: Array<{
         sourceOrderId: string;
         pieces: number;
         overDelivery: boolean;
       }> = [];
-      const takeGap = async (want: number, overDelivery = false): Promise<number> => {
+      const takeGap = async (
+        want: number,
+        overDelivery = false,
+        orders: readonly string[] = gapOrders,
+        handedOverOnly = false,
+      ): Promise<number> => {
         let left = want;
-        for (const orderId of gapOrders) {
+        for (const orderId of orders) {
           if (!(left > 1e-6)) break;
-          const t = takeNeverBilledPieces(await gapOf(orderId), item.productId, left, overDelivery);
+          const gap = await gapOf(orderId);
+          const t = takeNeverBilledPieces(gap, item.productId, left, overDelivery, handedOverOnly);
           if (t > 0) {
-            neverBilledTaken.push({ sourceOrderId: orderId, pieces: t, overDelivery });
+            const had = neverBilledTaken.find(
+              (n) => n.sourceOrderId === orderId && n.overDelivery === overDelivery,
+            );
+            if (had) had.pieces = Math.round((had.pieces + t) * 1000) / 1000;
+            else neverBilledTaken.push({ sourceOrderId: orderId, pieces: t, overDelivery });
             left -= t;
           }
         }
@@ -817,22 +834,27 @@ export class InlineReturnsQuoteService {
           requestedPieces - taken,
         );
       } else {
-        const extra = await takeGap(requestedPieces, true);
-        allocated = allocateReturnedPieces(
-          matchingSet,
-          remainingByKey,
-          item.productId,
-          requestedPieces - extra,
-        );
-        const over = allocated.find((c) => !c.line);
-        if (over) {
-          const taken = await takeGap(over.pieces);
-          const left = Math.round((over.pieces - taken) * 1000) / 1000;
-          allocated =
-            left > 1e-6
-              ? allocated.map((c) => (c === over ? { ...c, pieces: left } : c))
-              : allocated.filter((c) => c !== over);
+        allocated = [];
+        let want = requestedPieces;
+        // the opened order's own group: pieces that never reached the customer do not come first
+        const opened = staffGroups.length > 1 ? staffGroups[0] : null;
+        for (const orders of staffGroups) {
+          const extra = await takeGap(want, true, orders);
+          const part = allocateReturnedPieces(
+            matchingSet.filter((l) => orders.includes(l.sourceOrderId)),
+            remainingByKey,
+            item.productId,
+            want - extra,
+          );
+          allocated.push(...part.filter((c) => c.line));
+          const over = part.find((c) => !c.line)?.pieces ?? 0;
+          const rest = over ? await takeGap(over, false, orders, orders === opened) : 0;
+          want = Math.round((over - rest) * 1000) / 1000;
         }
+        // then whatever is still never billed, on any matched sale
+        want = Math.round((want - (await takeGap(want))) * 1000) / 1000;
+        // past every sale: the one chunk with no line
+        if (want > 1e-6) allocated.push({ line: null, pieces: want });
       }
       // SA-740: a walk-in never gets an unreferenced chunk (cash out with no sale behind it): over the sale is a 409.
       if (walkIn) assertWalkInCoveredBySale(item.productId, productName, allocated);
@@ -1173,7 +1195,8 @@ export class InlineReturnsQuoteService {
           },
         ],
       },
-      orderBy: { issueDate: "desc" },
+      // W-2663: definite, so two sales on one day are never the database's pick
+      orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       select: {
         orderId: true,
         subtotal: true,

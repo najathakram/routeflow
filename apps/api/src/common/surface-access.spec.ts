@@ -150,7 +150,13 @@ describe("plan AND permission (T1-11)", () => {
 });
 
 describe("actions (T1-12)", () => {
-  const denySets: ReadonlyArray<readonly string[]> = [[], ["PRICING"], ["ORDERS"], ["FINANCE"]];
+  const denySets: ReadonlyArray<readonly string[]> = [
+    [],
+    ["PRICING"],
+    ["ORDERS"],
+    ["COUNTER"],
+    ["FINANCE"],
+  ];
   it("T1-12: mayUse({ action }) is staffMay for every capability, deny set and staff role", () => {
     for (const action of STAFF_CAPABILITY_VALUES) {
       for (const deniedGroups of denySets) {

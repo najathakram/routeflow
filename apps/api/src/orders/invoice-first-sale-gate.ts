@@ -66,6 +66,17 @@ export async function assertInvoiceFirstSaleDoor(
   });
 }
 
+/** W-2627: `createSale`'s options for a plain sale: an invoice-led business types the note for the invoice; no other passes any. */
+export async function typedInvoiceNotes(
+  featureConfig: InvoiceLedConfig | undefined,
+  user: JwtPayload,
+  notes: string | undefined,
+): Promise<Array<{ invoiceNotes: string | null }>> {
+  return (await isInvoiceLed(featureConfig, user.tenantId))
+    ? [{ invoiceNotes: notes ?? null }]
+    : [];
+}
+
 /** Did this user save an invoice-first draft under `key`? Tenant-scoped; no key (the sell door) is false. */
 async function savedOwnDraft(
   prisma: Pick<PrismaService, "forTenant"> | undefined,

@@ -70,6 +70,18 @@ describe("IssuedEditReview figures (IF-2.13)", () => {
   });
 });
 
+describe("IssuedEditReview paid cut (W-2600)", () => {
+  it("says what becomes customer credit, only when the server says so", () => {
+    const { unmount } = show(preview({ creditCreated: 30 }));
+    expect(screen.getByTestId("paid-cut-credit")).toHaveTextContent(
+      "$30.00 becomes customer credit.",
+    );
+    unmount();
+    show(preview());
+    expect(screen.queryByTestId("paid-cut-credit")).toBeNull();
+  });
+});
+
 describe("IssuedEditReview optional reason (W-1721)", () => {
   const field = () => screen.getByLabelText(/Why are you changing this/i);
   const save = (p: any = preview()) => {
@@ -186,7 +198,9 @@ const checked = (extra: Record<string, unknown> = {}) => {
 };
 let post: jest.SpyInstance;
 beforeEach(() => {
-  post = jest.spyOn(apiClient, "post").mockResolvedValue(checked());
+  // the credit memo form's quote answers here too, and its table reads `chunks`
+  const answer = { data: { ...checked().data, chunks: [] } };
+  post = jest.spyOn(apiClient, "post").mockResolvedValue(answer);
 });
 afterEach(() => {
   post.mockRestore();

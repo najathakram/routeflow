@@ -109,8 +109,12 @@ export async function draftInvoiceFirstSale(
   requireIdempotencyKey(dto.idempotencyKey, "save a draft sale"); // 400 IDEMPOTENCY_KEY_REQUIRED
   const draft = { ...dto, asDraft: true, send: false }; // createSale refuses asDraft with a delivery now
   return underKey(tenantId, dto.idempotencyKey, () =>
-    // W-1855: an invoice-led business never shows "Order #N"; the recurring run's own `invoiceNotes` (in `internal`) wins
-    orders.createSale(draft, user, { invoiceFirstDraft: true, invoiceNotes: null, ...internal }),
+    // W-1855: the typed note, else the business default, never "Order #N"; the recurring run's own `invoiceNotes` (in `internal`) wins
+    orders.createSale(draft, user, {
+      invoiceFirstDraft: true,
+      invoiceNotes: dto.notes ?? null,
+      ...internal,
+    }),
   );
 }
 
