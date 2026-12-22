@@ -21,7 +21,9 @@ jest.mock("../../notifications/notifications.service", () => ({
 import { randomUUID } from "crypto";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
+import { CreditNotesService } from "../../credit-notes/credit-notes.service";
 import { latestEditRevisionNumber } from "../../orders/order-revisions";
+import { SYSTEM_RECORDER } from "../payment-row-writer";
 import { InvoiceSaleEditor } from "./invoice-line-to-order-edit";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 
@@ -1039,6 +1041,68 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     // the sent invoice's own door settles the payment to the new total
     expect([after.invoices[0].status, payments]).toEqual(["PAID", ["CASH PAID 40"]]);
   }, 90_000);
+
+  it("W-2591: a picked credit memo and own credit on the draft, lowered then raised: settled after the save, as on the order page", async () => {
+    const p: any = h.prisma;
+    const noop: any = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : jest.fn()) });
+    const commission: any = { syncInvoiceCommissionSafe: async () => undefined };
+    const real = new CreditNotesService(h.prisma, noop, noop, commission, noop);
+    const double = h.orders.creditNotes;
+    h.orders.creditNotes = real; // the real settle: the harness doubles it
+    try {
+      const [viaOrder, viaInvoice] = [await seed(), await seed()];
+      for (const s of [viaOrder, viaInvoice]) {
+        const own = { tenantId: s.tenantId, customerId: s.order.customerId };
+        const note = { ...own, creditNoteNumber: "CN-1", amount: 60, status: "ISSUED" };
+        const memo = await p.creditNote.create({ data: note });
+        const pick = { tenantId: s.tenantId, orderId: s.order.id, creditNoteId: memo.id };
+        await p.orderCreditNote.create({ data: pick });
+        await h.tenantCtx.run(s.tenantId, () =>
+          p.tenantTransaction((tx: any) =>
+            real.settleOrderCreditsInTx(tx, s.order.id, SYSTEM_RECORDER, s.tenantId),
+          ),
+        );
+        const row = await p.invoicePayment.findFirstOrThrow({ where: { invoiceId: s.invoice.id } });
+        await p.advancePayment.create({
+          data: { ...own, amount: 25, balance: 25, method: "CASH", sourcePaymentId: row.id },
+        });
+      }
+      const money = async (s: Seeded) => {
+        const w = { where: { tenantId: s.tenantId } };
+        return {
+          ...(await book(s)),
+          used: (await p.creditNote.findMany(w)).map((c: any) => Number(c.amountUsed)),
+          own: (await p.advancePayment.findMany(w)).map((c: any) => Number(c.balance)),
+        };
+      };
+      // the draft bills 70.00 with 60.00 of the memo on it; A is 5.00 each beside 20.00 of B
+      for (const [qty, total, used] of [
+        [4, 40, 40],
+        [12, 80, 60],
+      ]) {
+        const change: Change = { a: { qty } };
+        const seen: any = await preview(viaInvoice, await bodyOf(viaInvoice, change));
+        const answer = seen.saleEdit.byAnswer.KEPT;
+        expect(answer).toMatchObject({
+          wouldRefuse: null,
+          statusAfter: "DRAFT",
+          totalAfter: total,
+        });
+        const saved: any = await byInvoice(viaInvoice, change);
+        // nothing of the sent sale's money steps ran in the edit
+        for (const said of [answer, ...(saved.invoicesRestated ?? [])])
+          for (const moved of ["creditCreated", "creditReturned", "creditUsed", "memoUsed"])
+            expect(said).not.toHaveProperty(moved);
+        await byOrder(viaOrder, change);
+        const after = await money(viaInvoice);
+        expect(after).toEqual(await money(viaOrder));
+        expect(after.invoices.map((i: any) => [i.status, i.total])).toEqual([["DRAFT", total]]);
+        expect([after.used, after.own]).toEqual([[used], [25]]);
+      }
+    } finally {
+      h.orders.creditNotes = double;
+    }
+  }, 120_000);
 
   // --- who may ------------------------------------------------------------------------------------------------------
 

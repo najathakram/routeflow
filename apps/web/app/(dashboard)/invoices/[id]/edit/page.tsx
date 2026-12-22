@@ -6,6 +6,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus, Trash2, Search, Loader2 } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
+import { creditMovedWords } from "@/lib/credit-moved-words";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
@@ -1097,7 +1098,10 @@ export default function EditInvoicePage() {
             description: issued
               ? `Saved. The invoice is now ${String(saved?.status ?? "")
                   .toLowerCase()
-                  .replace("partial", "part paid")}.`
+                  .replace(
+                    "partial",
+                    "part paid",
+                  )}. ${creditMovedWords(saved?.invoicesRestated ?? [])}`.trim()
               : "Draft invoice has been saved.",
             variant: "success",
           });

@@ -103,3 +103,4 @@ export * from "./sum-money";
 export * from "./credit-excess";
 export * from "./amount-off";
 export * from "./unit-money";
+export * from "./moved-to-credit";

@@ -125,7 +125,7 @@
 - `apps/web/lib/front-door-metadata.ts`: `FRONT_DOOR_SHARE_DESCRIPTION`, `FRONT_DOOR_THEME_COLOR`, `frontDoorViewport`, `interface FrontDoorInput`, `frontDoorMetadata(input)`
 - `apps/web/lib/fulfil-path-options.ts`: `type FulfilPath`, `fulfilPathLabel(path)`, `fulfilPathOptions(current)`
 - `apps/web/lib/fulfilment-caps.ts`: `useFulfilmentCaps()`, `type FormFulfilPath`, `useStaffFulfilment()`, `useOrderStatusLabel()`, `isUnsetCapabilities(c)`
-- `apps/web/lib/generic-toast-copy.ts`: `PROMOTIONS_OFF_COPY`, `CODED_COPY`, `CODED_COPY_CODES`, `CONFLICT_COPY`, `billHasPaymentsCopy(data)`, `LONG_TOAST_MS`, `codedToastCopy(err)`, `genericToastCopy(err, surfaceRefusal?)`
+- `apps/web/lib/generic-toast-copy.ts`: `PROMOTIONS_OFF_COPY`, `VOID_SALE_FALLBACK_COPY`, `CODED_COPY`, `CODED_COPY_CODES`, `CONFLICT_COPY`, `billHasPaymentsCopy(data)`, `voidSaleSentence(err)`, `LONG_TOAST_MS`, `codedToastCopy(err)`, `genericToastCopy(err, surfaceRefusal?)`
 - `apps/web/lib/gmaps-export.ts`: `interface GmapsPoint`, `interface GmapsLeg`, `buildGoogleMapsLegs(points)`
 - `apps/web/lib/google-callback-destination.ts`: `buyerLandingDestination(linked, invite)`
 - `apps/web/lib/google-oauth.tsx`: `apiBaseUrl()`, `type GoogleStartResult`, `startGoogleSignIn(opts)`, `GoogleIcon({…})`

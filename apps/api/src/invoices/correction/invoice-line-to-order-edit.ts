@@ -6,7 +6,7 @@ import {
   Optional,
 } from "@nestjs/common"; // discount-source: exempt (maps an already-loaded invoice line to an order edit; reads no mode)
 import { roundMoney } from "@routeflow/pricing";
-import type { ExcessHold, ShippedCut } from "@routeflow/types";
+import type { ExcessHold, OrderEditInvoiceOutOfStep, ShippedCut } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
 import { mayEditIssuedInvoice } from "../issued-edit-permission";
@@ -18,6 +18,7 @@ import type { ShippedLineAnswer, UpdateInvoiceDto } from "../dto/update-invoice.
 import { invoiceEditDecision } from "../invoice-edit-policy";
 import { isSaleEdit, type InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
+import { isNsfLine, type InvoiceItemSystemKind } from "../nsf-line";
 import {
   assertInvoiceCurrent,
   assertModeUnderLock,
@@ -76,6 +77,7 @@ type StoredRow = {
   unitsPerBox?: number | null;
   description?: string | null;
   notes?: string | null;
+  systemKind?: InvoiceItemSystemKind | null;
 };
 type SaleLine = {
   id: string;
@@ -223,10 +225,14 @@ const sameFigures = (it: EditItem, row: StoredRow) =>
     : (it.boxes == null || it.boxes === row.boxes) &&
       (it.pieces == null || it.pieces === row.pieces));
 
-/** W-2580: a line sent back as stored. One that changes only its words or its note is not: it is judged as a line edit. */
+/**
+ * W-2580: a line sent back as stored. One that changes only its words or its note is not: it is judged as a line edit.
+ * W-2614: the returned-check fee is never taxed (SA-549) and the edit page sends 0 for it, so 0 is no change to an old rate.
+ */
 const sameLine = (it: EditItem, row: StoredRow) =>
   (!it.productId || it.productId === row.productId) &&
-  uncarriedFigures(it, row).length === 0 &&
+  uncarriedFigures(it, isNsfLine(row) && !num(it.taxRate) ? { ...row, taxRate: 0 } : row).length ===
+    0 &&
   !isUnclearUnit(it) &&
   text(it.notes) === text(row.notes) &&
   sameFigures(it, row);
@@ -439,15 +445,17 @@ export async function translateInvoiceEdit(
   const { orderId, live, lines, stored } = lineEdit;
   const items = toOrderEdit(stored, lines, dto.items!, shippedAnswersOf(dto));
   if (items.length === 0) return null; // only a fee line was left out: today's answer
-  await editOrderOfSale(deps, orderId, items, actor, {
+  const edited = (await editOrderOfSale(deps, orderId, items, actor, {
     invoiceId: inv.id,
     expectedUpdatedAt: dto.expectedUpdatedAt!,
     reason: dto.revisionReason?.trim() || null,
     siblings: siblingTokens(live, inv.id), // IF-1S PR 8: every sibling is restated and token-checked
     header, // W-2580: the invoice's own details, written by the same restatement
     ...(mirror ? { mirror: { orderRevision: dto.expectedOrderRevisionNumber } } : {}),
-  });
-  return deps.invoices.findOne(inv.id, actor);
+  })) as OrderEditInvoiceOutOfStep | undefined;
+  const invoice = await deps.invoices.findOne(inv.id, actor);
+  const restated = edited?.invoicesRestated; // W-2591: the save's answer names the credit it moved, as the order edit's does
+  return restated ? { ...invoice, invoicesRestated: restated } : invoice;
 }
 
 /**
@@ -564,7 +572,11 @@ export async function previewSaleEdit(
         ? await dryRunOf(() =>
             saveSaleHeader(deps.prisma, inv.id, dto, header, { expectedUpdatedAt, dryRun: true }),
           )
-        : { figures: storedFigures(inv), wouldRefuse: null, retryable: false };
+        : {
+            figures: await storedFigures(deps.prisma.forTenant(), inv.id),
+            wouldRefuse: null,
+            retryable: false,
+          };
     return { shippedCuts: [], byAnswer: { KEPT: only, CAME_BACK: only } };
   }
   const { orderId, live, lines, stored } = lineEdit;
