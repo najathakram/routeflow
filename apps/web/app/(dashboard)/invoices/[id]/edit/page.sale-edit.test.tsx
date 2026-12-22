@@ -36,7 +36,12 @@ jest.mock("@/lib/api/customers", () => ({
 jest.mock("@/lib/api/products", () => ({
   useProductsByIds: () => ({ data: [] }),
   useProducts: () => ({
-    data: { data: [{ id: "p-box", name: "Cola box", pricePerUnit: 24, unitsPerBox: 12 }] },
+    data: {
+      data: [
+        { id: "p-box", name: "Cola box", pricePerUnit: 24, unitsPerBox: 12 },
+        { id: "p-mint", name: "Mint", pricePerUnit: 3 },
+      ],
+    },
   }),
 }));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
@@ -342,6 +347,45 @@ describe("W-2583 review round: a sent sale", () => {
     await user.clear(screen.getByLabelText("Qty"));
     await user.type(screen.getByLabelText("Qty"), "6");
     expect((await review()).items[0]).not.toHaveProperty("promoFreeUnits");
+  });
+
+  it("Void sale says it also cancels a returned-check fee", async () => {
+    mockInvoice = invoice({ items: [caseLine, fee], paidAmount: 0, voidSaleOffered: true });
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.setup().click(screen.getAllByRole("button", { name: "Remove line" })[0]!);
+    expect(
+      screen.getByText(
+        "Everything came back? Void this sale instead. This also cancels the returned-check fee.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  const free = { ...gum, qty: 12, promoFreeUnits: 2 };
+
+  it.each([
+    ["picking", /mint/i],
+    ["creating", /create new product/i],
+  ])("%s another product drops the old free units from the total", async (_n, choice) => {
+    mockInvoice = invoice({ items: [free] });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.type(screen.getByPlaceholderText("Search for a product"), "x");
+    await user.click(await screen.findByRole("button", { name: choice }));
+    const save = screen.queryByRole("button", { name: "Save new product" });
+    if (save) await user.click(save);
+    expect(screen.getByTestId("line-amount")).toHaveTextContent("$36.00");
+  });
+
+  it("creating a product on a locked line opens its quantity", async () => {
+    mockInvoice = invoice({ items: [{ ...gum, qty: 5, boxes: 1, pieces: 5 }] });
+    renderWithProviders(<EditInvoicePage />);
+    expect(screen.getByTestId("locked-line")).toBeInTheDocument();
+    const user = userEvent.setup();
+    await user.type(screen.getByPlaceholderText("Search for a product"), "x");
+    await user.click(await screen.findByRole("button", { name: /create new product/i }));
+    await user.click(screen.getByRole("button", { name: "Save new product" }));
+    expect(screen.queryByTestId("locked-line")).toBeNull();
+    expect(screen.getByLabelText("Qty")).toBeInTheDocument();
   });
 
   it("Void sale tells the person what it does and goes to the invoice", async () => {

@@ -1355,6 +1355,8 @@ export default function EditInvoicePage() {
                           ...(swapped
                             ? { id: undefined, locked: undefined, attestedPack: undefined }
                             : {}),
+                          // The old product's free units don't move to the new one.
+                          ...(saleEdit && swapped ? { promoFreeUnits: undefined } : {}),
                           // H3b: a picked product is offered at the tier price; a new sale, a new reason
                           ...(swapped
                             ? {
@@ -1758,7 +1760,15 @@ export default function EditInvoicePage() {
                       offeredPrice: tierPriceFor(product),
                       startedFrom: undefined,
                       // W-2583: on a sent sale a new product is a new line, as a picked one is.
-                      ...(saleEdit ? { id: undefined, unitsPerBox: undefined } : {}),
+                      ...(saleEdit
+                        ? {
+                            id: undefined,
+                            unitsPerBox: undefined,
+                            locked: undefined,
+                            attestedPack: undefined,
+                            promoFreeUnits: undefined,
+                          }
+                        : {}),
                       ...(saleEdit && Number(product.unitsPerBox ?? 0) > 1
                         ? {
                             unitsPerBox: Number(product.unitsPerBox),
