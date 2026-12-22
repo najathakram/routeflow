@@ -4,6 +4,7 @@ import { MutationCache, QueryClient } from "@tanstack/react-query";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { handleMutationError } from "@/lib/mutation-error-toast";
 import { apiClient } from "@/lib/api-client";
+import { readCreditBack, rememberSavedCredit } from "@/lib/credit-back";
 import EditInvoicePage from "./page";
 
 /** W-2583: a lost save that did land says "Saved" alone: the app-wide error toast never shows first. */
@@ -32,7 +33,7 @@ const invoice = (extra: Record<string, unknown> = {}) => ({
   payments: [],
   ...extra,
 });
-const mockInvoice = invoice();
+let mockInvoice = invoice();
 const mockFresh = invoice({
   updatedAt: "2026-12-02T00:00:00.000Z",
   items: [{ ...line, qty: 3 }],
@@ -119,7 +120,7 @@ function open(qty: string) {
   return async (user = userEvent.setup()) => {
     await user.clear(screen.getByLabelText("Qty"));
     await user.type(screen.getByLabelText("Qty"), qty);
-    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
     return user;
   };
 }
@@ -128,6 +129,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockRealPreview = false;
   mockRead = mockFresh;
+  mockInvoice = invoice();
   (apiClient.get as jest.Mock).mockResolvedValue({ data: {} });
 });
 
@@ -137,6 +139,17 @@ it("a lost save that landed shows only Saved", async () => {
   await user.click(screen.getByRole("button", { name: /save changes/i }));
   await waitFor(() => expect(toast.mock.calls.map((c) => c[0].title)).toContain("Saved"));
   expect(toast.mock.calls.map((c) => c[0].title)).toEqual(["Saved"]);
+});
+
+it("a lost save that landed forgets an earlier give-back figure", async () => {
+  rememberSavedCredit("inv-1", "c1", [], {
+    invoicesRestated: [{ invoiceId: "inv-1", creditCreated: 30 }],
+  });
+  (apiClient.patch as jest.Mock).mockRejectedValue(new Error("Network Error"));
+  const user = await open("3")();
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
+  await waitFor(() => expect(toast.mock.calls.map((c) => c[0].title)).toContain("Saved"));
+  expect(readCreditBack("inv-1")).toBeNull();
 });
 
 const refusal = (status: number, data: Record<string, unknown>) => ({
@@ -151,14 +164,153 @@ it("a preview of an invoice someone else saved (409 INVOICE_STALE) shows the not
   expect(toast).not.toHaveBeenCalled();
 });
 
-it("a preview refused 400 that a fresh read does not explain keeps its toast", async () => {
+const said = () => toast.mock.calls.map((c) => `${c[0].title} ${c[0].description ?? ""}`.trim());
+
+it("a preview refused 400 that a fresh read does not explain keeps one toast, the app-wide one", async () => {
   mockRealPreview = true;
   mockRead = mockInvoice;
   (apiClient.post as jest.Mock).mockRejectedValue(refusal(400, { message: "Bad line." }));
   await open("5")();
-  await waitFor(() =>
-    expect(toast.mock.calls.map((c) => c[0].title)).toContain(
-      "This didn't go through. Check what you entered, then try again.",
-    ),
-  );
+  await waitFor(() => expect(said()).toHaveLength(1));
+  expect(said()[0]).toContain("This didn't go through.");
+});
+
+const NOT_SAVED = "Nothing was saved. Check your connection, then try again.";
+
+it.each([
+  ["no answer", new Error("Network Error")],
+  ["a 502", refusal(502, {})],
+])("a check that gets %s says once that nothing was saved", async (_n, failure) => {
+  mockRealPreview = true;
+  mockRead = mockInvoice;
+  (apiClient.post as jest.Mock).mockRejectedValue(failure);
+  await open("5")();
+  expect(await screen.findByText(NOT_SAVED)).toBeVisible();
+  expect(said()).toEqual([]);
+  expect(apiClient.patch).not.toHaveBeenCalled();
+});
+
+it("the check after a re-read that gets no answer says the same, once", async () => {
+  mockRealPreview = true;
+  (apiClient.post as jest.Mock)
+    .mockResolvedValueOnce({
+      data: { route: "in_place", stockEffect: [], resyncs: {}, creditedBefore: 0 },
+    })
+    .mockRejectedValue(new Error("Network Error"));
+  (apiClient.patch as jest.Mock).mockRejectedValue(refusal(409, { code: "INVOICE_STALE" }));
+  const user = await open("5")();
+  await user.click(await screen.findByRole("button", { name: /save changes/i }));
+  await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText(new RegExp(NOT_SAVED))).toBeVisible();
+  expect(said()).toEqual([]);
+});
+
+// Delivered, so a plain change saves at once; the footer (5 x 10.00) is the server's total.
+const delivered = { order: { status: "DELIVERED" } };
+const keptAnswer = {
+  route: "in_place",
+  wouldRefuse: null,
+  retryable: false,
+  statusAfter: "SENT",
+  totalAfter: 50,
+  stock: [],
+};
+const quietAnswer = {
+  data: {
+    route: "in_place",
+    statusBefore: "SENT",
+    wouldRefuse: null,
+    stockEffect: [],
+    resyncs: {},
+    creditedBefore: 0,
+    totalBefore: 20,
+    totalAfter: 50,
+    paid: 0,
+    balanceAfter: 50,
+    saleEdit: { shippedCuts: [], byAnswer: { KEPT: keptAnswer, CAME_BACK: keptAnswer } },
+  },
+};
+
+it("a refused save then a 502 check keeps what changed, and the next press reviews", async () => {
+  mockRealPreview = true;
+  mockInvoice = invoice(delivered);
+  mockRead = { ...mockFresh, ...delivered };
+  (apiClient.post as jest.Mock)
+    .mockResolvedValueOnce(quietAnswer)
+    .mockRejectedValueOnce(refusal(502, {}))
+    .mockResolvedValue(quietAnswer);
+  (apiClient.patch as jest.Mock).mockRejectedValue(refusal(409, { code: "INVOICE_STALE" }));
+  const user = await open("5")();
+  const notice = await screen.findByText(new RegExp(NOT_SAVED));
+  expect(notice).toHaveTextContent(/changed while you were editing/);
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
+  expect(await screen.findByRole("heading", { name: "What changes" })).toBeInTheDocument();
+  expect(apiClient.patch).toHaveBeenCalledTimes(1);
+});
+
+it("a failed check that took in a colleague's change makes the next press review", async () => {
+  mockRealPreview = true;
+  mockInvoice = invoice(delivered);
+  mockRead = { ...mockFresh, ...delivered };
+  (apiClient.post as jest.Mock)
+    .mockRejectedValueOnce(refusal(502, {}))
+    .mockRejectedValueOnce(refusal(502, {}))
+    .mockResolvedValue(quietAnswer);
+  const user = await open("5")();
+  expect(await screen.findByText(new RegExp(NOT_SAVED))).toBeVisible();
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
+  expect(await screen.findByRole("heading", { name: "What changes" })).toBeInTheDocument();
+  expect(apiClient.patch).not.toHaveBeenCalled();
+});
+
+it("after a save with no reply, a failed check never says nothing was saved", async () => {
+  mockRealPreview = true;
+  mockInvoice = mockRead = invoice(delivered);
+  (apiClient.post as jest.Mock)
+    .mockResolvedValueOnce(quietAnswer)
+    .mockRejectedValue(new Error("Network Error"));
+  (apiClient.patch as jest.Mock).mockRejectedValue(new Error("Network Error"));
+  const user = await open("5")();
+  await user.click(await screen.findByRole("button", { name: "Back to editing" }));
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
+  await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText(/couldn't tell if this was saved/)).toBeVisible();
+  expect(screen.queryByText(/Nothing was saved/)).toBeNull();
+});
+
+// W-2593: a pending draft does not reread on no answer, so only its bare 400 is the page's to word.
+it.each([
+  ["no answer is the app-wide toast's alone", new Error("Network Error"), /couldn't confirm/],
+  ["a 502 is the app-wide toast's alone", refusal(502, {}), /couldn't confirm|went wrong|server/i],
+  ["a bare 400 is the page's alone", refusal(400, { message: "Bad line." }), /^Failed to update/],
+])("a pending draft's Save both: %s", async (_n, failure, words) => {
+  mockInvoice = mockRead = invoice({
+    status: "DRAFT",
+    order: { status: "PENDING", orderNumber: "1042" },
+    pendingMirror: true,
+    editAction: "EDIT_ORDER",
+    linesEditableBeforeDelivery: true,
+    orderRevisionNumber: 7,
+    issuedEditOn: false,
+  });
+  mockRealPreview = true;
+  const answer = { route: "in_place", wouldRefuse: null, retryable: false, stock: [] };
+  (apiClient.post as jest.Mock).mockResolvedValue({
+    data: {
+      route: "in_place",
+      stockEffect: [],
+      resyncs: {},
+      creditedBefore: 0,
+      saleEdit: { shippedCuts: [], byAnswer: { KEPT: answer, CAME_BACK: answer } },
+    },
+  });
+  (apiClient.patch as jest.Mock).mockRejectedValue(failure);
+  const user = userEvent.setup();
+  open("3");
+  await user.clear(screen.getByLabelText("Qty"));
+  await user.type(screen.getByLabelText("Qty"), "3");
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await user.click(await screen.findByRole("button", { name: "Save both" }));
+  await waitFor(() => expect(said()).not.toHaveLength(0));
+  expect(said()).toEqual([expect.stringMatching(words)]);
 });

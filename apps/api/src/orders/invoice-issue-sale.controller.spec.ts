@@ -243,3 +243,94 @@ describe("assertSaleDraftNotRegulated", () => {
     await expect(assertSaleDraftNotRegulated(prisma(1), [{}])).resolves.toBeUndefined();
   });
 });
+
+describe("W-2609: issuing a repeating run's draft clears the run's message", () => {
+  const CLAIMED = new Date("2026-12-01T06:00:00.000Z");
+  const KEY = `recurring:tpl-1:${CLAIMED.getTime()}`;
+  const UNSENT = "The invoice was created but could not be emailed (invoice inv-1): bounced";
+  type Where = {
+    id: string;
+    lastRunAt: Date;
+    OR: { lastError: { in?: string[]; startsWith?: string } }[];
+  };
+
+  /** The one template row, behind an updateMany that honours the where. */
+  function template(f: ReturnType<typeof fake>, lastError: string, lastRunAt = CLAIMED) {
+    const row = {
+      id: "tpl-1",
+      lastRunAt,
+      lastRunStatus: "FAILED",
+      lastError: lastError as unknown,
+    };
+    const updateMany = jest.fn(async ({ where, data }: { where: Where; data: object }) => {
+      const hit =
+        where.id === row.id &&
+        where.lastRunAt.getTime() === row.lastRunAt.getTime() &&
+        where.OR.some(({ lastError: c }) =>
+          c.in ? c.in.includes(lastError) : lastError.startsWith(c.startsWith!),
+        );
+      if (hit) Object.assign(row, data);
+      return { count: hit ? 1 : 0 };
+    });
+    Object.assign(f.prisma.forTenant(), { recurringInvoice: { updateMany } });
+    return { row, updateMany };
+  }
+
+  it.each(["RECURRING_SALE_CREDIT", "RECURRING_SALE_RESTRICTED", "RECURRING_SALE_FAILED", UNSENT])(
+    "clears %s once its draft is issued",
+    async (lastError) => {
+      const f = fake({ key: KEY });
+      const { row } = template(f, lastError);
+      await issue(f);
+      expect(row).toMatchObject({ lastRunStatus: "SUCCESS", lastError: null });
+    },
+  );
+
+  it("a second press that finds the sale done clears it too", async () => {
+    const f = fake({ key: KEY, orderStatus: "DELIVERED", invoiceStatus: "SENT" });
+    const { row } = template(f, "RECURRING_SALE_CREDIT");
+    await issue(f);
+    expect(row.lastError).toBeNull();
+    expect(finalizeInvoiceFirstSale).not.toHaveBeenCalled();
+  });
+
+  it("a newer run's message stays", async () => {
+    const f = fake({ key: KEY });
+    const { row } = template(f, "RECURRING_SALE_CREDIT", new Date("2027-01-01T06:00:00.000Z"));
+    await issue(f);
+    expect(row.lastError).toBe("RECURRING_SALE_CREDIT");
+  });
+
+  it("RECURRING_SALE_DRAFT_KEPT stays", async () => {
+    const f = fake({ key: KEY });
+    const { row } = template(f, "RECURRING_SALE_DRAFT_KEPT");
+    await issue(f);
+    expect(row.lastError).toBe("RECURRING_SALE_DRAFT_KEPT");
+  });
+
+  it.each(["k1", "recurring:tpl-1", "recurring:tpl-1:soon", `x-recurring:tpl-1:1`])(
+    "the key %s touches nothing",
+    async (key) => {
+      const f = fake({ key });
+      const { updateMany } = template(f, "RECURRING_SALE_CREDIT");
+      await issue(f);
+      expect(updateMany).not.toHaveBeenCalled();
+    },
+  );
+
+  it("a refused finalize leaves the message", async () => {
+    const f = fake({ key: KEY });
+    const { updateMany } = template(f, "RECURRING_SALE_CREDIT");
+    jest.mocked(finalizeInvoiceFirstSale).mockRejectedValueOnce(new BadRequestException("no"));
+    await expect(issue(f)).rejects.toMatchObject({ status: 400 });
+    expect(updateMany).not.toHaveBeenCalled();
+  });
+
+  it("a failed clear never turns an issued sale into an error", async () => {
+    const f = fake({ key: KEY });
+    const { updateMany } = template(f, "RECURRING_SALE_CREDIT");
+    updateMany.mockRejectedValueOnce(new Error("db down"));
+    await expect(issue(f)).resolves.toEqual({ id: "inv-1", read: true });
+    expect(updateMany).toHaveBeenCalledTimes(1);
+  });
+});

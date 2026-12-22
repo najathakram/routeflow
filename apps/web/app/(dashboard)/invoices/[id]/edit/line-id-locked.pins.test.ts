@@ -5,6 +5,7 @@ import { join } from "path";
  *  only an operator-attested `unitsPerBox` on the wire. Source-pinned like pack-hydration.pins. */
 describe("SA-186/189: web invoice edit line ids, locked lines, attested pack", () => {
   const src = readFileSync(join(__dirname, "page.tsx"), "utf8");
+  const body = readFileSync(join(__dirname, "_components", "edit-body.ts"), "utf8");
 
   it("hydration keeps the stored id and locks an unrecoverable box line", () => {
     expect(src).toMatch(/id:\s*it\.id,/);
@@ -13,11 +14,11 @@ describe("SA-186/189: web invoice edit line ids, locked lines, attested pack", (
   });
 
   it("the payload sends the id, the stored split when locked, and only an attested pack", () => {
-    expect(src).toMatch(/\.\.\.\(it\.id \? \{ id: it\.id \} : \{\}\)/);
-    expect(src).toMatch(
+    expect(body).toMatch(/\.\.\.\(it\.id \? \{ id: it\.id \} : \{\}\)/);
+    expect(body).toMatch(
       /it\.locked\s*\? \{ boxes: it\.storedBoxes \?\? 0, pieces: it\.storedPieces \?\? 0 \}/,
     );
-    expect(src).toMatch(/it\.attestedPack \? \{ unitsPerBox: it\.attestedPack \}/);
+    expect(body).toMatch(/it\.attestedPack \? \{ unitsPerBox: it\.attestedPack \}/);
   });
 
   it("unlocking requires an integer pack >= 2", () => {

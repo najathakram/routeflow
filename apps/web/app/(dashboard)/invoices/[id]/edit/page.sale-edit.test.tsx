@@ -104,7 +104,7 @@ const invoice = (extra: Record<string, unknown> = {}) => ({
 });
 
 const review = async () => {
-  await userEvent.setup().click(screen.getByRole("button", { name: /review changes/i }));
+  await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
   return previewMutate.mock.calls.at(-1)![0];
 };
 
@@ -565,7 +565,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     const user = userEvent.setup({ advanceTimers: (ms) => jest.advanceTimersByTime(ms) });
     await user.clear(screen.getByLabelText("Qty"));
     await user.type(screen.getByLabelText("Qty"), "1");
-    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
     return user;
   };
 
@@ -596,7 +596,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(
       await screen.findByText(
-        "Orange juice is already lowered to 1, and what went back on the shelf is already chosen.",
+        "Orange juice is already lowered to 1 Case, and what went back on the shelf is already chosen.",
       ),
     ).toBeInTheDocument();
   });
@@ -655,6 +655,31 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     expect(
       await screen.findByText(
         "Orange juice is already taken off, and what went back on the shelf is already chosen.",
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("a line with nothing shipped, taken off twice, says it is already taken off", async () => {
+    const gum = {
+      id: "li-2",
+      orderItemId: "oi-2",
+      productId: "p-2",
+      description: "Gum",
+      qty: 4,
+      unitPrice: 1,
+    };
+    mockInvoice = invoice({ items: [caseLine, gum] });
+    previewMutate.mockImplementation((_d, o) => o.onSuccess(preview));
+    updateMutate.mockImplementation((_d, o) => o.onError(stale()));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getAllByRole("button", { name: "Remove line" })[0]!);
+    await review();
+    mockFresh = invoice({ updatedAt: "2026-12-02T00:00:00.000Z", items: [gum] });
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(
+      await screen.findByText(
+        "Orange juice is already taken off. Check the new total, then save again.",
       ),
     ).toBeInTheDocument();
   });
@@ -781,7 +806,7 @@ describe("W-2583 review round: a sent sale", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /add line item/i }));
     await user.type(screen.getAllByPlaceholderText("Search for a product").at(-1)!, "Handling");
-    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
     const refusal = screen.getByRole("alert");
     expect(refusal).toHaveTextContent(
       "Pick a product from the list for every line. A sent sale can't take a free-text line.",
@@ -866,6 +891,51 @@ describe("W-2583 review round: a sent sale", () => {
     expect(screen.getByLabelText("Qty")).toBeInTheDocument();
   });
 
+  // W-2713: the pack field waits until it is left; a pack below 2 is refused, never turned into 2.
+  const lockedCase = { ...gum, qty: 4, boxes: 2, pieces: 1, unitPrice: 24 };
+
+  it("typing a two-digit pack on a locked line prices it on that pack, on leaving", async () => {
+    mockInvoice = invoice({ items: [lockedCase] });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    const pack = screen.getByPlaceholderText("Pcs / box");
+    await user.type(pack, "1");
+    expect(pack).toBeInTheDocument();
+    await user.keyboard("2");
+    expect(pack).toBeInTheDocument();
+    expect(pack).toHaveValue("12");
+    await user.tab();
+    expect(screen.queryByTestId("locked-line")).toBeNull();
+    expect(screen.getByTestId("line-amount")).toHaveTextContent("$50.00");
+    expect((await review()).items[0]).toMatchObject({ unitsPerBox: 12, boxes: 2, pieces: 1 });
+  });
+
+  it("Enter commits the pack", async () => {
+    mockInvoice = invoice({ items: [lockedCase] });
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.setup().type(screen.getByPlaceholderText("Pcs / box"), "12{Enter}");
+    expect(screen.getByTestId("line-amount")).toHaveTextContent("$50.00");
+  });
+
+  it("clicking Review straight after typing sends the pack", async () => {
+    mockInvoice = invoice({ items: [lockedCase] });
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.setup().type(screen.getByPlaceholderText("Pcs / box"), "12");
+    expect((await review()).items[0]).toMatchObject({ unitsPerBox: 12, boxes: 2, pieces: 1 });
+  });
+
+  it("a pack of 1 leaves the line locked and unpriced", async () => {
+    mockInvoice = invoice({ items: [lockedCase] });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.type(screen.getByPlaceholderText("Pcs / box"), "1");
+    await user.tab();
+    expect(screen.getByTestId("locked-line")).toBeInTheDocument();
+    const sent = (await review()).items[0];
+    expect(sent).toMatchObject({ boxes: 2, pieces: 1 });
+    expect(sent).not.toHaveProperty("unitsPerBox");
+  });
+
   it("Void sale tells the person what it does and goes to the invoice", async () => {
     mockInvoice = invoice({ paidAmount: 0, voidSaleOffered: true });
     renderWithProviders(<EditInvoicePage />);
@@ -894,7 +964,7 @@ describe("W-2583 guards: not a sent sale, as before", () => {
   it("switch off (the server offers the order edit): not editable", () => {
     mockInvoice = invoice({ editAction: "EDIT_ORDER", editBlocked: { reason: "ORDER_LINKED" } });
     renderWithProviders(<EditInvoicePage />);
-    expect(screen.queryByRole("button", { name: /review changes/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
   });
 
   it("an order-linked invoice's locked page offers the order", () => {

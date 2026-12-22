@@ -195,7 +195,7 @@ export async function checkDraftReferences(
   const gone = new Set(productIds.filter((_, i) => settledGone(productRes[i])));
   const customerCleared = !!snapshot.customer && settledGone(customerRes);
   let customer = customerCleared ? null : snapshot.customer;
-  // A live customer row refreshes the fields the form reads (name, tier, default terms).
+  // A live customer row refreshes the fields the form reads (name, tier, default terms, tax exemption).
   if (customer && customerRes.status === "fulfilled") {
     const d = (customerRes.value as { data?: Record<string, unknown> } | null)?.data;
     if (d && d.id === customer.id && typeof d.businessName === "string") {
@@ -206,6 +206,7 @@ export async function checkDraftReferences(
         ...(typeof d.defaultPaymentTerms === "string"
           ? { defaultPaymentTerms: d.defaultPaymentTerms }
           : {}),
+        ...(d.isTaxExempt === true ? { isTaxExempt: true } : {}),
       };
     }
   }

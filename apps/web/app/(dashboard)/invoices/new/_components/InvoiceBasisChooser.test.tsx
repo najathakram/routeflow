@@ -11,8 +11,8 @@ jest.mock("@/lib/fulfilment-caps", () => ({
   useFulfilmentCaps: () => ({ methods: mockMethods }),
 }));
 
-const TODAY_SENTENCE = "Add products now — delivered today, or billed before delivery.";
-const STOCK_SENTENCE = "Add products. Stock goes out when you issue it.";
+const TODAY_SENTENCE = "Add products and charges — delivered today, or billed before delivery.";
+const STOCK_SENTENCE = "Add products and charges. Stock goes out when you issue it.";
 const invoiceFirst = () =>
   Promise.resolve({ data: { invoiceLed: true, invoiceStartMode: "sale" } });
 const card = (name: RegExp) => screen.queryByRole("button", { name });

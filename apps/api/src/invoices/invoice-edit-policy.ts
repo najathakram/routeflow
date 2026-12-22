@@ -37,7 +37,7 @@ import { issueSaleOffered } from "../orders/invoice-issue-offer";
  * Precedence, first hit wins (A2-6):
  *  - non-admin: VOID, WRITTEN_OFF, NOT_ADMIN. Nothing else is judged.
  *  - admin: VOID, WRITTEN_OFF, ORDER_LINKED / PART_OF_ORDER, ISSUE_DATE, DEPOSIT; then, on a MONEY edit only:
- *    FILED, PAYING_CASH, PAYING_ONLINE, PENDING_PAYMENT, PAID, CREDIT, UNIT_LINE, TOTAL_NOT_FROM_LINES, ZERO_TOTAL.
+ *    FILED, PENDING_PAYMENT, PAID, CREDIT, UNIT_LINE, TOTAL_NOT_FROM_LINES, ZERO_TOTAL.
  * A DRAFT is judged by today's rule (an order's pending mirror edits on the order), unchanged.
  *
  * IF-2a (PR 12): with the tenant switch `invoices.correctIssued` on (the default; a tenant opts out with "false"), PARTIAL and PAID are editable in place, a confirmed
@@ -129,8 +129,6 @@ export interface InvoiceEditInputs {
   orderReach?: "REACHES" | "PART" | "REOPENED";
   /** Live (non-VOID) payment rows on the invoice, and how many of them are confirmed. */
   payments?: { live: number; confirmed: number };
-  /** An open buyer payment request for the invoice's customer, by kind (they are per customer). */
-  openRequests?: { cash: boolean; online: boolean };
   /** A live credit note, or a return that cites one of its lines, against the invoice. */
   creditAgainst?: boolean;
   /** A line sold by a unit (units_v1): a money edit is refused until PR-8. */
@@ -217,9 +215,6 @@ export function invoiceEditDecision(
     return refuse("PAID", i);
   if (money) {
     if (i.filedBlocked) return refuse("FILED", i);
-    // B1593 R1: an open request is money-neutral on a sale (the settle re-allocates, the excess is account credit)
-    if (!sale && i.openRequests?.cash) return refuse("PAYING_CASH", i);
-    if (!sale && i.openRequests?.online) return refuse("PAYING_ONLINE", i);
     const live = i.payments?.live ?? 0;
     const confirmed = i.payments?.confirmed ?? 0;
     // B1593 R1: a sale's in-flight check is the overpay judge's (edit-overpay-judge.ts counts it against a cut)
@@ -320,10 +315,6 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
   ORDER_REOPENED_AFTER_PAYMENT:
     "This order was reopened after this invoice was paid, so changing the order won't update it. Deliver the order again, or add a credit memo.",
   NOT_ADMIN: "Only an admin can change an invoice that was already sent.",
-  PAYING_CASH:
-    "This customer has a cash payment waiting for your approval. Approve or reject it, then you can edit.",
-  PAYING_ONLINE:
-    "Your customer has an online payment open. You can edit once they pay, cancel it, or the link expires.",
   PENDING_PAYMENT:
     "A payment on this invoice is waiting to be confirmed. Confirm or remove it first, then edit.",
   PAID: "This invoice already has a payment, so it can't be changed yet. Make a credit memo instead.",
@@ -404,22 +395,13 @@ export async function loadInvoiceEditInputs(
   inv: InvoiceForInputs,
   preloaded?: { payments?: ReadonlyArray<{ status?: unknown }> },
 ): Promise<
-  Required<Pick<InvoiceEditInputs, "payments" | "openRequests" | "creditAgainst" | "hasUnitLine">> &
+  Required<Pick<InvoiceEditInputs, "payments" | "creditAgainst" | "hasUnitLine">> &
     Pick<InvoiceEditInputs, "orderReach" | "orderNumber">
 > {
   const rows: ReadonlyArray<{ status?: unknown }> =
     preloaded?.payments ??
     (await db.invoicePayment.findMany({ where: { invoiceId: inv.id }, select: { status: true } }));
   const payments = paymentCountsOf(rows);
-
-  const requests: Array<{ kind: string }> = await db.buyerPaymentRequest.findMany({
-    where: { customerId: inv.customerId, status: { in: ["PENDING", "SETTLING"] } },
-    select: { kind: true },
-  });
-  const openRequests = {
-    cash: requests.some((r) => r.kind === "CASH"),
-    online: requests.some((r) => r.kind === "CARD"),
-  };
 
   const lineIds = (inv.items ?? []).map((l) => l.id);
   const creditNotes: number = await db.creditNote.count({
@@ -454,7 +436,6 @@ export async function loadInvoiceEditInputs(
 
   return {
     payments,
-    openRequests,
     creditAgainst: creditNotes + returned > 0,
     hasUnitLine: (inv.items ?? []).some((l) => !!(l.unitLabel ?? "").trim()),
     orderReach,

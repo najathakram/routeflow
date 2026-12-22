@@ -29,7 +29,7 @@ export function AuthShell({
   children,
 }: AuthShellProps) {
   return (
-    <SiteFrame width="narrow" hideTrial={audience === "retailer"}>
+    <SiteFrame width="narrow" hideTrial={audience === "retailer"} surface="app">
       <div className="rf-auth">
         <div className="rf-auth-card">
           {logoUrl ? (

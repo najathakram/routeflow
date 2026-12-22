@@ -128,3 +128,26 @@ describe("DecimalInput onCommit passes the FOCUS-time value (P0 2026-10-14: the 
     expect(onCommit).not.toHaveBeenCalled();
   });
 });
+
+// W-2713: a minimum applies when the field is left, never to each key.
+describe("DecimalInput minimum", () => {
+  const typeInto = async (keys: string) => {
+    const onChange = jest.fn();
+    const user = userEvent.setup();
+    render(<DecimalInput decimals={0} min={2} value={null} onChange={onChange} aria-label="N" />);
+    await user.type(screen.getByLabelText("N"), keys);
+    return { onChange, user };
+  };
+
+  it("typing 12 reports 1 then 12, never the minimum", async () => {
+    const { onChange } = await typeInto("12");
+    expect(onChange.mock.calls).toEqual([[1], [12]]);
+  });
+
+  it("leaving a 1 reports the minimum", async () => {
+    const { onChange, user } = await typeInto("1");
+    await user.tab();
+    expect(onChange).toHaveBeenLastCalledWith(2);
+    expect(screen.getByLabelText("N")).toHaveValue("2");
+  });
+});

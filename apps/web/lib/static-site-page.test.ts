@@ -24,6 +24,7 @@ import {
   SITE_BRAND as BRAND,
   loadSiteBrand as loadBrand,
   loadPalette,
+  loadSitePalette,
   validatePalette,
 } from "@routeflow/types/brand";
 
@@ -304,11 +305,12 @@ describe("the brand-tokens style", () => {
     );
   });
 
-  it("every served page carries the real palette once, and the page is otherwise unchanged", () => {
+  it("every served page carries the site's palette once (the site layer over the app colours)", () => {
     for (const page of STATIC_SITE_PAGE_NAMES) {
       const html = file(page);
       expect(html.match(/<style id="brand-tokens">/g)).toHaveLength(1);
-      expect(html).toContain(brandTokensTag(loadPalette()));
+      expect(html).toContain(brandTokensTag(loadSitePalette()));
+      expect(html).not.toContain(brandTokensTag(loadPalette()));
     }
   });
 });

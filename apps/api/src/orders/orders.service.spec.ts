@@ -2497,6 +2497,39 @@ describe("OrdersService", () => {
     });
   });
 
+  describe("createSale — charges (W-2606)", () => {
+    const charge = (name: string) => ({ name, unitPrice: 15, qty: 1 });
+    const sale = (name: string) =>
+      service.createSale(
+        {
+          customerId: "cust-1",
+          items: [{ productId: "prod-1", qty: 2 }, charge(name)],
+        } as any,
+        operatorPayload as any,
+      );
+
+    it("createSale refuses a returned-check line", async () => {
+      for (const name of ["NSF fee — returned check PAY-1", " NSF fee — returned check PAY-1"])
+        await expect(sale(name)).rejects.toMatchObject({
+          response: { code: "SALE_LINE_RETURNED_CHECK" },
+        });
+      expect(prisma.order.create).not.toHaveBeenCalled();
+      expect(prisma.customer.findUnique).not.toHaveBeenCalled(); // before any read
+    });
+
+    it("createSale taxes an unlisted line at the regular rate, total 37.80", async () => {
+      prisma.customer.findUnique.mockResolvedValue({ id: "cust-1", user: { status: "ACTIVE" } });
+      prisma.product.findMany.mockResolvedValue([{ ...MOCK_PRODUCT, pricePerUnit: 10 }]);
+      prisma.order.create.mockResolvedValue(MOCK_ORDER);
+      (service as any).systemConfig.get.mockResolvedValue("8");
+
+      await sale("Delivery");
+
+      const { data } = prisma.order.create.mock.calls[0][0];
+      expect([data.subtotal, data.tax, data.total].map(Number)).toEqual([35, 2.8, 37.8]);
+    });
+  });
+
   // ─── Backdated orders (orderDate) ─────────────────────────────────────────
 
   describe("create — orderDate", () => {

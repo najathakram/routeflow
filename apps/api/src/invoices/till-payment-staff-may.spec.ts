@@ -1,7 +1,7 @@
 /**
  * W-870: the office `PATCH invoices/:id/payments/:paymentId/void` on a TILL invoice (`counterPay.scope` non-null: a counter
  * sale or a PICKUP order) asks the same VOID_SALE predicate as the counter-sale void, over the OPERATOR's denied groups read
- * live. An operator denied ORDERS cannot unwind a till payment from the office instead of the till; an ordinary invoice and
+ * live. An operator denied COUNTER cannot unwind a till payment from the office instead of the till; an ordinary invoice and
  * a TENANT_ADMIN are unchanged.
  */
 jest.mock("./invoice-pdf.service", () => ({
@@ -102,18 +102,18 @@ describe("InvoicesService: delete / update / bounce of a till payment need VOID_
     );
 
   describe.each(Object.entries(CALLS))("%s", (_name, call) => {
-    it("an operator denied ORDERS is refused 403 on a till payment before anything is read or written (was: not judged)", async () => {
+    it("an operator denied COUNTER is refused 403 on a till payment before anything is read or written (was: not judged)", async () => {
       tillInvoice();
-      deny(["ORDERS"]);
+      deny(["COUNTER"]);
       expect(await statusOf(call, operator)).toBe(403);
       expect(prisma.tenantTransaction).not.toHaveBeenCalled();
     });
 
-    it("an operator holding ORDERS, and a TENANT_ADMIN, are not refused", async () => {
+    it("an operator holding COUNTER, and a TENANT_ADMIN, are not refused", async () => {
       tillInvoice();
       deny(["PRICING"]);
       expect(await statusOf(call, operator)).not.toBe(403);
-      deny(["ORDERS"]);
+      deny(["COUNTER"]);
       expect(await statusOf(call, admin)).not.toBe(403);
     });
 
@@ -123,14 +123,14 @@ describe("InvoicesService: delete / update / bounce of a till payment need VOID_
         counterSale: false,
         fulfillPath: "ROUTE",
       });
-      deny(["ORDERS"]);
+      deny(["COUNTER"]);
       expect(await statusOf(call, operator)).not.toBe(403);
     });
   });
 
   it("a check moving to a status other than BOUNCED is not a void: a denied operator is not refused", async () => {
     tillInvoice();
-    deny(["ORDERS"]);
+    deny(["COUNTER"]);
     const status = await statusOf(
       (s, u) => (s.setCheckStatus as any)("inv-1", "pay-1", { status: "DEPOSITED" }, u),
       operator,

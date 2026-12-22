@@ -174,4 +174,10 @@ export class CaptureInlineReturnDto extends InlineReturnLinesDto {
   @IsString()
   @IsNotEmpty()
   sourceOrderId?: string;
+
+  /** W-2663: see `QuoteInlineReturnDto.preferOrderId`; send the SAME value the quote priced. */
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  preferOrderId?: string;
 }

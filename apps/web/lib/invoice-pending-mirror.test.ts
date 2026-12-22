@@ -104,4 +104,9 @@ describe("pendingMirrorBannerTail (B1659 beta O-06): the banner never claims the
       expect(tail).not.toMatch(/automatic/i);
     },
   );
+
+  it("says choose Edit only when the lines can be changed from the invoice (W-2593)", () => {
+    expect(pendingMirrorBannerTail(false, true)).toContain("To change what's billed, choose Edit.");
+    expect(pendingMirrorBannerTail(false, false)).not.toContain("choose Edit");
+  });
 });

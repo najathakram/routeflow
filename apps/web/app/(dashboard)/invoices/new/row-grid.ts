@@ -1,4 +1,14 @@
 /**
+ * One line row. Below md: a 4-column stacked card (item + delete / qty + rate / discount + tax / total). From md up:
+ * the table row it always was.
+ */
+export const LINE_ROW_CLASS =
+  "grid grid-cols-4 items-start max-md:scroll-mb-60 gap-x-2 gap-y-3 border-surface-border max-md:mb-3 max-md:rounded-lg max-md:border max-md:bg-white max-md:p-3 md:items-start md:gap-y-2 md:border-b md:pb-2";
+
+/** Visible per-field label of the stacked (below md) line card; the table header carries them from md up. */
+export const MOBILE_FIELD_LABEL = "mb-1 block text-xs font-medium text-navy/70 md:hidden";
+
+/**
  * W-1870 r2: the md+ column template of the New sale / Other charge line rows and their header (one place, so the
  * header and every row agree). Literal classes, so Tailwind sees them. Columns: item, qty, rate, [discount],
  * [avg. cost], [tax], amount, remove. A sale line has no discount or tax slot, so it has no empty slots either.

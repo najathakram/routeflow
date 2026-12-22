@@ -43,7 +43,7 @@ export const routes: MarketingRoute[] = [
     slug: "company",
     label: "Company",
     title: "Company",
-    description: `We make wholesalers’ lives easier. Why we built ${site.name}, and who to write to.`,
+    description: `Built with a wholesaler, for wholesalers. Why we built ${site.name}, and who to write to.`,
   },
   {
     slug: "contact",

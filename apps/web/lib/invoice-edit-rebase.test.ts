@@ -199,3 +199,16 @@ describe("rebaseInvoiceEdit", () => {
     expect(rebaseInvoiceEdit(base, mine, server())).toEqual({ kind: "unchanged" });
   });
 });
+
+describe("W-2602 an added line someone then set to another count", () => {
+  it("is named as a clash after my unanswered save", () => {
+    const added = { ...line("c", 1), id: undefined as unknown as string };
+    const out = rebaseInvoiceEdit(
+      server(),
+      { header: { ...server().header }, lines: [...server().lines, added] },
+      server({ updatedAt: "t2", lines: [...server().lines, line("c", 5)] }),
+      true,
+    );
+    expect(out).toMatchObject({ kind: "changed", clash: ["C"] });
+  });
+});

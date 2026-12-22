@@ -56,7 +56,7 @@ jest.mock("@/lib/api/invoices", () => ({ useInvoices: () => q() }));
 jest.mock("@/lib/api/routes", () => ({ useRouteRuns: () => q() }));
 jest.mock("@/lib/api/drivers", () => ({ useDrivers: () => q() }));
 jest.mock("@/lib/api/products", () => ({ useProducts: () => q() }));
-let mockGroups = ["PRICING", "ORDERS", "FINANCE"];
+let mockGroups = ["PRICING", "ORDERS", "COUNTER", "FINANCE"];
 const mockGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
@@ -65,7 +65,7 @@ jest.mock("@/lib/api-client", () => ({
 
 beforeEach(() => {
   authRole = "OPERATOR";
-  mockGroups = ["PRICING", "ORDERS", "FINANCE"];
+  mockGroups = ["PRICING", "ORDERS", "COUNTER", "FINANCE"];
   mockGet.mockReset();
   mockGet.mockImplementation((url: string) =>
     Promise.resolve({
