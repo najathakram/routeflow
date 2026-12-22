@@ -27,6 +27,7 @@ import {
   buildAccountStatementPdfModel,
   fmtMoney,
   methodWords,
+  tenderWords,
 } from "./account-statement-pdf-model";
 import { createMockPrisma } from "../testing/prisma-mock";
 
@@ -214,6 +215,9 @@ describe("PD3: nothing internal reaches the page", () => {
     expect(methodWords("SOMETHING_NEW")).toBe("Payment");
     expect(methodWords("ACH")).toBe("Bank transfer");
     expect(methodWords("ZELLE")).toBe("Zelle");
+    expect(tenderWords("OTHER")).toBe("Other");
+    expect(tenderWords("ACH")).toBe("Bank transfer");
+    expect(tenderWords("SOMETHING_NEW")).toBe("Payment");
   });
 });
 

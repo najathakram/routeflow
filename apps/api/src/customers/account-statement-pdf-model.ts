@@ -27,6 +27,9 @@ const METHOD_WORDS: Record<PaymentMethod, string> = {
 };
 export const methodWords = (method: string): string =>
   METHOD_WORDS[method as PaymentMethod] ?? "Payment";
+/** The house tender labels (the statement's words), where an OTHER row reads "Other", not "Payment". */
+export const tenderWords = (method: string): string =>
+  method === "OTHER" ? "Other" : methodWords(method);
 
 export const daysLateWords = (days: number): string =>
   `${days} ${days === 1 ? "day" : "days"} late`;

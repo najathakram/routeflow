@@ -7,13 +7,10 @@ import { emailParagraph } from "../email/email-layout";
 import { EmailService } from "../email/email.service";
 import { PrismaService } from "../prisma/prisma.service";
 import type { PayOutRefundDto } from "./dto/pay-out-refund.dto";
-import { methodWords } from "../customers/account-statement-pdf-model";
+import { tenderWords } from "../customers/account-statement-pdf-model";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { readRefundPaidStamp } from "./refund-reader";
 import { cancelRefundInTx, recordRefund, type RefundResult } from "./refund-writer";
-
-/** The house tender labels (the statement's words); an OTHER payout reads "Other", not "Payment". */
-const tenderWords = (t: string) => (t === "OTHER" ? "Other" : methodWords(t));
 
 @Injectable()
 export class RefundsService {
