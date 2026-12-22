@@ -89,7 +89,7 @@ describe.each([
 ])("B963 repair-integrity: %s", (_name, row) => {
   it("1. a SOURCE_DELETED credit note is BLOCKED with the way out, and NO CreditNote restore action is proposed", () => {
     const o = plan({ ...row, method: "CREDIT_NOTE", marked: true });
-    expect(o.blocked).toMatch(/^Credit note CN-0001 came from a deleted invoice/);
+    expect(o.blocked).toMatch(/^Credit memo CN-0001 came from a deleted invoice/);
     expect(o.blocked).toMatch(/Void that credit memo first/);
     expect(restores(o)).toEqual([]);
     expect(

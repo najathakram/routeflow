@@ -175,8 +175,43 @@ describe("InvoiceDetailPage: an out-of-step Send is one toast, in fixed copy (B1
     await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
 
     await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
-    expect(mockToast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Failed to send email" }),
+    expect(mockToast).not.toHaveBeenCalled();
+  });
+  it("(v) W-2528: a throttled Send shows the throttle sentence, not the generic 429 line", async () => {
+    mockInvoice = draft("ap@acme.test");
+    post.mockRejectedValue(
+      refusal(429, { code: "EMAIL_SEND_THROTTLED", message: "RAW SERVER TEXT" }),
     );
+    mount();
+    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+
+    await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
+    expect(allToastText()).toContain(
+      "Too many email tries for this one just now. Wait 15 minutes, then send it again.",
+    );
+    expect(mockToast).not.toHaveBeenCalled();
+  });
+
+  it("(vi) W-2529: an unhandled code is exactly one toast, never the raw server text", async () => {
+    mockInvoice = draft("ap@acme.test");
+    post.mockRejectedValue(refusal(400, { code: "SOMETHING_NEW", message: "RAW SERVER TEXT" }));
+    mount();
+    await userEvent.setup().click(screen.getByRole("button", { name: /^send$/i }));
+
+    await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
+    expect(mockToast).not.toHaveBeenCalled();
+    expect(allToastText()).not.toContain("RAW SERVER TEXT");
+  });
+
+  it("(vii) W-2529: an unhandled Mark as Sent error is exactly one toast, the app-wide one", async () => {
+    mockInvoice = draft(null);
+    post.mockRejectedValue(refusal(500, { message: "boom" }));
+    mount();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^send$/i }));
+    await user.click(await screen.findByRole("button", { name: /mark as sent/i }));
+
+    await waitFor(() => expect(mockGlobalToast).toHaveBeenCalledTimes(1));
+    expect(mockToast).not.toHaveBeenCalled();
   });
 });

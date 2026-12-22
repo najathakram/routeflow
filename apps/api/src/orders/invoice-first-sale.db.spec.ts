@@ -8,7 +8,7 @@
  * promotes once and a second finalize (and 20 parallel ones) resumes with no second stock row or send; (4) a crash mid-run
  * resumes (after the promote; before the invoice); (5) `asDraft` on a business that is not invoice-led is a 400 (a plain sale
  * rings exactly as before); (6) the restriction-override ack is required at finalize (the draft never stamps it); (7) finalize refuses
- * an unknown key and a non-invoice-led business; (8) W-1806: the finalize restamps a draft saved days ago onto the finalize
+ * an unknown key and an ordinary sale; (14) W-1805: a saved draft finishes with the switch off; (8) W-1806: the finalize restamps a draft saved days ago onto the finalize
  * day (Net 30 counts from it, money untouched) through the real update, EXCEPT an invoice that holds a regulated SALE row,
  * which keeps its issue date so it still equals the ledger row's soldAt (the ledger is append-only).
  *
@@ -31,6 +31,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { describeDb } from "../common/testing/db-spec";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
 import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first-sale";
+import { assertInvoiceFirstSaleDoor } from "./invoice-first-sale-gate";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
@@ -471,7 +472,7 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
     expect(done.status).toBe("SENT");
   }, 120_000);
 
-  it("(7) finalize refuses an unknown key (404) and a business that is not invoice-led (nothing delivered)", async () => {
+  it("(7) finalize refuses an unknown key (404) and, on a business that is not invoice-led, an ordinary sale (nothing delivered)", async () => {
     const t = await seed();
     await expect(t.finalize(`if1s7a-${randomUUID()}`)).rejects.toMatchObject({ status: 404 });
 
@@ -486,9 +487,109 @@ describeDb("IF-1S.7 7a: invoice-first sale (draft, then a keyed finalize), real 
       ),
     );
     const moved = (await off.moves()).length;
-    await expect(off.finalize(key)).rejects.toMatchObject({ status: 400 });
+    await expect(off.finalize(key)).rejects.toMatchObject({
+      status: 409,
+      response: { code: "COUNTER_SALE_KEY_CONFLICT" },
+    });
     expect((await off.orders(key))[0].status).toBe("PENDING");
     expect(await off.moves()).toHaveLength(moved);
+  }, 120_000);
+
+  it("(14) W-1805: a saved draft finishes after the switch went off (stock once, delivered, sent once); a new draft is 400", async () => {
+    const t = await seed();
+    const key = `if1s7a-${randomUUID()}`;
+    await t.draft(key);
+    h.switchOn.delete(t.tenantId);
+
+    await expect(t.draft(`if1s7a-${randomUUID()}`)).rejects.toMatchObject({
+      status: 400,
+      response: { code: "FEATURE_MODE" },
+    });
+    // the Billing door, over the real rows: only the draft this user saved opens it
+    const colleague = await h.prisma.user.create({
+      data: {
+        email: `b-${t.tenantId}@example.invalid`,
+        username: `b-${t.tenantId}`,
+        role: "OPERATOR",
+        tenantId: t.tenantId,
+      },
+    });
+    const theirs = `if1s7a-${randomUUID()}`;
+    const ordinary = `if1s7a-${randomUUID()}`;
+    h.switchOn.add(t.tenantId);
+    await t.inTenant(() =>
+      draftInvoiceFirstSale(
+        h.orders,
+        {
+          customerId: t.customerId,
+          items: t.items,
+          deliveredNow: false,
+          idempotencyKey: theirs,
+          asDraft: true,
+        } as never,
+        { ...t.user, sub: colleague.id },
+      ),
+    );
+    await t.inTenant(() =>
+      h.orders.createSale(
+        {
+          customerId: t.customerId,
+          items: t.items,
+          deliveredNow: false,
+          idempotencyKey: ordinary,
+        } as never,
+        t.user,
+      ),
+    );
+    h.switchOn.delete(t.tenantId);
+    const door = (k: string) =>
+      t.inTenant(() =>
+        assertInvoiceFirstSaleDoor(
+          {
+            permissions: {
+              mode: () => "live",
+              hasAny: async (_u: unknown, groups: readonly string[]) => groups.includes("FINANCE"),
+            } as never,
+            featureConfig: h.orders.featureConfig,
+            prisma: h.prisma,
+          },
+          t.user,
+          k,
+        ),
+      );
+    await expect(door(key)).resolves.toBeUndefined();
+    await expect(door(theirs)).rejects.toMatchObject({ status: 403 });
+    await expect(door(ordinary)).rejects.toMatchObject({ status: 403 });
+
+    const send = jest.spyOn(h.orders.invoicesService, "send");
+    const before = (await t.moves()).length;
+    const onHand = await t.onHand();
+    const done: any = await t.finalize(key);
+    expect(done.status).toBe("SENT");
+    await t.finalize(key); // a replay resumes: nothing taken or sent again
+    expect(send).toHaveBeenCalledTimes(1);
+    const [order] = await t.orders(key);
+    expect(order.status).toBe("DELIVERED");
+    expect(await t.invoicesOf(order.id)).toHaveLength(1);
+    expect(await t.moves()).toHaveLength(before + 2);
+    expect(await t.onHand()).toEqual([onHand[0] - 3, onHand[1] - 2]);
+  }, 120_000);
+
+  it("(15) finalize asks for a business in context, as the other doors do", async () => {
+    const t = await seed();
+    const key = `if1s7a-${randomUUID()}`;
+    await t.draft(key);
+    const [drafted] = await t.orders(key);
+    await t.inTenant(() =>
+      h.orders.changeStatus(drafted.id, { status: "PENDING" } as never, t.user, { silent: true }),
+    );
+
+    await expect(finalizeInvoiceFirstSale(h.orders, t.user, key)).rejects.toMatchObject({
+      status: 403,
+      response: { code: "TENANT_CONTEXT_REQUIRED" },
+    });
+    expect((await t.orders(key))[0].status).toBe("PENDING");
+    expect((await t.invoicesOf(drafted.id)).map((i) => i.status)).toEqual(["DRAFT"]);
   }, 120_000);
 
   it("(8) W-1806: finalize restamps a draft saved 20 days ago (Net 30 from the finalize day); a regulated sibling keeps its issue date = its ledger soldAt", async () => {

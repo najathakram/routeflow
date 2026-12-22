@@ -1145,7 +1145,6 @@ export default function InvoiceDetailPage() {
             setSendBlocked({ kind: "send-failed", message: description });
             return;
           }
-          toast({ title: "Failed to send email", description, variant: "error" });
         },
       },
     );
@@ -1164,7 +1163,6 @@ export default function InvoiceDetailPage() {
       onError: (e) => {
         if (credit.caught(e)) return setSendBlocked(null);
         if (isSendOutOfStep(e)) return toast(sendOutOfStepToast());
-        toast({ title: "Failed", description: e.message, variant: "error" });
       },
     });
   };
