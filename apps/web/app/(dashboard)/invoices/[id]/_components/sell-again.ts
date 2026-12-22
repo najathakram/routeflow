@@ -5,7 +5,7 @@ export function copyMenuItems(o: {
     customerId?: string | null;
     customer?: { isWalkIn?: boolean | null } | null;
   };
-  invoiceLed: boolean;
+  invoiceLed?: boolean;
   /** The signed-in operator's denied permission groups. */
   denied: string[];
   readOnly: boolean;
