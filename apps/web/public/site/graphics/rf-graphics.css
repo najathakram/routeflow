@@ -45,6 +45,12 @@
   --rf-pill-bg:var(--rf-ink);--rf-pill-fg:var(--rf-white);
   --rf-cargo:var(--rf-ink);--rf-cargo-mark:var(--rf-white);
 }
+/* Kinds of work (owner, 2026-12-22). data-job on an element gives everything inside it that work's tint and ink:
+   sell is blue, money green, stock amber, deliver copper. Icons, the home wheel and picture panels only. */
+[data-job="sell"]{--rf-job:#1F4F8F;--rf-job-bg:#E0EAF8}
+[data-job="money"]{--rf-job:#12664A;--rf-job-bg:#DDF0E6}
+[data-job="stock"]{--rf-job:#7E5200;--rf-job-bg:#FAEDCF}
+[data-job="deliver"]{--rf-job:var(--rf-copper-dark);--rf-job-bg:#F8E6DA}
 /* Pictures of the product only: the app's own colours, so a screen on this site looks like the screen in the app.
    Same file as above: packages/ui/src/tokens/ledger.ts. Operator teal, buyer emerald, and the phone app's greys and brand (tokens.ts). */
 :root{

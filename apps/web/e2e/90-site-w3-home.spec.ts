@@ -1,6 +1,7 @@
 /**
  * Wave 3, lane 2.3-home (the home page), project "site-waves": T20 (home's 11 bands hold the white, bone or ink role at
- * 1440x900 and 390x844) and T15 (every opaque background covering a quarter of the window is white, bone or ink).
+ * 1440x900 and 390x844) and T15 (every opaque background covering a quarter of the window is white, bone or ink;
+ * a picture panel marked data-job is the one exception).
  * The home page opens with the sketch's story section (one wheel and one order, scrubbed), then stores, counter, delivery,
  * the sell and use-case sections, the founder, pricing, the questions and the closing band. The T47 tests of the removed
  * problem section (its picture frame and the hand-over of its big line) went with that section.
@@ -142,6 +143,8 @@ for (const { w, h } of SCREENS) {
             const opaque = (m !== null && alpha > 0.95) || gradient;
             if (!opaque) continue;
             if (exempt.some((s) => el.closest(s))) continue;
+            // a picture panel wears its kind of work's tint (owner, 2026-12-22)
+            if (el.matches(".sc-ill[data-job]")) continue;
             out.count++;
             out.max = Math.max(out.max, share);
             const rgb = m ? `rgb(${parts.slice(0, 3).join(", ")})` : cs.backgroundColor;

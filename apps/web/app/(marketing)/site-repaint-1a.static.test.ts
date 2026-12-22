@@ -243,6 +243,24 @@ describe("review fixes: disc, hero figure, dark-panel pairs", () => {
     expect(r.some((x) => x.decls["align-self"] === "center")).toBe(true);
   });
 
+  it("each kind of work has its own tint, and its ink is AA on the tint and on white", () => {
+    const rules = cssRulesOf(read("public/site/graphics/rf-graphics.css"));
+    const hex = (v: string) => (v === "var(--rf-copper-dark)" ? PAL["copper-dark"] : v);
+    const tints = ["sell", "money", "stock", "deliver"].map((job) => {
+      const hits = rules.filter((r) => r.selectors.includes(`[data-job="${job}"]`));
+      expect({ job, rules: hits.length }).toEqual({ job, rules: 1 });
+      const [ink, tint] = [hex(hits[0].decls["--rf-job"]), hex(hits[0].decls["--rf-job-bg"])];
+      expect(ratio(tint, ink)).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(PAL.white, ink)).toBeGreaterThanOrEqual(4.5);
+      return tint;
+    });
+    expect(new Set(tints).size).toBe(4);
+    const used = STATIC_SITE_PAGE_NAMES.flatMap((p) => [
+      ...readServedSitePage(p, { websiteId: undefined }).matchAll(/data-job="([^"]*)"/g),
+    ]).map((m) => m[1]);
+    expect(new Set(used)).toEqual(new Set(["sell", "money", "stock", "deliver"]));
+  });
+
   it("each dark-panel text rule names its intended pair and that pair is AA", () => {
     const pairs: Array<[string, string, string, string]> = [
       ["public/site/css/product.css", ".pd-deep", "background", "color"],
@@ -865,6 +883,7 @@ const R17_JOBS = [
   "eyebrow dot",
   "one problem-section note",
   "text links",
+  "delivery work (owner, 2026-12-22)",
 ] as const;
 const PICTURE = "picture of the app (owner, 2026-11-21, SA-1203 A4)";
 
@@ -879,7 +898,7 @@ const PICTURE_BRAND_PREFIX = "picture of the app in brand colours";
 const COPPER_ALIAS = "copper alias, every reader tagged (SA-1203 A16)";
 const COPPER_ALIAS_COUNT = 0;
 
-const [LOGO, WHEEL, , BARS, DOT, NOTE, LINK] = R17_JOBS;
+const [LOGO, WHEEL, , BARS, DOT, NOTE, LINK, DELIVER] = R17_JOBS;
 // The source cell of a row for a rule inside an @media block is the scanner's own prefix: file :: chain.
 const HOME_MQ = "css/home.css :: @media (max-width:899.98px)";
 const COPPER_ALLOW: Array<[source: string, selectors: string, property: string, tag: string]> = [
@@ -892,6 +911,18 @@ const COPPER_ALLOW: Array<[source: string, selectors: string, property: string, 
     "background",
     DOT,
   ],
+  // The icon rules read their kind of work's ink; it is copper only inside data-job="deliver".
+  [
+    "css/home-color.css :: @media (max-width:899.98px)",
+    ".home .inc-i .inc-ic, .home .inc-more .inc-ic",
+    "color",
+    DELIVER,
+  ],
+  ["css/home-color.css :: @media (min-width:900px)", ".home .inc-i .inc-ic", "color", DELIVER],
+  ["css/home-scenes.css", ".rg-ic", "stroke", DELIVER],
+  ["css/home.css", ".inc-i .inc-ic", "color", DELIVER],
+  ["css/home.css", ".tier-ic", "color", DELIVER],
+  ["css/product.css", ".pd-ic", "color", DELIVER],
   ["css/home-up.css", ".featured .pm-bar i", "background", BARS],
   ["css/home-up.css", ".pm-bar i", "background", BARS],
   ["css/home.css", ".end-mail a", "color", LINK],
@@ -909,6 +940,7 @@ const COPPER_ALLOW: Array<[source: string, selectors: string, property: string, 
   ["css/site.css", ".link", "color", LINK],
   ["css/site.css", ".pg-top .eyebrow::before", "background", DOT],
   ["css/start.css", ".gs-step a:not(.link)", "color", LINK],
+  ["graphics/rf-graphics.css", '[data-job="deliver"]', "--rf-job", DELIVER],
   ["graphics/rf-graphics.css", ":root", "--rf-accent", TOKEN_DEF],
   ["graphics/rf-graphics.css", ":root", "--rf-accent-on-panel", TOKEN_DEF],
   ["graphics/rf-graphics.css", ":root", "--rf-copper", TOKEN_DEF],

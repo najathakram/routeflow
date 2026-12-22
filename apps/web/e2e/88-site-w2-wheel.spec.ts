@@ -56,8 +56,9 @@ for (const v of VIEWS) {
   test(`T19 the ring's layers use the palette's roles @${v.w}x${v.h}`, async ({ page }) => {
     await open(page, v.w, v.h);
     const r = await page.evaluate(() => {
-      const role = (name: string) => {
+      const role = (name: string, job = "") => {
         const d = document.createElement("div");
+        d.dataset.job = job;
         d.style.color = `var(${name})`;
         document.body.appendChild(d);
         const c = getComputedStyle(d).color;
@@ -70,7 +71,7 @@ for (const v of VIEWS) {
         innerWall: [fill("#story .rg-wall.i"), role("--rf-wh-sell-wall")],
         outerCol: [fill("#story .rg-col"), role("--rf-steel")],
         innerCol: [fill("#story .rg-col.i"), role("--rf-ink")],
-        top: [fill("#story .rg-top"), role("--rf-white")],
+        top: [fill('#story [data-job="stock"] .rg-top'), role("--rf-job-bg", "stock")],
       };
     });
     for (const [name, [got, want]] of Object.entries(r)) {

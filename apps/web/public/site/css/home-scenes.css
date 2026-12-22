@@ -4,8 +4,8 @@
 .sc-two{display:grid;gap:clamp(28px,5vw,88px);align-items:center;padding:clamp(100px,11vw,150px) 0}
 .sc-copy .sub{margin-top:16px}
 .sc-copy .ct-note{margin-top:16px}
-.sc-ill{margin:0;width:100%;max-width:560px;justify-self:center;padding:clamp(10px,2vw,28px);background:var(--rf-white);border-radius:var(--rf-r-card);box-shadow:var(--rf-ring)}
-.band-white .sc-ill{background:var(--rf-bone)}
+.sc-ill{margin:0;width:100%;max-width:560px;justify-self:center;padding:clamp(10px,2vw,28px);background:var(--rf-job-bg,var(--rf-white));border-radius:var(--rf-r-card);box-shadow:var(--rf-ring)}
+.band-white .sc-ill{background:var(--rf-job-bg,var(--rf-bone))}
 .sc-ill svg{display:block;width:100%;height:auto;overflow:hidden}
 .sc-ill text{font-family:var(--rf-font)}
 /* The art is only drawn once the script has put every part in its place. */
@@ -70,10 +70,10 @@ html:not(.js-motion) .sc-ill{display:none}
 .stx-cap .does{display:flex;flex-wrap:wrap;gap:8px 18px;list-style:none;margin:18px 0 0;padding:16px 0 0;border-top:1.5px solid var(--rf-line)}
 .stx-cap .does li{font-weight:500;font-size:15px;color:var(--rf-ink)}
 .stx-parts{width:min(1200px,100% - 48px);margin:0 auto;padding:0 0 clamp(40px,6vw,80px)}
-.rg-top{fill:var(--rf-white);stroke:var(--rf-line);stroke-width:1.2}
+.rg-top{fill:var(--rf-job-bg,var(--rf-white));stroke:var(--rf-white);stroke-width:1.2}
 .rg-wall{fill:var(--rf-wh-work-wall)}.rg-wall.i{fill:var(--rf-wh-sell-wall)}
 .rg-col{fill:var(--rf-steel)}.rg-col.i{fill:var(--rf-ink)}
-.rg-ic{fill:none;stroke:var(--rf-steel);stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}
+.rg-ic{fill:none;stroke:var(--rf-job,var(--rf-steel));stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}
 .rg-ic.lit{stroke:var(--rf-white)}
 .sc-t-steel{fill:var(--rf-steel)}.sc-t-bad{fill:var(--rf-overdue)}.sc-s-bad{stroke:var(--rf-overdue)}
 .sc-note-a{fill:var(--rf-paid-bg)}.sc-note-b{fill:var(--rf-pending-bg)}.sc-lab{opacity:.85}
