@@ -139,3 +139,25 @@ describe("C-3 web composer: default deposit prefill", () => {
     expect(await saveDraft(user)).not.toHaveProperty("depositPercent");
   });
 });
+
+// W-2721: 0% means no deposit; it never becomes 0.01%.
+describe("a deposit typed as 0%", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    capturedOnScan = undefined;
+    mockTenantDeposit = null;
+    mockCustomer = { id: "cust-1", businessName: "Acme Co", defaultDepositPercent: "50.00" };
+  });
+
+  it("stays 0 on leaving and saves with no deposit", async () => {
+    const user = await pickCustomerWithALine();
+    const percent = screen.getByDisplayValue("50.00");
+    await user.clear(percent);
+    await user.type(percent, "0");
+    await user.tab();
+    expect(percent).toHaveValue("0.00");
+    const dto = await saveDraft(user);
+    expect(dto).toHaveProperty("depositPercent", null);
+    expect(dto.depositDueDate).toBeUndefined();
+  });
+});
