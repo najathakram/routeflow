@@ -1143,4 +1143,13 @@ describe("CounterDayClose: a count is a whole number (W-2725)", () => {
     await user.paste(pasted);
     expectCount(shown, total);
   });
+
+  it('submits on Enter with "1." in the box and sends 1', async () => {
+    post.mockResolvedValue({ data: snapshot() });
+    await openForm();
+    const user = userEvent.setup();
+    await user.type(field(), "1.{Enter}", { initialSelectionStart: 0, initialSelectionEnd: 1 });
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1].denominations).toEqual([{ kind: "bill", value: 20, count: 1 }]);
+  });
 });

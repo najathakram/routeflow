@@ -47,3 +47,46 @@ it("keeps the last quantity for a leading dot", async () => {
   await user.tab();
   expect(field()).toHaveValue("3");
 });
+
+const quantity = () => screen.getByTestId("value").textContent;
+
+it("keeps the dot typed after the 1 of 15, though it changes the quantity", async () => {
+  const user = setup();
+  await user.type(field(), "15", replaceAll());
+  await user.type(field(), ".5", { initialSelectionStart: 1, initialSelectionEnd: 1 });
+  expect(field()).toHaveValue("1.");
+  expect(quantity()).toBe("1");
+});
+
+it("does not join a digit typed after a pasted 1.5", async () => {
+  const user = setup();
+  await user.tripleClick(field());
+  await user.paste("1.5");
+  await user.keyboard("5");
+  expect(field()).toHaveValue("1.");
+  expect(quantity()).toBe("1");
+});
+
+it("does not raise a leftover 0 to 1 before the next digit", async () => {
+  const user = setup();
+  await user.type(field(), ".{Backspace}", replaceAll());
+  expect(field()).toHaveValue("0");
+  expect(quantity()).toBe("3");
+  await user.keyboard("5");
+  expect(field()).toHaveValue("5");
+  expect(quantity()).toBe("5");
+});
+
+it("lets + replace a text ending in a dot", async () => {
+  const user = setup();
+  await user.type(field(), "1.", replaceAll());
+  await user.click(screen.getByRole("button", { name: "Increase quantity" }));
+  expect(field()).toHaveValue("2");
+  expect(quantity()).toBe("2");
+});
+
+it("accepts a trailing dot in the browser's format check", async () => {
+  const user = setup();
+  await user.type(field(), "1.", replaceAll());
+  expect(field().validity.patternMismatch).toBe(false);
+});
