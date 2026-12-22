@@ -180,7 +180,7 @@ describeDb("IF-1S.R PR 3: the recurring sale, real Postgres", () => {
   async function switchOn(tenantId: string) {
     h.switchOn.add(tenantId);
     await h.prisma.tenantFeatureConfig.create({
-      data: { tenantId, featureKey: INVOICE_EDIT_MOVES_STOCK_KEY, mode: "on" },
+      data: { tenantId, featureKey: INVOICE_EDIT_MOVES_STOCK_KEY, mode: "on", reason: "DB spec" },
     });
   }
 
