@@ -214,7 +214,7 @@ import {
   placeUnbilledLinesFor,
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
-import { handFeeIds, loadResyncInputs } from "./resync-plan";
+import { deliveryKeptRows, handFeeIds, loadResyncInputs } from "./resync-plan";
 import { assertNotWrittenOff, bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
@@ -1689,7 +1689,8 @@ export class InvoicesService {
     // Provenance is a clean per-line partition only for createSplitInvoices siblings / a lone mirror.
     // BAIL (leave the invoices as created, never a double) when it is not: an untracked line, a
     // line also billed by a finalized invoice, or a line shared by two open drafts (SA-681).
-    if (!isCleanDraftPartition(invoices)) return null;
+    const { feeIds, orderRows } = await deliveryKeptRows(db, orderId, invoices, drafts); // W-2757
+    if (!isCleanDraftPartition(orderRows)) return null;
 
     const order = await db.order.findUnique({
       where: { id: orderId },
@@ -1715,6 +1716,7 @@ export class InvoicesService {
     const pairs = drafts.map((d: any) => ({
       draft: d,
       lines: (members.get(d.id) ?? []).map((id) => lineById.get(id)).filter(Boolean),
+      feeIds,
     }));
     return this.rebuildSiblingDrafts(order, pairs, onOrder ? "order" : "delivered", db);
   }
@@ -1787,9 +1789,10 @@ export class InvoicesService {
     // Keyed on the BILLING MOMENT: an order settled at SHIPMENT (and really shipped) is not restated at DELIVERED.
     if (await settledAtShipment(this.featureConfig, this.prisma.getTenantId(), order)) return null;
 
+    const { feeIds } = await deliveryKeptRows(db, orderId, nonVoid, nonVoid); // W-2757
     return this.rebuildSiblingDrafts(
       order,
-      [{ draft: mirror, lines: order.lineItems }],
+      [{ draft: mirror, lines: order.lineItems, feeIds }],
       "delivered",
       db,
       { preserveStatus: true },

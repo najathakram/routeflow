@@ -302,3 +302,45 @@ export async function handFeeIds(
     inv.items.filter((it: any) => kept(it, inv)).map((it: any) => it.id),
   );
 }
+
+/**
+ * W-2757: what a DELIVERY rebuild keeps on the invoices it rebuilds. `feeIds`: the returned-check rows, and the
+ * hand-added fees `keptFeeLines` vouches for over ALL the order's live invoices (never the drafts alone: a finalized
+ * sibling's billed lines count too). `orderRows`: the same invoices without those rows, for the partition check. The
+ * rebuilt ones count as DRAFT for rule (i), an issued deposit mirror included (W-2743). Nothing is read unless a
+ * rebuilt invoice holds an unlinked row.
+ */
+export async function deliveryKeptRows<
+  T extends {
+    id: string;
+    status: InvoiceStatus;
+    items?: Array<{ orderItemId?: string | null }>;
+  },
+>(db: any, orderId: string, invoices: T[], rebuilt: ReadonlyArray<{ id: string }>) {
+  const ids = new Set(rebuilt.map((r) => r.id));
+  const loose = (i: T) => ids.has(i.id) && (i.items ?? []).some((it) => !it.orderItemId);
+  if (!invoices.some(loose)) return { feeIds: [] as string[], orderRows: invoices };
+  const rows: Array<ResyncItem & { id: string; invoiceId: string }> = await db.invoiceItem.findMany(
+    {
+      where: { invoiceId: { in: invoices.map((i) => i.id) } },
+      select: { ...RESYNC_ITEM_SELECT, id: true, invoiceId: true, productId: true },
+    },
+  );
+  const lines = await db.orderItem.findMany({ where: { orderId } }); // ALL lines, cancelled ones too (`KeepFacts`)
+  const full = invoices.map((i) => ({
+    ...i,
+    status: ids.has(i.id) ? InvoiceStatus.DRAFT : i.status,
+    items: rows.filter((r) => r.invoiceId === i.id),
+  }));
+  const vouched = keptFeeLines(full, { lines });
+  const feeIds: string[] = [];
+  const orderRows = full.map((inv, n) => ({
+    ...invoices[n],
+    items: inv.items.filter((it) => {
+      const kept = isNsfLine(it) || vouched(it, inv);
+      if (kept) feeIds.push(it.id);
+      return !kept;
+    }),
+  }));
+  return { feeIds, orderRows };
+}

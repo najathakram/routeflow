@@ -317,9 +317,14 @@ export async function placeUnbilledLinesFor(
     ) => Promise<Array<{ trackedCategoryId: string | null; items: Array<{ li: { id: string } }> }>>;
   },
 ): Promise<Map<string, string[]>> {
+  // W-2757: a kept charge or returned-check row stands for no line, so it says nothing about where one goes back.
+  const drafts = input.drafts.map((d) => ({
+    ...d,
+    items: (d.items ?? []).filter((it) => it.orderItemId),
+  }));
   const { placed, needsReview } = await placeUnbilledLines({
     invoices: input.invoices,
-    drafts: input.drafts,
+    drafts,
     lineIds: input.lines.map((li) => li.id),
     groupsOf: async () =>
       (await input.groupLines(input.lines.map((li) => ({ li, remainingQty: 1 })))).map((g) => ({
