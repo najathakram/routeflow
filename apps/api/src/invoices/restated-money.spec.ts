@@ -7,11 +7,17 @@ describe("W-2591: settleRestatedMoneyInTx", () => {
   const run = async (o: {
     user?: { sub?: string; role?: string };
     from?: number;
+    sale?: boolean;
+    picked?: number;
     payments?: Array<{ method: string; status: string; amount: number }>;
   }) => {
     const settle = jest.fn();
-    const readInvoice = jest.fn().mockResolvedValue(null);
+    const calls: string[] = [];
+    const readInvoice = jest.fn(async () => void calls.push("own credit"));
+    settle.mockImplementation(async () => void calls.push("settle"));
     const tx = {
+      orderCreditNote: { count: jest.fn().mockResolvedValue(o.picked ?? 0) },
+      $executeRaw: jest.fn(async () => void calls.push("lock")),
       invoice: {
         findMany: jest
           .fn()
@@ -26,11 +32,12 @@ describe("W-2591: settleRestatedMoneyInTx", () => {
       deps: { creditNotes: { settleOrderCreditsInTx: settle } },
       orderId: "o1",
       tenantId: "t1",
+      sale: o.sale,
       user: o.user,
       excess: newExcessMoves(o.user ?? {}),
       rebuilt: [{ id: "i1", total: 100, restatedFrom: { total: o.from ?? 60 } }],
     });
-    return { settled: settle.mock.calls.length, raised: readInvoice.mock.calls.length };
+    return { settled: settle.mock.calls.length, raised: readInvoice.mock.calls.length, calls };
   };
 
   it.each([
@@ -48,6 +55,19 @@ describe("W-2591: settleRestatedMoneyInTx", () => {
     const user = { sub: "u", role: "TENANT_ADMIN" };
     expect((await run({ user, from: 100 })).raised).toBe(0);
     expect((await run({ user, from: 120 })).raised).toBe(0);
+  });
+
+  it("a memo picked on the order: only an invoice save that went up settles it, its locks before own credit is drawn", async () => {
+    const user = { sub: "u", role: "TENANT_ADMIN" };
+    expect((await run({ user, sale: true, picked: 1 })).calls).toEqual([
+      ...["lock", "lock", "lock"], // Order, Invoice, CreditNote: held before the advance's row (ROW_LOCK_ORDER)
+      "own credit",
+      "settle",
+    ]);
+    // the order page may be changing the choice in the same save; no memo picked; the total did not go up
+    expect((await run({ user, picked: 1 })).calls).toEqual(["own credit"]);
+    expect((await run({ user, sale: true })).calls).toEqual(["own credit"]);
+    expect((await run({ user, sale: true, picked: 1, from: 100 })).calls).toEqual([]);
   });
 
   it("the settle runs only when credit is applied AND the invoice is past its total", async () => {

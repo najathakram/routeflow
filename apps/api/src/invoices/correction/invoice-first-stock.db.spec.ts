@@ -27,9 +27,11 @@ import { randomUUID } from "crypto";
 import { AUDIT_ACTIONS } from "../../audit/audit-actions.constant";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
+import { CreditNotesService } from "../../credit-notes/credit-notes.service";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { orderStockReference } from "../../orders/order-stock";
 import { readInvoiceRevisions } from "../invoice-revisions";
+import { SYSTEM_RECORDER } from "../payment-row-writer";
 import { saleHeaderOf, saveSaleHeader } from "./sale-header-edit";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 
@@ -50,6 +52,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     await h.prisma.regulatedSalesLedger.deleteMany(w);
     await h.prisma.auditLog.deleteMany(w);
     await h.prisma.buyerPaymentRequest.deleteMany(w);
+    await h.prisma.orderCreditNote.deleteMany(w);
     await h.prisma.creditNoteItem.deleteMany(w);
     await h.prisma.creditNote.deleteMany(w);
     await h.prisma.systemConfig.deleteMany(w);
@@ -62,6 +65,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     await h.prisma.invoice.deleteMany(w);
     await h.prisma.orderRevision.deleteMany(w);
     await h.prisma.orderItem.deleteMany(w);
+    await h.prisma.advancePayment.deleteMany(w);
     await h.prisma.order.deleteMany(w);
     await h.prisma.customer.deleteMany(w);
     await h.prisma.product.deleteMany(w);
@@ -641,6 +645,118 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       expect((await own()).map((a) => Number(a.balance))).toEqual(left);
     }
   }, 90_000);
+
+  describe("W-2591: a raise with a credit memo picked on the order: the preview shows what the save leaves", () => {
+    let real: CreditNotesService;
+    let double: unknown;
+    beforeAll(() => {
+      // the real settle: the harness doubles it
+      const noop: any = new Proxy({}, { get: (_t, k) => (k === "then" ? undefined : jest.fn()) });
+      const commission: any = { syncInvoiceCommissionSafe: async () => undefined };
+      real = new CreditNotesService(h.prisma, noop, noop, commission, noop);
+      double = h.orders.creditNotes;
+      h.orders.creditNotes = real;
+    });
+    afterAll(() => {
+      h.orders.creditNotes = double;
+    });
+
+    /** A memo picked on the order, settled once as the order page does. */
+    async function pickMemo(s: Seeded, amount: number) {
+      const memo = await h.prisma.creditNote.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.order.customerId,
+          creditNoteNumber: `CN-${s.invoice.invoiceNumber}`,
+          amount,
+          status: "ISSUED",
+        } as any,
+      });
+      await h.prisma.orderCreditNote.create({
+        data: { tenantId: s.tenantId, orderId: s.order.id, creditNoteId: memo.id },
+      });
+      await h.tenantCtx.run(s.tenantId, () =>
+        h.prisma.tenantTransaction((tx: any) =>
+          real.settleOrderCreditsInTx(tx, s.order.id, SYSTEM_RECORDER, s.tenantId),
+        ),
+      );
+      return memo.id;
+    }
+    const setQty = async (s: Seeded, qty: number): Promise<any> =>
+      patch(s, {
+        items: await linesOf(s, { [s.pA.id]: { qty } }),
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      });
+    /** Preview the raise, save it, and hold the two to the same figures. */
+    async function raise(s: Seeded, qty: number, want: Record<string, unknown>) {
+      const { balance, status, total, ...moved } = want as any;
+      const dto = { items: await linesOf(s, { [s.pA.id]: { qty } }) };
+      const { byAnswer } = (await previewOf(s, dto)).saleEdit!;
+      expect(byAnswer.KEPT).toMatchObject({
+        wouldRefuse: null,
+        statusAfter: status,
+        totalAfter: total,
+        balanceAfter: balance,
+        ...moved,
+      });
+      const saved = await setQty(s, qty);
+      const inv = await h.prisma.invoice.findUniqueOrThrow({
+        where: { id: s.invoice.id },
+        include: { payments: true },
+      });
+      const paid = inv.payments.reduce((t, p) => t + Number(p.amount), 0);
+      expect([Number(inv.total), inv.status, Number(inv.total) - paid]).toEqual([
+        total,
+        status,
+        balance,
+      ]);
+      expect(saved.invoicesRestated).toEqual([
+        expect.objectContaining({ toStatus: status, totalAfter: total, ...moved }),
+      ]);
+      return inv.payments.map((p) => [p.method, Number(p.amount)]).sort();
+    }
+    const usedOf = async (id: string) =>
+      Number((await h.prisma.creditNote.findUniqueOrThrow({ where: { id } })).amountUsed);
+
+    it("a 100.00 memo paid the 60.00 invoice; raised to 90.00: Paid, 0.00 due, 30.00 more of the memo, both ways", async () => {
+      const s = await seed({ shipped: false });
+      await setQty(s, 12);
+      const memo = await pickMemo(s, 100);
+      expect((await invoiceOf(s.invoice.id)).status).toBe("PAID");
+      const rows = await raise(s, 18, { total: 90, status: "PAID", balance: 0, memoUsed: 30 });
+      expect(rows).toEqual([
+        ["CREDIT_NOTE", 30],
+        ["CREDIT_NOTE", 60],
+      ]);
+      expect(await usedOf(memo)).toBe(90);
+    }, 90_000);
+
+    it("own credit first, the memo for the rest, never past the total", async () => {
+      const s = await seed({ shipped: false, paid: 50 });
+      await setQty(s, 6); // 30.00: 20.00 of the cash is this invoice's credit
+      const memo = await pickMemo(s, 100);
+      const rows = await raise(s, 14, {
+        total: 70,
+        status: "PAID",
+        balance: 0,
+        creditUsed: 20,
+        memoUsed: 20,
+      });
+      expect(rows).toEqual([
+        ["ADVANCE", 20],
+        ["CASH", 30],
+        ["CREDIT_NOTE", 20],
+      ]);
+      expect(await usedOf(memo)).toBe(20);
+    }, 90_000);
+
+    it("a memo that covers only part: the rest is due, both ways", async () => {
+      const s = await seed({ shipped: false, paid: 50 });
+      const memo = await pickMemo(s, 5);
+      await raise(s, 12, { total: 60, status: "PARTIAL", balance: 5, memoUsed: 5 });
+      expect(await usedOf(memo)).toBe(5);
+    }, 90_000);
+  });
 
   it("IF-1S.4 4a: switch off keeps today's order-linked answer (no saleEdit), the engine never called", async () => {
     const s = await seed({ on: false, shipped: false });

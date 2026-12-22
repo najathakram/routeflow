@@ -131,6 +131,9 @@ describe("orderEditSavedToast (W-1763 restated invoices)", () => {
     expect(say([{ ...one, totalBefore: 60, totalAfter: 100, creditUsed: 40 }])).toBe(
       "INV-3 changed from $60.00 to $100.00. $40.00 of this invoice's credit was used.",
     );
+    expect(say([{ ...one, totalBefore: 30, totalAfter: 70, creditUsed: 20, memoUsed: 20 }])).toBe(
+      "INV-3 changed from $30.00 to $70.00. $20.00 of this invoice's credit was used. $20.00 of a credit memo was used.",
+    );
     // several invoices: the sums
     expect(
       say([

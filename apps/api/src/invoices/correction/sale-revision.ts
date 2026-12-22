@@ -56,9 +56,10 @@ export interface SaleEditDryRunFigures {
   stock: Array<{ productId: string; pieces: number }>;
   /** W-1900: what a real save would keep as customer credit (the excess of an already-paid invoice); absent when none. */
   creditCreated?: number;
-  /** W-2591: applied credit that goes back, and this invoice's own credit a raise uses; absent when none. */
+  /** W-2591: applied credit that goes back, and what a raise uses: this invoice's own credit, a picked memo; absent when none. */
   creditReturned?: number;
   creditUsed?: number;
+  memoUsed?: number;
 }
 
 /** The restated invoice's own figures, read in the edit transaction after its money moved. */

@@ -408,6 +408,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         deps: i.deps,
         orderId: i.order.id,
         tenantId,
+        sale: !!i.sale,
         user: i.user,
         excess,
         rebuilt,

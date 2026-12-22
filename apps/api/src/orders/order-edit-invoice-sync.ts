@@ -40,6 +40,7 @@ export function restatedOf(rows: ReadonlyArray<any> | null | undefined): Invoice
       ...(r.creditCreated ? { creditCreated: r.creditCreated } : {}), // W-1900
       ...(r.creditReturned ? { creditReturned: r.creditReturned } : {}), // W-2591
       ...(r.creditUsed ? { creditUsed: r.creditUsed } : {}),
+      ...(r.memoUsed ? { memoUsed: r.memoUsed } : {}),
     });
   }
   return out;

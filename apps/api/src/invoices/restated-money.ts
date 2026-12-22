@@ -1,6 +1,7 @@
 import { UserRole } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { resolveZone } from "../common/tenant-time-zone";
+import { lockOrderCreditSettle } from "../credit-notes/credit-note-locks";
 import type { CreditNotesService } from "../credit-notes/credit-notes.service";
 import type { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import {
@@ -25,7 +26,9 @@ type RebuiltRow = { id: string; total: unknown; restatedFrom?: { total: number }
  *  1. credit applied to an invoice now paid past its total goes back to where it came from (the settle that used to run
  *     only after the commit; that run then finds nothing to do);
  *  2. the excess of the real payments becomes credit (the judge's collected moves);
- *  3. an invoice that went up takes back its own unspent credit.
+ *  3. an invoice that went up takes back its own unspent credit;
+ *  4. on the invoice door only, a credit memo picked on the order then pays what is left of the raise, as the settle after
+ *     the commit would. Not on the order page: its save may be changing that very choice, and the stored one is the old one.
  * What moved lands on the rebuilt row and in `excess.moved` (the dry run reads that), so a preview and a save agree.
  */
 export async function settleRestatedMoneyInTx(
@@ -34,6 +37,8 @@ export async function settleRestatedMoneyInTx(
     deps: RestatedMoneyDeps;
     orderId: string;
     tenantId: string | null;
+    /** The edit came through the invoice (`PATCH /invoices/:id`), so the memo choice on the order stands. */
+    sale?: boolean;
     user: ({ role?: string | null } & ExcessMoves["user"]) | undefined;
     excess: ExcessMoves;
     rebuilt: RebuiltRow[];
@@ -51,15 +56,20 @@ export async function settleRestatedMoneyInTx(
   };
 
   const { creditNotes } = c.deps;
-  if (creditNotes) {
-    const held = await creditHeld(tx, c.rebuilt);
-    if ([...held.values()].some((h) => h.credit > 0 && h.over)) {
-      await creditNotes.settleOrderCreditsInTx(tx, c.orderId, SYSTEM_RECORDER, c.tenantId);
-      for (const [id, now] of await creditHeld(tx, c.rebuilt)) {
-        const creditReturned = roundMoney((held.get(id)?.credit ?? 0) - now.credit);
-        if (creditReturned > 0) note(id, now.status, { creditReturned });
+  const settle = async (held: Awaited<ReturnType<typeof creditHeld>>) => {
+    await creditNotes!.settleOrderCreditsInTx(tx, c.orderId, SYSTEM_RECORDER, c.tenantId);
+    for (const [id, now] of await creditHeld(tx, c.rebuilt)) {
+      const change = roundMoney(now.credit - (held.get(id)?.credit ?? 0));
+      if (change < 0) note(id, now.status, { creditReturned: -change });
+      else if (change > 0 && c.sale) {
+        const memoUsed = roundMoney((c.excess.moved.get(id)?.memoUsed ?? 0) + change);
+        note(id, now.status, { memoUsed });
       }
     }
+  };
+  if (creditNotes) {
+    const held = await creditHeld(tx, c.rebuilt);
+    if ([...held.values()].some((h) => h.credit > 0 && h.over)) await settle(held);
   }
 
   for (const move of c.excess.pending.splice(0)) {
@@ -70,15 +80,24 @@ export async function settleRestatedMoneyInTx(
   // The same people whose cut makes credit (`judgeTail`): signed-in staff, never a driver, a buyer or a job.
   const staff = c.user?.role === UserRole.TENANT_ADMIN || c.user?.role === UserRole.OPERATOR;
   if (!staff || !c.user?.sub) return;
-  for (const row of c.rebuilt) {
-    if (!row.restatedFrom) continue;
-    const raise = roundMoney(Number(row.total) - row.restatedFrom.total);
-    if (!(raise >= 0.01)) continue;
+  const raised = c.rebuilt.flatMap((row) => {
+    const raise = row.restatedFrom ? roundMoney(Number(row.total) - row.restatedFrom.total) : 0;
+    return raise >= 0.01 ? [{ row, raise }] : [];
+  });
+  const memoPicked =
+    !!c.sale &&
+    !!creditNotes &&
+    raised.length > 0 &&
+    (await tx.orderCreditNote.count({ where: { orderId: c.orderId } })) > 0;
+  // ROW_LOCK_ORDER: a memo's row comes before an advance's, so the settle's own locks are taken before own credit is drawn
+  if (memoPicked) await lockOrderCreditSettle(tx, c.tenantId, c.orderId);
+  for (const { row, raise } of raised) {
     const done = await useOwnCreditInTx(tx, await ctx(), row.id, raise);
     if (!done) continue;
     note(row.id, done.status, { creditUsed: done.used });
     await c.deps.commissionEngine?.syncInvoiceCommissionSafe(row.id, tx);
   }
+  if (memoPicked) await settle(await creditHeld(tx, c.rebuilt));
 }
 
 /** Per invoice: the credit applied to it, and whether everything on it is past its total (the settle's own basis). */

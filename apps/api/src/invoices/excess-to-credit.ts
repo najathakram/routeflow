@@ -32,7 +32,10 @@ export interface PlannedExcessMove {
 }
 
 /** What one attempt did with one invoice's money; a figure is absent when nothing moved. */
-export type MovedMoney = Pick<InvoiceRestated, "creditCreated" | "creditReturned" | "creditUsed">;
+export type MovedMoney = Pick<
+  InvoiceRestated,
+  "creditCreated" | "creditReturned" | "creditUsed" | "memoUsed"
+>;
 
 /** The per-attempt collector: a retried edit starts with a new one. */
 export interface ExcessMoves {

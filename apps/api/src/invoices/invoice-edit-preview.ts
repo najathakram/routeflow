@@ -357,6 +357,7 @@ function saleEditPreview(
       ...(f?.creditCreated ? { creditCreated: f.creditCreated } : {}),
       ...(f?.creditReturned ? { creditReturned: f.creditReturned } : {}),
       ...(f?.creditUsed ? { creditUsed: f.creditUsed } : {}),
+      ...(f?.memoUsed ? { memoUsed: f.memoUsed } : {}),
     };
   };
   const byAnswer = { KEPT: answer(sale.byAnswer.KEPT), CAME_BACK: answer(sale.byAnswer.CAME_BACK) };

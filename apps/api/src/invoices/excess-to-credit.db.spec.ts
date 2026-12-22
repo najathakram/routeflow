@@ -916,6 +916,44 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
       }
     }, 60_000);
 
+    it("W-2591: a raise while someone else is spending the same credit: 409 ADVANCE_BALANCE_CHANGED, nothing saved; saved again it uses what is left", async () => {
+      const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+      await edit(w.o.id, cutDto(w.li.id, 6));
+      const [own] = await advancesOf(w.customerId);
+      const before = await snapshot(w.o.id);
+      const other = await pool.connect();
+      try {
+        // the other spender holds the credit's row, 30.00 of its 40.00 drawn and not committed yet
+        await other.query("BEGIN");
+        await other.query('UPDATE "AdvancePayment" SET balance = 10 WHERE id = $1', [own.id]);
+        const raise = edit(w.o.id, cutDto(w.li.id, 10)).then(
+          () => "saved",
+          (e: any) => e?.response?.code ?? String(e),
+        );
+        for (let i = 0; ; i += 1) {
+          const { rows } = await pool.query(
+            `SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+               AND wait_event_type = 'Lock' AND query ILIKE '%AdvancePayment%'`,
+          );
+          if (rows.length > 0) break;
+          if (i > 200) throw new Error("the raise never waited on the credit's row");
+          await new Promise((r) => setTimeout(r, 25));
+        }
+        await other.query("COMMIT");
+        expect(await raise).toBe("ADVANCE_BALANCE_CHANGED");
+      } finally {
+        other.release();
+      }
+      expect(await snapshot(w.o.id)).toEqual(before);
+      await edit(w.o.id, cutDto(w.li.id, 10));
+      const [rows, adv] = await moneyOf(w.invoiceId, w.customerId);
+      expect(rows.map((r) => [r.method, Number(r.amount)]).sort()).toEqual([
+        ["ADVANCE", 10],
+        ["CASH", 60],
+      ]);
+      expect(adv.map((a) => Number(a.balance))).toEqual([0]);
+    }, 60_000);
+
     it("two concurrent cuts are accepted in turn (the second is not blocked); the row ends at the lower total and every dollar is on the invoice or in unspent credit", async () => {
       const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
       const settled = await Promise.allSettled([
