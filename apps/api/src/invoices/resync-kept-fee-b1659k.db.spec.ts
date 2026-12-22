@@ -34,6 +34,7 @@ import * as os from "os";
 import * as fs from "fs";
 import { Test } from "@nestjs/testing";
 import { randomUUID } from "crypto";
+import type { OrderItem } from "@prisma/client";
 import { orderInvoiceMismatch, sumInvoiceTotals } from "@routeflow/pricing";
 import { InvoicesService } from "./invoices.service";
 import { isOrderInStep } from "./invoice-order-match";
@@ -601,7 +602,7 @@ describeDb(
             total: sum * (1 + rate),
           },
         });
-        const lines = [];
+        const lines: OrderItem[] = [];
         for (const g of goods)
           lines.push(
             await prisma.orderItem.create({
