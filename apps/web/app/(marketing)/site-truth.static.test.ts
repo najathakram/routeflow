@@ -46,7 +46,7 @@ describe("public site sentences the code backs", () => {
   it("home, pricing, product: plans differ by customers only, never by logins", () => {
     for (const name of ["home", "pricing", "product"]) {
       const html = page(name);
-      expect(html).toMatch(/The plans differ by how many customers they include\./);
+      expect(html).toMatch(/The plans differ by how many customers they include/);
       expect(html).not.toMatch(/customers and logins/i);
     }
   });

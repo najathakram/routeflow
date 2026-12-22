@@ -16,9 +16,9 @@
 .hx-note,.pd-note,.cta-band p,h1,h2,h3,.h3,.risk-h,.pb-lines,.pb-big,.fd-q,.sy-ph,.co-q,.inc-label{text-wrap:balance}
 /* label, headline, text and button sit the same distance apart on every page */
 h1+.sub,h2+.sub,h1+.lede,h2+.lede{margin-top:12px}
-.home .hx .kick,.home #sell .kick,.home #journey .kick,.home #stores .kick,.home #counter .kick,.home #use-cases .kick{margin-bottom:14px}
+.home .hx .kick,.home #sell .kick,.home #journey .kick,.home #stores .kick,.home #counter .kick,.home #delivery .kick,.home #use-cases .kick,.home #pricing .eyebrow{margin-bottom:14px}
 /* the counter section reads title, then one clear line, then the small print under it (the print was heavier than the line) */
-.home .ct-note{margin-top:14px;font-size:16px;line-height:1.5;font-weight:400;color:var(--rf-text-2)}
+.home .ct-note{margin-top:16px;font-size:16px;line-height:1.5;font-weight:400;color:var(--rf-text-2)}
 /* the closing call fits on one line and the box title on balanced lines */
 .home .end h2{font-size:clamp(32px,9.6vw,52px)}
 .home .risk-h{font-size:clamp(24px,7vw,30px);line-height:1.12}

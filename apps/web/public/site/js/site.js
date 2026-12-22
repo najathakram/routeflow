@@ -43,7 +43,7 @@
     if (messy && rd.hasAttribute("data-route-plan")) tl.fromTo(messy, { autoAlpha: 0 }, { autoAlpha: 0.7, duration: 0.5, immediateRender: true }, 0);
     var t0 = messy && rd.hasAttribute("data-route-plan") ? 0.6 : 0;
     tl.fromTo(line, { drawSVG: "0%" }, { drawSVG: "100%", duration: dur, ease: "power1.inOut", immediateRender: true }, t0);
-    if (stops.length) tl.fromTo(stops, { scale: 0.3, autoAlpha: 0, transformOrigin: "50% 50%" }, { scale: 1, autoAlpha: 1, duration: 0.35, ease: "back.out(2)", stagger: dur / Math.max(1, stops.length), immediateRender: true }, t0);
+    if (stops.length) tl.fromTo(stops, { scale: 0.3, autoAlpha: 0, transformOrigin: "50% 50%" }, { scale: 1, autoAlpha: 1, duration: 0.35, ease: "power3.out", stagger: dur / Math.max(1, stops.length), immediateRender: true }, t0);
     if (truck && window.MotionPathPlugin) tl.to(truck, { duration: dur, ease: "power1.inOut", motionPath: { path: line, align: line, alignOrigin: [0.5, 0.5] } }, t0);
     return tl;
   };
@@ -107,7 +107,7 @@
          .from(chips.filter(function (c) { return !c.classList.contains("hchip--invoice"); }), { autoAlpha: 0, y: 8, duration: 0.4, stagger: 0.15 }, 0.15)
          .add(routeDraw(rd, 1.3), 0.3);
       if (dash) htl.fromTo(dash, { drawSVG: "0%" }, { drawSVG: "100%", duration: 0.4, ease: "none" }, 1.5);
-      htl.from($(".hero-card--invoice", heroScene), { autoAlpha: 0, scale: 0.9, y: 10, duration: 0.45, ease: "back.out(1.6)", transformOrigin: "50% 50%" }, 1.55)
+      htl.from($(".hero-card--invoice", heroScene), { autoAlpha: 0, scale: 0.9, y: 10, duration: 0.45, ease: "power3.out", transformOrigin: "50% 50%" }, 1.55)
          .from($(".hchip--invoice", heroScene), { autoAlpha: 0, y: 8, duration: 0.35 }, 1.7);
     }
 

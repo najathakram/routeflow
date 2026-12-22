@@ -61,7 +61,7 @@
 .rf-scene{display:block;position:relative;width:100%;font-family:var(--rf-font)}
 .rf-scene>svg,.rf-scene>img{display:block;width:100%;height:auto}
 .rf-scene svg{overflow:visible;-webkit-tap-highlight-color:transparent}
-.rf-scene text{font-family:var(--rf-font);font-weight:560;letter-spacing:-.01em;fill:var(--rf-text)}
+.rf-scene text{font-family:var(--rf-font);font-weight:560;letter-spacing:0;fill:var(--rf-text)}
 /* Box and Piece labels double as buttons. The word itself stays in the art. */
 .rf-hit{position:absolute;bottom:0;height:14%;min-height:44px;background:none;border:0;border-radius:999px;color:transparent;font:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .rf-hit:hover,.rf-hit[aria-pressed=true]{background:rgba(127,140,190,.16)}

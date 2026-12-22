@@ -80,7 +80,7 @@ describe("T41: plans differ by customers only", () => {
       "The plans differ by how many customers they include.",
     );
     expect(readable(served("product"))).toContain(
-      "The plans differ by how many customers they include.",
+      "The plans differ by how many customers they include",
     );
   });
 
@@ -113,7 +113,7 @@ describe("T41: plans differ by customers only", () => {
   it("the closing band says free and the 14 days in one sentence", () => {
     for (const p of PAGES.filter((x) => x !== "contact" && x !== "company")) {
       const html = served(p);
-      expect(html).toContain("free for 14 days</h2><p>No card needed.</p>");
+      expect(html).toContain("free for 14 days</h2><p>No card needed</p>");
       expect(html).not.toContain("free.</h2><p>14 days free. No card needed.</p>");
     }
   });

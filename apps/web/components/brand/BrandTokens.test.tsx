@@ -11,4 +11,10 @@ describe("BrandTokens", () => {
     expect(html).not.toContain(paletteCss(loadPalette()));
     expect(html.match(/<style id="brand-tokens">/g)).toHaveLength(1);
   });
+
+  it("gives the app surface the app's own colours, without the site's blues", () => {
+    const html = renderToStaticMarkup(<BrandTokens surface="app" />);
+    expect(html).toContain(paletteCss(loadPalette()));
+    expect(html).not.toContain(paletteCss(loadSitePalette()));
+  });
 });

@@ -2,7 +2,7 @@
    the owner is done. Drawn as inline SVG; JS (js/home-scenes.js) moves them. Colours are jobs from rf-graphics.css, never typed here. */
 .dl{background:var(--rf-white)}
 .sc-two{display:grid;gap:clamp(28px,5vw,88px);align-items:center;padding:clamp(100px,11vw,150px) 0}
-.sc-copy .sub{margin-top:14px}
+.sc-copy .sub{margin-top:16px}
 .sc-copy .ct-note{margin-top:16px}
 .sc-ill{margin:0;width:100%;max-width:560px;justify-self:center;padding:clamp(10px,2vw,28px);background:var(--rf-white);border-radius:var(--rf-r-card);box-shadow:var(--rf-ring)}
 .band-white .sc-ill{background:var(--rf-bone)}

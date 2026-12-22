@@ -21,7 +21,7 @@
 }
 @media (max-width:899.98px){
   /* A phone: one swipe, one card at a time, the next one showing at the edge. */
-  .uc-i{flex:none;display:block;width:min(84vw,340px);padding:18px;scroll-snap-align:start}
+  .uc-i{flex:none;display:block;width:min(84vw,340px);padding:20px;scroll-snap-align:start}
   .uc-card{margin-top:12px}
 }
 
@@ -40,14 +40,14 @@
   #founder{padding-block:0 28px}
   #founder .fd-in{width:calc(100% - 16px);display:block;padding:40px 16px 32px}
   #founder .fd-q{font-size:clamp(32px,9vw,46px);line-height:1.08}
-  #founder .fd-short,#founder .fd-note{margin-top:18px;font-size:18px;line-height:1.42;color:var(--rf-on-panel-2)}
+  #founder .fd-short,#founder .fd-note{margin-top:20px;font-size:18px;line-height:1.42;color:var(--rf-on-panel-2)}
   #founder .fd-more{color:var(--rf-on-panel);text-decoration:underline;text-underline-offset:3px}
-  #founder .fd-sig{margin-top:18px}
+  #founder .fd-sig{margin-top:20px}
 }
 
 /* ---------- plans: each card shows its one difference ---------- */
-.pm{margin:18px 0 26px}
-.pm-n{font-size:17px;line-height:1.3}
+.pm{margin:20px 0 28px}
+.pm-n{font-size:16px;line-height:1.3}
 .pm-n b{font-weight:560;font-variant-numeric:tabular-nums}
 .pm-bar{display:block;height:8px;margin-top:10px;border-radius:4px;background:var(--rf-soft);overflow:hidden}
 .pm-bar i{display:block;width:calc(var(--v)*100%);height:100%;border-radius:4px;background:var(--rf-accent);transform-origin:0 50%}
@@ -67,8 +67,8 @@
 .sy-ph{margin:0 0 4px;font-size:clamp(24px,3vw,32px);line-height:1.15;font-weight:560;letter-spacing:-.02em;color:var(--rf-text)}
 .sy-eye{margin:24px 0 0;font-size:15px;font-weight:500;color:var(--rf-text-2)}
 .sy-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 32px;margin:8px 0 0;padding:0;list-style:none}
-.sy-list li{padding:11px 0;border-top:1px solid var(--line);font-size:17px;line-height:1.3}
-.sy-list b{display:block;font-weight:500;letter-spacing:-.01em}
+.sy-list li{padding:11px 0;border-top:1px solid var(--line);font-size:16px;line-height:1.3}
+.sy-list b{display:block;font-weight:500;letter-spacing:0}
 .sy-list span{display:block;margin-top:2px;font-size:16px;color:var(--rf-text-2)}
 @media (max-width:899.98px){.sy-list{grid-template-columns:minmax(0,1fr)}}
 

@@ -257,7 +257,15 @@ describe("review fixes: disc, hero figure, dark-panel pairs", () => {
     expect(ratio(JOB["var(--rf-panel)"], JOB[sub.color])).toBeGreaterThanOrEqual(4.5);
     // owner 12-22 (unslop): the label has no pill any more, so on the dark panel its pair is on-panel text on the panel
     const kickBg = ruleFor("public/site/css/color-deep.css", ".pd .kick")[0].decls.background;
-    const kickFg = ruleFor("public/site/css/product.css", ".pd-head--deep .kick")[0].decls.color;
+    const deepKick = ".pd .pd-head--deep .kick";
+    const kickFg = ruleFor("public/site/css/product.css", deepKick)[0].decls.color;
+    // color-deep.css loads after product.css and sets `.pd .kick` to ink, so this rule has to be the
+    // more specific one: at equal weight the label came out ink on ink (found 12-21)
+    const classes = (s: string) => (s.match(/\.[\w-]+/g) ?? []).length;
+    expect(ruleFor("public/site/css/color-deep.css", ".pd .kick")[0].decls.color).toBe(
+      "var(--rf-text)",
+    );
+    expect(classes(deepKick)).toBeGreaterThan(classes(".pd .kick"));
     expect(kickBg).toBeUndefined();
     expect(kickFg).toBe("var(--rf-on-panel)");
     expect(ratio(JOB["var(--rf-panel)"], JOB[kickFg])).toBeGreaterThanOrEqual(4.5);
@@ -880,7 +888,7 @@ const COPPER_ALLOW: Array<[source: string, selectors: string, property: string, 
   ["css/company.css", ".co-body a", "color", LINK],
   [
     "css/home-color.css",
-    ".home .hx .kick::before, .home #sell .kick::before, .home #journey .kick::before, .home #stores .kick::before, .home #counter .kick::before, .home #use-cases .kick::before",
+    ".home .hx .kick::before, .home #sell .kick::before, .home #journey .kick::before, .home #stores .kick::before, .home #counter .kick::before, .home #delivery .kick::before, .home #use-cases .kick::before, .home #pricing .eyebrow::before",
     "background",
     DOT,
   ],
