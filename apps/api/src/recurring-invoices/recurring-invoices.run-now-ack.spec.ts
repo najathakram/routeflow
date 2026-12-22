@@ -136,6 +136,35 @@ describe("RecurringInvoicesService — Run now takes the ack, scheduled runs ski
     });
   });
 
+  describe("W-2594: the press names the period it saw", () => {
+    const seen = ri.nextRunAt.toISOString();
+    const periodChanged = { response: { code: "RECURRING_PERIOD_CHANGED", nextRunAt: seen } };
+
+    it("another stored date is a 409 naming it, before the sell check, the claim or any write", async () => {
+      await expect(
+        service.runNow("ri1", operator, { nextRunAt: "2026-08-01T00:00:00.000Z" }),
+      ).rejects.toMatchObject(periodChanged);
+      expect(restrictions.assertLinesSellable).not.toHaveBeenCalled();
+      expect(prisma.recurringInvoice.updateMany).not.toHaveBeenCalled();
+      expect(invoices.create).not.toHaveBeenCalled();
+    });
+
+    it("a lost claim is a 409 with the field and, without it, the empty answer as today", async () => {
+      prisma.recurringInvoice.updateMany.mockResolvedValue({ count: 0 });
+      await expect(service.runNow("ri1", operator, { nextRunAt: seen })).rejects.toMatchObject(
+        periodChanged,
+      );
+      expect(await service.runNow("ri1", operator)).toBeNull();
+      expect(invoices.create).not.toHaveBeenCalled();
+    });
+
+    it("the field never reaches the sell check or the invoice create", async () => {
+      await service.runNow("ri1", operator, { ...ack, nextRunAt: seen });
+      expect(restrictions.assertLinesSellable.mock.calls[0][0].ack).toEqual(ack);
+      expect(invoices.create.mock.calls[0][0]).not.toHaveProperty("nextRunAt");
+    });
+  });
+
   describe("scheduled run (SA-205): skip the cycle, notify, suspend, never partial", () => {
     const cron = () => (service as any).generateInvoiceFromTemplate(ri);
 

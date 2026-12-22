@@ -760,6 +760,7 @@ module.exports = {
     INVOICE_TERMS_ADMIN_ONLY: "INVOICE_TERMS_ADMIN_ONLY",
     AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
     SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
+    RECURRING_PERIOD_CHANGED: "RECURRING_PERIOD_CHANGED",
   },
   // SA-814e: hand copy of packages/types/api/error-codes.ts (pinned to the API's literal by the API parity spec).
   FILING_STALE_COPY:
