@@ -175,6 +175,31 @@ describe("changing an issued invoice's terms: whoever may edit the invoice, and 
     expect(day((tx.invoice.update.mock.calls[0] as any)[0].data.dueDate)).toBe("2027-03-20");
   });
 
+  it("W-2581: an emptied due date (null) is cleared with its label, audited; beside a new term the term's date wins", async () => {
+    const { prisma, tx } = harness();
+    await updateInvoiceTerms({ prisma }, "inv-1", { dueDate: null } as any, ADMIN); // before: saved, the old date stayed
+    const saved = (call: number) => (tx.invoice.update.mock.calls[call] as any)[0].data;
+    expect(saved(0)).toMatchObject({ dueDate: null, paymentTermsLabel: null });
+    expect((tx.auditLog.create.mock.calls[0] as any)[0].data.meta.after).toEqual({
+      paymentTermsLabel: null,
+      dueDate: null,
+      status: "SENT",
+    });
+    const both = { dueDate: null, paymentTermsLabel: "Net 60" } as any;
+    await updateInvoiceTerms({ prisma }, "inv-1", both, ADMIN);
+    expect(day(saved(1).dueDate)).toBe("2027-03-05");
+    expect(saved(1).paymentTermsLabel).toBe("Net 60");
+  });
+
+  it("W-2581 guard: null on an invoice with no due date is no change: an operator still corrects the reference", async () => {
+    const { prisma, tx } = harness({ dueDate: null });
+    const dto = { dueDate: null, referenceNumber: "PO-2" } as any;
+    await updateInvoiceTerms({ prisma }, "inv-1", dto, OPERATOR);
+    const { data } = (tx.invoice.update.mock.calls[0] as any)[0];
+    expect(data).not.toHaveProperty("paymentTermsLabel");
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
+  });
+
   it("a support session (impersonated admin) names the platform user on the row", async () => {
     const { prisma, tx } = harness();
     await updateInvoiceTerms(
