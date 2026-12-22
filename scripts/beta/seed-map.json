@@ -133,5 +133,10 @@
     "search": "E2E-FIX-RUN-DISPATCH",
     "field": "notes",
     "searchParam": false
+  },
+  "route.dispatch": {
+    "path": "/routes",
+    "search": "E2E Fixture Dispatch Route",
+    "field": "name"
   }
 }
