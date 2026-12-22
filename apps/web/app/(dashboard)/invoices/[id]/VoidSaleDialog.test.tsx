@@ -194,7 +194,7 @@ describe("VoidSaleDialog", () => {
     fireEvent.click(voidBtn());
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
-      "This sale can't be voided while its invoice has payments. Refund or reverse them on the invoice, then void.",
+      "A payment came in on this sale. Check it, then press Void sale again.",
     );
     // B986: the server's own text is never rendered
     expect(alert).not.toHaveTextContent(

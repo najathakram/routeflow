@@ -251,6 +251,20 @@ describe("VoidSaleDialog: one round from the two reads (W-2588)", () => {
   });
 
   it.each([
+    [
+      "no take-back was sent",
+      unpaid,
+      "A payment came in on this sale. Check it, then press Void sale again.",
+    ],
+    ["the take-back was sent", paid, FALLBACK],
+  ])("words an uncoded 400 when %s", async (_n, sale, words) => {
+    post.mockRejectedValueOnce(refusal(400, {}));
+    show(sale);
+    fireEvent.click(voidBtn());
+    expect(await screen.findByRole("alert")).toHaveTextContent(words);
+  });
+
+  it.each([
     [{ systemKind: NSF_FEE_SYSTEM_KIND, description: "Fee" }],
     [{ systemKind: null, description: `${NSF_FEE_DESCRIPTION_PREFIX} #12` }],
   ])("says the returned-check fee is cancelled too: %o", (fee) => {

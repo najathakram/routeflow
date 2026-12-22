@@ -175,7 +175,14 @@ export function ChangeCustomerDialog({
   onClose: () => void;
   invoice: Pick<
     Invoice,
-    "id" | "status" | "updatedAt" | "orderId" | "customer" | "payments" | "sentAt"
+    | "id"
+    | "status"
+    | "updatedAt"
+    | "orderId"
+    | "customer"
+    | "payments"
+    | "sentAt"
+    | "voidSaleOffered"
   >;
   /** W-1909 PR-3: a tenant admin may move a SENT, unpaid invoice in one step (the server decides; this only shows the picker). */
   canMoveSent?: boolean;
@@ -547,7 +554,7 @@ export function ChangeCustomerDialog({
                 <>
                   <p>
                     {!onReopen
-                      ? "This invoice is paid, so its customer can't change. Use Void sale, then make a new invoice for the right customer."
+                      ? `This invoice is paid, so its customer can't change.${invoice.voidSaleOffered === true ? ` ${USE_VOID_SALE}` : ""}`
                       : invoice.orderId
                         ? INVOICE_CUSTOMER_MOVE_PAID_REOPEN_ORDER_COPY.message
                         : INVOICE_CUSTOMER_MOVE_PAID_REOPEN_COPY.message}
@@ -782,6 +789,7 @@ export function ChangeCustomerAction({
   invoice: Pick<
     Invoice,
     | "id"
+    | "voidSaleOffered"
     | "status"
     | "updatedAt"
     | "orderId"

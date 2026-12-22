@@ -161,6 +161,28 @@ describe("ChangeCustomerDialog", () => {
     expect(screen.queryByText(/void the invoice|void it and/i)).toBeNull();
   });
 
+  it("W-2588: a paid split sale, where Void sale is not offered, is not told to use it", () => {
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        onClose={jest.fn()}
+        invoice={
+          {
+            ...(invoice as object),
+            status: "PAID",
+            voidSaleOffered: false,
+            payments: [{ id: "p1", amount: 5, method: "CASH", status: "PAID" }],
+          } as any
+        }
+        onNextStep={jest.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("This invoice is paid, so its customer can't change."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Use Void sale/)).toBeNull();
+  });
+
   it("a refusal shows its sentence and next-step button, and keeps the pick and the reason", async () => {
     mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
       h.onError({

@@ -87,6 +87,10 @@ const ESTIMATE_REPRICE_ONLY: Record<string, string> = {
   [ESTIMATE_REPRICE_SENT_COPY]: ESTIMATE_REPRICE_SENT_COPY,
 };
 
+/** W-2588: the take-back refusal's words when the server sends none; also an uncoded refusal of a take-back attempt. */
+export const VOID_SALE_FALLBACK_COPY =
+  "This sale can't be voided in one step. Open its payments and credit memos to see why.";
+
 /** Daily-work refusals, by `body.code`. The sentences name the cause and the next step. */
 const CODE_COPY: Record<string, string> = {
   // Row 509: selling-restriction rule targets and edits (fixed copy; the guided cases are rendered in place).
@@ -368,8 +372,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.INVOICE_VOID_SALE_NOT_A_SALE]:
     "This invoice can't be voided as a sale. Open its order to see why, or use Void invoice if it has no order.",
   // W-2588: the fallback only; the Void sale dialog (W3) shows the server's own sentence, which names the reason.
-  [API_ERROR_CODES.INVOICE_VOID_SALE_TAKE_BACK_REFUSED]:
-    "This sale can't be voided in one step. Open its payments and credit memos to see why.",
+  [API_ERROR_CODES.INVOICE_VOID_SALE_TAKE_BACK_REFUSED]: VOID_SALE_FALLBACK_COPY,
   [API_ERROR_CODES.INVOICE_SALE_HAS_SIBLINGS]:
     "This sale is billed on more than one invoice, so it can't be changed from one of them. Open the order to handle it.",
   [API_ERROR_CODES.INVOICE_ALREADY_WRITTEN_OFF]:

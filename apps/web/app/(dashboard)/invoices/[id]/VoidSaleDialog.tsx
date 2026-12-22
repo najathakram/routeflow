@@ -20,7 +20,11 @@ import { useReadOnlyGate } from "@/lib/read-only-gate";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { fmt } from "@/lib/formatting";
-import { genericToastCopy, voidSaleSentence } from "@/lib/generic-toast-copy";
+import {
+  genericToastCopy,
+  VOID_SALE_FALLBACK_COPY,
+  voidSaleSentence,
+} from "@/lib/generic-toast-copy";
 import { ReasonField } from "@/components/audit/ReasonField";
 
 type Err = {
@@ -29,8 +33,7 @@ type Err = {
 const bodyOf = (err: unknown) => (err as Err | null)?.response?.data;
 const statusOf = (err: unknown) => (err as Err | null)?.response?.status;
 
-const PAYMENTS_COPY =
-  "This sale can't be voided while its invoice has payments. Refund or reverse them on the invoice, then void.";
+const PAYMENTS_COPY = "A payment came in on this sale. Check it, then press Void sale again.";
 const GENERIC_COPY = "Couldn't void this sale. Try again.";
 
 type SaleInvoice = Pick<
@@ -159,7 +162,9 @@ export function VoidSaleDialog({
         // dialog's line for any other uncoded refusal.
         setError(
           !body?.code && statusOf(err) === 400
-            ? PAYMENTS_COPY
+            ? takeBack // with the take-back payments don't refuse, so it was something else
+              ? VOID_SALE_FALLBACK_COPY
+              : PAYMENTS_COPY
             : (voidSaleSentence(err) ?? genericToastCopy(err, GENERIC_COPY)),
         );
       }
