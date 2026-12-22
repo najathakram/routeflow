@@ -1,7 +1,13 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { QueryClient } from "@tanstack/react-query";
+import { EXCESS_HOLD_VALUES, INVOICE_EDIT_BLOCK_REASONS } from "@routeflow/types";
+import { renderWithProviders, screen, within } from "@/test-utils/render";
+import { apiClient } from "@/lib/api-client";
+import { CODE_REFUSALS } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./IssuedEditReview";
+
+jest.mock("@/lib/api/refunds", () => ({ useMayRefundMoney: () => true }));
 
 const preview = (extra: Record<string, unknown> = {}) =>
   ({
@@ -24,9 +30,16 @@ const preview = (extra: Record<string, unknown> = {}) =>
     stockEffect: [],
     ...extra,
   }) as any;
+const BODY = { id: "inv-1", items: [] };
 const show = (p: any) =>
   renderWithProviders(
-    <IssuedEditReview preview={p} saving={false} onSave={jest.fn()} onBack={jest.fn()} />,
+    <IssuedEditReview
+      preview={p}
+      body={BODY}
+      saving={false}
+      onSave={jest.fn()}
+      onBack={jest.fn()}
+    />,
   );
 
 describe("IssuedEditReview figures (IF-2.13)", () => {
@@ -64,7 +77,13 @@ describe("IssuedEditReview optional reason (W-1721)", () => {
   const save = (p: any = preview()) => {
     const onSave = jest.fn();
     renderWithProviders(
-      <IssuedEditReview preview={p} saving={false} onSave={onSave} onBack={jest.fn()} />,
+      <IssuedEditReview
+        preview={p}
+        body={BODY}
+        saving={false}
+        onSave={onSave}
+        onBack={jest.fn()}
+      />,
     );
     return onSave;
   };
@@ -85,6 +104,7 @@ describe("IssuedEditReview optional reason (W-1721)", () => {
     renderWithProviders(
       <IssuedEditReview
         preview={preview({ route: "dated_note" })}
+        body={BODY}
         saving={false}
         onSave={jest.fn()}
         onBack={jest.fn()}
@@ -132,156 +152,265 @@ const salePreview = (se = saleEdit(), extra: Record<string, unknown> = {}) =>
     saleEdit: se,
     ...extra,
   });
+const MEMO = {
+  customer: { id: "c1", businessName: "acme" },
+  invoice: { id: "inv-1", invoiceNumber: "INV-1", orderId: "o1", status: "PAID" },
+};
 const saleShow = (p: any) => {
   const onSave = jest.fn();
   renderWithProviders(
-    <IssuedEditReview preview={p} saving={false} onSave={onSave} onBack={jest.fn()} />,
+    <IssuedEditReview preview={p} body={BODY} saving={false} onSave={onSave} onBack={jest.fn()} />,
   );
   return onSave;
 };
 
-describe("IssuedEditReview shipped-line question (IF-1S.4 PR 4b)", () => {
-  it("asks 'What happened to them?' with Kept preselected and shows the server's before and after", () => {
-    saleShow(salePreview());
-    expect(screen.getByText("What happened to them?")).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: /kept/i })).toBeChecked();
-    expect(screen.getByRole("radio", { name: /came back/i })).not.toBeChecked();
-    expect(screen.getByTestId("shipped-cut-oi-1").textContent).toMatch(/Gum.*10.*8/);
+/** W-2582: one question per cut line, "Back on the shelf" preset; a mixed set is asked again. */
+const radio = (line: number, name: RegExp) =>
+  within(screen.getAllByTestId("shipped-answer")[line]).getByRole("radio", { name });
+const BACK = /^Back on the shelf/;
+const NOT_BACK = /^Not back on the shelf/;
+const saveButton = () => screen.getByRole("button", { name: /save changes/i });
+const twoCuts = () => {
+  const se = saleEdit();
+  se.shippedCuts.push({
+    orderItemId: "oi-2",
+    description: "Mints",
+    delivered: 4,
+    qtyBefore: 4,
+    qtyAfter: 3,
+  });
+  return se;
+};
+/** The server's answer to a second check: both entries hold the one result. */
+const checked = (extra: Record<string, unknown> = {}) => {
+  const one = answerOf({ totalAfter: 75, balanceAfter: 75, ...extra });
+  return { data: salePreview({ shippedCuts: [], byAnswer: { KEPT: one, CAME_BACK: one } }) };
+};
+let post: jest.SpyInstance;
+beforeEach(() => {
+  post = jest.spyOn(apiClient, "post").mockResolvedValue(checked());
+});
+afterEach(() => post.mockRestore());
+
+describe("IssuedEditReview shelf question (W-2582)", () => {
+  it("preset: Back on the shelf is chosen, first, counted, and sent", async () => {
+    const onSave = saleShow(salePreview());
+    const radios = screen.getAllByRole("radio");
+    expect(radios[0]).toBe(radio(0, BACK));
+    expect(radios[0]).toBeChecked();
+    expect(screen.getByRole("group", { name: "Gum" })).toBeInTheDocument();
+    expect(screen.getByText("2 pieces go back on the shelf")).toBeInTheDocument();
+    expect(screen.getByText("100.00 → 70.00")).toBeInTheDocument();
+    await userEvent.setup().click(saveButton());
+    expect(onSave).toHaveBeenCalledWith(undefined, [{ orderItemId: "oi-1", answer: "CAME_BACK" }]);
+    expect(post).not.toHaveBeenCalled();
+  });
+  it("counts only what was still billed when pieces were kept earlier, and says 1 piece", () => {
+    const se = saleEdit();
+    Object.assign(se.shippedCuts[0], { delivered: 10, qtyBefore: 8, qtyAfter: 7 });
+    saleShow(salePreview(se));
+    expect(screen.getByText("1 piece goes back on the shelf")).toBeInTheDocument();
   });
   it("does not ask when no shipped line is cut", () => {
     saleShow(salePreview({ shippedCuts: [], byAnswer: saleEdit().byAnswer }));
-    expect(screen.queryByText("What happened to them?")).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(saveButton()).toBeEnabled();
   });
-  it("posts the preselected KEPT answer for every cut line", async () => {
-    const onSave = saleShow(salePreview());
-    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
-    expect(onSave).toHaveBeenCalledWith(undefined, [{ orderItemId: "oi-1", answer: "KEPT" }]);
-  });
-  it("posts CAME_BACK when chosen, and the figures switch to that answer's own", async () => {
-    const onSave = saleShow(salePreview());
+  it("two lines with different answers send both, with the second check's figures", async () => {
+    const onSave = saleShow(salePreview(twoCuts()));
     const user = userEvent.setup();
-    expect(screen.getByText("100.00 → 80.00")).toBeInTheDocument();
-    await user.click(screen.getByRole("radio", { name: /came back/i }));
-    expect(screen.getByText("100.00 → 70.00")).toBeInTheDocument();
-    expect(screen.getByText("The pieces go back on the shelf.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /save changes/i }));
-    expect(onSave).toHaveBeenCalledWith(undefined, [{ orderItemId: "oi-1", answer: "CAME_BACK" }]);
+    await user.click(radio(1, NOT_BACK));
+    expect(await screen.findByText("100.00 → 75.00")).toBeInTheDocument();
+    const lines = [
+      { orderItemId: "oi-1", answer: "CAME_BACK" },
+      { orderItemId: "oi-2", answer: "KEPT" },
+    ];
+    expect(post).toHaveBeenCalledWith("/invoices/inv-1/edit-preview", {
+      items: [],
+      shippedLines: lines,
+    });
+    await user.click(saveButton());
+    expect(onSave).toHaveBeenCalledWith(undefined, lines);
   });
-  it("never says the stock stays with the order for a sale edit", () => {
+  it("Save is off and no old total shows while checking; the typing stays", async () => {
+    post.mockReturnValue(new Promise(() => {}));
+    saleShow(salePreview());
+    const user = userEvent.setup();
+    await user.type(screen.getByLabelText(/why are you changing this/i), "short");
+    await user.click(radio(0, NOT_BACK));
+    expect(screen.getByText(/checking what changes/i)).toBeInTheDocument();
+    expect(saveButton()).toBeDisabled();
+    expect(screen.queryByText(/100\.00 →/)).toBeNull();
+    expect(screen.getByLabelText(/why are you changing this/i)).toHaveValue("short");
+  });
+  it("an old reply doesn't win", async () => {
+    let release: (v: unknown) => void = () => {};
+    post.mockReturnValueOnce(new Promise((r) => (release = r)));
+    post.mockResolvedValueOnce(checked({ totalAfter: 61 }));
+    saleShow(salePreview(twoCuts()));
+    const user = userEvent.setup();
+    await user.click(radio(0, NOT_BACK));
+    await user.click(radio(1, NOT_BACK));
+    expect(await screen.findByText("100.00 → 61.00")).toBeInTheDocument();
+    release(checked({ totalAfter: 99 }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(screen.getByText("100.00 → 61.00")).toBeInTheDocument();
+  });
+  it("a failed check says so, keeps the answer, and Try again asks again", async () => {
+    post.mockRejectedValueOnce(new Error("offline"));
+    saleShow(salePreview());
+    const user = userEvent.setup();
+    await user.click(radio(0, NOT_BACK));
+    await user.click(await screen.findByRole("button", { name: /try again/i }));
+    expect(await screen.findByText("100.00 → 75.00")).toBeInTheDocument();
+    expect(radio(0, NOT_BACK)).toBeChecked();
+    expect(post).toHaveBeenCalledTimes(2);
+  });
+  it("a refusal from the second check reads as its own sentence, not as try again", async () => {
+    post.mockRejectedValueOnce({
+      response: { status: 409, data: { code: "INVOICE_EDIT_REFUSED", reason: "NOT_ADMIN" } },
+    });
+    saleShow(salePreview());
+    await userEvent.setup().click(radio(0, NOT_BACK));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Only an admin can change");
+    expect(screen.getByRole("link", { name: "Open the invoice" })).toHaveAttribute(
+      "href",
+      "/invoices/inv-1",
+    );
+    expect(screen.queryByRole("button", { name: /try again|save changes/i })).toBeNull();
+  });
+  it("a transient answer is asked again, never shown as a refusal", async () => {
+    post.mockReturnValue(new Promise(() => {}));
+    saleShow(salePreview(saleEdit({}, { retryable: true, totalAfter: null })));
+    expect(screen.getByText(/checking what changes/i)).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(saveButton()).toBeDisabled();
+  });
+  it("a transient answer with no cut is asked again without answers", async () => {
     saleShow(
-      salePreview(saleEdit(), {
-        stockEffect: [
-          {
-            productId: "p",
-            description: "Gum",
-            qtyBefore: 10,
-            qtyAfter: 8,
-            change: -2,
-            applied: false,
-          },
-        ],
+      salePreview({
+        shippedCuts: [],
+        byAnswer: saleEdit({}, { retryable: true, totalAfter: null }).byAnswer,
       }),
     );
-    expect(screen.queryByText(/Stock stays with the order/)).toBeNull();
-    expect(screen.getByText(/Stock doesn't change/i)).toBeInTheDocument();
+    expect(await screen.findByText("100.00 → 75.00")).toBeInTheDocument();
+    expect(post).toHaveBeenCalledWith("/invoices/inv-1/edit-preview", { items: [] });
   });
-  it("an answer the save would refuse blocks Save for that answer only", async () => {
-    saleShow(
-      salePreview(
-        saleEdit(
-          {},
-          {
-            route: "through_order",
-            wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY",
-            totalAfter: null,
-            balanceAfter: null,
-          },
-        ),
-      ),
-    );
-    const user = userEvent.setup();
-    expect(screen.getByRole("button", { name: /save changes/i })).toBeInTheDocument();
-    await user.click(screen.getByRole("radio", { name: /came back/i }));
-    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
-    expect(screen.getByText(/below what was already paid/i)).toBeInTheDocument();
+  it("answers are kept on a second review of the same cut", async () => {
+    const queryClient = new QueryClient();
+    const view = () =>
+      renderWithProviders(
+        <IssuedEditReview
+          preview={salePreview()}
+          body={BODY}
+          saving={false}
+          onSave={jest.fn()}
+          onBack={jest.fn()}
+        />,
+        { queryClient },
+      );
+    const first = view();
+    await userEvent.setup().click(radio(0, NOT_BACK));
+    first.unmount();
+    view();
+    expect(radio(0, NOT_BACK)).toBeChecked();
   });
-  it("a transient answer reads as try again, never as a refusal", async () => {
-    saleShow(
-      salePreview(saleEdit({}, { route: "through_order", retryable: true, totalAfter: null })),
-    );
-    await userEvent.setup().click(screen.getByRole("radio", { name: /came back/i }));
-    expect(screen.getByText(/couldn't check this just now/i)).toBeInTheDocument();
-    expect(screen.queryByText(/below what was already paid/i)).toBeNull();
-    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
+  it("never says the invoice changes through its order", () => {
+    saleShow(salePreview(saleEdit({}, { route: "through_order", retryable: false })));
+    expect(screen.queryByText(/through its order/)).toBeNull();
   });
-  it("the question and the reason ride together", async () => {
-    const onSave = saleShow(salePreview());
-    const user = userEvent.setup();
-    await user.type(screen.getByLabelText(/why are you changing this/i), "short shipped");
-    await user.click(screen.getByRole("button", { name: /save changes/i }));
-    expect(onSave).toHaveBeenCalledWith("short shipped", [{ orderItemId: "oi-1", answer: "KEPT" }]);
-  });
-  it("the Tax row follows the chosen answer's own taxDifference, not KEPT's", async () => {
-    saleShow(
-      salePreview(
-        saleEdit(
-          {
-            route: "through_order",
-            wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY",
-            totalAfter: null,
-            taxAfter: null,
-            taxDifference: null,
-          },
-          { taxAfter: 5, taxDifference: 5 },
-        ),
-      ),
-    );
-    await userEvent.setup().click(screen.getByRole("radio", { name: /came back/i }));
+  it("the Tax row is the chosen answer's own", () => {
+    saleShow(salePreview(saleEdit({}, { taxAfter: 5, taxDifference: 5 })));
     expect(screen.getByText("Tax")).toBeInTheDocument();
   });
-  it("shows the delivered count on a cut line", () => {
-    saleShow(salePreview());
-    expect(screen.getByTestId("shipped-cut-oi-1").textContent).toMatch(/10 delivered/);
-  });
-  it("stock rows are signed: a negative row reads as out, all zero as no change", async () => {
-    saleShow(
-      salePreview(
-        saleEdit(
-          { stock: [{ productId: "p", pieces: -2 }] },
-          { stock: [{ productId: "p", pieces: 0 }] },
-        ),
-      ),
+});
+
+describe("IssuedEditReview credit and holds (W-2582)", () => {
+  const credit = () =>
+    renderWithProviders(
+      <IssuedEditReview
+        preview={salePreview(saleEdit({}, { creditCreated: 20 }))}
+        body={BODY}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        creditMemo={MEMO}
+      />,
     );
-    expect(screen.getByText("Stock goes out.")).toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole("radio", { name: /came back/i }));
-    expect(screen.getByText("Stock doesn't change.")).toBeInTheDocument();
+  it("credit: 20.00 becomes credit for the customer, with Refund and Apply credit", () => {
+    credit();
+    const box = screen.getByTestId("credit-created");
+    expect(box).toHaveTextContent("20.00 becomes credit for acme");
+    expect(within(box).getByRole("link", { name: "Refund" })).toHaveAttribute(
+      "href",
+      "/customers/c1?tab=billing",
+    );
+    expect(within(box).getByRole("link", { name: "Apply credit" })).toHaveAttribute(
+      "href",
+      "/customers/c1?tab=invoices",
+    );
   });
-  it("two cut lines each get the chosen answer", async () => {
-    const se = saleEdit();
-    se.shippedCuts.push({
-      orderItemId: "oi-2",
-      description: "Mints",
-      delivered: 4,
-      qtyBefore: 4,
-      qtyAfter: 0,
-    });
-    const onSave = saleShow(salePreview(se));
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("radio", { name: /came back/i }));
-    await user.click(screen.getByRole("button", { name: /save changes/i }));
-    expect(onSave).toHaveBeenCalledWith(undefined, [
-      { orderItemId: "oi-1", answer: "CAME_BACK" },
-      { orderItemId: "oi-2", answer: "CAME_BACK" },
-    ]);
-  });
-  it("a transient KEPT answer blocks Save before any choice", () => {
-    saleShow(salePreview(saleEdit({ route: "through_order", retryable: true, totalAfter: null })));
-    expect(screen.getByText(/couldn't check this just now/i)).toBeInTheDocument();
+
+  const hold = (extra: Record<string, unknown>) =>
+    renderWithProviders(
+      <IssuedEditReview
+        preview={salePreview(saleEdit({}, { route: "through_order", totalAfter: null, ...extra }))}
+        body={BODY}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        creditMemo={MEMO}
+      />,
+    );
+  const EVERY: Array<[string, Record<string, unknown>]> = [
+    ...EXCESS_HOLD_VALUES.map(
+      (h) => [h, { wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy: h }] as [string, any],
+    ),
+    ...INVOICE_EDIT_BLOCK_REASONS.map(
+      (r) => [r, { wouldRefuse: "INVOICE_EDIT_REFUSED", reason: r }] as [string, any],
+    ),
+    ...[...Object.keys(CODE_REFUSALS), "CREDIT_LIMIT_EXCEEDED", "ORDER_EDIT_EMPTIES_INVOICE"].map(
+      (c) => [c, { wouldRefuse: c }] as [string, any],
+    ),
+    ["a code nobody wrote words for", { wouldRefuse: "SOMETHING_NEW" }],
+  ];
+  it.each(EVERY)("every hold has a sentence and a button: %s", (_name, extra) => {
+    hold(extra);
+    const alert = screen.getByRole("alert");
+    expect(alert.querySelector("p")!.textContent!.length).toBeGreaterThan(20);
+    expect(alert).not.toHaveTextContent("This change can't be saved.");
+    // its own door, else the review's "Back to editing" (then the primary way on)
+    const own =
+      within(alert).queryAllByRole("button").length + within(alert).queryAllByRole("link").length;
+    if (own === 0) expect(screen.getByRole("button", { name: "Back to editing" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
   });
-  it("a refusal on an in_place answer still blocks Save", () => {
-    saleShow(salePreview(saleEdit({ wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY" })));
+  it("week one: a cut bigger than any payment offers the credit memo and names the cost", async () => {
+    hold({ wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy: "WHOLE_PAYMENT" });
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This is more than one payment can cover. Give a credit memo instead. Profit will still count the cost of these goods.",
+    );
+    await userEvent.setup().click(screen.getByRole("button", { name: "Give credit memo" }));
+    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  });
+});
+
+describe("IssuedEditReview without an order behind the invoice (W-2582)", () => {
+  it("asks nothing about the shelf and links to Inventory", () => {
+    show(preview({ stockOwner: "none", stockEffect: [{ productId: "p", change: -2 }] }));
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.getByRole("link", { name: "Adjust stock in Inventory" })).toHaveAttribute(
+      "href",
+      "/inventory",
+    );
+  });
+  it("switch off: an order-led invoice reads as today", () => {
+    show(preview({ route: "through_order", stockOwner: "order", orderId: "o1" }));
+    expect(screen.getByText("This invoice changes through its order.")).toBeInTheDocument();
+    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByRole("link")).toBeNull();
     expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
+    expect(post).not.toHaveBeenCalled();
   });
 });
 
@@ -311,6 +440,7 @@ describe("IssuedEditReview wouldRefuse (W-1757)", () => {
     renderWithProviders(
       <IssuedEditReview
         preview={preview({ wouldRefuse: null, refusal: null })}
+        body={BODY}
         saving={false}
         consent={{ storedTotal: 99.99, newTotal: 130 }}
         onSave={jest.fn()}

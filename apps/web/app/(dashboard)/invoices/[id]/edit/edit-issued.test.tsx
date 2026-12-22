@@ -163,7 +163,7 @@ describe("IF-2.13 editing an issued invoice", () => {
       }),
     );
     const user = userEvent.setup();
-    await user.click(screen.getByRole("radio", { name: /came back/i }));
+    await user.click(screen.getByRole("radio", { name: /^back on the shelf/i }));
     await user.type(screen.getByLabelText(/why are you changing this/i), "returned");
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(updateMutate.mock.calls[0][0]).toMatchObject({

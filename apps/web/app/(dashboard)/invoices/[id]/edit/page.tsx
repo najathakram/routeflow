@@ -1078,6 +1078,7 @@ export default function EditInvoicePage() {
     return (
       <IssuedEditReview
         preview={review.preview}
+        body={review.dto}
         saving={updateInvoice.isPending}
         consent={consent}
         stale={stale}
