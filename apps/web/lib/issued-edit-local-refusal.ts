@@ -19,6 +19,7 @@ const SERVER_WORDED = new Set<string>([
   API_ERROR_CODES.INVOICE_SALE_DETAIL_REFUSED,
   API_ERROR_CODES.INVOICE_LINES_NOT_ALLOWED,
   API_ERROR_CODES.INVOICE_LINE_NEEDS_OWN_INVOICE,
+  API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE, // shown as sent on a pending mirror only
 ]);
 
 type Refused = { response?: { status?: number; data?: { code?: unknown } } } | null;

@@ -11,6 +11,7 @@ const previewMutate = jest.fn();
 const toast = jest.fn();
 const push = jest.fn();
 const replace = jest.fn();
+const voidMutate = jest.fn();
 
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "inv-1" }),
@@ -24,6 +25,7 @@ jest.mock("@routeflow/ui/web", () => ({
 jest.mock("@/lib/api/invoices", () => ({
   useInvoice: () => ({ data: mockInvoice, isLoading: false, isError: false, refetch: jest.fn() }),
   useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
+  useVoidInvoice: () => ({ mutate: voidMutate, isPending: false }),
 }));
 jest.mock("@/lib/api/invoice-issued-edit", () => ({
   useInvoiceEditPreview: () => ({ mutate: previewMutate, isPending: false }),
@@ -250,6 +252,7 @@ describe("pending mirror: lines editable", () => {
     "INVOICE_SALE_DETAIL_REFUSED",
     "INVOICE_LINES_NOT_ALLOWED",
     "INVOICE_LINE_NEEDS_OWN_INVOICE",
+    "ORDER_EDIT_EMPTIES_INVOICE",
   ])("%s: the server's sentence, at the check and at the save", async (code) => {
     previewMutate.mockImplementationOnce((_d, o) => o.onError(refusal(code)));
     previewMutate.mockImplementation((_d, o) => o.onSuccess(preview()));
@@ -268,6 +271,27 @@ describe("pending mirror: lines editable", () => {
     );
     // the app-wide toast stays off, so one sentence shows
     expect(isIssuedEditLocalRefusal(refusal(code))).toBe(true);
+  });
+
+  it.each([
+    [1, "This is the only line on this invoice. Void this invoice, then take it off on the order."],
+    [
+      2,
+      "These are the only lines on this invoice. Void this invoice, then take them off on the order.",
+    ],
+  ])("%s line(s) all taken off: says the way out, holds Save, asks nothing", async (n, words) => {
+    mockInvoice = invoice({
+      items: [gum, { ...gum, id: "li-2", orderItemId: "oi-2" }].slice(0, n),
+    });
+    renderWithProviders(<EditInvoicePage />);
+    for (let i = 0; i < n; i++)
+      await user().click(screen.getAllByRole("button", { name: "Remove line" })[0]);
+    expect(screen.getByText(words)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+    expect(previewMutate).not.toHaveBeenCalled();
+    expect(updateMutate).not.toHaveBeenCalled();
+    await press("Void invoice");
+    expect(screen.getByText(/will be marked as void/i)).toBeInTheDocument();
   });
 
   it("any other code keeps our own words", async () => {

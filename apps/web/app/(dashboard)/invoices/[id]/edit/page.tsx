@@ -22,7 +22,7 @@ import { invoiceEditRefusalCopy } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./_components/IssuedEditReview";
 import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
-import { LastLineNotice } from "./_components/LastLineNotice";
+import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
 import { DOOR_LINK } from "./_components/RefusalNotice";
 import { useStartCarry } from "./_components/useStartCarry";
 import {
@@ -857,6 +857,8 @@ export default function EditInvoicePage() {
 
   // W-2583: a sent sale with only its fee line (or nothing) left has no goods to save.
   const noGoods = saleEdit && items.every((it) => isNsfLine(it));
+  // W-2593: an empty list never reaches the server, so a pending mirror says its own way out and holds Save.
+  const emptied = mirrorEdit && items.length === 0;
   const itemsErrorRef = React.useRef<HTMLParagraphElement>(null);
   React.useEffect(() => itemsErrorRef.current?.focus(), [errors]); // a refused Review must not look dead
 
@@ -867,7 +869,7 @@ export default function EditInvoicePage() {
     if (mirror && !mirrorEdit) return true; // only the invoice's own details are sent
     if (!issueDate) errs.issueDate = "Issue date is required.";
     // W-2583: a sent sale with no goods lines shows its own notice (LastLineNotice) instead.
-    if (noGoods) return false;
+    if (noGoods || emptied) return false;
     if (items.length === 0) errs.items = "Add at least one line item.";
     for (const it of items) {
       if (!it.description.trim()) {
@@ -1084,7 +1086,7 @@ export default function EditInvoicePage() {
     toast({
       title: "Failed to update invoice",
       description:
-        mirrorRefusalWords(err) ??
+        mirrorRefusalWords(err, mirror) ??
         safeTextErrorCopy(err) ??
         (codedToastCopy(err) || "Please try again."),
       variant: "error",
@@ -1154,7 +1156,7 @@ export default function EditInvoicePage() {
           toast({
             title: "Failed to update invoice",
             description:
-              mirrorRefusalWords(err) ??
+              mirrorRefusalWords(err, mirror) ??
               safeTextErrorCopy(err) ??
               (codedToastCopy(err) ||
                 (Array.isArray(message) ? message.join("; ") : message) ||
@@ -1777,6 +1779,13 @@ export default function EditInvoicePage() {
                   </div>
                 ))}
 
+                {emptied && (
+                  <EmptyDraftNotice
+                    invoice={invoice}
+                    onDone={() => leave.leaveWithoutAsking(() => router.push(`/invoices/${id}`))}
+                  />
+                )}
+
                 {noGoods && (
                   <LastLineNotice
                     invoice={invoice}
@@ -1809,7 +1818,8 @@ export default function EditInvoicePage() {
               previewEdit.isPending ||
               !!checking ||
               priceBlocked ||
-              termsInvalid
+              termsInvalid ||
+              emptied
             }
             cancelHref={`/invoices/${id}`}
             cancelDisabled={updateInvoice.isPending || !!checking}

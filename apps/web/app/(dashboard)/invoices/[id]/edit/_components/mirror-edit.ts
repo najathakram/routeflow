@@ -50,9 +50,12 @@ export function headerOnlyBody(dto: {
 }
 
 /** The server's own sentence, for the refusals written for people (they name the line). Any other code: null. */
-export function mirrorRefusalWords(err: unknown): string | null {
+export function mirrorRefusalWords(err: unknown, mirror: boolean): string | null {
   if (!isServerWordedEditRefusal(err)) return null;
-  const said = (err as { response: { data: { message?: unknown } } }).response.data.message;
+  const { data } = (err as { response: { data: { code?: unknown; message?: unknown } } }).response;
+  // A sent sale keeps its own words for this one.
+  if (!mirror && data.code === API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE) return null;
+  const said = data.message;
   return typeof said === "string" ? said : null;
 }
 

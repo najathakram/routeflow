@@ -1,9 +1,15 @@
 "use client";
 
+import * as React from "react";
 import { isNsfLine } from "@routeflow/pricing";
-import { Button } from "@routeflow/ui/web";
-import { useReadOnlyGate } from "@/lib/read-only-gate";
-import type { Invoice } from "@/lib/api/invoices";
+import { Button, useToast } from "@routeflow/ui/web";
+import { useReadOnlyGate, WriteButton } from "@/lib/read-only-gate";
+import { useVoidInvoice, type Invoice } from "@/lib/api/invoices";
+import { useDeniedGroups } from "@/lib/api/my-permissions";
+import { voidFailureToast } from "@/lib/invoice-void-copy";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
+import { useRouter } from "next/navigation";
+import { VoidConfirmModal } from "../../_components/VoidReasonModals";
 import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { GiveCreditAction } from "../../GiveCreditAction";
 import { useVoidSaleMenu } from "../../VoidSaleDialog";
@@ -44,6 +50,63 @@ export function LastLineNotice({ invoice, onDone }: { invoice: Invoice; onDone: 
         />
       )}
       {voidSale.dialog}
+    </div>
+  );
+}
+
+/**
+ * W-2593: the last line taken off the draft of an undelivered order. The order keeps its last line while the invoice is
+ * live, so the void comes first. The button only for who may void (the route is FINANCE's).
+ */
+export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone: () => void }) {
+  const [open, setOpen] = React.useState(false);
+  const mayVoid = !useDeniedGroups().includes("FINANCE");
+  const voidInvoice = useVoidInvoice({ localErrorToast: true });
+  const { toast } = useToast();
+  const router = useRouter();
+  const [only, them] =
+    (invoice.items?.length ?? 0) > 1
+      ? ["These are the only lines", "them"]
+      : ["This is the only line", "it"];
+  return (
+    <div
+      role="status"
+      className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy"
+    >
+      <p>
+        {only} on this invoice. Void this invoice, then take {them} off on the order.
+      </p>
+      {mayVoid && (
+        <WriteButton size="sm" variant="secondary" onClick={() => setOpen(true)}>
+          Void invoice
+        </WriteButton>
+      )}
+      <VoidConfirmModal
+        isOpen={open}
+        onClose={() => setOpen(false)}
+        onConfirm={(reason) =>
+          voidInvoice.mutate(
+            { id: invoice.id, reason },
+            {
+              onSuccess: () => {
+                setOpen(false);
+                toast({
+                  title: "Invoice voided",
+                  description: `Invoice ${invoice.invoiceNumber} has been voided.`,
+                  variant: "info",
+                });
+                onDone();
+              },
+              onError: (err: unknown) =>
+                ownedErrorToast(toast, err, () =>
+                  voidFailureToast(err, (href) => router.push(href)),
+                ),
+            },
+          )
+        }
+        invoiceNumber={invoice.invoiceNumber}
+        isPending={voidInvoice.isPending}
+      />
     </div>
   );
 }
