@@ -10,6 +10,7 @@ interface Line {
   productId?: string | null;
   qty: number;
   unitPrice: number;
+  notes?: string;
 }
 interface State<L> {
   header: Record<string, string>;
@@ -20,7 +21,8 @@ export interface RebaseServer<L> extends State<L> {
   payments: ReadonlyArray<{ id: string; amount: number | string; status?: string }>;
 }
 
-const figures = (l: Line) => JSON.stringify([l.productId, l.qty, roundMoney(l.unitPrice)]);
+const figures = (l: Line) =>
+  JSON.stringify([l.productId, l.qty, roundMoney(l.unitPrice), l.notes ?? ""]);
 const keyOf = (l?: Line) => l?.orderItemId ?? l?.id;
 /** Same content whatever the row ids: a save may rewrite the invoice's rows. */
 const content = <L extends Line>(s: State<L>) =>
@@ -60,7 +62,8 @@ export function rebaseInvoiceEdit<L extends Line>(
     if (!b) return [m]; // added here
     const theirs = fresh.lines.find((l) => keyOf(l) === keyOf(b));
     if (figures(m) === figures(b)) return theirs ? [theirs] : [];
-    return [{ ...m, id: theirs?.id, orderItemId: theirs?.orderItemId }];
+    // The page cannot edit a line note, so the stored one always wins.
+    return [{ ...m, id: theirs?.id, orderItemId: theirs?.orderItemId, notes: theirs?.notes }];
   });
   lines.push(...fresh.lines.filter((l) => !baseKeys.has(keyOf(l)))); // added by the other person
   return { kind: "changed" as const, state: { header, lines } };

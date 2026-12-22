@@ -47,6 +47,22 @@ describe("rebaseInvoiceEdit", () => {
     expect(out.state.header).toEqual({ notes: "their note", terms: "Net 30" });
   });
 
+  it("a line note is the other person's: every rebased line carries the stored one", () => {
+    const fresh = server({
+      updatedAt: "t2",
+      payments: [{ id: "pay-1", amount: 50 }],
+      lines: [
+        { ...line("a", 2), notes: "back door" },
+        { ...line("b", 3), notes: "ring twice" },
+      ],
+    });
+    const out = rebaseInvoiceEdit(base, mine, fresh);
+    expect(out.kind === "changed" && out.state.lines).toMatchObject([
+      { id: "a", qty: 5, notes: "back door" },
+      { id: "b", qty: 3, notes: "ring twice" },
+    ]);
+  });
+
   it("same content stored: the lost save did land", () => {
     const fresh = server({ updatedAt: "t2", lines: [{ ...line("a", 5), id: "a9" }, line("b", 3)] });
     expect(rebaseInvoiceEdit(base, mine, fresh)).toEqual({ kind: "saved" });
