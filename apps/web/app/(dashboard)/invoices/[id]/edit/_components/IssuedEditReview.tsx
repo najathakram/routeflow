@@ -95,6 +95,8 @@ export function IssuedEditReview({
   onBack,
   creditMemo,
   onRerunPreview,
+  initialReason = "",
+  onReason,
 }: {
   preview: InvoiceEditPreview;
   /** W-2582: the body the preview was asked with, sent again with the lines' answers. */
@@ -124,8 +126,11 @@ export function IssuedEditReview({
   };
   /** W-1884: re-run the edit preview on the same body; called when the server refuses a memo as more than is left to credit. */
   onRerunPreview?: () => unknown;
+  /** W-2583: the page holds the typed reason, so a second review still has it. */
+  initialReason?: string;
+  onReason?: (reason: string) => void;
 }) {
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(initialReason);
   // W-2582: no memo is offered again until the server has answered, and a failed check is said here.
   const [recheck, setRecheck] = useState<"checking" | "failed" | null>(null);
   const askAgain = () => {
@@ -449,7 +454,10 @@ export function IssuedEditReview({
             type="text"
             maxLength={500}
             value={reason}
-            onChange={(e) => setReason(e.target.value)}
+            onChange={(e) => {
+              setReason(e.target.value);
+              onReason?.(e.target.value);
+            }}
             className="rounded-md border border-navy/20 px-2 py-1"
           />
           <span className="text-xs text-navy/70">{reason.length}/500</span>

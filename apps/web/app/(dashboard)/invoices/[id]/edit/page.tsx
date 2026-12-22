@@ -541,12 +541,19 @@ const isSentSale = (i: Invoice) =>
 
 /** W-2583: what the page says after a failed save; it stays until the next press. */
 const CHECKING = "Checking if your changes were saved. Keep this page open.";
+const CHECKING_REVIEW = "Checking this invoice for changes. Keep this page open.";
 const UNKNOWN_SAVE =
   "We couldn't tell if this was saved. Check your connection, then press Save changes again. It won't save twice.";
 const THEIRS_IN = "Their changes are in too. Yours are kept. Check the new total, then save again.";
 const BACK_TO_DRAFT =
   "This invoice went back to draft while you were editing. Check it, then save.";
 const NOT_EDITABLE = "This invoice can't be changed any more. Your changes were not saved.";
+const DRAFT_NOT_SAVED =
+  "This invoice went back to draft while you were editing. Your changes were not saved.";
+const UPDATED =
+  "This invoice was updated while you were editing. Your changes are kept. Check them and save again.";
+/** A stable ref: each new notice is mounted afresh (keyed by its words) and takes focus. */
+const focusOnMount = (el: HTMLElement | null) => el?.focus();
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
@@ -578,7 +585,7 @@ export default function EditInvoicePage() {
   const { setTitle } = usePageTitle();
   const { toast } = useToast();
 
-  const { data: invoice, isLoading, isError, refetch } = useInvoice(id);
+  const { data: invoice, isLoading, refetch } = useInvoice(id);
   const queryClient = useQueryClient();
   // H4: the updatedAt the form was SEEDED from (a background refetch never moves it) and the 409 notice.
   const openedUpdatedAt = React.useRef<string | undefined>(undefined);
@@ -722,7 +729,15 @@ export default function EditInvoicePage() {
   // W-2583: what the form was seeded from, to tell "their change" from "my typing" after a refused save.
   const opened = React.useRef<RebaseServer<LineItemState>>(undefined);
   const [reviewAgain, setReviewAgain] = React.useState(false);
-  const [checking, setChecking] = React.useState(false);
+  const [checking, setChecking] = React.useState(""); // the words shown while reading again
+  /** W-2583: a save on this page got no answer, and the invoice has not moved since. */
+  const unanswered = React.useRef(false);
+  const reviewReason = React.useRef("");
+  // The shelf picks outlive a second review, never the page.
+  React.useEffect(
+    () => () => queryClient.removeQueries({ queryKey: ["invoice-edit-picks", id] }),
+    [queryClient, id],
+  );
   const [notice, setNotice] = React.useState("");
 
   function applyForm({ header, lines }: ReturnType<typeof hydrateForm>) {
@@ -781,6 +796,8 @@ export default function EditInvoicePage() {
     subject,
     items,
   };
+  const formRef = React.useRef(formValue);
+  formRef.current = formValue; // read after an await, so typing made meanwhile is kept
   const leave = useRecordLeaveGuard({ what: "invoice", ready: initialized, value: formValue });
   // W-1870 E6: unsaved STARTED lines ride across a customer change and are re-priced for the new customer.
   const carry = useStartCarry({
@@ -949,7 +966,7 @@ export default function EditInvoicePage() {
         onSuccess: (p) => setReview({ dto, preview: p }),
         onError: (err: any) => {
           if (!saleEdit || again) return issuedError(err);
-          void recoverSave().then((explained) => explained || issuedError(err));
+          void recoverSave(false, CHECKING_REVIEW).then((ok) => ok || issuedError(err));
         },
       });
       return;
@@ -1067,10 +1084,11 @@ export default function EditInvoicePage() {
         },
         onError: function failed(err: any, again?: unknown) {
           // W-2583: a sent sale reads the invoice again FIRST; only an unexplained failure carries on below.
-          if (saleEdit && again !== false)
-            return void recoverSave(!err?.response).then(
-              (explained) => explained || failed(err, false),
-            );
+          if (saleEdit && again !== false) {
+            const noAnswer = !(err?.response?.status < 500); // lost, 502, 503, 504
+            if (noAnswer) unanswered.current = true;
+            return void recoverSave(noAnswer).then((ok) => ok || failed(err, false));
+          }
           const c = err?.response?.data?.code;
           if (
             issued &&
@@ -1104,23 +1122,29 @@ export default function EditInvoicePage() {
   }
 
   /** W-2583: true when a fresh read explains the failure. Never saves by itself. */
-  async function recoverSave(unanswered = false): Promise<boolean> {
+  async function recoverSave(noAnswer = false, words = CHECKING): Promise<boolean> {
     setNotice("");
-    setChecking(true);
+    setStale(false);
+    setChecking(words);
     const read = await Promise.race([
       refetch(),
       new Promise<null>((done) => setTimeout(done, 10_000, null)),
     ]);
-    setChecking(false);
+    setChecking("");
     const fresh = read && !read.isError ? read.data : undefined;
     if (!fresh || !opened.current) {
-      if (unanswered) setNotice(UNKNOWN_SAVE);
-      return unanswered;
+      if (noAnswer) setNotice(UNKNOWN_SAVE);
+      return noAnswer;
     }
     const now = serverState(fresh);
-    const { items: lines, ...header } = formValue;
-    const outcome = rebaseInvoiceEdit(opened.current, { header, lines }, now);
-    if (outcome.kind === "unchanged") return false;
+    const { items: lines, ...header } = formRef.current;
+    const outcome = rebaseInvoiceEdit(opened.current, { header, lines }, now, unanswered.current);
+    // Once the invoice has moved, a request still on its way can no longer land.
+    if (now.updatedAt !== opened.current.updatedAt) unanswered.current = false;
+    if (outcome.kind === "unchanged") {
+      if (noAnswer) setNotice(UNKNOWN_SAVE);
+      return noAnswer;
+    }
     if (outcome.kind === "saved") {
       toast({ title: "Saved", variant: "success" });
       leave.leaveWithoutAsking(() => router.push(`/invoices/${id}?saved=issued`));
@@ -1131,11 +1155,19 @@ export default function EditInvoicePage() {
     if (outcome.kind === "changed") applyForm(outcome.state as ReturnType<typeof hydrateForm>);
     setConsent(null);
     setReview(null);
-    if (fresh.status === "DRAFT") setNotice(BACK_TO_DRAFT);
+    if (fresh.status === "DRAFT")
+      setNotice(hasUnitLine(fresh.items) ? DRAFT_NOT_SAVED : BACK_TO_DRAFT);
     else if (!isSentSale(fresh)) setNotice(NOT_EDITABLE);
     else {
       setReviewAgain(true);
-      if (outcome.kind === "changed") setNotice(THEIRS_IN);
+      if (outcome.kind === "changed")
+        setNotice(
+          outcome.clash
+            ? `You both changed ${outcome.clash}. Yours is kept. Check it, then save again.`
+            : outcome.untouched
+              ? UPDATED
+              : THEIRS_IN,
+        );
       else {
         const named = [
           outcome.paid && `A payment of ${fmt.format(outcome.paid)} came in.`,
@@ -1192,15 +1224,20 @@ export default function EditInvoicePage() {
     );
   }
 
-  const shown = checking ? CHECKING : notice;
+  const shown = checking || notice;
   const noticeBox = shown ? (
     <p
+      key={shown}
+      ref={focusOnMount}
+      tabIndex={-1}
       role="alert"
       className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy"
     >
       {shown}
     </p>
   ) : null;
+  // Above a step or a locked page, which bring no padding of their own.
+  const noticeAbove = noticeBox && <div className="mx-auto max-w-xl px-6 pt-6">{noticeBox}</div>;
 
   // A failed RE-read keeps the form: only an invoice that was never read is "not found".
   if (!invoice) {
@@ -1231,7 +1268,7 @@ export default function EditInvoicePage() {
   if (invoice.status !== "DRAFT" && !(invoice.issuedEditOn && invoice.editAction === "EDIT")) {
     return (
       <>
-        {noticeBox}
+        {noticeAbove}
         <InvoiceNotEditable
           invoiceId={id}
           reason={invoice.issuedEditOn ? invoice.editBlocked?.reason : null}
@@ -1246,6 +1283,7 @@ export default function EditInvoicePage() {
   if (!saleEdit && hasUnitLine(invoice.items)) {
     return (
       <div className="mx-auto flex max-w-xl flex-col items-center gap-4 p-12 text-center">
+        {noticeBox}
         <p className="text-base font-medium text-navy">
           This invoice has a line sold by the {unitLabelsOf(invoice.items).join(" / ")} and
           can&apos;t be edited here yet.
@@ -1266,7 +1304,9 @@ export default function EditInvoicePage() {
       <IssuedEditReview
         preview={review.preview}
         body={review.dto}
-        saving={updateInvoice.isPending || checking}
+        saving={updateInvoice.isPending || !!checking}
+        initialReason={reviewReason.current}
+        onReason={(v) => (reviewReason.current = v)}
         consent={consent}
         stale={stale}
         creditMemo={
@@ -1321,7 +1361,7 @@ export default function EditInvoicePage() {
     );
     return (
       <>
-        {noticeBox && <div className="mx-auto max-w-xl px-6 pt-6">{noticeBox}</div>}
+        {noticeAbove}
         {reviewStep}
       </>
     );
@@ -1709,16 +1749,16 @@ export default function EditInvoicePage() {
               setNotice("");
               handleSubmit();
             }}
-            primaryLoading={updateInvoice.isPending || previewEdit.isPending || checking}
+            primaryLoading={updateInvoice.isPending || previewEdit.isPending || !!checking}
             primaryDisabled={
               updateInvoice.isPending ||
               previewEdit.isPending ||
-              checking ||
+              !!checking ||
               priceBlocked ||
               termsInvalid
             }
             cancelHref={`/invoices/${id}`}
-            cancelDisabled={updateInvoice.isPending || checking}
+            cancelDisabled={updateInvoice.isPending || !!checking}
             notices={
               <>
                 {noticeBox}

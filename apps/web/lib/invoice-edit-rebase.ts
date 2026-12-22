@@ -8,6 +8,7 @@ interface Line {
   id?: string;
   orderItemId?: string | null;
   productId?: string | null;
+  description?: string;
   qty: number;
   unitPrice: number;
   notes?: string;
@@ -43,13 +44,15 @@ export function rebaseInvoiceEdit<L extends Line>(
   base: RebaseServer<L>,
   mine: State<L>,
   fresh: RebaseServer<L>,
+  /** A save on this page got no answer, so the stored invoice may already hold what was typed. */
+  unanswered = false,
 ) {
   const before = money(base.payments);
   const after = money(fresh.payments);
   const paid = Math.max(0, roundMoney(after.cash - before.cash));
   const credit = Math.max(0, roundMoney(after.credit - before.credit));
   if (fresh.updatedAt === base.updatedAt && !paid && !credit) return { kind: "unchanged" as const };
-  if (content(mine) === content(fresh) && content(mine) !== content(base))
+  if (unanswered && content(mine) === content(fresh) && content(mine) !== content(base))
     return { kind: "saved" as const };
   if ((paid || credit) && content(base) === content(fresh))
     return { kind: "payment" as const, paid, credit };
@@ -63,11 +66,13 @@ export function rebaseInvoiceEdit<L extends Line>(
   );
   const baseKeys = new Set(base.lines.map(keyOf));
   const added = fresh.lines.filter((l) => !baseKeys.has(keyOf(l)));
+  let clash: string | undefined; // a line where both changed the same field
   const lines = mine.lines.flatMap((m) => {
     const b = m.id ? base.lines.find((l) => l.id === m.id) : undefined;
     if (!b) {
-      // Added here: if a save already stored it, take that row's id, or the next save bills it twice.
-      const i = added.findIndex((l) => m.productId && l.productId === m.productId);
+      // Added here: if our unanswered save stored it, take that row's id, or the next save bills it twice.
+      // After an answered refusal nothing of ours was stored, so a same-product line there is theirs: keep both.
+      const i = added.findIndex((l) => unanswered && m.productId && l.productId === m.productId);
       if (i < 0) return [m];
       const [stored] = added.splice(i, 1);
       return [{ ...m, id: stored.id, orderItemId: stored.orderItemId, notes: stored.notes }];
@@ -78,9 +83,14 @@ export function rebaseInvoiceEdit<L extends Line>(
         ([k, v]) => JSON.stringify(v) !== JSON.stringify((b as unknown as typeof m)[k as keyof L]),
       ),
     );
+    const both = (k: string) =>
+      JSON.stringify((theirs as unknown as Record<string, unknown>)[k]) !==
+      JSON.stringify((b as unknown as Record<string, unknown>)[k]);
+    if (theirs && Object.keys(typed).some(both)) clash ??= m.description;
     if (theirs) return [{ ...theirs, ...typed }];
     return Object.keys(typed).length ? [{ ...m, id: undefined, orderItemId: undefined }] : [];
   });
   lines.push(...added); // added by the other person
-  return { kind: "changed" as const, state: { header, lines } };
+  const untouched = content(base) === content(fresh);
+  return { kind: "changed" as const, state: { header, lines }, clash, untouched };
 }

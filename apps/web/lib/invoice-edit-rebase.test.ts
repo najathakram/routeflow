@@ -104,6 +104,7 @@ describe("rebaseInvoiceEdit", () => {
         lines: [...base.lines, added as never, { ...added } as never],
       },
       fresh,
+      true,
     );
     expect(out.kind === "changed" && out.state.lines.map((l) => l.id)).toEqual([
       "a",
@@ -115,7 +116,16 @@ describe("rebaseInvoiceEdit", () => {
 
   it("same content stored: the lost save did land", () => {
     const fresh = server({ updatedAt: "t2", lines: [{ ...line("a", 5), id: "a9" }, line("b", 3)] });
-    expect(rebaseInvoiceEdit(base, mine, fresh)).toEqual({ kind: "saved" });
+    expect(rebaseInvoiceEdit(base, mine, fresh, true)).toEqual({ kind: "saved" });
+  });
+
+  it("after an answered refusal my new line and their new line are both kept", () => {
+    const out = rebaseInvoiceEdit(
+      base,
+      { header: { ...base.header }, lines: [...base.lines, { productId: "p-c", qty: 3 } as never] },
+      server({ updatedAt: "t2", lines: [...base.lines, line("c", 5)] }),
+    );
+    expect(out.kind === "changed" && out.state.lines.map((l) => l.qty)).toEqual([2, 3, 3, 5]);
   });
 
   it("nothing moved: the refusal stands", () => {

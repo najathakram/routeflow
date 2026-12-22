@@ -354,7 +354,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     expect(await screen.findByText("100.00 → 75.00")).toBeInTheDocument();
     expect(post).toHaveBeenCalledWith("/invoices/inv-1/edit-preview", { items: [] });
   });
-  it("answers are kept on a second review of the same cut, not after the invoice moved", async () => {
+  it("answers are kept on a second review, also after the invoice moved", async () => {
     const queryClient = new QueryClient();
     const view = (expectedUpdatedAt = "t1") =>
       renderWithProviders(
@@ -374,7 +374,28 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     expect(radio(0, NOT_BACK)).toBeChecked();
     again.unmount();
     view("t2");
-    expect(radio(0, BACK)).toBeChecked();
+    expect(radio(0, NOT_BACK)).toBeChecked();
+  });
+  it("W-2583: a kept line holds its answer and only a newly asked line gets the default", async () => {
+    const queryClient = new QueryClient();
+    const view = (se: ReturnType<typeof saleEdit>) =>
+      renderWithProviders(
+        <IssuedEditReview
+          preview={salePreview(se)}
+          body={BODY}
+          saving={false}
+          onSave={jest.fn()}
+          onBack={jest.fn()}
+        />,
+        { queryClient },
+      );
+    post.mockReturnValue(new Promise(() => {}));
+    const first = view(saleEdit());
+    await userEvent.setup().click(radio(0, NOT_BACK));
+    first.unmount();
+    view(twoCuts());
+    expect(radio(0, NOT_BACK)).toBeChecked();
+    expect(radio(1, BACK)).toBeChecked();
   });
   it("never says the invoice changes through its order", () => {
     saleShow(salePreview(saleEdit({}, { route: "through_order", retryable: false })));
