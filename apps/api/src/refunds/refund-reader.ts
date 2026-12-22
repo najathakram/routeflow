@@ -69,6 +69,8 @@ export interface PaidPayout {
   registerKey: string | null;
   creditNoteId: string | null;
   customer: { id: string; businessName: string };
+  /** W-2567: an ADVANCE payout of a linked credit (`sourcePaymentId` set) is money out in cash flow. */
+  advancePayment?: { sourcePaymentId: string | null } | null;
 }
 
 const WITH_CUSTOMER = { customer: { select: { id: true, businessName: true } } } as const;
@@ -92,7 +94,7 @@ export async function paidPayoutsInWindow(
       ...(w.registerKey ? { registerKey: w.registerKey } : {}),
       ...(w.customerId ? { customerId: w.customerId } : {}),
     },
-    include: WITH_CUSTOMER,
+    include: { ...WITH_CUSTOMER, advancePayment: { select: { sourcePaymentId: true } } },
     orderBy: [{ refundedAt: "desc" }, { id: "asc" }],
   });
 }

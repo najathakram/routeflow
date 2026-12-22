@@ -5,11 +5,8 @@ import type { ActivityInvoiceInput } from "./statement-activity";
 import { nextDay } from "./statement-window";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { PrismaService } from "../prisma/prisma.service";
-import {
-  CONFIRMED_PAYMENT,
-  RECEIVED_METHOD_FILTER,
-  sumConfirmed,
-} from "../invoices/payment-predicates";
+import { loadMoneyReceived } from "../invoices/money-received";
+import { sumConfirmed } from "../invoices/payment-predicates";
 import { LIFETIME_INVOICED_EXCLUDED, OPEN_INVOICE_STATUSES } from "../invoices/invoice-status-sets";
 import { OPEN_BALANCE_INVOICE_WHERE, RECEIVABLE_DRAFT_WHERE } from "./open-balance-basis";
 import { sweepableCredits } from "../credit-notes/auto-apply-candidates";
@@ -118,7 +115,7 @@ export async function buildMyStatement(prisma: PrismaService, user: JwtPayload) 
     ledgerInvoicesRaw,
     ledgerCreditNotesRaw,
     lifetimeInvoicedAgg,
-    lifetimeReceivedAgg,
+    lifetimeReceivedSum,
     walletCredit,
   ] = await Promise.all([
     prisma.forTenant().invoice.findMany({
@@ -146,18 +143,10 @@ export async function buildMyStatement(prisma: PrismaService, user: JwtPayload) 
       // DRAFT was never issued and VOID was cancelled — neither was billed.
       where: { customerId: customer.id, status: { notIn: LIFETIME_INVOICED_EXCLUDED } },
     }),
-    prisma.forTenant().invoicePayment.aggregate({
-      _sum: { amount: true },
-      // B421: feeds `lifetimeReceived` below — "money genuinely received",
-      // so CREDIT_NOTE is excluded (never cash) but ADVANCE stays (an
-      // advance application is the only place that already-real cash is
-      // ever recorded — see RECEIVED_METHOD_FILTER's own doc).
-      where: {
-        ...CONFIRMED_PAYMENT,
-        method: RECEIVED_METHOD_FILTER,
-        invoice: { customerId: customer.id },
-      },
-    }),
+    // `lifetimeReceived`: money received over the whole history (W-2567; B421), still summed by the database
+    loadMoneyReceived(prisma.forTenant(), customer.id).then((m) =>
+      m.total({ invoice: { customerId: customer.id } }),
+    ),
     // SA-1208 D7: open notes plus advances, the one available-credit read (uncapped, this customer only).
     loadAvailableCredit(prisma.forTenant(), customer.id, now),
   ]);
@@ -206,7 +195,7 @@ export async function buildMyStatement(prisma: PrismaService, user: JwtPayload) 
   // Aggregate over an empty set returns a NULL sum — `?? 0` so a brand-new
   // buyer reads $0.00, never NaN.
   const lifetimeInvoiced = roundMoney(Number(lifetimeInvoicedAgg?._sum?.total ?? 0));
-  const lifetimeReceived = roundMoney(Number(lifetimeReceivedAgg?._sum?.amount ?? 0));
+  const lifetimeReceived = roundMoney(lifetimeReceivedSum);
 
   const transactions = [
     ...ledgerInvoicesWithPaid.map((i) => ({
@@ -298,7 +287,7 @@ export async function buildOperatorStatement(
     ledgerAdvancePaymentsRaw,
     pendingOrders,
     lifetimeInvoicedAgg,
-    lifetimeReceivedAgg,
+    lifetimeReceivedSum,
     exposure,
     sweepable,
     walletCredit,
@@ -348,16 +337,10 @@ export async function buildOperatorStatement(
       // PAID/OVERDUE/WRITTEN_OFF are real past billings and DO belong here.
       where: { customerId, status: { notIn: LIFETIME_INVOICED_EXCLUDED } },
     }),
-    prisma.forTenant().invoicePayment.aggregate({
-      _sum: { amount: true },
-      // B421: feeds `lifetimeReceived` below — "money genuinely received",
-      // so CREDIT_NOTE is excluded (never cash) but ADVANCE stays (an
-      // advance application is the only place that already-real cash is
-      // ever recorded — see RECEIVED_METHOD_FILTER's own doc). A DRAFT
-      // (unconfirmed) or VOID (bounced check) payment is not money
-      // received either way, via CONFIRMED_PAYMENT.
-      where: { ...CONFIRMED_PAYMENT, method: RECEIVED_METHOD_FILTER, invoice: { customerId } },
-    }),
+    // `lifetimeReceived`: money received over the whole history (W-2567; B421), still summed by the database
+    loadMoneyReceived(prisma.forTenant(), customerId).then((m) =>
+      m.total({ invoice: { customerId } }),
+    ),
     // D6 / B462: operator-only exposure (the credit block's own derivation); null = not asked.
     opts?.includeExposure
       ? loadCreditExposure(prisma.forTenant(), customerId)
@@ -440,7 +423,7 @@ export async function buildOperatorStatement(
   // Aggregate over an empty set returns a NULL sum — `?? 0` so an untouched
   // customer reads $0.00, never NaN.
   const lifetimeInvoiced = roundMoney(Number(lifetimeInvoicedAgg?._sum?.total ?? 0));
-  const lifetimeReceived = roundMoney(Number(lifetimeReceivedAgg?._sum?.amount ?? 0));
+  const lifetimeReceived = roundMoney(lifetimeReceivedSum);
 
   // True whenever the transactions ledger below is a partial view of the
   // customer's full history (the ledger reads ALL statuses, capped) —

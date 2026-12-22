@@ -605,6 +605,7 @@ export default function EditInvoicePage() {
   const [seeded, setSeeded] = React.useState<typeof live>();
   const mirror = !!(seeded ?? live)?.mirror;
   const mirrorEdit = !!(seeded ?? live)?.lines;
+  const savedDraft = !!(seeded ?? live)?.draft; // W-2672
   // Its lines read and lock as a sent sale's do (unit lines count their unit).
   const orderLines = saleEdit || mirror;
   const orderNo = invoice?.order?.orderNumber ?? "";
@@ -612,7 +613,9 @@ export default function EditInvoicePage() {
   const { data: order } = useOrder(mirror ? (invoice?.orderId ?? "") : "");
   const hideBalance = mirror && !(order && !order.orderCreditNotes?.length);
   // A pickup order is handed over, never delivered (SA-1066 M3).
-  const untilMoment = `until the order is ${invoice?.order?.fulfillPath === "PICKUP" ? "handed over" : "delivered"}`;
+  const untilMoment = savedDraft
+    ? "on a draft"
+    : `until the order is ${invoice?.order?.fulfillPath === "PICKUP" ? "handed over" : "delivered"}`;
 
   // Customer tier pricing (mirrors invoices/new): every product-selection path
   // below should price at this customer's tier, not the raw catalog price.
@@ -840,7 +843,8 @@ export default function EditInvoicePage() {
   // W-2583: a sent sale with only its fee line (or nothing) left has no goods to save.
   const noGoods = saleEdit && items.every((it) => isNsfLine(it));
   // W-2593: an empty list never reaches the server, so a pending mirror says its own way out and holds Save.
-  const emptied = mirrorEdit && items.length === 0;
+  // W-2672: not a saved draft, whose order nobody sees: it gets "Add at least one line item."
+  const emptied = mirrorEdit && !savedDraft && items.length === 0;
   const itemsErrorRef = React.useRef<HTMLParagraphElement>(null);
   React.useEffect(() => itemsErrorRef.current?.focus(), [errors]); // a refused Review must not look dead
 
@@ -918,11 +922,14 @@ export default function EditInvoicePage() {
     });
 
     if (mirror) {
+      // W-2672: issued since this page opened: reload, never save the sent invoice unreviewed
+      if (savedDraft && invoice?.status !== "DRAFT") return setStale(true);
       // Lines untouched (or not editable here): the invoice's own details save alone, with no review.
       if (!mirrorEdit || JSON.stringify(items) === JSON.stringify(opened.current?.lines)) {
         return saveDto(headerOnlyBody(dto));
       }
       const body = { ...dto, expectedOrderRevisionNumber: seeded?.revision };
+      if (savedDraft) return saveDto(body); // W-2672: nothing has moved, so nothing to review
       previewEdit.mutate(body, {
         onSuccess: (p) => {
           const stop = mirrorStopOfAnswer(p);
@@ -1107,7 +1114,7 @@ export default function EditInvoicePage() {
         onSuccess: (saved) => {
           if (invoice) rememberSavedCredit(id, invoice.customerId, before, saved);
           // only a mirror's line save carries the order's revision
-          const orderToo = dto.expectedOrderRevisionNumber !== undefined;
+          const orderToo = !savedDraft && dto.expectedOrderRevisionNumber !== undefined;
           const status = String(saved?.status ?? "");
           const said = [
             status && status !== invoice?.status
