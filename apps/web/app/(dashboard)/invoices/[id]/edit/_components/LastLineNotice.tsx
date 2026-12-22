@@ -1,5 +1,6 @@
 "use client";
 
+import { isNsfLine } from "@routeflow/pricing";
 import { Button } from "@routeflow/ui/web";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
 import type { Invoice } from "@/lib/api/invoices";
@@ -21,7 +22,7 @@ export function LastLineNotice({ invoice, onDone }: { invoice: Invoice; onDone: 
     >
       <p>
         {voidItem
-          ? "Everything came back? Void this sale instead."
+          ? `Everything came back? Void this sale instead.${invoice.items?.some((i) => isNsfLine(i)) ? " This also cancels the returned-check fee." : ""}`
           : "Everything came back? Give a credit memo instead. Profit will still count the cost of these goods."}
       </p>
       {voidItem ? (
