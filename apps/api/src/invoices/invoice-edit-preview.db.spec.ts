@@ -623,4 +623,73 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
       expect({ w: p.wouldRefuse, r: p.refusal }).toEqual({ w: null, r: null });
     });
   });
+
+  describe("W-2582: creditedBefore of an order-linked invoice (a products memo names no invoice)", () => {
+    let seq = 0;
+    type Item = { sourceInvoiceItemId: string | null; sourceOrderId: string | null };
+    /** A memo as the products path writes it: the note (invoiceId null) hung on an INLINE return of the sale. */
+    const productsMemo = async (
+      s: S,
+      o: {
+        noteStatus?: "ISSUED" | "VOID";
+        returnStatus?: "PENDING" | "CANCELLED";
+        namesInvoice?: boolean;
+        item?: Item;
+      } = {},
+    ) => {
+      const note = await prisma.creditNote.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          invoiceId: o.namesInvoice ? s.inv.id : null,
+          creditNoteNumber: `CN-W2582-${RUN_SUFFIX}-${++seq}`,
+          amount: 20,
+          status: o.noteStatus ?? "ISSUED",
+        },
+      });
+      await prisma.return.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          orderId: s.orderId!,
+          kind: "INLINE",
+          reason: "DAMAGED",
+          status: o.returnStatus ?? "PENDING",
+          creditNoteId: note.id,
+          items: {
+            create: [
+              {
+                tenantId: s.tenantId,
+                productId: s.product.id,
+                qty: 2,
+                ...(o.item ?? { sourceInvoiceItemId: s.rows[0].id, sourceOrderId: s.orderId }),
+              },
+            ],
+          },
+        },
+      });
+    };
+    const credited = async (s: S) =>
+      (await preview(s, { items: screen(s, { qty: 8 }) })).creditedBefore;
+
+    it.each([
+      ["a live products memo", {}, 20],
+      ["a voided memo", { noteStatus: "VOID" as const }, 0],
+      ["a cancelled return", { returnStatus: "CANCELLED" as const }, 0],
+      ["a memo both naming the invoice and hung on the return", { namesInvoice: true }, 20],
+    ])("%s: %j", async (label, o, expected) => {
+      const s = await paidInvoice(`cb-${seq}-${label.length}`, { withOrder: true });
+      await productsMemo(s, o);
+      expect(await credited(s)).toBe(expected);
+    });
+
+    it("counts a line-less item of this order, not another invoice's line", async () => {
+      const s = await paidInvoice("cb-order", { withOrder: true });
+      await productsMemo(s, { item: { sourceInvoiceItemId: null, sourceOrderId: s.orderId! } });
+      await productsMemo(s, {
+        item: { sourceInvoiceItemId: "a-sibling-line", sourceOrderId: s.orderId! },
+      });
+      expect(await credited(s)).toBe(20);
+    });
+  });
 });
