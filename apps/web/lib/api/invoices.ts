@@ -1214,12 +1214,13 @@ export function useActivateRecurringInvoice() {
  */
 export function useRunRecurringInvoice() {
   const qc = useQueryClient();
-  return useMutation<Invoice | null, Error, IdWithAck>({
+  return useMutation<Invoice | null, Error, IdWithAck | { id: string; nextRunAt: string }>({
     mutationFn: (v) => {
-      const { id, ack } = splitIdAck(v); // row 510 Q2: a manual run is judged for the clicker, who may acknowledge
+      // the body: the period the clicker saw (W-2594) and, on a resubmit, the ack (row 510 Q2)
+      const { id, ack: body } = splitIdAck(v);
       return (
-        ack
-          ? apiClient.post(`/recurring-invoices/${id}/run`, ack)
+        body
+          ? apiClient.post(`/recurring-invoices/${id}/run`, body)
           : apiClient.post(`/recurring-invoices/${id}/run`)
       ).then((r) => r.data);
     },
@@ -1227,6 +1228,8 @@ export function useRunRecurringInvoice() {
       qc.invalidateQueries({ queryKey: ["invoices"] });
       qc.invalidateQueries({ queryKey: ["recurring-invoices"] });
     },
+    // W-2594: a refused press (the period moved on) leaves the list stale
+    onError: () => qc.invalidateQueries({ queryKey: ["recurring-invoices"] }),
   });
 }
 

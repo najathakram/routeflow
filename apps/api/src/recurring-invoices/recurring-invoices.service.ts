@@ -1,7 +1,8 @@
-import { Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
+import { ConflictException, Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
 import type { RestrictionAck } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { LeaderCron } from "../common/cron-lock";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -70,6 +71,14 @@ function withArchivedProducts<R extends { items: any[] }>(row: R) {
     archivedProducts,
   };
 }
+
+/** W-2594: the period the person saw is no longer the one due. Thrown with nothing claimed or written. */
+const periodChanged = (nextRunAt: Date) =>
+  new ConflictException({
+    code: API_ERROR_CODES.RECURRING_PERIOD_CHANGED,
+    message: "This period was already billed. Nothing was billed now.",
+    nextRunAt: nextRunAt.toISOString(),
+  });
 
 @Injectable()
 export class RecurringInvoicesService {
@@ -393,14 +402,20 @@ export class RecurringInvoicesService {
     });
   }
 
-  /** `actor` + `ack`: the clicker and the acknowledgement of a prior 409 RESTRICTION_WARNING (row 510). */
-  async runNow(id: string, actor?: JwtPayload, ack?: RestrictionAck) {
+  /**
+   * `actor` + `ack`: the clicker and the acknowledgement of a prior 409 RESTRICTION_WARNING (row 510). `body.nextRunAt`
+   * (W-2594): the period the clicker saw; it never travels on with the ack.
+   */
+  async runNow(id: string, actor?: JwtPayload, body?: RestrictionAck & { nextRunAt?: string }) {
+    const { nextRunAt: seen, ...ack } = body ?? {};
     const ri = await this.prisma.forTenant().recurringInvoice.findUnique({
       where: { id },
       include: { items: true, customer: true },
     });
     if (!ri) throw new NotFoundException("Recurring invoice not found");
-    return this.generateInvoiceFromTemplate(ri, false, actor ? { actor, ack } : undefined);
+    if (seen && new Date(seen).getTime() !== ri.nextRunAt.getTime())
+      throw periodChanged(ri.nextRunAt);
+    return this.generateInvoiceFromTemplate(ri, false, actor ? { actor, ack } : undefined, !!seen);
   }
 
   // ─── Core generation logic ────────────────────────────────────────────────
@@ -496,6 +511,8 @@ export class RecurringInvoicesService {
     unattended = true,
     /** Row 510, "Run now" only: who clicked and what they acknowledged (stamps are written by THAT user). */
     run?: { actor: JwtPayload; ack?: RestrictionAck },
+    /** W-2594: the press named its period, so losing the claim is the same 409 as a stale date. */
+    namedPeriod = false,
   ) {
     // #2656 / SA-549e: "Run now" is an operator deciding — a template whose NSF line carries a rate is
     // refused (400 NSF_LINE_UNTAXED) before the cycle is claimed, so nothing is issued or written.
@@ -556,6 +573,13 @@ export class RecurringInvoicesService {
     });
     if (claimed.count === 0) {
       this.logger.warn(`Recurring invoice ${ri.id}: cycle already claimed, skipping`);
+      if (namedPeriod) {
+        const row = await this.prisma.forTenant().recurringInvoice.findUnique({
+          where: { id: ri.id },
+          select: { nextRunAt: true },
+        });
+        throw periodChanged(row?.nextRunAt ?? nextRunAt);
+      }
       return null;
     }
 

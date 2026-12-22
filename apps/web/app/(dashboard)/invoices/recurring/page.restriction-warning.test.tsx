@@ -7,6 +7,7 @@ import RecurringInvoicesPage from "./page";
  * Row 510, ruling Q2: a MANUAL "Run Now" is judged for the person who clicks it, so a 409 RESTRICTION_WARNING opens
  * the warning dialog (a reason per line, by that user); the scheduled run is unattended and never reaches a dialog.
  */
+const SEEN = "2026-11-01T00:00:00.000Z";
 const runMutate = jest.fn();
 const toast = jest.fn();
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
@@ -71,17 +72,51 @@ describe("Recurring invoices: row 510 manual Run Now", () => {
     const user = userEvent.setup();
     renderWithProviders(<RecurringInvoicesPage />);
     await user.click(await screen.findByRole("button", { name: /run now/i }));
-    expect(runMutate.mock.calls[0][0]).toBe("ri-1");
+    expect(runMutate.mock.calls[0][0]).toEqual({ id: "ri-1", nextRunAt: SEEN });
     act(() => runMutate.mock.calls[0][1].onError(warning409));
     await user.type(await screen.findByLabelText(/reason/i), "Owner approved");
     await user.click(screen.getByRole("button", { name: "Sell anyway" }));
     expect(runMutate).toHaveBeenCalledTimes(2);
     expect(runMutate.mock.calls[1][0]).toEqual({
       id: "ri-1",
+      nextRunAt: SEEN, // W-2594: the resubmit names the same period
       restrictionOverrides: [{ lineKey: "n:0", reason: "Owner approved" }],
       warningHash: "rw1:abc",
     });
     expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("W-2594: a period already billed says so and names the next date", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<RecurringInvoicesPage />);
+    await user.click(await screen.findByRole("button", { name: /run now/i }));
+    act(() =>
+      runMutate.mock.calls[0][1].onError({
+        response: {
+          status: 409,
+          data: { code: "RECURRING_PERIOD_CHANGED", nextRunAt: "2026-12-01T00:00:00.000Z" },
+        },
+      }),
+    );
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith({
+      title:
+        "This period was already billed. The next one is due Dec 1, 2026. Nothing was billed now.",
+      variant: "info",
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("W-2594: an empty answer means the order was saved without its invoice", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<RecurringInvoicesPage />);
+    await user.click(await screen.findByRole("button", { name: /run now/i }));
+    act(() => runMutate.mock.calls[0][1].onSuccess(""));
+    expect(toast).toHaveBeenCalledWith({
+      title: "The order was saved, but its invoice wasn't made",
+      description: "See the note on this template.",
+      variant: "warning",
+    });
   });
 
   it("any other failure still toasts once, with no dialog", async () => {
