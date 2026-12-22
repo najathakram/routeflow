@@ -1,6 +1,10 @@
 import * as React from "react";
+import { QueryClient } from "@tanstack/react-query";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { renderHook } from "@testing-library/react";
+import { QueryClientProvider } from "@tanstack/react-query";
+import { useSellAgain } from "./use-sell-again";
 import NewInvoicePage from "./page";
 import { seedSession } from "@/test-utils/session";
 import { invoiceDraftKey, writeInvoiceDraft } from "@/lib/invoice-draft-storage";
@@ -94,16 +98,43 @@ let order: Record<string, unknown>;
 let products: Record<string, unknown>;
 let history: Record<string, unknown>;
 let units: unknown[];
-let lateOrder: boolean;
-const mockGet = jest.fn((url: string) => {
-  if (url === "/customers/cust-1") return Promise.resolve({ data: customer });
+/** Milliseconds each URL's answer is held back. */
+let late: Record<string, number>;
+let fails: string[];
+let flags: string[];
+let modes: Record<string, string> | undefined;
+const respond = (url: string): unknown => {
+  if (url === "/customers/cust-1") return customer;
   if (url === "/customers/cust-1/order-suggestions?orderId=o9")
-    return new Promise((r) => setTimeout(r, lateOrder ? 80 : 0)).then(() => ({
-      data: { customerId: "cust-1", usuallyBuys: [], recentOrders: [], products, order },
-    }));
-  if (url === "/products/prod-1/units") return Promise.resolve({ data: units });
-  if (url === "/orders/price-history") return Promise.resolve({ data: history });
-  return Promise.resolve({ data: {} });
+    return { customerId: "cust-1", usuallyBuys: [], recentOrders: [], products, order };
+  if (url === "/products/prod-1/units") return units;
+  if (url === "/orders/price-history") return history;
+  if (url === "/billing/subscription") return { flags };
+  if (url === "/tenants/me/features") return { modes };
+  if (url === "/customers/cust-1/price-layer")
+    return {
+      customerId: "cust-1",
+      complete: true,
+      products: {
+        "prod-1": [
+          {
+            ref: "pack",
+            label: null,
+            price: 9,
+            listPrice: 15,
+            source: "customer",
+            aboveList: false,
+          },
+        ],
+      },
+    };
+  return {};
+};
+const mockGet = jest.fn(async (url: string) => {
+  const data = respond(url); // what the server holds when it is asked
+  if (late[url]) await new Promise((r) => setTimeout(r, late[url]));
+  if (fails.includes(url)) throw new Error("boom");
+  return { data };
 });
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
@@ -127,7 +158,10 @@ beforeEach(() => {
   products = { "prod-1": WIDGET };
   history = {};
   units = [];
-  lateOrder = false;
+  late = {};
+  fails = [];
+  flags = [];
+  modes = undefined;
   window.history.pushState({}, "", "/invoices/new?customerId=cust-1&orderId=o9");
 });
 afterAll(() => window.history.pushState({}, "", "/"));
@@ -167,14 +201,51 @@ describe("New invoice from Sell again (W-2605)", () => {
     expect(titles()).toEqual(["Added 1 line from the earlier sale"]);
   });
 
-  it("never carries a remembered price either", async () => {
+  const lastGiven = () => {
     customer = { ...customer, pricingTier: 1 };
     history = { "prod-1": { lastPrice: 10, lastUnitsPerBox: 12, lastDay: "2026-01-02" } };
-    lateOrder = true; // the price memory is in before the lines are added, so a manual add WOULD start at 10
+  };
+
+  it("starts a line as a hand pick would: the last given price, with its note", async () => {
+    lastGiven();
     renderWithProviders(<NewInvoicePage />);
     await added();
+    expect(screen.getAllByTestId("price-source")[0]).toHaveTextContent("Back to $15.00");
     const body = await issue();
-    expect(body.items[0]).toEqual(expect.objectContaining({ qty: 36, unitPrice: 15 }));
+    expect(body.items[0]).toEqual(expect.objectContaining({ qty: 36, unitPrice: 10 }));
+  });
+
+  it("waits for the price history, however late it answers", async () => {
+    lastGiven();
+    late["/orders/price-history"] = 250;
+    renderWithProviders(<NewInvoicePage />);
+    await added();
+    expect((await issue()).items[0].unitPrice).toBe(10);
+  });
+
+  it("waits to know whether customer price layers are on", async () => {
+    flags = ["flag.units_prices_v2"];
+    late["/billing/subscription"] = 250;
+    renderWithProviders(<NewInvoicePage />);
+    await added();
+    expect((await issue()).items[0].unitPrice).toBe(9);
+  });
+
+  it("re-reads the sale: a price raised since the last Sell again is the one used", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, gcTime: 300_000 } },
+    });
+    products = { "prod-1": { ...WIDGET, priceTier2: 10 } };
+    const first = renderWithProviders(<NewInvoicePage />, { queryClient });
+    await added();
+    first.unmount();
+    mockToast.mockClear();
+    localStorage.clear();
+    products = { "prod-1": WIDGET }; // tier 2 is 12.00 now
+    late["/customers/cust-1/order-suggestions?orderId=o9"] = 100;
+    renderWithProviders(<NewInvoicePage />, { queryClient });
+    await added();
+    expect((await issue()).items[0].unitPrice).toBe(12);
   });
 
   it("adds nothing until the customer's prices are in", async () => {
@@ -278,11 +349,72 @@ describe("New invoice from Sell again (W-2605)", () => {
     expect(titles()).toEqual([]);
   });
 
-  it("never picks the walk-in customer", async () => {
-    customer = { ...customer, isWalkIn: true };
+  const CANT_SELL = "That customer can't be sold to here. Pick another customer.";
+
+  it.each([
+    ["the walk-in customer", { isWalkIn: true }],
+    ["a suspended customer", { user: { status: "SUSPENDED" } }],
+    ["a removed customer", { deletedAt: "2026-01-01T00:00:00.000Z" }],
+    [
+      "an inactive customer while new sales show active ones only",
+      { user: { status: "INACTIVE" } },
+    ],
+  ])("sells nothing to %s", async (_name, over) => {
+    customer = { ...customer, ...over };
     renderWithProviders(<NewInvoicePage />);
-    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/customers/cust-1"));
-    await new Promise((r) => setTimeout(r, 50));
+    await waitFor(() => expect(titles()).toEqual([CANT_SELL]));
+    await new Promise((r) => setTimeout(r, 100));
+    expect(titles()).toEqual([CANT_SELL]);
     expect(screen.queryByText("Acme Co")).toBeNull();
+    expect(screen.queryByDisplayValue("Acme Widget")).toBeNull();
+  });
+
+  it("sells to an inactive customer where new sales list them, however late that is known", async () => {
+    customer = { ...customer, user: { status: "INACTIVE" } };
+    modes = { sale_active_customers_only: "off" };
+    late["/tenants/me/features"] = 200;
+    renderWithProviders(<NewInvoicePage />);
+    await added();
+    expect((await issue()).customerId).toBe("cust-1");
+  });
+
+  it("a failed customer read says so instead of an empty page", async () => {
+    fails = ["/customers/cust-1"];
+    renderWithProviders(<NewInvoicePage />);
+    await waitFor(() => expect(titles()).toEqual(["Couldn't add those items. Try again."]));
+  });
+
+  it("adds nothing once the customer is changed while the lines are on their way", async () => {
+    units = [];
+    order = named({ lines: [line({ unitLabel: "Carton" })] });
+    late["/products/prod-1/units"] = 150;
+    const add = jest.fn();
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const deps = {
+      basis: "newSale" as const,
+      setBasis: jest.fn(),
+      setCustomer: jest.fn(),
+      blocked: false,
+      items: [],
+      setItems: jest.fn(),
+      add,
+      tierFor: () => 1,
+      toast: mockToast,
+    };
+    units = [{ id: "u1", label: "Carton", factorToBase: 48, price: "40", isDefaultSelling: false }];
+    const view = renderHook(
+      ({ id }) => useSellAgain({ ...deps, customer: { id, businessName: id } as never }),
+      {
+        initialProps: { id: "cust-1" },
+        wrapper: ({ children }: { children: React.ReactNode }) => (
+          <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+        ),
+      },
+    );
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/products/prod-1/units"));
+    view.rerender({ id: "cust-2" });
+    await act(() => new Promise((r) => setTimeout(r, 300)));
+    expect(add).not.toHaveBeenCalled();
+    expect(titles().filter((t) => /^Added/.test(String(t)))).toEqual([]);
   });
 });

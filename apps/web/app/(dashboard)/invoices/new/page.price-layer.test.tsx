@@ -29,7 +29,10 @@ jest.mock("@/lib/api/customers", () => ({
 // barcode-scan mock — apiClient.get is called for both.
 let mockBarcodeProduct: Record<string, unknown> | undefined;
 let flagOn = true;
-jest.mock("@/lib/api/units-v2", () => ({ usePricesV2Enabled: () => flagOn }));
+jest.mock("@/lib/api/units-v2", () => ({
+  usePricesV2Enabled: () => flagOn,
+  usePricesV2Pending: () => false,
+}));
 let layerResponder: () => Promise<unknown> = () => Promise.resolve({ data: {} });
 const mockProductsGet = jest.fn((url: string) => {
   if (url === "/customers/cust-1/price-layer") return layerResponder();

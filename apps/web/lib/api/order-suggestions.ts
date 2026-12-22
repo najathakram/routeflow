@@ -18,7 +18,8 @@ export function useOrderSuggestions(
     queryFn: () =>
       apiClient.get(`/customers/${customerId}/order-suggestions${query}`).then((r) => r.data),
     enabled: !!customerId,
-    staleTime: 30_000,
+    // A named sale is re-read on every opening: its answer carries the prices the new lines start from.
+    ...(orderId ? { staleTime: 0, refetchOnMount: "always" as const } : { staleTime: 30_000 }),
     retry: false,
   });
 }

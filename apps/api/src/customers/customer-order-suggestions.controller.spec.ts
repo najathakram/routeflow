@@ -48,6 +48,26 @@ describe("CustomerOrderSuggestionsController", () => {
     expect(service.getSuggestions).toHaveBeenCalledWith("c1", undefined);
   });
 
+  it("asks for the sale's own right to name an order: staff without either get 403", async () => {
+    const service = { getSuggestions: jest.fn().mockResolvedValue({}) };
+    const permissions = { mode: () => "enforce", hasAny: jest.fn().mockResolvedValue(false) };
+    const controller = new CustomerOrderSuggestionsController(service as any, permissions as any);
+    const user = { role: UserRole.OPERATOR, tenantId: "t1", sub: "u1" } as any;
+
+    await expect(controller.getSuggestions("c1", "o9", user)).rejects.toMatchObject({
+      status: 403,
+    });
+    expect(service.getSuggestions).not.toHaveBeenCalled();
+
+    await controller.getSuggestions("c1", undefined, user); // the order builder's read is unchanged
+    permissions.hasAny.mockResolvedValue(true);
+    await controller.getSuggestions("c1", "o9", user);
+    expect(service.getSuggestions.mock.calls).toEqual([
+      ["c1", undefined],
+      ["c1", "o9"],
+    ]);
+  });
+
   it("passes one named order id, and ignores a repeated one", async () => {
     const service = { getSuggestions: jest.fn().mockResolvedValue({}) };
     const controller = new CustomerOrderSuggestionsController(service as any);
