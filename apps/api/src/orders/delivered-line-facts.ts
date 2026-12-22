@@ -255,7 +255,7 @@ export async function attachLineEditModes(
   try {
     const held = order.lineItems ?? [];
     const db = self.prisma.forTenant();
-    const led = () => readInvoiceLed(self, self.prisma.getTenantId());
+    const led = () => isInvoiceLed(self.featureConfig, self.prisma.getTenantId());
     const modes = await deliveredLineModes({
       deps: self,
       db,

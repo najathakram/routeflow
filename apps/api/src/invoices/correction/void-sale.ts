@@ -44,6 +44,7 @@ import {
   assertNoCashRefundOfSale,
   assertNoReturnCreditMemoInTx,
   assertNotAlreadyReturnedInTx,
+  lockInlineReturnsOfSale,
   takeBackPaymentsInTx,
 } from "./take-back-payments";
 
@@ -261,6 +262,7 @@ export async function voidSale(
         // W-2588: the take-back locks the same rows without the payments refusal; the cancel re-runs it after the move.
         // First the returns lock a credit memo capture takes, so none is priced on this sale while it is being voided.
         await lockReturnCustomersOf(tx, [orderId]);
+        await lockInlineReturnsOfSale(tx, orderId);
         if (dto.takeBack) await lockOrderAndInvoicesInTx(tx, orderId);
         else await lockOrderForCancel(tx, orderId);
         await assertNoCashRefundOfSale(tx, orderId);
@@ -284,9 +286,9 @@ export async function voidSale(
         for (const lineId of judged.shipped) {
           const line = now.lines.find((l) => l.id === lineId)!;
           const d = Number(line.deliveredQty);
-          // W-2588: with the take-back, pieces kept in an earlier edit stay kept (never above the line's qty).
+          // Pieces kept in an earlier edit (delivered above the line's qty) stay kept, paid or unpaid.
           if (judged.cameBack.includes(lineId))
-            cameBackLines.set(lineId, dto.takeBack ? Math.min(d, Number(line.qty)) : d);
+            cameBackLines.set(lineId, Math.min(d, Number(line.qty)));
           else keptLines.set(lineId, d);
         }
         await assertNoReturnCreditMemoInTx(tx, orderId); // both paths, before the first move (nothing written yet)
