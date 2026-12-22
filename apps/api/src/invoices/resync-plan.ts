@@ -1,5 +1,5 @@
 import { InvoiceStatus } from "@prisma/client";
-import { orderLineTest } from "@routeflow/pricing";
+import { lineNameKey, orderLineTest } from "@routeflow/pricing";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
 import { REVISION_HEADER_SELECT, REVISION_LINE_SELECT } from "./invoice-audit";
@@ -48,7 +48,7 @@ export type KeepFacts = {
 /**
  * B1659 PR-K: the hand-added fee lines a restate KEEPS (INV-1 (a): they are not order lines): an unlinked, non-NSF line
  * that fails `orderLineTest`, when ALL hold. (i) it sits on a DRAFT; (ii) every live custom order line is linked by a
- * line on a live invoice, or a loose row carries its exact name (that row is the line), or some linked line has
+ * line on a live invoice, or a loose row carries its name (`lineNameKey`; that row is the line), or some linked line has
  * invoicedQty > 0 (the save kept the lines, so an unbilled one is new, W-2743); a renamed one where neither holds (B1138)
  * stays loud; (iii) the counts are clean (linked billed qty equals invoicedQty on every live line, and no cancelled line
  * with invoicedQty > 0 lacks a linked line). The discount mode is not read (W-989).
@@ -64,7 +64,7 @@ export function keptFeeLines(
   for (const inv of invoices)
     for (const it of inv.items ?? []) {
       if (!it.orderItemId) {
-        if (it.description) looseNames.add(it.description);
+        if (it.description) looseNames.add(lineNameKey(it.description));
         continue;
       }
       billed.set(it.orderItemId, (billed.get(it.orderItemId) ?? 0) + Number(it.qty ?? 0));
@@ -74,7 +74,9 @@ export function keptFeeLines(
   );
   const clean =
     (survived ||
-      live.every((l) => l.productId || billed.has(l.id ?? "") || looseNames.has(l.name ?? ""))) &&
+      live.every(
+        (l) => l.productId || billed.has(l.id ?? "") || looseNames.has(lineNameKey(l.name)),
+      )) &&
     live.every(
       (l) => Math.abs((billed.get(l.id ?? "") ?? 0) - Number(l.invoicedQty ?? 0)) <= 0.001,
     ) &&
@@ -227,8 +229,8 @@ export async function loadResyncInputs(
 /**
  * B1659 PR-K: the fee rows of the order's DRAFTS (its sole one, or every sibling of a split: the counts are the order's)
  * the pre-delivery reconcile (B1661) keeps, by the SAME rule and facts as the partition above (rule (i) to (iii)); empty
- * when nothing vouches for them. Every invoice given is one being rebuilt before delivery, so rule (i) counts it as a
- * DRAFT: an issued deposit mirror keeps its fee too (W-2743).
+ * when nothing vouches for them. Every invoice given is about to be rebuilt, so rule (i) counts it as a DRAFT whatever
+ * its status: an issued deposit mirror keeps its fee too (W-2743).
  */
 export async function handFeeIds(
   db: any,

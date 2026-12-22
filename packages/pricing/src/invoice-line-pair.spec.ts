@@ -38,6 +38,10 @@ describe("invoiceLinePair", () => {
     expect(candidatesOf({ productId: "none" }, order)).toEqual([]);
   });
 
+  it("W-2743: names compare without capitals and outer spaces", () => {
+    expect(candidatesOf({ description: " delivery HELP " }, order).map((o) => o.id)).toEqual(["d"]);
+  });
+
   it("samePack lets a missing pack agree with anything", () => {
     expect(samePack(null, 12)).toBe(true);
     expect(samePack(12, 12)).toBe(true);

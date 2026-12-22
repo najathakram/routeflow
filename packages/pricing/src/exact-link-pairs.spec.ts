@@ -113,6 +113,13 @@ describe("exactLinkPairs (B1659 R-13)", () => {
     expect(run([custom], [named("o1"), named("o2")])).toEqual({ i1: ["AMBIGUOUS", null] });
   });
 
+  it("W-2743: capitals and outer spaces do not make a different custom name", () => {
+    const custom = inv({ id: "i1", productId: null, description: " custom tray" });
+    expect(run([custom], [order({ id: "o1", productId: null, name: "Custom Tray " })])).toEqual({
+      i1: ["PAIR", "o1"],
+    });
+  });
+
   it("a custom line whose amounts differ is not linked", () => {
     const custom = inv({ id: "i1", productId: null, description: "Custom tray", subtotal: 50 });
     expect(

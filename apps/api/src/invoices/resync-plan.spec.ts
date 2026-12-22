@@ -212,6 +212,12 @@ describe("partitionInvoiceLines: a hand-added fee line (B1659 fee exit, quick-14
     expect([kept(fee, draft([])), kept(loose, draft([]))]).toEqual([true, false]);
   });
 
+  it("W-2743: the loose-row check reads capitals and outer spaces as the match check does", () => {
+    const loose = { ...fee, description: " new " };
+    const kept = keptFeeLines([draft([loose, fee])], facts([newLine]));
+    expect([kept(fee, draft([])), kept(loose, draft([]))]).toEqual([true, false]);
+  });
+
   it("control for (ii-iso): the same shape with Y linked on the DRAFT at its invoicedQty keeps the old line", () => {
     const items = [cola, yItem(5), oldItem];
     expect(

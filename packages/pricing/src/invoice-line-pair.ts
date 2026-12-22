@@ -4,8 +4,11 @@
  * import it from the package (the orderLineTest precedent). PURE: no reads, no writes.
  *
  * A live link first; else exactly one live order line of the same product, or for a product-less line exactly one live
- * custom line of the same name. Two or more hits are `ambiguous` (never attributed); an NSF line pairs with nothing.
+ * custom line of the same name (`lineNameKey`). Two or more hits are `ambiguous` (never attributed); an NSF line
+ * pairs with nothing.
  */
+
+import { lineNameKey } from "./order-line-test";
 
 export interface PairInvoiceLine {
   productId?: string | null;
@@ -28,7 +31,7 @@ export function candidatesOf<T extends PairOrderLine>(
 ): T[] {
   return it.productId
     ? order.filter((o) => o.productId === it.productId)
-    : order.filter((o) => !o.productId && o.name === it.description);
+    : order.filter((o) => !o.productId && lineNameKey(o.name) === lineNameKey(it.description));
 }
 
 export function pairOf(

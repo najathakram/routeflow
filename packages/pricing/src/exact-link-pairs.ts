@@ -12,6 +12,7 @@
  * `orderLines` are all the order's lines (a CANCELLED one is never a candidate).
  */
 import { roundMoney } from "./pricing";
+import { candidatesOf } from "./invoice-line-pair";
 import { orderLineTest, type OrderLineCandidate } from "./order-line-test";
 
 export type LinkVerdictCode =
@@ -51,23 +52,18 @@ export function exactLinkPairs(
 ): LinkVerdict[] {
   const live = orderLines.filter((l) => l.status !== "CANCELLED");
   const isOrderLine = orderLineTest(live);
-  const candidatesOf = (i: LinkInvoiceLine) =>
-    i.productId
-      ? live.filter((l) => l.productId === i.productId)
-      : live.filter((l) => !l.productId && l.name === i.description);
-
   const todo = invoiceLines.filter((i) => !i.orderItemId && isOrderLine(i));
   // who already claims each live order line: a linked invoice line, or an unlinked one whose only candidate it is
   const claims = new Map<string, number>();
   const claim = (id: string) => claims.set(id, (claims.get(id) ?? 0) + 1);
   for (const i of invoiceLines) if (i.orderItemId) claim(i.orderItemId);
   for (const i of todo) {
-    const c = candidatesOf(i);
+    const c = candidatesOf(i, live);
     if (c.length === 1) claim(c[0].id);
   }
 
   return todo.map((i): LinkVerdict => {
-    const c = candidatesOf(i);
+    const c = candidatesOf(i, live);
     if (c.length === 0) return { invoiceItemId: i.id, orderItemId: null, verdict: "NO_ORDER_LINE" };
     if (c.length > 1) return { invoiceItemId: i.id, orderItemId: null, verdict: "AMBIGUOUS" };
     const o = c[0];

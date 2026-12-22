@@ -671,7 +671,9 @@ describeDb(
             kept !== null,
           ];
         };
-        return { tenantId, order, lines, invs, main, fee, edit, money };
+        const inTenant = <T>(fn: () => Promise<T>) => tenantCtx.run(tenantId, fn);
+        const status = (dto: any) => inTenant(() => orders.changeStatus(order.id, dto, who));
+        return { tenantId, order, lines, invs, main, fee, edit, money, inTenant, status };
       }
 
       const setup = { replaceAll: false, items: [{ name: "Setup", qty: 1, unitPrice: 20 }] };
@@ -742,6 +744,100 @@ describeDb(
           response: { code: "ORDER_INVOICES_NEED_REVIEW" },
         });
         expect(await w.money()).toEqual(["115.00", "115.00", true]);
+      }, 60_000);
+
+      const asLine = (name: string) => ({
+        replaceAll: false,
+        items: [{ name, qty: 1, unitPrice: FEE }],
+      });
+
+      it.each([
+        ["Delivery fee", "Delivery Fee"],
+        [" Delivery fee ", "Delivery fee"],
+      ])(
+        "a loose row %j and a new line %j are one charge, billed once: 115.00",
+        async (row, name) => {
+          const w = await world();
+          await prisma.invoiceItem.update({ where: { id: w.fee.id }, data: { description: row } });
+          await w.edit(asLine(name));
+          expect((await w.money())[0]).toBe("115.00");
+        },
+        60_000,
+      );
+
+      it("the same on a delivered order: 115.00", async () => {
+        const w = await world({ orderStatus: "DELIVERED" });
+        await w.edit(asLine("Delivery Fee"));
+        expect((await w.money())[0]).toBe("115.00");
+      }, 60_000);
+
+      it("two genuinely different names both stay: 135.00", async () => {
+        const w = await world();
+        await w.edit({
+          replaceAll: false,
+          items: [{ name: "Delivery fees", qty: 1, unitPrice: 20 }],
+        });
+        expect(await w.money()).toEqual(["135.00", "135.00", true]);
+      }, 60_000);
+
+      it('"Setup" and "setup", a full replace drops one: the fee and one Setup, 125.00', async () => {
+        const w = await world({ unlisted: ["Setup", "setup"] });
+        await w.edit({
+          replaceAll: true,
+          items: [
+            { productId: w.main.id, qty: 10 },
+            { name: "Setup", qty: 1, unitPrice: 10 },
+          ],
+        });
+        expect((await w.money())[0]).toBe("125.00");
+      }, 60_000);
+
+      it("a pending order's draft still refuses a typed fee line (400), whatever its name", async () => {
+        const w = await world();
+        for (const description of ["Delivery fee", "ACME COLA "])
+          await expect(
+            w.inTenant(() =>
+              invoices.update(w.invs[0].id, {
+                items: [{ description, qty: 1, unitPrice: FEE }],
+              } as any),
+            ),
+          ).rejects.toMatchObject({ response: { code: "INVOICE_SENDS_AFTER_DELIVERY" } });
+      }, 60_000);
+
+      it("deliver, add the fee to the draft, Reopen order, add Setup: 135.00, the same fee row", async () => {
+        const w = await world({ orderStatus: "CONFIRMED" });
+        const draftId = w.invs[0].id;
+        await prisma.invoiceItem.delete({ where: { id: w.fee.id } });
+        await prisma.invoice.update({
+          where: { id: draftId },
+          data: { subtotal: 100, total: 100 },
+        });
+        await w.status({ status: "DELIVERED" });
+        const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: draftId } });
+        await w.inTenant(() =>
+          invoices.update(draftId, {
+            items: [
+              ...rows.map((r) => ({
+                id: r.id,
+                orderItemId: r.orderItemId!,
+                productId: r.productId!,
+                description: r.description,
+                qty: Number(r.qty),
+                unitPrice: Number(r.unitPrice),
+                taxRate: Number(r.taxRate),
+              })),
+              { description: "Delivery fee", qty: 1, unitPrice: FEE },
+            ],
+          } as any),
+        );
+        const fee = await prisma.invoiceItem.findFirstOrThrow({
+          where: { invoiceId: draftId, description: "Delivery fee" },
+        });
+        await w.status({ status: "CONFIRMED", reason: "acme reopen" });
+        await w.edit(setup);
+        const all = await prisma.invoice.findMany({ where: { orderId: w.order.id } });
+        expect(all.reduce((a, i) => a + Number(i.total), 0).toFixed(2)).toBe("135.00");
+        expect(await prisma.invoiceItem.findUnique({ where: { id: fee.id } })).not.toBeNull();
       }, 60_000);
     });
 
