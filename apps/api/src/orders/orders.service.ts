@@ -3093,7 +3093,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   }
                   continue;
                 }
-                const unitRow = unitRows.get(item);
+                const unitRow = unitEdit.unitRowOf(unitRows, item, opts?.sale);
                 if (unitRow && unitLines.isUnitAware(unitRow)) {
                   const p = unitCtx.products.get(li.productId!);
                   if (!p) throw new ConflictException({ code: API_ERROR_CODES.CONCURRENT_UPDATE });
@@ -3108,7 +3108,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   item,
                   (u) => this.warnSplit("orders.update", { ...item, productId: li.productId }, u),
                 );
-                if (qty <= 0 && item.billOnly !== true) continue; // IF-1S PR 2: a "kept" take-off bills 0
+                if (qty <= 0 && !unitEdit.staysAtZero(item, opts?.sale)) continue; // IF-1S PR 2: a take-off that bills 0
                 assertQtyNotBelowDelivered(
                   flooredDelivered.get(li.id) ?? li.deliveredQty,
                   li.qty,

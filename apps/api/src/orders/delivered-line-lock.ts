@@ -513,11 +513,12 @@ function keptEntries<T extends DeliveredLockEntry>(
     if (entry.billOnly == null) return entry;
     const id = entry.id ?? entry.orderItemId;
     const { billOnly: _mark, ...rest } = entry;
-    if (!id || !deliveredLines.has(id) || !billOnlyHonoured(entry, modes.get(id), invoiceLed))
-      return rest as T;
+    const line = id ? deliveredLines.get(id) : undefined;
+    if (!id || !line || !billOnlyHonoured(entry, modes.get(id), invoiceLed)) return rest as T;
     if (!entryRemovesLine(entry)) return entry;
     const { action: _a, deliveredTo: _d, boxes: _b, pieces: _p, ...cut } = entry;
-    return { ...cut, qty: 0, billOnly: true } as T;
+    // W-2581: a unit line is named, or the unit writer's own guard refuses the take-off (UNIT_AWARE_LINE)
+    return { ...cut, qty: 0, unitLabel: line.unitLabel ?? undefined, billOnly: true } as T;
   });
 }
 
