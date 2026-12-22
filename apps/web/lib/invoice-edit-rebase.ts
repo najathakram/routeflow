@@ -62,6 +62,8 @@ export interface SameChange {
   orderItemId?: string | null;
   qty?: number;
   lowered?: boolean;
+  /** Also named as a clash (the cut matched, another figure didn't). */
+  clashed?: boolean;
 }
 
 /** Confirmed money only, so an unconfirmed check is never named; credit and advance are not a payment. */
@@ -90,14 +92,11 @@ export function rebaseInvoiceEdit<L extends Line>(
   // Three-way merge, field by field: start from the stored value, lay on only what this person changed.
   const clash: string[] = []; // both changed it, to different values
   const same: SameChange[] = []; // both changed it, to the same value
-  // A save lands whole or not at all: it landed only if the stored invoice holds every change of mine.
-  let landed = unanswered;
   const header = Object.fromEntries(
     Object.entries(mine.header).map(([k, v]) => {
       const was = base.header[k].trim();
       const now = fresh.header[k].trim();
       if (v.trim() === was) return [k, fresh.header[k]];
-      if (now !== v.trim()) landed = false;
       const name = FIELD_NAMES[k] ?? k;
       if (now !== was) {
         if (now === v.trim()) same.push({ name });
@@ -114,12 +113,8 @@ export function rebaseInvoiceEdit<L extends Line>(
       // Added here: if our unanswered save stored it, take that row's id, or the next save bills it twice.
       // After an answered refusal nothing of ours was stored, so a same-product line there is theirs: keep both.
       const i = added.findIndex((l) => unanswered && m.productId && l.productId === m.productId);
-      if (i < 0) {
-        landed = false;
-        return [m];
-      }
+      if (i < 0) return [m];
       const [stored] = added.splice(i, 1);
-      if (differs(m, stored, "qty") || differs(m, stored, "unitPrice")) landed = false;
       return [{ ...m, id: stored.id, orderItemId: stored.orderItemId, notes: stored.notes }];
     }
     const theirs = fresh.lines.find((l) => keyOf(l) === keyOf(b));
@@ -131,22 +126,17 @@ export function rebaseInvoiceEdit<L extends Line>(
     const mineChanged = (Object.keys(figure(m)) as Figure[]).filter((k) => differs(m, b, k));
     const name = b.description ?? "a line";
     if (!theirs) {
-      if (mineChanged.length) {
-        clash.push(name);
-        landed = false;
-      }
-      return Object.keys(typed).length ? [{ ...m, id: undefined, orderItemId: undefined }] : [];
+      if (!mineChanged.length) return [];
+      clash.push(name);
+      return [{ ...m, id: undefined, orderItemId: undefined }];
     }
-    if (mineChanged.some((k) => differs(m, theirs, k))) landed = false;
     const both = mineChanged.filter((k) => differs(theirs, b, k));
-    if (both.some((k) => differs(m, theirs, k))) clash.push(name);
-    else if (both.length)
-      same.push({
-        name,
-        orderItemId: b.orderItemId,
-        qty: m.qty,
-        lowered: both.includes("qty") && m.qty < b.qty,
-      });
+    const clashed = both.some((k) => differs(m, theirs, k));
+    // An equal cut is told on its own: it decides the shelf question even when the prices differ.
+    const lowered = both.includes("qty") && !differs(m, theirs, "qty") && m.qty < b.qty;
+    if (clashed) clash.push(name);
+    if (lowered || (both.length && !clashed))
+      same.push({ name, orderItemId: b.orderItemId, qty: m.qty, lowered, clashed });
     return [{ ...theirs, ...typed }];
   });
   // Lines I took off.
@@ -154,19 +144,9 @@ export function rebaseInvoiceEdit<L extends Line>(
   for (const b of base.lines.filter((l) => !kept.has(l.id))) {
     const theirs = fresh.lines.find((l) => keyOf(l) === keyOf(b));
     const name = b.description ?? "a line";
-    if (!theirs) same.push({ name });
-    else {
-      landed = false;
-      if (figures(theirs) !== figures(b)) clash.push(name);
-    }
+    if (!theirs) same.push({ name, orderItemId: b.orderItemId, qty: 0, lowered: true });
+    else if (figures(theirs) !== figures(b)) clash.push(name);
   }
   lines.push(...added); // added by the other person
-  // My own landed save is not "someone" making the same change.
-  return {
-    kind: "changed" as const,
-    state: { header, lines },
-    clash,
-    same: landed ? [] : same,
-    untouched: landed || content(base) === content(fresh),
-  };
+  return { kind: "changed" as const, state: { header, lines }, clash, same };
 }

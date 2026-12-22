@@ -544,33 +544,36 @@ const CHECKING = "Checking if your changes were saved. Keep this page open.";
 const CHECKING_REVIEW = "Checking this invoice for changes. Keep this page open.";
 const UNKNOWN_SAVE =
   "We couldn't tell if this was saved. Check your connection, then press Save changes again. It won't save twice.";
-const THEIRS_IN = "Their changes are in too. Yours are kept. Check the new total, then save again.";
 const BACK_TO_DRAFT =
   "This invoice went back to draft while you were editing. Check it, then save.";
 const NOT_EDITABLE = "This invoice can't be changed any more. Your changes were not saved.";
 const DRAFT_NOT_SAVED =
   "This invoice went back to draft while you were editing. Your changes were not saved.";
-const UPDATED =
-  "This invoice was updated while you were editing. Your changes are kept. Check them and save again.";
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const listed = (names: string[]) =>
   names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
-/** W-2583: what to say after a merge. `asked` holds the lines whose shelf question the refused review asked. */
+/** W-2583: what to say after a merge, never who did it: after an unanswered save it may have been this person. */
 function changedNotice(
-  o: { clash: string[]; same: SameChange[]; untouched: boolean },
-  asked: Set<string>,
+  o: { clash: string[]; same: SameChange[] },
+  asked: Set<string>, // the lines whose shelf question the refused save asked
 ): string {
-  const shelf = o.same.filter((s) => s.lowered && asked.has(s.orderItemId ?? ""));
-  const rest = o.same.filter((s) => !shelf.includes(s));
+  const cuts = o.same.filter((s) => s.lowered && asked.has(s.orderItemId ?? ""));
+  const rest = o.same.filter((s) => !cuts.includes(s) && !s.clashed).map((s) => s.name);
+  const plural = rest.length > 1 || /^the .*(notes|terms)$/.test(rest[0] ?? "");
   const said = [
     o.clash.length &&
-      `You both changed ${listed(o.clash)}. Yours is kept. Check the new total, then save again.`,
-    ...shelf.map(
+      `${capital(listed(o.clash))} changed while you were editing. Yours is kept. Check the new total, then save again.`,
+    ...cuts.map(
       (s) =>
-        `Someone already lowered ${s.name} to ${s.qty} and chose what went back on the shelf. If that's wrong, adjust the stock in Inventory. Save again if you changed anything else.`,
+        `${s.name} is already ${s.qty ? `lowered to ${s.qty}` : "taken off"}, and what went back on the shelf is already chosen.`,
     ),
-    rest.length && `Someone already made the same change to ${listed(rest.map((s) => s.name))}.`,
+    rest.length &&
+      `${capital(listed(rest))} already ${plural ? "have" : "has"} this change. Check the new total, then save again.`,
   ].filter(Boolean);
-  return said.join(" ") || (o.untouched ? UPDATED : THEIRS_IN);
+  return (
+    said.join(" ") ||
+    "This invoice changed while you were editing. You see the newest version, with what you typed."
+  );
 }
 /** A stable ref: each new notice is mounted afresh (keyed by its words) and takes focus. */
 const focusOnMount = (el: HTMLElement | null) => el?.focus();

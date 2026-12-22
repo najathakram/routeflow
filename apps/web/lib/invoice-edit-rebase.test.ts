@@ -168,9 +168,31 @@ describe("rebaseInvoiceEdit", () => {
     });
   });
 
-  it("my unanswered save landed and they changed something else: no clash, nothing to claim", () => {
+  it("my unanswered save landed and something else changed: no clash, my cut is listed as stored", () => {
     const out = rebaseInvoiceEdit(base, mine, moved([line("a", 5), line("b", 3)], "theirs"), true);
-    expect(out).toMatchObject({ kind: "changed", clash: [], same: [], untouched: true });
+    expect(out).toMatchObject({ kind: "changed", clash: [], same: [{ name: "A", qty: 5 }] });
+  });
+
+  it("an equal cut is recorded on its own when only the prices differ", () => {
+    const out = rebaseInvoiceEdit(
+      base,
+      { header: { ...base.header }, lines: [line("a", 1, 12), line("b", 3)] },
+      moved([line("a", 1, 9), line("b", 3)]),
+    );
+    expect(out).toMatchObject({
+      clash: ["A"],
+      same: [{ name: "A", orderItemId: "oi-a", qty: 1, lowered: true }],
+    });
+  });
+
+  it("a removed line stays off when nothing compared was changed on it", () => {
+    const touched = { ...line("a", 2), overrideReason: "match" }; // price typed, then put back
+    const out = rebaseInvoiceEdit(
+      base,
+      { header: { ...base.header }, lines: [touched, line("b", 5)] },
+      moved([line("b", 3)]),
+    );
+    expect(out.kind === "changed" && out.state.lines.map((l) => l.id)).toEqual(["b"]);
   });
 
   it("nothing moved: the refusal stands", () => {
