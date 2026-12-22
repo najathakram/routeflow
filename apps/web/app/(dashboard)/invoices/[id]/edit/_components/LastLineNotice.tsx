@@ -4,6 +4,7 @@ import { isNsfLine } from "@routeflow/pricing";
 import { Button } from "@routeflow/ui/web";
 import { useReadOnlyGate } from "@/lib/read-only-gate";
 import type { Invoice } from "@/lib/api/invoices";
+import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { GiveCreditAction } from "../../GiveCreditAction";
 import { useVoidSaleMenu } from "../../VoidSaleDialog";
 
@@ -13,7 +14,7 @@ import { useVoidSaleMenu } from "../../VoidSaleDialog";
  */
 export function LastLineNotice({ invoice, onDone }: { invoice: Invoice; onDone: () => void }) {
   const { readOnly } = useReadOnlyGate();
-  const voidSale = useVoidSaleMenu(invoice, onDone);
+  const voidSale = useVoidSaleMenu(invoice, useInvoiceFirstBusiness(), onDone);
   const voidItem = Number(invoice.paidAmount ?? 0) > 0 ? undefined : voidSale.items[0];
   return (
     <div

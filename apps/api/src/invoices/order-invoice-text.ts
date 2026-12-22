@@ -1,6 +1,7 @@
 import { addCalendarDays, calendarFieldStamp } from "../common/calendar-date";
 import { beganAsInvoiceFirstDraft } from "../orders/invoice-first-origin";
 import { newInvoiceText } from "./default-terms";
+import { isInvoiceLed, type InvoiceLedConfig } from "./invoice-led";
 
 /** The caller overrides of `InvoicesService.createInvoiceFromOrder` (no route sends `invoiceNotes` or `plainTerms`). */
 export interface OrderInvoiceOverrides {
@@ -80,20 +81,23 @@ export function orderInvoiceDue(
   return { dueDate, paymentTermsLabel };
 }
 
-/** The order an invoice bills, and the db that reads its invoice-first marker (W-1855). */
+/** The order an invoice bills, the db that reads its invoice-first marker (W-1855), and the invoice-led switch's reader. */
 type BilledOrder = {
   db: Parameters<typeof beganAsInvoiceFirstDraft>[0];
   order: { id: string; orderNumber?: number | string | null };
+  featureConfig: InvoiceLedConfig;
+  tenantId: string | null | undefined;
 };
 
 async function notesOf(
   overrides: OrderInvoiceOverrides | undefined,
   tenantDefaults: { notes: string | null },
-  { db, order }: BilledOrder,
+  { db, order, featureConfig, tenantId }: BilledOrder,
 ) {
   if (overrides?.invoiceNotes !== undefined)
     return newInvoiceText(overrides.invoiceNotes, tenantDefaults.notes);
   if (tenantDefaults.notes != null || !order.orderNumber) return tenantDefaults.notes ?? null;
+  if (await isInvoiceLed(featureConfig, tenantId)) return null; // W-2540 rule 12
   // W-1855: every invoice of an invoice-first sale (a rebuild after a void included) never prints "Order #N"
   return (await beganAsInvoiceFirstDraft(db, order)) ? null : `Order #${order.orderNumber}`;
 }
