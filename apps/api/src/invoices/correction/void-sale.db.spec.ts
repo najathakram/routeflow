@@ -24,6 +24,15 @@ import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 import { IdempotencyService } from "../../common/idempotency.service";
 import { InvoiceSaleVoider } from "./void-sale";
+import { moveInvoiceExcessToCreditInTx } from "../excess-to-credit";
+import { lowerPaymentAmountInTx, recorderOf } from "../payment-row-writer";
+import { paymentAuditActor } from "../payment-audit";
+import { createAdvanceInTx } from "../../customers/advance-balance-write";
+import {
+  cancelBlockers,
+  lockOrderForCancel,
+  readInvoicesWithPaymentsInTx,
+} from "../../orders/order-cancel-impact";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
@@ -462,6 +471,73 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     await run(s, dto, "key-" + RUN); // wrong value: 409 INVOICE_VOID_SALE_NOT_A_SALE
     expect(emitted).toHaveBeenCalledTimes(1);
     expect(await voidedRows(s)).toHaveLength(1);
+  }, 90_000);
+
+  it("PROVE FIRST: each payment row at 0.00 with its credit, then the cancel's own payment check", async () => {
+    const s = await seed({ shipped: false, paid: 50 });
+    const row = await h.prisma.invoicePayment.findFirstOrThrow({
+      where: { invoiceId: s.invoice.id },
+    });
+    const out: Record<string, unknown> = {};
+    const ctx = { user: s.principal, tenantId: s.tenantId, timeZone: null };
+    await h.tenantCtx.run(s.tenantId, () =>
+      h.prisma.tenantTransaction(async (tx: any) => {
+        try {
+          await moveInvoiceExcessToCreditInTx(tx, ctx, {
+            invoiceId: s.invoice.id,
+            rowId: row.id,
+            excess: 50,
+            body: {},
+          });
+          out.helperWhole = "ok";
+        } catch (e: any) {
+          out.helperWhole = e.getResponse?.()?.code ?? e.message;
+        }
+        try {
+          await lowerPaymentAmountInTx(tx, s.tenantId, paymentAuditActor(s.principal), row, 0);
+          out.lowerToZero = "ok";
+        } catch (e: any) {
+          out.lowerToZero = e.message.slice(0, 60);
+        }
+        await tx.invoicePayment.update({ where: { id: row.id }, data: { amount: 0 } });
+        await createAdvanceInTx(
+          tx,
+          {
+            customerId: s.invoice.customerId,
+            amount: 50,
+            balance: 50,
+            method: "CASH",
+            sourcePaymentId: row.id,
+          },
+          recorderOf(s.principal, "STAFF"),
+          { refs: [{ type: "InvoicePayment", id: row.id }] },
+        );
+        const locked = await readInvoicesWithPaymentsInTx(tx, [s.invoice.id]);
+        out.payments = locked[0].payments.map((p) => `${p.method} ${String(p.amount)} ${p.status}`);
+        out.blockers = cancelBlockers(locked);
+        try {
+          await lockOrderForCancel(tx, s.order.id);
+          out.cancelCheck = "passes";
+        } catch (e: any) {
+          out.cancelCheck = e.message;
+        }
+      }),
+    );
+    out.voidSale = await refusal(run(s, {}));
+    out.state = await stateOf(s);
+    out.onHand = await onHand(s.pA.id);
+    expect(out).toEqual({
+      // the existing helper takes only the part above the invoice total (excess-to-credit.ts:143)...
+      helperWhole: "ORDER_INVOICES_NEED_REVIEW",
+      // ...and its door never lowers a row to 0.00 (payment-row-writer.ts:184, pinned in payment-row-writer.spec.ts)
+      lowerToZero: expect.stringContaining("PAYMENT_LOWER_REFUSED"),
+      payments: ["CASH 0 PAID"],
+      blockers: [], // a 0.00 row is no external money: the cancel's own check passes
+      cancelCheck: "passes",
+      voidSale: "NO_REFUSAL",
+      state: { invoice: "VOID", order: "CANCELLED" },
+      onHand: 100,
+    });
   }, 90_000);
 
   it("FIX6c an emit that throws after the commit never turns the void into an error", async () => {
