@@ -521,7 +521,13 @@ export interface SaleAnswerRun {
   heldBy?: ExcessHold;
   reason?: string;
   /** W-2582: `ORDER_EDIT_BELOW_CREDIT`'s fields, for the screen's own words. */
-  floor?: { by?: string; productName?: string; creditNoteId?: string | null };
+  floor?: {
+    by?: string;
+    productName?: string;
+    creditNoteId?: string | null;
+    creditedTotal?: number;
+    uncited?: boolean;
+  };
   retryable: boolean;
 }
 export interface SalePreview {
@@ -551,14 +557,14 @@ async function dryRunOf(edit: () => Promise<unknown>): Promise<SaleAnswerRun> {
     if (!code) throw e;
     if (TRANSIENT_CODES.has(code) || (e as HttpException).getStatus() === 503)
       return { figures: null, wouldRefuse: null, retryable: true };
-    const { heldBy, reason, by, productName, creditNoteId } = body;
+    const { heldBy, reason, by, productName, creditNoteId, creditedTotal, uncited } = body;
     return {
       figures: null,
       wouldRefuse: code,
       ...(heldBy ? { heldBy } : {}),
       ...(reason ? { reason } : {}),
       ...(code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT
-        ? { floor: { by, productName, creditNoteId } }
+        ? { floor: { by, productName, creditNoteId, creditedTotal, uncited } }
         : {}),
       retryable: false,
     };

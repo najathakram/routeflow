@@ -143,7 +143,7 @@
 - `apps/web/lib/invoice-edit-rebase.ts`: `interface RebaseServer`, `interface SameChange`, `rebaseInvoiceEdit(base, mine, fresh, unanswered)`
 - `apps/web/lib/invoice-edit-refusal-copy.ts`: `INVOICE_EDIT_REFUSAL_COPY`, `INVOICE_LOCKED_BY_CREDIT`, `invoiceLockedCopy(reason)`, `invoiceEditRefusalCopy(reason)`, `voidDisabledReason(status)`, `invoiceEditHint(reason, status)`, `voidMenuHint(canVoid, status, readOnlyGate)`, `type ReviewDoor`, `interface ReviewRefusal`, `HOLD_REFUSALS`, `CODE_REFUSALS`, `reviewRefusal(code, extra)`
 - `apps/web/lib/invoice-email-copy.ts`: `INVOICE_COPY_TOAST`, `withCcNote(text, ccTo?)`, `withCopyNote(text, copiedTo?)`
-- `apps/web/lib/invoice-first-business.ts`: `isInvoiceFirstBusiness(s)`, `useInvoiceFirstBusiness(o)`, `useInvoiceLedSwitch(o)`
+- `apps/web/lib/invoice-first-business.ts`: `isInvoiceFirstBusiness(s)`, `useInvoiceFirstBusiness(o)`, `useInvoiceFirstRead()`, `useInvoiceLedSwitch(o)`
 - `apps/web/lib/invoice-item-display-lines.ts`: `invoiceItemDisplayLines(item)`, `showPerPieceColumn(items, opts?)`
 - `apps/web/lib/invoice-line-sections.ts`: `type InvoiceLineSectionRow`, `invoiceLineSections(items, lineGrouping, storedSubtotal?)`, `invoiceCategorySummary(items, lineGrouping, storedSubtotal)`
 - `apps/web/lib/invoice-line-unit.ts`: `{invoiceLineQtyText}`, `isUnitLine(it)`, `hasUnitLine(items)`, `unitLabelsOf(items)`

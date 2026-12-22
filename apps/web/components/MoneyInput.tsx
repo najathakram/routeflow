@@ -120,12 +120,8 @@ export const DecimalInput = React.forwardRef<HTMLInputElement, DecimalInputProps
       el.select();
     }, [text, selectOnFocus]);
 
-    const clamp = (n: number): number => {
-      let v = n;
-      if (min != null && v < min) v = min;
-      if (max != null && v > max) v = max;
-      return v;
-    };
+    const cap = (n: number): number => (max != null && n > max ? max : n);
+    const clamp = (n: number): number => cap(min != null && n < min ? min : n);
 
     return (
       <input
@@ -145,7 +141,8 @@ export const DecimalInput = React.forwardRef<HTMLInputElement, DecimalInputProps
           const sanitized = sanitizeDecimalText(e.target.value, decimals, allowNegative);
           setText(sanitized);
           const parsed = sanitized === "" || sanitized === "-" ? null : parseFloat(sanitized);
-          onChange(parsed == null || Number.isNaN(parsed) ? null : clamp(parsed));
+          // The minimum waits for blur: "1" may be the start of "12".
+          onChange(parsed == null || Number.isNaN(parsed) ? null : cap(parsed));
         }}
         onKeyDown={(e) => {
           onKeyDown?.(e);

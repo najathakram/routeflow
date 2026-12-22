@@ -137,7 +137,7 @@
 - `apps/api/src/orders/handover-stamp.ts`: `HANDOVER_SOLD_BY_SELECT`, `seesHandOverStamp(user)`, `stampHandedOverBy(order, user)`
 - `apps/api/src/orders/invoice-draft-regulated.ts`: `assertSaleDraftNotRegulated(prisma, items)`
 - `apps/api/src/orders/invoice-first-origin.ts`: `recordInvoiceFirstDraft(tx, user, created, options?)`, `beganAsInvoiceFirstDraft(db, order, savedBy?)`, `notAnInvoiceFirstDraft()`
-- `apps/api/src/orders/invoice-first-sale-gate.ts`: `SALE_DOOR_DENIED_MESSAGE`, `assertInvoiceFirstSaleDoor(deps, user, finishingKey?)`
+- `apps/api/src/orders/invoice-first-sale-gate.ts`: `SALE_DOOR_DENIED_MESSAGE`, `assertInvoiceFirstSaleDoor(deps, user, finishingKey?)`, `typedInvoiceNotes(featureConfig, user, notes)`
 - `apps/api/src/orders/invoice-first-sale.ts`: `interface FinalizeAck`, `interface FinalizeInternal`, `draftInvoiceFirstSale(orders, dto, user, internal)`, `finalizeInvoiceFirstSale(orders, user, key, ack, internal)`
 - `apps/api/src/orders/invoice-first-terms.ts`: `interface TermsOverrides`, `draftTermsOverrides(rows, issueDay)`, `interface RestampPatch`, `restampPatch(row, issueDay)`
 - `apps/api/src/orders/invoice-issue-offer.ts`: `type IssuableInvoice`, `type IssuableSale`, `readIssuableSale(db, invoice)`, `issueSaleOffered(deps, actor, invoice)`
@@ -171,6 +171,7 @@
 - `apps/api/src/orders/offline/order-review-gate.ts`: `REVIEW_BLOCKING_KINDS`, `interface ReviewGateDb`, `assertOrderReviewed(db, orderId)`, `hasOpenReviewBlock(db, orderId, tenantId?)`
 - `apps/api/src/orders/offline/reopen-target.ts`: `type CancelledFrom`, `cancelledFrom(newest, orderId)`, `reopenTarget(db, orderId)`, `judgeUnlessDraft(target, judge)`
 - `apps/api/src/orders/offline/review-flags.ts`: `MANUAL_FLAG_KINDS`, `GATE_FLAG_KINDS`, `PASSED_AT_PROMOTION`, `RESOLUTION_MIN`, `RESOLUTION_MAX`, `REVIEW_FLAGS_INCLUDE`, `seesReviewFlags(user)`, `resolveReviewFlag(prisma, p)`, `assertPromotionCredit(order, creditGate, principal)`, `resolveGateFlagsAtPromotion(tx, order, userId)`, `needsReviewWhere(needsReview, user, requestTenantId?)`
+- `apps/api/src/orders/old-delivered-count.ts`: `withDeliveredCounts(lines, basis, status)`, `heldWithCounts(db, order, held, invoiceLed)`
 - `apps/api/src/orders/open-order-lines.ts`: `interface OpenOrderLine`, `interface OpenOrderLinesQuery`, `interface OpenOrderLinesDb`, `openOrderLinesForProduct(db, q)`, `openOrderLinesWithOrderCount(db, q)`
 - `apps/api/src/orders/order-batch-ship.ts`: `BATCH_SHIP_OUTCOMES`, `type BatchShipOutcome`, `interface BatchShipInput`, `interface BatchShipRow`, `MESSAGES`, `TRACKING_SAVED_MESSAGES`, `classifyForShip(order)`, `OrderBatchShipService{batchShip(inputs, user)}`
 - `apps/api/src/orders/order-cancel-impact.ts`: `interface CancelImpactDeps`, `type CancelBlocker`, `moneyBlockers(b)`, `cancelBlockers(invoices)`, `externalMoneyBlockers(invoices)`, `deliveredUnitsBlockedMessage(deliveredUnits)`, `cancelBlockedMessage(blockers)`, `lockOrderAndInvoicesInTx(tx, orderId)`, `readInvoicesWithPaymentsInTx(tx, ids)`, `lockOrderForCancel(tx, orderId)`, `lockedOrderStatus(tx, id)`, `cancelImpact(deps, id)`, `assertQuantitiesKnown(impact)`, `assertCancelImpactAllows(impact)`, `assertDeleteKeepsOutsideMoney(db, orderId, impact)`

@@ -39,19 +39,19 @@ jest.mock("@routeflow/ui/web", () => ({
 }));
 
 let mockRole = "OPERATOR";
-let mockGroups = ["PRICING", "ORDERS", "FINANCE"];
+let mockGroups = ["PRICING", "ORDERS", "COUNTER", "FINANCE"];
 let quickKeysDenied = false;
 const mockGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: { get: (...a: unknown[]) => mockGet(...a), post: jest.fn() },
 }));
 
-const NO_ACCESS = "Your admin hasn't turned on selling for your account.";
+const NO_ACCESS = "Your admin hasn't turned on the counter till for your account.";
 beforeEach(() => {
   window.localStorage.clear();
   window.sessionStorage.clear();
   mockRole = "OPERATOR";
-  mockGroups = ["PRICING", "ORDERS", "FINANCE"];
+  mockGroups = ["PRICING", "ORDERS", "COUNTER", "FINANCE"];
   quickKeysDenied = false;
   toast.mockReset();
   mockGet.mockReset();

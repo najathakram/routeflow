@@ -157,6 +157,7 @@ export interface DeliveredLineEdit {
     routedByHeldLines: boolean;
     hasCorrectEntry: boolean;
     sale: boolean;
+    invoiceLed: boolean;
     markRestated: () => void;
     /** W-1900: this attempt's collector of excess-to-credit moves (see `judgeTail`). */
     excessToCredit: ExcessMoves;
@@ -255,12 +256,13 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let inLockClass = inCorrectionLockClass(classInput); // widened by `assertPre` from the decider's answers
   // IF-1S PR 2 / W-2574: the switch, read once per request (the facts and the engine share the answer).
   let invoiceLedRead: Promise<boolean> | undefined;
+  let ledOn = false; // the read's answer, for the sync `judgeFlags`
   const ledRead = (): Promise<boolean> =>
     (invoiceLedRead ??= readInvoiceLed(
       i.deps,
       i.prisma as typeof i.prisma & Parameters<typeof readInvoiceLed>[1],
       tenantId,
-    ));
+    ).then((on) => (ledOn = on)));
   const ledByFacts = (modes: DeliveredModes) => factsOfModes(modes)?.invoiceLed ?? false;
   /** IF-1S PR 2 (R-680 N3): a DELIVERED line with no delivered figure is refused on an invoice-led sale. */
   const assertFigures = async (
@@ -523,6 +525,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not; W-2592: a mirror is judged as the
         // order door's edit; W-2672: not a saved draft's, which nothing else projects (money received must still count)
         sale: !!i.sale && (!i.sale.mirror || status === "DRAFT"),
+        invoiceLed: ledOn, // W-2635: the invoice is the sale, so this edit restates it whatever the credit check planned
         markRestated: () => {
           restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
         },

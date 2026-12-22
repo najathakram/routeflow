@@ -138,7 +138,7 @@ describe("PERMISSION_ROUTE_MAP + permissionForPath", () => {
   it.each([
     ["/orders", ["ORDERS"]],
     ["/orders/123", ["ORDERS"]],
-    ["/orders/counter-sale", ["ORDERS"]],
+    ["/orders/counter-sale", ["COUNTER"]],
     ["/routes/abc/dispatch", ["DISPATCH"]],
     ["/drivers", ["DISPATCH"]],
     ["/customers/42", ["CUSTOMERS"]],
@@ -190,7 +190,7 @@ describe("PERMISSION_ROUTE_MAP + permissionForPath", () => {
 });
 
 describe("COUNTER group and the editable flag (W-1496 T3a, SA-1550 #5)", () => {
-  it("COUNTER follows BAD_DEBT, labelled Counter, introduced 2026-12, ON, and NOT editable", () => {
+  it("COUNTER follows BAD_DEBT, labelled Counter, introduced 2026-12, ON, and editable (W-2229)", () => {
     expect(OPERATOR_PERMISSION_GROUP_VALUES.indexOf("COUNTER")).toBe(
       OPERATOR_PERMISSION_GROUP_VALUES.indexOf("BAD_DEBT") + 1,
     );
@@ -202,17 +202,16 @@ describe("COUNTER group and the editable flag (W-1496 T3a, SA-1550 #5)", () => {
     expect(GROUP_INTRODUCED.COUNTER).toEqual({
       addedIn: "2026-12",
       restrictedDefault: "ON",
-      editable: false,
+      editable: true,
     });
     expect([...OPERATOR_DEFAULT_DENIED_GROUPS]).not.toContain("COUNTER");
   });
 
-  it("every group has a boolean editable flag; only COUNTER (until T3b) and PAYMENT_SPLIT (until A3) are false", () => {
+  it("every group has a boolean editable flag; only PAYMENT_SPLIT (until A3) is false", () => {
     for (const key of OPERATOR_PERMISSION_GROUP_VALUES) {
       expect(typeof GROUP_INTRODUCED[key].editable).toBe("boolean");
     }
     expect(OPERATOR_PERMISSION_GROUP_VALUES.filter((k) => !GROUP_INTRODUCED[k].editable)).toEqual([
-      "COUNTER",
       "PAYMENT_SPLIT",
     ]);
   });
@@ -308,6 +307,22 @@ describe("PAYMENT_SPLIT group (W-1469 H-4a, lead ruling 11-30 09:23Z)", () => {
       (g) => g.key,
     );
     expect(writable).not.toContain("PAYMENT_SPLIT");
-    expect(writable).toHaveLength(OPERATOR_PERMISSION_GROUP_VALUES.length - 2);
+    expect(writable).toHaveLength(OPERATOR_PERMISSION_GROUP_VALUES.length - 1);
+  });
+});
+
+describe("Selling & orders description (W-2229)", () => {
+  const orders = PERMISSION_GROUPS.find((g) => g.key === "ORDERS");
+
+  it("is the owner's exact line", () => {
+    expect(orders?.description).toBe(
+      "Orders, returns, estimates and order templates. The counter till has its own switch, Counter.",
+    );
+  });
+
+  it("G7: the first sentence names no counter or pickup", () => {
+    const first = (orders?.description ?? "").split(". ")[0];
+    expect(first).toBe("Orders, returns, estimates and order templates");
+    expect(first).not.toMatch(/counter|pickup/i);
   });
 });

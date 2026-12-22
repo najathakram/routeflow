@@ -178,7 +178,7 @@ describe("CreateOrderModal: Pickup later on an optional counter (SA-1069 A-3)", 
 
   it("guard: an operator denied the till isn't offered it", async () => {
     caps = account({ methods: ["ROUTE", "SHIP"], counter: "optional" });
-    mockDenied = ["ORDERS"];
+    mockDenied = ["COUNTER"];
     await openWithLine();
     expect(later()).toHaveLength(0);
   });
@@ -218,7 +218,7 @@ describe("CreateOrderModal: Store pickup in the regular order", () => {
   });
 
   it("R21 (guard): an operator whose till is switched off is not offered it", async () => {
-    mockDenied = ["ORDERS"];
+    mockDenied = ["COUNTER"];
     await openWithLine();
     expect(storePickup()).toHaveLength(0);
   });
