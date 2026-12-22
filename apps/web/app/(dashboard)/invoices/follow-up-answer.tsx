@@ -7,6 +7,7 @@ import { useCustomerAdvanceHistory } from "@/lib/api/customers";
 import { useInvoicePayments } from "@/lib/api/invoices";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { WriteButton } from "@/lib/read-only-gate";
+import { PAYMENT_METHOD_LABELS } from "@/lib/payment-methods";
 import { useTenantToday } from "@/lib/tenant-timezone";
 import { AnchoredPopover } from "@/components/AnchoredPopover";
 import { FollowUpLaterSheet, type OpenSheet } from "./follow-up-later";
@@ -25,6 +26,10 @@ export interface AnswerTarget {
   customerId: string;
   customerName: string;
 }
+
+/** The words for a stored method; a code this build does not know reads as "Payment". */
+const methodLabel = (method: string): string =>
+  (PAYMENT_METHOD_LABELS as Record<string, string>)[method] ?? "Payment";
 
 interface Candidate {
   kind: "payment" | "advance";
@@ -48,7 +53,7 @@ function MatchPanel({ target, onClose }: { target: AnswerTarget; onClose: () => 
       kind: "payment" as const,
       id: `p-${p.id}`,
       date: p.paidAt ?? p.createdAt,
-      label: `${p.invoice.invoiceNumber} · ${p.method}${p.reference ? ` · ${p.reference}` : ""}`,
+      label: `${p.invoice.invoiceNumber} · ${methodLabel(p.method)}${p.reference ? ` · ${p.reference}` : ""}`,
       amount: Number(p.amount),
       pending: false,
     })),
@@ -56,7 +61,7 @@ function MatchPanel({ target, onClose }: { target: AnswerTarget; onClose: () => 
       kind: "advance" as const,
       id: `a-${a.id}`,
       date: a.createdAt,
-      label: `${a.method}${a.reference ? ` · ${a.reference}` : ""}`,
+      label: `${methodLabel(a.method)}${a.reference ? ` · ${a.reference}` : ""}`,
       amount: Number(a.amount),
       pending: a.unavailableReason === "pending",
     })),

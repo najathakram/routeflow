@@ -73,7 +73,7 @@ export async function voidPaymentInTx(
   if (payment.status === "VOID") throw new BadRequestException("Payment already voided");
   if ((payment.method as any) === "CREDIT_NOTE") {
     throw new BadRequestException(
-      "This payment is an applied credit note. Un-apply it from the credit note instead so the credit's balance is restored.",
+      "This payment is an applied credit memo. Un-apply it from the credit memo instead so the credit's balance is restored.",
     );
   }
 

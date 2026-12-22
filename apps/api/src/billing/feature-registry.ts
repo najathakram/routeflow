@@ -779,13 +779,13 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     key: "flag.returns",
     grant: { override: true, plan: true, mode: false },
     nature: { purpose: "commercial", category: "office_tools" },
-    keywords: ["returns", "refund", "credit note", "rma"],
+    keywords: ["returns", "refund", "credit note", "credit memo", "rma"],
     /** W-1954 A1d: what stops working for the business if this is turned off. One plain sentence. */
     ifOff: "Staff and drivers can't take back goods or give customers credit for them.",
     kind: "boolean",
     area: "sales",
     label: "Returns",
-    description: "Customer and driver return intake, approval, and credit-note flow.",
+    description: "Customer and driver return intake, approval, and credit-memo flow.",
     gate: {
       via: "RequirePlanFlag",
       state: "dark",
@@ -988,8 +988,8 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     ifOff: "The business can't give a customer credit against an invoice.",
     kind: "boolean",
     area: "finance",
-    label: "Credit notes",
-    description: "Issue and apply credit notes against invoices.",
+    label: "Credit memos",
+    description: "Issue and apply credit memos against invoices.",
     gate: {
       via: "RequirePlanFlag",
       state: "dark",

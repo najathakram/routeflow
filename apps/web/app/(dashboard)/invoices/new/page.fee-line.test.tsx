@@ -32,9 +32,10 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: { data: [mockCustomer] } }),
   useCustomerPrices: () => ({ data: [] }),
 }));
+let mockProducts: Record<string, unknown>[] = [];
 jest.mock("@/lib/api/products", () => ({
   ...jest.requireActual("@/lib/api/products"),
-  useProducts: () => ({ data: { data: [] } }),
+  useProducts: () => ({ data: { data: mockProducts } }),
   useCreateProduct: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
 }));
 jest.mock("@/lib/api/invoices", () => ({
@@ -55,6 +56,7 @@ jest.mock("@/lib/api/margin", () => ({
   floorForCategory: () => null,
 }));
 jest.mock("@/lib/api/tracked-categories", () => ({ useTrackedCategories: () => ({ data: [] }) }));
+let mockInvoiceLed = true;
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: (url: string) =>
@@ -62,7 +64,7 @@ jest.mock("@/lib/api-client", () => ({
         data: url.startsWith("/products/barcode/")
           ? { id: "prod-1", name: "Widget", pricePerUnit: "10.00" }
           : url === "/settings"
-            ? { taxRate: 8, invoiceLed: true }
+            ? { taxRate: 8, invoiceLed: mockInvoiceLed }
             : {},
       }),
     post: jest.fn().mockResolvedValue({ data: {} }),
@@ -165,6 +167,8 @@ beforeEach(() => {
   jest.clearAllMocks();
   window.localStorage.clear();
   mockPriceRights = true;
+  mockProducts = [];
+  mockInvoiceLed = true;
   mockCustomer = { id: "cust-1", businessName: "Acme Co" };
 });
 
@@ -288,6 +292,15 @@ describe("W-2606: Add a charge on the sale form", () => {
     expect(total()).toBe("$35.00");
   });
 
+  it("a tax-exempt customer pays no tax on the fee form either", async () => {
+    mockCustomer = { id: "cust-1", businessName: "Acme Co", isTaxExempt: true };
+    const user = await openSale();
+    await addCharge(user, "Delivery", "15");
+    await user.click(button("Change"));
+    await user.click(await screen.findByRole("button", { name: /^fee or correction/i }));
+    expect(total()).toBe("$15.00");
+  });
+
   it("a restored draft keeps the mark", async () => {
     seed([
       { ...typed, productId: "p-1", description: "Widget" },
@@ -329,5 +342,31 @@ describe("W-2606: Add a charge on the sale form", () => {
     await user.click(button("Change"));
     await user.click(screen.getByRole("button", { name: /^new invoice/i }));
     expect(screen.getByLabelText("Charge name")).toHaveValue("Delivery");
+  });
+
+  it("following “Fee or correction” keeps the charge's tax and leaves no blank row to refuse", async () => {
+    const user = await openSale();
+    await addCharge(user, "Delivery", "15");
+    expect(total()).toBe("$16.20");
+    await user.click(button("Change"));
+    await user.click(await screen.findByRole("button", { name: /^fee or correction/i }));
+    expect(total()).toBe("$16.20");
+    expect(screen.getAllByLabelText("Description")).toHaveLength(1);
+  });
+
+  it("a product picked on a line that came from a charge makes it a product line for good", async () => {
+    mockInvoiceLed = false; // with the switch on the fee form has no product search
+    const user = await openSale();
+    await addCharge(user, "Wid", "15");
+    await user.click(button("Change"));
+    await user.click(await screen.findByRole("button", { name: /^fee or correction/i }));
+    mockProducts = [{ id: "prod-1", name: "Widget", pricePerUnit: "10.00", unit: "each" }];
+    await user.type(screen.getByDisplayValue("Wid"), "g");
+    await user.click(await screen.findByText("Widget"));
+    await user.type(await screen.findByDisplayValue("Widget"), " x"); // typing over it clears the product
+    await user.click(button("Change"));
+    await user.click(screen.getByRole("button", { name: /^new invoice/i }));
+    expect(screen.getByDisplayValue("Widget x")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Charge name")).toBeNull();
   });
 });

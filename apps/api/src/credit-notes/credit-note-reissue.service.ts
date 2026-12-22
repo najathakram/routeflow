@@ -49,7 +49,7 @@ interface StoredReissue {
 
 /** SA-535a(1): a return-backed note is edited through the return, never the note. */
 const RETURN_BACKED = (returnNumber?: string | null) =>
-  `This credit note backs a return${returnNumber ? ` (${returnNumber})` : ""}. Edit the return instead.`;
+  `This credit memo backs a return${returnNumber ? ` (${returnNumber})` : ""}. Edit the return instead.`;
 
 /** The refusal codes the cap and the void raise as 400s that are, for a reissue, a 409 conflict. */
 const STATE_CODES = new Set<string>([
@@ -64,7 +64,7 @@ const STATE_CODES = new Set<string>([
 
 /** SA-608c: a note with no source invoice (born standalone, or orphaned by deleteInvoice). */
 const NO_SOURCE_CAP =
-  "A credit note without a source invoice can't be increased; issue a separate credit.";
+  "A credit memo without a source invoice can't be increased; issue a separate credit.";
 
 /** A carried reason from an earlier reissue loses its own "Replaces …" prefix (no chains). */
 const REPLACES_PREFIX = /^Replaces CN-\S+(?: — )?/;
@@ -144,11 +144,11 @@ export class CreditNoteReissueService {
         amountUsed: true,
       },
     });
-    if (!old) throw new NotFoundException("Credit note not found");
+    if (!old) throw new NotFoundException("Credit memo not found");
     if (old.status === "VOID")
       throw cnConflict(
         API_ERROR_CODES.CREDIT_NOTE_VOID_NOT_EDITABLE,
-        "A void credit note can't be edited or reissued.",
+        "A void credit memo can't be edited or reissued.",
       );
     // SA-535a(1): the SUPERSET — any live return-backed note (the void's own refusal set).
     const ret = await db.return.findFirst({
@@ -375,7 +375,7 @@ export class CreditNoteReissueService {
     if (stored.fingerprint !== fingerprint)
       throw cnConflict(
         API_ERROR_CODES.CREDIT_NOTE_KEY_REUSED,
-        "This Idempotency-Key was already used for a different edit of this credit note.",
+        "This Idempotency-Key was already used for a different edit of this credit memo.",
       );
     return stored.response;
   }
@@ -387,7 +387,7 @@ export class CreditNoteReissueService {
       if (old && new Date(old).getTime() <= Date.now())
         throw cnBad(
           API_ERROR_CODES.CREDIT_NOTE_EXPIRY_PAST,
-          "This credit note has expired: set a new expiry to reissue it.",
+          "This credit memo has expired: set a new expiry to reissue it.",
         );
       return old ? new Date(old) : null;
     }

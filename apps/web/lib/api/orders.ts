@@ -523,6 +523,24 @@ export function useActiveOrderForCustomer(
   });
 }
 
+export const customerPriceHistoryOptions = (
+  customerId: string | null | undefined,
+  excludeInvoiceId?: string | null,
+) => ({
+  queryKey: [
+    "orders",
+    "price-history",
+    customerId,
+    ...(excludeInvoiceId ? (["invoice", excludeInvoiceId] as const) : []),
+  ],
+  queryFn: (): Promise<CustomerPriceHistory> =>
+    apiClient
+      .get("/orders/price-history", {
+        params: { customerId, ...(excludeInvoiceId ? { excludeInvoiceId } : {}) },
+      })
+      .then((r) => r.data),
+});
+
 /**
  * Per-product last-given price for a customer. Fetched once when the customer
  * is selected so scanning is instant — no per-item API call needed.
@@ -533,18 +551,7 @@ export function useCustomerPriceHistory(
   excludeInvoiceId?: string | null,
 ) {
   return useQuery<CustomerPriceHistory>({
-    queryKey: [
-      "orders",
-      "price-history",
-      customerId,
-      ...(excludeInvoiceId ? (["invoice", excludeInvoiceId] as const) : []),
-    ],
-    queryFn: () =>
-      apiClient
-        .get("/orders/price-history", {
-          params: { customerId, ...(excludeInvoiceId ? { excludeInvoiceId } : {}) },
-        })
-        .then((r) => r.data),
+    ...customerPriceHistoryOptions(customerId, excludeInvoiceId),
     enabled: !!customerId,
     staleTime: 60_000,
   });

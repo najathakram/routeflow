@@ -30,7 +30,7 @@ import { RecordPaymentDto } from "./dto/record-payment.dto";
 
 /** The invoice record's message (invoices.service.ts `recordPayment`), the one every staff writer gives. */
 const RECORD_REFUSAL =
-  "Use the dedicated 'Apply Credit Note' or 'Apply Advance Payment' actions for these methods so the source balance is properly debited.";
+  "Use the dedicated 'Apply Credit Memo' or 'Apply Advance Payment' actions for these methods so the source balance is properly debited.";
 
 const SOURCE_METHODS = ["CREDIT_NOTE", "ADVANCE"] as const;
 

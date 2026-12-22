@@ -2509,9 +2509,10 @@ describe("OrdersService", () => {
       );
 
     it("createSale refuses a returned-check line", async () => {
-      await expect(sale("NSF fee — returned check PAY-1")).rejects.toMatchObject({
-        response: { code: "SALE_LINE_RETURNED_CHECK" },
-      });
+      for (const name of ["NSF fee — returned check PAY-1", " NSF fee — returned check PAY-1"])
+        await expect(sale(name)).rejects.toMatchObject({
+          response: { code: "SALE_LINE_RETURNED_CHECK" },
+        });
       expect(prisma.order.create).not.toHaveBeenCalled();
       expect(prisma.customer.findUnique).not.toHaveBeenCalled(); // before any read
     });

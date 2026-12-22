@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { act, renderWithProviders, screen } from "@/test-utils/render";
 import EditInvoicePage from "./page";
 
 /**
@@ -149,5 +149,22 @@ describe("W-1757: a refused issued save keeps the review and says why", () => {
     expect(await screen.findByText("We couldn't check this just now.")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Give credit memo" })).toBeNull();
     expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("W-2583: a check that lands after Back to editing leaves the review closed", async () => {
+    mockInvoice = { ...invoice(), customer: { id: "c1", businessName: "acme" } };
+    let answer: (v: unknown) => void = () => undefined;
+    recheckMutate.mockReturnValue(new Promise((done) => (answer = done)));
+    previewMutate.mockImplementation((_dto, o) =>
+      o.onSuccess({ ...preview(), wouldRefuse: "PAID" }),
+    );
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    await user.click(screen.getByRole("button", { name: "Give credit memo" }));
+    await user.click(screen.getByRole("button", { name: "close memo" }));
+    await user.click(screen.getByRole("button", { name: "Back to editing" }));
+    await act(async () => answer(preview()));
+    expect(screen.queryByTestId("issued-edit-review")).toBeNull();
   });
 });

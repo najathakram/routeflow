@@ -51,7 +51,7 @@ export const WRITTEN_OFF_DOOR_SENTENCE: Record<WrittenOffDoor, (invoiceNumber: s
     "remove-credit": (n) =>
       `Invoice ${n} was written off, so its credit stays on it and can't be removed.`,
     "credit-note-void": (n) =>
-      `This credit paid invoice ${n}, which was written off, so the credit note can't be voided.`,
+      `This credit paid invoice ${n}, which was written off, so the credit memo can't be voided.`,
     "order-cancel": (n) =>
       `Invoice ${n} was written off, so this order can't be cancelled. Add anything missed on a new order.`,
     "reopen-stop": (n) =>

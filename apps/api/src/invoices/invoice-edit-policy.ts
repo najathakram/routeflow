@@ -92,15 +92,16 @@ export interface InvoiceEditChange {
   /** The total the save would write (ZERO_TOTAL judges it on a money edit). */
   newTotal?: number;
   /**
-   * IF-2a: per STORED line id, what the save would write (a removed line is `{ qty: 0, subtotal: 0 }`). The subtotal
-   * is the planner's `computeLineSubtotal` figure, rounded; `productChanged` is the matcher's flag.
+   * IF-2a: per STORED line id the save LOWERS, drops or re-products (`cutsOf`, so a raise never meets the credit floor),
+   * what it would write (a removed line is `{ qty: 0, subtotal: 0 }`). The subtotal is the planner's
+   * `computeLineSubtotal` figure, rounded; `productChanged` is the matcher's flag.
    */
   lineChanges?: Record<
     string,
     { qty: number; subtotal: number; productChanged?: boolean; unitChanged?: boolean }
   >;
-  /** W-2579: the lowered entries of `lineChanges` (`cutsOf`), where the save's `lineChanges` hold every line. */
-  cuts?: InvoiceEditChange["lineChanges"];
+  /** W-2601: the save writes a lower total than the invoice holds (a discount or fee change lowers no line). */
+  lowersTotal?: boolean;
 }
 
 export interface InvoiceEditInputs {
@@ -143,7 +144,7 @@ export interface InvoiceEditInputs {
    * live credit notes, and how many credit items make up that money (for the headroom's drift allowance).
    */
   creditByLine?: Record<string, { qty: number; amount: number; items?: number }>;
-  /** IF-2a: a live credit note with an item that cites no line, or with no items (refuses any money edit, on). */
+  /** IF-2a: a live credit memo with an item that cites no line, or with no items (W-2601: nothing may go down). */
   uncitedCredit?: boolean;
 }
 
@@ -219,11 +220,8 @@ export function invoiceEditDecision(
     if (!sale && live > confirmed) return refuse("PENDING_PAYMENT", i);
     if (!on && confirmed > 0) return refuse("PAID", i);
     // B1593 R2: a sale's credit is the engine's floor (edit-overpay-judge.ts assertNoCutBelowCredit, under the lock)
-    // W-2579: the invoice door is staff only; `cuts` are the lines this save lowers
-    const credit = on
-      ? (creditRefusalOf(i, change, false) ??
-        creditRefusalOf(i, { money, lineChanges: change?.cuts }, true))
-      : i.creditAgainst;
+    // W-2579: the invoice door is staff only
+    const credit = on ? creditRefusalOf(i, change, true) : i.creditAgainst;
     if (!sale && credit) return refuse("CREDIT", i);
     // B1593: a sale's unit line is the translator's (assertCarriable) and the unit-aware order engine's
     if (!sale && i.hasUnitLine) return refuse("UNIT_LINE", i);
@@ -237,11 +235,11 @@ export function invoiceEditDecision(
 const PAID_STATUSES: readonly string[] = [InvoiceStatus.PARTIAL, InvoiceStatus.PAID];
 
 /**
- * IF-2a: does a money edit cut into what a credit note or a return already took? A cited line refuses when its new
- * quantity is below credited plus returned, its new subtotal is below the money credited, or its product changes
- * (treated as a removal). A credit note citing no line refuses every money edit (Lens Q1). Other lines, and
- * increases, pass. W-2579: on a STAFF edit a cited line may not go down at all; `lineChanges` must then be the cuts
- * only (`cutsOf`), or the same units come off twice. The detail read (no `lineChanges`) judges only the uncited case. B1595: says which line, and why.
+ * IF-2a: does a save cut into what a credit memo or a return already took? `lineChanges` are the save's cuts only
+ * (`cutsOf`). A cited line refuses when its product or unit changes; on a STAFF edit it may not go down at all
+ * (W-2579: the same units would come off twice); on a driver's or buyer's when its new quantity is below credited plus
+ * returned, or its new subtotal below the money credited. A memo citing no line refuses any save that lowers
+ * something (W-2601). Other lines, raises and notes pass. B1595: says which line, and why.
  */
 /** A credited quantity is Decimal(10,3); this is the credit headroom's own quantity allowance (line-credit-headroom.ts EPS). */
 const QTY_EPS = 0.001;
@@ -254,14 +252,16 @@ export function creditRefusalOf(
   | { lineId: string; by: "product" | "unit" | "qty" | "money" | "lowered" }
   | { uncited: true }
   | null {
-  if (i.uncitedCredit) return { uncited: true };
   const changes = change?.lineChanges ?? {};
+  if (i.uncitedCredit && (change?.lowersTotal || Object.keys(changes).length))
+    return { uncited: true };
   for (const [lineId, credited] of Object.entries(i.creditByLine ?? {})) {
     const next = changes[lineId];
     if (!next) continue;
     if (next.productChanged) return { lineId, by: "product" };
     // B1595 M2 (R-1781): a credit item's qty sits on its line's own axis, so a unit or pack change on a cited line is refused, never converted
     if (next.unitChanged) return { lineId, by: "unit" };
+    if (staffEdit) return { lineId, by: "lowered" }; // before the floors: staff are never told a floor that isn't theirs
     if (next.qty < credited.qty - QTY_EPS) return { lineId, by: "qty" };
     // The credit-note headroom lets a line's credits exceed its subtotal by its drift allowance (SA-1054 A-3): same here.
     if (
@@ -269,7 +269,6 @@ export function creditRefusalOf(
       roundMoney(next.subtotal) + creditDriftTol(credited.items ?? 0)
     )
       return { lineId, by: "money" };
-    if (staffEdit) return { lineId, by: "lowered" };
   }
   return null;
 }
@@ -295,9 +294,9 @@ export function cutsOf(
 export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, string> = {
   ORDER_LINKED: "This invoice comes from an order. Change the order and the invoice updates.",
   PART_OF_ORDER:
-    "This invoice covers only part of its order, so changing the order won't update it. Void it and make a new one, or add a credit note.",
+    "This invoice covers only part of its order, so changing the order won't update it. Void it and make a new one, or add a credit memo.",
   ORDER_REOPENED_AFTER_PAYMENT:
-    "This order was reopened after this invoice was paid, so changing the order won't update it. Deliver the order again, or add a credit note.",
+    "This order was reopened after this invoice was paid, so changing the order won't update it. Deliver the order again, or add a credit memo.",
   NOT_ADMIN: "Only an admin can change an invoice that was already sent.",
   PAYING_CASH:
     "This customer has a cash payment waiting for your approval. Approve or reject it, then you can edit.",
@@ -305,15 +304,15 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
     "Your customer has an online payment open. You can edit once they pay, cancel it, or the link expires.",
   PENDING_PAYMENT:
     "A payment on this invoice is waiting to be confirmed. Confirm or remove it first, then edit.",
-  PAID: "This invoice already has a payment, so it can't be changed yet. Make a credit note instead.",
-  CREDIT: "This invoice has a credit note or a return against it, so it can't be changed yet.",
+  PAID: "This invoice already has a payment, so it can't be changed yet. Make a credit memo instead.",
+  CREDIT: "A credit memo or return on this invoice doesn't allow this change.",
   VOID: "This invoice is void. Restore it first, then edit it.",
   WRITTEN_OFF: "This invoice was written off, so it can't be changed.",
   FILED: "This invoice sits in a tax month that was already filed.",
   ISSUE_DATE: "The invoice date can't be changed on a sent invoice yet.",
   DEPOSIT:
-    "The deposit terms stay as sent. Make a credit note or a new invoice to change what is owed.",
-  ZERO_TOTAL: "A sent invoice can't go to zero. Void it or add a credit note.",
+    "The deposit terms stay as sent. Make a credit memo or a new invoice to change what is owed.",
+  ZERO_TOTAL: "A sent invoice can't go to zero. Void it or add a credit memo.",
   UNIT_LINE: "A sent invoice with a line sold by a unit can't change its lines yet.",
   TOTAL_NOT_FROM_LINES: "This invoice's total is not what its lines add up to.",
 };
@@ -467,7 +466,9 @@ export async function creditedOnInvoice(
 
 /**
  * IF-2a: what live credit notes and returns already took from each line. `qty` is the credited quantity plus the
- * returned quantity (a return not REJECTED or CANCELLED); `amount` is the money credited. A return counts in pieces, so
+ * returned quantity (a return not REJECTED or CANCELLED); `amount` is the money credited: note items plus the
+ * returned items' `subtotal` (W-2601). Only an inline return's items name a line, and its note names no invoice and
+ * has no items (a return-backed note can't be reissued), so no money is in both. A return counts in pieces, so
  * it is put in the line's own unit with the headroom's `piecesPerQtyOf`; sums are kept to 3 places. A live credit note
  * with an item that cites no line of this invoice, or with no items at all, is `uncitedCredit`.
  */
@@ -482,15 +483,16 @@ export async function creditByLineOf(
     where: { invoiceId, ...LIVE_NOTE },
     select: { items: { select: { invoiceItemId: true, qty: true, amount: true } } },
   });
-  const returns: Array<{ sourceInvoiceItemId: string | null; qty: unknown }> = lineIds.length
-    ? await db.returnItem.findMany({
-        where: {
-          sourceInvoiceItemId: { in: lineIds },
-          return: LIVE_RETURN,
-        },
-        select: { sourceInvoiceItemId: true, qty: true },
-      })
-    : [];
+  const returns: Array<{ sourceInvoiceItemId: string | null; qty: unknown; subtotal?: unknown }> =
+    lineIds.length
+      ? await db.returnItem.findMany({
+          where: {
+            sourceInvoiceItemId: { in: lineIds },
+            return: LIVE_RETURN,
+          },
+          select: { sourceInvoiceItemId: true, qty: true, subtotal: true },
+        })
+      : [];
   const lines: Array<{
     id: string;
     qty: unknown;
@@ -533,6 +535,7 @@ export async function creditByLineOf(
     if (!r.sourceInvoiceItemId) continue;
     const line = at(r.sourceInvoiceItemId);
     line.qty = roundQty(line.qty + Number(r.qty) / (perQty.get(r.sourceInvoiceItemId) ?? 1));
+    line.amount = roundMoney(line.amount + Number(r.subtotal ?? 0));
   }
   return { creditByLine, uncitedCredit };
 }
@@ -676,7 +679,7 @@ export async function invoiceStaffDetailFields(
     (correctIssued || (await readCorrectIssued(prisma.forTenant(), prisma.getTenantId())));
   // IF-1S.5 PR 5b: the void sale's own acceptance (`voidSaleAccepts`, the very code the route runs before any lock), so the
   // menu item shows where the route would take the invoice. Not admin-gated here: the route is FINANCE's. Loaded lazily:
-  // void-sale.ts imports InvoicesService, which imports this file. A tenant that is not invoice-led reads nothing.
+  // void-sale.ts imports InvoicesService, which imports this file. It reads the switch for every issued invoice with an order.
   const tenantId = prisma.getTenantId();
   const voidSaleOffered =
     !!tenantId &&

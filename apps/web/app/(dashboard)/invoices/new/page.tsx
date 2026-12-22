@@ -150,6 +150,7 @@ import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
 import { useDefaultDeposit } from "./use-default-deposit";
+import { useSellAgain } from "./use-sell-again";
 import { checkDraftReferences } from "./invoice-draft-restore";
 import { useClearableText } from "@/lib/use-clearable-text";
 import {
@@ -884,6 +885,7 @@ export default function NewInvoicePage() {
         discount: footerWire.discountAmount ?? 0,
         shipping: footerWire.shippingFee ?? 0,
         taxRate,
+        isTaxExempt: customer?.isTaxExempt === true,
         discountBase: newDocumentDiscountBase(), // SA-1141 R7: a new invoice is stamped 'now'
       });
   // BF-9: the seeded blank row (qty 1) is not a line; count only rows the cashier has filled.
@@ -1551,6 +1553,12 @@ export default function NewInvoicePage() {
       setItems((prev) => prev.map((it) => ({ ...it, discount: 0, taxable: true })));
       const said = [movedCopy, currentDraftId && FEE_DRAFT_KEPT_COPY].filter(Boolean).join(" ");
       if (said) toast({ title: said, variant: "info", duration: LONG_TOAST_MS });
+    } else {
+      // the sale's untouched blank row would refuse the save beside a real line
+      const real = items.filter(
+        (it) => it.productId || it.description.trim() || Number(it.unitPrice) > 0 || it.charge,
+      );
+      if (real.length) setItems(real);
     }
     setBasis(next);
     focusSkipTargetNextFrame(); // F01: the customer search, never BODY
@@ -1564,6 +1572,12 @@ export default function NewInvoicePage() {
     pickBasis("newSale", PRODUCTS_ON_FEE_COPY);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the flag alone triggers the move
   }, [productsOnFee]);
+
+  const sellAgain = useSellAgain({
+    ...{ basis, setBasis, customer, setCustomer, items, setItems, tierFor, toast },
+    gate: pricingGate,
+    add: addProductFromCatalog,
+  });
 
   // Pick the basis first so every invoice (except the explicit exception) is tied to an order.
   if (basis === null)
@@ -1643,6 +1657,7 @@ export default function NewInvoicePage() {
         )}
       >
         {draftBanner}
+        {sellAgain}
         {/* Back to the basis chooser (IF-1b: in sale start mode it names the other two ways in) */}
         <button
           onClick={() => setBasis(null)}
@@ -2126,6 +2141,7 @@ export default function NewInvoicePage() {
                               updateItem(item.key, {
                                 description: desc,
                                 productId: pid || undefined,
+                                ...(pid ? { charge: undefined } : {}),
                                 unitPrice: effectivePrice,
                                 pricing,
                                 overrideReason: undefined,
@@ -2493,7 +2509,7 @@ export default function NewInvoicePage() {
                     priceEditAllowed && (
                       <button
                         type="button"
-                        onClick={() => addItem({ charge: true })}
+                        onClick={() => addItem({ charge: true, taxable: true })}
                         className="flex items-center gap-1.5 text-sm font-medium text-navy/70 hover:text-navy transition-colors"
                       >
                         <Pencil className="h-4 w-4" />
@@ -2641,6 +2657,7 @@ export default function NewInvoicePage() {
                       ...item,
                       description: displayProductName(product),
                       productId: product.id,
+                      charge: undefined,
                       unitPrice: parseFloat(product.pricePerUnit) || 0,
                       unitsPerBox: upb,
                       boxes: upb ? 1 : undefined,

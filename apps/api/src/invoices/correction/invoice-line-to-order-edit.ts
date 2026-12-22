@@ -27,7 +27,7 @@ import {
 import { sentPieces, uncarriedFigures } from "../order-carriable";
 import { loadResyncInputs } from "../resync-plan";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
-import { assertNoWrittenOffSibling, isEditableSaleGroup, siblingTokens } from "./sibling-group";
+import { isEditableSaleGroup, siblingTokens } from "./sibling-group";
 import {
   SaleEditDryRun,
   type SaleEditDryRunFigures,
@@ -184,7 +184,7 @@ function removed(line: SaleLine, answers: ReadonlyMap<string, ShippedLineAnswer>
         return { id: line.id, qty: 0, unitLabel: line.unitLabel, correctDelivered: true };
       entry.deliveredTo = 0;
     }
-  } else if (num(line.deliveredQty) > EPS) return { ...entry, billOnly: true }; // a delivered charge: nothing comes back
+  } else if (num(line.deliveredQty) > EPS) entry.deliveredTo = 0; // a delivered charge: no goods stay with the customer
   return entry;
 }
 
@@ -193,6 +193,7 @@ function removed(line: SaleLine, answers: ReadonlyMap<string, ShippedLineAnswer>
  *  - above the delivered figure: more left than recorded, so the delivered figure follows (`correctDelivered`);
  *  - a cut: KEPT bills less and moves nothing (`billOnly`), CAME_BACK returns the pieces (`correctDelivered`), no answer
  *    is no mark, which the engine refuses with today's 409;
+ *  - a cut of a charge (no product): no goods, so the delivered figure follows it down with no question;
  *  - anything else (a price, or a raise back within what left): it bills only.
  */
 function changedLine(
@@ -210,7 +211,8 @@ function changedLine(
     const answer = answers.get(line.id);
     if (answer === "KEPT") entry.billOnly = true;
     else if (answer === "CAME_BACK") entry.correctDelivered = true;
-  } else entry.billOnly = true;
+  } else if (line.productId === null && next < num(row.qty) - EPS) entry.correctDelivered = true;
+  else entry.billOnly = true;
   return entry;
 }
 
@@ -307,8 +309,8 @@ interface SaleEditReads {
 
 /**
  * The translator's checks and reads, shared by the save and the preview (one body: the preview is a dry run of the save).
- * `null`: not a sale correction (no order, a draft, switch off): today's answer. `preview` skips only the two token
- * checks (the preview is advisory; the save re-judges the token under the invoice lock).
+ * `null`: not a sale correction (no order, a draft, switch off): today's answer. `preview` skips the two token checks
+ * (the preview is advisory; the save re-judges the token under the invoice lock), except when a sent line id is gone.
  */
 async function readSaleEdit(
   deps: SaleEditDeps,
@@ -346,10 +348,12 @@ async function readSaleEdit(
   const stored: StoredRow[] = dto.items
     ? await db.invoiceItem.findMany({ where: { invoiceId: inv.id } })
     : [];
+  // W-2583: a save since the screen opened re-creates the lines it changes, so on an old token a gone id is stale.
+  if (preview && dto.items?.some((it) => it.id && !stored.some((r) => r.id === it.id)))
+    assertInvoiceCurrent(inv, dto.expectedUpdatedAt);
   if (!dto.items || sameLines(stored, dto.items)) return { header, lineEdit: null };
   const live = await liveInvoicesOfSale(db, orderId);
   if (!isEditableSaleGroup(live)) throw saleHasSiblings(orderId); // IF-1S PR 8: only one sibling group is one sale
-  assertNoWrittenOffSibling(live); // plan-w1504: a written-off sibling closes the whole sale
   // The restatement bills the whole sale: an invoice that bills only part of it cannot be its editor.
   const plan = await loadResyncInputs(db, orderId);
   if (!plan || shouldSkipInPlaceResync(plan.order.lineItems))

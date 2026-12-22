@@ -336,7 +336,7 @@ describe("InvoicesService.applyPriceAdjustment — the guard runs before any wri
           invoiceNumber: "INV-inv-2",
           code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
           message:
-            "Invoice INV-inv-2: The invoice became PAID while the price was being adjusted. Issue a credit note instead.",
+            "Invoice INV-inv-2: The invoice became PAID while the price was being adjusted. Issue a credit memo instead.",
         },
         skipped: ["inv-3"],
         canRepeat: true,
@@ -397,7 +397,7 @@ describe("InvoicesService.applyPriceAdjustment — the guard runs before any wri
       const err = await caught();
       expect(err).toBeInstanceOf(ConflictException);
       expect(err.message).toBe(
-        "Invoice INV-inv-2: The invoice became PAID while the price was being adjusted. Issue a credit note instead.",
+        "Invoice INV-inv-2: The invoice became PAID while the price was being adjusted. Issue a credit memo instead.",
       );
       expect(err.getResponse()).not.toHaveProperty("applied");
       noWrites();

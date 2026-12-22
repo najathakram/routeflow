@@ -174,6 +174,7 @@ export function useIssueDraftSale(
 
   return {
     issuable,
+    noPlainVoid: voidSaleUi.noPlainVoid,
     button: issuable ? (
       <>
         <WriteButton size="sm" loading={waiting} disabled={waiting} onClick={() => void open()}>

@@ -47,14 +47,14 @@ export function asReadableConflict(err: unknown, logger: { warn(message: string)
   if (txConflictState(err))
     return cnConflict(
       API_ERROR_CODES.CREDIT_NOTE_CHANGED_CONCURRENTLY,
-      "Another change to this credit note or its invoice was in progress. Nothing was changed; please retry.",
+      "Another change to this credit memo or its invoice was in progress. Nothing was changed; please retry.",
     );
   if ((err as { code?: string })?.code === "P2002") {
     logger.warn(`Credit note write failed code=P2002 target=${describeUniqueViolation(err)}`);
     if (uniqueViolationOn(err, "CreditNote_tenantId_creditNoteNumber_key", { exact: true }))
       return cnConflict(
         API_ERROR_CODES.CREDIT_NOTE_CHANGED_CONCURRENTLY,
-        "Credit note number conflict — please retry.",
+        "Credit memo number conflict — please retry.",
       );
   }
   return err;

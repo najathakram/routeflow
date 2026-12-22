@@ -239,7 +239,7 @@ export async function updatePayment(
     ) {
       throw new ConflictException(
         `This payment is an applied ${
-          payment.method === "CREDIT_NOTE" ? "credit note" : "advance"
+          payment.method === "CREDIT_NOTE" ? "credit memo" : "advance"
         }. Void it and use the dedicated action instead so the source balance stays correct.`,
       );
     }

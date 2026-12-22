@@ -163,7 +163,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
         code: API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS,
         message:
           "This price change would leave 2 invoices overpaid: INV-2 by $20.00, INV-4 by $5.00. " +
-          "Nothing was changed. Issue a credit note on each of them instead.",
+          "Nothing was changed. Issue a credit memo on each of them instead.",
         overpaid: [
           { invoiceId: "inv-2", invoiceNumber: "INV-2", paid: 40, newTotal: 20, overpaidBy: 20 },
           { invoiceId: "inv-4", invoiceNumber: "INV-4", paid: 25, newTotal: 20, overpaidBy: 5 },
@@ -192,7 +192,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       const err = await caught(run());
       expect(err.getResponse().message).toBe(
         "This price change would leave 1 invoice overpaid: INV-2 by $1.00. " +
-          "Nothing was changed. Issue a credit note on each of them instead.",
+          "Nothing was changed. Issue a credit memo on each of them instead.",
       );
       expect(err.getResponse().overpaid).toHaveLength(1);
       noWrites();
@@ -242,7 +242,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
         invoiceId: "inv-2",
         invoiceNumber: "INV-2",
         code: API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS,
-        message: `Invoice INV-2: This price change would leave the invoice overpaid by ${money(20)} (paid ${money(40)}, new total ${money(20)}). Issue a credit note instead.`,
+        message: `Invoice INV-2: This price change would leave the invoice overpaid by ${money(20)} (paid ${money(40)}, new total ${money(20)}). Issue a credit memo instead.`,
       });
       expect(body.skipped).toEqual(["inv-3"]);
     });
@@ -519,7 +519,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       expect(err).toBeInstanceOf(BadRequestException);
       expect(err.getResponse()).toEqual({
         code: API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS,
-        message: `This price change would leave the invoice overpaid by ${money(20)} (paid ${money(40)}, new total ${money(20)}). Issue a credit note instead.`,
+        message: `This price change would leave the invoice overpaid by ${money(20)} (paid ${money(40)}, new total ${money(20)}). Issue a credit memo instead.`,
         overpaid: [entry],
       });
       // The line write is inside the tx and rolls back with the refusal (price-adjustment-overpay-b1051.db.spec.ts);
@@ -541,7 +541,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       expect(err).toBeInstanceOf(BadRequestException);
       expect(err.getResponse()).toEqual({
         code: API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS,
-        message: `Invoice INV-1: This price change would leave the invoice overpaid by ${money(20)} (paid ${money(40)}, new total ${money(20)}). Issue a credit note instead.`,
+        message: `Invoice INV-1: This price change would leave the invoice overpaid by ${money(20)} (paid ${money(40)}, new total ${money(20)}). Issue a credit memo instead.`,
         overpaid: [entry],
       });
       expect(prisma.invoice.update).not.toHaveBeenCalled();

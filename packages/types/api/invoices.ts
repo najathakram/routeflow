@@ -244,6 +244,15 @@ export type ShippedLineAnswerValue = (typeof SHIPPED_LINE_ANSWER_VALUES)[number]
 export interface VoidSaleRequest {
   reason?: string;
   shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
+  /** W-2588: each confirmed payment becomes customer credit in the same save. */
+  takeBack?: boolean;
+  /** The invoice's updatedAt as shown; required with `takeBack`. */
+  expectedUpdatedAt?: string;
+}
+
+/** W-2588: the void-sale answer is the invoice plus, with `takeBack`, the customer credit the save made. */
+export interface VoidSaleTakeBackResult {
+  takeBackCredit?: number;
 }
 
 /** One shipped line an invoice-led sale edit cuts or removes: a list, so a partial "some came back" is a later field. */
@@ -380,4 +389,27 @@ export interface InvoiceAddressSnapshot {
   city: string;
   state: string;
   zip: string;
+}
+
+/** W-2590: `GET /invoices/lowered-after-payment`, the admin's line for today. */
+export interface LoweredAfterPayment {
+  count: number;
+  total: number;
+  invoices: Array<{
+    invoiceId: string;
+    invoiceNumber: string;
+    customerName: string | null;
+    /** The business's day (YYYY-MM-DD) of the latest cut. */
+    day: string;
+    totalBefore: number;
+    totalAfter: number;
+    lowered: number;
+    /** True when `totalBefore` is what had been paid, a total the invoice never had. */
+    fromPaid: boolean;
+    /** Paid back to the customer out of the credit these cuts made. */
+    paidBack: number;
+    reason: string | null;
+    /** The editors, in the revision history's own terms. */
+    by: Array<{ byName: string | null; byUserId: string | null; bySupport: boolean }>;
+  }>;
 }

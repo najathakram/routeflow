@@ -2191,9 +2191,9 @@ export class CustomersService {
         `${returnCount} return(s)`,
       ];
       if (hasAdvanceBalance) parts.push("an outstanding advance balance");
-      if (hasOpenCreditNote) parts.push("an open credit note");
+      if (hasOpenCreditNote) parts.push("an open credit memo");
       if (hasMoneyRecords && !hasAdvanceBalance && !hasOpenCreditNote)
-        parts.push("credit notes, payments or advance payments");
+        parts.push("credit memos, payments or advance payments");
       if (hasDeliveryHistory) parts.push("delivery history");
       throw new ConflictException(
         `Cannot delete customer with existing financial records. ` +

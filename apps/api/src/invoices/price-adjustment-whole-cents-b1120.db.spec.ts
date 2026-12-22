@@ -553,7 +553,7 @@ describeDb("price adjustments keep whole-cent unit prices and exact line totals 
     return r.j;
   };
   const DRAFT_REMEDY = "Re-enter this line's quantity and price.";
-  const ISSUED_REMEDY = "Issue a credit note, or void and reissue the invoice.";
+  const ISSUED_REMEDY = "Issue a credit memo, or void and reissue the invoice.";
 
   it.each([
     ["DRAFT", DRAFT_REMEDY],

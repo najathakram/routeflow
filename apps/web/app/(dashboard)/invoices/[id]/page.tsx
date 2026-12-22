@@ -1,7 +1,12 @@
 "use client";
 
 import { invoiceItemDisplayLines, showPerPieceColumn } from "@/lib/invoice-item-display-lines";
-import { isSendOutOfStep, sendOutOfStepToast } from "@/lib/invoice-send-refusal";
+import {
+  isSendOutOfStep,
+  sendFailedCopy,
+  sendOutOfStepToast,
+  useSendErrorClaim,
+} from "@/lib/invoice-send-refusal";
 import * as React from "react";
 import Link from "next/link";
 import {
@@ -22,7 +27,6 @@ import {
   SlidersHorizontal,
   Paperclip,
   X,
-  Clock,
   Wallet,
 } from "lucide-react";
 import { Button, Card, Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
@@ -84,6 +88,7 @@ import {
   SHOW_OTHER_ACTIONS,
   useAdjustFromMenu,
 } from "./_components/invoice-bar-fold";
+import { copyMenuItems } from "./_components/sell-again";
 import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
@@ -160,6 +165,7 @@ import { PendingMirrorNote } from "./_components/PendingMirrorNote";
 import { VoidPaymentModal } from "./VoidPaymentModal";
 import { useIssueDraftSale } from "./IssueDraftSale";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
+import { DraftPaymentBadge } from "./DraftPaymentBadge";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { voidReasonRequiredCopy } from "@/lib/void-reason-required";
@@ -259,25 +265,6 @@ function CheckStatusBadge({ status }: { status: CheckStatus }) {
       {status === "BOUNCED" && <XCircle className="h-3 w-3" />}
       {status === "CLEARED" && <CheckCircle2 className="h-3 w-3" />}
       {meta.label}
-    </span>
-  );
-}
-
-/**
- * F03/R2 (REG-B11) — a payment recorded with `status: "DRAFT"` has NOT been
- * confirmed and is excluded from every CONFIRMED_PAYMENT sum on the server
- * (balanceDue, dashboards, PDF, email — invoices.service.ts's payment
- * predicate). Money still owed can otherwise look paid here, so the row must
- * say so instead of rendering identically to a confirmed payment.
- */
-function DraftPaymentBadge() {
-  return (
-    <span
-      className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-700"
-      title="Not yet confirmed — this amount is not counted toward the balance due"
-    >
-      <Clock className="h-3 w-3" />
-      Draft — unconfirmed
     </span>
   );
 }
@@ -736,7 +723,7 @@ function NoEmailModal({
   onPrint,
   isPending,
 }: {
-  reason: null | { kind: "no-email" } | { kind: "send-failed"; message: string };
+  reason: null | { kind: "no-email" } | ReturnType<typeof sendFailedCopy>;
   onClose: () => void;
   customerName: string;
   onMarkSent: () => void;
@@ -745,16 +732,17 @@ function NoEmailModal({
   isPending: boolean;
 }) {
   const sendFailed = reason?.kind === "send-failed";
+  const alreadySent = reason?.kind === "send-failed" && reason.alreadySent;
   const returnFocus = useFocusReturn(undefined, { focusFirst: true });
   return (
     <Modal
       open={reason !== null}
       onClose={onClose}
       {...returnFocus}
-      title={sendFailed ? "Email failed — invoice not sent" : "No email on file"}
+      title={sendFailed ? reason.title : "No email on file"}
       description={
         sendFailed
-          ? `${reason.message} You can download or print the invoice to deliver it another way, and mark it as sent to update its status.`
+          ? reason.description
           : `${customerName} has no email address saved. You can download or print the invoice to send it manually, or mark it as sent to update its status.`
       }
       footer={
@@ -778,17 +766,21 @@ function NoEmailModal({
           >
             Download PDF
           </Button>
-          <Button variant="primary" onClick={onMarkSent} loading={isPending}>
-            Mark as Sent
-          </Button>
+          {!alreadySent && (
+            <Button variant="primary" onClick={onMarkSent} loading={isPending}>
+              Mark as Sent
+            </Button>
+          )}
         </>
       }
     >
-      <p className="text-sm text-navy/70">
-        {sendFailed
-          ? "Marking as sent only updates the invoice status — no email goes out."
-          : "Add an email address to this customer's profile to send invoices by email in the future."}
-      </p>
+      {!alreadySent && (
+        <p className="text-sm text-navy/70">
+          {sendFailed
+            ? "Marking as sent only updates the invoice status — no email goes out."
+            : "Add an email address to this customer's profile to send invoices by email in the future."}
+        </p>
+      )}
     </Modal>
   );
 }
@@ -814,8 +806,9 @@ export default function InvoiceDetailPage() {
   // is operator-only, and CUSTOMER-role users view this same document — the very
   // audience the tenant is hiding the struck-through original price from.
   const hideOriginal = invoice?.hideOriginalPrice === true;
-  const sendInvoice = useSendInvoice({ localErrorToast: isSendOutOfStep });
-  const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: isSendOutOfStep });
+  const claimsSendError = useSendErrorClaim();
+  const sendInvoice = useSendInvoice({ localErrorToast: claimsSendError });
+  const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: claimsSendError });
   const sendInvoiceReminder = useSendInvoiceReminder();
   const credit = useCreditLimitGuard(invoice?.customer?.id); // C-2: a send refused for credit
   const voidInvoice = useVoidInvoice({ localErrorToast: true });
@@ -915,7 +908,7 @@ export default function InvoiceDetailPage() {
   // modal — Mark as Sent / Download / Print — instead of a dead-end toast that
   // leaves the invoice stuck in DRAFT (and payments locked).
   const [sendBlocked, setSendBlocked] = React.useState<
-    null | { kind: "no-email" } | { kind: "send-failed"; message: string }
+    null | { kind: "no-email" } | ReturnType<typeof sendFailedCopy>
   >(null);
   const [editingPayment, setEditingPayment] = React.useState<InvoicePayment | null>(null);
   const [deletingPayment, setDeletingPayment] = React.useState<InvoicePayment | null>(null);
@@ -1123,7 +1116,6 @@ export default function InvoiceDetailPage() {
           // R5: the API now refuses to claim "sent" when email isn't set up / the send
           // failed. On EMAIL_NOT_CONFIGURED, take the operator straight to Email settings.
           const code = e?.response?.data?.code;
-          const description = e?.response?.data?.message || e.message;
           if (code === "EMAIL_NOT_CONFIGURED") {
             // Email settings are admin-only (Perms PR1): an operator is told who can fix it instead.
             if (!isAccountAdmin(user)) {
@@ -1143,9 +1135,9 @@ export default function InvoiceDetailPage() {
             return;
           }
           if (code === "EMAIL_SEND_FAILED") {
-            // The invoice is still DRAFT (R5 honesty). Offer Mark as Sent so a broken
+            // Nothing was written, so the status is unchanged (R5 honesty). A draft offers Mark as Sent, so a broken
             // mail transport can't leave the invoice stuck and payments locked.
-            setSendBlocked({ kind: "send-failed", message: description });
+            setSendBlocked(sendFailedCopy(isAccountAdmin(user), status !== "DRAFT"));
             return;
           }
         },
@@ -1496,7 +1488,7 @@ export default function InvoiceDetailPage() {
           setRemovingCreditPayment(null);
           toast({
             title: "Credit removed",
-            description: "The credit note's balance has been restored.",
+            description: "The credit memo's balance has been restored.",
             variant: "success",
           });
         },
@@ -1853,7 +1845,11 @@ export default function InvoiceDetailPage() {
                       },
                     ]
                   : []),
-                ...(hideDuplicate ? [] : [{ label: "Duplicate", onSelect: handleDuplicate }]),
+                ...copyMenuItems({
+                  ...{ invoice, invoiceLed, hideDuplicate, denied: deniedGroups, go: router.push },
+                  readOnly: readOnlyGate.readOnly,
+                  duplicate: handleDuplicate,
+                }),
                 ...(issuedEditOn && !invoice.editAction && invoice.editBlocked
                   ? [
                       {
@@ -1879,13 +1875,17 @@ export default function InvoiceDetailPage() {
                         disabled: status !== "PAID",
                       },
                     ]),
-                {
-                  label: "Void invoice",
-                  onSelect: afterMenuCloses(() => setIsVoidOpen(true)),
-                  danger: true,
-                  disabled: !canVoid || readOnlyGate.readOnly,
-                  hint: voidMenuHint(canVoid, status, readOnlyGate),
-                },
+                ...(saleUi.noPlainVoid
+                  ? []
+                  : [
+                      {
+                        label: "Void invoice",
+                        onSelect: afterMenuCloses(() => setIsVoidOpen(true)),
+                        danger: true,
+                        disabled: !canVoid || readOnlyGate.readOnly,
+                        hint: voidMenuHint(canVoid, status, readOnlyGate),
+                      },
+                    ]),
                 ...saleUi.items.map(({ onClick, ...item }) => ({
                   ...item,
                   onSelect: afterMenuCloses(onClick),
@@ -2019,7 +2019,7 @@ export default function InvoiceDetailPage() {
                       afterRevertRef.current = after ?? null;
                       setIsRevertToDraftOpen(true);
                     }}
-                    onVoid={() => setIsVoidOpen(true)}
+                    onVoid={saleUi.noPlainVoid ? undefined : () => setIsVoidOpen(true)}
                     onReopen={hideReopen ? undefined : () => setIsReopenOpen(true)}
                     // W-1909: Unvoid now, after a void invoice moved; the move was the reason's occasion (W-1504 Flip)
                     onUnvoid={(v) =>
@@ -2638,7 +2638,7 @@ export default function InvoiceDetailPage() {
         onClose={() => setRemovingCreditPayment(null)}
         onConfirm={handleRemoveCredit}
         title="Remove this credit?"
-        description={`This will un-apply ${fmt(Number(removingCreditPayment?.amount ?? 0))} from this invoice and restore it to the credit note's balance.`}
+        description={`This will un-apply ${fmt(Number(removingCreditPayment?.amount ?? 0))} from this invoice and restore it to the credit memo's balance.`}
         confirmLabel="Remove credit"
         loading={unapplyCreditNote.isPending}
       />

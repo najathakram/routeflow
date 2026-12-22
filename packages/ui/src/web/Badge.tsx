@@ -88,7 +88,7 @@ const STATUS_MAP: Record<BadgeStatus, { variant: BadgeVariant; label: string }> 
   DECLINED: { variant: "danger", label: "Declined" },
   // Payments
   ADVANCE: { variant: "info", label: "Advance" },
-  CREDIT_NOTE: { variant: "neutral", label: "Credit note" },
+  CREDIT_NOTE: { variant: "neutral", label: "Credit memo" },
   // Credit notes
   ISSUED: { variant: "success", label: "Issued" },
   APPLIED: { variant: "success", label: "Applied" },

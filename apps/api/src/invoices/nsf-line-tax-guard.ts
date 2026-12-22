@@ -51,7 +51,10 @@ export function nsfSafeTaxRate(item: { taxRate?: unknown; description?: string |
 export function assertSaleLinesNotReturnedCheck(
   items: ReadonlyArray<{ productId?: string | null; name?: string | null }> = [],
 ): void {
-  if (items.some((i) => !i.productId && isNsfLine({ systemKind: null, description: i.name })))
+  // trimmed, as the order stores it
+  if (
+    items.some((i) => !i.productId && isNsfLine({ systemKind: null, description: i.name?.trim() }))
+  )
     throw new BadRequestException({
       code: API_ERROR_CODES.SALE_LINE_RETURNED_CHECK,
       message: "A returned-check fee can't go on a sale. Add it when you mark the check bounced.",
