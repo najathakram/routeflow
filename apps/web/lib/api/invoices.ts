@@ -31,6 +31,7 @@ import type {
   ShippedLineAnswerValue,
   InvoiceEditAction,
   InvoiceEditBlocked,
+  InvoiceEditFields,
   FulfillPath,
 } from "@routeflow/types";
 import { useState } from "react";
@@ -218,7 +219,10 @@ export interface InvoicePayment {
   voidedAt?: string | null;
 }
 
-export interface Invoice {
+export interface Invoice extends Pick<
+  InvoiceEditFields,
+  "issueSaleOffered" | "orderRevisionNumber"
+> {
   id: string;
   invoiceNumber: string;
   /** W-1913 PR-B: read-only; the invoice's order sits on a delivery stop (its move asks for a reason, admins only). */
@@ -766,6 +770,27 @@ export function useVoidSale() {
       // the take-back and the wallet release change the customer's credit
       qc.invalidateQueries({ queryKey: ["customers"] });
       qc.invalidateQueries({ queryKey: ["credit-notes"] });
+    },
+  });
+}
+
+/**
+ * W-2627: issue a saved invoice-first draft (POST /invoices/:id/issue-sale). No Idempotency-Key: the server finalizes by
+ * the order's own sale key, so a repeat sells nothing twice. The page words every failure.
+ */
+export function useIssueSale() {
+  const qc = useQueryClient();
+  return useMutation<
+    Invoice,
+    Error,
+    { id: string; expectedUpdatedAt: string; expectedOrderRevisionNumber: number } & RestrictionAck
+  >({
+    meta: { localErrorToast: true },
+    mutationFn: ({ id, ...body }) =>
+      apiClient.post(`/invoices/${id}/issue-sale`, body).then((r) => r.data),
+    onSuccess: (_, v) => {
+      invalidateInvoiceMoney(qc, v.id);
+      qc.invalidateQueries({ queryKey: ["recurring-invoices"] }); // W-2609: a run's card message clears
     },
   });
 }

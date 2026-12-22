@@ -143,7 +143,8 @@ import { startedView, useInvoiceLineStart } from "../_components/invoice-line-st
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { getTenantCookie } from "@/lib/tenant-cookie";
 import { LONG_TOAST_MS, codedToastCopy } from "@/lib/generic-toast-copy";
-import { useInvoiceFirstBusiness, useInvoiceLedSwitch } from "@/lib/invoice-first-business";
+import { useInvoiceFirstRead, useInvoiceLedSwitch } from "@/lib/invoice-first-business";
+import { SALE_DRAFT_HINT_ID, SaleBarActions, saleDraftBlocked } from "./_components/SaleBarActions";
 import { DeliveryQuestion } from "./_components/DeliveryQuestion";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
@@ -218,8 +219,8 @@ export default function NewInvoicePage() {
   const barOn = basis !== null && basis !== "existing" && actionBarH > 0;
   useMainScrollPadding(barOn ? actionBarH + 16 : 0); // F02
   const { saleStart, startLoading } = useInvoiceStartBasis(setBasis); // IF-1b: `sale` opens on the sale form
-  // Unknown (loading or a failed read) is never "on".
-  const invoiceFirst = useInvoiceFirstBusiness() === true;
+  // Unknown (loading or a failed read) is never "on". While it loads, the sale buttons are held (W-2627).
+  const { invoiceFirst, loading: settingsLoading } = useInvoiceFirstRead();
   const ledOn = useInvoiceLedSwitch() === true;
   const handedOverOnly = useHandedOverOnly();
   // New-sale only: are the goods going out today? Yes = van/cash sale (order
@@ -1591,6 +1592,14 @@ export default function NewInvoicePage() {
   // basis === "newSale" | "standalone" — both share the customer + line-item form below.
   const isSale = basis === "newSale";
   const noProducts = ledOn && !isSale;
+  const saleBusy =
+    createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked || settingsLoading;
+  // W-2627: an invoice-first business can save today's sale as a draft invoice and issue it later.
+  const offersSaleDraft = isSale && invoiceFirst && deliveredNow;
+  const draftBlocked = offersSaleDraft
+    ? saleDraftBlocked(items, categoryOfPicked, deliveredOn, saleToday)
+    : null;
+  const saveSaleDraft = () => withResolvedItems((l) => handleSubmitSale(false, l, true));
   const barActions = newSaleBarActions(isSale, {
     preview: {
       run: () => withResolvedItems((l) => handlePreview(l)),
@@ -1606,6 +1615,13 @@ export default function NewInvoicePage() {
       disabled: createInvoice.isPending || updateInvoice.isPending || saveBlocked,
     },
     cancel: { run: () => router.push("/invoices") },
+    saleDraft: offersSaleDraft
+      ? {
+          run: saveSaleDraft,
+          disabled: saleBusy || !!draftBlocked,
+          hint: draftBlocked ?? undefined,
+        }
+      : undefined,
   });
 
   return (
@@ -2667,30 +2683,25 @@ export default function NewInvoicePage() {
         style={{ left: shell.left, right: shell.right }}
         className="fixed bottom-0 right-0 z-40 border-t border-surface-border bg-white px-4 py-3 shadow-[0_-2px_8px_0_rgb(0,0,0,0.06)] md:px-6"
       >
+        {draftBlocked && (
+          <p id={SALE_DRAFT_HINT_ID} className="mx-auto mb-2 max-w-7xl text-xs text-navy/70">
+            {draftBlocked}
+          </p>
+        )}
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-x-4 gap-y-2 max-md:flex-nowrap">
           <div className="flex min-w-0 flex-wrap items-center gap-2 max-md:flex-nowrap">
             {isSale ? (
-              deliveredNow ? (
-                <WriteButton
-                  className="min-h-11"
-                  onClick={() => withResolvedItems((l) => handleSubmitSale(true, l))}
-                  loading={createSale.isPending}
-                  disabled={createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked}
-                >
-                  Issue invoice
-                </WriteButton>
-              ) : (
-                // Deliver later → only create the draft. It mirrors the order and
-                // becomes sendable after the order is delivered (never sent here).
-                <WriteButton
-                  className="min-h-11"
-                  onClick={() => withResolvedItems((l) => handleSubmitSale(false, l))}
-                  loading={createSale.isPending}
-                  disabled={createSale.isPending || saleLocked || priceBlocked || saleQtyBlocked}
-                >
-                  Save draft invoice
-                </WriteButton>
-              )
+              <SaleBarActions
+                invoiceFirst={invoiceFirst}
+                deliveredNow={deliveredNow}
+                pending={
+                  createSale.isPending ? (createSale.variables?.asDraft ? "draft" : "sale") : null
+                }
+                disabled={saleBusy}
+                draftBlocked={draftBlocked}
+                onSell={(send) => withResolvedItems((l) => handleSubmitSale(send, l))}
+                onSaveDraft={saveSaleDraft}
+              />
             ) : (
               <>
                 <Button

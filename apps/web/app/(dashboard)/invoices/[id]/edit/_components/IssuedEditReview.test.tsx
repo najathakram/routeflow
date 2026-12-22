@@ -186,7 +186,9 @@ const checked = (extra: Record<string, unknown> = {}) => {
 };
 let post: jest.SpyInstance;
 beforeEach(() => {
-  post = jest.spyOn(apiClient, "post").mockResolvedValue(checked());
+  // the credit memo form's quote answers here too, and its table reads `chunks`
+  const answer = { data: { ...checked().data, chunks: [] } };
+  post = jest.spyOn(apiClient, "post").mockResolvedValue(answer);
 });
 afterEach(() => {
   post.mockRestore();

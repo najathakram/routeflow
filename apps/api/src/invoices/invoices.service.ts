@@ -739,10 +739,10 @@ export class InvoicesService {
     // (reconcileSplitOrderDrafts / reconcileOrderDeliveredInvoices) only ever
     // rebuilds open DRAFTs. Issuing the siblings here would freeze them against
     // later order edits. DELIBERATE LIMITATION: a split order keeps DRAFT mirrors
-    // and collects its deposit the normal way (after delivery); only a
-    // single-invoice order gets deposit-at-placement issuance.
+    // and collects its deposit the normal way (after delivery).
     if (
       !txClient &&
+      !overrides?.keepDraft &&
       created.length === 1 &&
       depositFields.depositPercent != null &&
       !isPostDeliveryOrderStatus(order.status) &&

@@ -156,6 +156,7 @@ describe("invoice page: a saved draft (W-2672)", () => {
       ...draftMirror(),
       editAction: "EDIT_ORDER",
       linesEditableBeforeDelivery,
+      issueSaleOffered: linesEditableBeforeDelivery, // the server offers both to the same people
       order: { ...draftMirror().order, status: "DRAFT" },
     };
     renderWithProviders(<InvoiceDetailPage />);
