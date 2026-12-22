@@ -223,3 +223,31 @@ describe("CustomerStatementCard (B1005, option A)", () => {
     expect(screen.queryByText("in wallet")).toBeNull();
   });
 });
+
+describe("a row the Open balance does not count is not called owed (W-2649)", () => {
+  const row = (status: string, inOpenBalance: boolean | undefined, runningBalance = -50) => ({
+    ...statement,
+    transactions: [{ ...statement.transactions[0], status, inOpenBalance, runningBalance }],
+  });
+  const label = () => screen.getByText("$50.00", { selector: "td span" }).nextSibling;
+
+  it.each([
+    ["DRAFT", false, "draft, not owed yet"],
+    ["VOID", false, "void"],
+    ["WRITTEN_OFF", false, "not owed"],
+    ["DRAFT", true, "owed"],
+    ["SENT", true, "owed"],
+    ["DRAFT", undefined, "owed"],
+  ] as const)("%s, counted %s: %s", (status, counted, text) => {
+    renderCard({ statement: row(status, counted) });
+    expect(label()).toHaveTextContent(new RegExp(`^${text}$`));
+  });
+
+  it("a zero figure keeps today's word", () => {
+    renderCard({ statement: row("PAID", false, 0) });
+    expect(screen.getByText("$0.00", { selector: "td span" }).nextSibling).toHaveTextContent(
+      "owed",
+    );
+    expect(screen.queryByText("not owed")).toBeNull();
+  });
+});

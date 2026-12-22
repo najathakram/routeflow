@@ -1,5 +1,12 @@
 import { Type } from "class-transformer";
-import { IsArray, IsOptional, ValidateNested } from "class-validator";
+import {
+  IsArray,
+  IsBoolean,
+  IsISO8601,
+  IsOptional,
+  ValidateIf,
+  ValidateNested,
+} from "class-validator";
 import { ShippedLineAnswerDto } from "./update-invoice.dto";
 import { VoidInvoiceDto } from "./void-invoice.dto";
 
@@ -13,4 +20,14 @@ export class VoidSaleDto extends VoidInvoiceDto {
   @ValidateNested({ each: true })
   @Type(() => ShippedLineAnswerDto)
   shippedLines?: ShippedLineAnswerDto[];
+
+  /** W-2588: take back a paid sale: each confirmed payment becomes customer credit in the same save. */
+  @IsOptional()
+  @IsBoolean()
+  takeBack?: boolean;
+
+  /** The invoice's updatedAt as the page showed it: optional, REQUIRED with `takeBack` (409 INVOICE_STALE when stale). */
+  @ValidateIf((o) => o.takeBack === true || o.expectedUpdatedAt != null)
+  @IsISO8601()
+  expectedUpdatedAt?: string;
 }

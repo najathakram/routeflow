@@ -104,7 +104,7 @@
 - `apps/api/src/orders/delivered-stamp.ts`: `hasDeliveryEvidence(basis, lineId)`, `type HeldLine`, `type RecreatedCarry`, `stampDeliveredInFull(tx, orderId, mode)`, `stampDeliveredInFull(tx, orderId, mode, held, corrected?)`, `stampDeliveredInFull(tx, orderId, mode, carry)`, `stampDeliveredInFull(tx, orderId, mode, arg?, corrected?)`, `DELIVERED_LINES_REPLACED_MESSAGE`, `captureRecreatedCarry(tx, orderId, held)`, `heldAtBookedFloor(tx, orderId, held)`, `markLinesRecreated(tx, orderId, held)`, `stampDeliveredAfterEdit(tx, orderId, held, lineIdentity, corrected?)`, `markSaleDelivered(prisma, orderId, deliveredAt, from?)`, `clearUnevidencedDelivered(tx, orderId, routeRunStopId?)`, `unevidencedDeliveredFloor(tx, orderId, routeRunStopId?)`
 - `apps/api/src/orders/delivery-date-guard.ts`: `interface DeliveryDateGuardOptions`, `{tenantTodayDay}`, `assertDeliveryDateNotPast(prisma, raw, opts)`
 - `apps/api/src/orders/dispatch-path-where.ts`: `DISPATCH_PATH_WHERE`, `isPickupFulfilment(order)`
-- `apps/api/src/orders/draft-promotion-judgement.ts`: `type DraftPromotionJudgement`, `judgeDraftPromotion(deps, a)`, `assertJudgementHolds(judged, tx, orderId, activeItems)`
+- `apps/api/src/orders/draft-promotion-judgement.ts`: `type DraftPromotionJudgement`, `judgeDraftPromotion(deps, a)`, `assertJudgementHolds(judged, tx, orderId, activeItems, expectedRevision?)`
 - `apps/api/src/orders/driver-edit-access.ts`: `assertDriverMayEditOrder(db, orderId, user)`, `underOrderLockForDriver(prisma, orderId, user, write)`, `confirmPendingAsDriver(prisma, orderId, user, data)`
 - `apps/api/src/orders/driver-line-price.ts`: `isDriverCaller(user)`, `linesPriceAtCustomerTier(user)`, `typedLinePrice(user, sent)`
 - `apps/api/src/orders/driver-run-link.ts`: `resolveDriverRunLink(prisma, dto, user)`
@@ -114,6 +114,7 @@
 - `apps/api/src/orders/dto/create-order-limits.ts`: `CREATE_ORDER_MAX_ITEMS`
 - `apps/api/src/orders/dto/create-order.dto.ts`: `OrderItemDto`, `AppliedCreditNoteDto`, `CreateOrderDto`
 - `apps/api/src/orders/dto/create-sale.dto.ts`: `CreateSaleDto`
+- `apps/api/src/orders/dto/issue-sale.dto.ts`: `IssueSaleDto`
 - `apps/api/src/orders/dto/list-orders.dto.ts`: `ListOrdersDto`
 - `apps/api/src/orders/dto/offline-quote.dto.ts`: `OfflineQuoteLineDto`, `OfflineQuoteDto`
 - `apps/api/src/orders/dto/ready-for-pickup.dto.ts`: `ReadyForPickupDto`
@@ -134,10 +135,14 @@
 - `apps/api/src/orders/fulfil-path-resolver.ts`: `interface FulfilPathDeps`, `interface FulfilPathInput`, `interface FulfilCaller`, `fulfilCaller(user, deniedGroups)`, `activeFulfilPath(deps, input)`, `resolveFulfilPath(deps, input)`, `assertFulfilPathOffered(deps, requested, role, deniedGroups)`
 - `apps/api/src/orders/fulfil-path-restrictions.ts`: `interface FulfilPathSwitchOrder`, `assertFulfilPathAddress(order, target)`, `interface FulfilSwitch`, `judgeFulfilSwitch(self, order, toPath, user, assertSellable, ack)`
 - `apps/api/src/orders/handover-stamp.ts`: `HANDOVER_SOLD_BY_SELECT`, `seesHandOverStamp(user)`, `stampHandedOverBy(order, user)`
+- `apps/api/src/orders/invoice-draft-regulated.ts`: `assertSaleDraftNotRegulated(prisma, items)`
 - `apps/api/src/orders/invoice-first-origin.ts`: `recordInvoiceFirstDraft(tx, user, created, options?)`, `beganAsInvoiceFirstDraft(db, order, savedBy?)`, `notAnInvoiceFirstDraft()`
 - `apps/api/src/orders/invoice-first-sale-gate.ts`: `SALE_DOOR_DENIED_MESSAGE`, `assertInvoiceFirstSaleDoor(deps, user, finishingKey?)`
 - `apps/api/src/orders/invoice-first-sale.ts`: `interface FinalizeAck`, `interface FinalizeInternal`, `draftInvoiceFirstSale(orders, dto, user, internal)`, `finalizeInvoiceFirstSale(orders, user, key, ack, internal)`
 - `apps/api/src/orders/invoice-first-terms.ts`: `interface TermsOverrides`, `draftTermsOverrides(rows, issueDay)`, `interface RestampPatch`, `restampPatch(row, issueDay)`
+- `apps/api/src/orders/invoice-issue-offer.ts`: `type IssuableInvoice`, `type IssuableSale`, `readIssuableSale(db, invoice)`, `issueSaleOffered(deps, actor, invoice)`
+- `apps/api/src/orders/invoice-issue-sale.controller.ts`: `InvoiceIssueSaleController{issueSale(id, dto, user)}`
+  - routes: `POST /invoices/:id/issue-sale issueSale`
 - `apps/api/src/orders/line-author-channel.ts`: `ORDER_ITEM_AUTHOR_CHANNELS`, `type OrderItemAuthorChannel`, `authorMarkerOf(channel)`, `lineAuthorFor(principal)`, `type AuthorOrPrincipal`, `authorOf(options, principal)`, `withAuthor(rows, author)`, `channelOfAuthorMarker(marker)`, `stricterChannel(a, b)`, `channelOfRole(role)`, `orderSourceForRole(role)`, `orderSourceForChannel(channel)`, `channelOfOrderSource(source)`, `interface AuthorOrder`, `creationChannelOf(order)`, `resolvedLineAuthor(line, order)`, `loserLinesOf(losers)`, `interface AuthorRevision`, `interface LineAuthors`, `resolveLineAuthors(order, revisions, lines)`, `editedLineAuthors(prior, next, by)`, `type LineAuthorLookup`, `raisedBy(editor, before, after)`, `channelsToJudge(productIds, authors, promoter)`, `leastPrivilegedPrincipal(resolver, requesterRole)`
 - `apps/api/src/orders/line-composition.ts`: `interface PlannedComponent`, `interface PlanFixedInput`, `effectiveBoxes(l)`, `assertComponentSum(pieces, qtys)`, `planFixedComposition(input)`, `rescaleComposition(input)`, `interface ComponentProductFacts`, `snapshotUnitBarcode(p)`, `interface ComponentSnapshotRow`, `buildComponentSnapshots(input)`, `interface RecipeSnapshot`, `interface RecipeSnapshotPort`, `interface SyncContext`, `syncLineCompositions(tx, lineIds, ctx)`
 - `apps/api/src/orders/line-piece-qty.ts`: `{linePieceQty} from @routeflow/pricing`
@@ -234,7 +239,7 @@
 - `apps/api/src/orders/recipe-snapshot.adapter.ts`: `recipeSnapshotPort(tx, tenantId)`
 - `apps/api/src/orders/recompute-line-category-taxes.ts`: `recomputeLineCategoryTaxes(tx, lines, logger?, isTaxExempt)`
 - `apps/api/src/orders/reopen-credit.ts`: `reopenCreditHold(svc, order, target, user?)`
-- `apps/api/src/orders/replace-after-delivery.ts`: `{walkInSaleLocked} from ./counter-sale/walk-in-sale-lock`, `LINES_REPLACE_AFTER_DELIVERY_MESSAGE`, `assertNoReplaceAfterDelivery(postDeliveryEdit, user, dto, isDiffPayload)`, `editGuards(deps, order, user, dto, isDiffPayload)`, `lockEditedOrder(tx, orderId, tenantId)`
+- `apps/api/src/orders/replace-after-delivery.ts`: `{walkInSaleLocked} from ./counter-sale/walk-in-sale-lock`, `LINES_REPLACE_AFTER_DELIVERY_MESSAGE`, `assertNoReplaceAfterDelivery(postDeliveryEdit, user, dto, isDiffPayload)`, `editGuards(deps, order, user, dto, isDiffPayload)`, `lockEditedOrder(tx, orderId, tenantId)`, `assertStatusUnchanged(tx, orderId, read)`
 - `apps/api/src/orders/replace-all-line-build.ts`: `buildBogoCounterpart(li)`, `buildExistingLineMaps(lineItems, preEditLinesByProduct, incomingLinesByProduct)`, `interface ReplaceAllLineBuildCtx`, `buildReplaceAllLineData(ctx, item, product)`, `buildReplaceAllPairing(order, dto)`
 - `apps/api/src/orders/replace-all-pack-resolution.ts`: `assertReplaceAllPackMatchesLive(item, livePack)`
 - `apps/api/src/orders/replay-cart-normalize.ts`: `{isIdempotencyKeyViolation} from ./replay-same-cart`, `normalizeReplayItems(db, customerId, items)`, `replayCartOf(db, customerId, dto)`, `assertReplayOfCart(db, customerId, existing, dto, options?)`

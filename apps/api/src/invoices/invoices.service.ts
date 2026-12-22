@@ -3333,7 +3333,7 @@ export class InvoicesService {
           const locked = await lockInvoiceRow(tx, id, inv.orderId);
           if (!locked) throw new NotFoundException("Invoice not found");
           await assertNoCashRefundOnInvoice(tx, id, inv.orderId); // 409 on a cash refund
-          const lockedRefusal = voidRefusal(externalPaidOn(locked.payments ?? []));
+          const lockedRefusal = await voidTx.lockedVoidRefusal(tx, inv, locked); // W-2620: delivered sale
           if (lockedRefusal) throw new BadRequestException(lockedRefusal);
           // W-1504 PR-2: the wallet release (a credit applied here goes back to its note) runs INSIDE the void, after
           // its before snapshot; the row names this user and the optional reason.
