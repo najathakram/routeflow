@@ -24,7 +24,7 @@ const MASTER_LABELS: ReadonlyArray<readonly [label: string, href: string]> = [
   ["Suppliers", "/suppliers"],
   ["Invoices", "/invoices"],
   ["Estimates", "/estimates"],
-  ["Credit memos", "/credit-notes"],
+  ["Credit notes", "/credit-notes"],
   ["Payments", "/finance/payments"],
   ["Supplier bills", "/vendor-bills"],
   ["Finance Overview", "/finance/dashboard"],

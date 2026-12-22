@@ -72,6 +72,12 @@ describe("Receivable Summary footer (UX guide B7)", () => {
     expect(screen.queryByText("Written-off invoices")).not.toBeInTheDocument();
   });
 
+  it("names a credit memo row in the Type column", async () => {
+    renderWithProviders(<FinanceReportsPage />);
+    const cells = (await screen.findByText("CREDIT_NOTE-1")).closest("tr")!.querySelectorAll("td");
+    expect(cells[3].textContent).toBe("Credit memo");
+  });
+
   it("shows Written-off invoices only when one exists, and keeps it out of the open line", async () => {
     mockRows = [
       row("INVOICE", 100),

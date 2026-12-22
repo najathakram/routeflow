@@ -352,13 +352,13 @@ export default function CreditNotesKitList({
               <StatTile
                 label="Open credit"
                 value={fmt(summary?.openCredit ?? 0)}
-                hint={`${openCount} ${openCount === 1 ? "note" : "notes"} with remaining balance`}
+                hint={`${openCount} ${openCount === 1 ? "memo" : "memos"} with remaining balance`}
                 money
               />
               <StatTile
                 label="Issued, 30d"
                 value={fmt(summary?.issued30Value ?? 0)}
-                hint={`${issued30Count} ${issued30Count === 1 ? "note" : "notes"} in the last 30 days`}
+                hint={`${issued30Count} ${issued30Count === 1 ? "memo" : "memos"} in the last 30 days`}
                 money
               />
               <StatTile

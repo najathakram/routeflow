@@ -137,13 +137,13 @@ function LegacyCreditNotesPage() {
         <StatTile
           label="Open credit"
           value={fmt(stats.openCredit)}
-          hint={`${stats.openCount} ${stats.openCount === 1 ? "note" : "notes"} with remaining balance`}
+          hint={`${stats.openCount} ${stats.openCount === 1 ? "memo" : "memos"} with remaining balance`}
           money
         />
         <StatTile
           label="Issued, 30d"
           value={fmt(stats.issued30Value)}
-          hint={`${stats.issued30Count} ${stats.issued30Count === 1 ? "note" : "notes"} in the last 30 days`}
+          hint={`${stats.issued30Count} ${stats.issued30Count === 1 ? "memo" : "memos"} in the last 30 days`}
           money
         />
         <StatTile

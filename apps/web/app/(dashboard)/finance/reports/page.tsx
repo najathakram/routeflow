@@ -55,7 +55,7 @@ import {
   Download,
   Printer,
 } from "lucide-react";
-import { Badge, cn, useToast, type ToastVariant } from "@routeflow/ui/web";
+import { Badge, badgeStatusLabel, cn, useToast, type ToastVariant } from "@routeflow/ui/web";
 import { INVOICE_STATUS_VALUES, type ToCollectState } from "@routeflow/types";
 import { InvoiceStatusPill } from "@/lib/invoice-status-display";
 import {
@@ -1912,7 +1912,7 @@ function StatusBadge({ status }: { status: string }) {
   const cls = OTHER_STATUS_BADGE_CLASSES[status] ?? "bg-gray-100 text-gray-600";
   return (
     <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", cls)}>
-      {status.charAt(0) + status.slice(1).toLowerCase().replace(/_/g, " ")}
+      {badgeStatusLabel(status)}
     </span>
   );
 }
