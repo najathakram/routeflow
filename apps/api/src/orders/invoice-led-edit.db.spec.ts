@@ -547,6 +547,15 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await expectReplayMovesNothing(s, items);
   }, 90_000);
 
+  it("W-2581 guard: on the order door a quantity of 0 with came back still changes nothing", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    await edit(s, [{ id: s.lineA.id, qty: 0, correctDelivered: true }]);
+    expect(await newRows(s)).toEqual([]);
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 10, d: 10 });
+    expect(await onHand(s.pA.id)).toBe(90);
+  }, 90_000);
+
   it("REG-B1590 pin: kept to 8, then the line taken off with deliveredTo 0: one +10 row, delivered 0", async () => {
     const s = await seed({ withB: { d: 5 } });
     await edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }]);

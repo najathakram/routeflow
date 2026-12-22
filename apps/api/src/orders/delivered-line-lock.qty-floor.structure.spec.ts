@@ -23,9 +23,9 @@ describe("quantity floor call sites (SA-1149 D2-8)", () => {
 
   it("the per-line UPDATE call sits after the qty<=0 skip and before the price work", () => {
     const src = read("orders.service.ts");
-    // IF-1S PR 2: the skip lets a "kept" take-off (billOnly, qty 0) through to the floor.
+    // IF-1S PR 2: the skip lets a "kept" take-off (billOnly, qty 0) through to the floor; W-2581: `staysAtZero` says which.
     const skip = src.search(
-      /if \(qty <= 0 && item\.billOnly !== true\) continue;[^\n]*\n\s*assertQtyNotBelowDelivered\(/,
+      /if \(qty <= 0 && !unitEdit\.staysAtZero\(item, opts\?\.sale\)\) continue;[^\n]*\n\s*assertQtyNotBelowDelivered\(/,
     );
     expect(skip).toBeGreaterThan(0);
   });

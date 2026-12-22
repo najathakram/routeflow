@@ -445,6 +445,11 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
       expectedUpdatedAt: inv.updatedAt.toISOString(),
     };
   }
+  /** The Case line's own note on the sale's line and on the invoice's. */
+  const notesOf = async (s: Seeded) => [
+    (await prisma.orderItem.findUniqueOrThrow({ where: { id: s.line.id } })).notes,
+    (await prisma.invoiceItem.findFirstOrThrow({ where: { orderItemId: s.line.id } })).notes,
+  ];
   const save = (s: Seeded, body: any) =>
     tenantCtx.run(s.tenantId, () => invoicesService.update(s.invoice.id, body, s.principal));
   const preview = (s: Seeded, body: any) =>
@@ -523,6 +528,29 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     expect(bill.invoiceTotal).toBe(20);
   }, 90_000);
 
+  it("the Case line taken off, kept: no stock row, 3 Cases stay delivered, only the other line is billed", async () => {
+    const s = await seed({ plain: true });
+    const start = await onHand(s);
+    await save(s, await bodyOf(s, null, { answer: "KEPT" }));
+    expect(await rowsOf(s)).toEqual([]);
+    expect(await onHand(s)).toBe(start);
+    const bill = await billOf(s);
+    expect(bill.invoiceLines).toEqual([]);
+    expect(bill.invoiceTotal).toBe(20);
+  }, 90_000);
+
+  it("W-2581: 3 Cases cut to 2 kept, then taken off, came back: 48 pieces return, the kept Case stays out", async () => {
+    const s = await seed({ plain: true });
+    const start = await onHand(s);
+    await save(s, await bodyOf(s, { qty: 2 }, { answer: "KEPT" }));
+    await save(s, await bodyOf(s, null, { answer: "CAME_BACK" }));
+    expect(await rowsOf(s)).toEqual([{ type: "SALE", q: 48 }]); // wrong value: 72
+    expect(await onHand(s)).toBe(start + 48);
+    const bill = await billOf(s);
+    expect(bill.invoiceLines).toEqual([]);
+    expect(bill.invoiceTotal).toBe(20);
+  }, 90_000);
+
   it.each([
     ["another unit", { unitLabel: "Pack", qty: 2 }],
     ["pieces beside the unit", { qty: 2, pieces: 5 }],
@@ -566,6 +594,41 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     expect(inv.notes).toBe("Leave at the back door");
     expect(await rowsOf(s)).toEqual([]);
     expect(await billOf(s)).toEqual(billFor(CASES));
+  }, 90_000);
+
+  it.each([
+    ["named", {}],
+    ["sent without its unit name", { unitLabel: undefined, qty: CASES * PACK }],
+  ])(
+    "W-2581: the Case line %s, only its own note changed: saved with the line, no stock row, the bill stays",
+    async (_what, sent) => {
+      const s = await seed();
+      const body = await bodyOf(s, { ...sent, notes: "Top shelf" });
+      expect((await preview(s, body)).saleEdit!.byAnswer.KEPT).toMatchObject({
+        wouldRefuse: null,
+        totalAfter: CASES * CASE_PRICE,
+        stock: [],
+      });
+      await save(s, body); // before: 400 "Selling by a unit can't be set on an invoice edit yet."
+      expect(await notesOf(s)).toEqual(["Top shelf", "Top shelf"]);
+      expect(await rowsOf(s)).toEqual([]);
+      expect(await billOf(s)).toEqual(billFor(CASES));
+    },
+    90_000,
+  );
+
+  it("W-2581: a Case line's note, its reason and its new price in one save, then the note emptied beside a cut", async () => {
+    const s = await seed();
+    const change = { unitPrice: 20, overrideReason: "Damaged box", notes: "Top shelf" };
+    await save(s, await bodyOf(s, change));
+    expect(await notesOf(s)).toEqual(["Top shelf", "Top shelf"]);
+    expect(await prisma.orderItem.findUniqueOrThrow({ where: { id: s.line.id } })).toMatchObject({
+      overrideReason: "Damaged box",
+      overriddenBy: s.principal.sub,
+    });
+    await save(s, await bodyOf(s, { qty: 2 }, { answer: "KEPT" }));
+    expect(await notesOf(s)).toEqual([null, null]); // wrong value: "Top shelf" on both
+    expect((await billOf(s)).invoiceTotal).toBe(40);
   }, 90_000);
 
   it("guard: switch off, the Case line named: today's 400 on the save and the preview", async () => {
