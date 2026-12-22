@@ -128,19 +128,26 @@ describeDb("report-w2599-restated-months (db)", () => {
   }
 
   // ── money received ──────────────────────────────────────────────────────
+  type Figure = number | "withheld";
+  const likely = (businesses = 0, credits = 0, months = 0, amount: Figure = "withheld") => ({
+    businesses,
+    credits,
+    business_months: months,
+    amount,
+  });
   const money = (
     businesses: number,
     months: number,
-    amounts: [number, number, number] | "withheld",
+    amounts: [Figure, Figure] | "withheld",
+    extra: Record<string, unknown> = {},
   ) => ({
     tenant_class: "test",
     businesses: String(businesses),
     business_months: String(months),
     door_credits_without_payment_link: "0",
-    amounts:
-      amounts === "withheld"
-        ? "withheld"
-        : { added: amounts[0], taken_away: amounts[1], largest_business_month_change: amounts[2] },
+    amounts: amounts === "withheld" ? "withheld" : { added: amounts[0], taken_away: amounts[1] },
+    likely_no_link: likely(),
+    ...extra,
   });
 
   async function payment(b: Biz, at: string, extra: Record<string, unknown> = {}) {
@@ -170,7 +177,7 @@ describeDb("report-w2599-restated-months (db)", () => {
       const p = await payment(b, "2026-03-10T12:00:00Z");
       await credit(b, p.id, { balance: 0 });
     });
-    expect(row).toEqual(money(3, 3, [60, 0, 20]));
+    expect(row).toEqual(money(3, 3, [60, 0]));
   });
 
   it("a credit used later, partly or fully, still counts once, on the payment day", async () => {
@@ -179,7 +186,7 @@ describeDb("report-w2599-restated-months (db)", () => {
       const a = await credit(b, p.id, { balance: 15 });
       await use(b, a.id, 5, "2026-04-02T12:00:00Z");
     });
-    expect(row).toEqual(money(3, 6, [60, 15, 20]));
+    expect(row).toEqual(money(3, 6, [60, 15]));
   });
 
   it("months are UTC, as cash flow windows them, and settledAt wins over paidAt", async () => {
@@ -195,7 +202,7 @@ describeDb("report-w2599-restated-months (db)", () => {
       },
       { zone: "America/Chicago" },
     );
-    expect(row).toEqual(money(3, 6, [60, 60, 20]));
+    expect(row).toEqual(money(3, 6, [60, 60]));
   });
 
   it("a voided, deleted or bounced-group source payment adds nothing; a misapplied one still stands", async () => {
@@ -216,7 +223,7 @@ describeDb("report-w2599-restated-months (db)", () => {
       });
       await credit(b, p.id);
     });
-    expect(misapplied).toEqual(money(3, 3, [60, 0, 20]));
+    expect(misapplied).toEqual(money(3, 3, [60, 0]));
   });
 
   it("a reversed credit does not count", async () => {
@@ -229,11 +236,59 @@ describeDb("report-w2599-restated-months (db)", () => {
 
   it("a plain deposit and its later use are not a change; an unlinked door credit is counted apart", async () => {
     const row = await report("money_received", "deposit", async (b) => {
-      const a = await credit(b, null);
+      const receivedAt = new Date("2026-03-10T12:00:00Z");
+      const a = await credit(b, null, { receivedAt });
       await use(b, a.id, 20, "2026-04-02T12:00:00Z");
-      await credit(b, null, { reference: "RUN:r:STOP:s" });
+      await credit(b, null, { reference: "RUN:r:STOP:s", receivedAt });
     });
-    expect(row).toEqual({ ...money(0, 0, "withheld"), door_credits_without_payment_link: "3" });
+    expect(row).toEqual(money(0, 0, "withheld", { door_credits_without_payment_link: "3" }));
+  });
+
+  it("an old office overpayment saved without its link is counted apart as likely", async () => {
+    const row = await report("money_received", "likely", async (b) => {
+      const at = "2026-05-04T10:00:00.123Z";
+      const receivedAt = new Date(at);
+      await payment(b, at);
+      const a = await credit(b, null, { receivedAt });
+      await use(b, a.id, 20, "2026-06-02T12:00:00Z");
+      // none of these is one: other method, other moment, reversed, opening credit, voided payment
+      await credit(b, null, { receivedAt, method: "CHECK" });
+      await credit(b, null, { receivedAt: new Date("2026-05-04T10:00:01Z") });
+      await credit(b, null, { receivedAt, reference: "x:REVERSED" });
+      await credit(b, null, { receivedAt, legacyDocumentId: randomUUID() });
+      const later = "2026-07-01T09:00:00Z";
+      await payment(b, later, { status: "VOID" });
+      await credit(b, null, { receivedAt: new Date(later) });
+    });
+    expect(row).toEqual(money(0, 0, "withheld", { likely_no_link: likely(3, 3, 3, 60) }));
+  });
+
+  it("withholds one figure when fewer than 3 businesses make it up", async () => {
+    let i = 0;
+    const row = await report("money_received", "onedown", async (b) => {
+      const p = await payment(b, "2026-03-10T12:00:00Z");
+      const a = await credit(b, p.id);
+      if (i++ === 0) await use(b, a.id, 5, "2026-04-02T12:00:00Z");
+    });
+    expect(row).toEqual(money(3, 4, [60, "withheld"]));
+  });
+
+  it("leaves out the current month and any later one", async () => {
+    const row = await report(
+      "money_received",
+      "open",
+      async (b) => {
+        const next = new Date(Date.now() + 400 * 86400000);
+        for (const at of [new Date(), next]) {
+          const p = await payment(b, at.toISOString());
+          await credit(b, p.id);
+          await credit(b, null, { receivedAt: at });
+          await credit(b, null, { receivedAt: at, reference: "RUN:r:STOP:s" });
+        }
+      },
+      { zone: "America/Chicago" },
+    );
+    expect(row).toEqual(money(0, 0, "withheld"));
   });
 
   it("withholds the amounts when fewer than 3 businesses are affected", async () => {
@@ -409,6 +464,13 @@ describeDb("report-w2599-restated-months (db)", () => {
       await returned(b, q, 4, { item: { neverBilledQty: 1 } }); // 3 billed pieces: 9
     });
     expect(capped).toEqual(cost(3, 3, 45));
+    const twice = await report("returned_cost", "twice", async (b) => {
+      const p = await product(b, 3);
+      await sold(b, p, { qty: 10 });
+      await returned(b, p, 6);
+      await returned(b, p, 6); // two returns of one line never exceed it: 30, not 36
+    });
+    expect(twice).toEqual(cost(3, 3, 90));
   });
 
   it("a line with no stored cost, or no billed sale line, is counted apart", async () => {
@@ -438,13 +500,28 @@ describeDb("report-w2599-restated-months (db)", () => {
     expect(row).toEqual(cost(3, 3, 18));
   });
 
+  it("leaves out a memo of the current month or later", async () => {
+    const row = await report("returned_cost", "openmemo", async (b) => {
+      const p = await product(b, 3);
+      await sold(b, p, { qty: 10 });
+      await returned(b, p, 1, { memo: { createdAt: new Date() } });
+      await returned(b, p, 1, { memo: { createdAt: new Date(Date.now() + 400 * 86400000) } });
+    });
+    expect(row).toEqual(cost(0, 0, "withheld"));
+  });
+
   // ── the script itself ───────────────────────────────────────────────────
   it("runs read only, prints totals only, and prints the same thing twice", async () => {
     const first = script();
     expect(first.status).toBe(0);
     expect(first.stderr).toContain("(READ ONLY)");
-    const out = JSON.parse(first.stdout) as Record<Name, Row[]>;
-    expect(Object.keys(out)).toEqual(["money_received", "returned_cost"]);
+    const out = JSON.parse(first.stdout) as Record<Name, Row[]> & { notes: { note: string }[] };
+    expect(Object.keys(out)).toEqual(["money_received", "returned_cost", "notes"]);
+    expect(out.notes.map((n) => n.note)).toEqual([
+      "Net changes per business per month, finished months only. If fewer than 3 businesses are affected, the amounts are not shown.",
+      "Some older overpayments have no link to their payment. They are counted apart and can't be corrected, so the money received change is a minimum.",
+      "Returned cost is an estimate, placed in the month of the credit memo, for goods that went back on the shelf on a credit memo. It reads low for full-box returns before 22 September.",
+    ]);
     expect(out.money_received.map((r) => r.tenant_class)).toEqual(["other", "test"]);
     expect(first.stdout).not.toMatch(/qa-w2599|INV-|CN-|acme/);
     for (const id of tenantIds) expect(first.stdout).not.toContain(id);
