@@ -1,5 +1,5 @@
 import * as React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { ProductCombobox, type ProductComboboxValue } from "./ProductCombobox";
 
 /**
@@ -8,16 +8,21 @@ import { ProductCombobox, type ProductComboboxValue } from "./ProductCombobox";
  * (options live only inside the listbox), and an open popup takes the dialog's first Escape.
  */
 
+let mockProducts: unknown[] | null = null;
+let mockScan: (code: string) => Promise<void>;
 const PRODUCTS = [
   { id: "p1", name: "Mint Pod", sku: "MP-1", unit: "box", averageCost: "2.5" },
   { id: "p2", name: "Mango Pod", sku: "MG-1", unit: "box", averageCost: "3" },
 ];
 
 jest.mock("@/lib/api/products", () => ({
-  useProducts: () => ({ data: { data: PRODUCTS } }),
+  useProducts: () => ({ data: { data: mockProducts ?? PRODUCTS } }),
 }));
 jest.mock("@/components/BarcodeScannerButton", () => ({
-  BarcodeScannerButton: () => null,
+  BarcodeScannerButton: ({ onScan }: { onScan: typeof mockScan }) => {
+    mockScan = onScan;
+    return null;
+  },
 }));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn() } }));
 
@@ -114,5 +119,26 @@ describe("vendor-bills ProductCombobox keyboard + ARIA (W-758)", () => {
     const { input } = setup();
     fireEvent.keyDown(input, { key: "Tab" });
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+  });
+});
+
+describe("vendor-bills ProductCombobox scan (W-2561)", () => {
+  afterEach(() => {
+    mockProducts = null;
+  });
+
+  it("an unknown code never picks the one similar product: it is offered in the list", async () => {
+    mockProducts = [PRODUCTS[0]];
+    const { input, onChange } = setup();
+    await act(() => mockScan("MP"));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(input).toHaveValue("MP");
+    expect(screen.getByRole("option", { name: /Mint Pod/ })).toBeInTheDocument();
+  });
+
+  it("an exact SKU still picks its product", async () => {
+    const { onChange } = setup();
+    await act(() => mockScan("MG-1"));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ productId: "p2" }));
   });
 });

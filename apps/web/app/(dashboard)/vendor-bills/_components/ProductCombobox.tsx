@@ -63,6 +63,10 @@ export function ProductCombobox({
   escapeCloseRef?: React.MutableRefObject<(() => boolean) | null>;
 }) {
   const [search, setSearch] = React.useState(value.description);
+  // A scan or the create window fills the line from outside: show that product here too.
+  React.useEffect(() => {
+    if (value.productId) setSearch(value.description);
+  }, [value.productId]); // eslint-disable-line react-hooks/exhaustive-deps
   const [open, setOpen] = React.useState(false);
   const barcodeInputRef = React.useRef<HTMLInputElement>(null);
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -138,12 +142,7 @@ export function ProductCombobox({
       handleSelect(skuMatch);
       return;
     }
-    // 3. Fall back to first search result
-    if (products.length === 1) {
-      handleSelect(products[0]);
-      return;
-    }
-    // 4. Open dropdown with code pre-filled
+    // 3. No exact match: show the near ones to choose from, never pick one (W-2561)
     setSearch(code);
     setOpen(true);
   };
