@@ -1948,7 +1948,7 @@ describe("CustomersService", () => {
       expect(paymentAggArgs.where.invoice).toEqual({ customerId: "cust-1" });
       expect(paymentAggArgs.take).toBeUndefined();
       // REG-B421: lifetimeReceived excludes CREDIT_NOTE (never cash) but keeps
-      // ADVANCE (the only place that already-real cash is ever recorded).
+      // ADVANCE (money-received.ts drops only the uses of linked credit, W-2567).
       expect(paymentAggArgs.where.method).toEqual(RECEIVED_METHOD_FILTER);
     });
 
@@ -2293,7 +2293,7 @@ describe("CustomersService", () => {
       expect(paymentAggArgs.where.invoice).toEqual({ customerId: MOCK_CUSTOMER.id });
       expect(paymentAggArgs.take).toBeUndefined();
       // REG-B421: lifetimeReceived excludes CREDIT_NOTE (never cash) but keeps
-      // ADVANCE (the only place that already-real cash is ever recorded).
+      // ADVANCE (money-received.ts drops only the uses of linked credit, W-2567).
       expect(paymentAggArgs.where.method).toEqual(RECEIVED_METHOD_FILTER);
     });
 

@@ -1,5 +1,6 @@
 /**
- * SA-1552 R1, real Postgres: a credit memo paid out is cash out; an advance payout stays out while B441 stands. Rows are
+ * SA-1552 R1, real Postgres: a credit memo paid out is cash out; a plain deposit's payout stays out while B441 stands (a
+ * linked credit's payout is out, W-2567: invoices/money-received.db.spec.ts). Rows are
  * seeded directly. One throwaway `qa-*` tenant; run by `npm run local:test:db`.
  */
 jest.mock("../invoices/invoice-pdf.service", () => ({ InvoicePdfService: jest.fn() }));
@@ -55,7 +56,7 @@ describeDb("SA-1552 R1: cash flow counts credit-memo payouts out", () => {
     r.netCashFlow,
   ];
 
-  it("an ADVANCE payout leaves totalIn, totalOut and netCashFlow unchanged while B441 stands", async () => {
+  it("a plain deposit's payout leaves totalIn, totalOut and netCashFlow unchanged while B441 stands", async () => {
     await w.payout({ sourceKind: "ADVANCE", tender: "CASH", amount: 40 });
     expect(figures(await flow("2026-10-08", "2026-10-08"))).toEqual([0, 0, 0]);
   });
