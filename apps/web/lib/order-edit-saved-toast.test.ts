@@ -117,6 +117,42 @@ describe("orderEditSavedToast (W-1763 restated invoices)", () => {
     expect(push).toHaveBeenCalledWith("/invoices/inv-3?saved=issued");
   });
 
+  it("W-2591: says where the money went, in one short sentence each", () => {
+    const say = (rows: any[]) =>
+      (orderEditSavedToast("Order updated", { invoicesRestated: rows }, { push }) as any)
+        .description;
+    const paid = { ...one, totalBefore: 100, totalAfter: 30 };
+    expect(say([{ ...paid, creditCreated: 70 }])).toBe(
+      "INV-3 changed from $100.00 to $30.00. $70.00 is now customer credit.",
+    );
+    expect(say([{ ...paid, creditReturned: 50, creditCreated: 20 }])).toBe(
+      "INV-3 changed from $100.00 to $30.00. $50.00 of applied credit went back to the customer. $20.00 is now customer credit.",
+    );
+    expect(say([{ ...one, totalBefore: 60, totalAfter: 100, creditUsed: 40 }])).toBe(
+      "INV-3 changed from $60.00 to $100.00. $40.00 of this invoice's credit was used.",
+    );
+    expect(say([{ ...one, totalBefore: 30, totalAfter: 70, creditUsed: 20, memoUsed: 20 }])).toBe(
+      "INV-3 changed from $30.00 to $70.00. $20.00 of this invoice's credit was used. $20.00 of a credit memo was used.",
+    );
+    // several invoices: the sums
+    expect(
+      say([
+        { ...paid, creditCreated: 0.1 },
+        { ...paid, invoiceId: "inv-4", creditCreated: 0.2 },
+      ]),
+    ).toBe("2 sent invoices changed. $0.30 is now customer credit.");
+  });
+
+  it("W-2591: an overpaid invoice whose total stayed still says its extra became credit, not 'from $41.50 to $41.50'", () => {
+    const same = { ...one, totalAfter: 41.5, creditCreated: 10 };
+    const t = orderEditSavedToast("Order updated", { invoicesRestated: [same] }, { push }) as any;
+    expect(t).toEqual({
+      title: "Order updated",
+      description: "$10.00 is now customer credit.",
+      variant: "success",
+    });
+  });
+
   it("invoiceOutOfStep still wins over restated", () => {
     const t = orderEditSavedToast(
       "Order updated",

@@ -246,6 +246,15 @@ export type ShippedLineAnswerValue = (typeof SHIPPED_LINE_ANSWER_VALUES)[number]
 export interface VoidSaleRequest {
   reason?: string;
   shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
+  /** W-2588: each confirmed payment becomes customer credit in the same save. */
+  takeBack?: boolean;
+  /** The invoice's updatedAt as shown; required with `takeBack`. */
+  expectedUpdatedAt?: string;
+}
+
+/** W-2588: the void-sale answer is the invoice plus, with `takeBack`, the customer credit the save made. */
+export interface VoidSaleTakeBackResult {
+  takeBackCredit?: number;
 }
 
 /** One shipped line an invoice-led sale edit cuts or removes: a list, so a partial "some came back" is a later field. */
@@ -284,8 +293,12 @@ export interface SaleEditAnswerPreview {
   balanceAfter: number | null;
   /** The sale's stock rows this answer writes, in pieces (+ back on the shelf, - out). */
   stock: Array<{ productId: string; pieces: number }>;
-  /** W-1900: the excess of a paid row the save would keep as customer credit; absent when none. */
+  /** W-1900: the excess of the payments the save would keep as customer credit; absent when none. */
   creditCreated?: number;
+  /** W-2591: applied credit the save gives back, own credit a raise uses, and what a picked memo pays of what is due; absent when none. */
+  creditReturned?: number;
+  creditUsed?: number;
+  memoUsed?: number;
   /** W-2592: the save puts the confirmed order back to Pending, to be confirmed again; absent when it doesn't. */
   orderBackToPending?: boolean;
 }

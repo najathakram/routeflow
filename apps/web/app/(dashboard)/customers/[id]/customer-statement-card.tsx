@@ -182,7 +182,14 @@ export function CustomerStatementCard({
                       ? { label: "Credit memo", cls: "bg-green-100 text-green-700" }
                       : { label: "Advance", cls: "bg-purple-100 text-purple-700" };
                   const remainingLabel = isInvoice
-                    ? "owed"
+                    ? // W-2649: a figure the Open balance leaves out is not owed
+                      tx.inOpenBalance === false && tx.runningBalance !== 0
+                      ? tx.status === "DRAFT"
+                        ? "draft, not owed yet"
+                        : tx.status === "VOID"
+                          ? "void"
+                          : "not owed"
+                      : "owed"
                     : tx.type === "CREDIT_NOTE"
                       ? "unused"
                       : "credit";

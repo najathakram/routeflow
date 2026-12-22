@@ -98,6 +98,7 @@ export function IssuedEditReview({
   initialReason = "",
   onReason,
   orderNumber,
+  hideBalance,
 }: {
   preview: InvoiceEditPreview;
   /** W-2582: the body the preview was asked with, sent again with the lines' answers. */
@@ -132,6 +133,8 @@ export function IssuedEditReview({
   onReason?: (reason: string) => void;
   /** W-2593: set only for an undelivered order's draft: saving changes the order too. */
   orderNumber?: string;
+  /** W-2593: the dry run can't count a picked credit memo, so no balance is promised. */
+  hideBalance?: boolean;
 }) {
   const mirror = orderNumber !== undefined;
   const [reason, setReason] = useState(initialReason);
@@ -188,7 +191,6 @@ export function IssuedEditReview({
   const about = {
     paid: serverPreview.paid,
     walkIn: creditMemo?.customer.isWalkIn,
-    nonCash: creditMemo?.nonCashPaid,
     creditedBefore: serverPreview.creditedBefore,
   };
   const saleRefusal = chosen?.wouldRefuse
@@ -216,6 +218,7 @@ export function IssuedEditReview({
     (!!recheck || serverPreview.creditedBefore > 0) &&
     [planRefusal, saleRefusal].some((r) => r?.door === "memo");
   const credit = canSave ? chosen?.creditCreated : undefined;
+  const returned = canSave ? chosen?.creditReturned : undefined; // W-2591
   const goesOut = !!chosen?.stock.some((r) => r.pieces < 0);
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
@@ -397,6 +400,12 @@ export function IssuedEditReview({
           </Link>
         </div>
       )}
+      {returned ? (
+        <p className="text-sm font-medium text-navy" data-testid="credit-returned">
+          {fmt(returned)} of applied credit goes back to{" "}
+          {creditMemo?.customer.businessName ?? "the customer"}
+        </p>
+      ) : null}
       {credit ? (
         <div className="flex flex-col items-start text-sm text-navy" data-testid="credit-created">
           <p className="font-medium">
@@ -433,8 +442,12 @@ export function IssuedEditReview({
           )}
           <dt>Paid</dt>
           <dd>{fmt(preview.paid)}</dd>
-          <dt>New balance</dt>
-          <dd>{fmt(preview.balanceAfter)}</dd>
+          {!hideBalance && (
+            <>
+              <dt>New balance</dt>
+              <dd>{fmt(preview.balanceAfter)}</dd>
+            </>
+          )}
           <dt>Status</dt>
           <dd>
             {STATUS[(preview.statusAfter ?? preview.statusBefore) as InvoiceStatus] ??

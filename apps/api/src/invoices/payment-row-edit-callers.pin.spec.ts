@@ -32,7 +32,7 @@ export const ROW_EDIT_CALLERS: readonly {
     door: "lowerPaymentAmountInTx",
     calls: 1,
     klass:
-      "the order cut: one PAID row lowered, its excess kept as one sourced advance, same transaction",
+      "the order cut: each PAID row the cut needs is lowered, what it gave up kept as its own sourced advance, same transaction",
   },
 ];
 

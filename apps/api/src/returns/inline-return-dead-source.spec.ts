@@ -6,7 +6,7 @@ import { assertInlineSourcesOpen } from "./inline-return-refund";
 
 /**
  * SA-1091 piece 3: the dead-source refusal. The helper on a fake client (the real-Postgres rows DS-1..DS-3 are in
- * inline-return-dead-source-sa1091.db.spec.ts), and a pin that both mints reach it before they write anything.
+ * inline-return-dead-source-sa1091.db.spec.ts), and a pin that every credit door reaches it before they write anything.
  */
 type Row = Record<string, unknown>;
 
@@ -101,7 +101,7 @@ describe("SA-1091 assertInlineSourcesOpen", () => {
   });
 });
 
-describe("SA-1091 piece 3: both mints refuse a dead source before they write", () => {
+describe("SA-1091 piece 3: every credit door refuses a dead source before they write", () => {
   const src = readFileSync(join(__dirname, "inline-returns.service.ts"), "utf8");
   const bodyOf = (decl: string, until: string) => {
     const start = src.indexOf(decl);
@@ -122,6 +122,17 @@ describe("SA-1091 piece 3: both mints refuse a dead source before they write", (
     const body = bodyOf("private async issueCredit(returnId: string)", "N-5/Q-C: approves");
     const ask = body.indexOf("assertInlineSourcesOpen(");
     expect(ask).toBeGreaterThan(body.indexOf("await lockOrderRow("));
+    expect(ask).toBeLessThan(body.indexOf("await this.issueCreditInTx("));
+  });
+
+  it("store credit instead of a pending refund asks after the order locks and before the claim and the mint", () => {
+    const body = bodyOf(
+      "async storeCreditInstead(id: string",
+      "private async isStoreCreditReplay(",
+    );
+    const ask = body.indexOf("assertInlineSourcesOpen(");
+    expect(ask).toBeGreaterThan(body.indexOf("await lockRefundOrders("));
+    expect(ask).toBeLessThan(body.indexOf("tx.return.updateMany("));
     expect(ask).toBeLessThan(body.indexOf("await this.issueCreditInTx("));
   });
 });
