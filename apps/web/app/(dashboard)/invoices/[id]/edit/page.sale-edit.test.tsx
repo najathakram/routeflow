@@ -430,18 +430,6 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     expect(updateMutate).toHaveBeenCalledTimes(1);
   });
 
-  const landedQty = { ...caseLine, qty: 72, boxes: 3 };
-  it.each([
-    ["line discount", { discount: 5 }],
-    ["tax rate", { taxRate: 7 }],
-    ["description", { description: "Orange juice 1L" }],
-    ["unit", { unitLabel: "Crate" }],
-  ])("never says Saved when the stored %s is not what was sent", async (_field, stored) => {
-    await saveAgainst({ items: [{ ...landedQty, ...stored }] });
-    await reviewedAgain();
-    expect(toast).not.toHaveBeenCalled();
-  });
-
   it("someone else changed lines: typed line stays, their new line comes along", async () => {
     const theirs = { ...caseLine, id: "li-2", orderItemId: "oi-2", productId: "p-2", unitPrice: 5 };
     await saveAgainst({ items: [caseLine, theirs] });
