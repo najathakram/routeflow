@@ -25,21 +25,21 @@ const and = (filter: Filter, ...more: Filter[]): Filter => ({
 
 /** `db` is `prisma.forTenant()`. One read when the business (or customer) has no linked credit. */
 export async function loadMoneyReceived(db: any, customerId?: string) {
-  const rows: Array<{ amount: unknown; sourcePaymentId: string | null }> =
+  const rows: Array<{ amount: unknown; balance: unknown; sourcePaymentId: string | null }> =
     await db.advancePayment.findMany({
       where: {
         sourcePaymentId: { not: null },
         ...NOT_REVERSED_ADVANCE_WHERE,
         ...(customerId ? { customerId } : {}),
       },
-      select: { amount: true, sourcePaymentId: true },
+      select: { amount: true, balance: true, sourcePaymentId: true },
     });
   const linked = rows.filter((r) => r.sourcePaymentId);
   const { spendable } = await loadAdvanceSpendability(db, linked); // the credit stands as its payment does
   /** Standing credit at its first amount, by source payment id. */
   const credits = new Map<string, number>();
   for (const row of linked) {
-    if (!spendable({ balance: 0, sourcePaymentId: row.sourcePaymentId })) continue;
+    if (!spendable(row)) continue;
     const id = row.sourcePaymentId!;
     credits.set(id, roundMoney((credits.get(id) ?? 0) + Number(row.amount)));
   }
