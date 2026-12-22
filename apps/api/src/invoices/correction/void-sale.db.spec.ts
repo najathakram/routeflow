@@ -23,13 +23,16 @@ import { describeDb } from "../../common/testing/db-spec";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 import { IdempotencyService } from "../../common/idempotency.service";
-import { InvoiceSaleVoider } from "./void-sale";
+import { InvoiceSaleVoider, voidSaleAccepts } from "./void-sale";
 import { Test } from "@nestjs/testing";
 import { PrismaService } from "../../prisma/prisma.service";
 import { CreditNotesService } from "../../credit-notes/credit-notes.service";
 import { ReturnsService } from "../../returns/returns.service";
 import { ReturnUndoService } from "../../returns/return-undo";
 import { InlineReturnsService } from "../../returns/inline-returns.service";
+import { InlineReturnsQuoteService } from "../../returns/inline-returns-quote.service";
+import { SystemConfigService } from "../../system-config/system-config.service";
+import { EncryptionService } from "../../common/encryption.service";
 import { RegulatedLedgerService } from "../../regulated/regulated-ledger.service";
 import { CommissionEngineService } from "../../sales-agents/commission-engine.service";
 import { AuditService } from "../../audit/audit.service";
@@ -810,6 +813,10 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
         numbering: mod.get(NumberingService),
         addonService: { hasAddon: async () => true },
         idempotency: new IdempotencyService(),
+        quoteService: new InlineReturnsQuoteService(
+          h.prisma,
+          new SystemConfigService(h.prisma, new EncryptionService({ get: () => undefined } as any)),
+        ),
       },
     );
     rs = { returns: mod.get(ReturnsService), undo: mod.get(ReturnUndoService), inline };
@@ -934,6 +941,224 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     });
     expect(await row()).toEqual(before);
   }, 120_000);
+
+  /**
+   * The hole the Mac's walk found: a return recorded on THIS sale whose item was priced from the customer's OTHER sale of
+   * the same product (the quote takes the newest invoice by issue day). `other`: the returned product is not sold here.
+   */
+  async function returnRecordedHere(
+    paid: number | undefined,
+    state: "REFUNDED_CASH" | "MEMO" | "PENDING" | "NONE", // NONE: the older sale only
+    other = false,
+  ) {
+    const s = await seed({ priceA: 10, ...(paid ? { paid } : {}) });
+    const tenantId = s.tenantId;
+    const product = other
+      ? await h.prisma.product.create({
+          data: {
+            tenantId,
+            name: `Other ${randomUUID().slice(0, 8)}`,
+            unit: "each",
+            pricePerUnit: 10,
+          } as any,
+        })
+      : s.pA;
+    const older = await h.prisma.order.create({
+      data: {
+        tenantId,
+        customerId: s.customerId,
+        orderNumber: `ORD-W2588-${randomUUID().slice(0, 8)}`,
+        status: "DELIVERED",
+        subtotal: 100,
+        total: 100,
+      } as any,
+    });
+    const invoice = await h.prisma.invoice.create({
+      data: {
+        tenantId,
+        customerId: s.customerId,
+        orderId: older.id,
+        invoiceNumber: `INV-W2588-${randomUUID().slice(0, 8)}`,
+        status: "PAID",
+        subtotal: 100,
+        total: 100,
+      },
+    });
+    const line = await h.prisma.invoiceItem.create({
+      data: {
+        tenantId,
+        invoiceId: invoice.id,
+        productId: product.id,
+        description: "older",
+        qty: 10,
+        unitPrice: 10,
+        subtotal: 100,
+      } as any,
+    });
+    if (state === "NONE") return { s, id: "", older };
+    const memo =
+      state === "MEMO"
+        ? await h.prisma.creditNote.create({
+            data: {
+              tenantId,
+              customerId: s.customerId,
+              creditNoteNumber: `CM-W2588-${randomUUID().slice(0, 8)}`,
+              amount: 20,
+              status: "ISSUED",
+            } as any,
+          })
+        : null;
+    const { id } = await h.prisma.return.create({
+      data: {
+        tenantId,
+        orderId: s.order.id,
+        customerId: s.customerId,
+        reason: "DAMAGED",
+        kind: "INLINE",
+        status: state === "MEMO" ? "PROCESSED" : state === "PENDING" ? "RECEIVED" : "REFUNDED",
+        ...(memo ? { creditNoteId: memo.id } : { refundMethod: "EXTERNAL_REFUND" }),
+        ...(state === "REFUNDED_CASH" ? { refundedAt: new Date(), refundTender: "CASH" } : {}),
+        creditSubtotal: 20,
+        items: {
+          create: [
+            {
+              tenantId,
+              productId: product.id,
+              qty: 2,
+              sourceOrderId: older.id,
+              sourceInvoiceItemId: line.id,
+            },
+          ],
+        },
+      } as any,
+    });
+    return { s, id, older };
+  }
+  const refusalOf = (p: Promise<unknown>) =>
+    p.then(
+      () => "NO_REFUSAL",
+      (e: any) => e.getResponse?.()?.code ?? e.message,
+    );
+  const dryRun = (s: Seeded) =>
+    h.tenantCtx.run(s.tenantId, () =>
+      voidSaleAccepts((h.orders as any).featureConfig, s.tenantId, h.prisma.forTenant(), s.invoice),
+    );
+
+  it("W-2588 r3 (a) a cash refund recorded on this order, sourced from another sale: refused on both paths, dry run and save, Back or Kept", async () => {
+    const { s } = await returnRecordedHere(100, "REFUNDED_CASH");
+    const before = await footprint(s);
+    const got = {
+      offered: await dryRun(s),
+      back: await refusalOf(run(s, await takeBack(s))),
+      kept: await refusalOf(run(s, await takeBack(s, "KEPT"))),
+      plain: await refusalOf(
+        run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }] }),
+      ),
+    };
+    expect(got).toEqual({
+      offered: false,
+      back: "ORDER_HAS_CASH_REFUND",
+      kept: "ORDER_HAS_CASH_REFUND",
+      plain: expect.any(String),
+    });
+    expect(got.plain).not.toBe("NO_REFUSAL");
+    expect(await footprint(s)).toEqual(before);
+  }, 150_000);
+
+  it("W-2588 r3 (b) a credit memo from a return recorded on this order: the memo sentence, nothing written", async () => {
+    const { s } = await returnRecordedHere(100, "MEMO");
+    const before = await footprint(s);
+    await expect(run(s, await takeBack(s, "KEPT"))).rejects.toMatchObject({
+      response: { message: INLINE_MEMO },
+    });
+    expect(await footprint(s)).toEqual(before);
+  }, 120_000);
+
+  it("W-2588 r3 (c)(e) goods received on a return recorded on this order: came back is refused, paid and unpaid", async () => {
+    for (const paid of [100, undefined]) {
+      const { s } = await returnRecordedHere(paid, "PENDING");
+      const before = await footprint(s);
+      const dto = paid
+        ? await takeBack(s)
+        : { shippedLines: [{ orderItemId: s.lineA.id, answer: "CAME_BACK" }] };
+      await expect(run(s, dto)).rejects.toMatchObject({
+        response: {
+          message: `2 of ${s.pA.name} already came back on a return. Cancel or undo that return first, then void the sale.`,
+        },
+      });
+      expect(await footprint(s)).toEqual(before);
+    }
+  }, 180_000);
+
+  it("W-2588 r3 (f) store credit captured from this order's page, priced from an older sale: the void is refused, nothing written", async () => {
+    const { s, older } = await returnRecordedHere(100, "NONE");
+    // the older sale's invoice is the newest by issue day, so the capture prices the return from it
+    await h.prisma.invoice.updateMany({
+      where: { id: s.invoice.id },
+      data: { issueDate: new Date(Date.now() - 5 * 86_400_000) },
+    });
+    await h.prisma.orderItem.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: older.id,
+        productId: s.pA.id,
+        name: "older",
+        qty: 10,
+        deliveredQty: 10,
+        unitPrice: 10,
+        subtotal: 100,
+      } as any,
+    });
+    const { inline } = await returnsServices();
+    await h.tenantCtx.run(s.tenantId, () =>
+      inline.capture(
+        {
+          customerId: s.customerId,
+          orderId: s.order.id,
+          items: [{ productId: s.pA.id, qty: 2, boxes: 0, pieces: 2 }],
+          returnKey: `w2588-${randomUUID()}`,
+          resolution: "STORE_CREDIT",
+        } as any,
+        s.principal,
+      ),
+    );
+    const items = await h.prisma.returnItem.findMany({ where: { tenantId: s.tenantId } });
+    expect(items.map((i) => i.sourceOrderId)).toEqual([older.id]);
+    const before = await footprint(s);
+    await expect(run(s, await takeBack(s))).rejects.toMatchObject({
+      response: { message: INLINE_MEMO },
+    });
+    expect(await footprint(s)).toEqual(before);
+  }, 150_000);
+
+  it("W-2588 r3 (d) a return here of another product does not stop the void", async () => {
+    for (const state of ["REFUNDED_CASH", "MEMO"] as const) {
+      const { s } = await returnRecordedHere(100, state, true);
+      await run(s, await takeBack(s));
+      expect(await stateOf(s)).toEqual({ invoice: "VOID", order: "CANCELLED" });
+    }
+  }, 180_000);
+
+  it("W-2588 r3 a pending refund recorded here: once the take-back made the money credit, no refund and no store credit on it", async () => {
+    const { s, id } = await returnRecordedHere(100, "PENDING");
+    await run(s, await takeBack(s, "KEPT"));
+    const { inline } = await returnsServices();
+    const row = () => h.prisma.return.findUniqueOrThrow({ where: { id } });
+    const before = await row();
+    const got = {
+      store: await refusalOf(
+        h.tenantCtx.run(s.tenantId, () => inline.storeCreditInstead(id, s.principal)),
+      ),
+      cash: await refusalOf(
+        h.tenantCtx.run(s.tenantId, () =>
+          inline.refund(id, { tender: "CASH", expectedAmount: 20 } as any, s.principal),
+        ),
+      ),
+    };
+    expect(got).toEqual({ store: "RETURN_NOTHING_BILLED", cash: "RETURN_NOTHING_BILLED" });
+    expect(await row()).toEqual(before);
+    expect((await credits(s)).map((c) => c.balance)).toEqual([100]);
+  }, 150_000);
 
   const INLINE_MEMO =
     "This sale already has a credit memo for returned items. Open that credit memo and choose Undo, then void the sale.";

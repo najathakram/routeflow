@@ -16,7 +16,6 @@ import { retryStockTx } from "../../common/tx-retry";
 import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
 import * as carrierGuard from "../../orders/order-carrier-guard";
 import { assertNoWrittenOffInvoice } from "../../orders/edit-overpay-judge";
-import { assertNoCashRefundOnOrder } from "../invoice-cash-refund-guard";
 import { counterPay } from "../counter-payment-guard";
 import {
   cancelBlockedMessage,
@@ -41,6 +40,7 @@ import { isShippedLine } from "./invoice-line-to-order-edit";
 import { lockReturnCustomersOf } from "../../returns/return-customer-lock";
 import { liveInvoicesOfSale, saleHasSiblings, type SaleInvoiceLink } from "./sale-invoice-links";
 import {
+  assertNoCashRefundOfSale,
   assertNoReturnCreditMemoInTx,
   assertNotAlreadyReturnedInTx,
   takeBackPaymentsInTx,
@@ -173,7 +173,7 @@ export async function assertVoidSaleAcceptable(
   });
   const blockers = takeBack ? [] : moneyBlockers(cancelBlockers(withPayments));
   if (blockers.length > 0) throw new BadRequestException(cancelBlockedMessage(blockers));
-  await assertNoCashRefundOnOrder(reader, orderId);
+  await assertNoCashRefundOfSale(reader, orderId);
   judgeVoidSale(
     invoiceId,
     orderId,
@@ -273,7 +273,7 @@ export async function voidSale(
         await lockReturnCustomersOf(tx, [orderId]);
         if (dto.takeBack) await lockOrderAndInvoicesInTx(tx, orderId);
         else await lockOrderForCancel(tx, orderId);
-        await assertNoCashRefundOnOrder(tx, orderId);
+        await assertNoCashRefundOfSale(tx, orderId);
         await assertNoWrittenOffInvoice(tx, orderId); // B1607, under the lock, before any write
         if (key && deps.idempotency) {
           await deps.idempotency.acquireLock(deps.idempotency.hashFor(key, tenantId, SCOPE), tx);
