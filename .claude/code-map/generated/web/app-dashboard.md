@@ -42,6 +42,7 @@
 - `apps/web/app/(dashboard)/customers/[id]/_components/BounceAdvanceAction.tsx`: `AdvanceRowActions({…})`, `BounceAdvanceAction({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerInvoiceHistory.tsx`: `CustomerInvoiceHistory({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerMoneyOverview.tsx`: `CustomerMoneyOverview({…})`
+- `apps/web/app/(dashboard)/customers/[id]/_components/CustomerReturnsTab.tsx`: `CustomerReturnsTabTrigger({…})`, `CustomerReturnsTabContent(props)`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerToCollectChip.tsx`: `CustomerToCollectChip({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/FormFieldLabel.tsx`: `FormFieldLabel({…})`
 - `apps/web/app/(dashboard)/customers/[id]/credit-limit-panel.tsx`: `interface CreditLimitPanelProps`, `CreditLimitPanel({…})`
