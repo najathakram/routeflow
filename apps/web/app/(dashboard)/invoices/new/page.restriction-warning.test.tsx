@@ -4,8 +4,8 @@ import { renderWithProviders, screen, waitFor, act } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 
 /**
- * Row 510 on the New invoice page: a staff create (the "Other charge" invoice and the New sale / counter-style
- * "Create sale & invoice") the API answers with 409 RESTRICTION_WARNING opens the warning dialog, and "Sell anyway"
+ * Row 510 on the New invoice page: a staff create (the "Fee or correction" invoice and the New sale / counter-style
+ * "Issue invoice") the API answers with 409 RESTRICTION_WARNING opens the warning dialog, and "Sell anyway"
  * re-sends the SAME payload plus the per-line reasons and the hash.
  */
 jest.mock("next/navigation", () => ({ useRouter: () => ({ push: jest.fn() }) }));
@@ -101,7 +101,7 @@ const ack = {
 async function openForm(basis: RegExp) {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name: basis }));
+  await user.click(await screen.findByRole("button", { name: basis }));
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
   capturedOnScan!("012345678905");
@@ -121,7 +121,7 @@ beforeEach(() => {
 
 describe("row 510 - New invoice page", () => {
   it("an invoice create (Other charge, Save and send) warns, then re-sends the same payload plus the ack", async () => {
-    const user = await openForm(/other charge/i);
+    const user = await openForm(/fee or correction/i);
     await user.click(screen.getByRole("button", { name: /save and send/i }));
     expect(createMutate).toHaveBeenCalledTimes(1);
     const first = createMutate.mock.calls[0][0];
@@ -133,8 +133,8 @@ describe("row 510 - New invoice page", () => {
   });
 
   it("the New sale create warns, then re-sends the same sale plus the ack", async () => {
-    const user = await openForm(/new sale/i);
-    await user.click(screen.getByRole("button", { name: /create sale|save draft invoice/i }));
+    const user = await openForm(/^new invoice/i);
+    await user.click(screen.getByRole("button", { name: /issue invoice|save draft invoice/i }));
     await waitFor(() => expect(saleMutate).toHaveBeenCalledTimes(1));
     const first = saleMutate.mock.calls[0][0];
     act(() => saleMutate.mock.calls[0][1].onError(warning409));
@@ -151,8 +151,8 @@ describe("row 510 - New invoice page", () => {
   });
 
   it("Try again after a timed-out Sell anyway resends the ACKED body under the SAME key", async () => {
-    const user = await openForm(/new sale/i);
-    await user.click(screen.getByRole("button", { name: /create sale|save draft invoice/i }));
+    const user = await openForm(/^new invoice/i);
+    await user.click(screen.getByRole("button", { name: /issue invoice|save draft invoice/i }));
     await waitFor(() => expect(saleMutate).toHaveBeenCalledTimes(1));
     act(() => saleMutate.mock.calls[0][1].onError(warning409));
     await sellAnyway(user);
@@ -167,7 +167,7 @@ describe("row 510 - New invoice page", () => {
   });
 
   it("Go back sends nothing more and raises no error toast", async () => {
-    const user = await openForm(/other charge/i);
+    const user = await openForm(/fee or correction/i);
     await user.click(screen.getByRole("button", { name: /save and send/i }));
     act(() => createMutate.mock.calls[0][1].onError(warning409));
     await user.click(await screen.findByRole("button", { name: "Go back" }));

@@ -29,9 +29,19 @@ import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { orderStockReference } from "../../orders/order-stock";
+import { creditByLineOf } from "../invoice-edit-policy";
 import { readInvoiceRevisions } from "../invoice-revisions";
 import { saleHeaderOf, saveSaleHeader } from "./sale-header-edit";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
+import { Logger } from "@nestjs/common";
+import { CreditNotesService } from "../../credit-notes/credit-notes.service";
+import { EncryptionService } from "../../common/encryption.service";
+import { IdempotencyService } from "../../common/idempotency.service";
+import { NumberingService } from "../../import/numbering.service";
+import { RegulatedLedgerService } from "../../regulated/regulated-ledger.service";
+import { InlineReturnsQuoteService } from "../../returns/inline-returns-quote.service";
+import { InlineReturnsService } from "../../returns/inline-returns.service";
+import { SystemConfigService } from "../../system-config/system-config.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
@@ -50,6 +60,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     await h.prisma.regulatedSalesLedger.deleteMany(w);
     await h.prisma.auditLog.deleteMany(w);
     await h.prisma.buyerPaymentRequest.deleteMany(w);
+    await h.prisma.orderCreditNote.deleteMany({ where: { order: { tenantId } } });
     await h.prisma.creditNoteItem.deleteMany(w);
     await h.prisma.creditNote.deleteMany(w);
     await h.prisma.systemConfig.deleteMany(w);
@@ -606,6 +617,26 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     ).toBe(0);
     await expectUntouched(s);
   }, 90_000);
+  it("W-2583: a preview from before someone else's save, one line re-created and one kept, is 409 INVOICE_STALE, nothing written", async () => {
+    const s = await seed({ shipped: false, withB: true });
+    const opened = await tokenOf(s.invoice.id);
+    const items = await linesOf(s, { [s.pB.id]: { qty: 4 } });
+    await patch(s, {
+      items: await linesOf(s, { [s.pA.id]: { qty: 8 } }),
+      expectedUpdatedAt: opened,
+    });
+    const saved = await invoiceOf(s.invoice.id);
+    const kept = (productId: string) =>
+      saved.items.some((i) => i.id === items.find((o) => o.productId === productId)!.id);
+    expect([kept(s.pA.id), kept(s.pB.id)]).toEqual([false, true]); // A's line has a new id, B's keeps its own
+    const rows = await newRows(s);
+    await expect(previewOf(s, { items, expectedUpdatedAt: opened })).rejects.toEqual(
+      coded(409, "INVOICE_STALE"),
+    );
+    expect(await newRows(s)).toEqual(rows);
+    expect(await invoiceOf(s.invoice.id)).toEqual(saved);
+  }, 90_000);
+
   it("IF-1S.4 4a: switch off keeps today's order-linked answer (no saleEdit), the engine never called", async () => {
     const s = await seed({ on: false, shipped: false });
     const update = jest.spyOn(h.orders, "updateOrderItems");
@@ -1695,6 +1726,15 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
       coded(409, "ORDER_EDIT_BELOW_CREDIT", { invoiceItemId: invLineA.id, by: "lowered" }),
     );
     expect(await everyRow(s)).toEqual(before);
+    // W-2582: the preview hands the screen the same refusal, with the line's name and its memo.
+    const out = await previewOf(s, { items: await linesOf(s, { [s.pA.id]: { qty: 8 } }) });
+    const floor = {
+      by: "lowered",
+      productName: expect.any(String),
+      creditNoteId: expect.any(String),
+    };
+    expect(out.saleEdit?.byAnswer.KEPT).toMatchObject(floor);
+    expect(out.creditedBefore).toBe(10);
   }, 90_000);
 
   it("REG-B1626: an amount-only cut of the credited line is 409, 0 rows", async () => {
@@ -1889,4 +1929,348 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     expect(resync).toHaveBeenCalledTimes(1);
     await expectUntouched(s);
   }, 90_000);
+
+  // --- W-2601 (M6): a return or a credit memo on one line holds that line only -----------------------------------------
+
+  /** The Credit memo screen's own capture (goods back): a RECEIVED return citing the invoice line, and its credit. */
+  async function memoWithGoodsBack(s: Seeded, productId: string, pieces: number) {
+    const prisma = h.prisma as any;
+    const systemConfig = new SystemConfigService(
+      prisma,
+      new EncryptionService({ get: () => undefined } as any),
+    );
+    const numbering = new NumberingService(prisma);
+    const ledger = new RegulatedLedgerService(prisma);
+    const gateway = { emitCreditNoteCreated: jest.fn() };
+    const creditNotes = Object.assign(Object.create(CreditNotesService.prototype), {
+      prisma,
+      gateway,
+      ledger,
+      numbering,
+      commissionEngine: {
+        syncInvoiceCommissionSafe: async () => undefined,
+        syncOrderInvoices: async () => undefined,
+        removeInvoiceCommission: async () => undefined,
+      },
+      logger: new Logger("w2601-credit"),
+    });
+    const inline: any = Object.assign(Object.create(InlineReturnsService.prototype), {
+      prisma,
+      gateway,
+      ledger,
+      creditNotes,
+      numbering,
+      addonService: { hasAddon: async () => false },
+      quoteService: new (InlineReturnsQuoteService as any)(prisma, systemConfig, undefined, {
+        getEffectiveMode: async () => "ship",
+      }),
+      idempotency: new IdempotencyService(),
+    });
+    await h.tenantCtx.run(s.tenantId, () =>
+      inline.capture(
+        {
+          customerId: s.order.customerId,
+          orderId: s.order.id,
+          returnKey: `w2601-${randomUUID()}`,
+          resolution: "STORE_CREDIT",
+          items: [{ productId, boxes: 0, pieces, restock: true }],
+        },
+        s.principal("OPERATOR"),
+        "credit-memo",
+      ),
+    );
+    s.baseline = await h.prisma.stockMovement.count({ where: { tenantId: s.tenantId } });
+  }
+  const creditRows = async (s: Seeded) => ({
+    returns: await h.prisma.returnItem.findMany({
+      where: { tenantId: s.tenantId },
+      select: { qty: true, sourceInvoiceItemId: true, return: { select: { status: true } } },
+    }),
+    memos: await h.prisma.creditNote.findMany({
+      where: { tenantId: s.tenantId },
+      select: { amount: true, status: true },
+    }),
+  });
+  /** A return row written by hand: tied to `sourceInvoiceItemId`, or (null) to no line, as the order page's return is. */
+  const returnRow = (s: Seeded, sourceInvoiceItemId: string | null, status = "RECEIVED") =>
+    h.prisma.return.create({
+      data: {
+        tenantId: s.tenantId,
+        returnNumber: `RET-W2601-${randomUUID().slice(0, 8)}`,
+        orderId: s.order.id,
+        customerId: s.order.customerId,
+        reason: "DAMAGED",
+        status: status as any,
+        items: {
+          create: [{ tenantId: s.tenantId, productId: s.pA.id, qty: 2, sourceInvoiceItemId }],
+        },
+      } as any,
+    });
+  const invLineOf = (s: Seeded, orderItemId: string) =>
+    h.prisma.invoiceItem.findFirstOrThrow({ where: { invoiceId: s.invoice.id, orderItemId } });
+  const locked = coded(409, "LINE_ALREADY_DELIVERED");
+  const cutB4 = async (s: Seeded) =>
+    patch(s, {
+      items: await linesOf(s, { [s.pB.id]: { qty: 4 } }),
+      shippedLines: [{ orderItemId: s.lineB.id, answer: "KEPT" }],
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+
+  it("REG-W2601: 2 of 10 came back on a credit memo, A raised to 12: shelf 90, invoice bills 12, the memo stays; a second save changes nothing", async () => {
+    const s = await seed();
+    await memoWithGoodsBack(s, s.pA.id, 2);
+    expect(await onHand(s.pA.id)).toBe(92);
+    const cited = (await invLineOf(s, s.lineA.id)).id;
+    expect((await creditByLineOf(h.prisma, s.invoice.id, [cited])).creditByLine?.[cited]).toEqual({
+      qty: 2,
+      amount: 10, // 2 x $5 once: the return item's subtotal, no credit memo item beside it
+      items: 0,
+    });
+    const before = await creditRows(s);
+    expect(before.returns).toEqual([
+      expect.objectContaining({ sourceInvoiceItemId: (await invLineOf(s, s.lineA.id)).id }),
+    ]);
+    const raise = async () =>
+      patch(s, {
+        items: await linesOf(s, { [s.pA.id]: { qty: 12 } }),
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      });
+    await raise(); // saved on the base too (a locked line accepts a raise); the pins are stock and the memo
+    expect(await onHand(s.pA.id)).toBe(90);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(12);
+    expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(60);
+    // the restatement may rewrite the invoice line: the return follows it, qty and memo as they were
+    const line = (await invLineOf(s, s.lineA.id)).id;
+    expect(await creditRows(s)).toEqual({
+      memos: before.memos,
+      returns: before.returns.map((r) => ({ ...r, sourceInvoiceItemId: line })),
+    });
+    await expectParity(s);
+    const rows = await newRows(s);
+    await raise();
+    expect(await newRows(s)).toEqual(rows);
+    expect(await onHand(s.pA.id)).toBe(90);
+  }, 120_000);
+
+  it("REG-W2601: the memo is on A, B is cut 5 to 4 with came back: shelf and money right, once", async () => {
+    const s = await seed({ withB: true });
+    await memoWithGoodsBack(s, s.pA.id, 2);
+    const cutB = async () =>
+      patch(s, {
+        items: await linesOf(s, { [s.pB.id]: { qty: 4 } }),
+        shippedLines: [{ orderItemId: s.lineB.id, answer: "CAME_BACK" }],
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      });
+    await cutB();
+    expect(await onHand(s.pB.id)).toBe(96);
+    expect(await onHand(s.pA.id)).toBe(92);
+    expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(66);
+    await expectParity(s);
+    const rows = await newRows(s);
+    await patch(s, {
+      items: await linesOf(s),
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    expect(await newRows(s)).toEqual(rows);
+  }, 120_000);
+
+  it("REG-W2601: the returned line itself can't go down: 409 lowered, nothing written", async () => {
+    const s = await seed();
+    await memoWithGoodsBack(s, s.pA.id, 2);
+    await expect(cutA(s, 9)).rejects.toEqual(
+      coded(409, "ORDER_EDIT_BELOW_CREDIT", { by: "lowered" }),
+    );
+    await expectUntouched(s);
+  }, 120_000);
+
+  it("W-2601 guard: a return that names no line keeps the lock on every delivered line; cancelled, the lines open again", async () => {
+    const s = await seed({ withB: true });
+    const ret = await returnRow(s, null);
+    await expect(cutB4(s)).rejects.toEqual(locked);
+    expect(await newRows(s)).toEqual([]);
+    await h.prisma.return.update({ where: { id: ret.id }, data: { status: "CANCELLED" } });
+    await cutB4(s);
+    expect(await onHand(s.pB.id)).toBe(95); // KEPT: nothing back on the shelf
+    expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(66);
+  }, 120_000);
+
+  it("W-2601 guard: a return naming a line of a voided invoice, or one of two returns naming none, keeps the lock", async () => {
+    const s = await seed({ withB: true });
+    await returnRow(s, (await invLineOf(s, s.lineA.id)).id);
+    const dead = await h.prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.order.customerId,
+        orderId: s.order.id,
+        invoiceNumber: `INV-W2601-${randomUUID().slice(0, 8)}`,
+        status: "VOID",
+        subtotal: 10,
+        total: 10,
+        items: {
+          create: [
+            { tenantId: s.tenantId, description: "old", qty: 2, unitPrice: 5, subtotal: 10 },
+          ],
+        },
+      } as any,
+      include: { items: true },
+    });
+    await returnRow(s, (dead as any).items[0].id);
+    await expect(cutB4(s)).rejects.toEqual(locked);
+    expect(await newRows(s)).toEqual([]);
+  }, 120_000);
+  /** A credit memo of `qty`/`amount` citing the invoice line of one order line. */
+  const creditLine = async (s: Seeded, orderItemId: string, qty: number, amount: number) =>
+    h.prisma.creditNote.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.order.customerId,
+        invoiceId: s.invoice.id,
+        creditNoteNumber: `CN-W2601-${RUN}-${tenantSeq}-${randomUUID().slice(0, 4)}`,
+        amount,
+        status: "ISSUED",
+        items: {
+          create: [
+            {
+              tenantId: s.tenantId,
+              invoiceItemId: (await invLineOf(s, orderItemId)).id,
+              qty,
+              amount,
+            },
+          ],
+        },
+      } as any,
+    });
+  /** The sale's invoice lines as the screen sends them back, with `qty` changed by invoice line id. */
+  const screenOf = async (s: Seeded, qty: Record<string, number> = {}) =>
+    (await linesOf(s)).map((l) => (l.id in qty ? { ...l, qty: qty[l.id] } : l));
+
+  it("REG-W2601: a stored 10.00 where 3 x 3.33 is 9.99, sent back unchanged, is not a lowered line", async () => {
+    const s = await seed({ withB: true, shipped: false });
+    await h.prisma.orderItem.update({
+      where: { id: s.lineB.id },
+      data: { qty: 3, invoicedQty: 3, unitPrice: 3.33, subtotal: 10 },
+    });
+    await h.prisma.invoiceItem.update({
+      where: { id: (await invLineOf(s, s.lineB.id)).id },
+      data: { qty: 3, unitPrice: 3.33, subtotal: 10 },
+    });
+    await h.prisma.order.update({ where: { id: s.order.id }, data: { subtotal: 60, total: 60 } });
+    await h.prisma.invoice.update({
+      where: { id: s.invoice.id },
+      data: { subtotal: 60, total: 60 },
+    });
+    await creditLine(s, s.lineB.id, 3, 10);
+    const a = (await invLineOf(s, s.lineA.id)).id;
+    await patch(s, {
+      items: await screenOf(s, { [a]: 11 }),
+      expectedUpdatedAt: await tokenOf(s.invoice.id),
+    });
+    expect(Number((await lineOf(s.lineA.id)).qty)).toBe(11);
+    expect(Number((await lineOf(s.lineB.id)).qty)).toBe(3);
+  }, 90_000);
+
+  /** Two lines of A on one sale, 10 @ $5 each; the older one holds the 4 free units (buy 4, get 1). */
+  async function promoSale() {
+    const s = await seed({ shipped: false });
+    const prisma = h.prisma as any;
+    const second = await prisma.orderItem.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.order.id,
+        productId: s.pA.id,
+        status: "CONFIRMED",
+        qty: 10,
+        invoicedQty: 10,
+        unitPrice: 5,
+        subtotal: 50,
+        priceType: "STANDARD",
+        createdAt: new Date(Date.now() + 60_000),
+      },
+    });
+    await prisma.invoiceItem.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: s.invoice.id,
+        orderItemId: second.id,
+        productId: s.pA.id,
+        description: "A again",
+        qty: 10,
+        unitPrice: 5,
+        subtotal: 50,
+      },
+    });
+    await h.bookSale(s.tenantId, s.order.id, [{ productId: s.pA.id, qty: 10 }]);
+    // the older line holds the 4 free units 20 units earned (buy 4, get 1)
+    await prisma.orderItem.update({
+      where: { id: s.lineA.id },
+      data: { priceType: "STANDARD", promoFreeUnits: 4, subtotal: 30 },
+    });
+    await prisma.invoiceItem.update({
+      where: { id: (await invLineOf(s, s.lineA.id)).id },
+      data: { promoFreeUnits: 4, subtotal: 30 },
+    });
+    await prisma.order.update({ where: { id: s.order.id }, data: { subtotal: 80, total: 80 } });
+    await prisma.invoice.update({ where: { id: s.invoice.id }, data: { subtotal: 80, total: 80 } });
+    return { s, second };
+  }
+  /** The older line cut to 1, so a free unit has to move onto the second line. */
+  async function cutOlder(s: Seeded) {
+    const orders = h.orders as any;
+    const real = orders.promotionsService;
+    orders.promotionsService = {
+      activeForCatalog: async () => [
+        { id: "promo", type: "BUY_N_GET_M", value: 1, minQty: 4, scope: "ALL" },
+      ],
+    };
+    try {
+      const older = (await invLineOf(s, s.lineA.id)).id;
+      await patch(s, {
+        items: await screenOf(s, { [older]: 1 }),
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      });
+    } finally {
+      orders.promotionsService = real;
+    }
+  }
+
+  it("REG-W2601: a promotion's free unit moving onto a credited sibling line is not a lowered line", async () => {
+    const { s, second } = await promoSale();
+    await creditLine(s, second.id, 5, 25);
+    await cutOlder(s);
+    const after = await lineOf(second.id);
+    // the free unit did move: without it this test proves nothing
+    expect([Number(after.qty), Number(after.promoFreeUnits), Number(after.subtotal)]).toEqual([
+      10, 1, 45,
+    ]);
+  }, 90_000);
+
+  it("REG-W2601: every unit of that sibling line came back ($50): the free unit can't take it to $45", async () => {
+    const { s, second } = await promoSale();
+    const ret = await returnRow(s, (await invLineOf(s, second.id)).id);
+    await h.prisma.returnItem.updateMany({
+      where: { returnId: ret.id },
+      data: { qty: 10, subtotal: 50 },
+    });
+    await expect(cutOlder(s)).rejects.toEqual(coded(409, "ORDER_EDIT_BELOW_CREDIT"));
+    expect(Number((await lineOf(second.id)).subtotal)).toBe(50);
+  }, 90_000);
+
+  it.each([
+    ["one tied item and one untied item", 1],
+    ["no items", 0],
+  ])(
+    "W-2601 guard: a return with %s keeps the lock",
+    async (_name, tied) => {
+      const s = await seed({ withB: true });
+      const ret = await returnRow(s, (await invLineOf(s, s.lineA.id)).id);
+      if (tied)
+        await h.prisma.returnItem.create({
+          data: { tenantId: s.tenantId, returnId: ret.id, productId: s.pA.id, qty: 1 },
+        });
+      else await h.prisma.returnItem.deleteMany({ where: { returnId: ret.id } });
+      await expect(cutB4(s)).rejects.toEqual(locked);
+      expect(await newRows(s)).toEqual([]);
+    },
+    90_000,
+  );
 });

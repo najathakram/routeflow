@@ -28,7 +28,7 @@ module.exports = {
     "Part of this order was already delivered, so it can't be changed here. Contact the seller to change it.",
   // Hand copy of packages/types/api/orders.ts CREDITS_PENDING_COPY (B1205); byte-identical.
   CREDITS_PENDING_COPY:
-    "The order was saved, but the credit notes weren't applied yet. Someone in the office needs to apply them on the order.",
+    "The order was saved, but the credit memos weren't applied yet. Someone in the office needs to apply them on the order.",
   // Hand copy of packages/types/api/orders.ts BATCH_SHIP_MAX_ORDERS; pinned equal by
   // apps/api/src/orders/order-batch-ship.spec.ts (which `require`s THIS file).
   BATCH_SHIP_MAX_ORDERS: 50,
@@ -123,7 +123,11 @@ module.exports = {
     INVOICE_VOID_SALE_NOT_A_SALE: "INVOICE_VOID_SALE_NOT_A_SALE",
     INVOICE_VOID_SALE_ANSWER_MISSING: "INVOICE_VOID_SALE_ANSWER_MISSING",
     INVOICE_VOID_SALE_TAKE_BACK_REFUSED: "INVOICE_VOID_SALE_TAKE_BACK_REFUSED",
+    INVOICE_PRODUCT_LINE_NEEDS_SALE: "INVOICE_PRODUCT_LINE_NEEDS_SALE",
+    INVOICE_SWITCH_UNREADABLE: "INVOICE_SWITCH_UNREADABLE",
+    INVOICE_VOID_DELIVERED_SALE: "INVOICE_VOID_DELIVERED_SALE",
     ORDER_INVOICES_NEED_REVIEW: "ORDER_INVOICES_NEED_REVIEW",
+    ORDER_HAS_PAYMENT_CREDIT: "ORDER_HAS_PAYMENT_CREDIT",
     UPDATE_FROM_ORDER_NOT_ALLOWED: "UPDATE_FROM_ORDER_NOT_ALLOWED",
     UPDATE_FROM_ORDER_STALE: "UPDATE_FROM_ORDER_STALE",
     UPDATE_FROM_ORDER_CHOICE_MISSING: "UPDATE_FROM_ORDER_CHOICE_MISSING",
@@ -403,6 +407,7 @@ module.exports = {
     PO_SEND_IN_PROGRESS: "PO_SEND_IN_PROGRESS",
     EMAIL_SEND_FAILED: "EMAIL_SEND_FAILED",
     EMAIL_SEND_THROTTLED: "EMAIL_SEND_THROTTLED",
+    INVOICE_SENDS_AFTER_DELIVERY: "INVOICE_SENDS_AFTER_DELIVERY",
     ESTIMATE_ALREADY_SENT: "ESTIMATE_ALREADY_SENT",
     ESTIMATE_CHANGED: "ESTIMATE_CHANGED",
     ESTIMATE_CHANGED_WHILE_EMAILING: "ESTIMATE_CHANGED_WHILE_EMAILING",
@@ -418,6 +423,7 @@ module.exports = {
     FEATURE_KEY_UNKNOWN: "FEATURE_KEY_UNKNOWN",
     FEATURE_NOT_OVERRIDABLE: "FEATURE_NOT_OVERRIDABLE",
     FEATURE_MODE_REQUIRES: "FEATURE_MODE_REQUIRES",
+    FEATURE_NOT_READY: "FEATURE_NOT_READY",
     FEATURE_REQUIRES_UNMET: "FEATURE_REQUIRES_UNMET",
     END_DATE_REQUIRED: "END_DATE_REQUIRED",
     EXTRA_STILL_BILLED: "EXTRA_STILL_BILLED",
@@ -492,6 +498,8 @@ module.exports = {
     REGULATED_AUTH_REQUIRED: "REGULATED_AUTH_REQUIRED",
     WALLET_LOCK_BUSY: "WALLET_LOCK_BUSY",
     CUSTOMER_MERGE_CONTACT_RACE: "CUSTOMER_MERGE_CONTACT_RACE",
+    REGULATED_SALE_ISSUES_NOW: "REGULATED_SALE_ISSUES_NOW",
+    INVOICE_ISSUE_NOT_AVAILABLE: "INVOICE_ISSUE_NOT_AVAILABLE",
     ADVANCE_CUSTOMER_MISMATCH: "ADVANCE_CUSTOMER_MISMATCH",
     ADVANCE_NOT_AVAILABLE: "ADVANCE_NOT_AVAILABLE",
     ADVANCE_BALANCE_CHANGED: "ADVANCE_BALANCE_CHANGED",
@@ -759,6 +767,7 @@ module.exports = {
     INVOICE_TERMS_ADMIN_ONLY: "INVOICE_TERMS_ADMIN_ONLY",
     AUDIT_RANGE_TOO_WIDE: "AUDIT_RANGE_TOO_WIDE",
     SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
+    RECURRING_PERIOD_CHANGED: "RECURRING_PERIOD_CHANGED",
   },
   // SA-814e: hand copy of packages/types/api/error-codes.ts (pinned to the API's literal by the API parity spec).
   FILING_STALE_COPY:
@@ -772,7 +781,7 @@ module.exports = {
     DRAFT_MANUAL:
       "This draft's tax was saved by an older version and can't be recalculated safely. Create the draft again, or contact support.",
     ISSUED:
-      "This invoice's stored tax can't be recalculated safely. Issue a credit note or contact support.",
+      "This invoice's stored tax can't be recalculated safely. Issue a credit memo or contact support.",
   },
   CHECK_TRANSITIONS: {
     RECORDED: ["DEPOSITED", "BOUNCED"],

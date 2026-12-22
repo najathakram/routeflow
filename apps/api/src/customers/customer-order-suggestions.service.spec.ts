@@ -392,6 +392,68 @@ describe("CustomerOrderSuggestionsService", () => {
     });
   });
 
+  // W-2605: Sell again asks for ONE order by id, beside the five recent ones.
+  describe("the named order (Sell again)", () => {
+    const named = (o: Record<string, unknown> = {}) =>
+      orderRow("o9", {
+        status: "CANCELLED",
+        lineItems: [
+          orderLine("p1", { qty: D(36), boxes: 3, pieces: 0, unitsPerBox: D(12) }),
+          orderLine(null as any), // a charge typed by hand
+          orderLine("p2", { compositionMode: "MIX" }),
+        ],
+        ...o,
+      });
+
+    it("reads it scoped to this customer and business, whatever its status, struck-off lines out", async () => {
+      prisma.order.findFirst.mockResolvedValue(named());
+      prisma.product.findMany.mockResolvedValue([product("p1")]);
+      const out = await service.getSuggestions("c1", "o9");
+      const args = prisma.order.findFirst.mock.calls[0][0];
+      // No status filter: a voided sale's order is CANCELLED and is the main case.
+      expect(args.where).toEqual({ id: "o9", tenantId: "test-tenant", customerId: "c1" });
+      // A void keeps each line's quantity; every removal by hand zeroes it.
+      expect(args.select.lineItems.where).toEqual({ qty: { gt: 0 } });
+      expect(JSON.stringify(args.select)).not.toContain("unitPrice");
+      expect(out.order).toMatchObject({ id: "o9", charges: 1, mixes: 1 });
+      expect(out.order!.lines).toEqual([
+        {
+          productId: "p1",
+          qty: 36,
+          boxes: 3,
+          pieces: 0,
+          unitsPerBox: 12,
+          unitLabel: null,
+        },
+      ]);
+      expect(out.products.p1).toBeDefined();
+      expect(JSON.stringify(out)).not.toContain("99");
+    });
+
+    it("keeps a banned product's line but sends no product, so it is counted as not sold", async () => {
+      prisma.order.findFirst.mockResolvedValue(
+        named({ lineItems: [orderLine("p1"), orderLine("p3")] }),
+      );
+      prisma.product.findMany.mockResolvedValue([product("p1")]);
+      restrictions.evaluate.mockResolvedValue(blocked("p3"));
+      const out = await service.getSuggestions("c1", "o9");
+      expect(out.order!.lines.map((l) => l.productId)).toEqual(["p1", "p3"]);
+      expect(prisma.product.findMany.mock.calls[0][0].where.id).toEqual({ in: ["p1"] });
+      expect(out.products.p3).toBeUndefined();
+    });
+
+    it.each(["another customer's", "another business's"])("404s %s order", async () => {
+      prisma.order.findFirst.mockResolvedValue(null); // the scoped read finds nothing
+      await expect(service.getSuggestions("c1", "other")).rejects.toBeInstanceOf(NotFoundException);
+    });
+
+    it("never reads an order when none is named", async () => {
+      const out = await service.getSuggestions("c1");
+      expect(prisma.order.findFirst).not.toHaveBeenCalled();
+      expect(out).not.toHaveProperty("order");
+    });
+  });
+
   it("answers empty for a customer who never ordered, without a product read", async () => {
     const out = await service.getSuggestions("c1");
     expect(out).toEqual({ customerId: "c1", usuallyBuys: [], recentOrders: [], products: {} });

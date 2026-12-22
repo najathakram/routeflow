@@ -100,7 +100,7 @@ describe("row 492 — invoice action bar at phone width", () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
     await user.click(
-      screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+      await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
     );
     return screen.getByTestId("invoice-action-bar");
   }
@@ -153,7 +153,7 @@ describe("row 492 — invoice action bar at phone width", () => {
   async function foldedButNotInMore(basisName: RegExp) {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: basisName }));
+    await user.click(await screen.findByRole("button", { name: basisName }));
     const el = screen.getByTestId("invoice-action-bar");
     const hidden = within(el)
       .getAllByRole("button")
@@ -165,13 +165,13 @@ describe("row 492 — invoice action bar at phone width", () => {
   }
 
   it("Other charge: every button hidden at 390 is a More item", async () => {
-    const r = await foldedButNotInMore(/other charge/i);
+    const r = await foldedButNotInMore(/fee or correction/i);
     expect(r.hidden).toEqual(["Preview", "Download", "Save as draft", "Cancel"]);
     expect(r.missing).toEqual([]);
   });
 
   it("New sale: the only button hidden at 390 is Cancel, and it is the More item", async () => {
-    const r = await foldedButNotInMore(/new sale/i);
+    const r = await foldedButNotInMore(/^new invoice/i);
     expect(r.hidden).toEqual(["Cancel"]);
     expect(r.items).toEqual(["Cancel"]);
   });

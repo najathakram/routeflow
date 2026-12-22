@@ -40,13 +40,13 @@ describe("credit notes page switch", () => {
     render(<CreditNotesPage />);
     expect(screen.getByTestId("credit-notes-loading")).toBeInTheDocument();
     expect(screen.queryByTestId("kit-list")).toBeNull();
-    expect(screen.queryByText("Credit notes")).toBeNull();
+    expect(screen.queryByText("Credit memos")).toBeNull();
   });
 
   it("shows today's list when not enabled", () => {
     mockSwitch = { enabled: false, loading: false };
     render(<CreditNotesPage />);
     expect(screen.queryByTestId("kit-list")).toBeNull();
-    expect(screen.getByText("Credit notes")).toBeInTheDocument();
+    expect(screen.getByText("Credit memos")).toBeInTheDocument();
   });
 });

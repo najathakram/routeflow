@@ -154,6 +154,38 @@ describe("previewSaleEdit", () => {
   }
   const cut = { items: [item("r1", 8, "pA", 5, "Acme crate"), keepB] } as any;
 
+  // W-2583: after someone else's save the screen's line ids can be gone: that is stale, not a bad request.
+  const OLD = "2026-11-30T10:00:00.000Z";
+  const gone = { items: [item("r1-old", 8, "pA", 5, "Acme crate"), keepB] } as any;
+
+  it("W-2583: a missing line id on an old token is 409 INVOICE_STALE, the engine never run", async () => {
+    const update = jest.fn();
+    const { deps, inv } = setup(update);
+    await expect(
+      previewSaleEdit(deps, inv, { ...gone, expectedUpdatedAt: OLD }, {} as any),
+    ).rejects.toMatchObject({ status: 409, response: { code: "INVOICE_STALE" } });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the current token", TOKEN.toISOString()],
+    ["no token", undefined],
+  ])("W-2583: a missing line id with %s stays the 400", async (_name, expectedUpdatedAt) => {
+    const { deps, inv } = setup(jest.fn());
+    await expect(
+      previewSaleEdit(deps, inv, { ...gone, expectedUpdatedAt }, {} as any),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: "A line on this save is not on the invoice. Reload the invoice.",
+    });
+  });
+
+  it("W-2583: an old token whose line ids all exist is answered as before", async () => {
+    const { deps, inv } = setup(jest.fn().mockRejectedValue(figures([])));
+    const out = await previewSaleEdit(deps, inv, { ...cut, expectedUpdatedAt: OLD }, {} as any);
+    expect(out?.byAnswer.KEPT.figures).toMatchObject({ total: 52 });
+  });
+
   it("runs the order edit once per answer as a dry run and returns the engine's figures for both", async () => {
     const update = jest.fn().mockImplementation(async (_o, dto) => {
       const kept = dto.items[0].billOnly === true;
@@ -249,6 +281,16 @@ describe("previewSaleEdit", () => {
     expect(plain?.byAnswer.KEPT).toEqual({ figures: null, wouldRefuse: "X", retryable: false });
   });
 
+  it("W-2582: a below-credit refusal carries the line's name and its memo, no other code does", async () => {
+    const floor = { by: "lowered", productName: "Gum", creditNoteId: null };
+    const run = (code: string) => {
+      const body = { code, ...floor };
+      const { deps, inv } = setup(jest.fn().mockRejectedValue(new ConflictException(body)));
+      return previewSaleEdit(deps, inv, cut, {} as any);
+    };
+    expect((await run("ORDER_EDIT_BELOW_CREDIT"))?.byAnswer.KEPT.floor).toEqual(floor);
+    expect((await run("ORDER_EDIT_WOULD_OVERPAY"))?.byAnswer.KEPT.floor).toBeUndefined();
+  });
   it("a lock or busy error is retryable, never a refusal", async () => {
     for (const code of ["LOCK_UNAVAILABLE", "INVOICE_BUSY", "INVOICE_STALE"]) {
       const update = jest.fn().mockRejectedValue(new ConflictException({ code, message: "x" }));

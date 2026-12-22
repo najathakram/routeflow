@@ -8,7 +8,7 @@ const PRINTED: Record<string, string> = {
   CHECK: "Check",
   ACH: "Bank transfer",
   OTHER: "Other",
-  CREDIT_NOTE: "Credit note",
+  CREDIT_NOTE: "Credit memo",
   ADVANCE: "Advance",
   CREDIT_CARD: "Credit card",
   ZELLE: "Zelle",

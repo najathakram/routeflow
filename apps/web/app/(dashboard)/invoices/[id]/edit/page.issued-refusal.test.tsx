@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { act, renderWithProviders, screen } from "@/test-utils/render";
 import EditInvoicePage from "./page";
 
 /**
@@ -12,6 +12,7 @@ let mockInvoice: Record<string, unknown>;
 const updateMutate = jest.fn();
 const previewMutate = jest.fn();
 const toast = jest.fn();
+const recheckMutate = jest.fn();
 
 jest.mock("next/navigation", () => ({
   useParams: () => ({ id: "inv-1" }),
@@ -27,7 +28,16 @@ jest.mock("@/lib/api/invoices", () => ({
   useUpdateInvoice: () => ({ mutate: updateMutate, mutateAsync: jest.fn(), isPending: false }),
 }));
 jest.mock("@/lib/api/invoice-issued-edit", () => ({
-  useInvoiceEditPreview: () => ({ mutate: previewMutate, isPending: false }),
+  useInvoiceEditPreview: () => ({
+    mutate: previewMutate,
+    mutateAsync: recheckMutate,
+    isPending: false,
+  }),
+}));
+jest.mock("../../../credit-notes/_components/CreditMemoForm", () => ({
+  CreditMemoForm: ({ open, onClose }: { open: boolean; onClose: () => void }) =>
+    open ? <button onClick={onClose}>close memo</button> : null,
+  useCreditMemoModes: () => ({ products: true, amount: true }),
 }));
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: undefined }),
@@ -123,5 +133,38 @@ describe("W-1757: a refused issued save keeps the review and says why", () => {
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     await user.click(screen.getByRole("button", { name: /back to editing/i }));
     expect(screen.getByRole("button", { name: /review changes/i })).toBeInTheDocument();
+  });
+
+  it("W-2582: a failed check after the memo form says so in the review, with no save toast", async () => {
+    mockInvoice = { ...invoice(), customer: { id: "c1", businessName: "acme" } };
+    recheckMutate.mockRejectedValue({ response: { status: 500, data: {} } });
+    previewMutate.mockImplementation((_dto, o) =>
+      o.onSuccess({ ...preview(), wouldRefuse: "PAID" }),
+    );
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    await user.click(screen.getByRole("button", { name: "Give credit memo" }));
+    await user.click(screen.getByRole("button", { name: "close memo" }));
+    expect(await screen.findByText("We couldn't check this just now.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Give credit memo" })).toBeNull();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("W-2583: a check that lands after Back to editing leaves the review closed", async () => {
+    mockInvoice = { ...invoice(), customer: { id: "c1", businessName: "acme" } };
+    let answer: (v: unknown) => void = () => undefined;
+    recheckMutate.mockReturnValue(new Promise((done) => (answer = done)));
+    previewMutate.mockImplementation((_dto, o) =>
+      o.onSuccess({ ...preview(), wouldRefuse: "PAID" }),
+    );
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    await user.click(screen.getByRole("button", { name: "Give credit memo" }));
+    await user.click(screen.getByRole("button", { name: "close memo" }));
+    await user.click(screen.getByRole("button", { name: "Back to editing" }));
+    await act(async () => answer(preview()));
+    expect(screen.queryByTestId("issued-edit-review")).toBeNull();
   });
 });

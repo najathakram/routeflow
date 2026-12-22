@@ -394,7 +394,7 @@ export class OrderCorrectionsService implements OnModuleInit {
       if (!a || !sameMoney(a.paid, b.paid) || a.status !== b.status)
         return `invoice ${b.id}: its paid amount or status changed`;
     }
-    if (after.side.creditNotes !== before.side.creditNotes) return "a credit note appeared";
+    if (after.side.creditNotes !== before.side.creditNotes) return "a credit memo appeared";
     return null;
   }
 }

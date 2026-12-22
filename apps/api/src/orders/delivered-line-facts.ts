@@ -1,8 +1,10 @@
-import { Logger } from "@nestjs/common";
+import { Logger, ServiceUnavailableException } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { txConflictState } from "../common/tx-retry";
 import { evidenceOrigin, isEvidenceRow, writtenOnRoute } from "../invoices/delivered-basis-by-line";
-import { isInvoiceLed } from "../invoices/invoice-led";
+import { isInvoiceLed, readInvoiceLedStrict } from "../invoices/invoice-led";
 import { mayEditIssuedInvoice } from "../invoices/issued-edit-permission";
 import { liveReturnWhere } from "../returns/live-return-guard";
 import {
@@ -30,6 +32,7 @@ type FactsDb = {
   deliveryMutation: { findMany(args: any): Promise<any[]> };
   return: { count(args: any): Promise<number> };
   invoice: { findFirst(args: any): Promise<{ invoiceNumber: string } | null> };
+  invoiceItem: { findMany(args: any): Promise<Array<{ id: string }>> };
   order: { findUnique(args: any): Promise<any> };
 };
 
@@ -58,6 +61,8 @@ export interface DeliveredModeInput {
    * on an invoice-led sale (the one branch that reads it).
    */
   mayEditIssued: () => Promise<boolean>;
+  /** W-2574: the edit's own switch read (`readInvoiceLed`). Absent = a page read, which keeps the cached answer. */
+  readLed?: () => Promise<boolean>;
 }
 
 const USER_ROLES: readonly string[] = Object.values(UserRole);
@@ -100,14 +105,39 @@ const factsByModes = new WeakMap<DeliveredModes, DeliveredLineFacts>();
 export const factsOfModes = (modes: DeliveredModes | undefined): DeliveredLineFacts | undefined =>
   modes ? factsByModes.get(modes) : undefined;
 
+const ledLog = new Logger("InvoiceLedRead");
+
 /**
- * IF-1S PR 2: the switch read for an edit whose order holds no live delivered line (no facts were loaded): the engine's
- * delivered-0 refusal and its always-restate. The same helper the facts read, so this file stays its one caller.
+ * W-2574: the switch read a WRITE decides by. The cached read answers "off" when it fails, so its "off" is confirmed from
+ * the database; a read that fails refuses the save instead of leaving the invoice behind the order.
  */
-export const readInvoiceLed = (
-  deps: DeliveredModeInput["deps"],
+export async function readInvoiceLed(
+  deps: Pick<DeliveredModeInput["deps"], "featureConfig">,
+  prisma: Parameters<typeof readInvoiceLedStrict>[0],
   tenantId: string | null | undefined,
-) => isInvoiceLed(deps.featureConfig, tenantId);
+): Promise<boolean> {
+  if (!deps.featureConfig || !tenantId) return false;
+  if (await isInvoiceLed(deps.featureConfig, tenantId)) return true;
+  return confirmInvoiceLed(prisma, tenantId);
+}
+
+/** The database's answer alone; a failed read is 503 "try again" (W-2620: the plain void's own read). */
+export async function confirmInvoiceLed(
+  prisma: Parameters<typeof readInvoiceLedStrict>[0],
+  tenantId: string,
+): Promise<boolean> {
+  try {
+    return await readInvoiceLedStrict(prisma, tenantId);
+  } catch (err) {
+    // A Serializable write conflict is the caller's retry, not an unreadable switch.
+    if (txConflictState(err)) throw err;
+    ledLog.error(`invoice switch unreadable, save refused: ${String(err)}`);
+    throw new ServiceUnavailableException({
+      code: API_ERROR_CODES.INVOICE_SWITCH_UNREADABLE,
+      message: "Nothing was saved. Please try again in a moment.",
+    });
+  }
+}
 
 export async function loadDeliveredLineFacts(
   i: DeliveredModeInput,
@@ -143,7 +173,9 @@ export async function loadDeliveredLineFacts(
   });
   if (out) out.evidence = { rows };
   const stopStatus = head?.routeRunStopId ? (head.routeRunStop?.status ?? "PENDING") : null;
-  const invoiceLed = await isInvoiceLed(i.deps.featureConfig, i.tenantId); // IF-1S, off by default
+  const invoiceLed = await (i.readLed
+    ? i.readLed()
+    : isInvoiceLed(i.deps.featureConfig, i.tenantId)); // IF-1S, off by default
   const writtenOff = await i.db.invoice.findFirst({
     where: { orderId: i.order.id, status: InvoiceStatus.WRITTEN_OFF },
     select: { invoiceNumber: true },
@@ -159,7 +191,7 @@ export async function loadDeliveredLineFacts(
     orderRouteRows: rows.some((m) => writtenOnRoute(m)), // SA-1546 (be): any stop or driver row, evidence or not
     routeLineIds,
     officeLineIds,
-    liveReturn: (await i.db.return.count({ where: liveReturnWhere([i.order.id]) })) > 0,
+    liveReturn: await holdingReturn(i.db, i.order.id, invoiceLed),
     partlyInvoiced: shouldSkipInPlaceResync(i.projected ?? i.held),
     writtenOffInvoiceNumber: writtenOff?.invoiceNumber ?? null,
     shipmentBilled: (await carrierGuard.carrierEditGuard(i.deps, i.order)).withCarrier,
@@ -167,6 +199,28 @@ export async function loadDeliveredLineFacts(
     mayCorrectIssued: invoiceLed && (await i.mayEditIssued()), // IF-2c: the issued-invoice edit policy's one answer
     restockAdminOnly: false, // IF-1S box 1: the admin-only limit's settings row lands in a later slice
   };
+}
+
+/**
+ * The return that locks every delivered line: any live one (SA-1101 A-6). W-2601: on an invoice-led sale, only one that
+ * can't be tied to a line, i.e. with no items or an item naming no line of this sale's live invoices; a tied return
+ * holds its own line, through the credit floor (`creditRefusalOf`, which counts returns by that line).
+ */
+async function holdingReturn(db: FactsDb, orderId: string, invoiceLed: boolean): Promise<boolean> {
+  const live = liveReturnWhere([orderId]);
+  if (!invoiceLed) return (await db.return.count({ where: live })) > 0;
+  const lines = await db.invoiceItem.findMany({
+    where: { invoice: { orderId, status: { not: InvoiceStatus.VOID } } },
+    select: { id: true },
+  });
+  const untied = {
+    OR: [
+      { sourceInvoiceItemId: null }, // SQL `NOT IN` never matches a null
+      { sourceInvoiceItemId: { notIn: lines.map((l) => l.id) } },
+    ],
+  };
+  const where = { AND: [live, { OR: [{ items: { none: {} } }, { items: { some: untied } }] }] };
+  return (await db.return.count({ where })) > 0;
 }
 
 /** Every delivered line of the order (struck-off ones included, they keep the legacy rules) -> its decision. */

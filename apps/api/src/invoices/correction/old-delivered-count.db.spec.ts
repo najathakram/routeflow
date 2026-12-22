@@ -466,7 +466,7 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
     });
   }, 90_000);
 
-  // --- goods go back only up to what the stock rows took ------------------------------------------------------------------
+  // --- goods no stock row accounts for: what the line booked goes back ------------------------------------------------------------------
 
   it("a sale loaded by a script that never took stock (no app path makes one): came back is priced, saved and voided at the booked figure", async () => {
     const s = await seed([{ ...TEN, booked: false }]);

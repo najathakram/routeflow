@@ -47,7 +47,6 @@ import { lockReturnCustomersOf } from "../returns/return-customer-lock";
 import { saleHasSiblings } from "../invoices/correction/sale-invoice-links";
 import {
   assertEachSiblingKeepsALine,
-  assertNoWrittenOffSibling,
   isEditableSaleGroup,
 } from "../invoices/correction/sibling-group";
 import {
@@ -227,6 +226,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       user: i.user,
       tenantId,
       mayEditIssued,
+      readLed: ledRead,
     });
   };
   let projectedPass = false; // this attempt's CORRECT answer came from the projection (W-1726)
@@ -241,14 +241,14 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     preHolds,
   };
   let inLockClass = inCorrectionLockClass(classInput); // widened by `assertPre` from the decider's answers
-  // IF-1S PR 2: the switch, from the facts the decisions were made from, else read once (an order with no live delivered line).
+  // IF-1S PR 2 / W-2574: the switch, read once per request (the facts and the engine share the answer).
   let invoiceLedRead: Promise<boolean> | undefined;
-  let lockedModes: DeliveredModes | undefined;
-  const invoiceLedOf = (modes: DeliveredModes | undefined): Promise<boolean> => {
-    const known = factsOfModes(modes)?.invoiceLed;
-    if (known != null) return Promise.resolve(known);
-    return (invoiceLedRead ??= readInvoiceLed(i.deps, tenantId));
-  };
+  const ledRead = (): Promise<boolean> =>
+    (invoiceLedRead ??= readInvoiceLed(
+      i.deps,
+      i.prisma as typeof i.prisma & Parameters<typeof readInvoiceLed>[1],
+      tenantId,
+    ));
   const ledByFacts = (modes: DeliveredModes) => factsOfModes(modes)?.invoiceLed ?? false;
   /** IF-1S PR 2 (R-680 N3): a DELIVERED line with no delivered figure is refused on an invoice-led sale. */
   const assertFigures = async (
@@ -256,12 +256,12 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     status: string,
     modes: DeliveredModes,
   ) => {
-    if (touchesFigurelessLine(status, held, i.dto.items) && (await invoiceLedOf(modes)))
+    if (touchesFigurelessLine(status, held, i.dto.items) && (await ledRead()))
       assertDeliveredFiguresKnown(status, held, i.dto.items);
   };
   /** W-2598: an old line with no delivered count is judged and settled at the billed quantity (the one rule's own file). */
   const countsOf = (db: any, held: DeliveredModeInput["held"], status: string) =>
-    heldWithCounts(db, { id: i.order.id, status }, held, () => invoiceLedOf(undefined));
+    heldWithCounts(db, { id: i.order.id, status }, held, ledRead);
   let untouchedOld: Array<{ id: string; deliveredQty?: unknown }> = []; // from the invoice; this save changes no quantity of it
   let returnsLockTaken = false;
   const changedDuringEdit = () =>
@@ -297,6 +297,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       inLockClass = inCorrectionLockClass(classInput, modes);
       await assertFigures(held, i.order.status, modes);
       assertWith(held, i.order.status, modes);
+      // W-2574: asked here, before the edit burns the inline return's credit-note number (reserved ahead of the edit tx).
+      if (!i.sale && !isStampedAnswerOnly(i.dto)) await ledRead();
       return modes;
     },
     restatedInTx: () => restated || restatedByEdit,
@@ -353,7 +355,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             message: lockedCopy("SPLIT_BILL"),
           });
       }
-      const led = !!i.sale || (await invoiceLedOf(lockedModes)); // a sale correction always restates its invoice
+      const led = !!i.sale || (await ledRead()); // a sale correction always restates its invoice
       if ((!corrected || corrected.size === 0) && !led) return ended(tx);
       const live: Array<{
         id: string;
@@ -378,7 +380,6 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       if (live.length === 0 && i.sale) await saleRevisionOf(i.sale, [], tenantId).assertCurrent(tx);
       if (live.length === 0) return ended(tx); // nothing bills these pieces: nothing to restate
       if (i.sale && !isEditableSaleGroup(live)) throw saleHasSiblings(i.order.id); // PR 3 / PR 8: re-judged under the lock
-      if (i.sale) assertNoWrittenOffSibling(live); // PR 8 (plan-w1504): re-judged under the lock
       if (i.sale) await assertEachSiblingKeepsALine(tx, i.order.id, live); // PR 8: no sibling restated empty
       if (led) await assertInvoiceKeepsALine(tx, i.order.id, "billed"); // a "kept" take-off of every line is the void
       const needReview = (why: string) =>
@@ -480,7 +481,6 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           ),
       );
       const modes = await modesOn(tx, held, lockedStatus);
-      lockedModes = modes;
       projectedPass = projectedNow != null && [...modes.values()].some((d) => d.mode === "CORRECT");
       await assertFigures(held, lockedStatus, modes);
       if (!returnsLockTaken && [...modes.values()].some((d) => d.mode === "CORRECT"))

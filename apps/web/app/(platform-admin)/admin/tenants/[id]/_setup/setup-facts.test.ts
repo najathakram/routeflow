@@ -80,6 +80,15 @@ describe("buildFacts (W-1954 A2a)", () => {
     expect(facts.nextStep).toBe("Routes and drivers needs setup.");
   });
 
+  it("never names a choice the server refuses as the next step (W-2545 R1)", () => {
+    const registry = SNAPSHOT.registry.map((r) =>
+      r.key === "routes" ? { ...r, incomplete: { missing: "m", plain: "p", refuse: true } } : r,
+    );
+    expect(
+      buildFacts({ ...SNAPSHOT, registry }, { planKey: "GROWTH", trialEndsAt: null }, NOW).nextStep,
+    ).toBeNull();
+  });
+
   it("a trial prints its end date", () => {
     const f = buildFacts(
       SNAPSHOT,

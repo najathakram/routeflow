@@ -4,7 +4,7 @@ import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import NewInvoicePage from "./page";
 
 /**
- * H3b — the "Other charge" invoice builder (POST /invoices, then PATCH on a preview draft) is judged by
+ * H3b — the "Fee or correction" invoice builder (POST /invoices, then PATCH on a preview draft) is judged by
  * the same server rule as a sale (pricing's decideStaffOverride, against the customer's TIER price): a
  * special price moves only with a reason. The builder shows the same Reason field, blocks Save and
  * Preview without it (naming the product, in the server's words) and sends the trimmed reason on the
@@ -108,7 +108,7 @@ async function openOtherCharge() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
   await user.click(
-    screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+    await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
   );
   const customerInput = screen.getByPlaceholderText(/search customers/i);
   await user.click(customerInput);

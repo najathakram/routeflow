@@ -65,7 +65,7 @@ function LegacyCreditNotesPage() {
   const router = useRouter();
   const { setTitle } = usePageTitle();
   React.useEffect(() => {
-    setTitle("Credit notes");
+    setTitle("Credit memos");
   }, [setTitle]);
 
   const [statusFilter, setStatusFilter] = React.useState("");
@@ -118,7 +118,7 @@ function LegacyCreditNotesPage() {
   return (
     <div className="space-y-5 p-6">
       <PageHeader
-        title="Credit notes"
+        title="Credit memos"
         subtitle="Issued from returns, disputes and manual adjustments, applied against invoices automatically."
         action={
           canCreate ? (
@@ -137,13 +137,13 @@ function LegacyCreditNotesPage() {
         <StatTile
           label="Open credit"
           value={fmt(stats.openCredit)}
-          hint={`${stats.openCount} ${stats.openCount === 1 ? "note" : "notes"} with remaining balance`}
+          hint={`${stats.openCount} ${stats.openCount === 1 ? "memo" : "memos"} with remaining balance`}
           money
         />
         <StatTile
           label="Issued, 30d"
           value={fmt(stats.issued30Value)}
-          hint={`${stats.issued30Count} ${stats.issued30Count === 1 ? "note" : "notes"} in the last 30 days`}
+          hint={`${stats.issued30Count} ${stats.issued30Count === 1 ? "memo" : "memos"} in the last 30 days`}
           money
         />
         <StatTile
@@ -262,7 +262,7 @@ function LegacyCreditNotesPage() {
             <thead className="border-b border-surface-border bg-surface-raised">
               <tr>
                 <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">
-                  Credit note
+                  Credit memo
                 </th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Customer</th>
                 <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Source</th>
@@ -284,7 +284,7 @@ function LegacyCreditNotesPage() {
               ) : isError ? (
                 <tr>
                   <td colSpan={7} className="px-4 py-12 text-center text-sm text-danger">
-                    Failed to load credit notes. Please try again.
+                    Failed to load credit memos. Please try again.
                   </td>
                 </tr>
               ) : creditNotes.length === 0 ? (
@@ -293,8 +293,8 @@ function LegacyCreditNotesPage() {
                     {hasActiveFilters ? (
                       <EmptyState
                         variant="invoices"
-                        title="No matching credit notes"
-                        description="No credit notes match your current search and filters."
+                        title="No matching credit memos"
+                        description="No credit memos match your current search and filters."
                         action={
                           <Button variant="secondary" size="sm" onClick={clearFilters}>
                             Clear filters
@@ -304,8 +304,8 @@ function LegacyCreditNotesPage() {
                     ) : (
                       <EmptyState
                         variant="invoices"
-                        title="No credit notes yet"
-                        description="Issue a credit note to refund or adjust a customer's balance."
+                        title="No credit memos yet"
+                        description="Issue a credit memo to refund or adjust a customer's balance."
                         action={
                           canCreate ? (
                             <WriteButton size="sm" onClick={() => setIsCreateOpen(true)}>
@@ -357,7 +357,7 @@ function LegacyCreditNotesPage() {
                     </td>
                     <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
                       <button
-                        title="View credit note"
+                        title="View credit memo"
                         onClick={() => router.push(`/credit-notes/${cn.id}`)}
                         className="rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy transition-colors"
                       >
@@ -393,8 +393,8 @@ function LegacyCreditNotesPage() {
           <div className="flex items-center gap-3">
             <p className="text-sm text-navy/70">
               {meta.total > 0
-                ? `Showing ${(page - 1) * limit + 1}–${Math.min(page * limit, meta.total)} of ${meta.total} credit notes`
-                : "No credit notes found"}
+                ? `Showing ${(page - 1) * limit + 1}–${Math.min(page * limit, meta.total)} of ${meta.total} credit memos`
+                : "No credit memos found"}
             </p>
             <div className="flex items-center gap-1.5">
               <span className="text-xs text-navy/70">Per page:</span>

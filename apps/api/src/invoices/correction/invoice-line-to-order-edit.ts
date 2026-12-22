@@ -28,7 +28,7 @@ import {
 import { sentPieces, uncarriedFigures } from "../order-carriable";
 import { loadResyncInputs } from "../resync-plan";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
-import { assertNoWrittenOffSibling, isEditableSaleGroup, siblingTokens } from "./sibling-group";
+import { isEditableSaleGroup, siblingTokens } from "./sibling-group";
 import {
   SaleEditDryRun,
   type SaleEditDryRunFigures,
@@ -309,8 +309,8 @@ interface SaleEditReads {
 
 /**
  * The translator's checks and reads, shared by the save and the preview (one body: the preview is a dry run of the save).
- * `null`: not a sale correction (no order, a draft, switch off): today's answer. `preview` skips only the two token
- * checks (the preview is advisory; the save re-judges the token under the invoice lock).
+ * `null`: not a sale correction (no order, a draft, switch off): today's answer. `preview` skips the two token checks
+ * (the preview is advisory; the save re-judges the token under the invoice lock), except when a sent line id is gone.
  */
 async function readSaleEdit(
   deps: SaleEditDeps,
@@ -348,10 +348,12 @@ async function readSaleEdit(
   const stored: StoredRow[] = dto.items
     ? await db.invoiceItem.findMany({ where: { invoiceId: inv.id } })
     : [];
+  // W-2583: a save since the screen opened re-creates the lines it changes, so on an old token a gone id is stale.
+  if (preview && dto.items?.some((it) => it.id && !stored.some((r) => r.id === it.id)))
+    assertInvoiceCurrent(inv, dto.expectedUpdatedAt);
   if (!dto.items || sameLines(stored, dto.items)) return { header, lineEdit: null };
   const live = await liveInvoicesOfSale(db, orderId);
   if (!isEditableSaleGroup(live)) throw saleHasSiblings(orderId); // IF-1S PR 8: only one sibling group is one sale
-  assertNoWrittenOffSibling(live); // plan-w1504: a written-off sibling closes the whole sale
   // The restatement bills the whole sale: an invoice that bills only part of it cannot be its editor.
   const plan = await loadResyncInputs(db, orderId);
   if (!plan || shouldSkipInPlaceResync(plan.order.lineItems))
@@ -465,6 +467,8 @@ export interface SaleAnswerRun {
   /** W-2581: the refusal's own details, when the save's body carries them. */
   heldBy?: ExcessHold;
   reason?: string;
+  /** W-2582: `ORDER_EDIT_BELOW_CREDIT`'s fields, for the screen's own words. */
+  floor?: { by?: string; productName?: string; creditNoteId?: string | null };
   retryable: boolean;
 }
 export interface SalePreview {
@@ -486,18 +490,23 @@ async function dryRunOf(edit: () => Promise<unknown>): Promise<SaleAnswerRun> {
   } catch (e) {
     if (e instanceof SaleEditDryRun)
       return { figures: e.figures, wouldRefuse: null, retryable: false };
-    type RefusalBody = { code?: string; heldBy?: ExcessHold; reason?: string };
+    type RefusalBody = { code?: string; heldBy?: ExcessHold; reason?: string } & NonNullable<
+      SaleAnswerRun["floor"]
+    >;
     const body = e instanceof HttpException ? (e.getResponse() as RefusalBody) : null;
     const code = body?.code;
     if (!code) throw e;
     if (TRANSIENT_CODES.has(code) || (e as HttpException).getStatus() === 503)
       return { figures: null, wouldRefuse: null, retryable: true };
-    const { heldBy, reason } = body;
+    const { heldBy, reason, by, productName, creditNoteId } = body;
     return {
       figures: null,
       wouldRefuse: code,
       ...(heldBy ? { heldBy } : {}),
       ...(reason ? { reason } : {}),
+      ...(code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT
+        ? { floor: { by, productName, creditNoteId } }
+        : {}),
       retryable: false,
     };
   }

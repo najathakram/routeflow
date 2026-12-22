@@ -445,7 +445,7 @@ function RevenueTab({ from, to }: { from: string; to: string }) {
           from={from}
           to={to}
         />
-        <p className="mb-2 text-xs text-muted-foreground">Net of credit notes, excluding tax</p>
+        <p className="mb-2 text-xs text-muted-foreground">Net of credit memos, excluding tax</p>
         {revenueTrendLoading ? (
           <ChartSkeleton />
         ) : revenueTrend.length === 0 ? (

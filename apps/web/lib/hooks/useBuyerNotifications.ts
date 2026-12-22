@@ -203,8 +203,8 @@ export function useBuyerNotifications(sellerTenantId?: string | null) {
       if (!forActiveSeller(data.customerId)) return;
       push({
         type: "invoice",
-        title: "Credit note issued",
-        description: `Credit note ${data.creditNoteNumber ?? ""} has been created`,
+        title: "Credit memo issued",
+        description: `Credit memo ${data.creditNoteNumber ?? ""} has been created`,
       });
     };
 
@@ -213,8 +213,8 @@ export function useBuyerNotifications(sellerTenantId?: string | null) {
       if (!forActiveSeller(data.customerId)) return;
       push({
         type: "invoice",
-        title: "Credit note voided",
-        description: `Credit note ${data.creditNoteNumber ?? ""} has been voided`,
+        title: "Credit memo voided",
+        description: `Credit memo ${data.creditNoteNumber ?? ""} has been voided`,
       });
     };
 
