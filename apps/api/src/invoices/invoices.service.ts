@@ -3204,9 +3204,9 @@ export class InvoicesService {
     await credit.gateEmailSend(this.creditDeps(), inv, opts?.principal); // C3: late judge, right before the email
     const sendResult = await this.emailService.sendInvoice(emailPayload);
 
-    // R5: the email server was configured but the actual send did NOT succeed (bad SMTP credentials, Resend rejected the domain/key, etc.). Do NOT mark the
-    // invoice SENT or return success: surface the real failure so the operator can fix it in Settings → Email rather than believing the customer received it.
+    // R5: configured but not delivered: never mark SENT or report success; surface the real failure.
     if (!sendResult.delivered) {
+      this.logger.warn(`Invoice ${id}: email send failed: ${sendResult.error}`); // W-2549: redacted at source
       throw new BadRequestException({
         code: API_ERROR_CODES.EMAIL_SEND_FAILED,
         message: `The invoice couldn't be emailed${sendResult.error ? ` (${sendResult.error})` : ""}. Check your email settings under Settings → Email and try again.`,
@@ -3333,7 +3333,7 @@ export class InvoicesService {
           const locked = await lockInvoiceRow(tx, id, inv.orderId);
           if (!locked) throw new NotFoundException("Invoice not found");
           await assertNoCashRefundOnInvoice(tx, id, inv.orderId); // 409 on a cash refund
-          const lockedRefusal = voidRefusal(externalPaidOn(locked.payments ?? []));
+          const lockedRefusal = await voidTx.lockedVoidRefusal(tx, inv, locked); // W-2620: delivered sale
           if (lockedRefusal) throw new BadRequestException(lockedRefusal);
           // W-1504 PR-2: the wallet release (a credit applied here goes back to its note) runs INSIDE the void, after
           // its before snapshot; the row names this user and the optional reason.

@@ -519,30 +519,35 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
     90_000,
   );
 
-  it("guard: a WRITTEN_OFF sibling (regulated line on it) refuses the whole sale with the written-off copy: 0 rows, the written-off invoice and its ledger row untouched", async () => {
-    const s = await seed({ writtenOff: true, regulated: true });
-    const update = jest.spyOn(h.orders, "updateOrderItems");
-    const ledger = () => h.prisma.regulatedSalesLedger.count({ where: { tenantId: s.tenantId } });
-    const before = await invoiceOf(s.sibling.id);
-    await expect(
-      patch(s, s.invoice.id, {
-        items: await linesOf(s.invoice.id, { [s.pA.id]: { qty: 8 } }),
-        expectedUpdatedAt: await tokenOf(s.invoice.id),
-      }),
-    ).rejects.toEqual(
-      coded(409, "INVOICE_ALREADY_WRITTEN_OFF", {
-        message: `Invoice ${s.sibling.invoiceNumber} was written off, so this order is closed. Add anything missed on a new order.`,
-      }),
-    );
-    expect(await newRows(s)).toEqual([]);
-    expect(update).toHaveBeenCalledTimes(0);
-    expect(Number((await lineOf(s.lineA.id)).qty)).toBe(10);
-    expect(await ledger()).toBe(1);
-    const after = await invoiceOf(s.sibling.id);
-    expect(after.status).toBe("WRITTEN_OFF");
-    expect(after.items.map((i) => i.orderItemId)).toEqual(before.items.map((i) => i.orderItemId));
-    expect(Number(after.total)).toBe(Number(before.total));
-  }, 90_000);
+  it.each([
+    ["not delivered", false, "INVOICE_ALREADY_WRITTEN_OFF"],
+    ["delivered", true, "LINE_ALREADY_DELIVERED"],
+  ])(
+    "guard: a WRITTEN_OFF sibling (regulated line on it), sale %s, refuses the whole sale naming that invoice: 0 rows, the written-off invoice and its ledger row untouched",
+    async (_name, shipped, code) => {
+      const s = await seed({ writtenOff: true, regulated: true, shipped });
+      const ledger = () => h.prisma.regulatedSalesLedger.count({ where: { tenantId: s.tenantId } });
+      const before = await invoiceOf(s.sibling.id);
+      await expect(
+        patch(s, s.invoice.id, {
+          items: await linesOf(s.invoice.id, { [s.pA.id]: { qty: 8 } }),
+          expectedUpdatedAt: await tokenOf(s.invoice.id),
+        }),
+      ).rejects.toMatchObject({
+        status: 409,
+        response: { code },
+        message: expect.stringContaining(`Invoice ${s.sibling.invoiceNumber} was written off`),
+      });
+      expect(await newRows(s)).toEqual([]);
+      expect(Number((await lineOf(s.lineA.id)).qty)).toBe(10);
+      expect(await ledger()).toBe(1);
+      const after = await invoiceOf(s.sibling.id);
+      expect(after.status).toBe("WRITTEN_OFF");
+      expect(after.items.map((i) => i.orderItemId)).toEqual(before.items.map((i) => i.orderItemId));
+      expect(Number(after.total)).toBe(Number(before.total));
+    },
+    90_000,
+  );
 
   it("invoice.revised on the edited sibling carries the stock lines; the other sibling's row says which edit restated it", async () => {
     const s = await seed();

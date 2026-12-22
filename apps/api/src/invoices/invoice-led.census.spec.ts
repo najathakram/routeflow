@@ -98,6 +98,7 @@ describe("loadDeliveredLineFacts: the three IF-1S facts", () => {
     deliveryMutation: { findMany: jest.fn(async () => []) },
     return: { count: jest.fn(async () => 0) },
     invoice: { findFirst: jest.fn(async () => null) },
+    invoiceItem: { findMany: jest.fn(async () => []) },
     order: { findUnique: jest.fn(async () => ({ routeRunId: null, routeRunStopId: null })) },
   };
   const load = (

@@ -19,7 +19,10 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomerPrices: () => ({ data: [] }),
 }));
 let mockBarcodeProduct: Record<string, unknown> | undefined;
-jest.mock("@/lib/api/units-v2", () => ({ usePricesV2Enabled: () => true }));
+jest.mock("@/lib/api/units-v2", () => ({
+  usePricesV2Enabled: () => true,
+  usePricesV2Pending: () => false,
+}));
 const LADDER = [
   {
     id: "u-case",

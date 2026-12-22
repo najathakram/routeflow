@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   API_ERROR_CODES,
@@ -95,6 +95,8 @@ export function IssuedEditReview({
   onBack,
   creditMemo,
   onRerunPreview,
+  initialReason = "",
+  onReason,
 }: {
   preview: InvoiceEditPreview;
   /** W-2582: the body the preview was asked with, sent again with the lines' answers. */
@@ -124,8 +126,11 @@ export function IssuedEditReview({
   };
   /** W-1884: re-run the edit preview on the same body; called when the server refuses a memo as more than is left to credit. */
   onRerunPreview?: () => unknown;
+  /** W-2583: the page holds the typed reason, so a second review still has it. */
+  initialReason?: string;
+  onReason?: (reason: string) => void;
 }) {
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(initialReason);
   // W-2582: no memo is offered again until the server has answered, and a failed check is said here.
   const [recheck, setRecheck] = useState<"checking" | "failed" | null>(null);
   const askAgain = () => {
@@ -136,6 +141,16 @@ export function IssuedEditReview({
     );
   };
   const statusRef = useRef<HTMLParagraphElement>(null);
+  // W-2583: the memo button goes with the form, so focus lands on the check's status line.
+  const focusCheck = useRef(false);
+  const memoClosed = () => {
+    focusCheck.current = true;
+    askAgain();
+  };
+  useEffect(() => {
+    if (focusCheck.current) statusRef.current?.focus();
+    focusCheck.current = false;
+  }, [recheck]);
   // An invoice-led sale edit: the server priced the answers; show their own figures, as given.
   const sale = serverPreview.saleEdit;
   const cuts = sale?.shippedCuts ?? [];
@@ -313,7 +328,7 @@ export function IssuedEditReview({
           invoiceId={body.id}
           memo={memo}
           earlier={serverPreview.creditedBefore}
-          onMemoClosed={askAgain}
+          onMemoClosed={memoClosed}
           checking={!!recheck}
         />
       )}
@@ -324,21 +339,19 @@ export function IssuedEditReview({
           invoiceId={body.id}
           memo={memo}
           earlier={serverPreview.creditedBefore}
-          onMemoClosed={askAgain}
+          onMemoClosed={memoClosed}
           checking={!!recheck}
         />
       )}
-      {sale && (
-        // Kept mounted so a screen reader hears the words arrive; Try again moves focus here.
-        <p
-          ref={statusRef}
-          tabIndex={-1}
-          role="status"
-          className={answers.checking ? "text-sm text-navy" : "sr-only"}
-        >
-          {answers.checking ? "Checking what changes…" : ""}
-        </p>
-      )}
+      {/* Kept mounted so a screen reader hears the words arrive; Try again moves focus here. */}
+      <p
+        ref={statusRef}
+        tabIndex={-1}
+        role="status"
+        className={answers.checking || recheck === "checking" ? "text-sm text-navy" : "sr-only"}
+      >
+        {answers.checking || recheck === "checking" ? "Checking what changes…" : ""}
+      </p>
       {checkFailed && (
         <div role="alert" className="flex flex-col items-start gap-1">
           <p className="text-sm text-navy">We couldn&apos;t check this just now.</p>
@@ -445,7 +458,10 @@ export function IssuedEditReview({
             type="text"
             maxLength={500}
             value={reason}
-            onChange={(e) => setReason(e.target.value)}
+            onChange={(e) => {
+              setReason(e.target.value);
+              onReason?.(e.target.value);
+            }}
             className="rounded-md border border-navy/20 px-2 py-1"
           />
           <span className="text-xs text-navy/70">{reason.length}/500</span>
