@@ -651,6 +651,7 @@ describe("RecordInlineReturnDialog — SA-740: sourceOrderId rides on the quote 
       orderId: "order-1",
       sourceOrderId: "order-1",
     });
+    expect(captureMutate.mock.calls[0][0]).not.toHaveProperty("preferOrderId");
   });
 
   it("without the prop (named customer, order detail / customer detail) neither request carries one", async () => {
@@ -662,6 +663,9 @@ describe("RecordInlineReturnDialog — SA-740: sourceOrderId rides on the quote 
     fireEvent.click(screen.getByRole("button", { name: /take back items and give .* credit/i }));
     await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
     expect(captureMutate.mock.calls[0][0]).not.toHaveProperty("sourceOrderId");
+    // W-2663: an order's page asks for that order's goods first, on the quote and the capture alike
+    expect(quoteMutate.mock.calls[0][0]).toMatchObject({ preferOrderId: "order-1" });
+    expect(captureMutate.mock.calls[0][0]).toMatchObject({ preferOrderId: "order-1" });
   });
 });
 

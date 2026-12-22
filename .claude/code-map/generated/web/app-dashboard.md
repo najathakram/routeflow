@@ -191,7 +191,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/BarEditLink.tsx`: `BarEditLink({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/EditPaymentModal.tsx`: `EditPaymentModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceRevisionHistory.tsx`: `revisionAuthor(e)`, `InvoiceRevisionHistory({…})`
-- `apps/web/app/(dashboard)/invoices/[id]/_components/PaymentRowActions.tsx`: `isPaymentEditable(pmt, status)`, `PaymentRowActions({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/PaymentRowActions.tsx`: `isPaymentEditable(pmt, status, saleInvoice)`, `PaymentRowActions({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PendingMirrorNote.tsx`: `PendingMirrorNote({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/RevisedSendPrompt.tsx`: `RevisedSendPrompt({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderAction.tsx`: `UpdateFromOrderAction(props)`
@@ -207,9 +207,10 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/EditSaveBar.tsx`: `interface EditSaveBarProps`, `EditSaveBar(p)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/InvoiceNotEditable.tsx`: `InvoiceNotEditable({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/IssuedEditReview.tsx`: `IssuedEditReview({…})`
-- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/LastLineNotice.tsx`: `LastLineNotice({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/LastLineNotice.tsx`: `LastLineNotice({…})`, `EmptyDraftNotice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/RefusalNotice.tsx`: `DOOR_LINK`, `RefusalNotice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/credit-memo-text.ts`: `reductionMemoText(invoiceNumber, lines)`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/mirror-edit.ts`: `mirrorLines(i)`, `mirrorState(i)`, `headerOnlyBody(dto)`, `type MirrorStop`, `OWN_INVOICE_WORDS`, `mirrorStopOfAnswer(p)`, `mirrorStopOfError(err)`, `isBare400(err)`, `mirrorRefusalWords(err, mirror)`, `isEditStale(err)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useAnsweredPreview.ts`: `type ReviewBody`, `piecesBack(c)`, `useAnsweredPreview(body, preview, cuts)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useStartCarry.ts`: `useStartCarry(o)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/page.tsx`: `EditInvoicePage()`
@@ -228,6 +229,7 @@
 - `apps/web/app/(dashboard)/invoices/invoice-list-balance.ts`: `resolveInvoiceListBalance(inv)`, `isInvoiceOverdue(inv)`, `resolveInvoiceListBalanceTone(inv)`
 - `apps/web/app/(dashboard)/invoices/invoice-scan-level.ts`: `{scanLevelForHit}`, `seedLineQty(upb, level?)`, `bumpInvoiceLine(it, level?)`, `scanRowQty(code, product)`
 - `apps/web/app/(dashboard)/invoices/new/InvoiceDraftBanner.tsx`: `DRAFT_BANNER_TITLE`, `DRAFT_BANNER_LABEL`, `DRAFT_KIND_LABEL`, `DRAFT_CANCELLED_COPY`, `DRAFT_RESTORED_COPY`, `DRAFT_BANNER_WARNING`, `draftNoticeCopy(droppedLines, customerCleared, pricesUpdated, unitsDropped, pricesUnchecked)`, `draftSummary(snapshot, savedAt)`, `InvoiceDraftBanner({…})`
+- `apps/web/app/(dashboard)/invoices/new/_components/ChargeLineRow.tsx`: `ChargeLineRow({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/CustomerSearch.tsx`: `CustomerSearch({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/DeliveryQuestion.tsx`: `DeliveryQuestion({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/ExistingOrderInvoiceFlow.tsx`: `ExistingOrderInvoiceFlow({…})`
@@ -238,15 +240,16 @@
 - `apps/web/app/(dashboard)/invoices/new/_components/NewSaleBarMore.tsx`: `interface BarAction`, `NewSaleBarMore({…})`, `newSaleBarActions(isSale, s)`
 - `apps/web/app/(dashboard)/invoices/new/_components/ProductSearchInput.tsx`: `ProductSearchInput({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/SaleUnknownPanel.tsx`: `SaleUnknownPanel({…})`
-- `apps/web/app/(dashboard)/invoices/new/_components/use-sale-submit.ts`: `interface LineItemState`, `SALE_BLOCKED_COPY`, `saleLineIssue(it)`, `soldLinesOf(lines)`, `useSaleSubmit({…})`
+- `apps/web/app/(dashboard)/invoices/new/_components/use-sale-submit.ts`: `interface LineItemState`, `SALE_BLOCKED_COPY`, `isCharge(it)`, `saleLineIssue(it)`, `saleLineMessage(it, canAddCharge)`, `soldLinesOf(lines)`, `useSaleSubmit({…})`
 - `apps/web/app/(dashboard)/invoices/new/invoice-catalog-price.ts`: `catalogPricing(product, o)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-draft-customer.ts`: `interface DraftCustomerState`, `alignDraftCustomer(args)`, `useDraftCustomerAlign(deps)`, `alignFailed(toast, handled)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-draft-restore.ts`: `interface RestoreCheck`, `isRetiredRow(data)`, `type UnitLadder`, `repriceLine(stored, product, o)`, `checkDraftReferences(snapshot, get, opts?)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-layer-correct.ts`: `correctLayerLevelLines(lines, lineFor)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-line-unit-adapter.ts`: `interface InvoiceUnitFields`, `toUnitLine(it, opts)`, `fromUnitLine(orig, v, tierOf)`, `chooseUnit(items, key, option, refresh, tierOf)`, `pickerLineOf(it, layer?)`, `hasPackSnapshot(it)`, `pickerLayerFor(it, rows)`, `withTypedPrice(it, unitPrice)`, `unitViews(items)`, `mergeResolvedInvoiceLines(cur, before, done, folds, tierOf)`, `updateViews(prev, fn, tierOf)`, `mergeIntoPackLine(it, scanLevel, dfltStart)`, `matchesPackLine(it, productId)`, `unitPayload(it)`, `saleUnitPriceField(it)`, `unitRefusalCopy(err)`, `unitProductIds(items)`
+- `apps/web/app/(dashboard)/invoices/new/line-item.ts`: `createEmptyItem()`, `toTotalsLine(item)`, `lineTotal(item)`
 - `apps/web/app/(dashboard)/invoices/new/page.tsx`: `NewInvoicePage()`
 - `apps/web/app/(dashboard)/invoices/new/qty-sign-note.tsx`: `QTY_NEGATIVE_NOTE`, `useQtySignNote()`
-- `apps/web/app/(dashboard)/invoices/new/row-grid.ts`: `lineRowGrid(isSale, showAvgCost)`, `EDIT_LINE_GRID`
+- `apps/web/app/(dashboard)/invoices/new/row-grid.ts`: `LINE_ROW_CLASS`, `MOBILE_FIELD_LABEL`, `lineRowGrid(isSale, showAvgCost)`, `EDIT_LINE_GRID`
 - `apps/web/app/(dashboard)/invoices/new/sale-undo.ts`: `saleUndoAction(inv, body, revert, toast, open)`
 - `apps/web/app/(dashboard)/invoices/new/use-bar-height.ts`: `useBarHeight()`, `useBarHeightWithInset(active)`
 - `apps/web/app/(dashboard)/invoices/new/use-default-deposit.ts`: `useDefaultDeposit(customer, tenantDefault, issueDate)`

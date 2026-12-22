@@ -53,6 +53,7 @@
 - `apps/web/components/MarginHint.tsx`: `MarginHint({…})`
 - `apps/web/components/MoneyInput.tsx`: `interface DecimalInputProps`, `DecimalInput`, `type MoneyInputProps`, `MoneyInput`
 - `apps/web/components/MovableTableRow.tsx`: `LineRow({…})`, `LineHandle()`
+- `apps/web/components/MovedToCredit.tsx`: `MovedToCredit({…})`
 - `apps/web/components/NoWheelNumberInputs.tsx`: `blockFocusedNumberWheel(e)`, `NoWheelNumberInputs()`
 - `apps/web/components/NumberWheelGuard.tsx`: `isFocusedNumberInput(target)`, `NumberWheelGuard()`
 - `apps/web/components/OrderLineUnitPicker.tsx`: `interface OrderLineUnitPickerLine`, `OrderLineUnitPicker(props)`
