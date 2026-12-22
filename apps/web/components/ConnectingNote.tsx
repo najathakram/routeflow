@@ -15,3 +15,12 @@ export function ConnectingNote() {
     </p>
   );
 }
+
+/** The note alone on a full page, for a page without a layout of its own. */
+export function ConnectingScreen() {
+  return (
+    <div className="flex min-h-screen items-center justify-center bg-surface-raised">
+      <ConnectingNote />
+    </div>
+  );
+}
