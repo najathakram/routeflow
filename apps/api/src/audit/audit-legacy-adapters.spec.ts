@@ -103,7 +103,7 @@ describe("legacy audit rows map through one adapter per stored action (T31)", ()
       "CreditNote",
       { reversed: [], reason: "wrong customer" },
       {
-        label: "Credit note voided",
+        label: "Credit memo voided",
         area: "CREDIT",
         after: { status: "VOID" },
         reason: "wrong customer",

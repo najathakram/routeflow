@@ -66,6 +66,7 @@
 - `apps/web/app/(dashboard)/dashboard/FirstRunCard.tsx`: `firstRunErrorLine(error)`, `FirstRunCard({…})`
 - `apps/web/app/(dashboard)/dashboard/GetTheAppStrip.tsx`: `GET_THE_APP_DISMISSED_KEY`, `GetTheAppStrip({…})`
 - `apps/web/app/(dashboard)/dashboard/GettingStartedBanner.tsx`: `GettingStartedBanner({…})`
+- `apps/web/app/(dashboard)/dashboard/LoweredAfterPaymentLine.tsx`: `LoweredAfterPaymentLine()`
 - `apps/web/app/(dashboard)/dashboard/_widgets/ArAgingWidget.tsx`: `interface AgingData`, `ArAgingWidget({…})`, `ArAgingSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/DriverStatus.tsx`: `DriverStatusSlot({…})`
 - `apps/web/app/(dashboard)/dashboard/_widgets/LowStockPanel.tsx`: `interface Product`, `LowStockPanel({…})`, `LowStockSlot({…})`
@@ -184,12 +185,13 @@
 - `apps/web/app/(dashboard)/invoices/[id]/RemoveCreditButton.tsx`: `RemoveCreditButton({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/StatusRibbon.tsx`: `StatusRibbon({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/VoidPaymentModal.tsx`: `VoidPaymentModal({…})`
-- `apps/web/app/(dashboard)/invoices/[id]/VoidSaleDialog.tsx`: `VoidSaleDialog({…})`, `useVoidSaleMenu(invoice)`
+- `apps/web/app/(dashboard)/invoices/[id]/VoidSaleDialog.tsx`: `VoidSaleDialog({…})`, `useVoidSaleMenu(invoice, invoiceFirst, after?)`
 - `apps/web/app/(dashboard)/invoices/[id]/VoidedPaymentLine.tsx`: `VoidedPaymentLine({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/BarEditLink.tsx`: `BarEditLink({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/EditPaymentModal.tsx`: `EditPaymentModal({…})`
-- `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceRevisionHistory.tsx`: `InvoiceRevisionHistory({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceRevisionHistory.tsx`: `revisionAuthor(e)`, `InvoiceRevisionHistory({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PaymentRowActions.tsx`: `isPaymentEditable(pmt, status)`, `PaymentRowActions({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/PendingMirrorNote.tsx`: `PendingMirrorNote({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/RevisedSendPrompt.tsx`: `RevisedSendPrompt({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderAction.tsx`: `UpdateFromOrderAction(props)`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderSheet.tsx`: `interface UpdateFromOrderSheetProps`, `UpdateFromOrderSheet(props)`
@@ -203,7 +205,10 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/EditSaveBar.tsx`: `interface EditSaveBarProps`, `EditSaveBar(p)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/InvoiceNotEditable.tsx`: `InvoiceNotEditable({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/IssuedEditReview.tsx`: `IssuedEditReview({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/LastLineNotice.tsx`: `LastLineNotice({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/RefusalNotice.tsx`: `DOOR_LINK`, `RefusalNotice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/credit-memo-text.ts`: `reductionMemoText(invoiceNumber, lines)`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useAnsweredPreview.ts`: `type ReviewBody`, `piecesBack(c)`, `useAnsweredPreview(body, preview, cuts)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useStartCarry.ts`: `useStartCarry(o)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/page.tsx`: `EditInvoicePage()`
 - `apps/web/app/(dashboard)/invoices/[id]/page.tsx`: `InvoiceDetailPage()`
@@ -222,14 +227,16 @@
 - `apps/web/app/(dashboard)/invoices/invoice-scan-level.ts`: `{scanLevelForHit}`, `seedLineQty(upb, level?)`, `bumpInvoiceLine(it, level?)`, `scanRowQty(code, product)`
 - `apps/web/app/(dashboard)/invoices/new/InvoiceDraftBanner.tsx`: `DRAFT_BANNER_TITLE`, `DRAFT_BANNER_LABEL`, `DRAFT_KIND_LABEL`, `DRAFT_CANCELLED_COPY`, `DRAFT_RESTORED_COPY`, `DRAFT_BANNER_WARNING`, `draftNoticeCopy(droppedLines, customerCleared, pricesUpdated, unitsDropped, pricesUnchecked)`, `draftSummary(snapshot, savedAt)`, `InvoiceDraftBanner({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/CustomerSearch.tsx`: `CustomerSearch({…})`
+- `apps/web/app/(dashboard)/invoices/new/_components/DeliveryQuestion.tsx`: `DeliveryQuestion({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/ExistingOrderInvoiceFlow.tsx`: `ExistingOrderInvoiceFlow({…})`
-- `apps/web/app/(dashboard)/invoices/new/_components/InvoiceBasisChooser.tsx`: `type InvoiceBasis`, `useInvoiceStartBasis(setBasis)`, `InvoiceBasisChooser({…})`
+- `apps/web/app/(dashboard)/invoices/new/_components/InvoiceBasisChooser.tsx`: `type InvoiceBasis`, `useInvoiceStartBasis(setBasis)`, `useHandedOverOnly()`, `InvoiceBasisChooser({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/InvoiceLicenseGuard.tsx`: `useInvoiceLicenseGuard(customer, onRemoveLines?)`, `removeBlockedLines(items, categoryIds, categoryOf, fallback?)`
 - `apps/web/app/(dashboard)/invoices/new/_components/LevelCount.tsx`: `LevelCount({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/LineUnitControl.tsx`: `LineUnitControl({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/NewSaleBarMore.tsx`: `interface BarAction`, `NewSaleBarMore({…})`, `newSaleBarActions(isSale, s)`
 - `apps/web/app/(dashboard)/invoices/new/_components/ProductSearchInput.tsx`: `ProductSearchInput({…})`
 - `apps/web/app/(dashboard)/invoices/new/_components/SaleUnknownPanel.tsx`: `SaleUnknownPanel({…})`
+- `apps/web/app/(dashboard)/invoices/new/_components/use-sale-submit.ts`: `interface LineItemState`, `SALE_BLOCKED_COPY`, `saleLineIssue(it)`, `soldLinesOf(lines)`, `useSaleSubmit({…})`
 - `apps/web/app/(dashboard)/invoices/new/invoice-catalog-price.ts`: `catalogPricing(product, o)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-draft-customer.ts`: `interface DraftCustomerState`, `alignDraftCustomer(args)`, `useDraftCustomerAlign(deps)`, `alignFailed(toast, handled)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-draft-restore.ts`: `interface RestoreCheck`, `isRetiredRow(data)`, `type UnitLadder`, `repriceLine(stored, product, o)`, `checkDraftReferences(snapshot, get, opts?)`

@@ -431,7 +431,7 @@ describe("genericToastCopy: codes users rely on", () => {
       genericToastCopy(
         err(400, {
           message:
-            "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit note instead.",
+            "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit memo instead.",
         }),
       ),
     ).toMatch(/came from an order/);
@@ -656,7 +656,7 @@ describe("genericToastCopy: codes users rely on", () => {
       ["LINE_PACK_UNDERIVABLE", /no pack size.*next delivery.*Set its pack size/],
       [
         "STORED_LINE_PACK_UNREADABLE",
-        /pack size can't be read from the sale.*total wasn't changed.*return or a credit note/,
+        /pack size can't be read from the sale.*total wasn't changed.*return or a credit memo/,
       ],
       ["RECIPE_PACK_MISMATCH", /recipe's pack size differs.*match/],
       ["COMPOSITION_CORRUPT", /mixed-pack composition is inconsistent.*pack split/],
@@ -668,7 +668,7 @@ describe("genericToastCopy: codes users rely on", () => {
       ["INVOICE_CHANGED_CONCURRENTLY", /invoice changed.*Refresh and try again/],
       [
         "INVOICE_TAX_STATE_STALE",
-        /stored tax can't be recalculated safely.*Issue a credit note/, // the no-path default
+        /stored tax can't be recalculated safely.*Issue a credit memo/, // the no-path default
       ],
       [
         "INVOICE_TOTAL_BELOW_PAID",
@@ -1023,7 +1023,7 @@ describe("SA-814g: 409 INVOICE_TAX_STATE_STALE copy follows the kind of invoice 
   it("an issued invoice points at a credit note", () => {
     const copy = genericToastCopy(stale({ path: "ISSUED" }));
     expect(copy).toBe(INVOICE_TAX_STATE_STALE_COPY.ISSUED);
-    expect(copy).toMatch(/Issue a credit note or contact support/);
+    expect(copy).toMatch(/Issue a credit memo or contact support/);
   });
 
   it("a body with no (or an unknown) path gets the issued sentence, which claims nothing about drafts", () => {

@@ -38,7 +38,7 @@ export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
   ACH: "ACH / bank transfer",
   CREDIT_CARD: "Credit card",
   OTHER: "Other",
-  CREDIT_NOTE: "Credit note",
+  CREDIT_NOTE: "Credit memo",
   ADVANCE: "Advance",
 };
 

@@ -985,7 +985,7 @@ export class InlineReturnsService {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
             message:
               "This return would credit more than the invoice line is worth: part of it was already credited " +
-              "(by a credit note or an earlier return). Adjust the quantity or issue the credit note manually.",
+              "(by a credit memo or an earlier return). Adjust the quantity or issue the credit memo manually.",
             productId: refusal.productId,
             requested: refusal.requestedAmount,
             remaining: refusal.remainingAmount,
@@ -1030,7 +1030,7 @@ export class InlineReturnsService {
             code: API_ERROR_CODES.RETURN_REFUND_OVER_LINE_HEADROOM,
             message:
               "This return would credit more than the order's invoice lines are worth: part of it was already credited " +
-              "(by a credit note, a refund or an earlier return on another invoice). Adjust the quantity or issue the credit note manually.",
+              "(by a credit memo, a refund or an earlier return on another invoice). Adjust the quantity or issue the credit memo manually.",
             productId: refusal.productId,
             requested: refusal.requestedAmount,
             remaining: refusal.remainingAmount,
@@ -1907,6 +1907,8 @@ export class InlineReturnsService {
           })) ?? [];
         await lockRefundInvoices(tx, tenantId, [...new Set(lines.map((l) => l.invoiceId))]);
       }
+      // SA-1091: no store credit for goods whose sale has been voided or written off since (the same rows, already locked).
+      await assertInlineSourcesOpen(tx, tenantId, items);
 
       const amount = inlineReturnAmount(fresh);
       if (!(amount > 0.001)) {

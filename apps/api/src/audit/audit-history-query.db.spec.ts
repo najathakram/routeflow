@@ -177,7 +177,7 @@ describeDb("readAuditHistory (real Postgres)", () => {
     });
     const { entries } = await read(t, { entity: { type: "invoice", id: inv } });
     expect(entries.map((e) => [e.action, e.label]).sort()).toEqual([
-      ["credit-note.applied", "Credit note applied"],
+      ["credit-note.applied", "Credit memo applied"],
       ["invoice.voided", "Invoice voided"],
     ]);
     expect(entries.find((e) => e.action === "credit-note.applied")).toMatchObject({

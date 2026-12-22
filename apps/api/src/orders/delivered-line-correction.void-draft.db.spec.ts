@@ -518,7 +518,7 @@ describeDb("W-1726 PR1b: the void of an unsent draft and the line cut, one trans
     it("a draft that sourced a live credit note", async () => {
       const w = await shapeA();
       await creditNote(w, { invoiceId: w.invs[1].id, itemId: w.invs[1].itemId, amount: 20 });
-      await refused(w, /credit note was issued from/);
+      await refused(w, /credit memo was issued from/);
     }, 60_000);
     it("a draft in a delivery batch", async () => {
       const w = await shapeA();
@@ -596,7 +596,7 @@ describeDb("W-1726 PR1b: the void of an unsent draft and the line cut, one trans
       await raw.orderCreditNote.create({
         data: { tenantId, orderId: w.o.id, creditNoteId: cn.id, amount: "10.00" },
       });
-      await refused(w, /credit note on the order/);
+      await refused(w, /credit memo on the order/);
     }, 60_000);
     it("A1: a CREDIT_NOTE payment on the live paid invoice", async () => {
       const w = await world({
