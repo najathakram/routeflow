@@ -28,6 +28,7 @@ import { PdfHowToPay } from "../common/pdf-how-to-pay";
 import type { HowToPayRow } from "../system-config/how-to-pay";
 import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
 import { categorySummaryRows, planPdfSections } from "./invoice-pdf-sections";
+import { PdfProductTotals } from "./pdf-product-totals";
 import { pdfPaymentState, pdfStatusBadge, type PdfStatusBadge } from "./invoice-pdf-status";
 import type { InvoiceAccountRow } from "@routeflow/types";
 import { methodWords } from "../customers/account-statement-pdf-model";
@@ -35,6 +36,8 @@ import { methodWords } from "../customers/account-statement-pdf-model";
 type DecimalLike = { toNumber(): number } | number | string;
 
 export interface InvoicePdfData {
+  /** W-2719: "Total by product" rows; absent = not printed. */
+  productTotals?: import("@routeflow/pricing").FamilyRow[];
   id: string;
   invoiceNumber: string;
   status: string;
@@ -942,6 +945,8 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
               </View>
             </View>
           ) : null}
+
+          <PdfProductTotals rows={invoice.productTotals} />
 
           {/* Totals */}
           <View style={styles.totalsWrapper} wrap={false}>

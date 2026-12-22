@@ -243,3 +243,50 @@ describe("PackingSlipService.generate with invoiceIds (IF-6a)", () => {
     expect(storage.upload).not.toHaveBeenCalled();
   });
 });
+
+describe("PackingSlipService: Total by product setting (W-2719)", () => {
+  const product = (id: string) => ({
+    id,
+    name: id,
+    variantName: id,
+    parentProductId: "fam",
+    tenantId: "t1",
+    parent: { name: "Acme Pod", tenantId: "t1" },
+    unit: "each",
+    unitsPerBox: null,
+  });
+  const lineItems = ["a", "b"].map((id) => ({
+    name: null,
+    productId: id,
+    product: product(id),
+    qty: 2,
+    boxes: null,
+    pieces: null,
+    unitLabel: null,
+    status: "PENDING",
+  }));
+
+  async function pagesFor(places: string | null) {
+    const render = jest.requireMock("@react-pdf/renderer").renderToBuffer as jest.Mock;
+    render.mockClear();
+    const { svc } = build([full("a", { lineItems })]);
+    const systemConfig = {
+      getAll: jest.fn(async () =>
+        places == null ? {} : { "invoice.productTotalsPlaces": places },
+      ),
+    };
+    (svc as unknown as { systemConfig: unknown }).systemConfig = systemConfig;
+    await svc.generate(["a"]);
+    return (render.mock.calls[0] as any)[0].props.pages;
+  }
+
+  it("prints the list when the packing slip is picked", async () => {
+    const [page] = await pagesFor('["packingSlip"]');
+    expect(page.productTotals.map((r: { headline: string }) => r.headline)).toEqual(["4 pcs"]);
+  });
+
+  it.each([null, "[]", '["invoicePdf"]'])("prints none otherwise (%s)", async (places) => {
+    const [page] = await pagesFor(places);
+    expect(page).not.toHaveProperty("productTotals");
+  });
+});

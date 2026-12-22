@@ -89,6 +89,11 @@ const TABLE: Record<string, Row> = {
     "REQUEST",
     "CTX",
   ),
+  "orders/packing-slip.service.ts": R(
+    1, // W-2719: readInvoiceLayout, is the packing slip picked for "Total by product"
+    "OrdersController packing slips (tenant JWT)",
+    "REQUEST",
+  ),
   "orders/orders.service.ts": R(
     1,
     "OrdersController / buyer routes (BuyerTenantInterceptor); order-sweep wraps each group in tenantCtx.run",

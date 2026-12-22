@@ -10,6 +10,7 @@ import {
 } from "../customers/invoice-account-balance";
 import { invoiceLinesInOrder } from "./invoice-line-position";
 import { withFamilyNames } from "./invoice-line-name";
+import { paperProductTotals } from "./paper-product-totals";
 import { SEND_SNAPSHOT_INCLUDE, type SendSnapshot } from "./invoice-send-snapshot";
 import { writeInvoicePdfPointer } from "./invoice-pdf-pointer";
 import { Injectable, Logger, NotFoundException, Optional } from "@nestjs/common";
@@ -244,6 +245,10 @@ export class InvoicePdfService {
         return { ...item, subLines };
       }),
     );
+    // W-2719: only when the business picked the invoice PDF (download, print, email and portal share this file).
+    const productTotals = layout.productTotalsPlaces.includes("invoicePdf")
+      ? paperProductTotals(shownLines)
+      : [];
     const itemsWithDisplay = await this.withDisplayLayouts(inv, itemsWithSubLines, invTenantId);
     const qrDataUri = await this.orderQr(inv as { orderId?: string | null }, invTenantId);
 
@@ -323,6 +328,7 @@ export class InvoicePdfService {
       hideDueTerms: layout.hideDueTerms, // W-1486
       footerText: layout.footerText,
       ...(howToPay.length > 0 ? { howToPay } : {}),
+      ...(productTotals.length > 0 ? { productTotals } : {}),
       ...(accountRows.length > 0 ? { accountRows } : {}), // SA-1197 T18: absent when nothing prints
     };
 
