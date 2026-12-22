@@ -1532,12 +1532,21 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
         data: { dueDate: new Date("2026-01-05"), paymentTermsLabel: "Net 30", status: "OVERDUE" },
       });
       const body = { items: await linesOf(s, { [s.pA.id]: change }), dueDate: null };
-      expect((await preview(s, body)).statusAfter).toBe("SENT");
+      const seen = await preview(s, body);
+      expect(seen.statusAfter).toBe("SENT");
+      expect(seen.balanceAfter).toBe(seen.totalAfter); // W-2591: nothing is paid, so all of it is due
       await patch(s, { ...body, expectedUpdatedAt: await tokenOf(s.invoice.id) }); // before: 200, the old date stayed
       expect(await headerOf(s.invoice.id)).toEqual(BLANK);
       expect((await moneyOf(s.invoice.id)).status).toBe("SENT");
       expect(await termsRows(s)).toHaveLength(1);
     }
+  }, 90_000);
+
+  it("a preview that changes nothing still says what is due (W-2591)", async () => {
+    const s = await seed({ shipped: false });
+    const seen = await preview(s, { items: await linesOf(s, {}) });
+    expect(seen.totalAfter).toBeGreaterThan(0);
+    expect(seen.balanceAfter).toBe(seen.totalAfter);
   }, 90_000);
 
   it("an old token straight into saveSaleHeader: the check under the lock refuses it, nothing written", async () => {

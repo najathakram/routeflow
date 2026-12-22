@@ -410,13 +410,13 @@ export async function translateInvoiceEdit(
   const { orderId, live, lines, stored } = lineEdit;
   const items = toOrderEdit(stored, lines, dto.items!, shippedAnswersOf(dto));
   if (items.length === 0) return null; // only a fee line was left out: today's answer
-  const edited: OrderEditInvoiceOutOfStep = await editOrderOfSale(deps, orderId, items, actor, {
+  const edited = (await editOrderOfSale(deps, orderId, items, actor, {
     invoiceId: inv.id,
     expectedUpdatedAt: dto.expectedUpdatedAt!,
     reason: dto.revisionReason?.trim() || null,
     siblings: siblingTokens(live, inv.id), // IF-1S PR 8: every sibling is restated and token-checked
     header, // W-2580: the invoice's own details, written by the same restatement
-  });
+  })) as OrderEditInvoiceOutOfStep | undefined;
   const invoice = await deps.invoices.findOne(inv.id, actor);
   const restated = edited?.invoicesRestated; // W-2591: the save's answer names the credit it moved, as the order edit's does
   return restated ? { ...invoice, invoicesRestated: restated } : invoice;
@@ -522,7 +522,11 @@ export async function previewSaleEdit(
       ? await dryRunOf(() =>
           saveSaleHeader(deps.prisma, inv.id, dto, header, { expectedUpdatedAt, dryRun: true }),
         )
-      : { figures: storedFigures(inv), wouldRefuse: null, retryable: false };
+      : {
+          figures: await storedFigures(deps.prisma.forTenant(), inv.id),
+          wouldRefuse: null,
+          retryable: false,
+        };
     return { shippedCuts: [], byAnswer: { KEPT: only, CAME_BACK: only } };
   }
   const { orderId, live, lines, stored } = lineEdit;

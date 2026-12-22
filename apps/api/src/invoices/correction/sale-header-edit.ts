@@ -8,7 +8,12 @@ import { lockInvoiceRow } from "../invoice-send-guard";
 import { auditTermsChanged, nextTerms } from "../invoice-terms-edit";
 import { afterIssuedEditInTx } from "../issued-invoice-edit";
 import { assertInvoiceCurrent, assertModeUnderLock } from "../locked-invoice-edit";
-import { SaleEditDryRun, type SaleEditDryRunFigures, type SaleHeader } from "./sale-revision";
+import {
+  SaleEditDryRun,
+  dryRunMoneyOf,
+  type SaleEditDryRunFigures,
+  type SaleHeader,
+} from "./sale-revision";
 
 /**
  * W-2580: the invoice's own details on an invoice-led sale (notes, terms, payment-terms label, Reference, Subject, due
@@ -82,11 +87,8 @@ export function saleHeaderOf(
 }
 
 /** An invoice's own figures as a preview answers them; the details move no stock. */
-export const storedFigures = (inv: Record<string, any>): SaleEditDryRunFigures => ({
-  status: String(inv.status),
-  subtotal: roundMoney(num(inv.subtotal)),
-  tax: roundMoney(num(inv.taxAmount)),
-  total: roundMoney(num(inv.total)),
+export const storedFigures = async (db: any, id: string): Promise<SaleEditDryRunFigures> => ({
+  ...(await dryRunMoneyOf(db, id)),
   stock: [],
 });
 
@@ -131,6 +133,6 @@ export async function saveSaleHeader(
       },
     );
     await auditTermsChanged(tx, tenantId, invoice, header.terms, header.actor, after.status);
-    if (opts.dryRun) throw new SaleEditDryRun(storedFigures(after));
+    if (opts.dryRun) throw new SaleEditDryRun(await storedFigures(tx, id));
   });
 }
