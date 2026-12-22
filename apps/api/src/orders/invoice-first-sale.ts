@@ -13,6 +13,7 @@ import { requireTenantContext } from "../common/require-tenant-context";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { orderInvoiceIssueDate } from "../invoices/invoice-issue-date";
 import { INVOICE_EDIT_MOVES_STOCK_KEY, isInvoiceLed } from "../invoices/invoice-led";
+import { requireIdempotencyKey } from "./counter-sale/required-idempotency-key";
 import { markSaleDelivered } from "./delivered-stamp";
 import type { CreateSaleDto } from "./dto/create-sale.dto";
 import type { OrdersService } from "./orders.service";
@@ -105,7 +106,7 @@ export async function draftInvoiceFirstSale(
   const tenantId = tenantOf(orders, user);
   if (!(await isInvoiceLed(orders.featureConfig, tenantId))) throw notInvoiceLed();
   // W-2627: the finalize (and the invoice's Issue) finds a draft by its key, so a keyless draft could never be issued.
-  if (!dto.idempotencyKey) throw new BadRequestException("Idempotency-Key is required for a draft");
+  requireIdempotencyKey(dto.idempotencyKey, "save a draft sale"); // 400 IDEMPOTENCY_KEY_REQUIRED
   const draft = { ...dto, asDraft: true, send: false }; // createSale refuses asDraft with a delivery now
   return underKey(tenantId, dto.idempotencyKey, () =>
     // W-1855: an invoice-led business never shows "Order #N"; the recurring run's own `invoiceNotes` (in `internal`) wins

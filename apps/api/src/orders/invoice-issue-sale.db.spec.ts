@@ -332,7 +332,11 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
 
   it.each([
     ["untouched", undefined, ["2026-11-30", "2026-12-30"]],
-    ["reopened from paid", undefined, ["2026-11-30", "2026-12-30"]],
+    [
+      "reopened from paid",
+      { issueDate: "2026-11-20", dueDate: "2026-12-20" },
+      ["2026-11-20", "2026-12-20"],
+    ],
     [
       "corrected by a person",
       { issueDate: "2026-11-20", dueDate: "2026-12-20" },
