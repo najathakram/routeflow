@@ -42,7 +42,6 @@ import {
   Truck,
   ShieldCheck,
   Landmark,
-  ArrowLeft,
   ChevronDown,
   Plug,
 } from "lucide-react";
@@ -105,7 +104,7 @@ import { ListDefaultPageSizeCard } from "./_components/ListDefaultPageSizeCard";
 import GoHighLevelSettingsTab from "./_components/GoHighLevelSettingsTab";
 import { FulfillmentSettingsTab } from "./_components/FulfillmentSettingsTab";
 import { useFulfilmentSettings } from "@/lib/api/fulfilment-settings";
-import NextLink from "next/link";
+import { usePageParent } from "@/lib/page-parent";
 import { useSearchParams, useRouter } from "next/navigation";
 import { describeSaveError } from "@/lib/reason-copy";
 import { TAX_PERCENT_PRECISION_MESSAGE, taxPercentPrecisionError } from "@routeflow/pricing";
@@ -3074,6 +3073,8 @@ function SettingsPageInner() {
   };
 
   const section = activeTab ? SECTIONS[activeTab] : undefined;
+  const isStaff = user?.role !== "CUSTOMER" && user?.role !== "DRIVER";
+  usePageParent(section && isStaff ? { href: "/settings", label: "Settings" } : null);
 
   // REG-B1013: a CUSTOMER or DRIVER manages only their own account — never the business hub, a
   // `?tab=` deep link into it (user management + Add User, invoicing, email ...), the Stripe card
@@ -3112,12 +3113,6 @@ function SettingsPageInner() {
         </>
       ) : (
         <>
-          <NextLink
-            href="/settings"
-            className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-navy/60 transition-colors hover:text-brand-600"
-          >
-            <ArrowLeft className="h-4 w-4" /> All settings
-          </NextLink>
           <h2 className="mb-5 text-2xl font-bold text-navy">{section.title}</h2>
           <div className={section.width ?? ""}>{section.node}</div>
         </>

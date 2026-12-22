@@ -1,17 +1,8 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  ArrowLeft,
-  Loader2,
-  MapPin,
-  Pencil,
-  Send as SendIcon,
-  Sparkles,
-  Trash2,
-} from "lucide-react";
+import { Loader2, MapPin, Pencil, Send as SendIcon, Sparkles, Trash2 } from "lucide-react";
 import { Badge, Button, Select, useToast } from "@routeflow/ui/web";
 import { useOnTenantToday } from "@/lib/tenant-timezone";
 import { usePageTitle } from "@/lib/page-title-context";
@@ -742,14 +733,6 @@ export default function NewTripPage() {
     <div className="flex h-[calc(100vh-64px)] flex-col overflow-hidden">
       {/* ── Top bar ── */}
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-surface-border bg-white px-6 py-3">
-        <Link
-          href="/deliveries"
-          className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-        >
-          <ArrowLeft className="h-4 w-4" /> Deliveries
-        </Link>
-        <div className="h-4 w-px bg-surface-border" />
-
         {phase === "BUILT" && editingName ? (
           <input
             value={nameValue}

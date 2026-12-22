@@ -1,8 +1,7 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
-import { ArrowLeft, ChevronRight, FileText, Receipt, ShoppingCart } from "lucide-react";
+import { ChevronRight, FileText, Receipt, ShoppingCart } from "lucide-react";
 import { useInvoiceStartMode } from "@/lib/api/invoice-start-mode";
 
 export type InvoiceBasis = "existing" | "newSale" | "standalone";
@@ -52,12 +51,6 @@ export function InvoiceBasisChooser({
   return (
     <div className="pb-24">
       <div className="mx-auto max-w-2xl space-y-5 p-6">
-        <Link
-          href="/invoices"
-          className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-        >
-          <ArrowLeft className="h-4 w-4" /> Invoices
-        </Link>
         <div>
           <h1 className="text-2xl font-bold text-navy">Create an invoice</h1>
           <p className="mt-1 text-sm text-navy/70">What is this invoice for?</p>

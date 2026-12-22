@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import NextLink from "next/link";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useAuth } from "@/lib/auth-context";
@@ -68,12 +68,6 @@ export default function RestrictionsSettingsPage() {
 
   return (
     <div className="mx-auto max-w-2xl p-6">
-      <NextLink
-        href="/settings"
-        className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-navy/60 hover:text-brand-600"
-      >
-        <ArrowLeft className="h-4 w-4" /> All settings
-      </NextLink>
       <h2 className="text-2xl font-bold text-navy">Selling restrictions</h2>
       <p className="mb-2 mt-1 text-sm text-navy/70">
         Portal limits always apply. These settings decide what else is checked.

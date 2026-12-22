@@ -5,7 +5,6 @@ import { isSendOutOfStep, sendOutOfStepToast } from "@/lib/invoice-send-refusal"
 import * as React from "react";
 import Link from "next/link";
 import {
-  ArrowLeft,
   Send,
   CreditCard,
   Download,
@@ -1598,15 +1597,6 @@ export default function InvoiceDetailPage() {
 
   return (
     <div className="space-y-4 p-6">
-      {/* Back */}
-      <Link
-        href="/invoices"
-        className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Invoices
-      </Link>
-
       {/* Header row */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>

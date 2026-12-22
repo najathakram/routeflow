@@ -1,8 +1,7 @@
 "use client";
 import * as React from "react";
-import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Loader2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { Button, Card, useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useRecurringInvoice, useUpdateRecurringInvoice } from "@/lib/api/invoices";
@@ -22,13 +21,6 @@ export default function EditRecurringInvoicePage() {
 
   return (
     <div className="space-y-5 p-6">
-      <Link
-        href="/invoices/recurring"
-        className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Recurring Invoices
-      </Link>
       <h2 className="text-2xl font-bold text-navy">Edit recurring template</h2>
       {isLoading ? (
         <div className="flex items-center justify-center p-12">
