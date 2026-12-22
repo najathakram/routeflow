@@ -72,6 +72,7 @@ import {
 } from "./qty-split-consistency";
 import { warnOrderLine } from "./order-line-ambiguity";
 import { mergeIntoStoredLine, pickHeldMergeTarget } from "./stored-line-merge";
+import { addedBoxSplit, addedLineShape } from "./added-line-split";
 import {
   loadLiveUnitsPerBoxByProduct,
   noPackEditQty,
@@ -2782,16 +2783,12 @@ export class OrdersService implements OnApplicationBootstrap {
                   await unitEdit.createUnitLine(uctx, orderId, product, unitRow, item, slot);
                   continue;
                 }
-                // Recompute qty from boxes/pieces when present.
-                let qty = item.qty ?? 0;
-                if (hasBoxSplit) {
-                  const upb = Number(product.unitsPerBox ?? 0);
-                  qty = (item.boxes ?? 0) * upb + (item.pieces ?? 0);
-                }
+                const {
+                  qty,
+                  boxes: boxesForLine,
+                  pieces: piecesForLine,
+                } = addedLineShape(item, Number(product.unitsPerBox));
                 if (qty <= 0) continue;
-                // Store null (box-unaware), never 0, when box entry wasn't used.
-                const boxesForLine = hasBoxSplit ? (item.boxes ?? null) : null;
-                const piecesForLine = hasBoxSplit ? (item.pieces ?? null) : null;
                 const catalogPrice = Number(product.pricePerUnit);
                 const overridePrice = typedLinePrice(user, item.unitPrice); // a driver's is dropped
                 const unitsPerBoxNum = Number(product.unitsPerBox ?? 0);
@@ -4206,7 +4203,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   qty: addQty,
                   unitsPerBox: upb,
                 })
-              : { qty: addQty, boxes: null as number | null, pieces: null as number | null };
+              : addedBoxSplit(addQty, upb);
             const qtyPieces = split.boxes != null ? split.qty : upb > 1 ? addQty * upb : addQty;
             // BUY_N_GET_M threshold: whole SELLING units — mirrors create()/the buyer
             // edit branch's qtyUnits derivation.
