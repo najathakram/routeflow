@@ -152,16 +152,45 @@ it("a preview of an invoice someone else saved (409 INVOICE_STALE) shows the not
   expect(toast).not.toHaveBeenCalled();
 });
 
-it("a preview refused 400 that a fresh read does not explain keeps its toast", async () => {
+const said = () => toast.mock.calls.map((c) => `${c[0].title} ${c[0].description ?? ""}`.trim());
+
+it("a preview refused 400 that a fresh read does not explain keeps one toast, the app-wide one", async () => {
   mockRealPreview = true;
   mockRead = mockInvoice;
   (apiClient.post as jest.Mock).mockRejectedValue(refusal(400, { message: "Bad line." }));
   await open("5")();
-  await waitFor(() =>
-    expect(toast.mock.calls.map((c) => c[0].title)).toContain(
-      "This didn't go through. Check what you entered, then try again.",
-    ),
-  );
+  await waitFor(() => expect(said()).toHaveLength(1));
+  expect(said()[0]).toContain("This didn't go through.");
+});
+
+const NOT_SAVED = "Nothing was saved. Check your connection, then try again.";
+
+it.each([
+  ["no answer", new Error("Network Error")],
+  ["a 502", refusal(502, {})],
+])("a check that gets %s says once that nothing was saved", async (_n, failure) => {
+  mockRealPreview = true;
+  mockRead = mockInvoice;
+  (apiClient.post as jest.Mock).mockRejectedValue(failure);
+  await open("5")();
+  expect(await screen.findByText(NOT_SAVED)).toBeVisible();
+  expect(said()).toEqual([]);
+  expect(apiClient.patch).not.toHaveBeenCalled();
+});
+
+it("the check after a re-read that gets no answer says the same, once", async () => {
+  mockRealPreview = true;
+  (apiClient.post as jest.Mock)
+    .mockResolvedValueOnce({
+      data: { route: "in_place", stockEffect: [], resyncs: {}, creditedBefore: 0 },
+    })
+    .mockRejectedValue(new Error("Network Error"));
+  (apiClient.patch as jest.Mock).mockRejectedValue(refusal(409, { code: "INVOICE_STALE" }));
+  const user = await open("5")();
+  await user.click(await screen.findByRole("button", { name: /save changes/i }));
+  await waitFor(() => expect(apiClient.post).toHaveBeenCalledTimes(2));
+  expect(await screen.findByText(NOT_SAVED)).toBeVisible();
+  expect(said()).toEqual([]);
 });
 
 // W-2593: a pending draft does not reread on no answer, so only its bare 400 is the page's to word.
@@ -197,7 +226,6 @@ it.each([
   await user.type(screen.getByLabelText("Qty"), "3");
   await user.click(screen.getByRole("button", { name: "Save changes" }));
   await user.click(await screen.findByRole("button", { name: "Save both" }));
-  const said = () => toast.mock.calls.map((c) => `${c[0].title} ${c[0].description ?? ""}`);
   await waitFor(() => expect(said()).not.toHaveLength(0));
   expect(said()).toEqual([expect.stringMatching(words)]);
 });

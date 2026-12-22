@@ -91,7 +91,8 @@ export function lineSplit(it: { qty: number; unitsPerBox?: number }): {
  * units − 1: the buyer always pays the N in every (N + M), so no line is all free.
  */
 export function lineFreeUnits(it: LineItemState): number {
-  if (it.promoFreeUnits && it.productId !== it.promoProductId) return 0;
+  // A line being retyped has no product yet: its free units stay (the server keeps them too).
+  if (it.promoFreeUnits && it.productId && it.productId !== it.promoProductId) return 0;
   const stored = Math.max(0, Math.trunc(it.promoFreeUnits ?? 0));
   if (stored <= 0) return 0;
   const { boxes } = lineSplit(it);
