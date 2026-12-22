@@ -1525,6 +1525,95 @@ async function ensureVehicleRunFixtureIfLocal(tenantId) {
   console.log("  ✓ W-2480 vehicle run fixture: E2E-FIX driver with a vehicle + SCHEDULED run");
 }
 
+// W-2593: the draft invoice of an order not yet delivered, with editing before delivery switched on (seed key
+// invoice.pendingOrder). A re-run writes the one line back to qty 3, so a capture that saved 4 does not drift the next one.
+const PENDING_MIRROR_ORDER_NUMBER = "E2E-FIX-ORD-PENDINV";
+const PENDING_MIRROR_INVOICE_NUMBER = "E2E-FIX-INV-PENDMIRROR";
+
+async function ensurePendingMirrorFixture(tenantId) {
+  const featureKey = "invoice_edit_before_delivery";
+  const reason = "e2e-seed: W-2593 beta fixture on the approved test tenant";
+  await prisma.tenantFeatureConfig.upsert({
+    where: { tenantId_featureKey: { tenantId, featureKey } },
+    create: { tenantId, featureKey, mode: "on", reason },
+    update: { mode: "on", reason },
+  });
+  const customer = await prisma.customer.findFirstOrThrow({
+    where: { tenantId, businessName: FIXTURE_CUSTOMERS[0].businessName, deletedAt: null },
+  });
+  const product = await prisma.product.findFirstOrThrow({
+    where: { tenantId, sku: "E2E-FIX-001" },
+  });
+  const unitPrice = cents(WIDGET_A_CENTS);
+  const total = cents(3 * WIDGET_A_CENTS);
+  const line = { qty: 3, unitPrice, subtotal: total };
+  const money = { subtotal: total, total };
+  const idempotencyKey = `e2e-fixture-${PENDING_MIRROR_ORDER_NUMBER}`;
+  const order = await prisma.order.upsert({
+    where: { tenantId_idempotencyKey: { tenantId, idempotencyKey } },
+    create: {
+      tenantId,
+      customerId: customer.id,
+      orderNumber: PENDING_MIRROR_ORDER_NUMBER,
+      idempotencyKey,
+      skipAutoMerge: true,
+      source: "PHONE",
+      sourceRecorded: true,
+      status: "PENDING",
+      ...money,
+      lineItems: {
+        create: [
+          {
+            tenantId,
+            productId: product.id,
+            authorChannel: "STAFF",
+            invoicedQty: 3,
+            ...line,
+          },
+        ],
+      },
+    },
+    update: { status: "PENDING", ...money },
+    include: { lineItems: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
+  });
+  const invoice = await prisma.invoice.upsert({
+    where: {
+      tenantId_invoiceNumber: { tenantId, invoiceNumber: PENDING_MIRROR_INVOICE_NUMBER },
+    },
+    create: {
+      tenantId,
+      customerId: customer.id,
+      orderId: order.id,
+      invoiceNumber: PENDING_MIRROR_INVOICE_NUMBER,
+      status: "DRAFT",
+      ...money,
+      items: {
+        create: [
+          {
+            tenantId,
+            position: 0,
+            productId: product.id,
+            orderItemId: order.lineItems[0].id,
+            description: "E2E Fixture pending order line",
+            ...line,
+          },
+        ],
+      },
+    },
+    update: { status: "DRAFT", ...money },
+    include: { items: { orderBy: [{ position: "asc" }, { id: "asc" }] } },
+  });
+  if (!order.lineItems[0] || !invoice.items[0])
+    throw new Error("pending mirror fixture has no line");
+  await prisma.$transaction([
+    prisma.orderItem.update({
+      where: { id: order.lineItems[0].id },
+      data: { invoicedQty: 3, ...line },
+    }),
+    prisma.invoiceItem.update({ where: { id: invoice.items[0].id }, data: line }),
+  ]);
+}
+
 // W-2423: the second set of beta fixtures, local database only. The seed also runs against production, and these money and stock
 // rows are needed only by betas, which run on the local stack. Both gates print the same plan as `--print-target`.
 async function ensureBetaStateFixtures2IfLocal(tenantId) {
@@ -1533,6 +1622,7 @@ async function ensureBetaStateFixtures2IfLocal(tenantId) {
     return;
   }
   await ensureBetaStateFixtures2(tenantId);
+  await ensurePendingMirrorFixture(tenantId);
   console.log(
     "  ✓ W-2423 fixtures: used credit, online card payment, posted freight, discounted sale",
   );

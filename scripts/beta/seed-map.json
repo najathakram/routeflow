@@ -72,6 +72,11 @@
     "search": "E2E-FIX-ORD-OVERDUE",
     "field": "orderNumber"
   },
+  "invoice.pendingOrder": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-PENDMIRROR",
+    "field": "invoiceNumber"
+  },
   "invoice.paid": {
     "path": "/invoices",
     "search": "E2E-FIX-INV-PAID",

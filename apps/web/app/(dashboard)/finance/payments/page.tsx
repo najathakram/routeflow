@@ -1053,7 +1053,7 @@ export default function FinancePaymentsPage() {
                   <th
                     onClick={() => toggleSort("settledAt")}
                     title={BANK_DATE_HELP}
-                    className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
+                    className="hidden px-4 py-3 text-left text-xs font-medium text-navy/70 lg:table-cell cursor-pointer select-none hover:text-navy"
                   >
                     Bank date <SortIcon col="settledAt" sortBy={sortBy} sortDir={sortDir} />
                   </th>
@@ -1073,7 +1073,7 @@ export default function FinancePaymentsPage() {
                   >
                     Method <SortIcon col="method" sortBy={sortBy} sortDir={sortDir} />
                   </th>
-                  <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">
+                  <th className="hidden px-4 py-3 text-left text-xs font-medium text-navy/70 lg:table-cell">
                     Reference
                   </th>
                   <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Status</th>
@@ -1094,7 +1094,7 @@ export default function FinancePaymentsPage() {
                     className={`cursor-pointer hover:bg-surface-raised/50 transition-colors ${p.status === "VOID" ? "opacity-50" : ""}`}
                   >
                     <td className="px-4 py-3 text-navy">{fmtDate(p.paidAt ?? p.createdAt)}</td>
-                    <td className="px-4 py-3 text-navy/70">
+                    <td className="hidden px-4 py-3 text-navy/70 lg:table-cell">
                       {p.settledAt ? fmtDate(p.settledAt) : "—"}
                     </td>
                     <td className="px-4 py-3 font-mono text-xs text-navy">
@@ -1124,7 +1124,7 @@ export default function FinancePaymentsPage() {
                         {METHOD_LABELS[p.method] ?? p.method}
                       </span>
                     </td>
-                    <td className="px-4 py-3 text-navy/70">
+                    <td className="hidden px-4 py-3 text-navy/70 lg:table-cell">
                       <div className="flex items-center gap-1.5">
                         {p.imageKey && (
                           <span title="Has receipt image" className="inline-flex shrink-0">

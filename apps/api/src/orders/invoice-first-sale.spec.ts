@@ -72,7 +72,10 @@ function fake(
         order: { findFirst: jest.fn(async () => order) },
         invoice: { findMany: invoiceFindMany },
         regulatedSalesLedger: { findMany: ledgerFindMany },
-        auditLog: { count: jest.fn(async () => (opts.origin === "unmarked" ? 0 : 1)) },
+        auditLog: {
+          count: jest.fn(async () => (opts.origin === "unmarked" ? 0 : 1)),
+          findMany: jest.fn(async () => []),
+        },
       }),
     },
     createSale: jest.fn(async (dto: unknown, _user?: unknown, _sale?: unknown) => {
@@ -136,15 +139,28 @@ describe("draftInvoiceFirstSale", () => {
     );
   });
 
-  it("no key: no lock (nothing to replay)", async () => {
+  it.each([
+    ["typed", "Leave at the back door", {}, "Leave at the back door"],
+    ["cleared", "", {}, ""],
+    [
+      "typed, with a repeating run's own",
+      "x",
+      { invoiceNotes: "From the template" },
+      "From the template",
+    ],
+  ])("W-2627: a %s customer note reaches the draft", async (_case, notes, internal, stored) => {
     const o = fake();
-    await draftInvoiceFirstSale(
-      o as never,
-      dto({ asDraft: true, idempotencyKey: undefined }),
-      user,
-    );
+    await draftInvoiceFirstSale(o as never, dto({ asDraft: true, notes }), user, internal);
+    expect(o.createSale.mock.calls[0][2]).toMatchObject({ invoiceNotes: stored });
+  });
+
+  it("W-2627: asDraft without an Idempotency-Key is 400 and nothing is created (it could never be issued)", async () => {
+    const o = fake();
+    await expect(
+      draftInvoiceFirstSale(o as never, dto({ asDraft: true, idempotencyKey: undefined }), user),
+    ).rejects.toMatchObject({ status: 400 });
     expect(withAdvisoryLock).not.toHaveBeenCalled();
-    expect(o.createSale).toHaveBeenCalledTimes(1);
+    expect(o.createSale).not.toHaveBeenCalled();
   });
 
   it("not invoice-led: asDraft is refused with 400 FEATURE_MODE, before anything is written (never a silent stock-moving sale)", async () => {

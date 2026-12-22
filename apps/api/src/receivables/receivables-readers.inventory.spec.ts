@@ -91,6 +91,8 @@ const PINNED = 32; // W-2158: +1 is the advance-pairs dry-run report (one invoic
  */
 const MOVED_FROM: Record<string, string> = {
   "invoices/invoice-payments.ts": "invoices/invoices.service.ts",
+  // W-2635: the sole-draft choice moved out of the writer (one order's own drafts, no set-wide balance)
+  "invoices/order-draft-plan.ts": "invoices/invoices.service.ts",
 };
 
 function membersOf(code: string): Array<{ name: string; body: string }> {

@@ -486,3 +486,45 @@ test("W-1907: every screenshot is taken with animations disabled", async () => {
     assert.equal(o.fullPage, true);
   }
 });
+
+test("W-2541: the runner opens a context and takes a picture only at a row's own widths", async () => {
+  const opened = [];
+  const shots = [];
+  const base = fakeChromium();
+  const chromium = {
+    launch: async () => {
+      const b = await base.launch();
+      return {
+        ...b,
+        newContext: async (o) => {
+          opened.push(o.viewport.width);
+          const c = await b.newContext();
+          return {
+            ...c,
+            newPage: async () => ({
+              ...(await c.newPage()),
+              screenshot: async (s) => shots.push(path.basename(s.path)),
+            }),
+          };
+        },
+      };
+    },
+  };
+  delete process.env.BETA_LOGIN_TENANT;
+  await run(
+    {
+      rows: [
+        { name: "wide", path: "/x", steps: [], widths: [1440, 768] },
+        { name: "phone", path: "/x", steps: [], widths: [390] },
+      ],
+      outDir: mkdtempSync(path.join(tmpdir(), "beta-run-")),
+      baseUrl: "http://localhost:3001",
+      slug: "e2e-routeflow",
+      user: USER,
+      pass: PASS,
+    },
+    { chromium },
+  );
+  assert.deepEqual(opened, [1440, 768, 390]);
+  assert.deepEqual(shots, ["wide@1440.png", "wide@768.png", "phone@390.png"]);
+});

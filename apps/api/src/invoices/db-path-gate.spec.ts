@@ -21,6 +21,7 @@ const TX_MARKER = /withAfterCommit\(|InTx\(|tenantTransaction\(|\$transaction\(/
  * reader sees where the file went. Add a new tx file here; remove one only when its transaction is gone.
  */
 const TX_FILES = [
+  "apps/api/src/invoices/correction/mirror-door.ts", // W-2592: the draft restated in the order edit's tx
   "apps/api/src/invoices/correction/sale-header-edit.ts", // W-2580: a sale invoice's own details, saved without a line change
   "apps/api/src/invoices/correction/testing/invoice-led-db-harness.ts",
   "apps/api/src/invoices/correction/take-back-payments.ts", // W-2588: the take-back's money step, on void-sale's tx
@@ -51,6 +52,7 @@ const TX_FILES = [
   "apps/api/src/invoices/locked-invoice-edit.ts",
   "apps/api/src/invoices/nsf-fee-invoice.ts", // W-1903: the bounce's fee invoice is written in the caller's tx
   "apps/api/src/invoices/order-billing-lock.ts",
+  "apps/api/src/invoices/orderless-cut.ts", // W-2600: the paid cut's move runs in the edit's tx
   "apps/api/src/invoices/overdue-sweep.service.ts",
   "apps/api/src/invoices/payment-edit-ref.ts",
   "apps/api/src/invoices/payment-key-status.service.ts",

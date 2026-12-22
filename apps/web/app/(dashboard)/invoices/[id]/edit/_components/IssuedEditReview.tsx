@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   API_ERROR_CODES,
@@ -95,6 +95,10 @@ export function IssuedEditReview({
   onBack,
   creditMemo,
   onRerunPreview,
+  initialReason = "",
+  onReason,
+  orderNumber,
+  hideBalance,
 }: {
   preview: InvoiceEditPreview;
   /** W-2582: the body the preview was asked with, sent again with the lines' answers. */
@@ -124,8 +128,16 @@ export function IssuedEditReview({
   };
   /** W-1884: re-run the edit preview on the same body; called when the server refuses a memo as more than is left to credit. */
   onRerunPreview?: () => unknown;
+  /** W-2583: the page holds the typed reason, so a second review still has it. */
+  initialReason?: string;
+  onReason?: (reason: string) => void;
+  /** W-2593: set only for an undelivered order's draft: saving changes the order too. */
+  orderNumber?: string;
+  /** W-2593: the dry run can't count a picked credit memo, so no balance is promised. */
+  hideBalance?: boolean;
 }) {
-  const [reason, setReason] = useState("");
+  const mirror = orderNumber !== undefined;
+  const [reason, setReason] = useState(initialReason);
   // W-2582: no memo is offered again until the server has answered, and a failed check is said here.
   const [recheck, setRecheck] = useState<"checking" | "failed" | null>(null);
   const askAgain = () => {
@@ -136,6 +148,16 @@ export function IssuedEditReview({
     );
   };
   const statusRef = useRef<HTMLParagraphElement>(null);
+  // W-2583: the memo button goes with the form, so focus lands on the check's status line.
+  const focusCheck = useRef(false);
+  const memoClosed = () => {
+    focusCheck.current = true;
+    askAgain();
+  };
+  useEffect(() => {
+    if (focusCheck.current) statusRef.current?.focus();
+    focusCheck.current = false;
+  }, [recheck]);
   // An invoice-led sale edit: the server priced the answers; show their own figures, as given.
   const sale = serverPreview.saleEdit;
   const cuts = sale?.shippedCuts ?? [];
@@ -196,10 +218,17 @@ export function IssuedEditReview({
     (!!recheck || serverPreview.creditedBefore > 0) &&
     [planRefusal, saleRefusal].some((r) => r?.door === "memo");
   const credit = canSave ? chosen?.creditCreated : undefined;
+  const returned = canSave ? chosen?.creditReturned : undefined; // W-2591
   const goesOut = !!chosen?.stock.some((r) => r.pieces < 0);
   return (
     <div className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="issued-edit-review">
       <h2 className="text-lg font-semibold text-navy">What changes</h2>
+      {mirror && canSave && (
+        <div className="text-sm text-navy">
+          <p>Order #{orderNumber} changes too.</p>
+          {chosen?.orderBackToPending && <p>Order #{orderNumber} goes back to Pending.</p>}
+        </div>
+      )}
       {stale && (
         <div
           role="alert"
@@ -313,7 +342,7 @@ export function IssuedEditReview({
           invoiceId={body.id}
           memo={memo}
           earlier={serverPreview.creditedBefore}
-          onMemoClosed={askAgain}
+          onMemoClosed={memoClosed}
           checking={!!recheck}
         />
       )}
@@ -324,21 +353,19 @@ export function IssuedEditReview({
           invoiceId={body.id}
           memo={memo}
           earlier={serverPreview.creditedBefore}
-          onMemoClosed={askAgain}
+          onMemoClosed={memoClosed}
           checking={!!recheck}
         />
       )}
-      {sale && (
-        // Kept mounted so a screen reader hears the words arrive; Try again moves focus here.
-        <p
-          ref={statusRef}
-          tabIndex={-1}
-          role="status"
-          className={answers.checking ? "text-sm text-navy" : "sr-only"}
-        >
-          {answers.checking ? "Checking what changes…" : ""}
-        </p>
-      )}
+      {/* Kept mounted so a screen reader hears the words arrive; Try again moves focus here. */}
+      <p
+        ref={statusRef}
+        tabIndex={-1}
+        role="status"
+        className={answers.checking || recheck === "checking" ? "text-sm text-navy" : "sr-only"}
+      >
+        {answers.checking || recheck === "checking" ? "Checking what changes…" : ""}
+      </p>
       {checkFailed && (
         <div role="alert" className="flex flex-col items-start gap-1">
           <p className="text-sm text-navy">We couldn&apos;t check this just now.</p>
@@ -373,6 +400,12 @@ export function IssuedEditReview({
           </Link>
         </div>
       )}
+      {returned ? (
+        <p className="text-sm font-medium text-navy" data-testid="credit-returned">
+          {fmt(returned)} of applied credit goes back to{" "}
+          {creditMemo?.customer.businessName ?? "the customer"}
+        </p>
+      ) : null}
       {credit ? (
         <div className="flex flex-col items-start text-sm text-navy" data-testid="credit-created">
           <p className="font-medium">
@@ -385,6 +418,11 @@ export function IssuedEditReview({
             </p>
           )}
         </div>
+      ) : null}
+      {canSave && !sale && preview.creditCreated ? (
+        <p className="text-sm font-medium text-navy" data-testid="paid-cut-credit">
+          {formatMoney(preview.creditCreated)} becomes customer credit.
+        </p>
       ) : null}
       {canSave && consent && (
         <p className="text-sm text-navy">
@@ -409,8 +447,12 @@ export function IssuedEditReview({
           )}
           <dt>Paid</dt>
           <dd>{fmt(preview.paid)}</dd>
-          <dt>New balance</dt>
-          <dd>{fmt(preview.balanceAfter)}</dd>
+          {!hideBalance && (
+            <>
+              <dt>New balance</dt>
+              <dd>{fmt(preview.balanceAfter)}</dd>
+            </>
+          )}
           <dt>Status</dt>
           <dd>
             {STATUS[(preview.statusAfter ?? preview.statusBefore) as InvoiceStatus] ??
@@ -433,14 +475,17 @@ export function IssuedEditReview({
           Stock stays with the order. This edit doesn&apos;t move it.
         </p>
       )}
-      {showSave && (
+      {showSave && !mirror && (
         <label className="flex flex-col gap-1 text-sm text-navy">
           Why are you changing this? (optional)
           <input
             type="text"
             maxLength={500}
             value={reason}
-            onChange={(e) => setReason(e.target.value)}
+            onChange={(e) => {
+              setReason(e.target.value);
+              onReason?.(e.target.value);
+            }}
             className="rounded-md border border-navy/20 px-2 py-1"
           />
           <span className="text-xs text-navy/70">{reason.length}/500</span>
@@ -458,7 +503,7 @@ export function IssuedEditReview({
             loading={saving}
             disabled={saving || !canSave}
           >
-            {consent ? `Save at ${fmt(consent.newTotal)}` : "Save changes"}
+            {consent ? `Save at ${fmt(consent.newTotal)}` : mirror ? "Save both" : "Save changes"}
           </Button>
         )}
         <Button
@@ -467,7 +512,7 @@ export function IssuedEditReview({
           onClick={onBack}
           disabled={saving}
         >
-          Back to editing
+          {mirror ? "Back" : "Back to editing"}
         </Button>
       </div>
     </div>

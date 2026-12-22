@@ -1,8 +1,7 @@
 /**
- * #2791 (ruled): an order-linked DRAFT invoice whose order is not yet delivered is a "pending mirror"
- * — the API refuses to edit it by design (the order is the source of truth until delivery). The detail
- * page hides Edit; /invoices/[id]/edit must apply the same predicate and send the operator to the
- * order edit page with a one-line reason, never an editable form whose save can only fail.
+ * #2791, revised by W-2593: an order-linked DRAFT invoice whose order is not yet delivered is a "pending mirror".
+ * /invoices/[id]/edit opens it (never a redirect): the issue date, invoice discount and shipping stay locked, and
+ * the lines open only where the business has editing before delivery switched on.
  *
  * Role: OPERATOR (pre-authenticated session). Tenant: the approved e2e-routeflow seed (assertTestTenant
  * in helpers/constants.ts). Creates a throwaway customer/product/PENDING order + its draft invoice and
@@ -20,7 +19,7 @@ test.describe("Invoice edit route — pending-mirror draft (#2791)", () => {
     await setTenantCookie(context, BASE);
   });
 
-  test("/invoices/[id]/edit redirects a pending mirror to the order edit page with a readable reason", async ({
+  test("/invoices/[id]/edit opens a pending mirror with its locked fields explained", async ({
     page,
     request,
   }) => {
@@ -81,17 +80,17 @@ test.describe("Invoice edit route — pending-mirror draft (#2791)", () => {
       if (proofDir && vp) await page.setViewportSize({ width: +vp[1], height: +vp[2] });
 
       await page.goto(`/invoices/${invoice.id}/edit`);
-      // Lands on the ORDER page (not a 404) ...
-      await expect(page).toHaveURL(new RegExp(`/orders/${order.id}$`), { timeout: 15_000 });
-      await expect(page.getByText(/this page could not be found/i)).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Edit Items", exact: true })).toBeVisible({
+      // Stays on the invoice (not sent to the order, not a 404) ...
+      await expect(page.getByRole("heading", { name: /edit invoice/i })).toBeVisible({
         timeout: 15_000,
       });
-      // ... and the reason is on screen (the toast survives the navigation).
-      await expect(page.getByText(/This invoice mirrors order ORD-/i).first()).toBeVisible();
-      await expect(page.getByText(/edit the order instead/i).first()).toBeVisible();
-      await expect(page.getByRole("button", { name: /save changes/i })).toHaveCount(0);
-      if (proofDir && vp) await page.screenshot({ path: `${proofDir}/order-page-${vp[1]}.png` });
+      await expect(page).toHaveURL(new RegExp(`/invoices/${invoice.id}/edit$`));
+      // ... and the locked issue date says why.
+      await expect(page.getByLabel("Issue date")).toBeDisabled();
+      await expect(
+        page.getByText(/issue date can't be changed until the order is delivered/i),
+      ).toBeVisible();
+      if (proofDir && vp) await page.screenshot({ path: `${proofDir}/invoice-edit-${vp[1]}.png` });
     } finally {
       // Best-effort cleanup, children first, so the run leaves no residue.
       const del = (path: string) =>

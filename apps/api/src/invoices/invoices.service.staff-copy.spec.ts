@@ -168,6 +168,13 @@ describe("InvoicesService.sendEmail - staff copy (W-1443)", () => {
     expect(copyCalls()[0][0].to).toBe("ops@acme.test");
   });
 
+  it("W-2549: an undelivered send logs the invoice id and the transport error", async () => {
+    const warn = jest.spyOn((service as any).logger, "warn").mockImplementation(() => undefined);
+    sendInvoice.mockResolvedValueOnce({ delivered: false, error: "smtp-fake-535" });
+    await expect(service.sendEmail(INVOICE_ID, undefined, "final", "u-ops")).rejects.toThrow();
+    expect(warn).toHaveBeenCalledWith(`Invoice ${INVOICE_ID}: email send failed: smtp-fake-535`);
+  });
+
   it("T12: customer send not delivered -> EMAIL_SEND_FAILED thrown and no copy attempted", async () => {
     sendInvoice.mockResolvedValueOnce({ delivered: false, error: "rejected" });
     await expect(

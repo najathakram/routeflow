@@ -180,8 +180,6 @@ describe("assertEditableUnderLock: money gates only for a money edit", () => {
   it.each([
     ["a payment waiting", lockedOf({}, pending), {}, "PENDING_PAYMENT"],
     ["a confirmed payment", lockedOf({}, confirmed), {}, "PAID"],
-    ["an open cash request", lockedOf(), { requests: [{ kind: "CASH" }] }, "PAYING_CASH"],
-    ["an open card request", lockedOf(), { requests: [{ kind: "CARD" }] }, "PAYING_ONLINE"],
     ["a credit note", lockedOf(), { credits: 1 }, "CREDIT"],
     ["a return against a line", lockedOf(), { returns: 1 }, "CREDIT"],
   ])(

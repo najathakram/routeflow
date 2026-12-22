@@ -16,7 +16,6 @@ import { retryStockTx } from "../../common/tx-retry";
 import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
 import * as carrierGuard from "../../orders/order-carrier-guard";
 import { assertNoWrittenOffInvoice } from "../../orders/edit-overpay-judge";
-import { assertNoCashRefundOnOrder } from "../invoice-cash-refund-guard";
 import { counterPay } from "../counter-payment-guard";
 import {
   cancelBlockedMessage,
@@ -25,6 +24,7 @@ import {
   lockOrderAndInvoicesInTx,
   lockOrderForCancel,
 } from "../../orders/order-cancel-impact";
+import { readInvoiceLed } from "../../orders/delivered-line-facts";
 import { throwIfWithCarrier } from "../../orders/order-status-invoicing";
 import { CANCEL_CREDITS_FROM } from "../../orders/order-status-transitions";
 import { OrdersService } from "../../orders/orders.service";
@@ -34,11 +34,19 @@ import type { ShippedLineAnswer } from "../dto/update-invoice.dto";
 import type { VoidSaleDto } from "../dto/void-sale.dto";
 import { deliveredBasisByLine } from "../delivered-basis-by-line";
 import { assertInvoiceCurrent } from "../invoice-current";
-import { isSaleEdit, type InvoiceLedConfig } from "../invoice-led";
+import type { InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
+import { withDeliveredCounts } from "../../orders/old-delivered-count";
 import { isShippedLine } from "./invoice-line-to-order-edit";
+import { lockReturnCustomersOf } from "../../returns/return-customer-lock";
 import { liveInvoicesOfSale, saleHasSiblings, type SaleInvoiceLink } from "./sale-invoice-links";
-import { assertNoReturnCreditMemoInTx, takeBackPaymentsInTx } from "./take-back-payments";
+import {
+  assertNoCashRefundOfSale,
+  assertNoReturnCreditMemoInTx,
+  assertNotAlreadyReturnedInTx,
+  lockInlineReturnsOfSale,
+  takeBackPaymentsInTx,
+} from "./take-back-payments";
 
 /**
  * IF-1S.5 PR 5a (decision 2026-12-01, "PR 5 - void sale"): cancel an invoice-led sale's order and void its one live
@@ -58,20 +66,22 @@ const NOT_SHIPPED: readonly OrderStatus[] = CANCEL_CREDITS_FROM.filter(
   (s) => !SHIPPED_STATUSES.has(s),
 );
 
-type SaleLine = { id: string; qty: unknown; deliveredQty: unknown; productId?: string | null };
+type SaleLine = {
+  id: string;
+  qty: unknown;
+  deliveredQty: unknown;
+  productId?: string | null;
+  countFromInvoice?: true;
+};
 
 const notASale = (message: string) =>
   new ConflictException({ code: API_ERROR_CODES.INVOICE_VOID_SALE_NOT_A_SALE, message });
-
-/** One line's delivered figure as the delivery records and the column say it (the larger: either one is a delivery). */
-const deliveredOf = (l: SaleLine, rows: ReadonlyMap<string, number>) =>
-  Math.max(Number(l.deliveredQty ?? 0), rows.get(l.id) ?? 0);
 
 /**
  * The pure judgment, run on an unlocked read and again under the Order lock: the one live invoice, the order's status,
  * and an answer for every shipped line. `live` is a list (not an id) so the sibling group of IF-1S PR 8 can be accepted
  * later by this one function. A line is shipped by `isShippedLine` (the correction's rule) over its delivered figure
- * from the delivery records AND the column.
+ * (`withDeliveredCounts`, filled by `readSale`).
  */
 export function judgeVoidSale(
   invoiceId: string,
@@ -80,7 +90,6 @@ export function judgeVoidSale(
   order: { status: OrderStatus },
   lines: ReadonlyArray<SaleLine>,
   answers: ReadonlyMap<string, ShippedLineAnswer>,
-  rows: ReadonlyMap<string, number> = new Map(),
 ): { cameBack: string[]; delivered: boolean; shipped: string[] } {
   if (live.length > 1) throw saleHasSiblings(orderId);
   if (live.length === 0 || live[0].id !== invoiceId)
@@ -90,9 +99,7 @@ export function judgeVoidSale(
     throw notASale(
       "This sale is part-way through delivery, so it cannot be voided from the invoice.",
     );
-  const shipped = lines
-    .filter((l) => isShippedLine({ deliveredQty: deliveredOf(l, rows) }))
-    .map((l) => l.id);
+  const shipped = lines.filter(isShippedLine).map((l) => l.id); // W-2606: a charge (productId null) is never shipped
   if (!delivered && shipped.length > 0)
     throw notASale("This sale has delivered goods but its order is not delivered. Open the order.");
   const unknown = [...answers.keys()].filter((k) => !shipped.includes(k));
@@ -101,25 +108,30 @@ export function judgeVoidSale(
       "An answer names a line that is not a shipped line of this sale.",
     );
   const missing = shipped.filter((id) => !answers.has(id));
+  const countFromInvoice = lines
+    .filter((l) => l.countFromInvoice && missing.includes(l.id))
+    .map((l) => l.id);
   if (missing.length > 0)
     throw new ConflictException({
       code: API_ERROR_CODES.INVOICE_VOID_SALE_ANSWER_MISSING,
       message: "Say for each shipped line whether the customer kept it or it came back.",
       orderItemIds: missing,
+      ...(countFromInvoice.length > 0 ? { countFromInvoice } : {}),
     });
   return { cameBack: shipped.filter((id) => answers.get(id) === "CAME_BACK"), delivered, shipped };
 }
 
 /** What one read of the sale gives the judgment (the same read under the lock and before it). */
-const readSale = async (reader: any, orderId: string) => ({
-  live: await liveInvoicesOfSale(reader, orderId),
-  order: await reader.order.findUnique({ where: { id: orderId } }),
-  lines: (await reader.orderItem.findMany({
+const readSale = async (reader: any, orderId: string) => {
+  const live = await liveInvoicesOfSale(reader, orderId);
+  const order = await reader.order.findUnique({ where: { id: orderId } });
+  const stored: SaleLine[] = await reader.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
     select: { id: true, qty: true, deliveredQty: true, productId: true },
-  })) as SaleLine[],
-  basis: await deliveredBasisByLine(reader, orderId),
-});
+  });
+  const basis = await deliveredBasisByLine(reader, orderId);
+  return { live, order, lines: withDeliveredCounts(stored, basis, order?.status) };
+};
 
 /**
  * Everything the route refuses BEFORE it takes a lock, in one place: not a sale's invoice, a sibling invoice, a sale part-way
@@ -138,8 +150,13 @@ export async function assertVoidSaleAcceptable(
   answers: ReadonlyMap<string, ShippedLineAnswer> = new Map(),
   takeBack = false, // W-2588: the take-back turns the payments into credit under the lock, so they do not refuse it here
 ): Promise<void> {
-  // The sale test first: a tenant that is not invoice-led, or an order-less invoice, reads nothing more.
-  if (!(await isSaleEdit(featureConfig, tenantId, inv)))
+  // The sale test first: an order-less or draft invoice reads nothing. Any other reads the switch (the database, when the
+  // cached answer is not "on"), and a tenant that is not invoice-led reads nothing after that.
+  if (
+    !inv.orderId ||
+    inv.status === "DRAFT" ||
+    !(await readInvoiceLed({ featureConfig }, reader, tenantId))
+  )
     throw notASale("This invoice is not a sale's invoice. Use Void invoice.");
   const orderId = inv.orderId as string;
   // B1607: a written-off invoice is never restated, and the void would leave its bad-debt entry standing (the route
@@ -158,16 +175,8 @@ export async function assertVoidSaleAcceptable(
   });
   const blockers = takeBack ? [] : moneyBlockers(cancelBlockers(withPayments));
   if (blockers.length > 0) throw new BadRequestException(cancelBlockedMessage(blockers));
-  await assertNoCashRefundOnOrder(reader, orderId);
-  judgeVoidSale(
-    invoiceId,
-    orderId,
-    first.live,
-    first.order,
-    first.lines,
-    answers,
-    first.basis.byLineId,
-  );
+  await assertNoCashRefundOfSale(reader, orderId);
+  judgeVoidSale(invoiceId, orderId, first.live, first.order, first.lines, answers);
 }
 
 /**
@@ -251,9 +260,12 @@ export async function voidSale(
         // The cancel's own first statements, run up front: lock Order > Invoices, then refuse a payment or cash refund
         // BEFORE the came-back / kept writes below (the cancel runs them again, idempotently, under the same locks).
         // W-2588: the take-back locks the same rows without the payments refusal; the cancel re-runs it after the move.
+        // First the returns lock a credit memo capture takes, so none is priced on this sale while it is being voided.
+        await lockReturnCustomersOf(tx, [orderId]);
+        await lockInlineReturnsOfSale(tx, orderId);
         if (dto.takeBack) await lockOrderAndInvoicesInTx(tx, orderId);
         else await lockOrderForCancel(tx, orderId);
-        await assertNoCashRefundOnOrder(tx, orderId);
+        await assertNoCashRefundOfSale(tx, orderId);
         await assertNoWrittenOffInvoice(tx, orderId); // B1607, under the lock, before any write
         if (key && deps.idempotency) {
           await deps.idempotency.acquireLock(deps.idempotency.hashFor(key, tenantId, SCOPE), tx);
@@ -267,25 +279,21 @@ export async function voidSale(
         let credit: number | undefined;
         const now = await readSale(tx, orderId);
         if (!now.order) throw new NotFoundException("Order not found");
-        const judged = judgeVoidSale(
-          id,
-          orderId,
-          now.live,
-          now.order,
-          now.lines,
-          answers,
-          now.basis.byLineId,
-        );
-        // The returns and the kept-column raise are written INSIDE the cancel (its own writer), after its B692 check.
+        const judged = judgeVoidSale(id, orderId, now.live, now.order, now.lines, answers);
+        // The figures and the returns are written INSIDE the cancel (its own writer), around its B692 check.
         const cameBackLines = new Map<string, number>();
         const keptLines = new Map<string, number>();
+        // An old sale's charge isn't asked about; its figure is still written, or the cancel calls the sale uncounted.
+        for (const l of now.lines)
+          if (l.countFromInvoice && !judged.shipped.includes(l.id))
+            keptLines.set(l.id, Number(l.deliveredQty));
         for (const lineId of judged.shipped) {
           const line = now.lines.find((l) => l.id === lineId)!;
-          const d = deliveredOf(line, now.basis.byLineId);
-          // W-2588: with the take-back, pieces kept in an earlier edit stay kept (never above the line's qty).
-          if (judged.cameBack.includes(lineId))
-            cameBackLines.set(lineId, dto.takeBack ? Math.min(d, Number(line.qty)) : d);
-          else if (d > Number(line.deliveredQty ?? 0)) keptLines.set(lineId, d);
+          const d = Number(line.deliveredQty);
+          const back = Math.min(d, Number(line.qty));
+          // Pieces kept in an earlier edit (delivered above the line's qty) stay kept, paid or unpaid: all of them at qty 0.
+          if (judged.cameBack.includes(lineId) && back > 0) cameBackLines.set(lineId, back);
+          else keptLines.set(lineId, d);
         }
         await assertNoReturnCreditMemoInTx(tx, orderId); // both paths, before the first move (nothing written yet)
         if (dto.takeBack) {
@@ -294,10 +302,13 @@ export async function voidSale(
             select: { updatedAt: true },
           });
           assertInvoiceCurrent(locked ?? {}, dto.expectedUpdatedAt); // the DTO requires it with takeBack
-          const products = [...cameBackLines.keys()]
-            .map((k) => now.lines.find((l) => l.id === k)?.productId ?? null)
-            .filter((p): p is string => p != null); // a custom line has no product, so no return of it
-          credit = await takeBackPaymentsInTx(tx, { user, tenantId, timeZone: null }, id, products); // no zone: voided below
+        }
+        const products = [...cameBackLines.keys()]
+          .map((k) => now.lines.find((l) => l.id === k)?.productId ?? null)
+          .filter((p): p is string => p != null); // a custom line has no product, so no return of it
+        await assertNotAlreadyReturnedInTx(tx, orderId, products); // both paths: never shelve the same goods twice
+        if (dto.takeBack) {
+          credit = await takeBackPaymentsInTx(tx, { user, tenantId, timeZone: null }, id); // no zone: voided below
         }
         const target = { id: orderId }; // a variable, so the caller pin reads the OPTIONS literal below
         await deps.orders.cancelOrderInTx(tx, target, {

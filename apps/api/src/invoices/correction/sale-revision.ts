@@ -36,6 +36,8 @@ export interface SaleRevisionInput {
    * `SaleEditDryRun` (the transaction rolls back); only `previewSaleEdit` sets it.
    */
   dryRun?: boolean;
+  /** W-2592: an undelivered order's draft (mirror-door.ts), with the order revision the page holds (a preview may hold none). */
+  mirror?: { orderRevision?: number };
 }
 
 /** W-2580: the changed detail columns, the payment terms they leave (null: unchanged) and who saved them. */
@@ -60,6 +62,8 @@ export interface SaleEditDryRunFigures {
   creditReturned?: number;
   creditUsed?: number;
   memoUsed?: number;
+  /** W-2592: the save puts the CONFIRMED order back to PENDING; absent when it doesn't. */
+  orderBackToPending?: boolean;
 }
 
 /** The restated invoice's own figures, read in the edit transaction after its money moved. */

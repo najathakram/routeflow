@@ -127,7 +127,7 @@ const offered = async () => {
     duplicate: false,
   };
   await openMenu();
-  await screen.findByText("Void invoice");
+  await screen.findByText("Edit terms");
   found.duplicate = screen.queryByText("Duplicate") !== null;
   // Revert to draft sits behind "More options" on the bar
   fireEvent.click(screen.getByText("More options"));
@@ -141,7 +141,7 @@ const EVERYTHING = {
   revisedBadge: true,
   revisedLink: true,
   revertButton: true,
-  duplicate: true,
+  duplicate: false, // W-2605: this invoice has an order, so Sell again takes Duplicate's place
 };
 const NOTHING = {
   reference: false,
@@ -185,10 +185,10 @@ describe("invoice page: order words for an invoice-first business", () => {
     expect(screen.getByText("Reference:").parentElement).toHaveTextContent("Reference: PO-7781");
   });
 
-  it("switch on, start mode chooser still does", async () => {
+  it("switch on, start mode chooser still does, except Revert to draft on a sale (W-2616)", async () => {
     answer({ invoiceLed: true, invoiceStartMode: "chooser" });
     await settled(await show());
-    expect(await offered()).toEqual(EVERYTHING);
+    expect(await offered()).toEqual({ ...EVERYTHING, revertButton: false });
   });
 
   it.each([
@@ -219,15 +219,16 @@ describe("invoice page: order words for an invoice-first business", () => {
       balanceDue: "0.00",
       payments: [{ id: "p1", amount: "107.00", method: "CASH", status: "PAID" }],
       orderId,
+      voidSaleOffered: invoiceLed && !!orderId,
       ...(orderId ? {} : { orderNumber: undefined, order: null }),
     });
     await settled(await show());
     fireEvent.click(screen.getByRole("button", { name: "Change" }));
     const sheet = await screen.findByRole("dialog", { name: "Change customer" });
     expect(within(sheet).queryByRole("button", { name: "Reopen invoice" }) !== null).toBe(shown);
-    // the sentence never says to reopen when nothing here can
+    // the sentence never says to reopen when nothing here can; staff on a sale's paid invoice are sent to an admin (W-2616)
     expect(/reopen the invoice/.test(sheet.textContent ?? "")).toBe(shown);
-    expect(/Use Void sale, then make a new invoice/.test(sheet.textContent ?? "")).toBe(!shown);
+    expect(/Ask an admin to change the customer/.test(sheet.textContent ?? "")).toBe(!shown);
     fireEvent.keyDown(sheet, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await openMenu();
@@ -270,7 +271,8 @@ describe("invoice page: order words for an invoice-first business", () => {
     expect(screen.getByText("Linked Order")).toBeInTheDocument();
   });
 
-  it("Change customer can still return an open invoice to draft", async () => {
+  it("Change customer can still return an open invoice to draft with the switch off", async () => {
+    answer({ invoiceLed: false, invoiceStartMode: "sale" });
     await settled(await show());
     fireEvent.click(screen.getByRole("button", { name: "Change" }));
     const sheet = await screen.findByRole("dialog", { name: "Change customer" });

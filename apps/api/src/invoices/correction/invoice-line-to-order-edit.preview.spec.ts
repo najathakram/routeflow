@@ -97,6 +97,36 @@ describe("one rule for a cut that needs an answer (preview == save)", () => {
   });
 });
 
+describe("W-2606: a delivered charge has nothing to come back", () => {
+  const row = [
+    { id: "r9", orderItemId: "l9", productId: null, qty: 2, unitPrice: 15, description: "Pallet" },
+  ];
+  const fee = [{ id: "l9", productId: null, qty: 2, deliveredQty: 2 }];
+  const cut = [{ id: "r9", qty: 1, unitPrice: 15, description: "Pallet" }];
+  it("taking it off sets its delivered figure to 0, with no answer", () => {
+    expect(toOrderEdit(row, fee, [], new Map())).toEqual([
+      { id: "l9", action: "CANCEL", deliveredTo: 0 },
+    ]);
+    expect(shippedCutsOf(row, fee, [])).toEqual([]);
+  });
+  it("cutting it takes the delivered figure down with it and is not a shipped cut", () => {
+    const [entry] = toOrderEdit(row, fee, cut, new Map());
+    expect(entry).toMatchObject({ id: "l9", qty: 1, correctDelivered: true });
+    expect(entry.billOnly).toBeUndefined();
+    expect(shippedCutsOf(row, fee, cut)).toEqual([]);
+  });
+  it("a new price alone bills only", () => {
+    const [entry] = toOrderEdit(row, fee, [{ ...cut[0], qty: 2, unitPrice: 9 }], new Map());
+    expect(entry).toMatchObject({ id: "l9", unitPrice: 9, billOnly: true });
+    expect(entry.correctDelivered).toBeUndefined();
+  });
+  it("an undelivered charge is taken off with no mark", () => {
+    expect(toOrderEdit(row, [{ ...fee[0], deliveredQty: 0 }], [], new Map())).toEqual([
+      { id: "l9", action: "CANCEL" },
+    ]);
+  });
+});
+
 describe("SHIPPED_LINE_ANSWER_VALUES parity (the API never value-imports @routeflow/types)", () => {
   it("equals the DTO's answers", () => {
     const shared = fs.readFileSync(
@@ -134,6 +164,7 @@ describe("previewSaleEdit", () => {
           },
         ]),
       },
+      order: { findUniqueOrThrow: jest.fn().mockResolvedValue({ status: "PARTIALLY_DELIVERED" }) },
       orderItem: { findMany: jest.fn().mockResolvedValue(lines) },
       invoiceItem: { findMany: jest.fn().mockResolvedValue(stored) },
     };
@@ -153,6 +184,38 @@ describe("previewSaleEdit", () => {
     return { deps, inv, db };
   }
   const cut = { items: [item("r1", 8, "pA", 5, "Acme crate"), keepB] } as any;
+
+  // W-2583: after someone else's save the screen's line ids can be gone: that is stale, not a bad request.
+  const OLD = "2026-11-30T10:00:00.000Z";
+  const gone = { items: [item("r1-old", 8, "pA", 5, "Acme crate"), keepB] } as any;
+
+  it("W-2583: a missing line id on an old token is 409 INVOICE_STALE, the engine never run", async () => {
+    const update = jest.fn();
+    const { deps, inv } = setup(update);
+    await expect(
+      previewSaleEdit(deps, inv, { ...gone, expectedUpdatedAt: OLD }, {} as any),
+    ).rejects.toMatchObject({ status: 409, response: { code: "INVOICE_STALE" } });
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["the current token", TOKEN.toISOString()],
+    ["no token", undefined],
+  ])("W-2583: a missing line id with %s stays the 400", async (_name, expectedUpdatedAt) => {
+    const { deps, inv } = setup(jest.fn());
+    await expect(
+      previewSaleEdit(deps, inv, { ...gone, expectedUpdatedAt }, {} as any),
+    ).rejects.toMatchObject({
+      status: 400,
+      message: "A line on this save is not on the invoice. Reload the invoice.",
+    });
+  });
+
+  it("W-2583: an old token whose line ids all exist is answered as before", async () => {
+    const { deps, inv } = setup(jest.fn().mockRejectedValue(figures([])));
+    const out = await previewSaleEdit(deps, inv, { ...cut, expectedUpdatedAt: OLD }, {} as any);
+    expect(out?.byAnswer.KEPT.figures).toMatchObject({ total: 52 });
+  });
 
   it("runs the order edit once per answer as a dry run and returns the engine's figures for both", async () => {
     const update = jest.fn().mockImplementation(async (_o, dto) => {

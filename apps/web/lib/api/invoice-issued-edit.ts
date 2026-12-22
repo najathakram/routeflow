@@ -15,8 +15,12 @@ export function useInvoiceEditPreview(local: (err: unknown) => boolean = isIssue
     { id: string } & Partial<Omit<CreateInvoiceDto, "items" | "dueDate">> & {
         dueDate?: string | null;
         items: UpdateInvoiceItem[];
+        /** W-2592: as on the save, for an undelivered order's draft. */
+        expectedOrderRevisionNumber?: number;
       }
   >({
+    // Offline, the default PAUSES the request and a sent sale's fields stay held with nothing said (as counter-sale.ts).
+    networkMode: "always",
     meta: { localErrorToast: local },
     mutationFn: ({ id, ...dto }) =>
       apiClient.post(`/invoices/${id}/edit-preview`, dto).then((r) => r.data),

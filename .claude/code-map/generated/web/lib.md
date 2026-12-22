@@ -78,6 +78,7 @@
 - `apps/web/lib/counter-void-error.ts`: `voidErrorCode(err)`, `counterVoidErrorCopy(err)`
 - `apps/web/lib/counter-week.ts`: `lastDays(day, n)`, `sumWeek(summaries)`, `csvText(v)`, `weekCsv(days)`
 - `apps/web/lib/credit-limit-copy.ts`: `CREDIT_REFUSED_PLACE_COPY`, `CREDIT_REFUSED_EDIT_COPY`, `creditRefusedSentence(action)`, `creditLimitSentence(limit, exposure)`, `creditLimitCounterSentence(limit, exposure)`
+- `apps/web/lib/credit-moved-words.ts`: `creditMovedWords(rows)`
 - `apps/web/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `orderBoundCopy(data)`, `excessBoundCopy(data)`, `isExcessBoundRefusal(err)`, `UNCONFIRMED_COPY`, `noResponse(err)`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `RETURN_ALREADY_REFUNDED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
 - `apps/web/lib/credit-use-line.ts`: `creditUseLineParts(l, zone)`, `creditUseLineText(l, zone)`, `earlierUsesText(more)`, `mayOpenInvoice(role, deniedGroups)`
 - `apps/web/lib/csv-export-request.ts`: `isoDay(daysAgo)`, `exportErrorMessage(err)`, `exportTailWarning(blob)`, `filenameFromDisposition(value)`
@@ -125,7 +126,7 @@
 - `apps/web/lib/front-door-metadata.ts`: `FRONT_DOOR_SHARE_DESCRIPTION`, `FRONT_DOOR_THEME_COLOR`, `frontDoorViewport`, `interface FrontDoorInput`, `frontDoorMetadata(input)`
 - `apps/web/lib/fulfil-path-options.ts`: `type FulfilPath`, `fulfilPathLabel(path)`, `fulfilPathOptions(current)`
 - `apps/web/lib/fulfilment-caps.ts`: `useFulfilmentCaps()`, `type FormFulfilPath`, `useStaffFulfilment()`, `useOrderStatusLabel()`, `isUnsetCapabilities(c)`
-- `apps/web/lib/generic-toast-copy.ts`: `PROMOTIONS_OFF_COPY`, `CODED_COPY`, `CODED_COPY_CODES`, `CONFLICT_COPY`, `billHasPaymentsCopy(data)`, `LONG_TOAST_MS`, `codedToastCopy(err)`, `genericToastCopy(err, surfaceRefusal?)`
+- `apps/web/lib/generic-toast-copy.ts`: `PROMOTIONS_OFF_COPY`, `VOID_SALE_FALLBACK_COPY`, `CODED_COPY`, `CODED_COPY_CODES`, `CONFLICT_COPY`, `billHasPaymentsCopy(data)`, `voidSaleSentence(err)`, `LONG_TOAST_MS`, `codedToastCopy(err)`, `genericToastCopy(err, surfaceRefusal?)`
 - `apps/web/lib/gmaps-export.ts`: `interface GmapsPoint`, `interface GmapsLeg`, `buildGoogleMapsLegs(points)`
 - `apps/web/lib/google-callback-destination.ts`: `buyerLandingDestination(linked, invite)`
 - `apps/web/lib/google-oauth.tsx`: `apiBaseUrl()`, `type GoogleStartResult`, `startGoogleSignIn(opts)`, `GoogleIcon({…})`
@@ -139,25 +140,26 @@
 - `apps/web/lib/in-shell.ts`: `SHELL_ATTR`, `SHELL_MARK_SCRIPT`, `isInShell()`
 - `apps/web/lib/invoice-customer-move-failure-copy.ts`: `moveFailureCopy(err, targetName?)`
 - `apps/web/lib/invoice-draft-storage.ts`: `INVOICE_DRAFT_VERSION`, `INVOICE_DRAFT_MAX_AGE_MS`, `INVOICE_DRAFT_DEBOUNCE_MS`, `INVOICE_DRAFT_MAX_BYTES`, `INVOICE_DRAFT_MAX_LINES`, `invoiceDraftKey(tenant, userId)`, `type DraftBasis`, `interface DraftPackBase`, `interface InvoiceDraftLine`, `interface InvoiceDraftSnapshot`, `interface StoredInvoiceDraft`, `sanitizeSnapshot(raw)`, `isPristineSnapshot(s)`, `isPristineForm(form)`, `clearInvoiceDraft(key)`, `resumeInvoiceDraftWrites()`, `clearAllInvoiceDrafts()`, `writeInvoiceDraft(key, form, now)`, `readInvoiceDraft(key, now)`
-- `apps/web/lib/invoice-edit-refusal-copy.ts`: `INVOICE_EDIT_REFUSAL_COPY`, `INVOICE_LOCKED_BY_CREDIT`, `invoiceLockedCopy(reason)`, `invoiceEditRefusalCopy(reason)`, `voidDisabledReason(status)`, `invoiceEditHint(reason, status)`, `voidMenuHint(canVoid, status, readOnlyGate)`, `invoiceRefusalSentence(reason, refusal?)`
+- `apps/web/lib/invoice-edit-rebase.ts`: `interface RebaseServer`, `interface SameChange`, `rebaseInvoiceEdit(base, mine, fresh, unanswered)`
+- `apps/web/lib/invoice-edit-refusal-copy.ts`: `INVOICE_EDIT_REFUSAL_COPY`, `INVOICE_LOCKED_BY_CREDIT`, `invoiceLockedCopy(reason)`, `invoiceEditRefusalCopy(reason)`, `voidDisabledReason(status)`, `invoiceEditHint(reason, status)`, `voidMenuHint(canVoid, status, readOnlyGate)`, `type ReviewDoor`, `interface ReviewRefusal`, `HOLD_REFUSALS`, `CODE_REFUSALS`, `reviewRefusal(code, extra)`
 - `apps/web/lib/invoice-email-copy.ts`: `INVOICE_COPY_TOAST`, `withCcNote(text, ccTo?)`, `withCopyNote(text, copiedTo?)`
-- `apps/web/lib/invoice-first-business.ts`: `isInvoiceFirstBusiness(s)`, `useInvoiceFirstBusiness(o)`, `useInvoiceLedSwitch(o)`
+- `apps/web/lib/invoice-first-business.ts`: `isInvoiceFirstBusiness(s)`, `useInvoiceFirstBusiness(o)`, `useInvoiceFirstRead()`, `useInvoiceLedSwitch(o)`
 - `apps/web/lib/invoice-item-display-lines.ts`: `invoiceItemDisplayLines(item)`, `showPerPieceColumn(items, opts?)`
 - `apps/web/lib/invoice-line-sections.ts`: `type InvoiceLineSectionRow`, `invoiceLineSections(items, lineGrouping, storedSubtotal?)`, `invoiceCategorySummary(items, lineGrouping, storedSubtotal)`
 - `apps/web/lib/invoice-line-unit.ts`: `{invoiceLineQtyText}`, `isUnitLine(it)`, `hasUnitLine(items)`, `unitLabelsOf(items)`
 - `apps/web/lib/invoice-list-filter.ts`: `OVERDUE_FILTER`, `invoiceListStatusParams(statusFilter)`
-- `apps/web/lib/invoice-pending-mirror.ts`: `isPendingMirrorInvoice(inv)`, `pendingMirrorCopy(storeOnly)`, `pendingMirrorBannerTail(storeOnly)`, `paidInAdvance(inv)`
+- `apps/web/lib/invoice-pending-mirror.ts`: `isPendingMirrorInvoice(inv)`, `pendingMirrorCopy(storeOnly)`, `pendingMirrorBannerTail(storeOnly, linesHere)`, `paidInAdvance(inv)`
 - `apps/web/lib/invoice-reminder.ts`: `canSendReminder(inv)`
 - `apps/web/lib/invoice-revision.ts`: `revisedBadgeText(revisedAt?, timeZone?)`, `overpaidText(overpaidBy?)`, `ORDER_REVISIONS_HASH`, `orderRevisionLogHref(orderId?)`
 - `apps/web/lib/invoice-sale-terms.ts`: `{AT_SALE_WINDOW_MS, isPaidAtSale, isPaymentTermsText, termsAndConditionsToShow} from @routeflow/pricing`, `{PaidAtSaleInvoice} from @routeflow/pricing`
-- `apps/web/lib/invoice-send-refusal.ts`: `isSendOutOfStep(err)`, `SEND_OUT_OF_STEP_TOAST`, `OPEN_UPDATE_FROM_ORDER_EVENT`, `sendOutOfStepToast()`
+- `apps/web/lib/invoice-send-refusal.ts`: `isSendOutOfStep(err)`, `invoicePageExplainsSendError(err)`, `useSendErrorClaim()`, `sendFailedCopy(isAdmin, alreadySent)`, `SEND_OUT_OF_STEP_TOAST`, `OPEN_UPDATE_FROM_ORDER_EVENT`, `sendOutOfStepToast()`
 - `apps/web/lib/invoice-send-state.ts`: `{EMAIL_AGAIN_STATUSES, sendsAfterLabel, canEmailAgain, invoiceResendCopy, invoiceSendStateLine, InvoiceResendCopy, InvoiceSendLock, InvoiceSendState, InvoiceSendStateName} from @routeflow/types/invoice-send-state`
 - `apps/web/lib/invoice-stale.ts`: `INVOICE_STALE_COPY`, `isInvoiceStale(err)`
 - `apps/web/lib/invoice-status-display.tsx`: `INVOICE_STATUS_TAB_ORDER`, `INVOICE_STATUS_TEXT_CLASS`, `INVOICE_STATUS_PILL_CLASS`, `INVOICE_STATUS_BADGE_VARIANT`, `INVOICE_STATUS_RIBBON_CLASS`, `INVOICE_STATUS_RING_CLASS`, `invoiceTwoFactInput(inv, tenantDay?)`, `InvoiceStatusBadge({…})`, `customerDetailRibbon(status)`, `staffDetailRibbon(status, twoFact?)`, `invoiceDetailFacts(status, twoFact?)`, `invoiceStatusBuyerVariant(status)`, `interface InvoiceStatusView`, `interface InvoiceStatusContext`, `invoiceStatusView(status, dueDate?, ctx)`, `InvoiceStatusText({…})`, `customerListStatusView(status, dueDate?)`, `CustomerInvoiceStatusText({…})`, `InvoiceStatusPill({…})`, `InvoiceStatusLegend({…})`
 - `apps/web/lib/invoice-terms.ts`: `getDaysForTerms(terms)`, `addDaysIso(iso, days)`
 - `apps/web/lib/invoice-update-link.ts`: `UPDATE_FROM_ORDER_PARAM`, `invoiceUpdateFromOrderHref(invoiceId)`
 - `apps/web/lib/invoice-void-copy.ts`: `VOID_FALLBACK_COPY`, `voidFailureDescription(err)`, `voidFailureToast(err, open)`
-- `apps/web/lib/issued-edit-local-refusal.ts`: `isIssuedEditLocalRefusal(err)`
+- `apps/web/lib/issued-edit-local-refusal.ts`: `isServerWordedEditRefusal(err)`, `isIssuedEditLocalRefusal(err)`
 - `apps/web/lib/json-export.ts`: `downloadJsonFile(filename, data)`, `jsonExportFilename(prefix, disposition)`
 - `apps/web/lib/kept-draft-invoice.ts`: `keptDraftInvoiceId(err)`, `KEPT_DRAFT_TOAST`, `keptDraftToast(err)`, `keptOrderId(err)`, `keptSaleHref(err)`
 - `apps/web/lib/kept-labels-copy.ts`: `keptLabelsNote(labels)`, `keptLabelsNoteForBulk(kept)`

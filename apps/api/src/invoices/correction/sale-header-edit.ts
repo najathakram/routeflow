@@ -54,7 +54,7 @@ export function refusedWords(inv: Record<string, any>, dto: UpdateInvoiceDto): s
   const card = inv.shippingCarrier || inv.shippingTrackingNumber ? "invoice" : "order"; // on the invoice once saved
   return [
     others.length > 0 &&
-      `The ${new Intl.ListFormat("en").format(others)} can't change on a sent sale.`,
+      `The ${new Intl.ListFormat("en").format(others)} can't change ${inv.status === "DRAFT" ? "here until the order is delivered" : "on a sent sale"}.`,
     others.length < names.length && `Tracking is changed in the Shipment card on the ${card}.`,
     `Put ${names.length > 1 ? "them" : "it"} back, then save your other changes.`,
   ]

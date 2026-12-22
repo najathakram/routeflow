@@ -1,7 +1,12 @@
 "use client";
 
 import { invoiceItemDisplayLines, showPerPieceColumn } from "@/lib/invoice-item-display-lines";
-import { isSendOutOfStep, sendOutOfStepToast } from "@/lib/invoice-send-refusal";
+import {
+  isSendOutOfStep,
+  sendFailedCopy,
+  sendOutOfStepToast,
+  useSendErrorClaim,
+} from "@/lib/invoice-send-refusal";
 import * as React from "react";
 import Link from "next/link";
 import {
@@ -22,7 +27,6 @@ import {
   SlidersHorizontal,
   Paperclip,
   X,
-  Clock,
   Wallet,
 } from "lucide-react";
 import { Button, Card, Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
@@ -85,6 +89,7 @@ import {
   SHOW_OTHER_ACTIONS,
   useAdjustFromMenu,
 } from "./_components/invoice-bar-fold";
+import { copyMenuItems } from "./_components/sell-again";
 import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
@@ -159,8 +164,9 @@ import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocP
 import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
 import { PendingMirrorNote } from "./_components/PendingMirrorNote";
 import { VoidPaymentModal } from "./VoidPaymentModal";
-import { useVoidSaleMenu } from "./VoidSaleDialog";
+import { useIssueDraftSale } from "./IssueDraftSale";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
+import { DraftPaymentBadge } from "./DraftPaymentBadge";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { voidReasonRequiredCopy } from "@/lib/void-reason-required";
@@ -260,25 +266,6 @@ function CheckStatusBadge({ status }: { status: CheckStatus }) {
       {status === "BOUNCED" && <XCircle className="h-3 w-3" />}
       {status === "CLEARED" && <CheckCircle2 className="h-3 w-3" />}
       {meta.label}
-    </span>
-  );
-}
-
-/**
- * F03/R2 (REG-B11) — a payment recorded with `status: "DRAFT"` has NOT been
- * confirmed and is excluded from every CONFIRMED_PAYMENT sum on the server
- * (balanceDue, dashboards, PDF, email — invoices.service.ts's payment
- * predicate). Money still owed can otherwise look paid here, so the row must
- * say so instead of rendering identically to a confirmed payment.
- */
-function DraftPaymentBadge() {
-  return (
-    <span
-      className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-700"
-      title="Not yet confirmed — this amount is not counted toward the balance due"
-    >
-      <Clock className="h-3 w-3" />
-      Draft — unconfirmed
     </span>
   );
 }
@@ -737,7 +724,7 @@ function NoEmailModal({
   onPrint,
   isPending,
 }: {
-  reason: null | { kind: "no-email" } | { kind: "send-failed"; message: string };
+  reason: null | { kind: "no-email" } | ReturnType<typeof sendFailedCopy>;
   onClose: () => void;
   customerName: string;
   onMarkSent: () => void;
@@ -746,16 +733,17 @@ function NoEmailModal({
   isPending: boolean;
 }) {
   const sendFailed = reason?.kind === "send-failed";
+  const alreadySent = reason?.kind === "send-failed" && reason.alreadySent;
   const returnFocus = useFocusReturn(undefined, { focusFirst: true });
   return (
     <Modal
       open={reason !== null}
       onClose={onClose}
       {...returnFocus}
-      title={sendFailed ? "Email failed — invoice not sent" : "No email on file"}
+      title={sendFailed ? reason.title : "No email on file"}
       description={
         sendFailed
-          ? `${reason.message} You can download or print the invoice to deliver it another way, and mark it as sent to update its status.`
+          ? reason.description
           : `${customerName} has no email address saved. You can download or print the invoice to send it manually, or mark it as sent to update its status.`
       }
       footer={
@@ -779,17 +767,21 @@ function NoEmailModal({
           >
             Download PDF
           </Button>
-          <Button variant="primary" onClick={onMarkSent} loading={isPending}>
-            Mark as Sent
-          </Button>
+          {!alreadySent && (
+            <Button variant="primary" onClick={onMarkSent} loading={isPending}>
+              Mark as Sent
+            </Button>
+          )}
         </>
       }
     >
-      <p className="text-sm text-navy/70">
-        {sendFailed
-          ? "Marking as sent only updates the invoice status — no email goes out."
-          : "Add an email address to this customer's profile to send invoices by email in the future."}
-      </p>
+      {!alreadySent && (
+        <p className="text-sm text-navy/70">
+          {sendFailed
+            ? "Marking as sent only updates the invoice status — no email goes out."
+            : "Add an email address to this customer's profile to send invoices by email in the future."}
+        </p>
+      )}
     </Modal>
   );
 }
@@ -815,8 +807,9 @@ export default function InvoiceDetailPage() {
   // is operator-only, and CUSTOMER-role users view this same document — the very
   // audience the tenant is hiding the struck-through original price from.
   const hideOriginal = invoice?.hideOriginalPrice === true;
-  const sendInvoice = useSendInvoice({ localErrorToast: isSendOutOfStep });
-  const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: isSendOutOfStep });
+  const claimsSendError = useSendErrorClaim();
+  const sendInvoice = useSendInvoice({ localErrorToast: claimsSendError });
+  const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: claimsSendError });
   const sendInvoiceReminder = useSendInvoiceReminder();
   const credit = useCreditLimitGuard(invoice?.customer?.id); // C-2: a send refused for credit
   const voidInvoice = useVoidInvoice({ localErrorToast: true });
@@ -843,7 +836,7 @@ export default function InvoiceDetailPage() {
   const isStaff = seesStaffControls(user?.role);
   const invoiceFirst = useInvoiceFirstBusiness({ enabled: isStaff }); // W-2557: hides order words only
   const invoiceLed = useInvoiceLedSwitch({ enabled: isStaff });
-  const voidSaleUi = useVoidSaleMenu(invoice, invoiceFirst);
+  const saleUi = useIssueDraftSale(invoice, { invoiceFirst, rw, credit }); // W-2627, and Void sale
   const tenantDay = useTenantToday(isStaff); // W-1470 PR-3: the header badge's day count (staff only read /settings)
   const invoiceCc = useInvoiceCc({ enabled: isStaff }); // IF-8b: only staff read /settings (a customer viewing this page does not)
   const stampZone = useTenantTimeZone(seesHandOverStamp(user?.role)); // row 342: the hand-over time
@@ -916,7 +909,7 @@ export default function InvoiceDetailPage() {
   // modal — Mark as Sent / Download / Print — instead of a dead-end toast that
   // leaves the invoice stuck in DRAFT (and payments locked).
   const [sendBlocked, setSendBlocked] = React.useState<
-    null | { kind: "no-email" } | { kind: "send-failed"; message: string }
+    null | { kind: "no-email" } | ReturnType<typeof sendFailedCopy>
   >(null);
   const [editingPayment, setEditingPayment] = React.useState<InvoicePayment | null>(null);
   const [deletingPayment, setDeletingPayment] = React.useState<InvoicePayment | null>(null);
@@ -1124,7 +1117,6 @@ export default function InvoiceDetailPage() {
           // R5: the API now refuses to claim "sent" when email isn't set up / the send
           // failed. On EMAIL_NOT_CONFIGURED, take the operator straight to Email settings.
           const code = e?.response?.data?.code;
-          const description = e?.response?.data?.message || e.message;
           if (code === "EMAIL_NOT_CONFIGURED") {
             // Email settings are admin-only (Perms PR1): an operator is told who can fix it instead.
             if (!isAccountAdmin(user)) {
@@ -1144,9 +1136,9 @@ export default function InvoiceDetailPage() {
             return;
           }
           if (code === "EMAIL_SEND_FAILED") {
-            // The invoice is still DRAFT (R5 honesty). Offer Mark as Sent so a broken
+            // Nothing was written, so the status is unchanged (R5 honesty). A draft offers Mark as Sent, so a broken
             // mail transport can't leave the invoice stuck and payments locked.
-            setSendBlocked({ kind: "send-failed", message: description });
+            setSendBlocked(sendFailedCopy(isAccountAdmin(user), status !== "DRAFT"));
             return;
           }
         },
@@ -1252,10 +1244,10 @@ export default function InvoiceDetailPage() {
           variant: "success",
         });
       },
-      onError: () => {
+      onError: (err) => {
         toast({
           title: "Failed to reopen invoice",
-          description: "Please try again.",
+          description: genericToastCopy(err, "Please try again."),
           variant: "error",
         });
       },
@@ -1583,7 +1575,7 @@ export default function InvoiceDetailPage() {
 
   // W-1870 V8: one place decides what Edit is, what Adjust prices needs and which button leads (A3: one primary).
   const barEdit =
-    status === "DRAFT" && !isPendingMirror
+    status === "DRAFT"
       ? { label: "Edit", href: `/invoices/${invoice.id}/edit` }
       : issuedEditOn && invoice.editAction === "EDIT"
         ? { label: "Edit", href: `/invoices/${invoice.id}/edit` }
@@ -1595,7 +1587,7 @@ export default function InvoiceDetailPage() {
           : null;
   // Revert to draft: an open invoice (the shared open statuses) that is not PARTIAL, with no payment rows at all.
   const showRevert =
-    !invoiceFirst && canRecordPayment && status !== "PARTIAL" && payments.length === 0;
+    !(invoiceFirst || hideReopen) && canRecordPayment && status !== "PARTIAL" && !payments.length;
   const showAdjust =
     status !== "VOID" && status !== "WRITTEN_OFF" && status !== "PAID" && !isPendingMirror;
   const paymentPrimary = canRecordPayment && balanceDue > 0;
@@ -1652,6 +1644,7 @@ export default function InvoiceDetailPage() {
         {/* Zoho-style action toolbar */}
         {isStaff && (
           <div data-testid="invoice-action-bar" className="flex flex-wrap items-center gap-1.5">
+            {saleUi.button}
             {/* W-1870 r2: Record payment, the one obvious next step, comes first on the bar */}
             {canRecordPayment && readOnlyGate.readOnly && (
               <div>
@@ -1686,32 +1679,37 @@ export default function InvoiceDetailPage() {
               </button>
             )}
 
-            {/* Pending mirror: this draft tracks an order not yet handed over or delivered. Edit is hidden
-              and Send is locked with its reason beside it; the note below explains (edit the order). */}
+            {/* Pending mirror: this draft tracks an order not yet handed over or delivered. Send is locked
+              with its reason beside it; the note below says how to change what's billed. */}
             {!folded && barEdit && <BarEditLink href={barEdit.href} label={barEdit.label} />}
             <OtherAction folded={folded} open={showOther}>
-              <UpdateFromOrderAction invoice={invoice} status={status} />
-            </OtherAction>
-            {/* #2088: Send (DRAFT) / Email again (SENT/VIEWED/OVERDUE/PARTIAL/PAID), with the tracked state in the
-              confirmation; a locked draft says why instead of hiding the action. Send reminder stays separate. */}
-            {((status === "DRAFT" && !isPendingMirror) ||
-              canEmailAgain(status) ||
-              invoice.sendLocked) && (
-              <EmailInvoiceAction
-                sendState={invoice.sendState}
-                sendLocked={invoice.sendLocked}
-                lockedLabel={sendsAfterLabel(orderStoreOnly)}
-                loading={sendInvoiceEmail.isPending || sendInvoice.isPending}
-                onSend={handleSend}
-                ccRecipients={invoiceCc.data?.recipients} // IF-8b: a business with a CC list is asked first
-                to={invoice.customer?.email}
-                ccPending={invoiceCc.isLoading} // R-1766: no send while the CC line is still loading
-                ccFailed={invoiceCc.isError}
-                onCcRetry={() => void invoiceCc.refetch()}
-                primary={!paymentPrimary && !noEmailOnRecord} // W-1870 V8: one primary on the bar
-                noEmail={noEmailOnRecord}
+              <UpdateFromOrderAction
+                invoice={invoice}
+                status={status}
+                sale={hideReopen}
+                hidden={saleUi.issuable}
               />
-            )}
+            </OtherAction>
+            {/* #2088: Send / Email again; a locked draft says why, a draft sale (W-2627) has Issue instead. */}
+            {!saleUi.issuable &&
+              ((status === "DRAFT" && !isPendingMirror) ||
+                canEmailAgain(status) ||
+                invoice.sendLocked) && (
+                <EmailInvoiceAction
+                  sendState={invoice.sendState}
+                  sendLocked={invoice.sendLocked}
+                  lockedLabel={sendsAfterLabel(orderStoreOnly)}
+                  loading={sendInvoiceEmail.isPending || sendInvoice.isPending}
+                  onSend={handleSend}
+                  ccRecipients={invoiceCc.data?.recipients} // IF-8b: a business with a CC list is asked first
+                  to={invoice.customer?.email}
+                  ccPending={invoiceCc.isLoading} // R-1766: no send while the CC line is still loading
+                  ccFailed={invoiceCc.isError}
+                  onCcRetry={() => void invoiceCc.refetch()}
+                  primary={!paymentPrimary && !noEmailOnRecord} // W-1870 V8: one primary on the bar
+                  noEmail={noEmailOnRecord}
+                />
+              )}
             {!folded && canSendReminder({ status, balanceDue }) && (
               <OtherAction folded={!facts.late} open={showOther}>
                 <Button
@@ -1762,10 +1760,9 @@ export default function InvoiceDetailPage() {
               </BarButton>
             )}
 
-            {/* Revert to draft — an open, non-partial invoice with no payment ROWS at all:
-              revertInvoiceToDraft refuses on `invoicePayment.count > 0`, which
-              counts DRAFT and VOID rows too. Gating on amountPaid (a CONFIRMED
-              sum) would offer a button the server always rejects. */}
+            {/* Revert to draft — an open, non-partial invoice with no payment ROWS at all: the server refuses on
+              any non-VOID row, and gating on amountPaid (a CONFIRMED sum) would offer a button it rejects.
+              Never on an invoice-led sale (W-2616). */}
             {!folded && showRevert && (
               <OtherAction folded open={showOther}>
                 <Button
@@ -1854,7 +1851,11 @@ export default function InvoiceDetailPage() {
                       },
                     ]
                   : []),
-                ...(hideDuplicate ? [] : [{ label: "Duplicate", onSelect: handleDuplicate }]),
+                ...copyMenuItems({
+                  ...{ invoice, invoiceLed, hideDuplicate, denied: deniedGroups, go: router.push },
+                  readOnly: readOnlyGate.readOnly,
+                  duplicate: handleDuplicate,
+                }),
                 ...(issuedEditOn && !invoice.editAction && invoice.editBlocked
                   ? [
                       {
@@ -1866,8 +1867,7 @@ export default function InvoiceDetailPage() {
                     ]
                   : []),
                 {
-                  // WP3: narrow post-issue correction of dueDate/paymentTermsLabel/
-                  // reference/subject only — blocked exactly where the API blocks it.
+                  // WP3: post-issue fix of due date, terms, reference, subject; blocked where the API does.
                   label: "Edit terms",
                   onSelect: afterMenuCloses(() => setIsEditTermsOpen(true)),
                   disabled: status === "VOID" || status === "WRITTEN_OFF",
@@ -1881,14 +1881,18 @@ export default function InvoiceDetailPage() {
                         disabled: status !== "PAID",
                       },
                     ]),
-                {
-                  label: "Void invoice",
-                  onSelect: afterMenuCloses(() => setIsVoidOpen(true)),
-                  danger: true,
-                  disabled: !canVoid || readOnlyGate.readOnly,
-                  hint: voidMenuHint(canVoid, status, readOnlyGate),
-                },
-                ...voidSaleUi.items.map(({ onClick, ...item }) => ({
+                ...(saleUi.noPlainVoid
+                  ? []
+                  : [
+                      {
+                        label: "Void invoice",
+                        onSelect: afterMenuCloses(() => setIsVoidOpen(true)),
+                        danger: true,
+                        disabled: !canVoid || readOnlyGate.readOnly,
+                        hint: voidMenuHint(canVoid, status, readOnlyGate),
+                      },
+                    ]),
+                ...saleUi.items.map(({ onClick, ...item }) => ({
                   ...item,
                   onSelect: afterMenuCloses(onClick),
                 })),
@@ -1950,7 +1954,7 @@ export default function InvoiceDetailPage() {
       {/* What's Next guidance banner */}
       {isStaff ? (
         <div data-testid="whats-next-banner" data-state={facts.state.toLowerCase()}>
-          <WhatsNextBanner state={facts.state} lateBy={facts.lateBy} partial={facts.partial} />
+          <WhatsNextBanner {...facts} issue={saleUi.issuable} />
         </div>
       ) : user?.role === "CUSTOMER" && customerDueLine ? (
         <p className="text-sm text-muted-foreground" data-testid="customer-due-line">
@@ -1959,12 +1963,9 @@ export default function InvoiceDetailPage() {
       ) : null}
 
       <UngroupedInvoiceNote staff={isStaff} lineGrouping={invoice.lineGrouping} />
-      {isPendingMirror && (
-        <PendingMirrorNote
-          orderId={invoice.orderId}
-          orderNumber={invoice.order?.orderNumber}
-          orderStoreOnly={orderStoreOnly}
-        />
+      {saleUi.notice}
+      {isPendingMirror && !saleUi.issuable && (
+        <PendingMirrorNote invoice={invoice} orderStoreOnly={orderStoreOnly} />
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
@@ -2020,7 +2021,7 @@ export default function InvoiceDetailPage() {
                       afterRevertRef.current = after ?? null;
                       setIsRevertToDraftOpen(true);
                     }}
-                    onVoid={() => setIsVoidOpen(true)}
+                    onVoid={saleUi.noPlainVoid ? undefined : () => setIsVoidOpen(true)}
                     onReopen={hideReopen ? undefined : () => setIsReopenOpen(true)}
                     // W-1909: Unvoid now, after a void invoice moved; the move was the reason's occasion (W-1504 Flip)
                     onUnvoid={(v) =>
@@ -2279,7 +2280,7 @@ export default function InvoiceDetailPage() {
         {/* ── Sidebar (1/3) ── */}
         <div className="space-y-4">
           {/* Linked order */}
-          {(!invoiceFirst || isPendingMirror) && (invoice as any).orderId && (
+          {(!invoiceFirst || isPendingMirror) && !saleUi.issuable && (invoice as any).orderId && (
             <Card title="Linked Order">
               <div className="flex items-center gap-3">
                 <Package className="h-4 w-4 text-navy/70" />
@@ -2335,7 +2336,7 @@ export default function InvoiceDetailPage() {
               <ul className="-mx-6 -mb-6 divide-y divide-surface-border">
                 {payments.map((pmt) => {
                   const isVoided = pmt.status === "VOID";
-                  const isEditable = isPaymentEditable(pmt, status);
+                  const isEditable = isPaymentEditable(pmt, status, hideReopen);
                   const checkStatusForRow = effectiveCheckStatus(pmt);
                   // P5-12: available on any CHECK payment that isn't voided yet — a
                   // paid invoice can still have its check advanced/bounced.
@@ -2399,6 +2400,7 @@ export default function InvoiceDetailPage() {
                               payment={pmt}
                               invoiceStatus={status}
                               isStaff={isStaff}
+                              saleInvoice={hideReopen}
                               onEdit={setEditingPayment}
                               onVoid={setDeletingPayment}
                             />
@@ -2645,7 +2647,7 @@ export default function InvoiceDetailPage() {
         loading={unapplyCreditNote.isPending}
       />
 
-      {voidSaleUi.dialog}
+      {saleUi.dialog}
       <VoidConfirmModal
         isOpen={isVoidOpen}
         onClose={() => setIsVoidOpen(false)}
@@ -2806,7 +2808,7 @@ export default function InvoiceDetailPage() {
         isPending={sendInvoice.isPending}
       />
 
-      {(!invoiceFirst || isPendingMirror) && (invoice as any).orderId && (
+      {(!invoiceFirst || isPendingMirror) && !saleUi.issuable && (invoice as any).orderId && (
         <OrderPreviewModal
           open={orderPreviewOpen}
           onClose={() => setOrderPreviewOpen(false)}

@@ -622,12 +622,20 @@ const HEADER_ONLY_KEYS: ReadonlySet<string> = new Set([
   "subject",
   "dueDate",
   "paymentTermsLabel",
-  "expectedUpdatedAt", // the stale-save token, never a column
+  "expectedUpdatedAt", // the stale-save tokens, never columns
+  "expectedOrderRevisionNumber",
 ]);
 
 /** Header-only when every PRESENT key is allowed (L-435: undefined is absent; a null or `[]` is present). */
 export function isHeaderOnlyEdit(dto: object): boolean {
   return Object.entries(dto).every(([k, v]) => v === undefined || HEADER_ONLY_KEYS.has(k));
+}
+
+/** W-2592: the header-only part of a save whose lines are all as stored. */
+export function headerOnlyPart<T extends object>(dto: T): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(dto).filter(([k]) => HEADER_ONLY_KEYS.has(k)),
+  ) as Partial<T>;
 }
 
 /**
@@ -653,8 +661,9 @@ export async function assertOrderInvoiceUnlockedFor(
     order &&
     (await sendLockedByOrder({ featureConfig, tenantId: prisma.getTenantId() }, inv, order))
   ) {
-    throw new BadRequestException(
-      `This invoice mirrors order #${order.orderNumber ?? ""} and can't be sent or edited until the order is delivered. Edit the order instead — the invoice updates automatically.`,
-    );
+    throw new BadRequestException({
+      code: API_ERROR_CODES.INVOICE_SENDS_AFTER_DELIVERY,
+      message: `This invoice mirrors order #${order.orderNumber ?? ""} and can't be sent or edited until the order is delivered. Edit the order instead — the invoice updates automatically.`,
+    });
   }
 }

@@ -70,6 +70,18 @@ describe("IssuedEditReview figures (IF-2.13)", () => {
   });
 });
 
+describe("IssuedEditReview paid cut (W-2600)", () => {
+  it("says what becomes customer credit, only when the server says so", () => {
+    const { unmount } = show(preview({ creditCreated: 30 }));
+    expect(screen.getByTestId("paid-cut-credit")).toHaveTextContent(
+      "$30.00 becomes customer credit.",
+    );
+    unmount();
+    show(preview());
+    expect(screen.queryByTestId("paid-cut-credit")).toBeNull();
+  });
+});
+
 describe("IssuedEditReview optional reason (W-1721)", () => {
   const field = () => screen.getByLabelText(/Why are you changing this/i);
   const save = (p: any = preview()) => {
@@ -186,7 +198,9 @@ const checked = (extra: Record<string, unknown> = {}) => {
 };
 let post: jest.SpyInstance;
 beforeEach(() => {
-  post = jest.spyOn(apiClient, "post").mockResolvedValue(checked());
+  // the credit memo form's quote answers here too, and its table reads `chunks`
+  const answer = { data: { ...checked().data, chunks: [] } };
+  post = jest.spyOn(apiClient, "post").mockResolvedValue(answer);
 });
 afterEach(() => {
   post.mockRestore();
@@ -354,7 +368,7 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     expect(await screen.findByText("100.00 → 75.00")).toBeInTheDocument();
     expect(post).toHaveBeenCalledWith("/invoices/inv-1/edit-preview", { items: [] });
   });
-  it("answers are kept on a second review of the same cut, not after the invoice moved", async () => {
+  it("answers are kept on a second review, also after the invoice moved", async () => {
     const queryClient = new QueryClient();
     const view = (expectedUpdatedAt = "t1") =>
       renderWithProviders(
@@ -374,7 +388,28 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
     expect(radio(0, NOT_BACK)).toBeChecked();
     again.unmount();
     view("t2");
-    expect(radio(0, BACK)).toBeChecked();
+    expect(radio(0, NOT_BACK)).toBeChecked();
+  });
+  it("W-2583: a kept line holds its answer and only a newly asked line gets the default", async () => {
+    const queryClient = new QueryClient();
+    const view = (se: ReturnType<typeof saleEdit>) =>
+      renderWithProviders(
+        <IssuedEditReview
+          preview={salePreview(se)}
+          body={BODY}
+          saving={false}
+          onSave={jest.fn()}
+          onBack={jest.fn()}
+        />,
+        { queryClient },
+      );
+    post.mockReturnValue(new Promise(() => {}));
+    const first = view(saleEdit());
+    await userEvent.setup().click(radio(0, NOT_BACK));
+    first.unmount();
+    view(twoCuts());
+    expect(radio(0, NOT_BACK)).toBeChecked();
+    expect(radio(1, BACK)).toBeChecked();
   });
   it("never says the invoice changes through its order", () => {
     saleShow(salePreview(saleEdit({}, { route: "through_order", retryable: false })));
@@ -387,10 +422,10 @@ describe("IssuedEditReview shelf question (W-2582)", () => {
 });
 
 describe("IssuedEditReview credit and holds (W-2582)", () => {
-  const credit = () =>
+  const credit = (moved: Record<string, number> = { creditCreated: 20 }) =>
     renderWithProviders(
       <IssuedEditReview
-        preview={salePreview(saleEdit({}, { creditCreated: 20 }))}
+        preview={salePreview(saleEdit({}, moved))}
         body={BODY}
         saving={false}
         onSave={jest.fn()}
@@ -406,6 +441,19 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
       "After you save, find it on acme's Billing tab to hand it back or use it.",
     );
     expect(within(box).queryByRole("link")).toBeNull();
+    expect(screen.queryByTestId("credit-returned")).toBeNull();
+  });
+  it.each([
+    ["beside new credit", { creditReturned: 40, creditCreated: 20 }],
+    ["alone", { creditReturned: 40 }],
+  ])("W-2591: applied credit that goes back is said, %s", (_name, moved) => {
+    credit(moved);
+    expect(screen.getByTestId("credit-returned")).toHaveTextContent(
+      "40.00 of applied credit goes back to acme",
+    );
+    expect(screen.queryAllByTestId("credit-created")).toHaveLength(
+      "creditCreated" in moved ? 1 : 0,
+    );
   });
 
   const hold = (extra: Record<string, unknown>, memo: any = MEMO) =>
@@ -626,6 +674,51 @@ describe("IssuedEditReview credit and holds (W-2582)", () => {
     await act(async () => settle[1].ok());
     expect(screen.queryByText("We couldn't check this just now.")).toBeNull();
     expect(screen.getByRole("button", { name: "Give credit memo" })).toBeInTheDocument();
+  });
+  it("W-2583: after the form closes the status line says it is checking, and holds focus", async () => {
+    renderWithProviders(
+      <IssuedEditReview
+        preview={salePreview(
+          saleEdit({}, { route: "through_order", ...held("PAYMENT_ON_RUN_OR_TILL") }),
+        )}
+        body={BODY}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        creditMemo={MEMO}
+        onRerunPreview={() => new Promise<void>(() => undefined)}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Give credit memo" }));
+    await screen.findByRole("dialog");
+    await user.keyboard("{Escape}");
+    const status = screen.getByRole("status");
+    expect(status).toHaveTextContent("Checking what changes…");
+    await act(async () => new Promise((done) => setTimeout(done, 20)));
+    expect(status).toHaveFocus();
+  });
+  it("W-2583: an earlier memo still says why this change is refused", () => {
+    renderWithProviders(
+      <IssuedEditReview
+        preview={salePreview(
+          saleEdit(
+            {},
+            { route: "through_order", totalAfter: null, ...held("PAYMENT_ON_RUN_OR_TILL") },
+          ),
+          { creditedBefore: 40 },
+        )}
+        body={BODY}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        creditMemo={MEMO}
+      />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("Earlier credit memos from this invoice");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "This money is on a till or a driver's run",
+    );
   });
   it("the last line of a paid sale offers the credit memo and names the cost", async () => {
     hold({ wouldRefuse: "ORDER_EDIT_EMPTIES_INVOICE" });

@@ -72,7 +72,7 @@ export async function lockInvoicesForOrderDelete(
       : [];
     if (credits.some((a) => !isReversedAdvance(a)))
       throw new ConflictException({
-        code: API_ERROR_CODES.INVOICE_HAS_UNSPENT_CREDIT,
+        code: API_ERROR_CODES.ORDER_HAS_PAYMENT_CREDIT,
         message:
           "A payment on this order became customer credit, so the order can't be deleted. Keep it cancelled instead.",
       });

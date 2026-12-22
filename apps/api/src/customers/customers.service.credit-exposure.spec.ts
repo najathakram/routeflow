@@ -329,7 +329,7 @@ describe("CustomersService — credit exposure (D6 / B462, option B)", () => {
         expect(prisma.order.findMany).toHaveBeenCalledTimes(2);
       });
 
-      it("includeExposure adds ONLY the staff keys (creditExposure, pendingExposure, toCollect, dueSoon) + operator-only autoApplyCredit — every existing statement field is identical", async () => {
+      it("includeExposure adds ONLY the staff keys (creditExposure, pendingExposure, toCollect, dueSoon) + operator-only autoApplyCredit, and inOpenBalance on invoice rows — every existing statement field is identical", async () => {
         const plain: any = await service.getStatementForOperator("cust-1");
         const withExposure: any = await service.getStatementForOperator("cust-1", {
           includeExposure: true,
@@ -351,6 +351,15 @@ describe("CustomersService — credit exposure (D6 / B462, option B)", () => {
         });
         expect(Object.keys(plain)).not.toContain("toCollect");
         expect(Object.keys(plain)).not.toContain("dueSoon");
+        // W-2649: staff invoice rows also say whether the Open balance counts them
+        const flags = Object.fromEntries(
+          rest.transactions
+            .filter((t: any) => t.type === "INVOICE")
+            .map((t: any) => [t.id, t.inOpenBalance]),
+        );
+        expect(flags).toEqual({ "inv-sent": true, "inv-draft": false });
+        for (const t of plain.transactions) expect(t).not.toHaveProperty("inOpenBalance");
+        rest.transactions = rest.transactions.map(({ inOpenBalance: _flag, ...t }: any) => t);
         expect(rest).toEqual(plain);
       });
 

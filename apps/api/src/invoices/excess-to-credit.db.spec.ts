@@ -327,7 +327,11 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
       logger: new Logger(OrdersService.name),
       inlineReturns: {},
       creditNotes,
-      commissionEngine: { syncInvoiceCommissionSafe: commissionSync },
+      commissionEngine: {
+        syncInvoiceCommissionSafe: commissionSync,
+        removeInvoiceCommission: jest.fn(),
+      },
+      ledger: anyMethod,
       notifications: {
         sendToCustomer: jest.fn().mockResolvedValue(undefined),
         sendToUser: jest.fn().mockResolvedValue(1),
@@ -707,6 +711,22 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
       expect(await creditsOf(w.customerId)).toEqual([[100, 100]]);
     }, 60_000);
 
+    it("then deleting that order: refused, and the 100.00 credit and the row it names both stay", async () => {
+      const w = await world({ payments: [{ status: "PAID", amount: 100 }], freeLine: true });
+      // nothing left delivered, or ORDER_DELETE_HAS_DELIVERED answers first
+      await raw.orderItem.update({ where: { id: w.o.lineItems[1].id }, data: { deliveredQty: 0 } });
+      await edit(w.o.id, {
+        replaceAll: false,
+        items: [{ id: w.li.id, action: "CANCEL", deliveredTo: 0 }],
+      });
+      const got = await tenantCtx
+        .run(tenantId, () => orders.deleteOrder(w.o.id, admin()))
+        .catch((e: any) => e.getResponse?.() ?? e);
+      expect(got).toMatchObject({ code: "ORDER_HAS_PAYMENT_CREDIT" });
+      expect(await rowsOf(w.invoiceId)).toEqual([["CASH", "PAID", 0]]);
+      expect(await creditsOf(w.customerId)).toEqual([[100, 100]]);
+    }, 60_000);
+
     it("already overpaid by 20.00, cut by 20.00: the whole 40.00 becomes credit and the answer says so", async () => {
       const w = await world({ payments: [{ status: "PAID", amount: 120 }] });
       const res: any = await edit(w.o.id, cutDto(w.li.id, 8));
@@ -794,7 +814,7 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
         );
         expect(history.entries.map((e) => [e.action, e.reason])).toContainEqual([
           "customer-credit.applied",
-          "40.00 of this invoice's credit was used",
+          "$40.00 of this invoice's credit was used",
         ]);
       }, 60_000);
 

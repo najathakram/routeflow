@@ -1,7 +1,7 @@
 /**
  * W-870: the office `PATCH invoices/:id/payments/:paymentId/void` on a TILL invoice (`counterPay.scope` non-null: a counter
  * sale or a PICKUP order) asks the same VOID_SALE predicate as the counter-sale void, over the OPERATOR's denied groups read
- * live. An operator denied ORDERS cannot unwind a till payment from the office instead of the till; an ordinary invoice and
+ * live. An operator denied COUNTER cannot unwind a till payment from the office instead of the till; an ordinary invoice and
  * a TENANT_ADMIN are unchanged.
  */
 jest.mock("./invoice-pdf.service", () => ({
@@ -94,14 +94,14 @@ describe("InvoicesService.voidPayment: a till payment needs VOID_SALE (W-870)", 
       (e: any) => e.getStatus?.() ?? e,
     );
 
-  it("an operator denied ORDERS is refused 403 on a till payment and nothing is voided (was: 200, voided)", async () => {
+  it("an operator denied COUNTER is refused 403 on a till payment and nothing is voided (was: 200, voided)", async () => {
     tillInvoice();
-    deny(["ORDERS"]);
+    deny(["COUNTER"]);
     expect(await statusOf(operator)).toBe(403);
     expect(voidInTx).not.toHaveBeenCalled();
   });
 
-  it("an operator holding ORDERS, and a TENANT_ADMIN, void a till payment", async () => {
+  it("an operator holding COUNTER, and a TENANT_ADMIN, void a till payment", async () => {
     tillInvoice();
     deny(["PRICING"]);
     expect(await statusOf(operator)).toBe(200);
@@ -115,7 +115,7 @@ describe("InvoicesService.voidPayment: a till payment needs VOID_SALE (W-870)", 
       counterSale: false,
       fulfillPath: "ROUTE",
     });
-    deny(["ORDERS"]);
+    deny(["COUNTER"]);
     expect(await statusOf(operator)).toBe(200);
   });
 });

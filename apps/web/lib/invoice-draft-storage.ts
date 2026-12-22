@@ -59,6 +59,7 @@ export interface InvoiceDraftLine {
   unitPrice: number;
   discount: number;
   taxable: boolean;
+  charge?: boolean;
   priceEdited?: boolean;
   regularPrice?: number;
   isSpecialPrice?: boolean;
@@ -93,6 +94,8 @@ export interface InvoiceDraftSnapshot {
     businessName: string;
     pricingTier?: number;
     defaultPaymentTerms?: string;
+    /** Never stored: read live on a restore. */
+    isTaxExempt?: boolean;
   } | null;
   reference: string;
   subject: string;
@@ -167,6 +170,7 @@ function sanitizeLine(v: unknown): InvoiceDraftLine | null {
   };
   const productId = str(v.productId, 100);
   if (productId) out.productId = productId;
+  if (v.charge === true) out.charge = true;
   if (v.priceEdited === true) out.priceEdited = true;
   if (v.isSpecialPrice === true) out.isSpecialPrice = true;
   for (const k of ["regularPrice", "unitsPerBox", "boxes", "pieces", "listPrice"] as const) {
