@@ -84,10 +84,6 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     const tenantId = (await prisma.tenant.create({ data: { slug, name: `w2627 ${slug}` } })).id;
     createdTenantIds.push(tenantId);
     h.switchOn.add(tenantId);
-    // the stored switch, which the invoice's own line door reads strictly (W-2672)
-    await prisma.tenantFeatureConfig.create({
-      data: { tenantId, featureKey: "invoice_edit_moves_stock", mode: "on", reason: "test" },
-    });
     const mk = async (tag: string, role: string) =>
       (
         await prisma.user.create({
@@ -523,10 +519,41 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     expect(send).not.toHaveBeenCalled();
   }, 60_000);
 
+  // W-2672: the line door reads the STORED switch strictly; a stored "on" also refuses Return to draft, so it is opt-in
+  const storeSwitchOn = (tenantId: string) =>
+    h.prisma.tenantFeatureConfig.create({
+      data: { tenantId, featureKey: "invoice_edit_moves_stock", mode: "on", reason: "test" },
+    });
+  async function seedStored() {
+    const t = await seed();
+    await storeSwitchOn(t.tenantId);
+    return t;
+  }
+
+  it("W-2672: a draft of an issued sale (sent back before the switch) is not the saved-draft door", async () => {
+    const t = await seed();
+    const d = await t.draft();
+    await t.issue(d.invoice);
+    await t.inTenant(() => h.invoicesService.revertInvoiceToDraft(d.invoice.id, t.user));
+    await storeSwitchOn(t.tenantId);
+    const order = await h.prisma.order.findUniqueOrThrow({ where: { id: d.orderId } });
+    const got = await t.save(d, t.qtyA(8)).then(
+      () => "saved",
+      (e) => e.getResponse(),
+    );
+    // the delivered order keeps the ordinary draft path: it saves, and the lines flag stays off
+    expect([order.status, got, await t.offered(d.invoice.id)]).toEqual([
+      "DELIVERED",
+      "saved",
+      false,
+    ]);
+    expect(await t.book(d)).toMatchObject({ status: "DRAFT", total: 40 });
+  }, 60_000);
+
   // ---- W-2672: a saved draft's lines are changed on the invoice -------------------------------------------------
 
   it("W-2672: cut A to 8 saves at once, no stock moves; issue then takes the saved lines once", async () => {
-    const t = await seed();
+    const t = await seedStored();
     const d = await t.draftOf();
     expect(await t.offered(d.invoice.id)).toBe(true);
     await t.save(d, t.qtyA(8));
@@ -537,7 +564,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
   }, 60_000);
 
   it("W-2672: add, swap and a new price; the totals equal the lines and the shelf stays", async () => {
-    const t = await seed();
+    const t = await seedStored();
     const d = await t.draftOf();
     const b = { productId: t.pB.id, description: "B", qty: 2, unitPrice: 3 };
     await t.save(d, (rows) => [...rows, b]);
@@ -552,7 +579,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
   }, 60_000);
 
   it("W-2672: a charge line is kept alone, changed, joined by a product and taken off", async () => {
-    const t = await seed();
+    const t = await seedStored();
     const d = await t.draftOf();
     await t.save(d, (rows) => rows.filter((r) => !t.isA(r)));
     expect((await t.book(d)).total).toBe(10);
@@ -573,7 +600,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
   }, 60_000);
 
   it("W-2672: a delivery day that has since passed still saves and issues", async () => {
-    const t = await seed();
+    const t = await seedStored();
     const tomorrow = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
     const d = await t.draftOf(undefined, { deliveredOn: tomorrow });
     await h.prisma.order.update({
@@ -588,7 +615,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
   it.each(["added now", "already on a kept draft"])(
     "W-2672: a regulated product %s is 400, no ledger row, nothing written",
     async (how) => {
-      const t = await seed();
+      const t = await seedStored();
       // the recurring run's own door keeps a regulated draft: it books its ledger rows on the save
       const d = await t.draftOf(how === "added now" ? undefined : [{ productId: t.pR.id, qty: 2 }]);
       const before = await t.book(d);
@@ -609,7 +636,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
   );
 
   it("W-2672: issued while the page is open: 409, lines and shelf as issued", async () => {
-    const t = await seed();
+    const t = await seedStored();
     const d = await t.draftOf();
     const body = await t.bodyOf(d, t.qtyA(8));
     await t.issue(d.invoice);
@@ -622,7 +649,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
   }, 60_000);
 
   it("W-2672: a save while the issue runs waits on the sale lock, then 409", async () => {
-    const t = await seed();
+    const t = await seedStored();
     const d = await t.draftOf();
     const body = await t.bodyOf(d, t.qtyA(8));
     const real = h.orders.changeStatus.bind(h.orders);
@@ -651,7 +678,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
   }, 60_000);
 
   it("W-2672: a draft deleted meanwhile: 404, nothing written", async () => {
-    const t = await seed();
+    const t = await seedStored();
     const d = await t.draftOf();
     const body = await t.bodyOf(d, t.qtyA(8));
     await t.inTenant(() => h.invoicesService.deleteInvoice(d.invoice.id, t.user));
@@ -686,7 +713,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
   ])(
     "W-2672: a credit memo of another invoice applied, %s",
     async (_n, amount) => {
-      const t = await seed();
+      const t = await seedStored();
       const d = await t.draftOf();
       await pay(t, d, "CREDIT_NOTE", amount);
       const settle = jest.spyOn((h.orders as any).creditNotes, "settleOrderCreditsInTx");
@@ -700,7 +727,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
   );
 
   it("W-2672: 55 received, total under it: refused, nothing written", async () => {
-    const t = await seed();
+    const t = await seedStored();
     const d = await t.draftOf();
     await pay(t, d, "CASH", 55);
     const before = await t.book(d);
@@ -718,7 +745,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
   ])(
     "W-2672: a credit memo on this invoice %s refuses a cut",
     async (_n, named) => {
-      const t = await seed();
+      const t = await seedStored();
       const d = await t.draftOf();
       const line = await h.prisma.invoiceItem.findFirstOrThrow({
         where: { invoiceId: d.invoice.id, productId: { not: null } },
@@ -751,7 +778,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
   );
 
   it("W-2672: whoever may issue may edit: billing-only yes; driver and buyer as before", async () => {
-    const t = await seed();
+    const t = await seedStored();
     const d = await t.draftOf();
     const billing = await t.member("OPERATOR", ["ORDERS"]);
     await t.save(d, t.qtyA(8), billing);
@@ -767,7 +794,7 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
   }, 60_000);
 
   it("W-2672: switch off or unreadable: lines shut, nothing written", async () => {
-    const t = await seed();
+    const t = await seedStored();
     const d = await t.draftOf();
     const before = await t.book(d);
     await t.setMode("off");
