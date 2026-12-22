@@ -3,7 +3,6 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
 import { PageHeader, Card } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useProduct } from "@/lib/api/products";
@@ -31,15 +30,6 @@ export default function ProductInsightsPage() {
       <PageHeader
         title={product ? displayProductName(product) : "Product insights"}
         subtitle={product?.sku ? `SKU ${product.sku}` : undefined}
-        action={
-          <Link
-            href={`/products/${id}`}
-            className="inline-flex items-center gap-1.5 text-sm font-medium text-navy/70 hover:text-navy"
-          >
-            <ArrowLeft size={16} />
-            Back to product
-          </Link>
-        }
       />
 
       {isLoading ? (

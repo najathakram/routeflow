@@ -11,7 +11,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import type { ColumnDef } from "@tanstack/react-table";
 import { contactPersonPayload } from "@/lib/contact-person-payload";
 import {
-  ArrowLeft,
   Star,
   MapPin,
   Plus,
@@ -68,6 +67,10 @@ import { useAuth } from "@/lib/auth-context";
 import { useApprovePortalRequest, useDeclinePortalRequest } from "@/lib/api/portal-approvals";
 import { CustomerFormModal } from "../_components/CustomerFormModal";
 import { AuthorizationsTab } from "../_components/AuthorizationsTab";
+import {
+  CustomerReturnsTabContent,
+  CustomerReturnsTabTrigger,
+} from "./_components/CustomerReturnsTab";
 import { fmt, fmtCalendarDate, fmtDate, displayEmail } from "@/lib/formatting";
 import { orderDateColumn, orderStatusColumn } from "@/lib/order-list-columns";
 import { statementMoney } from "@/lib/customer-statement-display";
@@ -2281,17 +2284,6 @@ function CustomerDetailPageInner({ id }: { id: string }) {
 
   return (
     <div className="space-y-5 p-6">
-      {/* Back + header row */}
-      <div className="flex items-start gap-4">
-        <Link
-          href="/customers"
-          className="mt-0.5 flex items-center gap-1.5 text-sm text-navy/70 transition-colors hover:text-navy"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Customers
-        </Link>
-      </div>
-
       {/* REG-B170: removed customers previously looked fully live here — no indication, and
           restore was reachable only within the 8-second Undo toast right after removal. */}
       {isRemoved && (
@@ -2370,6 +2362,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
             {(invoiceCount?.meta?.total ?? 0) > 0 ? ` (${invoiceCount?.meta?.total})` : ""}
           </TabTrigger>
           <TabTrigger value="billing">Billing</TabTrigger>
+          <CustomerReturnsTabTrigger customerId={id} />
           <TabTrigger value="special-prices">Special prices</TabTrigger>
           <UnitPricesTabTrigger />
           <TabTrigger value="comments">
@@ -3733,6 +3726,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
 
         {/* ── Special Prices tab ─────────────────────────────────── */}
         <SpecialPricesTab customerId={id} />
+        <CustomerReturnsTabContent customerId={id} businessName={customer.businessName} />
         <UnitPricesTabContent customerId={id} />
 
         {/* ── Comments tab ───────────────────────────────────────── */}

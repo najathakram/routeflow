@@ -2309,6 +2309,19 @@ describe("OrdersService", () => {
       expect(result).toEqual(expect.objectContaining({ id: "inv-1" }));
     });
 
+    it("W-2540: createSale threads referenceNumber and subject to the invoice build", async () => {
+      const invoices = (service as any).invoicesService;
+      await service.createSale(
+        { ...baseDto, deliveredNow: false, referenceNumber: "PO-1234", subject: "Spring restock" },
+        user,
+      );
+      expect(invoices.createInvoiceFromOrder).toHaveBeenCalledWith(
+        "ord-1",
+        undefined,
+        expect.objectContaining({ referenceNumber: "PO-1234", subject: "Spring restock" }),
+      );
+    });
+
     it("bill before delivery (deliveredNow=false, send=false): PENDING order, draft invoice, not sent", async () => {
       const invoices = (service as any).invoicesService;
       await service.createSale({ ...baseDto, deliveredNow: false, send: false }, user);

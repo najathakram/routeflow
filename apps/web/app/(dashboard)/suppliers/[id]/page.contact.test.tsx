@@ -36,14 +36,12 @@ describe("OB-12 supplier detail", () => {
     expect(screen.getByRole("link", { name: "555-0100" })).toHaveAttribute("href", "tel:555-0100");
   });
 
-  it("F147: breadcrumb Suppliers > name, and one Back to Suppliers link", () => {
+  it("F147: breadcrumb Suppliers > name, and no in-page back control", () => {
     renderWithProviders(<SupplierDetailPage />);
     const nav = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(nav).toHaveTextContent("Suppliers");
     expect(nav).toHaveTextContent("Acme Foods");
-    const back = screen.getAllByRole("link", { name: "Back to Suppliers" });
-    expect(back).toHaveLength(1);
-    expect(back[0]).toHaveAttribute("href", "/suppliers");
+    expect(screen.queryByRole("link", { name: "Back to Suppliers" })).toBeNull();
   });
 
   it("F148: contact icons are larger and darker", () => {

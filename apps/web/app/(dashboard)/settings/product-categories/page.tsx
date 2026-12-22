@@ -1,18 +1,7 @@
 "use client";
 
 import * as React from "react";
-import NextLink from "next/link";
-import {
-  ArrowLeft,
-  Archive,
-  ArchiveRestore,
-  Ban,
-  Check,
-  Loader2,
-  Pencil,
-  Plus,
-  X,
-} from "lucide-react";
+import { Archive, ArchiveRestore, Ban, Check, Loader2, Pencil, Plus, X } from "lucide-react";
 import { Badge, Button, useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useAuth } from "@/lib/auth-context";
@@ -96,12 +85,6 @@ export default function ProductCategoriesPage() {
 
   return (
     <div className="mx-auto max-w-3xl p-6">
-      <NextLink
-        href="/settings"
-        className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-navy/60 transition-colors hover:text-brand-600"
-      >
-        <ArrowLeft className="h-4 w-4" /> All settings
-      </NextLink>
       <h2 className="text-2xl font-bold text-navy">Product labels</h2>
       <p className="mb-5 mt-1 text-sm text-navy/70">
         Labels group products for selling restrictions. Apply them on each product&apos;s page.

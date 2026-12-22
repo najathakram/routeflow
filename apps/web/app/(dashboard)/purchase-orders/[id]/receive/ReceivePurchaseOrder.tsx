@@ -3,10 +3,10 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
 import { Button, EmptyState, Skeleton, useToast } from "@routeflow/ui/web";
 import { linePack, normalizeBoxesPieces, type SellLevel } from "@routeflow/pricing";
 import { costHidden } from "@routeflow/types";
+import { usePageParent } from "@/lib/page-parent";
 import { usePurchaseOrder, useReceivePurchaseOrder } from "@/lib/api/inventory";
 import { useProductsByIds } from "@/lib/api/products";
 import { usePageTitle } from "@/lib/page-title-context";
@@ -73,6 +73,7 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
   }, [setTitle, po]);
 
   const back = `/purchase-orders/${id}`;
+  usePageParent(po ? { href: back, label: po.poNumber } : null);
   const catalog = React.useMemo(
     () => new Map(((lineRows ?? []) as any[]).map((p) => [p.id as string, p])),
     [lineRows],
@@ -321,12 +322,6 @@ export function ReceivePurchaseOrder({ id }: { id: string }) {
       className="mx-auto max-w-3xl space-y-4 p-4 sm:p-6"
     >
       {leave.dialog}
-      <Link
-        href={back}
-        className="inline-flex items-center gap-1 text-sm text-navy/70 hover:text-navy"
-      >
-        <ArrowLeft className="h-4 w-4" /> Back to {po.poNumber}
-      </Link>
       <div>
         <h2 className="text-lg font-semibold text-navy">Receive {po.poNumber}</h2>
         <p className="text-sm text-navy/70">

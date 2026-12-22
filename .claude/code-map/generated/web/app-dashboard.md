@@ -42,6 +42,7 @@
 - `apps/web/app/(dashboard)/customers/[id]/_components/BounceAdvanceAction.tsx`: `AdvanceRowActions({…})`, `BounceAdvanceAction({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerInvoiceHistory.tsx`: `CustomerInvoiceHistory({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerMoneyOverview.tsx`: `CustomerMoneyOverview({…})`
+- `apps/web/app/(dashboard)/customers/[id]/_components/CustomerReturnsTab.tsx`: `CustomerReturnsTabTrigger({…})`, `CustomerReturnsTabContent(props)`
 - `apps/web/app/(dashboard)/customers/[id]/_components/CustomerToCollectChip.tsx`: `CustomerToCollectChip({…})`
 - `apps/web/app/(dashboard)/customers/[id]/_components/FormFieldLabel.tsx`: `FormFieldLabel({…})`
 - `apps/web/app/(dashboard)/customers/[id]/credit-limit-panel.tsx`: `interface CreditLimitPanelProps`, `CreditLimitPanel({…})`
@@ -126,8 +127,10 @@
 - `apps/web/app/(dashboard)/finance/payments/pick-customer.helper.tsx`: `pickPaymentCustomer(name)`
 - `apps/web/app/(dashboard)/finance/payments/review/page.tsx`: `ReviewPaymentsPage()`
 - `apps/web/app/(dashboard)/finance/reports/_components/ApAgingReport.tsx`: `ApAgingReport()`
+- `apps/web/app/(dashboard)/finance/reports/_components/BackorderReport.tsx`: `BackorderReport({…})`
 - `apps/web/app/(dashboard)/finance/reports/_components/BadDebtsReport.tsx`: `UNDATED_NOTE`, `BadDebtsReport({…})`
 - `apps/web/app/(dashboard)/finance/reports/_components/CustomerCreditHeldReport.tsx`: `CustomerCreditHeldReport()`
+- `apps/web/app/(dashboard)/finance/reports/_components/ErrorState.tsx`: `ErrorState({…})`
 - `apps/web/app/(dashboard)/finance/reports/_components/ReportPicker.tsx`: `ReportPicker({…})`
 - `apps/web/app/(dashboard)/finance/reports/_components/ReportSkeleton.tsx`: `ReportSkeleton()`
 - `apps/web/app/(dashboard)/finance/reports/page.tsx`: `FinanceReportsPage()`

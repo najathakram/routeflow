@@ -84,6 +84,8 @@ import { useFleetAccess } from "@/lib/api/addons";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { ReportPicker } from "./_components/ReportPicker";
 import { CustomerCreditHeldReport } from "./_components/CustomerCreditHeldReport";
+import { BackorderReport } from "./_components/BackorderReport";
+import { ErrorState } from "./_components/ErrorState";
 import { ApAgingReport } from "./_components/ApAgingReport";
 import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 
@@ -131,6 +133,11 @@ const REPORT_GROUPS = [
         id: "sales-by-driver",
         label: "Sales by Driver",
         description: "Total sales grouped by delivery driver",
+      },
+      {
+        id: "backorder",
+        label: "Backorders",
+        description: "Order lines that were short on stock when ordered",
       },
     ],
   },
@@ -1869,21 +1876,6 @@ function Spinner() {
   );
 }
 
-function ErrorState({ onRetry }: { onRetry: () => void }) {
-  return (
-    <div className="flex flex-col items-center gap-3 py-16 text-center">
-      <p className="text-sm font-medium text-navy">Failed to load report</p>
-      <p className="text-xs text-navy/70">Check your connection and try again.</p>
-      <button
-        onClick={onRetry}
-        className="mt-1 rounded-lg border border-surface-border px-4 py-2 text-sm font-medium text-navy hover:bg-surface-raised"
-      >
-        Retry
-      </button>
-    </div>
-  );
-}
-
 function SkeletonRows({ cols, rows = 5 }: { cols: number; rows?: number }) {
   return (
     <>
@@ -2238,6 +2230,8 @@ function ReportViewer({
       return <SalesByItemReport from={from} to={to} />;
     case "sales-by-driver":
       return <SalesByDriverReport from={from} to={to} />;
+    case "backorder":
+      return <BackorderReport from={from} to={to} />;
     case "invoice-details":
       return (
         <InvoiceDetailsReport

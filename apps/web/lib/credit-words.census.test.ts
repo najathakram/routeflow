@@ -20,6 +20,7 @@ const OLD_WORDS =
 
 /** file (from apps/web, forward slashes) -> how many old words its renderer strings still hold */
 const ALLOW: Record<string, number> = {
+  "app/(dashboard)/_components/nav-index.ts": 1, // a hidden search word: the page's retired name (NAV_ALIASES)
   "app/(marketing)/privacy/page.tsx": 1, // "credit notes": the site's own rewrite (#5801) changes it
   "app/(dashboard)/finance/payments/page.tsx": 1,
   "app/(dashboard)/invoices/[id]/page.tsx": 1,

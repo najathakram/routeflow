@@ -3,7 +3,6 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
 import { Badge, type BadgeVariant, Button, Card, PageHeader } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { displayProductName } from "@/lib/product-display";
@@ -65,13 +64,6 @@ export default function StockCountDetailPage() {
   if (isLoading || !session) {
     return (
       <div className="space-y-5 p-6">
-        <Link
-          href="/inventory/stock-counts"
-          className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Stock counts
-        </Link>
         <div className="p-8 text-center text-navy/70">Loading…</div>
       </div>
     );
@@ -81,14 +73,6 @@ export default function StockCountDetailPage() {
 
   return (
     <div className="space-y-5 p-6">
-      <Link
-        href="/inventory/stock-counts"
-        className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Stock counts
-      </Link>
-
       <PageHeader
         title={session.name || "Untitled count"}
         subtitle={`Started ${fmtDate(session.startedAt)}${session.startedBy ? ` by ${session.startedBy.username}` : ""}`}
