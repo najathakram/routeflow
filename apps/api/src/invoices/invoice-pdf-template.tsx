@@ -8,6 +8,7 @@ import {
   formatInvoiceLineCounts,
   formatPerBaseUnitPrice,
   invoiceTaxSplit,
+  movedToCreditWords,
   roundMoney,
   type PerBaseUnitPrice,
 } from "@routeflow/pricing";
@@ -29,6 +30,7 @@ import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
 import { categorySummaryRows, planPdfSections } from "./invoice-pdf-sections";
 import { pdfPaymentState, pdfStatusBadge, type PdfStatusBadge } from "./invoice-pdf-status";
 import type { InvoiceAccountRow } from "@routeflow/types";
+import { methodWords } from "../customers/account-statement-pdf-model";
 
 type DecimalLike = { toNumber(): number } | number | string;
 
@@ -1069,7 +1071,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
                 return (
                   <View key={pmt.id} style={styles.paymentRow}>
                     <View>
-                      <Text style={{ fontSize: 9, color: navy }}>{pmt.method}</Text>
+                      <Text style={{ fontSize: 9, color: navy }}>{methodWords(pmt.method)}</Text>
                       {isDraft ? (
                         <Text
                           style={{ fontSize: 7.5, color: WARNING, fontFamily: "Helvetica-Bold" }}
@@ -1082,6 +1084,9 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
                         </Text>
                       ) : pmt.reference ? (
                         <Text style={{ fontSize: 8, color: GRAY }}>Ref: {pmt.reference}</Text>
+                      ) : null}
+                      {movedToCreditWords(pmt) ? (
+                        <Text style={{ fontSize: 8, color: GRAY }}>{movedToCreditWords(pmt)}</Text>
                       ) : null}
                     </View>
                     <View style={{ alignItems: "flex-end" }}>

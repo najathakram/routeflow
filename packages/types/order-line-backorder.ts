@@ -5,7 +5,7 @@
  * (not in the customer order allowlist). The tag shows only while the order is still live: a
  * cancelled, delivered or draft order, or a cancelled line, shows none.
  */
-const LIVE_ORDER_STATUSES: ReadonlySet<string> = new Set([
+export const LIVE_BACKORDER_ORDER_STATUSES: ReadonlySet<string> = new Set([
   "PENDING",
   "CONFIRMED",
   "OUT_FOR_DELIVERY",
@@ -19,7 +19,7 @@ export function lineBackorderPieces(
   line: { backorderedPieces?: unknown; status?: string | null },
   orderStatus: string,
 ): number {
-  if (!LIVE_ORDER_STATUSES.has(orderStatus) || line.status === "CANCELLED") return 0;
+  if (!LIVE_BACKORDER_ORDER_STATUSES.has(orderStatus) || line.status === "CANCELLED") return 0;
   const n = Number(line.backorderedPieces);
   return Number.isFinite(n) && n > 0 ? n : 0;
 }

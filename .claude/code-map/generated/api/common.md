@@ -53,7 +53,7 @@
 - `apps/api/src/common/line-pack-factors.ts`: `type PackFactor`, `interface PackLine`, `needsPackResolution(li)`, `resolvePackFactors(args)`
 - `apps/api/src/common/local-db-bypass-urls.ts`: `NON_LOCAL_DB_URLS`
 - `apps/api/src/common/lock-conflict.filter.ts`: `LOCK_UNAVAILABLE_BODY`, `LOCK_RETRY_AFTER_SECONDS`, `LockConflictFilter`
-- `apps/api/src/common/money-invariants.util.ts`: `assertMoneyInvariantsOrThrow(input)`, `interface LineSubtotalLike`, `assertNoNegativeLineSubtotal(items)`, `assertInvoiceTotalsSane(after, before?)`, `storedInvoiceTotals(row)`, `sumInvoiceTotalsStrict(lines, opts)`, `finiteStoredMoney(value, label)`, `finiteStoredLevy(row, label)`, `assertFiniteInvoiceInput(input)`
+- `apps/api/src/common/money-invariants.util.ts`: `assertMoneyInvariantsOrThrow(input)`, `assertStoredTotalsReconcileOrThrow(input)`, `interface LineSubtotalLike`, `assertNoNegativeLineSubtotal(items)`, `assertInvoiceTotalsSane(after, before?)`, `storedInvoiceTotals(row)`, `sumInvoiceTotalsStrict(lines, opts)`, `finiteStoredMoney(value, label)`, `finiteStoredLevy(row, label)`, `assertFiniteInvoiceInput(input)`
 - `apps/api/src/common/msrp.ts`: `interface MsrpInputs`, `resolveMsrp(i)`, `wholesalePerPiece(pricePerUnit, unitsPerBox?)`, `isMsrpBelowWholesale(msrp, pricePerUnit, unitsPerBox?)`, `loadMsrpMap(db, customerId, productIds)`
 - `apps/api/src/common/multer-exception.filter.ts`: `MulterExceptionFilter`
 - `apps/api/src/common/next-version.ts`: `pinnedToMajorLine(version, major)`, `meetsMinimumOnMajorLine(version, major, minMinor, minPatch)`

@@ -98,11 +98,26 @@ test("W-2348: a persona login is accepted; an unknown one names the known person
   assert.equal(ok[0].login, "pricingOff");
   assert.throws(
     () => validateRows([{ name: "bad", path: "/x", login: "nobody" }], SEED),
-    /row bad: unknown login "nobody" \(pastdue, carrierOnly, pricingOff, financeOff\)/,
+    /row bad: unknown login "nobody" \(pastdue, carrierOnly, pricingOff, financeOff, platformAdmin\)/,
   );
 });
 
 test("W-2353: the finance-off persona login is accepted", () => {
   const ok = validateRows([{ name: "fo", path: "/x", login: "financeOff" }], SEED);
   assert.equal(ok[0].login, "financeOff");
+});
+
+test("W-2541: widths defaults to every beta width and a row's own list is kept", () => {
+  const v = (extra) => validateRows([{ name: "w", path: "/x", ...extra }], SEED)[0].widths;
+  assert.deepEqual(v({}), [1440, 768, 390]);
+  assert.deepEqual(v({ widths: [390] }), [390]);
+  assert.deepEqual(v({ widths: [768, 1440] }), [768, 1440]);
+});
+test("W-2541: a bad widths value is refused with the row name", () => {
+  for (const widths of [[], [1024], [390, 390], "390", null, [390, "768"], {}])
+    assert.throws(
+      () => validateRows([{ name: "w", path: "/x", widths }], SEED),
+      { message: "row w: widths must be a non-empty list of 1440/768/390" },
+      JSON.stringify(widths),
+    );
 });

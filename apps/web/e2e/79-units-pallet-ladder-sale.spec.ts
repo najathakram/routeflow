@@ -5,7 +5,7 @@
  * Fixture, built through the real units API on a throwaway product: pack 10 pieces at 20.00 a box (piece 2.00), Case = 200
  * pieces (20 packs), Pallet = 4,800 pieces (24 Cases). Customer: "E2E Fixture Deli Three" (as 53/54).
  *
- * New sale on /invoices/new: pick Pallet, count 2 -> the row shows 9,600 pieces at "= $19,200.00". After Create sale & invoice:
+ * New sale on /invoices/new: pick Pallet, count 2 -> the row shows 9,600 pieces at "= $19,200.00". After Issue invoice:
  *   - the ORDER line reads unitLabel Pallet, qty 9600, boxes 2, unitsPerBox 4800, subtotal 19200;
  *   - the INVOICE made from it carries the same;
  *   - the invoice page shows the Pallet label to staff ("2 Pallets").
@@ -89,7 +89,7 @@ test.describe("I-101: a Pallet of the 10/200/4800 ladder, sold in the UI", () =>
 
     // New sale: add the product, pick Pallet, count 2.
     await page.goto("/invoices/new");
-    await page.getByRole("button", { name: /new sale/i }).click();
+    await page.getByRole("button", { name: /^new invoice/i }).click();
     await page.getByPlaceholder(/search customers/i).click();
     await page.getByPlaceholder(/search customers/i).fill(CUSTOMER_NAME);
     await page.getByText(CUSTOMER_NAME, { exact: true }).first().click();
@@ -106,7 +106,7 @@ test.describe("I-101: a Pallet of the 10/200/4800 ladder, sold in the UI", () =>
     await expect(page.getByText(/= \$19,?200\.00/)).toBeVisible();
     await page.screenshot({ path: "test-results/i101-pallet-row.png" });
 
-    await page.getByRole("button", { name: /create sale & invoice/i }).click();
+    await page.getByRole("button", { name: /issue invoice/i }).click();
     await expect(page).toHaveURL(/\/invoices\/[0-9a-f-]{8,}/, { timeout: 20_000 });
     const invoiceId = page.url().split("/").pop()!;
 

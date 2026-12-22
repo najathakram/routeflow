@@ -1,0 +1,61 @@
+# ─── new-clones ─────────────────────────────────────────────────────────────────
+# Split from pr-form.yml, which also runs on `edited`: an 8-minute job must not re-run on a body edit,
+# and skipping it with `if:` would report success over an earlier red result. After adding a body
+# `Reuse-Waiver:` line, re-run the job: new-clones.mjs reads the body from the API.
+
+name: New clones
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: new-clones-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  # Guard 2 (W-1741, owner 2026-12-06 "make it block"): a new clone of existing code turns THIS job red unless a
+  # commit in the PR carries `Reuse-Waiver: <reason, 15+ characters>` (or the PR body has that line); honoured
+  # waivers are logged on the runner (thrown away), so put the `Reuse-Waiver:` line in the PR body: that is the lasting record. A tool failure (jscpd, git) fails open with a warning. Whether a red job stops the merge
+  # depends on `new-clones` being a required check on master (branch protection), which is the owner's switch.
+  # The integration test has no continue-on-error. jscpd is installed outside the workspace (no monorepo
+  # install); an install failure warns and skips the later steps.
+  new-clones:
+    name: new-clones
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the merge base with origin/master
+
+      - name: Install the pinned jscpd (outside the workspace)
+        id: install
+        timeout-minutes: 3
+        run: |
+          v=$(node -p "require('./package.json').devDependencies.jscpd")
+          if timeout 150 npm install --prefix "$RUNNER_TEMP/jscpd" --no-save --ignore-scripts --no-audit --no-fund "jscpd@$v"; then
+            echo "installed=true" >> "$GITHUB_OUTPUT"
+            echo "JSCPD_JS=$RUNNER_TEMP/jscpd/node_modules/jscpd/run-jscpd.js" >> "$GITHUB_ENV"
+          else
+            echo "installed=false" >> "$GITHUB_OUTPUT"
+            echo "::warning title=new-clones did not run::npm install of jscpd@$v failed or timed out"
+          fi
+
+      - name: new-clones integration test (real jscpd; a failure here is red)
+        if: steps.install.outputs.installed == 'true'
+        run: node --test scripts/ci/new-clones.integration.mjs
+
+      - name: Reuse check (new clones block unless waived)
+        if: steps.install.outputs.installed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/ci/new-clones.mjs --base origin/master

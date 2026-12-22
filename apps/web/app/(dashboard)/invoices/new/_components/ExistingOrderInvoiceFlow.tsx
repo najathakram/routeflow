@@ -11,10 +11,11 @@ import { type Customer } from "@/lib/api/customers";
 import { SplitInvoiceModal } from "../../../orders/_components/SplitInvoiceModal";
 import { toSplitInvoiceLine, type SplitInvoiceLine } from "@/lib/split-invoice-line";
 import { fmt } from "@/lib/formatting";
+import { codedToastCopy } from "@/lib/generic-toast-copy";
 import { CustomerSearch } from "./CustomerSearch";
 import { useInvoiceLicenseGuard } from "./InvoiceLicenseGuard";
 
-// ─── Bill an existing order (moved out of page.tsx, W-1870 PR-10 commit 1; behaviour unchanged) ───
+// ─── Bill an order (moved out of page.tsx, W-1870 PR-10 commit 1; behaviour unchanged) ───
 
 export function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
   const router = useRouter();
@@ -41,7 +42,11 @@ export function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
       },
       onError: (err: any) => {
         if (licenseGuard.handle(err, () => billWhole(orderId), orderId)) return; // C-1: the License modal, ORDER scope
-        toast({ title: "Could not create the invoice", variant: "error" });
+        toast({
+          title: "Could not create the invoice",
+          description: codedToastCopy(err) ?? undefined,
+          variant: "error",
+        });
       },
     });
   };
@@ -55,7 +60,7 @@ export function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
         >
           <ArrowLeft className="h-4 w-4" /> Back
         </button>
-        <h1 className="text-2xl font-bold text-navy">Bill an existing order</h1>
+        <h1 className="text-2xl font-bold text-navy">Bill an order</h1>
         <Card title="Customer *">
           <CustomerSearch value={customer} onSelect={setCustomer} scope="all" />
         </Card>
@@ -67,7 +72,7 @@ export function ExistingOrderInvoiceFlow({ onBack }: { onBack: () => void }) {
               </div>
             ) : orders.length === 0 ? (
               <p className="py-6 text-center text-sm text-navy/70">
-                No un-invoiced orders for this customer. Use “New sale” to add products.
+                No un-invoiced orders for this customer. Use “New invoice” to add products.
               </p>
             ) : (
               <ul className="divide-y divide-surface-border">

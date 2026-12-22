@@ -72,7 +72,10 @@ function fake(
         order: { findFirst: jest.fn(async () => order) },
         invoice: { findMany: invoiceFindMany },
         regulatedSalesLedger: { findMany: ledgerFindMany },
-        auditLog: { count: jest.fn(async () => (opts.origin === "unmarked" ? 0 : 1)) },
+        auditLog: {
+          count: jest.fn(async () => (opts.origin === "unmarked" ? 0 : 1)),
+          findMany: jest.fn(async () => []),
+        },
       }),
     },
     createSale: jest.fn(async (dto: unknown, _user?: unknown, _sale?: unknown) => {
@@ -136,15 +139,13 @@ describe("draftInvoiceFirstSale", () => {
     );
   });
 
-  it("no key: no lock (nothing to replay)", async () => {
+  it("W-2627: asDraft without an Idempotency-Key is 400 and nothing is created (it could never be issued)", async () => {
     const o = fake();
-    await draftInvoiceFirstSale(
-      o as never,
-      dto({ asDraft: true, idempotencyKey: undefined }),
-      user,
-    );
+    await expect(
+      draftInvoiceFirstSale(o as never, dto({ asDraft: true, idempotencyKey: undefined }), user),
+    ).rejects.toMatchObject({ status: 400 });
     expect(withAdvisoryLock).not.toHaveBeenCalled();
-    expect(o.createSale).toHaveBeenCalledTimes(1);
+    expect(o.createSale).not.toHaveBeenCalled();
   });
 
   it("not invoice-led: asDraft is refused with 400 FEATURE_MODE, before anything is written (never a silent stock-moving sale)", async () => {
@@ -541,12 +542,29 @@ describe("finalizeInvoiceFirstSale", () => {
     });
   });
 
-  it("an unknown key is a 404 and a business that is not invoice-led is a 400, before anything runs", async () => {
+  it("an unknown key is a 404, before anything runs", async () => {
     await expect(
       finalizeInvoiceFirstSale(fake({ status: "NONE" }) as never, user, "k1"),
     ).rejects.toMatchObject({ status: 404 });
+    expect(calls).toEqual([]);
+  });
+
+  it("a marked draft finalizes after the switch went off", async () => {
+    // W-1805: delivered and sent once; an unmarked keyed order and a NEW draft stay refused
+    const o = fake({ led: false });
+    await expect(finalizeInvoiceFirstSale(o as never, user, "k1")).resolves.toMatchObject({
+      status: "SENT",
+    });
+    expect(calls).toEqual(["promote", "deliver", "invoice", "send"]);
+
+    calls.length = 0;
+    const plain = fake({ led: false, status: "PENDING", origin: "unmarked" });
+    await expect(finalizeInvoiceFirstSale(plain as never, user, "k1")).rejects.toMatchObject({
+      status: 409,
+      response: { code: "COUNTER_SALE_KEY_CONFLICT" },
+    });
     await expect(
-      finalizeInvoiceFirstSale(fake({ led: false }) as never, user, "k1"),
+      draftInvoiceFirstSale(o as never, { asDraft: true, idempotencyKey: "k2" } as never, user),
     ).rejects.toMatchObject({ status: 400, response: { code: "FEATURE_MODE" } });
     expect(calls).toEqual([]);
   });

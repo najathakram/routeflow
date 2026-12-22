@@ -10,7 +10,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { configuredTaxRateFraction } from "../common/tax-rate";
 import { unattendedPrincipal } from "../common/unattended-principal";
-import { isInvoiceLed, type InvoiceLedConfig } from "../invoices/invoice-led";
+import { isInvoiceLed, readInvoiceLedStrict, type InvoiceLedConfig } from "../invoices/invoice-led";
 import { isNsfLine } from "../invoices/nsf-line";
 import {
   LINE_NAME_PRODUCT_SELECT,
@@ -379,7 +379,7 @@ export async function runRecurringSale(
   run?: { actor: JwtPayload; ack?: RestrictionAck },
 ): Promise<{ invoice: any } | null> {
   const tenantId = d.prisma.getTenantId();
-  if (!tenantId || !(await isInvoiceLed(d.featureConfig, tenantId))) return null;
+  if (!tenantId || !(await readInvoiceLedStrict(d.prisma, tenantId))) return null;
   const ctx = (await loadRecurringSaleContexts(d.prisma, [ri]))(ri.customerId);
   if (!recurringSaleShape(ri, ctx)?.takesStock) return null;
   // never bill a stock-taking template without the order engine: a throw here, before any write, gives the cycle back
@@ -407,12 +407,12 @@ export async function runRecurringSale(
   try {
     invoice = await draftInvoiceFirstSale(d.orders, dto, user, internal);
     await db.invoice.update({ where: { id: invoice.id }, data: { recurringInvoiceId: ri.id } });
-    const sent = await finalizeInvoiceFirstSale(d.orders, user, key, run?.ack, {
+    await finalizeInvoiceFirstSale(d.orders, user, key, run?.ack, {
       email: true, // R5: sendEmail in place of sendSale
       oversellSource: run ? undefined : "template_cron", // Q2: billing never pauses; "Run now" stays a staff promote
     });
     await record(null);
-    return { invoice: sent ?? invoice };
+    return { invoice }; // W-2594: the invoice, never the email send's receipt: "Run now" answers with what it made
   } catch (err: any) {
     const order = await db.order.findFirst({
       where: { idempotencyKey: key },

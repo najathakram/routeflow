@@ -1,4 +1,5 @@
-import { roundMoney } from "@routeflow/pricing";
+import { countPieces, roundMoney } from "@routeflow/pricing";
+import { requestsUnit } from "../orders/unit-line-build";
 
 /**
  * IF-1S.R PR 1: the ONE list of figures an order line cannot carry, moved out of the sale-edit translator
@@ -51,3 +52,16 @@ export function uncarriedFigures(
     changed.push("description");
   return changed;
 }
+
+/**
+ * W-2580: a line's quantity in pieces, the way a stored row holds it. A line sent by its unit name counts that unit
+ * (3 = 3 Cases), so it is worth the pack stored on its own row, never the product's live ladder; any other line is
+ * already in the row's own figure.
+ */
+export const sentPieces = (
+  line: { qty?: unknown; unitLabel?: string | null },
+  row: { unitsPerBox?: unknown } | null | undefined,
+): number =>
+  requestsUnit(line)
+    ? countPieces([{ quantity: num(line.qty), factor: num(row?.unitsPerBox) || 1 }])
+    : num(line.qty);

@@ -8,7 +8,10 @@ import { join } from "path";
  *  - row 485 unknown sale: the outcome is unknown (it may be committed); the locked cart keeps Try again.
  * Source pin: the page is too heavy to mount for these error paths.
  */
-const src = readFileSync(join(__dirname, "page.tsx"), "utf8");
+// The sale submit lives in its own file (W-2585).
+const src = ["page.tsx", "_components/use-sale-submit.ts"]
+  .map((f) => readFileSync(join(__dirname, f), "utf8"))
+  .join("\n");
 
 describe("invoices/new clears the local draft where a server copy may exist (train S2)", () => {
   it("the kept-draft path clears the draft before routing to the kept invoice", () => {

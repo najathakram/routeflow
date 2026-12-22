@@ -105,13 +105,13 @@ async function fillAndClick(button: RegExp) {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
   await user.click(
-    screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+    await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
   );
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
   capturedOnScan!("012345678905");
   await screen.findByDisplayValue("Widget");
-  await user.click(screen.getByRole("button", { name: button }));
+  await user.click(await screen.findByRole("button", { name: button }));
 }
 
 const reused = {

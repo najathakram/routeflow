@@ -38,7 +38,7 @@
 - `apps/api/src/routes/run-credit-observation.ts`: `RUN_CREDIT_LOG_CAP`, `interface RunCreditObservationDeps`, `observeRunCredit({…}, runId)`
 - `apps/api/src/routes/run-delivered-so-far.ts`: `attachDeliveredSoFar(stops, evidenceByLine)`, `withDeliveredSoFar(db, stops)`, `withDeliveredSoFarForRunsPage(db, runs)`
 - `apps/api/src/routes/run-invoice-balance.ts`: `payableInvoiceFindManyArgs(orderIds)`, `interface RawInvoiceForBalance`, `interface RunPayableInvoice`, `groupPayableInvoicesByOrder(rows)`, `attachPayableInvoices(stops, byOrder)`, `interface InvoiceFindManyClient`, `withPayableInvoices(db, stops)`, `withPayableInvoicesForRuns(db, runs)`
-- `apps/api/src/routes/run-projections.ts`: `withPayableInvoicesFlat(db, orders)`, `withLiveRegulatedFlags(db, stops)`, `withRunStopProjections(db, stops)`, `withRunStopProjectionsForRunsPage(db, runs)`
+- `apps/api/src/routes/run-projections.ts`: `withPayableInvoicesFlat(db, orders)`, `withLiveRegulatedFlags(db, stops)`, `withRunStopProjections(db, stops)`, `withRunStopProjectionsForRunsPage(db, runs)`, `RUN_LIST_DRIVER_SELECT`
 - `apps/api/src/routes/run-settlement.ts`: `settleRunInTx(tx, id, dto, user, readCollected)`
 - `apps/api/src/routes/run-stop-reorder.ts`: `reorderRunStopsInTx(tx, runId, order)`
 - `apps/api/src/routes/stop-completion-key.ts`: `interface StopCompletionKey`, `type CompletedStop`, `type CompletedStopWithPayment`, `stopCompletionRequestHash(dto)`, `stopKeyFor(path, run, stopId, dto)`, `replayStopKey(prisma, stopKey, stopId)`, `saveStopKey(tx, stopKey, stopId, extra)`

@@ -1,6 +1,7 @@
 import { addCalendarDays, calendarFieldStamp } from "../common/calendar-date";
 import { beganAsInvoiceFirstDraft } from "../orders/invoice-first-origin";
 import { newInvoiceText } from "./default-terms";
+import { isInvoiceLed, type InvoiceLedConfig } from "./invoice-led";
 
 /** The caller overrides of `InvoicesService.createInvoiceFromOrder` (no route sends `invoiceNotes` or `plainTerms`). */
 export interface OrderInvoiceOverrides {
@@ -10,6 +11,9 @@ export interface OrderInvoiceOverrides {
   /** Explicit per-invoice deposit — wins over the customer's defaultDepositPercent. */
   depositPercent?: number;
   depositDueDate?: string;
+  /** W-2540: the sale's Reference / PO and Subject, stored on every sibling invoice; blank or absent stores nothing. */
+  referenceNumber?: string;
+  subject?: string;
   /** IF-1S.R PR 3: set (null included) = `newInvoiceText(notes, business default)`, never the "Order #N" fallback. */
   invoiceNotes?: string | null;
   /** IF-1S.R PR 3 (the recurring sale): store what a template run's `create()` stores, never the default terms. */
@@ -49,6 +53,9 @@ export async function orderInvoiceText(
     terms: newInvoiceText(overrides?.terms, overrideTerms ?? tenantDefaults.terms ?? defaultTerms), // B1579
     paymentTermsLabel,
     notes: await notesOf(overrides, tenantDefaults, billed),
+    // W-2540: the sale's Reference / PO and Subject, trimmed; blank or absent stores null (as before)
+    referenceNumber: overrides?.referenceNumber?.trim() || null,
+    subject: overrides?.subject?.trim() || null,
   };
 }
 
@@ -74,20 +81,23 @@ export function orderInvoiceDue(
   return { dueDate, paymentTermsLabel };
 }
 
-/** The order an invoice bills, and the db that reads its invoice-first marker (W-1855). */
+/** The order an invoice bills, the db that reads its invoice-first marker (W-1855), and the invoice-led switch's reader. */
 type BilledOrder = {
   db: Parameters<typeof beganAsInvoiceFirstDraft>[0];
   order: { id: string; orderNumber?: number | string | null };
+  featureConfig: InvoiceLedConfig;
+  tenantId: string | null | undefined;
 };
 
 async function notesOf(
   overrides: OrderInvoiceOverrides | undefined,
   tenantDefaults: { notes: string | null },
-  { db, order }: BilledOrder,
+  { db, order, featureConfig, tenantId }: BilledOrder,
 ) {
   if (overrides?.invoiceNotes !== undefined)
     return newInvoiceText(overrides.invoiceNotes, tenantDefaults.notes);
   if (tenantDefaults.notes != null || !order.orderNumber) return tenantDefaults.notes ?? null;
+  if (await isInvoiceLed(featureConfig, tenantId)) return null; // W-2540 rule 12
   // W-1855: every invoice of an invoice-first sale (a rebuild after a void included) never prints "Order #N"
   return (await beganAsInvoiceFirstDraft(db, order)) ? null : `Order #${order.orderNumber}`;
 }

@@ -223,7 +223,7 @@ export async function buildMyStatement(prisma: PrismaService, user: JwtPayload) 
       return {
         type: "CREDIT_NOTE" as const,
         id: c.id,
-        description: `Credit Note #${c.creditNoteNumber}`,
+        description: `Credit Memo #${c.creditNoteNumber}`,
         date: c.createdAt.toISOString(),
         amount: -roundMoney(Number(c.amount)),
         runningBalance: remaining,
@@ -429,7 +429,7 @@ export async function buildOperatorStatement(
     // F8: a buyer never sees the staff-typed reference or method; an advance reads only as credit from a payment.
     description:
       i.kind === "NOTE"
-        ? `Credit Note #${i.number}`
+        ? `Credit Memo #${i.number}`
         : `Credit from payment, ${tenantTodayDay(statementZone, i.date)}`,
   }));
 
@@ -450,6 +450,9 @@ export async function buildOperatorStatement(
   // false (LedgerTruncationNote on web, the mobile statement screen's line).
   const transactionsTruncated = invoicesTruncated || creditNotesTruncated || advancesTruncated;
 
+  // W-2649 (staff only): which rows the Open balance counts, read from its own rows, so the screen never calls another "owed"
+  const openIds = opts?.includeExposure ? new Set(openInvoices.map((i) => i.id)) : null;
+
   const transactions = [
     ...ledgerInvoicesWithPaid.map((i) => ({
       type: "INVOICE" as const,
@@ -459,13 +462,14 @@ export async function buildOperatorStatement(
       amount: roundMoney(Number(i.total)),
       runningBalance: -roundMoney(Number(i.total) - i.amountPaid),
       status: i.status,
+      ...(openIds ? { inOpenBalance: openIds.has(i.id) } : {}),
     })),
     ...ledgerCreditNotes.map((c) => {
       const remaining = creditNoteRemaining(c, now);
       return {
         type: "CREDIT_NOTE" as const,
         id: c.id,
-        description: `Credit Note #${c.creditNoteNumber}`,
+        description: `Credit Memo #${c.creditNoteNumber}`,
         date: c.createdAt.toISOString(),
         amount: -roundMoney(Number(c.amount)),
         runningBalance: remaining,

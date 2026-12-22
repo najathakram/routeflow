@@ -1,9 +1,7 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
 import { useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { useCreateRecurringInvoice } from "@/lib/api/invoices";
@@ -23,14 +21,6 @@ export default function NewRecurringInvoicePage() {
 
   return (
     <div className="space-y-5 p-6">
-      <Link
-        href="/invoices/recurring"
-        className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Recurring Invoices
-      </Link>
-
       <h2 className="text-2xl font-bold text-navy">New recurring template</h2>
 
       <RecurringInvoiceForm

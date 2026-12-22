@@ -55,7 +55,7 @@ import {
   Download,
   Printer,
 } from "lucide-react";
-import { Badge, cn, useToast, type ToastVariant } from "@routeflow/ui/web";
+import { Badge, badgeStatusLabel, cn, useToast, type ToastVariant } from "@routeflow/ui/web";
 import { INVOICE_STATUS_VALUES, type ToCollectState } from "@routeflow/types";
 import { InvoiceStatusPill } from "@/lib/invoice-status-display";
 import {
@@ -84,6 +84,8 @@ import { useFleetAccess } from "@/lib/api/addons";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { ReportPicker } from "./_components/ReportPicker";
 import { CustomerCreditHeldReport } from "./_components/CustomerCreditHeldReport";
+import { BackorderReport } from "./_components/BackorderReport";
+import { ErrorState } from "./_components/ErrorState";
 import { ApAgingReport } from "./_components/ApAgingReport";
 import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 
@@ -132,6 +134,11 @@ const REPORT_GROUPS = [
         label: "Sales by Driver",
         description: "Total sales grouped by delivery driver",
       },
+      {
+        id: "backorder",
+        label: "Backorders",
+        description: "Order lines that were short on stock when ordered",
+      },
     ],
   },
   {
@@ -168,7 +175,7 @@ const REPORT_GROUPS = [
       {
         id: "customer-credit-held",
         label: "Customer credit held",
-        description: "Unused advances and credit notes per customer (a liability)",
+        description: "Unused advances and credit memos per customer (a liability)",
       },
       {
         id: "estimate-details",
@@ -201,7 +208,7 @@ const REPORT_GROUPS = [
       {
         id: "refund-history",
         label: "Refund History",
-        description: "Credit note refunds, with voided payments and returned checks listed apart",
+        description: "Credit memo refunds, with voided payments and returned checks listed apart",
       },
     ],
   },
@@ -1213,7 +1220,7 @@ function ReceivableSummaryReport({ from, to }: { from?: string; to?: string }) {
           )}
           <tr className="bg-surface-raised">
             <td colSpan={5} className="px-4 py-2 text-navy">
-              Unused credit notes
+              Unused credit memos
             </td>
             <td />
             <td className="px-4 py-2 text-right text-navy">{fmt(breakdown.unusedCredit)}</td>
@@ -1869,21 +1876,6 @@ function Spinner() {
   );
 }
 
-function ErrorState({ onRetry }: { onRetry: () => void }) {
-  return (
-    <div className="flex flex-col items-center gap-3 py-16 text-center">
-      <p className="text-sm font-medium text-navy">Failed to load report</p>
-      <p className="text-xs text-navy/70">Check your connection and try again.</p>
-      <button
-        onClick={onRetry}
-        className="mt-1 rounded-lg border border-surface-border px-4 py-2 text-sm font-medium text-navy hover:bg-surface-raised"
-      >
-        Retry
-      </button>
-    </div>
-  );
-}
-
 function SkeletonRows({ cols, rows = 5 }: { cols: number; rows?: number }) {
   return (
     <>
@@ -1920,7 +1912,7 @@ function StatusBadge({ status }: { status: string }) {
   const cls = OTHER_STATUS_BADGE_CLASSES[status] ?? "bg-gray-100 text-gray-600";
   return (
     <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", cls)}>
-      {status.charAt(0) + status.slice(1).toLowerCase().replace(/_/g, " ")}
+      {badgeStatusLabel(status)}
     </span>
   );
 }
@@ -2238,6 +2230,8 @@ function ReportViewer({
       return <SalesByItemReport from={from} to={to} />;
     case "sales-by-driver":
       return <SalesByDriverReport from={from} to={to} />;
+    case "backorder":
+      return <BackorderReport from={from} to={to} />;
     case "invoice-details":
       return (
         <InvoiceDetailsReport

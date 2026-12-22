@@ -1,5 +1,5 @@
 import { buildFacts, formatUsd } from "./setup-facts";
-import { NOW, PRICING, SNAPSHOT } from "./setup.fixtures";
+import { eff, NOW, PRICING, reg, SNAPSHOT } from "./setup.fixtures";
 
 describe("buildFacts (W-1954 A2a)", () => {
   const facts = buildFacts(SNAPSHOT, { planKey: "GROWTH", trialEndsAt: null }, NOW);
@@ -7,6 +7,31 @@ describe("buildFacts (W-1954 A2a)", () => {
   it("counts only the rows Setup shows: boolean, not internal, not a release row", () => {
     expect(facts.featuresTotal).toBe(5);
     expect(facts.featuresOn).toBe(3);
+  });
+
+  it("counts a gate-less setting that has a mode set, though the server says not served (W-2650)", () => {
+    const withSetting = buildFacts(
+      {
+        ...SNAPSHOT,
+        registry: [
+          ...SNAPSHOT.registry,
+          reg("promotions", "Promotions", {
+            config: { fallbackMode: "off", modes: [{ key: "on", label: "On", lifecycle: "ga" }] },
+            grant: { override: false, plan: false, mode: true },
+          } as never),
+        ],
+        effective: [
+          ...SNAPSHOT.effective,
+          eff("promotions", {
+            served: false,
+            mode: { value: "on", effective: "on", source: "TENANT", allowed: ["on"], blocked: [] },
+          }),
+        ],
+      },
+      { planKey: "GROWTH", trialEndsAt: null },
+      NOW,
+    );
+    expect(withSetting.featuresOn).toBe(4);
   });
 
   it("counts exceptions and the ones ending within 7 days; an open-ended one never ends", () => {
@@ -78,6 +103,15 @@ describe("buildFacts (W-1954 A2a)", () => {
   it("names the charged extras and the first row that needs setup", () => {
     expect(facts.extras).toEqual(["Forecasting"]);
     expect(facts.nextStep).toBe("Routes and drivers needs setup.");
+  });
+
+  it("never names a choice the server refuses as the next step (W-2545 R1)", () => {
+    const registry = SNAPSHOT.registry.map((r) =>
+      r.key === "routes" ? { ...r, incomplete: { missing: "m", plain: "p", refuse: true } } : r,
+    );
+    expect(
+      buildFacts({ ...SNAPSHOT, registry }, { planKey: "GROWTH", trialEndsAt: null }, NOW).nextStep,
+    ).toBeNull();
   });
 
   it("a trial prints its end date", () => {

@@ -125,6 +125,8 @@ describe("SA-1214 A1 sites pin: advance balances are summed in available-credit.
  * the rest answer a different question. A NEW reader fails here until it is classified.
  */
 const ADVANCE_READERS: Record<string, string> = {
+  "audit/audit-history-query.ts":
+    "W-2591: ids only, so an invoice's history shows the credit its payments made; reads no balance",
   "customers/account-statement.ts": "OFFERS: the portal credit list, via isAdvanceAvailable",
   "customers/advance-pairs-report.ts":
     "W-2158 dry run: filters through filterAvailableAdvances, lists a pairing for the owner, offers nothing",
@@ -139,9 +141,13 @@ const ADVANCE_READERS: Record<string, string> = {
   "invoices/kept-credit-undo.ts":
     "W-1473 C3 + W-1899: finds the credit kept from a bounced or voided receipt, to freeze it",
   "invoices/invoices.service.ts": "writers, restores and voids of advances",
+  "invoices/own-credit.ts":
+    "W-2591: a raised invoice uses the credit its own cut made, via filterAvailableAdvances",
   "invoices/payment-list-query.ts": "OFFERS: the Payments tile, via filterAvailableAdvances",
   "invoices/payment-receipt-group.ts": "receipt kept-credit line, via loadAdvanceSpendability",
   "invoices/payment-ref-dedupe.ts": "duplicate-reference check, not a balance",
+  "orders/order-delete-invoices.ts":
+    "W-2588: does a payment here back open credit (order delete guard); reads no balance",
   "payment-requests/connect-charge-review.service.ts": "charge review, not an offer of credit",
   "payment-review/payment-match.ts":
     "W-1491 P3 OFFERS: the bulk match preview, via filterAvailableAdvances; the apply goes through the customer door",
@@ -158,6 +164,7 @@ const ADVANCE_READERS: Record<string, string> = {
 const MUST_FILTER: Array<[string, number]> = [
   ["customers/advance-history.ts", 1],
   ["customers/customers.service.ts", 2],
+  ["invoices/own-credit.ts", 1],
   ["invoices/payment-list-query.ts", 1],
   ["payment-review/payment-match.ts", 1],
   ["payment-review/payment-review-reader.ts", 1],

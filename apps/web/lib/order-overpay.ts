@@ -48,7 +48,7 @@ export const ORDER_OVERPAY_GENERIC_COPY = orderOverpayCopy({
   excess: null,
 });
 
-/** B1595: `409 ORDER_EDIT_BELOW_CREDIT` (a cut below what a credit note or return took): fixed copy and where to go. */
+/** B1595: `409 ORDER_EDIT_BELOW_CREDIT` (a cut below what a credit memo or return took): fixed copy and where to go. */
 type BelowCredit = { copy: string; href: string | null };
 export function parseOrderEditBelowCredit(err: unknown): BelowCredit | null {
   const d = body409(err, API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT);
@@ -64,8 +64,21 @@ export function parseOrderEditBelowCredit(err: unknown): BelowCredit | null {
     const who = str(d.productName) ?? "This item";
     return {
       href,
-      copy: `${who}'s unit can't change: ${cn ? "the credit note" : "the return"} already covers it.`,
+      copy: `${who}'s unit can't change: ${cn ? "the credit memo" : "the return"} already covers it.`,
     };
+  }
+  if (d.by === "lowered") {
+    // W-2579: a staff edit may not cut a credited line at all, so no floor figure is true
+    const who = str(d.productName) ?? "This item";
+    const [has, next] = cn
+      ? ["a credit memo", "To take more back, give another credit memo."]
+      : [
+          "a return",
+          "To take more back, add another return. To lower the price, give a credit memo.",
+        ];
+    const copy = `${who} already has ${has}, so it can't be lowered here. ${next}`;
+    // the next memo or return is given from the invoice, not from the memo that already stands
+    return { href: inv ? `/invoices/${inv}` : href, copy };
   }
   const low =
     d.by === "money" && amount !== null
@@ -75,10 +88,10 @@ export function parseOrderEditBelowCredit(err: unknown): BelowCredit | null {
           ? "be removed" // no heirs: the line was deleted, not swapped
           : "change product"
         : `go below ${qty ?? "that"}`;
-  const what = cn ? "the credit note" : "the return";
+  const what = cn ? "the credit memo" : "the return";
   const name = str(d.productName) ?? "This item";
   const exit = `Change it back, or ${cn ? "void" : "cancel"} ${what} first.`;
   return { href, copy: `${name} can't ${low}: ${what} already covers it. ${exit}` };
 }
 const ORDER_BELOW_CREDIT_UNCITED_COPY =
-  "A credit note on this invoice isn't tied to a line, so its amounts can't be lowered. Fix or void the credit note first.";
+  "A credit memo on this invoice isn't tied to a line, so its amounts can't be lowered. Fix or void the credit memo first.";

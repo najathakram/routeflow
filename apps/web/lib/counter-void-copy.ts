@@ -36,9 +36,9 @@ export const COUNTER_VOID_ERROR_COPY: Record<CounterVoidErrorCode, string> = {
   [API_ERROR_CODES.COUNTER_SALE_DAY_CLOSED]:
     "This sale is in a closed day and can't be voided. Use Return items instead.",
   [API_ERROR_CODES.ORDER_HAS_CASH_REFUND]:
-    "Part of this sale was refunded in cash, so it can't be voided here. Ask the office to issue a credit note instead.",
+    "Part of this sale was refunded in cash, so it can't be voided here. Ask the office to issue a credit memo instead.",
   [API_ERROR_CODES.INVOICE_HAS_CASH_REFUND]:
-    "Part of this sale was refunded in cash, so it can't be voided here. Ask the office to issue a credit note instead.",
+    "Part of this sale was refunded in cash, so it can't be voided here. Ask the office to issue a credit memo instead.",
   [API_ERROR_CODES.COUNTER_SALE_NOT_FOUND]:
     "This sale couldn't be found. Refresh Today's sales and try again.",
 };

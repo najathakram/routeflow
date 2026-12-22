@@ -83,7 +83,8 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
   InlineCreateProductModal: () => null,
 }));
 
-const PICK_SENTENCE = "Pick a product from the list, or remove this line.";
+const PICK_SENTENCE =
+  "Pick a product from the list, use “Add a charge” for a fee, or remove this line.";
 const WHOLE_SENTENCE = "Enter a whole number of 1 or more.";
 const BAR_SENTENCE = "Fix the marked line to create the sale.";
 const SENTENCE = "Enter a quantity of 1 or more, or remove this line.";
@@ -92,7 +93,7 @@ const SENTENCE = "Enter a quantity of 1 or more, or remove this line.";
 async function twoLineSale(secondQty: string) {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name: /new sale/i }));
+  await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
   capturedOnScan("012345678905");
@@ -109,7 +110,7 @@ async function twoLineSale(secondQty: string) {
   return user;
 }
 
-const createButton = () => screen.getAllByRole("button", { name: /create sale/i })[0];
+const createButton = () => screen.getAllByRole("button", { name: /issue invoice/i })[0];
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -157,7 +158,7 @@ describe("W-1870 PR-0 V1: a zero-quantity line is never dropped from a sale", ()
   it("a typed line with no product blocks Create and is never left out of the sale", async () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     await user.click(screen.getByPlaceholderText(/search customers/i));
     await user.click(await screen.findByText("Acme Co"));
     capturedOnScan("012345678905");
@@ -205,7 +206,7 @@ describe("W-1870 PR-0 V1: a zero-quantity line is never dropped from a sale", ()
   it("Go to the marked line focuses a boxed line's count", async () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     await user.click(screen.getByPlaceholderText(/search customers/i));
     await user.click(await screen.findByText("Acme Co"));
     capturedOnScan("049000028911");
@@ -248,7 +249,7 @@ describe("W-1870 PR-0 V1: a zero-quantity line is never dropped from a sale", ()
   it("BETA 2: a boxed line's pieces box wraps inside its cell, never under the price cell", async () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     await user.click(screen.getByPlaceholderText(/search customers/i));
     await user.click(await screen.findByText("Acme Co"));
     capturedOnScan("049000028911");
@@ -277,7 +278,7 @@ describe("W-1870 PR-0 V1: a zero-quantity line is never dropped from a sale", ()
         </main>
       </div>,
     );
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     await user.click(screen.getByText("Skip to content"));
     const field = screen.getByPlaceholderText(/search customers/i);
     expect(field).toHaveFocus();

@@ -127,7 +127,7 @@ import {
   deliveredQtyRecompute,
   deliveredQtyRecomputeForRows,
 } from "./delivered-so-far";
-import { withPayableInvoicesFlat } from "./run-projections";
+import { RUN_LIST_DRIVER_SELECT, withPayableInvoicesFlat } from "./run-projections";
 import {
   replayStopKey,
   saveStopKey,
@@ -1123,7 +1123,7 @@ export class RoutesService {
               endLng: true,
             },
           },
-          driver: { select: { id: true, contactName: true, user: { select: { username: true } } } },
+          driver: { select: RUN_LIST_DRIVER_SELECT },
           _count: { select: { stops: true } },
           stops: {
             include: RUN_STOP_INCLUDE,

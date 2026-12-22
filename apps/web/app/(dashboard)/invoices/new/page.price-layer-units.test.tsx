@@ -35,7 +35,10 @@ let mockLadderGate: Promise<void> | null = null;
 let mockLadderFail = false;
 let mockBarcodeProduct: Record<string, unknown> | undefined;
 let flagOn = true;
-jest.mock("@/lib/api/units-v2", () => ({ usePricesV2Enabled: () => flagOn }));
+jest.mock("@/lib/api/units-v2", () => ({
+  usePricesV2Enabled: () => flagOn,
+  usePricesV2Pending: () => false,
+}));
 let layerResponder: () => Promise<unknown> = () => Promise.resolve({ data: {} });
 const mockGet = jest.fn(async (url: string) => {
   if (url === "/customers/cust-1/price-layer") return layerResponder();
@@ -136,7 +139,7 @@ async function open(tier?: number) {
   const user = userEvent.setup();
   const view = renderWithProviders(<NewInvoicePage />);
   await user.click(
-    screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+    await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
   );
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));

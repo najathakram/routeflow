@@ -550,7 +550,7 @@ export function orderRoomRefusal(
     left,
     message:
       `This would give back more than the order was billed (${roundMoney(room.billed).toFixed(2)}). ` +
-      `${roundMoney(left).toFixed(2)} is left to refund or credit. Void an earlier credit note or cancel a return to free room.` +
+      `${roundMoney(left).toFixed(2)} is left to refund or credit. Void an earlier credit memo or cancel a return to free room.` +
       (room.given.unlinked > 0
         ? ` ${roundMoney(room.given.unlinked).toFixed(2)} was already refunded as store credit for its returns before the order was invoiced.`
         : ""),

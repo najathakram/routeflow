@@ -244,10 +244,11 @@ const BLOCKS: Record<string, BlockPin> = {
   },
   "scripts/e2e-seed.js": {
     blocks: {
-      "ensureCommerceFixtures:upsert": 3,
+      "ensureCommerceFixtures:upsert": 5,
       "ensureBetaStateFixtures2:upsert": 1,
       "ensureUnitsFixture:upsert": 2,
       "ensureVariantFixture:upsert": 2,
+      "ensureBackorderFixture:create": 1,
     },
     why: "seeds standalone e2e fixture products; W-1526 adds the second commerce upsert, the E2E-FIX-ESPRESSO tier-editor product: a standalone row (sku, name, unit, price, stock; no parentProductId, no variantName); W-1859 adds the third, E2E-FIX-RESTRICTED for the BETA harness, standalone the same way; W-2423 adds E2E-FIX-FREIGHT in ensureBetaStateFixtures2, local database only, standalone the same way; W-2424 adds ensureVariantFixture: the E2E-FIX-FAMILY family (no parent) and its one variant E2E-FIX-FAMILY-MANGO, whose name and variantName are both the bare label Mango, written straight to the table in test tenants only",
     standalone: true,

@@ -80,6 +80,20 @@ const show = (over: Record<string, unknown>) => {
   renderWithProviders(<Page />);
 };
 
+describe("buyer invoice detail — a payment moved whole to credit (W-2591)", () => {
+  it("says so on the 0.00 row, and only there", () => {
+    const pay = (id: string, amount: number) => ({
+      id,
+      amount,
+      method: "CHECK",
+      status: "PAID",
+      paidAt: "2026-10-07",
+    });
+    show({ payments: [pay("p1", 0), pay("p2", 10)] });
+    expect(screen.getAllByText("Moved to credit")).toHaveLength(1);
+  });
+});
+
 describe("buyer invoice detail — paid at sale (row 401)", () => {
   it("paid at sale: no due date, no Terms line, no T&C block that is only the payment terms", () => {
     show({ paidAtSale: true });

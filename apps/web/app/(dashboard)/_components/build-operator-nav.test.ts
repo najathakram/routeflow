@@ -139,7 +139,7 @@ describe("buildOperatorNav", () => {
       "Customer statements",
       "Payments",
       "Payment requests",
-      "Credit notes",
+      "Credit memos",
     ]);
   });
 
@@ -190,7 +190,7 @@ const SHAPE_FULL = [
   "Dispatch > Dispatch, Routes, Order delivery, Shipments, Drivers",
   "Customers",
   "Warehouse > Inventory, Purchase orders, Products, Promotions, Suppliers, Supplier bills, Supplier statements",
-  "Finance > Finance overview, Invoices, Customer statements, Payments, Payment requests, Credit notes",
+  "Finance > Finance overview, Invoices, Customer statements, Payments, Payment requests, Credit memos",
   "Reports & analytics > Reports, Analytics",
   "Settings",
 ];
@@ -347,7 +347,7 @@ describe("buildOperatorNav: every entry keeps its icon (master's nav-config and 
     ["Customer statements", ScrollText],
     ["Payments", CreditCard],
     ["Payment requests", DollarSign],
-    ["Credit notes", Receipt],
+    ["Credit memos", Receipt],
     ["Commissions", BadgePercent],
     ["Reports & analytics", BarChart3],
     ["Reports", BarChart3],

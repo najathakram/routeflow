@@ -55,7 +55,7 @@ export function CustomerCreditHeldReport() {
                 <th className="px-4 py-3 text-left text-xs font-semibold uppercase">Customer</th>
                 <th className="px-4 py-3 text-right text-xs font-semibold uppercase">Advances</th>
                 <th className="px-4 py-3 text-right text-xs font-semibold uppercase">
-                  Credit notes
+                  Credit memos
                 </th>
                 <th className="px-4 py-3 text-right text-xs font-semibold uppercase">
                   Credit held
@@ -111,7 +111,7 @@ export function CustomerCreditHeldReport() {
                   <span className="shrink-0 font-semibold text-navy">{fmt(r.total)}</span>
                 </div>
                 <p className="mt-0.5 text-xs text-navy/70">
-                  Advances {fmt(r.advances)} · Credit notes {fmt(r.notes)}
+                  Advances {fmt(r.advances)} · Credit memos {fmt(r.notes)}
                 </p>
               </li>
             ))}

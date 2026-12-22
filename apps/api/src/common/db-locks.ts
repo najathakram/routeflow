@@ -144,6 +144,8 @@ export const LOCK_FAMILIES = [
   // B1549: `<tenantId>:<poId>` serialises one purchase-order email send (status read -> PDF -> email -> flip to SENT) against the
   // PO cancel and the draft edit (session lock around each, taken before its transaction opens). Order: po-send -> mailbox -> PO row.
   "po-send",
+  // W-2474: `<tenantId>:<estimateId>` serialises one estimate email send (stale check -> PDF -> email -> claim), try mode: a second send is refused.
+  "estimate-send",
 ] as const;
 export type LockFamily = (typeof LOCK_FAMILIES)[number];
 /**
@@ -269,6 +271,8 @@ const POOL_MAX: Record<string, number | undefined> = {
   // `po-send` (B1549): staff request-path, one pinned connection per in-flight PO email (held across the SMTP / Resend call, seconds);
   // a cancel or edit waiting on the same PO pins one more. Same size as `invoice-first-sale`, which also holds across a send.
   "po-send": 8,
+  // `estimate-send` (W-2474): staff request-path, one pinned connection per in-flight estimate email (held across the send, seconds); try mode, no waiters.
+  "estimate-send": 4,
   "tenant-mirror": 4,
   // Public, anonymous, request-path and short (check-slot-then-create), same
   // shape as `billing`'s reasoning — but reachable by anyone on the internet

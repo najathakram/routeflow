@@ -1,4 +1,5 @@
 import type { API_ERROR_CODES } from "./error-codes";
+import type { ExcessHold } from "./order-edit-invoice-out-of-step";
 
 /**
  * SA-1029: the per-piece price printed beside a pack line (display only; never stored, summed or multiplied back).
@@ -121,6 +122,12 @@ export interface InvoiceEditFields {
   issuedEditOn?: boolean;
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (an open invoice-led sale invoice; staff only). Never derived here. */
   voidSaleOffered?: boolean;
+  /** W-2592: the save's own test: this person may change this draft's lines here before delivery (staff, an order's draft only). */
+  linesEditableBeforeDelivery?: boolean;
+  /** W-2627: the server's test for "Issue invoice" on a saved invoice-first draft (staff only). Never derived here. */
+  issueSaleOffered?: boolean;
+  /** The order's edit revision on a draft invoice (staff only), sent back as `expectedOrderRevisionNumber`. */
+  orderRevisionNumber?: number;
 }
 
 /** Why a money edit asks for consent: the tax was worked out the old way, or the stored total is not what the lines add up to. */
@@ -239,6 +246,15 @@ export type ShippedLineAnswerValue = (typeof SHIPPED_LINE_ANSWER_VALUES)[number]
 export interface VoidSaleRequest {
   reason?: string;
   shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
+  /** W-2588: each confirmed payment becomes customer credit in the same save. */
+  takeBack?: boolean;
+  /** The invoice's updatedAt as shown; required with `takeBack`. */
+  expectedUpdatedAt?: string;
+}
+
+/** W-2588: the void-sale answer is the invoice plus, with `takeBack`, the customer credit the save made. */
+export interface VoidSaleTakeBackResult {
+  takeBackCredit?: number;
 }
 
 /** One shipped line an invoice-led sale edit cuts or removes: a list, so a partial "some came back" is a later field. */
@@ -249,6 +265,11 @@ export interface ShippedCut {
   delivered: number;
   qtyBefore: number;
   qtyAfter: number;
+  /**
+   * W-2598: an old sale with no delivered count: `delivered` is the billed quantity ("Counted from the invoice."). The void's
+   * `INVOICE_VOID_SALE_ANSWER_MISSING` lists such lines' ids under the same name.
+   */
+  countFromInvoice?: true;
 }
 
 /**
@@ -259,6 +280,14 @@ export interface ShippedCut {
 export interface SaleEditAnswerPreview {
   route: InvoiceEditRoute;
   wouldRefuse: string | null;
+  /** W-2581: what holds the money on an `ORDER_EDIT_WOULD_OVERPAY`, as the save's 409 says it (`EXCESS_HOLD_SENTENCES`). */
+  heldBy?: ExcessHold;
+  /** W-2581: the save's own reason beside its code (an `InvoiceEditBlockReason` on `INVOICE_EDIT_REFUSED`). */
+  reason?: string;
+  /** W-2582: `ORDER_EDIT_BELOW_CREDIT`'s fields; `creditNoteId` is null when only a return took from the line. */
+  by?: string;
+  productName?: string;
+  creditNoteId?: string | null;
   retryable: boolean;
   statusAfter: string | null;
   totalAfter: number | null;
@@ -269,13 +298,22 @@ export interface SaleEditAnswerPreview {
   balanceAfter: number | null;
   /** The sale's stock rows this answer writes, in pieces (+ back on the shelf, - out). */
   stock: Array<{ productId: string; pieces: number }>;
-  /** W-1900: the excess of a paid row the save would keep as customer credit; absent when none. */
+  /** W-1900: the excess of the payments the save would keep as customer credit; absent when none. */
   creditCreated?: number;
+  /** W-2591: applied credit the save gives back, own credit a raise uses, and what a picked memo pays of what is due; absent when none. */
+  creditReturned?: number;
+  creditUsed?: number;
+  memoUsed?: number;
+  /** W-2592: the save puts the confirmed order back to Pending, to be confirmed again; absent when it doesn't. */
+  orderBackToPending?: boolean;
 }
 
 export interface InvoiceSaleEditPreview {
   shippedCuts: ShippedCut[];
-  /** Both answers always present; identical when no shipped line is cut. */
+  /**
+   * Both answers always present; identical when no shipped line is cut. W-2581: a request that sends `shippedLines` is priced
+   * once with exactly those answers, and both entries hold that one result.
+   */
   byAnswer: Record<ShippedLineAnswerValue, SaleEditAnswerPreview>;
 }
 
@@ -364,4 +402,27 @@ export interface InvoiceAddressSnapshot {
   city: string;
   state: string;
   zip: string;
+}
+
+/** W-2590: `GET /invoices/lowered-after-payment`, the admin's line for today. */
+export interface LoweredAfterPayment {
+  count: number;
+  total: number;
+  invoices: Array<{
+    invoiceId: string;
+    invoiceNumber: string;
+    customerName: string | null;
+    /** The business's day (YYYY-MM-DD) of the latest cut. */
+    day: string;
+    totalBefore: number;
+    totalAfter: number;
+    lowered: number;
+    /** True when `totalBefore` is what had been paid, a total the invoice never had. */
+    fromPaid: boolean;
+    /** Paid back to the customer out of the credit these cuts made. */
+    paidBack: number;
+    reason: string | null;
+    /** The editors, in the revision history's own terms. */
+    by: Array<{ byName: string | null; byUserId: string | null; bySupport: boolean }>;
+  }>;
 }

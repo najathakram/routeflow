@@ -35,6 +35,43 @@ export function useFollowUpWorklist(
   });
 }
 
+const lastContactKey = (customerId: string) => [
+  "collections",
+  "follow-up",
+  "last-contact",
+  customerId,
+];
+/** The one read of GET /collections/contacts; the history and the last-contact helpers share it. */
+const fetchContacts = (customerId: string, limit: number, offset?: number) =>
+  apiClient
+    .get<ContactListPage>("/collections/contacts", {
+      params: offset === undefined ? { customerId, limit } : { customerId, limit, offset },
+    })
+    .then((r) => r.data);
+const readLastContact = (customerId: string) =>
+  fetchContacts(customerId, 1).then((d) => d.lastContact ?? null);
+
+/** W-1493 PR-4: a customer's latest contact (GET /collections/contacts, FINANCE). Pass `enabled` false without FINANCE: no read at all. */
+export function useCustomerLastContact(customerId: string, enabled: boolean) {
+  return useQuery({
+    queryKey: lastContactKey(customerId),
+    enabled,
+    staleTime: 0,
+    queryFn: () => readLastContact(customerId),
+  });
+}
+
+/** W-1493 PR-4: read the latest contact NOW (never from cache), so a colleague's call from a minute ago is seen. */
+export function useFreshLastContact() {
+  const qc = useQueryClient();
+  return (customerId: string) =>
+    qc.fetchQuery({
+      queryKey: lastContactKey(customerId),
+      staleTime: 0,
+      queryFn: () => readLastContact(customerId),
+    });
+}
+
 export const HISTORY_PAGE = 25;
 
 /** W-1493 PR-5: a customer's whole contact history, newest first, 25 at a time. Under the follow-up key, so every worklist write refreshes it. */
@@ -43,12 +80,7 @@ export function useContactHistory(customerId: string, enabled: boolean) {
     queryKey: ["collections", "follow-up", "history", customerId],
     enabled,
     initialPageParam: 0,
-    queryFn: ({ pageParam }) =>
-      apiClient
-        .get<ContactListPage>("/collections/contacts", {
-          params: { customerId, limit: HISTORY_PAGE, offset: pageParam },
-        })
-        .then((r) => r.data),
+    queryFn: ({ pageParam }) => fetchContacts(customerId, HISTORY_PAGE, pageParam),
     getNextPageParam: (last, all) => (last.hasMore ? all.length * HISTORY_PAGE : undefined),
   });
 }

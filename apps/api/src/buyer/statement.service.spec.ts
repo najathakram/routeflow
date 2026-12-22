@@ -251,7 +251,29 @@ describe("StatementService (P5-15 — monthly statement reconciliation)", () => 
       const stmt = await service.buildMonthlyStatement("cust-1", "2026-06");
 
       const line = stmt.lineItems.find((li) => li.type === "PAYMENT");
-      expect(line?.description).toBe("Payment — CASH (receipt 7) on #INV-100");
+      expect(line?.description).toBe("Payment — Cash (receipt 7) on #INV-100");
+    });
+
+    it.each([
+      ["CREDIT_CARD", "Payment — Credit card on #INV-100"],
+      ["OTHER", "Payment — Other on #INV-100"],
+    ])("W-2547: a %s payment's statement line prints words", async (method, description) => {
+      prisma.invoicePayment.findMany.mockResolvedValue([
+        {
+          id: "pay-1",
+          amount: 100,
+          method,
+          status: "PAID",
+          reference: null,
+          paidAt: new Date("2026-06-05T00:00:00.000Z"),
+          invoice: { invoiceNumber: "INV-100" },
+        },
+      ]);
+
+      const stmt = await service.buildMonthlyStatement("cust-1", "2026-06");
+
+      const line = stmt.lineItems.find((li) => li.type === "PAYMENT");
+      expect(line?.description).toBe(description);
     });
 
     it("REG-M2: a payment's settled date (not paidAt) determines when it reduces the receivable and its line-item date (check-payments PR-2b)", async () => {

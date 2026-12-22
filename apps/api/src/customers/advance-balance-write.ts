@@ -29,6 +29,7 @@ import { recorderData, type PaymentRecorder } from "../invoices/payment-row-writ
 export type AdvanceAudit = {
   refs: AuditRef[];
   via?: AuditVia;
+  /** W-2591: the words the invoice's History shows for this event. */ reason?: string;
   /** A background job names who ran it; a request's own actor is the default. */ actor?: AuditActor;
 };
 /** A credit names which kind of return it is. */
@@ -96,6 +97,7 @@ async function auditAdvance(
     before: before === null ? null : { balance: before },
     after: { balance: roundMoney(Number(now.balance)) },
     refs: audit.refs,
+    reason: audit.reason,
   });
 }
 

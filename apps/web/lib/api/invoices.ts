@@ -3,6 +3,7 @@ import type {
   InvoiceAccountRow,
   InvoiceDisplayUnitView,
   InvoiceItemSystemKind,
+  InvoiceRestated,
   InvoiceSettingsDto,
   InvoiceStatus,
   LineComponentView,
@@ -241,6 +242,10 @@ export interface Invoice {
   issuedEditOn?: boolean;
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (never derived here). */
   voidSaleOffered?: boolean;
+  /** W-2592: this person may change this draft's lines here before delivery; read only under `EDIT_ORDER`. */
+  linesEditableBeforeDelivery?: boolean;
+  /** W-2592: the order's edit revision, sent back with a line edit before delivery. */
+  orderRevisionNumber?: number;
   revisionCount?: number;
   /** SA-1141 R7: the document's discount tax base, derived by the API; absent = LEGACY. Never computed from a client clock. */
   discountTaxBase?: DiscountTaxBaseValue;
@@ -542,15 +547,23 @@ export function useDuplicateInvoice() {
   });
 }
 
-export function useUpdateInvoice() {
+export function useUpdateInvoice({
+  ownsLostSave = false,
+  muted,
+}: { ownsLostSave?: boolean; muted?: (err: unknown) => boolean } = {}) {
   const qc = useQueryClient();
   return useMutation<
-    Invoice,
+    /** W-2591: a sale edit's answer also names the money it moved, as the order edit's does. */
+    Invoice & { invoicesRestated?: InvoiceRestated[] },
     Error,
-    { id: string } & Partial<Omit<CreateInvoiceDto, "items">> & {
+    { id: string } & Partial<Omit<CreateInvoiceDto, "items" | "dueDate">> & {
+        /** null clears the due date of a sent sale. */
+        dueDate?: string | null;
         items?: UpdateInvoiceItem[];
         /** H4: the invoice's `updatedAt` when the editor opened it; behind the server's it is 409 INVOICE_STALE. */
         expectedUpdatedAt?: string;
+        /** W-2592: `orderRevisionNumber` as the editor opened it; behind the server's it is 409 ORDER_REVISION_STALE. */
+        expectedOrderRevisionNumber?: number;
         /** IF-2.13: the server's own figures echoed from a 409 TOTAL_NOT_FROM_LINES, once the user agrees to save at them. */
         acceptLineTotal?: AcceptLineTotal;
         /** W-1721: why an issued invoice was changed (optional, kept on its revision row). */
@@ -559,7 +572,16 @@ export function useUpdateInvoice() {
         shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
       }
   >({
-    meta: { localErrorToast: isIssuedEditLocalRefusal }, // IF-2.13: the editor words these itself
+    meta: {
+      // IF-2.13: the editor words these itself. W-2583: also a lost (uncoded) save, where it asked to.
+      localErrorToast: ownsLostSave
+        ? (err: unknown) =>
+            isIssuedEditLocalRefusal(err) ||
+            !(err as { response?: { data?: { code?: unknown } } }).response?.data?.code
+        : muted
+          ? (err: unknown) => isIssuedEditLocalRefusal(err) || muted(err)
+          : isIssuedEditLocalRefusal,
+    },
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}`, dto).then((r) => r.data),
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
@@ -606,6 +628,7 @@ export interface UpdateInvoiceTermsDto {
 export function useUpdateInvoiceTerms() {
   const qc = useQueryClient();
   return useMutation<Invoice, Error, { id: string } & UpdateInvoiceTermsDto>({
+    meta: { localErrorToast: true }, // its one caller words the error
     mutationFn: ({ id, ...dto }) =>
       apiClient.patch(`/invoices/${id}/terms`, dto).then((r) => r.data),
     // B76: a new due date can move the status (OVERDUE <-> SENT), and the order card shows both.
@@ -738,7 +761,12 @@ export function useVoidSale() {
           .then((r) => r.data),
       );
     },
-    onSuccess: (_, v) => invalidateInvoiceMoney(qc, v.id),
+    onSuccess: (_, v) => {
+      invalidateInvoiceMoney(qc, v.id);
+      // the take-back and the wallet release change the customer's credit
+      qc.invalidateQueries({ queryKey: ["customers"] });
+      qc.invalidateQueries({ queryKey: ["credit-notes"] });
+    },
   });
 }
 
@@ -1206,19 +1234,20 @@ export function useActivateRecurringInvoice() {
 }
 
 /**
- * Run a template now. The server claims the cycle atomically before generating,
- * so a losing racer (a second "Run now" tap, or the daily cron) gets NO invoice
- * back — the response body is empty. Typed nullable so callers must branch;
- * axios yields `""` for that empty body, so guard on `inv?.id`, not `inv != null`.
+ * Run a template now. Send `nextRunAt`, the date the person saw (W-2594): the server bills only that period and
+ * answers 409 RECURRING_PERIOD_CHANGED, with the current date, when it is no longer the one due. An empty body means a
+ * sale whose order was saved and whose invoice wasn't made (or, for a press with no date, a lost claim). Typed nullable
+ * so callers must branch; axios yields `""` for that empty body, so guard on `inv?.id`, not `inv != null`.
  */
 export function useRunRecurringInvoice() {
   const qc = useQueryClient();
-  return useMutation<Invoice | null, Error, IdWithAck>({
+  return useMutation<Invoice | null, Error, IdWithAck | { id: string; nextRunAt: string }>({
     mutationFn: (v) => {
-      const { id, ack } = splitIdAck(v); // row 510 Q2: a manual run is judged for the clicker, who may acknowledge
+      // the body: the period the clicker saw (W-2594) and, on a resubmit, the ack (row 510 Q2)
+      const { id, ack: body } = splitIdAck(v);
       return (
-        ack
-          ? apiClient.post(`/recurring-invoices/${id}/run`, ack)
+        body
+          ? apiClient.post(`/recurring-invoices/${id}/run`, body)
           : apiClient.post(`/recurring-invoices/${id}/run`)
       ).then((r) => r.data);
     },
@@ -1226,6 +1255,8 @@ export function useRunRecurringInvoice() {
       qc.invalidateQueries({ queryKey: ["invoices"] });
       qc.invalidateQueries({ queryKey: ["recurring-invoices"] });
     },
+    // W-2594: a refused press (the period moved on) leaves the list stale
+    onError: () => qc.invalidateQueries({ queryKey: ["recurring-invoices"] }),
   });
 }
 

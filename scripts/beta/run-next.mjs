@@ -5,8 +5,8 @@ import { readFileSync, existsSync, mkdirSync, appendFileSync, writeFileSync } fr
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { LABELS, REPO, BETA_JUDGE_MODEL } from "./config.mjs";
-import { parseRows, validateRows } from "./rows.mjs";
+import { LABELS, REPO, BETA_JUDGE_MODEL, BETA_BASE_URL } from "./config.mjs";
+import { assertWidthCoverage, parseRows, validateRows } from "./rows.mjs";
 import { capture, assertLogin } from "./capture.mjs";
 import { judge } from "./judge.mjs";
 import { runLine, carryLine, post } from "./post.mjs";
@@ -22,6 +22,7 @@ import {
   treePathFor,
   pruneArgs,
   serialBuildCommands,
+  platformAdminSeed,
 } from "./run-next-steps.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -165,6 +166,7 @@ ${t}`)
       rawRows,
       existsSync(seedFile) ? JSON.parse(readFileSync(seedFile, "utf8")) : {},
     );
+    assertWidthCoverage(rows);
   } catch (e) {
     // An unknown seed token (or any bad row) is the PR author's to fix: label it, release the claim, name it in runs.jsonl.
     if (!dry) gh(["pr", "edit", n, "-R", REPO, "--add-label", LABELS.missing]);
@@ -189,7 +191,7 @@ ${t}`)
   let harnessStarted = false;
   try {
     const slug = "e2e-routeflow";
-    const baseUrl = "http://localhost:3001";
+    const baseUrl = BETA_BASE_URL;
     const code = capture(
       { head, slug, baseUrl, rows, outDir },
       {
@@ -217,6 +219,7 @@ ${t}`)
             ),
             "e2e-seed",
           );
+          for (const [c, a] of platformAdminSeed(rows)) must(sh(c, a, { cwd: tree }), "local:sa");
         },
         resolveRows: (rs) => {
           // Ids are DB-generated: after local:seed, look each stable key up through the local API (fails loud, naming the key).

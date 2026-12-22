@@ -161,6 +161,14 @@ describe("public site sentences the code backs", () => {
   // The only path that records a short delivery is the driver app's stop-complete call (routes.controller.ts
   // POST :id/stops/:stopId/complete). The web driver can now change a line's amount, but no page has checked that a draft
   // invoice follows a short delivery, so the pages must not say it.
+  // W-2593: an undelivered order's draft invoice can be edited where the business has that switched on.
+  it("product: an undelivered order's invoice is locked for sending only, never said to be uneditable", () => {
+    expect(page("product")).toContain(
+      "It can’t be sent until the order is delivered. What it bills follows the order.",
+    );
+    expect(page("product")).not.toContain("sent or edited until");
+  });
+
   it("home, product: no claim that the invoice follows what was delivered", () => {
     for (const name of ["home", "product"]) {
       expect(page(name)).not.toMatch(/what was delivered/i);

@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { ArrowLeft, Loader2, Trash2 } from "lucide-react";
+import { Loader2, Trash2 } from "lucide-react";
 import {
   Badge,
   Button,
@@ -179,14 +179,6 @@ function AgentDetailView({
 }) {
   return (
     <div className="space-y-5 p-6">
-      <Link
-        href="/sales-agents"
-        className="flex w-fit items-center gap-1.5 text-sm text-navy/70 transition-colors hover:text-navy"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Sales agents
-      </Link>
-
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-bold text-navy">{agent.name}</h1>
         <Badge variant={STATUS_VARIANT[agent.status]} label={statusLabel(agent.status)} />

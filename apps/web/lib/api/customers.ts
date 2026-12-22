@@ -273,6 +273,8 @@ export interface StatementTransaction {
   runningBalance: number;
   status?: string;
   expiresAt?: string | null;
+  /** Staff statement, invoice rows: the Open balance counts this invoice (absent from an older API). */
+  inOpenBalance?: boolean;
 }
 
 export interface CustomerStatement {
@@ -507,12 +509,14 @@ export interface CustomerPrice {
   };
 }
 
+/** Shared with Sell again, which re-reads them before it adds anything. */
+export const customerPricesOptions = (customerId: string | undefined) => ({
+  queryKey: ["customer-prices", customerId],
+  queryFn: () => apiClient.get(`/customers/${customerId}/prices`).then((r) => r.data),
+});
+
 export function useCustomerPrices(customerId: string | undefined) {
-  return useQuery({
-    queryKey: ["customer-prices", customerId],
-    queryFn: () => apiClient.get(`/customers/${customerId}/prices`).then((r) => r.data),
-    enabled: !!customerId,
-  });
+  return useQuery({ ...customerPricesOptions(customerId), enabled: !!customerId });
 }
 
 export function useUpsertCustomerPrice() {

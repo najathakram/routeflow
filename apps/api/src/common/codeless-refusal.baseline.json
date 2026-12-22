@@ -110,7 +110,6 @@
   "apps/api/src/invoices/invoice-payments.ts": 8,
   "apps/api/src/invoices/invoice-reminder-email.ts": 1,
   "apps/api/src/invoices/invoice-reopen-guard.ts": 1,
-  "apps/api/src/invoices/invoice-send-state.ts": 1,
   "apps/api/src/invoices/invoice-terms-edit.ts": 1,
   "apps/api/src/invoices/invoice-unit-line.ts": 4,
   "apps/api/src/invoices/invoice-void-tx.ts": 1,

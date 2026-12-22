@@ -306,6 +306,23 @@ export function assertNoPackRedenomination(
   });
 }
 
+/**
+ * A take-off that leaves a shipped line live at 0 with its delivered figure: "kept" (IF-1S PR 2), or, on an invoice's own sale
+ * edit only, "came back" with pieces kept earlier (W-2581). Any other entry at 0 is skipped as before.
+ */
+export const staysAtZero = (
+  item: { billOnly?: true; correctDelivered?: boolean },
+  sale: unknown,
+): boolean => item.billOnly === true || (sale != null && item.correctDelivered === true);
+
+/** W-2581: a line billed at 0 has no count of its unit to price: it takes the plain path, and its unit stays on the row. */
+export const unitRowOf = (
+  rows: ReadonlyMap<object, ResolvedLineUnits>,
+  item: { qty?: number; billOnly?: true; correctDelivered?: boolean },
+  sale: unknown,
+): ResolvedLineUnits | undefined =>
+  item.qty === 0 && staysAtZero(item, sale) ? undefined : rows.get(item);
+
 export interface UnitWriteContext {
   tx: {
     orderItem: { create(a: any): Promise<unknown>; update(a: any): Promise<unknown> };

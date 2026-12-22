@@ -163,7 +163,7 @@ describe("IF-2.13 editing an issued invoice", () => {
       }),
     );
     const user = userEvent.setup();
-    await user.click(screen.getByRole("radio", { name: /came back/i }));
+    await user.click(screen.getByRole("radio", { name: /^back on the shelf/i }));
     await user.type(screen.getByLabelText(/why are you changing this/i), "returned");
     await user.click(screen.getByRole("button", { name: /save changes/i }));
     expect(updateMutate.mock.calls[0][0]).toMatchObject({
@@ -184,6 +184,23 @@ describe("IF-2.13 editing an issued invoice", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
     expect(toast.mock.calls[0][0].description).toMatch(/paid/i);
     expect(toast.mock.calls[0][0].description).not.toMatch(/part paid/i);
+  });
+
+  it("W-2591: the toast says where the money went, and nothing more when none moved", async () => {
+    const saved = (moved: Record<string, unknown>) => ({
+      status: "PAID",
+      invoicesRestated: [{ invoiceId: "inv-1", totalBefore: 100, totalAfter: 30, ...moved }],
+    });
+    updateMutate.mockImplementation((_d, o) => o.onSuccess(saved({ creditCreated: 70 })));
+    await review();
+    const save = screen.getByRole("button", { name: /save changes/i });
+    await userEvent.setup().click(save);
+    expect(toast.mock.calls[0][0].description).toBe(
+      "Saved. The invoice is now paid. $70.00 is now customer credit.",
+    );
+    updateMutate.mockImplementation((_d, o) => o.onSuccess(saved({})));
+    await userEvent.setup().click(save);
+    expect(toast.mock.calls[1][0].description).toBe("Saved. The invoice is now paid.");
   });
 
   it("cut below what was paid: no save, back to editing", async () => {
@@ -242,7 +259,7 @@ describe("IF-2.13 editing an issued invoice", () => {
     await review();
     await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
     expect(screen.getByRole("alert").textContent).toMatch(
-      /covers part of this invoice, so that part can't change/i,
+      /covers part of this invoice, so it can go up, not down/i,
     );
     expect(JSON.stringify(toast.mock.calls)).not.toContain("SENTINEL");
     expect(document.body.textContent).not.toContain("SENTINEL");

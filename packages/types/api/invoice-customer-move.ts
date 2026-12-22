@@ -298,7 +298,15 @@ export interface InvoiceCustomerMoveRefusalBody {
   orderStatus?: string;
   /** W-1913 PR-B, ORDER_LINKED / ORDER_STATUS: a route order whose stop or run is not finished (the order is still on the road). */
   onRoad?: boolean;
+  /** W-2616, NOT_DRAFT of an invoice-led sale: its step, never Revert to draft or Reopen. */
+  saleStep?: InvoiceCustomerMoveSaleStep;
 }
+
+/** W-2616: what an invoice-led sale says instead of a draft step. */
+export type InvoiceCustomerMoveSaleStep = "ASK_ADMIN" | "VOID_PAYMENT" | "VOID_INVOICE";
+export const INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE = "Ask an admin to change the customer.";
+export const INVOICE_CUSTOMER_MOVE_VOID_PAYMENT_FIRST_MESSAGE =
+  "Void the payment first, then change the customer.";
 
 /** A closed invoice with no such money (a credit alone does not stop a void) has no draft step. */
 export const INVOICE_CUSTOMER_MOVE_CLOSED_MESSAGE =
@@ -434,6 +442,8 @@ export interface InvoiceCustomerMoveCopyInput {
   orderLinked?: boolean;
   /** The refusal body's `onRoad` (W-1913 PR-B). */
   onRoad?: boolean;
+  /** The refusal body's `saleStep` (W-2616). */
+  saleStep?: string;
 }
 
 /** W-1913 PR-B S1: the order's stop or run is not finished. Pinned equal to the API's copy by the order-admission spec. */
@@ -475,6 +485,12 @@ export function invoiceCustomerMoveCopy(a: InvoiceCustomerMoveCopyInput):
     INVOICE_CUSTOMER_MOVE_COPY[reason];
   if (reason === "NOT_DRAFT" && a.status === "WRITTEN_OFF")
     return INVOICE_CUSTOMER_MOVE_WRITTEN_OFF_COPY;
+  if (reason === "NOT_DRAFT" && a.saleStep === "ASK_ADMIN")
+    return { message: INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE, nextStep: null };
+  if (reason === "NOT_DRAFT" && a.saleStep === "VOID_PAYMENT")
+    return { message: INVOICE_CUSTOMER_MOVE_VOID_PAYMENT_FIRST_MESSAGE, nextStep: null };
+  if (reason === "NOT_DRAFT" && a.saleStep === "VOID_INVOICE")
+    return { message: INVOICE_CUSTOMER_MOVE_CLOSED_MESSAGE, nextStep: "VOID_INVOICE" };
   if (
     reason === "NOT_DRAFT" &&
     !a.externalPayment &&

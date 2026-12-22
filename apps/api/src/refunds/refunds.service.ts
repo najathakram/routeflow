@@ -12,9 +12,6 @@ import { tenantTimeZone } from "../common/tenant-time-zone";
 import { readRefundPaidStamp } from "./refund-reader";
 import { cancelRefundInTx, recordRefund, type RefundResult } from "./refund-writer";
 
-/** The house tender labels (the statement's words); an OTHER payout reads "Other", not "Payment". */
-const tenderWords = (t: string) => (t === "OTHER" ? "Other" : methodWords(t));
-
 @Injectable()
 export class RefundsService {
   private readonly logger = new Logger(RefundsService.name);
@@ -107,7 +104,7 @@ export class RefundsService {
             )?.username;
       const name = String(customer?.businessName ?? "a customer");
       const money = `$${roundMoney(result.amount).toFixed(2)}`;
-      const how = [tenderWords(dto.tender), dto.reference?.trim()].filter(Boolean).join(" ");
+      const how = [methodWords(dto.tender), dto.reference?.trim()].filter(Boolean).join(" ");
       const zone = (await tenantTimeZone(this.prisma, { tenantId })) ?? "UTC";
       const when = new Intl.DateTimeFormat("en-US", {
         timeZone: zone,

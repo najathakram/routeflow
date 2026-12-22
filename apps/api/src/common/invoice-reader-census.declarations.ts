@@ -92,6 +92,10 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     v: "per-site",
     why: "open-balance tiles are I, average days to pay is X; each site is marked",
   },
+  "invoices/lowered-after-payment.ts": {
+    v: "N/A",
+    why: "number of invoices named by id from their own revision rows; no figure is read from Invoice",
+  },
   "invoices/invoice-line-relink.ts": {
     v: "N/A",
     why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
@@ -164,6 +168,10 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     why: "order-bound: a marked invoice has no order",
   },
   "orders/counter-sale/pickup-complete.service.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
+  "invoices/restated-money.ts": {
     v: "N/A",
     why: "order-bound: a marked invoice has no order",
   },

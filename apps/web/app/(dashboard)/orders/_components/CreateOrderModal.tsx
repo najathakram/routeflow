@@ -12,6 +12,7 @@ import { useCustomerPrices, useCustomer } from "@/lib/api/customers";
 import { useSellableCustomers } from "@/lib/api/sellable-customers";
 import { customerPricingGate } from "@/lib/customer-pricing-gate";
 import { formatDate, formatMoney } from "@/lib/format";
+import { newClientId } from "@/lib/new-client-id";
 import { orderBuilderTotals } from "@/lib/order-builder-totals";
 import { PENDING, TotalsSummary } from "@/components/money/TotalsSummary";
 import { useProducts } from "@/lib/api/products";
@@ -35,6 +36,7 @@ import { usePriceSummary } from "@/lib/api/price-history";
 import { packOf, rememberedAtPack } from "@/lib/remembered-at-pack";
 import { useCreateDraft, useUpdateDraft, useDeleteDraft, useDraft } from "@/lib/api/drafts";
 import type { OrderDraftPayload } from "@/lib/drafts";
+import { draftFieldsOf } from "@/lib/order-draft/draft-fields";
 import { readDraftSubmitKey } from "@routeflow/types/draft-submit-key";
 import { priceChangedCopy, repriceResumedLines } from "@/lib/order-draft/resume";
 import {
@@ -66,7 +68,6 @@ import {
   lastGivenStart,
   computeLineSubtotal,
   pendingScanDecision,
-  undoPendingTap,
   type DerivedBaseMarker,
   type SellLevel,
   mayCompleteAtCounter,
@@ -110,6 +111,7 @@ import {
   keepsDefaultStart,
   mergeResolvedLines,
   UNITS_LOADING_SCAN_MESSAGE,
+  undoScanOnLines,
 } from "@/lib/default-unit-line";
 import {
   refusesLineEdit,
@@ -174,6 +176,7 @@ import { useOrderSuggestions } from "@/lib/api/order-suggestions";
 import { mergeOrderedIntoLine, type OrderedAdd } from "./order-again";
 import { OrderSuggestionsBar } from "./OrderSuggestionsBar";
 import { useOrderSuggestionActions } from "./use-order-suggestion-actions";
+import { PasteListButton } from "./paste-list/PasteListButton";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 
 // ─── Schema ───────────────────────────────────────────────────────────────────
@@ -490,7 +493,7 @@ export function CreateOrderModal({
   // order state stays in this component, so nothing is lost across the swap.
   const scanV2 = useScanV2();
   // order_ui_v2 (dark): the quick-order extras — the typed Qty field, the merge toast and the
-  // box-aware merge. Off = the modal is exactly what it was (a repeat add keeps its historical step).
+  // box-aware merge. Off = the modal is what it was, except every gate now merges a repeat add the same way.
   const orderUiV2 = useOrderUiV2().enabled;
   const [scanScreenOpen, setScanScreenOpen] = React.useState(false);
   // The screen counts as open only while the gate is on: if the addon resolves away mid-session the
@@ -1032,10 +1035,8 @@ export function CreateOrderModal({
     // upb <= 1 there is no box/unit distinction, so the line shape is unchanged either way.
     const unitScan = level === "UNIT" && Number(product.unitsPerBox ?? 0) > 1;
     // Already in the list: MERGE (sum) into that line instead of adding a duplicate.
-    //  - order_ui_v2: +1 for a scan / plain pick, +N for a typed qty. Box-aware: a case-packed line
-    //    gains N cases and its qty is re-derived from boxes/pieces (pricing reads the split).
-    //  - scan_v2 alone: one whole case for a case-packed line (a new line starts as one case).
-    //  - neither: the classic picker keeps its historical +1 qty so nothing changes with the gates off.
+    // Every gate adds one selling unit, kept in step with the split: a case-packed line gains a case and its
+    // qty is re-derived from boxes/pieces (pricing reads the split); a UNIT scan adds one loose piece.
     // A merge is a qty edit that CONSUMES startOnDefaultUnit, EXCEPT a default-start add to a still-pending line:
     // two fast adds before the ladder loads stay "2 of the default unit" (SA-626d), never a pack.
     const merge = (li: LineItem): LineItem =>
@@ -1051,19 +1052,13 @@ export function CreateOrderModal({
           keepsDefaultStart(li, opts?.startOnDefaultUnit)
           ? { ...li, pendingTaps: pendingCount(li) + 1 }
           : {
-              ...(unitScan
-                ? mergePieceIntoLine(li, n)
-                : orderUiV2
-                  ? mergeQtyIntoLine(li, n)
-                  : scanV2
-                    ? stepLineUnit(li, 1)
-                    : { ...li, qty: li.qty + 1 }),
+              ...(unitScan ? mergePieceIntoLine(li, n) : mergeQtyIntoLine(li, n)),
               startOnDefaultUnit: false,
               pendingTaps: undefined,
             };
     // Built once, outside the updater — none of it depends on `prev`, only on `product`/the
     // customer/pricing context, so there is nothing here a race could make stale.
-    const newTempId = product.id + "-" + Date.now();
+    const newTempId = `${product.id}-${newClientId()}`;
     const upb: number | undefined = product.unitsPerBox ? Number(product.unitsPerBox) : undefined;
     const listPrice = Number(product.pricePerUnit ?? 0);
     const customerTier = selectedCustomer?.pricingTier ?? 1;
@@ -1238,7 +1233,7 @@ export function CreateOrderModal({
       }
       if (!result.created) {
         // The scan screen shows its own running rows (a toast per repeat scan would bury them).
-        if (orderUiV2 && !scanScreenActive) {
+        if ((orderUiV2 || !isPendingDefaultUnit(result.mergedInto!)) && !scanScreenActive) {
           toast({
             title: "Added to existing line",
             description: mergedLineMessage(result.mergedInto!.productName, result.mergedInto!),
@@ -1343,7 +1338,7 @@ export function CreateOrderModal({
       setCustomError("Enter a quantity of at least 1");
       return;
     }
-    const newTempId = `custom-${Date.now()}`;
+    const newTempId = `custom-${newClientId()}`;
     setLineItems((prev) => [
       ...prev,
       {
@@ -1777,19 +1772,20 @@ export function CreateOrderModal({
   // Returns the payload exactly as the builder will re-serialize it, so the engine's baseline matches and hydrating itself writes nothing.
   const hydrateFromPayload = (p: DraftPayloadWithFulfillPath): DraftPayload => {
     const pick = pickPath(p.fulfillPath);
-    setSelectedCustomer(p.customer ?? null);
-    setLineItems(Array.isArray(p.lineItems) ? p.lineItems : []);
-    setOrderDiscount(p.orderDiscount ?? "");
-    setShippingFeeInput(p.shippingFee ?? "");
-    setRequestedDeliveryDate(p.requestedDeliveryDate ?? "");
-    setOrderDate(p.orderDate ?? "");
-    setCommissionRatePct(p.commissionRatePct ?? null);
-    setFloorAcked(new Set(p.floorAcked ?? []));
+    const f = draftFieldsOf(p, pick);
+    setSelectedCustomer(f.customer);
+    setLineItems(f.lineItems);
+    setOrderDiscount(f.orderDiscount);
+    setShippingFeeInput(f.shippingFee);
+    setRequestedDeliveryDate(f.requestedDeliveryDate);
+    setOrderDate(f.orderDate);
+    setCommissionRatePct(f.commissionRatePct);
+    setFloorAcked(new Set(f.floorAcked));
     // fulfillPath round-trips from the parked draft itself — NOT re-derived from
     // the customer's own default (that only seeds a FRESH selection; see the
     // picker's onClick). Order matters: this reset() must run after
     // setSelectedCustomer above so a resumed SHIP order stays SHIP.
-    reset({ notes: p.notes ?? "", urgent: !!p.urgent, fulfillPath: pick });
+    reset({ notes: f.notes, urgent: f.urgent, fulfillPath: pick });
     // SA-817 A6: the draft's own submit key is the order's key (a resubmit after a reload replays it). A draft without one keeps
     // the key this session minted, and the next autosave writes it into the draft.
     const savedKey = readDraftSubmitKey(p);
@@ -1798,17 +1794,7 @@ export function CreateOrderModal({
     repriceAfterResumeRef.current = true;
     setRepriceTick((t) => t + 1);
     return {
-      customer: p.customer ?? null,
-      lineItems: Array.isArray(p.lineItems) ? p.lineItems : [],
-      orderDiscount: p.orderDiscount ?? "",
-      shippingFee: p.shippingFee ?? "",
-      requestedDeliveryDate: p.requestedDeliveryDate ?? "",
-      orderDate: p.orderDate ?? "",
-      notes: p.notes ?? "",
-      urgent: !!p.urgent,
-      floorAcked: p.floorAcked ?? [],
-      commissionRatePct: p.commissionRatePct ?? null,
-      fulfillPath: pick,
+      ...f,
       _submitKey: savedKey ?? submitKey.peek(),
     } as unknown as DraftPayload;
   };
@@ -2503,34 +2489,9 @@ export function CreateOrderModal({
     />
   );
 
-  // Inverts one scan by taking ONE unit back. The line is dropped only when the scan created it AND
-  // it is still that single unit — so an operator who has since edited the quantity (or two rapid
-  // scans that both recorded "created") never loses the whole line to one Undo.
-  const undoScan = ({ productId, created }: ScanHistoryEntry) => {
-    const line = lineItems.find((li) => sameProductUnit(li, { productId }));
-    if (!line) return; // the operator already removed it by hand
-    // #2865 (SA-632 N2): Undo on a PENDING line takes one TAP back (the shared rule); at the creating scan the line is
-    // REMOVED. It never steps a quantity, so it can never settle the line as a case.
-    if (isPendingDefaultUnit(line)) {
-      const undone = undoPendingTap(pendingCount(line));
-      if (undone.remove) removeLineItem(line.tempId);
-      else
-        setLineItems((prev) =>
-          prev.map((li) => (li.tempId === line.tempId ? { ...li, pendingTaps: undone.taps } : li)),
-        );
-      return;
-    }
-    const singleUnit = line.unitsPerBox
-      ? (line.boxes ?? 0) <= 1 && (line.pieces ?? 0) === 0
-      : line.qty <= 1;
-    if (created && singleUnit) {
-      removeLineItem(line.tempId);
-      return;
-    }
-    setLineItems((prev) =>
-      prev.map((li) => (li.tempId === line.tempId ? stepLineUnit(li, -1) : li)),
-    );
-  };
+  // Inverts one scan by taking ONE unit back (the pure rule lives in default-unit-line.ts).
+  const undoScan = (entry: ScanHistoryEntry) =>
+    setLineItems((prev) => undoScanOnLines(prev, entry, stepLineUnit));
 
   // A product created from the unknown-barcode fallback lands on the order like a picked one.
   const handleProductCreated = (product: any) => {
@@ -2933,6 +2894,7 @@ export function CreateOrderModal({
               <input
                 ref={productSearchRef}
                 type="search"
+                aria-label="Search by name, SKU or scan barcode…"
                 placeholder="Search by name, SKU or scan barcode…"
                 value={productSearch}
                 onChange={(e) => {
@@ -3001,6 +2963,15 @@ export function CreateOrderModal({
                 title="Scan barcode"
               />
             </div>
+
+            <PasteListButton
+              addLine={addLineItem}
+              tierFor={tierForProduct}
+              lines={lineItems}
+              ready={selectedCustomer ? resumePricesReady : null}
+              history={priceHistoryRead}
+              onAdded={() => setLastPick(null)}
+            />
 
             {scanMatches.length > 0 && (
               <DidYouMeanPicker

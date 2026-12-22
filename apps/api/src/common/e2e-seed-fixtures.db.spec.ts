@@ -127,18 +127,25 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
     const snapshot = async () => {
       const where = { tenantId: tenant.id };
-      const [orders, invoices, pos, bills, payments] = await Promise.all([
+      const [orders, invoices, pos, bills, payments, returns] = await Promise.all([
         prisma.order.count({
           where: {
             ...where,
-            orderNumber: { in: ["E2E-FIX-ORD-DELIVERED", "E2E-FIX-ORD-SHIPPED"] },
+            orderNumber: {
+              in: ["E2E-FIX-ORD-DELIVERED", "E2E-FIX-ORD-SHIPPED", "E2E-FIX-ORD-RETURNED"],
+            },
           },
         }),
         prisma.invoice.count({
           where: {
             ...where,
             invoiceNumber: {
-              in: ["E2E-FIX-INV-PAID", "E2E-FIX-INV-SHIPPED", "E2E-FIX-INV-DELIVERED"],
+              in: [
+                "E2E-FIX-INV-PAID",
+                "E2E-FIX-INV-SHIPPED",
+                "E2E-FIX-INV-DELIVERED",
+                "E2E-FIX-INV-RETURNED",
+              ],
             },
           },
         }),
@@ -151,13 +158,141 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
           },
         }),
         prisma.invoicePayment.count({ where: { paymentNumber: "E2E-FIX-PAY-001" } }),
+        prisma.return.count({ where: { ...where, returnNumber: "E2E-FIX-RET-001" } }),
       ]);
-      return { orders, invoices, pos, bills, payments };
+      const returnsCustomers = await prisma.customer.count({
+        where: { ...where, user: { username: "e2e_fixture_returns" } },
+      });
+      return { orders, invoices, pos, bills, payments, returns, returnsCustomers };
     };
     runSeed(dbUrl);
-    expect(await snapshot()).toEqual({ orders: 2, invoices: 3, pos: 1, bills: 1, payments: 1 });
+    expect(await snapshot()).toEqual({
+      orders: 3,
+      invoices: 4,
+      pos: 1,
+      bills: 1,
+      payments: 1,
+      returns: 1,
+      returnsCustomers: 1,
+    });
     runSeed(dbUrl);
-    expect(await snapshot()).toEqual({ orders: 2, invoices: 3, pos: 1, bills: 1, payments: 1 });
+    expect(await snapshot()).toEqual({
+      orders: 3,
+      invoices: 4,
+      pos: 1,
+      bills: 1,
+      payments: 1,
+      returns: 1,
+      returnsCustomers: 1,
+    });
+
+    // The return, its order and its invoice sit on the returns customer, so no shared fixture customer moves.
+    const owner = await prisma.customer.findFirstOrThrow({
+      where: { tenantId: tenant.id, user: { username: "e2e_fixture_returns" } },
+    });
+    const owned = await Promise.all([
+      prisma.return.findFirstOrThrow({
+        where: { tenantId: tenant.id, returnNumber: "E2E-FIX-RET-001" },
+      }),
+      prisma.order.findFirstOrThrow({
+        where: { tenantId: tenant.id, orderNumber: "E2E-FIX-ORD-RETURNED" },
+      }),
+      prisma.invoice.findFirstOrThrow({
+        where: { tenantId: tenant.id, invoiceNumber: "E2E-FIX-INV-RETURNED" },
+      }),
+    ]);
+    expect(owned.map((r) => r.customerId)).toEqual([owner.id, owner.id, owner.id]);
+    const shared = await prisma.customer.findMany({
+      where: { tenantId: tenant.id, user: { username: { startsWith: "e2e_fixture_cust_" } } },
+      select: { id: true },
+    });
+    expect(shared.length).toBeGreaterThan(0);
+    for (const c of shared) expect(owned.map((r) => r.customerId)).not.toContain(c.id);
+  }, 300_000);
+
+  // W-2525: the estimate email dialog's beta row. Create-only: one DRAFT estimate with two lines, on its own customer.
+  it("W-2525: seeds E2E-FIX-EST-DRAFT once (DRAFT, two lines), and a re-run adds or changes nothing", async () => {
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const snapshot = async () => {
+      const where = { tenantId: tenant.id };
+      const [estimates, customers, all] = await Promise.all([
+        prisma.estimate.findMany({
+          where: { ...where, estimateNumber: "E2E-FIX-EST-DRAFT" },
+          include: { items: { orderBy: { createdAt: "asc" } }, customer: true },
+        }),
+        prisma.customer.count({ where: { ...where, businessName: "E2E Estimate Customer" } }),
+        prisma.estimate.count({ where }),
+      ]);
+      return { estimates, customers, all };
+    };
+    runSeed(dbUrl);
+    const first = await snapshot();
+    expect([first.estimates.length, first.customers]).toEqual([1, 1]);
+    expect(first.estimates[0].status).toBe("DRAFT");
+    expect(first.estimates[0].items).toHaveLength(2);
+    expect(first.estimates[0].customer.email).toBe("estimate.customer@example.com");
+    expect(Number(first.estimates[0].total)).toBe(16.25);
+    runSeed(dbUrl);
+    const second = await snapshot();
+    expect([second.estimates.length, second.customers, second.all]).toEqual([1, 1, first.all]);
+    expect(second.estimates[0].id).toBe(first.estimates[0].id);
+    expect(second.estimates[0].items.map((i) => i.id)).toEqual(
+      first.estimates[0].items.map((i) => i.id),
+    );
+  }, 300_000);
+
+  // W-2476: the Backorder report's beta row. Create-only: one product, one order, one backordered boxed line.
+  it("W-2476: seeds E2E-FIX-BACKORDER once (one boxed backordered line), and a re-run adds nothing", async () => {
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const snapshot = async () => {
+      const where = { tenantId: tenant.id };
+      const [products, orders, lines] = await Promise.all([
+        prisma.product.count({ where: { ...where, sku: "E2E-FIX-BACKORDER" } }),
+        prisma.order.count({ where: { ...where, orderNumber: "E2E-FIX-ORD-BACKORDER" } }),
+        prisma.orderItem.findMany({
+          where: { ...where, order: { orderNumber: "E2E-FIX-ORD-BACKORDER" } },
+        }),
+      ]);
+      return { products, orders, lines };
+    };
+    runSeed(dbUrl);
+    const first = await snapshot();
+    expect([first.products, first.orders, first.lines.length]).toEqual([1, 1, 1]);
+    expect(first.lines[0]).toMatchObject({ boxes: 3, pieces: 5 });
+    expect(Number(first.lines[0].qty)).toBe(77);
+    expect(Number(first.lines[0].backorderedPieces)).toBe(12);
+    runSeed(dbUrl);
+    const second = await snapshot();
+    expect([second.products, second.orders, second.lines.length]).toEqual([1, 1, 1]);
+    expect(second.lines[0].id).toBe(first.lines[0].id);
+  }, 300_000);
+
+  // W-2473: the reorder-point product for the Forecasting tab's Create PO, created once and left alone by a reseed.
+  it("W-2473: seeds E2E-FIX-REORDER once, boxed x12 and under its reorder point, and a re-run adds or changes nothing", async () => {
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const read = () =>
+      prisma.product.findMany({
+        where: { tenantId: tenant.id, sku: "E2E-FIX-REORDER" },
+        include: { stockMovements: true },
+      });
+    runSeed(dbUrl);
+    const first = await read();
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({
+      isActive: true,
+      unitsPerBox: 12,
+      reorderPoint: 48,
+      reorderQty: 36,
+    });
+    expect(Number(first[0].currentStock)).toBe(10);
+    expect(Number(first[0].currentStock)).toBeLessThan(first[0].reorderPoint!);
+    expect(first[0].stockMovements).toHaveLength(1);
+    runSeed(dbUrl);
+    const second = await read();
+    expect(second).toHaveLength(1);
+    expect(second[0].id).toBe(first[0].id);
+    expect(second[0].updatedAt).toEqual(first[0].updatedAt);
+    expect(second[0].stockMovements).toHaveLength(1);
   }, 300_000);
 
   // W-1503: a partly-paid invoice, so a beta can reach "Void payment" (the PAID fixture hides it).
@@ -453,6 +588,24 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
         before.units.map((u) => [u.label, Number(u.price), null]),
       );
     }
+  }, 300_000);
+
+  it("W-2502: seeds E2E-FIX-REPEATCASE once as a 12-per-box pack with no units, and a re-run adds nothing", async () => {
+    runSeed(dbUrl);
+    runSeed(dbUrl);
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const products = await prisma.product.findMany({
+      where: { tenantId: tenant.id, sku: "E2E-FIX-REPEATCASE" },
+      include: { units: true },
+    });
+    expect(products).toHaveLength(1);
+    const [p] = products;
+    expect(p.unitsPerBox).toBe(12);
+    expect(p.units).toHaveLength(0);
+    expect(p.isActive).toBe(true);
+    // Never matched by 13-boxed-order-entry's "case" product search.
+    expect(p.name.toLowerCase()).not.toContain("case");
+    expect(p.name.toLowerCase()).not.toContain("box");
   }, 300_000);
 
   // W-2424: one family with one variant, so a BETA row can show "Family - Variant". The variant stores the bare label only.

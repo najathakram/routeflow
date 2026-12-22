@@ -328,6 +328,11 @@ describeDb(
         await save(s, { items: screen(s, { qty: 12 }) });
         expect(Number((await read(s))!.total)).toBe(120);
       });
+      it("REG-B1626: 2 of 10 credited: quantity to 8 is 409 CREDIT, nothing written", async () => {
+        const s = await paidInvoice("credit-lowered", { status: "PARTIAL", paid: 5 });
+        await creditNote(s, 20, [{ invoiceItemId: s.rows[0].id, qty: 2, amount: 20 }]);
+        await refusedUntouched(s, { items: screen(s, { qty: 8 }) }, refused("CREDIT"));
+      });
       it("credit note cites the line for 30.00 with no quantity; unit price 10.00 to 2.00", async () => {
         const s = await paidInvoice("credit-amount", { status: "PARTIAL", paid: 10 });
         await creditNote(s, 30, [{ invoiceItemId: s.rows[0].id, amount: 30 }]); // amount-only: qty stays 0
@@ -380,30 +385,60 @@ describeDb(
         await returnOf(s, 2, "PENDING");
         // wrong value: 200, the line cut below what came back
         await refusedUntouched(s, { items: screen(s, { qty: 1 }) }, refused("CREDIT"));
-        await save(s, { items: screen(s, { qty: 2 }) }); // at the returned quantity: allowed
-        expect(Number((await read(s))!.items[0].qty)).toBe(2);
+        // B1626: staff may not lower a credited line at all, not even to the returned quantity
+        await refusedUntouched(s, { items: screen(s, { qty: 2 }) }, refused("CREDIT"));
       });
       it("a REJECTED return does not count in the per-line read: quantity to 1 is 200", async () => {
-        const s = await paidInvoice("return-rejected", { status: "PARTIAL", paid: 5 });
-        // a live amount-only credit of 1.00 on the line, so the per-line read runs (10.00 stays above it)
-        await creditNote(s, 1, [{ invoiceItemId: s.rows[0].id, amount: 1 }]);
+        const s = await paidInvoice("return-rejected", {
+          status: "PARTIAL",
+          paid: 5,
+          lines: [TEN, TEN],
+        });
+        // a live amount-only credit of 1.00 on the OTHER line, so the per-line read runs
+        await creditNote(s, 1, [{ invoiceItemId: s.rows[1].id, amount: 1 }]);
         await returnOf(s, 2, "REJECTED");
         // wrong value: 409 CREDIT, the rejected return counted as 2 back
-        await save(s, { items: screen(s, { qty: 1 }) });
-        expect(Number((await read(s))!.items[0].qty)).toBe(1);
+        await save(s, { items: screen(s).map((r, i) => (i === 0 ? { ...r, qty: 1 } : r)) });
+        const rows = (await read(s))!.items.map((r) => Number(r.qty)).sort((a, b) => a - b);
+        expect(rows).toEqual([1, 10]);
       });
-      it("a credit note whose item cites no line (invoiceItemId null) refuses a money edit", async () => {
+      it("REG-B1626: a 1.00 credit on the SAME line refuses the cut", async () => {
+        const s = await paidInvoice("credit-same-line", { status: "PARTIAL", paid: 5 });
+        await creditNote(s, 1, [{ invoiceItemId: s.rows[0].id, amount: 1 }]);
+        await refusedUntouched(s, { items: screen(s, { qty: 1 }) }, refused("CREDIT"));
+      });
+      it("REG-W2601: a credit memo whose item cites no line refuses a cut, never a raise", async () => {
         const s = await paidInvoice("credit-null-item", { status: "PARTIAL", paid: 50 });
         await creditNote(s, 5, [{ invoiceItemId: null, amount: 5 }]);
         // wrong value: 200, an uncited credit judged as no credit
-        await refusedUntouched(s, { items: screen(s, { qty: 12 }) }, refused("CREDIT"));
+        await refusedUntouched(s, { items: screen(s, { qty: 8 }) }, refused("CREDIT"));
+        // wrong value: 409 CREDIT, a raise refused too
+        await save(s, { items: screen(s, { qty: 12 }) });
+        expect(Number((await read(s))!.total)).toBe(120);
       });
-      it("a live credit note that cites no line refuses a money edit; a figure-free save passes", async () => {
+      it("REG-W2601: with that memo, a lower total by discount alone is refused", async () => {
+        const s = await paidInvoice("credit-uncited-disc", { status: "PARTIAL", paid: 50 });
+        await creditNote(s, 5);
+        await refusedUntouched(s, { items: screen(s), discount: 10 }, refused("CREDIT"));
+      });
+      it("REG-W2601: an old line stored 10.00 where 3 x 3.33 is 9.99, sent back unchanged, is not lowered", async () => {
+        const s = await paidInvoice("credit-penny", { status: "PARTIAL", paid: 5 });
+        const data = { qty: 3, unitPrice: 3.33, subtotal: 10 };
+        await prisma.invoiceItem.update({ where: { id: s.rows[0].id }, data });
+        await prisma.invoice.update({ where: { id: s.inv.id }, data: { subtotal: 10, total: 10 } });
+        await creditNote(s, 10, [{ invoiceItemId: s.rows[0].id, qty: 3, amount: 10 }]);
+        await save(s, { items: screen(s, { qty: 3, unitPrice: 3.33 }), notes: "penny" });
+        const after = (await read(s))!;
+        expect([Number(after.total), after.notes]).toEqual([10, "penny"]);
+      });
+      it("REG-W2601: a live memo that cites no line lets a raise and a note through", async () => {
         const s = await paidInvoice("credit-uncited", { status: "PARTIAL", paid: 50 });
         await creditNote(s, 5);
-        await refusedUntouched(s, { items: screen(s, { qty: 12 }) }, refused("CREDIT"));
+        expect((await detail(s)).editBlocked ?? null).toBeNull(); // the screen opens
+        await save(s, { items: screen(s, { qty: 12 }) });
         await save(s, { notes: "figure-free" });
-        expect((await read(s))!.notes).toBe("figure-free");
+        const after = (await read(s))!;
+        expect([Number(after.total), after.notes]).toEqual([120, "figure-free"]);
       });
     });
 

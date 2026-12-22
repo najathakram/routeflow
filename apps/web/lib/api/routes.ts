@@ -90,7 +90,14 @@ export interface RouteRun {
   routeId: string;
   route?: { id: string; name: string; kind?: "SCHEDULED" | "ADHOC" };
   driverId?: string;
-  driver?: { id: string; contactName: string };
+  driver?: {
+    id: string;
+    contactName: string;
+    vehicleMake?: string | null;
+    vehicleModel?: string | null;
+    vehicleColour?: string | null;
+    vehiclePlate?: string | null;
+  };
   status: "SCHEDULED" | "IN_PROGRESS" | "COMPLETED" | "CANCELLED";
   scheduledDate: string;
   startTime?: string | null;

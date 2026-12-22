@@ -1,4 +1,6 @@
 import * as React from "react";
+import fs from "node:fs";
+import path from "node:path";
 import { renderWithProviders, screen, fireEvent, within, cleanup } from "@/test-utils/render";
 import { act, waitFor } from "@testing-library/react";
 import { seedSession } from "@/test-utils/session";
@@ -77,6 +79,8 @@ jest.mock("@/lib/api/follow-up", () => ({
   useBringBack: () => ({ mutateAsync: mockBring }),
   // W-1493 PR-2: the real hook, so the POST body, the double-click guard and the refresh are what runs.
   useLogContact: jest.requireActual("@/lib/api/follow-up").useLogContact,
+  // W-1493 PR-4: the real fresh read, so the GET params and the fallback are what runs.
+  useFreshLastContact: jest.requireActual("@/lib/api/follow-up").useFreshLastContact,
   useContactHistory: jest.requireActual("@/lib/api/follow-up").useContactHistory,
 }));
 jest.mock("@/lib/api/my-permissions", () => ({
@@ -592,6 +596,19 @@ describe("FollowUpView Answer menu (W-1490 PR-A2)", () => {
     expect(modalProps).not.toHaveBeenCalled();
   });
 
+  it("W-2539: Already recorded names the method in words, never the stored code", () => {
+    mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+    mockAdvances = [{ ...advance(1, "20"), method: "CREDIT_CARD" }];
+    mockDrafts = [{ ...draft(1, "21"), method: "LEGACY_CODE" }, draft(2, "22")];
+    open("a");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Already recorded" }));
+    const panel = screen.getByRole("dialog", { name: /Payments on file/ });
+    expect(panel).toHaveTextContent("INV-D2 · Check");
+    expect(panel).toHaveTextContent("INV-D1 · Payment");
+    expect(panel).toHaveTextContent("Credit card");
+    expect(panel).not.toHaveTextContent(/CHECK|CREDIT_CARD|LEGACY_CODE/);
+  });
+
   it("caps the combined list at 20 and counts both: 25 rows show the latest 20 of 25", () => {
     mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
     mockAdvances = Array.from({ length: 15 }, (_, n) => advance(n, "10"));
@@ -818,24 +835,29 @@ describe("FollowUpView collector (W-1985)", () => {
       within(screen.getByRole("row", { name: /INV-a/ })).getByRole("button", {
         name: "Send reminder for INV-a",
       });
-    const open = (lastContact: unknown) => {
+    // The fresh read answers with the same contact the list carries (the "read fails" fallback is its own test below).
+    const open = async (lastContact: unknown, fresh: unknown = lastContact) => {
       mockSendReminder.mockClear();
+      jest
+        .spyOn(apiClient, "get")
+        .mockResolvedValue({ data: { rows: [], hasMore: false, lastContact: fresh } });
       mockWorklist = { rows: [wl("a", "c1", { lastContact })], batch: 10, hasMore: false };
       renderWithProviders(<FollowUpView onExit={jest.fn()} />);
       fireEvent.click(sendBtn());
+      await act(async () => {});
     };
     const line = () => screen.queryByRole("alert")?.textContent ?? null;
 
-    it("inside 3 days names who, when and the channel, and Contact anyway sends once", () => {
-      open({ at: at("2026-12-03T08:00:00"), by: "pat", byId: "s9", channel: "EMAIL" });
+    it("inside 3 days names who, when and the channel, and Contact anyway sends once", async () => {
+      await open({ at: at("2026-12-03T08:00:00"), by: "pat", byId: "s9", channel: "EMAIL" });
       expect(screen.getByText("pat contacted this customer 2 days ago (email).")).toBeTruthy();
       expect(mockSendReminder).not.toHaveBeenCalled();
       fireEvent.click(screen.getByRole("button", { name: "Contact anyway for INV-a" }));
       expect(mockSendReminder).toHaveBeenCalledTimes(1);
     });
 
-    it("focus goes to Cancel when the warning opens; Cancel sends nothing and returns focus to Send reminder", () => {
-      open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: "CALL" });
+    it("focus goes to Cancel when the warning opens; Cancel sends nothing and returns focus to Send reminder", async () => {
+      await open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: "CALL" });
       const cancel = screen.getByRole("button", { name: "Cancel reminder for INV-a" });
       expect(document.activeElement).toBe(cancel);
       fireEvent.click(cancel);
@@ -844,8 +866,8 @@ describe("FollowUpView collector (W-1985)", () => {
       expect(document.activeElement).toBe(sendBtn());
     });
 
-    it("Escape acts as Cancel and returns focus to Send reminder", () => {
-      open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: "CALL" });
+    it("Escape acts as Cancel and returns focus to Send reminder", async () => {
+      await open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: "CALL" });
       fireEvent.keyDown(screen.getByRole("button", { name: "Cancel reminder for INV-a" }), {
         key: "Escape",
       });
@@ -854,18 +876,18 @@ describe("FollowUpView collector (W-1985)", () => {
       expect(document.activeElement).toBe(sendBtn());
     });
 
-    it("the words count tenant calendar days: 17:00 yesterday seen at 09:00 is 1 day ago, not today", () => {
-      open({ at: at("2026-12-04T17:00:00"), by: "pat", byId: "s9", channel: "EMAIL" });
+    it("the words count tenant calendar days: 17:00 yesterday seen at 09:00 is 1 day ago, not today", async () => {
+      await open({ at: at("2026-12-04T17:00:00"), by: "pat", byId: "s9", channel: "EMAIL" });
       expect(line()).toBe("pat contacted this customer 1 day ago (email).");
     });
 
-    it("the same day reads today, with a non-email channel", () => {
-      open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: "SMS" });
+    it("the same day reads today, with a non-email channel", async () => {
+      await open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: "SMS" });
       expect(line()).toBe("pat contacted this customer today (text).");
     });
 
-    it("your own contact reads You", () => {
-      open({
+    it("your own contact reads You", async () => {
+      await open({
         at: at("2026-12-05T02:00:00"),
         by: "operator1",
         byId: "user-operator",
@@ -874,8 +896,8 @@ describe("FollowUpView collector (W-1985)", () => {
       expect(line()).toBe("You contacted this customer today (visit).");
     });
 
-    it("your own email contact today on another invoice of this customer sends at once and shows no confirm (W-1493)", () => {
-      open({
+    it("your own email contact today on another invoice of this customer sends at once and shows no confirm (W-1493)", async () => {
+      await open({
         at: at("2026-12-05T02:00:00"),
         by: "operator1",
         byId: "user-operator",
@@ -894,14 +916,14 @@ describe("FollowUpView collector (W-1985)", () => {
       ],
       ["your own call", { byId: "user-operator", channel: "CALL", invoiceId: "inv-other" }],
       ["someone else's email", { byId: "s9", channel: "EMAIL", invoiceId: "inv-other" }],
-    ])("%s today still asks first (W-1493)", (_name, c) => {
-      open({ at: at("2026-12-05T02:00:00"), by: "pat", ...c });
+    ])("%s today still asks first (W-1493)", async (_name, c) => {
+      await open({ at: at("2026-12-05T02:00:00"), by: "pat", ...c });
       expect(mockSendReminder).not.toHaveBeenCalled();
       expect(line()).toMatch(/contacted this customer today/);
     });
 
-    it("your own email from yesterday still asks first (W-1493)", () => {
-      open({
+    it("your own email from yesterday still asks first (W-1493)", async () => {
+      await open({
         at: at("2026-12-04T17:00:00"),
         by: "operator1",
         byId: "user-operator",
@@ -911,27 +933,104 @@ describe("FollowUpView collector (W-1985)", () => {
       expect(line()).toBe("You contacted this customer 1 day ago (email).");
     });
 
-    it("a contact whose user is gone reads Former staff", () => {
-      open({ at: at("2026-12-05T02:00:00"), by: null, byId: "s-gone", channel: "EMAIL" });
+    it("a contact whose user is gone reads Former staff", async () => {
+      await open({ at: at("2026-12-05T02:00:00"), by: null, byId: "s-gone", channel: "EMAIL" });
       expect(line()).toBe("Former staff contacted this customer today (email).");
     });
 
-    it("a contact with no sender (sent inside a support session) reads RouteFlow support", () => {
-      open({ at: at("2026-12-05T02:00:00"), by: null, byId: null, channel: "EMAIL" });
+    it("a contact with no sender (sent inside a support session) reads RouteFlow support", async () => {
+      await open({ at: at("2026-12-05T02:00:00"), by: null, byId: null, channel: "EMAIL" });
       expect(line()).toBe("RouteFlow support contacted this customer today (email).");
     });
 
-    it("a contact with no channel names none", () => {
-      open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: null });
+    it("a contact with no channel names none", async () => {
+      await open({ at: at("2026-12-05T02:00:00"), by: "pat", byId: "s9", channel: null });
       expect(line()).toBe("pat contacted this customer today.");
     });
 
-    it("72 hours or more, or never contacted, sends at once with no warning", () => {
-      open({ at: at("2026-12-02T08:00:00"), by: "pat", byId: "s9", channel: "EMAIL" });
+    it("Send reminder re-reads the last contact: a colleague's contact logged after the list loaded opens the warning", async () => {
+      // The list was loaded with no contact; the fresh read finds pat's call from an hour ago.
+      await open(null, { at: at("2026-12-05T08:00:00"), by: "pat", byId: "s9", channel: "EMAIL" });
+      expect(apiClient.get).toHaveBeenCalledWith("/collections/contacts", {
+        params: { customerId: "c1", limit: 1 },
+      });
+      expect(mockSendReminder).not.toHaveBeenCalled();
+      expect(line()).toBe("pat contacted this customer today (email).");
+    });
+
+    it("a double click reads and sends once", async () => {
+      mockSendReminder.mockClear();
+      const get = jest
+        .spyOn(apiClient, "get")
+        .mockResolvedValue({ data: { rows: [], hasMore: false, lastContact: null } });
+      mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+      renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+      fireEvent.click(sendBtn());
+      fireEvent.click(sendBtn());
+      await act(async () => {});
+      expect(get.mock.calls.filter((c) => c[0] === "/collections/contacts")).toHaveLength(1);
+      expect(mockSendReminder).toHaveBeenCalledTimes(1);
+    });
+
+    it("Send reminder shows busy while the fresh read runs", async () => {
+      jest.spyOn(apiClient, "get").mockReturnValue(new Promise(() => {}));
+      mockWorklist = { rows: [wl("a", "c1")], batch: 10, hasMore: false };
+      renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+      fireEvent.click(sendBtn());
+      await act(async () => {});
+      expect(sendBtn()).toBeDisabled();
+    });
+
+    it("a failed fresh read decides from the loaded contact, never blocks silently", async () => {
+      mockSendReminder.mockClear();
+      jest.spyOn(apiClient, "get").mockRejectedValue(new Error("offline"));
+      mockWorklist = {
+        rows: [
+          wl("a", "c1", {
+            lastContact: { at: at("2026-12-05T08:00:00"), by: "pat", byId: "s9", channel: "CALL" },
+          }),
+        ],
+        batch: 10,
+        hasMore: false,
+      };
+      renderWithProviders(<FollowUpView onExit={jest.fn()} />);
+      fireEvent.click(sendBtn());
+      await act(async () => {});
+      expect(line()).toBe("pat contacted this customer today (call).");
+      expect(mockSendReminder).not.toHaveBeenCalled();
+    });
+
+    it("the warning surfaces are Follow up Send reminder, Log contact and the statement sheet; the invoice page and mobile have none", () => {
+      // L-305: enumerate by search and pin the list; a new surface is a decision, not an accident.
+      const root = path.resolve(__dirname, "../../../../..");
+      const found: string[] = [];
+      const walk = (dir: string) => {
+        for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+          if (["node_modules", ".next", "dist", "coverage", ".expo"].includes(e.name)) continue;
+          const p = path.join(dir, e.name);
+          if (e.isDirectory()) walk(p);
+          else if (/.tsx?$/.test(e.name) && !/.test.tsx?$/.test(e.name)) {
+            if (/recentContactLine|useRecentContactCtx/.test(fs.readFileSync(p, "utf8")))
+              found.push(path.relative(root, p).split(path.sep).join("/"));
+          }
+        }
+      };
+      walk(path.join(root, "apps/web"));
+      walk(path.join(root, "apps/mobile"));
+      expect(found.sort()).toEqual([
+        "apps/web/app/(dashboard)/invoices/follow-up-log-contact.tsx",
+        "apps/web/app/(dashboard)/invoices/follow-up-view.tsx",
+        "apps/web/components/account-statement/StatementEmailButton.tsx",
+        "apps/web/lib/recent-contact.ts",
+      ]);
+    });
+
+    it("72 hours or more, or never contacted, sends at once with no warning", async () => {
+      await open({ at: at("2026-12-02T08:00:00"), by: "pat", byId: "s9", channel: "EMAIL" });
       expect(mockSendReminder).toHaveBeenCalledTimes(1);
       expect(screen.queryByText(/contacted this customer/)).toBeNull();
       cleanup();
-      open(null);
+      await open(null);
       expect(mockSendReminder).toHaveBeenCalledTimes(1);
     });
   });
@@ -1128,10 +1227,14 @@ describe("FollowUpView Log contact (W-1493 PR-2)", () => {
     expect(screen.getAllByRole("button", { name: "Answer for INV-a" }).length).toBeGreaterThan(0);
   });
 
-  it("a reminder with contactLogFailed says it was sent and not recorded", () => {
+  it("a reminder with contactLogFailed says it was sent and not recorded", async () => {
+    jest
+      .spyOn(apiClient, "get")
+      .mockResolvedValue({ data: { rows: [], hasMore: false, lastContact: null } });
     renderWithProviders(<FollowUpView onExit={jest.fn()} />);
     mockSendReminder.mockClear();
     fireEvent.click(inRow().getByRole("button", { name: "Send reminder for INV-a" }));
+    await act(async () => {});
     mockSendReminder.mock.calls[0][1].onSuccess({
       success: true,
       sentTo: "a@acme.test",

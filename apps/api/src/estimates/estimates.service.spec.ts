@@ -1470,4 +1470,54 @@ describe("EstimatesService — B8 accept/convert duplicate-invoice race", () => 
       ).toBe(2880);
     });
   });
+
+  // W-2474: the status move of an estimate that was just emailed.
+  describe("claimEmailSend() — the guarded claim after a delivered email", () => {
+    const OPENED = "2026-12-01T10:00:00.000Z";
+
+    it.each([undefined, null, "", "not-a-date"])(
+      "throws before any write when the expected date is %p",
+      async (bad) => {
+        await expect(service.claimEmailSend("est-1", bad as any)).rejects.toThrow(
+          BadRequestException,
+        );
+        expect(prisma.estimate.updateMany).not.toHaveBeenCalled();
+      },
+    );
+
+    it("claims from DRAFT or SENT only, and only at the date the email was rendered from", async () => {
+      prisma.estimate.updateMany.mockResolvedValue({ count: 1 });
+      await expect(service.claimEmailSend("est-1", OPENED)).resolves.toEqual({ claimed: true });
+      expect(prisma.estimate.updateMany).toHaveBeenCalledWith({
+        where: { id: "est-1", status: { in: ["DRAFT", "SENT"] }, updatedAt: new Date(OPENED) },
+        data: { status: "SENT" },
+      });
+    });
+
+    it("a miss reports the row's status and never throws", async () => {
+      prisma.estimate.updateMany.mockResolvedValue({ count: 0 });
+      prisma.estimate.findFirst.mockResolvedValue({ id: "est-1", status: "ACCEPTED" });
+      await expect(service.claimEmailSend("est-1", OPENED)).resolves.toEqual({
+        claimed: false,
+        status: "ACCEPTED",
+      });
+    });
+
+    it("a miss on a row that is gone reports no status", async () => {
+      prisma.estimate.updateMany.mockResolvedValue({ count: 0 });
+      prisma.estimate.findFirst.mockResolvedValue(null);
+      await expect(service.claimEmailSend("est-1", OPENED)).resolves.toEqual({
+        claimed: false,
+        status: null,
+      });
+    });
+
+    it("the plain send keeps its refusal and its where key set", async () => {
+      prisma.estimate.updateMany.mockResolvedValue({ count: 0 });
+      prisma.estimate.findFirst.mockResolvedValue({ id: "est-1", status: "CONVERTED" });
+      await expect(service.send("est-1")).rejects.toThrow("Converted estimates cannot be re-sent");
+      const where = prisma.estimate.updateMany.mock.calls[0][0].where;
+      expect(Object.keys(where).sort()).toEqual(["id", "status"]);
+    });
+  });
 });

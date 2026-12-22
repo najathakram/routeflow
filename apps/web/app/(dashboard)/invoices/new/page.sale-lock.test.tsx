@@ -103,7 +103,7 @@ const WIDGET = { id: "prod-1", name: "Widget", pricePerUnit: "9.99" };
 const sendFailure = (data: Record<string, unknown>) => ({ response: { status: 400, data } });
 
 const submit = (user: ReturnType<typeof userEvent.setup>) =>
-  user.click(screen.getByRole("button", { name: /create sale & invoice/i }));
+  user.click(screen.getByRole("button", { name: /issue invoice/i }));
 const callOpts = (n: number) =>
   mockCreateSale.mock.calls[n][1] as {
     onSuccess: (r: unknown) => void;
@@ -115,7 +115,7 @@ const keyOf = (n: number) =>
 async function ringAndFail(error: unknown) {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name: /new sale/i }));
+  await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
   capturedOnScan!("012345678905");
@@ -143,7 +143,7 @@ describe("row 485 — an unknown New sale outcome locks the cart", () => {
     const before = price.value;
     await user.type(price, "9");
     expect(price.value).toBe(before);
-    expect(screen.getByRole("button", { name: /create sale & invoice/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /issue invoice/i })).toBeDisabled();
     expect(mockPush).not.toHaveBeenCalled();
   });
 
@@ -185,7 +185,7 @@ describe("row 485 — an unknown New sale outcome locks the cart", () => {
   it("an unlocked form is not dimmed", async () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     const fieldset = document.querySelector("fieldset") as HTMLFieldSetElement;
     expect(fieldset.className).not.toContain("opacity-[0.45]");
   });
@@ -263,7 +263,7 @@ describe("row 485 — an unknown New sale outcome locks the cart", () => {
   it("control: a definitive refusal with no committed sale does NOT lock", async () => {
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     await user.click(screen.getByPlaceholderText(/search customers/i));
     await user.click(await screen.findByText("Acme Co"));
     capturedOnScan!("012345678905");
