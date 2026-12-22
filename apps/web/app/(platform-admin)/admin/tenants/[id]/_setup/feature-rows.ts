@@ -39,6 +39,8 @@ export interface RowModel {
     effectiveKeys: ReadonlySet<string>;
     /** The mode that means "nobody set it": it reads "Not set: works as today" everywhere. */
     fallback: string;
+    /** The server refuses new choices: only the way back is offered, and turning it off is said out loud. */
+    refused: boolean;
     /** Feature key to label, so a greyed option names what to turn on, never a key. */
     labels: Readonly<Record<string, string>>;
   } | null;
@@ -69,7 +71,8 @@ function endedNote(e: SetupSnapshot["recentlyEnded"][number]): string {
 /** The one wording for a setting nobody has set, on every mode row and radio. */
 export const NOT_SET = "Not set: works as today";
 
-const CANT_TURN_BACK = "You can turn this off. You can't turn it back on until it's ready.";
+const CANT_TURN_BACK =
+  "Choose Not set to turn this off. You can't turn it back on until it's ready.";
 
 function statusOf(f: EffectiveFeature, def: FeatureRegistryRow, served: boolean): string {
   // A setting with modes is not on or off: it says the mode that is applied, from the stored value (B1132).
@@ -195,12 +198,15 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
         label: def.label,
         description: def.description,
         ifOff: def.ifOff ?? null,
-        setupSetting: def.setupSetting ?? null,
+        // a refused row asks for nothing: there is no setup to finish
+        setupSetting: refused ? null : (def.setupSetting ?? null),
         keywords: [...(f.keywords ?? def.keywords)],
         group: (def.category && GROUPS[def.category]) || "Other",
         served: fixed || (notReady ? chosen : served),
         status: rollout
-          ? `${served ? "On" : "Off"} · Needs a data step first`
+          ? served
+            ? "On"
+            : "Off · Needs a data step first"
           : fixed
             ? "Every business has this."
             : notReady
@@ -244,6 +250,7 @@ export function buildRows(snapshot: SetupSnapshot): RowModel[] {
                 state: f.mode,
                 effectiveKeys,
                 fallback: def.config.fallbackMode,
+                refused,
                 labels,
               }
             : null,

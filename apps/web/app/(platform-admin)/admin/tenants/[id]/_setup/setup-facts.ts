@@ -1,4 +1,5 @@
 import { planLabel } from "../../../../_components/AdminBadge";
+import { buildRows } from "./feature-rows";
 import type { SetupFacts, SetupSnapshot, SetupTenant } from "./types";
 
 const DAY_MS = 86_400_000;
@@ -57,6 +58,9 @@ export function buildFacts(
   );
   const exceptions = [...overridden, ...freeExtras];
 
+  // the count beside Features and the All/On chips are the same rows
+  const listed = buildRows(snapshot).filter((r) => !r.fold);
+
   const planName = pricing.planName ?? planLabel(pricing.planKey ?? tenant.planKey);
   const eachMonth = pricing.monthly == null ? null : formatUsd(pricing.monthly);
   const special = pricing.override.monthly;
@@ -71,8 +75,8 @@ export function buildFacts(
     specialPrice: special == null ? null : formatUsd(special),
     trialEnds: tenant.trialEndsAt ? formatDate(tenant.trialEndsAt) : null,
     extras: rows.filter((r) => r.billing.charged).map((r) => label(r.key)),
-    featuresOn: rows.filter((r) => r.serving).length,
-    featuresTotal: rows.length,
+    featuresOn: listed.filter((r) => r.served).length,
+    featuresTotal: listed.length,
     exceptions: {
       count: exceptions.length,
       endingThisWeek: overridden.filter((r) =>

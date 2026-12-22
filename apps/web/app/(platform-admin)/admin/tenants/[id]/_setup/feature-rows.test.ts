@@ -343,9 +343,18 @@ describe("unfinished features (W-2545 R1)", () => {
     const r = find("child_skus", "catalog_varieties");
     expect(r.status).toBe("On, but not ready yet");
     expect(r.note).toBe(
-      "Plain varieties. You can turn this off. You can't turn it back on until it's ready.",
+      "Plain varieties. Choose Not set to turn this off. You can't turn it back on until it's ready.",
     );
     expect(r.mode!.options.map((o) => o.key)).toEqual(["unset", "child_skus"]);
+  });
+
+  it("a refused row asks for no setup; any other keeps its own", () => {
+    const s = snap("child_skus");
+    s.registry = s.registry.map((r) => ({ ...r, setupSetting: "choose child products" }));
+    expect(buildRows(s).map((r) => [r.key, r.setupSetting])).toEqual([
+      ["catalog_varieties", null],
+      ["mixed_packs", "choose child products"],
+    ]);
   });
 
   it("a marked row that is not refused gets the label and keeps its choice", () => {
@@ -372,6 +381,20 @@ describe("Nothing to set here (W-2545 R1)", () => {
       } as never),
     ],
     effective: ["flag.settlement", "flag.api_sso", "flag.units_v1"].map((key) => eff(key)),
+  });
+
+  it("a units switch that is already on reads just On", () => {
+    const on = buildRows({
+      ...SNAPSHOT,
+      registry: [
+        reg("flag.units_v1", "Multi-level units", {
+          purpose: "release",
+          release: { stage: "per_tenant_legacy" },
+        } as never),
+      ],
+      effective: [eff("flag.units_v1", { serving: true, served: true })],
+    });
+    expect(on[0].status).toBe("On");
   });
 
   it("folds what has nothing to press, out of every filter and its count", () => {

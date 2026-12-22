@@ -181,9 +181,9 @@ export class FeatureConfigService {
 
   /**
    * The checks every writer shares (`set()` and `setAuditedInTx()`): unknown key / mode -> 400, an
-   * unavailable mode -> 400, a new save of a not-ready choice -> 409, own delivery without a fleet -> 409, a mode whose `requires.allOf`
+   * unavailable mode -> 400, own delivery without a fleet -> 409, a mode whose `requires.allOf`
    * names an entitlement the tenant does NOT hold -> 409 naming the first missing key, an unknown
-   * tenant -> 404. Reads only; writes nothing.
+   * tenant -> 404, then a new save of a not-ready choice -> 409. Reads only; writes nothing.
    */
   private async validate(tenantId: string, key: string, mode: string): Promise<void> {
     const row = this.registryRow(key);

@@ -12,7 +12,7 @@ export interface RowActions {
   onEnd: (key: string, end: EndChoice | undefined) => void;
   onOpenPlan: () => void;
   tenantId?: string;
-  onModeChanged?: () => void;
+  onModeChanged?: (key: string, said?: string) => void;
   onGoTo?: (key: string) => void;
 }
 
@@ -103,7 +103,7 @@ export function FeaturesSection({
         </div>
       ) : null}
       {folded.length ? (
-        <details className="su-group">
+        <details className="su-group su-fold">
           <summary className="su-gh">{`Nothing to set here (${folded.length})`}</summary>
           <Rows rows={folded} a={actions} />
         </details>

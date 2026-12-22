@@ -9,8 +9,8 @@ interface Props {
   featureKey: string;
   label: string;
   mode: NonNullable<RowModel["mode"]>;
-  /** The page is read again after a mode is written. */
-  onChanged: () => void;
+  /** The page is read again after a write; `said` is a result the tab must say, as this row may move. */
+  onChanged: (said?: string) => void;
 }
 
 /**
@@ -44,22 +44,26 @@ export function ModeControl({ tenantId, featureKey, label, mode, onChanged }: Pr
         reason: `Mode set to "${picked}" in Setup: How it works.`,
       });
       setPicked(null);
-      onChanged();
+      onChanged(
+        mode.refused && picked === mode.fallback
+          ? "Turned off. You can turn it on again when it's ready."
+          : undefined,
+      );
     } catch (err) {
       const code = (err as { response?: { data?: { code?: unknown } } } | null)?.response?.data
         ?.code;
       if (code === API_ERROR_CODES.FEATURE_NOT_READY) {
+        // said by the tab: the re-read may fold this row and take an inline message with it
         setPicked(null);
-        onChanged();
+        onChanged(`${label} isn't ready yet, so it can't be turned on. Nothing was saved.`);
+        return;
       }
       setError(
-        code === API_ERROR_CODES.FEATURE_NOT_READY
-          ? `${label} isn't ready yet, so it can't be turned on. Nothing was saved.`
-          : code === API_ERROR_CODES.FULFILMENT_MODE_NEEDS_FLEET
-            ? "This business has no delivery fleet, so Delivery and shipping can't be turned on yet."
-            : code === API_ERROR_CODES.FULFILMENT_CARRIER_IN_TRANSIT
-              ? "A carrier shipment is still in transit. Change the mode once it is delivered."
-              : "Could not apply that change. Try again.",
+        code === API_ERROR_CODES.FULFILMENT_MODE_NEEDS_FLEET
+          ? "This business has no delivery fleet, so Delivery and shipping can't be turned on yet."
+          : code === API_ERROR_CODES.FULFILMENT_CARRIER_IN_TRANSIT
+            ? "A carrier shipment is still in transit. Change the mode once it is delivered."
+            : "Could not apply that change. Try again.",
       );
     } finally {
       setBusy(false);
