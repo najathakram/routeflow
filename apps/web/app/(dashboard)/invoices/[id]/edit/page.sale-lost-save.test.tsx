@@ -32,7 +32,7 @@ const invoice = (extra: Record<string, unknown> = {}) => ({
   payments: [],
   ...extra,
 });
-const mockInvoice = invoice();
+let mockInvoice = invoice();
 const mockFresh = invoice({
   updatedAt: "2026-12-02T00:00:00.000Z",
   items: [{ ...line, qty: 3 }],
@@ -128,6 +128,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockRealPreview = false;
   mockRead = mockFresh;
+  mockInvoice = invoice();
   (apiClient.get as jest.Mock).mockResolvedValue({ data: {} });
 });
 
@@ -161,4 +162,41 @@ it("a preview refused 400 that a fresh read does not explain keeps its toast", a
       "This didn't go through. Check what you entered, then try again.",
     ),
   );
+});
+
+// W-2593: a pending draft does not reread on no answer, so only its bare 400 is the page's to word.
+it.each([
+  ["no answer keeps the app-wide toast", new Error("Network Error"), true],
+  ["a bare 400 is the page's alone", refusal(400, { message: "Bad line." }), false],
+])("a pending draft's Save both: %s", async (_n, failure, appWide) => {
+  mockInvoice = mockRead = invoice({
+    status: "DRAFT",
+    order: { status: "PENDING", orderNumber: "1042" },
+    pendingMirror: true,
+    editAction: "EDIT_ORDER",
+    linesEditableBeforeDelivery: true,
+    orderRevisionNumber: 7,
+    issuedEditOn: false,
+  });
+  mockRealPreview = true;
+  const answer = { route: "in_place", wouldRefuse: null, retryable: false, stock: [] };
+  (apiClient.post as jest.Mock).mockResolvedValue({
+    data: {
+      route: "in_place",
+      stockEffect: [],
+      resyncs: {},
+      creditedBefore: 0,
+      saleEdit: { shippedCuts: [], byAnswer: { KEPT: answer, CAME_BACK: answer } },
+    },
+  });
+  (apiClient.patch as jest.Mock).mockRejectedValue(failure);
+  const user = userEvent.setup();
+  open("3");
+  await user.clear(screen.getByLabelText("Qty"));
+  await user.type(screen.getByLabelText("Qty"), "3");
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await user.click(await screen.findByRole("button", { name: "Save both" }));
+  const said = () => toast.mock.calls.map((c) => `${c[0].title} ${c[0].description ?? ""}`);
+  await waitFor(() => expect(said().join()).toContain("Failed to update invoice"));
+  expect(said()).toHaveLength(appWide ? 2 : 1);
 });
