@@ -436,6 +436,20 @@ describe("summarizeByFamily", () => {
     expect(rows([old, boxed(10, 1, 0)])).toEqual([["Acme Pod", "1 box · 3 pcs", null]]);
   });
 
+  it("a renamed piece word totals in that word, on a draft and once issued", () => {
+    const draft = [boxed(20, 2, 0), boxed(5, 0, 5)];
+    const issued = draft.map((l) => ({ ...l, baseLabel: "Can" }));
+    expect(rows(draft)).toEqual([["Acme Pod", "25 pcs", "2 boxes · 5 pcs"]]);
+    expect(rows(issued)).toEqual([["Acme Pod", "25 cans", "2 boxes · 5 cans"]]);
+    const mixed = [draft[0], issued[1]];
+    expect(rows(mixed)).toEqual([["Acme Pod", "2 boxes · 5 cans", null]]);
+    expect(rows([draft[1], issued[1]])).toEqual([["Acme Pod", "5 cans · 5 pcs", null]]);
+  });
+
+  it("a line with a quantity but an empty split hides the block", () => {
+    expect(rows([single(1), single(2), boxed(7, 0, 0)])).toEqual([]);
+  });
+
   it("groups by id, not name; unknown family or no family of two hides the block", () => {
     const other = { key: "f2", name: "Acme Pod" };
     expect(rows([single(1), single(2), single(3, { fam: other })])).toEqual([
