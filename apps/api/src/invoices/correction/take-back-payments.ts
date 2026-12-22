@@ -3,6 +3,11 @@ import { ReturnStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { DEAD_RETURN_STATUSES } from "../../returns/return-statuses";
+import { CASH_REFUNDED_RETURN_WHERE } from "../../returns/inline-return-refund";
+import {
+  assertNoCashRefundOnOrder,
+  ORDER_HAS_CASH_REFUND_MESSAGE,
+} from "../invoice-cash-refund-guard";
 import {
   isCountedByRunOrTill,
   moveInvoiceExcessToCreditInTx,
@@ -25,17 +30,86 @@ const refuse = (message: string) =>
 const BACK_ON_A_RETURN = [ReturnStatus.RECEIVED, ReturnStatus.REFUNDED, ReturnStatus.PROCESSED];
 
 /**
+ * The returned lines that count as this sale's own on an INLINE return: sold on it, or recorded on it (`Return.orderId`)
+ * and of a product it sells. The second half is needed because a named customer's in-form return is priced from their
+ * newest invoice, which may be another sale's. Another product recorded here (older goods) does not count.
+ * `cancelled`: the sale is already voided, so its lines read CANCELLED and every line counts.
+ */
+async function ofSaleWhere(tx: any, orderId: string, cancelled = false) {
+  const lines: Array<{ productId: string | null }> =
+    (await tx.orderItem.findMany({
+      where: { orderId, ...(cancelled ? {} : { status: { not: "CANCELLED" } }) },
+      select: { productId: true },
+    })) ?? [];
+  const sold = lines.map((l) => l.productId).filter((p): p is string => !!p);
+  return { OR: [{ sourceOrderId: orderId }, { productId: { in: sold }, return: { orderId } }] };
+}
+
+/** The cancel's cash-refund refusal, plus a refund recorded on this order whose goods were priced from another sale. */
+export async function assertNoCashRefundOfSale(tx: any, orderId: string): Promise<void> {
+  await assertNoCashRefundOnOrder(tx, orderId);
+  if (
+    await tx.returnItem.findFirst({
+      where: {
+        AND: [await ofSaleWhere(tx, orderId)],
+        return: { kind: "INLINE", ...CASH_REFUNDED_RETURN_WHERE },
+      },
+      select: { id: true },
+    })
+  )
+    throw new ConflictException({
+      code: API_ERROR_CODES.ORDER_HAS_CASH_REFUND,
+      message: ORDER_HAS_CASH_REFUND_MESSAGE,
+    });
+}
+
+/**
+ * A pending refund or uncredited return recorded on a sale the take-back has since turned into customer credit must not pay
+ * the customer again. Asked by every door that pays such a return out. Nothing taken back (an unpaid sale): no refusal.
+ */
+export async function assertSaleNotTakenBack(
+  tx: any,
+  returnId: string,
+  orderId: string,
+): Promise<void> {
+  const rows: Array<{ id: string }> =
+    (await tx.invoicePayment.findMany({
+      where: { invoice: { orderId, status: "VOID" } },
+      select: { id: true },
+    })) ?? [];
+  if (rows.length === 0) return;
+  const takenBack = await tx.advancePayment.findFirst({
+    where: { sourcePaymentId: { in: rows.map((r) => r.id) } },
+    select: { id: true },
+  });
+  if (!takenBack) return;
+  if (
+    await tx.returnItem.findFirst({
+      where: { returnId, AND: [await ofSaleWhere(tx, orderId, true)] },
+      select: { id: true },
+    })
+  )
+    throw new ConflictException({
+      code: API_ERROR_CODES.RETURN_NOTHING_BILLED,
+      message:
+        "The sale this return was recorded on was voided and its money is already customer credit. Cancel the return.",
+    });
+}
+
+/**
  * A credit memo made with products is an INLINE return whose note names no invoice: found through its items. Voiding the
  * sale under it would count the stock and the credit twice, so BOTH void paths (with or without the take-back) refuse it.
  */
 export async function assertNoReturnCreditMemoInTx(tx: any, orderId: string): Promise<void> {
   if (
-    await tx.return.findFirst({
+    await tx.returnItem.findFirst({
       where: {
-        kind: "INLINE",
-        creditNoteId: { not: null },
-        status: { notIn: DEAD_RETURN_STATUSES },
-        items: { some: { sourceOrderId: orderId } },
+        AND: [await ofSaleWhere(tx, orderId)],
+        return: {
+          kind: "INLINE",
+          creditNoteId: { not: null },
+          status: { notIn: DEAD_RETURN_STATUSES },
+        },
       },
       select: { id: true },
     })
@@ -62,7 +136,7 @@ export async function assertNotAlreadyReturnedInTx(
               return: { orderId: orderId, kind: "STANDARD", status: { in: BACK_ON_A_RETURN } },
             },
             {
-              sourceOrderId: orderId,
+              AND: [await ofSaleWhere(tx, orderId)],
               return: { kind: "INLINE", status: { in: BACK_ON_A_RETURN } },
             },
           ],

@@ -12,6 +12,7 @@ import {
   API_ERROR_CODES,
   isPostDeliveryOrderStatus,
   staffMay,
+  type PaymentMethod,
   type ShippedLineAnswerValue,
   type VoidSaleTakeBackResult,
 } from "@routeflow/types";
@@ -61,7 +62,7 @@ const countedByRunOrTill = (invoice: SaleInvoice, p: Row) =>
   (invoice.routed === true && (p.method === "CASH" || p.method === "CHECK")) ||
   ((invoice.order?.counterSale === true ||
     (invoice.order?.fulfillPath === "PICKUP" && !!p.paymentGroupId)) &&
-    ["CASH", "CREDIT_CARD", "CHECK"].includes(p.method) &&
+    (["CASH", "CREDIT_CARD", "CHECK"] as PaymentMethod[]).includes(p.method as PaymentMethod) &&
     !(p.method === "CHECK" && !!p.checkStatus && p.checkStatus !== "RECORDED"));
 
 export function VoidSaleDialog({

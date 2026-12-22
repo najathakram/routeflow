@@ -108,7 +108,10 @@ const readerOf = (c: Case) =>
     invoicePayment: { findMany: jest.fn().mockResolvedValue([]) },
     buyerPaymentRequest: { findMany: jest.fn().mockResolvedValue([]) },
     creditNote: { count: jest.fn().mockResolvedValue(0) },
-    returnItem: { count: jest.fn().mockResolvedValue(0) },
+    returnItem: {
+      count: jest.fn().mockResolvedValue(0),
+      findFirst: jest.fn().mockResolvedValue(null), // W-2588: a return recorded on the order counts too
+    },
     customer: { findFirst: jest.fn().mockResolvedValue({ isTaxExempt: false }) },
     systemConfig: { findFirst: jest.fn().mockResolvedValue(null) },
     __basis: c.delivered,
