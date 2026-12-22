@@ -68,7 +68,7 @@ export const REFUND_COPY = {
     "Return recorded. This day is closed, so the refund can't be paid out now. Open the return and record the refund on a later date.",
   /** The server refuses the refund and the store credit for a source invoice that was voided or written off. */
   saleVoided:
-    "Return recorded. This sale's invoice was voided or written off, so there's nothing to give back here. Keep this return if the goods came back after that, or open it and choose Undo this return.",
+    "Return recorded. Nothing was paid out, because an invoice for these goods was voided or written off. Keep this return if the goods are back and all from that sale. Otherwise open it, choose Undo this return, and record goods from another sale on that sale's order.",
   /** SA-727b: a saved REFUND-intent return with no refund yet (shown on the receipt; no amount paid). */
   pendingReceipt: "Return — refund pending, nothing paid out",
   /** The receipt after `saleVoided`: no refund is coming, so it never reads as pending. */
