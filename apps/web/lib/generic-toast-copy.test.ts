@@ -302,6 +302,16 @@ describe("genericToastCopy: codes users rely on", () => {
     expect(genericToastCopy(e)).not.toMatch(/[–—]/);
   });
 
+  // W-2574: a line save that could not read the invoice switch is refused before any write.
+  it("INVOICE_SWITCH_UNREADABLE (503) says nothing was saved and to retry, never the server message", () => {
+    const e = err(503, { code: API_ERROR_CODES.INVOICE_SWITCH_UNREADABLE });
+    expect(genericToastCopy(e)).toBe(
+      "Your settings couldn't be loaded. Nothing was saved. Try again in a moment.",
+    );
+    expect(codedToastCopy(e)).toBe(genericToastCopy(e));
+    expect(genericToastCopy(e)).not.toContain(RAW);
+  });
+
   it("ORDER_LINE_CHANGED is mapped through the shared constant", () => {
     expect(genericToastCopy(err(409, { code: API_ERROR_CODES.ORDER_LINE_CHANGED }))).toMatch(
       /changed while it was being billed/,
