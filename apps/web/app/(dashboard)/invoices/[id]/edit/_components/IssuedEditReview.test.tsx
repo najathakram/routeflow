@@ -6,7 +6,7 @@ import { act, renderWithProviders, screen, within } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
 import { CODE_REFUSALS } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./IssuedEditReview";
-import { lineChangesOf } from "./line-changes";
+import { lineChangesOf, lineWords } from "./line-changes";
 
 const preview = (extra: Record<string, unknown> = {}) =>
   ({
@@ -787,17 +787,10 @@ describe("IssuedEditReview wouldRefuse (W-1757)", () => {
 });
 
 describe("IssuedEditReview changed lines (W-2705)", () => {
-  const line = (id: string | undefined, name: string, qty: number, amount: number) => ({
-    id,
-    name,
-    qty: String(qty),
-    price: 10,
-    amount,
-  });
-  const changes = lineChangesOf(
-    [line("a", "Gum", 10, 100), line("b", "Mints", 1, 10), line("c", "Same", 1, 10)],
-    [line("a", "Gum", 8, 80), line("c", "Same", 1, 10), line(undefined, "Cola", 2, 20)],
-  );
+  const line = (id: string, description: string, extra: Record<string, unknown> = {}) =>
+    lineWords({ id, description, qty: 10, unitPrice: 10, ...extra }, 100);
+  const before = [line("a", "Gum"), line("b", "Mints"), line("c", "Same")];
+  const after = [line("a", "Gum mint"), line("c", "Same"), { ...line("e", "Cola"), id: undefined }];
   const open = (route: string) =>
     renderWithProviders(
       <IssuedEditReview
@@ -806,20 +799,24 @@ describe("IssuedEditReview changed lines (W-2705)", () => {
         saving={false}
         onSave={jest.fn()}
         onBack={jest.fn()}
-        lineChanges={changes}
+        lineChanges={lineChangesOf(before, before, after)}
       />,
     );
-  it("names the changed, added and removed lines, and no unchanged one", () => {
+  it("names a rename, added and removed lines, and no unchanged one", () => {
     open("in_place");
-    const rows = within(screen.getByTestId("line-changes")).getAllByRole("listitem");
-    expect(rows.map((r) => r.textContent)).toEqual([
-      "GumQty 10 → 8 · Price $10.00 · Amount $100.00 → $80.00",
-      "Cola (added)Qty 2 · Price $10.00 · Amount $20.00",
-      "Mints (removed)Qty 1 · Price $10.00 · Amount $10.00",
+    const list = screen.getByRole("list", { name: "Lines that change" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((r) => r.textContent),
+    ).toEqual([
+      "Gum → Gum mintQty 10 · Price 10.00 · Amount 100.00",
+      "Cola (added)Qty 10 · Price 10.00 · Amount 100.00",
+      "Mints (removed)Qty 10 · Price 10.00 · Amount 100.00",
     ]);
   });
   it("lists none where the edit can't be saved", () => {
     open("credit_note");
-    expect(screen.queryByTestId("line-changes")).toBeNull();
+    expect(screen.queryByRole("list", { name: "Lines that change" })).toBeNull();
   });
 });

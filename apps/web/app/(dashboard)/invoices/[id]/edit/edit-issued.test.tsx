@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen } from "@/test-utils/render";
+import { renderWithProviders, screen, within } from "@/test-utils/render";
 import { INVOICE_LOCKED_BY_CREDIT } from "@/lib/invoice-edit-refusal-copy";
 import EditInvoicePage from "./page";
 
@@ -94,22 +94,85 @@ describe("IF-2.13 editing an issued invoice", () => {
     expect(screen.getByRole("button", { name: /review changes/i })).toBeInTheDocument();
   });
 
-  it("W-2705: an invoice with no order names the changed line, old and new", async () => {
+  const line = (id: string, description: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    description,
+    qty: 10,
+    unitPrice: 10,
+    subtotal: 100,
+    taxRate: 0,
+    discount: 0,
+    ...extra,
+  });
+  /** Boxes 0, pieces 6, qty 6 at 24.00 per box, no pack size stored: the form reads 144.00, the line stores 12.00. */
+  const lockedLine = line("li-9", "Cola", {
+    qty: 6,
+    boxes: 0,
+    pieces: 6,
+    unitPrice: 24,
+    subtotal: 12,
+  });
+  const edit = async (items: unknown[], change: () => Promise<void>, extra = {}) => {
+    mockInvoice = invoice({ items, ...extra });
     previewMutate.mockImplementation((_dto, o) => o.onSuccess(preview()));
     renderWithProviders(<EditInvoicePage />);
+    await change();
+    await userEvent.setup().click(screen.getByRole("button", { name: /review changes/i }));
+    expect(screen.getByTestId("issued-edit-review")).toBeInTheDocument();
+  };
+  const retype = async (field: HTMLElement, value: string) => {
     const user = userEvent.setup();
-    const price = screen.getAllByLabelText("Unit price")[0];
-    await user.clear(price);
-    await user.type(price, "8");
-    await user.click(screen.getByRole("button", { name: /review changes/i }));
-    expect(screen.getByTestId("line-changes")).toHaveTextContent(
-      "GumQty 10 · Price $10.00 → $8.00 · Amount $100.00 → $80.00",
-    );
+    await user.clear(field);
+    await user.type(field, value);
+  };
+  const rows = () =>
+    within(screen.getByRole("list", { name: "Lines that change" }))
+      .getAllByRole("listitem")
+      .map((r) => r.textContent);
+
+  it("W-2705: an invoice with no order names the changed line, old and new", async () => {
+    await edit([line("li-1", "Gum")], () => retype(screen.getByLabelText("Unit price"), "8"));
+    expect(rows()).toEqual(["GumQty 10 · Price 10.00 → 8.00 · Amount 100.00 → 80.00"]);
   });
 
-  it("W-2705: an order's invoice and an untouched line list nothing", async () => {
-    await review();
-    expect(screen.queryByTestId("line-changes")).toBeNull();
+  it("W-2705: a boxed line reads boxes and pieces at the box price", async () => {
+    const boxed = line("li-1", "Gum", {
+      qty: 24,
+      boxes: 2,
+      pieces: 0,
+      unitsPerBox: 12,
+      unitPrice: 120,
+      subtotal: 240,
+    });
+    await edit([boxed], () => retype(screen.getByLabelText("Pieces"), "6"));
+    expect(rows()).toEqual([
+      "GumQty 2 boxes → 2 boxes + 6 pcs · Price 120.00 per box · Amount 240.00 → 300.00",
+    ]);
+  });
+
+  it("W-2705: entering a locked line's pack size alone is no change", async () => {
+    // pasted, not typed: the field lifts a lone "1" to its minimum of 2 and closes
+    await edit([lockedLine], async () => {
+      const user = userEvent.setup();
+      await user.click(screen.getByPlaceholderText("Pcs / box"));
+      await user.paste("12");
+    });
+    expect(screen.getByTestId("issued-edit-review").textContent).not.toMatch(/144/);
+    expect(screen.queryByRole("list", { name: "Lines that change" })).toBeNull();
+  });
+
+  it("W-2705: an untouched locked line isn't listed beside a changed one", async () => {
+    await edit([lockedLine, line("li-1", "Gum")], () =>
+      retype(screen.getByLabelText("Unit price"), "8"),
+    );
+    expect(rows()).toEqual([expect.stringMatching(/^Gum/)]);
+  });
+
+  it("W-2705: an order's invoice lists nothing, even with a changed line", async () => {
+    await edit([line("li-1", "Gum")], () => retype(screen.getByLabelText("Unit price"), "8"), {
+      orderId: "o1",
+    });
+    expect(screen.queryByRole("list", { name: "Lines that change" })).toBeNull();
   });
 
   it("W-1722 landing: an invoice locked by credit says the credit reason, not 'Only draft invoices'", () => {

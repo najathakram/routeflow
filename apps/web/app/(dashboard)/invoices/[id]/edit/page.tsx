@@ -25,7 +25,7 @@ import type { MemoHold } from "./_components/CreditMemoForDifference";
 import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { LastLineNotice } from "./_components/LastLineNotice";
 import { useStartCarry } from "./_components/useStartCarry";
-import { lineChangesOf } from "./_components/line-changes";
+import { lineChangesOf, lineWords } from "./_components/line-changes";
 import {
   EditPriceAids,
   EditStockNote,
@@ -454,14 +454,11 @@ function lineTotal(it: LineItemState): number {
   return computeInvoiceLineTotal(toTotalsLine(it));
 }
 
-/** W-2705: one line as the review names it. */
-const lineFigures = (it: LineItemState) => ({
-  id: it.id,
-  name: it.description,
-  qty: it.unitsPerBox ? `${it.qty} pieces` : String(it.qty),
-  price: Number(it.unitPrice),
-  amount: lineTotal(it),
-});
+/** W-2705: a form line in words; a locked line keeps its stored split. */
+const formWords = (it: LineItemState) => {
+  const split = it.locked ? { boxes: it.storedBoxes, pieces: it.storedPieces } : lineSplit(it);
+  return lineWords({ ...it, ...split }, lineTotal(it));
+};
 
 function createEmptyItem(): LineItemState {
   return {
@@ -1344,8 +1341,9 @@ export default function EditInvoicePage() {
           invoice.orderId
             ? undefined
             : lineChangesOf(
-                hydrateForm(invoice, false).lines.map(lineFigures),
-                items.map(lineFigures),
+                (invoice.items ?? []).map((it) => lineWords(it, it.subtotal)),
+                hydrateForm(invoice, false).lines.map(formWords),
+                items.map(formWords),
               )
         }
         initialReason={reviewReason.current}
