@@ -55,7 +55,7 @@
 - `apps/api/src/inventory/po-send-lock.ts`: `PO_BUSY_MESSAGE`, `withPoSendLock(tenantId, poId, action, fn)`
 - `apps/api/src/inventory/po-use-since-receipt.ts`: `interface LiveReceipt`, `productsUsedSinceReceipt(tx, receipts)`, `qtyUsedSinceReceipt(tx, receipts)`, `poGoodsUsedConflict(poNumber, lotIds, productIds)`
 - `apps/api/src/inventory/product-count.ts`: `interface CountPart`, `interface CountedPart`, `type CountProduct`, `MAX_PIECES`, `piecesOf(product, ladder, parts)`, `describeParts(parts, pieces)`, `lockedLadderOf(tx, tenantId, productId)`
-- `apps/api/src/inventory/purchase-order-pdf-model.ts`: `interface PoPdfSource`, `interface PoPdfRow`, `interface PoPdfModel`, `buildPurchaseOrderPdfModel(po)`
+- `apps/api/src/inventory/purchase-order-pdf-model.ts`: `interface PoPdfSource`, `interface PoPdfRow`, `interface PoPdfModel`, `num(v)`, `clean(s)`, `buildPurchaseOrderPdfModel(po)`
 - `apps/api/src/inventory/purchase-order-pdf-template.tsx`: `PurchaseOrderPdfTemplate({…})`
 - `apps/api/src/inventory/purchase-order-pdf.service.ts`: `PurchaseOrderPdfService{loadTenant(), render(po, tenant, now), generate(id)}`
 - `apps/api/src/inventory/purchase-order-send-email.ts`: `interface PoSendEmailDeps`, `interface PurchaseOrderEmail`, `buildPurchaseOrderEmail(po, businessName)`, `{withPoSendLock}`, `sendPurchaseOrderEmail(deps, id, to?)`, `PurchaseOrderSendEmailService{send(id, to?)}`

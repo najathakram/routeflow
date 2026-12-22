@@ -50,6 +50,7 @@ import { fmt } from "@/lib/formatting";
 import type { PriceType } from "@routeflow/types";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { defaultExpiryDate, defaultIssueDate } from "./estimate-date-defaults";
+import { newClientId } from "@/lib/new-client-id";
 
 // ─── Estimate Line Item ───────────────────────────────────────────────────────
 
@@ -330,7 +331,7 @@ export function CreateEstimateModal({
     setLineItems((prev) => [
       ...prev,
       {
-        tempId: product.id + "-" + Date.now(),
+        tempId: `${product.id}-${newClientId()}`,
         productId: product.id,
         productName: displayProductName(product),
         unit: product.unit ?? "each",

@@ -29,6 +29,24 @@ export const ESTIMATE_MOVES: Readonly<Record<EstimateAction, readonly EstimateSt
   convert: ["ACCEPTED"],
 };
 
+/**
+ * W-2474: the statuses an estimate may be EMAILED from (the send with `email: true`). Narrower than
+ * `ESTIMATE_MOVES.send`, which still lists ACCEPTED for the mark-only path: an accepted quote is never moved back to
+ * SENT by an email. The api mirrors this list (estimates/estimate-moves.ts), pinned by estimate-moves.parity.spec.ts.
+ */
+export const ESTIMATE_EMAIL_FROM = ["DRAFT", "SENT"] as const satisfies readonly EstimateStatus[];
+
+/**
+ * W-2474: the body of `POST /estimates/:id/send` that emails the estimate. No body is the mark-only send.
+ * `expectedUpdatedAt` is the estimate's `updatedAt` as the page read it; `to` is honoured only when it is the address
+ * on file, or the sender holds FINANCE.
+ */
+export interface SendEstimateRequest {
+  email: true;
+  to?: string;
+  expectedUpdatedAt: string;
+}
+
 /** Absorbing: no action starts from these. CONVERTED has an invoice; VOID is the business closing the quote. */
 export const TERMINAL_ESTIMATE_STATUSES = [
   "CONVERTED",

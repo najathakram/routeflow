@@ -74,6 +74,18 @@ export const PROMOTIONS_OFF_COPY =
 const PO_BUSY_SENTENCE =
   "Someone else is updating this purchase order. Nothing was saved. Try again in a moment.";
 const PO_BUSY_ONLY: Record<string, string> = { [PO_BUSY_SENTENCE]: PO_BUSY_SENTENCE };
+/** W-2474: the API's two re-price sentences (estimate-send-email.ts), by state; kept in step by hand, tested on both sides. */
+const REPRICE_LEAD = "This estimate was priced before estimates carried tax. ";
+const ESTIMATE_REPRICE_DRAFT_COPY = REPRICE_LEAD + "Open Edit and save it to re-price.";
+const ESTIMATE_REPRICE_SENT_COPY =
+  REPRICE_LEAD +
+  "Turn it back to a draft, then save it. This makes a new revision at today's prices.";
+const ESTIMATE_REPRICE_FALLBACK_COPY =
+  REPRICE_LEAD + "Open Edit and save it to re-price; a sent estimate goes back to a draft first.";
+const ESTIMATE_REPRICE_ONLY: Record<string, string> = {
+  [ESTIMATE_REPRICE_DRAFT_COPY]: ESTIMATE_REPRICE_DRAFT_COPY,
+  [ESTIMATE_REPRICE_SENT_COPY]: ESTIMATE_REPRICE_SENT_COPY,
+};
 
 /** Daily-work refusals, by `body.code`. The sentences name the cause and the next step. */
 const CODE_COPY: Record<string, string> = {
@@ -196,6 +208,22 @@ const CODE_COPY: Record<string, string> = {
   // B1549: a PO send, cancel or edit met an email going out; nothing changed, and the supplier is never emailed twice.
   [API_ERROR_CODES.PO_SEND_IN_PROGRESS]:
     "This purchase order is being emailed to the supplier right now. Wait a moment, then try again.",
+  // W-2474: emailing an estimate. Fixed sentences; the dialog words ESTIMATE_ALREADY_SENT itself.
+  [API_ERROR_CODES.ESTIMATE_ALREADY_SENT]:
+    "This estimate was already sent, so nothing new was emailed. Refresh the page to see it.",
+  [API_ERROR_CODES.ESTIMATE_SEND_IN_PROGRESS]:
+    "This estimate is already being sent. Wait a moment, then check its status.",
+  [API_ERROR_CODES.ESTIMATE_CHANGED]:
+    "This estimate changed since you opened it, and nothing was emailed. Reload the page, then try again.",
+  [API_ERROR_CODES.ESTIMATE_CHANGED_WHILE_EMAILING]:
+    "This estimate changed while it was being emailed, so the customer has the earlier version. Send it again.",
+  [API_ERROR_CODES.ESTIMATE_CLOSED_WHILE_EMAILING]:
+    "This estimate was closed while the email was going out, and the customer received it. Refresh the page to see its status.",
+  [API_ERROR_CODES.ESTIMATE_NEEDS_REPRICE]: ESTIMATE_REPRICE_FALLBACK_COPY,
+  [API_ERROR_CODES.ESTIMATE_NOT_EMAILABLE]:
+    "Only draft or sent estimates can be emailed, and this one is in another state. Refresh the page to see its status.",
+  [API_ERROR_CODES.ESTIMATE_EMAIL_DATE_INVALID]:
+    "This estimate's last-saved time was missing, so nothing was emailed. Reload the page, then try again.",
   [API_ERROR_CODES.STOCK_COUNT_COMMITTING]: "This count is being saved. Try again in a moment.",
   [API_ERROR_CODES.STOCK_COUNT_SEEDING]: STOCK_COUNT_SEEDING_COPY,
   // SA-767 r-note 5 SA-3: the count screens name the other count themselves; this is the fallback.
@@ -741,6 +769,10 @@ export function codedToastCopy(err: unknown): string | null {
   if (code === API_ERROR_CODES.LOCK_UNAVAILABLE) {
     const busy = sentenceForMessage(data, PO_BUSY_ONLY);
     if (busy) return busy;
+  }
+  if (code === API_ERROR_CODES.ESTIMATE_NEEDS_REPRICE) {
+    const step = sentenceForMessage(data, ESTIMATE_REPRICE_ONLY);
+    if (step) return step;
   }
   if (Object.prototype.hasOwnProperty.call(CODE_COPY, code)) return CODE_COPY[code];
   return sentenceForMessage(data);

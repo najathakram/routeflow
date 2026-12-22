@@ -108,6 +108,7 @@
 - `apps/web/app/(dashboard)/drivers/page.tsx`: `DriversPage()`
 - `apps/web/app/(dashboard)/error.tsx`: `DashboardError({…})`
 - `apps/web/app/(dashboard)/estimates/EstimateFormModal.tsx`: `CreateEstimateModal({…})`
+- `apps/web/app/(dashboard)/estimates/[id]/_components/SendEstimateDialog.tsx`: `SendEstimateDialog({…})`
 - `apps/web/app/(dashboard)/estimates/[id]/page.tsx`: `EstimateDetailPage()`
 - `apps/web/app/(dashboard)/estimates/estimate-date-defaults.ts`: `defaultIssueDate()`, `defaultExpiryDate(fromIssueDate)`
 - `apps/web/app/(dashboard)/estimates/page.tsx`: `EstimatesPage()`
@@ -152,6 +153,7 @@
 - `apps/web/app/(dashboard)/inventory/_components/SendPurchaseOrderDialog.tsx`: `interface SendablePurchaseOrder`, `SendPurchaseOrderDialog({…})`
 - `apps/web/app/(dashboard)/inventory/_components/StockFilterChips.tsx`: `StockFilterChips({…})`
 - `apps/web/app/(dashboard)/inventory/_components/StockTable.tsx`: `interface StockItem`, `interface VariantInfo`, `StockTable({…})`
+- `apps/web/app/(dashboard)/inventory/_components/forecast-po-prefill.ts`: `interface ForecastRowForPO`, `forecastRowToPOPrefill(row, product)`
 - `apps/web/app/(dashboard)/inventory/_components/inventory-tabs.ts`: `type InventoryTab`, `PURCHASE_ORDERS_HREF`, `INVENTORY_TABS`, `resolveInventoryTab(params)`, `inventoryTabHref(value)`
 - `apps/web/app/(dashboard)/inventory/_components/modal-panel.ts`: `MODAL_PANEL`, `MODAL_FORM`, `MODAL_BODY`, `MODAL_FOOTER`
 - `apps/web/app/(dashboard)/inventory/_components/po-scan-lines.ts`: `interface CatalogMeta`, `catalogMetaById(rows)`, `interface POProductRow`, `rowsCarryCatalogMeta(rows)`, `rowMetaById(rows)`, `interface POSelectProduct`, `poSelectOptions(products, meta)`, `addEntryUnit(lines, product, unitsPerBox, level?, makeLine)`, `poScanCue(r)`
@@ -374,6 +376,11 @@
 - `apps/web/app/(dashboard)/orders/_components/merge-return-change.ts`: `mergeReturnChange(box, merged)`
 - `apps/web/app/(dashboard)/orders/_components/order-again.ts`: `ORDER_AGAIN_COPY`, `unavailableMessage(n)`, `unclearMessage(n)`, `repackMessage(n)`, `interface OrderedQty`, `UNCLEAR_QTY`, `orderedQtyFields(line, product)`, `interface OrderedAdd`, `mergeOrderedIntoLine(line, ordered)`, `interface OrderAgainItem`, `interface OrderAgainPlan`, `planOrderAgain(order, products)`, `orderAgainSummary(order, products)`
 - `apps/web/app/(dashboard)/orders/_components/order-created-toast.ts`: `interface AddedLine`, `addedLineQty(li)`, `interface OrderCreatedToastInput`, `ACTION_TOAST_MS`, `orderCreatedToast({…})`, `showOrderCreatedToast(api, input)`, `dismissOrderCreatedToast(api)`
+- `apps/web/app/(dashboard)/orders/_components/paste-list/PasteListButton.tsx`: `PasteListButton({…})`
+- `apps/web/app/(dashboard)/orders/_components/paste-list/PasteListDialog.tsx`: `PasteListDialog({…})`
+- `apps/web/app/(dashboard)/orders/_components/paste-list/paste-list-copy.ts`: `PASTE_LIST_COPY`
+- `apps/web/app/(dashboard)/orders/_components/paste-list/resolve-row-unit.ts`: `interface RowUnitInput`, `type RowUnitResult`, `ladderNeed(i)`, `resolveRowUnit(i)`
+- `apps/web/app/(dashboard)/orders/_components/paste-list/use-paste-list.ts`: `type PasteAddLine`, `interface PasteRowView`, `usePasteList({…})`
 - `apps/web/app/(dashboard)/orders/_components/scan/PriceEditor.tsx`: `interface PriceEditorProps`, `PriceEditor({…})`
 - `apps/web/app/(dashboard)/orders/_components/scan/ScanOrderScreen.tsx`: `interface ScanOrderScreenProps`, `ScanOrderScreen({…})`
 - `apps/web/app/(dashboard)/orders/_components/scan/ScanViewfinder.tsx`: `ScanViewfinder({…})`
@@ -389,7 +396,7 @@
 - `apps/web/app/(dashboard)/orders/_components/use-merge-return-change.ts`: `useMergeReturnChange(targetId, returnsRef, customerId)`
 - `apps/web/app/(dashboard)/orders/_components/use-order-draft-autosave.ts`: `interface OrderDraftIdentity`, `interface UseOrderDraftAutosaveArgs`, `SUBMIT_FLUSH_BUDGET_MS`, `parseDraftChanged(err)`, `draftMetaOf(payload)`, `useOrderDraftAutosave(args)`
 - `apps/web/app/(dashboard)/orders/_components/use-order-inline-return-save.ts`: `isGuardHandledRefusal(err)`, `interface OrderInlineReturnSave`, `RETURN_SAVE_BLOCKED`, `useOrderInlineReturnSave(returnsRef, onBlocked?)`
-- `apps/web/app/(dashboard)/orders/_components/use-order-suggestion-actions.ts`: `type SuggestionAddLine`, `orderedUnitOption(options, label)`, `useOrderSuggestionActions({…})`
+- `apps/web/app/(dashboard)/orders/_components/use-order-suggestion-actions.ts`: `type SuggestionAddLine`, `suggestionLadderProduct(p)`, `orderedUnitOption(options, label)`, `useOrderSuggestionActions({…})`
 - `apps/web/app/(dashboard)/orders/_components/use-unsent-order-resume.ts`: `useUnsentOrderResume(opts)`
 - `apps/web/app/(dashboard)/orders/_components/useCounterBuyerChoice.ts`: `useCounterBuyerChoice()`, `type CounterBuyerChoice`
 - `apps/web/app/(dashboard)/orders/_components/useCounterInlineReturn.tsx`: `netOfReturn(saleTotal, credit)`, `useCounterInlineReturn(saleTotal, named, onBlocked)`, `CounterReturnsMount({…})`
@@ -533,6 +540,7 @@
 - `apps/web/app/(dashboard)/routes/[id]/stop-completion-line.ts`: `stopCompletionLine(stop)`
 - `apps/web/app/(dashboard)/routes/_components/AiRouteNotice.tsx`: `AiRouteNotice({…})`
 - `apps/web/app/(dashboard)/routes/_components/EditRunModal.tsx`: `interface EditableRun`, `EditRunModal({…})`
+- `apps/web/app/(dashboard)/routes/_components/RunVehicleBadge.tsx`: `RunVehicleBadge({…})`
 - `apps/web/app/(dashboard)/routes/_components/edit-run-modal.logic.ts`: `readCalendarInput(scheduledDate)`, `buildRunPatchBody(args)`
 - `apps/web/app/(dashboard)/routes/_components/late-stops.ts`: `interface LateStop`, `lateStopsFromAnalysis(result)`, `type WindowCheckState`
 - `apps/web/app/(dashboard)/routes/create/CreateRouteLeftPanel.tsx`: `CreateRouteLeftPanel({…})`

@@ -9,7 +9,7 @@
 # a line that does not end in CLEAN (NEEDS-READ), or an edge pointing the wrong way adds nothing.
 # v counts DISTINCT READERS (the name after the R-id) among PASSes; two R-ids from one reader count once (#4962, 12-05).
 # Verdicts keep "newest per R-id": a newer FAIL (at any valid head) beats an older PASS. With no DELTA-CHECK comments the
-# output is byte-identical to gate.jq.
+# output is byte-identical to gate.jq, except that red= counts only the latest run per check name.
 # Limit: a DELTA-CHECK comment cannot be authenticated (every comment comes from the same account). The chain proves the
 # script was run and said CLEAN; it is not a signature.
 # Portable to jq 1.7 and gojq: no `?.field` postfix.
@@ -29,6 +29,6 @@ def gate:
                    | unique | map(select(. as $o | any($s[]; . == $o) | not)) ) )
     ) as $valid
   | ($valid | map(.[0:10]) | join("|")) as $alt
-  | "#\($x.number) \($h[0:10]) open=\([$x.statusCheckRollup[]|select((.status // "")=="IN_PROGRESS" or (.status // "")=="QUEUED" or (.state // "")=="PENDING")|(.name // .context)]|join(",")) red=\([$x.statusCheckRollup[]|(.conclusion // .state // "")|select(.=="FAILURE" or .=="ERROR" or .=="CANCELLED" or .=="TIMED_OUT")|.]|length) v=\([$x.comments[]|select(.body|test("^VERDICT R-[0-9]+ .* at ("+$alt+")"))|{r:(.body|capture("^VERDICT (?<r>R-[0-9]+)").r),t:.createdAt,p:(.body|split("\n")[0]|test("· PASS")),w:((.body|split("\n")[0]|(capture("^VERDICT R-[0-9]+ · (?<w>[^·]+?) ·")? | .w)) // (.body|capture("^VERDICT (?<r>R-[0-9]+)").r))}]|group_by(.r)|map(max_by(.t))|map(select(.p))|map(.w)|unique|length) beta=\([$x.comments[]|select(.body|test("^BETA · #[0-9]+ at ("+$alt+").* · PASS"))]|length)"
+  | "#\($x.number) \($h[0:10]) open=\([$x.statusCheckRollup[]|select((.status // "")=="IN_PROGRESS" or (.status // "")=="QUEUED" or (.state // "")=="PENDING")|(.name // .context)]|join(",")) red=\([$x.statusCheckRollup|group_by(.name // .context)[]|max_by(.startedAt // .createdAt // "")|(.conclusion // .state // "")|select(.=="FAILURE" or .=="ERROR" or .=="CANCELLED" or .=="TIMED_OUT")|.]|length) v=\([$x.comments[]|select(.body|test("^VERDICT R-[0-9]+ .* at ("+$alt+")"))|{r:(.body|capture("^VERDICT (?<r>R-[0-9]+)").r),t:.createdAt,p:(.body|split("\n")[0]|test("· PASS")),w:((.body|split("\n")[0]|(capture("^VERDICT R-[0-9]+ · (?<w>[^·]+?) ·")? | .w)) // (.body|capture("^VERDICT (?<r>R-[0-9]+)").r))}]|group_by(.r)|map(max_by(.t))|map(select(.p))|map(.w)|unique|length) beta=\([$x.comments[]|select(.body|test("^BETA · #[0-9]+ at ("+$alt+").* · PASS"))]|length)"
     + (if ($valid | length) > 1 then " dc=\(($valid | length) - 1)" else "" end);
 gate
