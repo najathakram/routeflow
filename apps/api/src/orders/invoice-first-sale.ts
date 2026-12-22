@@ -44,7 +44,7 @@ export interface FinalizeAck {
 const FAMILY = "invoice-first-sale";
 
 /** `run` under the (tenant, key) lock; no key, no lock (nothing can replay). A busy or unavailable lock is a retryable 409 / 503. */
-async function underKey<T>(
+export async function underKey<T>(
   tenantId: string | null,
   key: string | undefined,
   run: () => Promise<T>,
