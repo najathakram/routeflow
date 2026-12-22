@@ -149,7 +149,7 @@ describe("ChangeCustomerDialog", () => {
         onClose={jest.fn()}
         invoice={
           {
-            ...invoice,
+            ...(invoice as object),
             status,
             payments: [{ id: "p1", amount: 5, method, status: "PAID" }],
           } as any
