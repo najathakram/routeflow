@@ -806,13 +806,19 @@ export class InlineReturnsQuoteService {
         want: number,
         overDelivery = false,
         orders: readonly string[] = gapOrders,
+        handedOverOnly = false,
       ): Promise<number> => {
         let left = want;
         for (const orderId of orders) {
           if (!(left > 1e-6)) break;
-          const t = takeNeverBilledPieces(await gapOf(orderId), item.productId, left, overDelivery);
+          const gap = await gapOf(orderId);
+          const t = takeNeverBilledPieces(gap, item.productId, left, overDelivery, handedOverOnly);
           if (t > 0) {
-            neverBilledTaken.push({ sourceOrderId: orderId, pieces: t, overDelivery });
+            const had = neverBilledTaken.find(
+              (n) => n.sourceOrderId === orderId && n.overDelivery === overDelivery,
+            );
+            if (had) had.pieces += t;
+            else neverBilledTaken.push({ sourceOrderId: orderId, pieces: t, overDelivery });
             left -= t;
           }
         }
@@ -830,6 +836,8 @@ export class InlineReturnsQuoteService {
       } else {
         allocated = [];
         let want = requestedPieces;
+        // the opened order's own group: pieces that never reached the customer do not come first
+        const opened = staffGroups.length > 1 ? staffGroups[0] : null;
         for (const orders of staffGroups) {
           const extra = await takeGap(want, true, orders);
           const part = allocateReturnedPieces(
@@ -840,8 +848,11 @@ export class InlineReturnsQuoteService {
           );
           allocated.push(...part.filter((c) => c.line));
           const over = part.find((c) => !c.line)?.pieces ?? 0;
-          want = over ? Math.round((over - (await takeGap(over, false, orders))) * 1000) / 1000 : 0;
+          const rest = over ? await takeGap(over, false, orders, orders === opened) : 0;
+          want = Math.round((over - rest) * 1000) / 1000;
         }
+        // then whatever is still never billed, on any matched sale
+        want = Math.round((want - (await takeGap(want))) * 1000) / 1000;
         // past every sale: the one chunk with no line
         if (want > 1e-6) allocated.push({ line: null, pieces: want });
       }

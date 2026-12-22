@@ -470,6 +470,36 @@ describeDb("SA-740 walk-in source sale + capture locks, real Postgres", () => {
     ]);
   }, 60_000);
 
+  it("W-2663 9. pieces the driver counted as not handed over never come before another sale", async () => {
+    const s = await named("prefer-short");
+    const orderItemId = await wentOut(s.orderB, 8);
+    await prisma.orderItem.update({ where: { id: orderItemId }, data: { qty: 12 } });
+    await prisma.deliveryMutation.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.orderB,
+        orderItemId,
+        productId: s.productId,
+        type: "DELIVERED",
+        quantityDelivered: 8,
+      },
+    });
+    const bill = { invoice: { orderId: s.orderB } };
+    await prisma.invoiceItem.updateMany({ where: bill, data: { qty: 8, subtotal: 64 } });
+    await prisma.invoice.updateMany({
+      where: { orderId: s.orderB },
+      data: { subtotal: 64, total: 64 },
+    });
+    await prisma.invoicePayment.updateMany({ where: bill, data: { amount: 64 } });
+    const r = await capture(s, 10, { orderId: s.orderB, preferOrderId: s.orderB });
+    expect(await taken(r.id)).toEqual(
+      [
+        [s.orderA, 2, 20],
+        [s.orderB, 8, 64],
+      ].sort(([a], [b]) => String(a).localeCompare(String(b))),
+    );
+  }, 60_000);
+
   it("W-2663 6. that sale unpaid, a newer one paid: judged on the sale now tied (no cash)", async () => {
     const s = await named("prefer-unpaid", { paidB: false });
     const err = await fail(capture(s, 2, { orderId: s.orderB, preferOrderId: s.orderB }));
