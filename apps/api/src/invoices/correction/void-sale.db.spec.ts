@@ -445,11 +445,11 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     expect(await onHand(s.pA.id)).toBe(100);
   }, 90_000);
 
-  it("FIX3 an old DELIVERED sale with no recorded quantity: 409 ORDER_DELIVERY_QUANTITIES_MISSING, nothing written", async () => {
+  it("FIX3 an old DELIVERED sale with no recorded quantity is asked per line: 409 INVOICE_VOID_SALE_ANSWER_MISSING, nothing written", async () => {
     const s = await seed({ legacy: true });
     expect(await refusal(run(s, {}))).toEqual({
       status: 409,
-      code: "ORDER_DELIVERY_QUANTITIES_MISSING",
+      code: "INVOICE_VOID_SALE_ANSWER_MISSING",
     });
     expect(await stateOf(s)).toEqual({ invoice: "SENT", order: "DELIVERED" });
     expect(await onHand(s.pA.id)).toBe(90);

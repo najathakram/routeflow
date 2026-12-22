@@ -261,7 +261,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   /** W-2598: an old line with no delivered count is judged and settled at the billed quantity (the one rule's own file). */
   const countsOf = (db: any, held: DeliveredModeInput["held"], status: string) =>
     heldWithCounts(db, { id: i.order.id, status }, held, () => invoiceLedOf(undefined));
-  let untouchedOld: Array<{ id: string; deliveredQty?: unknown }> = []; // from the invoice, not named by this save
+  let untouchedOld: Array<{ id: string; deliveredQty?: unknown }> = []; // from the invoice; this save changes no quantity of it
   let returnsLockTaken = false;
   const changedDuringEdit = () =>
     new ConflictException({
@@ -470,7 +470,13 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       const counted = await countsOf(tx, held, lockedStatus);
       held.forEach((l, n) => Object.assign(l, { deliveredQty: counted[n].deliveredQty })); // the caller's rows: every later reader agrees
       untouchedOld = counted.filter(
-        (l) => l.countFromInvoice && !named.some((e) => (e.id ?? e.orderItemId) === l.id),
+        (l) =>
+          l.countFromInvoice &&
+          !named.some(
+            (e) =>
+              (e.id ?? e.orderItemId) === l.id &&
+              entryTouchesLine({ ...e, unitPrice: undefined }, l),
+          ),
       );
       const modes = await modesOn(tx, held, lockedStatus);
       lockedModes = modes;

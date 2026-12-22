@@ -393,10 +393,13 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
     });
   }, 90_000);
 
-  it("a price change asks nothing and moves nothing", async () => {
+  it("a price change asks nothing, moves nothing and writes no count; a later cut is still asked", async () => {
     const s = await seed([TEN]);
     await save(s, { 0: { unitPrice: 6 } });
-    expect(await state(s)).toMatchObject({ rows: [], shelf: [90], total: "60.00" });
+    expect(await state(s)).toEqual({ rows: [], shelf: [90], counts: [0], total: "60.00" });
+    expect((await preview(s, { 0: { qty: 8 } })).shippedCuts).toMatchObject([
+      { delivered: 10, countFromInvoice: true },
+    ]);
   }, 90_000);
 
   it("a mixed sale in one save: counted came back, uncounted kept, uncounted came back, uncounted untouched", async () => {
@@ -598,6 +601,85 @@ describeDb("W-2598: an old sale with no delivered count, real Postgres", () => {
       code: "INVOICE_VOID_SALE_NOT_A_SALE",
     });
     expect(await state(s)).toEqual({ rows: [], shelf: [90], counts: [0], total: "50.00" });
+  }, 90_000);
+
+  it("a partly delivered old order: a real cut save", async () => {
+    const s = await seed([TEN], { status: "PARTIALLY_DELIVERED" });
+    await save(s, { 0: { qty: 8 } });
+    expect(await state(s)).toEqual({ rows: [2], shelf: [92], counts: [0], total: "40.00" });
+  }, 90_000);
+
+  // --- goods that left the shelf with no stock row under this order's reference --------------------------------------------
+
+  it("a sale made before orders wrote stock rows (B562 PR-2, 2026-09-27): the shelf went down, so a came-back cut returns 2", async () => {
+    const s = await seed([{ ...TEN, taken: 0 }]);
+    await h.prisma.product.update({
+      where: { id: s.products[0] },
+      data: { currentStock: { decrement: 10 } },
+    });
+    await save(s, { 0: { qty: 8 } }, { 0: "CAME_BACK" });
+    expect(await state(s)).toMatchObject({ rows: [2], shelf: [92] });
+  }, 90_000);
+
+  it("a sale merged from two orders by the real merge: a take-off that came back returns all 14", async () => {
+    const s = await seed([TEN]);
+    const { customerId } = s.order;
+    for (const qty of [10, 4]) {
+      const o = await h.prisma.order.create({
+        data: {
+          customerId,
+          status: "PENDING",
+          tenantId: s.tenantId,
+          subtotal: qty * 5,
+          total: qty * 5,
+        },
+      });
+      await h.prisma.orderItem.create({
+        data: {
+          tenantId: s.tenantId,
+          orderId: o.id,
+          productId: s.products[0],
+          qty,
+          unitPrice: 5,
+          subtotal: qty * 5,
+        },
+      });
+      await h.bookSale(s.tenantId, o.id, [{ productId: s.products[0], qty }]);
+    }
+    await as(s, () => h.orders.mergeAllPendingForCustomer(customerId, {}));
+    const order = await h.prisma.order.findFirstOrThrow({
+      where: { customerId, status: "PENDING" },
+      include: { lineItems: true },
+    });
+    expect(order.lineItems.map((l) => Number(l.qty))).toEqual([14]);
+    await h.prisma.order.update({ where: { id: order.id }, data: { status: "DELIVERED" } });
+    const invoice = await h.prisma.invoice.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId,
+        orderId: order.id,
+        invoiceNumber: `INV-W2598-${RUN}-M`,
+        status: "SENT",
+        subtotal: 70,
+        total: 70,
+        items: {
+          create: [
+            {
+              tenantId: s.tenantId,
+              orderItemId: order.lineItems[0].id,
+              productId: s.products[0],
+              description: "P0",
+              qty: 14,
+              unitPrice: 5,
+              subtotal: 70,
+            },
+          ],
+        } as any,
+      },
+    });
+    const merged = { ...s, order, invoice, ids: [order.lineItems[0].id], baseline: s.baseline + 2 };
+    await voidIt(merged, { 0: "CAME_BACK" });
+    expect(await state(merged)).toMatchObject({ rows: [14], shelf: [90] });
   }, 90_000);
 
   it("a line the customer refused at delivery (a count of 0 on record) is not counted from the invoice", async () => {
