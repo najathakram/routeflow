@@ -38,7 +38,7 @@ import { isSaleEdit, type InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
 import { isShippedLine } from "./invoice-line-to-order-edit";
 import { liveInvoicesOfSale, saleHasSiblings, type SaleInvoiceLink } from "./sale-invoice-links";
-import { takeBackPaymentsInTx } from "./take-back-payments";
+import { assertNoReturnCreditMemoInTx, takeBackPaymentsInTx } from "./take-back-payments";
 
 /**
  * IF-1S.5 PR 5a (decision 2026-12-01, "PR 5 - void sale"): cancel an invoice-led sale's order and void its one live
@@ -181,7 +181,8 @@ export async function voidSaleAccepts(
   inv: { id: string; orderId?: string | null; status?: unknown },
 ): Promise<boolean> {
   try {
-    await assertVoidSaleAcceptable(featureConfig, tenantId, reader, inv.id, inv);
+    // W-2588: judged WITH the take-back, so Void sale shows on a paid sale (the save refuses in words what it can't take back)
+    await assertVoidSaleAcceptable(featureConfig, tenantId, reader, inv.id, inv, new Map(), true);
     return true;
   } catch (e) {
     if (!(e instanceof HttpException)) throw e;
@@ -286,6 +287,7 @@ export async function voidSale(
             cameBackLines.set(lineId, dto.takeBack ? Math.min(d, Number(line.qty)) : d);
           else if (d > Number(line.deliveredQty ?? 0)) keptLines.set(lineId, d);
         }
+        await assertNoReturnCreditMemoInTx(tx, orderId); // both paths, before the first move (nothing written yet)
         if (dto.takeBack) {
           const locked = await tx.invoice.findUnique({
             where: { id },

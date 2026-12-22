@@ -962,6 +962,23 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     );
   }, 180_000);
 
+  it("W-2588 r2b an unpaid sale with a credit memo for returned items: plain Void sale (no take-back) is refused in words, nothing written", async () => {
+    const s = await seed({ priceA: 10 }); // no payments: the plain path
+    await inlineMemo(s, {});
+    const before = await footprint(s);
+    let got: unknown = "NO_REFUSAL";
+    await run(s, { shippedLines: [{ orderItemId: s.lineA.id, answer: "KEPT" }] }).catch(
+      (e: any) => (got = e.getResponse?.()?.message ?? e.message),
+    );
+    expect({
+      got,
+      unchanged: JSON.stringify(await footprint(s)) === JSON.stringify(before),
+    }).toEqual({
+      got: INLINE_MEMO,
+      unchanged: true,
+    }); // wrong value on master: NO_REFUSAL (stock and credit both counted twice)
+  }, 90_000);
+
   it("W-2588 r2 deleting the cancelled order after a take-back is refused, and the 100.00 credit stays spendable", async () => {
     const s = await seed({ priceA: 10, paid: 100 });
     await run(s, await takeBack(s));

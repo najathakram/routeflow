@@ -43,8 +43,8 @@ const CASES: Case[] = [
     lines: [{ id: "l1", qty: 5, deliveredQty: 5 }],
   },
   {
-    name: "a delivered sale paid in cash (refused before the line questions)",
-    accepts: false,
+    name: "a delivered sale paid in cash (accepted: the take-back turns it into credit)",
+    accepts: true,
     order: { status: "DELIVERED" },
     lines: [{ id: "l1", qty: 5, deliveredQty: 5 }],
     payments: [{ method: "CASH", amount: 20, status: "CONFIRMED" }],
@@ -57,10 +57,16 @@ const CASES: Case[] = [
     cashRefund: true,
   },
   {
-    name: "PARTIAL with a cash payment",
-    accepts: false,
+    name: "PARTIAL with a cash payment (accepted: the take-back turns it into credit)",
+    accepts: true,
     invoice: { status: "PARTIAL" },
     payments: [{ method: "CASH", amount: 20, status: "CONFIRMED" }],
+  },
+  {
+    name: "a paid sale is accepted with the take-back",
+    accepts: true,
+    invoice: { status: "PAID" },
+    payments: [{ method: "CASH", amount: 100, status: "PAID" }],
   },
   {
     name: "an order part-way through delivery",
@@ -159,6 +165,7 @@ describe("void sale: the menu flag is the route's own acceptance", () => {
       "inv-1",
       inv,
       answers,
+      true,
     ).then(
       () => true,
       () => false,

@@ -24,6 +24,27 @@ const refuse = (message: string) =>
 /** Goods REALLY back: a return still only requested (pending, approved, in transit) gives way and never blocks. */
 const BACK_ON_A_RETURN = [ReturnStatus.RECEIVED, ReturnStatus.REFUNDED, ReturnStatus.PROCESSED];
 
+/**
+ * A credit memo made with products is an INLINE return whose note names no invoice: found through its items. Voiding the
+ * sale under it would count the stock and the credit twice, so BOTH void paths (with or without the take-back) refuse it.
+ */
+export async function assertNoReturnCreditMemoInTx(tx: any, orderId: string): Promise<void> {
+  if (
+    await tx.return.findFirst({
+      where: {
+        kind: "INLINE",
+        creditNoteId: { not: null },
+        status: { notIn: DEAD_RETURN_STATUSES },
+        items: { some: { sourceOrderId: orderId } },
+      },
+      select: { id: true },
+    })
+  )
+    throw refuse(
+      "This sale already has a credit memo for returned items. Cancel that credit memo first, then void the sale.",
+    );
+}
+
 /** Refuses what the take-back cannot turn into credit (nothing written yet), then moves each payment. Returns the credit made. */
 export async function takeBackPaymentsInTx(
   tx: any,
@@ -39,21 +60,6 @@ export async function takeBackPaymentsInTx(
       order: { select: { id: true, routeRunId: true, counterSale: true } },
     },
   });
-  // A credit memo made with products is an INLINE return whose note names no invoice: found through its items.
-  if (
-    await tx.return.findFirst({
-      where: {
-        kind: "INLINE",
-        creditNoteId: { not: null },
-        status: { notIn: DEAD_RETURN_STATUSES },
-        items: { some: { sourceOrderId: inv.orderId } },
-      },
-      select: { id: true },
-    })
-  )
-    throw refuse(
-      "This sale already has a credit memo for returned items. Cancel that credit memo first, then void the sale.",
-    );
   if (
     await tx.creditNote.findFirst({
       where: { ...sourcedLiveNotesWhere(invoiceId), amountUsed: { gt: 0 } },
