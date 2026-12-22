@@ -75,3 +75,32 @@ describe("CreateSaleDto.paymentTermsLabel (R-2543)", () => {
     },
   );
 });
+
+/** W-2540 PR-E1a: Reference / PO and Subject ride the sale body, same names and validators as CreateInvoiceDto. */
+describe("CreateSaleDto.referenceNumber and subject (W-2540)", () => {
+  it("accepts referenceNumber and subject", async () => {
+    const out = await pipe.transform(
+      { ...validBody(), referenceNumber: "PO-1234", subject: "Spring restock" },
+      meta,
+    );
+    expect(out.referenceNumber).toBe("PO-1234");
+    expect(out.subject).toBe("Spring restock");
+  });
+
+  it("accepts a body with neither (an older client behaves as before)", async () => {
+    const out = await pipe.transform(validBody(), meta);
+    expect(out.referenceNumber).toBeUndefined();
+    expect(out.subject).toBeUndefined();
+  });
+
+  it.each(["referenceNumber", "subject"])("refuses a non-string %s", async (key) => {
+    const err = await pipe
+      .transform({ ...validBody(), [key]: 42 }, meta)
+      .then(() => null)
+      .catch((e) => e);
+    expect(err).toBeInstanceOf(BadRequestException);
+    expect(JSON.stringify((err as BadRequestException).getResponse())).toContain(
+      `${key} must be a string`,
+    );
+  });
+});
