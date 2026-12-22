@@ -170,7 +170,7 @@ describe("VoidSaleDialog: taking back a paid sale (W-2588)", () => {
     expect(await screen.findByText(/\$73\.50 is now customer credit/)).toBeInTheDocument();
   });
 
-  it("when the server cannot read the switch, says try again and never names plain Void", async () => {
+  it("when the server says it is not a sale's invoice, says reload and never names plain Void", async () => {
     post.mockRejectedValueOnce(
       refusal(409, {
         code: "INVOICE_VOID_SALE_NOT_A_SALE",
@@ -179,7 +179,9 @@ describe("VoidSaleDialog: taking back a paid sale (W-2588)", () => {
     );
     show();
     fireEvent.click(voidBtn());
-    expect(await screen.findByRole("alert")).toHaveTextContent("Try again in a moment.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Void sale isn't available for this invoice right now. Reload the page and try again.",
+    );
     expect(screen.queryByText(/void invoice/i)).toBeNull();
   });
 

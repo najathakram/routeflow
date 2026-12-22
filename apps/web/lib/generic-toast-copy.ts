@@ -656,11 +656,12 @@ const OWN_SENTENCE_CODES: ReadonlySet<unknown> = new Set([
 ]);
 const AS_SENT: Record<string, string> = {};
 /**
- * W-2588 rule 12: the void sale answers this when the switch reads off OR cannot be read (isInvoiceLed swallows the error),
- * and the dialog only opens where it read on, so: try again. Never send them to plain Void invoice (no restock).
+ * W-2588 rule 12: the dialog only opens where the sale was offered, so this means the switch was turned off or the invoice
+ * changed while it was open. Never send them to plain Void invoice (no restock).
  */
-const VOID_SALE_SWITCH_UNREAD: Record<string, string> = {
-  "This invoice is not a sale's invoice. Use Void invoice.": "Try again in a moment.",
+const VOID_SALE_NOT_OFFERED_NOW: Record<string, string> = {
+  "This invoice is not a sale's invoice. Use Void invoice.":
+    "Void sale isn't available for this invoice right now. Reload the page and try again.",
 };
 
 /** A server sentence that is already product text, matched WHOLE against the two closed tables. */
@@ -699,7 +700,7 @@ export function voidSaleSentence(err: unknown): string | null {
   if (!data) return null;
   return sentenceForMessage(
     data,
-    OWN_SENTENCE_CODES.has(data.code) ? AS_SENT : VOID_SALE_SWITCH_UNREAD,
+    OWN_SENTENCE_CODES.has(data.code) ? AS_SENT : VOID_SALE_NOT_OFFERED_NOW,
   );
 }
 
