@@ -615,19 +615,10 @@ export async function sendFieldsFor(
  * fields PRESENT, L-435: an absent `items` is untouched, `[]` removes every line, a present null is not absent).
  * Notes, terms, reference, subject, the dates and the terms label are what is left.
  */
-export function isHeaderOnlyEdit(dto: {
-  items?: unknown;
-  discount?: unknown;
-  shippingFee?: unknown;
-  depositPercent?: unknown;
-  depositDueDate?: unknown;
-}): boolean {
-  return (
-    dto.items === undefined &&
-    dto.discount === undefined &&
-    dto.shippingFee === undefined &&
-    dto.depositPercent === undefined &&
-    dto.depositDueDate === undefined
+export function isHeaderOnlyEdit(dto: object): boolean {
+  const d = dto as Record<string, unknown>;
+  return ["items", "discount", "shippingFee", "depositPercent", "depositDueDate"].every(
+    (k) => d[k] === undefined,
   );
 }
 
