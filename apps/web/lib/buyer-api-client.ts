@@ -1,6 +1,7 @@
 import axios from "axios";
 import type { BuyerSeller } from "./buyer-auth";
 import { BUYER_KEYS } from "./auth-keys";
+import { serverDidNotJudge } from "./refresh-no-answer";
 
 const BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000/api/v1").replace(
   /\/$/,
@@ -82,6 +83,7 @@ buyerApiClient.interceptors.response.use(
       return buyerApiClient(original);
     } catch (refreshError) {
       processQueue(refreshError, null);
+      if (serverDidNotJudge(refreshError)) return Promise.reject(refreshError);
       localStorage.removeItem(BUYER_KEYS.accessToken);
       localStorage.removeItem(BUYER_KEYS.refreshToken);
       localStorage.removeItem(BUYER_KEYS.activeSeller);
