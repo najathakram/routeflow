@@ -89,6 +89,7 @@ import {
   SHOW_OTHER_ACTIONS,
   useAdjustFromMenu,
 } from "./_components/invoice-bar-fold";
+import { copyMenuItems } from "./_components/sell-again";
 import { OrdersMoreMenu } from "../../orders/_components/OrdersMoreMenu";
 import { afterMenuCloses } from "@/lib/after-menu-closes";
 import { useBelowBreakpoint } from "@/lib/hooks/useBelowBreakpoint";
@@ -1863,7 +1864,11 @@ export default function InvoiceDetailPage() {
                       },
                     ]
                   : []),
-                ...(hideDuplicate ? [] : [{ label: "Duplicate", onSelect: handleDuplicate }]),
+                ...copyMenuItems({
+                  ...{ invoice, invoiceLed, hideDuplicate, denied: deniedGroups, go: router.push },
+                  readOnly: readOnlyGate.readOnly,
+                  duplicate: handleDuplicate,
+                }),
                 ...(issuedEditOn && !invoice.editAction && invoice.editBlocked
                   ? [
                       {
