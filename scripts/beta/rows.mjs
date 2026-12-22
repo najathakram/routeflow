@@ -93,6 +93,13 @@ export function validateRows(rows, seedMap) {
   });
 }
 
+/** The BETA line claims every width, so validated rows must cover each one between them. */
+export function assertWidthCoverage(rows) {
+  const missing = BETA_WIDTHS.filter((w) => !rows.some((r) => r.widths.includes(w)));
+  if (missing.length)
+    throw new Error(`beta rows together must cover every width; missing ${missing.join("/")}`);
+}
+
 /** Fills `{seed.key}` from resolved ids; a key with no id throws naming it. */
 export function substitutePath(p, ids) {
   return p.replace(/\{seed\.([^}]+)\}/g, (_, key) => {
