@@ -1,5 +1,12 @@
 import { roundMoney, toPieces } from "@routeflow/pricing";
 import { PrismaService } from "../prisma/prisma.service";
+import {
+  boxIntrosIn,
+  introsAfter,
+  introsAfterLine,
+  packFactor,
+  packIntrosOf,
+} from "../products/pack-intro-undo";
 import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
 import {
   ACCRUAL_CREDIT_NOTE_FILTER,
@@ -14,9 +21,10 @@ import {
 
 /**
  * W-2565: the cost of goods that came back on a credit memo and went back on the shelf, which both profit reports take
- * out of cost of goods, in the memo's month (tenant time). Per return and product: the billed share of the pieces its
- * `RET-` stock rows show on the shelf, at what the sale lines were charged, and never more than those lines were charged
- * over all returns of them (memo order). A positive number, rounded once.
+ * out of cost of goods, in the memo's month (tenant time). Per returned line: its billed part of the pieces the
+ * return's `RET-` stock rows show on the shelf, at what its sale line was charged, and never more than a sale line was
+ * charged over all returns of it (memo order). Counted in today's pieces, so a pack size answered later moves no month.
+ * A positive number, rounded once.
  */
 export async function returnedCost(
   db: ReturnType<PrismaService["forTenant"]>,
@@ -55,6 +63,8 @@ export async function returnedCost(
     },
     select: {
       id: true,
+      kind: true,
+      customerId: true,
       orderId: true,
       creditNoteId: true,
       items: {
@@ -79,7 +89,7 @@ export async function returnedCost(
   });
   const memoAt = new Map(memos.map((m) => [m.id, m.createdAt.getTime()]));
 
-  // one claim per return and product, in memo order
+  // one claim per returned line, in memo order; on one return a line naming its sale goes first
   const claims = returns
     .filter((r) => memoAt.has(r.creditNoteId!))
     .sort(
@@ -87,20 +97,31 @@ export async function returnedCost(
         memoAt.get(a.creditNoteId!)! - memoAt.get(b.creditNoteId!)! || a.id.localeCompare(b.id),
     )
     .flatMap((r) =>
-      [...new Set(r.items.map((i) => i.productId))].map((productId) => {
-        const items = r.items.filter((i) => i.productId === productId);
-        const qty = items.reduce((s, i) => s + Number(i.qty), 0);
-        const neverBilled = items.reduce((s, i) => s + Number(i.neverBilledQty ?? 0), 0);
-        return {
-          reference: `RET-${r.id.slice(0, 8)}`,
-          productId,
-          counted: counted.has(r.creditNoteId!),
-          billedShare: qty > 0 ? (qty - neverBilled) / qty : 0,
-          pinned: items.flatMap((i) => i.sourceInvoiceItemId ?? []),
-          orderIds: items.map((i) => i.sourceOrderId ?? r.orderId),
-        };
-      }),
+      [...r.items]
+        .sort((a, b) => Number(!a.sourceInvoiceItemId) - Number(!b.sourceInvoiceItemId))
+        .map((item) => {
+          const ofProduct = r.items
+            .filter((i) => i.productId === item.productId)
+            .reduce((s, i) => s + Number(i.qty), 0);
+          const billed = Number(item.qty) - Number(item.neverBilledQty ?? 0);
+          return {
+            reference: `RET-${r.id.slice(0, 8)}`,
+            productId: item.productId,
+            counted: counted.has(r.creditNoteId!),
+            memoAt: memoAt.get(r.creditNoteId!)!,
+            share: ofProduct > 0 ? billed / ofProduct : 0, // of what the return put on the shelf
+            pinned: item.sourceInvoiceItemId,
+            // a credit memo made with products hangs on a carrying order, which is not the sale
+            orderId: item.sourceOrderId ?? (r.kind === "INLINE" ? null : r.orderId),
+            customerId: r.customerId,
+          };
+        }),
     );
+
+  const intros = new Map(
+    await Promise.all(sold.map(async (id) => [id, await packIntrosOf(db, id)] as const)),
+  );
+  const boxesOf = (productId: string) => boxIntrosIn(intros.get(productId) ?? []);
 
   const shelfRows = await db.stockMovement.findMany({
     where: {
@@ -108,12 +129,13 @@ export async function returnedCost(
       reference: { in: claims.map((c) => c.reference) },
       productId: { in: sold },
     },
-    select: { reference: true, productId: true, quantity: true },
+    select: { reference: true, productId: true, quantity: true, createdAt: true },
   });
   const shelf = new Map<string, number>();
   for (const row of shelfRows) {
     const key = `${row.reference} ${row.productId}`;
-    shelf.set(key, (shelf.get(key) ?? 0) + Number(row.quantity)); // an undo is a negative row
+    const factor = packFactor(introsAfter(boxesOf(row.productId!), row.createdAt));
+    shelf.set(key, (shelf.get(key) ?? 0) + Number(row.quantity) * factor); // an undo is a negative row
   }
 
   // census: X sold lines, for their cost only
@@ -121,15 +143,23 @@ export async function returnedCost(
     where: {
       ...EXCLUDE_OPENING_INVOICES,
       OR: [
-        { items: { some: { id: { in: claims.flatMap((c) => c.pinned) } } } },
-        { orderId: { in: claims.flatMap((c) => c.orderIds) } },
+        { items: { some: { id: { in: claims.flatMap((c) => c.pinned ?? []) } } } },
+        { orderId: { in: claims.flatMap((c) => c.orderId ?? []) } },
+        {
+          customerId: {
+            in: claims.filter((c) => !c.pinned && !c.orderId).map((c) => c.customerId),
+          },
+          items: { some: { productId: { in: sold } } },
+        },
       ],
     },
     select: {
       status: true,
       orderId: true,
+      customerId: true,
       issueDate: true,
       items: {
+        where: { productId: { in: sold } },
         select: {
           id: true,
           productId: true,
@@ -138,17 +168,33 @@ export async function returnedCost(
           pieces: true,
           unitsPerBox: true,
           unitLabel: true,
+          createdAt: true,
           product: { select: { unitsPerBox: true, isTobacco: true } },
         },
       },
     },
   });
-  const existing = new Set(invoices.flatMap((inv) => inv.items.map((i) => i.id)));
   const lines = invoices
     .filter((inv) => !(ACCRUAL_REVENUE_STATUSES.notIn as readonly string[]).includes(inv.status))
     .flatMap((inv) =>
-      inv.items.map((i) => ({ ...i, orderId: inv.orderId, issueDate: inv.issueDate })),
+      inv.items.map((i) => ({
+        ...i,
+        orderId: inv.orderId,
+        customerId: inv.customerId,
+        issueDate: inv.issueDate,
+      })),
     );
+  const live = new Set(lines.map((l) => l.id));
+  /** A sale line in today's pieces. An answer after the line says what it counted in, never today's pack (B786). */
+  const piecesOf = (l: (typeof lines)[number]) => {
+    const answers = intros.get(l.productId!) ?? [];
+    const todaysPack = l.product?.unitsPerBox;
+    const answered = answers.some((i) => i.at > l.createdAt);
+    return (
+      toPieces(l, l.qty, answered ? 1 : todaysPack) *
+      packFactor(introsAfterLine(boxesOf(l.productId!), l, todaysPack))
+    );
+  };
 
   const until = new Date(Math.max(0, ...lines.map((l) => l.issueDate.getTime())));
   const [costIndex, costFacts] = await Promise.all([
@@ -159,28 +205,32 @@ export async function returnedCost(
   const used = new Map<string, number>(); // line id -> pieces already given back
   let total = 0;
   for (const claim of claims) {
-    const back =
-      Math.max(0, shelf.get(`${claim.reference} ${claim.productId}`) ?? 0) * claim.billedShare;
-    // the pinned sale lines; when none is left (edited away) or none was stored, the sale order's lines
-    const pinned = claim.pinned.some((id) => existing.has(id));
+    const back = Math.max(0, shelf.get(`${claim.reference} ${claim.productId}`) ?? 0) * claim.share;
+    // the pinned sale line; gone (edited or voided) or never stored: the sale order's lines; no sale named at all (sold
+    // before what the memo screen looks at): the customer's newest sales of the product before the memo, newest first
+    const pinned = claim.pinned != null && live.has(claim.pinned);
+    const anySale = !claim.pinned && !claim.orderId;
     const own = lines
-      .filter(
-        (l) =>
-          l.productId === claim.productId &&
-          (pinned
-            ? claim.pinned.includes(l.id)
-            : l.orderId != null && claim.orderIds.includes(l.orderId)),
-      )
+      .filter((l) => {
+        if (l.productId !== claim.productId) return false;
+        if (pinned) return l.id === claim.pinned;
+        if (!anySale) return l.orderId != null && l.orderId === claim.orderId;
+        return l.customerId === claim.customerId && l.issueDate.getTime() <= claim.memoAt;
+      })
+      .sort((a, b) => b.issueDate.getTime() - a.issueDate.getTime() || b.id.localeCompare(a.id))
       .map((l) => {
-        const pieces = toPieces(l, l.qty, l.product?.unitsPerBox);
+        const pieces = piecesOf(l);
         return { line: l, pieces, left: pieces - (used.get(l.id) ?? 0) };
       });
     const left = own.reduce((s, l) => s + l.left, 0);
     if (back <= 0 || left <= 0) continue;
-    const share = Math.min(back, left) / left;
+    let toTake = Math.min(back, left);
+    const share = toTake / left;
     for (const { line, pieces, left: open } of own) {
-      if (pieces <= 0) continue;
-      used.set(line.id, (used.get(line.id) ?? 0) + open * share);
+      const take = anySale ? Math.min(open, toTake) : open * share;
+      toTake -= take;
+      if (pieces <= 0 || take <= 0) continue;
+      used.set(line.id, (used.get(line.id) ?? 0) + take);
       if (!claim.counted || (excludeTobacco && line.product?.isTobacco)) continue;
       const unit = resolveUnitCost(
         costIndex,
@@ -188,7 +238,7 @@ export async function returnedCost(
         line.issueDate,
         costFacts.get(claim.productId),
       );
-      total += Number(line.qty) * unit * ((open * share) / pieces);
+      total += Number(line.qty) * unit * (take / pieces);
     }
   }
   return roundMoney(total);

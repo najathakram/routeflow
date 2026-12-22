@@ -7,6 +7,7 @@
 import { randomUUID } from "crypto";
 import { Test } from "@nestjs/testing";
 import { AnalyticsService } from "../analytics/analytics.service";
+import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { AuditService } from "../audit/audit.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { BookkeepingService } from "../bookkeeping/bookkeeping.service";
@@ -33,6 +34,15 @@ const MARCH = ["2026-03-01", "2026-03-31"] as const;
 const APRIL = ["2026-04-01", "2026-04-30"] as const;
 const IN_MARCH = new Date("2026-03-20T12:00:00Z");
 const IN_APRIL = new Date("2026-04-10T12:00:00Z");
+// A memo made with products pins only a sale of the last 90 days, so those cases are dated from today.
+const TODAY = new Date();
+const day = (month: number, d: number) =>
+  new Date(Date.UTC(TODAY.getUTCFullYear(), TODAY.getUTCMonth() + month, d))
+    .toISOString()
+    .slice(0, 10);
+const THIS = [day(0, 1), day(1, 0)] as const;
+const NEXT = [day(1, 1), day(2, 0)] as const;
+const IN_NEXT = new Date(`${day(1, 10)}T12:00:00Z`);
 
 describeDb("returned cost in the profit reports (W-2565, db)", () => {
   let prisma: PrismaService;
@@ -138,6 +148,8 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
       unitsPerBox?: number;
       tobacco?: boolean;
       zone?: string;
+      /** the second sale last month, inside the 90 days a memo made with products looks at */
+      recent?: boolean;
     } = {},
   ) {
     const slug = assertTestTenant(`qa-w2565-${RUN}-${++seq}`, "returned-cost.db.spec.ts");
@@ -225,7 +237,7 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
       });
       return { orderId: order.id as string, invoiceId: invoice.id as string, itemId: item.id };
     }
-    await sale("2026-02-10");
+    const second = await sale(product.recent ? day(-1, 10) : "2026-02-10");
     const stamp = async (creditNoteId: string, at: Date) => {
       await db.creditNote.update({ where: { id: creditNoteId }, data: { createdAt: at } });
       // the memo's tax is read by the return's own date: one moment for both
@@ -266,7 +278,7 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
     async function withProducts(
       orderId: string,
       pieces: number,
-      opts: { at?: Date; reason?: string } = {},
+      opts: { at?: Date; reason?: string; anySale?: boolean } = {},
     ) {
       const made: any = await run(() =>
         inline.capture(
@@ -284,7 +296,7 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
             ],
             returnKey: `w2565-${RUN}-${++seq}`,
             resolution: "STORE_CREDIT",
-            sourceOrderId: orderId,
+            ...(opts.anySale ? {} : { sourceOrderId: orderId }),
           },
           staff,
         ),
@@ -312,7 +324,47 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
         profit: r.grossProfit,
       };
     };
-    return { db, tenantId, productId, staff, run, sale, standard, withProducts, profit, margin };
+    /** The product's average cost from a day on. */
+    const costFrom = (from: string, avgCostAfter: number) =>
+      db.stockMovement.create({
+        data: {
+          tenantId,
+          productId,
+          type: "ADJUSTMENT",
+          quantity: 0,
+          avgCostAfter,
+          effectiveAt: new Date(`${from}T00:00:00Z`),
+        },
+      });
+    /** What setting "12 per box" writes: the pack on the product and the answer in the audit trail. */
+    const answerPack = async (reading: "box" | "piece", to: number) => {
+      await db.product.update({ where: { id: productId }, data: { unitsPerBox: to } });
+      await db.auditLog.create({
+        data: {
+          tenantId,
+          action: AUDIT_ACTIONS.PRODUCT_PACK_INTRODUCED,
+          entityType: "Product",
+          entityId: productId,
+          meta: { reading, to },
+        },
+      });
+    };
+    return {
+      db,
+      tenantId,
+      customerId,
+      productId,
+      second,
+      staff,
+      run,
+      sale,
+      standard,
+      withProducts,
+      profit,
+      margin,
+      costFrom,
+      answerPack,
+    };
   }
 
   const figures = (revenue: number, cogs: number, returned: number, profit: number) => ({
@@ -347,13 +399,15 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
   }, 60_000);
 
   it("a memo made with products gives the same figures", async () => {
-    const b = await business();
-    const s = await b.sale("2026-03-05");
-    const ret = await b.withProducts(s.orderId, 2);
+    const b = await business({ recent: true });
+    const s = await b.sale(day(0, 1));
+    const ret = await b.withProducts(s.orderId, 2, { at: TODAY });
     const memo = await b.db.creditNote.findUniqueOrThrow({ where: { id: ret.creditNoteId } });
     expect(memo.invoiceId).toBeNull();
-    expect(await b.profit()).toEqual(figures(40, 24, 6, 16));
-    expect(await b.margin()).toEqual(figures(40, 24, 6, 16));
+    const item = await b.db.returnItem.findFirstOrThrow({ where: { returnId: ret.id } });
+    expect(item.sourceInvoiceItemId).toBe(s.itemId);
+    expect(await b.profit(THIS)).toEqual(figures(40, 24, 6, 16));
+    expect(await b.margin(THIS)).toEqual(figures(40, 24, 6, 16));
   }, 60_000);
 
   it("everything back: cost 0.00, profit 0.00", async () => {
@@ -390,22 +444,102 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
       }
       expect((await b.profit()).returned).toBe(0);
     }
-    const b = await business();
-    const s = await b.sale("2026-03-05");
-    const ret = await b.withProducts(s.orderId, 2);
+    const b = await business({ recent: true });
+    const s = await b.sale(day(0, 1));
+    const ret = await b.withProducts(s.orderId, 2, { at: TODAY });
     await b.run(() => inline.cancel(ret.id, b.staff));
-    expect(await b.profit()).toEqual(figures(50, 30, 0, 20));
+    expect(await b.profit(THIS)).toEqual(figures(50, 30, 0, 20));
   }, 120_000);
 
-  it("two returns of 6 on a line of 10, the second memo a month later: 18.00 then 12.00", async () => {
+  it("two returns of 6 on a line of 10: the line gives 10 at most, the other 2 come off the other sale", async () => {
+    const b = await business({ recent: true });
+    const s = await b.sale(day(0, 1));
+    await b.withProducts(s.orderId, 6, { at: TODAY });
+    await b.withProducts(s.orderId, 6, { at: IN_NEXT, reason: `sent back again ${RUN}` });
+    expect((await b.profit(THIS)).returned).toBe(18);
+    // a month later: the 4 left on its line, and 2 pieces no sale line was stored for
+    expect((await b.profit(NEXT)).returned).toBe(18);
+    expect((await b.margin(NEXT)).returned).toBe(18);
+    expect((await b.profit([THIS[0], NEXT[1]])).returned).toBe(36);
+    // with no other sale to take them, the line stops at its 10
+    await b.db.invoice.update({ where: { id: b.second.invoiceId }, data: { status: "VOID" } });
+    expect((await b.profit(NEXT)).returned).toBe(12);
+    expect((await b.profit([THIS[0], NEXT[1]])).returned).toBe(30);
+  }, 60_000);
+
+  it("one memo over two sales costed 2.00 and 3.00 takes out 34.00", async () => {
+    const b = await business({ recent: true });
+    await b.costFrom("2000-01-01", 2);
+    await b.costFrom(day(0, 1), 3);
+    const s = await b.sale(day(0, 1));
+    await b.withProducts(s.orderId, 12, { at: TODAY, anySale: true });
+    expect((await b.profit(THIS)).returned).toBe(34);
+  }, 60_000);
+
+  it("12 back over two sales, then the other 8 a month later: 36.00 then 24.00", async () => {
+    const b = await business({ recent: true });
+    const s = await b.sale(day(0, 1));
+    await b.withProducts(s.orderId, 12, { at: TODAY, anySale: true });
+    await b.withProducts(s.orderId, 8, {
+      at: IN_NEXT,
+      anySale: true,
+      reason: `the rest ${RUN}`,
+    });
+    expect((await b.profit(THIS)).returned).toBe(36);
+    expect((await b.profit(NEXT)).returned).toBe(24);
+  }, 60_000);
+
+  it.each(["box", "piece"] as const)(
+    "a pack size answered later (%s) leaves the month as it was: 6.00",
+    async (reading) => {
+      const b = await business();
+      const s = await b.sale("2026-03-05");
+      await b.standard(s.orderId, 2);
+      expect((await b.profit()).returned).toBe(6);
+      await b.answerPack(reading, 12);
+      expect((await b.profit()).returned).toBe(6);
+    },
+    60_000,
+  );
+
+  it("goods sold over 90 days ago cost what their sale cost, not the newest order's: 6.00", async () => {
     const b = await business();
-    const s = await b.sale("2026-03-05");
-    await b.withProducts(s.orderId, 6);
-    await b.withProducts(s.orderId, 6, { at: IN_APRIL, reason: `sent back again ${RUN}` });
-    expect((await b.profit()).returned).toBe(18);
-    expect((await b.profit(APRIL)).returned).toBe(12);
-    expect((await b.margin(APRIL)).returned).toBe(12);
-    expect((await b.profit(["2026-03-01", "2026-04-30"])).returned).toBe(30);
+    await b.sale("2026-03-05");
+    // the customer's newest order, on which the memo hangs, never held the product
+    const newest = await b.db.order.create({
+      data: {
+        tenantId: b.tenantId,
+        customerId: b.customerId,
+        orderNumber: `ORD-W2565-${RUN}-${++seq}`,
+        subtotal: 0,
+        tax: 0,
+        total: 0,
+        status: "DELIVERED",
+      },
+    });
+    const ret = await b.withProducts(newest.id, 2, { anySale: true });
+    const item = await b.db.returnItem.findFirstOrThrow({ where: { returnId: ret.id } });
+    expect([item.sourceInvoiceItemId, item.sourceOrderId]).toEqual([null, null]);
+    expect((await b.profit()).returned).toBe(6);
+  }, 60_000);
+
+  it("an invoice voided and the order billed again still takes 6.00; not billed again, 0.00", async () => {
+    const b = await business({ recent: true });
+    const s = await b.sale(day(0, 1));
+    await b.withProducts(s.orderId, 2, { at: TODAY });
+    const old = await b.db.invoice.findUniqueOrThrow({
+      where: { id: s.invoiceId },
+      include: { items: true },
+    });
+    await b.db.invoice.update({ where: { id: s.invoiceId }, data: { status: "VOID" } });
+    expect((await b.profit(THIS)).returned).toBe(0);
+    const { id, items, createdAt, updatedAt, ...invoice } = old;
+    const again = await b.db.invoice.create({
+      data: { ...invoice, invoiceNumber: `INV-W2565-${RUN}-${++seq}` },
+    });
+    const { id: _line, invoiceId, createdAt: _at, ...line } = items[0];
+    await b.db.invoiceItem.create({ data: { ...line, invoiceId: again.id } });
+    expect((await b.profit(THIS)).returned).toBe(6);
   }, 60_000);
 
   it("pieces never billed take no cost back: 4 back, 1 never billed, 9.00", async () => {
