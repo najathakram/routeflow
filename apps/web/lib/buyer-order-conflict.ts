@@ -12,7 +12,7 @@ const CONFLICT_CODES: ReadonlySet<string> = new Set([
   API_ERROR_CODES.IDEMPOTENCY_KEY_DRAFT_MISMATCH,
 ]);
 
-export const BUYER_ORDER_CONFLICT_COPY = "Your order was already placed — open it";
+export const BUYER_ORDER_CONFLICT_COPY = "Your order was already placed. Open it.";
 export const BUYER_ORDER_CONFLICT_NO_ID_COPY =
   "Your order may already be placed. Check your orders.";
 
@@ -21,12 +21,14 @@ export const BUYER_ORDER_REPLAYED_COPY =
   "Your earlier order had already gone through. Nothing was added twice. A note or delivery choice you changed since then was not saved.";
 /** W-2762: the key's order holds another cart (changed since, or staff changed or cancelled the order). */
 export const BUYER_ORDER_EDITED_COPY =
-  "Your earlier order went through with what was in your cart then. This cart was not sent.";
+  "Your earlier order went through with what was in your cart then. Nothing more was sent.";
+export const BUYER_ORDER_CANCELLED_COPY =
+  "Your earlier order was cancelled. This cart was not sent.";
 export const BUYER_ORDER_TOO_HINT =
   "This orders everything in the cart again, on top of your earlier order.";
 export const BUYER_ORDER_NOT_SENT_COPY = "Your order was not sent. Your cart is unchanged.";
 export const BUYER_ORDER_BUSY_COPY =
-  "Your order has not been sent yet: another change to your orders is still being saved. Wait a moment, then press the button again.";
+  "We're still saving an earlier change to your orders. Wait a moment, then press the button again.";
 
 /** `{ orderId? }` when `err` is one of those refusals, otherwise `null`. */
 export function buyerOrderConflict(err: unknown): { orderId?: string } | null {
@@ -43,12 +45,22 @@ export function buyerOrderConflict(err: unknown): { orderId?: string } | null {
  * W-2762: every refusal the buyer's order key can get, decided here and only here.
  * `changed` / `draft`: the key already made an order, and this cart was not sent. `notSent`: the key is taken by
  * someone else's order, so a new key sends the cart. `busy`: another write held the lock; the same key is right.
- * `placed`: an uncategorised key conflict.
+ * `placed`: an uncategorised key conflict. `cancelled`: the earlier order was cancelled.
  */
 export type BuyerKeyRefusal = {
-  kind: "changed" | "draft" | "notSent" | "busy" | "placed";
+  kind: "changed" | "cancelled" | "draft" | "notSent" | "busy" | "placed";
   orderId?: string;
 };
+
+/**
+ * A replay that points to a dead order is not "already gone through": nothing of this cart is coming, so the cart
+ * and the key are kept. `null` for every other answer.
+ */
+export function buyerDeadReplay(result: unknown): BuyerKeyRefusal | null {
+  const r = result as { replayed?: boolean; status?: string; id?: string } | null | undefined;
+  if (!r?.replayed || (r.status !== "CANCELLED" && r.status !== "REFUSED")) return null;
+  return { kind: r.status === "CANCELLED" ? "cancelled" : "changed", orderId: r.id };
+}
 
 export function buyerKeyRefusal(err: unknown): BuyerKeyRefusal | null {
   const res = (err as { response?: { status?: number; data?: Record<string, unknown> } } | null)

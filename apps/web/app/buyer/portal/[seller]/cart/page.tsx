@@ -27,10 +27,12 @@ import {
   BUYER_ORDER_CONFLICT_COPY,
   BUYER_ORDER_CONFLICT_NO_ID_COPY,
   BUYER_ORDER_BUSY_COPY,
+  BUYER_ORDER_CANCELLED_COPY,
   BUYER_ORDER_EDITED_COPY,
   BUYER_ORDER_NOT_SENT_COPY,
   BUYER_ORDER_REPLAYED_COPY,
   BUYER_ORDER_TOO_HINT,
+  buyerDeadReplay,
   buyerKeyRefusal,
   type BuyerKeyRefusal,
 } from "@/lib/buyer-order-conflict";
@@ -281,6 +283,16 @@ export default function BuyerCartPage() {
     0,
   );
 
+  // While a send is running the box's way out is off: leaving or emptying would lose the key the answer needs.
+  const linkOffClass = createOrder.isPending ? "opacity-50" : "";
+  const linkOffProps = createOrder.isPending
+    ? {
+        "aria-disabled": true,
+        tabIndex: -1,
+        onClick: (e: React.MouseEvent) => e.preventDefault(),
+      }
+    : {};
+
   // `again`: "Order this cart too", always its own order. `fresh`: "Send order", after a key that is not ours.
   const handlePlaceOrder = async (mode?: "again" | "fresh") => {
     // Never submit before the open-order read has succeeded: the label would be a guess.
@@ -300,6 +312,12 @@ export default function BuyerCartPage() {
         ...(mode ? { [mode]: true } : {}),
         ...(fulfillPath ? { fulfillPath } : {}),
       });
+
+      const dead = buyerDeadReplay(result);
+      if (dead) {
+        setConflict(dead);
+        return;
+      }
 
       // Clear cart ONLY after confirmed success to avoid data loss on network failure
       cart.clearCart();
@@ -798,12 +816,17 @@ export default function BuyerCartPage() {
 
           {conflict && (
             <div role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger">
-              {conflict.kind === "changed" && (
+              {(conflict.kind === "changed" || conflict.kind === "cancelled") && (
                 <>
-                  <p className="mb-2">{BUYER_ORDER_EDITED_COPY}</p>
+                  <p className="mb-2">
+                    {conflict.kind === "cancelled"
+                      ? BUYER_ORDER_CANCELLED_COPY
+                      : BUYER_ORDER_EDITED_COPY}
+                  </p>
                   <Link
                     href={`/buyer/portal/${sellerSlug}/orders${conflict.orderId ? `/${conflict.orderId}` : ""}`}
-                    className="inline-flex min-h-[44px] w-full items-center justify-center rounded-lg bg-buyer-500 px-3 text-sm font-medium text-white hover:bg-buyer-600"
+                    {...linkOffProps}
+                    className={`inline-flex min-h-[44px] w-full items-center justify-center rounded-lg bg-buyer-500 px-3 text-sm font-medium text-white hover:bg-buyer-600 ${linkOffClass}`}
                   >
                     {conflict.orderId ? "Open that order" : "Check My orders"}
                   </Link>
@@ -814,7 +837,8 @@ export default function BuyerCartPage() {
                 (conflict.orderId ? (
                   <Link
                     href={`/buyer/portal/${sellerSlug}/orders/${conflict.orderId}`}
-                    className="underline"
+                    {...linkOffProps}
+                    className={`underline ${linkOffClass}`}
                   >
                     {BUYER_ORDER_CONFLICT_COPY}
                   </Link>
@@ -827,23 +851,30 @@ export default function BuyerCartPage() {
                   type="button"
                   onClick={() => handlePlaceOrder("fresh")}
                   disabled={createOrder.isPending || !sellerAccepting}
-                  className="inline-flex min-h-[44px] items-center font-medium underline"
+                  className="inline-flex min-h-[44px] items-center font-medium underline disabled:opacity-50"
                 >
                   Send order
                 </button>
               )}
-              {(conflict.kind === "changed" || conflict.kind === "draft") && (
+              {(conflict.kind === "changed" ||
+                conflict.kind === "cancelled" ||
+                conflict.kind === "draft") && (
                 <>
                   <div className="mt-2">
                     <button
                       type="button"
                       onClick={() => handlePlaceOrder("again")}
                       disabled={createOrder.isPending || !sellerAccepting}
-                      className="inline-flex min-h-[44px] items-center font-medium underline"
+                      aria-describedby={
+                        conflict.kind === "cancelled" ? undefined : "order-too-hint"
+                      }
+                      className="inline-flex min-h-[44px] items-center font-medium underline disabled:opacity-50"
                     >
-                      Order this cart too
+                      {conflict.kind === "cancelled" ? "Order this cart" : "Order this cart too"}
                     </button>
-                    <p>{BUYER_ORDER_TOO_HINT}</p>
+                    {conflict.kind !== "cancelled" && (
+                      <p id="order-too-hint">{BUYER_ORDER_TOO_HINT}</p>
+                    )}
                   </div>
                   <button
                     type="button"
@@ -851,7 +882,8 @@ export default function BuyerCartPage() {
                       cart.clearCart(true);
                       setConflict(null);
                     }}
-                    className="inline-flex min-h-[44px] items-center font-medium underline"
+                    disabled={createOrder.isPending}
+                    className="inline-flex min-h-[44px] items-center font-medium underline disabled:opacity-50"
                   >
                     Empty cart
                   </button>

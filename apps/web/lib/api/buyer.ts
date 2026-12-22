@@ -21,7 +21,7 @@ import type {
   ReorderLinesResponse,
 } from "@routeflow/types";
 import type { ChangeRequest } from "@/lib/change-requests";
-import { buyerKeyRefusal } from "@/lib/buyer-order-conflict";
+import { buyerDeadReplay, buyerKeyRefusal } from "@/lib/buyer-order-conflict";
 import { buyerEditOwnsToast } from "@/lib/buyer-edit-refusal-copy";
 import { isSellerUnavailableRefusal } from "@/lib/seller-unavailable";
 import {
@@ -501,6 +501,11 @@ export function useBuyerCreateOrder() {
       return buyerApiClient
         .post("/buyer/orders", data, { headers: { "Idempotency-Key": key } })
         .then((r) => {
+          // A repeat that points to a dead order keeps the first key; a second key is used up.
+          if (buyerDeadReplay(r.data)) {
+            if (again) clearBuyerSubmitKey(scope, key);
+            return r.data;
+          }
           clearBuyerSubmitKey(scope, first);
           clearBuyerSubmitKey(scope, key);
           return r.data;
