@@ -113,26 +113,51 @@ export async function mirrorDoorOpen(
     return false;
   if (!(await billsWholeOrder(db, inv.orderId))) return false;
   // a split whose lines no longer fall on its drafts (a category's invoice setting changed since) can't be restated
-  const group = (items: any[], on: any) => groupOrderLinesForInvoicing(items, on, () => undefined);
-  const fits = { groupOrderLinesForInvoicing: group };
-  if (live.length > 1 && !(await splitDraftPairs(fits, inv.orderId, db))) return false;
+  if (live.length > 1 && !(await splitDraftPairs(GROUPING, inv.orderId, db))) return false;
   await assertMayEditBoth(deps.prisma, actor, tenantId);
   return true;
 }
 
+/** The writer's own split of the order's lines over its drafts. */
+const GROUPING = {
+  groupOrderLinesForInvoicing: (items: any[], db: any) =>
+    groupOrderLinesForInvoicing(items, db, () => undefined),
+};
+
 /**
- * What the detail read tells the page: the door's own test, and for a regulated draft its filed period too. A refused
+ * After the edit every draft must still bill a line. The door saw the lines fit the drafts and an edit changes only the
+ * lines of its own invoice, so fewer groups than drafts means that one is left empty. Voiding it alone would leave its
+ * goods on the order, to be billed again: hence the words.
+ */
+async function assertDraftKeepsALine(tx: any, orderId: string, invoiceId: string): Promise<void> {
+  const drafts = await tx.invoice.count({
+    where: { orderId, status: { not: InvoiceStatus.VOID } },
+  });
+  const billing: any[] = await tx.orderItem.findMany({
+    where: { orderId, status: { not: "CANCELLED" }, qty: { gt: 0 } },
+  });
+  const lines = billing.map((li) => ({ li, remainingQty: 1 }));
+  const groups = lines.length ? await GROUPING.groupOrderLinesForInvoicing(lines, tx) : [];
+  if (groups.length >= drafts) return;
+  const had = await tx.invoiceItem.count({ where: { invoiceId, orderItemId: { not: null } } });
+  const [only, them] =
+    had > 1 ? ["These are the only lines", "them"] : ["This is the only line", "it"];
+  throw new ConflictException({
+    code: API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE,
+    message: `${only} on this invoice. Void this invoice, then take ${them} off on the order.`,
+  });
+}
+
+/**
+ * What the detail read tells the page: the door's own test, and the filed-period lock. A refused
  * person or an unreadable setting is no offer, and the page still opens.
  */
 export async function linesOffered(...ask: Parameters<typeof mirrorDoorOpen>): Promise<boolean> {
   const [{ prisma }, tenantId, inv] = ask;
   try {
     if (!(await mirrorDoorOpen(...ask))) return false;
-    if (inv.items.some((l: any) => l.trackedCategoryId))
-      await assertSalesNotLockedForEdit(prisma.forTenant() as any, {
-        tenantId: tenantId!,
-        invoiceId: inv.id,
-      });
+    const db = prisma.forTenant() as any;
+    await assertSalesNotLockedForEdit(db, { tenantId: tenantId!, invoiceId: inv.id });
     return true;
   } catch {
     return false;
@@ -179,6 +204,7 @@ export async function restateMirrorInTx(p: {
       message: ORDER_CHANGED_DURING_EDIT_MESSAGE,
     });
   await p.sale.assertCurrent(tx);
+  await assertDraftKeepsALine(tx, orderId, input.invoiceId);
   const rows = await p.invoices.reconcileOrderDraftInvoice(orderId, {
     basis: "order",
     tx,

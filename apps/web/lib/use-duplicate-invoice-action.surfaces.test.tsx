@@ -42,9 +42,9 @@ describe("Duplicate refusals surface visibly through the real global handler", (
 
   it("an ORDER-LINKED invoice: the fixed copy is shown (B980), exactly once", async () => {
     const copy =
-      "This invoice came from an order, so it can't be duplicated. Create a new invoice or issue a credit note instead.";
+      "This invoice came from an order, so it can't be duplicated. Create a new invoice or issue a credit memo instead.";
     const message =
-      "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit note instead.";
+      "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit memo instead.";
     post.mockRejectedValue({ response: { status: 400, data: { message } } });
     renderIt();
     fireEvent.click(screen.getByRole("button", { name: "Duplicate" }));

@@ -139,7 +139,7 @@ export async function syncLedgerAfterPriceChange(
 const refusalRemedy = (status: string | undefined): string =>
   status === InvoiceStatus.DRAFT
     ? "Re-enter this line's quantity and price."
-    : "Issue a credit note, or void and reissue the invoice.";
+    : "Issue a credit memo, or void and reissue the invoice.";
 
 function repricedLineTotal(
   line: any,
@@ -454,7 +454,7 @@ function collectedOverpayRefusal(rows: PriceAdjustmentOverpaidInvoice[]): BadReq
     code: API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS,
     message:
       `This price change would leave ${rows.length} ${noun} overpaid: ${list.join(", ")}. ` +
-      `Nothing was changed. Issue a credit note on each of them instead.`,
+      `Nothing was changed. Issue a credit memo on each of them instead.`,
     overpaid: rows,
   });
 }
@@ -777,7 +777,7 @@ export async function lockInvoiceForPriceAdjustment(tx: any, inv: any): Promise<
   ) {
     throw new ConflictException({
       code: API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY,
-      message: `The invoice became ${live.status} while the price was being adjusted. Issue a credit note instead.`,
+      message: `The invoice became ${live.status} while the price was being adjusted. Issue a credit memo instead.`,
     });
   }
   const ids = (rows: any[]) =>
@@ -853,7 +853,7 @@ export function assertNotOverpaidByPriceChange(
       message:
         `This price change would leave the invoice overpaid by ${money(entry.overpaidBy)} ` +
         `(paid ${money(entry.paid)}, new total ${money(entry.newTotal)}). ` +
-        `Issue a credit note instead.`,
+        `Issue a credit memo instead.`,
       overpaid: [entry],
     });
   }

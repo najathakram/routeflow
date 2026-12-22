@@ -133,7 +133,7 @@ describe("W-1474 R3: staff method rules on record and edit", () => {
         .recordPayment("inv-1", { amount: 30, method: m } as any, { by: TEST_RECORDER })
         .catch((x) => x);
       expect(e).toBeInstanceOf(BadRequestException);
-      expect(e.message).toMatch(/dedicated 'Apply Credit Note' or 'Apply Advance Payment'/);
+      expect(e.message).toMatch(/dedicated 'Apply Credit Memo' or 'Apply Advance Payment'/);
       expect((prisma as any).invoicePayment.create).not.toHaveBeenCalled();
     },
   );

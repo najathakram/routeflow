@@ -395,6 +395,18 @@ describe("the refusal and the read share ONE predicate (sendLocked == what the s
     },
   );
 
+  it("W-2549: the refusal carries INVOICE_SENDS_AFTER_DELIVERY and keeps its sentence", async () => {
+    (resolvePendingMirror as jest.Mock).mockResolvedValue(true);
+    await expect(assertOrderInvoiceUnlockedFor(prismaWith(order), {}, draft)).rejects.toMatchObject(
+      {
+        response: {
+          code: "INVOICE_SENDS_AFTER_DELIVERY",
+          message: expect.stringContaining("This invoice mirrors order #ORD-9"),
+        },
+      },
+    );
+  });
+
   // W-2537 PR-B1 (rows 1-3): notes, terms, dates and reference save on a pending mirror; lines still do not.
   const mirrorPrisma = (findFirst: jest.Mock) =>
     ({

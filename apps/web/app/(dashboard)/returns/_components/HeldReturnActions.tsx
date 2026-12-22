@@ -182,7 +182,7 @@ export function HeldReturnActions({ ret }: { ret: Return }) {
           </>
         }
       >
-        <p className="text-sm text-navy/70">No credit note is issued for it.</p>
+        <p className="text-sm text-navy/70">No credit memo is issued for it.</p>
       </Modal>
     </>
   );

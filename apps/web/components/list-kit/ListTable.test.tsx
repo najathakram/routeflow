@@ -13,12 +13,12 @@ const data: Row[] = [
   { number: "CN-1", customer: "Acme One", amount: 9 },
 ];
 const columns: ColumnDef<Row, unknown>[] = [
-  { id: "number", accessorKey: "number", header: "Credit note" },
+  { id: "number", accessorKey: "number", header: "Credit memo" },
   { id: "customer", accessorKey: "customer", header: "Customer" },
   { id: "amount", accessorKey: "amount", header: "Amount" },
 ];
 const kitColumns: readonly ListKitColumn[] = [
-  { id: "number", label: "Credit note", hideable: false, sortKey: "creditNoteNumber" },
+  { id: "number", label: "Credit memo", hideable: false, sortKey: "creditNoteNumber" },
   { id: "customer", label: "Customer", hideable: true },
   { id: "amount", label: "Amount", hideable: true, sortKey: "amount" },
 ];
