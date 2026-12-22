@@ -159,6 +159,9 @@ export function RecordInlineReturnDialog({
   onRecorded,
   onCloseAutoFocus,
 }: RecordInlineReturnDialogProps) {
+  // W-2663: opened on an order's page (`orderId`), that order's goods are taken first; the quote, the re-quote and the
+  // capture all send it. A walk-in's `sourceOrderId` already pins the sale.
+  const preferOrderId = sourceOrderId ? undefined : orderId;
   const role = useOptionalAuth()?.user?.role;
   const { toast } = useToast();
   const { data: customerOrders } = useOrders(
@@ -382,7 +385,10 @@ export function RecordInlineReturnDialog({
           setServerAmount(null);
           setRequoting(true);
           requoteMutation.mutate(
-            buildQuoteRequest(customerId, sectionState.lines, undefined, sourceOrderId),
+            {
+              ...buildQuoteRequest(customerId, sectionState.lines, undefined, sourceOrderId),
+              preferOrderId,
+            },
             {
               onSuccess: (fresh) => {
                 setRequoting(false);
@@ -424,6 +430,7 @@ export function RecordInlineReturnDialog({
           reason: sectionState.captureReason,
           sourceOrderId,
         }),
+        ...(preferOrderId ? { preferOrderId } : {}),
         ...(showChoice ? { resolution: effResolution } : {}),
       },
       {
@@ -510,6 +517,7 @@ export function RecordInlineReturnDialog({
         customerId={customerId}
         entryOrderId={orderId}
         sourceOrderId={sourceOrderId}
+        preferOrderId={preferOrderId}
         resetToken={openSeq}
         getQuoteEnabled={!!carryingOrderId}
         waitingFor="Choose which order this credit applies to."
