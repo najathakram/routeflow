@@ -1,16 +1,37 @@
-import { productFamily, summarizeByFamily, type CountableLine } from "@routeflow/pricing";
-import type { DisplayProductLike } from "@/lib/product-display";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import {
+  DEFAULT_PRODUCT_TOTALS_PLACES,
+  productFamily,
+  summarizeByFamily,
+  type CountableLine,
+  type ProductTotalsPlace,
+} from "@routeflow/pricing";
+import { apiClient } from "@/lib/api-client";
+import { totalsProduct, type TotalsProduct } from "@/lib/totals-product";
 
 export type ProductTotalsLine = Omit<CountableLine, "product"> & {
   productId?: string | null;
-  product?: (CountableLine["product"] & DisplayProductLike & { id: string }) | null;
+  product?: (CountableLine["product"] & TotalsProduct) | null;
 };
+
+/** A part never breaks ("25 pcs"); a long list of units may wrap between parts. */
+const wrapBetween = (text: string) =>
+  text
+    .split(" · ")
+    .map((part) => part.replace(/ /g, "\u00a0"))
+    .join(" · ");
 
 /**
  * W-2719: every flavor of a product added up, under the lines, so a pile can be checked against the
  * invoice. A screen aid only: never printed (a browser print can reach the customer).
  */
-export function ProductTotals({ lines }: { lines: ReadonlyArray<ProductTotalsLine> }) {
+export function ProductTotals({
+  lines,
+  as: Heading = "h3",
+}: {
+  lines: ReadonlyArray<ProductTotalsLine>;
+  as?: "h3" | "h4";
+}) {
   const rows = summarizeByFamily(lines, (line) =>
     line.productId || line.product ? productFamily(line.product) : null,
   );
@@ -20,20 +41,111 @@ export function ProductTotals({ lines }: { lines: ReadonlyArray<ProductTotalsLin
       aria-labelledby="product-totals-heading"
       className="mt-4 border-t border-surface-border pt-4 text-sm text-navy print:hidden"
     >
-      <h3 id="product-totals-heading" className="mb-1 font-medium">
+      <Heading id="product-totals-heading" className="mb-1 font-medium">
         Total by product
-      </h3>
+      </Heading>
       <ul>
         {rows.map((row) => (
           <li key={row.key} className="flex justify-between gap-4 py-1">
             <span className="min-w-0 break-words text-navy/70">{row.name}</span>
-            <span className="shrink-0 whitespace-nowrap text-right tabular-nums">
-              {row.headline}
-              {row.detail && <span className="block text-xs text-navy/70">{row.detail}</span>}
+            <span className="max-w-[65%] shrink-0 text-right tabular-nums">
+              {wrapBetween(row.headline)}
+              {row.detail && (
+                <span className="block text-xs text-navy/70">{wrapBetween(row.detail)}</span>
+              )}
             </span>
           </li>
         ))}
       </ul>
     </section>
+  );
+}
+
+/**
+ * W-2719: whether this business shows the block in a place. Nothing while the setting loads (no flash
+ * of a list it turned off); the default if it can't be read.
+ */
+export function useProductTotalsPlace(place: ProductTotalsPlace): boolean {
+  const { data, isError } = useQuery<{ productTotalsPlaces?: ProductTotalsPlace[] }>({
+    queryKey: ["settings"],
+    queryFn: () => apiClient.get("/settings").then((r) => r.data),
+    staleTime: 60_000,
+    retry: false,
+  });
+  if (!data && !isError) return false;
+  return (data?.productTotalsPlaces ?? DEFAULT_PRODUCT_TOTALS_PLACES).includes(place);
+}
+
+/** The block, only where the setting has this place on. */
+export function PlaceTotals({
+  place,
+  ...block
+}: { place: ProductTotalsPlace } & Parameters<typeof ProductTotals>[0]) {
+  return useProductTotalsPlace(place) ? <ProductTotals {...block} /> : null;
+}
+
+/** The line figures the two edit screens hold. */
+interface EditedLine {
+  id?: string;
+  productId?: string | null;
+  systemKind?: string | null;
+  qty: number;
+  boxes?: number | null;
+  pieces?: number | null;
+  unitsPerBox?: number | null;
+  unitLabel?: string | null;
+}
+
+/** What the loaded document already knows about its rows. */
+export interface StoredLine {
+  id?: string;
+  productId?: string | null;
+  product?: unknown;
+  unitsPerBox?: unknown;
+  unitLabel?: string | null;
+  packLabel?: string | null;
+  baseLabel?: string | null;
+}
+
+/**
+ * The block for a form being edited (Edit invoice, editing an order). A product the document didn't
+ * come with (just added by search, scan or create) is read by id; until it answers, nothing shows.
+ */
+export function EditedTotals({
+  place,
+  lines,
+  stored,
+}: {
+  place: ProductTotalsPlace;
+  lines: ReadonlyArray<EditedLine>;
+  stored: ReadonlyArray<StoredLine>;
+}) {
+  const on = useProductTotalsPlace(place);
+  const known = new Map<string, unknown>(stored.map((s) => [s.productId ?? "", s.product]));
+  const added = [...new Set(lines.map((l) => l.productId))].filter(
+    (id): id is string => !!id && !totalsProduct(known.get(id)),
+  );
+  const read = useQueries({
+    queries: added.map((id) => ({
+      queryKey: ["products", id], // useProduct's own cache entry
+      queryFn: () => apiClient.get(`/products/${id}`).then((r) => r.data),
+      enabled: on,
+    })),
+  });
+  added.forEach((id, i) => known.set(id, read[i]?.data));
+  if (!on) return null;
+  return (
+    <ProductTotals
+      as="h4"
+      lines={lines.map((l) => {
+        const row = stored.find((s) => s.id === l.id && s.productId === l.productId);
+        return {
+          ...l,
+          packLabel: row?.packLabel,
+          baseLabel: row?.baseLabel,
+          product: l.productId ? totalsProduct(known.get(l.productId)) : undefined,
+        };
+      })}
+    />
   );
 }

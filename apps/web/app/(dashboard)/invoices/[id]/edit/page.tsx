@@ -67,6 +67,8 @@ import { EDIT_LINE_GRID } from "../../new/row-grid";
 import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
+import { editTotalsLines } from "./_components/edit-totals-lines";
+import { EditedTotals } from "@/components/ProductTotals";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 
 import { EditSaveBar } from "./_components/EditSaveBar";
@@ -1860,6 +1862,11 @@ export default function EditInvoicePage() {
                   <Plus className="h-4 w-4" />
                   Add line item
                 </button>
+                <EditedTotals
+                  place="invoices"
+                  lines={editTotalsLines(items, invoice.items ?? [])}
+                  stored={invoice.items ?? []}
+                />
               </fieldset>
             </div>
           </Card>

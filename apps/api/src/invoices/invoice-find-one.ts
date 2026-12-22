@@ -147,6 +147,7 @@ export async function findInvoiceOne(deps: InvoiceFindOneDeps, id: string, user?
     hideOriginalPrice: layout.hideOriginalPrice,
     hidePerPiece: layout.hidePerPiece,
     showCategorySummary: layout.showCategorySummary, // W-1367 PR-3: the page prints the summary only when on
+    showProductTotals: layout.productTotalsPlaces.includes("invoices"), // W-2719
     accountBlock: await acct.detailAccountBlock(deps.prisma, inv, layout), // SA-1197: staff only until PR-2
     ...listRowFlags(inv), // row 401 paidAtSale + SA-1026 toCollect
     pendingMirror: await resolvePendingMirror(deps.featureConfig, inv.tenantId, inv, inv.order),

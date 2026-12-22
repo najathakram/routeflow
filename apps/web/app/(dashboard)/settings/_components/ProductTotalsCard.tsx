@@ -4,6 +4,7 @@ import * as React from "react";
 import { Card, useToast } from "@routeflow/ui/web";
 import { DEFAULT_PRODUCT_TOTALS_PLACES, type ProductTotalsPlace } from "@routeflow/pricing";
 import { useInvoiceSettings, useUpdateInvoiceSettings } from "@/lib/api/invoices";
+import { ownedErrorToast } from "@/lib/read-only-refusal";
 
 /** Screens first; the paper ones reach the business's customers, so they sit apart. */
 const PLACES: ReadonlyArray<[ProductTotalsPlace, string]> = [
@@ -35,7 +36,11 @@ export function ProductTotalsCard() {
       { productTotalsPlaces: on ? [...places, place] : places.filter((p) => p !== place) },
       {
         onSuccess: () => toast({ variant: "success", title: "Total by product saved" }),
-        onError: () => toast({ variant: "error", title: "Couldn't save Total by product" }),
+        onError: (err) =>
+          ownedErrorToast(toast, err, () => ({
+            variant: "error",
+            title: "Couldn't save Total by product",
+          })),
       },
     );
 

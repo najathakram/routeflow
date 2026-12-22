@@ -219,3 +219,24 @@ describe("CreateOrderModal - Close parks a draft and offers Discard (F15 / row 6
     expect(mockToast).not.toHaveBeenCalled();
   });
 });
+
+describe("W-2719: a line's product is kept for the count only", () => {
+  it("the saved draft carries the line, never the product", async () => {
+    renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
+    mockCustomers = [{ id: "c1", businessName: "Acme Foods", pricingTier: 1 }];
+    mockResolveProductByCode.mockResolvedValue({
+      ...product("p1"),
+      product: { ...product("p1").product, parentProductId: "fam", parent: { name: "Acme Pod" } },
+    });
+    fireEvent.change(screen.getByPlaceholderText("Search by business name…"), {
+      target: { value: "Acm" },
+    });
+    fireEvent.click(await screen.findByText("Acme Foods"));
+    capturedOnScan!("111");
+    await waitFor(() => expect(mockCreateDraft).toHaveBeenCalled(), { timeout: 4000 });
+    const sent = JSON.stringify(mockCreateDraft.mock.calls);
+    expect(sent).toContain('"productId":"p1"');
+    expect(sent).not.toContain("parentProductId");
+    expect(sent).not.toContain('"product":');
+  });
+});

@@ -252,6 +252,10 @@ export function summarizeByFamily<L extends CountableLine>(
   const groups = new Map<string, { name: string; lines: L[] }>();
   const loose: L[] = [];
   for (const li of lines) {
+    // a many-piece unit a business named "Unit" or "Each" would count as that many single pieces
+    const named = (li.unitLabel ?? "").trim();
+    const manyInOne = num(li.unitsPerBox) > 1 || num(li.qty) !== (unitLineCount(li) ?? num(li.qty));
+    if (named && wordOf(named) === PIECE && manyInOne) return [];
     if (!summarizeLineCounts([li]).lines) {
       // a system line or an emptied row; a quantity nothing counted would make the total short
       if (num(li.qty) > 0 && !String(li.systemKind ?? "").trim()) return [];
