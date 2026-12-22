@@ -2505,7 +2505,7 @@ describe("OrdersService", () => {
           customerId: "cust-1",
           items: [{ productId: "prod-1", qty: 2 }, charge(name)],
         } as any,
-        operatorPayload,
+        operatorPayload as any,
       );
 
     it("createSale refuses a returned-check line", async () => {
