@@ -279,9 +279,11 @@ describe("previewSaleEdit", () => {
     const off = setup(update, { on: false });
     expect(await previewSaleEdit(off.deps, off.inv, cut, {} as any)).toBeNull();
     const on = setup(update);
+    const payments = [{ amount: "20", status: "PAID" }];
     const inv = { ...on.inv, subtotal: "60", taxAmount: "2.5", total: "62.5" };
+    Object.assign(on.db.invoice, { findUnique: jest.fn().mockResolvedValue({ ...inv, payments }) });
     const own = {
-      figures: { status: "SENT", subtotal: 60, tax: 2.5, total: 62.5, stock: [] },
+      figures: { status: "SENT", subtotal: 60, tax: 2.5, total: 62.5, balance: 42.5, stock: [] }, // W-2591: 20.00 is paid
       wouldRefuse: null,
       retryable: false,
     };
