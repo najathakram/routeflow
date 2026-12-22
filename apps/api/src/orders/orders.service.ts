@@ -4270,14 +4270,15 @@ export class OrdersService implements OnApplicationBootstrap {
         await restrictionPlan?.stamp(tx, order.id); // row 510: the acknowledged stamp, with the line
         await settleSplitFreeUnits(tx, order.id, heldItems, buyerPromos);
         await this.syncCompositions(tx, order.id);
-        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role);
         await assertAtStopKeepsCredit(
           tx,
           this.prisma.getTenantId(),
           order.id,
           heldItems,
           resolver.role,
+          this.invoicesService,
         ); // W-2610
+        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role);
         // ── Totals recompute — identical to updateOrderItems :2163-2168 ──────
         const activeItems = await tx.orderItem.findMany({
           where: { orderId: order.id, status: { not: "CANCELLED" } },

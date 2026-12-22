@@ -313,7 +313,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       await assertFigures(held, i.order.status, modes);
       assertWith(held, i.order.status, modes);
       // W-2574: asked here, before the edit burns the inline return's credit-note number (reserved ahead of the edit tx).
-      if (!i.sale && !isStampedAnswerOnly(i.dto)) await ledRead();
+      if ((!i.sale || i.sale.mirror) && !isStampedAnswerOnly(i.dto)) await ledRead(); // a mirror too
       return modes;
     },
     restatedInTx: () => restated || restatedByEdit,
@@ -445,8 +445,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       restated = true;
       restatedRows = rebuilt;
       // W-1900 / W-2591: money follows the new totals, in this tx (before `ended` reads the collector). W-2592: not on a
-      // mirror, a draft that isn't a sent sale yet: the judge collected no move for it, and its credit is settled after the
-      // commit, as on the order page.
+      // mirror, a draft that isn't a sent sale yet: its picked credit is settled after the commit, as on the order page, and a
+      // cash move the judge collected (invoice-led, W-2628) stays pending, so `ended` refuses the save.
       if (!mirror)
         await settleRestatedMoneyInTx(tx, {
           deps: i.deps,

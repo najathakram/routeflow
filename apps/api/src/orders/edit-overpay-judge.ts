@@ -280,7 +280,6 @@ export async function judgeEditTail(
     preEdit: edit.heldItems,
     feesBefore,
     excessToCredit: undefined,
-    invoiceLed: undefined, // W-2628: projecting the rewritten invoice would hide its cut from the floor
   }; // W-1900: "Update from order" keeps the refusal
   if (iu.block.dryRun !== true) {
     await judgeTail(deps, tx, orderId, rest);
@@ -386,7 +385,7 @@ async function judgeTail(
       },
     );
   // B1593 (R4): the judge projects what the edit restates; a sale restates its invoice even when nothing was delivered
-  const sale = edit.sale === true || (edit.invoiceLed === true && staffEdit); // W-2628: so does an invoice-led office edit
+  const sale = edit.sale === true || (edit.invoiceLed === true && staffEdit && !edit.preEdit); // W-2628: so does an invoice-led office edit
   // W-1726 a1: a CORRECT edit restates in its own tx whatever its pre-edit lines read, so it is judged with resync scope
   const resync = (edit.postDeliveryEdit && !skip) || sale || edit.hasCorrectEntry === true;
   const projected = await assertEditCannotOverpay(deps, tx, orderId, {

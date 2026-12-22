@@ -1,11 +1,13 @@
 import { ChangeRequestType, MutationType, UserRole } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
+import type { InvoicesService } from "../invoices/invoices.service";
 import { assertNoCutBelowCredit } from "./edit-overpay-judge";
 
 /**
  * W-2610: the at-stop approval meets the order door's credit floor (B1595 / W-2579), judged by the APPROVER's role. It
  * runs after the line writes, inside the approve transaction; `held` = the lines read under the lock before them, with
  * their money. The billing lock is already held (`assertDoorReachesInvoices`), and the sent invoice is a DRAFT again.
+ * `plan` = the draft rebuild's totals, so a discounted sale can't end below what was already credited (W-2635).
  */
 export function assertAtStopKeepsCredit(
   tx: any,
@@ -13,9 +15,18 @@ export function assertAtStopKeepsCredit(
   orderId: string,
   held: Parameters<typeof assertNoCutBelowCredit>[3]["held"],
   role: string | undefined,
+  invoices?: Pick<InvoicesService, "projectEditedInvoiceTotals">, // absent only in a hand-built service
 ): Promise<void> {
   return assertNoCutBelowCredit(tx, tenantId, orderId, {
     projected: [],
+    plan:
+      invoices &&
+      (() =>
+        invoices.projectEditedInvoiceTotals(tx, orderId, {
+          resync: false,
+          partials: false,
+          draft: true,
+        })),
     held,
     postDelivery: false,
     locked: true,
