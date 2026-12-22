@@ -71,6 +71,7 @@ import { useDriveMode } from "@/lib/drive-mode";
 import { useTenantFeatures } from "@/lib/tenant-features";
 import { SkipToContentLink } from "@/components/SkipToContentLink";
 import { useNoShellScroll } from "@/lib/use-no-shell-scroll";
+import { useTrackEntry } from "@/lib/entry-from";
 import { useInsightsAccess } from "@/components/insights/use-insights-access";
 import { RouteGuard } from "./_components/gates/RouteGuard";
 import { HeaderBack } from "./_components/HeaderBack";
@@ -983,6 +984,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   // POS-7: register mode is route-derived. The rail is the existing 64 px collapsed mode; "peek" expands it temporarily
   // and NEVER touches `collapsed` or rf-sidebar-collapsed, so leaving the counter restores the saved state untouched.
+  useTrackEntry(pathname); // W-2538: the header's back link asks what is behind this page
   const register = isRegisterPath(pathname);
   const [peek, setPeek] = React.useState(false);
   React.useEffect(() => setPeek(false), [register]);

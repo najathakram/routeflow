@@ -1,8 +1,10 @@
 "use client";
 
+import type * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
+import { cameFrom } from "@/lib/entry-from";
 import { useDeclaredParent } from "@/lib/page-parent";
 import { OPERATOR_NAV, type NavLeaf } from "./nav-config";
 import { navLeaves } from "./nav-index";
@@ -29,9 +31,20 @@ export function HeaderBack({ leaves }: { leaves: readonly NavLeaf[] }) {
         <ArrowLeft className="h-5 w-5" aria-hidden="true" />
       </button>
     );
+  // Came from the parent: go back, so its filters, page and scroll survive. A modified click, or one a leave guard
+  // already took, stays theirs.
+  const onClick = (e: React.MouseEvent) => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)
+      return;
+    if (cameFrom() !== parent.href) return;
+    e.preventDefault();
+    router.back();
+  };
+
   return (
     <Link
       href={parent.href}
+      onClick={onClick}
       className={`${LOOK} max-w-[45vw] sm:max-w-xs`}
       aria-label={`Back to ${parent.label}`}
       title={`Back to ${parent.label}`}
