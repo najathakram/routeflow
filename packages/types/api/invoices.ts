@@ -269,8 +269,11 @@ export interface SaleEditAnswerPreview {
   balanceAfter: number | null;
   /** The sale's stock rows this answer writes, in pieces (+ back on the shelf, - out). */
   stock: Array<{ productId: string; pieces: number }>;
-  /** W-1900: the excess of a paid row the save would keep as customer credit; absent when none. */
+  /** W-1900: the excess of the payments the save would keep as customer credit; absent when none. */
   creditCreated?: number;
+  /** W-2591: applied credit the save gives back, and this invoice's own credit a raise uses; absent when none. */
+  creditReturned?: number;
+  creditUsed?: number;
 }
 
 export interface InvoiceSaleEditPreview {

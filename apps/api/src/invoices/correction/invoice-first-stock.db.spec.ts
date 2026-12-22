@@ -592,6 +592,35 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     ).toBe(0);
     await expectUntouched(s);
   }, 90_000);
+
+  it("W-2591: lower, then raise: each preview gives the figures its save then writes", async () => {
+    const s = await seed({ shipped: false, paid: 50 });
+    const own = () =>
+      h.prisma.advancePayment.findMany({
+        where: { customerId: s.order.customerId },
+        select: { balance: true },
+      });
+    // A is 5.00 each: 10 bill 50.00, 6 bill 30.00, 9 bill 45.00
+    for (const [qty, total, moved, left] of [
+      [6, 30, { creditCreated: 20 }, [20]],
+      [9, 45, { creditUsed: 15 }, [5]],
+    ] as const) {
+      const dto = { items: await linesOf(s, { [s.pA.id]: { qty } }) };
+      const { byAnswer } = (await previewOf(s, dto)).saleEdit!;
+      expect(byAnswer.KEPT).toMatchObject({
+        wouldRefuse: null,
+        statusAfter: "PAID",
+        totalAfter: total,
+        balanceAfter: 0,
+        ...moved,
+      });
+      await patch(s, { ...dto, expectedUpdatedAt: await tokenOf(s.invoice.id) });
+      const inv = await invoiceOf(s.invoice.id);
+      expect([Number(inv.total), inv.status]).toEqual([total, "PAID"]);
+      expect((await own()).map((a) => Number(a.balance))).toEqual(left);
+    }
+  }, 90_000);
+
   it("IF-1S.4 4a: switch off keeps today's order-linked answer (no saleEdit), the engine never called", async () => {
     const s = await seed({ on: false, shipped: false });
     const update = jest.spyOn(h.orders, "updateOrderItems");

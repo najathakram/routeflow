@@ -9,12 +9,8 @@ import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { basisFromRows, evidenceOrigin, isEvidenceRow } from "../invoices/delivered-basis-by-line";
 import { assertOrderEditNotLocked } from "../regulated/filing-lock";
 import { assertNoWrittenOffInvoice } from "./edit-overpay-judge";
-import {
-  moveInvoiceExcessToCreditInTx,
-  newExcessMoves,
-  type ExcessMoves,
-} from "../invoices/excess-to-credit";
-import { resolveZone } from "../common/tenant-time-zone";
+import { newExcessMoves, type ExcessMoves } from "../invoices/excess-to-credit";
+import { settleRestatedMoneyInTx, type RestatedMoneyDeps } from "../invoices/restated-money";
 import { projectedHeldForCut, projectedPassHolds } from "./delivered-line-projection";
 import {
   deliveredLineModes,
@@ -52,6 +48,7 @@ import {
 } from "../invoices/correction/sibling-group";
 import {
   SaleEditDryRun,
+  dryRunMoneyOf,
   saleRevisionOf,
   saleRowsByProduct,
   stockLinesOf,
@@ -99,9 +96,10 @@ export const EDIT_TX_BUDGET_MS = { correction: 20_000, other: 15_000 } as const;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 export interface DeliveredLineEditInput {
-  deps: DeliveredModeInput["deps"] & {
-    invoicesService?: Pick<InvoicesService, "resyncOrderInvoicesForEdit" | "voidInvoiceInTx">;
-  };
+  deps: DeliveredModeInput["deps"] &
+    RestatedMoneyDeps & {
+      invoicesService?: Pick<InvoicesService, "resyncOrderInvoicesForEdit" | "voidInvoiceInTx">;
+    };
   /** The pre-tx order read (with `lineItems`). */
   order: DeliveredModeInput["order"] & {
     lineItems?: DeliveredModeInput["held"];
@@ -307,19 +305,10 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       // IF-1S.4 PR 4a: a preview stops here, whatever the restatement did: it reads the figures and throws, so the tx rolls back
       const dryRunStop = async (db: any): Promise<void> => {
         if (!i.sale?.dryRun) return;
-        const inv = await db.invoice.findUnique({
-          where: { id: i.sale.invoiceId },
-          select: { status: true, subtotal: true, taxAmount: true, total: true },
-        });
         throw new SaleEditDryRun({
-          status: String(inv?.status ?? ""),
-          subtotal: roundMoney(Number(inv?.subtotal ?? 0)),
-          tax: roundMoney(Number(inv?.taxAmount ?? 0)),
-          total: roundMoney(Number(inv?.total ?? 0)),
+          ...(await dryRunMoneyOf(db, i.sale.invoiceId)),
           stock: stockLinesOf(saleBefore ?? new Map(), await saleRowsByProduct(db, i.order.id)),
-          ...(excess.created.get(i.sale.invoiceId)
-            ? { creditCreated: excess.created.get(i.sale.invoiceId) }
-            : {}),
+          ...excess.moved.get(i.sale.invoiceId),
         });
       };
       // W-1726 PR1b: a runner's void-and-cut ends every exit the same way (not restated = 409; a dry run rolls back)
@@ -414,20 +403,15 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       }
       restated = true;
       restatedRows = rebuilt;
-      if (excess.pending.length > 0) {
-        // W-1900: the cut's excess becomes customer credit, after the restate, in this tx (before `ended` reads the collector)
-        const ctx = {
-          user: i.user ?? {},
-          tenantId,
-          timeZone: (await resolveZone(tx, { tenantId: tenantId ?? "" })).zone,
-        };
-        for (const move of excess.pending.splice(0)) {
-          const done = await moveInvoiceExcessToCreditInTx(tx, ctx, move);
-          excess.created.set(move.invoiceId, done.credit);
-          const row = rebuilt.find((r: any) => r.id === move.invoiceId);
-          if (row) Object.assign(row, { status: done.status, creditCreated: done.credit });
-        }
-      }
+      // W-1900 / W-2591: money follows the new totals, in this tx (before `ended` reads the collector)
+      await settleRestatedMoneyInTx(tx, {
+        deps: i.deps,
+        orderId: i.order.id,
+        tenantId,
+        user: i.user,
+        excess,
+        rebuilt,
+      });
       await ended(tx);
     },
     flushAfterCommit() {

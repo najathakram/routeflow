@@ -23,6 +23,8 @@ import { SystemConfigService } from "../system-config/system-config.service";
 import { OrdersService } from "../orders/orders.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { InvoicesService } from "./invoices.service";
+import { CreditNotesService } from "../credit-notes/credit-notes.service";
+import { readAuditHistory } from "../audit/audit-history-query";
 import { EXCESS_HOLD_SENTENCES } from "../orders/delivered-line-copy";
 import {
   accruedCommission,
@@ -35,7 +37,7 @@ import {
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
 
 interface Pay {
-  method?: "CASH" | "CHECK";
+  method?: "CASH" | "CHECK" | "ADVANCE";
   status: "PAID" | "PENDING";
   amount: number;
   paidAt?: Date;
@@ -84,8 +86,11 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
     walkIn?: boolean;
     counterSale?: boolean;
     invoiceTotalPaid?: boolean;
+    /** W-2591: a delivered 0.00 line beside the paid one, so the paid line can be taken off whole. */
+    freeLine?: boolean;
   }) {
     const n = customerIds.length;
+    const held = o.freeLine ? 10 : 20; // the free-line order is billed whole, so its paid line can be taken off
     const u = await raw.user.create({
       data: {
         email: `c${n}-${run}@example.test`,
@@ -120,24 +125,37 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
         customerId: c.id,
         tenantId,
         status: "PARTIALLY_DELIVERED",
-        subtotal: "200.00",
-        total: "200.00",
+        subtotal: (held * 10).toFixed(2),
+        total: (held * 10).toFixed(2),
         ...(o.counterSale ? { counterSale: true } : {}),
         lineItems: {
           create: [
             {
               tenantId,
               productId: p.id,
-              qty: 20,
-              deliveredQty: 20,
+              qty: held,
+              deliveredQty: held,
               invoicedQty: 10,
               unitPrice: "10.00",
-              subtotal: "200.00",
+              subtotal: (held * 10).toFixed(2),
             },
+            ...(o.freeLine
+              ? [
+                  {
+                    tenantId,
+                    productId: p.id,
+                    qty: 1,
+                    deliveredQty: 1,
+                    invoicedQty: 1,
+                    unitPrice: "0.00",
+                    subtotal: "0.00",
+                  },
+                ]
+              : []),
           ],
         },
       } as any,
-      include: { lineItems: true },
+      include: { lineItems: { orderBy: { qty: "desc" } } },
     });
     orderIds.push(ord.id);
     const li = ord.lineItems[0];
@@ -149,7 +167,7 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
         routeRunStopId: null,
         driverId: null,
         type: "DELIVERED",
-        quantityDelivered: 20,
+        quantityDelivered: held,
         note: "OFFICE_MARKED",
         tenantId,
       },
@@ -180,6 +198,19 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
                 unitPrice: "10.00",
                 subtotal: t,
               },
+              ...(o.freeLine && status === "PAID"
+                ? [
+                    {
+                      tenantId,
+                      orderItemId: ord.lineItems[1].id,
+                      productId: p.id,
+                      description: "sample",
+                      qty: 1,
+                      unitPrice: "0.00",
+                      subtotal: "0.00",
+                    },
+                  ]
+                : []),
             ],
           } as any,
         },
@@ -188,7 +219,21 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
       invs.push(inv.id);
     }
     const rows: any[] = [];
-    for (const [i, pay] of o.payments.entries())
+    for (const [i, pay] of o.payments.entries()) {
+      // W-2591: a use of the customer's own older credit (an advance no invoice made), spent whole here
+      const from =
+        pay.method === "ADVANCE"
+          ? await raw.advancePayment.create({
+              data: {
+                tenantId,
+                customerId: c.id,
+                amount: pay.amount.toFixed(2),
+                balance: "0.00",
+                method: "CASH",
+                receivedAt: PAID_AT,
+              },
+            })
+          : null;
       rows.push(
         await raw.invoicePayment.create({
           data: {
@@ -199,9 +244,11 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
             status: pay.status,
             paidAt: pay.paidAt ?? new Date(PAID_AT.getTime() - i * 60_000),
             ...(pay.method === "CHECK" ? { reference: `${1000 + i}` } : {}),
+            ...(from ? { advancePaymentId: from.id } : {}),
           } as any,
         }),
       );
+    }
     return { o: ord, li, invoiceId: invs[0], customerId: c.id, productId: p.id, rows };
   }
 
@@ -245,9 +292,17 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
       {},
       { get: (_t, prop) => (prop === "then" || typeof prop === "symbol" ? undefined : jest.fn()) },
     );
+    // W-2591: the real settle, so applied credit really goes back
+    const creditNotes = new CreditNotesService(
+      prisma,
+      anyMethod as any,
+      anyMethod as any,
+      { syncInvoiceCommissionSafe: commissionSync } as any,
+      anyMethod as any,
+    );
     const invoices: any = Object.assign(Object.create(InvoicesService.prototype), {
       prisma,
-      creditNotes: { settleOrderCreditsInTx: async () => ({ applied: 0, unapplied: 0 }) },
+      creditNotes,
       authority: { can: async () => false },
       ledger: anyMethod,
       gateway: anyMethod,
@@ -270,11 +325,8 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
       invoicesService: invoices,
       logger: new Logger(OrdersService.name),
       inlineReturns: {},
-      creditNotes: {
-        settleOrderCreditsInTx: async () => ({ applied: 0, unapplied: 0 }),
-        previewOrderCreditRelease: async () => [],
-        releaseOrderCreditsInTx: async () => undefined,
-      },
+      creditNotes,
+      commissionEngine: { syncInvoiceCommissionSafe: commissionSync },
       notifications: {
         sendToCustomer: jest.fn().mockResolvedValue(undefined),
         sendToUser: jest.fn().mockResolvedValue(1),
@@ -389,15 +441,6 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
   }, 60_000);
 
   describe("each hold keeps the 409 and says why", () => {
-    it("ALREADY_OVERPAID: 120.00 paid on 100.00 is left as it is (owner box 1 (a))", async () => {
-      const w = await world({ payments: [{ status: "PAID", amount: 120 }] });
-      const before = await snapshot(w.o.id);
-      await expect(edit(w.o.id, cutDto(w.li.id, 8))).rejects.toMatchObject(
-        refusal("ALREADY_OVERPAID"),
-      );
-      expect(await snapshot(w.o.id)).toEqual(before);
-    }, 60_000);
-
     it("CREDIT_ON_ORDER: a live credit memo on the line keeps the refusal", async () => {
       const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
       const item = await raw.invoiceItem.findFirstOrThrow({ where: { invoiceId: w.invoiceId } });
@@ -437,20 +480,6 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
       );
       expect(await snapshot(w.o.id)).toEqual(before);
     }, 60_000);
-
-    it("WHOLE_PAYMENT: PAID 50.00 + 50.00 cut to 40.00 (excess 60.00) gives no row that can pay it", async () => {
-      const w = await world({
-        payments: [
-          { status: "PAID", amount: 50 },
-          { status: "PAID", amount: 50 },
-        ],
-      });
-      const before = await snapshot(w.o.id);
-      await expect(edit(w.o.id, cutDto(w.li.id, 4))).rejects.toMatchObject(
-        refusal("WHOLE_PAYMENT"),
-      );
-      expect(await snapshot(w.o.id)).toEqual(before);
-    }, 60_000);
   });
 
   it("a second cut is not blocked: 80.00 to 60.00 lowers the row again and writes a second advance 20.00", async () => {
@@ -477,20 +506,6 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
     const inv = await invoiceOf(w.invoiceId);
     expect(inv.status).toBe("PARTIAL");
     expect(inv.paidAt).toBeNull(); // wrong value before the fix: still the old paidAt
-  }, 60_000);
-
-  it("a raise 80.00 to 100.00 after the cut never touches the credit", async () => {
-    const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
-    await edit(w.o.id, cutDto(w.li.id, 8));
-    const before = await advancesOf(w.customerId);
-    await edit(w.o.id, cutDto(w.li.id, 10));
-    const inv = await invoiceOf(w.invoiceId);
-    expect([Number(inv.total), inv.status]).toEqual([100, "PARTIAL"]);
-    const after = await advancesOf(w.customerId);
-    expect(after.map((a) => [a.id, Number(a.amount), Number(a.balance)])).toEqual(
-      before.map((a) => [a.id, Number(a.amount), Number(a.balance)]),
-    );
-    expect(Number(after[0].balance)).toBe(20);
   }, 60_000);
 
   it("a staff amount edit of the cut row stays locked (KEPT_CREDIT_AMOUNT_LOCKED) while a second cut is not", async () => {
@@ -572,6 +587,300 @@ describeDb("W-1900: a cut under a paid invoice keeps the excess as customer cred
     }
     expect(await snapshot(w.o.id)).toEqual(before);
   }, 60_000);
+
+  describe("W-2591: any payment can give, and a raise takes this invoice's own credit back", () => {
+    const rowsOf = async (invoiceId: string) =>
+      (
+        await raw.invoicePayment.findMany({
+          where: { invoiceId },
+          orderBy: [{ paidAt: "desc" }, { id: "desc" }],
+        })
+      ).map((r) => [r.method, r.status, Number(r.amount)]);
+    const creditsOf = async (customerId: string) =>
+      (await advancesOf(customerId)).map((a) => [Number(a.amount), Number(a.balance)]);
+    const dueOf = async (invoiceId: string) => {
+      const inv = await raw.invoice.findUniqueOrThrow({
+        where: { id: invoiceId },
+        include: { payments: true },
+      });
+      const paid = inv.payments
+        .filter((p) => p.status === "PAID")
+        .reduce((t, p) => t + Number(p.amount), 0);
+      return Math.round((Number(inv.total) - paid) * 100) / 100;
+    };
+    const otherCredit = (customerId: string, amount: number) =>
+      raw.advancePayment.create({
+        data: { tenantId, customerId, amount, balance: amount, method: "CASH" },
+      });
+    const bounce = (invoiceId: string, paymentId: string) =>
+      tenantCtx.run(tenantId, () =>
+        orders.invoicesService.setCheckStatus(
+          invoiceId,
+          paymentId,
+          { status: "BOUNCED", nsfFeeAmount: 0 },
+          admin(),
+        ),
+      );
+
+    it("paid 60.00 and 40.00, cut to 30.00: newest first, one sourced credit per payment, 70.00 in all", async () => {
+      const w = await world({
+        payments: [
+          { method: "CHECK", status: "PAID", amount: 60 },
+          { status: "PAID", amount: 40 },
+        ],
+      });
+      const res: any = await edit(w.o.id, cutDto(w.li.id, 3));
+      expect(await rowsOf(w.invoiceId)).toEqual([
+        ["CHECK", "PAID", 0],
+        ["CASH", "PAID", 30],
+      ]);
+      const made = await advancesOf(w.customerId);
+      expect(
+        made.map((a) => [a.sourcePaymentId, a.method, a.reference, a.receivedAt, Number(a.amount)]),
+      ).toEqual([
+        [w.rows[0].id, "CHECK", "1000", w.rows[0].paidAt, 60],
+        [w.rows[1].id, "CASH", null, w.rows[1].paidAt, 10],
+      ]);
+      expect([(await invoiceOf(w.invoiceId)).status, await dueOf(w.invoiceId)]).toEqual([
+        "PAID",
+        0,
+      ]);
+      expect(res.invoicesRestated[0]).toMatchObject({ creditCreated: 70, toStatus: "PAID" });
+    }, 60_000);
+
+    it("one payment that can pay it alone gives it alone, as before (30.00 newest, 70.00 older, excess 40.00)", async () => {
+      const w = await world({
+        payments: [
+          { status: "PAID", amount: 30 },
+          { status: "PAID", amount: 70 },
+        ],
+      });
+      await edit(w.o.id, cutDto(w.li.id, 6));
+      expect(await rowsOf(w.invoiceId)).toEqual([
+        ["CASH", "PAID", 30],
+        ["CASH", "PAID", 30],
+      ]);
+      const made = await advancesOf(w.customerId);
+      expect(made.map((a) => [a.sourcePaymentId, Number(a.amount)])).toEqual([[w.rows[1].id, 40]]);
+    }, 60_000);
+
+    it("one payment of 100.00, the paid line taken off beside a free line: the row reads 0.00 and is still one row", async () => {
+      const w = await world({ payments: [{ status: "PAID", amount: 100 }], freeLine: true });
+      await edit(w.o.id, {
+        replaceAll: false,
+        items: [{ id: w.li.id, action: "CANCEL", deliveredTo: 0 }],
+      });
+      expect(Number((await invoiceOf(w.invoiceId)).total)).toBe(0);
+      expect(await rowsOf(w.invoiceId)).toEqual([["CASH", "PAID", 0]]);
+      expect(await creditsOf(w.customerId)).toEqual([[100, 100]]);
+    }, 60_000);
+
+    it("already overpaid by 20.00, cut by 20.00: the whole 40.00 becomes credit and the answer says so", async () => {
+      const w = await world({ payments: [{ status: "PAID", amount: 120 }] });
+      const res: any = await edit(w.o.id, cutDto(w.li.id, 8));
+      expect(await rowsOf(w.invoiceId)).toEqual([["CASH", "PAID", 80]]);
+      expect(await creditsOf(w.customerId)).toEqual([[40, 40]]);
+      expect(res.invoicesRestated[0]).toMatchObject({ creditCreated: 40, toStatus: "PAID" });
+    }, 60_000);
+
+    it("an uncleared check of 60.00 beside cash 60.00: the cash gives what it can; past it, today's sentence", async () => {
+      const pays: Pay[] = [
+        { method: "CHECK", status: "PENDING", amount: 60 },
+        { status: "PAID", amount: 60 },
+      ];
+      const ok = await world({ payments: pays });
+      await edit(ok.o.id, cutDto(ok.li.id, 7)); // 120.00 held on 70.00: 50.00 from the cash
+      expect(await rowsOf(ok.invoiceId)).toEqual([
+        ["CHECK", "PENDING", 60],
+        ["CASH", "PAID", 10],
+      ]);
+      expect(await creditsOf(ok.customerId)).toEqual([[50, 50]]);
+      const no = await world({ payments: pays });
+      const before = await snapshot(no.o.id);
+      await expect(edit(no.o.id, cutDto(no.li.id, 5))).rejects.toMatchObject(
+        refusal("UNCONFIRMED"), // 70.00 is more than the 60.00 of cash
+      );
+      expect(await snapshot(no.o.id)).toEqual(before);
+    }, 60_000);
+
+    describe("paid 50.00 in cash and 50.00 with the customer's own credit", () => {
+      const pays: Pay[] = [
+        { status: "PAID", amount: 50 },
+        { method: "ADVANCE", status: "PAID", amount: 50 },
+      ];
+      it("cut to 60.00: 40.00 goes back to that credit, the cash is untouched", async () => {
+        const w = await world({ payments: pays });
+        const res: any = await edit(w.o.id, cutDto(w.li.id, 6));
+        expect(await rowsOf(w.invoiceId)).toEqual([
+          ["CASH", "PAID", 50],
+          ["ADVANCE", "PAID", 10],
+        ]);
+        expect(await creditsOf(w.customerId)).toEqual([[50, 40]]);
+        expect(res.invoicesRestated[0]).toMatchObject({ creditReturned: 40, toStatus: "PAID" });
+        expect(res.invoicesRestated[0].creditCreated).toBeUndefined();
+      }, 60_000);
+      it("cut to 30.00: 50.00 back to the credit, then 20.00 of new credit from the cash", async () => {
+        const w = await world({ payments: pays });
+        const res: any = await edit(w.o.id, cutDto(w.li.id, 3));
+        expect(await rowsOf(w.invoiceId)).toEqual([["CASH", "PAID", 30]]);
+        expect(await creditsOf(w.customerId)).toEqual([
+          [50, 50],
+          [20, 20],
+        ]);
+        expect(res.invoicesRestated[0]).toMatchObject({ creditReturned: 50, creditCreated: 20 });
+      }, 60_000);
+    });
+
+    describe("paid 100.00, cut to 60.00, then raised", () => {
+      it("to 100.00: due 0.00, own credit used, an unrelated 25.00 untouched, and the history says so", async () => {
+        const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+        const other = await otherCredit(w.customerId, 25);
+        await edit(w.o.id, cutDto(w.li.id, 6));
+        commissionSync.mockClear();
+        const res: any = await edit(w.o.id, cutDto(w.li.id, 10));
+        expect([(await invoiceOf(w.invoiceId)).status, await dueOf(w.invoiceId)]).toEqual([
+          "PAID",
+          0,
+        ]);
+        expect(await creditsOf(w.customerId)).toEqual([
+          [25, 25],
+          [40, 0],
+        ]);
+        expect(
+          Number((await raw.advancePayment.findUniqueOrThrow({ where: { id: other.id } })).balance),
+        ).toBe(25);
+        expect(res.invoicesRestated[0]).toMatchObject({ creditUsed: 40, toStatus: "PAID" });
+        expect(commissionSync.mock.calls.some((c) => c[0] === w.invoiceId)).toBe(true);
+        const history = await readAuditHistory(
+          raw as any,
+          {
+            tenantId,
+            tenantContext: null,
+            entity: { type: "invoice", id: w.invoiceId },
+            costVisible: false,
+          } as any,
+        );
+        expect(history.entries.map((e) => [e.action, e.reason])).toContainEqual([
+          "customer-credit.applied",
+          "40.00 of this invoice's credit was used",
+        ]);
+      }, 60_000);
+
+      it("to 80.00: due 0.00, 20.00 of its credit left", async () => {
+        const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+        await edit(w.o.id, cutDto(w.li.id, 6));
+        await edit(w.o.id, cutDto(w.li.id, 8));
+        expect(await dueOf(w.invoiceId)).toBe(0);
+        expect(await creditsOf(w.customerId)).toEqual([[40, 20]]);
+      }, 60_000);
+
+      it("to 100.00 with 15.00 already spent on another invoice: 15.00 due, the other invoice unchanged", async () => {
+        const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+        await edit(w.o.id, cutDto(w.li.id, 6));
+        const [own] = await advancesOf(w.customerId);
+        const other = await raw.invoice.create({
+          data: {
+            tenantId,
+            customerId: w.customerId,
+            invoiceNumber: `INV-${randomUUID().slice(0, 8)}`,
+            status: "PAID",
+            subtotal: "15.00",
+            total: "15.00",
+          },
+        });
+        invoiceIds.push(other.id);
+        await raw.invoicePayment.create({
+          data: {
+            tenantId,
+            invoiceId: other.id,
+            amount: 15,
+            method: "ADVANCE",
+            advancePaymentId: own.id,
+          },
+        });
+        await raw.advancePayment.update({ where: { id: own.id }, data: { balance: 25 } });
+        const rows = await rowsOf(other.id);
+        await edit(w.o.id, cutDto(w.li.id, 10));
+        expect([(await invoiceOf(w.invoiceId)).status, await dueOf(w.invoiceId)]).toEqual([
+          "PARTIAL",
+          15,
+        ]);
+        expect(await creditsOf(w.customerId)).toEqual([[40, 0]]);
+        expect([await rowsOf(other.id), (await invoiceOf(other.id)).status]).toEqual([
+          rows,
+          "PAID",
+        ]);
+      }, 60_000);
+
+      it("a kept overpayment of the same payment is not this invoice's credit and stays", async () => {
+        const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+        await raw.advancePayment.create({
+          data: {
+            tenantId,
+            customerId: w.customerId,
+            amount: 30,
+            balance: 30,
+            method: "CASH",
+            sourcePaymentId: w.rows[0].id,
+          },
+        });
+        await edit(w.o.id, cutDto(w.li.id, 9));
+        await edit(w.o.id, cutDto(w.li.id, 10));
+        expect(await creditsOf(w.customerId)).toEqual([
+          [30, 30],
+          [10, 0],
+        ]);
+      }, 60_000);
+
+      it("and cut again to 60.00: the credit comes back whole, the payment row does not move", async () => {
+        const w = await world({ payments: [{ status: "PAID", amount: 100 }] });
+        await edit(w.o.id, cutDto(w.li.id, 6));
+        await edit(w.o.id, cutDto(w.li.id, 10));
+        await edit(w.o.id, cutDto(w.li.id, 6));
+        expect(await rowsOf(w.invoiceId)).toEqual([["CASH", "PAID", 60]]);
+        expect(await creditsOf(w.customerId)).toEqual([[40, 40]]);
+      }, 60_000);
+    });
+
+    describe("the check bounces afterwards: every credit it made is gone, once", () => {
+      const check: Pay[] = [{ method: "CHECK", status: "PAID", amount: 100 }];
+      const live = async (invoiceId: string) =>
+        (await rowsOf(invoiceId)).filter((r) => r[1] !== "VOID");
+      it("after a cut to 60.00", async () => {
+        const w = await world({ payments: check });
+        await edit(w.o.id, cutDto(w.li.id, 6));
+        await bounce(w.invoiceId, w.rows[0].id);
+        expect(await live(w.invoiceId)).toEqual([]);
+        expect(await creditsOf(w.customerId)).toEqual([[40, 0]]);
+        expect(await dueOf(w.invoiceId)).toBe(60);
+      }, 60_000);
+      it("after a cut and a raise that used the credit", async () => {
+        const w = await world({ payments: check });
+        await edit(w.o.id, cutDto(w.li.id, 6));
+        await edit(w.o.id, cutDto(w.li.id, 10));
+        await bounce(w.invoiceId, w.rows[0].id);
+        expect(await live(w.invoiceId)).toEqual([]);
+        expect(await creditsOf(w.customerId)).toEqual([[40, 0]]);
+        expect(await dueOf(w.invoiceId)).toBe(100);
+      }, 60_000);
+      it("after its row went down to 0.00 beside a cash payment", async () => {
+        const w = await world({
+          payments: [
+            { method: "CHECK", status: "PAID", amount: 60 },
+            { status: "PAID", amount: 40 },
+          ],
+        });
+        await edit(w.o.id, cutDto(w.li.id, 3));
+        await bounce(w.invoiceId, w.rows[0].id);
+        expect(await live(w.invoiceId)).toEqual([["CASH", "PAID", 30]]);
+        expect(await creditsOf(w.customerId)).toEqual([
+          [60, 0],
+          [10, 10],
+        ]);
+        expect(await dueOf(w.invoiceId)).toBe(0);
+      }, 60_000);
+    });
+  });
 
   describe("races (the invoice row lock serializes a cut and a staff edit)", () => {
     const sumMoney = async (invoiceId: string, customerId: string) => {

@@ -103,6 +103,9 @@ const SETTLE_CALLERS: Record<string, string> = {
   // B1659 PR-C1: Update from order settles in its own apply tx, after withOrderBillingLock (Order, then the invoices).
   "invoices/invoices.service.ts#fromOrderDeps":
     "caller holds withOrderBillingLock (Order then Invoice, SA-760 R-1): UpdateFromOrderService.inLock or the order edit's tx",
+  // W-2591: the settle the edit ran only after its commit now also runs inside it, before the cut's excess is judged.
+  "invoices/restated-money.ts#settleRestatedMoneyInTx":
+    "caller holds withOrderBillingLock (Order then Invoice, SA-760 R-1): the order edit's restate, after its rebuild",
   "orders/orders.service.ts#syncAndSettleOrderCredits":
     "lockOrderRow, first statement (SA-706a); create() and reconcileOrderAfterEdit both go through it",
   "orders/orders.service.ts#changeStatus":

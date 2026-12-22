@@ -1,9 +1,11 @@
 import { InternalServerErrorException } from "@nestjs/common";
 import { MovementType } from "@prisma/client";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
+import { roundMoney } from "@routeflow/pricing";
 import type { InvoiceRevisionSource } from "@routeflow/types";
 import { orderStockReference } from "../../orders/order-stock";
 import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
+import { confirmedBalance } from "../invoice-balance-classify";
 import {
   correctIssuedMatters,
   invoiceEditDecision,
@@ -38,9 +40,39 @@ export interface SaleEditDryRunFigures {
   subtotal: number;
   tax: number;
   total: number;
+  /** W-2591: what is still due after the save, its own money moves included. */
+  balance: number;
   stock: Array<{ productId: string; pieces: number }>;
   /** W-1900: what a real save would keep as customer credit (the excess of an already-paid invoice); absent when none. */
   creditCreated?: number;
+  /** W-2591: applied credit that goes back, and this invoice's own credit a raise uses; absent when none. */
+  creditReturned?: number;
+  creditUsed?: number;
+}
+
+/** The restated invoice's own figures, read in the edit transaction after its money moved. */
+export async function dryRunMoneyOf(
+  db: any,
+  invoiceId: string,
+): Promise<Pick<SaleEditDryRunFigures, "status" | "subtotal" | "tax" | "total" | "balance">> {
+  const inv = await db.invoice.findUnique({
+    where: { id: invoiceId },
+    select: {
+      status: true,
+      subtotal: true,
+      taxAmount: true,
+      total: true,
+      payments: { select: { amount: true, status: true } },
+    },
+  });
+  const total = roundMoney(Number(inv?.total ?? 0));
+  return {
+    status: String(inv?.status ?? ""),
+    subtotal: roundMoney(Number(inv?.subtotal ?? 0)),
+    tax: roundMoney(Number(inv?.taxAmount ?? 0)),
+    total,
+    balance: confirmedBalance(total, inv?.payments),
+  };
 }
 
 /** The dry run's answer travels as this error, thrown inside the edit transaction so it rolls back (like `EditDryRun`). */

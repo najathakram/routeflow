@@ -385,16 +385,11 @@ describeDb("W-1900: receipts and credit held after a cut on a paid invoice", () 
     expect((await week()) - base).toBe(80);
   }, 60_000);
 
-  it("guard: an invoice already 120.00 paid on 100.00 is untouched (ALREADY_OVERPAID), October reads 120.00", async () => {
+  it("an invoice already 120.00 paid on 100.00, cut to 80.00: October reads 80.00, the 40.00 is credit (W-2591)", async () => {
     const base = await oct();
     const w = await world({ payments: [{ status: "PAID", amount: 120 }] });
-    await expect(edit(w.o.id, cutDto(w.li.id, 8))).rejects.toMatchObject({
-      status: 409,
-      response: expect.objectContaining({
-        code: "ORDER_EDIT_WOULD_OVERPAY",
-        heldBy: "ALREADY_OVERPAID",
-      }),
-    });
     expect((await oct()) - base).toBe(120);
+    await edit(w.o.id, cutDto(w.li.id, 8)); // was 409 heldBy ALREADY_OVERPAID, October kept 120.00
+    expect((await oct()) - base).toBe(80);
   }, 60_000);
 });

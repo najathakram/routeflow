@@ -115,7 +115,7 @@ describe("SHIPPED_LINE_ANSWER_VALUES parity (the API never value-imports @routef
 
 describe("previewSaleEdit", () => {
   const figures = (stock: Array<{ productId: string; pieces: number }>) =>
-    new SaleEditDryRun({ status: "SENT", subtotal: 52, tax: 0, total: 52, stock });
+    new SaleEditDryRun({ status: "SENT", subtotal: 52, tax: 0, total: 52, balance: 52, stock });
   function setup(updateOrderItems: jest.Mock, opts: { on?: boolean } = {}) {
     (isSaleEdit as jest.Mock).mockResolvedValue(opts.on !== false);
     (mayEditIssuedInvoice as jest.Mock).mockResolvedValue(true);
