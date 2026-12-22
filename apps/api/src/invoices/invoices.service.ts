@@ -97,6 +97,7 @@ import {
   recheckEmailedFingerprint,
   recordInvoiceEmailed,
   assertOrderInvoiceUnlockedFor,
+  isHeaderOnlyEdit,
   changedSinceSentNumbers,
   type SendEmailArgs,
 } from "./invoice-send-state";
@@ -2685,7 +2686,7 @@ export class InvoicesService {
       (inv.status === InvoiceStatus.PAID || inv.status === InvoiceStatus.PARTIAL) &&
         (await readCorrectIssued(this.prisma.forTenant(), this.prisma.getTenantId())),
     ); // SA-1508: DRAFT, or an admin's issued edit
-    await this.assertOrderInvoiceUnlocked(inv);
+    await this.assertOrderInvoiceUnlocked(inv, { headerOnly: isHeaderOnlyEdit(dto) }); // W-2537 PR-B1
     resolveShipmentText(dto, inv); // row 507: a CHANGED formula-led carrier / tracking is a coded 400
     // B297 PR5 (D4a): a DRAFT can carry regulated SALE rows (split drafts book them at creation): a line,
     // discount or shipping edit re-syncs them, so it is refused when they sit in a LOCKED filing period.
@@ -2969,9 +2970,9 @@ export class InvoicesService {
 
   /**
    * Enforce "invoice after delivery": an order-linked DRAFT that is the order's
-   * pending mirror (no deliveryBatchId) cannot be sent or hand-edited until the
-   * order has been delivered. Pre-delivery the invoice mirrors the order — staff
-   * edit the order, not the invoice. Van sales (delivered now) and standalone
+   * pending mirror (no deliveryBatchId) cannot be sent, or have its lines or money
+   * edited, until delivery (header-only saves pass). Pre-delivery staff edit the
+   * order, not the invoice. Van sales (delivered now) and standalone
    * no-order invoices are unaffected.
    *
    * `opts.allowPreDelivery` (WP-D1) is a narrow escape hatch used ONLY by
@@ -2984,7 +2985,7 @@ export class InvoicesService {
    */
   private assertOrderInvoiceUnlocked(
     inv: Parameters<typeof assertOrderInvoiceUnlockedFor>[2],
-    opts?: { allowPreDelivery?: boolean },
+    opts?: { allowPreDelivery?: boolean; headerOnly?: boolean },
   ): Promise<void> {
     // #2088: the body moved to invoice-send-state.ts, beside `sendLocked` - ONE predicate for both.
     return assertOrderInvoiceUnlockedFor(this.prisma, this.featureConfig, inv, opts);
