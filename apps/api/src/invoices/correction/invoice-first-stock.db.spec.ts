@@ -29,6 +29,7 @@ import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { orderStockReference } from "../../orders/order-stock";
+import { creditByLineOf } from "../invoice-edit-policy";
 import { readInvoiceRevisions } from "../invoice-revisions";
 import { saleHeaderOf, saveSaleHeader } from "./sale-header-edit";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
@@ -1990,6 +1991,12 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     const s = await seed();
     await memoWithGoodsBack(s, s.pA.id, 2);
     expect(await onHand(s.pA.id)).toBe(92);
+    const cited = (await invLineOf(s, s.lineA.id)).id;
+    expect((await creditByLineOf(h.prisma, s.invoice.id, [cited])).creditByLine?.[cited]).toEqual({
+      qty: 2,
+      amount: 10, // 2 x $5 once: the return item's subtotal, no credit note item beside it
+      items: 0,
+    });
     const before = await creditRows(s);
     expect(before.returns).toEqual([
       expect.objectContaining({ sourceInvoiceItemId: (await invLineOf(s, s.lineA.id)).id }),
@@ -2133,7 +2140,8 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     expect(Number((await lineOf(s.lineB.id)).qty)).toBe(3);
   }, 90_000);
 
-  it("REG-W2601: a promotion's free unit moving onto a credited sibling line is not a lowered line", async () => {
+  /** Two lines of A on one sale, 10 @ $5 each; the older one holds the 4 free units (buy 4, get 1). */
+  async function promoSale() {
     const s = await seed({ shipped: false });
     const prisma = h.prisma as any;
     const second = await prisma.orderItem.create({
@@ -2174,7 +2182,10 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     });
     await prisma.order.update({ where: { id: s.order.id }, data: { subtotal: 80, total: 80 } });
     await prisma.invoice.update({ where: { id: s.invoice.id }, data: { subtotal: 80, total: 80 } });
-    await creditLine(s, second.id, 5, 25);
+    return { s, second };
+  }
+  /** The older line cut to 1, so a free unit has to move onto the second line. */
+  async function cutOlder(s: Seeded) {
     const orders = h.orders as any;
     const real = orders.promotionsService;
     orders.promotionsService = {
@@ -2191,10 +2202,46 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     } finally {
       orders.promotionsService = real;
     }
+  }
+
+  it("REG-W2601: a promotion's free unit moving onto a credited sibling line is not a lowered line", async () => {
+    const { s, second } = await promoSale();
+    await creditLine(s, second.id, 5, 25);
+    await cutOlder(s);
     const after = await lineOf(second.id);
     // the free unit did move: without it this test proves nothing
     expect([Number(after.qty), Number(after.promoFreeUnits), Number(after.subtotal)]).toEqual([
       10, 1, 45,
     ]);
   }, 90_000);
+
+  it("REG-W2601: every unit of that sibling line came back ($50): the free unit can't take it to $45", async () => {
+    const { s, second } = await promoSale();
+    const ret = await returnRow(s, (await invLineOf(s, second.id)).id);
+    await h.prisma.returnItem.updateMany({
+      where: { returnId: ret.id },
+      data: { qty: 10, subtotal: 50 },
+    });
+    await expect(cutOlder(s)).rejects.toEqual(coded(409, "ORDER_EDIT_BELOW_CREDIT"));
+    expect(Number((await lineOf(second.id)).subtotal)).toBe(50);
+  }, 90_000);
+
+  it.each([
+    ["one tied item and one untied item", 1],
+    ["no items", 0],
+  ])(
+    "W-2601 guard: a return with %s keeps the lock",
+    async (_name, tied) => {
+      const s = await seed({ withB: true });
+      const ret = await returnRow(s, (await invLineOf(s, s.lineA.id)).id);
+      if (tied)
+        await h.prisma.returnItem.create({
+          data: { tenantId: s.tenantId, returnId: ret.id, productId: s.pA.id, qty: 1 },
+        });
+      else await h.prisma.returnItem.deleteMany({ where: { returnId: ret.id } });
+      await expect(cutB4(s)).rejects.toEqual(locked);
+      expect(await newRows(s)).toEqual([]);
+    },
+    90_000,
+  );
 });

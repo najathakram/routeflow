@@ -304,7 +304,7 @@ export const INVOICE_EDIT_REFUSAL_MESSAGES: Record<InvoiceEditBlockReason, strin
   PENDING_PAYMENT:
     "A payment on this invoice is waiting to be confirmed. Confirm or remove it first, then edit.",
   PAID: "This invoice already has a payment, so it can't be changed yet. Make a credit note instead.",
-  CREDIT: "This invoice has a credit note or a return against it, so it can't be changed yet.",
+  CREDIT: "A credit memo or return on this invoice doesn't allow this change.",
   VOID: "This invoice is void. Restore it first, then edit it.",
   WRITTEN_OFF: "This invoice was written off, so it can't be changed.",
   FILED: "This invoice sits in a tax month that was already filed.",
@@ -424,7 +424,9 @@ export async function loadInvoiceEditInputs(
 
 /**
  * IF-2a: what live credit notes and returns already took from each line. `qty` is the credited quantity plus the
- * returned quantity (a return not REJECTED or CANCELLED); `amount` is the money credited. A return counts in pieces, so
+ * returned quantity (a return not REJECTED or CANCELLED); `amount` is the money credited: note items plus the
+ * returned items' `subtotal` (W-2601). Only an inline return's items name a line, and its note names no invoice and
+ * has no items (a return-backed note can't be reissued), so no money is in both. A return counts in pieces, so
  * it is put in the line's own unit with the headroom's `piecesPerQtyOf`; sums are kept to 3 places. A live credit note
  * with an item that cites no line of this invoice, or with no items at all, is `uncitedCredit`.
  */
@@ -439,15 +441,16 @@ export async function creditByLineOf(
     where: { invoiceId, status: { not: "VOID" } },
     select: { items: { select: { invoiceItemId: true, qty: true, amount: true } } },
   });
-  const returns: Array<{ sourceInvoiceItemId: string | null; qty: unknown }> = lineIds.length
-    ? await db.returnItem.findMany({
-        where: {
-          sourceInvoiceItemId: { in: lineIds },
-          return: { status: { notIn: ["REJECTED", "CANCELLED"] } },
-        },
-        select: { sourceInvoiceItemId: true, qty: true },
-      })
-    : [];
+  const returns: Array<{ sourceInvoiceItemId: string | null; qty: unknown; subtotal?: unknown }> =
+    lineIds.length
+      ? await db.returnItem.findMany({
+          where: {
+            sourceInvoiceItemId: { in: lineIds },
+            return: { status: { notIn: ["REJECTED", "CANCELLED"] } },
+          },
+          select: { sourceInvoiceItemId: true, qty: true, subtotal: true },
+        })
+      : [];
   const lines: Array<{
     id: string;
     qty: unknown;
@@ -490,6 +493,7 @@ export async function creditByLineOf(
     if (!r.sourceInvoiceItemId) continue;
     const line = at(r.sourceInvoiceItemId);
     line.qty = roundQty(line.qty + Number(r.qty) / (perQty.get(r.sourceInvoiceItemId) ?? 1));
+    line.amount = roundMoney(line.amount + Number(r.subtotal ?? 0));
   }
   return { creditByLine, uncitedCredit };
 }

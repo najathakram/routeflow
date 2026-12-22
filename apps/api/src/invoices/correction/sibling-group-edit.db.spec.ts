@@ -520,11 +520,11 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
   );
 
   it.each([
-    ["not delivered", false],
-    ["delivered", true],
+    ["not delivered", false, "INVOICE_ALREADY_WRITTEN_OFF"],
+    ["delivered", true, "LINE_ALREADY_DELIVERED"],
   ])(
     "guard: a WRITTEN_OFF sibling (regulated line on it), sale %s, refuses the whole sale naming that invoice: 0 rows, the written-off invoice and its ledger row untouched",
-    async (_name, shipped) => {
+    async (_name, shipped, code) => {
       const s = await seed({ writtenOff: true, regulated: true, shipped });
       const ledger = () => h.prisma.regulatedSalesLedger.count({ where: { tenantId: s.tenantId } });
       const before = await invoiceOf(s.sibling.id);
@@ -535,6 +535,7 @@ describeDb("IF-1S PR 8: a sibling group is one sale edit, real Postgres", () => 
         }),
       ).rejects.toMatchObject({
         status: 409,
+        response: { code },
         message: expect.stringContaining(`Invoice ${s.sibling.invoiceNumber} was written off`),
       });
       expect(await newRows(s)).toEqual([]);

@@ -541,6 +541,35 @@ describeDb(
       expect(await outcome(setA(s, 12))).toBe("resolved");
     }, 120_000);
 
+    it("REG-W2601 fee: a memo tied to no line also refuses a lower delivery fee; a raised fee and a money-free save pass", async () => {
+      const s = await seed({ credit: "uncited" });
+      const fee = { shippingFee: 20, total: 220 };
+      await prisma.order.update({ where: { id: s.order.id }, data: fee });
+      await prisma.invoice.update({ where: { id: s.invoice.id }, data: fee });
+      const save = (dto: object) =>
+        outcome(
+          tenantCtx.run(s.tenantId, () =>
+            orders.updateOrderItems(
+              s.order.id,
+              { replaceAll: false, items: [{ id: s.lineB.id, qty: 10 }], ...dto },
+              s.principal,
+            ),
+          ),
+        );
+      const total = async () =>
+        Number((await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } })).total);
+
+      // Red: 200, the invoice goes to 200.00 and the memo's 20.00 is given twice.
+      expect(await save({ shippingFee: 0 })).toMatchObject({
+        status: 409,
+        body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT, uncited: true },
+      });
+      expect(await total()).toBe(220);
+      expect(await save({})).toBe("resolved"); // guard: nothing about money changes
+      expect(await save({ shippingFee: 25 })).toBe("resolved");
+      expect(await total()).toBe(225);
+    }, 120_000);
+
     it("REG-B1595 return: a return citing the line, with no credit note, refuses the cut and names no credit note", async () => {
       const s = await seed({ credit: "return" });
 

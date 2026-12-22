@@ -22,7 +22,11 @@ import { InvoicesService } from "../invoices/invoices.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { SplitInvoiceFakeDb, fakeOrderLine } from "../invoices/testing/split-invoice-fake-db";
 import { buildSplitInvoicesService } from "../invoices/testing/split-invoice-service";
-import { assertEditCannotOverpay, judgeEditTail } from "./edit-overpay-judge";
+import {
+  assertEditCannotOverpay,
+  judgeEditTail,
+  assertNoCutBelowCredit,
+} from "./edit-overpay-judge";
 
 describe("assertEditCannotOverpay", () => {
   let service: InvoicesService;
@@ -388,6 +392,35 @@ describe("assertEditCannotOverpay", () => {
       (prisma as any).creditNote.findMany.mockResolvedValue([]);
       cutThirty();
       await expect(edit(held, "OPERATOR", true)).resolves.toBe(false);
+    });
+
+    it("REG-W2601: a free unit is valued at the planned price, so a price cut can't hide behind it", async () => {
+      const line = { id: "ii-1", orderItemId: "oi-1", productId: "p", qty: 10, unitPrice: 10 };
+      const door = {
+        $executeRaw: jest.fn(),
+        invoice: {
+          findMany: async () => [
+            { id: "inv-1", status: "SENT", total: 100, items: [{ ...line, subtotal: 100 }] },
+          ],
+        },
+        creditNote: { findMany: async () => [] },
+        creditNoteItem: { findFirst: async () => null },
+        returnItem: {
+          findMany: async () => [{ sourceInvoiceItemId: "ii-1", qty: 2, subtotal: 20 }],
+        },
+        invoiceItem: { findMany: async () => [{ ...line, product: null }] },
+      };
+      // 11 @ $9 with 1 free bills $90; at the old price the free unit would seem to make up $100
+      const planned = { ...line, qty: 11, unitPrice: 9, subtotal: 90, promoFreeUnits: 1 };
+      await expect(
+        assertNoCutBelowCredit(door, "t", "ord-1", {
+          projected: [{ invoiceId: "inv-1", projectedTotal: 90, lines: [planned] }],
+          held: [],
+          postDelivery: true,
+          locked: true,
+          staffEdit: true,
+        }),
+      ).rejects.toMatchObject({ response: { by: "lowered", invoiceItemId: "ii-1" } });
     });
 
     it("REG-B1626 guard: a short delivery on that line keeps today's answer", async () => {

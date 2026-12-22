@@ -400,6 +400,7 @@ type OrderLine = {
   productId?: string | null;
   qty?: unknown;
   subtotal?: unknown;
+  unitPrice?: unknown;
   status?: unknown;
   // B1595 M2: the unit snapshot, so the qty axis can be read (`piecesPerQtyOf`)
   boxes?: number | null;
@@ -435,13 +436,20 @@ export async function assertNoCutBelowCredit(
   },
 ): Promise<void> {
   if (!at.locked) await withOrderBillingLock(tx, tenantId, orderId);
-  const invoices: Array<{ id: string; status: string; depositPercent: unknown; items?: Stored[] }> =
+  const invoices: Array<{
+    id: string;
+    status: string;
+    depositPercent: unknown;
+    total?: unknown;
+    items?: Stored[];
+  }> =
     (await tx.invoice.findMany({
       where: { orderId, status: { not: InvoiceStatus.VOID } },
       select: {
         id: true,
         status: true,
         depositPercent: true,
+        total: true,
         // product.unitsPerBox: the stored line's axis falls back to its product's pack (sameAxis, as the headroom reads it)
         items: { include: { product: { select: { unitsPerBox: true } } } },
       },
@@ -450,12 +458,14 @@ export async function assertNoCutBelowCredit(
   let after: ReadonlyArray<OrderLine> | undefined;
   for (const inv of invoices) {
     const items = inv.items ?? [];
-    const plan = at.projected.find((p) => p.invoiceId === inv.id)?.lines;
+    const next = at.projected.find((p) => p.invoiceId === inv.id);
+    const plan = next?.lines;
     const rewritten =
       inv.status === InvoiceStatus.DRAFT || (!at.postDelivery && inv.depositPercent != null);
     if (!plan && !rewritten) continue; // nothing rewrites it, so no line of it can drop
     const changes: Parameters<typeof cutsOf>[1] = {};
-    const freed: Record<string, number> = {}; // per line, the free units a promotion moved onto it
+    // per line: the free units a promotion moved onto it, and the price the line is written at
+    const freed: Record<string, { units: number; price: number }> = {};
     for (const s of items) {
       if (!s.orderItemId && (plan || !s.productId)) continue; // a manual line or a fee
       const mine = (l: OrderLine) =>
@@ -466,7 +476,10 @@ export async function assertNoCutBelowCredit(
       if (plan) {
         const planned = plan.filter(mine);
         const heirs = figure(planned);
-        freed[s.id] = freeUnitsOf(planned) - freeUnitsOf([s]);
+        freed[s.id] = {
+          units: freeUnitsOf(planned) - freeUnitsOf([s]),
+          price: Number(planned[0]?.unitPrice ?? 0),
+        };
         changes[s.id] = {
           ...heirs,
           productChanged: heirs.productId !== (s.productId ?? null),
@@ -479,7 +492,10 @@ export async function assertNoCutBelowCredit(
         (await tx.orderItem.findMany(heldLinesOf(orderId))) ?? []);
       const [wasRows, nowRows] = [at.held.filter(mine), rows.filter(mine)];
       const [was, now] = [figure(wasRows), figure(nowRows)];
-      freed[s.id] = freeUnitsOf(nowRows) - freeUnitsOf(wasRows);
+      freed[s.id] = {
+        units: freeUnitsOf(nowRows) - freeUnitsOf(wasRows),
+        price: Number(nowRows[0]?.unitPrice ?? 0),
+      };
       changes[s.id] = {
         qty: roundQty(Math.max(0, Number(s.qty) - Math.max(0, was.qty - now.qty))),
         subtotal: roundMoney(Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal)),
@@ -488,7 +504,9 @@ export async function assertNoCutBelowCredit(
       };
     }
     const cuts = cutsOf(items, changes);
-    if (Object.keys(cuts).length === 0) continue;
+    // W-2601: a fee or discount change lowers no line, and an untied memo still holds the total
+    const lowersTotal = !!next && roundMoney(next.projectedTotal) < roundMoney(Number(inv.total));
+    if (!lowersTotal && Object.keys(cuts).length === 0) continue;
     const credit = await creditByLineOf(
       tx,
       inv.id,
@@ -498,16 +516,17 @@ export async function assertNoCutBelowCredit(
     const moved = Object.fromEntries(
       items
         .filter((s) => {
-          const [next, gained] = [cuts[s.id], freed[s.id] ?? 0];
-          if (!next || next.productChanged || next.unitChanged || gained <= 0) return false;
-          const paid = roundMoney(next.subtotal + gained * Number((s as any).unitPrice));
-          return next.qty >= Number(s.qty) && paid >= roundMoney(Number(s.subtotal));
+          const [cut, gain] = [cuts[s.id], freed[s.id]];
+          if (!cut || cut.productChanged || cut.unitChanged || !gain || gain.units <= 0)
+            return false;
+          const paid = roundMoney(cut.subtotal + roundMoney(gain.units * gain.price));
+          return cut.qty >= Number(s.qty) && paid >= roundMoney(Number(s.subtotal));
         })
         .map((s) => [s.id, cuts[s.id]]),
     );
     const rest = Object.fromEntries(Object.entries(cuts).filter(([id]) => !(id in moved)));
     const hit =
-      creditRefusalOf(credit, { money: true, lineChanges: rest }, at.staffEdit) ??
+      creditRefusalOf(credit, { money: true, lineChanges: rest, lowersTotal }, at.staffEdit) ??
       creditRefusalOf(credit, { money: true, lineChanges: moved }, false);
     if (!hit) continue;
     const line = "lineId" in hit ? items.find((s) => s.id === hit.lineId) : undefined;
