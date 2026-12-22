@@ -32,9 +32,10 @@ import {
 } from "../orders/staff-override";
 import { loadTierBaseline } from "../invoices/invoice-line-override";
 import { EntitlementsService } from "../billing/entitlements.service";
+import { RUN_SEND_FAILED_ERROR, RUN_STATUS_SUCCESS } from "./recurring-run-issued";
 
+export { RUN_SEND_FAILED_ERROR, RUN_STATUS_SUCCESS };
 /** REG-B106: RecurringInvoice.lastRunStatus values (schema comment: "SUCCESS" | "FAILED"). */
-export const RUN_STATUS_SUCCESS = "SUCCESS";
 export const RUN_STATUS_FAILED = "FAILED";
 /** F-05: the `lastError` prefix a selling-restriction suspension records (reactivation clears exactly that notice). */
 export const SUSPENDED_ERROR_PREFIX = "Suspended:";
@@ -43,10 +44,10 @@ export const RUN_INTERRUPTED_ERROR = "Generation was interrupted before the invo
 /**
  * REG-B106 / B1251: the two "already billed" lastError prefixes (finalize failed, auto-send failed). The cycle is ALREADY
  * BILLED, so the schedule is never given back and operator surfaces must not offer a re-run. The api never value-imports
- * `@routeflow/types` (raw TS: `node dist/main.js` would require it and crash), so these are literals; the single-source
+ * `@routeflow/types` (raw TS: `node dist/main.js` would require it and crash), so these are literals (the send one in
+ * ./recurring-run-issued.ts); the single-source
  * spec pins them equal to `RUN_SEND_FAILED_PREFIX` / `RUN_UNFINALIZED_PREFIX` in `packages/types/api/finance.ts`.
  */
-export const RUN_SEND_FAILED_ERROR = "The invoice was created but could not be emailed";
 export const RUN_UNFINALIZED_ERROR = "The invoice was created but the run could not be finalized";
 
 /** B351: the template read joins each line's product so the archived ones can be listed live (no stored text). */

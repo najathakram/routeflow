@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4432 files in 139 modules.
+4446 files in 139 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -31,7 +31,7 @@
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
 - api `apps/api/src/import/`: 47 files, [import](api/import.md)
 - api `apps/api/src/inventory/`: 74 files, [inventory](api/inventory.md)
-- api `apps/api/src/invoices/`: 216 files, [invoices](api/invoices.md)
+- api `apps/api/src/invoices/`: 219 files, [invoices](api/invoices.md)
 - api `apps/api/src/layouts/`: 4 files, [layouts](api/layouts.md)
 - api `apps/api/src/legacy-import/`: 61 files, [legacy-import](api/legacy-import.md)
 - api `apps/api/src/messages/`: 5 files, [messages](api/messages.md)
@@ -41,7 +41,7 @@
 - api `apps/api/src/ops-dashboard/`: 2 files, [ops-dashboard](api/ops-dashboard.md)
 - api `apps/api/src/order-corrections/`: 5 files, [order-corrections](api/order-corrections.md)
 - api `apps/api/src/order-templates/`: 15 files, [order-templates](api/order-templates.md)
-- api `apps/api/src/orders/`: 259 files, [orders](api/orders.md)
+- api `apps/api/src/orders/`: 260 files, [orders](api/orders.md)
 - api `apps/api/src/payment-requests/`: 9 files, [payment-requests](api/payment-requests.md)
 - api `apps/api/src/payment-review/`: 7 files, [payment-review](api/payment-review.md)
 - api `apps/api/src/platform-admin/`: 52 files, [platform-admin](api/platform-admin.md)
@@ -52,7 +52,7 @@
 - api `apps/api/src/products/`: 74 files, [products](api/products.md)
 - api `apps/api/src/promotions/`: 6 files, [promotions](api/promotions.md)
 - api `apps/api/src/receivables/`: 2 files, [receivables](api/receivables.md)
-- api `apps/api/src/recurring-invoices/`: 10 files, [recurring-invoices](api/recurring-invoices.md)
+- api `apps/api/src/recurring-invoices/`: 11 files, [recurring-invoices](api/recurring-invoices.md)
 - api `apps/api/src/refunds/`: 8 files, [refunds](api/refunds.md)
 - api `apps/api/src/regulated/`: 33 files, [regulated](api/regulated.md)
 - api `apps/api/src/restrictions-settings/`: 10 files, [restrictions-settings](api/restrictions-settings.md)
@@ -83,7 +83,7 @@
 - api `apps/api/src/vendor-bills/`: 28 files, [vendor-bills](api/vendor-bills.md)
 - web `apps/web/app/`: 6 files, [app](web/app.md)
 - web `apps/web/app/(auth)/`: 14 files, [app-auth](web/app-auth.md)
-- web `apps/web/app/(dashboard)/`: 669 files, [app-dashboard](web/app-dashboard.md)
+- web `apps/web/app/(dashboard)/`: 677 files, [app-dashboard](web/app-dashboard.md), [part 2](web/app-dashboard-2.md)
 - web `apps/web/app/(marketing)/`: 9 files, [app-marketing](web/app-marketing.md)
 - web `apps/web/app/(platform-admin)/`: 87 files, [app-platform-admin](web/app-platform-admin.md)
 - web `apps/web/app/api/`: 1 files, [app-api](web/app-api.md)
@@ -117,7 +117,7 @@
 - web `apps/web/components/scan/`: 1 files, [components-scan](web/components-scan.md)
 - web `apps/web/components/site-frame/`: 3 files, [components-site-frame](web/components-site-frame.md)
 - web `apps/web/hooks/`: 2 files, [hooks](web/hooks.md)
-- web `apps/web/lib/`: 350 files, [lib](web/lib.md)
+- web `apps/web/lib/`: 351 files, [lib](web/lib.md)
 - web `apps/web/lib/api/`: 123 files, [lib-api](web/lib-api.md)
 - web `apps/web/lib/hooks/`: 13 files, [lib-hooks](web/lib-hooks.md)
 - web `apps/web/lib/i18n/`: 2 files, [lib-i18n](web/lib-i18n.md)

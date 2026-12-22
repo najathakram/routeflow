@@ -3,7 +3,7 @@ import { beganAsInvoiceFirstDraft } from "../orders/invoice-first-origin";
 import { newInvoiceText } from "./default-terms";
 import { isInvoiceLed, type InvoiceLedConfig } from "./invoice-led";
 
-/** The caller overrides of `InvoicesService.createInvoiceFromOrder` (no route sends `invoiceNotes` or `plainTerms`). */
+/** The caller overrides of `InvoicesService.createInvoiceFromOrder` (no route sends `invoiceNotes`, `plainTerms` or `keepDraft`). */
 export interface OrderInvoiceOverrides {
   dueDate?: string;
   terms?: string;
@@ -18,6 +18,8 @@ export interface OrderInvoiceOverrides {
   invoiceNotes?: string | null;
   /** IF-1S.R PR 3 (the recurring sale): store what a template run's `create()` stores, never the default terms. */
   plainTerms?: true;
+  /** W-2627: a saved invoice-first draft is never sent by deposit-collect-at-order; Issue sends it. */
+  keepDraft?: boolean;
 }
 
 /**

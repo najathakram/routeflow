@@ -77,13 +77,18 @@ describe("counter-sale void: VOID_SALE reads the operator's denied groups (W-870
       (e: any) => e.getStatus?.() ?? e,
     );
 
-  it("an operator denied ORDERS is refused 403 before any order read (was: let through to the 404)", async () => {
-    deny(prisma, ["ORDERS"]);
+  it("an operator denied COUNTER is refused 403 before any order read (was: let through to the 404)", async () => {
+    deny(prisma, ["COUNTER"]);
     expect(await statusOf(operator)).toBe(403);
     expect(prisma.order.findFirst).not.toHaveBeenCalled();
   });
 
-  it("an operator holding ORDERS, and a TENANT_ADMIN, still reach the sale lookup", async () => {
+  it("an operator denied only ORDERS may void: the void is Counter's (W-2229)", async () => {
+    deny(prisma, ["ORDERS"]);
+    expect(await statusOf(operator)).toBe(404);
+  });
+
+  it("an operator holding COUNTER, and a TENANT_ADMIN, still reach the sale lookup", async () => {
     deny(prisma, ["PRICING"]);
     expect(await statusOf(operator)).toBe(404);
     expect(await statusOf(admin)).toBe(404);

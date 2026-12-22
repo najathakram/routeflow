@@ -26,6 +26,11 @@ describe("editTotalsLines", () => {
     expect(count(lines)).toEqual([["2 boxes · 10 pcs", null]]); // 5 loose here, 5 more on p2
   });
 
+  it("a new charge is not goods, as on New invoice", () => {
+    const fee = form({ productId: null, description: "Delivery fee", charge: true });
+    expect(editTotalsLines([fee], [])).toEqual([]);
+  });
+
   it("the blank first row is not counted", () => {
     const blank = form({ productId: null, unitPrice: 0 });
     expect(editTotalsLines([blank, form({ qty: 3 })], [])).toHaveLength(1);

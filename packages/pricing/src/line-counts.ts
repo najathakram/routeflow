@@ -16,7 +16,7 @@ export interface CountableLine {
   boxes?: unknown;
   pieces?: unknown;
   unitsPerBox?: unknown;
-  /** units_v1 named selling unit ("Case", "Pallet"): stored boxes = count, pieces = 0, qty = count x factor. */
+  /** units_v1 named selling unit ("Case", "Pallet"): stored boxes = count, qty in pieces; a part unit also has loose pieces. */
   unitLabel?: string | null;
   /** A form line's pieces per `unitLabel` unit, where it has no `unitsPerBox`. */
   unitFactor?: unknown;
@@ -88,7 +88,7 @@ export function summarizeLineCounts(lines: ReadonlyArray<CountableLine>): LineCo
       buckets.set(word, (buckets.get(word) ?? 0) + n);
       added = true;
     };
-    // A named-unit line is stored boxes=count, pieces=0, qty=count x factor, so it is checked
+    // A named-unit line stores boxes=count (a part unit also loose pieces), so it is checked
     // BEFORE the boxed branch and counted in its own unit.
     const named = (li.unitLabel ?? "").trim();
     if (named) {
@@ -263,6 +263,12 @@ export function summarizeByFamily<L extends CountableLine>(
       if (num(li.qty) > 0 && !String(li.systemKind ?? "").trim()) return [];
       continue;
     }
+    // Edit order stores an added box as qty 1 with no split: a missing total beats a wrong one.
+    const bare = li.boxes == null && li.pieces == null && !named;
+    const boxed = num(li.unitsPerBox) > 1 || num(li.product?.unitsPerBox) > 1; // as sold, or now
+    // "box" reads as whole boxes only if the line was packed: the product's word may have changed since
+    const boxes = num(li.unitsPerBox) > 1 && wordOf(li.unit ?? li.product?.unit) === BOX;
+    if (bare && boxed && !boxes) return [];
     const fam = familyOf(li);
     if (fam === undefined) return [];
     if (fam === null) loose.push(li);

@@ -18,7 +18,7 @@ type ReadOptions = { enabled?: boolean };
  * One yes/no from the shared `GET /settings` entry; undefined while it isn't known (loading, or the read failed).
  * `enabled: false` for a viewer who may not read settings.
  */
-function useSettingsAnswer(select: (s: Settings) => boolean, { enabled = true }: ReadOptions) {
+function useSettingsRead(select: (s: Settings) => boolean, { enabled = true }: ReadOptions) {
   return useQuery({
     queryKey: ["settings"],
     queryFn: () => apiClient.get("/settings").then((r) => r.data),
@@ -26,11 +26,20 @@ function useSettingsAnswer(select: (s: Settings) => boolean, { enabled = true }:
     retry: false,
     enabled,
     select,
-  }).data;
+  });
 }
+
+const useSettingsAnswer = (select: (s: Settings) => boolean, o: ReadOptions) =>
+  useSettingsRead(select, o).data;
 
 export const useInvoiceFirstBusiness = (o: ReadOptions = {}) =>
   useSettingsAnswer(isInvoiceFirstBusiness, o);
+
+/** W-2627: the same answer, with "still reading" told apart from "the read failed" (both undefined above). */
+export function useInvoiceFirstRead(): { invoiceFirst: boolean; loading: boolean } {
+  const q = useSettingsRead(isInvoiceFirstBusiness, {});
+  return { invoiceFirst: q.data === true, loading: q.isPending };
+}
 
 const isSwitchOn = (s: Settings) => s?.invoiceLed === true;
 /** The invoice-led switch alone. While it is on, products are sold only on a sale, so an order-less product invoice is not copied. */

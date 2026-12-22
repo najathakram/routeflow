@@ -23,7 +23,7 @@ export type StaffCapability = (typeof STAFF_CAPABILITY_VALUES)[number];
 export type StaffCapabilityRole = "OPERATOR" | "TENANT_ADMIN" | "SUPER_ADMIN";
 
 /** The operator permission groups a staff capability can hang off today (widens to OperatorPermissionGroup). */
-export type StaffCapabilityGroup = "PRICING" | "ORDERS" | "FINANCE";
+export type StaffCapabilityGroup = "PRICING" | "ORDERS" | "COUNTER" | "FINANCE";
 
 export interface StaffCapabilityRule {
   roles: readonly StaffCapabilityRole[];
@@ -33,9 +33,9 @@ export interface StaffCapabilityRule {
 export const STAFF_CAPABILITY_RULES: Record<StaffCapability, StaffCapabilityRule> = {
   // SUPER_ADMIN never types a line price: in-tenant support runs as impersonation (TENANT_ADMIN), and a raw platform token is refused (SA-1034).
   EDIT_LINE_PRICE: { roles: ["OPERATOR", "TENANT_ADMIN"], group: "PRICING" },
-  VOID_SALE: { roles: ["OPERATOR", "TENANT_ADMIN", "SUPER_ADMIN"], group: "ORDERS" },
+  VOID_SALE: { roles: ["OPERATOR", "TENANT_ADMIN", "SUPER_ADMIN"], group: "COUNTER" },
   // POS mode (SA-763r): a staff order on the PICKUP path, whatever the tenant offers to buyers.
-  USE_POS_MODE: { roles: ["OPERATOR", "TENANT_ADMIN"], group: "ORDERS" },
+  USE_POS_MODE: { roles: ["OPERATOR", "TENANT_ADMIN"], group: "COUNTER" },
   // Edits to an order whose invoice is already final (SA-763r P-3 reads this row).
   EDIT_AFTER_FINAL: { roles: ["OPERATOR", "TENANT_ADMIN"], group: "FINANCE" },
   // Row 510: sell a restricted product with a reason after a RESTRICTION_WARNING. Not DRIVER (the office approves) and

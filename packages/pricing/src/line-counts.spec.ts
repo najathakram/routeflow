@@ -433,7 +433,7 @@ describe("summarizeByFamily", () => {
     const kg = (qty: number) => single(qty, { product: { unit: "kg", unitsPerBox: null } });
     expect(rows([kg(1), kg(1.5)])).toEqual([["Acme Pod", "2.5 kg", null]]);
     const old = single(3, { product: { unit: "each", unitsPerBox: 10 } });
-    expect(rows([old, boxed(10, 1, 0)])).toEqual([["Acme Pod", "1 box · 3 pcs", null]]);
+    expect(rows([old, boxed(10, 1, 0)])).toEqual([]); // boxed now, no split: 3 boxes or 3 pcs?
   });
 
   it("a renamed piece word totals in that word, on a draft and once issued", () => {
@@ -458,17 +458,37 @@ describe("summarizeByFamily", () => {
     expect(rows([each, single(4)])).toEqual([["Acme Pod", "5 pcs", null]]);
   });
 
-  it("a form line's piece-named unit goes by its factor: unknown or many hides, 1 counts", () => {
-    const form = (unitFactor?: number): L => ({ qty: 3, unitLabel: "Each", unitFactor, fam: pod });
-    expect(rows([form(12), single(4)])).toEqual([]);
-    expect(rows([form(), single(4)])).toEqual([]);
-    expect(rows([form(1), single(4)])).toEqual([["Acme Pod", "7 pcs", null]]);
-  });
-
   it("a locked unit line with no safe count hides the block", () => {
     const locked: L = { qty: 30, unitsPerBox: 12, unitLabel: "Case", fam: pod };
     const two: L = { qty: 24, boxes: 2, unitsPerBox: 12, unitLabel: "Case", fam: pod };
     expect(rows([two, locked])).toEqual([]);
+    expect(rows([two, two])).toEqual([["Acme Pod", "4 cases", null]]);
+  });
+
+  // W-2719 R-4461: singles sold before the product was boxed, its unit word changed to "box" since.
+  it("a bare line reads as boxes only when the line itself was packed", () => {
+    const old = single(3, { product: { unit: "box", unitsPerBox: 10 } });
+    expect(rows([old, boxed(10, 1, 0)])).toEqual([]);
+    const sold = single(3, { unitsPerBox: 10, product: { unit: "box", unitsPerBox: 10 } });
+    expect(rows([sold, boxed(10, 1, 0)])).toEqual([["Acme Pod", "4 boxes", null]]);
+  });
+
+  // R-4456: three more lines that gave a wrong total.
+  it("a bare line packed when sold hides, though the product is no longer boxed", () => {
+    expect(rows([boxed(20, 2, 0), single(1, { unitsPerBox: 10 })])).toEqual([]);
+  });
+
+  it("a bare line of a boxed product hides whatever its unit word is", () => {
+    const bottle = single(1, { product: { unit: "bottle", unitsPerBox: 10 } });
+    expect(rows([boxed(20, 2, 0), bottle])).toEqual([]);
+  });
+
+  it("a piece-named unit counts only when it is known to hold one", () => {
+    const unit = (over: Partial<L>): L => ({ qty: 3, unitLabel: "Unit", fam: pod, ...over });
+    expect(rows([unit({ unitsPerBox: 12 }), single(4)])).toEqual([]);
+    expect(rows([unit({ unitFactor: 12 }), single(4)])).toEqual([]);
+    expect(rows([unit({}), single(4)])).toEqual([]);
+    expect(rows([unit({ unitFactor: 1 }), single(4)])).toEqual([["Acme Pod", "7 pcs", null]]);
   });
 
   it("groups by id, not name; unknown family or no family of two hides the block", () => {

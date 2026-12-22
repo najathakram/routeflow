@@ -20,6 +20,7 @@ import {
 import { statusFromPayments } from "./invoice-status";
 import { sumConfirmed } from "./payment-predicates";
 import { isFigureFreeEdit } from "./invoice-edit-figures";
+import { moveOrderlessCutInTx } from "./orderless-cut";
 
 /**
  * SA-1508 A2-HOMES: the in-place edit of an ISSUED invoice lives here, never in `InvoiceService`'s body (size ratchet).
@@ -103,7 +104,10 @@ export async function afterIssuedEditInTx(
     zone,
     "NOT_PAID",
   );
-  if (status !== before.status) {
+  // W-2600: a cut with no order moves its excess first. The move restates the row as it still is, so a paid invoice
+  // keeps its paid date, and the move's status is the one audited.
+  const moved = !!opts.money && (await moveOrderlessCutInTx(tx, locked, after, edit));
+  if (!moved && status !== before.status) {
     // IF-2a: the paid date follows the status, as the payment writers set it: into PAID now, out of PAID null.
     const paidAt =
       status === "PAID" ? { paidAt: new Date() } : before.status === "PAID" ? { paidAt: null } : {};
@@ -123,7 +127,7 @@ export async function afterIssuedEditInTx(
     actor: edit.actor?.sub ?? null,
     impersonatedBy: edit.actor?.impersonatedBy,
     fromStatus: before.status,
-    toStatus: status,
+    toStatus: moved ? after.status : status,
     before: { ...before, payments: locked.payments, lines: locked.storedRows }, // IF-2b: `paid` on the row
     after: { ...after, lines: after.items ?? [] },
     figureFree: !opts.money,

@@ -234,6 +234,7 @@ describe("e2e-seed.js W-2423 beta fixtures run only against a local DB", () => {
   it.each([
     ["ensureBetaStateFixtures2IfLocal", "ensureBetaStateFixtures2"],
     ["ensureCarrierTenantIfLocal", "ensureCarrierTenant"],
+    ["ensureInvoiceLedTenantIfLocal", "ensureInvoiceLedTenant"],
   ])(
     "%s holds the local check before its first write, calls the writer once, and both main() branches reach it",
     (gateName, writerName) => {

@@ -47,6 +47,7 @@ import { sentPieces } from "./order-carriable";
 import { mayEditIssuedInvoice } from "./issued-edit-permission";
 import { assertNoCustomerChangeInEdit } from "./invoice-customer-move";
 import { statusFromPayments } from "./invoice-status";
+import { planOrderlessCut } from "./orderless-cut";
 import { sumConfirmed } from "./payment-predicates";
 import {
   guardItemsEditTaxState,
@@ -266,10 +267,14 @@ export async function previewInvoiceEdit(
     select: { amount: true },
   });
   const raw = correctionRoute({ orderId: null, filedPeriodKey, paid, newTotal: figures.total });
-  const route = {
-    ...raw,
-    excess: uncreditedExcess({ payments, total: figures.total, ownNotes }),
-  };
+  // W-2600: the save keeps the part paid over the new total as customer credit, so nothing is left to memo.
+  const move =
+    raw.route === "credit_note" && !refused
+      ? await planOrderlessCut(db, invoice, payments, figures.total, tenantId)
+      : null;
+  const route = move
+    ? { ...raw, route: "in_place" as const, excess: 0, creditCreated: move.excess }
+    : { ...raw, excess: uncreditedExcess({ payments, total: figures.total, ownNotes }) };
   const regulated = (r: any) => !!r?.trackedCategoryId;
   const moved = editLines.filter((l) => !l.untouched);
   const keptIds = new Set(editLines.flatMap((l) => (l.rowId ? [l.rowId] : [])));
@@ -287,7 +292,15 @@ export async function previewInvoiceEdit(
     wouldRefuse: refused?.reason ?? null,
     refusal: refused,
     periodKey: filedPeriodKey,
-    statusAfter: statusFromPayments(paid, figures.total, dueDate, invoice.status, zone, "NOT_PAID"),
+    // W-2707: after a move the payments are lower by what became credit.
+    statusAfter: statusFromPayments(
+      move ? roundMoney(paid - move.excess) : paid,
+      figures.total,
+      dueDate,
+      invoice.status,
+      zone,
+      "NOT_PAID",
+    ),
     totalAfter: figures.total,
     subtotalAfter: figures.subtotal,
     taxAfter: figures.tax,
@@ -404,7 +417,12 @@ async function wouldRefuseOf(
   if (verdict.blocked)
     return verdict.blocked.reason === "TOTAL_NOT_FROM_LINES"
       ? null
-      : { reason: verdict.blocked.reason };
+      : {
+          reason: verdict.blocked.reason,
+          ...(verdict.blocked.creditedTotal !== undefined
+            ? { creditedTotal: verdict.blocked.creditedTotal }
+            : {}),
+        };
   if (!a.change.money) return null;
   const creditDeps = () => ({
     prisma: deps.prisma,
