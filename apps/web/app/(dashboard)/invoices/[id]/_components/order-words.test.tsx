@@ -191,6 +191,22 @@ describe("invoice page: order words for an invoice-first business", () => {
     expect(await offered()).toEqual(EVERYTHING);
   });
 
+  it.each([
+    ["switch on: hidden with product lines", true, "p1", false],
+    ["switch on: kept without a product", true, null, true],
+    ["switch off: kept with product lines", false, "p1", true],
+  ])("Duplicate on an invoice with no order, %s", async (_name, invoiceLed, productId, shown) => {
+    answer({ invoiceLed, invoiceStartMode: "chooser" });
+    mockInvoice = invoice({
+      orderId: null,
+      orderNumber: undefined,
+      order: null,
+      items: [{ id: "l1", productId, description: "Acme line", qty: "1", unitPrice: "5.00" }],
+    });
+    await settled(await show());
+    expect((await offered()).duplicate).toBe(shown);
+  });
+
   it("switch off still does", async () => {
     answer({ invoiceLed: false, invoiceStartMode: "sale" });
     await settled(await show());

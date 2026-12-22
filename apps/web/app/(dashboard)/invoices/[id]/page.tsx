@@ -60,7 +60,7 @@ import {
   type CheckStatus,
 } from "@/lib/api/invoices";
 import { isPendingMirrorInvoice } from "@/lib/invoice-pending-mirror";
-import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
+import { useInvoiceFirstBusiness, useInvoiceLedSwitch } from "@/lib/invoice-first-business";
 import { InvoicePreviewToggle } from "./InvoicePreviewToggle";
 import { StatusRibbon } from "./StatusRibbon";
 import { useCounterSaleGate } from "@/lib/api/counter-sale";
@@ -841,6 +841,7 @@ export default function InvoiceDetailPage() {
   // SUPER_ADMIN satisfies OPERATOR in RolesGuard, so a raw platform session keeps the staff controls.
   const isStaff = seesStaffControls(user?.role);
   const invoiceFirst = useInvoiceFirstBusiness({ enabled: isStaff }); // W-2557: hides order words only
+  const invoiceLed = useInvoiceLedSwitch({ enabled: isStaff });
   const voidSaleUi = useVoidSaleMenu(invoice, invoiceFirst);
   const tenantDay = useTenantToday(isStaff); // W-1470 PR-3: the header badge's day count (staff only read /settings)
   const invoiceCc = useInvoiceCc({ enabled: isStaff }); // IF-8b: only staff read /settings (a customer viewing this page does not)
@@ -1513,7 +1514,8 @@ export default function InvoiceDetailPage() {
   // B644: the SERVER duplicates (it copies each line's stored boxes/pieces/subtotal verbatim). The web
   // never rebuilds a line from { qty, unitPrice }: qty is in base pieces, a boxed line's unitPrice is per
   // box, so that rebuild billed 6 boxes of 12 at $40 ($240) as 72 x $40 = $2,880.
-  const handleDuplicate = () => duplicateInvoice(invoice.id);
+  const hideDuplicate =
+    invoiceFirst || (invoiceLed && !invoice.orderId && invoice.items?.some((it) => it.productId));
 
   const handleUpdateTerms = (fields: EditTermsFields) => {
     updateTerms.mutate(
@@ -1848,7 +1850,9 @@ export default function InvoiceDetailPage() {
                       },
                     ]
                   : []),
-                ...(invoiceFirst ? [] : [{ label: "Duplicate", onSelect: handleDuplicate }]),
+                ...(hideDuplicate
+                  ? []
+                  : [{ label: "Duplicate", onSelect: () => duplicateInvoice(invoice.id) }]),
                 ...(issuedEditOn && !invoice.editAction && invoice.editBlocked
                   ? [
                       {

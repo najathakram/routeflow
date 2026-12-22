@@ -12,15 +12,24 @@ type Settings = { invoiceLed?: unknown; invoiceStartMode?: unknown };
 export const isInvoiceFirstBusiness = (s: Settings | null | undefined): boolean =>
   s?.invoiceLed === true && resolveInvoiceStartMode(s.invoiceStartMode) === "sale";
 
-/** The same answer on the shared `GET /settings` entry. `enabled: false` for a viewer who may not read settings. */
-export function useInvoiceFirstBusiness({ enabled = true }: { enabled?: boolean } = {}): boolean {
+type ReadOptions = { enabled?: boolean };
+
+/** One yes/no from the shared `GET /settings` entry. `enabled: false` for a viewer who may not read settings. */
+function useSettingsAnswer(select: (s: Settings) => boolean, { enabled = true }: ReadOptions) {
   const { data } = useQuery({
     queryKey: ["settings"],
     queryFn: () => apiClient.get("/settings").then((r) => r.data),
     staleTime: 60_000,
     retry: false,
     enabled,
-    select: isInvoiceFirstBusiness,
+    select,
   });
   return data === true;
 }
+
+export const useInvoiceFirstBusiness = (o: ReadOptions = {}) =>
+  useSettingsAnswer(isInvoiceFirstBusiness, o);
+
+const isSwitchOn = (s: Settings) => s?.invoiceLed === true;
+/** The invoice-led switch alone. While it is on, products are sold only on a sale, so an order-less product invoice is not copied. */
+export const useInvoiceLedSwitch = (o: ReadOptions = {}) => useSettingsAnswer(isSwitchOn, o);
