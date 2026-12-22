@@ -205,7 +205,7 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
             h.prisma,
             h.invoicesService,
             h.orders,
-            { getEffectiveMode: async () => "on" },
+            { getEffectiveMode: async () => "on" } as never,
             { emitOrderStatusChanged: jest.fn() } as never,
             new IdempotencyService(),
           ).voidSale(
