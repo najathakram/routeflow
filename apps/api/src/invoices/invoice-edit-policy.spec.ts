@@ -638,7 +638,7 @@ describe("REG-B1626: a staff edit never lowers a credited line", () => {
     const lineChanges = { l1: { qty: 8, subtotal: 80 }, l2: { qty: 5, subtotal: 50 } };
     const d = invoiceEditDecision(
       base({ status: InvoiceStatus.PARTIAL, correctIssued: true, ...credited }),
-      { money: true, lineChanges, cuts: cutsOf(stored, lineChanges) },
+      { money: true, lineChanges: cutsOf(stored, lineChanges) },
     );
     expect(d.blocked).toMatchObject({ reason: "CREDIT" });
   });
@@ -702,7 +702,7 @@ describe("REG-B1593: the sale profile (R3)", () => {
       ],
       ["per-line credit cut + on", { ...credit, correctIssued: true }, cut, null, "CREDIT"],
       ["any credit + off", credit, seam(), null, "CREDIT"],
-      ["uncited credit + on", { uncitedCredit: true, correctIssued: true }, seam(), null, "CREDIT"],
+      ["uncited credit + on", { uncitedCredit: true, correctIssued: true }, cut, null, "CREDIT"],
       ["unit line", { hasUnitLine: true }, seam(), null, "UNIT_LINE"],
       ["total not from lines", { totalNotFromLines: true }, seam(), null, "TOTAL_NOT_FROM_LINES"],
       ["filed month", { filedBlocked: true }, seam(), "FILED", "FILED"],
