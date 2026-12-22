@@ -149,7 +149,7 @@
 - `apps/api/src/invoices/manual-invoice-lines.ts`: `{lineGuardCtx, LineGuardSite} from ../common/line-ambiguity-warn`, `type ManualLineItem`, `type ManualInvoiceDto`, `buildManualInvoiceLines(items, ctx)`
 - `apps/api/src/invoices/msrp-snapshots.ts`: `stampMsrpSnapshots(prisma, authority, db, customerId, itemsData)`
 - `apps/api/src/invoices/nsf-fee-invoice.ts`: `feeBillsSeparately(invoiceStatus)`, `nsfFeeLineData(payment, fee)`, `interface NsfFeeInvoicePlan`, `interface NsfFeePlanDeps`, `planNsfFeeInvoice(deps, args)`, `assertFeeCustomerBillable(tx, inv)`, `feePlanMissing()`, `interface NsfFeeWriterDeps`, `billNsfFeeInvoiceInTx(tx, after, deps, plan, ctx)`, `assertNotFeeInvoice(inv)`, `shownNsfFee(payment, feeInvoiceStatus)`, `feeInvoiceStatuses(db, payments)`, `withNsfFeeVisible(db, payments)`
-- `apps/api/src/invoices/nsf-line-tax-guard.ts`: `assertNsfLinesUntaxed(items, rows?)`, `nsfSafeTaxRate(item)`
+- `apps/api/src/invoices/nsf-line-tax-guard.ts`: `assertNsfLinesUntaxed(items, rows?)`, `nsfSafeTaxRate(item)`, `assertSaleLinesNotReturnedCheck(items)`
 - `apps/api/src/invoices/nsf-line.ts`: `{InvoiceItemSystemKind}`, `HAS_TRANSITION_LEG`, `interface NsfLineFacts`, `isNsfLineWithLeg(line, hasTransitionLeg)`, `isNsfLine(line)`, `buildNotNsfLineWhere(hasTransitionLeg)`, `notNsfLineWhere`
 - `apps/api/src/invoices/nsf-preserve.ts`: `type KeptLines`, `NO_KEPT`, `keptLines(db, invoiceId, feeIds, isTaxExempt, discountBase)`, `restatedTaxOf(rebuilt, kept, o)`
 - `apps/api/src/invoices/order-backsync-aggregate.ts`: `interface OrderBacksyncAgg`, `snapshotKeyOf(r)`, `aggregateInvoiceLines(orderLines, invoices)`, `isWholeSaleRestatement(orderLines, invoices)`
