@@ -1381,4 +1381,55 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     expect(await invoiceQtyOf(s, s.pA.id)).toBe(10);
     await expectParity(s);
   }, 90_000);
+
+  // --- W-2628: a deposit cut below what was paid ------------------------------------------------------------------------
+
+  /** A CONFIRMED order of 20 x A at $5, nothing delivered, its SENT 50% deposit invoice (100.00) with 60.00 paid on it. */
+  async function depositSale(opts: { on?: boolean; check?: boolean } = {}) {
+    const s = await seed({ on: opts.on, pickup: true, qA: 20, paid: 60 });
+    await prisma.invoice.update({
+      where: { id: s.invoice!.id },
+      data: { status: "SENT", depositPercent: 50 },
+    });
+    if (opts.check)
+      await prisma.invoicePayment.updateMany({
+        where: { invoiceId: s.invoice!.id },
+        data: { method: "CHECK", status: "PENDING" },
+      });
+    return s;
+  }
+  const depositMoney = async (s: Seeded) => {
+    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice!.id } });
+    const paid = await prisma.invoicePayment.findMany({ where: { invoiceId: inv.id } });
+    const credit = await prisma.advancePayment.findMany({ where: { tenantId: s.tenantId } });
+    return {
+      total: Number(inv.total),
+      status: inv.status,
+      paid: paid.map((p) => Number(p.amount)),
+      credit: credit.map((a) => Number(a.amount)),
+    };
+  };
+
+  it("W-2628: an office cut of an invoice-led deposit sale below what was paid: Paid, the difference kept as credit", async () => {
+    const s = await depositSale();
+    await edit(s, [{ id: s.lineA.id, qty: 8 }], "OPERATOR");
+    // Before: SENT, payment 60.00 on a 40.00 invoice, no credit.
+    expect(await depositMoney(s)).toEqual({ total: 40, status: "PAID", paid: [40], credit: [20] });
+  }, 90_000);
+
+  it("W-2628: an uncleared check holds that cut: 409 and nothing written", async () => {
+    const s = await depositSale({ check: true });
+    const before = await depositMoney(s);
+    await expect(edit(s, [{ id: s.lineA.id, qty: 8 }], "OPERATOR")).rejects.toEqual(
+      conflictCode("ORDER_EDIT_WOULD_OVERPAY"),
+    );
+    expect(await depositMoney(s)).toEqual(before);
+    expect(Number((await lineOf(s.lineA.id)).qty)).toBe(20);
+  }, 90_000);
+
+  it("W-2628 guard: with the switch off the deposit money stays as before", async () => {
+    const s = await depositSale({ on: false });
+    await edit(s, [{ id: s.lineA.id, qty: 8 }], "OPERATOR");
+    expect(await depositMoney(s)).toEqual({ total: 40, status: "SENT", paid: [60], credit: [] });
+  }, 90_000);
 });

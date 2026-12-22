@@ -353,6 +353,8 @@ export type EditTailInput = {
   markRestated?: () => void;
   /** B1593 (R4): an invoice-led sale correction (PATCH /invoices/:id), restated in this tx delivered or not. */
   sale?: boolean;
+  /** W-2628: an invoice-led tenant: a staff edit restates the invoices in this tx (deposit ones too), so it counts as `sale`. */
+  led?: boolean;
   /** W-1900: the attempt's collector (see `OverpayJudgeScope.excessToCredit`); used only by a staff correction or sale edit. */
   excessToCredit?: ExcessMoves;
 };
@@ -374,9 +376,9 @@ async function judgeTail(
       },
     );
   // B1593 (R4): the judge projects what the edit restates; a sale restates its invoice even when nothing was delivered
+  const sale = edit.sale === true || (edit.led === true && staffEdit); // W-2628: so does an invoice-led office edit
   // W-1726 a1: a CORRECT edit restates in its own tx whatever its pre-edit lines read, so it is judged with resync scope
-  const resync =
-    (edit.postDeliveryEdit && !skip) || edit.sale === true || edit.hasCorrectEntry === true;
+  const resync = (edit.postDeliveryEdit && !skip) || sale || edit.hasCorrectEntry === true;
   const projected = await assertEditCannotOverpay(deps, tx, orderId, {
     resync, // the in-place re-sync will restate the invoices
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the
@@ -390,9 +392,7 @@ async function judgeTail(
       : {}),
     overpayMessage: edit.hasCorrectEntry === true ? CORRECT_OVERPAY_MESSAGE : undefined,
     // W-1900: only a staff edit that restates in its own tx, by a signed-in user (the recorder needs one)
-    ...(staffEdit &&
-    edit.excessToCredit?.user.sub &&
-    (edit.hasCorrectEntry === true || edit.sale === true)
+    ...(staffEdit && edit.excessToCredit?.user.sub && (edit.hasCorrectEntry === true || sale)
       ? { excessToCredit: edit.excessToCredit }
       : {}),
   });

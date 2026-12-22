@@ -147,6 +147,8 @@ export interface DeliveredLineEdit {
     routedByHeldLines: boolean;
     hasCorrectEntry: boolean;
     sale: boolean;
+    /** W-2628: the invoice switch `assertPre` read (absent = off): a staff edit restates in this tx like a sale. */
+    led?: boolean;
     markRestated: () => void;
     /** W-1900: this attempt's collector of excess-to-credit moves (see `judgeTail`). */
     excessToCredit: ExcessMoves;
@@ -255,6 +257,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     if (touchesFigurelessLine(status, held, i.dto.items) && (await ledRead()))
       assertDeliveredFiguresKnown(status, held, i.dto.items);
   };
+  let invoiceLed = false; // W-2628: `assertPre`'s switch answer, for the judge
   let returnsLockTaken = false;
   const changedDuringEdit = () =>
     new ConflictException({
@@ -290,7 +293,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       await assertFigures(held, i.order.status, modes);
       assertWith(held, i.order.status, modes);
       // W-2574: asked here, before the edit burns the inline return's credit-note number (reserved ahead of the edit tx).
-      if (!i.sale && !isStampedAnswerOnly(i.dto)) await ledRead();
+      if (!i.sale && !isStampedAnswerOnly(i.dto)) invoiceLed = await ledRead();
       return modes;
     },
     restatedInTx: () => restated || restatedByEdit,
@@ -468,6 +471,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
         sale: !!i.sale, // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not
+        ...(invoiceLed ? { led: true } : {}),
         markRestated: () => {
           restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
         },

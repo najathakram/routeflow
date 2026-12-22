@@ -51,6 +51,7 @@ import { retryCreditTx } from "../common/tx-retry";
 import { stockTxBounded } from "../common/stock-tx";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
 import { assertNoWrittenOffInvoice, invoiceUpdateOf, judgeEditTail } from "./edit-overpay-judge";
+import { assertAtStopKeepsCredit, recordAtStopMutation } from "./at-stop-mutation";
 import { UpdateFromOrderService } from "../invoices/update-from-order"; // B1659 C1b
 import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 import { syncInvoicesAfterEdit, withEditNotices } from "./order-edit-invoice-sync";
@@ -97,7 +98,6 @@ import {
   OrderStatus,
   UserRole,
   ItemStatus,
-  MutationType,
   PriceType,
   ChangeRequestStatus,
   ChangeRequestType,
@@ -172,11 +172,7 @@ import {
   type UpdateFulfillPathArgs,
   updateShipmentImpl,
 } from "./order-lifecycle";
-import {
-  EXISTING_LINE_SELECT,
-  heldLinesOf,
-  assertNoMirrorAppearedUnderLock,
-} from "./order-edit-restrictions";
+import { heldLinesOf, assertNoMirrorAppearedUnderLock } from "./order-edit-restrictions";
 import * as rGate from "./order-restriction-gate";
 import { restrictionChannelForPrincipal } from "../selling-restrictions/selling-restrictions.core";
 import { parseCommissionRatePct } from "./order-parsers";
@@ -3898,10 +3894,7 @@ export class OrdersService implements OnApplicationBootstrap {
           .revertLinkedInvoicesForOrderEdit(order.id, tx, { lockRows: true })
           .catch(paidOrderAtStop); // SA-1144 D6: the paid-order refusal, in the at-stop shape
 
-        const heldItems = await tx.orderItem.findMany({
-          where: { orderId: order.id },
-          select: { ...EXISTING_LINE_SELECT, deliveredQty: true, promoFreeUnits: true },
-        });
+        const heldItems = await tx.orderItem.findMany(heldLinesOf(order.id)); // W-2610: with money
         restrictionPlan?.assertHeld(heldItems);
 
         // ── G6 atomic claim: FIRST resolution wins and LOCKS ─────────────────
@@ -4271,6 +4264,13 @@ export class OrdersService implements OnApplicationBootstrap {
         await restrictionPlan?.stamp(tx, order.id); // row 510: the acknowledged stamp, with the line
         await settleSplitFreeUnits(tx, order.id, heldItems, buyerPromos);
         await this.syncCompositions(tx, order.id);
+        await assertAtStopKeepsCredit(
+          tx,
+          this.prisma.getTenantId(),
+          order.id,
+          heldItems,
+          resolver.role,
+        ); // W-2610
         // ── Totals recompute — identical to updateOrderItems :2163-2168 ──────
         const activeItems = await tx.orderItem.findMany({
           where: { orderId: order.id, status: { not: "CANCELLED" } },
@@ -4327,29 +4327,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // SA-1156 E5 (door)
         const shrinking = await settleShrinkPayments(tx, order.id, total);
         await assertNoSourceGoneRestore(tx, shrinking).catch(paidOrderAtStop); // SA-1156 E5d
-        // ── Provenance: the DeliveryMutation row recording the at-door merge
-        // (the P5-09 primitive; same table completeStop writes :2638-2650).
-        if (mutationRow) {
-          const driverId =
-            resolver.role === UserRole.DRIVER
-              ? ((await tx.driver.findFirst({ where: { userId: resolver.sub } }))?.id ?? null)
-              : null;
-          await tx.deliveryMutation.create({
-            data: {
-              orderId: order.id,
-              orderItemId: mutationRow.orderItemId,
-              productId: mutationRow.productId,
-              routeRunStopId: order.routeRunStopId ?? cr.routeRunStopId ?? null,
-              type:
-                cr.type === ChangeRequestType.REMOVE_ITEM
-                  ? MutationType.REFUSED
-                  : MutationType.ADD_ON,
-              qty: mutationRow.qty,
-              note: mutationRow.note,
-              driverId,
-            },
-          });
-        }
+        if (mutationRow) await recordAtStopMutation(tx, { resolver, order, cr, mutationRow });
         // Row 372 MF1: the revision commits with the merge, under this Order lock.
         await appendOrderRevisionInTx(
           tx,
