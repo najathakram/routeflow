@@ -1456,7 +1456,7 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     billing: { skus: [], selfService: false },
     defaultGranted: false,
     // IF-1S switch: read by isInvoiceLed (invoices/invoice-led.ts) and, strictly, by the repeating invoice run
-    // (runsAsSale, recurring-invoices/recurring-sale.ts); the mode is never a tenant setting.
+    // (readInvoiceLedStrict, invoices/invoice-led.ts); the mode is never a tenant setting.
     config: {
       fallbackMode: "off",
       editableBy: "platform",

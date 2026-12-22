@@ -130,7 +130,7 @@ describe("W-1188: the New sale's date is the order-date chip, worded 'Sale date'
   const openSale = async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     return user;
   };
   const dateInputs = () =>
@@ -210,7 +210,7 @@ describe("W-1188: the New sale's date is the order-date chip, worded 'Sale date'
       await user.click(await screen.findByText("Acme Co"));
       capturedOnScan!("012345678905");
       await screen.findByDisplayValue("Widget");
-      await user.click(screen.getByRole("button", { name: /create sale & invoice/i }));
+      await user.click(screen.getByRole("button", { name: /issue invoice/i }));
       await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(1));
       return mockCreateSale.mock.calls[0][0] as Record<string, unknown>;
     };

@@ -78,7 +78,7 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
 async function openSale() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name: /new sale/i }));
+  await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
   return user;
 }
 

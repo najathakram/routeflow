@@ -69,7 +69,7 @@ test.describe("new sale draft restore (W-1870)", () => {
     const customer = "E2E Fixture Deli Three";
     const product = "E2E Fixture Case Default";
     await page.goto("/invoices/new");
-    await page.getByRole("button", { name: /new sale/i }).click();
+    await page.getByRole("button", { name: /^new invoice/i }).click();
     await page.getByPlaceholder(/search customers/i).fill(customer);
     await page.getByText(customer, { exact: true }).first().click();
     await page.getByPlaceholder(/scan barcode, or type product name/i).fill(product);

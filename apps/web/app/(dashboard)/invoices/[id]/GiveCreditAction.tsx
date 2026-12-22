@@ -12,7 +12,17 @@ import { invoiceTakesCredit } from "../../credit-notes/_components/memo-invoice-
  * Not offered on a void, draft or written-off invoice (the one status rule) or when neither memo mode is allowed; a write, so
  * it is disabled while the workspace is read-only.
  */
-export function GiveCreditAction({ invoice, readOnly }: { invoice: Invoice; readOnly: boolean }) {
+export function GiveCreditAction({
+  invoice,
+  readOnly,
+  label = "Give credit",
+  onGiven,
+}: {
+  invoice: Invoice;
+  readOnly: boolean;
+  label?: string;
+  onGiven?: () => void;
+}) {
   const modes = useCreditMemoModes();
   const [open, setOpen] = React.useState(false);
   const { customer } = invoice;
@@ -27,12 +37,15 @@ export function GiveCreditAction({ invoice, readOnly }: { invoice: Invoice; read
         disabled={readOnly}
         onClick={() => setOpen(true)}
       >
-        Give credit
+        {label}
       </WriteButton>
       <CreditMemoForm
         open={open}
         onClose={() => setOpen(false)}
-        onSuccess={() => setOpen(false)}
+        onSuccess={() => {
+          setOpen(false);
+          onGiven?.();
+        }}
         customer={{ id: customer.id, businessName: customer.businessName }}
         invoice={{
           id: invoice.id,

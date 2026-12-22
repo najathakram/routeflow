@@ -73,7 +73,7 @@ async function openOtherCharge() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
   await user.click(
-    screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+    await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
   );
   return user;
 }
@@ -95,7 +95,7 @@ describe("W-1870 r2 F02: the main region reserves the action bar's height as scr
     const { rerender } = renderWithProviders(<Shell show />);
     const main = document.getElementById("main-content")!;
     expect(main.style.scrollPaddingBottom).toBe("");
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     await waitFor(() => expect(main.style.scrollPaddingBottom).toBe("136px"));
     rerender(<Shell show={false} />);
     expect(main.style.scrollPaddingBottom).toBe("");
