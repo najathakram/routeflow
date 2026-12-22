@@ -87,22 +87,22 @@ const KNOWN_DOORS: Record<string, Door> = {
   "customers/customer-delete-preflight.ts": {
     count: 1,
     kind: "no-orphan",
-    why: "customer hard-delete: the customer's own credit notes are refused (or deleted) in the same flow (#2587/SA-516)",
+    why: "customer hard-delete: the customer's own credit memos are refused (or deleted) in the same flow (#2587/SA-516)",
   },
   "system-config/settings.controller.ts": {
     count: 1,
     kind: "no-orphan",
-    why: "tenant data wipe: credit notes are deleted in the same transaction",
+    why: "tenant data wipe: credit memos are deleted in the same transaction",
   },
   "invoices/testing/issued-edit-db-harness.ts": {
     count: 1,
     kind: "no-orphan",
-    why: "DB-spec teardown of a qa-* test tenant: its credit notes are deleted first, never a production door",
+    why: "DB-spec teardown of a qa-* test tenant: its credit memos are deleted first, never a production door",
   },
   "invoices/testing/kept-credit-db-fixture.ts": {
     count: 1,
     kind: "no-orphan",
-    why: "DB-spec teardown of a qa-* test tenant: its credit notes are deleted first, never a production door",
+    why: "DB-spec teardown of a qa-* test tenant: its credit memos are deleted first, never a production door",
   },
 };
 

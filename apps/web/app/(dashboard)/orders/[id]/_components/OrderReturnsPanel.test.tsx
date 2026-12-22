@@ -49,7 +49,7 @@ describe("OrderReturnsPanel (#2406)", () => {
     expect(screen.getByText(/returns on this order/i)).toBeInTheDocument();
     expect(screen.getByText("#R-1")).toBeInTheDocument();
     expect(screen.getByText("$22.50")).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: /credit note/i })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: /credit memo/i })).toHaveAttribute(
       "href",
       "/credit-notes/cn-1",
     );
@@ -101,7 +101,7 @@ describe("OrderReturnsPanel (#2406)", () => {
     ];
     renderWithProviders(<OrderReturnsPanel orderId="o1" />);
     expect(screen.getByText("#R-2")).toBeInTheDocument();
-    expect(screen.queryByRole("link", { name: /credit note/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /credit (note|memo)/i })).not.toBeInTheDocument();
   });
 
   const base = {

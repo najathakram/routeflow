@@ -3204,9 +3204,9 @@ export class InvoicesService {
     await credit.gateEmailSend(this.creditDeps(), inv, opts?.principal); // C3: late judge, right before the email
     const sendResult = await this.emailService.sendInvoice(emailPayload);
 
-    // R5: the email server was configured but the actual send did NOT succeed (bad SMTP credentials, Resend rejected the domain/key, etc.). Do NOT mark the
-    // invoice SENT or return success: surface the real failure so the operator can fix it in Settings → Email rather than believing the customer received it.
+    // R5: configured but not delivered: never mark SENT or report success; surface the real failure.
     if (!sendResult.delivered) {
+      this.logger.warn(`Invoice ${id}: email send failed: ${sendResult.error}`); // W-2549: redacted at source
       throw new BadRequestException({
         code: API_ERROR_CODES.EMAIL_SEND_FAILED,
         message: `The invoice couldn't be emailed${sendResult.error ? ` (${sendResult.error})` : ""}. Check your email settings under Settings → Email and try again.`,
@@ -3497,7 +3497,7 @@ export class InvoicesService {
     // canonical billing source and a second copy would double-bill the customer.
     if (inv.orderId !== null) {
       throw new BadRequestException(
-        "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit note instead.",
+        "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit memo instead.",
       );
     }
     unitAware.assertNoUnitAwareLines(inv.items, "duplicated"); // the copy drops the unit
@@ -4033,7 +4033,7 @@ export class InvoicesService {
       invoice.status === InvoiceStatus.VOID
     ) {
       throw new BadRequestException(
-        `Cannot adjust prices on a ${invoice.status} invoice. Issue a credit note instead.`,
+        `Cannot adjust prices on a ${invoice.status} invoice. Issue a credit memo instead.`,
       );
     }
     // units_v1: a bulk price is keyed by productId (a Case price would land on pack lines). The
@@ -4045,7 +4045,7 @@ export class InvoicesService {
     const nsfIds = new Set(invoice.items.filter((li) => isNsfLine(li)).map((li) => li.id));
     if (dto.items.some((i) => nsfIds.has(i.itemId))) {
       throw new BadRequestException(
-        "The NSF fee line can't be re-priced. Void the bounce or issue a credit note instead.",
+        "The NSF fee line can't be re-priced. Void the bounce or issue a credit memo instead.",
       );
     }
 

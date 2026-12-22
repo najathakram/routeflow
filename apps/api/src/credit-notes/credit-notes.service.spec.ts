@@ -186,7 +186,7 @@ describe("CreditNotesService — W5c regulated reversal", () => {
         amount: 30,
         items: [{ invoiceItemId: "ii-1", amount: 20 }], // 20 != 30
       }),
-    ).rejects.toThrow(/must sum to the credit note amount/);
+    ).rejects.toThrow(/must sum to the credit memo amount/);
   });
 
   it("rejects a credit line that is not on the source invoice", async () => {
@@ -2289,7 +2289,7 @@ describe("CreditNotesService — REG-B267 pin: numbering reservation", () => {
     prisma.tenantTransaction.mockImplementation(() => Promise.reject(p2034));
 
     await expect(service.create({ customerId: "c1", amount: 25 })).rejects.toEqual(
-      new ConflictException("Concurrent credit note for this invoice, please retry"),
+      new ConflictException("Concurrent credit memo for this invoice, please retry"),
     );
 
     // One reservation, three exhausted transaction attempts (max) — never a
@@ -2342,7 +2342,7 @@ describe("CreditNotesService — REG-B267 pin: numbering reservation", () => {
         throw new LockTimeoutError("credit-note-create", "t", 10_000);
       });
       await expect(service.create({ customerId: "c1", amount: 25 })).rejects.toEqual(
-        new ConflictException("Concurrent credit note for this invoice, please retry"),
+        new ConflictException("Concurrent credit memo for this invoice, please retry"),
       );
       expect(prisma.tenantTransaction).not.toHaveBeenCalled();
     });
@@ -2381,7 +2381,7 @@ describe("CreditNotesService — REG-B267 pin: numbering reservation", () => {
   // propagates unchanged, and the bounded backoff never sleeps.
   it("REG-B267-I in-tx 400 is not retried", async () => {
     const rejection = new BadRequestException(
-      "Credit note amount (40001) would exceed invoice total",
+      "Credit memo amount (40001) would exceed invoice total",
     );
     prisma.tenantTransaction.mockImplementation(() => Promise.reject(rejection));
 

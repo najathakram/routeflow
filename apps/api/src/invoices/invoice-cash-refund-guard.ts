@@ -28,11 +28,11 @@ import {
 
 /** The 409 message of `INVOICE_HAS_CASH_REFUND` on an invoice void (web shows a generic sentence by code). */
 export const INVOICE_HAS_CASH_REFUND_MESSAGE =
-  "Part of this invoice was refunded in cash. Issue a credit note for the rest instead of voiding.";
+  "Part of this invoice was refunded in cash. Issue a credit memo for the rest instead of voiding.";
 
 /** The 409 message of `ORDER_HAS_CASH_REFUND` on an order cancel (its own code, worded for the order). */
 export const ORDER_HAS_CASH_REFUND_MESSAGE =
-  "Part of this order was refunded in cash. Issue a credit note instead of cancelling.";
+  "Part of this order was refunded in cash. Issue a credit memo instead of cancelling.";
 
 /** Throws 409 `code` with `message` when a recorded cash refund matches one of `sources`. Reads only. */
 async function refuseOnCashRefund(

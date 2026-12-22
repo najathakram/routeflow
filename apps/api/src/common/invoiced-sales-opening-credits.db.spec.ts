@@ -23,7 +23,7 @@ const WINDOW = {
   lte: new Date("2026-10-31T23:59:59.999Z"),
 };
 
-describeDb("IF-3c credit notes and opening invoices (real Postgres)", () => {
+describeDb("IF-3c credit memos and opening invoices (real Postgres)", () => {
   let pool: Pool;
   let prisma: PrismaClient;
   const tenants: string[] = [];

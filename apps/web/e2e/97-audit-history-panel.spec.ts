@@ -71,7 +71,7 @@ test.describe("History panel (W-1504 T37)", () => {
     await page.goto(`/credit-notes/${creditNoteId}`);
     const history = page.getByTestId("audit-history");
     await expect(history).toBeVisible({ timeout: 15_000 });
-    await expect(history.getByText("Credit note voided")).toBeVisible({ timeout: 15_000 });
+    await expect(history.getByText("Credit memo voided")).toBeVisible({ timeout: 15_000 });
     await expect(history.getByText(reason)).toBeVisible();
     await expect(history.getByText("VOIDED", { exact: true })).toHaveCount(0);
   });
