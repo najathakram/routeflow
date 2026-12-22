@@ -134,25 +134,25 @@ describe("BF-9: Total quantity with no lines", () => {
   };
   const totalQuantity = () => screen.getByText("Total quantity").parentElement;
 
-  it("a row with only a description counts: qty 3 reads 3", async () => {
+  it("a row with only a description counts: qty 3 reads 3 pcs", async () => {
     const user = await openSale();
     await user.type(screen.getByPlaceholderText("Description / product…"), "Widget");
     const qty = screen.getByLabelText("Qty");
     await user.clear(qty);
     await user.type(qty, "3");
-    expect(totalQuantity()).toHaveTextContent(/^Total quantity3$/);
+    expect(totalQuantity()).toHaveTextContent(/^Total quantity3 pcs$/);
   });
 
-  it("a row with only a price above 0 counts: qty 1 reads 1", async () => {
+  it("a row with only a price above 0 counts: qty 1 reads 1 pc", async () => {
     const user = await openSale();
     await user.type(screen.getByLabelText("Unit price"), "5");
-    expect(totalQuantity()).toHaveTextContent(/^Total quantity1$/);
+    expect(totalQuantity()).toHaveTextContent(/^Total quantity1 pc$/);
   });
 
-  it("a row with only a product (no description, price 0) counts: reads 1", async () => {
+  it("a row with only a product (no description, price 0) counts: reads 1 pc", async () => {
     await openSale();
     mockBarcodeProduct = { id: "prod-1", name: "", pricePerUnit: "0" };
     capturedOnScan!("012345678905");
-    await waitFor(() => expect(totalQuantity()).toHaveTextContent(/^Total quantity1$/));
+    await waitFor(() => expect(totalQuantity()).toHaveTextContent(/^Total quantity1 pc$/));
   });
 });

@@ -4,8 +4,8 @@
 .sc-two{display:grid;gap:clamp(28px,5vw,88px);align-items:center;padding:clamp(100px,11vw,150px) 0}
 .sc-copy .sub{margin-top:16px}
 .sc-copy .ct-note{margin-top:16px}
-.sc-ill{margin:0;width:100%;max-width:560px;justify-self:center;padding:clamp(10px,2vw,28px);background:var(--rf-white);border-radius:var(--rf-r-card);box-shadow:var(--rf-ring)}
-.band-white .sc-ill{background:var(--rf-bone)}
+.sc-ill{margin:0;width:100%;max-width:560px;justify-self:center;padding:clamp(10px,2vw,28px);background:var(--rf-job-bg,var(--rf-white));border-radius:var(--rf-r-card);box-shadow:var(--rf-ring)}
+.band-white .sc-ill{background:var(--rf-job-bg,var(--rf-bone))}
 .sc-ill svg{display:block;width:100%;height:auto;overflow:hidden}
 .sc-ill text{font-family:var(--rf-font)}
 /* The art is only drawn once the script has put every part in its place. */
@@ -67,13 +67,14 @@ html:not(.js-motion) .sc-ill{display:none}
 .stx-svg text{font-family:var(--rf-font)}
 .stx-steps,.stx-prog,.stx-skip{display:none}
 .stx-cap .hx-cta{display:flex;flex-wrap:wrap;align-items:center;gap:12px 24px;margin-top:22px}
-.stx-cap .does{display:flex;flex-wrap:wrap;gap:8px 18px;list-style:none;margin:18px 0 0;padding:16px 0 0;border-top:1.5px solid var(--rf-line)}
-.stx-cap .does li{font-weight:500;font-size:15px;color:var(--rf-ink)}
+.stx-cap .does{display:grid;gap:8px;list-style:none;margin:18px 0 0;padding:16px 0 0;border-top:1.5px solid var(--rf-line)}
+.stx-cap .does li{display:flex;align-items:center;gap:10px;font-weight:500;font-size:16px;color:var(--rf-ink)}
+.stx-cap .does .ico{flex:none;width:20px;height:20px;stroke-width:2.2;color:var(--rf-paid)}
 .stx-parts{width:min(1200px,100% - 48px);margin:0 auto;padding:0 0 clamp(40px,6vw,80px)}
-.rg-top{fill:var(--rf-white);stroke:var(--rf-line);stroke-width:1.2}
+.rg-top{fill:var(--rf-job-bg,var(--rf-white));stroke:var(--rf-white);stroke-width:1.2}
 .rg-wall{fill:var(--rf-wh-work-wall)}.rg-wall.i{fill:var(--rf-wh-sell-wall)}
 .rg-col{fill:var(--rf-steel)}.rg-col.i{fill:var(--rf-ink)}
-.rg-ic{fill:none;stroke:var(--rf-steel);stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}
+.rg-ic{fill:none;stroke:var(--rf-job,var(--rf-steel));stroke-width:3.2;stroke-linecap:round;stroke-linejoin:round}
 .rg-ic.lit{stroke:var(--rf-white)}
 .sc-t-steel{fill:var(--rf-steel)}.sc-t-bad{fill:var(--rf-overdue)}.sc-s-bad{stroke:var(--rf-overdue)}
 .sc-note-a{fill:var(--rf-paid-bg)}.sc-note-b{fill:var(--rf-pending-bg)}.sc-lab{opacity:.85}
@@ -88,13 +89,21 @@ html:not(.js-motion) .sc-ill{display:none}
 .js-motion .stx-skip{display:block;position:absolute;right:24px;bottom:18px;font-size:15px;font-weight:500;color:var(--rf-ink);text-decoration:underline;text-underline-offset:3px}
 .js-motion .stx-prog{display:block;position:absolute;left:0;right:0;top:0;height:4px;background:var(--rf-line)}
 .js-motion .stx-prog b{display:block;height:100%;background:var(--rf-steel);transform-origin:0 50%;transform:scaleX(0)}
-.js-motion .stx-steps{display:flex;position:absolute;left:24px;bottom:14px;gap:8px;margin:0;padding:0;list-style:none}
+.js-motion .stx-steps{display:flex;pointer-events:none;position:absolute;left:24px;bottom:14px;gap:8px;margin:0;padding:0;list-style:none}
 .js-motion .stx-steps li{display:flex;align-items:center;gap:8px;padding:6px;border-radius:999px;font-weight:500;font-size:0;color:var(--rf-steel);background:var(--rf-bone)}
 .js-motion .stx-steps i{font-style:normal;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font:700 12px/1 var(--rf-font);background:var(--rf-line);color:var(--rf-ink)}
 .js-motion .stx-steps li.done i{background:var(--rf-line);color:var(--rf-ink)}
 .js-motion .stx-steps li.on{background:var(--rf-white);box-shadow:var(--rf-ring);color:var(--rf-ink);font-size:15px;padding:6px 16px 6px 6px}
 .js-motion .stx-steps li.on i{background:var(--rf-line);color:var(--rf-ink)}
-@media (max-width:899.98px){.js-motion .stx-cap .does{display:none}}
+/* A short laptop window: the headline and the gaps step down so the three facts stay on the first screen. */
+@media (min-width:900px) and (min-height:540px) and (max-height:719.98px){.js-motion .stx-cap[data-first] h1{font-size:min(4.6vw,8vh)}.js-motion .stx-cap .hx-cta{margin-top:14px}.js-motion .stx-cap .does{gap:4px;margin-top:12px;padding-top:10px}}
+/* A tablet: the facts run in a line and wrap. */
+@media (max-width:899.98px){.js-motion .stx-cap .does{display:flex;flex-wrap:wrap;gap:4px 20px;margin-top:12px;padding-top:0;border:0}.js-motion .stx-cap .does li{font-size:15px}}
+/* A phone: the free room is under the wheel, beside Skip. A short or very narrow phone has room for one line there. */
+@media (max-width:479.98px){.js-motion .stx-cap .does{display:grid;gap:2px;position:absolute;left:0;top:calc(100vh - var(--rf-header-h,64px) - 80px);top:calc(100svh - var(--rf-header-h,64px) - 80px);margin:0}.js-motion .stx-cap .does li{gap:8px;font-size:14px;line-height:20px}.js-motion .stx-cap .does .ico{width:16px;height:16px}}
+@media (max-width:479.98px) and (max-height:799.98px),(max-width:359.98px){.js-motion .stx-cap .does{top:calc(100vh - var(--rf-header-h,64px) - 38px);top:calc(100svh - var(--rf-header-h,64px) - 38px)}.js-motion .stx-cap .does li+li{display:none}}
+/* Neither place has room: a small tablet window 800 to 1023 px high, a narrow window under 600 px high, anything under 540 px high. */
+@media (min-width:480px) and (max-width:899.98px) and (min-height:800px) and (max-height:1023.98px),(min-width:900px) and (max-width:999.98px) and (max-height:599.98px),(max-height:539.98px){.js-motion .stx-cap .does{display:none}}
 /* A tall caption on a short phone overflows its row: start it at the top of the row so it never slides under the header. */
 @media (max-width:899.98px){.js-motion .stx-caps{align-self:stretch}.js-motion .stx-cap{justify-content:safe center;padding-top:16px}}
 /* A short phone, not a sideways one (540 px up), cannot fit the opening caption and the wheel in fixed rows: the captions share one cell so the tallest sets the row and the wheel scales to what is left. */

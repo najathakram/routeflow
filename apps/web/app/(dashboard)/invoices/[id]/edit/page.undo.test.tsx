@@ -222,6 +222,26 @@ describe("W-2604 Undo after saving a sent sale", () => {
     expect(invalidate).toHaveBeenCalledWith(expect.anything(), "inv-1");
   });
 
+  it("W-2739: the message carries the id the edit page closes it by", async () => {
+    await raise();
+    expect((await undo()).id).toBe("invoice-save-undo");
+  });
+
+  it("W-2739: an edit opened before the Undo is ready: the save is still told, without Undo", async () => {
+    checks(preview(44, 66, -2));
+    saves(saved([{ ...line, qty: 6 }]));
+    let ready = (_: unknown) => {};
+    post.mockReturnValue(new Promise((done) => (ready = done)));
+    const first = renderWithProviders(<EditInvoicePage />);
+    await press("6");
+    first.unmount();
+    renderWithProviders(<EditInvoicePage />);
+    ready({ data: preview(66, 44, 2, [cut(6, 4)]) });
+    const t = await saveToast();
+    expect(t.title).toBe("Invoice updated");
+    expect(t.action).toBeUndefined();
+  });
+
   it("presses once: a second click sends nothing", async () => {
     await raise();
     const t = await undo();

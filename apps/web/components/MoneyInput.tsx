@@ -22,7 +22,7 @@ import { cn } from "@routeflow/ui/web";
  * Whole numbers (decimals 0): the dot ends the number and stays in the text, so later digits never join it;
  * a comma is a thousands separator there.
  */
-function sanitizeDecimalText(raw: string, decimals: number, allowNegative = false): string {
+export function sanitizeDecimalText(raw: string, decimals: number, allowNegative = false): string {
   const negative = allowNegative && raw.trimStart().startsWith("-");
   let out = "";
   let seenDot = false;

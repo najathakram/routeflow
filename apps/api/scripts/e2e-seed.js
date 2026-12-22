@@ -804,6 +804,7 @@ async function ensureCommerceFixtures(tenantId) {
   products.set(variant.sku, variant);
   await ensureBetaStateFixtures(tenantId, customers, products, supplier);
   await ensureDispatchRunFixture(tenantId, customers, products);
+  await ensureFlavorInvoiceFixture(tenantId, customers[0].id);
   await ensureVehicleRunFixtureIfLocal(tenantId);
 
   console.log(
@@ -815,21 +816,25 @@ async function ensureCommerceFixtures(tenantId) {
 // branch repairs the family's name and the variant's parent, name and label. The family row carries no stock, as the app's
 // createFamilyContainer writes it (kind FAMILY, unit each, no parent); the variant gets the same opening PURCHASE movement as the
 // other fixture products. Prices are left alone on update, like the other fixtures. Returns the variant.
-async function ensureVariantFixture(tenantId) {
+async function ensureVariantFixture(
+  tenantId,
+  familyFixture = VARIANT_FAMILY_PRODUCT,
+  variantFixture = VARIANT_PRODUCT,
+) {
   const family = await prisma.product.upsert({
-    where: { tenantId_sku: { tenantId, sku: VARIANT_FAMILY_PRODUCT.sku } },
-    create: { tenantId, kind: "FAMILY", isActive: true, ...VARIANT_FAMILY_PRODUCT },
-    update: { isActive: true, kind: "FAMILY", name: VARIANT_FAMILY_PRODUCT.name },
+    where: { tenantId_sku: { tenantId, sku: familyFixture.sku } },
+    create: { tenantId, kind: "FAMILY", isActive: true, ...familyFixture },
+    update: { isActive: true, kind: "FAMILY", name: familyFixture.name },
   });
   return prisma.product.upsert({
-    where: { tenantId_sku: { tenantId, sku: VARIANT_PRODUCT.sku } },
+    where: { tenantId_sku: { tenantId, sku: variantFixture.sku } },
     create: {
       tenantId,
       kind: "VARIANT",
       parentProductId: family.id,
       currentStock: 500,
       isActive: true,
-      ...VARIANT_PRODUCT,
+      ...variantFixture,
       stockMovements: {
         create: [
           {
@@ -846,9 +851,60 @@ async function ensureVariantFixture(tenantId) {
       isActive: true,
       kind: "VARIANT",
       parentProductId: family.id,
-      name: VARIANT_PRODUCT.name,
-      variantName: VARIANT_PRODUCT.variantName,
+      name: variantFixture.name,
+      variantName: variantFixture.variantName,
     },
+  });
+}
+
+// W-2719: a dedicated family with two flavors on one sent invoice, for "Total by product". Its own records, so no other
+// fixture moves. Pack of 10: 12 + 8 = 20 pcs ("1 box · 10 pcs"). Found by number, so a re-run creates nothing.
+const FLAVOR_INVOICE_NUMBER = "E2E-FIX-INV-FLAVORS";
+const FLAVOR_FAMILY = {
+  sku: "E2E-FIX-FLAVOR",
+  name: "Acme Pod",
+  unit: "each",
+  pricePerUnit: cents(1000),
+};
+async function ensureFlavorInvoiceFixture(tenantId, customerId) {
+  const lines = [];
+  for (const [position, [name, qty]] of [
+    ["Lime", 12],
+    ["Plum", 8],
+  ].entries()) {
+    const product = await ensureVariantFixture(tenantId, FLAVOR_FAMILY, {
+      sku: `${FLAVOR_FAMILY.sku}-${name.toUpperCase()}`,
+      name,
+      variantName: name,
+      unit: "each",
+      unitsPerBox: 10,
+      pricePerUnit: cents(1000),
+    });
+    const split = { qty, boxes: Math.floor(qty / 10), pieces: qty % 10, unitsPerBox: 10 };
+    lines.push({
+      tenantId,
+      position,
+      productId: product.id,
+      description: `${FLAVOR_FAMILY.name} - ${name}`,
+      ...split,
+      unitPrice: cents(1000),
+      subtotal: computeLineSubtotal({ unitPrice: 10, ...split }).toFixed(2),
+    });
+  }
+  const total = roundMoney(lines.reduce((sum, l) => sum + Number(l.subtotal), 0)).toFixed(2);
+  await prisma.invoice.upsert({
+    where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: FLAVOR_INVOICE_NUMBER } },
+    create: {
+      tenantId,
+      customerId,
+      invoiceNumber: FLAVOR_INVOICE_NUMBER,
+      status: "SENT",
+      sentAt: new Date(),
+      subtotal: total,
+      total,
+      items: { create: lines },
+    },
+    update: {},
   });
 }
 

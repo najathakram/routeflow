@@ -1,4 +1,9 @@
-import { displayProductName, invoiceLineLabel, orderLineName } from "./product-display";
+import {
+  productFamily,
+  displayProductName,
+  invoiceLineLabel,
+  orderLineName,
+} from "./product-display";
 
 describe("orderLineName — the composed name survives the read round-trip (order-ui spec §2, T5)", () => {
   it("a catalog variant reads as '<Parent> - <Variant>', not the bare flavor", () => {
@@ -63,5 +68,22 @@ describe("invoiceLineLabel (credit memo picker row)", () => {
   });
   it("a plain product keeps its name", () => {
     expect(invoiceLineLabel({ description: null, product: { name: "Widget" } })).toBe("Widget");
+  });
+});
+
+describe("productFamily (W-2719)", () => {
+  const p = { id: "p1", name: "Mango" };
+  it("a variant counts under its parent", () => {
+    const v = { ...p, parentProductId: "f", parent: { name: "Acme Pod" } };
+    expect(productFamily(v)).toEqual({ key: "f", name: "Acme Pod" });
+  });
+  it("a plain product, or one whose parent the server dropped, counts under itself", () => {
+    const own = { key: "p1", name: "Mango" };
+    expect(productFamily({ ...p, parentProductId: null })).toEqual(own);
+    expect(productFamily({ ...p, parentProductId: "f", parent: null })).toEqual(own);
+  });
+  it("is unknown without a product or with a parent never read", () => {
+    expect(productFamily(undefined)).toBeUndefined();
+    expect(productFamily({ ...p, parentProductId: "f" })).toBeUndefined();
   });
 });

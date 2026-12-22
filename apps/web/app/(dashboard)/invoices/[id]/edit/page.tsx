@@ -30,6 +30,7 @@ import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
 import { DOOR_LINK } from "./_components/RefusalNotice";
 import { useStartCarry } from "./_components/useStartCarry";
+import { lineChangesOf, lineWords } from "./_components/line-changes";
 import { ChargeNameField } from "./_components/ChargeNameField";
 import { isCharge, saleLineMessage } from "../../new/_components/use-sale-submit";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
@@ -170,7 +171,7 @@ function ProductSearchInput({
     productId?: string,
     unitPrice?: number,
     unitsPerBox?: number,
-    /** #2717 M4a-1: the qty a SCAN put on the row (undefined = a tap / shared code: leave it). */
+    /** #2717 M4a-1: the qty a SCAN put on the row (undefined = a tap / shared code: another boxed product is 1 box). */
     scanQty?: number,
     /** W-1870: the picked catalog product (a fresh pick may start at the customer's last price). */
     product?: any,
@@ -186,7 +187,7 @@ function ProductSearchInput({
   pricingPending: boolean;
   /** S19b: the customer's price layer failed to load (flag on). Selection stays held, but it is a failure, not a spinner. */
   pricingFailed?: boolean;
-  /** W-2583: typing only searches; the line's wording changes by picking a product. */
+  /** W-2583/W-2680: typing only searches (sent sale, mirror, any line with a product); wording changes by a pick. */
   keepWording?: boolean;
   /** W-2583: a unit line keeps its product and unit: text only, no search or scan. */
   fixedText?: boolean;
@@ -392,6 +393,12 @@ function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
 function lineTotal(it: LineItemState): number {
   return computeInvoiceLineTotal(toTotalsLine(it));
 }
+
+/** W-2705: a form line in words; a locked line keeps its stored split. */
+const formWords = (it: LineItemState) => {
+  const split = it.locked ? { boxes: it.storedBoxes, pieces: it.storedPieces } : lineSplit(it);
+  return lineWords({ ...it, ...split }, lineTotal(it));
+};
 
 function createEmptyItem(): LineItemState {
   return {
@@ -1417,6 +1424,15 @@ export default function EditInvoicePage() {
         onStock={(rows) => (stockRows.current = rows)}
         hideBalance={hideBalance}
         saving={updateInvoice.isPending || !!checking}
+        saveFailed={updateInvoice.isError}
+        lineChanges={
+          invoice.orderId
+            ? undefined
+            : lineChangesOf(
+                (invoice.items ?? []).map((it) => lineWords(it, it.subtotal)),
+                items.map(formWords),
+              )
+        }
         initialReason={reviewReason.current}
         onReason={(v) => (reviewReason.current = v)}
         consent={consent}
@@ -1586,6 +1602,12 @@ export default function EditInvoicePage() {
                   Wording, line discount and tax can&apos;t be changed from the invoice.
                 </ReadOnlyWhy>
               )}
+              {!orderLines && items.some((it) => it.productId) && (
+                <ReadOnlyWhy>
+                  Typing in a product line only searches. For your own wording, add a line without a
+                  product.
+                </ReadOnlyWhy>
+              )}
               {mirror && !mirrorEdit && (
                 <p className="text-sm text-navy/80">
                   The items can&apos;t be changed here before delivery. Change them on the order.{" "}
@@ -1621,7 +1643,7 @@ export default function EditInvoicePage() {
                   >
                     <div className="col-span-3 row-start-1 min-w-0 md:col-span-1 md:row-start-auto">
                       <ProductSearchInput
-                        keepWording={orderLines}
+                        keepWording={orderLines || !!item.productId}
                         charge={item.charge}
                         fixedText={
                           !!item.unitLabel ||
@@ -1650,7 +1672,7 @@ export default function EditInvoicePage() {
                         onChange={(description, productId, unitPrice, upb, scanQty, picked) => {
                           // Re-picking the SAME product keeps the row's own pack (never the live one); a real swap is a
                           // NEW line (SA-186): no stored id, and the picker's pack.
-                          const swapped = productId !== item.productId;
+                          const swapped = (productId ?? null) !== (item.productId ?? null);
                           // W-1870: only a fresh pick may start at the last price; a saved line's price is never replaced.
                           const begin =
                             swapped && picked
@@ -1683,7 +1705,7 @@ export default function EditInvoicePage() {
                             productId,
                             unitPrice:
                               begin?.unitPrice ??
-                              (unitPrice !== undefined ? unitPrice : item.unitPrice),
+                              (swapped && unitPrice !== undefined ? unitPrice : item.unitPrice),
                             unitsPerBox: swapped
                               ? upb && upb > 1
                                 ? upb
@@ -1691,8 +1713,8 @@ export default function EditInvoicePage() {
                               : item.unitsPerBox,
                             // A scanned distinct UNIT / BOX code sets the qty (one piece / a case).
                             ...(swapped && scanQty !== undefined ? { qty: scanQty } : {}),
-                            // W-2583: on a sent sale, picking a boxed product means 1 box, not 1 piece.
-                            ...(orderLines && swapped && scanQty === undefined && upb && upb > 1
+                            // W-2583/W-2562: picking a boxed product means 1 box, not 1 piece.
+                            ...(swapped && scanQty === undefined && upb && upb > 1
                               ? { qty: oneBox(upb) }
                               : {}),
                           });
@@ -2113,16 +2135,12 @@ export default function EditInvoicePage() {
                       unitPrice: tierPriceFor(product),
                       offeredPrice: tierPriceFor(product),
                       startedFrom: undefined,
-                      // W-2583: on a sent sale a new product is a new line, as a picked one is.
-                      ...(orderLines
-                        ? {
-                            id: undefined,
-                            unitsPerBox: undefined,
-                            locked: undefined,
-                            attestedPack: undefined,
-                          }
-                        : {}),
-                      ...(orderLines && Number(product.unitsPerBox ?? 0) > 1
+                      // W-2680/W-2785: a created product is always a new line: no stored id, only its own pack.
+                      id: undefined,
+                      unitsPerBox: undefined,
+                      locked: undefined,
+                      attestedPack: undefined,
+                      ...(Number(product.unitsPerBox ?? 0) > 1
                         ? {
                             unitsPerBox: Number(product.unitsPerBox),
                             qty: oneBox(Number(product.unitsPerBox)),

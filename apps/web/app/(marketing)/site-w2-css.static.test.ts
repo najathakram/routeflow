@@ -159,13 +159,13 @@ describe("the header is flat: a token background on a one-pixel line, no blur", 
 });
 
 describe("P13: the pricing label is one rule in site.css", () => {
-  // owner 12-22 (unslop): section labels are plain text with the copper dot, no pill
-  it("is a plain label with a copper dot in site.css and is gone from mobile.css", () => {
+  // owner 12-22 (unslop): section labels are plain text with a dot in the accent colour, no pill
+  it("is a plain blue label with a dot in site.css and is gone from mobile.css", () => {
     const d = rulesFor(SITE, ".pg-top .eyebrow")[0]!.decls;
     expect(d.display).toBe("inline-flex");
     expect(d["border-radius"]).toBeUndefined();
     expect(d.background).toBeUndefined();
-    expect(d.color).toBe("var(--rf-text)");
+    expect(d.color).toBe("var(--rf-accent)");
     expect(declOf(SITE, ".pg-top .eyebrow::before", "background")).toEqual(["var(--rf-accent)"]);
     expect(MOBILE).not.toContain(".pg-top .eyebrow");
   });
@@ -204,7 +204,7 @@ const INK_SURFACES: string[] = [
   ".pd-tick li",
 ];
 /** The tokens that resolve to the ink colour the walk calls a band: the ink itself, the text token and the button token (S4, S15). */
-const INK_TOKENS: string[] = ["--rf-ink", "--rf-text", "--rf-btn"];
+const INK_TOKENS: string[] = ["--rf-ink", "--rf-text", "--rf-btn"]; // --rf-btn is the site blue since 12-22, dark like ink
 
 describe("D-4: one focus token, set by the band, never a list of selectors", () => {
   const CSS_FILES = (): string[] => {
@@ -342,7 +342,7 @@ describe("D-4: one focus token, set by the band, never a list of selectors", () 
 
   // C6 (SA-1203 A11): the walk finds dark bands BY COLOUR (any element whose computed background is the
   // resolved --rf-panel); A10 finds them by their CSS. As far as statics can tell, they are the same surfaces:
-  //  - COVERED: --rf-panel is the ink token; every selector A10 finds matches an element in a served page (or
+  //  - COVERED: --rf-panel is the deep blue (owner 12-22); every selector A10 finds matches an element in a served page (or
   //    is on the pinned list of selectors that exist only at run time); the surfaces painted with --rf-ink
   //    directly (the walk's colour match finds them, A10 does not) are a pinned list with no focusable
   //    element inside.
@@ -354,7 +354,7 @@ describe("D-4: one focus token, set by the band, never a list of selectors", () 
       rulesOf(css)
         .filter((r) => r.selectors.includes(sel))
         .map((r) => r.decls[prop]);
-    expect(decl(graphics, ":root", "--rf-panel")).toEqual(["var(--rf-ink)"]);
+    expect(decl(graphics, ":root", "--rf-panel")).toEqual(["var(--rf-blue-deep)"]);
     const stateless = (sel: string) =>
       sel.replace(/::?(?:before|after|hover|focus-visible|focus|active)\b/g, "");
     const panelSelectors = new Set<string>();

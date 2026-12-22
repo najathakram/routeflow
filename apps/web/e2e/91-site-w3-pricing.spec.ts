@@ -1,6 +1,6 @@
 /**
  * Wave 3, lane 2.3-pricing, project "site-waves": T46b (three key presses to the first plan), T20 (the pricing band
- * table, ux-spec §5) and T15 (every big opaque background is white, bone or ink).
+ * table, ux-spec §5) and T15 (every big opaque background is white, bone or the panel blue).
  * Signed out, desktop Chrome, against a running stack (baseURL as in the other site specs). Colours are read from the
  * page's own token style, never typed here. Each test gathers every problem and asserts once; a sweep that finds
  * nothing throws (L-202).
@@ -23,8 +23,8 @@ async function open(page: Page, w: number, h: number): Promise<void> {
   await page.evaluate(() => document.fonts.ready);
 }
 
-/** A token's colour as the browser computes it, so a band is compared with the page's own white, bone and ink. */
-async function tokenColours(page: Page): Promise<Record<"white" | "bone" | "ink", string>> {
+/** A token's colour as the browser computes it, so a band is compared with the page's own white, bone and panel blue. */
+async function tokenColours(page: Page): Promise<Record<"white" | "bone" | "panel", string>> {
   return page.evaluate(() => {
     const probe = document.createElement("i");
     document.body.appendChild(probe);
@@ -32,7 +32,7 @@ async function tokenColours(page: Page): Promise<Record<"white" | "bone" | "ink"
       probe.style.backgroundColor = `var(${token})`;
       return getComputedStyle(probe).backgroundColor;
     };
-    const out = { white: read("--rf-white"), bone: read("--rf-bone"), ink: read("--rf-ink") };
+    const out = { white: read("--rf-white"), bone: read("--rf-bone"), panel: read("--rf-panel") };
     probe.remove();
     return out;
   });
@@ -137,7 +137,7 @@ test.describe("T46b three key presses to the first plan (F04)", () => {
 
 // ─── T20 ────────────────────────────────────────────────────────────────────
 
-// ux-spec §5, "the other pages": alternate white and bone; ink panels holding white cards on a line; no gradient band.
+// ux-spec §5, "the other pages": alternate white and bone; dark blue panels holding white cards on a line; no gradient band.
 const BANDS = [
   { sel: "main > section#pricing", role: "white" },
   { sel: "main > section#every-plan", role: "bone" },
@@ -146,7 +146,7 @@ const BANDS = [
 ] as const;
 
 for (const { w, h } of SCREENS) {
-  test(`T20 the pricing bands alternate white and bone, flat, with ink only on panels: @${w}x${h}`, async ({
+  test(`T20 the pricing bands alternate white and bone, flat, with the dark blue only on panels: @${w}x${h}`, async ({
     page,
   }) => {
     await open(page, w, h);
@@ -181,10 +181,10 @@ for (const { w, h } of SCREENS) {
     });
     // The drawn one-pixel line is the header lane's rule, measured in its spec 93; here only the class is checked.
     if (!seen.line) problems.push(`the top band lacks the band-line class`);
-    nonEmpty(seen.panels, "ink panels");
+    nonEmpty(seen.panels, "dark panels");
     for (const p of seen.panels) {
-      if (p.colour !== colours.ink)
-        problems.push(`.${p.cls}: ${p.colour}, wanted ink ${colours.ink}`);
+      if (p.colour !== colours.panel)
+        problems.push(`.${p.cls}: ${p.colour}, wanted the panel blue ${colours.panel}`);
       if (p.image !== "none") problems.push(`.${p.cls}: background-image ${p.image}`);
     }
     expect(problems, `/pricing @${w}x${h}: ${problems.join("; ")}`).toEqual([]);
@@ -194,7 +194,7 @@ for (const { w, h } of SCREENS) {
 // ─── T15 ────────────────────────────────────────────────────────────────────
 
 for (const { w, h } of SCREENS) {
-  test(`T15 every opaque background over a quarter of the window is white, bone or ink: @${w}x${h}`, async ({
+  test(`T15 every opaque background over a quarter of the window is white, bone or the panel blue: @${w}x${h}`, async ({
     page,
   }) => {
     await open(page, w, h);
