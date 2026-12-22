@@ -30,6 +30,7 @@ import { describeDb } from "../../common/testing/db-spec";
 import { OFFICE_MARKED_NOTE } from "../../orders/office-evidence-completion";
 import { orderStockReference } from "../../orders/order-stock";
 import { readInvoiceRevisions } from "../invoice-revisions";
+import { saleHeaderOf, saveSaleHeader } from "./sale-header-edit";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -1274,6 +1275,21 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     expect(await headerOf(s.invoice.id)).toEqual({ ...HEADER, dueDate: "2027-06-01" });
     const rows = await termsRows(s);
     expect(rows.map((r) => r.userId)).toEqual([s.users.OPERATOR, s.users.OPERATOR]);
+    // W-2581: the tenant still allows Finance, this operator's Finance is off
+    await h.prisma.user.update({
+      where: { id: s.users.OPERATOR },
+      data: { deniedPermissionGroups: ["FINANCE"] as any },
+    });
+    await expect(viaTerms({ dueDate: "2027-07-01" })).rejects.toMatchObject({ status: 403 });
+    await expect(
+      patch(
+        s,
+        { dueDate: "2027-07-01", expectedUpdatedAt: await tokenOf(s.invoice.id) },
+        "OPERATOR",
+      ),
+    ).rejects.toEqual(refused("NOT_ADMIN"));
+    expect((await headerOf(s.invoice.id)).dueDate).toBe("2027-06-01");
+    expect(await termsRows(s)).toHaveLength(2);
   }, 90_000);
 
   it("guard: the notes alone with the switch off keep 409 ORDER_LINKED; a caller who may not edit gets NOT_ADMIN", async () => {
@@ -1469,6 +1485,72 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     },
     90_000,
   );
+
+  // --- W-2581: an emptied due date, the lock's own token check, and the words of a refused detail -------------------------
+
+  it("an emptied due date (null): cleared with its terms label, alone and with a line; an OVERDUE invoice is SENT again", async () => {
+    for (const change of [{}, { qty: 8 }]) {
+      const s = await seed({ shipped: false });
+      await h.prisma.invoice.update({
+        where: { id: s.invoice.id },
+        data: { dueDate: new Date("2026-01-05"), paymentTermsLabel: "Net 30", status: "OVERDUE" },
+      });
+      const body = { items: await linesOf(s, { [s.pA.id]: change }), dueDate: null };
+      expect((await preview(s, body)).statusAfter).toBe("SENT");
+      await patch(s, { ...body, expectedUpdatedAt: await tokenOf(s.invoice.id) }); // before: 200, the old date stayed
+      expect(await headerOf(s.invoice.id)).toEqual(BLANK);
+      expect((await moneyOf(s.invoice.id)).status).toBe("SENT");
+      expect(await termsRows(s)).toHaveLength(1);
+    }
+  }, 90_000);
+
+  it("an old token straight into saveSaleHeader: the check under the lock refuses it, nothing written", async () => {
+    const s = await seed({ shipped: false });
+    const old = await tokenOf(s.invoice.id);
+    await patch(s, { notes: "first editor", expectedUpdatedAt: old });
+    const dto = { notes: "second editor" } as any;
+    const header = saleHeaderOf(await invoiceOf(s.invoice.id), dto, s.principal("TENANT_ADMIN"))!;
+    await expect(
+      h.tenantCtx.run(s.tenantId, () =>
+        saveSaleHeader(h.prisma as any, s.invoice.id, dto, header, { expectedUpdatedAt: old }),
+      ),
+    ).rejects.toEqual(coded(409, "INVOICE_STALE"));
+    expect((await headerOf(s.invoice.id)).notes).toBe("first editor");
+    expect(await revisedRows(s)).toHaveLength(1);
+  }, 90_000);
+
+  it.each([
+    [
+      "one detail",
+      { discount: 5 },
+      "The discount can't change on a sent sale. Put it back, then save your other changes.",
+    ],
+    [
+      "two",
+      { discount: 5, shippingFee: 5 },
+      "The discount and shipping can't change on a sent sale. Put them back, then save your other changes.",
+    ],
+    [
+      "three",
+      { discount: 5, shippingFee: 5, issueDate: "2026-02-02" },
+      "The discount, shipping, and invoice date can't change on a sent sale. Put them back, then save your other changes.",
+    ],
+    [
+      "the tracking",
+      { shippingTrackingNumber: "1Z-ACME" },
+      "Tracking is changed in the Shipment card on the order. Put it back, then save your other changes.",
+    ],
+    [
+      "the tracking and a detail",
+      { shippingTrackingNumber: "1Z-ACME", discount: 5 },
+      "The discount can't change on a sent sale. Tracking is changed in the Shipment card on the order. Put them back, then save your other changes.",
+    ],
+  ])("the words for %s that can't change here", async (_what, change, message) => {
+    const s = await seed({ shipped: false });
+    await expect(
+      patch(s, { ...change, expectedUpdatedAt: await tokenOf(s.invoice.id) }),
+    ).rejects.toMatchObject({ status: 400, message });
+  });
 
   // --- filed month: characterise master's order-edit answer first --------------------------------------------------------
 

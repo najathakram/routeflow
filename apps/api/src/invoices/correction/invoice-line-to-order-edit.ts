@@ -36,7 +36,7 @@ import {
   type SaleRevisionInput,
 } from "./sale-revision";
 import {
-  refusedDetails,
+  refusedWords,
   saleHeaderOf,
   saveSaleHeader,
   storedFigures,
@@ -334,11 +334,8 @@ async function readSaleEdit(
     assertModeUnderLock(inv, "ISSUED", dto.expectedUpdatedAt); // no token: 409 INVOICE_STALE before any write
     assertInvoiceCurrent(inv, dto.expectedUpdatedAt); // early answer; the engine re-checks it under the invoice lock
   }
-  const refused = refusedDetails(inv, dto);
-  if (refused.length > 0)
-    throw lineRefused(
-      `The ${refused.join(" and ")} can't change on a sent sale. Put it back, then save your other changes.`,
-    );
+  const refused = refusedWords(inv, dto);
+  if (refused) throw lineRefused(refused);
   const header = saleHeaderOf(inv, dto, actor);
 
   const db = deps.prisma.forTenant();
