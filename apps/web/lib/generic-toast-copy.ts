@@ -87,6 +87,10 @@ const ESTIMATE_REPRICE_ONLY: Record<string, string> = {
   [ESTIMATE_REPRICE_SENT_COPY]: ESTIMATE_REPRICE_SENT_COPY,
 };
 
+/** W-2588: the take-back refusal's words when the server sends none; also an uncoded refusal of a take-back attempt. */
+export const VOID_SALE_FALLBACK_COPY =
+  "This sale can't be voided in one step. Open its payments and credit memos to see why.";
+
 /** Daily-work refusals, by `body.code`. The sentences name the cause and the next step. */
 const CODE_COPY: Record<string, string> = {
   // Row 509: selling-restriction rule targets and edits (fixed copy; the guided cases are rendered in place).
@@ -141,6 +145,9 @@ const CODE_COPY: Record<string, string> = {
   // W-2587 G1: the plain form takes no stock, so an invoice-led business sells products on New invoice.
   [API_ERROR_CODES.INVOICE_PRODUCT_LINE_NEEDS_SALE]:
     "Nothing was saved. Open New invoice to bill products, so your stock count goes down.",
+  // W-2620: the plain void never asks what came back, so a delivered sale is voided by Void sale.
+  [API_ERROR_CODES.INVOICE_VOID_DELIVERED_SALE]:
+    "This sale was delivered. Use Void sale, so RouteFlow can ask what came back.",
   // W-2574 (503): a line save that could not read the invoice switch; refused before any write, so a retry is safe.
   [API_ERROR_CODES.INVOICE_SWITCH_UNREADABLE]:
     "Your settings couldn't be loaded. Nothing was saved. Try again in a moment.",
@@ -278,7 +285,7 @@ const CODE_COPY: Record<string, string> = {
   EMAIL_SEND_THROTTLED:
     "Too many email tries for this one just now. Wait 15 minutes, then send it again.",
   [API_ERROR_CODES.INVOICE_SENDS_AFTER_DELIVERY]:
-    "You can send this invoice once its order is delivered or picked up. Edit the order to change items or prices; the invoice updates by itself.",
+    "You can send this invoice once its order is delivered or picked up. To change what's billed, edit the order. Choose Update from order if the invoice doesn't match the order.",
   [API_ERROR_CODES.INVALID_LINE_SPLIT]:
     "That line split isn't valid. Check the quantities and try again.",
   [API_ERROR_CODES.SOURCE_LINE_AMBIGUOUS]:
@@ -349,6 +356,8 @@ const CODE_COPY: Record<string, string> = {
     "An issued invoice can't be deleted. Void it if it is still open; a void invoice is kept for the record.",
   [API_ERROR_CODES.BILL_POSTED_USE_VOID]:
     "A received or paid bill can't be deleted. Void it if it is still open; a void bill is kept for the record.",
+  [API_ERROR_CODES.ORDER_HAS_PAYMENT_CREDIT]:
+    "A payment on this order became customer credit, so the order can't be deleted. Open the order and keep it cancelled instead.",
   INVOICE_HAS_UNSPENT_CREDIT:
     "This invoice has unspent credit. Release or use it first, then try again.",
   // SA-1050 A-1 (draft copy, finished in the apple-write pass): the delete door's refusal of a written-off history.
@@ -375,6 +384,8 @@ const CODE_COPY: Record<string, string> = {
   // IF-1S.5 5b (B986): the invoice "Void sale" dialog's refusals, by code (it reads this table, never the server's text).
   [API_ERROR_CODES.INVOICE_VOID_SALE_NOT_A_SALE]:
     "This invoice can't be voided as a sale. Open its order to see why, or use Void invoice if it has no order.",
+  // W-2588: the fallback only; the Void sale dialog (W3) shows the server's own sentence, which names the reason.
+  [API_ERROR_CODES.INVOICE_VOID_SALE_TAKE_BACK_REFUSED]: VOID_SALE_FALLBACK_COPY,
   [API_ERROR_CODES.INVOICE_SALE_HAS_SIBLINGS]:
     "This sale is billed on more than one invoice, so it can't be changed from one of them. Open the order to handle it.",
   [API_ERROR_CODES.INVOICE_ALREADY_WRITTEN_OFF]:
@@ -468,6 +479,11 @@ const CODE_COPY: Record<string, string> = {
   // W-2376: the merge raced a contact logged on the other customer; the plain sentence, no table named.
   [API_ERROR_CODES.CUSTOMER_MERGE_CONTACT_RACE]:
     "A contact was just logged for this customer. Refresh the page and merge again.",
+  // W-2627: a sale with regulated items can't be saved as a draft, and the issue door's refusal.
+  [API_ERROR_CODES.REGULATED_SALE_ISSUES_NOW]:
+    "A regulated sale is issued now. Create the invoice instead of saving a draft.",
+  [API_ERROR_CODES.INVOICE_ISSUE_NOT_AVAILABLE]:
+    "This invoice can't be issued from here. Refresh the page and check it.",
   // W-1491 P3 (D11): the invoice's balance moved after the Apply advance dialog showed it; the page is refetched.
   [API_ERROR_CODES.ALLOCATION_BALANCE_CHANGED]:
     "This invoice's balance changed while you were working. The page was refreshed. Check it, then try again.",
@@ -657,6 +673,21 @@ const DUPLICATE_FIELD: Record<string, string> = {
     "That barcode is already used by another product. Use a different barcode.",
 };
 
+/** W-2588: these two codes carry a sentence written for the person (it names the line and the next step), shown as sent. */
+const OWN_SENTENCE_CODES: ReadonlySet<unknown> = new Set([
+  API_ERROR_CODES.INVOICE_VOID_SALE_TAKE_BACK_REFUSED,
+  API_ERROR_CODES.INVOICE_STALE,
+]);
+const AS_SENT: Record<string, string> = {};
+/**
+ * W-2588 rule 12: the dialog only opens where the sale was offered, so this means the switch was turned off or the invoice
+ * changed while it was open. Never send them to plain Void invoice (no restock).
+ */
+const VOID_SALE_NOT_OFFERED_NOW: Record<string, string> = {
+  "This invoice is not a sale's invoice. Use Void invoice.":
+    "Void sale isn't available for this invoice right now. Reload the page and try again.",
+};
+
 /** A server sentence that is already product text, matched WHOLE against the two closed tables. */
 function sentenceForMessage(
   data: Record<string, unknown>,
@@ -664,6 +695,7 @@ function sentenceForMessage(
 ): string | null {
   const message = data.message;
   if (typeof message !== "string") return null;
+  if (only === AS_SENT) return message.trim() ? message : null;
   if (only) return Object.prototype.hasOwnProperty.call(only, message) ? only[message] : null;
   if (Object.prototype.hasOwnProperty.call(KNOWN_SERVER_SENTENCES, message))
     return KNOWN_SERVER_SENTENCES[message];
@@ -684,6 +716,16 @@ function sentenceForMessage(
   if (liveBill)
     return `Supplier bill ${liveBill[1]} is linked to this purchase order. Void the bill first.`;
   return null;
+}
+
+/** W-2588: the Void sale dialog's own words for a refusal, or null (the caller falls back to `genericToastCopy`). */
+export function voidSaleSentence(err: unknown): string | null {
+  const data = (err as { response?: { data?: Record<string, unknown> } } | null)?.response?.data;
+  if (!data) return null;
+  return sentenceForMessage(
+    data,
+    OWN_SENTENCE_CODES.has(data.code) ? AS_SENT : VOID_SALE_NOT_OFFERED_NOW,
+  );
 }
 
 /**

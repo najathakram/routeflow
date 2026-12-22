@@ -16,14 +16,15 @@ import { retryStockTx } from "../../common/tx-retry";
 import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
 import * as carrierGuard from "../../orders/order-carrier-guard";
 import { assertNoWrittenOffInvoice } from "../../orders/edit-overpay-judge";
-import { assertNoCashRefundOnOrder } from "../invoice-cash-refund-guard";
 import { counterPay } from "../counter-payment-guard";
 import {
   cancelBlockedMessage,
   cancelBlockers,
   moneyBlockers,
+  lockOrderAndInvoicesInTx,
   lockOrderForCancel,
 } from "../../orders/order-cancel-impact";
+import { readInvoiceLed } from "../../orders/delivered-line-facts";
 import { throwIfWithCarrier } from "../../orders/order-status-invoicing";
 import { CANCEL_CREDITS_FROM } from "../../orders/order-status-transitions";
 import { OrdersService } from "../../orders/orders.service";
@@ -32,10 +33,22 @@ import { PrismaService } from "../../prisma/prisma.service";
 import type { ShippedLineAnswer } from "../dto/update-invoice.dto";
 import type { VoidSaleDto } from "../dto/void-sale.dto";
 import { deliveredBasisByLine } from "../delivered-basis-by-line";
-import { isSaleEdit, type InvoiceLedConfig } from "../invoice-led";
+import { assertInvoiceCurrent } from "../invoice-current";
+import type { InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
 import { isShippedLine } from "./invoice-line-to-order-edit";
+import { lockReturnCustomersOf } from "../../returns/return-customer-lock";
 import { liveInvoicesOfSale, saleHasSiblings, type SaleInvoiceLink } from "./sale-invoice-links";
+import {
+  assertNoCashRefundOfSale,
+  assertNoReturnCreditMemoInTx,
+  assertNotAlreadyReturnedInTx,
+  takeBackPaymentsInTx,
+} from "./take-back-payments";
+import {
+  cancelBlockedByMissingQuantities,
+  throwDeliveryQuantitiesMissing,
+} from "../../orders/order-pd-quantities";
 
 /**
  * IF-1S.5 PR 5a (decision 2026-12-01, "PR 5 - void sale"): cancel an invoice-led sale's order and void its one live
@@ -55,7 +68,7 @@ const NOT_SHIPPED: readonly OrderStatus[] = CANCEL_CREDITS_FROM.filter(
   (s) => !SHIPPED_STATUSES.has(s),
 );
 
-type SaleLine = { id: string; qty: unknown; deliveredQty: unknown };
+type SaleLine = { id: string; qty: unknown; deliveredQty: unknown; productId?: string | null };
 
 const notASale = (message: string) =>
   new ConflictException({ code: API_ERROR_CODES.INVOICE_VOID_SALE_NOT_A_SALE, message });
@@ -113,7 +126,7 @@ const readSale = async (reader: any, orderId: string) => ({
   order: await reader.order.findUnique({ where: { id: orderId } }),
   lines: (await reader.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
-    select: { id: true, qty: true, deliveredQty: true },
+    select: { id: true, qty: true, deliveredQty: true, productId: true },
   })) as SaleLine[],
   basis: await deliveredBasisByLine(reader, orderId),
 });
@@ -133,9 +146,15 @@ export async function assertVoidSaleAcceptable(
   invoiceId: string,
   inv: { orderId?: string | null; status?: unknown },
   answers: ReadonlyMap<string, ShippedLineAnswer> = new Map(),
+  takeBack = false, // W-2588: the take-back turns the payments into credit under the lock, so they do not refuse it here
 ): Promise<void> {
-  // The sale test first: a tenant that is not invoice-led, or an order-less invoice, reads nothing more.
-  if (!(await isSaleEdit(featureConfig, tenantId, inv)))
+  // The sale test first: an order-less or draft invoice reads nothing. Any other reads the switch (the database, when the
+  // cached answer is not "on"), and a tenant that is not invoice-led reads nothing after that.
+  if (
+    !inv.orderId ||
+    inv.status === "DRAFT" ||
+    !(await readInvoiceLed({ featureConfig }, reader, tenantId))
+  )
     throw notASale("This invoice is not a sale's invoice. Use Void invoice.");
   const orderId = inv.orderId as string;
   // B1607: a written-off invoice is never restated, and the void would leave its bad-debt entry standing (the route
@@ -152,9 +171,9 @@ export async function assertVoidSaleAcceptable(
       payments: { select: { method: true, amount: true, status: true } },
     },
   });
-  const blockers = moneyBlockers(cancelBlockers(withPayments));
+  const blockers = takeBack ? [] : moneyBlockers(cancelBlockers(withPayments));
   if (blockers.length > 0) throw new BadRequestException(cancelBlockedMessage(blockers));
-  await assertNoCashRefundOnOrder(reader, orderId);
+  await assertNoCashRefundOfSale(reader, orderId);
   judgeVoidSale(
     invoiceId,
     orderId,
@@ -164,6 +183,9 @@ export async function assertVoidSaleAcceptable(
     answers,
     first.basis.byLineId,
   );
+  // Void sale cancels the order: one with no recorded quantities is refused here, so it is never offered.
+  if (await cancelBlockedByMissingQuantities(reader, { id: orderId, status: first.order.status }))
+    throwDeliveryQuantitiesMissing();
 }
 
 /**
@@ -177,7 +199,8 @@ export async function voidSaleAccepts(
   inv: { id: string; orderId?: string | null; status?: unknown },
 ): Promise<boolean> {
   try {
-    await assertVoidSaleAcceptable(featureConfig, tenantId, reader, inv.id, inv);
+    // W-2588: judged WITH the take-back, so Void sale shows on a paid sale (the save refuses in words what it can't take back)
+    await assertVoidSaleAcceptable(featureConfig, tenantId, reader, inv.id, inv, new Map(), true);
     return true;
   } catch (e) {
     if (!(e instanceof HttpException)) throw e;
@@ -228,6 +251,7 @@ export async function voidSale(
       id,
       inv,
       answers,
+      dto.takeBack === true,
     );
   }
   const carrier = await carrierGuard.carrierEditGuard(
@@ -244,14 +268,23 @@ export async function voidSale(
         after.reset();
         // The cancel's own first statements, run up front: lock Order > Invoices, then refuse a payment or cash refund
         // BEFORE the came-back / kept writes below (the cancel runs them again, idempotently, under the same locks).
-        await lockOrderForCancel(tx, orderId);
-        await assertNoCashRefundOnOrder(tx, orderId);
+        // W-2588: the take-back locks the same rows without the payments refusal; the cancel re-runs it after the move.
+        // First the returns lock a credit memo capture takes, so none is priced on this sale while it is being voided.
+        await lockReturnCustomersOf(tx, [orderId]);
+        if (dto.takeBack) await lockOrderAndInvoicesInTx(tx, orderId);
+        else await lockOrderForCancel(tx, orderId);
+        await assertNoCashRefundOfSale(tx, orderId);
         await assertNoWrittenOffInvoice(tx, orderId); // B1607, under the lock, before any write
         if (key && deps.idempotency) {
           await deps.idempotency.acquireLock(deps.idempotency.hashFor(key, tenantId, SCOPE), tx);
           const stored = await deps.idempotency.check(key, tenantId, `${SCOPE}:${id}`, tx);
-          if (stored) return { replayed: true };
+          if (stored)
+            return {
+              replayed: true,
+              credit: (stored as { takeBackCredit?: number }).takeBackCredit,
+            };
         }
+        let credit: number | undefined;
         const now = await readSale(tx, orderId);
         if (!now.order) throw new NotFoundException("Order not found");
         const judged = judgeVoidSale(
@@ -269,8 +302,25 @@ export async function voidSale(
         for (const lineId of judged.shipped) {
           const line = now.lines.find((l) => l.id === lineId)!;
           const d = deliveredOf(line, now.basis.byLineId);
-          if (judged.cameBack.includes(lineId)) cameBackLines.set(lineId, d);
+          // W-2588: with the take-back, pieces kept in an earlier edit stay kept (never above the line's qty).
+          if (judged.cameBack.includes(lineId))
+            cameBackLines.set(lineId, dto.takeBack ? Math.min(d, Number(line.qty)) : d);
           else if (d > Number(line.deliveredQty ?? 0)) keptLines.set(lineId, d);
+        }
+        await assertNoReturnCreditMemoInTx(tx, orderId); // both paths, before the first move (nothing written yet)
+        if (dto.takeBack) {
+          const locked = await tx.invoice.findUnique({
+            where: { id },
+            select: { updatedAt: true },
+          });
+          assertInvoiceCurrent(locked ?? {}, dto.expectedUpdatedAt); // the DTO requires it with takeBack
+        }
+        const products = [...cameBackLines.keys()]
+          .map((k) => now.lines.find((l) => l.id === k)?.productId ?? null)
+          .filter((p): p is string => p != null); // a custom line has no product, so no return of it
+        await assertNotAlreadyReturnedInTx(tx, orderId, products); // both paths: never shelve the same goods twice
+        if (dto.takeBack) {
+          credit = await takeBackPaymentsInTx(tx, { user, tenantId, timeZone: null }, id); // no zone: voided below
         }
         const target = { id: orderId }; // a variable, so the caller pin reads the OPTIONS literal below
         await deps.orders.cancelOrderInTx(tx, target, {
@@ -285,7 +335,13 @@ export async function voidSale(
           keepDeliveredUnits: judged.delivered, // KEPT lines keep their units; B692 stays on
         });
         if (key && deps.idempotency)
-          await deps.idempotency.saveOrThrow(key, tenantId, `${SCOPE}:${id}`, { voided: true }, tx);
+          await deps.idempotency.saveOrThrow(
+            key,
+            tenantId,
+            `${SCOPE}:${id}`,
+            { voided: true, ...(credit == null ? {} : { takeBackCredit: credit }) },
+            tx,
+          );
         // The event the counter-sale void emits, queued for after the commit (a failing emit never fails the void).
         if (deps.gateway)
           after.defer(deps.gateway).emitOrderStatusChanged(tenantId, {
@@ -295,13 +351,15 @@ export async function voidSale(
             status: OrderStatus.CANCELLED,
             previousStatus: now.order.status,
           } as any);
-        return { replayed: false };
+        return { replayed: false, credit };
       },
       { isolationLevel: "Serializable", timeout: 15_000 },
     ),
   );
   if (!outcome.replayed) after.flush();
-  return deps.invoices.findOne(id, user);
+  const invoice = await deps.invoices.findOne(id, user);
+  // W-2588: the credit the take-back made (`VoidSaleTakeBackResult`), so the screen can say it after the save.
+  return outcome.credit == null ? invoice : { ...invoice, takeBackCredit: outcome.credit };
 }
 
 /** The OrdersModule provider: Nest wires OrdersService here (InvoicesService cannot import it: no module cycle). */

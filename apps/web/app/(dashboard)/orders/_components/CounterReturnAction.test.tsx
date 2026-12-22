@@ -174,6 +174,16 @@ describe("CounterReturnAction", () => {
     expect(screen.getByRole("status").textContent).not.toMatch(/\$/);
     expect(screen.getByRole("status").textContent).not.toMatch(/^Return recorded/);
   });
+  it("a voided sale's saved return says there is nothing to give back, never that a refund is pending (R-4291)", () => {
+    orderState = { data: { id: "o1", customerId: "c1", customer: { businessName: "Acme Deli" } } };
+    render(<CounterReturnAction orderId="o1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Return items" }));
+    React.act(() =>
+      recorded?.({}, { resolution: "REFUND", amount: 12.4, pending: true, saleVoided: true }),
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Return recorded, nothing to give back");
+    expect(screen.getByRole("status").textContent).not.toMatch(/pending|\$/);
+  });
   it("SA-929: the toast words the server's recorded figures (check, $9.50), whatever was chosen on screen", () => {
     render(<CounterReturnAction orderId="o1" />);
     fireEvent.click(screen.getByRole("button", { name: "Return items" }));

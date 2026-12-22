@@ -622,12 +622,20 @@ const HEADER_ONLY_KEYS: ReadonlySet<string> = new Set([
   "subject",
   "dueDate",
   "paymentTermsLabel",
-  "expectedUpdatedAt", // the stale-save token, never a column
+  "expectedUpdatedAt", // the stale-save tokens, never columns
+  "expectedOrderRevisionNumber",
 ]);
 
 /** Header-only when every PRESENT key is allowed (L-435: undefined is absent; a null or `[]` is present). */
 export function isHeaderOnlyEdit(dto: object): boolean {
   return Object.entries(dto).every(([k, v]) => v === undefined || HEADER_ONLY_KEYS.has(k));
+}
+
+/** W-2592: the header-only part of a save whose lines are all as stored. */
+export function headerOnlyPart<T extends object>(dto: T): Partial<T> {
+  return Object.fromEntries(
+    Object.entries(dto).filter(([k]) => HEADER_ONLY_KEYS.has(k)),
+  ) as Partial<T>;
 }
 
 /**

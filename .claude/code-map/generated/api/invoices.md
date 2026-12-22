@@ -14,7 +14,7 @@
 - `apps/api/src/invoices/correction/sale-header-edit.ts`: `refusedWords(inv, dto)`, `saleHeaderOf(inv, dto, actor)`, `storedFigures(inv)`, `type SaleHeaderPrisma`, `saveSaleHeader(prisma, id, dto, header, opts)`
 - `apps/api/src/invoices/correction/sale-invoice-links.ts`: `interface SaleInvoiceLink`, `liveInvoicesOfSale(db, orderId)`, `saleHasSiblings(orderId)`
 - `apps/api/src/invoices/correction/sale-revision.ts`: `interface SaleRevisionInput`, `interface SaleHeader`, `interface SaleEditDryRunFigures`, `SaleEditDryRun`, `interface SaleRevision`, `type SaleRevisionAuditExtra`, `saleRowsByProduct(db, orderId)`, `stockLinesOf(before, after)`, `saleRevisionOf(input, stock, tenantId?)`, `interface SaleEditPort`
-- `apps/api/src/invoices/correction/sibling-group.ts`: `interface SaleInvoiceFacts`, `isEditableSaleGroup(live)`, `assertNoWrittenOffSibling(live)`, `siblingTokens(live, editedInvoiceId)`, `assertEachSiblingKeepsALine(tx, orderId, live)`
+- `apps/api/src/invoices/correction/sibling-group.ts`: `interface SaleInvoiceFacts`, `isEditableSaleGroup(live)`, `siblingTokens(live, editedInvoiceId)`, `assertEachSiblingKeepsALine(tx, orderId, live)`
 - `apps/api/src/invoices/correction/void-sale.controller.ts`: `InvoiceVoidSaleController{voidSale(id, dto, user, rawKey?)}`
   - routes: `POST /invoices/:id/void-sale voidSale`
 - `apps/api/src/invoices/correction/void-sale.ts`: `judgeVoidSale(invoiceId, orderId, live, order, lines, answers, rows)`, `assertVoidSaleAcceptable(featureConfig, tenantId, reader, invoiceId, inv, answers)`, `voidSaleAccepts(featureConfig, tenantId, reader, inv)`, `interface VoidSaleDeps`, `voidSale(deps, id, dto, user, key?)`, `InvoiceSaleVoider{voidSale(id, dto, user, key?)}`
