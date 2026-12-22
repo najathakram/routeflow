@@ -209,7 +209,7 @@ export class CreditNotesService {
     if (CREDIT_SOURCE_EXCLUDED.includes(invoice.status)) {
       throw cnBad(
         API_ERROR_CODES.CREDIT_NOTE_SOURCE_GONE,
-        `Cannot issue a credit note against a ${invoice.status} invoice.`,
+        `Cannot issue a credit memo against a ${invoice.status} invoice.`,
       );
     }
 
@@ -227,7 +227,7 @@ export class CreditNotesService {
     if (totalExisting + dto.amount > invoiceTotal + 0.001) {
       throw cnBad(
         API_ERROR_CODES.CREDIT_NOTE_OVER_HEADROOM,
-        `Credit note amount (${dto.amount}) would exceed invoice total (${invoiceTotal}). Already credited: ${totalExisting}.`,
+        `Credit memo amount (${dto.amount}) would exceed invoice total (${invoiceTotal}). Already credited: ${totalExisting}.`,
       );
     }
 
@@ -247,7 +247,7 @@ export class CreditNotesService {
         throw new BadRequestException({
           code: API_ERROR_CODES.CREDIT_NOTE_OVER_HEADROOM,
           excessBound: true,
-          message: `Credit note amount (${dto.amount}) is more than what was paid beyond the total and not yet credited (${room} left).`,
+          message: `Credit memo amount (${dto.amount}) is more than what was paid beyond the total and not yet credited (${room} left).`,
           remaining: room,
         });
     }
@@ -490,7 +490,7 @@ export class CreditNotesService {
     if (Math.abs(itemsTotal - dto.amount) > 0.01)
       throw cnBad(
         API_ERROR_CODES.CREDIT_NOTE_LINE_INVALID,
-        `Credit line amounts (${roundMoney(itemsTotal)}) must sum to the credit note amount (${dto.amount})`,
+        `Credit line amounts (${roundMoney(itemsTotal)}) must sum to the credit memo amount (${dto.amount})`,
       );
     return cnItemsData;
   }
@@ -702,7 +702,7 @@ export class CreditNotesService {
       request.idempotencyKey,
       CREDIT_NOTE_CREATE_SCOPE,
       dto,
-      "That Idempotency-Key was already used for a different credit note.",
+      "That Idempotency-Key was already used for a different credit memo.",
     );
     const committed = await replay.before(this.prisma);
     if (committed) return this.loadCreatedCreditNote(committed.creditNoteId);
@@ -759,7 +759,7 @@ export class CreditNotesService {
     // attempt (never re-reserve — that would burn a second number per retry).
     // Exhausting retries throws 409, never lets the raw P2034 escape as a 500.
     const MAX_CN_TX_ATTEMPTS = 3;
-    const CN_BUSY_MESSAGE = "Concurrent credit note for this invoice, please retry";
+    const CN_BUSY_MESSAGE = "Concurrent credit memo for this invoice, please retry";
     const CN_TX_BACKOFF_MS = [25, 50, 100];
     let serializationErr: any;
     const attemptLoop = async (): Promise<void> => {
@@ -866,7 +866,7 @@ export class CreditNotesService {
               `Credit note create failed [${creditNoteNumber}] customer=${dto.customerId} invoice=${dto.invoiceId ?? "-"} code=P2002 target=${describeUniqueViolation(err)}`,
             );
             if (uniqueViolationOn(err, "CreditNote_tenantId_creditNoteNumber_key", { exact: true }))
-              throw new ConflictException("Credit note number conflict — please retry.");
+              throw new ConflictException("Credit memo number conflict — please retry.");
             throw err;
           }
           if (this.isSerializationFailure(err)) {
@@ -925,7 +925,7 @@ export class CreditNotesService {
       where: { id },
       include: { customer: { select: { id: true, businessName: true } } },
     });
-    if (!cn) throw new NotFoundException("Credit note not found");
+    if (!cn) throw new NotFoundException("Credit memo not found");
     return cn;
   }
 
@@ -1009,7 +1009,7 @@ export class CreditNotesService {
         items: { select: { invoiceItemId: true, amount: true, qty: true } },
       },
     });
-    if (!cn) throw new NotFoundException("Credit note not found");
+    if (!cn) throw new NotFoundException("Credit memo not found");
     return cn;
   }
 
@@ -1426,7 +1426,7 @@ export class CreditNotesService {
       guards.idempotencyKey,
       creditNoteApplyScope(creditNoteId),
       { invoiceId, amount, expectedInvoiceUpdatedAt: guards.expectedInvoiceUpdatedAt },
-      "That Idempotency-Key was already used for a different apply of this credit note.",
+      "That Idempotency-Key was already used for a different apply of this credit memo.",
     );
     const readResult = (tx: any) =>
       tx.invoice.findUnique({
@@ -1461,10 +1461,10 @@ export class CreditNotesService {
           if (!cn || cn.status === "APPLIED" || cn.status === "VOID")
             throw cnBad(
               API_ERROR_CODES.CREDIT_NOTE_NOT_APPLICABLE,
-              "Credit note is not available for application",
+              "Credit memo is not available for application",
             );
           if (cn.expiresAt && new Date(cn.expiresAt) <= new Date())
-            throw cnBad(API_ERROR_CODES.CREDIT_NOTE_EXPIRED, "Credit note has expired");
+            throw cnBad(API_ERROR_CODES.CREDIT_NOTE_EXPIRED, "Credit memo has expired");
 
           const inv = await tx.invoice.findUnique({
             where: { id: invoiceId },
@@ -1475,13 +1475,13 @@ export class CreditNotesService {
           if (CREDIT_NOT_APPLICABLE.includes(inv.status)) {
             throw cnBad(
               API_ERROR_CODES.CREDIT_NOTE_INVOICE_NOT_APPLICABLE,
-              `Cannot apply credit note to invoice with status ${inv.status}`,
+              `Cannot apply credit memo to invoice with status ${inv.status}`,
             );
           }
           if (cn.customerId !== inv.customerId) {
             throw cnBad(
               API_ERROR_CODES.CREDIT_NOTE_CUSTOMER_MISMATCH,
-              "Credit note and invoice belong to different customers",
+              "Credit memo and invoice belong to different customers",
             );
           }
 
@@ -1489,7 +1489,7 @@ export class CreditNotesService {
           if (applied <= 0)
             throw cnBad(
               API_ERROR_CODES.CREDIT_NOTE_NOTHING_TO_APPLY,
-              "Credit note has no remaining balance or invoice is fully paid",
+              "Credit memo has no remaining balance or invoice is fully paid",
             );
           // SA-436: explicit human intent wins, so a manual apply lifts this pair's block.
           await clearApplyBlocks(tx, creditNoteId, [invoiceId]);
@@ -1629,7 +1629,7 @@ export class CreditNotesService {
     if (cn.status === "VOID")
       return {
         code: API_ERROR_CODES.CREDIT_NOTE_VOID_NOT_EDITABLE,
-        message: "This credit note is already void.",
+        message: "This credit memo is already void.",
       };
     const ret = await db.return.findFirst({
       where: returnBackingNoteWhere(cn.id),
@@ -1638,7 +1638,7 @@ export class CreditNotesService {
     if (ret) {
       return {
         code: API_ERROR_CODES.CREDIT_NOTE_RETURN_BACKED,
-        message: `This credit note backs a return${ret.returnNumber ? ` (${ret.returnNumber})` : ""}. Cancel the return instead of voiding its credit.`,
+        message: `This credit memo backs a return${ret.returnNumber ? ` (${ret.returnNumber})` : ""}. Cancel the return instead of voiding its credit.`,
       };
     }
     // W-1797: the credit paid a written-off invoice; taking it back would restore spendable credit the ledger booked as bad debt.
@@ -1709,7 +1709,7 @@ export class CreditNotesService {
       where: { id },
       select: { id: true, creditNoteNumber: true, status: true, amount: true, amountUsed: true },
     });
-    if (!cn) throw new NotFoundException("Credit note not found");
+    if (!cn) throw new NotFoundException("Credit memo not found");
     const payments: any[] = await this.liveCreditPayments(db, id);
     const byInvoice = new Map<string, { inv: any; amount: number; payIds: Set<string> }>();
     for (const p of payments) {
@@ -1810,7 +1810,7 @@ export class CreditNotesService {
       where: { id },
       select: { id: true, status: true, amountUsed: true },
     });
-    if (!cn) throw new NotFoundException("Credit note not found");
+    if (!cn) throw new NotFoundException("Credit memo not found");
     // Re-read under the locks: the rows the reversal restores are exactly these.
     const payments: any[] = await this.liveCreditPayments(tx, id);
     const refusal = await this.voidWithReversalRefusal(tx, cn, payments);
@@ -1851,7 +1851,7 @@ export class CreditNotesService {
     if (flipped.count === 0) {
       throw cnBad(
         API_ERROR_CODES.CREDIT_NOTE_CHANGED_CONCURRENTLY,
-        "This credit note changed while it was being voided. Nothing was changed; try again.",
+        "This credit memo changed while it was being voided. Nothing was changed; try again.",
       );
     }
     // SA-839 (B705 twin): counter-entries for the note's rows; a VOID or deleted invoice is re-zeroed.
@@ -2147,7 +2147,7 @@ export class CreditNotesService {
       if (seen.has(s.creditNoteId))
         throw cnBad(
           API_ERROR_CODES.CREDIT_NOTE_UNAVAILABLE,
-          `Duplicate credit note selection: ${s.creditNoteId}`,
+          `Duplicate credit memo selection: ${s.creditNoteId}`,
         );
       seen.add(s.creditNoteId);
     }
@@ -2161,22 +2161,22 @@ export class CreditNotesService {
       if (!cn)
         throw new NotFoundException({
           code: API_ERROR_CODES.CREDIT_NOTE_UNAVAILABLE,
-          message: `Credit note ${id} not found`,
+          message: `Credit memo ${id} not found`,
         });
       if (cn.customerId !== customerId)
         throw cnBad(
           API_ERROR_CODES.CREDIT_NOTE_UNAVAILABLE,
-          `Credit note ${cn.creditNoteNumber ?? id} does not belong to this customer`,
+          `Credit memo ${cn.creditNoteNumber ?? id} does not belong to this customer`,
         );
       if (cn.status === "VOID")
         throw cnBad(
           API_ERROR_CODES.CREDIT_NOTE_UNAVAILABLE,
-          `Credit note ${cn.creditNoteNumber ?? id} has been voided`,
+          `Credit memo ${cn.creditNoteNumber ?? id} has been voided`,
         );
       if (cn.expiresAt && new Date(cn.expiresAt) <= now)
         throw cnBad(
           API_ERROR_CODES.CREDIT_NOTE_UNAVAILABLE,
-          `Credit note ${cn.creditNoteNumber ?? id} has expired`,
+          `Credit memo ${cn.creditNoteNumber ?? id} has expired`,
         );
     }
   }
@@ -2595,7 +2595,7 @@ export class CreditNotesService {
           });
           if (!payments.length)
             throw new BadRequestException(
-              "This credit note has no active application to that invoice",
+              "This credit memo has no active application to that invoice",
             );
 
           await assertNoSourceGoneRestore(tx, payments); // B949: before the first restore
@@ -2665,7 +2665,7 @@ export class CreditNotesService {
       // findFirst, not findUnique: the tenant proxy injects tenantId into findFirst's where, so a
       // foreign tenant's note id is a 404 here (findUnique skips the injection and 500s later).
       const cn = await tx.creditNote.findFirst({ where: { id }, select: { id: true } });
-      if (!cn) throw new NotFoundException("Credit note not found");
+      if (!cn) throw new NotFoundException("Credit memo not found");
       const updated = await tx.creditNote.update({
         where: { id },
         data: { autoApplyExcluded: excluded },
@@ -2703,11 +2703,11 @@ export class CreditNotesService {
         where: { id },
         select: { id: true, status: true, reason: true, expiresAt: true },
       });
-      if (!cn) throw new NotFoundException("Credit note not found");
+      if (!cn) throw new NotFoundException("Credit memo not found");
       if (cn.status === "VOID")
         throw cnConflict(
           API_ERROR_CODES.CREDIT_NOTE_VOID_NOT_EDITABLE,
-          "A void credit note can't be edited.",
+          "A void credit memo can't be edited.",
         );
 
       // SA-535b: the no-op filter runs FIRST, so a field that does not change is never validated
@@ -2731,7 +2731,7 @@ export class CreditNotesService {
           if (cn.status !== "ISSUED")
             throw cnBad(
               API_ERROR_CODES.CREDIT_NOTE_EXPIRY_NOT_EDITABLE,
-              "expiresAt can only be changed while the credit note is ISSUED",
+              "expiresAt can only be changed while the credit memo is ISSUED",
             );
           if (next && next.getTime() <= Date.now())
             throw cnBad(API_ERROR_CODES.CREDIT_NOTE_EXPIRY_PAST, "expiresAt must be in the future");

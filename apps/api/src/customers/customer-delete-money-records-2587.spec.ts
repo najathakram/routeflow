@@ -227,7 +227,7 @@ describe("customer deletes never destroy a money record (#2587, SA-516)", () => 
       seedMoney("creditNote", "cust-1");
       const caught: any = await service.deleteCustomer("cust-1").catch((e) => e);
       expect(caught).toBeInstanceOf(ConflictException);
-      expect(caught.message).toContain("credit notes, payments or advance payments");
+      expect(caught.message).toContain("credit memos, payments or advance payments");
       kept();
     });
   });

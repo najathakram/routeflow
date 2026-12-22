@@ -10,6 +10,14 @@ const SOURCE: Record<string, string> = {
 };
 const fmt = (n: number) => n.toFixed(2);
 
+/** Who saved an edit, in the words every screen uses. */
+export const revisionAuthor = (e: {
+  byName?: string | null;
+  byUserId: string | null;
+  bySupport?: boolean;
+}) =>
+  `${e.byName ?? (e.byUserId ? "A removed user" : "System")}${e.bySupport ? " · RouteFlow support" : ""}`;
+
 /** IF-2.13: the revision list, fetched only when opened. Names come from the server; a removed user reads as such. */
 export function InvoiceRevisionHistory({ invoiceId, count }: { invoiceId: string; count: number }) {
   const [open, setOpen] = useState(false);
@@ -26,8 +34,7 @@ export function InvoiceRevisionHistory({ invoiceId, count }: { invoiceId: string
             <li key={e.number}>
               <div className="font-medium">Revision {e.number}</div>
               <div className="text-navy/70">
-                {e.byName ?? (e.byUserId ? "A removed user" : "System")}
-                {e.bySupport ? " · RouteFlow support" : ""} · {new Date(e.at).toLocaleString()}
+                {revisionAuthor(e)} · {new Date(e.at).toLocaleString()}
               </div>
               <div>
                 {SOURCE[e.source] ?? "Edit"} · Total {fmt(e.totalBefore)} → {fmt(e.totalAfter)}

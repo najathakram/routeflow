@@ -645,7 +645,7 @@ describeDb(
       ); // today: taken (201)
       expect(over).toMatchObject({ status: 409, code: "RETURN_DROPPED_PART_BILLED" });
       expect(over.message).toBe(
-        "B1531 product: 4 of these were billed. Record them with a credit note.",
+        "B1531 product: 4 of these were billed. Record them with a credit memo.",
       );
       // the unlinked 4 come off once: a build that takes both the unlinked figure and the charged figure allows 2, not 6
       const created = await createAs(s, "OPERATOR", [

@@ -20,8 +20,8 @@ import {
 
 const REFUSAL = {
   record:
-    "Use the dedicated 'Apply Credit Note' or 'Apply Advance Payment' actions for these methods so the source balance is properly debited.",
-  edit: "Cannot edit a payment to method CREDIT_NOTE or ADVANCE. Void this payment and apply the credit note / advance via the dedicated action.",
+    "Use the dedicated 'Apply Credit Memo' or 'Apply Advance Payment' actions for these methods so the source balance is properly debited.",
+  edit: "Cannot edit a payment to method CREDIT_NOTE or ADVANCE. Void this payment and apply the credit memo / advance via the dedicated action.",
 } as const;
 
 /** True for a method only a dedicated apply action may write (CREDIT_NOTE, ADVANCE): the one list of them. */

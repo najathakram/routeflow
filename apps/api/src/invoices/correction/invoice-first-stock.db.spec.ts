@@ -2003,7 +2003,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     const cited = (await invLineOf(s, s.lineA.id)).id;
     expect((await creditByLineOf(h.prisma, s.invoice.id, [cited])).creditByLine?.[cited]).toEqual({
       qty: 2,
-      amount: 10, // 2 x $5 once: the return item's subtotal, no credit note item beside it
+      amount: 10, // 2 x $5 once: the return item's subtotal, no credit memo item beside it
       items: 0,
     });
     const before = await creditRows(s);
@@ -2098,7 +2098,7 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     await expect(cutB4(s)).rejects.toEqual(locked);
     expect(await newRows(s)).toEqual([]);
   }, 120_000);
-  /** A credit note of `qty`/`amount` citing the invoice line of one order line. */
+  /** A credit memo of `qty`/`amount` citing the invoice line of one order line. */
   const creditLine = async (s: Seeded, orderItemId: string, qty: number, amount: number) =>
     h.prisma.creditNote.create({
       data: {
