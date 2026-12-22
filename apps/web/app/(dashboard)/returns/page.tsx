@@ -38,6 +38,7 @@ import {
 import { createReturnErrorText } from "@/lib/return-error-text";
 import { ReturnLineCountCell } from "./_components/ReturnLineCountCell";
 import { INLINE_HOLD_REASONS } from "@routeflow/types";
+import { REASON_LABELS } from "@/lib/return-labels";
 import { useHasAddon } from "@/lib/api/tobacco";
 import { ORDERS_INLINE_RETURNS_ADDON } from "@/lib/api/addons";
 import { FindSaleByNumber } from "./_components/FindSaleByNumber";
@@ -52,16 +53,6 @@ function fmtDate(d: string) {
     year: "numeric",
   });
 }
-
-// ─── Reason label ─────────────────────────────────────────────────────────────
-
-const REASON_LABELS: Record<ReturnReason, string> = {
-  DAMAGED: "Damaged",
-  WRONG_ITEM: "Wrong Item",
-  EXCESS_ORDER: "Excess / Overdelivery",
-  CUSTOMER_REFUSED: "Customer Refused",
-  QUALITY_ISSUE: "Quality Issue",
-};
 
 // ─── Filter options ───────────────────────────────────────────────────────────
 

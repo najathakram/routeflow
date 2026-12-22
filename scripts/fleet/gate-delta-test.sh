@@ -14,6 +14,7 @@ TEST=$(cat <<'JQ'
 def sha($c): [range(40) | $c] | add;
 def pr($n; $h; $cm): {number: $n, headRefOid: $h, statusCheckRollup: [], comments: $cm};
 def c($t; $b): {createdAt: $t, body: $b};
+def run($con; $t): {name: "pr-form", conclusion: $con, startedAt: $t};
 def verdict($r; $res; $h; $t): c($t; "VERDICT R-\($r) · \($res) at \($h[0:10]) · note");
 def beta($n; $h; $t): c($t; "BETA · #\($n) at \($h[0:10]) · PASS");
 def dc($n; $o; $nw; $t; $end): c($t; "DELTA-CHECK \($n) \($o) -> \($nw) \($end)\ncheck 1 ...");
@@ -61,7 +62,13 @@ sha("a") as $A | sha("b") as $B | sha("c") as $C | sha("d") as $D
     "#7 \($B[0:10]) open= red=0 v=1 beta=0 dc=1"),
   want("13 head verdicts and no DELTA comments are unchanged (v=1 beta=1, no dc)";
     pr(7; $B; [verdict(1; "PASS"; $B; "t1"), beta(7; $B; "t2")]) | gate;
-    "#7 \($B[0:10]) open= red=0 v=1 beta=1")
+    "#7 \($B[0:10]) open= red=0 v=1 beta=1"),
+  want("14 an older FAILURE under a newer SUCCESS of the same check is not red";
+    pr(7; $B; []) + {statusCheckRollup: [run("SUCCESS"; "t2"), run("FAILURE"; "t1")]} | gate;
+    "#7 \($B[0:10]) open= red=0 v=0 beta=0"),
+  want("15 an older SUCCESS under a newer FAILURE of the same check is red";
+    pr(7; $B; []) + {statusCheckRollup: [run("FAILURE"; "t2"), run("SUCCESS"; "t1")]} | gate;
+    "#7 \($B[0:10]) open= red=1 v=0 beta=0")
 ] | .[]
 JQ
 )

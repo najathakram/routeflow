@@ -19,6 +19,7 @@ import {
 import { Badge, Button, Card, StatCard, Table, cn, badgeStatusLabel } from "@routeflow/ui/web";
 import { useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
+import { vehicleLabel } from "@/lib/vehicle-label";
 import {
   useDriver,
   useDriverHistory,
@@ -153,10 +154,7 @@ export default function DriverDetailPage() {
     );
   }
 
-  const vehicleLabel =
-    [driver.vehicleMake, driver.vehicleModel, driver.vehicleColour, driver.vehiclePlate]
-      .filter(Boolean)
-      .join(" · ") || "—";
+  const vehicleText = vehicleLabel(driver) ?? "—";
 
   const statusBadge = () => {
     return <Badge status={driver.status === "ACTIVE" ? "ACTIVE" : "INACTIVE"} />;
@@ -236,7 +234,7 @@ export default function DriverDetailPage() {
             <Card title="Driver information">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <InfoRow icon={Phone} label="Phone" value={driver.phone ?? "—"} />
-                <InfoRow icon={Truck} label="Vehicle" value={vehicleLabel} />
+                <InfoRow icon={Truck} label="Vehicle" value={vehicleText} />
                 <InfoRow
                   icon={Calendar}
                   label="Driver since"

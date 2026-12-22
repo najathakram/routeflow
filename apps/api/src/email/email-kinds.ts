@@ -20,6 +20,8 @@ export const EMAIL_KINDS = [
   "INVOICE_STAFF_COPY",
   // W-1477 S3a: a purchase order emailed to its supplier, PDF attached.
   "PURCHASE_ORDER_SENT",
+  // W-2474: an estimate emailed to its customer, PDF attached.
+  "ESTIMATE_SENT",
   // IF-8a (section 11.4): one visible CC address on an email; the sibling of the customer's row, never its token.
   "INVOICE_CC",
   // W-1489: the daily staff digest of invoices coming due or overdue (one row per recipient, keyed by the tenant day).
@@ -53,6 +55,7 @@ export const EMAIL_KIND_AUDIENCE: Record<EmailKind, EmailAudience> = {
   CUSTOMER_STATEMENT: "tenant",
   INVOICE_STAFF_COPY: "tenant",
   PURCHASE_ORDER_SENT: "tenant",
+  ESTIMATE_SENT: "tenant",
   INVOICE_CC: "tenant",
   INVOICE_DUE_DIGEST: "tenant",
   REFUND_PAID_NOTICE: "tenant",

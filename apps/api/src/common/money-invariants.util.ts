@@ -1,10 +1,12 @@
 import { BadRequestException } from "@nestjs/common"; // discount-source: exempt (takes discountBase from its caller; loads no document)
 import {
   assertMoneyInvariants,
+  assertStoredTotalsReconcile,
   MoneyInvariantError,
   roundMoney,
   sumInvoiceTotals,
   type MoneyInvariantInput,
+  type StoredTotalsInput,
   type SummedInvoiceLine,
   type SumInvoiceTotalsOptions,
 } from "@routeflow/pricing";
@@ -18,8 +20,12 @@ import { withNsfFlag } from "./discount-tax-mode";
  * filter as a 500.
  */
 export function assertMoneyInvariantsOrThrow(input: MoneyInvariantInput): void {
+  asInvariantBadRequest(() => assertMoneyInvariants(input));
+}
+
+function asInvariantBadRequest(check: () => void): void {
   try {
-    assertMoneyInvariants(input);
+    check();
   } catch (err) {
     if (err instanceof MoneyInvariantError) {
       throw new BadRequestException({
@@ -29,6 +35,14 @@ export function assertMoneyInvariantsOrThrow(input: MoneyInvariantInput): void {
     }
     throw err;
   }
+}
+
+/**
+ * W-2474: the same structured 400 for `assertStoredTotalsReconcile`: a STORED document whose line subtotals, subtotal,
+ * discount, tax and total do not add up is never printed or emailed.
+ */
+export function assertStoredTotalsReconcileOrThrow(input: StoredTotalsInput): void {
+  asInvariantBadRequest(() => assertStoredTotalsReconcile(input));
 }
 
 export interface LineSubtotalLike {

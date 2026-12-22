@@ -1,7 +1,7 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import type { EstimateTaxBasis } from "../estimate-tax-basis";
 import { apiClient } from "../api-client";
-import type { Estimate, EstimateStatus } from "@routeflow/types";
+import type { Estimate, EstimateStatus, SendEstimateRequest } from "@routeflow/types";
 import { splitIdAck, type IdWithAck } from "@/lib/api/restriction-warning";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -159,5 +159,29 @@ export function useVoidEstimate() {
       qc.invalidateQueries({ queryKey: ["estimates"] });
       qc.invalidateQueries({ queryKey: ["estimates", id] });
     },
+  });
+}
+
+type EmailEstimateVars = { id: string; to?: string } & Pick<
+  SendEstimateRequest,
+  "expectedUpdatedAt"
+>;
+
+/** POST /estimates/:id/send with `email: true` (W-2474): emails the PDF, then marks the estimate sent. */
+export function useEmailEstimate() {
+  const qc = useQueryClient();
+  return useMutation({
+    meta: { localErrorToast: true },
+    mutationFn: async ({ id, ...rest }: EmailEstimateVars) => {
+      const body = { email: true, ...rest } satisfies SendEstimateRequest;
+      const res = await apiClient.post<Estimate & { sentTo?: string }>(
+        `/estimates/${id}/send`,
+        body,
+      );
+      return res.data;
+    },
+    // Settled, not success: a refusal that says "already sent" or "changed" means the page is stale.
+    // The ["estimates"] prefix also matches every ["estimates", id] detail query.
+    onSettled: () => qc.invalidateQueries({ queryKey: ["estimates"] }),
   });
 }

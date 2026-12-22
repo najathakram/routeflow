@@ -119,24 +119,30 @@ interface PaginatedResponse<T> {
 
 // ─── Queries ──────────────────────────────────────────────────────────────────
 
-export function useReturns(params?: {
-  status?: string;
-  reason?: string;
-  search?: string;
-  page?: number;
-  limit?: number;
-  /** #2406: scope to one order's returns — backs the order-detail "Returns on this order"
-   *  panel (OrderReturnsPanel). The API's GET /returns already supports this filter. */
-  orderId?: string;
-  /** #2406: STANDARD (default, unchanged) | INLINE | ALL. The order-detail panel passes
-   *  "ALL" so a captured INLINE return (every return that flow records) shows up. */
-  kind?: "STANDARD" | "INLINE" | "ALL";
-  /** SA-1060 PR-1: comma list of INLINE_HOLD_REASONS; the held-returns filter ("Waiting for approval"). */
-  holdReason?: string;
-}) {
+export function useReturns(
+  params?: {
+    status?: string;
+    reason?: string;
+    search?: string;
+    page?: number;
+    limit?: number;
+    /** #2406: scope to one order's returns — backs the order-detail "Returns on this order"
+     *  panel (OrderReturnsPanel). The API's GET /returns already supports this filter. */
+    orderId?: string;
+    /** #2406: STANDARD (default, unchanged) | INLINE | ALL. The order-detail panel passes
+     *  "ALL" so a captured INLINE return (every return that flow records) shows up. */
+    kind?: "STANDARD" | "INLINE" | "ALL";
+    /** SA-1060 PR-1: comma list of INLINE_HOLD_REASONS; the held-returns filter ("Waiting for approval"). */
+    holdReason?: string;
+    /** W-2479: scope to one customer's returns (the customer page's Returns tab). GET /returns already filters on it. */
+    customerId?: string;
+  },
+  options?: { enabled?: boolean },
+) {
   return useQuery<PaginatedResponse<Return>>({
     queryKey: ["returns", params],
     queryFn: () => apiClient.get("/returns", { params }).then((r) => r.data),
+    ...options,
   });
 }
 

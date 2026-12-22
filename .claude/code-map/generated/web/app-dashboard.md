@@ -108,6 +108,7 @@
 - `apps/web/app/(dashboard)/drivers/page.tsx`: `DriversPage()`
 - `apps/web/app/(dashboard)/error.tsx`: `DashboardError({…})`
 - `apps/web/app/(dashboard)/estimates/EstimateFormModal.tsx`: `CreateEstimateModal({…})`
+- `apps/web/app/(dashboard)/estimates/[id]/_components/SendEstimateDialog.tsx`: `SendEstimateDialog({…})`
 - `apps/web/app/(dashboard)/estimates/[id]/page.tsx`: `EstimateDetailPage()`
 - `apps/web/app/(dashboard)/estimates/estimate-date-defaults.ts`: `defaultIssueDate()`, `defaultExpiryDate(fromIssueDate)`
 - `apps/web/app/(dashboard)/estimates/page.tsx`: `EstimatesPage()`
@@ -125,8 +126,10 @@
 - `apps/web/app/(dashboard)/finance/payments/pick-customer.helper.tsx`: `pickPaymentCustomer(name)`
 - `apps/web/app/(dashboard)/finance/payments/review/page.tsx`: `ReviewPaymentsPage()`
 - `apps/web/app/(dashboard)/finance/reports/_components/ApAgingReport.tsx`: `ApAgingReport()`
+- `apps/web/app/(dashboard)/finance/reports/_components/BackorderReport.tsx`: `BackorderReport({…})`
 - `apps/web/app/(dashboard)/finance/reports/_components/BadDebtsReport.tsx`: `UNDATED_NOTE`, `BadDebtsReport({…})`
 - `apps/web/app/(dashboard)/finance/reports/_components/CustomerCreditHeldReport.tsx`: `CustomerCreditHeldReport()`
+- `apps/web/app/(dashboard)/finance/reports/_components/ErrorState.tsx`: `ErrorState({…})`
 - `apps/web/app/(dashboard)/finance/reports/_components/ReportPicker.tsx`: `ReportPicker({…})`
 - `apps/web/app/(dashboard)/finance/reports/_components/ReportSkeleton.tsx`: `ReportSkeleton()`
 - `apps/web/app/(dashboard)/finance/reports/page.tsx`: `FinanceReportsPage()`
@@ -152,6 +155,7 @@
 - `apps/web/app/(dashboard)/inventory/_components/SendPurchaseOrderDialog.tsx`: `interface SendablePurchaseOrder`, `SendPurchaseOrderDialog({…})`
 - `apps/web/app/(dashboard)/inventory/_components/StockFilterChips.tsx`: `StockFilterChips({…})`
 - `apps/web/app/(dashboard)/inventory/_components/StockTable.tsx`: `interface StockItem`, `interface VariantInfo`, `StockTable({…})`
+- `apps/web/app/(dashboard)/inventory/_components/forecast-po-prefill.ts`: `interface ForecastRowForPO`, `forecastRowToPOPrefill(row, product)`
 - `apps/web/app/(dashboard)/inventory/_components/inventory-tabs.ts`: `type InventoryTab`, `PURCHASE_ORDERS_HREF`, `INVENTORY_TABS`, `resolveInventoryTab(params)`, `inventoryTabHref(value)`
 - `apps/web/app/(dashboard)/inventory/_components/modal-panel.ts`: `MODAL_PANEL`, `MODAL_FORM`, `MODAL_BODY`, `MODAL_FOOTER`
 - `apps/web/app/(dashboard)/inventory/_components/po-scan-lines.ts`: `interface CatalogMeta`, `catalogMetaById(rows)`, `interface POProductRow`, `rowsCarryCatalogMeta(rows)`, `rowMetaById(rows)`, `interface POSelectProduct`, `poSelectOptions(products, meta)`, `addEntryUnit(lines, product, unitsPerBox, level?, makeLine)`, `poScanCue(r)`
@@ -538,6 +542,7 @@
 - `apps/web/app/(dashboard)/routes/[id]/stop-completion-line.ts`: `stopCompletionLine(stop)`
 - `apps/web/app/(dashboard)/routes/_components/AiRouteNotice.tsx`: `AiRouteNotice({…})`
 - `apps/web/app/(dashboard)/routes/_components/EditRunModal.tsx`: `interface EditableRun`, `EditRunModal({…})`
+- `apps/web/app/(dashboard)/routes/_components/RunVehicleBadge.tsx`: `RunVehicleBadge({…})`
 - `apps/web/app/(dashboard)/routes/_components/edit-run-modal.logic.ts`: `readCalendarInput(scheduledDate)`, `buildRunPatchBody(args)`
 - `apps/web/app/(dashboard)/routes/_components/late-stops.ts`: `interface LateStop`, `lateStopsFromAnalysis(result)`, `type WindowCheckState`
 - `apps/web/app/(dashboard)/routes/create/CreateRouteLeftPanel.tsx`: `CreateRouteLeftPanel({…})`

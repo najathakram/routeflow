@@ -54,7 +54,7 @@
 - `packages/pricing/src/line-discount.ts`: `interface LineDiscountInput`, `lineDiscountOf(input)`
 - `packages/pricing/src/line-margin.ts`: `interface LineMargin`, `lineMarginAtCost(input)`
 - `packages/pricing/src/line-order.ts`: `interface PrintedLineFacts`, `comparePrintedLines(a, b)`, `sortPrintedLines(items)`
-- `packages/pricing/src/money-invariants.ts`: `MoneyInvariantError`, `interface MoneyInvariantInput`, `assertMoneyInvariants(input)`
+- `packages/pricing/src/money-invariants.ts`: `MoneyInvariantError`, `interface MoneyInvariantInput`, `assertMoneyInvariants(input)`, `interface StoredTotalsInput`, `assertStoredTotalsReconcile(input)`
 - `packages/pricing/src/nsf-line.ts`: `NSF_FEE_SYSTEM_KIND`, `NSF_FEE_DESCRIPTION_PREFIX`, `interface NsfLineFactsInput`, `isNsfLineFacts(line, hasTransitionLeg)`, `NSF_HAS_TRANSITION_LEG`, `isNsfLine(line)`, `inferredGoodsFlatRate(invoice, opts)`
 - `packages/pricing/src/order-date.ts`: `ORDER_DATE_MAX_PAST_YEARS`, `ORDER_DATE_MAX_FUTURE_DAYS`, `ORDER_DATE_POLICY_VALUES`, `type OrderDatePolicy`, `ORDER_DATE_DIRECTION_VALUES`, `type OrderDateDirection`, `tenantDayOf(instant, zone?)`, `isRealDay(day)`, `addDays(day, days)`, `daysBetween(from, to)`, `orderDateRange(today, policy)`, `interface OrderDateDrift`, `orderDateDrift(orderDate, createdAt, zone?)`
 - `packages/pricing/src/order-invoice-mismatch.ts`: `type MismatchCode`, `type MismatchSeverity`, `MISMATCH_SEVERITY`, `interface MismatchOrder`, `interface MismatchInvoice`, `interface MismatchFinding`, `interface MismatchReport`, `deliveredNotBilledQty(orderStatus, qty, delivered, billed)`, `billableDeliveredQty(qty, delivered)`, `orderInvoiceMismatch(order, invoices, billedLines?)`

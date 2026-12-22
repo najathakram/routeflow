@@ -200,9 +200,7 @@ apps/web/app/(dashboard)/orders/[id]/_components/order-line-edit.tsx | PriceType
 apps/web/app/(dashboard)/orders/[id]/order-action-access.ts | UserRole | 1 | pending:B5 | array {OPERATOR,TENANT_ADMIN,SUPER_ADMIN}
 apps/web/app/(dashboard)/orders/[id]/page.tsx | OrderStatus | 1 | pending:B5 | chain {DRAFT,PENDING,CONFIRMED}
 apps/web/app/(dashboard)/orders/_components/CreateOrderModal.tsx | PriceType | 1 | pending:B6 | union {STANDARD,SPECIAL,DISCOUNTED,MANUAL}
-apps/web/app/(dashboard)/returns/[id]/page.tsx | ReturnReason | 1 | pending:B5 | object {DAMAGED,WRONG_ITEM,EXCESS_ORDER,CUSTOMER_REFUS…
 apps/web/app/(dashboard)/returns/[id]/page.tsx | ReturnStatus | 4 | pending:B5 | array+object {PENDING,APPROVED,IN_TRANSIT,RECEIVED,REFUNDED,…
-apps/web/app/(dashboard)/returns/page.tsx | ReturnReason | 1 | pending:B5 | object {DAMAGED,WRONG_ITEM,EXCESS_ORDER,CUSTOMER_REFUS…
 apps/web/app/(dashboard)/routes/_components/EditRunModal.tsx | RouteRunStatus | 1 | pending:B5 | union {SCHEDULED,IN_PROGRESS,COMPLETED,CANCELLED}
 apps/web/app/(dashboard)/routes/my-runs/page.tsx | RouteRunStatus | 1 | pending:B5 | union {IN_PROGRESS,COMPLETED,CANCELLED,SCHEDULED}
 apps/web/app/(dashboard)/routes/page.tsx | RouteRunStatus | 1 | pending:B5 | union {IN_PROGRESS,COMPLETED,CANCELLED,SCHEDULED}
