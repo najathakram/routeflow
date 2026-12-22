@@ -248,20 +248,21 @@ describe("previewSaleEdit", () => {
     await expect(previewSaleEdit(deps, inv, cut, {} as any)).rejects.toThrow("connection reset");
   });
 
-  it("switch off, header-only, or nothing changed: null, and the engine is never called", async () => {
+  it("switch off: null; nothing changed, with or without the lines (W-2580): the invoice's own figures; no engine call", async () => {
     const update = jest.fn();
     const off = setup(update, { on: false });
     expect(await previewSaleEdit(off.deps, off.inv, cut, {} as any)).toBeNull();
     const on = setup(update);
-    expect(await previewSaleEdit(on.deps, on.inv, {} as any, {} as any)).toBeNull();
-    expect(
-      await previewSaleEdit(
-        on.deps,
-        on.inv,
-        { items: stored.map((r) => ({ ...r })) } as any,
-        {} as any,
-      ),
-    ).toBeNull();
+    const inv = { ...on.inv, subtotal: "60", taxAmount: "2.5", total: "62.5" };
+    const own = {
+      figures: { status: "SENT", subtotal: 60, tax: 2.5, total: 62.5, stock: [] },
+      wouldRefuse: null,
+      retryable: false,
+    };
+    const asIs = { shippedCuts: [], byAnswer: { KEPT: own, CAME_BACK: own } };
+    for (const dto of [{}, { items: stored.map((r) => ({ ...r })) }])
+      // eslint-disable-next-line no-await-in-loop
+      expect(await previewSaleEdit(on.deps, inv, dto as any, {} as any)).toEqual(asIs);
     expect(update).not.toHaveBeenCalled();
   });
 
