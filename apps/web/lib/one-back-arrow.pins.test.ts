@@ -1,0 +1,61 @@
+/**
+ * @jest-environment node
+ */
+// W-2538: the header carries the ONE back arrow of a dashboard page (`_components/HeaderBack`). A page that renders its
+// own "back to the list" arrow shows two. Every other left arrow under app/(dashboard) is listed here with its reason.
+import { readdirSync, readFileSync } from "fs";
+import { join, relative } from "path";
+
+const ROOT = join(__dirname, "..", "app", "(dashboard)");
+
+/** file (relative to app/(dashboard)) → how many left arrows it may hold, and why each is not a back-to-list link. */
+const ALLOWED: Record<string, { count: number; why: string }> = {
+  "_components/HeaderBack.tsx": { count: 2, why: "the header control itself (link and fallback)" },
+  "invoices/new/_components/ExistingOrderInvoiceFlow.tsx": {
+    count: 1,
+    why: "previous step of the create-invoice flow (onBack), same URL",
+  },
+  "invoices/new/page.tsx": { count: 1, why: "back to the basis chooser step, same URL" },
+  "products/[id]/CropModal.tsx": { count: 1, why: "'Back to crop' step inside a dialog" },
+  "finance/statements/page.tsx": { count: 1, why: "'Scan another statement' resets the screen" },
+  "finance/expenses/new/page.tsx": { count: 1, why: "'Back to single expense' toggles the form" },
+};
+
+/** The shapes a left "back" arrow takes: the icon, the character before a word, or a chevron inside a link. */
+export function leftArrows(source: string): number {
+  const code = source.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, "");
+  const icons = code.match(/<ArrowLeft\b/g)?.length ?? 0;
+  const chars = code.match(/(?:←|&larr;)\s*[A-Za-z{]/g)?.length ?? 0;
+  const chevronLinks = (code.match(/<(Link|NextLink|a)\b[\s\S]*?<\/\1>/g) ?? []).filter((l) =>
+    l.includes("<ChevronLeft"),
+  ).length;
+  return icons + chars + chevronLinks;
+}
+
+function pages(dir: string): string[] {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    const path = join(dir, e.name);
+    if (e.isDirectory()) return pages(path);
+    return e.name.endsWith(".tsx") && !e.name.includes(".test.") ? [path] : [];
+  });
+}
+
+describe("one back arrow (W-2538)", () => {
+  it("sees every shape a back link is written in", () => {
+    expect(leftArrows('<Link href="/x">\n  <ArrowLeft className="h-4" /> X\n</Link>')).toBe(1);
+    expect(leftArrows("<NextLink href={LIST}>\n  &larr; Rules\n</NextLink>")).toBe(1);
+    expect(leftArrows("<button>\n  ← Back\n</button>")).toBe(1);
+    expect(leftArrows('<Link href="/x"><ChevronLeft /> X</Link>')).toBe(1);
+    expect(leftArrows("// ← old\n<button onClick={prev}><ChevronLeft /></button>")).toBe(0);
+  });
+
+  it("no dashboard page draws its own back arrow next to the header's", () => {
+    const found: Record<string, number> = {};
+    for (const path of pages(ROOT)) {
+      const n = leftArrows(readFileSync(path, "utf8"));
+      if (n > 0) found[relative(ROOT, path)] = n;
+    }
+    const allowed = Object.fromEntries(Object.entries(ALLOWED).map(([f, a]) => [f, a.count]));
+    expect(found).toEqual(allowed);
+  });
+});
