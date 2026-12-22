@@ -173,6 +173,24 @@ describeDb("W-2600: a paid invoice with no order can be lowered below what was p
     expect(await state(s)).toMatchObject({ total: 100, payments: [105], credit: [] });
   });
 
+  it.each(["CARD", "CASH"])("an open %s request no longer blocks the cut", async (kind) => {
+    const s = await paid(`req-${kind.toLowerCase()}`, [100]);
+    const open = await h.ctx.prisma.buyerPaymentRequest.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        kind: kind as any,
+        status: "PENDING",
+        amount: 50,
+      },
+    });
+    await save(s, to(s, 70));
+    expect(await state(s)).toMatchObject({ total: 70, payments: [70], credit: [30] });
+    expect(await h.ctx.prisma.buyerPaymentRequest.findUnique({ where: { id: open.id } })).toEqual(
+      open,
+    );
+  });
+
   describe("kept as today: refused, nothing written", () => {
     it.each([
       ["PAID", { reason: "PAID" }],

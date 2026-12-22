@@ -473,22 +473,26 @@ describeDb(
         await pay(s, 10, "PENDING");
         await refusedUntouched(s, { items: screen(s, { qty: 13 }) }, refused("PENDING_PAYMENT"));
       });
-      it.each([
-        ["CARD", "PAYING_ONLINE"],
-        ["CASH", "PAYING_CASH"],
-      ])("open %s request", async (kind, reason) => {
-        const s = await paidInvoice(`g-req-${kind}`, { status: "PARTIAL", paid: 50 });
-        await prisma.buyerPaymentRequest.create({
-          data: {
-            tenantId: s.tenantId,
-            customerId: s.customerId,
-            kind: kind as any,
-            status: "PENDING",
-            amount: 50,
-          },
-        });
-        await refusedUntouched(s, { items: screen(s, { qty: 13 }) }, refused(reason));
-      });
+      it.each(["CARD", "CASH"])(
+        "open %s request no longer refuses, and stays open",
+        async (kind) => {
+          const s = await paidInvoice(`g-req-${kind}`, { status: "PARTIAL", paid: 50 });
+          const request = await prisma.buyerPaymentRequest.create({
+            data: {
+              tenantId: s.tenantId,
+              customerId: s.customerId,
+              kind: kind as any,
+              status: "PENDING",
+              amount: 50,
+            },
+          });
+          await save(s, { items: screen(s, { qty: 13 }) });
+          expect(Number((await read(s))!.total)).toBe(130);
+          expect(
+            await prisma.buyerPaymentRequest.findUnique({ where: { id: request.id } }),
+          ).toEqual(request);
+        },
+      );
       it("written off and void", async () => {
         for (const st of ["WRITTEN_OFF", "VOID"] as const) {
           const s = await seed(`g-${st}`, { status: st, lines: [TEN] });
