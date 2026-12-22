@@ -90,6 +90,7 @@ export function useUpdateEstimate() {
 export function useRevertEstimateToDraft() {
   const qc = useQueryClient();
   return useMutation<Estimate, Error, string>({
+    meta: { localErrorToast: true }, // its one caller words the error
     mutationFn: (id) => apiClient.post(`/estimates/${id}/revert-to-draft`).then((r) => r.data),
     onSuccess: (_, id) => {
       qc.invalidateQueries({ queryKey: ["estimates"] });

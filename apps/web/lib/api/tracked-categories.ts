@@ -304,6 +304,7 @@ export function usePrepareFiling() {
 export function useLockRegulatedFiling() {
   const qc = useQueryClient();
   return useMutation<RegulatedFiling, Error, { id: string; reason: string }>({
+    meta: { localErrorToast: true }, // its one caller words the error
     mutationFn: ({ id, reason }) =>
       apiClient.post(`/regulated/filings/${id}/lock`, { reason }).then((r) => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: FILINGS_KEY }),

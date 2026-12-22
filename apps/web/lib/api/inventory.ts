@@ -546,6 +546,7 @@ export function useClosePurchaseOrder() {
 export function useCancelPurchaseOrder() {
   const qc = useQueryClient();
   return useMutation({
+    meta: { localErrorToast: true }, // its one caller words the error
     mutationFn: (id: string) =>
       apiClient.post(`/inventory/purchase-orders/${id}/cancel`).then((r) => r.data),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["inventory", "purchase-orders"] }),
