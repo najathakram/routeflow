@@ -947,7 +947,11 @@ export default function EditInvoicePage() {
             !stale &&
             leave.asks() === asked &&
             ["DELIVERED", "PARTIALLY_DELIVERED"].includes(invoice.order?.status ?? "") &&
-            nothingSurprising(p, total)
+            nothingSurprising(
+              p,
+              total,
+              customer?.isTaxExempt === true && Number(invoice.taxAmount) > 0,
+            )
           ) {
             stockRows.current = p.saleEdit!.byAnswer.KEPT.stock ?? [];
             setQuiet(true);

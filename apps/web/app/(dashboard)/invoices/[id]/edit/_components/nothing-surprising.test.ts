@@ -1,4 +1,4 @@
-import type { InvoiceEditPreview } from "@routeflow/types";
+import type { InvoiceEditPreview, SaleEditAnswerPreview } from "@routeflow/types";
 import { nothingSurprising, stockWords } from "./nothing-surprising";
 
 const kept = {
@@ -20,7 +20,19 @@ const withKept = (extra: object) => ({
   ...quiet,
   saleEdit: { shippedCuts: [], byAnswer: { KEPT: { ...kept, ...extra }, CAME_BACK: kept } },
 });
-const ask = (p: unknown, shown = 55) => nothingSurprising(p as InvoiceEditPreview, shown);
+const ask = (p: unknown, shown = 55, exemptButTaxed = false) =>
+  nothingSurprising(p as InvoiceEditPreview, shown, exemptButTaxed);
+// A new credit or memo figure on the answer fails the web type check until it is listed here.
+type MoneyMove = Exclude<
+  Extract<keyof SaleEditAnswerPreview, `credit${string}` | `memo${string}`>,
+  "creditNoteId"
+>;
+const moneyMoves: Record<MoneyMove, true> = {
+  creditCreated: true,
+  creditReturned: true,
+  creditUsed: true,
+  memoUsed: true,
+};
 
 describe("W-2602 nothingSurprising", () => {
   it("is true for a plain change", () => expect(ask(quiet)).toBe(true));
@@ -30,6 +42,9 @@ describe("W-2602 nothingSurprising", () => {
     expect(ask(quiet, 55.000000001)).toBe(true);
     expect(ask(withKept({ totalAfter: undefined }))).toBe(false);
   });
+
+  it("j: is false when the customer is exempt now and the stored invoice has tax", () =>
+    expect(ask(quiet, 55, true)).toBe(false));
 
   it.each<[string, unknown]>([
     ["a: no sale edit", { ...quiet, saleEdit: undefined }],
@@ -41,7 +56,10 @@ describe("W-2602 nothingSurprising", () => {
       "d: a shipped line is cut",
       { ...quiet, saleEdit: { ...quiet.saleEdit, shippedCuts: [{ orderItemId: "oi-1" }] } },
     ],
-    ["e: credit would be created", withKept({ creditCreated: 5 })],
+    ...Object.keys(moneyMoves).map((k): [string, unknown] => [
+      `e: ${k} would move`,
+      withKept({ [k]: 5 }),
+    ]),
     ["f: the status changes", withKept({ statusAfter: "PARTIAL" })],
     ["g: an earlier credit memo", { ...quiet, creditedBefore: 5 }],
     ["h: the order goes back to Pending", withKept({ orderBackToPending: true })],
