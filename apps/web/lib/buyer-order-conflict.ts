@@ -52,14 +52,26 @@ export type BuyerKeyRefusal = {
   orderId?: string;
 };
 
+/** The changed-cart box over a cancelled earlier order is the cancelled box. */
+export function buyerRefusalForOrder(
+  refusal: BuyerKeyRefusal,
+  status: string | undefined,
+): BuyerKeyRefusal {
+  return refusal.kind === "changed" && status === "CANCELLED"
+    ? { ...refusal, kind: "cancelled" }
+    : refusal;
+}
+
 /**
- * A replay that points to a dead order is not "already gone through": nothing of this cart is coming, so the cart
- * and the key are kept. `null` for every other answer.
+ * The box a replayed answer gets instead of "Order already placed", with the cart and the key kept: the order is
+ * cancelled or refused, or the buyer emptied the cart since (`emptied`), so this may be a new buy. `null` otherwise.
  */
-export function buyerDeadReplay(result: unknown): BuyerKeyRefusal | null {
-  const r = result as { replayed?: boolean; status?: string; id?: string } | null | undefined;
-  if (!r?.replayed || (r.status !== "CANCELLED" && r.status !== "REFUSED")) return null;
-  return { kind: r.status === "CANCELLED" ? "cancelled" : "changed", orderId: r.id };
+export function buyerReplayBox(result: unknown): BuyerKeyRefusal | null {
+  const r = result as
+    { replayed?: boolean; status?: string; id?: string; emptied?: boolean } | null | undefined;
+  if (!r?.replayed) return null;
+  if (r.status === "CANCELLED") return { kind: "cancelled", orderId: r.id };
+  return r.status === "REFUSED" || r.emptied ? { kind: "changed", orderId: r.id } : null;
 }
 
 export function buyerKeyRefusal(err: unknown): BuyerKeyRefusal | null {

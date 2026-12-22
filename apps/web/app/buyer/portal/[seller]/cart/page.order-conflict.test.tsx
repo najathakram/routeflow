@@ -48,6 +48,7 @@ jest.mock("@/lib/api/buyer", () => ({
     isError: false,
     refetch: jest.fn(),
   }),
+  useBuyerOrder: () => ({}),
   useBuyerPromotions: () => ({ data: [] }),
   toPromotionRules: () => [],
 }));

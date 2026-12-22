@@ -32,8 +32,9 @@ import {
   BUYER_ORDER_NOT_SENT_COPY,
   BUYER_ORDER_REPLAYED_COPY,
   BUYER_ORDER_TOO_HINT,
-  buyerDeadReplay,
+  buyerReplayBox,
   buyerKeyRefusal,
+  buyerRefusalForOrder,
   type BuyerKeyRefusal,
 } from "@/lib/buyer-order-conflict";
 import {
@@ -41,6 +42,7 @@ import {
   useBuyerCreateOrder,
   useBuyerCartQuote,
   useBuyerActiveOrder,
+  useBuyerOrder,
   useBuyerPromotions,
   toPromotionRules,
 } from "@/lib/api/buyer";
@@ -74,6 +76,24 @@ function fmt(n: number) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n);
 }
 
+type EarlierOrder = { orderId: string; status: string };
+
+/** Reads the earlier order afresh. A component, so the read happens only while the changed-cart box is up. */
+function EarlierOrderStatus({
+  orderId,
+  onRead,
+}: {
+  orderId: string;
+  onRead: (read: EarlierOrder) => void;
+}) {
+  const { data, isFetchedAfterMount, isError } = useBuyerOrder(orderId, { fresh: true });
+  const status = isFetchedAfterMount && !isError ? data?.status : undefined;
+  React.useEffect(() => {
+    if (status) onRead({ orderId, status });
+  }, [orderId, status, onRead]);
+  return null;
+}
+
 export default function BuyerCartPage() {
   const params = useParams();
   const router = useRouter();
@@ -93,6 +113,14 @@ export default function BuyerCartPage() {
   const [orderError, setOrderError] = React.useState<string | null>(null);
   // A refusal of this cart's order key (lib/buyer-order-conflict.ts): fixed copy and a way out.
   const [conflict, setConflict] = React.useState<BuyerKeyRefusal | null>(null);
+  // A changed cart may be over an order that has since been cancelled: the box reads it.
+  const [earlier, setEarlier] = React.useState<EarlierOrder | null>(null);
+  const box =
+    conflict &&
+    buyerRefusalForOrder(
+      conflict,
+      earlier?.orderId === conflict.orderId ? earlier?.status : undefined,
+    );
   // W-2762: the server answered with the order an earlier press had already made.
   const [replayedOrderId, setReplayedOrderId] = React.useState<string | null>(null);
 
@@ -313,9 +341,9 @@ export default function BuyerCartPage() {
         ...(fulfillPath ? { fulfillPath } : {}),
       });
 
-      const dead = buyerDeadReplay(result);
-      if (dead) {
-        setConflict(dead);
+      const replayBox = buyerReplayBox(result);
+      if (replayBox) {
+        setConflict(replayBox);
         return;
       }
 
@@ -819,29 +847,37 @@ export default function BuyerCartPage() {
             </Button>
           </div>
 
-          {conflict && (
+          {conflict?.kind === "changed" && conflict.orderId && (
+            <EarlierOrderStatus
+              key={conflict.orderId}
+              orderId={conflict.orderId}
+              onRead={setEarlier}
+            />
+          )}
+
+          {box && (
             <div role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger">
-              {(conflict.kind === "changed" || conflict.kind === "cancelled") && (
+              {(box.kind === "changed" || box.kind === "cancelled") && (
                 <>
                   <p className="mb-2">
-                    {conflict.kind === "cancelled"
+                    {box.kind === "cancelled"
                       ? BUYER_ORDER_CANCELLED_COPY
                       : BUYER_ORDER_EDITED_COPY}
                   </p>
                   <Link
-                    href={`/buyer/portal/${sellerSlug}/orders${conflict.orderId ? `/${conflict.orderId}` : ""}`}
+                    href={`/buyer/portal/${sellerSlug}/orders${box.orderId ? `/${box.orderId}` : ""}`}
                     {...linkOffProps}
                     className={`inline-flex min-h-[44px] w-full items-center justify-center rounded-lg bg-buyer-500 px-3 text-sm font-medium text-white hover:bg-buyer-600 ${linkOffClass}`}
                   >
-                    {conflict.orderId ? "Open that order" : "Check My orders"}
+                    {box.orderId ? "Open that order" : "Check My orders"}
                   </Link>
                 </>
               )}
-              {conflict.kind === "notSent" && <p>{BUYER_ORDER_NOT_SENT_COPY}</p>}
-              {(conflict.kind === "placed" || conflict.kind === "draft") &&
-                (conflict.orderId ? (
+              {box.kind === "notSent" && <p>{BUYER_ORDER_NOT_SENT_COPY}</p>}
+              {(box.kind === "placed" || box.kind === "draft") &&
+                (box.orderId ? (
                   <Link
-                    href={`/buyer/portal/${sellerSlug}/orders/${conflict.orderId}`}
+                    href={`/buyer/portal/${sellerSlug}/orders/${box.orderId}`}
                     {...linkOffProps}
                     className={`underline ${linkOffClass}`}
                   >
@@ -850,8 +886,8 @@ export default function BuyerCartPage() {
                 ) : (
                   BUYER_ORDER_CONFLICT_NO_ID_COPY
                 ))}
-              {conflict.kind === "draft" && <p>This cart was not sent.</p>}
-              {conflict.kind === "notSent" && (
+              {box.kind === "draft" && <p>This cart was not sent.</p>}
+              {box.kind === "notSent" && (
                 <button
                   type="button"
                   onClick={() => handlePlaceOrder("fresh")}
@@ -861,25 +897,19 @@ export default function BuyerCartPage() {
                   Send order
                 </button>
               )}
-              {(conflict.kind === "changed" ||
-                conflict.kind === "cancelled" ||
-                conflict.kind === "draft") && (
+              {(box.kind === "changed" || box.kind === "cancelled" || box.kind === "draft") && (
                 <>
                   <div className="mt-2">
                     <button
                       type="button"
                       onClick={() => handlePlaceOrder("again")}
                       disabled={createOrder.isPending || !sellerAccepting}
-                      aria-describedby={
-                        conflict.kind === "cancelled" ? undefined : "order-too-hint"
-                      }
+                      aria-describedby={box.kind === "cancelled" ? undefined : "order-too-hint"}
                       className="inline-flex min-h-[44px] items-center font-medium underline disabled:opacity-50"
                     >
-                      {conflict.kind === "cancelled" ? "Order this cart" : "Order this cart too"}
+                      {box.kind === "cancelled" ? "Order this cart" : "Order this cart too"}
                     </button>
-                    {conflict.kind !== "cancelled" && (
-                      <p id="order-too-hint">{BUYER_ORDER_TOO_HINT}</p>
-                    )}
+                    {box.kind !== "cancelled" && <p id="order-too-hint">{BUYER_ORDER_TOO_HINT}</p>}
                   </div>
                   <button
                     type="button"

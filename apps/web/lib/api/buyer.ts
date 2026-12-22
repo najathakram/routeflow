@@ -9,6 +9,7 @@ import {
   buyerSubmitKeyFor,
   buyerSubmitScope,
   clearBuyerSubmitKey,
+  isBuyerSubmitKeyEmptied,
 } from "./buyer-submit-key";
 import type { ExpiringAuthorization } from "./authorizations";
 import type { PromotionRule } from "@routeflow/pricing";
@@ -21,7 +22,7 @@ import type {
   ReorderLinesResponse,
 } from "@routeflow/types";
 import type { ChangeRequest } from "@/lib/change-requests";
-import { buyerDeadReplay, buyerKeyRefusal } from "@/lib/buyer-order-conflict";
+import { buyerKeyRefusal, buyerReplayBox } from "@/lib/buyer-order-conflict";
 import { buyerEditOwnsToast } from "@/lib/buyer-edit-refusal-copy";
 import { isSellerUnavailableRefusal } from "@/lib/seller-unavailable";
 import {
@@ -425,11 +426,13 @@ export function useBuyerOrders(params?: {
   });
 }
 
-export function useBuyerOrder(orderId: string) {
+/** `fresh`: ask the server even when a cached answer is still young. */
+export function useBuyerOrder(orderId: string, { fresh }: { fresh?: boolean } = {}) {
   return useQuery<BuyerOrder>({
     queryKey: ["buyer", "order", orderId],
     queryFn: () => buyerApiClient.get(`/buyer/orders/${orderId}`).then((r) => r.data),
     enabled: !!orderId,
+    ...(fresh ? { staleTime: 0, refetchOnMount: "always" as const } : {}),
   });
 }
 
@@ -501,10 +504,12 @@ export function useBuyerCreateOrder() {
       return buyerApiClient
         .post("/buyer/orders", data, { headers: { "Idempotency-Key": key } })
         .then((r) => {
-          // A repeat that points to a dead order keeps the first key; a second key is used up.
-          if (buyerDeadReplay(r.data)) {
+          // An answer the box takes keeps the first key; a second key it takes is used up. The mark is read now.
+          const emptied = isBuyerSubmitKeyEmptied(scope, key);
+          const answer = emptied ? { ...r.data, emptied } : r.data;
+          if (buyerReplayBox(answer)) {
             if (again) clearBuyerSubmitKey(scope, key);
-            return r.data;
+            return answer;
           }
           clearBuyerSubmitKey(scope, first);
           clearBuyerSubmitKey(scope, key);

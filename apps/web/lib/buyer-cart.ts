@@ -16,7 +16,7 @@ import {
   type CartUnit,
 } from "./buyer-cart-line";
 import { getStoredActiveSeller, getStoredBuyerId } from "./buyer-auth";
-import { buyerSubmitScope, clearBuyerSubmitKey } from "./api/buyer-submit-key";
+import { buyerSubmitScope, markBuyerSubmitKeyEmptied } from "./api/buyer-submit-key";
 
 /**
  * A buyer cart line. For a boxed product (`unitsPerBox > 1`) `qty` is PIECES and
@@ -170,21 +170,23 @@ export function useBuyerCart(buyerAccountId?: string, sellerSlug?: string) {
     [key],
   );
 
-  // W-2762: a cart the BUYER emptied is a finished buy, so its order submit key goes with it.
-  const dropSubmitKey = React.useCallback(() => {
-    clearBuyerSubmitKey(buyerSubmitScope(getStoredBuyerId(), getStoredActiveSeller()?.tenant.id));
+  // W-2762: a cart the BUYER emptied may follow a send whose answer was lost, so its order key is marked, not dropped.
+  const markSubmitKey = React.useCallback(() => {
+    markBuyerSubmitKeyEmptied(
+      buyerSubmitScope(getStoredBuyerId(), getStoredActiveSeller()?.tenant.id),
+    );
   }, []);
 
   const removeItem = React.useCallback(
     (productId: string, byBuyer = false) => {
       setCart((prev) => {
         const next = { items: prev.items.filter((i) => i.productId !== productId) };
-        if (byBuyer && next.items.length === 0 && prev.items.length > 0) dropSubmitKey();
+        if (byBuyer && next.items.length === 0 && prev.items.length > 0) markSubmitKey();
         if (key) writeCart(key, next);
         return next;
       });
     },
-    [key, dropSubmitKey],
+    [key, markSubmitKey],
   );
 
   /**
@@ -265,15 +267,15 @@ export function useBuyerCart(buyerAccountId?: string, sellerSlug?: string) {
     [key],
   );
 
-  // `byBuyer`: the buyer emptied it. A placed order drops only the key it sent (lib/api/buyer.ts).
+  // `byBuyer`: the buyer emptied it. A placed order drops the key it sent (lib/api/buyer.ts).
   const clearCart = React.useCallback(
     (byBuyer = false) => {
       const next = { items: [] };
       if (key) writeCart(key, next);
       setCart(next);
-      if (byBuyer) dropSubmitKey();
+      if (byBuyer) markSubmitKey();
     },
-    [key, dropSubmitKey],
+    [key, markSubmitKey],
   );
 
   const getItemQty = React.useCallback(
