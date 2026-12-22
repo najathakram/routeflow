@@ -206,6 +206,7 @@ export function useVoidSaleMenu(
   invoice:
     Pick<Invoice, "id" | "invoiceNumber" | "items" | "voidSaleOffered" | "order"> | undefined,
   invoiceFirst = false,
+  after?: () => void,
 ) {
   const [open, setOpen] = React.useState(false);
   const { readOnly } = useReadOnlyGate();
@@ -232,6 +233,7 @@ export function useVoidSaleMenu(
           description: `Invoice ${invoice.invoiceNumber} is void${invoiceFirst ? "." : " and its order is cancelled."}`,
           variant: "info",
         });
+        after?.();
       }}
     />
   ) : null;
