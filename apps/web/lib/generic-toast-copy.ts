@@ -148,6 +148,9 @@ const CODE_COPY: Record<string, string> = {
   // W-2620: the plain void never asks what came back, so a delivered sale is voided by Void sale.
   [API_ERROR_CODES.INVOICE_VOID_DELIVERED_SALE]:
     "This sale was delivered. Use Void sale, so RouteFlow can ask what came back.",
+  // W-2616: an invoice-led sale never goes back to draft.
+  [API_ERROR_CODES.INVOICE_SALE_NO_DRAFT_RETURN]:
+    "You can edit this invoice as it is. Use the Edit button.",
   // W-2574 (503): a line save that could not read the invoice switch; refused before any write, so a retry is safe.
   [API_ERROR_CODES.INVOICE_SWITCH_UNREADABLE]:
     "Your settings couldn't be loaded. Nothing was saved. Try again in a moment.",
@@ -415,6 +418,9 @@ const CODE_COPY: Record<string, string> = {
   // SA-1506 AD-3 placeholder until SA-C words it.
   [API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE]:
     "This would leave the invoice with nothing on it. To bill nothing for this order, void the invoice.",
+  // W-2646: one draft of a split or part-billed order; a buyer or driver gets their own words (reason).
+  [API_ERROR_CODES.ORDER_EDIT_EMPTIES_ONE_INVOICE]:
+    "This is the only product on one of this order's invoices. Void that invoice, then make this change on the order.",
   HANDOFF_CODE_INVALID: "This sign-in link is invalid or has expired. Sign in again.",
   // SA-733r5 (billing go-live): a manual-pay account completes card setup through its RouteFlow contact, and a card
   // checkout already in progress blocks a second one. Fixed sentences; no ids.
@@ -570,6 +576,19 @@ const usd = (n: unknown): string | null =>
 export function billHasPaymentsCopy(data: Record<string, unknown>): string {
   const amount = usd(data.amount);
   return `This bill has ${amount ?? "payments"}${amount ? " in payments" : ""}. Move them to a supplier credit first.`;
+}
+
+/** W-2646: a buyer or driver is sent to the office; staff are told which invoice, from the structured fields. */
+function oneInvoiceCopy(data: Record<string, unknown>): string | null {
+  if (data.reason === "ASK_OFFICE")
+    return "This product is on its own invoice. Ask the office to remove it.";
+  const number = data.invoiceNumber;
+  if (typeof number !== "string" || !BILL_NUMBER.test(number)) return null;
+  const only =
+    typeof data.products === "number" && data.products > 1
+      ? "These are the only products"
+      : "This is the only product";
+  return `${only} on invoice ${number}. Void that invoice, then make this change on the order.`;
 }
 
 /** SA-1093: a document received before its units per box were set. A bill has a void; a purchase order keeps its stock. */
@@ -773,6 +792,10 @@ export function codedToastCopy(err: unknown): string | null {
   const paymentRefusal = paymentRefusalCopy(err);
   if (paymentRefusal) return paymentRefusal;
   if (code === API_ERROR_CODES.INSUFFICIENT_STOCK) return STOCK_COPY;
+  if (code === API_ERROR_CODES.ORDER_EDIT_EMPTIES_ONE_INVOICE) {
+    const named = oneInvoiceCopy(data);
+    if (named) return named;
+  }
   // lens-1636: a refusal whose only way out is the invoice itself never says "update it from the order" (fixed words, B980).
   const changeInvoice: OrderEditNextStep = "CHANGE_INVOICE";
   if (code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW && data.nextStep === changeInvoice)

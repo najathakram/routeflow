@@ -46,6 +46,7 @@ import { SellingRestrictionsService } from "../selling-restrictions/selling-rest
 import type { ChangeInvoiceCustomerDto } from "./dto/change-invoice-customer.dto";
 import { editedItemsTotals } from "./invoice-edit-figures";
 import * as iGate from "./invoice-restriction-gate";
+import { confirmInvoiceLed } from "../orders/delivered-line-facts";
 import { returnToDraftInTx } from "./invoice-draft-return";
 import { externalPaidOn, lockInvoiceRow, REVERTABLE_STATUSES } from "./invoice-send-guard";
 import { isNsfLine, type NsfLineFacts } from "./nsf-line";
@@ -222,6 +223,9 @@ const externalMoneyMessage = (
 };
 export const MOVE_UNCLEARED_MESSAGE =
   "A payment on this invoice hasn't cleared yet. Use Void payment on it first, then try again.";
+/** W-2616: pinned equal to the shared `INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE` / `_VOID_PAYMENT_FIRST_MESSAGE`. */
+export const MOVE_ASK_ADMIN_MESSAGE = "Ask an admin to change the customer.";
+export const MOVE_VOID_PAYMENT_FIRST_MESSAGE = "Void the payment first, then change the customer.";
 export const MOVE_WRITTEN_OFF_MESSAGE =
   "This invoice is written off, so its customer can't change. Create a new invoice for the right customer.";
 
@@ -374,6 +378,8 @@ export interface CustomerMoveFacts {
   estimateLinks: number;
   /** Commission accruals on this invoice that carry a claim or an adjustment. */
   claimedCommission: number;
+  /** W-2616: invoice-led and the invoice has an order. Read only for a sent or paid one; absent = no. */
+  saleInvoice?: boolean;
   /** The order's facts when the invoice has one (PR-2); null for an order-less invoice. */
   order: MoveOrderFacts | null;
   target: {
@@ -537,7 +543,24 @@ export function refusalError(
     ({ message, nextStep } = { message: MOVE_PAID_GROUP_MESSAGE, nextStep: null });
   let step: InvoiceCustomerMoveNextStep | null = nextStep;
   let creditOnly = false;
-  if (reason === "NOT_DRAFT") {
+  // W-2616: a sale is edited as it stands, so it never names Revert to draft or Reopen.
+  let saleStep: "ASK_ADMIN" | "VOID_PAYMENT" | "VOID_INVOICE" | undefined;
+  if (reason === "NOT_DRAFT" && f.saleInvoice) {
+    const sent = (REVERTABLE_STATUSES as readonly string[]).includes(status);
+    const counterSale = external && f.walkInSale && status === InvoiceStatus.PAID;
+    // Staff are never given a step that ends in "ask an admin": they read it at once (ruling 13:20Z).
+    if (!f.actorIsAdmin) saleStep = counterSale ? undefined : "ASK_ADMIN";
+    else if (external && status === InvoiceStatus.PAID && !counterSale) saleStep = "VOID_PAYMENT";
+    else if (sent && f.livePayments === 0) saleStep = "VOID_INVOICE";
+  }
+  if (saleStep) {
+    ({ message, step } =
+      saleStep === "ASK_ADMIN"
+        ? { message: MOVE_ASK_ADMIN_MESSAGE, step: null }
+        : saleStep === "VOID_PAYMENT"
+          ? { message: MOVE_VOID_PAYMENT_FIRST_MESSAGE, step: null }
+          : { message: MOVE_CLOSED_MESSAGE, step: "VOID_INVOICE" as const });
+  } else if (reason === "NOT_DRAFT") {
     // Revert to draft is the step only for a sent invoice with no payment row (revertRefusal refuses any); a closed one
     // is voided and re-entered, except where voidInvoice refuses it too (money received, written off).
     const sent = (REVERTABLE_STATUSES as readonly string[]).includes(status);
@@ -569,6 +592,7 @@ export function refusalError(
       : {}),
     ...(reason === "NOT_DRAFT" && f.orderId ? { orderLinked: true } : {}),
     ...(creditOnly ? { creditOnly: true } : {}), // a sent invoice holding only a credit: the void step, not Revert
+    ...(saleStep ? { saleStep } : {}),
     ...(reason === "ORDER_LINKED" && detail ? { detail } : {}), // W-1909 PR-2: which rule of the order refused
     ...(reason === "ORDER_LINKED" && detail === "ORDER_STATUS" && f.order
       ? { orderStatus: f.order.status }
@@ -870,9 +894,15 @@ async function readMoveFacts(
     : 0;
   // Only a sent invoice can be admitted to the one-step move, so only it pays for the any-status payment read.
   const sent = (REVERTABLE_STATUSES as readonly string[]).includes(inv.status);
+  // W-2616 (ruling 10:13Z): on a sale, voided rows no longer block the one step (Revert to draft did that before).
+  const saleInvoice =
+    !!inv.orderId &&
+    (sent || inv.status === InvoiceStatus.PARTIAL || inv.status === InvoiceStatus.PAID) &&
+    (await confirmInvoiceLed(db, tenantId));
   const anyPaymentRows =
     payments.length > 0 ||
     (sent &&
+      !saleInvoice &&
       actorIsAdmin &&
       count(await db.invoicePayment.count({ where: { invoiceId: id } })) > 0);
   // W-1913: only an admin on a PAID invoice reads the answer and the money (anyone else keeps today's NOT_DRAFT).
@@ -895,6 +925,7 @@ async function readMoveFacts(
     updatedAt: inv.updatedAt,
     status: inv.status,
     orderId: inv.orderId ?? null,
+    saleInvoice,
     deliveryBatchId: inv.deliveryBatchId ?? null,
     livePayments: payments.length,
     sharedReceiptRows: count(sharedReceiptRows),
