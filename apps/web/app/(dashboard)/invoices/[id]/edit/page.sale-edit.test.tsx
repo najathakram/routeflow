@@ -104,7 +104,7 @@ const invoice = (extra: Record<string, unknown> = {}) => ({
 });
 
 const review = async () => {
-  await userEvent.setup().click(screen.getByRole("button", { name: /review changes/i }));
+  await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
   return previewMutate.mock.calls.at(-1)![0];
 };
 
@@ -565,7 +565,7 @@ describe("W-2583 a refused save reads the invoice again first", () => {
     const user = userEvent.setup({ advanceTimers: (ms) => jest.advanceTimersByTime(ms) });
     await user.clear(screen.getByLabelText("Qty"));
     await user.type(screen.getByLabelText("Qty"), "1");
-    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
     return user;
   };
 
@@ -806,7 +806,7 @@ describe("W-2583 review round: a sent sale", () => {
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: /add line item/i }));
     await user.type(screen.getAllByPlaceholderText("Search for a product").at(-1)!, "Handling");
-    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
     const refusal = screen.getByRole("alert");
     expect(refusal).toHaveTextContent(
       "Pick a product from the list for every line. A sent sale can't take a free-text line.",
@@ -919,7 +919,7 @@ describe("W-2583 guards: not a sent sale, as before", () => {
   it("switch off (the server offers the order edit): not editable", () => {
     mockInvoice = invoice({ editAction: "EDIT_ORDER", editBlocked: { reason: "ORDER_LINKED" } });
     renderWithProviders(<EditInvoicePage />);
-    expect(screen.queryByRole("button", { name: /review changes/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
   });
 
   it("an order-linked invoice's locked page offers the order", () => {

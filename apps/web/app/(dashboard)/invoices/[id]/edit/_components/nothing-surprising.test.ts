@@ -7,6 +7,7 @@ const kept = {
   retryable: false,
   statusAfter: "SENT",
   stock: [],
+  totalAfter: 55,
 };
 const quiet = {
   route: "in_place",
@@ -19,10 +20,16 @@ const withKept = (extra: object) => ({
   ...quiet,
   saleEdit: { shippedCuts: [], byAnswer: { KEPT: { ...kept, ...extra }, CAME_BACK: kept } },
 });
-const ask = (p: unknown) => nothingSurprising(p as InvoiceEditPreview);
+const ask = (p: unknown, shown = 55) => nothingSurprising(p as InvoiceEditPreview, shown);
 
 describe("W-2602 nothingSurprising", () => {
   it("is true for a plain change", () => expect(ask(quiet)).toBe(true));
+
+  it("i: is false when the footer shows another total than the server's, by a cent or more", () => {
+    expect(ask(quiet, 54.99)).toBe(false);
+    expect(ask(quiet, 55.000000001)).toBe(true);
+    expect(ask(withKept({ totalAfter: undefined }))).toBe(false);
+  });
 
   it.each<[string, unknown]>([
     ["a: no sale edit", { ...quiet, saleEdit: undefined }],

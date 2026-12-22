@@ -1931,9 +1931,6 @@ async function ensureCarrierTenantIfLocal() {
   await ensureCarrierTenant();
 }
 
-// #5716: the business that ships by carrier and holds neither fleet add-on, so the order screen hides the delivery/shipping switch.
-// An explicit fulfilment mode is what hides it (mode unset still shows it). Nothing is granted: no add-on row, no override.
-// Same shape as seedPastDueTenant without its past-due parts. The mode is written back every run.
 // A small standing test business: tenant, config, the two operator logins and a manual subscription. Returns its id.
 // Called only with slugs assertTestTenant approved above.
 async function ensureSmallTenant(slug, name) {
@@ -2004,6 +2001,9 @@ async function ensureSmallTenant(slug, name) {
   return tenantId;
 }
 
+// #5716: the business that ships by carrier and holds neither fleet add-on, so the order screen hides the delivery/shipping switch.
+// An explicit fulfilment mode is what hides it (mode unset still shows it). Nothing is granted: no add-on row, no override.
+// Same shape as seedPastDueTenant without its past-due parts. The mode is written back every run.
 async function ensureCarrierTenant() {
   const tenantId = await ensureSmallTenant(CARRIER_TENANT_SLUG, "E2E Carrier");
   const mode = {

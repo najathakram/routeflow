@@ -400,6 +400,8 @@ interface LineItemState {
   /** Whole selling units the snapshot above was earned at, so a qty edit rescales
    *  it instead of handing over free units the new quantity never earned. */
   promoBaseUnits?: number;
+  /** The product the free units were earned on: another one bills none of them. */
+  promoProductId?: string | null;
   /** H3b: the price this line was offered at (the stored price on load, the tier price on a pick). A
    *  Reason field shows once the price moves off it; the server judges the move against the customer's
    *  tier price (a special price needs the reason). */
@@ -441,6 +443,7 @@ function lineSplit(it: { qty: number; unitsPerBox?: number }): {
  * units − 1: the buyer always pays the N in every (N + M), so no line is all free.
  */
 function lineFreeUnits(it: LineItemState): number {
+  if (it.promoFreeUnits && it.productId !== it.promoProductId) return 0;
   const stored = Math.max(0, Math.trunc(it.promoFreeUnits ?? 0));
   if (stored <= 0) return 0;
   const { boxes } = lineSplit(it);
@@ -529,6 +532,7 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     promoBaseUnits: it.promoFreeUnits
       ? Math.trunc(Number(isBoxSplit ? (it.boxes ?? 0) : it.qty) || 0)
       : undefined,
+    promoProductId: it.promoFreeUnits ? it.productId : undefined,
   };
 }
 
@@ -1056,11 +1060,22 @@ export default function EditInvoicePage() {
     }
 
     if (invoice && invoice.status !== "DRAFT") {
+      const asked = leave.asks();
       previewEdit.mutate(dto, {
         onSuccess: (p) => {
           stockRows.current = [];
           // Never after a re-read (`again`): the page does not save by itself.
-          if (saleEdit && !again && !consent && !stale && nothingSurprising(p)) {
+          // Never with an order still to be handed over (the save can send it back to Pending), nor once the
+          // "Discard your changes?" question came up during the check.
+          if (
+            saleEdit &&
+            !again &&
+            !consent &&
+            !stale &&
+            leave.asks() === asked &&
+            ["DELIVERED", "PARTIALLY_DELIVERED"].includes(invoice.order?.status ?? "") &&
+            nothingSurprising(p, total)
+          ) {
             stockRows.current = p.saleEdit!.byAnswer.KEPT.stock ?? [];
             setQuiet(true);
           }
@@ -1692,8 +1707,6 @@ export default function EditInvoicePage() {
                             ...(swapped
                               ? { id: undefined, locked: undefined, attestedPack: undefined }
                               : {}),
-                            // The old product's free units don't move to the new one.
-                            ...(swapped ? { promoFreeUnits: undefined } : {}),
                             // H3b: a picked product is offered at the tier price; a new sale, a new reason
                             ...(swapped
                               ? {
@@ -1916,7 +1929,9 @@ export default function EditInvoicePage() {
           <EditSaveBar
             barRef={saveBarRef}
             totalLabel={fmt.format(total)}
-            primaryLabel={invoice.status === "DRAFT" ? "Save changes" : "Review changes"}
+            primaryLabel={
+              invoice.status === "DRAFT" || saleEdit ? "Save changes" : "Review changes"
+            }
             onPrimary={() => {
               setNotice("");
               handleSubmit();
@@ -1932,7 +1947,7 @@ export default function EditInvoicePage() {
               quiet
             }
             cancelHref={`/invoices/${id}`}
-            cancelDisabled={updateInvoice.isPending || !!checking || quiet}
+            cancelDisabled={updateInvoice.isPending || previewEdit.isPending || !!checking || quiet}
             notices={
               <>
                 {noticeBox}
@@ -2125,7 +2140,6 @@ export default function EditInvoicePage() {
                       unitPrice: tierPriceFor(product),
                       offeredPrice: tierPriceFor(product),
                       startedFrom: undefined,
-                      promoFreeUnits: undefined,
                       // W-2583: on a sent sale a new product is a new line, as a picked one is.
                       ...(orderLines
                         ? {

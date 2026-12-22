@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveSeedIds, neededKeys } from "./seed-resolve.mjs";
+import { resolveSeedIds, neededKeys, resolveRows } from "./seed-resolve.mjs";
 import { substitutePath } from "./rows.mjs";
 
 const MAP = JSON.parse(
@@ -279,4 +279,17 @@ test("a key that names its own workspace signs in there", async () => {
     calls.map((c) => c.init.headers["x-tenant-slug"]),
     ["e2e-invoiceled", "e2e-invoiceled"],
   );
+});
+test("a seed token in a goto step is looked up and filled like one in the path", async () => {
+  const rows = [
+    {
+      name: "a",
+      path: "/invoices",
+      steps: [{ goto: "/invoices/{seed.invoice.led}/edit" }, { click: "Save changes" }],
+    },
+  ];
+  assert.deepEqual(neededKeys(rows), ["invoice.led"]);
+  const f = fakeFetch({ "/invoices": [{ id: "led-1", invoiceNumber: "E2E-FIX-INV-LED" }] }, []);
+  const [row] = await resolveRows(rows, MAP, cfg, f);
+  assert.deepEqual(row.steps, [{ goto: "/invoices/led-1/edit" }, { click: "Save changes" }]);
 });

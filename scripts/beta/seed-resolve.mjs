@@ -11,7 +11,13 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const TOKEN = /\{seed\.([^}]+)\}/g;
 
 export const neededKeys = (rows) => [
-  ...new Set(rows.flatMap((r) => [...r.path.matchAll(TOKEN)].map((m) => m[1]))),
+  ...new Set(
+    rows.flatMap((r) =>
+      [r.path, ...(r.steps ?? []).map((s) => s.goto ?? "")].flatMap((p) =>
+        [...p.matchAll(TOKEN)].map((m) => m[1]),
+      ),
+    ),
+  ),
 ];
 
 /** cfg: { api, slug, user, pass }. fetchFn is injectable for tests. Returns { key: id }. */
@@ -59,7 +65,12 @@ export async function resolveSeedIds(map, keys, cfg, fetchFn = fetch) {
 
 export async function resolveRows(rows, map, cfg, fetchFn) {
   const ids = await resolveSeedIds(map, neededKeys(rows), cfg, fetchFn);
-  return rows.map((r) => ({ ...r, path: substitutePath(r.path, ids) }));
+  const fill = (s) => (s.goto ? { ...s, goto: substitutePath(s.goto, ids) } : s);
+  return rows.map((r) => ({
+    ...r,
+    path: substitutePath(r.path, ids),
+    ...(r.steps && { steps: r.steps.map(fill) }),
+  }));
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

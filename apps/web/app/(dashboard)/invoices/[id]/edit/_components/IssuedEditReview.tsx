@@ -57,8 +57,11 @@ const ANSWERS: Array<{ value: ShippedLineAnswerValue; label: string }> = [
   { value: "CAME_BACK", label: "Back on the shelf" },
   { value: "KEPT", label: "Not back on the shelf" },
 ];
-const piecesWords = (n: number) =>
-  n === 1 ? "1 piece goes back on the shelf" : `${n} pieces go back on the shelf`;
+/** "2 boxes + 3 pcs go back on the shelf"; a bare count is pieces. "1 box goes", "1 box + 3 pcs go". */
+const shelfWords = (qty: number | string) => {
+  const words = typeof qty === "string" ? qty : qty === 1 ? "1 piece" : `${qty} pieces`;
+  return `${words} ${/^1 [^+]*$/.test(words) ? "goes" : "go"} back on the shelf`;
+};
 /** The codes that mean "ask again", not "refused". */
 const ASK_AGAIN = new Set<string>([
   API_ERROR_CODES.INVOICE_STALE,
@@ -306,7 +309,7 @@ export function IssuedEditReview({
         )}
       {preview.route === "dated_note" && (
         <div className="flex flex-col items-start gap-1">
-          <p className="text-sm text-navy">
+          <p role="alert" className="text-sm text-navy">
             {monthOf(preview.periodKey)} is a filed tax month, so this invoice can&apos;t be changed
             in place.
           </p>
@@ -344,7 +347,7 @@ export function IssuedEditReview({
                   {label}
                   <span className="block text-xs text-navy/70">
                     {value === "CAME_BACK"
-                      ? piecesWords(piecesBack(c))
+                      ? shelfWords(shelfQty(c.orderItemId, piecesBack(c)))
                       : "Stock stays as it is. You bill less."}
                   </span>
                 </span>
@@ -432,7 +435,7 @@ export function IssuedEditReview({
         </div>
       ) : null}
       {canSave && consent && (
-        <p className="text-sm text-navy">
+        <p role="alert" className="text-sm text-navy">
           This invoice&apos;s total was set{" "}
           {consent.cause === "OLDER_TAX" ? "at an older tax rate" : "by hand"}:{" "}
           {fmt(consent.storedTotal)} now becomes {fmt(consent.newTotal)}.

@@ -1,6 +1,8 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { AppRouterContext } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { RecordKitProvider } from "@/components/record-kit/record-leave-guard";
 import EditInvoicePage from "./page";
 
 /** W-2602: a plain change on a sent sale saves on the first press; anything else still shows "What changes". */
@@ -33,7 +35,22 @@ jest.mock("@/lib/api/invoices", () => ({
   useVoidSale: () => ({ mutateAsync: jest.fn(), isPending: false }),
 }));
 jest.mock("@/lib/api/invoice-issued-edit", () => ({
-  useInvoiceEditPreview: () => ({ mutate: previewMutate, isPending: false }),
+  useInvoiceEditPreview: () => {
+    const [isPending, setPending] = jest
+      .requireActual<typeof import("react")>("react")
+      .useState(false);
+    const mutate = (
+      d: unknown,
+      o: { onSuccess: (p: unknown) => void; onError: (e: unknown) => void },
+    ) => {
+      setPending(true);
+      previewMutate(d, {
+        onSuccess: (p: unknown) => (setPending(false), o.onSuccess(p)),
+        onError: (e: unknown) => (setPending(false), o.onError(e)),
+      });
+    };
+    return { mutate, isPending };
+  },
 }));
 jest.mock("@/lib/api/customers", () => ({
   useCustomers: () => ({ data: undefined }),
@@ -42,7 +59,14 @@ jest.mock("@/lib/api/customers", () => ({
 }));
 jest.mock("@/lib/api/products", () => ({
   useProductsByIds: () => ({ data: [] }),
-  useProducts: () => ({ data: { data: [{ id: "p-mint", name: "Mint", pricePerUnit: 3 }] } }),
+  useProducts: () => ({
+    data: {
+      data: [
+        { id: "p-mint", name: "Mint", pricePerUnit: 3 },
+        { id: "p-gum", name: "Gum", pricePerUnit: 10 },
+      ],
+    },
+  }),
 }));
 jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(), post: jest.fn() } }));
 jest.mock("@/components/InlineCreateProductModal", () => ({
@@ -66,6 +90,7 @@ const invoice = (extra: Record<string, unknown> = {}) => ({
   customerId: "c1",
   customer: { id: "c1", businessName: "Acme" },
   orderId: "o1",
+  order: { status: "DELIVERED" },
   status: "SENT",
   issueDate: "2026-09-20T00:00:00.000Z",
   updatedAt: "2026-12-01T10:00:00.000Z",
@@ -82,7 +107,7 @@ const answer = (extra: object = {}) => ({
   wouldRefuse: null,
   retryable: false,
   statusAfter: "SENT",
-  totalAfter: 55,
+  totalAfter: 66,
   subtotalAfter: 50,
   taxAfter: 5,
   taxDifference: 1,
@@ -101,7 +126,7 @@ const preview = (extra: object = {}, kept: object = {}, cuts: unknown[] = []) =>
   stockEffect: [],
   resyncs: {},
   totalBefore: 44,
-  totalAfter: 55,
+  totalAfter: 66,
   taxBefore: 4,
   taxAfter: 5,
   taxDifference: 1,
@@ -120,7 +145,7 @@ const press = async (qty: string) => {
   const user = userEvent.setup();
   await user.clear(screen.getByLabelText("Qty"));
   await user.type(screen.getByLabelText("Qty"), qty);
-  await user.click(screen.getByRole("button", { name: /review changes/i }));
+  await user.click(screen.getByRole("button", { name: /save changes/i }));
   return user;
 };
 const said = () => toast.mock.calls.at(-1)?.[0].description;
@@ -139,7 +164,7 @@ describe("W-2602 quiet save", () => {
     expect(updateMutate).toHaveBeenCalledTimes(1);
     expect(updateMutate.mock.calls[0][0].items[0]).toMatchObject({ qty: 6 });
     expect(reviewStep()).toBeNull();
-    expect(screen.getByRole("button", { name: /review changes/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /save changes/i })).toBeDisabled();
   });
 
   it("the toast says what left stock, and no status that didn't change", async () => {
@@ -256,7 +281,91 @@ describe("W-2602 quiet save", () => {
   });
 });
 
+describe("W-2602 what keeps the review", () => {
+  it("a footer that differs from the server's total (the business rate moved)", async () => {
+    mockInvoice = invoice({ items: [{ ...line, qty: 10, taxRate: 0.08 }] });
+    answers(preview({ totalAfter: 121 }, { totalAfter: 121 }));
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    await user.clear(screen.getByLabelText("Qty"));
+    await user.type(screen.getByLabelText("Qty"), "11");
+    expect(screen.getAllByText("$118.80").length).toBeGreaterThan(0);
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(reviewStep()).toBeInTheDocument();
+    expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it.each(["CONFIRMED", "OUT_FOR_DELIVERY"])("an order that is %s", async (status) => {
+    mockInvoice = invoice({ order: { status } });
+    answers(preview());
+    renderWithProviders(<EditInvoicePage />);
+    await press("6");
+    expect(reviewStep()).toBeInTheDocument();
+    expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it("a part-delivered order still saves at once", async () => {
+    mockInvoice = invoice({ order: { status: "PARTIALLY_DELIVERED" } });
+    answers(preview());
+    renderWithProviders(<EditInvoicePage />);
+    await press("6");
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("Cancel is off while the check runs", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    const cancel = () => screen.getByRole("link", { name: "Cancel" });
+    expect(cancel()).not.toHaveAttribute("aria-disabled", "true");
+    await press("6");
+    expect(cancel()).toHaveAttribute("aria-disabled", "true");
+  });
+
+  it("a side link that asks Discard while the check runs: that press never saves", async () => {
+    let answer: () => void = () => {};
+    previewMutate.mockImplementation((_d, o) => (answer = () => o.onSuccess(preview())));
+    const router = { push: jest.fn(), replace: jest.fn(), back: jest.fn(), prefetch: jest.fn() };
+    renderWithProviders(
+      <AppRouterContext.Provider value={router as never}>
+        <RecordKitProvider>
+          <a href="/customers">Customers</a>
+          <EditInvoicePage />
+        </RecordKitProvider>
+      </AppRouterContext.Provider>,
+    );
+    const user = await press("6");
+    act(() => {
+      screen
+        .getByRole("link", { name: "Customers" })
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, button: 0 }));
+    });
+    await user.click(await screen.findByRole("button", { name: "Keep editing" }));
+    act(() => answer());
+    expect(reviewStep()).toBeInTheDocument();
+    expect(updateMutate).not.toHaveBeenCalled();
+  });
+});
+
 describe("W-2634 a draft's free units stay with their product", () => {
+  it("typing and picking the same product keeps them", async () => {
+    mockInvoice = invoice({
+      status: "DRAFT",
+      editAction: undefined,
+      issuedEditOn: false,
+      items: [{ ...line, qty: 12, promoFreeUnits: 2 }],
+    });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    const field = screen.getByDisplayValue("Gum");
+    await user.clear(field);
+    await user.type(field, "Gum");
+    await user.click(await screen.findByRole("button", { name: /^gum/i }));
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(updateMutate.mock.calls[0][0].items[0]).toMatchObject({
+      productId: "p-gum",
+      promoFreeUnits: 2,
+    });
+  });
+
   it("picking another product drops them", async () => {
     mockInvoice = invoice({
       status: "DRAFT",

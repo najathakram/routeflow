@@ -119,7 +119,7 @@ function open(qty: string) {
   return async (user = userEvent.setup()) => {
     await user.clear(screen.getByLabelText("Qty"));
     await user.type(screen.getByLabelText("Qty"), qty);
-    await user.click(screen.getByRole("button", { name: /review changes/i }));
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
     return user;
   };
 }

@@ -1,11 +1,15 @@
 import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
+import { roundMoney } from "@routeflow/pricing";
 import type { InvoiceEditPreview } from "@routeflow/types";
 
 /**
  * W-2602: may this save go without the "What changes" step? Only the server's own answer says so, and anything missing
  * or unknown is a no. Values are compared, never worked out here.
  */
-export function nothingSurprising(preview: InvoiceEditPreview | null | undefined): boolean {
+export function nothingSurprising(
+  preview: InvoiceEditPreview | null | undefined,
+  shownTotal: number,
+): boolean {
   const sale = preview?.saleEdit;
   const kept = sale?.byAnswer?.KEPT;
   return (
@@ -15,6 +19,9 @@ export function nothingSurprising(preview: InvoiceEditPreview | null | undefined
     preview.wouldRefuse === null &&
     kept.wouldRefuse === null &&
     kept.retryable === false &&
+    // The footer bills at the stored rate; the save re-taxes at today's. Never store a total the page didn't show.
+    typeof kept.totalAfter === "number" &&
+    roundMoney(kept.totalAfter) === roundMoney(shownTotal) &&
     sale.shippedCuts?.length === 0 &&
     !kept.creditCreated &&
     !!preview.statusBefore &&
