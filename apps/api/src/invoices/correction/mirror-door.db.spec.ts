@@ -575,6 +575,14 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     expect(inv.notes).toBe("Ring twice");
   }, 60_000);
 
+  it("details without lines, sent with both tokens: saved as before", async () => {
+    const s = await seed();
+    const { items: _items, ...tokens } = await bodyOf(s, {});
+    await save(s, { ...tokens, notes: "Ring twice" });
+    const inv = await h.prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+    expect(inv.notes).toBe("Ring twice");
+  }, 60_000);
+
   // --- 5 and 6: the preview -----------------------------------------------------------------------------------------
 
   it("the preview writes nothing and its figures are the save's", async () => {

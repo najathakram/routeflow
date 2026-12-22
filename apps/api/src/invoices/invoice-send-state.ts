@@ -622,7 +622,8 @@ const HEADER_ONLY_KEYS: ReadonlySet<string> = new Set([
   "subject",
   "dueDate",
   "paymentTermsLabel",
-  "expectedUpdatedAt", // the stale-save token, never a column
+  "expectedUpdatedAt", // the stale-save tokens, never columns
+  "expectedOrderRevisionNumber",
 ]);
 
 /** Header-only when every PRESENT key is allowed (L-435: undefined is absent; a null or `[]` is present). */
