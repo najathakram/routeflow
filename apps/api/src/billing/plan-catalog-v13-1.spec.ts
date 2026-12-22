@@ -29,7 +29,7 @@ const byKey = <T extends { planKey: string }>(defs: T[], key: string) =>
 const EVERY_PLAN_FLAGS: Record<string, string[]> = {
   "Orders and invoices": [],
   "Estimates, recurring invoices": ["flag.estimates", "flag.recurring_invoices"],
-  "Credit notes and returns": ["flag.credit_notes", "flag.returns"],
+  "Credit memos and returns": ["flag.credit_notes", "flag.returns"],
   Suppliers: ["flag.suppliers"],
   "Email notices to your customers": [],
   "Bookkeeping reports": ["flag.reports"],
