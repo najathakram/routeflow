@@ -98,6 +98,7 @@ import { MailboxCard } from "./_components/MailboxCard";
 import { StripeConnectCard } from "./_components/StripeConnectCard";
 import { SidebarEditor } from "./_components/SidebarEditor";
 import { InvoiceLayoutCard } from "./_components/InvoiceLayoutCard";
+import { ProductTotalsCard } from "./_components/ProductTotalsCard";
 import { InvoiceNumberingCard } from "./_components/InvoiceNumberingCard";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 import { ListDefaultPageSizeCard } from "./_components/ListDefaultPageSizeCard";
@@ -2914,6 +2915,7 @@ function InvoicingTab() {
         onToggle={updateSettings.mutate}
         disabled={isLoading || updateSettings.isPending}
       />
+      <ProductTotalsCard />
       <InvoiceNumberingCard />
       <InvoicingPolicyCards isAdmin={canSetStartMode} />
       <Card title="Invoice defaults">
