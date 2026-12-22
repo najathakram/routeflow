@@ -94,4 +94,4 @@ export function parseOrderEditBelowCredit(err: unknown): BelowCredit | null {
   return { href, copy: `${name} can't ${low}: ${what} already covers it. ${exit}` };
 }
 const ORDER_BELOW_CREDIT_UNCITED_COPY =
-  "A credit memo on this invoice isn't tied to a line, so its amounts can't be lowered. Fix or void the credit memo first.";
+  "A credit memo on this invoice isn't tied to a line, so its amounts can't be lowered. Void the credit memo first, then give it again on the right line.";

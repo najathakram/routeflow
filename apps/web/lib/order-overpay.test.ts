@@ -135,7 +135,7 @@ describe("REG-B1595 C4: parseOrderEditBelowCredit (fixed copy and the link, neve
   });
   it("an uncited credit memo says its amounts can't be lowered, names the way on; other codes are null", () => {
     expect(parseOrderEditBelowCredit(below({ uncited: true }))!.copy).toBe(
-      "A credit memo on this invoice isn't tied to a line, so its amounts can't be lowered. Fix or void the credit memo first.",
+      "A credit memo on this invoice isn't tied to a line, so its amounts can't be lowered. Void the credit memo first, then give it again on the right line.",
     );
     expect(parseOrderEditBelowCredit(e409())).toBeNull();
     expect(codedToastCopy(below())).not.toContain("server text");

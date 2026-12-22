@@ -779,6 +779,39 @@ describeDb("Update from order (B1659 PR-C1)", () => {
     ).toBe("CITED");
   });
 
+  it("REG-W2635: beside a memo tied to no line, an update that lowers the invoice is refused and nothing is written", async () => {
+    const s = await seed("untied", [[10, 5, true, true]], { fee: false });
+    await prisma.invoice.update({
+      where: { id: s.invoiceId },
+      data: { shippingFee: 5, total: 55 },
+    });
+    await prisma.creditNote.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        invoiceId: s.invoiceId,
+        creditNoteNumber: `CN-W2635-${RUN}-${seq}`,
+        amount: 5,
+        status: "ISSUED",
+      },
+    });
+    const before = await snapshot(s);
+    // Red: no refusal, newInvoiceTotal 50.00 (the order's fee was removed).
+    const p = await preview(s);
+    expect(p).toMatchObject({ refusal: { reason: "CITED" }, newInvoiceTotal: null });
+    const err = await applyAll(s, {}, { expectedNewTotal: 50, expectedOrderTotal: 50 }).catch(
+      (e: any) => e.getResponse(),
+    );
+    expect(err).toMatchObject({ code: "UPDATE_FROM_ORDER_NOT_ALLOWED", reason: "CITED" });
+    expect(await snapshot(s)).toEqual(before);
+    // a higher order fee raises the invoice: it applies
+    await prisma.order.update({ where: { id: s.orderId }, data: { shippingFee: 8, total: 58 } });
+    await applyAll(s, {});
+    expect(n((await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoiceId } })).total)).toBe(
+      58,
+    );
+  });
+
   it("C1-11: a DELIVERED order with evidence for 6 of 10 bills 6", async () => {
     const s = await seed("basis6", [[10, 5, true, false]], { status: "DELIVERED", fee: false });
     await prisma.deliveryMutation.create({

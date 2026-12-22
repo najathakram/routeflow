@@ -12,7 +12,7 @@ export const UFO_REASON_COPY: Record<UpdateFromOrderRefusal, string> = {
   BATCH: "This invoice covers a delivery batch, so it can't be updated from one order.",
   GROUP: "This invoice is one of a group, so it can't be updated from one order.",
   CITED:
-    "A credit memo or return names a line on this invoice, so it can't be updated from the order.",
+    "This update would lower an invoice that already has a credit memo or a return. Void the credit memo first, or leave the invoice as it is.",
   WRITTEN_OFF:
     "Another invoice for this order was written off, so this one can't be updated from it.",
   UNLINKED_ELSEWHERE:

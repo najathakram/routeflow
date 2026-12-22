@@ -13,6 +13,7 @@ import { sameAxis } from "../invoices/kept-invoice-lines";
 import { creditByLineOf, creditRefusalOf, cutsOf } from "../invoices/invoice-edit-policy";
 import { assertEditReachesInvoices, isOutOfStepRefusal } from "../invoices/invoice-order-match";
 import type { UpdateFromOrderService } from "../invoices/update-from-order";
+import { notAllowed } from "../invoices/update-from-order-refusal";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
@@ -276,6 +277,7 @@ export async function judgeEditTail(
   }; // W-1900: "Update from order" keeps the refusal
   if (iu.block.dryRun !== true) {
     await judgeTail(deps, tx, orderId, rest);
+    if (done.blocked) throw notAllowed(done.blocked);
     edit.markRestated?.(); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
     return true;
   }
@@ -287,6 +289,7 @@ export async function judgeEditTail(
       if (!code) throw e;
       wouldRefuse = code as UpdateFromOrderDryRunResult["wouldRefuse"];
     });
+  if (done.blocked) wouldRefuse ??= API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED;
   throw new EditDryRun({ dryRun: true, invoicePreview: done.preview, wouldRefuse });
 }
 
@@ -353,6 +356,8 @@ export type EditTailInput = {
   markRestated?: () => void;
   /** B1593 (R4): an invoice-led sale correction (PATCH /invoices/:id), restated in this tx delivered or not. */
   sale?: boolean;
+  /** W-2635: the invoice-first switch is on, so `restateInvoices` rewrites every live invoice. */
+  invoiceLed?: boolean;
   /** W-1900: the attempt's collector (see `OverpayJudgeScope.excessToCredit`); used only by a staff correction or sale edit. */
   excessToCredit?: ExcessMoves;
 };
@@ -401,6 +406,7 @@ async function judgeTail(
     projected,
     held: edit.preEdit ?? edit.heldItems,
     feesBefore: edit.feesBefore,
+    restates: edit.invoiceLed,
     postDelivery: edit.postDeliveryEdit,
     locked: resync || staffEdit, // the overpay judge already holds the billing lock
     // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)
@@ -449,6 +455,7 @@ export async function assertNoCutBelowCredit(
     locked: boolean;
     staffEdit: boolean;
     feesBefore?: ReadonlyMap<string, unknown>; // only when this save already rewrote an invoice
+    restates?: boolean; // W-2635: every invoice is restated after this check
   },
 ): Promise<void> {
   if (!at.locked) await withOrderBillingLock(tx, tenantId, orderId);
@@ -482,16 +489,22 @@ export async function assertNoCutBelowCredit(
     invoices.flatMap((i) => i.items ?? []),
     at.held.filter((l) => l.status !== "CANCELLED") as Array<{ id: string; qty?: unknown }>,
   );
+  // W-2635: a fee split over the order's invoices is compared as their sum, not invoice by invoice
+  const billedFees = roundMoney(invoices.reduce((n, i) => n + Number(i.shippingFee ?? 0), 0));
   for (const inv of invoices) {
     const items = inv.items ?? [];
     const plan = at.projected.find((p) => p.invoiceId === inv.id)?.lines;
+    const feeFalls = !!at.restates && orderFee < billedFees;
     const rewritten =
-      inv.status === InvoiceStatus.DRAFT || (!at.postDelivery && inv.depositPercent != null);
+      inv.status === InvoiceStatus.DRAFT ||
+      (!at.postDelivery && inv.depositPercent != null) ||
+      feeFalls;
     if (!plan && !rewritten) continue; // nothing rewrites it, so nothing of it can drop
     const fee = roundMoney(Number(inv.shippingFee ?? 0));
-    const keepsFee = partly && !plan && (at.postDelivery || invoices.length > 1);
+    const keepsFee = partly && !plan && !feeFalls && (at.postDelivery || invoices.length > 1);
     const lowersTotal =
-      fee < roundMoney(Number(at.feesBefore?.get(inv.id) ?? fee)) || (!keepsFee && orderFee < fee);
+      fee < roundMoney(Number(at.feesBefore?.get(inv.id) ?? fee)) ||
+      (!keepsFee && orderFee < billedFees);
     const changes: Parameters<typeof cutsOf>[1] = {};
     // per line: the free units a promotion moved onto it, and the price the line is written at
     const freed: Record<string, { units: number; price: number }> = {};

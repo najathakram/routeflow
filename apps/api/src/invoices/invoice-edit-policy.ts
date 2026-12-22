@@ -177,8 +177,7 @@ export function invoiceEditDecision(
 ): InvoiceEditDecision {
   if (i.status === InvoiceStatus.DRAFT) {
     // B1536: a draft save's `lineChanges` are its cuts only (`cutsOf`); the detail read (none) is EDIT as before
-    if (Object.keys(change?.lineChanges ?? {}).length && creditRefusalOf(i, change, true))
-      return refuse("CREDIT", i);
+    if (creditRefusalOf(i, change, true)) return refuse("CREDIT", i);
     return { action: i.orderId && i.pendingMirror ? "EDIT_ORDER" : "EDIT", blocked: null };
   }
   if (i.status === InvoiceStatus.VOID) return refuse("VOID", i);
@@ -238,7 +237,8 @@ const PAID_STATUSES: readonly string[] = [InvoiceStatus.PARTIAL, InvoiceStatus.P
  * (`cutsOf`). A cited line refuses when its product or unit changes; on a STAFF edit it may not go down at all
  * (W-2579: the same units would come off twice); on a driver's or buyer's when its new quantity is below credited plus
  * returned, or its new subtotal below the money credited. A memo citing no line refuses any save that lowers
- * something (W-2601). Other lines, raises and notes pass. B1595: says which line, and why.
+ * something (W-2601). A lower total (`lowersTotal` with `newTotal`) may not fall below the money credited on the invoice's
+ * lines (W-2635). Other lines, raises and notes pass. B1595: says which line, and why.
  */
 /** A credited quantity is Decimal(10,3); this is the credit headroom's own quantity allowance (line-credit-headroom.ts EPS). */
 const QTY_EPS = 0.001;
@@ -250,10 +250,15 @@ export function creditRefusalOf(
 ):
   | { lineId: string; by: "product" | "unit" | "qty" | "money" | "lowered" }
   | { uncited: true }
+  | { belowCredited: true }
   | null {
   const changes = change?.lineChanges ?? {};
   if (i.uncitedCredit && (change?.lowersTotal || Object.keys(changes).length))
     return { uncited: true };
+  // W-2635: a discount or fee cut lowers no line, yet may not leave the total below what was already credited
+  const credited = Object.values(i.creditByLine ?? {}).reduce((n, c) => n + c.amount, 0);
+  if (change?.lowersTotal && roundMoney(change.newTotal ?? credited) < roundMoney(credited))
+    return { belowCredited: true };
   for (const [lineId, credited] of Object.entries(i.creditByLine ?? {})) {
     const next = changes[lineId];
     if (!next) continue;
