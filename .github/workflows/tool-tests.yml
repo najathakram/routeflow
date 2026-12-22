@@ -19,6 +19,7 @@ on:
       - "scripts/fleet/**"
       - "scripts/beta/**"
       - "scripts/lib/test-tenants.cjs"
+      - "scripts/lib/local-sa-env.mjs"
       - "scripts/ci/**"
       - "scripts/brief/**"
       - ".claude/skills/model-routing/**"
