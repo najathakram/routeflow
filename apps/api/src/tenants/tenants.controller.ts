@@ -48,6 +48,7 @@ import {
   INVOICE_CHANGE_CUSTOMER_KEY,
   SALE_ACTIVE_CUSTOMERS_ONLY_KEY,
 } from "../billing/client-switch-mode";
+import { isInvoiceLed } from "../invoices/invoice-led";
 
 import { PermissionBase } from "../auth/permissions/permission.decorators";
 @ApiTags("tenants")
@@ -146,6 +147,8 @@ export class TenantsController {
           user.tenantId,
           SALE_ACTIVE_CUSTOMERS_ONLY_KEY,
         ),
+        // W-2590: present only for an invoice-led business; the dashboard reads it to show the lowered-invoices line.
+        ...((await isInvoiceLed(this.featureConfig, user.tenantId)) && { invoice_led: "on" }),
       },
       capabilities: { fulfilment: capabilityFromInputs(fulfilment) },
       catalogVersionId: resolved.catalogVersionId,

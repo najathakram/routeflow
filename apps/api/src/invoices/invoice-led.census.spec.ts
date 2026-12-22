@@ -21,6 +21,7 @@ const CALLERS = [
   "invoices/correction/void-sale.ts", // IF-1S.5: void sale is an invoice-led sale action (isSaleEdit), no stock write of its own
   "invoices/invoice-edit-policy.ts", // B1593 (P2): the detail read asks `isSaleEdit`, the translator's own test (no stock)
   "recurring-invoices/recurring-sale.ts", // IF-1S.R PR 1: the template list and detail ask the switch before they carry a sale shape (read-only, no stock)
+  "tenants/tenants.controller.ts", // W-2590: me/features says a business is invoice-led (read-only, no stock)
 ];
 const NO_STOCK_WRITER = (rel: string) =>
   rel.startsWith("inventory/") || rel.startsWith("returns/") || rel === "orders/order-stock.ts";

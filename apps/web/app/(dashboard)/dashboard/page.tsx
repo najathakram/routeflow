@@ -31,6 +31,7 @@ import { useFirstRun } from "@/lib/api/first-run";
 import { PwaInstallPrompt } from "@/components/PwaInstallPrompt";
 import { BRAND_MARK_SRC } from "@/components/brand";
 import { GettingStartedBanner } from "./GettingStartedBanner";
+import { LoweredAfterPaymentLine } from "./LoweredAfterPaymentLine";
 import { useTenantOnboarding } from "@/lib/api/onboarding";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import type { DashboardGateCtx, DashboardWidgetCtx } from "./_widgets/ctx";
@@ -265,6 +266,9 @@ export default function DashboardPage() {
           </Link>
         </div>
       )}
+
+      {/* ── Invoices lowered after payment today (W-2590) ── */}
+      <LoweredAfterPaymentLine />
 
       {/* ── Mode switcher (dual-role users only) ── */}
       {canActAsDriver && (

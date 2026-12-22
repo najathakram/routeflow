@@ -10,6 +10,7 @@
 import "reflect-metadata";
 import { UserRole } from "@prisma/client";
 import { TenantsController } from "./tenants.controller";
+import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../invoices/invoice-led";
 import { ROLES_KEY } from "../auth/decorators/roles.decorator";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 
@@ -341,5 +342,34 @@ describe("TenantsController.testGoogleOAuthConfig: no sign-in URL is advertised 
     const out = await controller.testGoogleOAuthConfig({}, user);
     expect(out).toMatchObject({ success: false });
     expect(out).not.toHaveProperty("authUrl");
+  });
+});
+
+// W-2590: the dashboard's lowered-invoices line reads this; a business that is not invoice-led gets no key at all.
+describe("TenantsController.getMyFeatures: invoice_led", () => {
+  const modesFor = async (led: string) => {
+    const authority = {
+      resolveAll: jest.fn().mockResolvedValue({ byKey: new Map() }),
+      servedFlags: jest.fn().mockResolvedValue([]),
+    } as any;
+    const controller = new TenantsController(
+      {} as any,
+      {} as any,
+      { getActiveAddons: jest.fn().mockResolvedValue([]) } as any,
+      { allActive: jest.fn().mockResolvedValue(new Map()) } as any,
+      authority,
+      { effectiveForClient: jest.fn().mockResolvedValue({}) } as any,
+      {
+        getEffectiveMode: jest.fn(async (_t: string, key: string) =>
+          key === INVOICE_EDIT_MOVES_STOCK_KEY ? led : "unset",
+        ),
+      } as any,
+    );
+    return (await controller.getMyFeatures({ tenantId: "t1" } as unknown as JwtPayload)).modes;
+  };
+
+  it("carries invoice_led only while the business is invoice-led", async () => {
+    expect((await modesFor("on")).invoice_led).toBe("on");
+    expect(await modesFor("off")).not.toHaveProperty("invoice_led");
   });
 });

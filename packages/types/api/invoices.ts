@@ -365,3 +365,19 @@ export interface InvoiceAddressSnapshot {
   state: string;
   zip: string;
 }
+
+/** W-2590: `GET /invoices/lowered-after-payment`, the admin's line for today. */
+export interface LoweredAfterPayment {
+  count: number;
+  total: number;
+  invoices: Array<{
+    invoiceId: string;
+    invoiceNumber: string;
+    totalBefore: number;
+    totalAfter: number;
+    lowered: number;
+    /** Paid back to the customer out of the credit these cuts made. */
+    paidBack: number;
+    by: string[];
+  }>;
+}
