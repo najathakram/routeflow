@@ -590,6 +590,22 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
     expect(r.fees).toHaveLength(1);
   });
 
+  // A void and un-void loses the row's link. MANUAL = it came from an order line, so it is never kept as a charge.
+  it.each([
+    ["draft", {}, 130],
+    ["sent deposit invoice", { invoices: [{ status: "SENT", deposit: true }] }, 90],
+  ])("an unlisted line that lost its link, %s: billed once", async (_l, opts, total) => {
+    const s = await world({ ...opts, lines: [{}, { name: "Acme Setup", qty: 1, price: 30 }] });
+    await prisma.invoiceItem.update({
+      where: { id: s.itemIds[1] },
+      data: { orderItemId: null, priceType: "MANUAL" },
+    });
+    await deliver(s, 6, 1);
+    const r = await read(s);
+    expect(r.named("Acme Setup")).toHaveLength(1);
+    expect(r.total).toBe(total);
+  });
+
   it.each([
     ["alone", false, 85],
     ["beside the charge", true, 100],
