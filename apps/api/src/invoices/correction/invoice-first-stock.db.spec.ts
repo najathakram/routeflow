@@ -655,6 +655,137 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     await expectParity(s);
   }, 90_000);
 
+  // --- W-2581: one answer per line, an earlier "kept" stands, and the preview says why a save is held ------------------
+
+  const answerFor = (line: { id: string }, answer: "KEPT" | "CAME_BACK") => ({
+    orderItemId: line.id,
+    answer,
+  });
+  const stockRows = async (s: Seeded) =>
+    (await newRows(s)).map((r) => ({ productId: r.productId, pieces: Number(r.quantity) }));
+
+  it("W-2581: A came back and B was kept, in one preview: one dry run, and the save gives the same figures", async () => {
+    const s = await seed({ withB: true });
+    const run = jest.spyOn(h.orders, "updateOrderItems");
+    const dto = {
+      items: await linesOf(s, { [s.pA.id]: { qty: 8 }, [s.pB.id]: { qty: 3 } }),
+      shippedLines: [answerFor(s.lineA, "CAME_BACK"), answerFor(s.lineB, "KEPT")],
+    };
+    const out = await previewOf(s, dto);
+    expect(run).toHaveBeenCalledTimes(1); // wrong value: 2 (one answer for every line, both ways)
+    const said = { route: "in_place", totalAfter: 52, stock: [{ productId: s.pA.id, pieces: 2 }] };
+    expect(out).toMatchObject({ route: "in_place", totalAfter: 52 });
+    expect(out.saleEdit?.byAnswer).toMatchObject({ KEPT: said, CAME_BACK: said }); // wrong value: [] and both products
+    expect(await newRows(s)).toEqual([]);
+    await patch(s, { ...dto, expectedUpdatedAt: await tokenOf(s.invoice.id) });
+    expect(await stockRows(s)).toEqual(said.stock);
+    expect(Number((await invoiceOf(s.invoice.id)).total)).toBe(52);
+    await expectParity(s);
+  }, 90_000);
+
+  it("W-2581: a preview with one of two lines answered names the save's own 409", async () => {
+    const s = await seed({ withB: true });
+    const dto = {
+      items: await linesOf(s, { [s.pA.id]: { qty: 8 }, [s.pB.id]: { qty: 3 } }),
+      shippedLines: [answerFor(s.lineA, "CAME_BACK")],
+    };
+    const out = await previewOf(s, dto);
+    expect(out.saleEdit?.byAnswer.KEPT.wouldRefuse).toBe("LINE_ALREADY_DELIVERED");
+    await expect(
+      patch(s, { ...dto, expectedUpdatedAt: await tokenOf(s.invoice.id) }),
+    ).rejects.toEqual(coded(409, "LINE_ALREADY_DELIVERED"));
+    expect(await newRows(s)).toEqual([]);
+  }, 90_000);
+
+  it("W-2581: a line answered twice is a 400 on the save and the preview, nothing written", async () => {
+    const s = await seed();
+    const dto = {
+      items: await linesOf(s, { [s.pA.id]: { qty: 8 } }),
+      shippedLines: [answerFor(s.lineA, "KEPT"), answerFor(s.lineA, "CAME_BACK")],
+    };
+    await expect(previewOf(s, dto)).rejects.toMatchObject({ status: 400 });
+    await expect(
+      patch(s, { ...dto, expectedUpdatedAt: await tokenOf(s.invoice.id) }),
+    ).rejects.toMatchObject({ status: 400 }); // wrong value: 200, the last answer wins
+    await expectUntouched(s);
+  }, 90_000);
+
+  it.each([
+    ["taken off", "REMOVE"],
+    ["swapped for another product", "SWAP"],
+  ])(
+    "W-2581: 10 sold, cut to 8 kept, then %s, came back: 8 return, the 2 the customer kept stay out",
+    async (_what, how) => {
+      const s = await seed({ withB: true });
+      await patch(s, {
+        items: await linesOf(s, { [s.pA.id]: { qty: 8 } }),
+        shippedLines: [answerFor(s.lineA, "KEPT")],
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      });
+      const items = await linesOf(s, how === "REMOVE" ? { [s.pA.id]: "REMOVE" } : {});
+      const dto = {
+        items: items.map((it) =>
+          it.productId === s.pA.id
+            ? { ...it, productId: s.pC.id, description: undefined, qty: 1 }
+            : it,
+        ),
+        shippedLines: [answerFor(s.lineA, "CAME_BACK")],
+      };
+      const out = await previewOf(s, dto);
+      expect(out.saleEdit?.byAnswer.CAME_BACK.stock).toContainEqual({
+        productId: s.pA.id,
+        pieces: 8, // wrong value: 10
+      });
+      await patch(s, { ...dto, expectedUpdatedAt: await tokenOf(s.invoice.id) });
+      expect((await stockRows(s)).filter((r) => r.productId === s.pA.id)).toEqual([
+        { productId: s.pA.id, pieces: 8 },
+      ]);
+      expect(await onHand(s.pA.id)).toBe(98); // wrong value: 100
+      const a = await lineOf(s.lineA.id);
+      expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 0, d: 2 });
+      expect(await invoiceQtyOf(s, s.pA.id)).toBe(0);
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  it("W-2581: the preview says why a cut of a paid sale is held (two payments of 20.00, cut to 5.00), as the save does", async () => {
+    const s = await seed({ paid: 20 });
+    await h.prisma.invoicePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: s.invoice.id,
+        amount: "20.00",
+        method: "CASH",
+        status: "PAID",
+      } as any,
+    });
+    const items = await linesOf(s, { [s.pA.id]: { qty: 1 } });
+    const held = { wouldRefuse: "ORDER_EDIT_WOULD_OVERPAY", heldBy: "WHOLE_PAYMENT" };
+    const out = await previewOf(s, { items });
+    expect(out.saleEdit?.byAnswer).toMatchObject({ KEPT: held, CAME_BACK: held }); // wrong value: heldBy undefined
+    await expect(
+      patch(s, {
+        items,
+        shippedLines: [answerFor(s.lineA, "CAME_BACK")],
+        expectedUpdatedAt: await tokenOf(s.invoice.id),
+      }),
+    ).rejects.toEqual(coded(409, held.wouldRefuse, { heldBy: held.heldBy }));
+    await expectUntouched(s);
+  }, 90_000);
+
+  it("W-2581: the preview gives the edit policy's reason (paid invoices can't be corrected here), as the save does", async () => {
+    const s = await seed({ paid: 20, correctIssued: false });
+    const items = await linesOf(s, { [s.pA.id]: { qty: 12 } });
+    const out = await previewOf(s, { items });
+    const said = { wouldRefuse: "INVOICE_EDIT_REFUSED", reason: "PAID" };
+    expect(out.saleEdit?.byAnswer.KEPT).toMatchObject(said); // wrong value: reason undefined
+    await expect(
+      patch(s, { items, expectedUpdatedAt: await tokenOf(s.invoice.id) }),
+    ).rejects.toEqual(refused("PAID"));
+    await expectUntouched(s);
+  }, 90_000);
+
   it("guard: a shipped line cut with no answer is PR 2's 409 LINE_ALREADY_DELIVERED, 0 rows (an old client never restocks)", async () => {
     const s = await seed();
     await expect(

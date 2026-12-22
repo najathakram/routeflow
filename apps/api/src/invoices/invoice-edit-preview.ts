@@ -310,7 +310,8 @@ export async function previewInvoiceEdit(
 
 /**
  * The order-linked answer of an invoice-led sale edit: each answer's dry-run figures or the refusal the save would
- * answer (`in_place` only when that answer passes). The top-level figures are the KEPT answer's (the preselected one).
+ * answer (`in_place` only when that answer passes). The top-level figures are the KEPT answer's (the
+ * preselected one), or the lines' own answers when the request sends them (W-2581).
  */
 function saleEditPreview(
   base: Pick<
@@ -344,6 +345,8 @@ function saleEditPreview(
     return {
       route: f ? "in_place" : "through_order",
       wouldRefuse: r.wouldRefuse,
+      ...(r.heldBy ? { heldBy: r.heldBy } : {}),
+      ...(r.reason ? { reason: r.reason } : {}),
       retryable: r.retryable,
       statusAfter: f ? f.status : null,
       totalAfter: f ? f.total : null,

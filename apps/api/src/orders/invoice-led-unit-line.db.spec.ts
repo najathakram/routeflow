@@ -523,6 +523,29 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     expect(bill.invoiceTotal).toBe(20);
   }, 90_000);
 
+  it("the Case line taken off, kept: no stock row, 3 Cases stay delivered, only the other line is billed", async () => {
+    const s = await seed({ plain: true });
+    const start = await onHand(s);
+    await save(s, await bodyOf(s, null, { answer: "KEPT" }));
+    expect(await rowsOf(s)).toEqual([]);
+    expect(await onHand(s)).toBe(start);
+    const bill = await billOf(s);
+    expect(bill.invoiceLines).toEqual([]);
+    expect(bill.invoiceTotal).toBe(20);
+  }, 90_000);
+
+  it("W-2581: 3 Cases cut to 2 kept, then taken off, came back: 48 pieces return, the kept Case stays out", async () => {
+    const s = await seed({ plain: true });
+    const start = await onHand(s);
+    await save(s, await bodyOf(s, { qty: 2 }, { answer: "KEPT" }));
+    await save(s, await bodyOf(s, null, { answer: "CAME_BACK" }));
+    expect(await rowsOf(s)).toEqual([{ type: "SALE", q: 48 }]); // wrong value: 72
+    expect(await onHand(s)).toBe(start + 48);
+    const bill = await billOf(s);
+    expect(bill.invoiceLines).toEqual([]);
+    expect(bill.invoiceTotal).toBe(20);
+  }, 90_000);
+
   it.each([
     ["another unit", { unitLabel: "Pack", qty: 2 }],
     ["pieces beside the unit", { qty: 2, pieces: 5 }],

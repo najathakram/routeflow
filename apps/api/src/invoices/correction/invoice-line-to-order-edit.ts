@@ -6,7 +6,7 @@ import {
   Optional,
 } from "@nestjs/common"; // discount-source: exempt (maps an already-loaded invoice line to an order edit; reads no mode)
 import { roundMoney } from "@routeflow/pricing";
-import type { ShippedCut } from "@routeflow/types";
+import type { ExcessHold, ShippedCut } from "@routeflow/types";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
 import { mayEditIssuedInvoice } from "../issued-edit-permission";
@@ -75,7 +75,13 @@ type StoredRow = {
   description?: string | null;
   notes?: string | null;
 };
-type SaleLine = { id: string; productId?: string | null; qty?: unknown; deliveredQty?: unknown };
+type SaleLine = {
+  id: string;
+  productId?: string | null;
+  qty?: unknown;
+  deliveredQty?: unknown;
+  unitLabel?: string | null;
+};
 type EditItem = NonNullable<UpdateInvoiceDto["items"]>[number];
 type Entry = Partial<UpdateOrderItemsDto["items"][number]> & Record<string, unknown>;
 
@@ -133,13 +139,29 @@ export const isShippedLine = (line: Pick<SaleLine, "deliveredQty">) => {
   return needsShippedAnswer(d, d, 0);
 };
 
-/** A removed sale line. Shipped: KEPT keeps it live at 0 (no stock row), CAME_BACK zeroes its delivered figure; no answer, no mark (409). */
+/** W-2581: the save's and the preview's one reading of the lines' own answers. */
+function shippedAnswersOf(dto: UpdateInvoiceDto): Map<string, ShippedLineAnswer> {
+  const sent = dto.shippedLines ?? [];
+  const answers = new Map(sent.map((a) => [a.orderItemId, a.answer]));
+  if (answers.size < sent.length) throw lineRefused("A shipped line is answered more than once.");
+  return answers;
+}
+
+/**
+ * A removed sale line. Shipped: KEPT keeps it live at 0 (no stock row), CAME_BACK zeroes its delivered figure; no answer, no
+ * mark (409). W-2581: pieces an earlier edit kept (delivered above the billed quantity) stay with the customer, so CAME_BACK
+ * is then a cut to 0 that returns only what was still billed.
+ */
 function removed(line: SaleLine, answers: ReadonlyMap<string, ShippedLineAnswer>): Entry {
   const entry: Entry = { id: line.id, action: "CANCEL" };
   if (isShippedLine(line)) {
     const answer = answers.get(line.id);
     if (answer === "KEPT") entry.billOnly = true;
-    else if (answer === "CAME_BACK") entry.deliveredTo = 0;
+    else if (answer === "CAME_BACK") {
+      if (num(line.deliveredQty) > num(line.qty) + EPS)
+        return { id: line.id, qty: 0, unitLabel: line.unitLabel, correctDelivered: true };
+      entry.deliveredTo = 0;
+    }
   }
   return entry;
 }
@@ -320,7 +342,7 @@ async function readSaleEdit(
 
   const lines: SaleLine[] = await db.orderItem.findMany({
     where: { orderId },
-    select: { id: true, productId: true, qty: true, deliveredQty: true },
+    select: { id: true, productId: true, qty: true, deliveredQty: true, unitLabel: true },
   });
   return { header, lineEdit: { orderId, live, lines, stored } };
 }
@@ -361,8 +383,7 @@ export async function translateInvoiceEdit(
     return deps.invoices.findOne(inv.id, actor); // nothing changed: nothing written, the invoice as it is
   }
   const { orderId, live, lines, stored } = lineEdit;
-  const answers = new Map((dto.shippedLines ?? []).map((a) => [a.orderItemId, a.answer]));
-  const items = toOrderEdit(stored, lines, dto.items!, answers);
+  const items = toOrderEdit(stored, lines, dto.items!, shippedAnswersOf(dto));
   if (items.length === 0) return null; // only what the order can't carry changed (a fee line, a line's note): today's answer
   await editOrderOfSale(deps, orderId, items, actor, {
     invoiceId: inv.id,
@@ -410,6 +431,9 @@ export function shippedCutsOf(
 export interface SaleAnswerRun {
   figures: SaleEditDryRunFigures | null;
   wouldRefuse: string | null;
+  /** W-2581: the refusal's own details, when the save's body carries them. */
+  heldBy?: ExcessHold;
+  reason?: string;
   retryable: boolean;
 }
 export interface SalePreview {
@@ -431,19 +455,28 @@ async function dryRunOf(edit: () => Promise<unknown>): Promise<SaleAnswerRun> {
   } catch (e) {
     if (e instanceof SaleEditDryRun)
       return { figures: e.figures, wouldRefuse: null, retryable: false };
-    const code = e instanceof HttpException ? (e.getResponse() as { code?: string })?.code : null;
+    type RefusalBody = { code?: string; heldBy?: ExcessHold; reason?: string };
+    const body = e instanceof HttpException ? (e.getResponse() as RefusalBody) : null;
+    const code = body?.code;
     if (!code) throw e;
     if (TRANSIENT_CODES.has(code) || (e as HttpException).getStatus() === 503)
       return { figures: null, wouldRefuse: null, retryable: true };
-    return { figures: null, wouldRefuse: code, retryable: false };
+    const { heldBy, reason } = body;
+    return {
+      figures: null,
+      wouldRefuse: code,
+      ...(heldBy ? { heldBy } : {}),
+      ...(reason ? { reason } : {}),
+      retryable: false,
+    };
   }
   throw new Error("sale edit preview was not rolled back"); // never reached: every dry run is stopped
 }
 
 /**
  * IF-1S.4 PR 4a: the read-only "What changes" answer of an invoice-led sale edit. It runs the order edit the save would
- * run, once per answer to a shipped cut (once when nothing shipped is cut), each as a dry run the engine rolls back after
- * restating the invoice (`SaleRevisionInput.dryRun`), so the figures are the order engine's own, never a second planner.
+ * run, once with the lines' own answers when the request sends them (W-2581), else once per answer to a shipped cut (once
+ * when nothing shipped is cut), each as a dry run the engine rolls back after restating the invoice (`SaleRevisionInput.dryRun`), so the figures are the order engine's own, never a second planner.
  * A refusal the save would answer (HttpException with a code) is `wouldRefuse`, not an error. `null`: not a sale edit
  * (switch off, a draft): the caller's answer stands. W-2580: with every line as stored it is the details' own dry run.
  */
@@ -467,8 +500,7 @@ export async function previewSaleEdit(
   }
   const { orderId, live, lines, stored } = lineEdit;
   const shippedCuts = shippedCutsOf(stored, lines, dto.items!);
-  const run = async (answer: ShippedLineAnswer) => {
-    const answers = new Map(shippedCuts.map((c) => [c.orderItemId, answer]));
+  const run = async (answers: ReadonlyMap<string, ShippedLineAnswer>) => {
     const items = toOrderEdit(stored, lines, dto.items!, answers);
     if (items.length === 0) return null;
     return dryRunOf(() =>
@@ -482,9 +514,13 @@ export async function previewSaleEdit(
       }),
     );
   };
-  const kept = await run("KEPT");
+  const all = (answer: ShippedLineAnswer) =>
+    run(new Map(shippedCuts.map((c) => [c.orderItemId, answer])));
+  const sent = shippedAnswersOf(dto);
+  const kept = await (sent.size > 0 ? run(sent) : all("KEPT"));
   if (!kept) return null; // only what the order can't carry changed: the save's own answer
-  const came = shippedCuts.length > 0 ? ((await run("CAME_BACK")) ?? kept) : kept;
+  const both = shippedCuts.length > 0 && sent.size === 0;
+  const came = both ? ((await all("CAME_BACK")) ?? kept) : kept;
   return { shippedCuts, byAnswer: { KEPT: kept, CAME_BACK: came } };
 }
 
