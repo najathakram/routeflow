@@ -15,6 +15,7 @@ jest.mock("../notifications/notifications.service", () => ({
 
 import { randomUUID } from "crypto";
 import { IdempotencyService } from "../common/idempotency.service";
+import { lockReturnCustomer } from "../returns/return-customer-lock";
 import { describeDb } from "../common/testing/db-spec";
 import { assertVoidSaleAcceptable, InvoiceSaleVoider } from "./correction/void-sale";
 import { buildInvoiceLedHarness } from "./correction/testing/invoice-led-db-harness";
@@ -74,6 +75,9 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
       status?: "SENT" | "DRAFT" | "VOID" | "PAID";
       /** Paid in full from the customer's own balance. */
       paidBy?: "CREDIT_NOTE" | "ADVANCE";
+      cash?: number;
+      /** A credit memo made with products on this sale (an INLINE return whose note names no invoice). */
+      memo?: boolean;
     } = {},
   ) {
     const { prisma } = h;
@@ -178,6 +182,28 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
         data: { tenantId, invoiceId: invoice.id, amount: 50, method: o.paidBy, ...source },
       });
     }
+    if (o.cash)
+      await prisma.invoicePayment.create({
+        data: { tenantId, invoiceId: invoice.id, amount: o.cash, method: "CASH" },
+      });
+    if (o.memo) {
+      const own = { customerId: customer.id, tenantId };
+      const note = await prisma.creditNote.create({
+        data: { ...own, amount: 20, creditNoteNumber: `CM-W2620-${RUN}-${seq}` },
+      });
+      const items = [{ tenantId, productId: product.id, qty: 2, sourceOrderId: orderId! }];
+      await prisma.return.create({
+        data: {
+          ...own,
+          orderId: orderId!,
+          reason: "DAMAGED",
+          status: "PROCESSED",
+          kind: "INLINE",
+          creditNoteId: note.id,
+          items: { create: items },
+        } as any,
+      });
+    }
     const admins = { sub: admin, role: "TENANT_ADMIN", tenantId } as never;
     const inTenant = <T>(fn: () => Promise<T>) => h.tenantCtx.run(tenantId, fn);
     /** The invoice's status, the shelf, and every row a void writes. */
@@ -199,7 +225,7 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
       inTenant,
       advanceId: () => advanceId,
       /** The other door, with an answer for the one shipped line. */
-      voidSale: (answer: "KEPT" | "CAME_BACK") =>
+      voidSale: (answer: "KEPT" | "CAME_BACK", extra: object = {}) =>
         inTenant(() =>
           new InvoiceSaleVoider(
             h.prisma,
@@ -210,7 +236,7 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
             new IdempotencyService(),
           ).voidSale(
             invoice.id,
-            { reason: "wrong sale", shippedLines: [{ orderItemId: lineId!, answer }] },
+            { reason: "wrong sale", shippedLines: [{ orderItemId: lineId!, answer }], ...extra },
             admins,
           ),
         ),
@@ -283,6 +309,57 @@ describeDb("W-2620: plain void of a delivered sale, real Postgres", () => {
     });
     expect(await s.state()).toEqual(untouched);
   });
+
+  // A payment is answered first, in its own words; the take-back Void sale is the way on and takes it back.
+  it("a part-paid delivered sale: plain void refused, nothing written; Void sale takes the money back", async () => {
+    const s = await seed({ cash: 20 });
+    expect(await answer(s.voidIt())).toMatchObject({
+      status: 400,
+      message: expect.stringContaining("Reverse or refund those payments first"),
+    });
+    expect(await s.state()).toMatchObject({ status: "SENT", shelf: 90 });
+    const { updatedAt } = (await h.prisma.invoice.findUnique({ where: { id: s.invoiceId } }))!;
+    const takeBack = { takeBack: true, expectedUpdatedAt: updatedAt.toISOString() };
+    expect(await answer(s.voidSale("CAME_BACK", takeBack))).toBeNull();
+    expect(await s.state()).toMatchObject({ status: "VOID", shelf: 100 });
+    const credit = await h.prisma.advancePayment.findFirst({ where: { tenantId: s.tenantId } });
+    expect(Number(credit!.balance)).toBe(20);
+  });
+
+  it("unpaid, with a products credit memo: refused; Void sale then says to Undo the memo", async () => {
+    const s = await seed({ memo: true });
+    expect(await answer(s.voidIt())).toMatchObject({ code: "INVOICE_VOID_DELIVERED_SALE" });
+    expect(await answer(s.voidSale("CAME_BACK"))).toMatchObject({
+      code: "INVOICE_VOID_SALE_TAKE_BACK_REFUSED",
+      message: expect.stringContaining("choose Undo"),
+    });
+    expect(await s.state()).toMatchObject({ status: "SENT", shelf: 90 });
+  });
+
+  // A credit memo capture holds the customer's returns lock while it prices the sale: Void sale waits for it.
+  it("Void sale waits for a return being captured for this customer", async () => {
+    const s = await seed();
+    let release!: () => void;
+    let held!: () => void;
+    const holding = new Promise<void>((r) => (held = r));
+    const capture = h.prisma.$transaction(
+      async (tx: any) => {
+        await lockReturnCustomer(tx, { customerId: s.customerId, tenantId: s.tenantId });
+        held();
+        await new Promise<void>((r) => (release = r));
+      },
+      { timeout: 20_000 },
+    );
+    await holding;
+    let done = false;
+    const voiding = answer(s.voidSale("KEPT")).finally(() => (done = true));
+    await new Promise((r) => setTimeout(r, 1500));
+    const early = done;
+    release();
+    await capture;
+    expect(await voiding).toBeNull();
+    expect(early).toBe(false);
+  }, 30_000);
 
   it.each([
     ["KEPT", 90],

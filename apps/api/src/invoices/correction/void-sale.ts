@@ -38,6 +38,7 @@ import { assertInvoiceCurrent } from "../invoice-current";
 import type { InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
 import { isShippedLine } from "./invoice-line-to-order-edit";
+import { lockReturnCustomersOf } from "../../returns/return-customer-lock";
 import { liveInvoicesOfSale, saleHasSiblings, type SaleInvoiceLink } from "./sale-invoice-links";
 import { assertNoReturnCreditMemoInTx, takeBackPaymentsInTx } from "./take-back-payments";
 import {
@@ -264,6 +265,8 @@ export async function voidSale(
         // The cancel's own first statements, run up front: lock Order > Invoices, then refuse a payment or cash refund
         // BEFORE the came-back / kept writes below (the cancel runs them again, idempotently, under the same locks).
         // W-2588: the take-back locks the same rows without the payments refusal; the cancel re-runs it after the move.
+        // First the returns lock a credit memo capture takes, so none is priced on this sale while it is being voided.
+        await lockReturnCustomersOf(tx, [orderId]);
         if (dto.takeBack) await lockOrderAndInvoicesInTx(tx, orderId);
         else await lockOrderForCancel(tx, orderId);
         await assertNoCashRefundOnOrder(tx, orderId);

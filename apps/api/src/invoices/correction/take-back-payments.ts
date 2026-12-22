@@ -41,7 +41,7 @@ export async function assertNoReturnCreditMemoInTx(tx: any, orderId: string): Pr
     })
   )
     throw refuse(
-      "This sale already has a credit memo for returned items. Cancel that credit memo first, then void the sale.",
+      "This sale already has a credit memo for returned items. Open that credit memo and choose Undo, then void the sale.",
     );
 }
 

@@ -853,7 +853,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
   }, 90_000);
 
   const INLINE_MEMO =
-    "This sale already has a credit memo for returned items. Cancel that credit memo first, then void the sale.";
+    "This sale already has a credit memo for returned items. Open that credit memo and choose Undo, then void the sale.";
   /** A credit memo made with products: an INLINE return whose note carries no invoice (as `mintStandaloneInTx` stores it). */
   const inlineMemo = async (
     s: Seeded,
@@ -986,7 +986,7 @@ describeDb("IF-1S.5 PR 5a: void sale, real Postgres", () => {
     const out = await refusal(
       h.tenantCtx.run(s.tenantId, () => h.orders.deleteOrder(s.order.id, s.principal)),
     );
-    expect(out).toEqual({ status: 409, code: "INVOICE_HAS_UNSPENT_CREDIT" });
+    expect(out).toEqual({ status: 409, code: "ORDER_HAS_PAYMENT_CREDIT" });
     expect(await payRows(s)).toEqual([{ ...pay, amount: 0, status: "PAID" }]); // the row the credit names, still confirmed
     expect(await credits(s)).toEqual([{ amount: 100, balance: 100, from: pay.id }]);
   }, 90_000);
