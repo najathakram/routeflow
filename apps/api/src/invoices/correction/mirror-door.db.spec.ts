@@ -436,6 +436,8 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     swapB?: number;
     dropFee?: boolean;
     fee?: Record<string, unknown>;
+    /** W-2653: a line with no product, $10. */
+    charge?: boolean;
   };
   const CUT_AND_ADD: Change = { a: { qty: 8 }, addC: 2 };
 
@@ -477,6 +479,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
         ...(change.addD
           ? [{ productId: s.pD.id, description: "D", qty: change.addD, unitPrice: 6 }]
           : []),
+        ...(change.charge ? [{ description: "Delivery", qty: 1, unitPrice: 10 }] : []),
       ],
       expectedUpdatedAt: inv.updatedAt.toISOString(),
       expectedOrderRevisionNumber: await latestEditRevisionNumber(h.prisma as any, s.order.id),
@@ -779,6 +782,26 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       code: "ORDER_EDIT_BELOW_CREDIT",
     });
     expect((await book(s)).invoices[0].total).toBe(60);
+  }, 90_000);
+
+  it("W-2628: a draft holding a payment of 100.00, cut to 60.00: 409, nothing written", async () => {
+    const s = await seed({ led: true });
+    await byInvoice(s, { a: { qty: 16 } }); // 80.00 + 20.00
+    await h.prisma.invoicePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: s.invoice.id,
+        amount: "100.00",
+        method: "CASH",
+        status: "PAID",
+      },
+    });
+    const before = await book(s);
+    expect(await outcome(byInvoice(s, { a: { qty: 8 } }))).toMatchObject({
+      status: 409,
+      code: "ORDER_EDIT_WOULD_OVERPAY",
+    });
+    expect(await book(s)).toEqual(before);
   }, 90_000);
 
   it("notes and due date ride with the line change", async () => {
@@ -1152,6 +1175,82 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     },
     60_000,
   );
+
+  // --- W-2653: a charge (a line with no product) added on the draft ------------------------------------------------
+
+  it("W-2653 a charge on a plain draft: billed, on the order, nothing delivered, no stock row", async () => {
+    const s = await seed();
+    const stock = (await book(s)).stock;
+    await byInvoice(s, { charge: true });
+    const after = await book(s);
+    expect(after.invoices[0].total).toBe(80);
+    expect(after.order.total).toBe(80);
+    expect(after.stock).toEqual(stock);
+    const line: any = await h.prisma.orderItem.findFirstOrThrow({
+      where: { orderId: s.order.id, productId: null },
+    });
+    expect([Number(line.qty), Number(line.deliveredQty)]).toEqual([1, 0]);
+  }, 60_000);
+
+  it("W-2653 a charge beside a hand-added fee: refused, or the rebuild would drop the fee row", async () => {
+    const s = await seed({ fee: true });
+    const dto = await bodyOf(s, { charge: true });
+    const before = await everything(s);
+    expect(await outcome(save(s, dto))).toMatchObject({
+      code: "INVOICE_SALE_LINE_REFUSED",
+      message:
+        "“Delivery fee” was added by hand, so a charge can't be added to this draft. Bill the charge on a new invoice.",
+    });
+    expect(await everything(s)).toEqual(before);
+  }, 60_000);
+
+  it("W-2653 a charge on one draft of a split: refused while another draft holds a hand-added fee", async () => {
+    const s = await seed({ split: true, fee: "sibling" });
+    const before = await everything(s);
+    const dto = await bodyOf(s, { charge: true });
+    const [, sibling] = (await book(s)).invoices;
+    expect(await outcome(save(s, dto))).toMatchObject({
+      code: "INVOICE_SALE_LINE_REFUSED",
+      message: expect.stringContaining(`“Delivery fee” on invoice INV-W2592-`),
+    });
+    expect(sibling.items.map((i: any) => i.text)).toContain("Delivery fee");
+    expect(await everything(s)).toEqual(before);
+  }, 60_000);
+
+  it("W-2653 a charge on a draft whose products all have a category", async () => {
+    const s = await seed();
+    const prisma: any = h.prisma;
+    const category = await prisma.trackedCategory.create({
+      data: {
+        tenantId: s.tenantId,
+        name: `all-${s.tenantId}`,
+        invoiceTreatment: "SEPARATE_INVOICE",
+      },
+    });
+    const where = { where: { tenantId: s.tenantId }, data: { trackedCategoryId: category.id } };
+    for (const model of ["product", "orderItem", "invoiceItem"])
+      // eslint-disable-next-line no-await-in-loop
+      await prisma[model].updateMany(where);
+    const dto = await bodyOf(s, { charge: true });
+    const before = await everything(s);
+    expect(await outcome(save(s, dto))).toMatchObject({
+      code: "INVOICE_SALE_LINE_REFUSED",
+      message: "A charge can't go on this draft. Add it after the goods are delivered.",
+    });
+    expect(await everything(s)).toEqual(before);
+  }, 60_000);
+
+  it("W-2653 an operator without the price right: a hand-made charge is refused", async () => {
+    const s = await seed();
+    await h.prisma.user.update({
+      where: { id: s.users.OPERATOR },
+      data: { deniedPermissionGroups: ["PRICING"] as any },
+    });
+    const dto = await bodyOf(s, { charge: true });
+    const before = await everything(s);
+    expect(await outcome(save(s, dto, s.principal("OPERATOR")))).toMatchObject({ status: 403 });
+    expect(await everything(s)).toEqual(before);
+  }, 60_000);
 
   // --- refusals the page puts into words, and what it reads ---------------------------------------------------------
 
@@ -1722,38 +1821,49 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     expect(saved.invoiceOutOfStep).toEqual(notice(s));
   }, 90_000);
 
-  it("W-2667 an approved change request leaves hand-split drafts: that door has no credit floor", async () => {
-    const s = await seed({ partials: true, credited: 5 });
-    const prisma: any = h.prisma;
-    const own = { tenantId: s.tenantId };
-    const route = await prisma.route.create({ data: { ...own, name: `r-${s.tenantId}` } });
-    const routeStop = await prisma.routeStop.create({
-      data: { ...own, routeId: route.id, stopNumber: 1, customerId: s.order.customerId },
-    });
-    const run = await prisma.routeRun.create({
-      data: { ...own, routeId: route.id, scheduledDate: new Date(), status: "IN_PROGRESS" },
-    });
-    const stop = await prisma.routeRunStop.create({
-      data: { ...own, routeRunId: run.id, routeStopId: routeStop.id, stopNumber: 1 },
-    });
-    await prisma.order.update({
-      where: { id: s.order.id },
-      data: { routeRunId: run.id, routeRunStopId: stop.id },
-    });
-    const cr = await prisma.changeRequest.create({
-      data: {
-        ...own,
-        orderId: s.order.id,
-        orderItemId: s.items[0].id,
-        type: "CHANGE_QTY",
-        payload: { newQty: 2 },
-      },
-    });
-    await h.tenantCtx.run(s.tenantId, () =>
-      h.orders.approveChangeRequestAtStop(cr.id, s.principal()),
-    );
-    expect(await totals(s)).toEqual([50, 20]);
-  }, 90_000);
+  it.each([
+    ["no memo: approved, the drafts stay", 0],
+    ["a memo on the line: refused by W-2610's floor, nothing written", 5],
+  ])(
+    "W-2667 an approved change request on hand-split drafts, %s",
+    async (_name, credited) => {
+      const s = await seed({ partials: true, credited });
+      const prisma: any = h.prisma;
+      const own = { tenantId: s.tenantId };
+      const route = await prisma.route.create({ data: { ...own, name: `r-${s.tenantId}` } });
+      const routeStop = await prisma.routeStop.create({
+        data: { ...own, routeId: route.id, stopNumber: 1, customerId: s.order.customerId },
+      });
+      const run = await prisma.routeRun.create({
+        data: { ...own, routeId: route.id, scheduledDate: new Date(), status: "IN_PROGRESS" },
+      });
+      const stop = await prisma.routeRunStop.create({
+        data: { ...own, routeRunId: run.id, routeStopId: routeStop.id, stopNumber: 1 },
+      });
+      await prisma.order.update({
+        where: { id: s.order.id },
+        data: { routeRunId: run.id, routeRunStopId: stop.id },
+      });
+      const cr = await prisma.changeRequest.create({
+        data: {
+          ...own,
+          orderId: s.order.id,
+          orderItemId: s.items[0].id,
+          type: "CHANGE_QTY",
+          payload: { newQty: 2 },
+        },
+      });
+      const got = await h.tenantCtx
+        .run(s.tenantId, () => h.orders.approveChangeRequestAtStop(cr.id, s.principal()))
+        .then(
+          () => "approved",
+          (e: any) => e.response?.code,
+        );
+      expect(got).toBe(credited ? "ORDER_EDIT_BELOW_CREDIT" : "approved");
+      expect(await totals(s)).toEqual([50, 20]);
+    },
+    90_000,
+  );
 
   it("W-2667 Update from order: the preview names the refusal the save gives", async () => {
     (h.orders as any).fromOrder = new UpdateFromOrderService(h.prisma, h.invoicesService);

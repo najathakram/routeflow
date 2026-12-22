@@ -158,6 +158,11 @@ const INVENTORY: Record<string, Row> = {
     kind: "FIELD_ONLY",
     why: "deliveredQty raised on lines with no delivery evidence; never factor or price",
   },
+  // W-2653: a charge added to a delivered sale counts as delivered.
+  "orders/delivered-stamp.ts::stampAddedCharges": {
+    kind: "FIELD_ONLY",
+    why: "deliveredQty = qty on the product-less lines a sale edit just added; never factor or price",
+  },
   // Row 587 (SA-833): PD -> DELIVERED completes office-evidenced lines to their qty.
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": {
     kind: "FIELD_ONLY",
@@ -551,6 +556,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
   "orders/order-delete-invoices.ts::teardownOrderInvoicesInTx": ["..."],
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": ["deliveredQty"],
   "orders/delivered-stamp.ts::stampDeliveredInFull": ["deliveredQty"],
+  "orders/delivered-stamp.ts::stampAddedCharges": ["deliveredQty"],
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": ["deliveredQty"],
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": ["promoFreeUnits", "subtotal"],
   "orders/line-position.ts::densifyOrderLines": ["position"],
@@ -1230,8 +1236,15 @@ const REVISIONS: Record<string, RevisionRow> = {
     "order cancel: line status; deliveredQty / kept columns only on the void-sale path (cameBackLines / keptLines)",
     "moves lines TO cancelled with the order; a cancelled order takes no edit, and reopenOrder (BUMPS) is the only way back",
   ),
+  "orders/order-cancel-tx.ts::clearChargeDelivered": statusOnly(
+    "void sale: a charge line's deliveredQty only",
+    "runs inside cancelOrderInTx on an order moving to cancelled; reopenOrder (BUMPS) is the only way back",
+  ),
   "orders/delivered-stamp.ts::stampDeliveredInFull": statusOnly(
     "delivery evidence (deliveredQty), not the sale",
+  ),
+  "orders/delivered-stamp.ts::stampAddedCharges": statusOnly(
+    "delivery evidence on the added charge lines; updateOrderItems' own EDIT revision covers the new lines",
   ),
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": statusOnly(
     "delivery evidence (deliveredQty), not the sale",

@@ -14,6 +14,7 @@ import { hasReauthHandler, requestReauth } from "./session-expiry";
 import { parsePlanGate, type PlanGateBody } from "./plan-gate";
 import { getImpersonation, expireImpersonation, isImpersonationExpiring } from "./impersonation";
 import { MARKETING_PAGE_PATHS } from "./marketing-routes";
+import { serverDidNotJudge } from "./refresh-no-answer";
 
 const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000/api/v1";
 
@@ -234,6 +235,11 @@ apiClient.interceptors.response.use(
         original.headers.Authorization = `Bearer ${raced}`;
         processQueue(null, raced);
         return apiClient(original);
+      }
+
+      if (serverDidNotJudge(refreshError)) {
+        processQueue(refreshError, null);
+        return Promise.reject(refreshError);
       }
 
       // Refresh failed. Before bouncing to /login (which discards drafts),

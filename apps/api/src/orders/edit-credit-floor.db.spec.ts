@@ -49,9 +49,6 @@ import { SellingRestrictionsService } from "../selling-restrictions/selling-rest
 import { EstimatesService } from "../estimates/estimates.service";
 import { NumberingService } from "../import/numbering.service";
 import { ReturnsService } from "../returns/returns.service";
-import { InlineReturnsService } from "../returns/inline-returns.service";
-import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
-import { IdempotencyService } from "../common/idempotency.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
@@ -59,6 +56,7 @@ import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { applyStockMovements } from "../inventory/stock-movements";
 import { assertNoCutBelowCredit } from "./edit-overpay-judge";
 import { OrdersService } from "./orders.service";
+import { captureProductsReturn } from "./testing/capture-products-return";
 import { orderStockReference } from "./order-stock";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
 
@@ -718,6 +716,128 @@ describeDb(
         );
       expect(answer).toBe(API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT);
     }, 120_000);
+
+    /** A confirmed order of 10 + 10, its DRAFT billing both, then "Update from order" to 2 + 20: the total rises. */
+    async function updateFromOrder(dryRun: boolean) {
+      const s = await seed({
+        order: "CONFIRMED",
+        invoice: "DRAFT",
+        credit: "uncited",
+        cn: { qty: 9, amount: 90 },
+      });
+      const door = orders as any;
+      door.fromOrder = new UpdateFromOrderService(door.prisma, door.invoicesService);
+      invoiceSwitch = "on";
+      const use = [s.lineA.id, s.lineB.id].map((id) => [`order:${id}`, "USE_ORDER"]);
+      // a real save confirms what the preview showed
+      const expected = {
+        expectedUpdatedAt: (await invoiceRow(s.invoice.id)).updatedAt.toISOString(),
+        expectedNewTotal: 220,
+        expectedOrderTotal: 220,
+      };
+      const answer = await tenantCtx
+        .run(s.tenantId, () =>
+          orders.updateOrderItems(
+            s.order.id,
+            {
+              replaceAll: false,
+              items: [
+                { id: s.lineA.id, qty: 2 },
+                { id: s.lineB.id, qty: 20 },
+              ],
+              invoiceUpdate: {
+                invoiceId: s.invoice.id,
+                choices: Object.fromEntries(use),
+                ...(dryRun ? { dryRun } : expected),
+              },
+            },
+            s.principal,
+          ),
+        )
+        .then(
+          () => "saved",
+          (e: any) => e.result?.wouldRefuse ?? e.response?.code ?? e.message,
+        );
+      return { answer, total: Number((await invoiceRow(s.invoice.id)).total) };
+    }
+
+    it("REG-W2628 update from order, invoice-led: a SENT sibling the save rewrites meets the floor", async () => {
+      const s = await seed({ bInvoiced: 0, cn: { qty: 4, amount: 90 } }); // INV-1: A 100.00, sent
+      await prisma.orderItem.update({ where: { id: s.lineB.id }, data: { invoicedQty: 8 } });
+      const draft = await prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customerId,
+          orderId: s.order.id,
+          invoiceNumber: `INV-B1595-${RUN}-${tenantSeq}-R1`,
+          status: "DRAFT",
+          subtotal: 80,
+          total: 80,
+          items: {
+            create: [
+              {
+                tenantId: s.tenantId,
+                productId: s.lineB.productId,
+                description: s.lineB.name,
+                qty: 8,
+                unitPrice: 10,
+                subtotal: 80,
+              },
+            ],
+          } as any,
+        },
+      });
+      const door = orders as any;
+      door.fromOrder = new UpdateFromOrderService(door.prisma, door.invoicesService);
+      invoiceSwitch = "on";
+      const save = (extra: object) =>
+        tenantCtx.run(s.tenantId, () =>
+          orders.updateOrderItems(
+            s.order.id,
+            {
+              replaceAll: false,
+              items: [{ id: s.lineA.id, qty: 10, unitPrice: 3 }],
+              invoiceUpdate: {
+                invoiceId: draft.id,
+                choices: {
+                  [`order:${s.lineA.id}`]: "USE_ORDER",
+                  [`order:${s.lineB.id}`]: "KEEP_INVOICE",
+                },
+                ...extra,
+              },
+            },
+            s.principal,
+          ),
+        );
+      const dry: any = await save({ dryRun: true }).catch((e) => e);
+      const preview = dry.result?.invoicePreview;
+      const answer = await save({
+        expectedUpdatedAt: draft.updatedAt.toISOString(),
+        expectedNewTotal: preview?.newInvoiceTotal,
+        expectedOrderTotal: preview?.orderTotalAfter,
+      }).then(
+        () => "saved",
+        (e: any) => e.response?.code ?? e.message,
+      );
+      // Red: "saved", INV-1 at 30.00 beside the 90.00 memo.
+      expect({ answer, inv1: Number((await invoiceRow(s.invoice.id)).total) }).toEqual({
+        answer: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
+        inv1: 100,
+      });
+    }, 120_000);
+
+    // The builder refuses a lowered TOTAL of the draft it rewrites; here the total rises, so only the floor can
+    // refuse the line cut under a memo tied to no line.
+    it.each([true, false])(
+      "REG-W2628 update from order, invoice-led, dryRun %s: a line cut beside an untied memo is refused though the total rises",
+      async (dryRun) => {
+        expect(await updateFromOrder(dryRun)).toEqual({
+          answer: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
+          total: 200,
+        });
+      },
+      120_000,
+    );
 
     it("REG-B1595 return: a return citing the line, with no credit note, refuses the cut and names no credit note", async () => {
       const s = await seed({ credit: "return" });
@@ -1527,42 +1647,7 @@ describeDb(
       productId: string,
       pieces: number,
     ) {
-      const numbering = new NumberingService(prisma);
-      const ledger = new RegulatedLedgerService(prisma);
-      const creditNotes = Object.assign(Object.create(CreditNotesService.prototype), {
-        prisma,
-        gateway: { emitCreditNoteCreated: jest.fn() },
-        ledger,
-        commissionEngine: { syncInvoiceCommissionSafe: jest.fn(), syncOrderInvoices: jest.fn() },
-        numbering,
-        logger: new Logger("w2611-credit-notes"),
-      });
-      const svc = Object.assign(Object.create(InlineReturnsService.prototype), {
-        prisma,
-        gateway: { emitCreditNoteCreated: jest.fn() },
-        ledger,
-        creditNotes,
-        numbering,
-        addonService: { hasAddon: async () => true },
-        quoteService: new InlineReturnsQuoteService(prisma, {
-          get: async () => null,
-          getAll: async () => ({}),
-        } as any),
-        idempotency: new IdempotencyService(),
-      }) as InlineReturnsService;
-      await tenantCtx.run(s.tenantId, () =>
-        svc.capture(
-          {
-            customerId: s.customerId,
-            orderId,
-            items: [{ productId, boxes: 0, pieces }],
-            returnKey: randomUUID(),
-            reason: "DAMAGED",
-            resolution: "STORE_CREDIT",
-          } as any,
-          s.principal,
-        ),
-      );
+      await captureProductsReturn(prisma, tenantCtx, s, orderId, productId, pieces);
       const item = await prisma.returnItem.findFirstOrThrow({
         where: { tenantId: s.tenantId },
         include: { return: true },
@@ -1988,6 +2073,14 @@ describeDb(
       },
       120_000,
     );
+
+    it("W-2667 switch on, full list on a deposit draft beside a line memo adds a product", async () => {
+      const s = await seed({ order: "CONFIRMED", invoice: "DRAFT", deposit: 50 });
+      invoiceSwitch = "on";
+      const c = { id: await newProduct(s), qty: 5 };
+      expect(await fullSave(s, listOf(s, c))).toBe("resolved");
+      expect(await total(s)).toBe(250);
+    }, 120_000);
 
     it("REG-W2611 draft: a products memo holds its line, a boxed line returned in part included", async () => {
       const t = await tenant();

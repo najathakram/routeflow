@@ -396,12 +396,18 @@ async function judgeTail(
   const billedBefore = !edit.postDeliveryEdit && isFullyBilled(edit.heldItems);
   if (billedBefore) edit.markFullyBilled?.();
   // B1593 (R4): the judge projects what the edit restates; a sale restates its invoice even when nothing was delivered
+  const sale = edit.sale === true || (edit.invoiceLed === true && staffEdit && !edit.preEdit); // W-2628: so does an invoice-led office edit
   // W-1726 a1: a CORRECT edit restates in its own tx whatever its pre-edit lines read, so it is judged with resync scope
   const resync =
     (edit.postDeliveryEdit && !skip) ||
-    edit.sale === true ||
+    sale ||
     edit.hasCorrectEntry === true ||
     (billedBefore && (await partDraftsFollow(tx, orderId))); // W-2667: the floors see the drafts' rebuild
+  // W-2667: a resync asks the floor for no plan, so relink here, before both judges, as the restate will.
+  if (resync && edit.invoiceLed && !edit.postDeliveryEdit) {
+    await withOrderBillingLock(tx, deps.tenantId, orderId);
+    await relinkExactPairs(tx, orderId);
+  }
   const projected = await assertEditCannotOverpay(deps, tx, orderId, {
     resync, // the in-place re-sync will restate the invoices
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the
@@ -415,9 +421,7 @@ async function judgeTail(
       : {}),
     overpayMessage: edit.hasCorrectEntry === true ? CORRECT_OVERPAY_MESSAGE : undefined,
     // W-1900: only a staff edit that restates in its own tx, by a signed-in user (the recorder needs one)
-    ...(staffEdit &&
-    edit.excessToCredit?.user.sub &&
-    (edit.hasCorrectEntry === true || edit.sale === true)
+    ...(staffEdit && edit.excessToCredit?.user.sub && (edit.hasCorrectEntry === true || sale)
       ? { excessToCredit: edit.excessToCredit }
       : {}),
   });

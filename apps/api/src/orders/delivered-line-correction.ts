@@ -40,6 +40,7 @@ import {
   type DeliveredLockEntry,
   type DeliveredLockLine,
 } from "./delivered-line-lock";
+import { stampAddedCharges } from "./delivered-stamp";
 import { lockReturnCustomersOf } from "../returns/return-customer-lock";
 import { backToPending, restateMirrorInTx } from "../invoices/correction/mirror-door";
 import { saleHasSiblings } from "../invoices/correction/sale-invoice-links";
@@ -322,7 +323,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       await assertFigures(held, i.order.status, modes);
       assertWith(held, i.order.status, modes);
       // W-2574: asked here, before the edit burns the inline return's credit-note number (reserved ahead of the edit tx).
-      if (!i.sale && !isStampedAnswerOnly(i.dto)) await ledRead();
+      if ((!i.sale || i.sale.mirror) && !isStampedAnswerOnly(i.dto)) await ledRead(); // a mirror too
       return modes;
     },
     restatedInTx: () => restated || restatedByEdit,
@@ -459,8 +460,8 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       restated = true;
       restatedRows = rebuilt;
       // W-1900 / W-2591: money follows the new totals, in this tx (before `ended` reads the collector). W-2592: not on a
-      // mirror, a draft that isn't a sent sale yet: the judge collected no move for it, and its credit is settled after the
-      // commit, as on the order page.
+      // mirror, a draft that isn't a sent sale yet: its picked credit is settled after the commit, as on the order page, and a
+      // cash move the judge collected (invoice-led, W-2628) stays pending, so `ended` refuses the save.
       if (!mirror)
         await settleRestatedMoneyInTx(tx, {
           deps: i.deps,
@@ -537,7 +538,9 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         excessToCredit: excess,
         routedByHeldLines: routedByHeldLines(status, carrier, held),
         hasCorrectEntry,
-        sale: !!i.sale && !i.sale.mirror, // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not; W-2592: a mirror is judged as the order door's edit
+        // B1593 (R4): a sale correction restates its invoice in this tx, delivered or not; W-2592: a mirror is judged as the
+        // order door's edit; W-2672: not a saved draft's, which nothing else projects (money received must still count)
+        sale: !!i.sale && (!i.sale.mirror || status === "DRAFT"),
         invoiceLed: ledOn, // W-2635: the invoice is the sale, so this edit restates it whatever the credit check planned
         markRestated: () => {
           restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
@@ -550,6 +553,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     },
     async applyCorrections(tx, modes, held) {
       if (i.sale || i.correction) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
+      if (i.sale && !i.sale.mirror) await stampAddedCharges(tx, i.order.id, held);
       const corrected = await applyLineCorrections(tx, i, modes, held);
       if (untouchedOld.length === 0) return corrected;
       // at the figure they already book: the settle moves nothing and the stamp leaves the line without a count (W-2598)
