@@ -4,6 +4,8 @@ import type { InvoiceItem } from "@/lib/api/invoices";
 /** W-2705: the lines an edit changes, in words. An amount is given (stored, or the form's), never worked out here. */
 export type LineChange = { key: string; title: string; detail: string };
 type Line = Pick<InvoiceItem, "description" | "qty" | "unitPrice" | "boxes" | "pieces"> & {
+  discount?: number;
+  taxRate?: number;
   id?: string;
   key?: string;
 };
@@ -19,8 +21,14 @@ export function lineWords(l: Line, amount: unknown) {
     unitLabel: null,
   });
   const [qty, price] = said.replace(/[$,]/g, "").split(" × ");
-  const words = [l.description, qty, price, Number(amount).toFixed(2)];
-  return { id: l.id, key: l.key ?? l.id!, words };
+  const words = [
+    l.description.trim(),
+    qty,
+    price,
+    amount == null ? "-" : Number(amount).toFixed(2),
+  ];
+  const money = [l.qty, l.boxes, l.pieces, l.unitPrice, l.discount, l.taxRate].join();
+  return { id: l.id, key: l.key ?? l.id!, words, money };
 }
 type Words = ReturnType<typeof lineWords>;
 
@@ -39,11 +47,17 @@ function change(was?: Words, now?: Words): LineChange {
 export function lineChangesOf(stored: Words[], opened: Words[], typed: Words[]) {
   const find = (list: Words[], id?: string) => (id ? list.find((l) => l.id === id) : undefined);
   const same = (a: Words | undefined, b: Words) => a?.words.join() === b.words.join();
+  // While its money fields are as opened, the save keeps the stored row, amount included: only the name can differ.
+  const saved = (l: Words) => {
+    const was = find(stored, l.id);
+    const kept = was && find(opened, l.id)?.money === l.money;
+    return [was, kept ? { ...l, words: [l.words[0], ...was.words.slice(1)] } : l] as const;
+  };
   return [
-    // A line the form didn't change is never listed: the save keeps what it stored.
     ...typed
-      .filter((l) => !same(find(opened, l.id), l) && !same(find(stored, l.id), l))
-      .map((l) => change(find(stored, l.id), l)),
+      .map(saved)
+      .filter(([was, now]) => !same(was, now))
+      .map(([was, now]) => change(was, now)),
     ...stored.filter((l) => !find(typed, l.id)).map((l) => change(l)),
   ];
 }

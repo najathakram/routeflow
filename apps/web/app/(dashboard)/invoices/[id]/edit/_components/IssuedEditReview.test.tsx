@@ -815,6 +815,12 @@ describe("IssuedEditReview changed lines (W-2705)", () => {
       "Mints (removed)Qty 10 · Price 10.00 · Amount 100.00",
     ]);
   });
+  it("reads no stray space as a rename, and no missing amount as a number", () => {
+    const stored = [lineWords({ id: "a", description: "Gum", qty: 1, unitPrice: 10 }, undefined)];
+    const spaced = [lineWords({ id: "a", description: "Gum ", qty: 1, unitPrice: 10 }, 10)];
+    expect(lineChangesOf(stored, stored, spaced)).toEqual([]);
+    expect(lineChangesOf(stored, stored, [])[0].detail).toBe("Qty 1 · Price 10.00 · Amount -");
+  });
   it("lists none where the edit can't be saved", () => {
     open("credit_note");
     expect(screen.queryByRole("list", { name: "Lines that change" })).toBeNull();

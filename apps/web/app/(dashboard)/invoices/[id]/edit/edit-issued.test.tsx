@@ -161,6 +161,23 @@ describe("IF-2.13 editing an issued invoice", () => {
     expect(screen.queryByRole("list", { name: "Lines that change" })).toBeNull();
   });
 
+  it("W-2705: renaming a locked line keeps the stored amount", async () => {
+    await edit([lockedLine], () => retype(screen.getByDisplayValue("Cola"), "Cola 12oz"));
+    expect(rows()).toEqual([
+      "Cola → Cola 12ozQty 0 boxes + 6 pcs · Price 24.00 per box · Amount 12.00",
+    ]);
+  });
+
+  it("W-2705: a wrong pack size on a locked line changes nothing, so nothing is listed", async () => {
+    await edit([lockedLine], async () => {
+      const user = userEvent.setup();
+      await user.click(screen.getByPlaceholderText("Pcs / box"));
+      await user.paste("10");
+    });
+    expect(screen.getByTestId("issued-edit-review").textContent).not.toMatch(/14\.40/);
+    expect(screen.queryByRole("list", { name: "Lines that change" })).toBeNull();
+  });
+
   it("W-2705: an untouched locked line isn't listed beside a changed one", async () => {
     await edit([lockedLine, line("li-1", "Gum")], () =>
       retype(screen.getByLabelText("Unit price"), "8"),
