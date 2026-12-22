@@ -70,3 +70,17 @@ describe("bumpLineForScan: a split line with no loose pieces", () => {
     expect(bumpLineForScan({ ...box, qty: 2, unitLabel: "Case" }, false).qty).toBe(3);
   });
 });
+
+// W-2776: a line sold by the Piece (derivedBase) is stored as a split but counts pieces.
+describe("bumpLineForScan: a derived Piece line", () => {
+  const piece = { qty: 10, unitsPerBox: 10, unitLabel: null, boxSplit: true, derivedBase: "Piece" };
+
+  it("a tap adds one piece at a whole box of pieces (10 -> 11 -> 12)", () => {
+    const once = bumpLineForScan(piece, false);
+    expect(once.qty).toBe(11);
+    expect(bumpLineForScan(once, false).qty).toBe(12);
+  });
+  it("an explicit BOX scan still adds a box", () => {
+    expect(bumpLineForScan(piece, false, "BOX").qty).toBe(20);
+  });
+});
