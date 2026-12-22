@@ -433,7 +433,7 @@ describe("summarizeByFamily", () => {
     const kg = (qty: number) => single(qty, { product: { unit: "kg", unitsPerBox: null } });
     expect(rows([kg(1), kg(1.5)])).toEqual([["Acme Pod", "2.5 kg", null]]);
     const old = single(3, { product: { unit: "each", unitsPerBox: 10 } });
-    expect(rows([old, boxed(10, 1, 0)])).toEqual([["Acme Pod", "1 box · 3 pcs", null]]);
+    expect(rows([old, boxed(10, 1, 0)])).toEqual([]); // boxed now, no split: 3 boxes or 3 pcs?
   });
 
   it("groups by id, not name; unknown family or no family of two hides the block", () => {

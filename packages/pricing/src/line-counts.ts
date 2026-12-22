@@ -254,6 +254,10 @@ export function summarizeByFamily<L extends CountableLine>(
   const loose: L[] = [];
   for (const li of lines) {
     if (!summarizeLineCounts([li]).lines) continue; // a system line, or nothing to count
+    // Edit order stores an added box as qty 1 with no split: a missing total beats a wrong one.
+    const bare = li.boxes == null && li.pieces == null && !(li.unitLabel ?? "").trim();
+    const boxedNow = num(li.product?.unitsPerBox) > 1;
+    if (bare && boxedNow && wordOf(li.unit ?? li.product?.unit) === PIECE) return [];
     const fam = familyOf(li);
     if (fam === undefined) return [];
     if (fam === null) loose.push(li);
