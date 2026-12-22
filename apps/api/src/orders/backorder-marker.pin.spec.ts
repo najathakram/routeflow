@@ -26,6 +26,7 @@ const mentions = files
 describe("backorderedPieces stays informational", () => {
   it("is mentioned ONLY by the marker module, its DB half, the merge fold's carry and the slip's display tag", () => {
     expect(mentions).toEqual([
+      "bookkeeping/backorder-report.ts", // read-only report: lists lines with the marker, never writes it
       "orders/backorder-marker-writes.ts",
       "orders/backorder-marker.ts",
       "orders/merge-line-writes.ts",

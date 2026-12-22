@@ -191,6 +191,32 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     );
   }, 300_000);
 
+  // W-2476: the Backorder report's beta row. Create-only: one product, one order, one backordered boxed line.
+  it("W-2476: seeds E2E-FIX-BACKORDER once (one boxed backordered line), and a re-run adds nothing", async () => {
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const snapshot = async () => {
+      const where = { tenantId: tenant.id };
+      const [products, orders, lines] = await Promise.all([
+        prisma.product.count({ where: { ...where, sku: "E2E-FIX-BACKORDER" } }),
+        prisma.order.count({ where: { ...where, orderNumber: "E2E-FIX-ORD-BACKORDER" } }),
+        prisma.orderItem.findMany({
+          where: { ...where, order: { orderNumber: "E2E-FIX-ORD-BACKORDER" } },
+        }),
+      ]);
+      return { products, orders, lines };
+    };
+    runSeed(dbUrl);
+    const first = await snapshot();
+    expect([first.products, first.orders, first.lines.length]).toEqual([1, 1, 1]);
+    expect(first.lines[0]).toMatchObject({ boxes: 3, pieces: 5 });
+    expect(Number(first.lines[0].qty)).toBe(77);
+    expect(Number(first.lines[0].backorderedPieces)).toBe(12);
+    runSeed(dbUrl);
+    const second = await snapshot();
+    expect([second.products, second.orders, second.lines.length]).toEqual([1, 1, 1]);
+    expect(second.lines[0].id).toBe(first.lines[0].id);
+  }, 300_000);
+
   // W-2473: the reorder-point product for the Forecasting tab's Create PO, created once and left alone by a reseed.
   it("W-2473: seeds E2E-FIX-REORDER once, boxed x12 and under its reorder point, and a re-run adds or changes nothing", async () => {
     const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });

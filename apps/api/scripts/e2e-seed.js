@@ -1599,6 +1599,81 @@ async function ensureEstimateFixture(tenantId) {
   });
 }
 
+// W-2476: one backordered BOXED line, for the Backorder report's beta. Create-only (find, then create; a re-run and a
+// capture's edits are left alone). The product and the order carry their own E2E-FIX-BACKORDER names, so no other
+// fixture or spec counts them. 3 boxes + 5 pieces of a 24-piece case, 12 pieces sold past stock.
+const BACKORDER_FIXTURE = {
+  sku: "E2E-FIX-BACKORDER",
+  productName: "E2E Backorder Rice Carton",
+  orderNumber: "E2E-FIX-ORD-BACKORDER",
+  unitsPerBox: 24,
+  boxPriceCents: 2400,
+  boxes: 3,
+  pieces: 5,
+  backorderedPieces: 12,
+};
+
+async function ensureBackorderFixture(tenantId) {
+  const f = BACKORDER_FIXTURE;
+  const customer = await prisma.customer.findFirstOrThrow({
+    where: { tenantId, businessName: FIXTURE_CUSTOMERS[1].businessName, deletedAt: null },
+  });
+  const product =
+    (await prisma.product.findFirst({ where: { tenantId, sku: f.sku } })) ??
+    (await prisma.product.create({
+      data: {
+        tenantId,
+        sku: f.sku,
+        name: f.productName,
+        unit: "box",
+        pricePerUnit: cents(f.boxPriceCents),
+        unitsPerBox: f.unitsPerBox,
+        currentStock: 0,
+        isActive: true,
+      },
+    }));
+  if (await prisma.order.findFirst({ where: { tenantId, orderNumber: f.orderNumber } })) return;
+  const subtotal = roundMoney(
+    computeLineSubtotal({
+      unitPrice: f.boxPriceCents / 100,
+      qty: f.boxes * f.unitsPerBox + f.pieces,
+      boxes: f.boxes,
+      pieces: f.pieces,
+      unitsPerBox: f.unitsPerBox,
+    }),
+  ).toFixed(2);
+  await prisma.order.create({
+    data: {
+      tenantId,
+      customerId: customer.id,
+      orderNumber: f.orderNumber,
+      idempotencyKey: `e2e-fixture-${f.orderNumber}`,
+      skipAutoMerge: true,
+      source: "PHONE",
+      sourceRecorded: true,
+      status: "CONFIRMED",
+      subtotal,
+      total: subtotal,
+      lineItems: {
+        create: [
+          {
+            tenantId,
+            productId: product.id,
+            status: "PENDING",
+            authorChannel: "STAFF",
+            qty: f.boxes * f.unitsPerBox + f.pieces,
+            boxes: f.boxes,
+            pieces: f.pieces,
+            unitPrice: cents(f.boxPriceCents),
+            subtotal,
+            backorderedPieces: f.backorderedPieces,
+          },
+        ],
+      },
+    },
+  });
+}
+
 async function ensureEstimateFixtureIfLocal(tenantId) {
   if (!isLocalDbTarget(dbUrl)) {
     console.log(`  - W-2525 estimate fixture ${unitsFixturePlan(dbUrl)}`);
@@ -1606,6 +1681,15 @@ async function ensureEstimateFixtureIfLocal(tenantId) {
   }
   await ensureEstimateFixture(tenantId);
   console.log(`  ✓ W-2525 fixture: ${ESTIMATE_FIXTURE.number} (one DRAFT estimate, two lines)`);
+}
+
+async function ensureBackorderFixtureIfLocal(tenantId) {
+  if (!isLocalDbTarget(dbUrl)) {
+    console.log(`  - W-2476 backorder fixture ${unitsFixturePlan(dbUrl)}`);
+    return;
+  }
+  await ensureBackorderFixture(tenantId);
+  console.log(`  ✓ W-2476 fixture: ${BACKORDER_FIXTURE.orderNumber} (one backordered boxed line)`);
 }
 
 // W-1483 B2: two received purchase orders, each with ONE bill-backed ACTUAL freight charge that is NOT posted, so a BETA row can
@@ -2463,6 +2547,7 @@ async function main() {
     await ensureLandedCostAddonIfLocal(existing.id);
     await ensureBetaStateFixtures2IfLocal(existing.id);
     await ensureEstimateFixtureIfLocal(existing.id);
+    await ensureBackorderFixtureIfLocal(existing.id);
     await ensureCarrierTenantIfLocal();
 
     // ── Sweep stale parked drafts left by the web e2e suite ─────────────────────
@@ -2631,6 +2716,7 @@ async function main() {
   await ensureLandedCostAddonIfLocal(tenant.id);
   await ensureBetaStateFixtures2IfLocal(tenant.id);
   await ensureEstimateFixtureIfLocal(tenant.id);
+  await ensureBackorderFixtureIfLocal(tenant.id);
   await ensureCarrierTenantIfLocal();
 
   console.log("\n✅ E2E seed complete.\n");

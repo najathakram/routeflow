@@ -23,6 +23,8 @@ import {
 } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { readCustomerCreditHeld } from "./customer-credit-held";
+import { readBackorderReport } from "./backorder-report";
+import type { BackorderReportQueryDto } from "./dto/backorder-report-query.dto";
 import {
   CheckStatus,
   InvoiceStatus,
@@ -1829,6 +1831,17 @@ export class BookkeepingService implements OnModuleInit {
       data: Object.values(byItem).sort((a, b) => b.amount - a.amount),
       period: { from: fromDate, to: toDate },
     };
+  }
+
+  /** W-2476: the Backorder report (backorder-report.ts): order lines short at order time, through the tenant-scoped client. */
+  async getBackorderReport(q: BackorderReportQueryDto) {
+    const { period, fromDate, toDate } = await this.reportPeriod(q.from, q.to);
+    return readBackorderReport(this.prisma.forTenant(), {
+      ...q,
+      fromDate,
+      toDate,
+      instants: period.instants,
+    });
   }
 
   async getCustomerBalanceSummary() {
