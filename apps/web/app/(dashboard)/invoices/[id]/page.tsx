@@ -1496,7 +1496,7 @@ export default function InvoiceDetailPage() {
           setRemovingCreditPayment(null);
           toast({
             title: "Credit removed",
-            description: "The credit note's balance has been restored.",
+            description: "The credit memo's balance has been restored.",
             variant: "success",
           });
         },
@@ -2638,7 +2638,7 @@ export default function InvoiceDetailPage() {
         onClose={() => setRemovingCreditPayment(null)}
         onConfirm={handleRemoveCredit}
         title="Remove this credit?"
-        description={`This will un-apply ${fmt(Number(removingCreditPayment?.amount ?? 0))} from this invoice and restore it to the credit note's balance.`}
+        description={`This will un-apply ${fmt(Number(removingCreditPayment?.amount ?? 0))} from this invoice and restore it to the credit memo's balance.`}
         confirmLabel="Remove credit"
         loading={unapplyCreditNote.isPending}
       />

@@ -29,7 +29,7 @@ const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs")
 const RUN = randomUUID().slice(0, 8);
 
 describeDb(
-  "Row 259: deleteOrder unlinks the credit notes its invoice sourced (real Postgres)",
+  "Row 259: deleteOrder unlinks the credit memos its invoice sourced (real Postgres)",
   () => {
     let prisma: PrismaService;
     let tenantCtx: TenantContextService;

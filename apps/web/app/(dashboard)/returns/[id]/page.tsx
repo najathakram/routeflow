@@ -83,7 +83,7 @@ const STATUS_LABELS: Record<ReturnStatus, string> = {
 // ─── Reason label ─────────────────────────────────────────────────────────────
 
 const REFUND_METHOD_LABELS: Record<RefundMethod, string> = {
-  CREDIT_NOTE: "Store credit (credit note)",
+  CREDIT_NOTE: "Store credit (credit memo)",
   EXTERNAL_REFUND: "Refunded (cash / card / check)",
 };
 
@@ -184,10 +184,10 @@ function ResolveReturnModal({
             />
             <span>
               <span className="block text-sm font-medium text-navy">
-                Issue store credit (credit note)
+                Issue store credit (credit memo)
               </span>
               <span className="block text-xs text-navy/70">
-                Mints a {amountLabel} credit note for the customer, linked to this return.
+                Mints a {amountLabel} credit memo for the customer, linked to this return.
               </span>
             </span>
           </label>
@@ -848,7 +848,7 @@ export default function ReturnDetailPage() {
                 </div>
                 {ret.creditNoteId && (
                   <div className="flex justify-between border-t border-surface-border pt-2">
-                    <dt className="text-navy/70">Credit note</dt>
+                    <dt className="text-navy/70">Credit memo</dt>
                     <dd>
                       <Link
                         href={`/credit-notes/${ret.creditNoteId}`}

@@ -34,9 +34,9 @@ export function refundSuccessToast(
     description: [
       applied ??
         (minted
-          ? "A credit note was issued to the customer."
+          ? "A credit memo was issued to the customer."
           : method === "CREDIT_NOTE"
-            ? "No credit note was needed."
+            ? "No credit memo was needed."
             : "The return has been marked as refunded."),
       ...unbilled.map((u) => u.message),
     ].join(" "),
