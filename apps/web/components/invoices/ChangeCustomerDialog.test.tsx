@@ -111,6 +111,78 @@ describe("ChangeCustomerDialog", () => {
     expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeEnabled();
   });
 
+  const USE_VOID_SALE = "Use Void sale, then make a new invoice for the right customer.";
+
+  it("W-2588: where the page offers no plain void, a refusal says Use Void sale", async () => {
+    mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+      h.onError({
+        response: {
+          data: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason: "PAYMENT_RECORDED" },
+        },
+      }),
+    );
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        plainVoid={false}
+        onClose={jest.fn()}
+        invoice={invoice}
+        onNextStep={jest.fn()}
+      />,
+    );
+    await pickNew();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(USE_VOID_SALE);
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/void it/i);
+    expect(screen.queryByRole("button", { name: "Void this invoice" })).toBeNull();
+  });
+
+  it.each([
+    ["part paid", "PARTIAL", "CASH"],
+    ["part paid by credit only", "PARTIAL", "ADVANCE"],
+    ["paid by credit only", "PAID", "CREDIT_NOTE"],
+  ])("W-2588: %s with no plain void says Use Void sale", (_n, status, method) => {
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        plainVoid={false}
+        onClose={jest.fn()}
+        invoice={
+          {
+            ...(invoice as object),
+            status,
+            payments: [{ id: "p1", amount: 5, method, status: "PAID" }],
+          } as any
+        }
+        onNextStep={jest.fn()}
+      />,
+    );
+    expect(screen.getByText(USE_VOID_SALE)).toBeInTheDocument();
+    expect(screen.queryByText(/void the invoice|void it and/i)).toBeNull();
+  });
+
+  it("W-2588: a paid split sale, where Void sale is not offered, is not told to use it", () => {
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        onClose={jest.fn()}
+        invoice={
+          {
+            ...(invoice as object),
+            status: "PAID",
+            voidSaleOffered: false,
+            payments: [{ id: "p1", amount: 5, method: "CASH", status: "PAID" }],
+          } as any
+        }
+        onNextStep={jest.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("This invoice is paid, so its customer can't change."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Use Void sale/)).toBeNull();
+  });
+
   it("a refusal shows its sentence and next-step button, and keeps the pick and the reason", async () => {
     mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
       h.onError({

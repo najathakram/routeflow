@@ -180,5 +180,5 @@ export async function buildInvoiceLedHarness() {
       ),
     );
 
-  return { prisma, tenantCtx, invoicesService, orders, switchOn, bookSale };
+  return { prisma, tenantCtx, invoicesService, orders, switchOn, bookSale, module };
 }

@@ -170,6 +170,7 @@ export function editPaymentRowInTx(
 /**
  * W-1900: the order cut's door: lowers ONE PAID row's amount to `newAmount` (at least 0.01, below the stored amount) and
  * writes nothing else. A status key, a non-PAID row or a raise is a programming error (a plain Error, as `assertRecorder`).
+ * W-2588: `wholePayment` (the take-back void only) lowers the row to exactly 0.00 instead; nothing else changes.
  */
 export function lowerPaymentAmountInTx(
   tx: any,
@@ -177,9 +178,11 @@ export function lowerPaymentAmountInTx(
   actor: AuditActor,
   stored: StoredRow & { amount: unknown },
   newAmount: number,
+  opts: { wholePayment?: boolean } = {},
 ): Promise<void> {
   const next = roundMoney(newAmount);
-  if (stored.status !== "PAID" || !(next >= 0.01) || !(next < roundMoney(Number(stored.amount))))
+  const floorOk = opts.wholePayment ? next === 0 : next >= 0.01;
+  if (stored.status !== "PAID" || !floorOk || !(next < roundMoney(Number(stored.amount))))
     throw new Error(
       `PAYMENT_LOWER_REFUSED: only a PAID row's amount goes down, to 0.01 or more (got status=${String(stored.status)}, ${String(stored.amount)} to ${String(newAmount)})`,
     );
