@@ -26,11 +26,12 @@ export function SiteFrame({
   width?: "wide" | "narrow";
   /** Drop the "Start free trial" links (header, phone menu, footer), for the store (buyer) doors. */
   hideTrial?: boolean;
-  /** Whose colours the frame wears. The sign-in family passes "app". */
+  /** Whose look the frame wears. "app" (sign-in family, 404) keeps the app's colours, footer line and
+   *  type (the .rf-frame--app rules in site-frame.css); the marketing pages take the website's. */
   surface?: BrandSurface;
 }) {
   return (
-    <div className="rf-frame">
+    <div className={surface === "app" ? "rf-frame rf-frame--app" : "rf-frame"}>
       {/* Links, not imports: the site stylesheets style body and bare elements, so they must leave
           the page with the frame. They are plain files in public/site, shared with the ready-made pages. */}
       {/* The palette the stylesheet below points at (--brand-*): the one injected style. */}
@@ -55,7 +56,11 @@ export function SiteFrame({
                 <img src={SITE_BRAND.logo.onLight} width={28} height={28} alt="" />
                 <span>{SITE_BRAND.name}</span>
               </Link>
-              <p className="foot-about">Orders, invoices, and payments for wholesalers</p>
+              <p className="foot-about">
+                {surface === "app"
+                  ? "We make wholesalers’ lives easier."
+                  : "Orders, invoices, and payments for wholesalers"}
+              </p>
               <p className="foot-mail">
                 Email: <a href={`mailto:${SITE_EMAIL}`}>{SITE_EMAIL}</a>
               </p>

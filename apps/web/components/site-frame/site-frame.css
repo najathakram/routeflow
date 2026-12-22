@@ -161,3 +161,84 @@
   color: var(--rf-text-2);
   margin: 0 0 32px;
 }
+
+/* The app's own pages (sign-in family, 404) keep the type and spacing they had before the website's
+   12-21 restyle (owner: marketing site only). site.css loads after this file, so each selector is one
+   step stronger than the rule it answers; the bare-element ones stay weaker than a utility class.
+   site-frame.test.tsx pins every website rule that reaches these pages: when one changes, answer it here. */
+.rf-frame--app .brand {
+  font-weight: 650;
+}
+.rf-frame--app .skip {
+  letter-spacing: -0.01em;
+}
+.rf-frame--app .nav-links a,
+.rf-frame--app .nav-signin {
+  padding: 0 14px;
+}
+@media (min-width: 1081px) and (max-width: 1139.98px) {
+  .rf-frame--app .nav-links a {
+    padding: 0 9px;
+  }
+}
+.rf-frame--app .nav-price {
+  font-weight: 600;
+}
+.rf-frame--app .btn {
+  padding: 0 26px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.rf-frame--app .btn-lg {
+  padding: 0 32px;
+  font-size: 19px;
+}
+.rf-frame--app .btn-sm {
+  padding: 0 18px;
+  font-size: 16px;
+  letter-spacing: 0;
+}
+@media (max-width: 1080px) {
+  .rf-frame--app .mobile-menu a {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+}
+.rf-frame--app .kick {
+  font-weight: 600;
+}
+:where(.rf-frame--app) main :is(h1, h2, h3) {
+  font-weight: 650;
+}
+:where(.rf-frame--app) main :is(b, strong) {
+  font-weight: bolder;
+}
+.rf-frame--app .footer-grid h2 {
+  margin-bottom: 14px;
+  font-weight: 600;
+}
+.rf-frame--app .foot-about {
+  margin: 14px 0;
+}
+@media (max-width: 560px) {
+  body:has(.rf-frame--app) {
+    font-size: 17px;
+  }
+  .rf-frame--app .site-footer {
+    padding: 36px 0 22px;
+  }
+  .rf-frame--app .footer-grid {
+    gap: 18px 20px;
+  }
+  .rf-frame--app .footer-grid h2 {
+    margin-bottom: 6px;
+  }
+  .rf-frame--app .foot-about {
+    margin: 6px 0 0;
+  }
+  .rf-frame--app .foot-bottom {
+    padding-top: 14px;
+  }
+}
