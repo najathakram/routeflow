@@ -175,7 +175,7 @@ export default function FinanceDashboardPage() {
     setTitle("Finance overview");
   }, [setTitle]);
   const router = useRouter();
-  const { data, isLoading, isError, refetch } = useFinanceDashboard();
+  const { data, isLoading, refetch } = useFinanceDashboard();
   const arLink = arAgingLink(usePlanFlag("flag.reports"), "finance");
 
   const summaryRows = [
@@ -194,9 +194,9 @@ export default function FinanceDashboardPage() {
     );
   }
 
-  // One flag: the query errored and there is nothing to show. The whole page is then one not-loaded state (no figure
-  // falls back to $0.00); a failed refresh that still has data keeps showing it.
-  const failed = isError && !data;
+  // One flag: nothing to show (the query errored, or offline it was never sent). The whole page is then one not-loaded
+  // state (no figure falls back to $0.00); a failed refresh that still has data keeps showing it.
+  const failed = !data;
   if (failed) {
     return (
       <div className="space-y-6 p-6">
@@ -598,9 +598,9 @@ export default function FinanceDashboardPage() {
             <ArrowRight className="h-4 w-4 text-navy/20 transition-transform group-hover:translate-x-0.5" />
           </div>
           <p className="mt-3 font-mono tabular-nums text-lg font-bold text-navy">
-            {fmt((table?.thisMonth?.sales ?? 0) - (table?.thisMonth?.receipts ?? 0))}
+            {fmt(table?.thisMonth?.due ?? 0)}
           </p>
-          <p className="text-xs text-navy/70">Net outstanding this month</p>
+          <p className="text-xs text-navy/70">Still owed on this month&apos;s invoices</p>
         </Link>
       </div>
     </div>
