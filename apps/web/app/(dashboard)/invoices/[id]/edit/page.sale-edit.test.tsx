@@ -936,6 +936,25 @@ describe("W-2583 review round: a sent sale", () => {
     expect(sent).not.toHaveProperty("unitsPerBox");
   });
 
+  // W-2722: a refused pack says why, tied to the field, until a new value is typed.
+  it("a refused pack says so next to the field, and a valid one clears it", async () => {
+    mockInvoice = invoice({ items: [lockedCase] });
+    renderWithProviders(<EditInvoicePage />);
+    const user = userEvent.setup();
+    const pack = screen.getByRole("textbox", { name: "Pieces per box" });
+    expect(pack).not.toHaveAttribute("aria-invalid");
+    await user.type(pack, "1");
+    expect(screen.queryByText("Enter 2 or more")).toBeNull();
+    await user.tab();
+    expect(screen.getByText("Enter 2 or more")).toHaveAttribute("role", "alert");
+    expect(pack).toHaveAttribute("aria-invalid", "true");
+    expect(pack).toHaveAccessibleDescription("Enter 2 or more");
+    await user.type(pack, "12");
+    expect(screen.queryByText("Enter 2 or more")).toBeNull();
+    await user.tab();
+    expect(screen.queryByTestId("locked-line")).toBeNull();
+  });
+
   it("Void sale tells the person what it does and goes to the invoice", async () => {
     mockInvoice = invoice({ paidAmount: 0, voidSaleOffered: true });
     renderWithProviders(<EditInvoicePage />);
