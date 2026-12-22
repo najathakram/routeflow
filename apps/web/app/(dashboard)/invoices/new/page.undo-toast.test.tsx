@@ -75,7 +75,7 @@ async function openOtherCharge() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
   await user.click(
-    screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+    await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
   );
   return user;
 }
@@ -86,14 +86,14 @@ async function recordSale(reply: Record<string, unknown>) {
   );
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name: /new sale/i }));
+  await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
   await act(async () => {
     capturedOnScan!("012345678905");
   });
   await screen.findByDisplayValue("Gum");
-  await user.click(screen.getAllByRole("button", { name: /create sale/i })[0]);
+  await user.click(screen.getAllByRole("button", { name: /issue invoice/i })[0]);
   await waitFor(() => expect(mockToast).toHaveBeenCalled());
   return mockToast.mock.calls[0][0] as {
     title: string;

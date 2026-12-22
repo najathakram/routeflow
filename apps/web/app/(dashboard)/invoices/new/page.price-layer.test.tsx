@@ -122,14 +122,14 @@ const layer = (price: number, aboveList = false) => ({
 async function openNewSale() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name: /new sale/i }));
+  await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
   const customerInput = screen.getByPlaceholderText(/search customers/i);
   await user.click(customerInput);
   await user.click(await screen.findByText("Acme Co"));
   return user;
 }
 const submitSale = (user: ReturnType<typeof userEvent.setup>) =>
-  user.click(screen.getByRole("button", { name: /create sale|save draft invoice/i }));
+  user.click(screen.getByRole("button", { name: /issue invoice|save draft invoice/i }));
 const sentItems = () =>
   (mockCreateSale.mock.calls[0][0] as { items: Array<Record<string, unknown>> }).items;
 const unitPriceValue = () =>
@@ -239,7 +239,9 @@ describe("S19b C-1: invoices/new adds from the customer layer", () => {
     layerResponder = () => new Promise(() => {});
     await openNewSale();
     expect(await screen.findByText("Checking this customer's prices…")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /create sale|save draft invoice/i })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /issue invoice|save draft invoice/i }),
+    ).toBeDisabled();
   });
 
   it("M3: a failed layer read says so with Retry and keeps Save disabled", async () => {
@@ -247,6 +249,8 @@ describe("S19b C-1: invoices/new adds from the customer layer", () => {
     await openNewSale();
     expect(await screen.findByText(/couldn't load this customer's prices/i)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /retry/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /create sale|save draft invoice/i })).toBeDisabled();
+    expect(
+      screen.getByRole("button", { name: /issue invoice|save draft invoice/i }),
+    ).toBeDisabled();
   });
 });
