@@ -72,7 +72,7 @@ describe("orderOverpayCopy", () => {
 describe("REG-B1626: the generic below-credit toast", () => {
   it("is true for any role and says credit memo", () => {
     expect(codedToastCopy(e409({ code: "ORDER_EDIT_BELOW_CREDIT", message: RAW }))).toBe(
-      "A credit memo or return already covers that line, so this change can't be saved. Change it back, or void the credit memo first.",
+      "A credit memo or return already covers that line, so this change can't be saved. Change it back, or give another credit memo.",
     );
   });
 });
@@ -111,8 +111,11 @@ describe("REG-B1595 C4: parseOrderEditBelowCredit (fixed copy and the link, neve
       "Acme Cola already has a credit memo, so it can't be lowered here. To take more back, give another credit memo.",
     );
     expect(parseOrderEditBelowCredit(below({ by: "lowered", creditNoteId: null }))!.copy).toBe(
-      "Acme Cola already has a return, so it can't be lowered here. To take more back, add another return.",
+      "Acme Cola already has a return, so it can't be lowered here. To take more back, add another return. To lower the price, give a credit memo.",
     );
+  });
+  it("REG-W2601: a lowered line links the invoice, where the next memo is given, never the old memo", () => {
+    expect(parseOrderEditBelowCredit(below({ by: "lowered" }))!.href).toBe("/invoices/inv-1");
   });
   // B1595 M2 (R-1781, T5): a unit or pack change on a cited line is refused, never converted
   it("a unit change says the unit cannot change, and links the credit note (or the invoice for a return)", () => {
@@ -130,9 +133,9 @@ describe("REG-B1595 C4: parseOrderEditBelowCredit (fixed copy and the link, neve
     expect(got.copy).toMatch(/the return already covers it.*cancel the return first/);
     expect(got.copy).not.toMatch(/credit (note|memo)/);
   });
-  it("an uncited credit note gets its own copy; other codes are null", () => {
-    expect(parseOrderEditBelowCredit(below({ uncited: true }))!.copy).toMatch(
-      /isn't tied to a line/,
+  it("an uncited credit memo says its amounts can't be lowered, names the way on; other codes are null", () => {
+    expect(parseOrderEditBelowCredit(below({ uncited: true }))!.copy).toBe(
+      "A credit memo on this invoice isn't tied to a line, so its amounts can't be lowered. Fix or void the credit memo first.",
     );
     expect(parseOrderEditBelowCredit(e409())).toBeNull();
     expect(codedToastCopy(below())).not.toContain("server text");

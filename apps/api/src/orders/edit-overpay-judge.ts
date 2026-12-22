@@ -18,6 +18,7 @@ import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
 import { shouldSkipInPlaceResync } from "./merge-idempotency";
 import { heldLinesOf } from "./order-edit-restrictions";
+import { draftBillsLessThanOrder } from "../invoices/invoice-partition";
 import {
   CORRECT_OVERPAY_MESSAGE,
   UNPROJECTED_ADDING_MESSAGE,
@@ -253,6 +254,12 @@ export async function judgeEditTail(
   // B1659 C1b / SR-4 (1): the R-1 locks first, THEN the one builder writes the invoice on THIS tx; its back-sync is
   // `recomputeOrderFromInvoices(orderId, tx)`, which skips the advisory (no advisory or recompute lock in the edit tx).
   await withOrderBillingLock(tx, deps.tenantId, orderId);
+  // W-2601: the builder rewrites the draft's fee; the credit floor compares with what each invoice held before
+  const feesBefore = new Map<string, unknown>(
+    (
+      await tx.invoice.findMany({ where: { orderId }, select: { id: true, shippingFee: true } })
+    ).map((i: { id: string; shippingFee: unknown }) => [i.id, i.shippingFee]),
+  );
   const done = await iu.svc.inEdit(tx, orderId, iu.block, iu.actor);
   // The reach rule reads the lines as they are now, after the invoice was brought in step with them.
   const heldItems = await tx.orderItem.findMany({
@@ -260,7 +267,13 @@ export async function judgeEditTail(
     select: { id: true, qty: true, invoicedQty: true },
   });
   // B1595: the credit floor still judges the lines as they stood BEFORE the edit (`preEdit`), not the re-read above
-  const rest = { ...edit, heldItems, preEdit: edit.heldItems, excessToCredit: undefined }; // W-1900: "Update from order" keeps the refusal
+  const rest = {
+    ...edit,
+    heldItems,
+    preEdit: edit.heldItems,
+    feesBefore,
+    excessToCredit: undefined,
+  }; // W-1900: "Update from order" keeps the refusal
   if (iu.block.dryRun !== true) {
     await judgeTail(deps, tx, orderId, rest);
     edit.markRestated?.(); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
@@ -325,6 +338,7 @@ export type EditTailInput = {
   heldItems: ReadonlyArray<OrderLine & { invoicedQty?: unknown }>;
   /** B1595: the order's lines before the edit wrote, when `heldItems` was re-read after the combined write. */
   preEdit?: ReadonlyArray<OrderLine>;
+  feesBefore?: ReadonlyMap<string, unknown>; // W-2601: each invoice's fee before "Update from order"
   postDeliveryEdit: boolean;
   role: string | undefined;
   /** SA-956: the Order's total before the edit wrote (read by `lockEditedOrder`). */
@@ -386,6 +400,7 @@ async function judgeTail(
   await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {
     projected,
     held: edit.preEdit ?? edit.heldItems,
+    feesBefore: edit.feesBefore,
     postDelivery: edit.postDeliveryEdit,
     locked: resync || staffEdit, // the overpay judge already holds the billing lock
     // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)
@@ -400,13 +415,17 @@ type OrderLine = {
   productId?: string | null;
   qty?: unknown;
   subtotal?: unknown;
+  unitPrice?: unknown;
   status?: unknown;
   // B1595 M2: the unit snapshot, so the qty axis can be read (`piecesPerQtyOf`)
   boxes?: number | null;
   pieces?: number | null;
   unitsPerBox?: number | null;
+  promoFreeUnits?: number | null;
 };
 type Stored = OrderLine & { id: string; description: string };
+const freeUnitsOf = (lines: ReadonlyArray<OrderLine>) =>
+  lines.reduce((n, l) => n + Number(l.promoFreeUnits ?? 0), 0);
 const figure = (lines: ReadonlyArray<OrderLine>) => ({
   qty: roundQty(lines.reduce((n, l) => n + Number(l.qty ?? 0), 0)),
   subtotal: roundMoney(lines.reduce((n, l) => n + Number(l.subtotal ?? 0), 0)),
@@ -429,29 +448,53 @@ export async function assertNoCutBelowCredit(
     postDelivery: boolean;
     locked: boolean;
     staffEdit: boolean;
+    feesBefore?: ReadonlyMap<string, unknown>; // only when this save already rewrote an invoice
   },
 ): Promise<void> {
   if (!at.locked) await withOrderBillingLock(tx, tenantId, orderId);
-  const invoices: Array<{ id: string; status: string; depositPercent: unknown; items?: Stored[] }> =
+  const invoices: Array<{
+    id: string;
+    status: string;
+    depositPercent: unknown;
+    shippingFee?: unknown;
+    items?: Stored[];
+  }> =
     (await tx.invoice.findMany({
       where: { orderId, status: { not: InvoiceStatus.VOID } },
       select: {
         id: true,
         status: true,
         depositPercent: true,
+        shippingFee: true,
         // product.unitsPerBox: the stored line's axis falls back to its product's pack (sameAxis, as the headroom reads it)
         items: { include: { product: { select: { unitsPerBox: true } } } },
       },
       orderBy: { id: "asc" },
     })) ?? [];
   let after: ReadonlyArray<OrderLine> | undefined;
+  // W-2601: the fee is the one figure typed on this door that isn't a line; the edit has already written it on the order
+  const order = invoices.length
+    ? await tx.order.findFirst({ where: { id: orderId }, select: { shippingFee: true } })
+    : null;
+  const orderFee = roundMoney(Number(order?.shippingFee ?? 0));
+  // a partly invoiced order: several invoices before delivery, or any after it, keep their own fee unless planned
+  const partly = draftBillsLessThanOrder(
+    invoices.flatMap((i) => i.items ?? []),
+    at.held.filter((l) => l.status !== "CANCELLED") as Array<{ id: string; qty?: unknown }>,
+  );
   for (const inv of invoices) {
     const items = inv.items ?? [];
     const plan = at.projected.find((p) => p.invoiceId === inv.id)?.lines;
     const rewritten =
       inv.status === InvoiceStatus.DRAFT || (!at.postDelivery && inv.depositPercent != null);
-    if (!plan && !rewritten) continue; // nothing rewrites it, so no line of it can drop
+    if (!plan && !rewritten) continue; // nothing rewrites it, so nothing of it can drop
+    const fee = roundMoney(Number(inv.shippingFee ?? 0));
+    const keepsFee = partly && !plan && (at.postDelivery || invoices.length > 1);
+    const lowersTotal =
+      fee < roundMoney(Number(at.feesBefore?.get(inv.id) ?? fee)) || (!keepsFee && orderFee < fee);
     const changes: Parameters<typeof cutsOf>[1] = {};
+    // per line: the free units a promotion moved onto it, and the price the line is written at
+    const freed: Record<string, { units: number; price: number }> = {};
     for (const s of items) {
       if (!s.orderItemId && (plan || !s.productId)) continue; // a manual line or a fee
       const mine = (l: OrderLine) =>
@@ -462,6 +505,10 @@ export async function assertNoCutBelowCredit(
       if (plan) {
         const planned = plan.filter(mine);
         const heirs = figure(planned);
+        freed[s.id] = {
+          units: freeUnitsOf(planned) - freeUnitsOf([s]),
+          price: Number(planned[0]?.unitPrice ?? 0),
+        };
         changes[s.id] = {
           ...heirs,
           productChanged: heirs.productId !== (s.productId ?? null),
@@ -474,6 +521,10 @@ export async function assertNoCutBelowCredit(
         (await tx.orderItem.findMany(heldLinesOf(orderId))) ?? []);
       const [wasRows, nowRows] = [at.held.filter(mine), rows.filter(mine)];
       const [was, now] = [figure(wasRows), figure(nowRows)];
+      freed[s.id] = {
+        units: freeUnitsOf(nowRows) - freeUnitsOf(wasRows),
+        price: Number(nowRows[0]?.unitPrice ?? 0),
+      };
       changes[s.id] = {
         qty: roundQty(Math.max(0, Number(s.qty) - Math.max(0, was.qty - now.qty))),
         subtotal: roundMoney(Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal)),
@@ -482,13 +533,28 @@ export async function assertNoCutBelowCredit(
       };
     }
     const cuts = cutsOf(items, changes);
-    if (Object.keys(cuts).length === 0) continue;
+    if (!lowersTotal && Object.keys(cuts).length === 0) continue;
     const credit = await creditByLineOf(
       tx,
       inv.id,
       items.map((s) => s.id),
     );
-    const hit = creditRefusalOf(credit, { money: true, lineChanges: cuts }, at.staffEdit);
+    // W-2601: free units moved by the promotion are not a staff cut; such a line keeps the quantity and money floors
+    const moved = Object.fromEntries(
+      items
+        .filter((s) => {
+          const [cut, gain] = [cuts[s.id], freed[s.id]];
+          if (!cut || cut.productChanged || cut.unitChanged || !gain || gain.units <= 0)
+            return false;
+          const paid = roundMoney(cut.subtotal + roundMoney(gain.units * gain.price));
+          return cut.qty >= Number(s.qty) && paid >= roundMoney(Number(s.subtotal));
+        })
+        .map((s) => [s.id, cuts[s.id]]),
+    );
+    const rest = Object.fromEntries(Object.entries(cuts).filter(([id]) => !(id in moved)));
+    const hit =
+      creditRefusalOf(credit, { money: true, lineChanges: rest, lowersTotal }, at.staffEdit) ??
+      creditRefusalOf(credit, { money: true, lineChanges: moved }, false);
     if (!hit) continue;
     const line = "lineId" in hit ? items.find((s) => s.id === hit.lineId) : undefined;
     const note: { creditNoteId: string } | null = line
@@ -504,7 +570,7 @@ export async function assertNoCutBelowCredit(
           ? "This change lowers an invoice line that a credit memo or return already covers."
           : "This change cuts an invoice line below what a credit memo or return already took.",
       invoiceId: inv.id,
-      uncited: !line, // a credit note citing no line: no cut of this invoice passes
+      uncited: !line, // a credit memo citing no line: no cut of this invoice passes
       ...(line && {
         creditNoteId: note?.creditNoteId ?? null,
         invoiceItemId: line.id,
