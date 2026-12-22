@@ -22,6 +22,7 @@ import { randomUUID } from "crypto";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { describeDb } from "../../common/testing/db-spec";
 import { latestEditRevisionNumber } from "../../orders/order-revisions";
+import { UpdateFromOrderService } from "../update-from-order";
 import { InvoiceSaleEditor } from "./invoice-line-to-order-edit";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
 
@@ -1516,4 +1517,79 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     },
     90_000,
   );
+
+  // W-2667: A and C on one draft made by hand (56), B on the other (20); no category.
+  const PARTS: Shape = { partials: true, lineC: true };
+  const itemsBy = (s: Seeded, items: object[], role: Role = "TENANT_ADMIN") =>
+    h.tenantCtx.run(s.tenantId, () =>
+      h.orders.updateOrderItems(s.order.id, { replaceAll: false, items }, s.principal(role)),
+    );
+
+  it.each<[string, Role, (s: Seeded) => object[], number[]]>([
+    [
+      "staff take a product off",
+      "TENANT_ADMIN",
+      (s) => [{ id: s.items[2].id, action: "CANCEL" }],
+      [50, 20],
+    ],
+    [
+      "a buyer takes a product off",
+      "CUSTOMER",
+      (s) => [{ id: s.items[2].id, action: "CANCEL" }],
+      [50, 20],
+    ],
+    ["staff cut a quantity", "TENANT_ADMIN", (s) => [{ id: s.items[0].id, qty: 8 }], [46, 20]],
+    ["staff raise a quantity", "TENANT_ADMIN", (s) => [{ id: s.items[0].id, qty: 12 }], [66, 20]],
+  ])(
+    "W-2667 %s: the draft that holds it follows",
+    async (_n, role, items, after) => {
+      const s = await seed(PARTS);
+      expect(await outcome(itemsBy(s, items(s), role))).toBe("saved");
+      expect(await totals(s)).toEqual(after);
+    },
+    90_000,
+  );
+
+  it("W-2667 a credit memo on a draft's line: the cut is refused, nothing written", async () => {
+    const s = await seed({ ...PARTS, credited: 4 });
+    const before = await everything(s);
+    expect(await outcome(itemsBy(s, [{ id: s.items[0].id, qty: 3 }]))).toMatchObject({
+      status: 409,
+      code: "ORDER_EDIT_BELOW_CREDIT",
+    });
+    expect(await everything(s)).toEqual(before);
+  }, 90_000);
+
+  it("W-2667 Update from order: the preview names the refusal the save gives", async () => {
+    (h.orders as any).fromOrder = new UpdateFromOrderService(h.prisma, h.invoicesService);
+    const s = await seed({ partials: true });
+    const before = await everything(s);
+    const ask = (choices: Record<string, string>): Promise<any> =>
+      h.tenantCtx
+        .run(s.tenantId, () =>
+          h.orders.updateOrderItems(
+            s.order.id,
+            {
+              replaceAll: false,
+              items: [
+                { id: s.items[1].id, action: "CANCEL" },
+                { productId: s.pC.id, qty: 1, unitPrice: 3 },
+              ],
+              invoiceUpdate: { invoiceId: s.sibling!.id, choices, dryRun: true },
+            },
+            s.principal(),
+          ),
+        )
+        .catch((e: any) => e.result ?? Promise.reject(e));
+    // The sheet asks once, answers each row that wants an answer, then asks again.
+    const first = await ask({});
+    const choices = Object.fromEntries(
+      first.invoicePreview.rows
+        .filter((r: any) => r.allowed.length)
+        .map((r: any) => [r.key, r.allowed.includes("REMOVE") ? "REMOVE" : r.allowed[0]]),
+    ) as Record<string, string>;
+    const preview = await ask(choices);
+    expect(preview.wouldRefuse).toBe(ONE);
+    expect(await everything(s)).toEqual(before);
+  }, 90_000);
 });
