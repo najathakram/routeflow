@@ -1989,31 +1989,6 @@ describeDb(
       120_000,
     );
 
-    // the overpay answer on a part-paid deposit mirror, a full list cutting the fee
-    it.each([
-      [110, "uncited", "full"],
-      [110, "none", "full"],
-      [215, "none", "full"],
-      [215, "none", "one-line"],
-    ] as const)(
-      "W-2667 probe: switch on, deposit draft paid %s, credit %s, %s list, fee 20 to 5",
-      async (paid, credit, list) => {
-        const s = await seed({ order: "CONFIRMED", deposit: 50, invoice: "DRAFT", credit });
-        invoiceSwitch = "on";
-        await money(s, { shippingFee: 20, total: 220 });
-        await prisma.invoice.update({ where: { id: s.invoice.id }, data: { status: "PARTIAL" } });
-        await prisma.invoicePayment.create({
-          data: { tenantId: s.tenantId, invoiceId: s.invoice.id, amount: paid, method: "CASH" },
-        });
-        const got =
-          list === "full"
-            ? await fullSave(s, listOf(s), { shippingFee: 5 })
-            : await saveOrder(s, { shippingFee: 5 });
-        console.log("deposit", paid, credit, list, JSON.stringify(got), await total(s));
-      },
-      120_000,
-    );
-
     it("REG-W2611 draft: a products memo holds its line, a boxed line returned in part included", async () => {
       const t = await tenant();
       await prisma.product.update({ where: { id: t.pB.id }, data: { unitsPerBox: 12 } });
