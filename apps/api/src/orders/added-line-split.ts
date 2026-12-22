@@ -1,3 +1,5 @@
+import { normalizeBoxesPieces } from "@routeflow/pricing";
+
 /**
  * W-2776: a line added with a bare quantity of a boxed product (a tap, a pick, a shared code, the stop approval) is
  * that many BOXES, and is stored saying so: boxes, 0 pieces, qty in pieces. Money, tax and stock are the same as the
@@ -7,7 +9,7 @@
 export function addedBoxSplit(qty: number, unitsPerBox: number) {
   const whole = unitsPerBox > 1 && Number.isInteger(qty) && qty > 0;
   return whole
-    ? { qty: qty * unitsPerBox, boxes: qty, pieces: 0 }
+    ? normalizeBoxesPieces({ boxes: qty, pieces: 0, unitsPerBox })
     : { qty, boxes: null, pieces: null };
 }
 
