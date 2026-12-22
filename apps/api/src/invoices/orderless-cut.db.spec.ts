@@ -138,6 +138,57 @@ describeDb("W-2600: a paid invoice with no order can be lowered below what was p
     expect((made.meta as any).refs.map((r: any) => r.type)).toEqual(["InvoicePayment", "Invoice"]);
   });
 
+  describe("the paid date and the audited status (R-4386)", () => {
+    const paidOn = new Date("2026-11-01T00:00:00.000Z");
+    const stamp = (s: S) =>
+      h.ctx.prisma.invoice.update({ where: { id: s.inv.id }, data: { paidAt: paidOn } });
+    const revised = async (s: S) =>
+      (
+        await h.ctx.prisma.auditLog.findFirstOrThrow({
+          where: { tenantId: s.tenantId, action: "invoice.revised" },
+        })
+      ).meta as { fromStatus: string; toStatus: string };
+
+    it("a paid invoice cut to 80 keeps its paid date and is audited PAID to PAID", async () => {
+      const s = await paid("kept-date", [100]);
+      await stamp(s);
+      const res: any = await save(s, to(s, 80));
+      expect(await state(s)).toMatchObject({ status: "PAID", paidAt: paidOn, credit: [20] });
+      expect(res.paidAt).toEqual(paidOn);
+      expect(await revised(s)).toMatchObject({ fromStatus: "PAID", toStatus: "PAID" });
+    });
+
+    it("a part-paid invoice cut below what was paid is paid now, audited PARTIAL to PAID", async () => {
+      const s = await paid("part-date", [60]);
+      const start = Date.now();
+      await save(s, to(s, 50));
+      const a = await state(s);
+      expect(a).toMatchObject({ status: "PAID", credit: [10] });
+      expect(a.paidAt!.getTime()).toBeGreaterThanOrEqual(start);
+      expect(await revised(s)).toMatchObject({ fromStatus: "PARTIAL", toStatus: "PAID" });
+    });
+
+    it("control: a raise moves no money, leaves PAID and clears the paid date", async () => {
+      const s = await paid("raise-date", [100]);
+      await stamp(s);
+      await save(s, to(s, 130));
+      expect(await state(s)).toMatchObject({ status: "PARTIAL", paidAt: null, credit: [] });
+      expect(await revised(s)).toMatchObject({ fromStatus: "PAID", toStatus: "PARTIAL" });
+    });
+
+    it("control: a due date moved into the past makes it overdue", async () => {
+      const s = await seed("overdue", { status: "SENT", lines: [TEN] });
+      // the invoice date of a sent invoice is fixed, so it is set on the row before the edit
+      await h.ctx.prisma.invoice.update({
+        where: { id: s.inv.id },
+        data: { issueDate: new Date("2020-01-01T00:00:00.000Z") },
+      });
+      await save(s, { dueDate: "2020-02-01" });
+      expect(await state(s)).toMatchObject({ status: "OVERDUE", paidAt: null });
+      expect(await revised(s)).toMatchObject({ fromStatus: "SENT", toStatus: "OVERDUE" });
+    });
+  });
+
   it("a discount (no line change) that cuts below paid moves the money too", async () => {
     const s = await paid("disc", [100]);
     await save(s, { discount: 30 });
