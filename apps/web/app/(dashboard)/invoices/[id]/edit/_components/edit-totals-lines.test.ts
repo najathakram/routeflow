@@ -2,7 +2,7 @@ import { summarizeByFamily } from "@routeflow/pricing";
 import { editTotalsLines } from "./edit-totals-lines";
 
 // W-2719: the Edit invoice form as counted lines.
-const fam = { id: "fam", name: "Acme Pod" };
+const fam = { key: "fam", name: "Acme Pod" };
 const count = (lines: ReturnType<typeof editTotalsLines>) =>
   summarizeByFamily(lines, () => fam).map((r) => [r.headline, r.detail]);
 const form = (over: object) => ({
