@@ -1,7 +1,12 @@
 "use client";
 
 import { invoiceItemDisplayLines, showPerPieceColumn } from "@/lib/invoice-item-display-lines";
-import { isSendOutOfStep, sendOutOfStepToast } from "@/lib/invoice-send-refusal";
+import {
+  isSendOutOfStep,
+  sendFailedCopy,
+  sendOutOfStepToast,
+  useSendErrorClaim,
+} from "@/lib/invoice-send-refusal";
 import * as React from "react";
 import Link from "next/link";
 import {
@@ -736,7 +741,7 @@ function NoEmailModal({
   onPrint,
   isPending,
 }: {
-  reason: null | { kind: "no-email" } | { kind: "send-failed"; message: string };
+  reason: null | { kind: "no-email" } | ReturnType<typeof sendFailedCopy>;
   onClose: () => void;
   customerName: string;
   onMarkSent: () => void;
@@ -745,16 +750,17 @@ function NoEmailModal({
   isPending: boolean;
 }) {
   const sendFailed = reason?.kind === "send-failed";
+  const alreadySent = reason?.kind === "send-failed" && reason.alreadySent;
   const returnFocus = useFocusReturn(undefined, { focusFirst: true });
   return (
     <Modal
       open={reason !== null}
       onClose={onClose}
       {...returnFocus}
-      title={sendFailed ? "Email failed — invoice not sent" : "No email on file"}
+      title={sendFailed ? reason.title : "No email on file"}
       description={
         sendFailed
-          ? `${reason.message} You can download or print the invoice to deliver it another way, and mark it as sent to update its status.`
+          ? reason.description
           : `${customerName} has no email address saved. You can download or print the invoice to send it manually, or mark it as sent to update its status.`
       }
       footer={
@@ -778,17 +784,21 @@ function NoEmailModal({
           >
             Download PDF
           </Button>
-          <Button variant="primary" onClick={onMarkSent} loading={isPending}>
-            Mark as Sent
-          </Button>
+          {!alreadySent && (
+            <Button variant="primary" onClick={onMarkSent} loading={isPending}>
+              Mark as Sent
+            </Button>
+          )}
         </>
       }
     >
-      <p className="text-sm text-navy/70">
-        {sendFailed
-          ? "Marking as sent only updates the invoice status — no email goes out."
-          : "Add an email address to this customer's profile to send invoices by email in the future."}
-      </p>
+      {!alreadySent && (
+        <p className="text-sm text-navy/70">
+          {sendFailed
+            ? "Marking as sent only updates the invoice status — no email goes out."
+            : "Add an email address to this customer's profile to send invoices by email in the future."}
+        </p>
+      )}
     </Modal>
   );
 }
@@ -814,8 +824,9 @@ export default function InvoiceDetailPage() {
   // is operator-only, and CUSTOMER-role users view this same document — the very
   // audience the tenant is hiding the struck-through original price from.
   const hideOriginal = invoice?.hideOriginalPrice === true;
-  const sendInvoice = useSendInvoice({ localErrorToast: isSendOutOfStep });
-  const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: isSendOutOfStep });
+  const claimsSendError = useSendErrorClaim();
+  const sendInvoice = useSendInvoice({ localErrorToast: claimsSendError });
+  const sendInvoiceEmail = useSendInvoiceEmail({ localErrorToast: claimsSendError });
   const sendInvoiceReminder = useSendInvoiceReminder();
   const credit = useCreditLimitGuard(invoice?.customer?.id); // C-2: a send refused for credit
   const voidInvoice = useVoidInvoice({ localErrorToast: true });
@@ -915,7 +926,7 @@ export default function InvoiceDetailPage() {
   // modal — Mark as Sent / Download / Print — instead of a dead-end toast that
   // leaves the invoice stuck in DRAFT (and payments locked).
   const [sendBlocked, setSendBlocked] = React.useState<
-    null | { kind: "no-email" } | { kind: "send-failed"; message: string }
+    null | { kind: "no-email" } | ReturnType<typeof sendFailedCopy>
   >(null);
   const [editingPayment, setEditingPayment] = React.useState<InvoicePayment | null>(null);
   const [deletingPayment, setDeletingPayment] = React.useState<InvoicePayment | null>(null);
@@ -1123,7 +1134,6 @@ export default function InvoiceDetailPage() {
           // R5: the API now refuses to claim "sent" when email isn't set up / the send
           // failed. On EMAIL_NOT_CONFIGURED, take the operator straight to Email settings.
           const code = e?.response?.data?.code;
-          const description = e?.response?.data?.message || e.message;
           if (code === "EMAIL_NOT_CONFIGURED") {
             // Email settings are admin-only (Perms PR1): an operator is told who can fix it instead.
             if (!isAccountAdmin(user)) {
@@ -1143,9 +1153,9 @@ export default function InvoiceDetailPage() {
             return;
           }
           if (code === "EMAIL_SEND_FAILED") {
-            // The invoice is still DRAFT (R5 honesty). Offer Mark as Sent so a broken
+            // Nothing was written, so the status is unchanged (R5 honesty). A draft offers Mark as Sent, so a broken
             // mail transport can't leave the invoice stuck and payments locked.
-            setSendBlocked({ kind: "send-failed", message: description });
+            setSendBlocked(sendFailedCopy(isAccountAdmin(user), status !== "DRAFT"));
             return;
           }
         },
