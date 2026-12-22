@@ -679,6 +679,18 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
     expect(r.fees).toHaveLength(1);
   });
 
+  // The twin-fee rule: a typed charge under a line's exact name is never kept as a charge, so it is as before this
+  // change: the draft is left alone, the sent deposit invoice bills the order's lines only.
+  it.each([
+    ["draft", {}, 145],
+    ["sent deposit invoice", { invoices: [{ status: "SENT", deposit: true }] }, 90],
+  ])("a typed charge with a line's exact name, %s", async (_l, opts, total) => {
+    const s = await world({ ...opts, lines: [{}, UNLISTED] });
+    await plant(s, { description: "Acme Setup" });
+    await deliver(s, 6, 1);
+    expect((await read(s)).total).toBe(total);
+  });
+
   // A void and un-void loses the row's link. MANUAL = it came from an order line, so it is never kept as a charge.
   it.each([
     ["draft", {}, 130],
