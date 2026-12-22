@@ -134,7 +134,7 @@ describe("previewSaleEdit", () => {
           },
         ]),
       },
-      order: { findUniqueOrThrow: jest.fn().mockResolvedValue({ status: "DELIVERED" }) },
+      order: { findUniqueOrThrow: jest.fn().mockResolvedValue({ status: "PARTIALLY_DELIVERED" }) },
       orderItem: { findMany: jest.fn().mockResolvedValue(lines) },
       invoiceItem: { findMany: jest.fn().mockResolvedValue(stored) },
     };
