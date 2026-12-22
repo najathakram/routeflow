@@ -42,8 +42,8 @@ interface Deps {
   setBasis: (b: InvoiceBasis) => void;
   customer: Customer | null;
   setCustomer: (c: Customer) => void;
-  /** The customer's prices aren't in yet: nothing may be added. */
-  blocked: boolean;
+  /** The page's price gate: nothing may be added while it blocks; `failed` = no read is on its way. */
+  gate: { blockPick: boolean; failed: boolean };
   items: LineItemState[];
   setItems: React.Dispatch<React.SetStateAction<LineItemState[]>>;
   /** The page's own "pick a product". */
@@ -145,7 +145,12 @@ export function useSellAgain(d: Deps) {
       const made = next.find((l) => l.key === fresh.key)!;
       // Typed by hand in the same unit while we were loading: add to that line, as a second pick does.
       const typed = (next as Line[]).find(
-        (l) => l.held === product.id && !l.fromSale && l.unitLabel === made.unitLabel,
+        (l) =>
+          l.held === product.id &&
+          !l.fromSale &&
+          l.unitLabel === made.unitLabel &&
+          // Still waiting for its default unit: its count is set from its taps, which would drop ours.
+          !l.startOnDefaultUnit,
       );
       if (typed)
         return next
@@ -181,7 +186,7 @@ export function useSellAgain(d: Deps) {
     d.basis === "newSale" &&
     !!order &&
     reread &&
-    !d.blocked &&
+    !d.gate.blockPick &&
     !layersUnknown &&
     !rightUnknown &&
     (memory.settled || memory.failed);
@@ -205,9 +210,10 @@ export function useSellAgain(d: Deps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, when everything is ready
   }, [ready]);
 
-  const coming = !over && !failed;
-  const line =
-    !ask?.orderId || (d.customer && !forThem) ? "" : coming ? LOADING_COPY : notes.join(". ");
+  // Loading only while something is really on its way, on a sale, for the customer picked.
+  const coming = !over && !failed && !d.gate.failed;
+  const onSale = !!ask?.orderId && d.basis === "newSale" && forThem;
+  const line = !onSale ? "" : coming ? LOADING_COPY : notes.join(". ");
   return line
     ? React.createElement("p", { role: "status", className: "text-sm text-navy/70" }, line)
     : null;

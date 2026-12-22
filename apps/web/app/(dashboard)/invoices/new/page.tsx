@@ -1597,7 +1597,7 @@ export default function NewInvoicePage() {
 
   const sellAgain = useSellAgain({
     ...{ basis, setBasis, customer, setCustomer, items, setItems, tierFor, toast },
-    blocked: pricingGate.blockPick,
+    gate: pricingGate,
     add: addProductFromCatalog,
   });
 

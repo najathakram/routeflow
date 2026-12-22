@@ -448,6 +448,57 @@ describe("New invoice from Sell again (W-2605)", () => {
     expect(screen.queryByText(/earlier sale's lines/)).toBeNull();
   });
 
+  it("with named units on, a tap still waiting for its units keeps its own row: 1 and 3 stay 4", async () => {
+    seedSession("OPERATOR");
+    flags = ["flag.units_v1"];
+    perms = { groups: ["ORDERS"], priceEditAllowed: true };
+    const other = { ...WIDGET, id: "prod-2", name: "Acme Gadget" };
+    products = { "prod-1": WIDGET, "prod-2": other };
+    mockProducts = [WIDGET];
+    order = named({ lines: [line(), line({ productId: "prod-2", unitLabel: "Carton" })] });
+    let openOther = () => {};
+    let openTapped = () => {};
+    gates["/products/prod-2/units"] = new Promise<void>((r) => (openOther = r));
+    gates["/products/prod-1/units"] = new Promise<void>((r) => (openTapped = r));
+    renderWithProviders(<NewInvoicePage />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/products/prod-2/units"));
+    const user = userEvent.setup();
+    await user.type(screen.getByPlaceholderText(/scan barcode/i), "Acme");
+    await user.click(await screen.findByRole("option", { name: /Acme Widget/ }));
+    await act(async () => openOther());
+    await added();
+    await act(async () => openTapped());
+    await act(() => new Promise((r) => setTimeout(r, 100)));
+    const body = await issue();
+    const cases = body.items.filter((i) => i.productId === "prod-1").map((i) => i.boxes);
+    expect(cases.reduce((a, b) => a + b, 0)).toBe(4);
+  });
+
+  const LOADING = "Loading the earlier sale's lines…";
+
+  it("drops the loading words when the price read failed; Retry shows them and adds once", async () => {
+    fails = ["/customers/cust-1/prices"];
+    renderWithProviders(<NewInvoicePage />);
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByText(LOADING)).toBeNull();
+    fails = [];
+    late["/customers/cust-1/prices"] = 100;
+    await userEvent.setup().click(retry);
+    expect(await screen.findByText(LOADING)).toBeInTheDocument();
+    await added();
+    expect((await issue()).items).toHaveLength(1);
+  });
+
+  it("drops the loading words when the page stops being a sale", async () => {
+    gates["/customers/cust-1/order-suggestions?orderId=o9"] = new Promise<void>(() => {});
+    renderWithProviders(<NewInvoicePage />);
+    await screen.findByText(LOADING);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: /^change/i }));
+    await user.click(await screen.findByRole("button", { name: /fee or correction/i }));
+    expect(screen.queryByText(LOADING)).toBeNull();
+  });
+
   const CANT_SELL = "That customer can't be sold to here. Pick another customer.";
 
   it.each([
@@ -493,7 +544,7 @@ describe("New invoice from Sell again (W-2605)", () => {
       basis: "newSale" as const,
       setBasis: jest.fn(),
       setCustomer: jest.fn(),
-      blocked: false,
+      gate: { blockPick: false, failed: false },
       items: [],
       setItems: jest.fn(),
       add,
