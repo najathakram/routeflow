@@ -14,7 +14,7 @@ import { fmt, isInternalEmail } from "@/lib/formatting";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { orderErrorText } from "@/lib/order-error-text";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
-import { readOnlyToastShown } from "@/lib/read-only-refusal";
+import { ownedErrorToast, readOnlyToastShown } from "@/lib/read-only-refusal";
 import type { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import type { useCreditLimitGuard } from "@/components/CreditLimitGuardDialog";
 import { useInvoiceLicenseGuard } from "../new/_components/InvoiceLicenseGuard";
@@ -77,7 +77,11 @@ export function useIssueDraftSale(
       const answer = await query.refetch({ cancelRefetch: false }); // joins the read already running
       setWaiting(false);
       if (answer.isError) {
-        setNotice("Couldn't read this invoice. Refresh and try again.");
+        // A toast, not the page line: a failed read turns the whole page into "Invoice not found".
+        ownedErrorToast(toast, answer.error, () => ({
+          title: "Couldn't read this invoice. Refresh and try again.",
+          variant: "error",
+        }));
         return;
       }
       read = answer.data;

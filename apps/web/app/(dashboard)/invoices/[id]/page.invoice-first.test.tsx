@@ -18,6 +18,7 @@ const mockDelete = jest.fn();
 const mockPush = jest.fn();
 let mockInvoice: Record<string, unknown>;
 let mockFetching = false;
+let mockReadError = false;
 const mockRefetch = jest.fn();
 
 jest.mock("@routeflow/ui/web", () => ({
@@ -84,7 +85,7 @@ jest.mock("@/lib/api/invoices", () => {
     useInvoice: () => ({
       data: mockInvoice,
       isLoading: false,
-      isError: false,
+      isError: mockReadError,
       isFetching: mockFetching,
       refetch: mockRefetch,
     }),
@@ -175,6 +176,7 @@ beforeEach(() => {
   jest.clearAllMocks();
   mockInvoice = { ...DRAFT };
   mockFetching = false;
+  mockReadError = false;
   mockPost.mockResolvedValue({ data: { ...DRAFT, status: "SENT", issueSaleOffered: false } });
   mockDelete.mockResolvedValue({ data: {} });
   mockRefetch.mockResolvedValue({ data: DRAFT, isError: false });
@@ -273,23 +275,33 @@ describe("W-2627: a saved invoice-first draft", () => {
     expect(await screen.findByRole("dialog", { name: /INV-0014/ })).toHaveTextContent("$40.00");
   });
 
-  it.each([
-    ["the read fails", { data: DRAFT, isError: true }, "Couldn't read this invoice."],
-    [
-      "it can no longer be issued",
-      { data: { ...DRAFT, status: "SENT" }, isError: false },
-      "This invoice can't be issued now.",
-    ],
-  ])("does not open when %s, and says so once", async (_why, result, words) => {
+  it("a failed read does not open, and says so once though the page turns to not found", async () => {
     mockFetching = true;
-    mockRefetch.mockResolvedValue(result);
+    mockRefetch.mockImplementation(async () => {
+      mockReadError = true; // the joined read is this page's own query: its failure flips the page too
+      return { data: DRAFT, isError: true, error: refusal(500, {}) };
+    });
     const { user } = mount();
     await user.click(issueButton()!);
-    expect(await screen.findByRole("alert")).toHaveTextContent(words);
+    await waitFor(() => expect(mockToast).toHaveBeenCalledTimes(1));
+    expect(mockToast).toHaveBeenCalledWith({
+      title: "Couldn't read this invoice. Refresh and try again.",
+      variant: "error",
+    });
+    expect(screen.getByText("Invoice not found.")).toBeInTheDocument();
+    expect(confirm()).toBeNull();
+    expect(mockPost).not.toHaveBeenCalled();
+  });
+
+  it("does not open when it can no longer be issued, and says so once on the page", async () => {
+    mockFetching = true;
+    mockRefetch.mockResolvedValue({ data: { ...DRAFT, status: "SENT" }, isError: false });
+    const { user } = mount();
+    await user.click(issueButton()!);
+    expect(await screen.findByRole("alert")).toHaveTextContent("This invoice can't be issued now.");
     expect(screen.getAllByRole("alert")).toHaveLength(1);
     expect(toasts()).toBe(0);
     expect(confirm()).toBeNull();
-    expect(mockPost).not.toHaveBeenCalled();
   });
 
   it.each([
