@@ -71,5 +71,5 @@ export const LANDED_ON_INVOICE_COPY = {
   PAID: "This invoice doesn't match its order, and it already has a payment. Make a credit memo for anything you take off.",
   // W-2616: an invoice-led sale has no Revert to draft.
   SENT_SALE:
-    "This invoice doesn't match its order, and it has already been sent. Use the Edit button to change it.",
+    "This invoice doesn't match its order, and it has already been sent. Use the Edit button, or ask an admin to change it.",
 } as const;

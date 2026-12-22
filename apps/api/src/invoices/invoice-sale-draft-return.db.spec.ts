@@ -351,22 +351,20 @@ describeDb("W-2616: a sale invoice never goes back to draft, real Postgres", () 
     }
   }, 240_000);
 
-  it("staff on a sent sale are told to ask an admin; on a paid one, to void the payment first", async () => {
+  it("staff on a sent, partly paid or paid sale are told to ask an admin, never to do a step first", async () => {
     const s = await seed();
-    const sent = await bodyOf(s.move(s.staff));
-    expect(sent).toMatchObject({
+    const ask = {
       reason: "NOT_DRAFT",
       nextStep: null,
       saleStep: "ASK_ADMIN",
       message: "Ask an admin to change the customer.",
-    });
-    await s.pay();
-    const paid = await bodyOf(s.move(s.staff));
-    expect(paid).toMatchObject({
-      reason: "NOT_DRAFT",
-      nextStep: null,
-      saleStep: "VOID_PAYMENT",
-      message: "Void the payment first, then change the customer.",
-    });
+    };
+    expect(await bodyOf(s.move(s.staff))).toMatchObject(ask);
+    await s.pay(5);
+    expect((await s.invoice()).status).toBe("PARTIAL");
+    expect(await bodyOf(s.move(s.staff))).toMatchObject(ask);
+    await s.pay(s.total - 5);
+    expect((await s.invoice()).status).toBe("PAID");
+    expect(await bodyOf(s.move(s.staff))).toMatchObject(ask);
   }, 120_000);
 });

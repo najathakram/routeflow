@@ -547,8 +547,11 @@ export function refusalError(
   let saleStep: "ASK_ADMIN" | "VOID_PAYMENT" | "VOID_INVOICE" | undefined;
   if (reason === "NOT_DRAFT" && f.saleInvoice) {
     const sent = (REVERTABLE_STATUSES as readonly string[]).includes(status);
-    if (external && status === InvoiceStatus.PAID && !f.walkInSale) saleStep = "VOID_PAYMENT";
-    else if (sent && f.livePayments === 0) saleStep = f.actorIsAdmin ? "VOID_INVOICE" : "ASK_ADMIN";
+    const counterSale = external && f.walkInSale && status === InvoiceStatus.PAID;
+    // Staff are never given a step that ends in "ask an admin": they read it at once (ruling 13:20Z).
+    if (!f.actorIsAdmin) saleStep = counterSale ? undefined : "ASK_ADMIN";
+    else if (external && status === InvoiceStatus.PAID && !counterSale) saleStep = "VOID_PAYMENT";
+    else if (sent && f.livePayments === 0) saleStep = "VOID_INVOICE";
   }
   if (saleStep) {
     ({ message, step } =
@@ -894,7 +897,7 @@ async function readMoveFacts(
   // W-2616 (ruling 10:13Z): on a sale, voided rows no longer block the one step (Revert to draft did that before).
   const saleInvoice =
     !!inv.orderId &&
-    (sent || inv.status === InvoiceStatus.PAID) &&
+    (sent || inv.status === InvoiceStatus.PARTIAL || inv.status === InvoiceStatus.PAID) &&
     (await confirmInvoiceLed(db, tenantId));
   const anyPaymentRows =
     payments.length > 0 ||

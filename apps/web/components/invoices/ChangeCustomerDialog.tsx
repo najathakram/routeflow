@@ -16,7 +16,6 @@ import {
   INVOICE_CUSTOMER_MOVE_PAID_NOTICE,
   INVOICE_CUSTOMER_MOVE_ADMIN_HINT,
   INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE,
-  INVOICE_CUSTOMER_MOVE_VOID_PAYMENT_FIRST_MESSAGE,
   INVOICE_CUSTOMER_MOVE_ONE_STEP_NOTICE,
   INVOICE_CUSTOMER_MOVE_NOT_SURE_HINT,
   INVOICE_CUSTOMER_MOVE_WHO_PAID_NO_AMOUNT,
@@ -534,10 +533,14 @@ export function ChangeCustomerDialog({
         <div className="space-y-3 text-sm text-navy">
           {(() => {
             const sent = revertable(invoice.status);
+            const walkIn = invoice.orderId != null && invoice.customer?.isWalkIn === true;
+            if (invoice.status === "PAID" && walkIn && held !== "none" && held !== "credit")
+              return <p>{INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY.message}</p>;
+            // W-2616: on a sale, anyone who can't move it here is sent to an admin at once, never to a step first.
+            if (sale && !canMoveSent && invoice.status !== "WRITTEN_OFF")
+              return <p>{INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE}</p>;
             if (sent && (held === "none" || held === "unknown"))
-              return sale ? (
-                <p>{INVOICE_CUSTOMER_MOVE_ASK_ADMIN_MESSAGE}</p>
-              ) : (
+              return (
                 <>
                   <p>{invoiceCustomerMoveSentNotice(oldName)}</p>
                   {!canMoveSent && (invoice.payments?.length ?? 0) === 0 ? (
@@ -548,9 +551,6 @@ export function ChangeCustomerDialog({
                   </Button>
                 </>
               );
-            const walkIn = invoice.orderId != null && invoice.customer?.isWalkIn === true;
-            if (invoice.status === "PAID" && walkIn && held !== "none" && held !== "credit")
-              return <p>{INVOICE_CUSTOMER_MOVE_COUNTER_SALE_COPY.message}</p>;
             // no plain void here means the page offers Void sale: never send them to void the invoice
             if (!plainVoid && (invoice.status === "PARTIAL" || held === "credit"))
               return <p>{USE_VOID_SALE}</p>;
@@ -562,9 +562,7 @@ export function ChangeCustomerDialog({
               invoice.status === "PAID" &&
               (held === "external" || held === "unknown" || held === "uncleared")
             )
-              return sale ? (
-                <p>{INVOICE_CUSTOMER_MOVE_VOID_PAYMENT_FIRST_MESSAGE}</p>
-              ) : (
+              return (
                 <>
                   <p>
                     {!onReopen

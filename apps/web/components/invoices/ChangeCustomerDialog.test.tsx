@@ -1723,13 +1723,17 @@ describe("W-2616: Change customer on an invoice-led sale", () => {
     expect(screen.getByRole("button", { name: "Revert to draft" })).toBeInTheDocument();
   });
 
-  it("a paid sale reads Void the payment first, with no Reopen invoice", () => {
+  it.each([
+    ["paid", "PAID", "PAID"],
+    ["partly paid", "PARTIAL", "PAID"],
+    ["sent, with a payment", "SENT", "PAID"],
+    ["partly paid, check not cleared", "PARTIAL", "DRAFT"],
+  ])("staff on a %s sale read Ask an admin, with no other step", (_n, status, payStatus) => {
     mockLed = true;
-    show(sale({ status: "PAID", payments: [paid("CASH")] }), false, jest.fn());
-    expect(
-      screen.getByText("Void the payment first, then change the customer."),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Reopen invoice" })).toBeNull();
+    show(sale({ status, payments: [{ ...paid("CASH"), status: payStatus }] }), false, jest.fn());
+    expect(screen.getByText("Ask an admin to change the customer.")).toBeInTheDocument();
+    expect(screen.queryByText(/payment first/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Reopen|Revert|Void/ })).toBeNull();
   });
 
   it("an admin picks the new customer on a sent sale whose only payment is voided", () => {
