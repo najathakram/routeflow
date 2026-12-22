@@ -193,10 +193,17 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
     });
   });
 
-  it("preview of PAID 100.00 cut to 80.00: 200 with route credit note and excess 20.00, never a 409", async () => {
+  it("preview of PAID 100.00 cut to 80.00: 200, in place, 20.00 becomes credit, no lines listed, never a 409", async () => {
     const s = await paidInvoice("cut");
     const p = await preview(s, { items: screen(s, { qty: 8 }) });
-    expect(p).toMatchObject({ route: "credit_note", totalAfter: 80, paid: 100, excess: 20 });
+    expect(p).toMatchObject({
+      route: "in_place",
+      excess: 0,
+      creditCreated: 20,
+      totalAfter: 80,
+      paid: 100,
+    });
+    expect(p.reductionLines).toBeUndefined(); // a moved cut leaves nothing to memo
   });
 
   describe("W-1884: the excess nets the memos already made from this invoice", () => {
@@ -243,16 +250,28 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
       expect(p).toMatchObject({ totalAfter: 50, excess: 0, creditedBefore: 10 });
     });
 
-    it("W-1884: a void memo does not net", async () => {
+    it("W-1884: a void memo does not net, nor stop the excess becoming credit", async () => {
       const s = await paidInvoice("w1884-void");
       await memo(s, 20, { status: "VOID" });
       const p = await preview(s, { items: screen(s, { qty: 8 }) });
-      expect(p).toMatchObject({ route: "credit_note", excess: 20, creditedBefore: 0 });
+      expect(p).toMatchObject({
+        route: "in_place",
+        excess: 0,
+        creditCreated: 20,
+        creditedBefore: 0,
+      });
     });
   });
 
+  // A walk-in customer's money is never moved to credit, so such a cut is still a memo's.
+  const walkInPaid = async (label: string) => {
+    const s = await paidInvoice(label);
+    await prisma.customer.update({ where: { id: s.customerId }, data: { isWalkIn: true } });
+    return s;
+  };
+
   it("W-1722: a cut below the paid amount lists the line cut: its own line id and the quantity removed", async () => {
-    const s = await paidInvoice("redlines");
+    const s = await walkInPaid("redlines");
     const p = await preview(s, { items: screen(s, { qty: 8 }) });
     expect(p.route).toBe("credit_note");
     expect(p.excess).toBe(20);
@@ -270,24 +289,24 @@ describeDb("IF-2p: the What changes preview of an issued edit - real Postgres (P
   });
 
   it("W-1722: an invoice discount (LEGACY mode today) does not change the quantities listed", async () => {
-    const s = await paidInvoice("redlines-disc");
+    const s = await walkInPaid("redlines-disc");
     const disc = await preview(s, { items: screen(s, { qty: 8 }), discount: 5 });
     expect(disc.route).toBe("credit_note");
     expect(disc.reductionLines).toEqual([expect.objectContaining({ qty: 2 })]);
   });
 
-  it("W-1722: a price-only cut below paid is credit_note with excess > 0 and no rows", async () => {
+  it("W-1722: a price-only cut below paid keeps the excess as credit and lists no rows", async () => {
     const s = await paidInvoice("redlines-price");
     const p = await preview(s, { items: screen(s, { unitPrice: 8 }) });
-    expect(p).toMatchObject({ route: "credit_note", excess: 20 });
-    expect(p.reductionLines).toEqual([]);
+    expect(p).toMatchObject({ route: "in_place", excess: 0, creditCreated: 20 });
+    expect(p.reductionLines).toBeUndefined();
   });
 
-  it("W-1722: a line-discount cut below paid is credit_note with excess > 0 and no rows", async () => {
+  it("W-1722: a line-discount cut below paid keeps the excess as credit and lists no rows", async () => {
     const s = await paidInvoice("redlines-linedisc");
     const p = await preview(s, { items: screen(s, { discount: 25 }) });
-    expect(p).toMatchObject({ route: "credit_note", excess: 25 });
-    expect(p.reductionLines).toEqual([]);
+    expect(p).toMatchObject({ route: "in_place", excess: 0, creditCreated: 25 });
+    expect(p.reductionLines).toBeUndefined();
   });
 
   it("W-1722: no reductionLines on an in-place edit", async () => {
