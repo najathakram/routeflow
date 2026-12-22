@@ -292,7 +292,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       inLockClass = inCorrectionLockClass(classInput, modes);
       await assertFigures(held, i.order.status, modes);
       assertWith(held, i.order.status, modes);
-      // W-2574: before any write (the linked-invoice revert commits on its own connection), so a failed read saves nothing.
+      // W-2574: asked here, before the edit burns the inline return's credit-note number (reserved ahead of the edit tx).
       if (!i.sale && !isStampedAnswerOnly(i.dto)) await ledRead();
       return modes;
     },

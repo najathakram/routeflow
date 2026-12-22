@@ -149,6 +149,7 @@ describeDb("W-2574: the line save and an unreadable invoice switch, real Postgre
       order: Number((await prisma.order.findUnique({ where: { id: order.id } }))!.total),
       invoice: Number((await prisma.invoice.findUnique({ where: { id: invoice.id } }))!.total),
       stockRows: await prisma.stockMovement.count({ where: { tenantId } }),
+      stock: Number((await prisma.product.findUnique({ where: { id: product.id } }))!.currentStock),
       revisions: await prisma.orderRevision.count({ where: { tenantId } }),
     });
     /** The order page's save: raise the delivered line from 10 to 12 (`confirmed` = the admin's correction confirm). */
@@ -195,12 +196,12 @@ describeDb("W-2574: the line save and an unreadable invoice switch, real Postgre
     });
     expect(await s.state()).toEqual(before);
     await s.raise(true);
-    expect(await s.state()).toMatchObject({ qty: 12, order: 60, invoice: 60 });
+    expect(await s.state()).toMatchObject({ qty: 12, order: 60, invoice: 60, stock: 88 });
   });
 
   it("no switch row: the save is taken as before", async () => {
     const s = await seed();
     await s.raise();
-    expect(await s.state()).toMatchObject({ qty: 12, order: 60 });
+    expect(await s.state()).toMatchObject({ qty: 12, order: 60, invoice: 60 });
   });
 });
