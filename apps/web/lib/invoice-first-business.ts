@@ -14,17 +14,19 @@ export const isInvoiceFirstBusiness = (s: Settings | null | undefined): boolean 
 
 type ReadOptions = { enabled?: boolean };
 
-/** One yes/no from the shared `GET /settings` entry. `enabled: false` for a viewer who may not read settings. */
+/**
+ * One yes/no from the shared `GET /settings` entry; undefined while it isn't known (loading, or the read failed).
+ * `enabled: false` for a viewer who may not read settings.
+ */
 function useSettingsAnswer(select: (s: Settings) => boolean, { enabled = true }: ReadOptions) {
-  const { data } = useQuery({
+  return useQuery({
     queryKey: ["settings"],
     queryFn: () => apiClient.get("/settings").then((r) => r.data),
     staleTime: 60_000,
     retry: false,
     enabled,
     select,
-  });
-  return data === true;
+  }).data;
 }
 
 export const useInvoiceFirstBusiness = (o: ReadOptions = {}) =>

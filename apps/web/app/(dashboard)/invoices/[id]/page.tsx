@@ -1516,6 +1516,7 @@ export default function InvoiceDetailPage() {
   // box, so that rebuild billed 6 boxes of 12 at $40 ($240) as 72 x $40 = $2,880.
   const hideDuplicate =
     invoiceFirst || (invoiceLed && !invoice.orderId && invoice.items?.some((it) => it.productId));
+  const reference = invoiceFirst ? invoice.referenceNumber : (invoice as any).orderNumber;
 
   const handleUpdateTerms = (fields: EditTermsFields) => {
     updateTerms.mutate(
@@ -1583,7 +1584,7 @@ export default function InvoiceDetailPage() {
       ? { label: "Edit", href: `/invoices/${invoice.id}/edit` }
       : issuedEditOn && invoice.editAction === "EDIT"
         ? { label: "Edit", href: `/invoices/${invoice.id}/edit` }
-        : issuedEditOn && invoice.editAction === "EDIT_ORDER" && !invoiceFirst
+        : issuedEditOn && invoice.editAction === "EDIT_ORDER"
           ? {
               label: "Edit on order",
               href: `/orders/${invoice.editBlocked?.orderId ?? invoice.orderId}?edit=invoice&invoice=${encodeURIComponent(invoice.invoiceNumber)}`,
@@ -2075,10 +2076,9 @@ export default function InvoiceDetailPage() {
                     {termsAndConditions}
                   </p>
                 )}
-                {!invoiceFirst && (invoice as any).orderNumber && (
+                {reference && (
                   <p className="text-sm text-navy/70">
-                    <span className="font-medium text-navy">Reference:</span>{" "}
-                    {(invoice as any).orderNumber}
+                    <span className="font-medium text-navy">Reference:</span> {reference}
                   </p>
                 )}
               </div>
@@ -2774,9 +2774,7 @@ export default function InvoiceDetailPage() {
                 toast({
                   title: "Failed to unvoid the invoice",
                   description: e?.response?.data?.message ?? "Please try again.",
-                  ...unvoidToastFields(e, invoiceFirst ? null : invoice.orderId, (href) =>
-                    router.push(href),
-                  ),
+                  ...unvoidToastFields(e, invoice.orderId, (href) => router.push(href)),
                   variant: "error",
                 });
               },
