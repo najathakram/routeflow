@@ -75,3 +75,18 @@ test("bad JSON gets one retry, then FAIL; good JSON passes through", () => {
   });
   assert.equal(good.verdict, "PASS");
 });
+test("a manifest with no rows is a FAIL with no model call", () => {
+  let called = 0;
+  const r = judge({
+    flow: [],
+    manifest: { rows: [] },
+    dir: "d",
+    spawn: () => {
+      called++;
+      return JSON.stringify({ verdict: "PASS", findings: [] });
+    },
+  });
+  assert.equal(r.verdict, "FAIL");
+  assert.equal(r.findings[0].text, "no rows to judge: nothing was captured");
+  assert.equal(called, 0);
+});
