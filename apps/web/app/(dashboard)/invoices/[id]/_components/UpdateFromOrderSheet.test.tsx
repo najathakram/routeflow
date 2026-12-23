@@ -812,6 +812,41 @@ describe("Update from order sheet in an order edit (B1659 C2b, amendments 3 and 
     expect(screen.queryByTestId("ufo-other-invoices")).not.toBeInTheDocument(); // those figures were for the old choices
   });
 
+  it("W-2783: an invoice that can't follow the order is named with its total, and the update can still be saved", async () => {
+    dryRun.mockImplementationOnce(
+      (choices) =>
+        new Promise((res) => {
+          resolvers.push(() => {
+            const r = dryResult(choices);
+            r.invoicePreview.otherInvoices = [
+              {
+                invoiceId: "inv-7",
+                invoiceNumber: "INV-7",
+                totalNow: 100,
+                newTotal: 100,
+                staysAsIs: true,
+              },
+              { invoiceId: "inv-8", invoiceNumber: "INV-8", totalNow: 50, newTotal: 20 },
+            ];
+            res(r);
+          });
+        }),
+    );
+    openEdit();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    const others = within(screen.getByTestId("ufo-other-invoices"));
+    expect(others.getByText("Other invoices on this order")).toBeInTheDocument();
+    expect(others.getAllByRole("definition").map((d) => d.textContent)).toEqual([
+      "$100.00, stays as it is",
+      "$50.00 → $20.00",
+    ]);
+    expect(commit()).toBeEnabled();
+  });
+
   it("a stale confirm whose fresh preview has no totals is priced again by a dry run", async () => {
     const { rerender } = openEdit();
     keepAll();

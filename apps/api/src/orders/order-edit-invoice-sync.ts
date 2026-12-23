@@ -2,7 +2,7 @@ import { InvoiceStatus } from "@prisma/client";
 import type { InvoicesService } from "../invoices/invoices.service";
 import { RECONCILE_PARTIALS } from "../invoices/invoice-partition";
 import type { OutOfStepReason } from "../invoices/invoice-order-match";
-import type { InvoiceRestated } from "@routeflow/types";
+import type { InvoiceLeftAsIs, InvoiceRestated } from "@routeflow/types";
 import { staleDraftOf } from "../invoices/split-draft-reconcile";
 
 /** B1659: a post-commit invoice update that did not happen. Never a plain success: the response carries it. */
@@ -16,6 +16,7 @@ export interface InvoiceSyncResult {
   invoiceOutOfStep?: InvoiceOutOfStep;
   /** W-1763: issued invoices this edit restated (the total changed or its money moved); set only when non-empty. */
   invoicesRestated?: InvoiceRestated[];
+  invoicesLeftAsIs?: InvoiceLeftAsIs[]; // W-2783; set only when non-empty
 }
 
 /**
@@ -73,6 +74,7 @@ export async function syncInvoicesAfterEdit(
     skipInPlaceResync: boolean;
     restatedInTx?: boolean;
     restatedRows?: any[]; // W-1763: the in-tx restatement's rebuilt rows
+    leftAsIs?: InvoiceLeftAsIs[]; // W-2783: what "Update from order" left as it was
     /** W-2172: a stamped-line answer moves no money: no resync, no price follow. */
     skipInvoiceSync?: boolean;
     /** W-2667: not delivered, and the held lines read as not partly billed (the edit judge says so). */
@@ -128,6 +130,7 @@ export async function syncInvoicesAfterEdit(
     issuedPartialsUnchanged,
     ...(invoiceOutOfStep ? { invoiceOutOfStep } : {}),
     ...(invoicesRestated.length > 0 ? { invoicesRestated } : {}),
+    ...(routing.leftAsIs?.length ? { invoicesLeftAsIs: routing.leftAsIs } : {}),
   };
 }
 
@@ -166,13 +169,15 @@ async function reportStale(
 
 /** The edit response: the order, plus what its invoices did not follow (SA-760 Q-760-1 partials, B1659 marker). */
 export function withEditNotices<T>(edited: T, synced: InvoiceSyncResult) {
-  const { issuedPartialsUnchanged, invoiceOutOfStep, invoicesRestated } = synced;
+  const { issuedPartialsUnchanged, invoiceOutOfStep, invoicesRestated, invoicesLeftAsIs } = synced;
   const restated = invoicesRestated && invoicesRestated.length > 0 ? invoicesRestated : undefined;
-  if (issuedPartialsUnchanged.length === 0 && !invoiceOutOfStep && !restated) return edited; // as master: the order alone
+  if (issuedPartialsUnchanged.length === 0 && !invoiceOutOfStep && !restated && !invoicesLeftAsIs)
+    return edited; // as master: the order alone
   return {
     ...(edited as object),
     ...(issuedPartialsUnchanged.length > 0 ? { issuedPartialsUnchanged } : {}),
     ...(invoiceOutOfStep ? { invoiceOutOfStep } : {}),
     ...(restated ? { invoicesRestated: restated } : {}),
+    ...(invoicesLeftAsIs ? { invoicesLeftAsIs } : {}),
   };
 }

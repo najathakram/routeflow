@@ -114,12 +114,14 @@ export interface UpdateFromOrderRow {
   lowersOrderLine: boolean;
 }
 
-/** W-2783: another live invoice of the sale whose total the same save changes. */
+/** W-2783: another live invoice of the sale whose total the same save changes, or that can't follow the order. */
 export interface UpdateFromOrderOtherInvoice {
   invoiceId: string;
   invoiceNumber: string;
   totalNow: number;
   newTotal: number;
+  /** It stays as it is: `newTotal` is `totalNow`. The save's answer names it too (`invoicesLeftAsIs`). */
+  staysAsIs?: true;
 }
 
 export interface UpdateFromOrderPreview {
@@ -140,7 +142,7 @@ export interface UpdateFromOrderPreview {
   updatedAt: string;
   /** The order is out of step by the rule Send uses (isOrderInStep), read before this request writes anything. */
   outOfStep: boolean;
-  /** Saved with an order edit only: the sale's other invoices whose total changes. Absent when none does. */
+  /** Saved with an order edit only: the sale's other invoices that change or can't follow. Absent when none does. */
   otherInvoices?: UpdateFromOrderOtherInvoice[];
 }
 

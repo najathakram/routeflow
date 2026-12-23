@@ -382,8 +382,10 @@ export function paymentCountsOf(rows: ReadonlyArray<{ status?: unknown }>): {
 }
 
 /** What a live credit memo and a live return are, for every read of what was already credited. */
-const LIVE_NOTE = { status: { not: "VOID" } } as const;
-const LIVE_RETURN: Prisma.ReturnWhereInput = { status: { notIn: ["REJECTED", "CANCELLED"] } };
+export const LIVE_NOTE = { status: { not: "VOID" } } as const;
+export const LIVE_RETURN: Prisma.ReturnWhereInput = {
+  status: { notIn: ["REJECTED", "CANCELLED"] },
+};
 
 /**
  * Every read the decision needs, through `db` = the tenant-scoped client or the tenant transaction (never the base

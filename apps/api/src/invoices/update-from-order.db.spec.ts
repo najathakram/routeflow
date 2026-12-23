@@ -840,6 +840,54 @@ describeDb("Update from order (B1659 PR-C1)", () => {
     });
   });
 
+  it("REG-W2656: a voided memo and a cancelled return on a line no longer hold the invoice", async () => {
+    const s = await seed("voided", [[10, 4, true, true, 5]], { fee: false }); // the order's line is lower: 40.00, not 50.00
+    const item = s.ids[0].item!;
+    const memo = await prisma.creditNote.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: s.customerId,
+        invoiceId: s.invoiceId,
+        creditNoteNumber: `CN-W2656-${RUN}-${seq}`,
+        amount: 10,
+        status: "ISSUED",
+        items: { create: [{ tenantId: s.tenantId, invoiceItemId: item, qty: 2, amount: 10 }] },
+      },
+    });
+    const ret = await prisma.return.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.orderId,
+        customerId: s.customerId,
+        reason: "DAMAGED",
+        items: {
+          create: [
+            {
+              tenantId: s.tenantId,
+              productId: s.ids[0].product,
+              qty: 1,
+              sourceInvoiceItemId: item,
+            },
+          ],
+        },
+      },
+    });
+    const use = { [`order:${s.ids[0].line}`]: "USE_ORDER" };
+    const answer = async () => {
+      const p = await preview(s, use);
+      return [p.refusal?.reason ?? null, p.newInvoiceTotal];
+    };
+    expect(await answer()).toEqual(["CITED", null]);
+    await prisma.creditNote.update({ where: { id: memo.id }, data: { status: "VOID" } });
+    expect(await answer()).toEqual(["CITED", null]); // the return still stands
+    await prisma.return.update({ where: { id: ret.id }, data: { status: "CANCELLED" } });
+    expect(await answer()).toEqual([null, 40]); // red: CITED, no total
+    await applyAll(s, use);
+    expect(n((await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoiceId } })).total)).toBe(
+      40,
+    );
+  });
+
   it("C1-11: a DELIVERED order with evidence for 6 of 10 bills 6", async () => {
     const s = await seed("basis6", [[10, 5, true, false]], { status: "DELIVERED", fee: false });
     await prisma.deliveryMutation.create({

@@ -8,7 +8,11 @@
  *   goes on the sheet's draft, as its rows say. A line off the order leaves the invoice.
  * - Its discount, its fee (while the order's fee covers it), a hand-typed charge and an NSF fee stay.
  * - An invoice nothing changes on is not written: no revision, no new cent.
+ * - One that can't follow (a product line nothing can place, money received or a credit memo above its new total, a filed
+ *   month) stays as it is and never stops the save (owner 2026-12-22: no new restrictions). The back-sync reads it as
+ *   it reads any invoice; the sheet and the save's answer name it with its number and total.
  */
+import { HttpException } from "@nestjs/common";
 import { orderLineTest, roundMoney } from "@routeflow/pricing";
 import type { UpdateFromOrderOtherInvoice } from "@routeflow/types";
 import { countLinesChanged } from "./invoice-audit";
@@ -24,11 +28,8 @@ import { firstWrittenOff } from "./written-off-rule";
 /** What one of the sale's other invoices would hold, before anything of it is written. */
 export interface SiblingPlan {
   invoiceId: string;
-  invoiceNumber: string;
   projectedTotal: number;
   lines: any[];
-  /** It has a product line that no order line answers for, so nothing here can prove what it should bill. */
-  unproven: boolean;
 }
 
 export interface RestatedSiblings {
@@ -36,18 +37,29 @@ export interface RestatedSiblings {
   ids: ReadonlySet<string>;
   /** The rebuilt rows, as the edit's own restatement returns them (`restatedFrom` on an issued one). */
   rows: any[];
-  changed: UpdateFromOrderOtherInvoice[];
+  /** What the sheet names: every invoice whose total changes, and every one that can't follow. */
+  others: UpdateFromOrderOtherInvoice[];
 }
 
 const num = (v: unknown) => Number(v ?? 0);
+
+/** A rule's refusal is an answer here: this invoice can't take the change. Any other error (a lock, a timeout) goes on up. */
+const unlessRefused = async <T>(fn: () => Promise<T>): Promise<T | null> => {
+  try {
+    return await fn();
+  } catch (e) {
+    if (e instanceof HttpException) return null;
+    throw e;
+  }
+};
 
 /** Null: the sheet's draft is the sale's only invoice, or `refusalOf` refuses the update for what a sibling holds. */
 export async function restateSiblings(
   tx: any,
   deps: Pick<SplitReconcileDeps, "rebuildSiblingDrafts">,
   s: { orderId: string; draftId: string; actor: string | null },
-  /** Money received and credit, judged on the stored rows; throws to refuse. */
-  judge?: (moving: SiblingPlan[]) => Promise<void>,
+  /** Money received and credit, judged on the stored rows; throws when the invoice can't take these figures. */
+  judge: (plan: SiblingPlan) => Promise<void>,
 ): Promise<RestatedSiblings | null> {
   const siblings = await readResyncInvoices(tx, s.orderId, s.draftId);
   if (!siblings.length || firstWrittenOff(siblings)) return null;
@@ -64,10 +76,11 @@ export async function restateSiblings(
   const typed = new Map(lineItems.map((l) => [l.id as string, num(l.qty)]));
   const countLeft = new Map(typed);
   let feeLeft = num(all.shippingFee);
-  const moving: Array<{ plan: SiblingPlan; write: () => Promise<any[]> }> = [];
+  const moving: Array<{ id: string; write: () => Promise<any[]> }> = [];
+  const left: string[] = [];
   for (const inv of siblings) {
     const feeIds: string[] = [];
-    let unproven = false;
+    let unproven = false; // a product line that no order line answers for: nothing can prove what the invoice should bill
     const goods = new Map<string, { orderItemId: string; qty: number; subtotal: number }>();
     for (const it of inv.items) {
       if (isNsfLine(it)) continue;
@@ -90,12 +103,12 @@ export async function restateSiblings(
     const held = new Map<string, number>();
     const prior = new Map<string, number>();
     for (const [id, { qty }] of goods) {
-      const left = countLeft.get(id);
-      if (left === undefined) continue; // off the order
-      const bill = Math.min(qty, left);
+      const free = countLeft.get(id);
+      if (free === undefined) continue; // off the order
+      const bill = Math.min(qty, free);
       held.set(id, bill);
-      prior.set(id, typed.get(id)! - left);
-      countLeft.set(id, left - bill);
+      prior.set(id, typed.get(id)! - free);
+      countLeft.set(id, free - bill);
     }
     const shippingFee = Math.min(num(inv.shippingFee), feeLeft);
     feeLeft = roundMoney(feeLeft - shippingFee);
@@ -108,43 +121,50 @@ export async function restateSiblings(
         tx,
         { preserveStatus: true, actor: s.actor, planOnly, held, prior, tax },
       );
-    let [next] = await rebuild(true);
-    if (!countLinesChanged([...goods.values()], next.lines)) {
-      if (shippingFee === num(inv.shippingFee)) continue;
-      tax = "STORED"; // same goods: only the fee moves
-      [next] = await rebuild(true);
-    }
-    moving.push({
-      plan: {
-        invoiceId: inv.id,
-        invoiceNumber: inv.invoiceNumber,
-        projectedTotal: next.total,
-        lines: next.lines,
-        unproven,
-      },
-      write: () => rebuild(false),
+    const answer = await unlessRefused(async () => {
+      let [next] = await rebuild(true);
+      if (!countLinesChanged([...goods.values()], next.lines)) {
+        if (shippingFee === num(inv.shippingFee)) return "SAME";
+        tax = "STORED"; // same goods: only the fee moves
+        [next] = await rebuild(true);
+      }
+      if (unproven) return null;
+      await judge({ invoiceId: inv.id, projectedTotal: next.total, lines: next.lines });
+      return "MOVES";
     });
+    if (answer === "SAME") continue;
+    if (answer) moving.push({ id: inv.id, write: () => rebuild(false) });
+    else left.push(inv.id);
   }
-  await judge?.(moving.map((m) => m.plan));
 
   const rows: any[] = [];
-  for (const m of moving) rows.push(...(await m.write()));
+  for (const m of moving) {
+    await tx.$executeRaw`SAVEPOINT update_from_order_sibling`; // a writer may refuse too: the ledger, in a filed month
+    const written = await unlessRefused(m.write);
+    if (written) rows.push(...written);
+    else {
+      await tx.$executeRaw`ROLLBACK TO SAVEPOINT update_from_order_sibling`;
+      left.push(m.id);
+    }
+    await tx.$executeRaw`RELEASE SAVEPOINT update_from_order_sibling`;
+  }
   // a line taken off is billed by no invoice now: left as it was, its count would read as unclean on the next rebuild
   await tx.orderItem.updateMany({
     where: { orderId: s.orderId, status: "CANCELLED", invoicedQty: { not: 0 } },
     data: { invoicedQty: 0 },
   });
-  const was = new Map(siblings.map((i) => [i.id as string, num(i.total)]));
+  const now = new Map(rows.map((r) => [r.id as string, num(r.total)]));
   return {
-    ids: new Set(was.keys()),
+    ids: new Set(siblings.map((i) => i.id as string)),
     rows,
-    changed: rows
-      .map((r) => ({
-        invoiceId: r.id,
-        invoiceNumber: r.invoiceNumber,
-        totalNow: was.get(r.id)!,
-        newTotal: num(r.total),
+    others: siblings
+      .map((i) => ({
+        invoiceId: i.id,
+        invoiceNumber: i.invoiceNumber,
+        totalNow: num(i.total),
+        newTotal: now.get(i.id) ?? num(i.total),
+        ...(left.includes(i.id) ? { staysAsIs: true as const } : {}),
       }))
-      .filter((o) => o.newTotal !== o.totalNow),
+      .filter((o) => o.staysAsIs || o.newTotal !== o.totalNow),
   };
 }

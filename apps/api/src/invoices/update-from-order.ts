@@ -19,7 +19,7 @@ import { deliveredBasisByLine, deliveredQtyFromBasis } from "./delivered-basis-b
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { applyOrderDerivedTaxRate } from "./manual-invoice-context";
 import { editedItemsTotals } from "./invoice-edit-figures";
-import { creditByLineOf, creditRefusalOf } from "./invoice-edit-policy";
+import { creditByLineOf, creditRefusalOf, LIVE_NOTE, LIVE_RETURN } from "./invoice-edit-policy";
 import { stampFromOrder } from "./invoice-line-position";
 import { priorUnitsPerBoxMap } from "./pack-at-sale";
 import { isNsfLine } from "./nsf-line";
@@ -122,7 +122,7 @@ export class UpdateFromOrderService {
     orderId: string,
     block: UpdateFromOrderInvoiceBlock,
     actor: string | null,
-    judge?: Parameters<typeof restateSiblings>[3],
+    judge: Parameters<typeof restateSiblings>[3],
   ) {
     const siblings = await this.siblings(tx, orderId, block.invoiceId, actor, judge);
     const built = await this.build(tx, block.invoiceId, block.choices ?? {}, actor);
@@ -153,8 +153,13 @@ export class UpdateFromOrderService {
   }
 
   /** The plan of the edited lines for a refused staff edit (read in the edit's tx, which the refusal rolls back). */
-  async refusalPlan(tx: any, orderId: string, invoiceId: string) {
-    const siblings = await this.siblings(tx, orderId, invoiceId, null);
+  async refusalPlan(
+    tx: any,
+    orderId: string,
+    invoiceId: string,
+    judge: Parameters<typeof restateSiblings>[3],
+  ) {
+    const siblings = await this.siblings(tx, orderId, invoiceId, null, judge);
     const built = await this.build(tx, invoiceId, {}, null);
     if (built.write) await built.write();
     return { ...(await built.preview()), ...others(siblings) };
@@ -165,7 +170,7 @@ export class UpdateFromOrderService {
     orderId: string,
     draftId: string,
     actor: string | null,
-    judge?: Parameters<typeof restateSiblings>[3],
+    judge: Parameters<typeof restateSiblings>[3],
   ) {
     return restateSiblings(tx, this.invoices.fromOrderDeps(), { orderId, draftId, actor }, judge);
   }
@@ -457,9 +462,9 @@ export class UpdateFromOrderService {
   }
 }
 
-/** The sheet's list of the sale's other invoices the save changes; no field when it changes none. */
+/** The sheet's list of the sale's other invoices the save changes or leaves behind; no field when there are none. */
 const others = (s: Awaited<ReturnType<typeof restateSiblings>>) =>
-  s?.changed.length ? { otherInvoices: s.changed } : {};
+  s?.others.length ? { otherInvoices: s.others } : {};
 
 /** Every refusal names its next step (O-09). Any payment row counts, any method or status but VOID (R5 b). */
 async function refusalOf(
@@ -476,8 +481,12 @@ async function refusalOf(
   if (invoice.invoiceGroupId) return "GROUP";
   const ids = invoice.items.map((it: any) => it.id);
   const cited =
-    (await tx.creditNoteItem.count({ where: { invoiceItemId: { in: ids } } })) +
-    (await tx.returnItem.count({ where: { sourceInvoiceItemId: { in: ids } } }));
+    (await tx.creditNoteItem.count({
+      where: { invoiceItemId: { in: ids }, creditNote: LIVE_NOTE },
+    })) +
+    (await tx.returnItem.count({
+      where: { sourceInvoiceItemId: { in: ids }, return: LIVE_RETURN },
+    }));
   if (cited) return "CITED";
   if (siblings.some((x) => x.status === InvoiceStatus.WRITTEN_OFF)) return "WRITTEN_OFF";
   if (unlinkedElsewhere) return "UNLINKED_ELSEWHERE";

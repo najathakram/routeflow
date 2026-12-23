@@ -1,10 +1,11 @@
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, OrderStatus, UserRole } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
-import type { CorrectionBasis } from "@routeflow/types";
+import type { CorrectionBasis, InvoiceLeftAsIs } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { AfterCommit } from "../common/after-commit";
 import type { InvoicesService } from "../invoices/invoices.service";
+import type { RestatedSiblings } from "../invoices/update-from-order-siblings";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { basisFromRows, evidenceOrigin, isEvidenceRow } from "../invoices/delivered-basis-by-line";
 import { assertOrderEditNotLocked } from "../regulated/filing-lock";
@@ -163,10 +164,11 @@ export interface DeliveredLineEdit {
     hasCorrectEntry: boolean;
     sale: boolean;
     invoiceLed: boolean;
-    /** `rows` (W-2783): the sale's other invoices, restated by "Update from order"; undefined when the sale has none. */
-    markRestated: (rows?: any[]) => void;
+    /** `siblings` (W-2783): the sale's other invoices, as "Update from order" left them; undefined when it has none. */
+    markRestated: (siblings?: RestatedSiblings) => void;
     markFullyBilled: () => void;
-    checkParts: (tx: any) => Promise<void>;
+    /** `handled` (W-2783): invoices "Update from order" brought in line itself, emptied ones (0.00) too. */
+    checkParts: (tx: any, handled?: ReadonlySet<string>) => Promise<void>;
     /** W-1900: this attempt's collector of excess-to-credit moves (see `judgeTail`). */
     excessToCredit: ExcessMoves;
   };
@@ -198,6 +200,7 @@ export interface DeliveredLineEdit {
     restatedRows: any[];
     skipInvoiceSync: boolean;
     fullyBilledBefore: boolean;
+    leftAsIs?: InvoiceLeftAsIs[];
   };
   /** SA-1544 (as): the edit tx options, `EDIT_TX_BUDGET_MS` by lock class. */
   txOptions(): { timeout: number };
@@ -301,7 +304,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let restatedRows: any[] = []; // W-1763: the rebuilt rows of the attempt that restated
   let excess = newExcessMoves({}); // W-1900: the judge collects, `restateInvoices` runs or refuses (one per attempt)
   let partsBefore: PartLines | null = null; // W-2646: read under the Order lock, before the line writes
-  let siblingRows: any[] | undefined; // W-2783: set when "Update from order" brought the sale's other invoices in line
+  let siblings: RestatedSiblings | undefined; // W-2783: set when "Update from order" took care of the sale's other invoices
   let restatedByEdit = false; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let fullyBilledBefore = false; // W-2667: set by the judge, per attempt
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
@@ -317,6 +320,16 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       i.isDiffPayload,
       modes,
       ledByFacts(modes),
+    );
+  const checkParts = (tx: any, handled?: ReadonlySet<string>) =>
+    assertPartKeepsALine(
+      tx,
+      i.order.id,
+      partsBefore && {
+        ...partsBefore,
+        parts: partsBefore.parts.filter((p) => !handled?.has(p.id)),
+      },
+      i.user?.role,
     );
   return {
     async assertPre() {
@@ -338,6 +351,13 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       restatedRows,
       skipInvoiceSync: isStampedAnswerOnly(i.dto),
       fullyBilledBefore,
+      leftAsIs: siblings?.others
+        .filter((o) => o.staysAsIs)
+        .map((o) => ({
+          invoiceId: o.invoiceId,
+          invoiceNumber: o.invoiceNumber,
+          total: o.newTotal,
+        })),
     }),
     txOptions: () => ({
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
@@ -380,10 +400,10 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       }
       const led = !!i.sale || (await ledRead()); // a sale correction always restates its invoice
       const restates = led || (!!corrected && corrected.size > 0);
-      if (!restates || siblingRows) {
+      if (!restates) {
         // W-2646: this edit rebuilds no invoice in this tx.
-        if (!resyncFollows) await assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role);
-        if (!siblingRows) return ended(tx);
+        if (!resyncFollows) await checkParts(tx, siblings?.ids);
+        if (!siblings) return ended(tx);
       }
       const live: Array<{
         id: string;
@@ -430,7 +450,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             tenantId,
           )
         : undefined;
-      if (siblingRows) i.deps.invoicesService!.emitRestated(live, tx, after); // W-2783: every invoice is written already
+      if (siblings) i.deps.invoicesService!.emitRestated(live, tx, after); // W-2783: every invoice is written already
       const rebuilt = i.sale?.mirror // W-2592: an undelivered order's draft keeps its own writer
         ? await restateMirrorInTx({
             tx,
@@ -442,7 +462,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             sale: sale!,
             actor: i.user?.sub ?? null,
           })
-        : (siblingRows ??
+        : (siblings?.rows ??
           (await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
             i.order.id,
             tx,
@@ -464,7 +484,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             })
           : [];
         const heldTotal = (inv: { id: string; total: unknown }) =>
-          siblingRows?.find((r) => r.id === inv.id)?.restatedFrom?.total ?? inv.total; // W-2783: `live` is read after it
+          siblings?.rows.find((r) => r.id === inv.id)?.restatedFrom?.total ?? inv.total; // W-2783: `live` is read after it
         const was = new Map(issued.map((inv) => [inv.id, roundMoney(Number(heldTotal(inv)))]));
         if (now.some((inv) => roundMoney(Number(inv.total)) > (was.get(inv.id) ?? Infinity)))
           throw needReview("an issued invoice would cost more");
@@ -543,7 +563,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     reduce: (modes, held, items) =>
       reduceDeliveredLineEntries({ status: lockedStatus }, held, items, modes, ledByFacts(modes)),
     judgeFlags: (held, status, carrier) => {
-      siblingRows = undefined;
+      siblings = undefined;
       restatedByEdit = false; // one answer per attempt: judged before restateInvoices, which resets `restated`
       excess = newExcessMoves(i.user ?? {});
       fullyBilledBefore = false;
@@ -555,14 +575,14 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         // order door's edit; W-2672: not a saved draft's, which nothing else projects (money received must still count)
         sale: !!i.sale && (!i.sale.mirror || status === "DRAFT"),
         invoiceLed: ledOn, // W-2635: the invoice is the sale, so this edit restates it whatever the credit check planned
-        markRestated: (rows) => {
+        markRestated: (others) => {
           restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
-          siblingRows = rows;
+          siblings = others;
         },
         markFullyBilled: () => {
           fullyBilledBefore = true;
         },
-        checkParts: (tx) => assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role),
+        checkParts,
       };
     },
     async applyCorrections(tx, modes, held) {

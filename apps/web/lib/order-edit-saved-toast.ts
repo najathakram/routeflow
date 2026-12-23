@@ -10,11 +10,14 @@ import { invoiceUpdateFromOrderHref } from "./invoice-update-link";
  * W-1763: else, when the edit restated a sent or paid invoice (`invoicesRestated`), a warning that says the customer still
  * holds the earlier one, with Review and resend to the invoice's saved=issued prompt (nothing is sent from the edit).
  * W-2591: and where the invoice's money went, when the edit moved any (`creditMovedWords`).
- * Without either field it is today's success toast.
+ * W-2783: and each other invoice of the sale "Update from order" left as it was (`invoicesLeftAsIs`), with its total.
+ * Without any of them it is today's success toast.
  */
 export const INVOICE_NOT_UPDATED_TITLE = "Saved. The invoice was not updated. Open the invoice.";
 
 export const INVOICE_RESTATED_TITLE = "Saved. The customer still has the earlier invoice.";
+
+export const INVOICE_LEFT_TITLE = "Saved. Not every invoice could change.";
 
 export function orderEditSavedToast(
   title: string,
@@ -24,6 +27,8 @@ export function orderEditSavedToast(
 ) {
   const out = saved?.invoiceOutOfStep;
   const moved = creditMovedWords(saved?.invoicesRestated ?? []);
+  const left = saved?.invoicesLeftAsIs ?? [];
+  const leftWords = left.map((i) => `${i.invoiceNumber} stays at ${formatMoney(i.total)}.`);
   const restated = saved?.invoicesRestated?.filter((r) => r.totalBefore !== r.totalAfter); // the total changed
   if (!out && restated && restated.length > 0) {
     const first = restated[0];
@@ -33,6 +38,7 @@ export function orderEditSavedToast(
         restated.length === 1
           ? `${first.invoiceNumber ?? "The invoice"} changed from ${formatMoney(first.totalBefore)} to ${formatMoney(first.totalAfter)}.`
           : `${restated.length} sent invoices changed.`,
+        ...leftWords,
         ...(moved ? [moved] : []),
       ].join(" "),
       variant: "warning" as const,
@@ -43,6 +49,17 @@ export function orderEditSavedToast(
       },
     };
   }
+  if (!out && left.length > 0)
+    return {
+      title: INVOICE_LEFT_TITLE,
+      description: [...leftWords, ...(moved ? [moved] : [])].join(" "),
+      variant: "warning" as const,
+      duration: 15000,
+      action: {
+        label: "Open invoice",
+        onClick: () => router.push(`/invoices/${left[0].invoiceId}`),
+      },
+    };
   if (!out) return { title, ...(moved ? { description: moved } : {}), variant: "success" as const };
   const isDraft = order?.invoices?.some((i) => i.id === out.invoiceId && i.status === "DRAFT");
   const href = isDraft ? invoiceUpdateFromOrderHref(out.invoiceId) : `/invoices/${out.invoiceId}`;

@@ -165,6 +165,27 @@ describe("orderEditSavedToast (W-1763 restated invoices)", () => {
     expect(t.title).toBe("Saved. The invoice was not updated. Open the invoice.");
   });
 
+  it("W-2783: an invoice that stayed as it is is named with its total, never a plain success", () => {
+    const invoicesLeftAsIs = [
+      { invoiceId: "inv-7", invoiceNumber: "INV-7", total: 100 },
+      { invoiceId: "inv-8", invoiceNumber: "INV-8", total: 50 },
+    ];
+    const t = orderEditSavedToast("Order updated", { invoicesLeftAsIs }, { push }) as any;
+    expect(t).toMatchObject({
+      title: "Saved. Not every invoice could change.",
+      description: "INV-7 stays at $100.00. INV-8 stays at $50.00.",
+      variant: "warning",
+      action: { label: "Open invoice" },
+    });
+    t.action.onClick();
+    expect(push).toHaveBeenLastCalledWith("/invoices/inv-7");
+    // beside one that did change: that one keeps its title, and both are named
+    const both = { invoicesLeftAsIs: [invoicesLeftAsIs[1]], invoicesRestated: [one] };
+    const b = orderEditSavedToast("Order updated", both, { push }) as any;
+    expect(b.title).toBe("Saved. The customer still has the earlier invoice.");
+    expect(b.description).toContain("INV-8 stays at $50.00.");
+  });
+
   it("an empty or null list is today's success toast", () => {
     for (const invoicesRestated of [[], null]) {
       expect(orderEditSavedToast("Order updated", { invoicesRestated }, { push })).toEqual({

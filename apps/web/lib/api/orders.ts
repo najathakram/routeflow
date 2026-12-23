@@ -21,6 +21,7 @@ import type {
   BuyerEditClosedReason,
   LineEditModeFields,
   UpdateFromOrderInvoiceBlock,
+  InvoiceLeftAsIs,
   InvoiceOutOfStep,
   InvoiceRestated,
 } from "@routeflow/types";
@@ -58,6 +59,8 @@ export interface Order {
   invoiceOutOfStep?: InvoiceOutOfStep | null;
   /** W-1763: present on an edit response that restated a sent or paid invoice (the customer holds the earlier one). */
   invoicesRestated?: InvoiceRestated[] | null;
+  /** W-2783: present on a save with "Update from order" that left another invoice of the sale as it was. */
+  invoicesLeftAsIs?: InvoiceLeftAsIs[] | null;
   /** SA-1141 R7: the document's discount tax base, derived by the API; absent = LEGACY. */
   discountTaxBase?: DiscountTaxBaseValue;
   /** Row 372: the latest edit revision (GET /orders/:id); the edit save sends it back as `expectedRevisionNumber`. */

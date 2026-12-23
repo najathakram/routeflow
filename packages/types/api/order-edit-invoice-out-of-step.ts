@@ -32,6 +32,13 @@ export interface InvoiceRestated {
   memoUsed?: number;
 }
 
+/** W-2783: "Update from order" saved, and this other invoice of the sale can't follow the order: it stays as it is. */
+export interface InvoiceLeftAsIs {
+  invoiceId: string;
+  invoiceNumber: string;
+  total: number;
+}
+
 /** W-1900: why a cut that would leave an invoice paid past its new total is still refused (the first that applies). */
 export const EXCESS_HOLD_VALUES = [
   "CREDIT_ON_ORDER",
@@ -57,4 +64,6 @@ export interface OrderEditInvoiceOutOfStep {
   invoiceOutOfStep?: InvoiceOutOfStep | null;
   /** W-1763: present (non-empty) only when the edit changed the total of an issued invoice, or moved its money (W-2591). */
   invoicesRestated?: InvoiceRestated[] | null;
+  /** W-2783: present (non-empty) only when "Update from order" left another invoice of the sale as it was. */
+  invoicesLeftAsIs?: InvoiceLeftAsIs[] | null;
 }
