@@ -9,6 +9,7 @@ import {
 } from "@routeflow/pricing";
 import { endOfCalendarDay } from "../common/calendar-date";
 import { landedCostTrueUp } from "../common/landed-cost-true-up";
+import { returnedCost } from "../common/returned-cost";
 import { resolveZone, tenantTimeZone } from "../common/tenant-time-zone";
 import {
   ACCRUAL_REVENUE_STATUSES,
@@ -756,12 +757,13 @@ export class AnalyticsService {
     // written-off in; the Bookkeeping P&L shape), so one page never shows two different revenues for the same dates.
     const tenantId = this.prisma.getTenantId();
     if (!tenantId) throw new BadRequestException("Tenant context required");
+    const timeZone = await tenantTimeZone(this.prisma);
     const revenue = (
       await fetchAccrualNetSalesTotal(
         this.prisma.forTenant() as any,
         tenantId,
         { gte: fromDate, lte: toDate },
-        { timeZone: await tenantTimeZone(this.prisma), excludeTobacco },
+        { timeZone, excludeTobacco },
       )
     ).net;
     const cogsLines = invoices.flatMap((inv) =>
@@ -782,15 +784,23 @@ export class AnalyticsService {
       to: toDate,
       excludeTobacco,
     });
+    const returned = await returnedCost(this.prisma.forTenant(), {
+      from: fromDate,
+      to: toDate,
+      timeZone,
+      excludeTobacco,
+    });
     const cogs = sumSignedMoney([
       roundMoney(estimateCogs(cogsLines, costIndex, costFacts, { excludeTobacco })),
       trueUp,
+      -returned,
     ]);
     const grossProfit = roundMoney(revenue - cogs);
     return {
       revenue,
       cogs,
       landedCostTrueUp: trueUp,
+      returnedCost: returned,
       grossProfit,
       grossMarginPct: revenue > 0 ? (grossProfit / revenue) * 100 : 0,
       period: { from: fromDate, to: toDate },
