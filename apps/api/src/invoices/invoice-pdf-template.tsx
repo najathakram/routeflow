@@ -611,6 +611,12 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
       : DEFAULT_BRAND;
   const navy = primary === DEFAULT_BRAND ? DEFAULT_NAVY : darken(primary);
   const styles = buildStyles(primary, navy, pageBottomSpace(invoice.footerText));
+  // W-2875: a terms box that fits on a page moves to the next one whole; only a longer text may split.
+  // 80 characters is under one printed line and 40 lines under one page, both with room to spare.
+  const termsLines = (terms.termsAndConditions ?? "")
+    .split("\n")
+    .reduce((n, line) => n + Math.max(1, Math.ceil(line.length / 80)), 0);
+  const termsMaySplit = termsLines > 40;
 
   const variant = invoice.variant;
   const generatedAt = invoice.generatedAt ?? new Date();
@@ -1158,11 +1164,9 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
           of body copy.
         */}
         {terms.termsAndConditions ? (
-          // The wrapper stays un-wrapped (marginTop:auto pins it to the bottom of
-          // the page when short); the inner box wraps so LONG terms flow onto
-          // additional pages instead of clipping.
+          // marginTop:auto pins it to the bottom of the page when short.
           <View style={styles.termsWrapper}>
-            <View style={styles.termsBox} wrap>
+            <View style={styles.termsBox} wrap={termsMaySplit}>
               <Text style={styles.termsLabel}>Terms &amp; Conditions</Text>
               <Text style={styles.termsBody}>{terms.termsAndConditions}</Text>
             </View>
