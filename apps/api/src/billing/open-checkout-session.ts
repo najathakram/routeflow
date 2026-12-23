@@ -19,6 +19,7 @@ import {
 } from "./price-lock";
 import { assertTenantLivePaymentsAllowed } from "./live-payments-wall";
 import {
+  LOST_CHECKOUTS_SINCE_S,
   STRIPE_CHECKOUT_APPLIED_ACTION,
   STRIPE_CHECKOUT_ASYNC_FAILED_ACTION,
   STRIPE_CHECKOUT_DUPLICATE_ACTION,
@@ -237,9 +238,13 @@ export const appliedFrom = (row: { action: string; meta: unknown } | null) =>
  * database does not know, a finished, refused, failed or parked session (the hourly job owns parks), an applied one from
  * before the FINISHED marker (its row holds no `from`), an unpaid one already linked, and a duplicate, unless its
  * subscription is known to be still alive (its cancel failed and must run again).
+ * `forStaff`: the paid ones from before the release that nothing has applied. They are never acted on, only reported.
  */
-export async function unhandledCheckouts(d: SlotDeps, sessions: Sess[]): Promise<Sess[]> {
-  if (!sessions.length) return [];
+export async function unhandledCheckouts(
+  d: SlotDeps,
+  sessions: Sess[],
+): Promise<{ open: Sess[]; forStaff: Sess[] }> {
+  if (!sessions.length) return { open: [], forStaff: [] };
   const [rows, tenants] = await Promise.all([
     d.prisma.auditLog.findMany({
       where: {
@@ -267,8 +272,9 @@ export async function unhandledCheckouts(d: SlotDeps, sessions: Sess[]): Promise
   const marks = new Set(
     rows.filter((r) => !appliedFrom(r)).map((r) => `${r.action}:${r.entityId}`),
   );
+  const begun = new Set(rows.filter(appliedFrom).map((r) => r.entityId));
   const known = new Set(tenants.map((t) => t.id));
-  return sessions.filter((s) => {
+  const unhandled = sessions.filter((s) => {
     if (!known.has(s.metadata!.tenantId)) return false;
     if (DECIDED_ACTIONS.some((a) => marks.has(`${a}:${s.id}`))) return false;
     if (marks.has(`${STRIPE_CHECKOUT_DUPLICATE_ACTION}:${s.id}`)) {
@@ -278,6 +284,11 @@ export async function unhandledCheckouts(d: SlotDeps, sessions: Sess[]): Promise
     const linked = marks.has(`${STRIPE_CHECKOUT_LINKED_ACTION}:${subIdOf(s.subscription)}`);
     return !(linked && s.payment_status === "unpaid");
   });
+  const before = (s: Sess) => s.created < LOST_CHECKOUTS_SINCE_S && !begun.has(s.id);
+  return {
+    open: unhandled.filter((s) => !before(s)),
+    forStaff: unhandled.filter((s) => before(s) && s.payment_status === "paid"),
+  };
 }
 
 /** A complete session (inside Stripe's 24 h window) whose subscription the webhook has not yet stored. */

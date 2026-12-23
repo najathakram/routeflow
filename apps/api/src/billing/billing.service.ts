@@ -148,6 +148,7 @@ import {
   STRIPE_CHECKOUT_ASYNC_FAILED_ACTION,
   STRIPE_CHECKOUT_ENTITY,
   STRIPE_CHECKOUT_FINISHED_ACTION,
+  STRIPE_CHECKOUT_LEFT_TO_STAFF_ACTION,
   STRIPE_CHECKOUT_HOOK_FAILED_ACTION,
   STRIPE_CHECKOUT_LINK_ENTITY,
   STRIPE_CHECKOUT_LINKED_ACTION,
@@ -1448,6 +1449,34 @@ export class BillingService {
     else await written.catch(() => undefined);
   }
 
+  /** W-2917: a card payment the job must not act on: ONE staff notice per session, and nothing else is written. */
+  private async leaveToStaff(session: any, tenantId: string, why: string): Promise<void> {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: { name: true, slug: true },
+    });
+    const subscriptionId = stripeRefId(session.subscription);
+    const amount =
+      typeof session.amount_total === "number"
+        ? `${fromCents(session.amount_total).toFixed(2)} ${String(session.currency ?? "").toUpperCase()}`
+        : "amount unknown";
+    const message =
+      `${why} Open Stripe and decide: use it, or cancel and refund it. ` +
+      `${tenant?.name ?? tenant?.slug ?? tenantId}, ${amount}, subscription ${subscriptionId}.`;
+    const meta = { checkoutSessionId: session.id, subscriptionId };
+    await this.recordCheckoutRefusal(session, tenantId, meta, {
+      action: STRIPE_CHECKOUT_LEFT_TO_STAFF_ACTION,
+      rethrow: true,
+      alsoWrite: (tx) =>
+        writeAdminNotice(tx, {
+          tenantId,
+          action: AdminAuditAction.STRIPE_PAID_CHECKOUT_NOT_APPLIED,
+          message,
+          meta,
+        }),
+    });
+  }
+
   /**
    * A PAID session whose own subscription was already cancelled when its completion arrived and that was never
    * applied: money moved and nothing was attached to the tenant, so — beyond the log — it leaves the SHOULD-3
@@ -1570,7 +1599,7 @@ export class BillingService {
 
   /**
    * W-2917: a session applied by a run that broke off before the activation. Same step, same guard, and only from the
-   * state it was paid in, a trial (never a lock: staff may have extended it) or that trial run out: a business cancelled
+   * state it was paid in, a trial (never a lock: staff may have extended it) or a trial run out: a business cancelled
    * or locked since stays so, and staff are told; so too when another subscription is stored by now.
    */
   private async activateUnfinished(tenantId: string, session: any, subscriptionId: string) {
@@ -1578,14 +1607,15 @@ export class BillingService {
     if (!from) return;
     const sub = await this.prisma.tenantSubscription.findUnique({ where: { tenantId } });
     if (sub?.stripeSubId !== subscriptionId)
-      return this.alertCheckoutPaidOnLockedTenant(tenantId, session, subscriptionId, true);
+      return this.leaveToStaff(
+        session,
+        tenantId,
+        "A card payment was not used: another subscription is stored.",
+      );
     await this.noticeNonProductionCheckout(tenantId, session, subscriptionId, undefined);
     const lapsed = { status: "READ_ONLY" as const, readOnlyReason: "trial_expired" };
     const trial = { status: "TRIAL" as const };
-    const paidIn = {
-      deletedAt: null,
-      OR: [from, trial, ...(from.status === "TRIAL" ? [lapsed] : [])],
-    };
+    const paidIn = { deletedAt: null, OR: [from, trial, lapsed] };
     await this.activatePaid(tenantId, session, subscriptionId, sub, paidIn);
   }
 
@@ -1916,7 +1946,8 @@ export class BillingService {
   }
 
   /**
-   * W-2917: every 10 minutes, apply the finished checkouts whose message never arrived. One failing never stops the
+   * W-2917: every 10 minutes, apply the finished checkouts whose message never arrived; one paid before the release is
+   * only reported to staff. One failing never stops the
    * others; idempotent beside the message and across replicas, as `reconcileParkedCheckouts` is.
    */
   @LeaderCron("*/10 * * * *", "billing.reconcileFinishedCheckouts")
@@ -1926,9 +1957,21 @@ export class BillingService {
       async () => {
         if (!this.stripe.isConfigured) return;
         const deps = { prisma: this.prisma, stripe: this.stripe };
-        for (const s of await unhandledCheckouts(deps, await listFinishedCheckouts(deps))) {
+        const { open, forStaff } = await unhandledCheckouts(
+          deps,
+          await listFinishedCheckouts(deps),
+        );
+        for (const s of [...forStaff, ...open]) {
           const tenantId = s.metadata!.tenantId;
           try {
+            if (forStaff.includes(s)) {
+              await this.leaveToStaff(
+                s,
+                tenantId,
+                "A card payment from before this update was never applied.",
+              );
+              continue;
+            }
             await this.completeCheckout(s);
             if (await this.hasAppliedMarker(tenantId, s.id)) {
               this.logger.warn(
@@ -1954,7 +1997,7 @@ export class BillingService {
       const deps = { prisma: this.prisma, stripe: this.stripe };
       const own = await ownFinishedCheckouts(deps, tenantId);
       if (!own.length) return { status: "none" };
-      for (const s of (await unhandledCheckouts(deps, own)).reverse()) {
+      for (const s of (await unhandledCheckouts(deps, own)).open.reverse()) {
         await this.completeCheckout(s);
       }
       const done =

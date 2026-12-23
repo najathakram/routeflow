@@ -19,6 +19,7 @@ import { BillingEventService } from "./billing-event.service";
 import { CATCHUP_META } from "./catchup-claim";
 import { CatchupClaimService } from "./catchup-claim.service";
 import {
+  LOST_CHECKOUTS_SINCE_S,
   STRIPE_CHECKOUT_APPLIED_ACTION,
   STRIPE_CHECKOUT_DUPLICATE_ACTION,
   STRIPE_CHECKOUT_ENTITY,
@@ -30,6 +31,12 @@ import { BILLING_EVENTS } from "./plan-catalog.constants";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+/** The release moment, put 36 hours back (inside the return's 2 days): every session here is from after it unless a case says otherwise. */
+jest.mock("./config-snapshot-audit.constants", () => ({
+  ...jest.requireActual("./config-snapshot-audit.constants"),
+  LOST_CHECKOUTS_SINCE_S: Math.floor(Date.now() / 1000) - 36 * 3600,
+}));
 
 const HOUR_S = 3600;
 const PACK = "CUSTOMER_PACK_100";
@@ -119,7 +126,14 @@ describeDb(
         misses,
       );
       const events = new BillingEventService(prisma as any);
-      const h = buildCheckoutHarness({ prisma, catalog: {}, stripe, events });
+      const h = buildCheckoutHarness({
+        prisma,
+        catalog: {
+          getVersionForTenant: async () => ({ addonSkus: [], plans: [], definitions: [] }),
+        },
+        stripe,
+        events,
+      });
       const billing = h.billing as any;
       billing.catchup = new CatchupClaimService(prisma as any, stripe as any, events);
 
@@ -547,6 +561,126 @@ describeDb(
       expect(await statusOf(debit)).toBe(TenantStatus.TRIAL);
     });
 
+    describe("a pay page from before this release", () => {
+      const old = { created: LOST_CHECKOUTS_SINCE_S - 1, amount_total: 24900, currency: "usd" };
+      const LEFT = AdminAuditAction.STRIPE_PAID_CHECKOUT_NOT_APPLIED;
+      const rowsOf = async (b: { id: string }) => {
+        const where = { tenantId: b.id };
+        return {
+          tenant: await prisma.tenant.findUnique({ where: { id: b.id } }),
+          sub: await subOf(b),
+          addons: await prisma.tenantAddon.findMany({ where }),
+          money: await prisma.billingEvent.findMany({ where }),
+          mails: await prisma.billingNotificationLog.findMany({ where }),
+        };
+      };
+      const audit = (b: { id: string }, action: string, entityType: string, entityId: string) =>
+        prisma.auditLog.create({ data: { tenantId: b.id, action, entityType, entityId } });
+
+      it.each([
+        "never handled",
+        "paid by hand since",
+        "moved to a higher plan by staff since",
+        "trial ended on purpose since",
+        "an old duplicate whose subscription staff stored since",
+      ])("%s: nothing changes, and staff are told once", async (since) => {
+        const w = world();
+        const b = await w.business("lost");
+        const s = w.paid(b, { ...old, metadata: { tenantId: b.id, planKey: "STARTER" } });
+        const set = (tenant: object, sub: object = {}) =>
+          prisma.tenant.update({
+            where: { id: b.id },
+            data: { ...tenant, subscription: { update: sub } },
+          });
+        if (since.startsWith("paid by hand")) {
+          await set({ status: TenantStatus.ACTIVE }, { externalPayment: true });
+          await audit(
+            b,
+            AdminAuditAction.TENANT_MANUAL_ACTIVATION_MARKER,
+            ADMIN_AUDIT_ENTITY,
+            b.id,
+          );
+        }
+        if (since.startsWith("moved")) await set({ status: TenantStatus.ACTIVE });
+        if (since.startsWith("trial ended"))
+          await set({ status: TenantStatus.READ_ONLY, readOnlyReason: "trial_cancelled" });
+        if (since.startsWith("an old duplicate")) {
+          await set({ status: TenantStatus.ACTIVE }, { stripeSubId: s.subscription });
+          await audit(b, STRIPE_CHECKOUT_DUPLICATE_ACTION, STRIPE_CHECKOUT_ENTITY, s.id);
+        }
+        const before = await rowsOf(b);
+
+        await w.finish(b); // the return page changes nothing and tells nobody
+        expect(await rowsOf(b)).toEqual(before);
+        expect(await notices(b, LEFT)).toEqual([]);
+
+        await w.job();
+        expect(await rowsOf(b)).toEqual(before);
+        expect(w.subs.get(s.subscription).status).toBe("active");
+        expect(w.cancelSubscription).not.toHaveBeenCalled();
+        const told = await notices(b, LEFT);
+        expect(told).toHaveLength(1);
+        expect(told[0]).toContain(
+          "A card payment from before this update was never applied. " +
+            "Open Stripe and decide: use it, or cancel and refund it.",
+        );
+        for (const part of ["-lost", "249.00 USD", s.subscription]) expect(told[0]).toContain(part);
+
+        await w.job();
+        expect(await notices(b, LEFT)).toEqual(told);
+        expect(await rowsOf(b)).toEqual(before);
+      });
+
+      it("created at the release moment: applied as any later one", async () => {
+        const w = world();
+        const b = await w.business("boundary");
+        const s = w.paid(b, { created: LOST_CHECKOUTS_SINCE_S });
+
+        await w.job();
+        await appliedOnce(b, s);
+        expect(await notices(b, LEFT)).toEqual([]);
+      });
+
+      it("Stripe's late message still applies it, also after the notice", async () => {
+        const w = world();
+        const b = await w.business("late-message");
+        const s = w.paid(b, old);
+
+        await w.job();
+        await w.message(s);
+        await appliedOnce(b, s);
+        await w.job();
+        expect(await notices(b, LEFT)).toHaveLength(1);
+      });
+
+      it("applied by its message after the release, then broken off: the job finishes it", async () => {
+        const w = world();
+        const b = await w.business("late-broken-off");
+        const s = w.paid(b, old);
+        w.activation().mockRejectedValueOnce(new Error("the database went away"));
+        await w.message(s).catch(() => undefined);
+        expect(await statusOf(b)).toBe(TenantStatus.TRIAL);
+
+        await w.job();
+        await appliedOnce(b, s);
+        expect(await notices(b, LEFT)).toEqual([]);
+      });
+
+      it("already applied, or a bank debit not paid yet: nothing at all", async () => {
+        const w = world();
+        const b = await w.business("handled");
+        const s = w.paid(b, old);
+        await audit(b, STRIPE_CHECKOUT_APPLIED_ACTION, STRIPE_CHECKOUT_ENTITY, s.id);
+        const debit = await w.business("old-debit");
+        w.paid(debit, { ...old, payment_status: "unpaid" });
+        const before = [await rowsOf(b), await rowsOf(debit)];
+
+        await w.job();
+        expect([await rowsOf(b), await rowsOf(debit)]).toEqual(before);
+        for (const t of [b, debit]) expect(await notices(t, LEFT)).toEqual([]);
+      });
+    });
+
     describe("the handling breaks off after the payment was applied", () => {
       const brokenOff = new Error("the database went away");
 
@@ -731,24 +865,47 @@ describeDb(
         },
       );
 
-      it("another subscription took its place in between: activates nothing, and staff are told once", async () => {
+      it.each([TenantStatus.ACTIVE, TenantStatus.TRIAL])(
+        "another subscription took its place and the business is %s: activates nothing, and staff are told once",
+        async (status) => {
+          const w = world();
+          const b = await w.business("replaced");
+          const s = w.paid(b);
+          w.activation().mockRejectedValueOnce(brokenOff);
+          await w.job();
+          await prisma.tenant.update({ where: { id: b.id }, data: { status } });
+          await prisma.tenantSubscription.update({
+            where: { tenantId: b.id },
+            data: { stripeSubId: `sub_other_${b.id}` },
+          });
+
+          await w.job();
+          await w.job();
+          expect(await statusOf(b)).toBe(status);
+          expect(await crossings(b)).toEqual([]);
+          const told = await notices(b, AdminAuditAction.STRIPE_PAID_CHECKOUT_NOT_APPLIED);
+          expect(told).toHaveLength(1);
+          expect(told[0]).toContain("another subscription is stored");
+          expect(told[0]).toContain(s.subscription);
+        },
+      );
+
+      it("paid after a cancelled plan, extended, then that trial runs out: activated", async () => {
         const w = world();
-        const b = await w.business("replaced");
+        const b = await w.business("extended-ran-out", {
+          status: TenantStatus.READ_ONLY,
+          readOnlyReason: "subscription_cancelled",
+        });
         const s = w.paid(b);
         w.activation().mockRejectedValueOnce(brokenOff);
         await w.job();
-        await prisma.tenantSubscription.update({
-          where: { tenantId: b.id },
-          data: { stripeSubId: `sub_other_${run}` },
+        await prisma.tenant.update({
+          where: { id: b.id },
+          data: { readOnlyReason: "trial_expired" },
         });
 
         await w.job();
-        expect(await statusOf(b)).toBe(TenantStatus.TRIAL);
-        expect(await crossings(b)).toEqual([]);
-        await w.job();
-        const told = await notices(b, AdminAuditAction.PAID_WHILE_ADMIN_LOCKED);
-        expect(told).toHaveLength(1);
-        expect(told[0]).toContain(s.subscription);
+        await appliedOnce(b, s);
       });
 
       it("a marker from before this release is left alone, and its return is done", async () => {
