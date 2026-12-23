@@ -249,13 +249,13 @@ export class TenantsController {
   @ApiBearerAuth()
   @ApiOperation({ summary: "Get current tenant branding settings" })
   async getBranding(@CurrentUser() user: JwtPayload, @Req() req: Request) {
-    const tenant = await this.tenantsService.getBranding(user.tenantSlug!);
+    const tenant = await this.tenantsService.getBranding({ id: user.tenantId! });
     if (!tenant) return { businessName: null, primaryColor: null, logoKey: null, logoUrl: null };
     // Use the public /public/tenants/:slug/logo endpoint (no auth, inline
     // disposition) so an `<img src>` can render the logo. The raw uploads
     // URL is JWT-protected AND served as Content-Disposition: attachment.
     const logoUrl = tenant.logoKey
-      ? `${req.protocol}://${req.get("host")}/api/v1/public/tenants/${encodeURIComponent(user.tenantSlug!)}/logo`
+      ? `${req.protocol}://${req.get("host")}/api/v1/public/tenants/${encodeURIComponent(tenant.slug)}/logo`
       : null;
     return { ...tenant, logoUrl };
   }
@@ -297,13 +297,14 @@ export class TenantsController {
       throw new BadRequestException("Only PNG, JPG, and WEBP images are allowed");
     }
     const result = await this.tenantsService.uploadLogo(user.tenantId!, file);
+    const slug = (await this.tenantsService.getBranding({ id: user.tenantId! }))?.slug;
     // Override the storage's protected uploads URL with the public endpoint so
     // the front-end can drop the returned URL straight into an `<img src>`.
     // Cache-buster query (?v=<timestamp>) forces browsers to fetch the new
     // bytes immediately when the operator re-uploads.
     return {
       ...result,
-      logoUrl: `${req.protocol}://${req.get("host")}/api/v1/public/tenants/${encodeURIComponent(user.tenantSlug!)}/logo?v=${Date.now()}`,
+      logoUrl: `${req.protocol}://${req.get("host")}/api/v1/public/tenants/${encodeURIComponent(slug ?? user.tenantSlug!)}/logo?v=${Date.now()}`,
     };
   }
 }

@@ -36,6 +36,7 @@ import { TenantPricingCard } from "./_components/TenantPricingCard";
 import { StaffRefundSection } from "./_components/StaffRefundDialog";
 import { BillingEventsList } from "./_components/BillingEventsList";
 import { AdminPasswordReset } from "./_components/AdminPasswordReset";
+import { WorkspaceIdRow } from "./_components/WorkspaceIdRow";
 import { ReadinessCard, type AdminReadState } from "./_components/ReadinessCard";
 import { useFocusTarget } from "./_features/useFocusTarget";
 import { LayoutDashboard, CreditCard, Puzzle, Building2, History } from "lucide-react";
@@ -1081,6 +1082,7 @@ function BusinessDetailsTab({
             </p>
           )}
         </div>
+        <WorkspaceIdRow tenantId={tenant.id} slug={tenant.slug} onChanged={onRefreshTenant} />
         <dl className="mb-6 flex flex-col gap-3 text-sm">
           <div className="flex items-center justify-between">
             <dt className="text-slate-400">Business Name</dt>

@@ -60,6 +60,13 @@ describe("LoginPage (operator)", () => {
 
   // B891: the Enter-in-username handler focuses getElementById("password"); the field's id is
   // explicit, so the useId default can never break it.
+  it("fills in the Workspace ID the link names, over the one remembered here (W-2916)", async () => {
+    window.localStorage.setItem("rf-last-workspace", "acme-old");
+    window.history.replaceState(null, "", "/login?workspace=acme");
+    renderWithProviders(<LoginPage />);
+    await waitFor(() => expect(screen.getByLabelText(/workspace id/i)).toHaveValue("acme"));
+  });
+
   it("the password field is findable by its explicit id, and its label targets it", () => {
     renderWithProviders(<LoginPage />);
     const byId = document.getElementById("password");
