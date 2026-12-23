@@ -255,6 +255,7 @@
 - `apps/web/app/(dashboard)/invoices/new/_components/use-sale-submit.ts`: `interface LineItemState`, `SALE_BLOCKED_COPY`, `isCharge(it)`, `saleLineIssue(it)`, `saleLineMessage(it, canAddCharge)`, `soldLinesOf(lines)`, `useSaleSubmit({…})`
 - `apps/web/app/(dashboard)/invoices/new/goods-lines.ts`: `goodsLines(items, ...known)`, `goodsCount(goods)`, `ProductTotals({…})`
 - `apps/web/app/(dashboard)/invoices/new/invoice-catalog-price.ts`: `catalogPricing(product, o)`
+- `apps/web/app/(dashboard)/invoices/new/invoice-create-answer.ts`: `useInvoiceCreateAnswer({…})`
 - `apps/web/app/(dashboard)/invoices/new/invoice-draft-customer.ts`: `interface DraftCustomerState`, `alignDraftCustomer(args)`, `useDraftCustomerAlign(deps)`, `alignFailed(toast, handled)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-draft-restore.ts`: `interface RestoreCheck`, `isRetiredRow(data)`, `type UnitLadder`, `repriceLine(stored, product, o)`, `checkDraftReferences(snapshot, get, opts?)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-layer-correct.ts`: `correctLayerLevelLines(lines, lineFor)`
@@ -264,7 +265,7 @@
 - `apps/web/app/(dashboard)/invoices/new/qty-sign-note.tsx`: `QTY_NEGATIVE_NOTE`, `useQtySignNote()`
 - `apps/web/app/(dashboard)/invoices/new/row-grid.ts`: `LINE_ROW_CLASS`, `MOBILE_FIELD_LABEL`, `lineRowGrid(isSale, showAvgCost)`, `EDIT_LINE_GRID`
 - `apps/web/app/(dashboard)/invoices/new/sale-undo.ts`: `saleUndoAction(inv, body, revert, toast, open)`
-- `apps/web/app/(dashboard)/invoices/new/use-bar-height.ts`: `useBarHeight()`, `useBarHeightWithInset(active)`
+- `apps/web/app/(dashboard)/invoices/new/use-bar-height.ts`: `useBarHeight()`, `useToastInset(px)`, `useBarHeightWithInset(active)`
 - `apps/web/app/(dashboard)/invoices/new/use-default-deposit.ts`: `useDefaultDeposit(customer, tenantDefault, issueDate)`
 - `apps/web/app/(dashboard)/invoices/new/use-focus-new-line.ts`: `useFocusNewLine(rowRefs, items)`, `focusSkipTargetNextFrame()`, `focusAddLineNextFrame()`, `focusRowInputNextFrame(rowRefs, key)`, `focusPageHeadingNextFrame()`
 - `apps/web/app/(dashboard)/invoices/new/use-invoice-draft.ts`: `useInvoiceDraft(key, form)`
@@ -666,4 +667,3 @@
 - `apps/web/app/(dashboard)/settings/restrictions/rules/[id]/_components/RemoveTargetsDialog.tsx`: `RemoveTargetsDialog({…})`
 - `apps/web/app/(dashboard)/settings/restrictions/rules/[id]/_components/RuleHistory.tsx`: `RuleHistory({…})`
 - `apps/web/app/(dashboard)/settings/restrictions/rules/[id]/page.tsx`: `RuleDetailPage()`
-- `apps/web/app/(dashboard)/settings/restrictions/rules/_components/EditRuleDialog.tsx`: `NOTE_MAX`, `EditRuleDialog({…})`
