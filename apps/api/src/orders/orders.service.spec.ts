@@ -4195,7 +4195,7 @@ describe("OrdersService", () => {
       await service.updateOrderItems(
         "ord-1",
         { items: [{ id: "li-1", action: "UPDATE", overrideReason: "damaged" }] },
-        operatorPayload,
+        operatorPayload as any,
       );
 
       for (const [arg] of prisma.orderItem.update.mock.calls) {

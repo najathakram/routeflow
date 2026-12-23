@@ -12,7 +12,7 @@ const src = readFileSync(join(__dirname, "_components", "order-line-edit.tsx"), 
 describe("order-edit typed price survives a picker remount (#2381)", () => {
   it("typing a price marks the line", () => {
     expect(src).toMatch(
-      /onPriceChange=\{\(net\) => update\(item\.id, \{ unitPrice: net, priceEdited: true \}\)\}/,
+      /onPriceChange=\{\(net\) =>\s*update\(item\.id, \{ \.\.\.priceWrite\(item, net\), priceEdited: true \}\)\s*\}/,
     );
   });
 
