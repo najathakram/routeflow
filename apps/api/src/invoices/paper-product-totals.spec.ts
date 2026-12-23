@@ -46,9 +46,9 @@ describe("paperProductTotals (W-2719)", () => {
     expect(parent).toBeDefined();
     expect(
       paperProductTotals([
-        { productId: "a", product: unread, qty: 1 },
-        { ...flavor("b", "Lime"), qty: 1 },
-        { ...flavor("c", "Mint"), qty: 1 },
+        { productId: "a", product: unread, qty: 1, boxes: 0, pieces: 1 },
+        { ...flavor("b", "Lime"), qty: 1, boxes: 0, pieces: 1 },
+        { ...flavor("c", "Mint"), qty: 1, boxes: 0, pieces: 1 },
       ]),
     ).toEqual([]);
   });

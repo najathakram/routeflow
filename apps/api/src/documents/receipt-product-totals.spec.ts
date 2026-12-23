@@ -1,5 +1,6 @@
 import { Logger } from "@nestjs/common";
 import { buildCounterReceipt, receiptModelFromOrder } from "../../../web/lib/counter-receipt";
+import { buildCounterSaleResponse } from "../orders/counter-sale/counter-sale-readback";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { readReceiptProductTotals, receiptProductTotals } from "./receipt-product-totals";
 import { BRANDING, INVOICE, orderFixture } from "./receipt.fixtures";
@@ -118,6 +119,16 @@ describe("receipt: Total by product (W-2719)", () => {
       const prisma = db(v);
       await expect(readReceiptProductTotals(prisma, "o")).resolves.toEqual({});
       expect(prisma.order.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("reaches the till inside the sale response itself", () => {
+      const sale = { order: { id: "o", orderNumber: "1" }, replayed: true };
+      const invoices = [{ id: "i", total: 20 }];
+      const totals = { productTotals: receiptProductTotals(lineItems) };
+      expect(buildCounterSaleResponse({ ...sale, invoices, totals })).toMatchObject(totals);
+      expect(buildCounterSaleResponse({ ...sale, invoices, totals: {} })).not.toHaveProperty(
+        "productTotals",
+      );
     });
 
     it("never fails a finished sale, and says why the list is missing", async () => {
