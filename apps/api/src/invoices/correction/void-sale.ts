@@ -26,7 +26,8 @@ import {
   lockOrderForCancel,
 } from "../../orders/order-cancel-impact";
 import { readInvoiceLed } from "../../orders/delivered-line-facts";
-import { savedToDeliverLater } from "../../orders/invoice-first-origin";
+import { beganAsInvoiceFirstDraft, savedToDeliverLater } from "../../orders/invoice-first-origin";
+import { underKey } from "../../orders/invoice-first-sale";
 import { throwIfWithCarrier } from "../../orders/order-status-invoicing";
 import { CANCEL_CREDITS_FROM } from "../../orders/order-status-transitions";
 import { OrdersService } from "../../orders/orders.service";
@@ -180,6 +181,7 @@ export async function assertVoidSaleAcceptable(
   const blockers = takeBack ? [] : moneyBlockers(cancelBlockers(withPayments));
   if (blockers.length > 0) throw new BadRequestException(cancelBlockedMessage(blockers));
   await assertNoCashRefundOfSale(reader, orderId);
+  if (unissued) await assertNoReturnCreditMemoInTx(reader, orderId); // asked again under the lock, as the rest is
   judgeVoidSale(invoiceId, orderId, first.live, first.order, first.lines, answers);
 }
 
@@ -216,7 +218,7 @@ const carrierOf = async (deps: Pick<VoidSaleDeps, "prisma" | "featureConfig">, o
 
 /**
  * W-2860: does voiding this draft cancel its sale? Only for a sale saved to deliver later, and only where Void sale's own
- * rules take it (one live invoice, the goods not out with a driver or a carrier); any other draft voids as it always did.
+ * rules take it (one live invoice, no return credited, the goods not out with a driver or a carrier); any other draft voids as it always did.
  */
 export async function voidCancelsSale(
   deps: Pick<VoidSaleDeps, "prisma" | "featureConfig">,
@@ -411,21 +413,42 @@ export class InvoiceSaleVoider implements OnModuleInit, UnissuedSaleVoider {
   }
 
   /**
-   * W-2860: the plain void of a deliver-later draft cancels its sale. `null`: not such a draft, or one Void sale doesn't
-   * take (it changed meanwhile), so the plain void answers as it always did; a busy database (503) is still an error.
+   * W-2860: the void of an invoice whose sale the invoice-first finalize may be finishing takes the finalize's own lock, so
+   * it never lands between the delivery and the send, and reads everything again inside it. A deliver-later draft cancels
+   * its sale; one Void sale doesn't take voids alone, and the answer says the sale was not cancelled.
    */
   async voidUnissued(
-    inv: { id: string; orderId?: string | null; status?: unknown },
+    inv: { id: string; orderId?: string | null },
     reason: string | undefined,
     user: object,
+    plainVoid: () => Promise<any>,
   ): Promise<any> {
-    if (!(await voidCancelsSale(this, inv))) return null;
-    try {
-      return await voidSale(this, inv.id, { reason }, user as JwtPayload, undefined, true);
-    } catch (e) {
-      if (e instanceof HttpException && e.getStatus() < 500) return null;
-      throw e;
-    }
+    if (!inv.orderId) return null;
+    const db = this.prisma.forTenant();
+    const readOrder = () =>
+      db.order.findUnique({
+        where: { id: inv.orderId! },
+        select: { id: true, status: true, idempotencyKey: true },
+      });
+    const order = await readOrder();
+    if (!order?.idempotencyKey || !(await beganAsInvoiceFirstDraft(db, order))) return null;
+    return underKey(this.prisma.getTenantId() ?? null, order.idempotencyKey, async () => {
+      const now = await db.invoice.findUnique({
+        where: { id: inv.id },
+        select: { id: true, orderId: true, status: true },
+      });
+      if (now && (await voidCancelsSale(this, now)))
+        try {
+          return await voidSale(this, inv.id, { reason }, user as JwtPayload, undefined, true);
+        } catch (e) {
+          if (!(e instanceof HttpException) || e.getStatus() >= 500) throw e;
+        }
+      const voided = await plainVoid();
+      if (now?.status !== "DRAFT" || !(await savedToDeliverLater(db, order))) return voided;
+      const { status } = (await readOrder()) ?? {};
+      const goodsOut = status && status !== OrderStatus.DRAFT && status !== OrderStatus.CANCELLED;
+      return goodsOut ? { ...voided, saleNotCancelled: true } : voided;
+    });
   }
 
   voidSale(id: string, dto: VoidSaleDto, user: JwtPayload, key?: string) {

@@ -1,4 +1,5 @@
 import { ConflictException } from "@nestjs/common";
+import { Prisma } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 
@@ -41,18 +42,20 @@ type MarkerDb = { auditLog: { count(args: any): Promise<number> } };
  * IF-1S.7 7b fix 1, the marker READ: did this keyed order begin as an invoice-first draft? True only when create() wrote the
  * ONE `order.invoice-first-draft` row for it (recordInvoiceFirstDraft). Nothing else is inferred: not the status, not a
  * linked invoice, not the stock rows. An order that predates the marker, or any ordinary sale, answers false.
- * `savedBy` narrows it to a draft that user saved.
+ * `savedBy` narrows it to a draft that user saved; `savedDraft` to a saved draft (W-2860: a deliver-later row carries a note).
  */
 export async function beganAsInvoiceFirstDraft(
   db: MarkerDb,
   order: { id: string },
   savedBy?: string,
+  savedDraft?: boolean,
 ): Promise<boolean> {
   const where = {
     action: AUDIT_ACTIONS.ORDER_INVOICE_FIRST_DRAFT,
     entityType: "Order",
     entityId: order.id,
     ...(savedBy ? { userId: savedBy } : {}),
+    ...(savedDraft ? { meta: { equals: Prisma.DbNull } } : {}),
   };
   return (await db.auditLog.count({ where })) > 0;
 }

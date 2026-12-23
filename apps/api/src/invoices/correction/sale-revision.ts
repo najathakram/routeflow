@@ -226,15 +226,6 @@ export function saleRevisionOf(
 }
 
 /** IF-1S PR 3: the sale editor InvoicesService calls for an admin's issued line edit (`null`: not a sale correction). */
-/** W-2860: void-sale.ts's InvoiceSaleVoider, attached to InvoicesService as the sale editor is. */
-export interface UnissuedSaleVoider {
-  voidUnissued(
-    inv: { id: string; orderId?: string | null; status?: unknown },
-    reason: string | undefined,
-    user: object,
-  ): Promise<any>;
-}
-
 export interface SaleEditPort {
   edit(inv: Record<string, any>, dto: object, actor?: object): Promise<unknown>; // null: not a sale correction
   /** IF-1S.4 PR 4a: the read-only answer for the same body (`null`: not a sale correction). */
@@ -243,4 +234,15 @@ export interface SaleEditPort {
     dto: object,
     actor?: object,
   ): Promise<import("./invoice-line-to-order-edit").SalePreview | null>;
+}
+
+/** W-2860: void-sale.ts's InvoiceSaleVoider, attached to InvoicesService as the sale editor is. */
+export interface UnissuedSaleVoider {
+  /** `null`: not a sale of this kind, void it as ever; `plainVoid` is that void, run in the sale's own turn. */
+  voidUnissued(
+    inv: { id: string; orderId?: string | null },
+    reason: string | undefined,
+    user: object,
+    plainVoid: () => Promise<any>,
+  ): Promise<any>;
 }

@@ -22,7 +22,9 @@ export type IssuableSale = { key: string; done: boolean };
 /**
  * W-2627: the ONE rule of POST /invoices/:id/issue-sale and of the invoice page's `issueSaleOffered`: the invoice's sale
  * began as an invoice-first draft (the marker) and has a stored key. Anything else (a till sale, an ordinary order's
- * invoice, a dead invoice, a cancelled or moved-on sale) is null. `db` is tenant-scoped.
+ * invoice, a dead invoice, a cancelled or moved-on sale) is null. W-2860: a sale saved to deliver later is this door's only
+ * while its order is PENDING; delivered, or put back to draft, on its order it is finished as any order's invoice. `db` is
+ * tenant-scoped.
  */
 export async function readIssuableSale(
   db: any,
@@ -36,10 +38,11 @@ export async function readIssuableSale(
     select: { id: true, idempotencyKey: true, status: true },
   });
   if (!order?.idempotencyKey || !RESUMABLE.has(order.status)) return null;
-  if (!(await beganAsInvoiceFirstDraft(db, order))) return null;
   const done =
     order.status === OrderStatus.DELIVERED &&
     (await db.invoice.count({ where: { orderId, status: "DRAFT" } })) === 0;
+  const savedDraft = !done && order.status !== OrderStatus.PENDING;
+  if (!(await beganAsInvoiceFirstDraft(db, order, undefined, savedDraft))) return null;
   if (!done && invoice.status !== "DRAFT") return null; // only a draft is issued from its page
   return { key: order.idempotencyKey, done };
 }
