@@ -51,7 +51,6 @@ import {
   type HeldSplitLine,
   isStickyUpsell,
   packsConflict,
-  needsOverrideReason,
   normalizeBoxesPieces,
   resolveAmountOff,
   storedUnitSplit,
@@ -138,15 +137,8 @@ export interface EditItemState {
   originalUnitPrice?: number;
   originalBasePrice?: number;
   originalOverrideReason?: string;
-  /** B465 fix round 5: the reason-required baseline for THIS session, separate
-   *  from originalUnitPrice (which Undo restores the line's own price from —
-   *  see restoredPrice). Set to the substitute's own resolved tier price at
-   *  substitution time so needsSpecialTierReason compares against a fresh
-   *  starting point, not the REPLACED product's price; cleared on Undo so the
-   *  comparison falls back to originalUnitPrice again. Reusing
-   *  originalUnitPrice itself for this (round 4) broke Undo: restoring it to
-   *  the substitute's price left Undo unable to restore the pre-substitution
-   *  price, silently repricing the line. */
+  /** The baseline a price move is measured from after a substitution or a unit switch: the new product's (unit's)
+   *  own price, NEVER originalUnitPrice (Undo's restore point). Cleared on Undo. */
   reasonBaselinePrice?: number;
   productId: string;
   productName: string;
@@ -278,50 +270,38 @@ function isPriceOverridden(it: { unitPrice: number; basePrice: number }): boolea
   return Math.abs(it.unitPrice - it.basePrice) > 0.0001;
 }
 
-/**
- * B465 (Opus BLOCK item 2, client half): a SPECIAL-tier line's price is this
- * customer's documented contract price — the server now REFUSES a price
- * CHANGE on one with no reason (400), so the client must never let the
- * operator reach that refusal: catalog/unlisted lines keep an optional
- * reason, a SPECIAL-tier line whose price is being CHANGED this session
- * needs one before save.
- *
- * Fix round 3 (Opus BLOCK): this must key on `unitPrice !== originalUnitPrice`
- * (this SESSION's own edit), never `isPriceOverridden` (`unitPrice !==
- * basePrice`, the tier/list reference price) — a SPECIAL line's stored price
- * is ALREADY below/above its `basePrice` by design (that's what "SPECIAL tier"
- * means), so the old check flagged every untouched SPECIAL line as needing a
- * fresh reason and blocked every save that merely touched a DIFFERENT line.
- * `originalUnitPrice` is seeded to the line's own starting price for BOTH an
- * existing line (its stored unitPrice, :1794/:1949) and a fresh add (its
- * initial resolved price, :1062) — undefined only defensively, where there is
- * no baseline to compare against and therefore nothing provably changed.
- */
-export function needsSpecialTierReason(
-  it: {
-    unitPrice: number;
-    originalUnitPrice?: number;
-    /** B465 fix round 5: a substitution's own baseline, when set, wins over
-     *  originalUnitPrice (Undo's restore point for the REPLACED product's
-     *  price — never the comparison basis for a line that's since been
-     *  substituted). See reasonBaselinePrice on EditItemState. */
-    reasonBaselinePrice?: number;
-    overrideReason?: string;
-    isUnlisted?: boolean;
-  },
-  isSpecial: boolean,
-): boolean {
-  const baseline = it.reasonBaselinePrice ?? it.originalUnitPrice;
-  if (it.isUnlisted || baseline == null) return false;
-  // #2696(c) SA-558b(4): the server's own predicate with THIS act's baseline — the stored price
-  // (and the reason on file, seeded into overrideReason) for an existing line, the tier price for
-  // an add or a substitution; ½¢ tolerance, the server's.
-  return needsOverrideReason({
-    overridePrice: it.unitPrice,
-    baselinePrice: baseline,
-    isSpecialTier: isSpecial,
-    hasReason: !!(it.overrideReason ?? "").trim(),
-  });
+type PriceMove = Pick<
+  EditItemState,
+  "reasonBaselinePrice" | "originalUnitPrice" | "overrideReason" | "originalOverrideReason"
+>;
+
+/** This session's price starting point: what the line cost before any typing. */
+const sessionPrice = (it: PriceMove) => it.reasonBaselinePrice ?? it.originalUnitPrice;
+
+const movedFrom = (price: number, it: PriceMove) =>
+  sessionPrice(it) != null && Math.abs(price - sessionPrice(it)!) > 0.0001;
+
+/** W-2854: a new price never carries the old price's text; going back to the old price brings it back. */
+export function priceWrite(it: PriceMove, price: number) {
+  const moved = movedFrom(price, it);
+  const stored = it.reasonBaselinePrice == null ? it.originalOverrideReason : undefined;
+  return {
+    unitPrice: price,
+    ...(moved && it.overrideReason === stored ? { overrideReason: undefined } : {}),
+    ...(!moved && it.overrideReason === undefined ? { overrideReason: stored } : {}),
+  };
+}
+
+/** W-2854: offer a reason on a staff price or beside a stored one; never on a price nobody typed. */
+export function offersReason(it: EditItemState): boolean {
+  if (it.isUnlisted) return false;
+  if (it.overrideReason?.trim()) return true;
+  // A new line's own price is the customer's, not list: only a unit pick records it apart.
+  if (it.isNew && it.reasonBaselinePrice == null) return isPriceOverridden(it);
+  if (movedFrom(it.unitPrice, it)) return true;
+  return (
+    it.reasonBaselinePrice == null && (it.priceType === "DISCOUNTED" || it.priceType === "MANUAL")
+  );
 }
 
 /**
@@ -524,6 +504,9 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
     const nameChanged = edited.isUnlisted && edited.productName.trim() !== (orig.name ?? "").trim();
     // "" clears an existing note (the API only applies notes when defined).
     const noteChanged = (edited.notes ?? "").trim() !== ((orig.notes as string) ?? "").trim();
+    // W-2854: a reason alone is an edit too ("" empties it)
+    const reasonChanged =
+      (edited.overrideReason ?? "").trim() !== (orig.overrideReason ?? "").trim();
     const notePatch = noteChanged ? { notes: (edited.notes ?? "").trim() } : {};
 
     if (edited.cancelled) {
@@ -538,6 +521,14 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
         ...correctedQtyFields(orig, qtyChanged),
         ...(nameChanged ? { name: edited.productName.trim() } : {}),
         ...(priceChanged ? { unitPrice: edited.unitPrice } : {}),
+        ...notePatch,
+      });
+    } else if (!edited.isUnlisted && reasonChanged && !qtyChanged && !priceChanged) {
+      // W-2854: a reason alone names no quantity, so it saves on a count-locked line too.
+      updates.push({
+        id: edited.id,
+        action: "UPDATE",
+        overrideReason: (edited.overrideReason ?? "").trim(),
         ...notePatch,
       });
     } else if (edited.packLocked) {
@@ -561,7 +552,9 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
         ...(edited.unitLabel ? { unitLabel: edited.unitLabel, productId: edited.productId } : {}),
         ...(priceChanged
           ? { unitPrice: edited.unitPrice, overrideReason: edited.overrideReason }
-          : {}),
+          : reasonChanged
+            ? { overrideReason: (edited.overrideReason ?? "").trim() }
+            : {}),
         ...notePatch,
       });
     }
@@ -1076,9 +1069,9 @@ export function EditableLineItems({
    * — reconstructing one would need the product's own ladder here, not just this line's state).
    *
    * `reasonBaselinePrice` is set to the NEW unit's own resolved price — same B465 pattern
-   * substitution already uses (see `restoredPrice`/`needsSpecialTierReason`): a unit switch jumps
+   * substitution already uses (see `restoredPrice`): a unit switch jumps
    * `unitPrice` from the pack's price to a differently-priced unit's, which is not an operator
-   * override and must never demand a reason on its own; only a manual price typed ON TOP of this
+   * override and is never a staff price on its own; only a manual price typed ON TOP of this
    * new baseline (via `PriceEditRow`) should.
    */
   function setLineUnit(id: string, option: UnitOption, refresh: boolean) {
@@ -1441,32 +1434,23 @@ export function EditableLineItems({
                 listReference={lineFarFromListReference(item)}
                 unitPrice={item.unitPrice}
                 unitWord={priceFieldUnitWord(item)}
-                // B465 fix round 5: a substitution's own baseline wins over the
-                // REPLACED product's originalUnitPrice — same resolution as
-                // needsSpecialTierReason, so the required-field styling and the
-                // save-time check never disagree.
-                originalUnitPrice={item.reasonBaselinePrice ?? item.originalUnitPrice}
                 overrideReason={item.overrideReason}
-                onPriceChange={(net) => update(item.id, { unitPrice: net, priceEdited: true })}
+                showReason={offersReason(item)}
+                onPriceChange={(net) =>
+                  update(item.id, { ...priceWrite(item, net), priceEdited: true })
+                }
                 refusedOff={item.refusedOff}
-                // W-1764: ONE update writes the pre-edit price and the refusal (never basePrice first: that would trip the special-price reason).
+                // W-1764: ONE update writes the pre-edit price and the refusal (never basePrice first).
                 onAmountOffRefused={(typed) =>
                   update(item.id, {
-                    unitPrice: item.reasonBaselinePrice ?? item.originalUnitPrice ?? item.basePrice,
+                    ...priceWrite(item, sessionPrice(item) ?? item.basePrice),
                     refusedOff: typed,
                   })
                 }
-                onReasonChange={(reason) =>
-                  update(item.id, { overrideReason: reason || undefined })
-                }
+                onReasonChange={(reason) => update(item.id, { overrideReason: reason })}
                 unitCost={item.unitCost}
                 unitsPerBox={item.unitsPerBox}
                 floor={floorForCategory(marginConfig, item.category)}
-                isSpecial={
-                  !item.isUnlisted &&
-                  item.productId != null &&
-                  isSpecialTierFor({ id: item.productId } as SubstituteOption, item)
-                }
                 history={
                   item.isUnlisted
                     ? undefined
@@ -1542,16 +1526,7 @@ export function EditableLineItems({
                   // substitution look un-overridden, so no unitPrice reached the
                   // server and a tier customer silently lost their price.
                   unitPrice: tierPriceFor(p),
-                  // B465 fix round 5 (Opus BLOCK item 1): reset the reason-required
-                  // baseline to the SUBSTITUTE's own resolved price via
-                  // reasonBaselinePrice, NEVER originalUnitPrice — that field is
-                  // Undo's own restore point (restoredPrice) for the REPLACED
-                  // product's price, and round 4 briefly overwrote it here, which
-                  // broke Undo: restoring "originalUnitPrice" after a substitute
-                  // just put the substitute's own price back, so Undo silently
-                  // repriced the line instead of reverting it. A substitution is a
-                  // fresh reason-required starting point, not a reprice — only a
-                  // price edit AFTER this substitution should trip the guard.
+                  // The new starting point is the substitute's price, never originalUnitPrice (Undo's restore point).
                   reasonBaselinePrice: tierPriceFor(p),
                   basePrice: Number(p.pricePerUnit ?? 0),
                   listReference: Number(p.pricePerUnit ?? 0) || null,

@@ -226,7 +226,7 @@
 - `apps/web/lib/print-pdf-blob.ts`: `printPdfBlob(blob)`
 - `apps/web/lib/product-count-error.ts`: `COUNT_FRACTIONAL_PACK_COPY`, `countErrorText(err)`
 - `apps/web/lib/product-count.ts`: `interface CountUnitOption`, `COUNT_WHOLE_NUMBER_COPY`, `type CountMode`, `interface CountForm`, `interface CountLadderRow`, `countUnitOptions(product, ladder?)`, `formatStockQty(n)`, `baseWord(options)`, `stockWithWord(n, options)`, `countParts(form, options)`, `resultingStock(form, options, currentStock)`, `previewLines(form, options, currentStock)`, `rowProblem(option, text, options)`, `reasonHint(form)`, `noteHint(form)`, `belowZeroWarning(form, options, currentStock)`, `validateCount(form, options)`, `buildCountRequest(form, options)`, `todayISO(now)`
-- `apps/web/lib/product-display.ts`: `{displayProductName, productFamily, PRODUCT_NAME_SEPARATOR}`, `{DisplayProductLike}`, `orderLineName(line)`, `invoiceLineLabel(line)`, `splitProductName(name)`
+- `apps/web/lib/product-display.ts`: `{displayProductName, PRODUCT_NAME_SEPARATOR}`, `{DisplayProductLike}`, `orderLineName(line)`, `invoiceLineLabel(line)`, `splitProductName(name)`
 - `apps/web/lib/product-edit-unit.ts`: `packWordToSend(draftUnit, unitWhenEditStarted)`, `expectedPackFor(sent, opened)`
 - `apps/web/lib/product-family-cascade.ts`: `interface FamilyCascadePrompt`, `getFamilyCascadePrompt(err, action)`
 - `apps/web/lib/product-portal-visibility-ui.ts`: `interface PortalVisibilityRow`, `type PortalBadge`, `portalBadge(row)`, `HIDDEN_FROM_CUSTOMERS_LABEL`, `HIDDEN_FROM_CUSTOMERS_HELP`, `PORTAL_BADGE_LABEL`, `portalVisibleFilterParam(hiddenOnly)`, `canBulkSetPortalVisibility(role, selectedCount)`, `BULK_PORTAL_MAX`, `bulkPortalTooMany(selectedCount)`, `bulkPortalPayload(selected, portalVisible)`
@@ -312,6 +312,7 @@
 - `apps/web/lib/tier-label.ts`: `tierLabel(labels, n)`
 - `apps/web/lib/tier-one-label.ts`: `TIER_ONE_DEFAULT_LABEL`, `tierOneLabel(labels)`, `productTierLabel(labels, n)`
 - `apps/web/lib/timezones.ts`: `SUGGESTED_TIME_ZONE`, `TIME_ZONE_REQUIRED_COPY`, `listTimeZones()`, `canonicalTimeZone(value)`, `isValidTimeZone(value)`
+- `apps/web/lib/totals-product.ts`: `type TotalsProduct`, `totalsProduct(p)`
 - `apps/web/lib/touch-first.ts`: `TOUCH_FIRST_QUERY`, `isTouchFirst()`
 - `apps/web/lib/trip-draft.ts`: `interface TripDraft`, `saveTripDraft(orderIds)`, `loadTripDraft()`, `clearTripDraft()`
 - `apps/web/lib/umami-tag.ts`: `UMAMI_SCRIPT_SRC`, `STATIC_SITE_PATHS`, `UMAMI_OWN_DOMAIN`, `umamiAllowedPath(pathname)`, `umamiScriptProps(websiteId, pathname)`

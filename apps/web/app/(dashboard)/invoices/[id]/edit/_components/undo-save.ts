@@ -66,7 +66,13 @@ function savedRows(lines: readonly LineItemState[], saved: Invoice): LineItemSta
     if (at < 0) return null;
     const [row] = left.splice(at, 1);
     if (!priceComesBack(line, row!)) return null;
-    out.push({ ...line, id: row!.id, orderItemId: row!.orderItemId });
+    // W-2854: what is saved now, so Undo sends the reason the line had before.
+    out.push({
+      ...line,
+      id: row!.id,
+      orderItemId: row!.orderItemId,
+      storedReason: row!.overrideReason ?? undefined,
+    });
   }
   return out;
 }

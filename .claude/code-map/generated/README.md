@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4452 files in 139 modules.
+4459 files in 139 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -17,7 +17,7 @@
 - api `apps/api/src/buyer/`: 53 files, [buyer](api/buyer.md)
 - api `apps/api/src/catalog-copy/`: 5 files, [catalog-copy](api/catalog-copy.md)
 - api `apps/api/src/collections/`: 15 files, [collections](api/collections.md)
-- api `apps/api/src/common/`: 112 files, [common](api/common.md)
+- api `apps/api/src/common/`: 113 files, [common](api/common.md)
 - api `apps/api/src/config/`: 2 files, [config](api/config.md)
 - api `apps/api/src/credit-notes/`: 22 files, [credit-notes](api/credit-notes.md)
 - api `apps/api/src/crm/`: 12 files, [crm](api/crm.md)
@@ -83,7 +83,7 @@
 - api `apps/api/src/vendor-bills/`: 28 files, [vendor-bills](api/vendor-bills.md)
 - web `apps/web/app/`: 6 files, [app](web/app.md)
 - web `apps/web/app/(auth)/`: 14 files, [app-auth](web/app-auth.md)
-- web `apps/web/app/(dashboard)/`: 680 files, [app-dashboard](web/app-dashboard.md), [part 2](web/app-dashboard-2.md)
+- web `apps/web/app/(dashboard)/`: 684 files, [app-dashboard](web/app-dashboard.md), [part 2](web/app-dashboard-2.md)
 - web `apps/web/app/(marketing)/`: 9 files, [app-marketing](web/app-marketing.md)
 - web `apps/web/app/(platform-admin)/`: 87 files, [app-platform-admin](web/app-platform-admin.md)
 - web `apps/web/app/api/`: 1 files, [app-api](web/app-api.md)
@@ -117,7 +117,7 @@
 - web `apps/web/components/scan/`: 1 files, [components-scan](web/components-scan.md)
 - web `apps/web/components/site-frame/`: 3 files, [components-site-frame](web/components-site-frame.md)
 - web `apps/web/hooks/`: 2 files, [hooks](web/hooks.md)
-- web `apps/web/lib/`: 352 files, [lib](web/lib.md)
+- web `apps/web/lib/`: 353 files, [lib](web/lib.md)
 - web `apps/web/lib/api/`: 123 files, [lib-api](web/lib-api.md)
 - web `apps/web/lib/hooks/`: 13 files, [lib-hooks](web/lib-hooks.md)
 - web `apps/web/lib/i18n/`: 2 files, [lib-i18n](web/lib-i18n.md)
@@ -140,7 +140,7 @@
 - mobile `apps/mobile/lib/web-shell/`: 5 files, [lib-web-shell](mobile/lib-web-shell.md)
 - packages `packages/config/`: 3 files, [config](packages/config.md)
 - packages `packages/eslint-config/`: 3 files, [eslint-config](packages/eslint-config.md)
-- packages `packages/pricing/`: 109 files, [pricing](packages/pricing.md)
+- packages `packages/pricing/`: 110 files, [pricing](packages/pricing.md)
 - packages `packages/returns/`: 4 files, [returns](packages/returns.md)
 - packages `packages/scanning/`: 13 files, [scanning](packages/scanning.md)
 - packages `packages/types/`: 164 files, [types](packages/types.md)

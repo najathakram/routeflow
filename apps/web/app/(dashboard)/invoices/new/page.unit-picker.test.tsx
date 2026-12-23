@@ -572,19 +572,21 @@ describe("S: submit paths", () => {
     expect(screen.getByText("Could not create the sale")).toBeInTheDocument();
   });
 
-  it("S3: sale basis at tier 3: a picked Case sends unitLabel and NO unitPrice; a typed 20.00 sends unitPrice 20 and asks for a Reason", async () => {
+  it("S3: sale basis at tier 3: a picked Case sends unitLabel and NO unitPrice; a typed 20.00 sends unitPrice 20 and offers a reason", async () => {
     const { user } = await open("sale", 3);
     await scan(user, BOXED);
     await pick(user, "Soda", "Case");
-    expect(screen.queryByLabelText("Reason (required)")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ }),
+    ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /issue invoice/i }));
     const items = () => (createSaleMutate.mock.calls.at(-1)![0] as { items: any[] }).items;
     expect(items()[0]).toMatchObject({ productId: "p-24", qty: 1, unitLabel: "Case" });
     expect("unitPrice" in items()[0]).toBe(false);
     createSaleMutate.mockClear();
     await typeInto(user, screen.getByLabelText("Unit price"), "20");
-    expect(await screen.findByLabelText("Reason (required)")).toBeInTheDocument();
-    await typeInto(user, screen.getByLabelText("Reason (required)"), "Spot deal");
+    await user.click(await screen.findByRole("button", { name: /^Add a reason/ }));
+    await typeInto(user, screen.getByLabelText(/^Reason, optional/), "Spot deal");
     await user.click(screen.getByRole("button", { name: /issue invoice/i }));
     expect(items()[0]).toMatchObject({ unitLabel: "Case", unitPrice: 20 });
   });
@@ -682,8 +684,6 @@ describe("SA-891: a customer switch re-resolves an untyped unit line", () => {
     await scan(user, BOXED);
     await pick(user, "Soda", "Case");
     await typeInto(user, screen.getByLabelText("Unit price"), "21.50");
-    const reason = screen.queryByLabelText("Reason (required)");
-    if (reason) await user.type(reason, "agreed"); // H3b: off a special price needs a reason
     await switchToBeta(user);
     await saveDraft(user);
     await waitFor(() => expect(createInvoiceMutate).toHaveBeenCalled());

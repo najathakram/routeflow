@@ -92,7 +92,7 @@ export function CounterLineRow({
   onQty: (tempId: string, typed: TypedQty) => boolean;
   /** POS-5: the ONE gate (`staffMay(role, "EDIT_LINE_PRICE")`). False = the price cannot be changed (no pencil, no dialog). */
   canEditPrices?: boolean;
-  /** POS-5: the customer's pricing tier for this product (a special tier needs a reason for a real change) */
+  /** POS-5: the customer's pricing tier for this product */
   priceTier?: number;
   customerName?: string;
   /** W-853: the NAMED customer (never a walk-in) whose past prices the line offers; shown only with `canEditPrices`. */
@@ -233,7 +233,6 @@ export function CounterLineRow({
             name={l.name}
             line={priceEditLineOf(l, priceTier)}
             edited={!!l.override}
-            customerName={customerName}
             locked={locked}
             onApply={(edit) => onPriceEdit?.(l.tempId, edit)}
             openWith={historyPick}

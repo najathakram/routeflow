@@ -340,6 +340,6 @@ describe("S19b: Piece off a layered pack, and the SPECIAL judgement of a layered
     const price = screen.getByLabelText("Unit price");
     await user.clear(price);
     await user.type(price, "20");
-    expect(await screen.findByLabelText("Reason (required)")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Add a reason/ })).toBeInTheDocument();
   });
 });

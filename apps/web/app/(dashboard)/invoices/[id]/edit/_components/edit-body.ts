@@ -59,6 +59,8 @@ export interface LineItemState {
    *  tier price (a special price needs the reason). */
   offeredPrice?: number;
   overrideReason?: string;
+  /** W-2854: the reason already saved on this line. */
+  storedReason?: string;
   /** W-1870: set while the price is the customer's last price from a fresh pick; any price change clears it. */
   startedFrom?: StartedFrom;
 }
@@ -68,6 +70,34 @@ export const priceMoved = (it: LineItemState): boolean =>
   !!it.productId &&
   it.offeredPrice != null &&
   Math.abs(Number(it.unitPrice) - it.offeredPrice) >= 0.005;
+
+/** W-2854: a moved price drops the saved price's text; moving back brings it back. */
+export function carryReason(was: LineItemState, next: LineItemState): LineItemState {
+  const moved = priceMoved(next);
+  if (moved === priceMoved(was)) return next;
+  if (moved)
+    return next.overrideReason === next.storedReason
+      ? { ...next, overrideReason: undefined }
+      : next;
+  return next.overrideReason === undefined ? { ...next, overrideReason: next.storedReason } : next;
+}
+
+/** W-2854: where the reason link shows: a staff price, or a saved reason. */
+export const offersReason = (it: LineItemState): boolean =>
+  !!it.productId &&
+  (priceMoved(it) ||
+    !!it.storedReason ||
+    (!!it.id && (it.priceType === "DISCOUNTED" || it.priceType === "MANUAL")));
+
+/** W-2854: a new price sends the typed reason; a held price sends it only when it changed ("" empties). */
+function reasonPayload(it: LineItemState) {
+  const typed = (it.overrideReason ?? "").trim();
+  // A price typed back hides the link: what was typed beside the dropped price is not sent.
+  const send = priceMoved(it)
+    ? !!typed
+    : offersReason(it) && typed !== (it.storedReason ?? "").trim();
+  return send ? { overrideReason: typed } : {};
+}
 
 /**
  * Boxed split for a line, derived from its `qty` (total pieces) + `unitsPerBox`.
@@ -190,10 +220,7 @@ export function editBody({
             : {}),
         // SA-189: only an operator-attested pack is ever sent.
         ...(it.attestedPack ? { unitsPerBox: it.attestedPack } : {}),
-        // H3b: why the price moved off the customer's special price (the server decides if it needs one).
-        ...(priceMoved(it) && it.overrideReason?.trim()
-          ? { overrideReason: it.overrideReason.trim() }
-          : {}),
+        ...reasonPayload(it),
         // Round-trip the BUY_N_GET_M snapshot — the server replaces every line.
         ...(freeUnits > 0 ? { promoFreeUnits: freeUnits } : {}),
         // Round-trip the per-line note — the server recreates all items on update.

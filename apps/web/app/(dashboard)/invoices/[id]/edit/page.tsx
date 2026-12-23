@@ -63,6 +63,7 @@ import {
 } from "@/lib/api/customers";
 import { useProducts } from "@/lib/api/products";
 import { useCustomerPriceLayer } from "@/lib/api/useCustomerPriceLayer";
+import { PriceReason } from "@/components/PriceReason";
 import { PRICE_LAYER_FAILED_COPY, PriceLayerNotice } from "@/components/PriceLayerNotice";
 import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gate";
 import { apiClient } from "@/lib/api-client";
@@ -83,7 +84,8 @@ import {
   editBody,
   lineFreeUnits,
   lineSplit,
-  priceMoved,
+  offersReason,
+  carryReason,
   type LineItemState,
 } from "./_components/edit-body";
 import { undoOffer } from "./_components/undo-save";
@@ -451,6 +453,8 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     unitPrice: Number(it.unitPrice),
     offeredPrice: Number(it.unitPrice),
     priceType: it.priceType,
+    overrideReason: it.overrideReason ?? undefined,
+    storedReason: it.overrideReason ?? undefined,
     // #2656: the NSF fee line is never taxed — a legacy stored rate loads (and saves) as 0.
     taxRate: isNsfLine(it) ? 0 : Number(it.taxRate ?? 0),
     discount: Number(it.discount ?? 0),
@@ -840,7 +844,9 @@ export default function EditInvoicePage() {
   // ── Item helpers ──────────────────────────────────────────────────────────────
 
   function updateItem(key: string, patch: Partial<LineItemState>) {
-    setItems((prev) => prev.map((it) => (it.key === key ? { ...it, ...patch } : it)));
+    setItems((prev) =>
+      prev.map((it) => (it.key === key ? carryReason(it, { ...it, ...patch }) : it)),
+    );
   }
 
   function removeItem(key: string) {
@@ -1703,6 +1709,7 @@ export default function EditInvoicePage() {
                               ? {
                                   offeredPrice: begin?.unitPrice ?? unitPrice,
                                   overrideReason: undefined,
+                                  storedReason: undefined,
                                 }
                               : {}),
                             description,
@@ -1806,19 +1813,13 @@ export default function EditInvoicePage() {
                               onPatch={updateItem}
                             />
                           )}
-                          {/* H3b: the same reason field the new-invoice page shows off a special price. The
-                            server decides whether this move needs one and says so in the save error. */}
-                          {priceMoved(item) && (
-                            <input
-                              type="text"
-                              maxLength={200}
-                              value={item.overrideReason ?? ""}
-                              onChange={(e) =>
-                                updateItem(item.key, { overrideReason: e.target.value })
-                              }
-                              aria-label="Reason for the price change"
-                              placeholder="Reason (needed off a special price)"
-                              className="mt-1 h-8 w-full rounded border border-surface-border bg-white px-2 text-xs text-navy placeholder:text-navy/40 focus:outline-none focus:ring-1 focus:ring-brand-500"
+                          {/* W-2854: an optional reason, only beside a staff price or a saved one. */}
+                          {offersReason(item) && (
+                            <PriceReason
+                              key={item.key}
+                              value={item.overrideReason}
+                              productName={item.description}
+                              onChange={(v) => updateItem(item.key, { overrideReason: v })}
                             />
                           )}
                         </MobileField>

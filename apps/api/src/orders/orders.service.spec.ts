@@ -4128,12 +4128,15 @@ describe("OrdersService", () => {
       expect(updateArg.data.unitPrice).toBe(4.99);
     });
 
-    it("REG-MSCAN-M1-server: a reason-only UPDATE persists the new reason and leaves unitPrice/priceType untouched", async () => {
+    it("REG-MSCAN-M1-server: a reason-only UPDATE on a staff price persists the new text and leaves price and person untouched", async () => {
       // F2 server half: overrideReason used to live inside the isManualOverride
       // branch, so a reason-only edit (price unchanged, isManualOverride false)
       // silently dropped the new reason. Mirrors the client-side fix in
       // order-item-diff.ts (F3 mobile).
-      prisma.order.findUnique.mockResolvedValue(draftOrder);
+      prisma.order.findUnique.mockResolvedValue({
+        ...draftOrder,
+        lineItems: [{ ...draftOrder.lineItems[0], priceType: "MANUAL" }],
+      });
       prisma.orderItem.findMany.mockResolvedValue([{ subtotal: 14.97, status: "PENDING" }]);
 
       await service.updateOrderItems(
@@ -4151,14 +4154,11 @@ describe("OrdersService", () => {
       expect(updateArg.data.unitPrice).toBe(4.99);
       expect(updateArg.data).not.toHaveProperty("priceType");
       expect(updateArg.data).not.toHaveProperty("originalPrice");
-      // F4 (independent review, PR-2): overriddenBy must move WITH overrideReason — a
-      // reason-only edit that writes no attribution leaves an audit/dispute pointing at
-      // whoever last touched the (untouched, here) isManualOverride branch instead of the
-      // operator who actually made THIS edit.
-      expect(updateArg.data.overriddenBy).toBe("user-op");
+      // W-2854 ruling 4: a reason alone changes the text; the person who set the price stays
+      expect(updateArg.data).not.toHaveProperty("overriddenBy");
     });
 
-    it("REG-MSCAN-M1-server-noqty: a QTY-LESS reason-only UPDATE (no qty/boxes/pieces at all) still persists the reason + attribution, and touches NOTHING else (N4)", async () => {
+    it("REG-MSCAN-M1-server-noqty: a QTY-LESS reason-only UPDATE on a staff price persists the text and touches NOTHING else (N4)", async () => {
       // F3 (independent review round 1, PR-2): the branch gate used to be
       // `item.qty !== undefined || item.boxes != null || item.pieces != null` — a payload
       // carrying ONLY overrideReason (mobile's "flag damaged, don't touch qty" edit) matched
@@ -4170,7 +4170,10 @@ describe("OrdersService", () => {
       // fully separate, MINIMAL write — not fall through into the qty/box normalization logic
       // and re-derive qty/unitPrice from the line's stored values. See the box-split case below
       // for why "falls back to the stored value" is not actually safe.
-      prisma.order.findUnique.mockResolvedValue(draftOrder);
+      prisma.order.findUnique.mockResolvedValue({
+        ...draftOrder,
+        lineItems: [{ ...draftOrder.lineItems[0], priceType: "MANUAL" }],
+      });
       prisma.orderItem.findMany.mockResolvedValue([{ subtotal: 14.97, status: "PENDING" }]);
 
       await service.updateOrderItems(
@@ -4182,7 +4185,8 @@ describe("OrdersService", () => {
       const updateArg = prisma.orderItem.update.mock.calls[0][0] as any;
       expect(updateArg.where).toEqual({ id: "li-1" });
       expect(updateArg.data.overrideReason).toBe("damaged");
-      expect(updateArg.data.overriddenBy).toBe("user-op");
+      // W-2854 ruling 4: a reason alone changes the text; the person who set the price stays
+      expect(updateArg.data).not.toHaveProperty("overriddenBy");
       // Nothing qty/box/price-related is even COMPUTED for this payload shape, let alone written.
       expect(updateArg.data).not.toHaveProperty("qty");
       expect(updateArg.data).not.toHaveProperty("boxes");
@@ -4196,6 +4200,22 @@ describe("OrdersService", () => {
       expect(updateArg.data).not.toHaveProperty("name");
       // And no product lookup either — the whole point is this payload shape never needs one.
       expect(prisma.product.findFirst).not.toHaveBeenCalled();
+    });
+
+    it("W-2854: a reason-only UPDATE on a line with no staff price stores nothing and stamps no person", async () => {
+      prisma.order.findUnique.mockResolvedValue(draftOrder);
+      prisma.orderItem.findMany.mockResolvedValue([{ subtotal: 14.97, status: "PENDING" }]);
+
+      await service.updateOrderItems(
+        "ord-1",
+        { items: [{ id: "li-1", action: "UPDATE", overrideReason: "damaged" }] },
+        operatorPayload,
+      );
+
+      for (const [arg] of prisma.orderItem.update.mock.calls) {
+        expect((arg as any).data).not.toHaveProperty("overrideReason");
+        expect((arg as any).data).not.toHaveProperty("overriddenBy");
+      }
     });
 
     it("N4 (independent review round 2, PR-2): a REASON-ONLY edit of a box-split line with NO unitsPerBox snapshot never re-derives qty/boxes/pieces from a live product lookup", async () => {
@@ -4219,7 +4239,7 @@ describe("OrdersService", () => {
             unitPrice: 10,
             subtotal: 240,
             status: "PENDING",
-            priceType: "STANDARD",
+            priceType: "MANUAL",
             originalPrice: null,
             // unitsPerBox deliberately OMITTED — no cached snapshot, the exact gap that used to
             // trigger a live lookup.
@@ -4249,7 +4269,7 @@ describe("OrdersService", () => {
       expect(updateArg.data).not.toHaveProperty("unitPrice");
       expect(updateArg.data).not.toHaveProperty("subtotal");
       expect(updateArg.data.overrideReason).toBe("damaged");
-      expect(updateArg.data.overriddenBy).toBe("user-op");
+      expect(updateArg.data).not.toHaveProperty("overriddenBy");
     });
 
     it("round 3 finding 1 (independent review, PR-2): a reason/notes-only edit that ALSO renames an unlisted line must still write the new name — the N4 fast path must not drop it", async () => {
@@ -4902,7 +4922,7 @@ describe("OrdersService", () => {
       );
     });
 
-    it("(b466-2) revert-probe: a substitute price differing from the SPECIAL tier price with no reason is REFUSED (400), product-named", async () => {
+    it("(b466-2) W-2854: a substitute price off the SPECIAL tier price saves with no reason", async () => {
       // Pre-fix, this branch had no tier awareness or reason gate at all — a
       // bare 5 against list 10 silently stored priceType DISCOUNTED with no
       // record anyone even tried to reprice a special line. Fails red pre-fix
@@ -4920,18 +4940,24 @@ describe("OrdersService", () => {
         trackedSubcategoryId: null,
       });
 
-      await expect(
-        service.updateOrderItems(
-          "ord-1",
-          {
-            items: [{ id: "li-A", substituteProductId: "prod-tob", qty: 2, unitPrice: 5 }],
-            replaceAll: false,
-          },
-          operatorPayload,
-        ),
-      ).rejects.toThrow(/Tiered Sub/);
+      await service.updateOrderItems(
+        "ord-1",
+        {
+          items: [{ id: "li-A", substituteProductId: "prod-tob", qty: 2, unitPrice: 5 }],
+          replaceAll: false,
+        },
+        operatorPayload,
+      );
 
-      expect(prisma.orderItem.update).not.toHaveBeenCalled();
+      expect(prisma.orderItem.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            unitPrice: 5,
+            priceType: "DISCOUNTED",
+            overrideReason: null,
+          }),
+        }),
+      );
     });
 
     it("(b466-3) a documented override (price + reason) on a SPECIAL substitute is honored — stores DISCOUNTED with the reason recorded", async () => {
@@ -5059,7 +5085,7 @@ describe("OrdersService", () => {
       );
     });
 
-    it("(b466-5) revert-probe: a per-product CustomerPrice row on the SUBSTITUTE product wins over the customer's default tier", async () => {
+    it("(b466-5) a per-product CustomerPrice row on the SUBSTITUTE product wins over the customer's default tier", async () => {
       // Pre-fix, operatorProductIds never collected substituteProductId at all
       // (li-A's OWN pre-substitution product is "prod-A", not "prod-tob"), so
       // operatorCpMap.get("prod-tob") was always undefined and this fell back
@@ -5078,18 +5104,20 @@ describe("OrdersService", () => {
         trackedSubcategoryId: null,
       });
 
-      await expect(
-        service.updateOrderItems(
-          "ord-1",
-          {
-            items: [{ id: "li-A", substituteProductId: "prod-tob", qty: 2, unitPrice: 10 }],
-            replaceAll: false,
-          },
-          operatorPayload,
-        ),
-      ).rejects.toThrow(/Tiered Sub/);
+      await service.updateOrderItems(
+        "ord-1",
+        {
+          items: [{ id: "li-A", substituteProductId: "prod-tob", qty: 2, unitPrice: 10 }],
+          replaceAll: false,
+        },
+        operatorPayload,
+      );
 
-      expect(prisma.orderItem.update).not.toHaveBeenCalled();
+      expect(prisma.orderItem.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ unitPrice: 10, priceType: "MANUAL" }),
+        }),
+      );
       expect(prisma.customerPrice.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           where: expect.objectContaining({
@@ -5480,7 +5508,7 @@ describe("OrdersService", () => {
       );
     });
 
-    it("(e) B465 fix-round-2: a bare price on a SPECIAL-tier ADD with no reason is REFUSED (400), never silently dropped", async () => {
+    it("(e) W-2854: a bare price on a SPECIAL-tier ADD saves as typed, with no reason", async () => {
       // Round-1 (bcdeedda) silently fell through to the tier price here —
       // Opus BLOCK: that 200's caller has no idea their price change never
       // took effect. Reverses the old WP1 "sell at list for one order"
@@ -5495,16 +5523,21 @@ describe("OrdersService", () => {
       prisma.customerPrice.findMany.mockResolvedValue([]);
       prisma.product.findMany.mockResolvedValue([TIERED_PRODUCT]);
 
-      await expect(
-        service.updateOrderItems(
-          "ord-1",
-          { items: [{ productId: "prod-1", qty: 2, unitPrice: 10 }], replaceAll: false },
-          operatorPayload,
-        ),
-        // Item 4 (LOW): the 400 names the product, not a generic "a line".
-      ).rejects.toThrow(/Tiered Widget/);
+      await service.updateOrderItems(
+        "ord-1",
+        { items: [{ productId: "prod-1", qty: 2, unitPrice: 10 }], replaceAll: false },
+        operatorPayload,
+      );
 
-      expect(prisma.orderItem.create).not.toHaveBeenCalled();
+      expect(prisma.orderItem.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            unitPrice: 10,
+            priceType: "MANUAL",
+            overrideReason: null,
+          }),
+        }),
+      );
     });
 
     it("(e2) B465: a SPECIAL-tier ADD with NO price at all still resolves the tier price silently (unaffected — no reprice attempt to refuse)", async () => {
@@ -5574,7 +5607,7 @@ describe("OrdersService", () => {
       );
     });
 
-    it("(g) B465 fix-round-2: a plain edit of an EXISTING SPECIAL line with no reason is REFUSED (400), never silently downgraded or dropped", async () => {
+    it("(g) W-2854: a new price on an existing SPECIAL line saves with no reason", async () => {
       // The UPDATE-path twin of (e) — R9's "edit path" finding. A line already
       // priced at this tier-3 customer's SPECIAL rate ($8, catalog $10) gets a
       // plain qty/price touch that happens to type the catalog price back in,
@@ -5606,18 +5639,24 @@ describe("OrdersService", () => {
       // path since this branch has no product row in scope otherwise.
       prisma.product.findFirst.mockResolvedValue({ name: "Tiered Widget" });
 
-      await expect(
-        service.updateOrderItems(
-          "ord-1",
-          { items: [{ id: "li-1", action: "UPDATE", qty: 3, unitPrice: 10 }], replaceAll: false },
-          operatorPayload,
-        ),
-      ).rejects.toThrow(/Tiered Widget/);
+      await service.updateOrderItems(
+        "ord-1",
+        { items: [{ id: "li-1", action: "UPDATE", qty: 3, unitPrice: 10 }], replaceAll: false },
+        operatorPayload,
+      );
 
-      expect(prisma.orderItem.update).not.toHaveBeenCalled();
+      expect(prisma.orderItem.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            unitPrice: 10,
+            priceType: "MANUAL",
+            overrideReason: null,
+          }),
+        }),
+      );
     });
 
-    it("(g2) B465: a price change on a SPECIAL line falls back to the LINE's stored reason when the payload omits one (client re-saving under its existing reason)", async () => {
+    it("(g2) W-2854: a new price on a SPECIAL line with a stored reason saves when the payload sends no reason", async () => {
       prisma.order.findUnique.mockResolvedValue({
         ...MOCK_ORDER,
         status: "DRAFT" as const,
@@ -5658,7 +5697,7 @@ describe("OrdersService", () => {
       );
     });
 
-    it("(item1) B465 fix-round-2: an id-only UPDATE resolves tier via the LINE's OWN product, not just the customer's default tier — a per-product SPECIAL row still needs a reason", async () => {
+    it("(item1) an id-only UPDATE resolves tier via the LINE's OWN product: a per-product SPECIAL row makes list price a staff price", async () => {
       // Web/mobile send {id, action:'UPDATE', qty, unitPrice} with NO productId
       // of their own for an existing-line edit. Round-1 (bcdeedda)'s
       // operatorProductIds only covered productIds present in the PAYLOAD, so
@@ -5689,15 +5728,17 @@ describe("OrdersService", () => {
         { productId: "prod-1", pricingTier: 3 }, // but THIS product is SPECIAL for them
       ]);
 
-      await expect(
-        service.updateOrderItems(
-          "ord-1",
-          { items: [{ id: "li-1", action: "UPDATE", qty: 3, unitPrice: 10 }], replaceAll: false },
-          operatorPayload,
-        ),
-      ).rejects.toThrow(BadRequestException);
+      await service.updateOrderItems(
+        "ord-1",
+        { items: [{ id: "li-1", action: "UPDATE", qty: 3, unitPrice: 10 }], replaceAll: false },
+        operatorPayload,
+      );
 
-      expect(prisma.orderItem.update).not.toHaveBeenCalled();
+      expect(prisma.orderItem.update).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({ unitPrice: 10, priceType: "MANUAL" }),
+        }),
+      );
     });
 
     it("(item1b) B465 fix-round-2: a per-product STANDARD CustomerPrice row wins over the customer's SPECIAL default tier — a plain price edit is allowed with no reason", async () => {
@@ -5740,7 +5781,7 @@ describe("OrdersService", () => {
       );
     });
 
-    it("(item3) B465 fix-round-2 (Opus BLOCK, MED): the replace-all branch applies the SAME reason-required guard for a SPECIAL-tier line", async () => {
+    it("(item3) W-2854: the replace-all branch saves a bare price on a SPECIAL-tier line too", async () => {
       prisma.order.findUnique.mockResolvedValue({
         ...MOCK_ORDER,
         status: "DRAFT" as const,
@@ -5750,15 +5791,21 @@ describe("OrdersService", () => {
       prisma.customerPrice.findMany.mockResolvedValue([]);
       prisma.product.findMany.mockResolvedValue([TIERED_PRODUCT]);
 
-      await expect(
-        service.updateOrderItems(
-          "ord-1",
-          { items: [{ productId: "prod-1", qty: 2, unitPrice: 10 }], replaceAll: true },
-          operatorPayload,
-        ),
-      ).rejects.toThrow(BadRequestException);
+      await service.updateOrderItems(
+        "ord-1",
+        { items: [{ productId: "prod-1", qty: 2, unitPrice: 10 }], replaceAll: true },
+        operatorPayload,
+      );
 
-      expect(prisma.orderItem.create).not.toHaveBeenCalled();
+      expect(prisma.orderItem.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            unitPrice: 10,
+            priceType: "MANUAL",
+            overrideReason: null,
+          }),
+        }),
+      );
     });
 
     it("(item3b) B465: the replace-all branch honors a documented override (price + reason) on a SPECIAL-tier line", async () => {
@@ -5898,7 +5945,7 @@ describe("OrdersService", () => {
       );
     });
 
-    it("(r4-1) #2696(c) SA-558d (i): the staff create-merge's own auto-merge (isCreateMerge) treats a NEW line exactly as separate create — rule A: an off-tier price on a SPECIAL line needs a reason (400), with one it is DISCOUNTED", async () => {
+    it("(r4-1) #2696(c) SA-558d (i): the staff create-merge treats a NEW line exactly as separate create: rule A, no reason needed, a sent one stored", async () => {
       // B465 round 4 let this line through with no reason because separate create
       // (POST /orders with no existing PENDING order to merge into) had no reason
       // requirement then. #2696(c) gives create rule A (decideStaffOverride), and this
@@ -5915,16 +5962,6 @@ describe("OrdersService", () => {
       prisma.customerPrice.findMany.mockResolvedValue([]);
       prisma.product.findMany.mockResolvedValue([TIERED_PRODUCT]);
       prisma.orderItem.findMany.mockResolvedValue([{ subtotal: 12, status: "PENDING" }]);
-
-      await expect(
-        service.updateOrderItems(
-          "ord-1",
-          { items: [{ productId: "prod-1", qty: 2, unitPrice: 6 }], replaceAll: true },
-          operatorPayload as never,
-          { isCreateMerge: true },
-        ),
-      ).rejects.toThrow(/Tiered Widget/);
-      expect(prisma.orderItem.create).not.toHaveBeenCalled();
 
       await service.updateOrderItems(
         "ord-1",
@@ -5952,7 +5989,7 @@ describe("OrdersService", () => {
       );
     });
 
-    it("(r4-2) B465 fix round 4 (Opus BLOCK item 1): isCreateMerge does NOT exempt an EXISTING line's genuine reprice — only a line brand-new to the order", async () => {
+    it("(r4-2) W-2854: a create-merge reprice of an EXISTING SPECIAL line saves with no reason", async () => {
       // The flag must be scoped to replaceAllExisting == null, never a
       // blanket bypass for the whole create-merge call — an existing SPECIAL
       // line being folded back in at a DIFFERENT price still needs a reason.
@@ -5979,19 +6016,25 @@ describe("OrdersService", () => {
       prisma.customerPrice.findMany.mockResolvedValue([]);
       prisma.product.findMany.mockResolvedValue([TIERED_PRODUCT]);
 
-      await expect(
-        service.updateOrderItems(
-          "ord-1",
-          { items: [{ productId: "prod-1", qty: 2, unitPrice: 10 }], replaceAll: true },
-          operatorPayload,
-          { isCreateMerge: true },
-        ),
-      ).rejects.toThrow(BadRequestException);
+      await service.updateOrderItems(
+        "ord-1",
+        { items: [{ productId: "prod-1", qty: 2, unitPrice: 10 }], replaceAll: true },
+        operatorPayload,
+        { isCreateMerge: true },
+      );
 
-      expect(prisma.orderItem.create).not.toHaveBeenCalled();
+      expect(prisma.orderItem.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            unitPrice: 10,
+            priceType: "MANUAL",
+            overrideReason: null,
+          }),
+        }),
+      );
     });
 
-    it("(r4-3) B465 fix round 4 (Opus BLOCK item 3, LOW): overrideReason: null on a genuine reprice falls back to the stored reason instead of throwing a 500", async () => {
+    it("(r4-3) W-2854: overrideReason: null on a new price: no 500, and the old text does not follow the new price", async () => {
       prisma.order.findUnique.mockResolvedValue({
         ...MOCK_ORDER,
         status: "DRAFT" as const,
@@ -6039,7 +6082,7 @@ describe("OrdersService", () => {
       expect(prisma.orderItem.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: "li-1" },
-          data: expect.objectContaining({ unitPrice: 12, overrideReason: "manager approved" }),
+          data: expect.objectContaining({ unitPrice: 12, overrideReason: null }),
         }),
       );
     });
@@ -6239,10 +6282,7 @@ describe("OrdersService", () => {
       );
     });
 
-    it("(r3-3) B465 fix round 3 (Opus BLOCK item 3, LOW): a blank incoming reason on a genuine reprice falls back to the stored reason, never clears it", async () => {
-      // A defensive client (or a future one) sends overrideReason: "" alongside
-      // a genuine price change for a line that ALREADY has a documented
-      // reason on file — the write must not wipe it out.
+    it("(r3-3) W-2854: a blank reason on a new price: the old text does not follow the new price", async () => {
       prisma.order.findUnique.mockResolvedValue({
         ...MOCK_ORDER,
         status: "DRAFT" as const,
@@ -6280,7 +6320,7 @@ describe("OrdersService", () => {
       expect(prisma.orderItem.update).toHaveBeenCalledWith(
         expect.objectContaining({
           where: { id: "li-1" },
-          data: expect.objectContaining({ unitPrice: 12, overrideReason: "manager approved" }),
+          data: expect.objectContaining({ unitPrice: 12, overrideReason: null }),
         }),
       );
     });

@@ -72,6 +72,7 @@ import {
 } from "./qty-split-consistency";
 import { warnOrderLine } from "./order-line-ambiguity";
 import { mergeIntoStoredLine, pickHeldMergeTarget } from "./stored-line-merge";
+import { addedBoxSplit, addedLineShape } from "./added-line-split";
 import {
   loadLiveUnitsPerBoxByProduct,
   noPackEditQty,
@@ -90,6 +91,7 @@ import {
   assertCustomPricesAllowed,
   assertPriceEditAllowed,
   decideTierOverride,
+  takesReason,
 } from "./staff-override";
 import { assertEditAuthoredCustomPrices } from "./custom-line-authoring";
 import { priceEditAllowedFor } from "../auth/permissions/price-edit";
@@ -1011,18 +1013,11 @@ export class OrdersService implements OnApplicationBootstrap {
       // promotion (PROMO) / tier price (SPECIAL) / list price (STANDARD). Promos
       // populate `activePromos` only on the buyer (CUSTOMER) path (P5-04); staff
       // orders get [] so this reproduces the prior tier/standard ladder exactly.
-      // #2696(c) rule A: a staff price is decided against this customer's TIER price (a special
-      // line needs a reason to move, 400 otherwise); DISCOUNTED < list, MANUAL ≥ list (an upsell —
+      // #2696(c) rule A: a staff price is decided against this customer's TIER price; DISCOUNTED < list, MANUAL ≥ list (an upsell —
       // its base is redacted for the customer, upsell-redaction.ts). Within ½¢ of tier ⇒ the ladder.
       const staff =
         overridePrice != null
-          ? decideTierOverride(
-              product,
-              tierForProduct,
-              Number(overridePrice),
-              item.overrideReason,
-              layer,
-            )
+          ? decideTierOverride(product, tierForProduct, Number(overridePrice), layer)
           : null;
       if (staff?.overridden) {
         // POS-5 / SA-1034: judged vs the SERVER tier price, before any lock or write.
@@ -2782,16 +2777,12 @@ export class OrdersService implements OnApplicationBootstrap {
                   await unitEdit.createUnitLine(uctx, orderId, product, unitRow, item, slot);
                   continue;
                 }
-                // Recompute qty from boxes/pieces when present.
-                let qty = item.qty ?? 0;
-                if (hasBoxSplit) {
-                  const upb = Number(product.unitsPerBox ?? 0);
-                  qty = (item.boxes ?? 0) * upb + (item.pieces ?? 0);
-                }
+                const {
+                  qty,
+                  boxes: boxesForLine,
+                  pieces: piecesForLine,
+                } = addedLineShape(item, Number(product.unitsPerBox));
                 if (qty <= 0) continue;
-                // Store null (box-unaware), never 0, when box entry wasn't used.
-                const boxesForLine = hasBoxSplit ? (item.boxes ?? null) : null;
-                const piecesForLine = hasBoxSplit ? (item.pieces ?? null) : null;
                 const catalogPrice = Number(product.pricePerUnit);
                 const overridePrice = typedLinePrice(user, item.unitPrice); // a driver's is dropped
                 const unitsPerBoxNum = Number(product.unitsPerBox ?? 0);
@@ -2802,8 +2793,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   ? (operatorCpMap.get(item.productId) ?? operatorDefaultTier)
                   : 1;
                 const layer = tierCaller ? operatorPc.layer(product) : null;
-                // #2716c: ONE rule (staff-line-price.ts -> decideStaffOverride). A special-tier
-                // line (B465) refuses a changed price with no reason; a price within half a cent
+                // #2716c: ONE rule (staff-line-price.ts -> decideStaffOverride). A price within half a cent
                 // of the customer's tier price is no override; otherwise below list is DISCOUNTED,
                 // at/above list MANUAL, originalPrice = list. WP1: ONLY a line with no price at
                 // all falls through to the tier ladder (staff and DRIVER; a driver's price is dropped).
@@ -2818,8 +2808,6 @@ export class OrdersService implements OnApplicationBootstrap {
                           layer?.listPrice ?? catalogPrice,
                           layer?.price,
                         ),
-                        hasReason: !!(item.overrideReason && item.overrideReason.trim()),
-                        productName: product.name,
                         aboveList: layer?.aboveList,
                       })
                     : null;
@@ -2975,7 +2963,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   ? (operatorCpMap.get(item.substituteProductId) ?? operatorDefaultTier)
                   : 1;
                 // The baseline is the SUBSTITUTE's own tier price (list at tier 1, so non-special
-                // behavior is unchanged); within ½¢ of it is not a repricing and needs no reason.
+                // behavior is unchanged); within ½¢ of it is not a repricing.
                 // #2696(c): the ONE rule A, shared with create (decideTierOverride → pricing's
                 // decideStaffOverride, rounded) — pinned byte-identical to this branch's B466 shape.
                 const overridePrice =
@@ -2985,7 +2973,6 @@ export class OrdersService implements OnApplicationBootstrap {
                   product,
                   tierForProduct,
                   overridePrice ?? layerSub?.price ?? Number(getTierPrice(product, tierForProduct)),
-                  item.overrideReason,
                   layerSub,
                 );
                 const { unitPrice, originalPrice, overridden: isOverridden } = decided;
@@ -3081,14 +3068,12 @@ export class OrdersService implements OnApplicationBootstrap {
                     // with a reason/notes edit silently drops the rename.
                     ...(isUnlisted && item.name !== undefined ? { name: item.name } : {}),
                     ...(item.notes !== undefined ? { notes: item.notes } : {}),
-                    ...(item.overrideReason !== undefined
-                      ? {
-                          overrideReason: item.overrideReason ?? null,
-                          overriddenBy: user?.sub ?? null,
-                        }
+                    // W-2854: a reason alone changes the text of a staff price only; the person stays.
+                    ...(item.overrideReason !== undefined && takesReason(li)
+                      ? { overrideReason: item.overrideReason?.trim() || null }
                       : {}),
                   };
-                  // A name-only entry on a listed line carries nothing to write.
+                  // Nothing to write: a name-only entry on a listed line, or a reason on a price nobody typed.
                   if (Object.keys(fastData).length > 0) {
                     await tx.orderItem.update({ where: { id: item.id }, data: fastData });
                   }
@@ -3124,8 +3109,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   tierCaller && li.productId
                     ? (operatorCpMap.get(li.productId) ?? operatorDefaultTier)
                     : 1;
-                const storedOverrideReason = (li as any).overrideReason ?? null;
-                // #2716c: ONE rule (staff-line-price.ts -> decideStaffOverride); reason baseline =
+                // #2716c: ONE rule (staff-line-price.ts -> decideStaffOverride); baseline =
                 // STORED price (echo = untouched, no re-stamp); the TIER price typed back restores
                 // SPECIAL/STANDARD, reason cleared (SA-592). Else DISCOUNTED < list <= MANUAL, original = LIST.
                 let editProduct: Awaited<ReturnType<typeof tx.product.findFirst>> = null;
@@ -3156,12 +3140,7 @@ export class OrdersService implements OnApplicationBootstrap {
                     layerEdit?.price,
                   ),
                   aboveList: layerEdit?.aboveList,
-                  hasReason: !!(
-                    (item.overrideReason && item.overrideReason.trim()) ||
-                    (storedOverrideReason && String(storedOverrideReason).trim())
-                  ),
                   isUnlisted,
-                  productName: editProduct?.name ?? null,
                 });
                 const isManualOverride = !!repriced && isOverride(repriced);
                 if (isManualOverride) assertPriceEditAllowed(uctx.priceEditAllowed); // SA-1034
@@ -3226,41 +3205,16 @@ export class OrdersService implements OnApplicationBootstrap {
                           priceType: repriced.priceType,
                           originalPrice: repriced.originalPrice,
                           ...(isUnlisted ? {} : { overriddenBy: user?.sub ?? null }),
+                          // W-2854: a new price carries the reason sent with it, or none.
+                          overrideReason: isManualOverride
+                            ? item.overrideReason?.trim() || null
+                            : null,
+                          ...(isManualOverride ? {} : { overriddenBy: null }),
                         }
-                      : {}),
-                    // F2 server half: independent of isManualOverride/isUnlisted — a
-                    // reason-only edit (price unchanged, so isManualOverride is false)
-                    // was silently dropped because this field lived inside that branch.
-                    // Written whenever the payload carries the key at all, empty string
-                    // included, mirroring order-item-diff.ts's client-side fix.
-                    // F4 (independent review, PR-2): overriddenBy must move WITH
-                    // overrideReason — writing the reason alone left the attribution
-                    // stale (whoever last touched the isManualOverride branch, or null),
-                    // so an audit/dispute of THIS edit pointed at the wrong operator.
-                    // B465 fix round 3 (Opus BLOCK item 3, LOW): a blank incoming
-                    // reason that rides along with a GENUINE price change (mobile's
-                    // order-item-diff.ts now always sends overrideReason whenever
-                    // unitPrice changes) must never silently clear a reason already
-                    // on file — fall back to the stored value instead. A reason-only
-                    // edit (isManualOverride false — price unchanged) keeps F2's
-                    // original contract: an explicit blank there is a deliberate
-                    // clear and is written verbatim.
-                    // B465 fix round 4 (Opus BLOCK item 3, LOW): `?.trim()` — a
-                    // caller sending overrideReason: null explicitly (defined,
-                    // not undefined, so this branch runs) would 500 on a bare
-                    // `.trim()`; treat null the same as blank.
-                    ...(item.overrideReason !== undefined
-                      ? {
-                          overrideReason:
-                            isManualOverride && !item.overrideReason?.trim()
-                              ? storedOverrideReason
-                              : (item.overrideReason ?? null),
-                          overriddenBy: user?.sub ?? null,
-                        }
-                      : {}),
-                    ...(repriced && !isManualOverride
-                      ? { overrideReason: null, overriddenBy: null }
-                      : {}),
+                      : // the price did not move: a sent reason replaces the text of a staff price (empty clears)
+                        item.overrideReason !== undefined && takesReason(li)
+                        ? { overrideReason: item.overrideReason?.trim() || null }
+                        : {}),
                   },
                 });
               }
@@ -4206,7 +4160,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   qty: addQty,
                   unitsPerBox: upb,
                 })
-              : { qty: addQty, boxes: null as number | null, pieces: null as number | null };
+              : addedBoxSplit(addQty, upb);
             const qtyPieces = split.boxes != null ? split.qty : upb > 1 ? addQty * upb : addQty;
             // BUY_N_GET_M threshold: whole SELLING units — mirrors create()/the buyer
             // edit branch's qtyUnits derivation.

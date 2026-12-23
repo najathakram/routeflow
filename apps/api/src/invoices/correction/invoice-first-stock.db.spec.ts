@@ -1778,19 +1778,19 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     }, 90_000);
   });
 
-  it("a new price for a special-price customer: refused without a reason, saved with it, the reason and the user stored", async () => {
+  it("W-2854: a new price for a special-price customer saves with no reason; a reason alone then changes only the text", async () => {
     const s = await seed({ shipped: false });
     await h.prisma.customer.update({
       where: { id: s.order.customerId },
       data: { pricingTier: 3 },
     });
     await h.prisma.product.update({ where: { id: s.pA.id }, data: { priceTier3: "4.00" } });
-    const REFUSED = /^A reason is required to change A .* it's this customer's special price/;
-    await expect(saveA(s, { unitPrice: 4.5 })).rejects.toMatchObject({
-      message: expect.stringMatching(REFUSED),
+    await saveA(s, { unitPrice: 4.5 });
+    expect((await lineAOf(s)).line).toMatchObject({
+      overrideReason: null,
+      overriddenBy: s.users.TENANT_ADMIN,
     });
-    await expectUntouched(s);
-    await saveA(s, { unitPrice: 4.5, overrideReason: " Agreed by phone " }); // before: refused all the same
+    await saveA(s, { unitPrice: 4.5, overrideReason: " Agreed by phone " });
     const { line, row } = await lineAOf(s);
     for (const l of [line, row])
       expect({ ...l, unitPrice: Number(l.unitPrice) }).toMatchObject({
