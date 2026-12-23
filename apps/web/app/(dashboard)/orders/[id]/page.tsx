@@ -81,8 +81,7 @@ import { useSentInvoiceEditConfirm } from "./_components/SentInvoiceEditConfirm"
 import { orderHasFinalInvoice } from "@/lib/unmark-shipped";
 import { orderActionAccess } from "./order-action-access";
 import { ShippedOrderExits } from "./ShippedOrderExits";
-import { OrderLineItemsTable } from "./_components/OrderLineItemsTable";
-import { OrderLineItemCards } from "./_components/OrderLineItemCards";
+import { orderLines } from "./_components/OrderLines";
 import { createInvoiceVariant } from "./_components/create-invoice-variant";
 import { creditSelectionsFromOrder, formatDateOnly } from "./order-detail-helpers";
 import { OrderDateHeader, OrderDateRow } from "./_components/OrderDateLine";
@@ -183,7 +182,7 @@ export default function OrderDetailPage() {
   const { data: order, isLoading, isError } = useOrder(id);
   // `order_ui_v2` (dark): card-list lines instead of the table.
   const orderUiV2 = useOrderUiV2();
-  const OrderLines = orderUiV2.enabled ? OrderLineItemCards : OrderLineItemsTable;
+  const OrderLines = orderLines(orderUiV2.enabled);
   const staffFulfilment = useStaffFulfilment();
   const fulfilmentCaps = useFulfilmentCaps();
   // Keep the Fulfillment row rendered once it has been shown for this order: a PICKUP -> SHIP move on a

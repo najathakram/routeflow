@@ -1,3 +1,5 @@
+import { createElement } from "react";
+import { PlaceTotals, type ProductTotalsLine } from "@/components/ProductTotals";
 import { formatUnitCounts, summarizeLineCounts, type CountableLine } from "@routeflow/pricing";
 import { isCharge, type LineItemState } from "./_components/use-sale-submit";
 
@@ -22,4 +24,6 @@ export function goodsLines(items: LineItemState[], ...known: Array<ReadonlyMap<s
 export const goodsCount = (goods: ReadonlyArray<CountableLine>): string =>
   formatUnitCounts(summarizeLineCounts(goods)) || "0";
 
-export { ProductTotals } from "@/components/ProductTotals";
+/** New invoice's mount: the "invoices" place, one level under the card's own h3. */
+export const ProductTotals = ({ lines }: { lines: ReadonlyArray<ProductTotalsLine> }) =>
+  createElement(PlaceTotals, { place: "invoices", as: "h4", lines });

@@ -81,7 +81,7 @@
 - `apps/api/src/invoices/invoice-issue-date.ts`: `orderInvoiceIssueDate(businessDate, timeZone, now)`
 - `apps/api/src/invoices/invoice-item-code.ts`: `invoiceItemCode(p?)`, `type InvoiceBarcodeSource`, `invoiceBarcodeSource(product, components, showBarcodes)`
 - `apps/api/src/invoices/invoice-kpi-summary.ts`: `interface InvoiceKpiDeps`, `computeInvoiceKpiSummary(deps, viewerToday, user)`
-- `apps/api/src/invoices/invoice-layout.ts`: `INVOICE_LAYOUT_KEYS`, `INVOICE_TEXT_KEYS`, `INVOICE_FOOTER_TEXT_MAX`, `INVOICE_FOOTER_MAX_LINES`, `LINE_GROUPING_SEED_KEY`, `ACCOUNT_BALANCE_MODE_KEY`, `type AccountBalanceMode`, `type InvoiceLayout`, `parseInvoiceLayout(raw)`, `readInvoiceLayout(systemConfig)`
+- `apps/api/src/invoices/invoice-layout.ts`: `INVOICE_LAYOUT_KEYS`, `INVOICE_TEXT_KEYS`, `INVOICE_FOOTER_TEXT_MAX`, `INVOICE_FOOTER_MAX_LINES`, `LINE_GROUPING_SEED_KEY`, `ACCOUNT_BALANCE_MODE_KEY`, `type AccountBalanceMode`, `PRODUCT_TOTALS_PLACES_KEY`, `type InvoiceLayout`, `parseInvoiceLayout(raw)`, `readInvoiceLayout(systemConfig)`
 - `apps/api/src/invoices/invoice-led.ts`: `INVOICE_EDIT_MOVES_STOCK_KEY`, `type InvoiceLedConfig`, `isInvoiceLed(featureConfig, tenantId)`, `readInvoiceLedStrict(prisma, tenantId)`, `readModeStrict(prisma, tenantId, featureKey)`, `isSaleEdit(featureConfig, tenantId, inv)`
 - `apps/api/src/invoices/invoice-line-composition.ts`: `interface OrderLineWithComponents`, `invoiceCompositionFields(li, pieces, priorBilled, netSubtotal, tenantId)`
 - `apps/api/src/invoices/invoice-line-grouping.ts`: `{LINE_GROUPING_SEED_KEY}`, `LINE_GROUPING_VALUES`, `type LineGrouping`, `seedLineGrouping(systemConfig)`, `readLineGroupingSeed(systemConfig)`, `configReaderOf(db, tenantId)`, `interface CategoryLabelSource`, `productCategoryLabelOf(line)`, `carryProductCategoryLabels(newLines, stored)`, `editedLineLabel(keepsRow, line)`
@@ -148,6 +148,7 @@
 - `apps/api/src/invoices/lowered-after-payment.ts`: `readLoweredAfterPayment(prisma, now)`
 - `apps/api/src/invoices/manual-invoice-context.ts`: `loadManualLineContext(items, deps)`, `zeroExemptCategoryTax(itemsData, isTaxExempt)`, `foldCategoryTax(itemsData, isTaxExempt)`, `regularTaxShare(order, subtotal, isTaxExempt)`, `allocateOrderRegularTax(order, groupSubtotals, isTaxExempt)`, `derivedBaseAsPackItems(items, products, ladders, customerTier?, tierOverrides?, layerPackPrice?)`, `orderDerivedTaxRate(order, isTaxExempt, discountBase)`, `applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, discountBase)`
 - `apps/api/src/invoices/manual-invoice-lines.ts`: `{lineGuardCtx, LineGuardSite} from ../common/line-ambiguity-warn`, `type ManualLineItem`, `type ManualInvoiceDto`, `buildManualInvoiceLines(items, ctx)`
+- `apps/api/src/invoices/money-received.ts`: `loadMoneyReceived(db, customerId?)`
 - `apps/api/src/invoices/msrp-snapshots.ts`: `stampMsrpSnapshots(prisma, authority, db, customerId, itemsData)`
 - `apps/api/src/invoices/nsf-fee-invoice.ts`: `feeBillsSeparately(invoiceStatus)`, `nsfFeeLineData(payment, fee)`, `interface NsfFeeInvoicePlan`, `interface NsfFeePlanDeps`, `planNsfFeeInvoice(deps, args)`, `assertFeeCustomerBillable(tx, inv)`, `feePlanMissing()`, `interface NsfFeeWriterDeps`, `billNsfFeeInvoiceInTx(tx, after, deps, plan, ctx)`, `assertNotFeeInvoice(inv)`, `shownNsfFee(payment, feeInvoiceStatus)`, `feeInvoiceStatuses(db, payments)`, `withNsfFeeVisible(db, payments)`
 - `apps/api/src/invoices/nsf-line-tax-guard.ts`: `assertNsfLinesUntaxed(items, rows?)`, `nsfSafeTaxRate(item)`, `assertSaleLinesNotReturnedCheck(items)`
@@ -205,7 +206,7 @@
 - `apps/api/src/invoices/remainder-overbill-report.ts`: `allocateExtra(all, entitled)`, `interface RemainderRow`, `summarizeRemainders(rows)`, `findRemainderOverbills(db)`
 - `apps/api/src/invoices/remaining-to-bill.ts`: `routeOriginLineIds(rows)`, `remainingToBill(li, basis, scope, routeLines)`, `readRouteHeldBasis(db, orderId, tenantId, handOver)`
 - `apps/api/src/invoices/restated-money.ts`: `interface RestatedMoneyDeps`, `settleRestatedMoneyInTx(tx, c)`
-- `apps/api/src/invoices/resync-plan.ts`: `RESYNC_ITEM_SELECT`, `type KeepFacts`, `keptFeeLines(invoices, facts?)`, `partitionInvoiceLines(invoices, facts?)`, `planResyncPairs(invoices, lineItems, invoiceByLine)`, `loadResyncInputs(db, orderId)`, `handFeeIds(db, order, ...drafts)`
+- `apps/api/src/invoices/resync-plan.ts`: `RESYNC_ITEM_SELECT`, `type KeepFacts`, `keptFeeLines(invoices, facts?, beforeDelivery)`, `partitionInvoiceLines(invoices, facts?)`, `planResyncPairs(invoices, lineItems, invoiceByLine)`, `loadResyncInputs(db, orderId)`, `handFeeIds(db, order, ...drafts)`
 - `apps/api/src/invoices/send-after-commit.ts`: `interface KeptDraft`, `withKeptDraft(err, kept)`, `sendAfterCommit(kept, run)`, `sendCommitted(invoices, invoiceId, orderId, ...opts)`, `withKeptOrder(err, orderId)`, `saleInvoiceFailed(orderId, cause?)`
 - `apps/api/src/invoices/settle-adjusted-payment.ts`: `SETTLE_ADJUSTED_PAYMENT_WHERE`, `isSettleAdjustedPayment(p)`
 - `apps/api/src/invoices/settled-date-filter.ts`: `interface DateRange`, `settledDateFilter(range)`, `calendarDayOf(raw, field)`

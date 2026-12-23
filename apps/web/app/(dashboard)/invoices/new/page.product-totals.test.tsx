@@ -122,7 +122,8 @@ const flavor = (id: string, name: string) => ({
   unitsPerBox: null,
   pricePerUnit: "2",
 });
-const FLAVORS = [flavor("p1", "Mango"), flavor("p2", "Mint"), flavor("p3", "Cola")];
+const CASED = { ...flavor("p4", "Grape"), unit: "case", unitsPerBox: 10 };
+const FLAVORS = [flavor("p1", "Mango"), flavor("p2", "Mint"), flavor("p3", "Cola"), CASED];
 const block = () => screen.queryByRole("region", { name: "Total by product" });
 const rows = () => within(block()!).getAllByRole("listitem");
 
@@ -170,7 +171,7 @@ describe("W-2719: Total by product on New invoice", () => {
     expect(screen.getByText("Total quantity").parentElement).toHaveTextContent("4 pcs");
   });
 
-  it("a product made on the spot counts under its own name, and nothing new is saved", async () => {
+  it("a product made on the spot counts under its own name", async () => {
     const user = await open();
     await scan(user, "p1");
     await scan(user, "p2");
@@ -193,7 +194,17 @@ describe("W-2719: Total by product on New invoice", () => {
     expect(rows()[1]).toHaveTextContent("Acme Tray1 pc");
   });
 
-  it("a restored draft shows the same totals, and the save carries no new field", async () => {
+  it("a boxed flavor beside loose ones shows both under the total (N3)", async () => {
+    const user = await open();
+    await scan(user, "p4");
+    await scan(user, "p4");
+    await scan(user, "p1");
+    await scan(user, "p1");
+    await waitFor(() => expect(block()).toHaveTextContent("2 boxes · 2 pcs"));
+  });
+
+  /** A saved draft of two flavors at 2.00, restored. */
+  const restore = async () => {
     mockUser = { id: "user-1", role: "SUPER_ADMIN", tenantSlug: "acme" };
     const line = (productId: string, description: string, qty: number) => ({
       productId,
@@ -234,6 +245,35 @@ describe("W-2719: Total by product on New invoice", () => {
     renderWithProviders(<NewInvoicePage />);
     await user.click(await screen.findByRole("button", { name: "Restore" }));
     await waitFor(() => expect(block()).toHaveTextContent("Acme Pod20 pcs"));
+    return user;
+  };
+  const pickCustomer = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Acme Co"));
+  };
+
+  it("a restored draft shows the same totals, and neither the draft nor the sale carries the product", async () => {
+    mockCustomers = [{ id: "cust-1", businessName: "Acme Co" }];
+    const user = await restore();
     expect(JSON.stringify(window.localStorage)).not.toContain("parentProductId");
+    await pickCustomer(user);
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
+    await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(1));
+    const body = JSON.stringify(mockCreateSale.mock.calls[0][0]);
+    expect(body).toContain('"productId":"p1"');
+    expect(body).not.toContain("parentProductId");
+    expect(body).not.toContain('"product":');
+  });
+
+  it("a restored line keeps its price when the customer changes (N2)", async () => {
+    mockCustomers = [{ id: "cust-1", businessName: "Acme Co" }];
+    const user = await restore();
+    // the catalog moved after the restore: only a line picked on this form may follow it
+    FLAVORS.forEach((f) => (f.pricePerUnit = "5"));
+    await pickCustomer(user);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(screen.queryAllByDisplayValue("5.00")).toHaveLength(0);
+    expect(screen.getAllByDisplayValue("2.00")).toHaveLength(2);
+    FLAVORS.forEach((f) => (f.pricePerUnit = "2"));
   });
 });

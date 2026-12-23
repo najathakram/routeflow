@@ -246,6 +246,7 @@
 - `apps/web/lib/receivable-summary-total.ts`: `receivableSummaryBalanceTotal(rows)`, `receivableSummaryBreakdown(rows)`
 - `apps/web/lib/recent-contact.ts`: `DUPLICATE_OUTREACH_DAYS`, `CONTACT_NOT_RECORDED`, `useRecentContactCtx()`, `recentContactLine(last, ctx)`, `lastContactAgo(last, ctx)`, `isOwnEmailToday(last, ctx)`
 - `apps/web/lib/refocus-scanner.ts`: `insideClosingDialog(el)`, `isTextEntryElement(el)`, `isTextEntryActive(doc)`, `scheduleScannerRefocus(ref, delaysMs, opts)`
+- `apps/web/lib/refresh-no-answer.ts`: `serverDidNotJudge(err)`
 - `apps/web/lib/refund-line.ts`: `refundLineText(l, zone)`, `appliedMemoWords(paidOut, applied)`
 - `apps/web/lib/refund-slip.ts`: `interface RefundSlipProfile`, `interface RefundSlipLine`, `type RefundSlipPayout`, `interface RefundSlipModel`, `buildRefundSlip(input)`
 - `apps/web/lib/refund-toast.ts`: `refundSuccessToast(method, res)`
@@ -311,6 +312,7 @@
 - `apps/web/lib/tier-label.ts`: `tierLabel(labels, n)`
 - `apps/web/lib/tier-one-label.ts`: `TIER_ONE_DEFAULT_LABEL`, `tierOneLabel(labels)`, `productTierLabel(labels, n)`
 - `apps/web/lib/timezones.ts`: `SUGGESTED_TIME_ZONE`, `TIME_ZONE_REQUIRED_COPY`, `listTimeZones()`, `canonicalTimeZone(value)`, `isValidTimeZone(value)`
+- `apps/web/lib/totals-product.ts`: `type TotalsProduct`, `totalsProduct(p)`
 - `apps/web/lib/touch-first.ts`: `TOUCH_FIRST_QUERY`, `isTouchFirst()`
 - `apps/web/lib/trip-draft.ts`: `interface TripDraft`, `saveTripDraft(orderIds)`, `loadTripDraft()`, `clearTripDraft()`
 - `apps/web/lib/umami-tag.ts`: `UMAMI_SCRIPT_SRC`, `STATIC_SITE_PATHS`, `UMAMI_OWN_DOMAIN`, `umamiAllowedPath(pathname)`, `umamiScriptProps(websiteId, pathname)`

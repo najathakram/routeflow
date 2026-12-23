@@ -51,7 +51,7 @@
 - `apps/web/components/LineStockNote.tsx`: `LineStockNote({…})`
 - `apps/web/components/LinesRearrangedNote.tsx`: `LinesRearrangedNote({…})`
 - `apps/web/components/MarginHint.tsx`: `MarginHint({…})`
-- `apps/web/components/MoneyInput.tsx`: `interface DecimalInputProps`, `DecimalInput`, `type MoneyInputProps`, `MoneyInput`
+- `apps/web/components/MoneyInput.tsx`: `sanitizeDecimalText(raw, decimals, allowNegative)`, `interface DecimalInputProps`, `DecimalInput`, `type MoneyInputProps`, `MoneyInput`
 - `apps/web/components/MovableTableRow.tsx`: `LineRow({…})`, `LineHandle()`
 - `apps/web/components/MovedToCredit.tsx`: `MovedToCredit({…})`
 - `apps/web/components/NoWheelNumberInputs.tsx`: `blockFocusedNumberWheel(e)`, `NoWheelNumberInputs()`
@@ -75,6 +75,7 @@
 - `apps/web/components/PriceLayerNotice.tsx`: `PRICE_LAYER_PENDING_COPY`, `PRICE_LAYER_FAILED_COPY`, `PRICE_LAYER_TOO_MANY_COPY`, `{pricesUnconfirmed} from @routeflow/pricing`, `PriceLayerNotice({…})`
 - `apps/web/components/ProductCreateModal.tsx`: `ProductCreateModal({…})`
 - `apps/web/components/ProductSearchList.tsx`: `type ProductNavRow`, `interface ProductSearchNav`, `productSearchNavRows(products, expandedParentId, autoExpandedIds, withCreate)`, `interface ProductSearchListProps`, `ProductSearchList({…})`
+- `apps/web/components/ProductTotals.tsx`: `type ProductTotalsLine`, `ProductTotals({…})`, `useProductTotalsPlace(place)`, `PlaceTotals({…})`, `interface EditedLine`, `interface StoredLine`, `EditedTotals({…})`
 - `apps/web/components/PwaInstallPrompt.tsx`: `PwaInstallPrompt({…})`
 - `apps/web/components/RaisePoToggle.tsx`: `RaisePoToggle({…})`
 - `apps/web/components/ReAuthProvider.tsx`: `ReAuthProvider({…})`

@@ -61,6 +61,7 @@ import { InlineCreateProductModal } from "@/components/InlineCreateProductModal"
 import { newProductPrefill, type PrefillDoor } from "@/lib/product-prefill";
 import { resolveProductByCode } from "@/lib/barcode-resolve";
 import * as scan from "../scan-level-line";
+import { OrderEditTotals } from "./OrderEditTotals";
 import { storedPackBasis } from "../stored-pack-basis";
 import { lineDisplayPack, lineOwnPack } from "@/lib/line-own-pack";
 import { packOf } from "@/lib/remembered-at-pack";
@@ -1703,6 +1704,8 @@ export function EditableLineItems({
           {!priceEditAllowed && <p className="mt-1 text-xs text-navy/60">{PRICE_RIGHTS_COPY}</p>}
         </div>
       )}
+
+      {orderId && <OrderEditTotals orderId={orderId} items={items} />}
 
       <InlineCreateProductModal
         isOpen={createProductOpen}

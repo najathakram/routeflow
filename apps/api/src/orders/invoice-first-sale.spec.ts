@@ -210,7 +210,32 @@ describe("finalizeInvoiceFirstSale", () => {
       "o1",
       expect.any(Date),
       "PENDING",
+      undefined, // no page showed a revision
     );
+  });
+
+  it.each(["DRAFT", "PENDING", "DELIVERED"])(
+    "W-2706: a %s order hands the revision the page showed to the send",
+    async (status) => {
+      const o = fake({ status });
+      await finalizeInvoiceFirstSale(o as never, user, "k1", {}, { expectedRevision: 3 });
+      expect((o.invoicesService.send as jest.Mock).mock.calls[0][1]).toEqual({
+        expectedRevision: 3,
+      });
+    },
+  );
+
+  it("W-2706: a PENDING sale is delivered only at the order revision the page showed", async () => {
+    await finalizeInvoiceFirstSale(
+      fake({ status: "PENDING" }) as never,
+      user,
+      "k1",
+      {},
+      {
+        expectedRevision: 3,
+      },
+    );
+    expect((markSaleDelivered as jest.Mock).mock.calls[0].slice(3)).toEqual(["PENDING", 3]);
   });
 
   it("resumes: a PENDING order is not promoted again; a DELIVERED one is not delivered again; a sent invoice is not re-sent", async () => {

@@ -1,5 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { renderWithProviders as render, screen } from "@/test-utils/render";
 import { CategorySummary } from "./CategorySummary";
+
+jest.mock("@/lib/api-client", () => ({ apiClient: { get: jest.fn(async () => ({ data: {} })) } }));
 
 /** W-1367 PR-2/3: the staff invoice page's "Summary by category" block: the tenant switch, then the reconcile guard. */
 const item = (id: string, productCategoryLabel: string | null, subtotal: number) => ({

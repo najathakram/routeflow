@@ -234,18 +234,17 @@ export interface LineFamily {
 
 export interface FamilyRow extends LineFamily {
   lines: number;
-  /** "25 pcs" when every line is surely in pieces, else today's unit words ("3 cases", "2.5 kg"). */
+  /** "25 pcs" ("25 cans") when every line is surely pieces of one word, else today's unit words ("3 cases", "2.5 kg"). */
   headline: string;
   /** The boxes and loose pieces under a total; null when they say nothing more. */
   detail: string | null;
 }
 
-/** The STORED qty, only when it is surely a piece count; else null. */
-function surePieces(li: CountableLine): number | null {
+/** The STORED qty and the word it counts in, only when it is surely a piece count; else null. */
+function surePieces(li: CountableLine): { word: string; count: number } | null {
   if ((li.unitLabel ?? "").trim()) return null;
   const split = li.boxes != null || li.pieces != null;
-  const word = split ? li.baseLabel : (li.unit ?? li.product?.unit);
-  if (wordOf(word) !== PIECE) return null;
+  const word = wordOf(split ? li.baseLabel : (li.unit ?? li.product?.unit));
   const read = legacyLinePieces(
     {
       qty: Number(li.qty),
@@ -256,7 +255,7 @@ function surePieces(li: CountableLine): number | null {
     // omitted when the pack size was not read: never a guess
     { productPackNow: li.product?.unitsPerBox as number | null | undefined },
   );
-  return "pieces" in read ? read.pieces : null;
+  return "pieces" in read ? { word, count: read.pieces } : null;
 }
 
 /**
@@ -296,13 +295,15 @@ export function summarizeByFamily<L extends CountableLine>(
     const counts = summarizeLineCounts(g.lines);
     const words = formatUnitCounts(counts);
     const each = g.lines.map(surePieces);
-    const total = each.every((n) => n != null)
-      ? each.reduce<number>((s, n) => s + (n as number), 0)
+    // one total only when every line counts in the same word ("25 cans"); mixed words stay apart
+    const word = each[0]?.word;
+    const total = each.every((e) => e && e.word === word)
+      ? each.reduce((s, e) => s + e!.count, 0)
       : null;
     const headline =
       total == null
         ? words
-        : formatUnitCounts({ ...counts, byUnit: [{ word: PIECE, count: total }] });
+        : formatUnitCounts({ ...counts, byUnit: [{ word: word!, count: total }] });
     const detail = headline === words ? null : words;
     return { key, name: g.name, lines: counts.lines, headline, detail };
   });
