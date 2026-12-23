@@ -1207,59 +1207,33 @@ export function withinStaffOverrideTolerance(a: number, b: number): boolean {
   return Math.abs(round4(round4(a) - round4(b))) <= STAFF_OVERRIDE_TOLERANCE;
 }
 
-/**
- * SA-558b (3) — THE predicate for "this staff-typed price needs a reason": a special-tier line whose
- * price moves more than ½¢ from the action's baseline, with no reason sent or on file. Each caller
- * passes its own baseline: the customer's TIER price for create / substitute / add-during-edit, the
- * line's STORED price (and `hasReason` = sent-or-stored) for an existing-line edit. The band test is
- * {@link withinStaffOverrideTolerance}.
- */
-export function needsOverrideReason(input: {
-  overridePrice: number;
-  baselinePrice: number;
-  isSpecialTier: boolean;
-  hasReason: boolean;
-}): boolean {
-  const { overridePrice, baselinePrice, isSpecialTier, hasReason } = input;
-  if (!isSpecialTier || hasReason) return false;
-  return !withinStaffOverrideTolerance(overridePrice, baselinePrice);
+export interface StaffOverrideDecision {
+  priceType: "SPECIAL" | "STANDARD" | "DISCOUNTED" | "MANUAL";
+  unitPrice: number;
+  originalPrice: number | null;
 }
-
-export type StaffOverrideDecision =
-  | {
-      priceType: "SPECIAL" | "STANDARD" | "DISCOUNTED" | "MANUAL";
-      unitPrice: number;
-      originalPrice: number | null;
-    }
-  | { refused: "REASON_REQUIRED" };
 
 /**
  * #2696(c) / SA-558 + SA-558a — the ONE rule for a staff-typed price on an order line, shared by
- * the api and both clients (a client's "needs a reason" check is
- * `decideStaffOverride(...).refused === "REASON_REQUIRED"`; the api owns the 400 text).
+ * the api and both clients. W-2854 (owner): no reason is ever required.
  *   - within ½¢ ({@link STAFF_OVERRIDE_TOLERANCE}) of `baselinePrice` (the customer's tier price) is
  *     NOT an override: SPECIAL on a special-tier line (originalPrice = list), STANDARD otherwise
  *     (originalPrice null) — at the clean baseline, never the incoming near-miss float;
- *   - a real change on a special-tier line with no reason ⇒ refused;
  *   - otherwise an override: below list ⇒ DISCOUNTED, at or above list ⇒ MANUAL (an upsell above
  *     list — see {@link isAboveListLine}), originalPrice = list, the price rounded to cents.
- * Pure: the caller resolves the tier and list prices and whether a reason is on file.
+ * Pure: the caller resolves the tier and list prices.
  */
 export function decideStaffOverride(input: {
   overridePrice: number;
   baselinePrice: number;
   listPrice: number;
   isSpecialTier: boolean;
-  hasReason: boolean;
 }): StaffOverrideDecision {
-  const { overridePrice, baselinePrice, listPrice, isSpecialTier, hasReason } = input;
+  const { overridePrice, baselinePrice, listPrice, isSpecialTier } = input;
   if (withinStaffOverrideTolerance(overridePrice, baselinePrice)) {
     return isSpecialTier
       ? { priceType: "SPECIAL", unitPrice: baselinePrice, originalPrice: listPrice }
       : { priceType: "STANDARD", unitPrice: baselinePrice, originalPrice: null };
-  }
-  if (needsOverrideReason({ overridePrice, baselinePrice, isSpecialTier, hasReason })) {
-    return { refused: "REASON_REQUIRED" };
   }
   return {
     priceType: overridePrice < listPrice ? "DISCOUNTED" : "MANUAL",

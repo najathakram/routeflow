@@ -7,11 +7,16 @@ import { useInvoiceSettings, useUpdateInvoiceSettings } from "@/lib/api/invoices
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { SettingsCardLoadState } from "./SettingsCardLoadState";
 
-/** The paper places join this list with their renderers; the stored list already accepts them. */
+/** Screens first; the paper ones reach the business's customers, so they sit apart. */
 const PLACES: ReadonlyArray<[ProductTotalsPlace, string]> = [
   ["invoices", "Invoices"],
   ["orders", "Orders"],
   ["counter", "Counter"],
+];
+const PRINTED: ReadonlyArray<[ProductTotalsPlace, string]> = [
+  ["invoicePdf", "Invoice (PDF)"],
+  ["packingSlip", "Packing slip"],
+  ["receipt", "Counter receipt"],
 ];
 
 /**
@@ -40,6 +45,19 @@ export function ProductTotalsCard() {
     });
   };
 
+  const box = ([place, label]: [ProductTotalsPlace, string]) => (
+    <label key={place} className="flex min-h-[44px] items-center gap-3 text-sm text-navy">
+      <input
+        type="checkbox"
+        checked={ticked(place)}
+        aria-disabled={update.isPending} // not `disabled`: that drops the keyboard focus
+        onChange={(e) => tick(place, e.target.checked)}
+        className="h-4 w-4 rounded border-surface-border"
+      />
+      {label}
+    </label>
+  );
+
   return (
     <SettingsCardLoadState
       id="product-totals"
@@ -51,18 +69,15 @@ export function ProductTotalsCard() {
       <p className="text-xs text-navy/70">Adds up every flavor of a product under the lines.</p>
       <fieldset>
         <legend className="mt-3 text-sm font-medium text-navy">Show it on</legend>
-        {PLACES.map(([place, label]) => (
-          <label key={place} className="flex min-h-[44px] items-center gap-3 text-sm text-navy">
-            <input
-              type="checkbox"
-              checked={ticked(place)}
-              aria-disabled={update.isPending} // not `disabled`: that drops the keyboard focus
-              onChange={(e) => tick(place, e.target.checked)}
-              className="h-4 w-4 rounded border-surface-border"
-            />
-            {label}
-          </label>
-        ))}
+        {PLACES.map(box)}
+      </fieldset>
+      <fieldset aria-describedby="product-totals-printed-note" className="mt-3">
+        <legend className="text-sm font-medium text-navy">Printed</legend>
+        <p id="product-totals-printed-note" className="text-xs text-navy/70">
+          Your customers see these. Older invoice PDFs show the list too when downloaded, printed or
+          sent again.
+        </p>
+        {PRINTED.map(box)}
       </fieldset>
     </SettingsCardLoadState>
   );

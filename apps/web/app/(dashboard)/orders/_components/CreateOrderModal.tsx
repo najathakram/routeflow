@@ -74,11 +74,7 @@ import {
   type SellLevel,
   mayCompleteAtCounter,
 } from "@routeflow/pricing";
-import {
-  applyTypedPrice,
-  lineNeedsReason,
-  reasonRequiredMessage,
-} from "@/lib/staff-price-override";
+import { applyTypedPrice } from "@/lib/staff-price-override";
 import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
 import { MoneyInput, DecimalInput } from "@/components/MoneyInput";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -228,7 +224,7 @@ interface LineItem extends DerivedBaseMarker {
   listPrice: number; // standard pricePerUnit from product catalog
   specialPrice?: number; // permanent customer-specific price (from CustomerPrice)
   discountedPrice?: number; // one-time ad-hoc override (below list = discount, above = upsell)
-  overrideReason?: string; // #2696(c): required when the price moves off a special price
+  overrideReason?: string; // W-2854: optional, beside a staff price
   unitPrice: number; // effective price used for display totals
   priceType: "STANDARD" | "SPECIAL" | "DISCOUNTED" | "MANUAL";
   qty: number; // total pieces (authoritative)
@@ -2060,14 +2056,6 @@ export function CreateOrderModal({
       toast({ title: returnSave.blockedMessage(inlineReturn), variant: "error" });
       return;
     }
-    // #2696(c): never send what the server refuses — an off-special price needs its reason first.
-    const needsReason = lines.find(lineNeedsReason);
-    if (needsReason) {
-      setMergePrompt(null);
-      toast({ title: reasonRequiredMessage(needsReason.productName), variant: "error" });
-      setEditingLineId(needsReason.tempId);
-      return;
-    }
     const itemsForSubmit = (
       asDraft
         ? lines.filter((li) => (li.isUnlisted ? li.productName.trim() : li.productId) && li.qty > 0)
@@ -2489,7 +2477,6 @@ export function CreateOrderModal({
       onAckFloor={() => ackFloor(li.tempId)}
       onToggleCostRevealed={() => toggleCostRevealed(li.tempId)}
       onClose={close}
-      reasonRequired={lineNeedsReason(li)}
       onSetOverrideReason={(reason) => setOverrideReason(li.tempId, reason)}
     />
   );

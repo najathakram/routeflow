@@ -16,3 +16,10 @@ describe("PackingSlipPdfTemplate", () => {
     expect(src).not.toMatch(/shipped/i);
   });
 });
+
+describe("PackingSlipPdfTemplate: Total by product (W-2719)", () => {
+  it("prints the page's rows under the lines", () => {
+    expect(src).toContain("<PdfProductTotals rows={p.productTotals}");
+    expect(src.indexOf("<PdfProductTotals")).toBeGreaterThan(src.indexOf("p.lines.map"));
+  });
+});

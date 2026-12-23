@@ -92,8 +92,8 @@ export function invoiceItemQtyFields(item: {
   packLabel?: string | null;
   baseLabel?: string | null;
   systemKind?: string | null;
-  /** The loaded product row: only its live selling `unit` is read (the count of a plain line). */
-  product?: { unit?: string | null } | null;
+  /** The loaded product row: its selling `unit` counts a plain line; its pack size says when a bare line is unclear. */
+  product?: { unit?: string | null; unitsPerBox?: number | null } | null;
 }): {
   boxes: number | null;
   pieces: number | null;
@@ -103,6 +103,7 @@ export function invoiceItemQtyFields(item: {
   baseLabel: string | null;
   systemKind: string | null;
   unit: string | null;
+  product: { unitsPerBox: number | null };
 } {
   return {
     boxes: item.boxes != null ? Number(item.boxes) : null,
@@ -114,6 +115,7 @@ export function invoiceItemQtyFields(item: {
     systemKind: item.systemKind ?? null,
     // W-1185: a plain line counts in its selling unit. The live product.unit; a later step snapshots product.unit at issue.
     unit: item.product?.unit ?? null,
+    product: { unitsPerBox: item.product?.unitsPerBox ?? null },
   };
 }
 

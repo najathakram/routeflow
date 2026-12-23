@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { amountOverPriceText, isSpecialTier, roundMoney } from "@routeflow/pricing";
+import { amountOverPriceText, roundMoney } from "@routeflow/pricing";
 import { Button, Input, Modal, cn } from "@routeflow/ui/web";
 import { formatReceiptMoney as money } from "@routeflow/pricing";
 import {
@@ -11,6 +11,7 @@ import {
   type PriceEditMode,
   type PriceEditRefusal,
 } from "@/lib/counter-price-edit";
+import { PriceReason } from "@/components/PriceReason";
 import { useArmedEnter } from "@/lib/armed-enter";
 
 /** What Apply hands back: the screen replaces ONE line's override with it and never posts from here. */
@@ -37,8 +38,6 @@ export interface CounterLinePriceEditProps {
   line: PriceEditLine;
   /** the line carries an edited price now: shows the `Reset price` link (needs `onReset`) */
   edited?: boolean;
-  /** the picked customer's name, for the special-price reason copy */
-  customerName?: string;
   /** an unknown-outcome sale is held: the control is disabled like the stepper and remove button */
   locked?: boolean;
   onApply: (edit: CounterPriceEdit) => void;
@@ -80,7 +79,6 @@ function fieldLabel(mode: PriceEditMode, word: string): string {
 
 function refusalCopy(
   refused: PriceEditRefusal,
-  customerName: string | undefined,
   max: number | undefined,
   mode: PriceEditMode,
 ): string {
@@ -100,8 +98,6 @@ function refusalCopy(
       return amountOverPriceText(max ?? 0);
     case "OVER_LIMIT":
       return `That's over the limit. Enter ${money(max ?? 0)} or less.`;
-    case "REASON_REQUIRED":
-      return `Add a reason. ${customerName?.trim() || "This customer"} has a special price on this item.`;
   }
 }
 
@@ -117,7 +113,6 @@ export function CounterLinePriceEdit({
   name,
   line,
   edited = false,
-  customerName,
   locked = false,
   onApply,
   openWith = null,
@@ -146,12 +141,12 @@ export function CounterLinePriceEdit({
 
   React.useEffect(() => {
     if (!openWith) return;
-    // SA-1071 P1: pressing Use is already the confirm. When the shared rule needs no reason and refuses nothing, the pick is
+    // SA-1071 P1: pressing Use is already the confirm. When the shared rule refuses nothing, the pick is
     // the write (`onApply`, the one write; Reset price is the undo). Otherwise the dialog opens prefilled, as it always did.
     const cur = live.current;
     if (!cur.canEditPrices) return;
     const picked = roundMoney(openWith.value);
-    const resolved = resolveCounterPriceEdit("set", picked, cur.line, "");
+    const resolved = resolveCounterPriceEdit("set", picked, cur.line);
     if (resolved.ok) {
       if (cur.locked) return;
       cur.onApply({
@@ -187,9 +182,6 @@ export function CounterLinePriceEdit({
 
   const boxed = isBoxedLine(line);
   const unitWord = plainUnitWord(line.unitWord);
-  // CQ-14: the label says what Apply will do. The reason is required for exactly the lines the shared rule
-  // (`decideStaffOverride`, which `resolveCounterPriceEdit` runs) refuses without one: a special-tier line.
-  const reasonRequired = line.isSpecial ?? isSpecialTier(line.tier);
 
   const openDialog = () => {
     setMode("set");
@@ -202,13 +194,13 @@ export function CounterLinePriceEdit({
   const close = () => setOpen(false);
 
   // The live preview comes from the same helper Apply uses, so it can never differ from the cart's line total.
-  const preview = value.trim() === "" ? null : resolveCounterPriceEdit(mode, value, line, reason);
+  const preview = value.trim() === "" ? null : resolveCounterPriceEdit(mode, value, line);
 
   const apply = (e?: React.FormEvent) => {
     e?.preventDefault();
-    const result = resolveCounterPriceEdit(mode, value, line, reason);
+    const result = resolveCounterPriceEdit(mode, value, line);
     if (!result.ok) {
-      setError(refusalCopy(result.refused, customerName, result.max, mode));
+      setError(refusalCopy(result.refused, result.max, mode));
       valueRef.current?.focus();
       return;
     }
@@ -226,7 +218,7 @@ export function CounterLinePriceEdit({
   const onFormKeyDown = (e: React.KeyboardEvent<HTMLFormElement>) => {
     if (e.key !== "Enter" || !(e.target instanceof HTMLInputElement)) return;
     e.preventDefault();
-    if (!resolveCounterPriceEdit(mode, value, line, reason).ok) return apply();
+    if (!resolveCounterPriceEdit(mode, value, line).ok) return apply();
     armedEnter.press(true, apply);
   };
 
@@ -326,15 +318,11 @@ export function CounterLinePriceEdit({
             aria-describedby={error ? errorId : undefined}
           />
 
-          <Input
-            label={reasonRequired ? "Reason (required)" : "Reason (optional)"}
-            aria-required={reasonRequired ? true : undefined}
-            type="text"
-            maxLength={200}
-            autoComplete="off"
+          <PriceReason
             value={reason}
-            onChange={(e) => {
-              setReason(e.target.value);
+            productName={name}
+            onChange={(v) => {
+              setReason(v);
               setError(null);
             }}
           />

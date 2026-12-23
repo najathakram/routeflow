@@ -4,7 +4,7 @@
  * (a packing slip travels in the parcel; prices stay on the invoice). The PDF template only lays this
  * out, so the decisions are unit-testable (the template is mocked under Jest, like the invoice one).
  */
-import { invoiceLineQtyText } from "@routeflow/pricing";
+import { invoiceLineQtyText, type FamilyRow } from "@routeflow/pricing";
 import { FulfillPath, OrderStatus } from "@prisma/client";
 import { carrierLabel } from "../common/shipping";
 import type { BatchShipOutcome } from "./order-batch-ship";
@@ -12,9 +12,11 @@ import { LIVE_BACKORDER_ORDER_STATUSES } from "./backorder-marker";
 import {
   LINE_NAME_PRODUCT_SELECT,
   displayLineDescription,
+  lineDisplayName,
   type LooseLineProduct,
 } from "../invoices/invoice-line-name";
 import { invoiceLinesInOrder } from "../invoices/invoice-line-position";
+import { paperProductTotals, type PaperLine } from "../invoices/paper-product-totals";
 import type { InvoiceLineOrderFacts } from "../invoices/invoice-line-order";
 
 export interface PackingSlipSeller {
@@ -77,7 +79,20 @@ export const PACKING_SLIP_LINE_SELECT = {
   unitLabel: true,
   status: true,
   backorderedPieces: true, // SA-714 R1: the "Backorder" tag (display only)
-  product: { select: { ...LINE_NAME_PRODUCT_SELECT, sku: true, unitSku: true } }, // W-2167: + the family facts a variant line reads
+  productId: true, // W-2719: these and the product's id, unit and pack size are what "Total by product" counts with
+  unitsPerBox: true,
+  packLabel: true,
+  baseLabel: true,
+  product: {
+    select: {
+      ...LINE_NAME_PRODUCT_SELECT, // W-2167: the family facts a variant line reads
+      id: true,
+      unit: true,
+      unitsPerBox: true,
+      sku: true,
+      unitSku: true,
+    },
+  },
 } as const;
 
 /**
@@ -124,7 +139,18 @@ export const PACKING_SLIP_INVOICE_LINE_SELECT = {
   pieces: true,
   unitLabel: true,
   systemKind: true,
-  product: { select: { ...LINE_NAME_PRODUCT_SELECT, sku: true, unitSku: true } }, // W-2167: + the family facts a variant line reads
+  packLabel: true, // W-2719
+  baseLabel: true,
+  product: {
+    select: {
+      ...LINE_NAME_PRODUCT_SELECT, // W-2167: the family facts a variant line reads
+      id: true,
+      unit: true,
+      unitsPerBox: true,
+      sku: true,
+      unitSku: true,
+    },
+  },
 } as const;
 
 export type PackingSlipDocument =
@@ -143,6 +169,8 @@ export interface PackingSlipPage {
   carrier: string | null;
   trackingNumber: string | null;
   lines: PackingSlipLine[];
+  /** W-2719: "Total by product"; absent unless the business picked the packing slip. */
+  productTotals?: FamilyRow[];
 }
 
 /** Tenant key `orders.packingSlipAllPaths`: on, a slip prints for any fulfilment path, not only SHIP. */
@@ -178,6 +206,12 @@ const num = (v: unknown): number =>
       ? parseFloat(v)
       : ((v as { toNumber?: () => number })?.toNumber?.() ?? 0);
 
+/** R-893 (SA-1058): the invoice's ONE shown order, the PDF's (A-Z for a legacy invoice), never the read order. */
+function shownItems(invoice: PackingSlipInvoiceLike) {
+  type Line = PackingSlipInvoiceLike["items"][number] & InvoiceLineOrderFacts;
+  return invoiceLinesInOrder(invoice.items as Line[]);
+}
+
 /**
  * IF-6a: the ONE seam for what a slip packs. An order packs its non-cancelled lines; an invoice packs its
  * own InvoiceItem rows (never the order's, never a credit note's), less system lines. Boxed lines print in
@@ -188,9 +222,7 @@ export function packLinesFor(
   opts: { showBackorder?: boolean } = {},
 ): PackingSlipLine[] {
   if (doc.kind === "invoice") {
-    // R-893 (SA-1058): the invoice's ONE shown order, the PDF's (A-Z for a legacy invoice), never the read order.
-    type Line = PackingSlipInvoiceLike["items"][number] & InvoiceLineOrderFacts;
-    return invoiceLinesInOrder(doc.invoice.items as Line[])
+    return shownItems(doc.invoice)
       .filter((i) => !i.systemKind)
       .map((i) => ({
         name: displayLineDescription(i.description?.trim(), i.product) || i.product?.name || "Item",
@@ -208,7 +240,7 @@ export function packLinesFor(
   return o.items
     .filter((i) => i.status !== "CANCELLED")
     .map((i) => ({
-      name: displayLineDescription(i.name, i.product) ?? i.product?.name ?? "Item",
+      name: lineDisplayName(i) ?? "Item",
       sku: i.product?.unitSku ?? i.product?.sku ?? null,
       qtyText: invoiceLineQtyText({
         qty: num(i.qty),
@@ -249,9 +281,17 @@ function shipToLines(customer: PackingSlipOrderLike["customer"]): string[] {
 export function buildSlipPages(
   docs: PackingSlipDocument[],
   seller: PackingSlipSeller,
-  opts: { showBackorder?: boolean } = {},
+  opts: { showBackorder?: boolean; productTotals?: boolean } = {},
 ): PackingSlipPage[] {
   return docs.map((doc) => {
+    // The lines that print: cancelled order lines and system invoice lines are not goods.
+    const rows = !opts.productTotals
+      ? []
+      : paperProductTotals(
+          (doc.kind === "order"
+            ? doc.order.items.filter((i) => i.status !== "CANCELLED")
+            : shownItems(doc.invoice)) as PaperLine[],
+        );
     const src = doc.kind === "order" ? doc.order : doc.invoice;
     const number = (doc.kind === "order" ? doc.order.orderNumber : doc.invoice.invoiceNumber) ?? "";
     return {
@@ -266,6 +306,7 @@ export function buildSlipPages(
         : null,
       trackingNumber: src.shippingTrackingNumber?.trim() || null,
       lines: packLinesFor(doc, opts),
+      ...(rows.length ? { productTotals: rows } : {}),
     };
   });
 }

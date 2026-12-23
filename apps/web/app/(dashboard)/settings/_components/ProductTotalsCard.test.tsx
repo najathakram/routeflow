@@ -1,9 +1,9 @@
 import * as React from "react";
-import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { act, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import userEvent from "@testing-library/user-event";
 import { ProductTotalsCard } from "./ProductTotalsCard";
 
-// W-2719: the three screen places, saved on tick through PATCH /settings/invoice.
+// W-2719: the screen places and the printed ones, saved on tick through PATCH /settings/invoice.
 
 let mockSettings: Record<string, unknown> = {};
 const mockPatch = jest.fn();
@@ -39,7 +39,7 @@ beforeEach(() => {
 const box = (name: string) => screen.getByRole("checkbox", { name });
 
 describe("ProductTotalsCard (W-2719)", () => {
-  it("shows the screen places only, ticked from the saved list", async () => {
+  it("shows screen and printed places, ticked from the saved list", async () => {
     mockSettings = { productTotalsPlaces: ["counter"] };
     renderWithProviders(<ProductTotalsCard />);
     expect(
@@ -48,7 +48,24 @@ describe("ProductTotalsCard (W-2719)", () => {
     expect(box("Counter")).toBeChecked();
     expect(box("Invoices")).not.toBeChecked();
     expect(box("Orders")).not.toBeChecked();
-    expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(6);
+  });
+
+  it("the printed boxes sit under their own heading with the customer warning, and save", async () => {
+    mockSettings = { productTotalsPlaces: ["counter"] };
+    renderWithProviders(<ProductTotalsCard />);
+    const printed = await screen.findByRole("group", { name: "Printed" });
+    expect(printed).toHaveAccessibleDescription(
+      "Your customers see these. Older invoice PDFs show the list too when downloaded, printed or sent again.",
+    );
+    expect(
+      within(printed)
+        .getAllByRole("checkbox")
+        .map((b) => b.closest("label")?.textContent),
+    ).toEqual(["Invoice (PDF)", "Packing slip", "Counter receipt"]);
+    await userEvent.click(box("Packing slip"));
+    expect(mockPatch).toHaveBeenCalledWith("/settings/invoice", { productTotalsOn: "packingSlip" });
+    await waitFor(() => expect(box("Packing slip")).toBeChecked());
   });
 
   it("a tick sends only its own place, so a change someone else saved meanwhile stays", async () => {

@@ -52,6 +52,7 @@ import {
 } from "./sale-header-edit";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
+import { takesReason } from "../../orders/staff-override";
 
 /**
  * IF-1S PR 3 (decision 2026-12-01, "PR 3 — translator"): an admin's line edit of an invoice-led sale's one live invoice,
@@ -85,6 +86,8 @@ type StoredRow = {
   description?: string | null;
   notes?: string | null;
   systemKind?: InvoiceItemSystemKind | null;
+  overrideReason?: string | null;
+  priceType?: string | null;
 };
 type SaleLine = {
   id: string;
@@ -125,10 +128,18 @@ function assertCarriable(it: EditItem, row: StoredRow | null): void {
  * A line sent by its unit name goes to the order engine the same way: the name and the count, never a split. W-2581: the
  * typed reason goes with a new price only (beside an unchanged one the stored reason and its author stay).
  */
+/** W-2854: a reason that differs from the stored one, on a row that may carry one. */
+const reasonChanged = (it: EditItem, row: StoredRow) =>
+  it.overrideReason !== undefined &&
+  takesReason(row) &&
+  text(it.overrideReason) !== text(row.overrideReason);
+
 const figures = (it: EditItem, row?: StoredRow): Entry => ({
   qty: num(it.qty),
   unitPrice: money(it.unitPrice),
-  ...(text(it.overrideReason) && money(it.unitPrice) !== money(row?.unitPrice)
+  // a reason travels with a new price; on a held price it travels only when it changed (W-2854)
+  ...((text(it.overrideReason) && money(it.unitPrice) !== money(row?.unitPrice)) ||
+  (row && reasonChanged(it, row))
     ? { overrideReason: text(it.overrideReason) }
     : {}),
   ...(requestsUnit(it)
@@ -293,6 +304,7 @@ const sameLine = (it: EditItem, row: StoredRow) =>
     0 &&
   !isUnclearUnit(it) &&
   text(it.notes) === text(row.notes) &&
+  !reasonChanged(it, row) &&
   sameFigures(it, row);
 
 /**
@@ -332,7 +344,11 @@ export function toOrderEdit(
     }
     const note = noteEdit(it, row, line);
     if (!sameFigures(it, row)) entries.push({ ...changedLine(it, row, line, answers), ...note });
-    else if (note) entries.push({ id: line.id, ...note });
+    else if (note || reasonChanged(it, row)) {
+      // W-2854: a reason-only edit carries no figure, so the order engine writes the text and nothing else
+      const reason = reasonChanged(it, row) ? { overrideReason: text(it.overrideReason) } : {};
+      entries.push({ id: line.id, ...reason, ...note });
+    }
   }
   for (const row of stored) {
     const line = seen.has(row.id) ? undefined : lineOfRow(row);

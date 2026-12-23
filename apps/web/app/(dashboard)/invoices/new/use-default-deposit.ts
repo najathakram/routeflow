@@ -19,6 +19,7 @@ export function useDefaultDeposit(
   const [percent, setPercent] = React.useState<number | null>(null);
   const [dueDate, setDueDate] = React.useState("");
   const touched = React.useRef(false);
+  const untouchedFor = React.useRef<string | null>(null); // the restored customer's id
   const seedKey = React.useRef<string | null>(null);
 
   React.useEffect(() => {
@@ -43,6 +44,7 @@ export function useDefaultDeposit(
     <T>(set: (v: T) => void) =>
     (v: T) => {
       touched.current = true;
+      untouchedFor.current = null;
       set(v);
     };
 
@@ -55,16 +57,26 @@ export function useDefaultDeposit(
     setDepositOpen: touch(setOpen),
     removeDeposit: () => {
       touched.current = true;
+      untouchedFor.current = null;
       setOpen(false);
       setPercent(null);
       setDueDate("");
     },
     /** A restored draft keeps its own deposit, cleared or not (no prefill over it once it has a customer). */
     restoreDeposit: (
-      s: { depositOpen: boolean; depositPercent: number | null; depositDueDate: string },
-      hasCustomer: boolean,
+      s: {
+        depositOpen: boolean;
+        depositPercent: number | null;
+        depositDueDate: string;
+        depositCleared?: boolean;
+        submitKey?: string;
+      },
+      customerId: string | undefined,
     ) => {
-      touched.current = hasCustomer;
+      touched.current = !!customerId;
+      // W-2762: its request may be saved already, so an empty deposit nobody took off stays unsent, as the first time.
+      // Only for this customer: another one's default would be added by the server, unseen.
+      untouchedFor.current = (s.submitKey && !s.depositCleared && customerId) || null;
       setOpen(s.depositOpen);
       setPercent(s.depositPercent);
       setDueDate(s.depositDueDate);
@@ -73,7 +85,7 @@ export function useDefaultDeposit(
     depositPayload: (): { depositPercent?: number | null; depositDueDate?: string } =>
       open && percent != null && percent > 0 && dueDate
         ? { depositPercent: percent, depositDueDate: dueDate }
-        : touched.current
+        : touched.current && untouchedFor.current !== customer?.id
           ? { depositPercent: null }
           : {},
   };

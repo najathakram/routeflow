@@ -668,3 +668,47 @@ describe("ReceiptService.send (POST /orders/:id/receipt)", () => {
     });
   });
 });
+
+describe("ReceiptService: Total by product (W-2719)", () => {
+  const lines = (parentTenant: string) =>
+    ["a", "b", "a"].map((id, i) => ({
+      id: `li-${i}`,
+      name: null,
+      status: "DELIVERED",
+      productId: id,
+      qty: "2",
+      unitPrice: "1.00",
+      unitsPerBox: null,
+      boxes: null,
+      pieces: null,
+      product: {
+        id,
+        name: `Flavor ${id}`,
+        variantName: `Flavor ${id}`,
+        parentProductId: "fam",
+        tenantId: T,
+        parent: { name: "Acme Pod", tenantId: parentTenant },
+        unit: "each",
+        unitsPerBox: null,
+      },
+    }));
+  const sent = async (places: string, parentTenant = T) => {
+    const { email, send } = setup({
+      order: storedOrder({ lineItems: lines(parentTenant) }),
+      settings: { "invoice.productTotalsPlaces": places },
+    });
+    await send();
+    return email.send.mock.calls[0][0].text as string;
+  };
+
+  it("lists the family on the emailed copy when the receipt is picked", async () => {
+    await expect(sent('["receipt"]')).resolves.toContain("Total by product\nAcme Pod: 6 pcs");
+    await expect(sent('["invoicePdf"]')).resolves.not.toContain("Total by product");
+  });
+
+  it("never prints another business's product name, in the list or on a line", async () => {
+    const text = await sent('["receipt"]', "tenant-2");
+    expect(text).not.toContain("Acme Pod");
+    expect(text).toContain("Flavor a: 4 pcs");
+  });
+});
