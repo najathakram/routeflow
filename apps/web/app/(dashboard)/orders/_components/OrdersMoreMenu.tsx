@@ -34,7 +34,7 @@ export function OrdersMoreMenu({
   /** Radix's focus-return hook: `preventDefault()` keeps focus where a chosen entry just put it (W-1870 PR-8). */
   onCloseAutoFocus?: (event: Event) => void;
   /** The open menu's element, null once it is closed. */
-  contentRef?: React.Ref<HTMLDivElement>;
+  contentRef?: (el: HTMLElement | null) => void;
 }) {
   return (
     <DropdownMenu.Root>

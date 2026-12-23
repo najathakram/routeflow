@@ -25,7 +25,7 @@ export function NewSaleBarMore({
   menuRef,
 }: {
   actions: BarAction[];
-  menuRef?: React.Ref<HTMLDivElement>;
+  menuRef?: (el: HTMLElement | null) => void;
 }) {
   const { readOnly } = useReadOnlyGate();
   const items: OrdersMoreMenuItem[] = actions.map((a) => ({
