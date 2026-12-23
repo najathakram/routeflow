@@ -4,7 +4,7 @@
 // (the tracker is told not to follow the page, as on the React pages).
 import {
   brandValue,
-  loadPalette,
+  loadSitePalette,
   paletteCss,
   type SiteBrand,
   type Palette,
@@ -61,14 +61,14 @@ function withBrandTokens(html: string, palette: Palette): string {
  * Fills the `{{brand:key}}` tokens (dotted keys for the nested ones, e.g. `{{brand:logo.onLight}}`)
  * from the brand. Throws on a key the brand does not have and on any `{{brand:` left behind (a
  * malformed token or one with the wrong case), so a page can never be served with a hole in it.
- * Then adds the palette's `<style id="brand-tokens">` to <head> (palette: loadPalette(), mockable;
+ * Then adds the palette's `<style id="brand-tokens">` to <head> (palette: loadSitePalette(), mockable;
  * pass `null` for the filled page alone, as the port script's round-trip test needs).
  * Pure: no file access. Values are HTML-escaped; JSON-LD needs a json mode (the home lane, S2).
  */
 export function renderSitePage(
   html: string,
   brand: SiteBrand,
-  palette: Palette | null = loadPalette(),
+  palette: Palette | null = loadSitePalette(),
 ): string {
   // The bridge line is shown only while the site's name differs from the top-level name.
   const bridged = brand.bridgeLine ? html : html.replace(BRIDGE_ELEMENT, "");

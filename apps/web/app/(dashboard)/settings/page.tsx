@@ -2701,12 +2701,13 @@ function InvoicingTab() {
   const [invoiceTerms, setInvoiceTerms] = React.useState("");
   const [savingDefaults, setSavingDefaults] = React.useState(false);
 
+  // On the two texts, not the whole answer: another card's save must not wipe what is being typed.
+  const savedNotes = savedSettings?.invoiceNotes;
+  const savedTerms = savedSettings?.invoiceTerms;
   React.useEffect(() => {
-    if (savedSettings) {
-      setInvoiceNotes(savedSettings.invoiceNotes ?? "");
-      setInvoiceTerms(savedSettings.invoiceTerms ?? "");
-    }
-  }, [savedSettings]);
+    setInvoiceNotes(savedNotes ?? "");
+    setInvoiceTerms(savedTerms ?? "");
+  }, [savedNotes, savedTerms]);
 
   // The ONE payment-terms select (B1188, UX guide B9): the draft shows the pick at once; it is dropped once the save settles, when
   // the refetched server value takes over (or the pick reverts on failure).

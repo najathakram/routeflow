@@ -84,3 +84,17 @@ describe("EditedTotals (W-2719)", () => {
     expect(mockGet).not.toHaveBeenCalledWith("/products/p1");
   });
 });
+
+it("lines already counted stay while a new product loads (W-2719)", async () => {
+  mockProducts = { p3: new Promise(() => {}) };
+  renderWithProviders(
+    <EditedTotals
+      place="orders"
+      lines={[...LINES, { productId: "p3", qty: 4 }]}
+      stored={LINES.map((l) => ({ productId: l.productId, product: l.product }))}
+    />,
+  );
+  await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/products/p3"));
+  await waitFor(() => expect(block()).toHaveTextContent("Acme Pod5 pcs"));
+  expect(screen.getByRole("status")).toHaveTextContent("Adding the new product…");
+});

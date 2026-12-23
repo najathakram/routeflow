@@ -34,8 +34,8 @@ describe("paperProductTotals (W-2719)", () => {
   it("never prints another business's product name: the product keeps its own", () => {
     const foreign = { tenantId: "t2" };
     const rows = paperProductTotals([
-      { ...flavor("a", "Grape", foreign), qty: 1 },
-      { ...flavor("a", "Grape", foreign), qty: 2 },
+      { ...flavor("a", "Grape", foreign), qty: 1, boxes: 0, pieces: 1 },
+      { ...flavor("a", "Grape", foreign), qty: 2, boxes: 0, pieces: 2 },
     ]);
     expect(rows.map((r) => r.name)).toEqual(["Grape"]);
     expect(JSON.stringify(rows)).not.toContain("Acme Pod");

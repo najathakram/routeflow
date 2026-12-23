@@ -105,6 +105,7 @@ describe("SA-1544 (as): the edit transaction's lock order and budget", () => {
     expect(methods).toEqual(
       [
         "projectEditedInvoiceTotals",
+        "projectEditedInvoiceTotals", // W-2635: the credit floor's read, on the edit's tx too
         "resyncOrderInvoicesForEdit",
         "revertLinkedInvoicesForOrderEdit",
         "voidInvoiceInTx", // W-1726 PR1b: the runner's void, in lockFirst

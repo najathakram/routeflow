@@ -31,6 +31,7 @@ import type {
   ShippedLineAnswerValue,
   InvoiceEditAction,
   InvoiceEditBlocked,
+  InvoiceEditFields,
   FulfillPath,
 } from "@routeflow/types";
 import { useState } from "react";
@@ -85,6 +86,13 @@ export function invalidateInvoiceMoney(qc: QueryClient, invoiceId?: string) {
   qc.invalidateQueries({ queryKey: ["collections"] }); // W-1490: Follow up balances
 }
 
+/** W-2740: a payment voided or bounced takes the credit it made with it; the invoice's "Give back" reads this list. */
+const staleAdvances = (qc: QueryClient) =>
+  qc.invalidateQueries({
+    queryKey: ["customers"],
+    predicate: (q) => q.queryKey.length === 3 && q.queryKey[2] === "advance-payments",
+  });
+
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 // The ONE union, derived from INVOICE_STATUS_VALUES in @routeflow/types (L-072): the API enum's client mirror,
@@ -138,6 +146,8 @@ export interface InvoiceItem extends Partial<OverrideStampView> {
   discount?: number;
   originalPrice?: number | null;
   priceType?: PriceType;
+  /** Why staff changed the price. Staff reads only. */
+  overrideReason?: string | null;
   taxRate?: number;
   subtotal?: number;
   /** Regulated category snapshot (set at invoice creation) — drives credit-note ledger reversal. */
@@ -218,7 +228,10 @@ export interface InvoicePayment {
   voidedAt?: string | null;
 }
 
-export interface Invoice {
+export interface Invoice extends Pick<
+  InvoiceEditFields,
+  "issueSaleOffered" | "orderRevisionNumber"
+> {
   id: string;
   invoiceNumber: string;
   /** W-1913 PR-B: read-only; the invoice's order sits on a delivery stop (its move asks for a reason, admins only). */
@@ -770,6 +783,27 @@ export function useVoidSale() {
   });
 }
 
+/**
+ * W-2627: issue a saved invoice-first draft (POST /invoices/:id/issue-sale). No Idempotency-Key: the server finalizes by
+ * the order's own sale key, so a repeat sells nothing twice. The page words every failure.
+ */
+export function useIssueSale() {
+  const qc = useQueryClient();
+  return useMutation<
+    Invoice,
+    Error,
+    { id: string; expectedUpdatedAt: string; expectedOrderRevisionNumber: number } & RestrictionAck
+  >({
+    meta: { localErrorToast: true },
+    mutationFn: ({ id, ...body }) =>
+      apiClient.post(`/invoices/${id}/issue-sale`, body).then((r) => r.data),
+    onSuccess: (_, v) => {
+      invalidateInvoiceMoney(qc, v.id);
+      qc.invalidateQueries({ queryKey: ["recurring-invoices"] }); // W-2609: a run's card message clears
+    },
+  });
+}
+
 export function useReopenInvoice() {
   const qc = useQueryClient();
   return useMutation<Invoice, Error, string>({
@@ -947,6 +981,7 @@ export function useUpdateInvoicePayment() {
     meta: { localErrorToast: () => true },
     onSuccess: (updated, { paymentId }) => {
       invalidateInvoiceMoney(qc, updated.id);
+      staleAdvances(qc);
       qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
@@ -977,6 +1012,7 @@ export function useDeleteInvoicePayment() {
     },
     onSuccess: (updated) => {
       invalidateInvoiceMoney(qc, updated.id);
+      staleAdvances(qc);
     },
   });
 }
@@ -1128,6 +1164,7 @@ export function useSetCheckStatus() {
     },
     onSuccess: (_, { invoiceId, paymentId }) => {
       invalidateInvoiceMoney(qc, invoiceId);
+      staleAdvances(qc);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });
       qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },

@@ -17,6 +17,8 @@ export interface SaleDtoInput {
   terms?: string;
   paymentTermsLabel?: string;
   send: boolean;
+  /** W-2627: save a draft invoice (no stock moves); absent on every other sale. */
+  asDraft?: boolean;
 }
 
 export type SaleBody = CreateSaleDto & {
@@ -68,5 +70,6 @@ export function buildSaleDto(i: SaleDtoInput): SaleBody {
     // Structured "Net 30"-style label: the API accepts it, the shared CreateSaleDto type does not list it.
     ...(i.paymentTermsLabel ? { paymentTermsLabel: i.paymentTermsLabel } : {}),
     send: i.send,
+    ...(i.asDraft ? { asDraft: true } : {}),
   };
 }

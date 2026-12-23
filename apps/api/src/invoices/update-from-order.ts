@@ -19,6 +19,7 @@ import { deliveredBasisByLine, deliveredQtyFromBasis } from "./delivered-basis-b
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { applyOrderDerivedTaxRate } from "./manual-invoice-context";
 import { editedItemsTotals } from "./invoice-edit-figures";
+import { creditByLineOf, creditRefusalOf } from "./invoice-edit-policy";
 import { stampFromOrder } from "./invoice-line-position";
 import { priorUnitsPerBoxMap } from "./pack-at-sale";
 import { isNsfLine } from "./nsf-line";
@@ -86,7 +87,8 @@ export class UpdateFromOrderService {
       if (built.refusal) throw notAllowed(built.refusal);
       if (built.plan.missing.length) throw choiceMissing(built.plan.missing);
       if (built.updatedAt !== new Date(body.expectedUpdatedAt).toISOString()) throw staleUpdate();
-      await built.write!();
+      const blocked = await built.write!();
+      if (blocked) throw notAllowed(blocked);
       const p = await built.preview();
       if (p.newInvoiceTotal !== roundMoney(num(body.expectedNewTotal))) throw staleUpdate();
       if (p.orderTotalAfter !== roundMoney(num(body.expectedOrderTotal))) throw staleUpdate();
@@ -117,7 +119,8 @@ export class UpdateFromOrderService {
     const dry = block.dryRun === true;
     if (!dry && built.refusal) throw notAllowed(built.refusal);
     if (!dry && built.plan.missing.length) throw choiceMissing(built.plan.missing);
-    if (built.write) await built.write();
+    // W-2635: the credit floor's answer is thrown by the caller AFTER the order's own judge, which says it more exactly
+    const blocked = built.write ? await built.write() : null;
     const p = await built.preview();
     if (dry) {
       const wouldRefuse = built.refusal
@@ -125,8 +128,9 @@ export class UpdateFromOrderService {
         : built.plan.missing.length
           ? API_ERROR_CODES.UPDATE_FROM_ORDER_CHOICE_MISSING
           : null;
-      return { preview: p, wouldRefuse };
+      return { preview: p, wouldRefuse, blocked };
     }
+    if (blocked) return { preview: p, wouldRefuse: null, blocked }; // nothing written: no figure to compare
     const b = block as UpdateFromOrderApply;
     if (
       built.updatedAt !== new Date(b.expectedUpdatedAt).toISOString() ||
@@ -134,7 +138,7 @@ export class UpdateFromOrderService {
       p.orderTotalAfter !== roundMoney(num(b.expectedOrderTotal))
     )
       throw staleUpdate(p);
-    return { preview: p, wouldRefuse: null };
+    return { preview: p, wouldRefuse: null, blocked };
   }
 
   /** The plan of the edited lines for a refused staff edit (read in the edit's tx, which the refusal rolls back). */
@@ -208,7 +212,7 @@ export class UpdateFromOrderService {
     const lines: any[] = order?.lineItems ?? [];
     // Sibling lines bound the quantity only (never a link written): the ONE pairing rule, unlinked lines included
     const { billed: elsewhere, ambiguous } = attributeSiblings(siblings, lines);
-    const refusal = await refusalOf(tx, invoice, siblings, ambiguous);
+    let refusal = await refusalOf(tx, invoice, siblings, ambiguous);
     const basis =
       order && DELIVERED_BASIS.has(order.status) ? await deliveredBasisByLine(tx, order.id) : null;
     const useDelivered = !!basis && basis.byLineId.size > 0; // order basis until delivery evidence exists (R5 d)
@@ -257,9 +261,10 @@ export class UpdateFromOrderService {
     );
     let wrote = false;
     const preview = async (): Promise<UpdateFromOrderPreview> => {
-      const inv = ready
-        ? await tx.invoice.findUnique({ where: { id }, select: { total: true } })
-        : null;
+      const inv =
+        ready && !refusal
+          ? await tx.invoice.findUnique({ where: { id }, select: { total: true } })
+          : null;
       const ord = ready
         ? await tx.order.findUnique({
             // discount-source: exempt (preview totals only; no mode read)
@@ -300,10 +305,12 @@ export class UpdateFromOrderService {
         outOfStep,
       };
     };
+    // W-2635: the totals only exist inside the write, so it may answer with a refusal before its first write
     const write = ready
       ? async () => {
-          await this.write(tx, deps, { invoice, order, siblings, plan, built, actor });
-          wrote = true;
+          refusal = await this.write(tx, deps, { invoice, order, siblings, plan, built, actor });
+          wrote = !refusal;
+          return refusal;
         }
       : undefined;
     return {
@@ -327,7 +334,7 @@ export class UpdateFromOrderService {
       built: Map<string, any>;
       actor: string | null;
     },
-  ) {
+  ): Promise<UpdateFromOrderRefusal | null> {
     const { invoice, order } = s;
     await deps.assertRewriteAllowed(tx, invoice); // before any write: a unit-aware line is refused (409 UNIT_AWARE_LINE)
     const del: string[] = [];
@@ -378,6 +385,16 @@ export class UpdateFromOrderService {
       { shippingFee: fee },
       exempt,
     );
+    // W-2635: beside a credit memo tied to no line the total may not go down (a tied memo is CITED already)
+    if (totals.total < roundMoney(num(invoice.total))) {
+      const credit = await creditByLineOf(
+        tx,
+        invoice.id,
+        invoice.items.map((it: any) => it.id),
+      );
+      if (creditRefusalOf(credit, { money: true, lowersTotal: true }, true))
+        return "CREDITED_TOTAL";
+    }
     await tx.invoiceItem.deleteMany({ where: { invoiceId: invoice.id, id: { in: del } } });
     await stampOrderItemLinks(tx, invoice.id, links);
     await relinkFromNonLiveLines(tx, invoice.id, order.id, relink); // invoice-line-relink.ts stays the one writer
@@ -414,6 +431,7 @@ export class UpdateFromOrderService {
     await setInvoicedQty(tx, order);
     await deps.backSync(order.id, tx, s.actor); // SR-4: under this tx's held Order row; no advisory inside
     await deps.settleCredits(tx, order.id);
+    return null;
   }
 }
 

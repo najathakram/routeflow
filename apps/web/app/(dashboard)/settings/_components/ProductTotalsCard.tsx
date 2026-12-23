@@ -60,7 +60,10 @@ export function ProductTotalsCard() {
   return (
     <Card id="product-totals" title="Total by product">
       <p className="text-xs text-navy/70">Adds up every flavor of a product under the lines.</p>
-      {PLACES.map(box)}
+      <fieldset>
+        <legend className="mt-3 text-sm font-medium text-navy">Show it on</legend>
+        {PLACES.map(box)}
+      </fieldset>
       <fieldset aria-describedby="product-totals-printed-note" className="mt-3">
         <legend className="text-sm font-medium text-navy">Printed</legend>
         <p id="product-totals-printed-note" className="text-xs text-navy/70">

@@ -1549,8 +1549,6 @@ export function EditableLineItems({
         </div>
       ))}
 
-      {orderId && <OrderEditTotals orderId={orderId} items={items} />}
-
       {/* ── Add Item / Scan row ── */}
       <div ref={addRef} className="relative">
         <EditScanBar
@@ -1706,6 +1704,8 @@ export function EditableLineItems({
           {!priceEditAllowed && <p className="mt-1 text-xs text-navy/60">{PRICE_RIGHTS_COPY}</p>}
         </div>
       )}
+
+      {orderId && <OrderEditTotals orderId={orderId} items={items} />}
 
       <InlineCreateProductModal
         isOpen={createProductOpen}

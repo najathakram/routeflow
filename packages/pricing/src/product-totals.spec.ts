@@ -1,3 +1,4 @@
+import { formatInvoiceLineCounts } from "./line-counts";
 import {
   DEFAULT_PRODUCT_TOTALS_PLACES,
   PRODUCT_TOTALS_PLACES,
@@ -60,5 +61,12 @@ describe("wrapBetween (W-2719)", () => {
     expect(wrapBetween("2 boxes · 12 display cases · 5 pcs")).toBe(
       "2\u00a0boxes · 12\u00a0display\u00a0cases · 5\u00a0pcs",
     );
+  });
+});
+
+describe("the invoice's Items row (W-2719, W-2776)", () => {
+  it("shows the lines only when one line is unclear", () => {
+    const packed = { qty: 2, unit: "each", product: { unit: "each", unitsPerBox: 10 } };
+    expect(formatInvoiceLineCounts([packed, { qty: 3, unit: "each" }])).toBe("2 lines");
   });
 });

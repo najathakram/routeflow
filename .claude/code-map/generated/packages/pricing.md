@@ -50,7 +50,7 @@
 - `packages/pricing/src/largest-remainder.ts`: `allocateCentsLargestRemainder(total, weights)`, `interface ComponentCreditInput`, `interface ComponentCredit`, `prorateComponentCredit(input)`
 - `packages/pricing/src/legacy-box-axis.ts`: `type SaleAxisState`, `interface SaleAxisResult`, `interface SaleAxisRow`, `interface SaleAxisLine`, `interface SaleAxisCorrection`, `B661_CUTOFF`, `classifySaleAxis(row, line, corrections, productPackNow?)`
 - `packages/pricing/src/legacy-line-pieces.ts`: `interface LegacyLine`, `type LegacyLinePiecesBasis`, `type LegacyLinePiecesResult`, `interface LegacyLinePiecesOptions`, `legacyLinePieces(line, sourceLine?, opts?)`
-- `packages/pricing/src/line-counts.ts`: `interface CountableLine`, `interface UnitCount`, `interface LineCounts`, `GENERIC_PIECE`, `singularOf(word)`, `summarizeLineCounts(lines)`, `formatLineWord(n)`, `formatUnitCounts(c)`, `formatLineCounts(c)`, `formatInvoiceLineCounts(items)`
+- `packages/pricing/src/line-counts.ts`: `interface CountableLine`, `interface UnitCount`, `interface LineCounts`, `GENERIC_PIECE`, `singularOf(word)`, `summarizeLineCounts(lines)`, `formatLineWord(n)`, `formatUnitCounts(c)`, `formatLineCounts(c)`, `formatInvoiceLineCounts(items)`, `interface LineFamily`, `interface FamilyRow`, `summarizeByFamily(lines, familyOf)`
 - `packages/pricing/src/line-discount.ts`: `interface LineDiscountInput`, `lineDiscountOf(input)`
 - `packages/pricing/src/line-margin.ts`: `interface LineMargin`, `lineMarginAtCost(input)`
 - `packages/pricing/src/line-order.ts`: `interface PrintedLineFacts`, `comparePrintedLines(a, b)`, `sortPrintedLines(items)`

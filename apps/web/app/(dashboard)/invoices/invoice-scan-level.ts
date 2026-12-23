@@ -44,9 +44,9 @@ export function bumpInvoiceLine<
 }
 
 /**
- * The qty (total pieces) a scan puts on an EDIT-invoice row, or undefined to leave the row's qty
- * alone (a picker tap, a shared code, upb <= 1). A distinct UNIT code is one loose piece; a
- * distinct BOX code (the shared explicit-BOX rule) is a whole case.
+ * The qty (total pieces) a scan puts on an EDIT-invoice row, or undefined to let the page treat it
+ * as a picker tap (a shared code, upb <= 1). A distinct UNIT code is one loose piece; a distinct
+ * BOX code (the shared explicit-BOX rule) is a whole case.
  */
 export function scanRowQty(code: string, product: any): number | undefined {
   const upb = Number(product?.unitsPerBox ?? 0);

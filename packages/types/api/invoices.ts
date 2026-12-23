@@ -87,8 +87,6 @@ export const INVOICE_EDIT_BLOCK_REASONS = [
   "PART_OF_ORDER",
   "ORDER_REOPENED_AFTER_PAYMENT",
   "NOT_ADMIN",
-  "PAYING_CASH",
-  "PAYING_ONLINE",
   "PENDING_PAYMENT",
   "PAID",
   "CREDIT",
@@ -108,6 +106,10 @@ export interface InvoiceEditBlocked {
   /** Set when the invoice comes from an order (ORDER_LINKED, PART_OF_ORDER, and NOT_ADMIN's "Edit order" button). */
   orderId?: string | null;
   orderNumber?: string | null;
+  /** W-2635, `CREDIT` only: the save would take the total below this much already credited. */
+  creditedTotal?: number;
+  /** W-2635, `CREDIT` only: the invoice is a draft, so there is no "give credit" step to name. */
+  draft?: boolean;
 }
 
 export interface InvoiceEditFields {
@@ -193,6 +195,8 @@ export interface InvoiceEditPreview {
   balanceAfter: number | null;
   /** How far the new total falls below what was paid (0 when it does not). */
   excess: number;
+  /** W-2600: what the save would keep as customer credit on a paid invoice with no order; absent when none. */
+  creditCreated?: number;
   /** W-1884: the sum of the live (non-void) credit memos already made from this invoice; `excess` is net of it. */
   creditedBefore: number;
   /**
@@ -202,7 +206,7 @@ export interface InvoiceEditPreview {
    */
   wouldRefuse: string | null;
   /** The numbers behind a credit-limit `wouldRefuse`, or the reason again; null when nothing would be refused. */
-  refusal: { reason?: string; limit?: number; exposure?: number } | null;
+  refusal: { reason?: string; limit?: number; exposure?: number; creditedTotal?: number } | null;
   /** Whether the save would re-sync commission (the total moves) and the regulated ledger (a regulated line moves). */
   resyncs: { commission: boolean; ledger: boolean };
   /** Per line whose quantity changes; never applied by the edit (`stockOwner` applies stock, if anyone does). */
@@ -288,6 +292,8 @@ export interface SaleEditAnswerPreview {
   by?: string;
   productName?: string;
   creditNoteId?: string | null;
+  creditedTotal?: number;
+  uncited?: boolean;
   retryable: boolean;
   statusAfter: string | null;
   totalAfter: number | null;

@@ -336,16 +336,16 @@ type NonFeeEntry = readonly [page: string, sentence: string];
 /** Every [page, sentence] on the site that names the add-on or a plan and states no fee. Reviewed one by one;
  *  an entry is added only after a reader confirms the sentence states no fee. No patterns, no wildcards. */
 const NON_FEE_SENTENCES: ReadonlyArray<NonFeeEntry> = [
-  ["does-and-doesnt.html", "Sell regulated items Goods like tobacco, with extra legal rules."],
+  ["does-and-doesnt.html", "Sell regulated items Goods like tobacco, with extra legal rules"],
   ["does-and-doesnt.html", "Regulated items."],
-  ["getting-started.html", "The trial is on the Starter plan, and it's free."],
+  ["getting-started.html", "The trial is on the Starter plan, and it's free"],
   ["home.html", "Starter"],
   ["home.html", "Growth"],
   ["home.html", "Scale"],
   ["home.html", "Enterprise"],
   ["home.html", "Need more than Scale?"],
   ["home.html", "about Enterprise."],
-  ["home.html", "Every trial starts on Starter."],
+  ["home.html", "Every trial starts on Starter"],
   ["home.html", "Starter is $99 a month, Growth is $249, and Scale is $499."],
   ["home.html", "Every trial starts on Starter and runs for 14 days."],
   ["home.html", "for Starter, Growth, and Scale before you start."],
@@ -362,7 +362,7 @@ const NON_FEE_SENTENCES: ReadonlyArray<NonFeeEntry> = [
   ["pricing.html", "Starter is $99 a month, Growth is $249, and Scale is $499."],
   ["pricing.html", "Every trial starts on Starter and runs for 14 days."],
   ["pricing.html", "Starter, Growth, Scale, and Enterprise."],
-  ["product.html", "Sell regulated items Goods like tobacco, with extra legal rules."],
+  ["product.html", "Sell regulated items Goods like tobacco, with extra legal rules"],
   ["product.html", "Drivers can't complete a stop with regulated items."],
   ["product.html", "Sell regulated items"],
   ["product.html", "100 Starter"],
@@ -731,8 +731,9 @@ describe(`the public prices match the plan catalog on sale (v${ON_SALE_VERSION})
         }
       }
     }
-    // exact, as on master: the pricing page keeps its plan cards and table (R-210 M2)
-    expect(seen).toBe(36);
+    // exact: the pricing page keeps its plan cards and table (R-210 M2), and the "more than N customers"
+    // lines on home and pricing read prices.js too (R-4080 A1: six more)
+    expect(seen).toBe(42);
     expect(bad).toEqual([]);
   });
 

@@ -243,6 +243,15 @@ describe("InvoicesService — DRAFT order invoicing is gated (F2)", () => {
       expect(sendSpy).toHaveBeenCalledTimes(1);
     });
 
+    it("W-2627: keepDraft (a saved invoice-first draft) is not sent, and keeps its deposit", async () => {
+      setup("DRAFT", false, true);
+      const out = (await service.createInvoiceFromOrder("ord-1", undefined, {
+        keepDraft: true,
+      } as any)) as any[];
+      expect(sendSpy).not.toHaveBeenCalled();
+      expect(out[0]).toMatchObject({ id: "inv-1", depositPercent: 50 });
+    });
+
     it("control: a non-DRAFT order with the banned product is flagged, never refused", async () => {
       setup("PENDING", true);
       const out = (await service.createInvoiceFromOrder("ord-1")) as any[];

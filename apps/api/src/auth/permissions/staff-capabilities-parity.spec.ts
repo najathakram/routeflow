@@ -17,7 +17,10 @@ describe("staff-capabilities: the API literal is pinned to packages/types", () =
 
   it("the table names the POS-mode rows in both copies", () => {
     for (const copy of [api, shared]) {
-      expect(copy.STAFF_CAPABILITY_RULES.USE_POS_MODE.group).toBe("ORDERS");
+      expect(copy.STAFF_CAPABILITY_RULES.USE_POS_MODE.group).toBe("COUNTER");
+      expect(copy.STAFF_CAPABILITY_RULES.VOID_SALE.group).toBe("COUNTER");
+      expect(copy.STAFF_CAPABILITY_RULES.OVERRIDE_SELLING_RESTRICTION.group).toBe("ORDERS");
+      expect(copy.STAFF_CAPABILITY_RULES.SET_ORDER_DATE.group).toBe("ORDERS");
       expect(copy.STAFF_CAPABILITY_RULES.EDIT_AFTER_FINAL.group).toBe("FINANCE");
       expect(copy.STAFF_CAPABILITY_RULES.OVERRIDE_SELLING_RESTRICTION.roles).toEqual([
         "OPERATOR",

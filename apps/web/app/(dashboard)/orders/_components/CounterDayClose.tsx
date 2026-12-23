@@ -32,6 +32,7 @@ import {
 } from "@/lib/api/counter-day-close";
 import { useOptionalAuth } from "@/lib/auth-context";
 import { useTenant } from "@/components/tenant-provider";
+import { sanitizeDecimalText } from "@/components/MoneyInput";
 import {
   clampDayCloseCount,
   clearDayCloseDraft,
@@ -268,6 +269,8 @@ function DayCloseFormBody({
   const [error, setError] = React.useState<{ text: string; elsewhere: boolean } | null>(null);
   const [viewing, setViewing] = React.useState(false);
 
+  // A count's text while it ends in a dot, so the next digit cannot join the number.
+  const [dotted, setDotted] = React.useState({ key: "", text: "" });
   const rows = DAY_CLOSE_DENOMINATIONS.map((d) => ({ ...d, count: counts[ROW_KEY(d)] ?? 0 }));
   const openingFloat = parseFloatInput(floatText);
   const counted = sumDenominations(rows);
@@ -443,16 +446,22 @@ function DayCloseFormBody({
               <input
                 type="text"
                 inputMode="numeric"
-                pattern="[0-9]*"
+                pattern="[0-9]*\.?"
                 autoComplete="off"
                 aria-label={`${label} count`}
                 className="h-11 w-16 rounded border border-surface-border bg-white px-2 text-center text-sm tabular-nums"
-                value={String(r.count)}
+                value={
+                  dotted.key === key && parseFloat(dotted.text) === r.count
+                    ? dotted.text
+                    : String(r.count)
+                }
                 onFocus={(e) => e.currentTarget.select()}
                 onChange={(e) => {
-                  const digits = e.target.value.replace(/\D/g, "");
-                  setCount(key, digits === "" ? 0 : Number(digits));
+                  const text = sanitizeDecimalText(e.target.value, 0);
+                  setDotted(text.endsWith(".") ? { key, text } : { key: "", text: "" });
+                  setCount(key, Number(text));
                 }}
+                onBlur={() => setDotted({ key: "", text: "" })}
               />
               <button
                 type="button"

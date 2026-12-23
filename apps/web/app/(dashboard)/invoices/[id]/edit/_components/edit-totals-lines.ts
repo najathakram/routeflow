@@ -1,5 +1,6 @@
 import { normalizeBoxesPieces } from "@routeflow/pricing";
-import type { StoredLine } from "@/components/ProductTotals";
+import type { EditedLine, StoredLine } from "@/components/ProductTotals";
+import { isCharge } from "../../../new/_components/use-sale-submit";
 
 /** The Edit invoice form's row, as far as the count reads it. */
 interface FormLine {
@@ -8,6 +9,7 @@ interface FormLine {
   description: string;
   unitPrice: number;
   systemKind?: string | null;
+  charge?: boolean;
   qty: number;
   unitsPerBox?: number;
   unitLabel?: string;
@@ -16,12 +18,22 @@ interface FormLine {
   storedPieces?: number;
 }
 
-/** W-2719: the Edit invoice form as counted lines. The seeded blank row is not a line. */
+/**
+ * W-2719: the Edit invoice form as counted lines. The seeded blank row and a new charge are not goods.
+ * A line nobody touched is its stored row: the form drops loose pieces, packs and missing counts.
+ */
 export function editTotalsLines(items: FormLine[], stored: ReadonlyArray<StoredLine>) {
   return items
-    .filter((it) => it.productId || it.description.trim() || Number(it.unitPrice) > 0)
+    .filter(
+      (it) =>
+        !isCharge({ charge: it.charge, productId: it.productId ?? undefined }) &&
+        (it.productId || it.description.trim() || Number(it.unitPrice) > 0),
+    )
     .map((it) => {
       const row = stored.find((s) => s.id === it.id && s.productId === it.productId);
+      // same line, product and quantity (a unit line's form qty is its count of units)
+      if (row && it.qty === Number(it.unitLabel ? (row.boxes ?? row.qty) : row.qty))
+        return row as EditedLine;
       const figures = {
         id: it.id,
         productId: it.productId,
@@ -42,7 +54,8 @@ export function editTotalsLines(items: FormLine[], stored: ReadonlyArray<StoredL
       return {
         ...figures,
         unitLabel: row?.unitLabel,
-        unitsPerBox: it.unitsPerBox,
+        // a changed line that lost its split still knows the pack it was sold in
+        unitsPerBox: it.unitsPerBox ?? (row?.unitsPerBox as number | null | undefined),
         boxes: split.boxes,
         pieces: split.pieces,
       };

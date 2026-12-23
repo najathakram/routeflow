@@ -310,3 +310,12 @@ describe("hasPackSnapshot (the one guard layerLevelLine, correctLayerLevelLines 
     expect(hasPackSnapshot({ unitLabel: "Case", packBase: { unit: "Box" } })).toBe(true);
   });
 });
+
+// W-2719: New invoice counts a piece-named unit only when it knows the unit holds one.
+describe("chooseUnit keeps the unit's size", () => {
+  it.each([1, 12])("a level of %d", (factorToBase) => {
+    const each: UnitOption = { ...CASE, value: "Each", label: "Each", factorToBase };
+    const [picked] = chooseUnit([line()], "k1", each, false, tier1);
+    expect(picked.unitFactor).toBe(factorToBase);
+  });
+});

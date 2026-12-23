@@ -326,16 +326,27 @@ describe("useVoidSaleMenu: the item agrees with the route (W-2292)", () => {
 
   it("W1 the Void sale item is hidden from an operator who may not void a till sale", () => {
     mockRole = "OPERATOR";
-    mockDenied = ["ORDERS"];
+    mockDenied = ["COUNTER"];
     renderWithProviders(<MenuProbe inv={till} />);
     expect(screen.getByTestId("items")).toHaveTextContent("");
+  });
+
+  it("V3 the Void sale item hides for an operator denied COUNTER and shows for one denied only ORDERS (W-2229)", () => {
+    mockRole = "OPERATOR";
+    mockDenied = ["COUNTER"];
+    const { unmount } = renderWithProviders(<MenuProbe inv={till} />);
+    expect(screen.getByTestId("items")).toHaveTextContent("");
+    unmount();
+    mockDenied = ["ORDERS"];
+    renderWithProviders(<MenuProbe inv={till} />);
+    expect(screen.getByTestId("items")).toHaveTextContent("Void sale");
   });
 
   it("W2 the item stays for a tenant admin and for an ordinary invoice", () => {
     renderWithProviders(<MenuProbe inv={till} />);
     expect(screen.getByTestId("items")).toHaveTextContent("Void sale");
     mockRole = "OPERATOR";
-    mockDenied = ["ORDERS"];
+    mockDenied = ["COUNTER"];
     renderWithProviders(<MenuProbe inv={{ order: { status: "DELIVERED", counterSale: false } }} />);
     expect(screen.getAllByTestId("items")[1]).toHaveTextContent("Void sale");
   });

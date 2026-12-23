@@ -2143,8 +2143,6 @@ export function CounterSaleScreen() {
             ))}
           </CartMovableList>
 
-          <PlaceTotals place="counter" lines={lines} />
-
           <div
             role="status"
             aria-live="polite"
@@ -2174,6 +2172,8 @@ export function CounterSaleScreen() {
               </>
             ) : null}
           </div>
+
+          <PlaceTotals place="counter" lines={lines} />
 
           <CounterReturnsMount
             customerId={namedCustomer ? customer.id : null}

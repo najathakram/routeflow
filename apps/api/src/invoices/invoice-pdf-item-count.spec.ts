@@ -174,3 +174,13 @@ describe("the invoice PDF's item count (W-1185)", () => {
     expect(wrapper.props?.wrap).toBe(false);
   });
 });
+
+describe("an unclear line (W-2776)", () => {
+  it("prints the lines only, as the web page does: a bare line of a boxed product", () => {
+    const items = [
+      line("a", { qty: 2, product: { name: "Sample Cola", unit: "each", unitsPerBox: 10 } }),
+      line("b", { qty: 3, product: { name: "Sample Gum", unit: "each" } }),
+    ];
+    expect(itemsRow(render(items))).toEqual(["Items", "2 lines"]);
+  });
+});

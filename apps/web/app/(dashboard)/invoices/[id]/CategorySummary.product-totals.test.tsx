@@ -1,5 +1,18 @@
-import { render, screen, within } from "@testing-library/react";
+import { renderWithProviders as render, screen, waitFor, within } from "@/test-utils/render";
 import { CategorySummary } from "./CategorySummary";
+
+let mockRole = "OPERATOR";
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useOptionalAuth: () => ({ user: { role: mockRole } }),
+}));
+let mockPlaces: string[] | undefined;
+const mockGet = jest.fn(async () => ({ data: { productTotalsPlaces: mockPlaces } }));
+jest.mock("@/lib/api-client", () => ({ apiClient: { get: () => mockGet() } }));
+beforeEach(() => {
+  mockPlaces = undefined;
+  mockGet.mockClear();
+});
 
 /** W-2719: the staff invoice page's "Total by product" rows, under the lines and never printed. */
 const line = (id: string, variant: string | null, qty: number) => ({
@@ -20,18 +33,31 @@ const line = (id: string, variant: string | null, qty: number) => ({
 });
 
 describe("Total by product on a sent invoice", () => {
-  it("shows one row for two flavors, with the sum, and stays off paper", () => {
+  it("shows one row for two flavors, with the sum, and stays off paper", async () => {
     render(<CategorySummary invoice={{ items: [line("a", "Mango", 12), line("b", "Mint", 8)] }} />);
-    const block = screen.getByRole("region", { name: "Total by product" });
+    const block = await screen.findByRole("region", { name: "Total by product" });
     expect(within(block).getAllByRole("listitem")).toHaveLength(1);
     expect(block).toHaveTextContent("Acme Pod20 pcs");
     expect(block.className).toContain("print:hidden");
   });
 
-  it("shows nothing when the business has the invoices place off", () => {
+  it("shows nothing when the business has the invoices place off", async () => {
+    mockPlaces = ["orders"];
     const items = [line("a", "Mango", 12), line("b", "Mint", 8)];
-    const { container } = render(<CategorySummary invoice={{ showProductTotals: false, items }} />);
+    const { container } = render(<CategorySummary invoice={{ items }} />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalled());
+    await new Promise((r) => setTimeout(r, 0));
     expect(container.textContent).toBe("");
+  });
+
+  it("a signed-in customer sees no block and asks for no settings", async () => {
+    mockRole = "CUSTOMER";
+    const items = [line("a", "Mango", 12), line("b", "Mint", 8)];
+    const { container } = render(<CategorySummary invoice={{ items }} />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(container.textContent).toBe("");
+    expect(mockGet).not.toHaveBeenCalled();
+    mockRole = "OPERATOR";
   });
 
   it("shows nothing for an invoice of single products", () => {

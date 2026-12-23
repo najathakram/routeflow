@@ -100,12 +100,3 @@ describe("InvoicesService.findOne family name (W-2719)", () => {
     expect(byId.b.description).toBe("Acme Pod - Mango");
   });
 });
-
-describe("InvoicesService.findOne product totals place (W-2719)", () => {
-  const invoice = { id: "inv-1", status: "SENT", total: 1, dueDate: null, items: [], payments: [] };
-
-  it("tells the page to show the block while the business never chose", async () => {
-    const out = await serviceReturning(invoice, []).findOne("inv-1");
-    expect((out as unknown as { showProductTotals: boolean }).showProductTotals).toBe(true);
-  });
-});

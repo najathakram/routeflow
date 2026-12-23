@@ -5,8 +5,14 @@ import { OrderEditTotals } from "./OrderEditTotals";
 
 // W-2719: "Total by product" on the order page, viewing and editing.
 
+const mockGet = jest.fn((_url: string) => Promise.resolve({ data: {} }));
 jest.mock("@/lib/api-client", () => ({
-  apiClient: { get: () => Promise.resolve({ data: {} }) },
+  apiClient: { get: (url: string) => mockGet(url) },
+}));
+let mockRole = "OPERATOR";
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useOptionalAuth: () => ({ user: { role: mockRole } }),
 }));
 jest.mock("./OrderLineItemsTable", () => ({ OrderLineItemsTable: () => <p>table</p> }));
 jest.mock("./OrderLineItemCards", () => ({ OrderLineItemCards: () => <p>cards</p> }));
@@ -41,6 +47,16 @@ describe.each([false, true])("order page lines (cards: %s)", (cards) => {
     renderWithProviders(<View lineItems={rows} orderStatus="CONFIRMED" total={0} />);
     await waitFor(() => expect(block()).toHaveTextContent("Acme Pod5 pcs"));
     expect(screen.getAllByRole("region", { name: "Total by product" })).toHaveLength(1);
+  });
+
+  it("a signed-in customer sees no block and asks for no settings", async () => {
+    mockRole = "CUSTOMER";
+    mockGet.mockClear();
+    renderWithProviders(<View lineItems={rows} orderStatus="CONFIRMED" total={0} />);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(block()).toBeNull();
+    expect(mockGet).not.toHaveBeenCalledWith("/settings");
+    mockRole = "OPERATOR";
   });
 
   it("a cancelled order counts every line, like its Total quantity", async () => {

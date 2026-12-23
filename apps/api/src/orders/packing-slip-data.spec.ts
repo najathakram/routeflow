@@ -421,8 +421,23 @@ describe("W-2719 Total by product on a slip", () => {
   const invoiceTwo = () =>
     invoice({
       items: [
-        invItem({ id: "1", productId: "a", product: flavor("a", "Grape"), qty: 12 }),
-        invItem({ id: "2", productId: "b", product: flavor("b", "Lime"), qty: 8 }),
+        // split as stored: a bare line of a boxed product has no sure total (W-2776)
+        invItem({
+          id: "1",
+          productId: "a",
+          product: flavor("a", "Grape"),
+          qty: 12,
+          boxes: 0,
+          pieces: 12,
+        }),
+        invItem({
+          id: "2",
+          productId: "b",
+          product: flavor("b", "Lime"),
+          qty: 8,
+          boxes: 0,
+          pieces: 8,
+        }),
         invItem({ id: "3", description: "Fee", systemKind: "NSF_FEE" }),
       ],
     });

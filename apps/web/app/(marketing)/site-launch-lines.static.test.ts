@@ -52,7 +52,7 @@ describe("T9: the pricing line", () => {
   it("the pricing page says it once, as the heading", () => {
     const html = page("pricing");
     expect(html).toContain("Plans from $<span");
-    expect(html).toMatch(/<h1[^>]*>Plans from \$<span[^>]*>99<\/span> a month\.<\/h1>/);
+    expect(html).toMatch(/<h1[^>]*>Plans from \$<span[^>]*>99<\/span> a month<\/h1>/);
     expect(PRICE_LINE).toContain("$99");
   });
 

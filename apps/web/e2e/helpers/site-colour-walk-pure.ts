@@ -99,6 +99,8 @@ export type ButtonRow = {
   el: string;
   bg: string;
   fg: string;
+  /** The colour pairs its own frame's tokens allow, as "text on ground". */
+  want: string[];
   part: Part;
   headerState: HeaderState;
   plant: string | null;
@@ -106,6 +108,8 @@ export type ButtonRow = {
 export type LinkRow = {
   el: string;
   color: string;
+  /** The link colour its own frame's tokens give on this ground; null when the ground could not be read. */
+  want: string | null;
   dark: boolean | null;
   part: Part;
   headerState: HeaderState;

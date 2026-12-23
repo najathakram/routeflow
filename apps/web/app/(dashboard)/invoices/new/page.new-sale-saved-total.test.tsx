@@ -70,9 +70,13 @@ jest.mock("@/lib/api/margin", () => ({
 }));
 jest.mock("@/lib/api/tracked-categories", () => ({ useTrackedCategories: () => ({ data: [] }) }));
 let capturedOnScan: ((code: string) => void) | undefined;
+// Every line has its own scanner and `capturedOnScan` is whichever rendered last. Keyed by the line's input, so in
+// mount order: the last entry is the newest line's.
+const lineScanners = new Map<unknown, (code: string) => void>();
 jest.mock("@/components/BarcodeScannerButton", () => ({
-  BarcodeScannerButton: (props: { onScan: (code: string) => void }) => {
+  BarcodeScannerButton: (props: { onScan: (code: string) => void; inputRef?: unknown }) => {
     capturedOnScan = props.onScan;
+    lineScanners.set(props.inputRef, props.onScan);
     return null;
   },
 }));
@@ -157,6 +161,7 @@ function expectFooterIsSaved(body: CreateSaleDto, isTaxExempt: boolean) {
 beforeEach(() => {
   jest.clearAllMocks();
   capturedOnScan = undefined;
+  lineScanners.clear();
   mockCustomer = { id: "cust-1", businessName: "Acme Co" };
 });
 
@@ -209,7 +214,7 @@ describe("W-1755: New sale, the total on screen is the total the server saves", 
   it("a line added AFTER choosing New sale is taxed on screen like the server, with no Tax box to untick", async () => {
     const user = await openForm(/^new invoice/i);
     await user.click(screen.getAllByRole("button", { name: /add line item/i })[0]);
-    capturedOnScan!("036000291452");
+    Array.from(lineScanners.values()).pop()!("036000291452");
     await screen.findByDisplayValue("Gadget");
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
     const body = await submitSale(user);
