@@ -1,7 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { MovementType, Prisma } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { SALE_OUT_AGAIN_NOTE } from "./sale-movement";
+import { NOT_DELIVERED_DAMAGED_NOTE, SALE_OUT_AGAIN_NOTE } from "./sale-movement";
 import { BILL_REVERTED_NOTE, BILL_VOID_SHORTFALL_NOTE, PO_REVERSAL_NOTE } from "./bill-revert";
 
 /**
@@ -34,8 +34,14 @@ function usedSinceWhere(productId: string, r: LiveReceipt): Prisma.StockMovement
   return {
     productId,
     quantity: { lt: 0 },
-    // W-2853: goods a stop's close put back and its Undo took out again were on hand before; they use up no receipt
-    AND: { OR: [{ notes: null }, { notes: { not: SALE_OUT_AGAIN_NOTE } }] },
+    // W-2853: goods a stop's close put back, then taken out again by its Undo or as damaged, were on hand before; they use
+    // up no receipt
+    AND: {
+      OR: [
+        { notes: null },
+        { notes: { notIn: [SALE_OUT_AGAIN_NOTE, NOT_DELIVERED_DAMAGED_NOTE] } },
+      ],
+    },
     // after the receipt on EITHER clock: a backdated sale still ran after the goods arrived
     OR: [{ effectiveAt: { gt: r.effectiveAt } }, { createdAt: { gt: r.createdAt } }],
     NOT: {

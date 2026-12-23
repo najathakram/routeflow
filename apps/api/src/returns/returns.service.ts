@@ -105,8 +105,11 @@ import { IdempotencyService } from "../common/idempotency.service";
 import { NumberingService } from "../import/numbering.service";
 import {
   ALREADY_BACK_MESSAGE,
+  DAMAGED_MESSAGE,
   alreadyBackByItem,
   alreadyBackSummary,
+  asidePieces,
+  writeOffDamaged,
   type AlreadyBack,
 } from "./released-goods";
 import {
@@ -601,7 +604,7 @@ export class ReturnsService {
           )
         : new Map<string, number>();
       // W-2853: the part of each item a stop's close already put back is taken off first; it adds no stock and no credit.
-      const aside = alreadyBackByItem({
+      const { aside, takes } = alreadyBackByItem({
         role: userRole,
         lines: order.lineItems as any[],
         items: dto.items,
@@ -611,9 +614,25 @@ export class ReturnsService {
         prior: alreadyReturned,
         priorByLine,
       });
+      // Sent back as damaged by the driver or the office: that part comes out of stock again. A buyer never held those pieces.
+      const damaged = takes.filter(({ index }) => {
+        const { reason, restock } = dto.items[index];
+        return (
+          userRole !== "CUSTOMER" &&
+          restock !== true &&
+          NO_RESTOCK_REASONS.has(reason ?? dto.reason)
+        );
+      });
+      await writeOffDamaged(tx, {
+        tenantId: tenantId as string,
+        customerId: order.customerId,
+        orderIds: [dto.orderId],
+        pieces: await asidePieces(tx, damaged),
+        performedById: userId,
+      });
       const back = {
         alreadyBackInStock: alreadyBackSummary(dto.items, aside),
-        message: ALREADY_BACK_MESSAGE,
+        message: damaged.length > 0 ? DAMAGED_MESSAGE : ALREADY_BACK_MESSAGE,
       };
       const lineItems = resolved.map((r) => {
         const off = aside.get(r.index);

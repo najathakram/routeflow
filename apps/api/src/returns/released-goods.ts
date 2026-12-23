@@ -6,9 +6,17 @@
  * Which pieces come first is read from who sends it. The driver's screen (POST /returns as a DRIVER) lists only what its own
  * stop left undelivered, so its count is those pieces first. Everyone else counts what the customer gave back, so for them
  * the already-back pieces are the last ones: only what the delivered goods can't cover.
+ *
+ * Goods sent back as damaged can't be sold, so the already-back part of them comes out of stock again (`writeOffDamaged`).
  */
+import { AdjustmentReason, MovementType } from "@prisma/client";
 import { toPieces } from "@routeflow/pricing";
+import { lockProductsForStock } from "../common/product-locks";
+import { NOT_DELIVERED_DAMAGED_NOTE } from "../inventory/sale-movement";
+import { writeStockAdjusted } from "../inventory/stock-audit";
+import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
 import { loadLiveUnitsPerBoxByProduct } from "../orders/live-pack-map";
+import { orderStockReference } from "../orders/order-stock";
 import type { ResolvedLineItem } from "./return-line-items";
 import {
   PACK_LINE_SELECT,
@@ -27,8 +35,17 @@ const r3 = (n: number) => Math.round(n * 1000) / 1000;
 
 /** What the person reads when some of what they sent back was already in stock. */
 export const ALREADY_BACK_MESSAGE = "Already back in stock.";
+/** The same, when they sent it back as damaged. */
+export const DAMAGED_MESSAGE = "Marked as damaged and taken out of stock.";
 export interface AlreadyBack {
   productId: string;
+  qty: number;
+}
+
+/** The pieces one item set aside on one order line, in the line's own unit. */
+export interface AsideTake {
+  index: number;
+  line: OrderLineForPieces;
   qty: number;
 }
 
@@ -45,8 +62,9 @@ export function alreadyBackByItem(args: {
   shelf: ReadonlyMap<string, ShelfGap>;
   prior: Readonly<Record<string, PriorReturned | undefined>>;
   priorByLine: ReadonlyMap<string, number>;
-}): Map<number, number> {
+}): { aside: Map<number, number>; takes: AsideTake[] } {
   const out = new Map<number, number>();
+  const takes: AsideTake[] = [];
   const back = args.lines.filter((l) => l.status !== "CANCELLED" && Number(l.releasedQty ?? 0) > 0);
   const leftBack = new Map(back.map((l) => [l.id as string, Number(l.releasedQty)]));
   const leftOfProduct = new Map<string, number>();
@@ -85,10 +103,11 @@ export function alreadyBackByItem(args: {
       if (!(take > EPS)) continue;
       leftBack.set(l.id as string, r3((leftBack.get(l.id as string) ?? 0) - take));
       aside += take;
+      takes.push({ index, line: l, qty: take });
     }
     if (aside > EPS) out.set(index, r3(aside));
   });
-  return out;
+  return { aside: out, takes };
 }
 
 /** The items' already-back counts, one entry per product, for the answer. */
@@ -132,4 +151,85 @@ export async function releasedPiecesByProduct(
     out.set(l.productId, r3((out.get(l.productId) ?? 0) + pieces));
   }
   return out;
+}
+
+/** Set-aside counts in PIECES per product, each through its own line's pack. */
+export async function asidePieces(
+  db: any,
+  takes: readonly AsideTake[],
+): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  if (takes.length === 0) return out;
+  const idOf = (t: AsideTake) => t.line.productId as string;
+  const packs = await loadLiveUnitsPerBoxByProduct(db, [...new Set(takes.map(idOf))]);
+  for (const t of takes)
+    out.set(idOf(t), r3((out.get(idOf(t)) ?? 0) + toPieces(t.line, t.qty, packs.get(idOf(t)))));
+  return out;
+}
+
+/**
+ * Takes goods that are back in stock and were sent back as damaged out again: one ordinary DAMAGED adjustment per order and
+ * product, on the order's own reference, with the audit row every adjustment writes. Never more than the pieces released on
+ * that order and product minus what was already written off this way, so a repeat writes nothing. An Undo leaves it: broken
+ * goods stay broken. Low stock never refuses it.
+ *
+ * Runs under the caller's customer lock and Order row locks. `lockProductIds` are the products the caller's restock moves
+ * next, so every product row is taken in one ordered go.
+ */
+export async function writeOffDamaged(
+  tx: any,
+  args: {
+    tenantId: string;
+    customerId: string;
+    orderIds: readonly string[];
+    pieces: ReadonlyMap<string, number>;
+    lockProductIds?: readonly string[];
+    performedById: string | null;
+  },
+): Promise<void> {
+  const left = new Map(args.pieces);
+  const productIds = [...left.keys()];
+  if (productIds.length === 0) return;
+  await lockProductsForStock(tx, args.tenantId, [...productIds, ...(args.lockProductIds ?? [])]);
+  const rows: StockMovementRow[] = [];
+  for (const orderId of new Set(args.orderIds)) {
+    const released = await releasedPiecesByProduct(tx, args.customerId, [orderId], productIds);
+    if (released.size === 0) continue;
+    const reference = orderStockReference(orderId);
+    const before: any[] = await tx.stockMovement.findMany({
+      where: {
+        reference,
+        type: MovementType.ADJUSTMENT,
+        notes: NOT_DELIVERED_DAMAGED_NOTE,
+        productId: { in: productIds },
+      },
+      select: { productId: true, quantity: true },
+    });
+    for (const [productId, pieces] of released) {
+      const gone = before
+        .filter((m) => m.productId === productId)
+        .reduce((n, m) => n - Number(m.quantity), 0);
+      const take = r3(Math.min(left.get(productId) ?? 0, pieces - gone));
+      if (!(take > EPS)) continue;
+      left.set(productId, r3(left.get(productId)! - take));
+      rows.push({
+        productId,
+        type: MovementType.ADJUSTMENT,
+        quantity: -take,
+        average: "keep",
+        reference,
+        notes: NOT_DELIVERED_DAMAGED_NOTE,
+        reason: AdjustmentReason.DAMAGED,
+        performedById: args.performedById,
+      });
+    }
+  }
+  if (rows.length === 0) return;
+  const applied = await applyStockMovements(tx, args.tenantId, rows);
+  await writeStockAdjusted(tx, {
+    tenantId: args.tenantId,
+    planned: rows,
+    applied,
+    performedById: args.performedById,
+  });
 }

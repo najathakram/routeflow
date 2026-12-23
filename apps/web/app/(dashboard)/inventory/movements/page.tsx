@@ -28,6 +28,7 @@ const MOVEMENT_NOTE_LABELS: Record<string, string> = {
   DEMOTE: "Returned to draft",
   NOT_DELIVERED: "Not delivered, back in stock",
   OUT_AGAIN: "Out again for delivery",
+  NOT_DELIVERED_DAMAGED: "Not delivered, damaged",
   RETURN_CANCELLED: "Return cancelled",
 };
 const movementNoteLabel = (notes: string | null | undefined) =>

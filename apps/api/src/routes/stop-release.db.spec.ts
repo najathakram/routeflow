@@ -664,8 +664,11 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     const w = await world([{ qty: 10 }]);
     await close(w, [6]);
     expect((await read(w)).stock).toBe(194);
+    const now = new Date(); // a receipt posted between the close and the return: broken goods use none of it up
+    const receipt = { productId: w.productIds[0], effectiveAt: now, createdAt: now };
     const ret: any = await driverReturn(w, 4, "DRIVER", "DAMAGED");
     expect((await read(w)).stock).toBe(190);
+    expect(await productsUsedSinceReceipt(prisma as never, [receipt])).toEqual([]);
     expect(ret).toMatchObject({ id: null, message: DAMAGED_MESSAGE });
     expect((await writeOffs(w)).map((m) => ({ ...m, quantity: Number(m.quantity) }))).toEqual([
       { quantity: -4, reason: "DAMAGED", reference: `ORDER:${w.orderId}` },
@@ -739,6 +742,16 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
       ),
     );
     expect((await read(w)).stock).toBe(194);
+  });
+
+  it("22: damaged, but the person ticks it back into stock: every piece stays sellable (200)", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    await issue(w);
+    const items = [{ productId: w.productIds[0], boxes: 0, pieces: 10, restock: true }];
+    await recordReturn(w, 10, w.staff, { reason: "DAMAGED", items });
+    expect(await writeOffs(w)).toEqual([]);
+    expect((await read(w)).stock).toBe(200);
   });
 
   it("9: the customer hands back 2 of the 6: 196 and 20.00, and never more than the 6", async () => {

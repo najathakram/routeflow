@@ -6,6 +6,8 @@ import type { StockMovementRow } from "./stock-movements";
 /** `notes` of the SALE rows a stop's close and its Undo write (W-2853, orders/stop-release.ts). */
 export const SALE_NOT_DELIVERED_NOTE = "NOT_DELIVERED";
 export const SALE_OUT_AGAIN_NOTE = "OUT_AGAIN";
+/** `notes` of the ADJUSTMENT that takes such goods out of stock when a return says they are broken (returns/released-goods.ts). */
+export const NOT_DELIVERED_DAMAGED_NOTE = "NOT_DELIVERED_DAMAGED";
 
 /**
  * B562 PR-2 (SA-136 §2): the ONE SALE-side StockMovement row builder. Extracted from

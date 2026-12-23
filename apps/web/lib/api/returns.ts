@@ -169,6 +169,7 @@ export interface CreateReturnDto {
 export type CreatedReturn = Omit<Return, "id"> & {
   id: string | null;
   alreadyBackInStock?: Array<{ productId: string; qty: number }>;
+  message?: string;
 };
 
 export function useCreateReturn() {

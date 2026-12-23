@@ -277,10 +277,13 @@ function CreateReturnModal({
         onSuccess: (ret) => {
           // W-2853: goods a stop left undelivered went back in stock by themselves; with nothing beyond them no return is made
           toast({
-            title: ret?.id === null ? "Already back in stock." : "Return request created",
+            title:
+              ret?.id === null
+                ? (ret.message ?? "Already back in stock.")
+                : "Return request created",
             description:
               ret?.id && ret.alreadyBackInStock?.length
-                ? "Some of these goods were already back in stock. The rest is on the request."
+                ? `${ret.message ?? "Already back in stock."} The rest is on the request.`
                 : undefined,
             variant: "success",
           });

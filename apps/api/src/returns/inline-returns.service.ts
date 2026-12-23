@@ -71,6 +71,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { IdempotencyService } from "../common/idempotency.service";
 import { AddonService } from "../billing/addon.service";
 import { NO_RESTOCK_REASONS } from "./returns.service";
+import { DAMAGED_MESSAGE, writeOffDamaged } from "./released-goods";
 import { restockReturnItems } from "./returns-restock.util";
 import { billedPart } from "./never-billed-split";
 
@@ -643,6 +644,23 @@ export class InlineReturnsService {
       });
     }
 
+    // W-2853: pieces that were back in stock already and are sent back as damaged come out again, held credit or not.
+    const damaged = new Map<string, number>();
+    priced.chunks.forEach((c, i) => {
+      const asked = dto.items.find((d) => d.productId === c.productId)?.restock;
+      if (!c.alreadyBack || asked === true || user.role === UserRole.CUSTOMER) return;
+      if (NO_RESTOCK_REASONS.has(itemsData[i].reason))
+        damaged.set(c.productId, (damaged.get(c.productId) ?? 0) + c.pieces);
+    });
+    await writeOffDamaged(tx, {
+      tenantId: tenantId as string,
+      customerId: dto.customerId,
+      orderIds: [dto.orderId, ...lockedOrderIds],
+      pieces: damaged,
+      lockProductIds: priced.chunks.map((c) => c.productId),
+      performedById: user.sub,
+    });
+
     if (!overCap) {
       // HIGH-4: restock/ledger reversal happens NOW only for a return that is NOT
       // held — a DRIVER_CAP hold defers both to approve() (design §5), so goods aren't
@@ -694,9 +712,13 @@ export class InlineReturnsService {
     return {
       replayed: false as const,
       // B961: tell the driver WHY it is held (readable; not persisted: derived from the `holdReason` COLUMN, here and on a replay)
-      ret: arHeld
-        ? { ...created, alreadyReturnedHold: true, holdMessage: ALREADY_RETURNED_HOLD_MESSAGE }
-        : created,
+      ret: {
+        ...created,
+        ...(damaged.size > 0 ? { message: DAMAGED_MESSAGE } : {}),
+        ...(arHeld
+          ? { alreadyReturnedHold: true, holdMessage: ALREADY_RETURNED_HOLD_MESSAGE }
+          : {}),
+      },
       overCap,
     };
   }
@@ -1285,7 +1307,8 @@ export class InlineReturnsService {
       // (the row vanished mid-request) refuses; a retry with the same returnKey replays and
       // returns the issued row.
       if (!reissued) throw new NotFoundException("Return not found");
-      return this.withParkedReversals(reissued);
+      const { message } = result.ret; // W-2853: the read-back has no column for it
+      return this.withParkedReversals(message ? { ...reissued, message } : reissued);
     }
     const captured = await this.withParkedReversals(result.ret);
     // SA-727: a REFUND capture says so until the refund is recorded (a STORE_CREDIT capture's response is unchanged)
