@@ -249,7 +249,7 @@ export async function voidCancelsSale(
 
 export interface VoidSaleDeps {
   prisma: PrismaService;
-  featureConfig: InvoiceLedConfig;
+  featureConfig?: InvoiceLedConfig;
   orders: Pick<OrdersService, "cancelOrderInTx">;
   invoices: Pick<InvoicesService, "findOne">;
   gateway?: Pick<RouteFlowGateway, "emitOrderStatusChanged">;

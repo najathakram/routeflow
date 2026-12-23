@@ -820,7 +820,7 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
       const d = await t.save({ ...terms, deliveredOn: "2027-06-01" });
       // No door moves the invoice date while the order waits, so that one is written on the row itself.
       if (edit && "issueDate" in edit)
-        await h.prisma.invoice.update({ where: { id: d.id }, data: edit });
+        await h.prisma.invoice.update({ where: { id: d.id }, data: edit as never });
       else if (edit) await t.inTenant(() => h.invoicesService.update(d.id, edit as never, t.user));
       const [before] = await t.invoices(d);
       expect(before.paymentTermsLabel).toBe((edit as any)?.paymentTermsLabel ?? "Net 30");
