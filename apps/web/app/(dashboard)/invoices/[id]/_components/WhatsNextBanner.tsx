@@ -8,6 +8,7 @@ export function WhatsNextBanner({
   state,
   lateBy,
   partial,
+  creditOnly,
   balanceDue,
   issue,
   deliver,
@@ -15,6 +16,8 @@ export function WhatsNextBanner({
   state: string;
   lateBy: string;
   partial: boolean;
+  /** W-2861: the part paid is credit alone. An applied advance is money the customer paid earlier. */
+  creditOnly?: boolean;
   balanceDue: number;
   /** W-2627: a draft sale is issued from this page, not sent. */
   issue?: boolean;
@@ -54,7 +57,8 @@ export function WhatsNextBanner({
         <div className="flex items-start gap-3">
           <Info className="mt-0.5 h-4 w-4 shrink-0 text-yellow-600" />
           <p className="text-sm text-yellow-700">
-            <strong>Partial payment received.</strong> Follow up for the remaining balance.
+            <strong>{creditOnly ? "Credit applied." : "Partial payment received."}</strong> Follow
+            up for the remaining balance.
           </p>
         </div>
       </div>
@@ -69,8 +73,10 @@ export function WhatsNextBanner({
           <p className="text-sm text-orange-700">
             {partial ? (
               <>
-                <strong>Partial payment received; overdue{lateBy}.</strong> Follow up for the
-                remaining balance.
+                <strong>
+                  {creditOnly ? "Credit applied" : "Partial payment received"}; overdue{lateBy}.
+                </strong>{" "}
+                Follow up for the remaining balance.
               </>
             ) : (
               <>

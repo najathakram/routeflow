@@ -196,6 +196,14 @@ export function useIssueDraftSale(
   return {
     issuable,
     deliver: issuable && deliver,
+    // why a draft takes no payment yet: names "Mark delivered" only where the button above reads that
+    paymentHint: `A draft cannot take a payment yet.${
+      issuable && deliver
+        ? " Mark it delivered first, then record the payment here."
+        : deliver
+          ? ""
+          : " Send the invoice first, then record the payment here."
+    }`,
     noPlainVoid: voidSaleUi.noPlainVoid,
     button: issuable ? (
       <>
