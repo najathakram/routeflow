@@ -14,7 +14,7 @@
  *      identical columns + components for a boxed, a unit-sized and a recipe product
  *   Q7 DRIVER replace path, `pieceDenominated` arm (product already carries a box-aware line):
  *      same rule as Q6 (pieces % pack == 0 composes; else 400 FIXED_WHOLE_BOXES, nothing persisted)
- *   Q7c STAFF (OPERATOR) diff/merge branch: no split, qty = packs -> 2 packs = 48, boxes/pieces null
+ *   Q7c STAFF (OPERATOR) diff/merge branch: bare qty = packs -> 2 packs, stored boxes 2 / pieces 0 / qty 48 (W-2776)
  *
  * WRITTEN, NOT RUN by the lane that wrote it: DB specs are F2's (`npm run local:test:db`), which
  * adjusts any fixture field the schema demands. Harness mirrors order-composition.db.spec.ts.
@@ -719,10 +719,10 @@ describeDb("#2717 M3 qty-only RECIPE line composition — real Postgres", () => 
     expect(await componentCount(w.tenantId)).toBe(compsBefore);
   });
 
-  // Q7c: STAFF merge branch: no split, qty = packs (documents SA-593g: staff does NOT hit pieceDenominated).
+  // Q7c: STAFF merge branch: a bare qty is PACKS (documents SA-593g: staff does NOT hit pieceDenominated).
   // An OPERATOR PATCH without `replaceAll` takes the diff/merge branch of updateOrderItems: a NEW
-  // id-less qty-only line is added as-is (no normalizeBoxesPieces), so qty 2 = 2 packs = 48 pieces.
-  it("Q7c STAFF merge branch: no split, qty = packs (documents SA-593g: staff does NOT hit pieceDenominated)", async () => {
+  // id-less qty-only line of qty 2 = 2 packs = 48 pieces, stored as that split since W-2776.
+  it("Q7c STAFF merge branch: qty = packs, stored split (documents SA-593g: staff does NOT hit pieceDenominated)", async () => {
     const w = await seedWorld("q7c");
     const cat = await seedCatalog(w);
     const twin = await product(w, "plain-twin");
@@ -747,9 +747,9 @@ describeDb("#2717 M3 qty-only RECIPE line composition — real Postgres", () => 
     ]);
     expect(mixLine!.components.reduce((n, c) => n + c.qty, 0)).toBe(48);
     for (const c of mixLine!.components) expect(c.tenantId).toBe(w.tenantId);
-    expect(Number(mixLine!.qty)).toBe(2);
-    expect(mixLine!.boxes).toBeNull();
-    expect(mixLine!.pieces).toBeNull();
+    expect(Number(mixLine!.qty)).toBe(48);
+    expect(mixLine!.boxes).toBe(2);
+    expect(mixLine!.pieces).toBe(0);
     expect(cols(mixLine!)).toEqual(cols(twinLine!));
     expect(twinLine!.components).toEqual([]);
   });

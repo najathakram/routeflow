@@ -4,6 +4,7 @@ import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-
 import { toCollectByCustomer, toCollectState } from "../invoices/to-collect";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { landedCostTrueUp } from "../common/landed-cost-true-up";
+import { returnedCost } from "../common/returned-cost";
 import { aiKeyRefusedException, aiNotAvailableException } from "../common/ai-key-failure";
 import { flagUnconfirmedOverReserved } from "../invoices/confirmed-basis";
 import { lockBillRows } from "../vendor-bills/bill-locks";
@@ -1174,9 +1175,9 @@ export class BookkeepingService implements OnModuleInit {
    * is costed at qty × the product's point-in-time average cost at the
    * invoice's issueDate (invoice lines carry no cost of their own;
    * `StockMovement type:"SALE"` rows are a stock-ledger record, not a COGS source — see common/invoiced-sales.ts).
-   * COGS stays gross of restocked returns (FU-2, deliberate — not fixed
-   * here). No tobacco exclusion here: accounting records always reflect real
-   * financials. B456: `netProfit` also subtracts `badDebtExpense` — the
+   * W-2565: goods back on the shelf on a credit memo come out of COGS in the
+   * memo's month (`returnedCost`). No tobacco exclusion here: accounting records
+   * always reflect real financials. B456: `netProfit` also subtracts `badDebtExpense` — the
    * unpaid balance of any invoice WRITTEN_OFF in this window — a cost
    * `revenue` (WRITTEN_OFF *is* revenue at issue) makes necessary the
    * instant it's counted.
@@ -1186,7 +1187,7 @@ export class BookkeepingService implements OnModuleInit {
     const window = { gte: fromDate, lte: toDate };
     const tenantId = this.requireTenantId();
 
-    const [netSales, cogsLines, expenses, badDebtExpense, landedCostTrueUpAmount] =
+    const [netSales, cogsLines, expenses, badDebtExpense, landedCostTrueUpAmount, returned] =
       await Promise.all([
         fetchAccrualNetSales(this.prisma.forTenant(), tenantId, window, { timeZone: zone }),
         fetchInvoicedSaleLines(this.prisma.forTenant(), {
@@ -1201,6 +1202,7 @@ export class BookkeepingService implements OnModuleInit {
         }),
         fetchBadDebtExpense(this.prisma.forTenant(), tenantId, window, { timeZone: zone }),
         landedCostTrueUp(this.prisma.forTenant(), { from: fromDate, to: toDate }),
+        returnedCost(this.prisma.forTenant(), { from: fromDate, to: toDate, timeZone: zone }),
       ]);
 
     const revenue = netSales.net;
@@ -1217,6 +1219,7 @@ export class BookkeepingService implements OnModuleInit {
     const cogs = sumSignedMoney([
       roundMoney(estimateCogs(cogsLines, costIndex, costFacts)),
       landedCostTrueUpAmount,
+      -returned,
     ]);
     const grossProfit = roundMoney(revenue - cogs);
     const opEx = roundMoney(expenses.reduce((s, e) => s + Number(e.amount), 0));
@@ -1235,6 +1238,7 @@ export class BookkeepingService implements OnModuleInit {
       externalRefunds: netSales.externalRefunds,
       cogs,
       landedCostTrueUp: landedCostTrueUpAmount,
+      returnedCost: returned,
       grossProfit,
       operatingExpenses: opEx,
       badDebtExpense,
@@ -1548,9 +1552,12 @@ export class BookkeepingService implements OnModuleInit {
         // same money-received rule as monthlySales.totalReceipts
         money.total(settledDateFilter(receiptsPeriod)),
       ]);
-      // what is still owed on the invoices issued in this period: the same rows as the aging, issueDate >= the period start
+      // what is still owed on the invoices issued in this period: the same rows as the aging, from the
+      // period's start to the end of today, the window Sales uses (W-2737)
       const due = summarizeReceivables(
-        receivables.rows.filter((r) => r.kind === "OWED" && r.issueDate >= from),
+        receivables.rows.filter(
+          (r) => r.kind === "OWED" && r.issueDate >= from && r.issueDate <= todayEnd,
+        ),
       ).owed;
       return { sales: netSales.net, receipts, due };
     };

@@ -95,7 +95,7 @@ import { assertWalkInCoveredBySale, resolveSourceSale } from "./inline-returns-s
 
 /** PR-1..3 ship fixed defaults (design.md §8) — config reading comes after
  * feature-grants PR-3a's EntitlementsService wiring. */
-const DEFAULT_SOLD_WINDOW_DAYS = 90;
+export const DEFAULT_SOLD_WINDOW_DAYS = 90;
 
 const DELIVERED_ORDER_STATUSES = [OrderStatus.DELIVERED, OrderStatus.PARTIALLY_DELIVERED];
 

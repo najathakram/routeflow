@@ -85,7 +85,8 @@ export const HELD_LINE_SELECT = {
 export const doorLinesOf = (orderId: string) =>
   ({
     where: { orderId },
-    select: { ...EXISTING_LINE_SELECT, deliveredQty: true, promoFreeUnits: true },
+    // W-2610: `subtotal` so the credit floor sees a money-only cut
+    select: { ...EXISTING_LINE_SELECT, deliveredQty: true, promoFreeUnits: true, subtotal: true },
   }) as const;
 
 /** The `findMany` args of that LOCKED read, for one order. */
