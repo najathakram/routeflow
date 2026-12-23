@@ -1507,7 +1507,10 @@ export default function AdminTenantDetailPage() {
     },
     [id],
   );
-  const quietReload = React.useCallback(() => reloadAdmin(), [reloadAdmin]);
+  const quietReload = () => {
+    reloadAdmin();
+    fetchTenant(); // a let-in can start the trial (W-2918)
+  };
   // The Reload admin account button: it shows Reloading… and, if the read fails again, says so.
   const [reloading, setReloading] = React.useState(false);
   const [reloadFailed, setReloadFailed] = React.useState(false);
