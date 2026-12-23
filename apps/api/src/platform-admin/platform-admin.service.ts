@@ -30,6 +30,12 @@ import {
   type RecentActivation,
 } from "../billing/rf-invoice/rf-invoice-activation-void";
 import { PlatformPricingService } from "../billing/platform-pricing.service";
+import {
+  finishCardBillingEnd,
+  openCardBillingEndTx,
+  payPageRow,
+  type CardBillingEnd,
+} from "../billing/end-card-billing";
 import { expireOpenCheckoutSessions } from "../billing/open-checkout-session";
 import { PlanCatalogService } from "../billing/plan-catalog.service";
 import { inclusionCatalogFor, pinPlanVersionTx } from "../billing/plan-version-pin";
@@ -1239,7 +1245,11 @@ export class PlatformAdminService {
     let leavingToBill: LeavingAddon[] = [];
     // W-1338 L14: a plan move closes the open payment link (it would complete and revert planKey), after every refusal above.
     if (fromKey !== targetPlanKey)
-      await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, id);
+      await expireOpenCheckoutSessions(
+        { prisma: this.prisma, stripe: this.stripe },
+        id,
+        await payPageRow(this.prisma, id),
+      );
     // R1 Option B: undo an early pre-renewal downgrade push BEFORE this change prorates from Stripe's price.
     if (priorSub?.stripeSubId && priorSub.downgradeToPlanKey && fromKey !== targetPlanKey) {
       await this.scheduledPrice?.restoreIfPushedLocked(id, priorSub.downgradeToPlanKey, {
@@ -1503,6 +1513,7 @@ export class PlatformAdminService {
 
     const exitBox: { exit: PauseExit | null } = { exit: null };
     const duplicateBox: { hit: RecentActivation | null } = { hit: null };
+    const cardBox: { end: CardBillingEnd | null } = { end: null };
     // SA-788 (c): the tenant's add-ons before and after, read under the tenant lock (also on the repeat path).
     const addonsBox: { value: ManualActivationAddons | null } = { value: null };
     const tenant = await withAddonLocks(id, addonSkusToPrice, () =>
@@ -1893,6 +1904,16 @@ export class PlatformAdminService {
           after: addonsAfter,
           changed: diffActivationAddons(addonsBefore, addonsAfter),
         };
+        // W-2917: the business pays by hand from now on, so what it had at Stripe ends (after the commit, below).
+        cardBox.end = await openCardBillingEndTx(
+          tx,
+          { stripe: this.stripe, events: this.billingEventService },
+          {
+            tenantId: id,
+            door: "manual_activation",
+            actor: { kind: "PLATFORM_ADMIN", id: adminId, source: "lock.cancel_clear_item" },
+          },
+        );
         return updated;
       }, this.planTransition.transactionOptions(preparedTransition)),
     );
@@ -1918,6 +1939,10 @@ export class PlatformAdminService {
     // Invalidate cached tenant status so the guard picks up ACTIVE immediately
     this.tenantStatusGuard.invalidate(id);
     await this.dunning?.clearPauseAfterCommit(exitBox.exit); // an exit from payment_overdue clears pause_collection
+    const cardBillingEnded = await finishCardBillingEnd(
+      { prisma: this.prisma, stripe: this.stripe },
+      cardBox.end,
+    );
 
     await this.recordAdminAction(id, adminId, AdminAuditAction.TENANT_SUBSCRIPTION_ACTIVATED, {
       plan: tenant.plan,
@@ -1936,6 +1961,7 @@ export class PlatformAdminService {
       paymentMethod: dto.paymentMethod,
       paymentRef: dto.paymentRef ?? null,
       addons,
+      cardBillingEnded,
     };
   }
 
@@ -2521,7 +2547,11 @@ export class PlatformAdminService {
     }
     // W-1338 L14: a fee change closes the open payment link (it would complete at the old price), after the refusal above
     // and before the first Stripe write (the push refusals below are outcomes of that write).
-    await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, id, existing);
+    await expireOpenCheckoutSessions(
+      { prisma: this.prisma, stripe: this.stripe },
+      id,
+      await payPageRow(this.prisma, id, existing),
+    );
 
     // R1 Option B: if a pre-renewal push already moved Stripe onto a scheduled downgrade's LOWER price, put the
     // current plan's price back FIRST - the override then applies (and prorates, if asked) from the right price,
@@ -2976,22 +3006,42 @@ export class PlatformAdminService {
     // SA-733r4 F4 #7: TRIAL is written outside transitionToActiveTx, so a tenant leaving a dunning pause this way
     // clears the clock + pause itself (same tx, Tenant lock first) and queues the Stripe unpause for after commit.
     const exitBox: { exit: PauseExit | null } = { exit: null };
+    const cardBox: { end: CardBillingEnd | null } = { end: null };
     const count = await this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${id} FOR UPDATE`;
+      // W-2917: the days are added to what is left of the trial, never cut from it.
+      const current = await tx.tenant.findUniqueOrThrow({
+        where: { id },
+        select: { trialEndsAt: true },
+      });
+      const from = Math.max(Date.now(), current.trialEndsAt?.getTime() ?? 0);
       const { count } = await tx.tenant.updateMany({
         where: { id, status: { not: "ACTIVE" } },
         data: {
-          trialEndsAt: new Date(Date.now() + days * 24 * 60 * 60 * 1000),
+          trialEndsAt: new Date(from + days * 24 * 60 * 60 * 1000),
           status: "TRIAL",
           // leaving a dunning pause: a TRIAL tenant must not keep reading as payment_overdue
           readOnlyReason: null,
         },
       });
-      if (count === 1) exitBox.exit = await clearDunningTx(tx, id);
+      if (count === 1) {
+        exitBox.exit = await clearDunningTx(tx, id);
+        // W-2917: an open pay page carries the old end date.
+        cardBox.end = await openCardBillingEndTx(
+          tx,
+          { stripe: this.stripe, events: this.billingEventService },
+          {
+            tenantId: id,
+            door: "trial_extended",
+            actor: { kind: "PLATFORM_ADMIN", id: adminId, source: "lock.cancel_clear_item" },
+          },
+        );
+      }
       return count;
     });
     if (count === 0) throw activeTenantTrialRefusal();
     await this.dunning?.clearPauseAfterCommit(exitBox.exit);
+    await finishCardBillingEnd({ prisma: this.prisma, stripe: this.stripe }, cardBox.end);
     const updated = await this.prisma.tenant.findUniqueOrThrow({
       where: { id },
       select: { id: true, slug: true, trialEndsAt: true, status: true },

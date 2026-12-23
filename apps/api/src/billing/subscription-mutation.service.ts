@@ -50,7 +50,6 @@ import {
 import { isPayingRow } from "./mrr.service";
 import { applyCouponStateTx, readCouponStateFromStripe } from "./coupon-state";
 import { markNeedsReconcile } from "./needs-reconcile";
-import { NO_COUPON } from "./coupon-unbilled";
 import { b58GuardRefusal } from "./b58-guard";
 import {
   assertSubscribeNotAnnual,
@@ -135,6 +134,14 @@ import { ScheduledPriceChangeService } from "./scheduled-price-change";
 import { TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS, underTenantPriceLock } from "./price-lock";
 import { CardFirstFlagService } from "./card-first-flag.service";
 import { isLinkPending } from "./link-pending";
+import {
+  endStripeSubscriptionNow,
+  finishCardBillingEnd,
+  openCardBillingEndTx,
+  payPageRow,
+  releaseStripeSubscriptionTx,
+  type CardBillingEnd,
+} from "./end-card-billing";
 import { expireOpenCheckoutSessions } from "./open-checkout-session";
 import {
   planGateRefusal,
@@ -199,25 +206,6 @@ export interface PlanChangePreview {
   /** DOWNGRADE only (SA-786): the add-ons the target plan stops including - billed at the catalog price. */
   repricedAddons?: { sku: string; name: string; monthlyPrice: number }[];
 }
-
-/**
- * B408: the Stripe subscription statuses there is NOTHING LEFT TO CANCEL from. Reaching one of
- * these is the desired end state of a cancel, so `cancel()`'s READ_ONLY branch treats it as
- * success and drops the dead `stripeSubId` rather than throwing.
- *
- * - `canceled` — the subscription was cancelled. The end state itself.
- * - `incomplete_expired` — the FIRST invoice was never paid inside Stripe's window, so the
- *   subscription expired without ever activating. It can never be revived or charged, and
- *   `cancelSubscription` on it 400s exactly like `canceled`.
- *
- * Deliberately NOT terminal, because each can still be cancelled and a cancel there is a real
- * state change we must not swallow: `active`, `trialing`, `past_due`, `unpaid` (retries are
- * exhausted but the subscription lives and still bills on repair), `paused` (resumable), and
- * `incomplete` (the first payment can still succeed). Treating any of those as "nothing to do"
- * would drop the tenant's cancellation on the floor and keep Stripe invoicing — the opposite
- * defect, and a worse one.
- */
-const STRIPE_TERMINAL_STATUSES: ReadonlySet<string> = new Set(["canceled", "incomplete_expired"]);
 
 const ADMIN_ONLY_ADDON_MESSAGE =
   "This add-on is enabled by RouteFlow for your workspace — contact support";
@@ -668,7 +656,11 @@ export class SubscriptionMutationService {
     }
 
     // W-1338 L14: under the tenant-price lock; close the open payment link (completion writes planKey from its metadata).
-    await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId);
+    await expireOpenCheckoutSessions(
+      { prisma: this.prisma, stripe: this.stripe },
+      tenantId,
+      await payPageRow(this.prisma, tenantId),
+    );
     const transition = {
       tenantId,
       fromPlanKey: fromKey,
@@ -1662,7 +1654,11 @@ export class SubscriptionMutationService {
       override != null ? 0 : this.proration.proratedDiff(sub, newMonthly - oldMonthly);
 
     // W-1338 L14: under the tenant-price lock; close the open payment link first.
-    await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId);
+    await expireOpenCheckoutSessions(
+      { prisma: this.prisma, stripe: this.stripe },
+      tenantId,
+      await payPageRow(this.prisma, tenantId),
+    );
     const transition = {
       tenantId,
       fromPlanKey: fromKey,
@@ -1895,7 +1891,11 @@ export class SubscriptionMutationService {
       );
     }
 
-    await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId); // W-1338 L14, under the lock
+    await expireOpenCheckoutSessions(
+      { prisma: this.prisma, stripe: this.stripe },
+      tenantId,
+      await payPageRow(this.prisma, tenantId),
+    ); // W-1338 L14, under the lock
     await this.prisma.$transaction(async (tx) => {
       await lockTenantForLedger(tx, tenantId); // #2551 / SA-503a: Tenant before the subscription
       await tx.tenantSubscription.update({
@@ -2037,9 +2037,17 @@ export class SubscriptionMutationService {
           },
           this.logger,
         );
+        // W-2917: the lock waits, the card does not: they asked to stop, so nothing may be charged meanwhile.
+        const end = await this.prisma.$transaction(async (tx) => {
+          await lockTenantForLedger(tx, tenantId);
+          return this.openTrialCardEndTx(tx, tenantId, actorId);
+        });
+        await finishCardBillingEnd({ prisma: this.prisma, stripe: this.stripe }, end);
         return { cancelled: "trial_recorded" as const };
       }
+      const cardBox: { end: CardBillingEnd | null } = { end: null };
       const result = await this.prisma.$transaction(async (tx) => {
+        await lockTenantForLedger(tx, tenantId); // #2551: Tenant before the subscription
         // Compare-and-swap: only end the trial if it is STILL TRIAL — a concurrent
         // cancel/webhook can race this call between the read above and here.
         const { count } = await tx.tenant.updateMany({
@@ -2062,7 +2070,7 @@ export class SubscriptionMutationService {
             "Tenant status changed while ending the trial; refresh and try again.",
           );
         }
-        // Deliberately leaves any TenantSubscription row untouched: the
+        // Leaves the TenantSubscription row's schedule untouched on purpose: the
         // scheduled-cancellation sweep filters tenant.status ACTIVE, so an armed
         // cancelAtPeriodEnd could never fire for this READ_ONLY tenant — but it WOULD
         // survive a later Stripe reactivation (onCheckoutCompleted clears only the
@@ -2074,6 +2082,8 @@ export class SubscriptionMutationService {
           { at: now.toISOString() },
           { actorId, tx },
         );
+        // W-2917: a bank payment under way, or an open pay page, must not charge a trial that just ended.
+        cardBox.end = await this.openTrialCardEndTx(tx, tenantId, actorId);
         return { cancelled: "trial" as const };
       });
       // Invalidate only on the "trial" outcome — invalidating on already_read_only is
@@ -2082,6 +2092,7 @@ export class SubscriptionMutationService {
         this.entitlements.invalidate(tenantId);
         this.tenantStatus.invalidate(tenantId);
       }
+      await finishCardBillingEnd({ prisma: this.prisma, stripe: this.stripe }, cardBox.end);
       return result;
     }
 
@@ -2284,38 +2295,16 @@ export class SubscriptionMutationService {
     tenantId: string,
     stripeSubId: string,
   ): Promise<void> {
-    try {
-      await this.stripe.cancelSubscription(stripeSubId);
-    } catch (err) {
-      if (isStripeResourceMissing(err)) {
-        // The Stripe subscription is already gone — nothing left to cancel. Proceed with the
-        // local short-circuit.
-        this.logger.warn(
-          `STRIPE-CANCEL-2: cancel() found Stripe subscription already gone for tenant ${tenantId} (stripeSubId ${stripeSubId}) — proceeding with the READ_ONLY short-circuit`,
-        );
-      } else if (await this.stripeSubIsTerminal(stripeSubId)) {
-        // B408: cancelling a subscription that is ALREADY in a terminal state is not
-        // `resource_missing` — the object still exists, so Stripe returns a 400
-        // invalid_request_error ("a subscription with status `canceled` may not be updated").
-        // Falling to the generic branch threw 503 on every retry while the local pointer was
-        // never cleared, so the tenant could never get out. A terminal state IS the desired end
-        // state. See STRIPE_TERMINAL_STATUSES for which statuses qualify and, just as
-        // importantly, which do not.
-        this.logger.warn(
-          `STRIPE-CANCEL-2/B408: cancel() found Stripe subscription already in a terminal state for tenant ${tenantId} (stripeSubId ${stripeSubId}) — proceeding with the READ_ONLY short-circuit`,
-        );
-      } else {
-        // Never log the raw error (may carry Stripe request/auth details) — tenantId +
-        // stripeSubId only.
-        this.logger.error(
-          `STRIPE-CANCEL-2: cancel() failed to cancel the Stripe subscription immediately for tenant ${tenantId} (stripeSubId ${stripeSubId})`,
-        );
-        // Same UNCERTAIN-provider-outcome wording as propagateCancelToStripe()'s 503. Nothing
-        // has been written locally at this point, and nothing below runs.
-        throw new ServiceUnavailableException(
-          "The payment provider did not confirm the change — it may still apply. Check your subscription in a moment before retrying, or contact support.",
-        );
-      }
+    if (!(await endStripeSubscriptionNow(this.stripe, stripeSubId))) {
+      // Never log the raw error (may carry Stripe request/auth details) — tenantId + stripeSubId only.
+      this.logger.error(
+        `STRIPE-CANCEL-2: cancel() failed to cancel the Stripe subscription immediately for tenant ${tenantId} (stripeSubId ${stripeSubId})`,
+      );
+      // Same UNCERTAIN-provider-outcome wording as propagateCancelToStripe()'s 503. Nothing
+      // has been written locally at this point, and nothing below runs.
+      throw new ServiceUnavailableException(
+        "The payment provider did not confirm the change — it may still apply. Check your subscription in a moment before retrying, or contact support.",
+      );
     }
 
     // FINDING-2: the pointer is dead once the subscription is confirmed cancelled or gone.
@@ -2328,40 +2317,22 @@ export class SubscriptionMutationService {
     // never leave a released pointer that still carries the old subscription's coupon columns.
     await this.prisma.$transaction(async (tx) => {
       await lockTenantForLedger(tx, tenantId);
-      const released = await tx.tenantSubscription.updateMany({
-        where: { tenantId, stripeSubId },
-        data: { stripeSubId: null },
-      });
-      // SA-736r M5: `couponFull` never outlives its Stripe subscription; a READ_ONLY tenant is not paying,
-      // so the reset books 0.
-      if (released.count > 0) {
-        await applyCouponStateTx(tx, this.events, tenantId, NO_COUPON, {
-          reason: "stripe_sub_released",
-          tenantLockHeld: true,
-        });
-      }
+      // A READ_ONLY tenant is not paying, so the coupon reset inside books 0.
+      await releaseStripeSubscriptionTx(tx, this.events, tenantId, stripeSubId);
     });
   }
 
-  /**
-   * B408: is this subscription in a TERMINAL Stripe state — one there is nothing left to cancel
-   * from? Re-reads the subscription rather than matching error text (Stripe exposes no dedicated
-   * code, and a message match is the brittle discriminator B218 already had to replace once). A
-   * 404 on the re-read means it is gone entirely, which is equally "nothing left to cancel"; any
-   * other failure is inconclusive and returns false so the caller still surfaces the 503.
-   *
-   * This used to test `status === "canceled"` alone, which is how B408 happened: the fix was
-   * written against the ONE status the repro produced, so every OTHER terminal status still fell
-   * to the generic branch and threw 503 forever with `stripeSubId` intact — the exact permanent
-   * lockout that fix existed to remove. The membership test is now the SET.
-   */
-  private async stripeSubIsTerminal(stripeSubId: string): Promise<boolean> {
-    try {
-      const sub = await this.stripe.getSubscription(stripeSubId);
-      return typeof sub?.status === "string" && STRIPE_TERMINAL_STATUSES.has(sub.status);
-    } catch (err) {
-      return isStripeResourceMissing(err);
-    }
+  /** W-2917: what an ended trial still has at Stripe (the stored subscription, open pay pages). */
+  private openTrialCardEndTx(tx: Prisma.TransactionClient, tenantId: string, actorId?: string) {
+    return openCardBillingEndTx(
+      tx,
+      { stripe: this.stripe, events: this.events },
+      {
+        tenantId,
+        door: "trial_cancelled",
+        actor: { kind: "TENANT_USER", id: actorId ?? null, source: "lock.cancel_clear_item" },
+      },
+    );
   }
 
   /**

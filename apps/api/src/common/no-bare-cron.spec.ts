@@ -29,6 +29,7 @@ const EXPECTED_NAMES = [
   "billing-invoice.remind",
   "billing.reconcileCanceledSubscriptions",
   "billing.reconcileParkedCheckouts",
+  "billing.endCardBilling",
   "billing.catchupSweep",
   "billing.dunningSweep",
   "billing.dunningDiscovery",
@@ -161,7 +162,8 @@ describe("no bare @Cron in apps/api/src (T2, R2)", () => {
     // B1659 PR-D added invoices.reportOutOfStep (daily read-only out-of-step report), 38 -> 39.
     // W-1489 PR-A added invoices.dueAlerts (daily staff digest of invoices coming due or late), 39 -> 40.
     // B184 added drivers.pruneLocations (90-day driver GPS breadcrumb retention), 40 -> 41.
-    expect(declared).toBe(41);
+    // W-2917 added billing.endCardBilling (hourly, ends card payments Stripe did not confirm), 41 -> 42.
+    expect(declared).toBe(42);
     // A site that does not match the full `(expr, "name")` shape would be invisible to the name
     // assertions below, so pin the two counts together.
     expect(wellFormed).toBe(declared);

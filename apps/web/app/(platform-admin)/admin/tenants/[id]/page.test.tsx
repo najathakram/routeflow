@@ -275,6 +275,28 @@ describe("REG-B857: tenant plan controls offer the published catalog, not a hard
     );
   });
 
+  it.each([
+    [true, "Payment recorded. Their card won't be charged."],
+    ["pending", "Payment recorded. We're still ending their card payments and will keep trying."],
+    [false, null],
+  ])("W-2917: recording a payment says what happened to the card (%p)", async (ended, line) => {
+    tenantOverrides = {
+      planKey: "GROWTH",
+      subscription: { currentPlan: "TEAM", externalPayment: false, stripeSubId: ended && "sub_1" },
+    };
+    await gotoBillingTab();
+    await screen.findByRole("combobox", { name: "Plan" });
+    expect(screen.queryAllByText(/This ends their card payments\./)).toHaveLength(ended ? 1 : 0);
+    const { superAdminClient } = jest.requireMock("@/lib/admin-api");
+    superAdminClient.post.mockResolvedValueOnce({
+      data: { plan: "GROWTH", periodEnd: "2026-10-25T00:00:00.000Z", cardBillingEnded: ended },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Activate subscription" }));
+    const done = await screen.findByText(/Subscription activated/);
+    if (line) expect(done).toHaveTextContent(line);
+    else expect(done).not.toHaveTextContent(/Payment recorded/);
+  });
+
   it("an ended-window activation refusal shows the mapped sentence naming the open invoice, not the raw message", async () => {
     tenantOverrides = { plan: "STARTER", planKey: "STARTER" };
     await gotoBillingTab();
@@ -525,6 +547,16 @@ describe("Tenant detail page — Impersonate and Extend trial ask first (back of
     await gotoTab("Plan & billing");
     expect(screen.queryByText("Not on a trial.")).toBeNull();
     expect(screen.getByRole("button", { name: "Extend trial" })).toBeEnabled();
+  });
+
+  it("W-2917: the control shows the new end date before the tap, counted from an end still ahead", async () => {
+    tenantOverrides = { status: "TRIAL", trialEndsAt: "2099-01-01T12:00:00.000Z" };
+    render(<TenantDetailPage />);
+    await gotoTab("Plan & billing");
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Days" }), { target: { value: "7" } });
+    expect(screen.getByText("New end date: January 8, 2099")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Days" }), { target: { value: "0" } });
+    expect(screen.queryByText(/New end date/)).toBeNull();
   });
 
   it("a race: the server's coded refusal reads the fixed Active-tenant copy, never its raw text", async () => {

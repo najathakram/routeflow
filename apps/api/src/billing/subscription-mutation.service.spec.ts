@@ -269,6 +269,11 @@ interface Opts {
 }
 
 function make(opts: Opts = {}) {
+  // W-2917: no card end was ever recorded for this business; a created row comes back as the database gives it.
+  const auditLog = {
+    findFirst: jest.fn().mockResolvedValue(null),
+    create: jest.fn(async ({ data }: any) => ({ id: "audit_1", createdAt: new Date(), ...data })),
+  };
   const tx = {
     tenantSubscription: {
       upsert: jest.fn().mockResolvedValue({}),
@@ -330,6 +335,7 @@ function make(opts: Opts = {}) {
       // A race test overrides this to diverge from `opts.priorAddons` (a concurrent commit).
       findMany: jest.fn().mockResolvedValue(opts.priorAddons ?? []),
     },
+    auditLog,
     $queryRaw: jest.fn().mockResolvedValue([]),
   };
   const prisma = {
@@ -361,6 +367,7 @@ function make(opts: Opts = {}) {
       findFirst: jest.fn().mockResolvedValue(opts.addonRow ?? null),
     },
     user: { count: jest.fn().mockResolvedValue(opts.activeTeam ?? 0) },
+    auditLog,
     $transaction: jest.fn(async (fn: any) => fn(tx)),
   } as any;
   const cat = {
@@ -3250,13 +3257,15 @@ describe("STRIPE-CANCEL-1 — self-serve cancel/resume propagate to Stripe", () 
     expect(emitted(events)).toContain(BILLING_EVENTS.SUBSCRIPTION_CANCELED);
   });
 
-  it("cancel() on a TRIAL tenant ends the trial without ever touching Stripe, even with a stripeSubId on the row", async () => {
+  it("W-2917: cancel() on a TRIAL tenant ends the trial and the stored Stripe subscription, never reschedules it", async () => {
     const { svc, stripe } = make({
       tenantStatus: "TRIAL",
       sub: activeSub({ stripeSubId: "sub_x" }),
     });
     await expect(svc.cancel("t1", "admin")).resolves.toEqual({ cancelled: "trial" });
     expect(stripe.updateSubscription).not.toHaveBeenCalled();
+    expect(stripe.cancelSubscription).toHaveBeenCalledTimes(1);
+    expect(stripe.cancelSubscription.mock.calls[0][0]).toBe("sub_x");
   });
 
   it("R1 option B: resume() of a SCHEDULED DOWNGRADE on a Stripe tenant asks for the pushed lower price to be put back (after the local write)", async () => {

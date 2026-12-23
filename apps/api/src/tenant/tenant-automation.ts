@@ -195,6 +195,7 @@ export const TENANT_JOBS: Readonly<Record<string, TenantJobSpec>> = {
     "billing lifecycle: sets tenant status itself",
   ),
   "billing.reconcileParkedCheckouts": PLATFORM("billing reconciliation"),
+  "billing.endCardBilling": PLATFORM("billing: ends card payments a person already ended"),
   "billing.catchupSweep": PLATFORM("billing catch-up claims"),
   "billing.dunningSweep": PLATFORM("dunning"),
   "billing.dunningDiscovery": PLATFORM("dunning"),

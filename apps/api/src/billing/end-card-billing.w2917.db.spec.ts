@@ -1,0 +1,522 @@
+/**
+ * W-2917 P2 "safe exits", against real Postgres: a business that stops paying by card really stops being charged, and
+ * the person's own action (record a payment, end the trial, extend the trial) is never refused for it.
+ *
+ * Real: every row, lock and transaction, the three doors, the hourly job and Stripe's messages through
+ * `handleWebhookEvent`. Stand-in: Stripe itself (`FakeStripe` below keeps subscriptions and pay pages and counts calls).
+ * Throwaway `qa-*` tenants only, every row removed in afterAll. The job scans the whole scratch database, so every
+ * assertion is scoped to this run's ids.
+ */
+import { randomUUID } from "crypto";
+import { PrismaClient, TenantClass, TenantStatus } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { Pool } from "pg";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { PlatformAdminService } from "../platform-admin/platform-admin.service";
+import { buildCheckoutHarness } from "../testing/checkout-completed-harness";
+import { dropPublishedCatalog, ensurePublishedCatalog } from "../testing/ensure-published-catalog";
+import { BillingEventService } from "./billing-event.service";
+import {
+  STRIPE_CHECKOUT_LINK_ENTITY,
+  STRIPE_CHECKOUT_LINKED_ACTION,
+  STRIPE_CHECKOUT_UNLINKED_ACTION,
+} from "./config-snapshot-audit.constants";
+import {
+  CARD_BILLING_END_ENTITY,
+  CARD_BILLING_ENDED_ACTION,
+  CARD_BILLING_STILL_TO_END_ACTION,
+  EndCardBillingJob,
+} from "./end-card-billing";
+import { MrrService } from "./mrr.service";
+import { PlanCatalogService } from "./plan-catalog.service";
+import { ProrationService } from "./proration.service";
+import { SubscriptionMutationService } from "./subscription-mutation.service";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+const SPEC = "end-card-billing.w2917.db.spec.ts";
+const DAY = 86_400_000;
+const nowS = () => Math.floor(Date.now() / 1000);
+
+/** Stripe as these doors use it: subscriptions and pay pages by id, an off switch, and a count of every write. */
+class FakeStripe {
+  isConfigured = true;
+  down = false;
+  subs = new Map<string, any>();
+  pages: any[] = [];
+  private call(name: string, fn: (...a: any[]) => unknown) {
+    return jest.fn(async (...a: any[]) => {
+      if (this.down) throw Object.assign(new Error(`${name}: unreachable`), { statusCode: 500 });
+      return fn(...a);
+    });
+  }
+  getSubscription = this.call("retrieve", (id: string) => {
+    if (!this.subs.has(id)) throw Object.assign(new Error("gone"), { code: "resource_missing" });
+    return this.subs.get(id);
+  });
+  cancelSubscription = this.call("cancel", (id: string) => {
+    const sub = this.subs.get(id);
+    if (!sub) throw Object.assign(new Error("gone"), { code: "resource_missing" });
+    if (sub.status === "canceled") throw Object.assign(new Error("over"), { statusCode: 400 });
+    sub.status = "canceled";
+    return sub;
+  });
+  expire = this.call("expire", (id: string) => {
+    this.pages.find((p) => p.id === id)!.status = "expired";
+  });
+  list = this.call("list", ({ customer, created }: any) => ({
+    has_more: false,
+    data: this.pages.filter(
+      (p) =>
+        p.customer === customer &&
+        p.created >= (created?.gte ?? 0) &&
+        p.created <= (created?.lte ?? Infinity),
+    ),
+  }));
+  updateSubscription = this.call("update", () => ({}));
+  client = { checkout: { sessions: { list: this.list, expire: this.expire } } };
+}
+
+describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
+  let pool: Pool;
+  let prisma: PrismaClient;
+  let stripe: FakeStripe;
+  let admin: PlatformAdminService;
+  let mutations: SubscriptionMutationService;
+  let job: EndCardBillingJob;
+  let harness: ReturnType<typeof buildCheckoutHarness>;
+  let createdCatalogId: string | undefined;
+  let locksPaused = false;
+  const run = randomUUID().slice(0, 8);
+  const tenantIds: string[] = [];
+  let seq = 0;
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: requireLocalDatabaseUrl() });
+    prisma = new PrismaClient({ adapter: new PrismaPg(pool) } as any);
+    (prisma as any).forSystem = (_reason: string, fn: (db: unknown) => unknown) => fn(prisma);
+    createdCatalogId = await ensurePublishedCatalog(
+      prisma,
+      {
+        plans: [
+          { planKey: "STARTER", name: "Starter", monthlyPrice: 99 },
+          { planKey: "GROWTH", name: "Growth", monthlyPrice: 249 },
+        ],
+        addons: [],
+      },
+      SPEC,
+    );
+  });
+
+  beforeEach(() => {
+    locksPaused = false;
+    stripe = new FakeStripe();
+    const s = stripe as any;
+    const db = prisma as any;
+    const events = new BillingEventService(db);
+    const catalog = new PlanCatalogService(db);
+    const noop: any = { invalidate: jest.fn() };
+    const planTransition: any = {
+      isEnabled: async () => false,
+      prepare: async () => ({ enabled: false, planAllows: null }),
+      onPlanChange: async () => ({ action: "none" }),
+      transactionOptions: () => undefined,
+      invalidateCaches: () => undefined,
+    };
+    const proration = new ProrationService(db, catalog);
+    admin = new PlatformAdminService(
+      db,
+      {} as any, // jwtService
+      {} as any, // config
+      {} as any, // emailService
+      {} as any, // billingService
+      {} as any, // platformPricingService
+      catalog,
+      proration,
+      noop,
+      events,
+      {} as any, // meterService
+      noop,
+      { log: jest.fn().mockResolvedValue(undefined) } as any,
+      new MrrService(db),
+      {} as any, // tenantMirror
+      {} as any, // featureOverrides
+      planTransition,
+      s,
+    );
+    mutations = new SubscriptionMutationService(
+      db,
+      catalog,
+      proration,
+      { getSubscription: jest.fn() } as any,
+      noop,
+      events,
+      noop,
+      s,
+      {} as any,
+      planTransition,
+      undefined,
+      undefined,
+      { isPaused: async () => locksPaused } as any,
+    );
+    job = new EndCardBillingJob(db, s);
+    harness = buildCheckoutHarness({ prisma, catalog: {}, stripe, events });
+  });
+
+  afterAll(async () => {
+    const where = { tenantId: { in: tenantIds } };
+    await prisma.auditLog.deleteMany({ where });
+    await prisma.billingEvent.deleteMany({ where });
+    await prisma.billingNotificationLog.deleteMany({ where });
+    await prisma.tenantAddon.deleteMany({ where });
+    await prisma.tenantSubscription.deleteMany({ where });
+    await prisma.tenant.deleteMany({ where: { id: { in: tenantIds } } });
+    await dropPublishedCatalog(prisma, createdCatalogId);
+    await prisma.$disconnect();
+    await pool.end();
+  });
+
+  /** A business with a Stripe customer; `card` also stores a live subscription, one add-on item riding it. */
+  async function business(o: {
+    status: TenantStatus;
+    card?: boolean;
+    trialEndsAt?: Date;
+    cls?: TenantClass;
+    customer?: boolean;
+  }) {
+    seq += 1;
+    const slug = assertTestTenant(`qa-w2917b-${run}-${seq}`, SPEC);
+    const { id } = await prisma.tenant.create({
+      data: {
+        slug,
+        name: slug,
+        class: o.cls ?? TenantClass.PRODUCTION,
+        status: o.status,
+        trialEndsAt: o.trialEndsAt,
+      },
+    });
+    tenantIds.push(id);
+    const customer = `cus_w2917b_${run}_${seq}`;
+    const subId = `sub_w2917b_${run}_${seq}`;
+    const active = o.status === "ACTIVE";
+    await prisma.tenantSubscription.create({
+      data: {
+        tenantId: id,
+        planKey: active ? "GROWTH" : null,
+        basePriceSnapshot: active ? 249 : null,
+        cycle: "MONTHLY",
+        periodStart: new Date(Date.now() - 5 * DAY),
+        periodEnd: new Date(Date.now() + 25 * DAY),
+        stripeCustomerId: o.customer === false ? null : customer,
+        stripeSubId: o.card ? subId : null,
+      },
+    });
+    if (o.card) {
+      stripe.subs.set(subId, { id: subId, customer, status: "active", items: { data: [] } });
+      await prisma.tenantAddon.create({
+        data: {
+          tenantId: id,
+          addonKey: "acme_addon",
+          active: true,
+          priceSnapshot: 10,
+          quantity: 1,
+          stripeItemId: `si_${subId}`,
+        },
+      });
+    }
+    return { id, customer, subId };
+  }
+
+  function page(
+    b: { id: string; customer: string },
+    status: "open" | "complete",
+    o: { sub?: string; created?: number } = {},
+  ) {
+    const p = {
+      id: `cs_w2917b_${run}_${stripe.pages.length}_${b.id.slice(0, 8)}`,
+      customer: b.customer,
+      status,
+      payment_status: status === "complete" ? "paid" : "unpaid",
+      url: "https://pay.example.test/c/x",
+      created: o.created ?? nowS() - 60,
+      expires_at: nowS() + 3600,
+      subscription: o.sub ?? null,
+      metadata: { tenantId: b.id },
+    };
+    stripe.pages.push(p);
+    return p;
+  }
+
+  const record = (id: string, over: Record<string, unknown> = {}) =>
+    admin.activateManualSubscription(
+      id,
+      { plan: "GROWTH", billingPeriodDays: 30, paymentMethod: "CHECK", ...over } as any,
+      null,
+    ) as Promise<any>;
+  const row = (tenantId: string) =>
+    prisma.tenantSubscription.findUniqueOrThrow({ where: { tenantId } });
+  const statusOf = async (id: string) =>
+    (await prisma.tenant.findUniqueOrThrow({ where: { id } })).status;
+  const audits = (tenantId: string, action: string, entityType = CARD_BILLING_END_ENTITY) =>
+    prisma.auditLog.count({ where: { tenantId, entityType, action } });
+  const stillOpen = async (tenantId: string) =>
+    (await audits(tenantId, CARD_BILLING_STILL_TO_END_ACTION)) -
+    (await audits(tenantId, CARD_BILLING_ENDED_ACTION));
+  const mrrBooked = async (tenantId: string) =>
+    (await prisma.billingEvent.findMany({ where: { tenantId } }))
+      .map((e) => Number(e.amountDelta ?? 0))
+      .filter((n) => n !== 0);
+  const stripeSaysDeleted = (b: { customer: string; subId: string }) =>
+    harness.billing.handleWebhookEvent({
+      id: `evt_del_${b.subId}`,
+      type: "customer.subscription.deleted",
+      data: { object: { id: b.subId, customer: b.customer, status: "canceled" } },
+    });
+
+  describe("record a payment", () => {
+    it("closes the open pay page once, and never another business's page or card", async () => {
+      const b = await business({ status: "TRIAL" });
+      const other = await business({ status: "ACTIVE", card: true });
+      const mine = page(b, "open");
+      const theirs = page(other, "open");
+      const r = await record(b.id);
+      expect(stripe.expire.mock.calls).toEqual([[mine.id]]);
+      expect(r.cardBillingEnded).toBe(false);
+      expect(theirs.status).toBe("open");
+      expect(stripe.subs.get(other.subId).status).toBe("active");
+      expect((await row(other.id)).stripeSubId).toBe(other.subId);
+      expect(await mrrBooked(b.id)).toEqual([249]);
+    });
+
+    it("ends a live card subscription once, and Stripe's later message leaves the business ACTIVE with its period", async () => {
+      const b = await business({ status: "ACTIVE", card: true });
+      const r = await record(b.id);
+      expect(r.cardBillingEnded).toBe(true);
+      expect(stripe.cancelSubscription).toHaveBeenCalledTimes(1);
+      expect(stripe.cancelSubscription).toHaveBeenCalledWith(
+        b.subId,
+        { prorate: false, invoice_now: false },
+        { idempotencyKey: expect.stringContaining(b.subId) },
+      );
+      await stripeSaysDeleted(b);
+      expect(await statusOf(b.id)).toBe("ACTIVE");
+      const after = await row(b.id);
+      expect(after).toMatchObject({ stripeSubId: null, externalPayment: true });
+      expect(after.periodEnd).toEqual(r.periodEnd);
+      expect(await mrrBooked(b.id)).toEqual([]); // it was paying and it still is
+      const addon = await prisma.tenantAddon.findFirstOrThrow({ where: { tenantId: b.id } });
+      expect(addon).toMatchObject({ active: true, stripeItemId: null });
+      expect(Number(addon.priceSnapshot)).toBe(10);
+      expect(await stillOpen(b.id)).toBe(0);
+      // a second plain save, and a different second payment, both go through and end nothing twice
+      expect((await record(b.id)).repeated).toBe(true);
+      expect((await record(b.id, { paymentRef: "CHK-2" })).status).toBe("ACTIVE");
+      expect(stripe.cancelSubscription).toHaveBeenCalledTimes(1);
+    });
+
+    it("two taps at once end the card once", async () => {
+      const b = await business({ status: "ACTIVE", card: true });
+      const rs = await Promise.all([record(b.id), record(b.id)]);
+      expect(rs.filter((r) => r.repeated)).toHaveLength(1);
+      expect(stripe.cancelSubscription).toHaveBeenCalledTimes(1);
+      expect(await audits(b.id, CARD_BILLING_ENDED_ACTION)).toBe(1);
+    });
+
+    it("Stripe down: the payment is recorded, one row stays open, the next run ends it, the run after does nothing", async () => {
+      const b = await business({ status: "ACTIVE", card: true });
+      stripe.down = true;
+      const r = await record(b.id);
+      expect(r).toMatchObject({ status: "ACTIVE", cardBillingEnded: "pending" });
+      expect(await stillOpen(b.id)).toBe(1);
+      await job.endCardBilling();
+      expect(await stillOpen(b.id)).toBe(1);
+      stripe.down = false;
+      stripe.cancelSubscription.mockClear();
+      await job.endCardBilling();
+      expect(stripe.subs.get(b.subId).status).toBe("canceled");
+      expect(await stillOpen(b.id)).toBe(0);
+      await job.endCardBilling();
+      expect(stripe.cancelSubscription.mock.calls.filter((c) => c[0] === b.subId)).toHaveLength(1);
+    });
+
+    it("a retry never touches a page or a card the business chose after the action", async () => {
+      const b = await business({ status: "TRIAL", card: true });
+      stripe.down = true;
+      await mutations.cancel(b.id);
+      stripe.down = false;
+      const later = page(b, "open", { created: nowS() + 120 });
+      const newSub = `${b.subId}_new`;
+      stripe.subs.set(newSub, { id: newSub, status: "active" });
+      page(b, "complete", { created: nowS() + 60, sub: newSub });
+      await prisma.tenantSubscription.update({
+        where: { tenantId: b.id },
+        data: { stripeSubId: newSub },
+      });
+      await job.endCardBilling();
+      expect(stripe.subs.get(b.subId).status).toBe("canceled");
+      expect(later.status).toBe("open");
+      expect(stripe.subs.get(newSub).status).toBe("active");
+      expect((await row(b.id)).stripeSubId).toBe(newSub);
+    });
+
+    it("a page paid just before is ended too, and its late message applies nothing", async () => {
+      const b = await business({ status: "TRIAL" });
+      const sub = `${b.subId}_paid`;
+      stripe.subs.set(sub, {
+        id: sub,
+        customer: b.customer,
+        status: "active",
+        items: { data: [] },
+      });
+      const paid = page(b, "complete", { sub });
+      expect((await record(b.id)).cardBillingEnded).toBe(true);
+      expect(stripe.subs.get(sub).status).toBe("canceled");
+      await harness.complete(paid);
+      expect(await row(b.id)).toMatchObject({ stripeSubId: null, externalPayment: true });
+      expect(await mrrBooked(b.id)).toEqual([249]);
+    });
+
+    it("the same day, a plan change still goes through (the page behind the ended card is not 'in progress')", async () => {
+      const b = await business({ status: "ACTIVE", card: true });
+      page(b, "complete", { sub: b.subId });
+      await record(b.id);
+      await expect(
+        admin.updatePlan(b.id, { plan: "STARTER", reason: "asked" } as any, null),
+      ).resolves.toMatchObject({ id: b.id });
+    });
+
+    it("no card and no Stripe customer: exactly as before, Stripe is not asked", async () => {
+      const b = await business({ status: "TRIAL", customer: false });
+      expect((await record(b.id)).cardBillingEnded).toBe(false);
+      expect(stripe.list).not.toHaveBeenCalled();
+      expect(await audits(b.id, CARD_BILLING_STILL_TO_END_ACTION)).toBe(0);
+    });
+  });
+
+  describe("end the trial", () => {
+    it("with a bank payment under way: the subscription is ended, the link is over, the business stays read-only", async () => {
+      const b = await business({ status: "TRIAL", card: true });
+      await prisma.auditLog.create({
+        data: {
+          tenantId: b.id,
+          entityType: STRIPE_CHECKOUT_LINK_ENTITY,
+          entityId: b.subId,
+          action: STRIPE_CHECKOUT_LINKED_ACTION,
+          meta: { sessionId: `cs_link_${b.subId}` },
+        },
+      });
+      expect(await mutations.cancel(b.id)).toEqual({ cancelled: "trial" });
+      expect(stripe.cancelSubscription).toHaveBeenCalledTimes(1);
+      expect((await row(b.id)).stripeSubId).toBeNull();
+      expect(await audits(b.id, STRIPE_CHECKOUT_UNLINKED_ACTION, STRIPE_CHECKOUT_LINK_ENTITY)).toBe(
+        1,
+      );
+      await stripeSaysDeleted(b);
+      expect(await statusOf(b.id)).toBe("READ_ONLY");
+      expect(await mutations.cancel(b.id)).toEqual({ cancelled: "already_read_only" });
+      expect(stripe.cancelSubscription).toHaveBeenCalledTimes(1);
+    });
+
+    it("closes an open pay page", async () => {
+      const b = await business({ status: "TRIAL" });
+      const p = page(b, "open");
+      await mutations.cancel(b.id);
+      expect(stripe.expire.mock.calls).toEqual([[p.id]]);
+    });
+
+    it("while automatic locks are paused the trial goes on, and the card is still ended", async () => {
+      locksPaused = true;
+      const b = await business({ status: "TRIAL", card: true });
+      expect(await mutations.cancel(b.id)).toEqual({ cancelled: "trial_recorded" });
+      expect(stripe.subs.get(b.subId).status).toBe("canceled");
+      expect(await statusOf(b.id)).toBe("TRIAL");
+      expect(await stillOpen(b.id)).toBe(0);
+    });
+
+    it("Stripe down: the trial ends anyway and the job finishes", async () => {
+      const b = await business({ status: "TRIAL", card: true });
+      stripe.down = true;
+      expect(await mutations.cancel(b.id)).toEqual({ cancelled: "trial" });
+      expect(await stillOpen(b.id)).toBe(1);
+      stripe.down = false;
+      await job.endCardBilling();
+      expect(stripe.subs.get(b.subId).status).toBe("canceled");
+    });
+  });
+
+  describe("extend the trial", () => {
+    const daysFromNow = (d: Date | null) => (d!.getTime() - Date.now()) / DAY;
+
+    it.each([
+      ["10 days left + 7 = 17", 10, 17],
+      ["ended 3 days ago + 7 = 7 from now", -3, 7],
+    ])("%s", async (_n, left, want) => {
+      const b = await business({
+        status: "TRIAL",
+        trialEndsAt: new Date(Date.now() + left * DAY),
+      });
+      const r = await admin.extendTrial(b.id, 7);
+      expect(daysFromNow(r.trialEndsAt)).toBeCloseTo(want, 2);
+    });
+
+    it("closes the open pay page; a stored subscription and a page already paid stay", async () => {
+      const b = await business({ status: "TRIAL", card: true });
+      const p = page(b, "open");
+      const sub = `${b.subId}_paid`;
+      stripe.subs.set(sub, { id: sub, status: "active" });
+      page(b, "complete", { sub });
+      await admin.extendTrial(b.id, 7);
+      expect(stripe.expire.mock.calls).toEqual([[p.id]]);
+      expect(stripe.cancelSubscription).not.toHaveBeenCalled();
+      expect((await row(b.id)).stripeSubId).toBe(b.subId);
+    });
+
+    it("an ACTIVE business is still refused, and nothing is closed", async () => {
+      const b = await business({ status: "ACTIVE", card: true });
+      page(b, "open");
+      await expect(admin.extendTrial(b.id, 7)).rejects.toMatchObject({ status: 409 });
+      expect(stripe.expire).not.toHaveBeenCalled();
+    });
+  });
+
+  it("Stripe not set up: all three doors work and write nothing about cards", async () => {
+    stripe.isConfigured = false;
+    const paid = await business({ status: "ACTIVE", card: true });
+    const ended = await business({ status: "TRIAL", card: true });
+    const longer = await business({ status: "TRIAL", card: true });
+    expect((await record(paid.id)).cardBillingEnded).toBe(false);
+    expect(await mutations.cancel(ended.id)).toEqual({ cancelled: "trial" });
+    await admin.extendTrial(longer.id, 7);
+    await job.endCardBilling();
+    for (const b of [paid, ended, longer]) {
+      expect((await row(b.id)).stripeSubId).toBe(b.subId);
+      expect(await audits(b.id, CARD_BILLING_STILL_TO_END_ACTION)).toBe(0);
+    }
+    expect(stripe.list).not.toHaveBeenCalled();
+  });
+
+  it("the midnight run logs how many businesses paid by hand still store a subscription, and ends none", async () => {
+    const b = await business({ status: "ACTIVE", card: true });
+    await prisma.tenantSubscription.update({
+      where: { tenantId: b.id },
+      data: { externalPayment: true },
+    });
+    const dailyCount: unknown[] = [];
+    const log = jest.spyOn((job as any).logger, "log").mockImplementation((m: unknown) => {
+      dailyCount.push(m);
+    });
+    jest.useFakeTimers({ doNotFake: ["nextTick", "setImmediate", "setTimeout", "setInterval"] });
+    try {
+      jest.setSystemTime(new Date("2026-12-24T00:00:05.000Z"));
+      await job.endCardBilling();
+      jest.setSystemTime(new Date("2026-12-24T01:00:05.000Z"));
+      await job.endCardBilling();
+    } finally {
+      jest.useRealTimers();
+      log.mockRestore();
+    }
+    expect(dailyCount).toHaveLength(1);
+    expect(stripe.subs.get(b.subId).status).toBe("active");
+  });
+});
