@@ -39,13 +39,27 @@ import { UpdateBrandingDto } from "./dto/update-branding.dto";
 import { compressImage } from "../storage/compress.util";
 import { TRIAL_LENGTH_DAYS, planKeyFromEnum } from "../billing/plan-catalog.constants";
 import { OwnerAlertService } from "../email/owner-alert.service";
-import { issueSignupLink, mayUseVerificationLink } from "../auth/verification-link-eligibility";
+import {
+  forgetSignupLinkSend,
+  hasRecentSignupLink,
+  issueSignupLink,
+  mayUseVerificationLink,
+  waitingSignups,
+} from "../auth/verification-link-eligibility";
 import { assertSafeTextCell } from "../common/safe-text-cell";
 import { isApprovedTestTenantSlug } from "../common/tenant-class.util";
 import { FALLBACK_ZONE } from "../common/tenant-time-zone";
 import { assertValidTenantTimeZone } from "../system-config/tenant-timezone.writer";
 import { createPendingFirstRun } from "../billing/first-run-marker";
 import { newTenantConfigData } from "./new-tenant-config";
+
+export type SignupResendOptions = {
+  /** Only this business. */
+  tenantId?: string;
+  /** The person asked for a new password. */
+  forgot?: boolean;
+  max?: number;
+};
 
 const RESERVED_SLUGS = new Set([
   "api",
@@ -281,6 +295,7 @@ export class TenantsService {
         ?.verificationMailFailed(result.tenant.id, result.user.email)
         ?.catch(() => undefined);
     }
+    if (!emailSent) await this.forgetSend(result.linkId);
 
     return {
       tenant: {
@@ -314,27 +329,26 @@ export class TenantsService {
   }
 
   /**
-   * Sends a new verification link to an INACTIVE account, when it is eligible for one (verification-link-eligibility.ts).
-   * Runs in the background job. Returns whether a send was attempted and delivered; a failed send is logged.
+   * Sends a new verification link to every sign-up still waiting on this address (`waitingSignups`), each in its own
+   * transaction, so one failure never keeps the others from theirs. Runs in the background job. Returns whether any
+   * mail was delivered; nobody waiting is the same silent false as an unknown address.
    */
-  async sendVerificationAgain(email: string): Promise<boolean> {
-    const user = await this.prisma.user.findFirst({
-      where: {
-        email: email.toLowerCase().trim(),
-        status: "INACTIVE",
-        role: "TENANT_ADMIN",
-        lastLoginAt: null,
-        deletedAt: null,
-      },
-      include: { tenant: { select: { id: true, name: true, slug: true } } },
-    });
-
-    // Silent return to prevent email enumeration
-    if (!user || !user.tenant) return false;
-    // The same eligibility test the link itself is checked against; a refused class gets the
-    // same silent answer as an unknown address.
-    if (!(await mayUseVerificationLink(this.prisma, user))) return false;
-    return (await this.mailNewSignupLink({ ...user, tenant: user.tenant }))?.delivered === true;
+  async sendVerificationAgain(
+    email: string,
+    { tenantId, forgot, max = 5 }: SignupResendOptions = {},
+  ): Promise<boolean> {
+    let sent = false;
+    for (const user of await waitingSignups(this.prisma, email, max, tenantId)) {
+      if (!user.tenant) continue;
+      try {
+        const account = { ...user, tenant: user.tenant };
+        const mail = await this.mailNewSignupLink(account, { publicRequest: true, forgot });
+        if (mail?.delivered) sent = true;
+      } catch (err) {
+        this.logger.error(`Could not send user ${user.id} a new link: ${(err as Error).name}`);
+      }
+    }
+    return sent;
   }
 
   /**
@@ -374,21 +388,26 @@ export class TenantsService {
 
   /**
    * One new sign-up link for one waiting account, mailed to the address on the account. Null: the account is not
-   * waiting any more (nothing issued, nothing sent). A failed send is logged and answered as not delivered.
+   * waiting any more, or (public request) got a link in the last two minutes: nothing issued, nothing sent. A failed
+   * send is logged and answered as not delivered.
    */
-  private async mailNewSignupLink(user: {
-    id: string;
-    username: string;
-    email: string;
-    tenant: { id: string; name: string; slug: string };
-  }): Promise<Pick<EmailSendResult, "delivered" | "holdCode"> | null> {
-    // B448: a resend rotates the link: the earlier live row is burned and a new one written with its id in the JWT.
+  private async mailNewSignupLink(
+    user: {
+      id: string;
+      username: string;
+      email: string;
+      tenant: { id: string; name: string; slug: string };
+    },
+    { publicRequest, forgot }: { publicRequest?: boolean; forgot?: boolean } = {},
+  ): Promise<Pick<EmailSendResult, "delivered" | "holdCode"> | null> {
+    // B448: a resend writes one more link row, its id in the JWT; earlier links work until one is opened.
     // The account row is locked and the test re-run inside the transaction: a deactivation writes the same row and
     // burns the links in its own transaction, so the two serialize and a resend can never mint a row after the burn.
     const linkId = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${user.id} FOR UPDATE`;
       const locked = await tx.user.findUnique({ where: { id: user.id } });
       if (!locked || locked.deletedAt || !(await mayUseVerificationLink(tx, locked))) return null;
+      if (publicRequest && (await hasRecentSignupLink(tx, user.id))) return null;
       return issueSignupLink(tx, user.id);
     });
     if (!linkId) return null;
@@ -412,6 +431,7 @@ export class TenantsService {
         workspaceId: user.tenant.slug,
         businessName: user.tenant.name,
         resendFor: { username: user.username },
+        forgot,
       });
       const sendResult = await this.email.send({
         tenantId: user.tenant.id,
@@ -428,6 +448,7 @@ export class TenantsService {
             `(user ${user.id}) — transport=${sendResult.transport} ` +
             `error=${sendResult.error ?? sendResult.smtpFallbackReason ?? "unknown"}.`,
         );
+        await this.forgetSend(linkId);
       }
       return sendResult;
     } catch (err: any) {
@@ -435,8 +456,16 @@ export class TenantsService {
         `Failed to resend verification email for tenant "${user.tenant.slug}" ` +
           `(user ${user.id}): ${err?.message ?? err}`,
       );
+      await this.forgetSend(linkId);
       return { delivered: false };
     }
+  }
+
+  /** A mail that didn't go out must not hold the next press back. Best-effort: it never fails the request. */
+  private async forgetSend(linkId: string): Promise<void> {
+    await forgetSignupLinkSend(this.prisma, linkId).catch((err: Error) =>
+      this.logger.warn(`Could not clear a failed sign-up mail: ${err.name}`),
+    );
   }
 
   async getBranding(slug: string) {

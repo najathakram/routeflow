@@ -3172,7 +3172,7 @@ export class PlatformAdminService {
       await revokeUserEmailChanges(tx, adminUser.id);
       const hasEmail = !!now.email && !isInternalEmail(now.email);
       // No mail: the password is handed over by the person who pressed.
-      const quiet = letIn || (await wasLetInUnconfirmed(tx, now));
+      const quiet = letIn || (hasEmail && (await wasLetInUnconfirmed(tx, now)));
       return {
         quiet,
         link:
@@ -3190,7 +3190,7 @@ export class PlatformAdminService {
 
     // After the commit: the mail never holds the transaction open, and a failed send never undoes the reset.
     const sent = quiet
-      ? { emailSent: false, skippedReason: null }
+      ? { emailSent: false, skippedReason: letIn ? null : ("unconfirmed" as const) }
       : await sendSetPasswordLink(
           { prisma: this.prisma, email: this.emailService, webUrl: webBase, logger: this.logger },
           {

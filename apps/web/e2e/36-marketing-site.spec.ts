@@ -729,10 +729,9 @@ test.describe("T13b — W3 M2-M4: visitor counts", () => {
     await settled(page);
     expect(await stillSameDocument(page), "the move to check-email was a client one").toBe(true);
 
-    // "Sign up again" is a full page load, so the browser's referrer is the check-email address,
-    // query string and all. It stops at the browser.
-    // W-1519: by role and name, since the site footer's "Start free trial" also links to /signup.
-    await page.getByRole("link", { name: "Sign up again", exact: true }).click();
+    // A full page load from here (the page's own links to a counted page are client moves), so the browser's
+    // referrer is the check-email address, query string and all. It stops at the browser.
+    await page.evaluate(() => window.location.assign("/signup"));
     await page.waitForURL("**/signup");
     await settled(page);
 

@@ -2,8 +2,9 @@
 // The endpoint is deliberately enumeration-safe (always 200, same body), so "sent" never proves
 // delivery for a real account; a non-2xx (429 included) or a network failure is "failed".
 
-export const RESEND_SENT_COPY = "If that address has a pending account, a new link is on its way.";
-export const RESEND_FAILED_COPY = "Something went wrong. Please try again in a moment.";
+export const RESEND_SENT_COPY =
+  "If this address is waiting, a link is on its way. You can ask again in 2 minutes.";
+export const RESEND_FAILED_COPY = "We couldn't do that right now. Try again in a minute.";
 
 export async function requestVerificationResend(email: string): Promise<"sent" | "failed"> {
   const apiUrl =

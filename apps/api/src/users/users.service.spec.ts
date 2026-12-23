@@ -88,7 +88,8 @@ describe("UsersService", () => {
 
       const call = prisma.user.findFirst.mock.calls[0][0] as any;
       expect(call.where.OR[1]).toEqual({
-        email: { equals: "Acme_Owner@Example.com", mode: "insensitive" },
+        // W-2918b: `_` stands for itself, never for any letter
+        email: { equals: "Acme\\_Owner@Example.com", mode: "insensitive" },
         tenantId: "tenant-1",
       });
     });
@@ -193,6 +194,19 @@ describe("UsersService", () => {
 
       prisma.user.findMany.mockResolvedValue([{ id: "a" }, { id: "b" }] as any);
       expect(await service.findByEmailCrossTenant("shared@example.com")).toBeNull();
+    });
+
+    it("W-2918b: the address as typed decides first; other capitals only when it finds nobody", async () => {
+      prisma.user.findMany.mockResolvedValueOnce([{ id: "exact" }] as any);
+      expect(await service.findByEmailCrossTenant("Owner@Acme.example")).toEqual({ id: "exact" });
+      expect(prisma.user.findMany).toHaveBeenCalledTimes(1);
+
+      prisma.user.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: "a" }] as any);
+      expect(await service.findByEmailCrossTenant("Owner@Acme.example")).toEqual({ id: "a" });
+      expect((prisma.user.findMany.mock.calls[2][0] as any).where.email).toEqual({
+        equals: "Owner@Acme.example",
+        mode: "insensitive",
+      });
     });
   });
 

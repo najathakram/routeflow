@@ -48,7 +48,8 @@ export function mayMintInvite(account: {
 }
 
 /** Why a set-password email did not go out; null on `SetPasswordSendResult` when it did. */
-export type SetPasswordSkipReason = "no-email" | "not-active" | "held" | "not-delivered" | "error";
+export type SetPasswordSkipReason =
+  "no-email" | "not-active" | "held" | "not-delivered" | "error" | "unconfirmed";
 
 export interface SetPasswordSendResult {
   emailSent: boolean;
