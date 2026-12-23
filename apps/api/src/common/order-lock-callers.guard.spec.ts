@@ -662,6 +662,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "orders/counter-sale/counter-sale-void.service.ts#voidInTx": "Order > Invoice",
     "orders/edit-overpay-judge.ts#assertEditCannotOverpay": "Order > Invoice",
     "orders/edit-overpay-judge.ts#judgeEditTail": "Order > Invoice", // B1659 C1b: withOrderBillingLock before the combined write
+    "orders/edit-overpay-judge.ts#judgeTail": "Order > Invoice", // W-2667: withOrderBillingLock before the resync relink
     "orders/edit-overpay-judge.ts#assertNoCutBelowCredit": "Order > Invoice", // B1595: the credit floor, withOrderBillingLock first
     "orders/order-cancel-impact.ts#lockOrderAndInvoicesInTx": "Order > Invoice",
     "orders/order-cancel-impact.ts#lockOrderForCancel": "Order > Invoice",
@@ -784,7 +785,7 @@ describe("B1659 B-15 (R4): provenance is written only under the order's locks, n
       "invoices/invoice-order-match.ts#assertEditReachesInvoices",
       "invoices/invoices.service.ts#resyncOrderInvoicesForEdit",
       "invoices/order-backsync.ts#recomputeOrderFromInvoices", // R-1711 PR-1: moved out of invoices.service.ts
-      "orders/edit-overpay-judge.ts#judgeTail", // W-2667: inside the credit floor's plan callback, under its billing lock
+      "orders/edit-overpay-judge.ts#judgeTail", // W-2667: on a resync, and inside the floor's plan callback; both under the billing lock
     ]);
     expect(callSites("stampBacksyncLink")).toEqual([
       "invoices/invoice-line-relink.ts#stampBacksyncLink",
