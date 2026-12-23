@@ -1,7 +1,6 @@
-import { formatQtySplit, normalizeBoxesPieces, type ShortPickLine } from "@routeflow/pricing";
+import { formatQtySplit, normalizeBoxesPieces } from "@routeflow/pricing";
 import type { OrderItem } from "@/lib/api/orders";
 import { orderLineName } from "@/lib/product-display";
-import { leftToDeliverText } from "@/lib/driver-stop-copy";
 
 /** W-2853: the words for goods a driver didn't deliver. They go back in stock when the stop closes, unless already billed. */
 export const REFUSED_STOP_NOTE =
@@ -9,22 +8,6 @@ export const REFUSED_STOP_NOTE =
 export const UNDO_STOP_QUESTION = "Undo this stop? It goes back on the route.";
 export const UNDO_STOP_STOCK_QUESTION =
   "Undo this stop? It goes back on the route, and its goods come out of stock again.";
-
-/** Under a short line on the stop sheet; null when the line is delivered in full. `billed`: an issued invoice charges the order. */
-export function notDeliveredText(
-  line: ShortPickLine,
-  delivered: number | undefined,
-  billed: boolean,
-  productUnit?: string | null,
-): string | null {
-  if (delivered === undefined) return null;
-  const missing = Math.round((line.orderedQty - delivered) * 1000) / 1000;
-  if (!(missing > 0)) return null;
-  const count = leftToDeliverText({ ...line, orderedQty: missing }, productUnit);
-  return billed
-    ? `${count} not delivered.`
-    : `${count} not delivered. They go back in stock when you tap Delivered.`;
-}
 
 type BackLine = Pick<
   OrderItem,

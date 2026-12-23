@@ -25,12 +25,12 @@ import {
 } from "@/lib/api/routes";
 import {
   leftToDeliverText,
+  notDeliveredText,
   stopErrorCopy,
   stopUndoErrorCopy,
   type StopErrorCopy,
 } from "@/lib/driver-stop-copy";
 import {
-  notDeliveredText,
   REFUSED_STOP_NOTE,
   UNDO_STOP_QUESTION,
   UNDO_STOP_STOCK_QUESTION,
