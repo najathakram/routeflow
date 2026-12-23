@@ -81,8 +81,7 @@ import { useSentInvoiceEditConfirm } from "./_components/SentInvoiceEditConfirm"
 import { orderHasFinalInvoice } from "@/lib/unmark-shipped";
 import { orderActionAccess } from "./order-action-access";
 import { ShippedOrderExits } from "./ShippedOrderExits";
-import { OrderLineItemsTable } from "./_components/OrderLineItemsTable";
-import { OrderLineItemCards } from "./_components/OrderLineItemCards";
+import { orderLines } from "./_components/OrderLines";
 import { createInvoiceVariant } from "./_components/create-invoice-variant";
 import { creditSelectionsFromOrder, formatDateOnly } from "./order-detail-helpers";
 import { OrderDateHeader, OrderDateRow } from "./_components/OrderDateLine";
@@ -150,7 +149,7 @@ import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gat
 import { useCustomerLinePricing } from "@/lib/useCustomerLinePricing";
 import { MoneyInput } from "@/components/MoneyInput";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { formatUnitCounts, summarizeLineCounts } from "@routeflow/pricing";
+import { boxesIfUnclear, formatUnitCounts, summarizeLineCounts } from "@routeflow/pricing";
 import { isEditDirty, useOrderEditLeaveGuard } from "./edit-leave-guard";
 import { AppliedCreditsPanel, appliedOnOrderRows } from "./AppliedCreditsPanel";
 import { SplitInvoiceModal } from "../_components/SplitInvoiceModal";
@@ -183,7 +182,7 @@ export default function OrderDetailPage() {
   const { data: order, isLoading, isError } = useOrder(id);
   // `order_ui_v2` (dark): card-list lines instead of the table.
   const orderUiV2 = useOrderUiV2();
-  const OrderLines = orderUiV2.enabled ? OrderLineItemCards : OrderLineItemsTable;
+  const OrderLines = orderLines(orderUiV2.enabled);
   const staffFulfilment = useStaffFulfilment();
   const fulfilmentCaps = useFulfilmentCaps();
   // Keep the Fulfillment row rendered once it has been shown for this order: a PICKUP -> SHIP move on a
@@ -973,8 +972,8 @@ export default function OrderDetailPage() {
     order.status === "CANCELLED"
       ? order.lineItems
       : order.lineItems.filter((li) => li.status !== "CANCELLED");
-  // W-1185: the shared line/unit counts (boxes and pieces are never added together).
-  const counts = summarizeLineCounts(summaryLineItems);
+  // W-1185: the shared line/unit counts (boxes and pieces are never added together). W-2776: a bare boxed line is boxes.
+  const counts = summarizeLineCounts(summaryLineItems.map(boxesIfUnclear));
 
   const shipFirst = order.fulfillPath === "SHIP";
   const shipmentSection = (

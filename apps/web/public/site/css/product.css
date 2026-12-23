@@ -29,8 +29,8 @@
 .lp-dot{fill:var(--rf-text);opacity:0}
 .lp-mid{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;justify-items:center;gap:4px;font-size:15px;font-weight:560;letter-spacing:0}
 .lp-mid img{width:40px;height:40px}
-.lp-steps{position:absolute;inset:0;list-style:none;margin:0;padding:0}
-.lp-s{position:absolute;width:30%;display:grid;justify-items:center;gap:4px;text-align:center;transform:translateX(-50%);margin-top:calc(var(--ic)/-2)}
+.lp-steps{position:absolute;inset:0;pointer-events:none;list-style:none;margin:0;padding:0}
+.lp-s{position:absolute;pointer-events:auto;width:30%;display:grid;justify-items:center;gap:4px;text-align:center;transform:translateX(-50%);margin-top:calc(var(--ic)/-2)}
 .lp-s b{padding:2px 4px;border-radius:8px;background:var(--rf-job-bg,var(--rf-soft));font-size:clamp(14px,1.25vw,17px);font-weight:500;line-height:1.2;letter-spacing:0;text-wrap:balance}
 .lp-ic{display:grid;place-items:center;width:var(--ic);height:var(--ic);border-radius:50%;background:var(--rf-white);color:var(--rf-text);outline:6px solid var(--rf-job-bg,var(--rf-soft))}
 .lp-ic .ico{width:55%;height:55%;stroke-width:1.8}

@@ -1,6 +1,6 @@
 import { InvoiceItemSystemKind } from "@prisma/client";
 import { NSF_FEE_DESCRIPTION_PREFIX } from "../sales-agents/commission-math";
-import { partitionInvoiceLines, RESYNC_ITEM_SELECT } from "./resync-plan";
+import { keptFeeLines, partitionInvoiceLines, RESYNC_ITEM_SELECT } from "./resync-plan";
 
 /**
  * #2268 — `partitionInvoiceLines` skips a system NSF fee line instead of bailing, so an invoice
@@ -194,9 +194,44 @@ describe("partitionInvoiceLines: a hand-added fee line (B1659 fee exit, quick-14
   const newLine = { ...yLine, name: "New", invoicedQty: 0 };
   const oldItem = { ...fee, description: "Old" };
 
-  it("stays null: (ii-iso) a renamed custom line Y linked nowhere at invoicedQty 0, its old unlinked line on the DRAFT", () => {
-    expect(partitionInvoiceLines([draft([cola, oldItem])], facts([colaLine, newLine]))).toBeNull();
+  // W-2743: another line survived the save (linked, invoicedQty > 0), so the unbilled line is new and the loose row is the fee.
+  it("keeps the old line: (ii-iso) a new unlisted line beside a surviving linked line", () => {
+    expect(partitionInvoiceLines([draft([cola, oldItem])], facts([colaLine, newLine]))).toEqual(
+      MAP,
+    );
   });
+
+  it("stays null: (ii-iso) the same shape where no line survived (every invoicedQty 0)", () => {
+    const fresh = { ...colaLine, id: "oi-1b", invoicedQty: 0 };
+    expect(partitionInvoiceLines([draft([oldItem])], facts([fresh, newLine]))).toBeNull();
+  });
+
+  it("W-2743: a loose row with the unlisted line's exact name is that line, so the hand fee beside it is kept", () => {
+    const loose = { ...fee, description: "New" };
+    const kept = keptFeeLines([draft([loose, fee])], facts([newLine]), true); // before delivery
+    expect([kept(fee, draft([])), kept(loose, draft([]))]).toEqual([true, false]);
+  });
+
+  it("W-2743: a typed row apart only by capitals and outer spaces stands for the unbilled line", () => {
+    const loose = { ...fee, description: " new " };
+    const kept = keptFeeLines([draft([loose, fee])], facts([newLine]));
+    expect([kept(fee, draft([])), kept(loose, draft([]))]).toEqual([true, false]);
+  });
+
+  it.each([15, 20])(
+    "W-2743: of two rows of the unbilled line's name the MANUAL one stands for it, in either order (typed %d)",
+    (amount) => {
+      const own = { ...fee, description: "New", priceType: "MANUAL", subtotal: 15 };
+      const hand = { ...fee, description: "New", priceType: "STANDARD", subtotal: amount };
+      for (const rows of [
+        [own, hand],
+        [hand, own],
+      ]) {
+        const kept = keptFeeLines([draft(rows)], facts([{ ...newLine, subtotal: amount }]), true);
+        expect([kept(hand, draft([])), kept(own, draft([]))]).toEqual([true, false]);
+      }
+    },
+  );
 
   it("control for (ii-iso): the same shape with Y linked on the DRAFT at its invoicedQty keeps the old line", () => {
     const items = [cola, yItem(5), oldItem];

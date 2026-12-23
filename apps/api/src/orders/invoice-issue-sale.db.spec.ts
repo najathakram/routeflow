@@ -153,9 +153,10 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
         return (await door.issueSale(inv.id, dto as never, user)) as any;
       });
     const page = (id: string): Promise<any> => inTenant(() => h.invoicesService.findOne(id, user));
-    const editTo8 = async (orderId: string) => {
+    // `mark`: a delivered line changes only with the admin's confirm, `correctDelivered`
+    const editTo8 = async (orderId: string, mark: { correctDelivered?: true } = {}) => {
       const line = (await prisma.orderItem.findFirstOrThrow({ where: { orderId } })).id;
-      const items = [{ id: line, productId: pA.id, qty: 8 }];
+      const items = [{ id: line, productId: pA.id, qty: 8, ...mark }];
       await inTenant(() => h.orders.updateOrderItems(orderId, { items } as never, user));
     };
     const invoiceNow = (id: string) => prisma.invoice.findUniqueOrThrow({ where: { id } });
@@ -520,6 +521,56 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     expect(send).not.toHaveBeenCalled();
   }, 60_000);
 
+  it("W-2706: on a Pending sale, an edit landing between the check and the delivery is 409, nothing sent", async () => {
+    const t = await seed();
+    const d = await t.draft();
+    await t.inTenant(() =>
+      h.orders.changeStatus(d.orderId, { status: "PENDING" }, t.user, { silent: true }),
+    );
+    const shown = await t.page(d.invoice.id);
+    // the delivery write is the issue's first tenant transaction here (no promote)
+    const real = h.prisma.tenantTransaction.bind(h.prisma);
+    jest.spyOn(h.prisma, "tenantTransaction").mockImplementationOnce(async (...args: any[]) => {
+      await t.editTo8(d.orderId);
+      return (real as any)(...args);
+    });
+    const send = spySend();
+
+    await expect(t.issue(shown, shown.orderRevisionNumber)).rejects.toMatchObject(stale);
+
+    expect((await t.orderNow(d.orderId))!.status).toBe("PENDING");
+    expect(await t.onHand()).toBe(92); // the edit's own 3 more, nothing from the issue
+    expect(send).not.toHaveBeenCalled();
+  }, 60_000);
+
+  it.each(["a draft order", "a pending order", "a delivered order with a draft invoice"])(
+    "W-2706: %s, an edit landing right before the send is 409: the invoice is not sent although the order changed",
+    async (path) => {
+      const t = await seed();
+      const d = await t.draft();
+      if (path === "a pending order")
+        await t.inTenant(() =>
+          h.orders.changeStatus(d.orderId, { status: "PENDING" }, t.user, { silent: true }),
+        );
+      if (path === "a delivered order with a draft invoice") {
+        await t.issue(d.invoice);
+        await t.inTenant(() => h.invoicesService.revertInvoiceToDraft(d.invoice.id, t.user));
+      }
+      const shown = await t.page(d.invoice.id);
+      const real = h.invoicesService.send.bind(h.invoicesService);
+      spySend().mockImplementationOnce(async (...args) => {
+        await t.editTo8(d.orderId, { correctDelivered: true });
+        return real(...args);
+      });
+
+      await expect(t.issue(shown, shown.orderRevisionNumber)).rejects.toMatchObject(stale);
+
+      expect((await t.invoiceNow(d.invoice.id)).status).toBe("DRAFT");
+      expect(await t.onHand()).toBe(92); // the 5 sold and the edit's 3 more, once each
+    },
+    60_000,
+  );
+
   // W-2672: the line door reads the STORED switch strictly; a stored "on" also refuses Return to draft, so it is opt-in
   const storeSwitchOn = (tenantId: string) =>
     h.prisma.tenantFeatureConfig.create({
@@ -593,11 +644,9 @@ describeDb("W-2627: issue a saved invoice-first draft from the invoice, real Pos
     expect((await t.book(d)).total).toBe(62);
     await t.save(d, (rows) => rows.filter(t.isA));
     expect(await t.book(d)).toMatchObject({ total: 50, shelf: 100, moves: 0 });
-    const before = await t.book(d);
-    await expect(
-      t.save(d, (rows) => [...rows, { description: "Fuel", qty: 1, unitPrice: 2 }]),
-    ).rejects.toMatchObject({ response: { message: "A line added to a sale needs a product." } });
-    expect(await t.book(d)).toEqual(before);
+    // W-2653: a saved draft takes a new charge: money only, the shelf untouched
+    await t.save(d, (rows) => [...rows, { description: "Fuel", qty: 1, unitPrice: 2 }]);
+    expect(await t.book(d)).toMatchObject({ total: 52, shelf: 100, moves: 0 });
   }, 60_000);
 
   it("W-2672: a delivery day that has since passed still saves and issues", async () => {

@@ -84,6 +84,7 @@ export function invalidateInvoiceMoney(qc: QueryClient, invoiceId?: string) {
   }
   qc.invalidateQueries({ queryKey: ["orders"] });
   qc.invalidateQueries({ queryKey: ["collections"] }); // W-1490: Follow up balances
+  qc.invalidateQueries({ queryKey: ["finance-dashboard"] }); // W-2737: the Finance overview tiles
 }
 
 /** W-2740: a payment voided or bounced takes the credit it made with it; the invoice's "Give back" reads this list. */
@@ -1407,7 +1408,11 @@ export function useUpdateInvoiceSettings() {
   const qc = useQueryClient();
   return useMutation<InvoiceSettings, Error, Partial<InvoiceSettings>>({
     mutationFn: (dto) => apiClient.patch("/settings/invoice", dto).then((r) => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["invoice-settings"] }),
+    onSuccess: () => {
+      // W-2719: GET /settings folds in invoice settings too, and the screens read it there
+      void qc.invalidateQueries({ queryKey: ["settings"] });
+      return qc.invalidateQueries({ queryKey: ["invoice-settings"] });
+    },
   });
 }
 

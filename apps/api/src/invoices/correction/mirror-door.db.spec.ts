@@ -783,6 +783,26 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     expect((await book(s)).invoices[0].total).toBe(60);
   }, 90_000);
 
+  it("W-2628: a draft holding a payment of 100.00, cut to 60.00: 409, nothing written", async () => {
+    const s = await seed({ led: true });
+    await byInvoice(s, { a: { qty: 16 } }); // 80.00 + 20.00
+    await h.prisma.invoicePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: s.invoice.id,
+        amount: "100.00",
+        method: "CASH",
+        status: "PAID",
+      },
+    });
+    const before = await book(s);
+    expect(await outcome(byInvoice(s, { a: { qty: 8 } }))).toMatchObject({
+      status: 409,
+      code: "ORDER_EDIT_WOULD_OVERPAY",
+    });
+    expect(await book(s)).toEqual(before);
+  }, 90_000);
+
   it("notes and due date ride with the line change", async () => {
     const s = await seed();
     const dto = {
