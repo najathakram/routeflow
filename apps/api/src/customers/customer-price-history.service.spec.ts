@@ -350,7 +350,10 @@ describe("CustomerPriceHistoryService", () => {
       expect(reads).toHaveLength(2);
       for (const q of reads)
         expect(q.orderBy).toEqual([{ issueDate: "desc" }, { createdAt: "desc" }, { id: "desc" }]);
-      expect(reads[0].select.items.orderBy).toEqual([{ createdAt: "desc" }, { id: "desc" }]);
+      const newestLine = [{ createdAt: "desc" }, { id: "desc" }];
+      expect(reads[0].select.items.orderBy).toEqual(newestLine);
+      const [orders] = prisma.order.findMany.mock.calls[0];
+      expect(orders.select.lineItems.orderBy).toEqual(newestLine);
     });
 
     it("an invoice with no order carries empty order refs (contract fields are strings)", async () => {
