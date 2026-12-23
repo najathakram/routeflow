@@ -58,6 +58,8 @@ export interface CustomerRecordPaymentModalProps {
   focusInvoiceId?: string;
   /** P-30 Follow up: pay only these invoices (the rows the person ticked), oldest first. */
   invoiceIds?: string[];
+  /** W-2858: the amount already typed elsewhere; it wins over the focused invoice's balance. */
+  startAmount?: string;
 }
 
 /**
@@ -73,6 +75,7 @@ export function CustomerRecordPaymentModal({
   onSuccess,
   focusInvoiceId,
   invoiceIds,
+  startAmount,
 }: CustomerRecordPaymentModalProps) {
   const { toast } = useToast();
   const router = useRouter();
@@ -103,7 +106,7 @@ export function CustomerRecordPaymentModal({
     onSuccess?.();
     onClose();
   });
-  const [totalAmount, setTotalAmount] = React.useState("");
+  const [totalAmount, setTotalAmount] = React.useState(startAmount ?? "");
   const [bankCharges, setBankCharges] = React.useState("");
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
   const [paidAt, setPaidAt] = React.useState(() => tenantTodayIso(zone));
@@ -138,12 +141,12 @@ export function CustomerRecordPaymentModal({
     focusSeeded.current = true;
     const focus = plan.rows.find((r) => r.invoiceId === focusInvoiceId);
     if (!focus) return;
-    setTotalAmount(String(focus.balanceBefore));
+    if (!startAmount) setTotalAmount(String(focus.balanceBefore));
     if (mayHand) {
       focusPin.current = { id: focus.invoiceId, value: String(focus.balanceBefore) };
       setPins({ [focus.invoiceId]: String(focus.balanceBefore) });
     }
-  }, [plan, focusInvoiceId, mayHand, setPins]);
+  }, [plan, focusInvoiceId, mayHand, setPins, startAmount]);
 
   const { total } = form;
   const blocked = planBlocked(form) || statusCheck.unknown;

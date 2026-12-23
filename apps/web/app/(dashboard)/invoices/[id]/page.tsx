@@ -114,6 +114,7 @@ import { UnvoidConfirmModal, VoidConfirmModal, voidedToast } from "./_components
 import { PaymentRowActions, isPaymentEditable } from "./_components/PaymentRowActions";
 import { type PaymentFormState } from "./_components/payment-form";
 import { RecordPaymentModal } from "./_components/RecordPaymentModal";
+import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
 import { RestrictionOverrideNote } from "@/components/RestrictionOverrideNote";
 import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
 import { CategorySummary, UngroupedInvoiceNote } from "./CategorySummary";
@@ -625,6 +626,7 @@ export default function InvoiceDetailPage() {
 
   const [isPaymentOpen, setIsPaymentOpen] = React.useState(false);
   // W-1503 H-3w: "Record again" fills the form from a voided row; cleared whenever the form closes.
+  const [creditAmount, setCreditAmount] = React.useState<string | null>(null);
   const [paymentPrefill, setPaymentPrefill] = React.useState<Partial<PaymentFormState> | null>(
     null,
   );
@@ -1731,7 +1733,12 @@ export default function InvoiceDetailPage() {
       {/* What's Next guidance banner */}
       {isStaff ? (
         <div data-testid="whats-next-banner" data-state={facts.state.toLowerCase()}>
-          <WhatsNextBanner {...facts} issue={saleUi.issuable} deliver={saleUi.deliver} />
+          <WhatsNextBanner
+            {...facts}
+            issue={saleUi.issuable}
+            deliver={saleUi.deliver}
+            creditOnly={creditApplied > 0 && amountPaid <= 0 && advanceApplied <= 0}
+          />
         </div>
       ) : user?.role === "CUSTOMER" && customerDueLine ? (
         <p className="text-sm text-muted-foreground" data-testid="customer-due-line">
@@ -2374,7 +2381,25 @@ export default function InvoiceDetailPage() {
         isPending={recordPayment.isPending}
         statusCheck={paymentStatus}
         prefill={paymentPrefill}
+        onKeepAsCredit={
+          invoice.customer?.isWalkIn // W-2858: the shared walk-in row keeps no credit
+            ? undefined
+            : (amount) => {
+                setIsPaymentOpen(false);
+                setCreditAmount(amount);
+              }
+        }
       />
+      {creditAmount !== null && (
+        <CustomerRecordPaymentModal
+          customerId={invoice.customerId}
+          customerName={invoice.customer?.businessName}
+          focusInvoiceId={invoice.id}
+          invoiceIds={[invoice.id]} // this invoice only, so the rest is credit
+          startAmount={creditAmount}
+          onClose={() => setCreditAmount(null)}
+        />
+      )}
 
       {isAdvanceOpen && invoice.customerId && (
         <ApplyAdvanceModal

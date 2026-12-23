@@ -3,9 +3,11 @@
 import * as React from "react";
 import { Paperclip, X } from "lucide-react";
 import { Button, Modal, cn, TAP_TARGET } from "@routeflow/ui/web";
+import { roundMoney } from "@routeflow/pricing";
 import { PaymentMethodPicker } from "@/components/PaymentMethodPicker";
 import { PaymentStatusCheck } from "@/components/PaymentStatusCheck";
 import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
+import { fmt } from "@/lib/formatting";
 import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 import { type PaymentStatusCheck as PaymentStatusCheckState } from "@/lib/use-payment-status-check";
 import { BANK_DATE_HELP, BANK_DATE_LABEL, type PaymentFormState } from "./payment-form";
@@ -20,6 +22,7 @@ export function RecordPaymentModal({
   isPending,
   statusCheck,
   prefill,
+  onKeepAsCredit,
 }: {
   isOpen: boolean;
   onClose: () => void;
@@ -30,6 +33,8 @@ export function RecordPaymentModal({
   statusCheck: PaymentStatusCheckState;
   /** W-1503 H-3w: "Record again" on a voided row opens the form filled from that row. */
   prefill?: Partial<PaymentFormState> | null;
+  /** W-2858: record more than is owed on the customer form (rest kept as credit); absent where none can be kept. */
+  onKeepAsCredit?: (amount: string) => void;
 }) {
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
   // W-1870 r2: Escape / Cancel / X hand focus back to the opener (More actions when it is gone)
@@ -71,6 +76,8 @@ export function RecordPaymentModal({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- SA-943: the zone arriving mid-open must not wipe what was typed
   }, [isOpen, balanceDue, prefill]);
+
+  const overOwed = roundMoney(parseFloat(form.amount) || 0) > roundMoney(balanceDue);
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -136,6 +143,21 @@ export function RecordPaymentModal({
             )}
           />
           {amountError && <p className="mt-1 text-xs text-danger">{amountError}</p>}
+          {overOwed && (
+            <div className="mt-2 space-y-2">
+              <p className="text-sm text-navy">This is more than the {fmt(balanceDue)} owed.</p>
+              {onKeepAsCredit && !statusCheck.unknown && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={isPending}
+                  onClick={() => onKeepAsCredit(form.amount)}
+                >
+                  Record it and keep the rest as credit
+                </Button>
+              )}
+            </div>
+          )}
         </div>
 
         <div>

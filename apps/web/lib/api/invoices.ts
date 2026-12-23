@@ -947,7 +947,12 @@ export function useRecordInvoicePayment() {
       ),
     // SA-750r3: the invoice page answers a closed-day refusal with its own fixed copy (dayClosedCopy): no second toast.
     // Row 498: and a duplicate-reference refusal with its own "Record anyway" toast.
-    meta: { localErrorToast: isRecordPaymentLocalRefusal },
+    // W-2858: the page also says a 400's own sentence (paying more than is owed), so one toast.
+    meta: {
+      localErrorToast: (err: unknown) =>
+        isRecordPaymentLocalRefusal(err) ||
+        (err as { response?: { status?: number } }).response?.status === 400,
+    },
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
     },
