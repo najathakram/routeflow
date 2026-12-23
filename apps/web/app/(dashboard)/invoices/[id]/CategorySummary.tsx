@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { ProductTotals, type ProductTotalsLine } from "@/components/ProductTotals";
+import { PlaceTotals, type ProductTotalsLine } from "@/components/ProductTotals";
 import { apiClient } from "@/lib/api-client";
 import { fmt } from "@/lib/formatting";
 import { invoiceCategorySummary } from "@/lib/invoice-line-sections";
@@ -24,7 +24,7 @@ export function CategorySummary({
     : null;
   return (
     <>
-      <ProductTotals lines={invoice?.items ?? []} />
+      <PlaceTotals place="invoices" lines={invoice?.items ?? []} />
       {rows && (
         <div className="mt-4 flex justify-end" data-testid="category-summary">
           <div className="w-full max-w-xs text-sm">

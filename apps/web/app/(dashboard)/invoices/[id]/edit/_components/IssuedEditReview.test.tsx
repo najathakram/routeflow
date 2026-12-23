@@ -6,6 +6,7 @@ import { act, renderWithProviders, screen, within } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
 import { CODE_REFUSALS } from "@/lib/invoice-edit-refusal-copy";
 import { IssuedEditReview } from "./IssuedEditReview";
+import { lineChangesOf, lineWords } from "./line-changes";
 
 const preview = (extra: Record<string, unknown> = {}) =>
   ({
@@ -873,5 +874,71 @@ describe("W-2602 the review's words", () => {
     const dl = screen.getByTestId("issued-edit-review").querySelector("dl")!.textContent!;
     expect(dl).toContain("Credit used$5.00");
     expect(dl).not.toMatch(/Paid/);
+  });
+});
+
+describe("IssuedEditReview changed lines (W-2705)", () => {
+  const line = (id: string, description: string, extra: Record<string, unknown> = {}) =>
+    lineWords({ id, description, qty: 10, unitPrice: 10, ...extra }, 100);
+  const before = [line("a", "Gum"), line("b", "Mints"), line("c", "Same")];
+  const after = [line("a", "Gum mint"), line("c", "Same"), { ...line("e", "Cola"), id: undefined }];
+  const open = (route: string) =>
+    renderWithProviders(
+      <IssuedEditReview
+        preview={preview({ route })}
+        body={BODY}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        lineChanges={lineChangesOf(before, after)}
+      />,
+    );
+  it("names a rename, added and removed lines, and no unchanged one", () => {
+    open("in_place");
+    const list = screen.getByRole("list", { name: "Lines that change" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((r) => r.textContent),
+    ).toEqual([
+      "Gum → Gum mintQty 10 · Price $10.00 · Amount $100.00",
+      "Cola (added)Qty 10 · Price $10.00 · Amount $100.00",
+      "Mints (removed)Qty 10 · Price $10.00 · Amount $100.00",
+    ]);
+  });
+  it("reads no stray space as a rename, and no missing amount as a number", () => {
+    const stored = [lineWords({ id: "a", description: "Gum", qty: 1, unitPrice: 10 }, undefined)];
+    const spaced = [lineWords({ id: "a", description: "Gum ", qty: 1, unitPrice: 10 }, 10)];
+    expect(lineChangesOf(stored, spaced)).toEqual([]);
+    expect(lineChangesOf(stored, [])[0].detail).toBe("Qty 1 · Price $10.00 · Amount -");
+  });
+  it("gives a swapped line's two rows their own keys", () => {
+    const error = jest.spyOn(console, "error");
+    const swapped = [{ ...line("a", "Cola"), id: undefined }];
+    renderWithProviders(
+      <IssuedEditReview
+        preview={preview({ route: "in_place" })}
+        body={BODY}
+        saving={false}
+        onSave={jest.fn()}
+        onBack={jest.fn()}
+        lineChanges={lineChangesOf([line("a", "Gum")], swapped)}
+      />,
+    );
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(error.mock.calls.flat().join(" ")).not.toMatch(/same key/);
+    error.mockRestore();
+  });
+  it("lists nothing for a row removed and added back as it was, only for the same product", () => {
+    const row = (id: string | undefined, productId: string) => ({
+      ...lineWords({ key: "k", productId, description: "Gum", qty: 1, unitPrice: 24 }, 24),
+      id,
+    });
+    expect(lineChangesOf([row("a", "p1")], [row(undefined, "p1")])).toEqual([]);
+    expect(lineChangesOf([row("a", "p1")], [row(undefined, "p2")])).toHaveLength(2);
+  });
+  it("lists none where the edit can't be saved", () => {
+    open("credit_note");
+    expect(screen.queryByRole("list", { name: "Lines that change" })).toBeNull();
   });
 });
