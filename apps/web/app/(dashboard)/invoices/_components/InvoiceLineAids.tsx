@@ -306,27 +306,3 @@ export function StruckRegularPrice({
     <p className="text-xs line-through text-navy/70 mt-0.5">${item.regularPrice.toFixed(2)}</p>
   );
 }
-
-/** New sale: the reason a staff price off the customer's special price needs (the server requires it on a sale and on an invoice). */
-export function SaleReasonInput({
-  value,
-  invalid,
-  onChange,
-}: {
-  value?: string;
-  invalid: boolean;
-  onChange: (v: string) => void;
-}) {
-  return (
-    <input
-      type="text"
-      maxLength={200}
-      value={value ?? ""}
-      onChange={(e) => onChange(e.target.value)}
-      aria-label="Reason (required)"
-      aria-invalid={invalid}
-      placeholder="Reason (required)"
-      className={`mt-1 h-8 w-full rounded border bg-white px-2 text-xs max-md:h-11 max-md:text-sm text-navy placeholder:text-navy/40 focus:outline-none focus:ring-1 focus:ring-brand-500 ${invalid ? "border-danger" : "border-surface-border"}`}
-    />
-  );
-}

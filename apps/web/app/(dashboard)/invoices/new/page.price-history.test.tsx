@@ -202,7 +202,9 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
     await new Promise((r) => setTimeout(r, 50)); // let any effect that would write a price run
     expect(rate.value).toContain("15"); // the customer's special price, not the history price
     expect(rate.value).not.toContain("18.75");
-    expect(screen.queryByLabelText("Reason (required)")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ }),
+    ).not.toBeInTheDocument();
     await user.click(chip);
     // the chip only opens the popover: nothing reaches Rate until Use this price
     expect((screen.getByLabelText("Unit price") as HTMLInputElement).value).not.toContain("18.75");
@@ -210,7 +212,7 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
     await within(dialog).findByText("INV-1");
     await user.click(within(dialog).getByRole("button", { name: /Use this price/ }));
     expect((screen.getByLabelText("Unit price") as HTMLInputElement).value).toContain("18.75");
-    expect(screen.getByLabelText("Reason (required)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Add a reason/ })).toBeInTheDocument();
   });
 
   it("T4: changing the customer removes the first customer's chips while the second loads", async () => {

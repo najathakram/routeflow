@@ -22,7 +22,7 @@ import type { PrismaService } from "../prisma/prisma.service";
 import {
   assertPriceEditAllowed,
   decideTierOverride,
-  specialPriceReasonRequired,
+  reasonOnHeldPrice,
 } from "../orders/staff-override";
 import { norm } from "../orders/unit-label-norm";
 import { customerPricing } from "../orders/units-prices-v2";
@@ -36,10 +36,8 @@ import type { ManualLineItem } from "./manual-invoice-lines";
  * `priceType`, `originalPrice`, `overrideReason` and `overriddenBy` on either path:
  *   - within half a cent of the tier price is no override: SPECIAL (original = list) on a special tier,
  *     STANDARD otherwise, the clean tier price stored, no reason, no stamp;
- *   - a real change on a special tier with no reason is refused with the order path's own 400
- *     (`specialPriceReasonRequired`);
  *   - an override below list is DISCOUNTED, at or above list MANUAL; both keep the list price as
- *     `originalPrice` and carry the trimmed reason and the acting user.
+ *     `originalPrice` and carry the trimmed reason (or none) and the acting user.
  * The tier price of a PACK line is the product's tier pack price (`decideTierOverride`, the helper the order
  * create() calls); of a UNIT line the ladder's unit price at the tier (`resolveUnitPrice`, the call the order
  * unit builder makes). Opt-in: only the HTTP create/edit pass a ctx; estimate conversion and recurring
@@ -198,7 +196,7 @@ export async function loadOverride(
 /**
  * The price and stamp for ONE line. `unitLabel` is the line's resolved selling unit (null = the pack). `held` is
  * the stored line an edit re-writes: its price re-sent (within half a cent) keeps ITS price, type, original
- * price, reason and author with no reason needed; a changed price is decided afresh, with the reason sent.
+ * price and author (a sent reason replaces a staff price's text); a changed price is decided afresh, with the reason sent.
  * Pure: no reads (the caller resolved the tier and the ladder).
  */
 export function priceInvoiceLine(args: {
@@ -212,24 +210,24 @@ export function priceInvoiceLine(args: {
   const held =
     args.held && norm(args.held.unitLabel ?? "") === norm(unitLabel ?? "") ? args.held : null;
   const typed = Number(item.unitPrice);
-  if (held && withinStaffOverrideTolerance(typed, Number(held.unitPrice))) {
-    return {
-      unitPrice: roundMoney(Number(held.unitPrice)),
-      stamp: {
-        priceType: (held.priceType ?? "STANDARD") as LinePriceType,
-        originalPrice: held.originalPrice == null ? null : Number(held.originalPrice),
-        overrideReason: held.overrideReason ?? null,
-        overriddenBy: held.overriddenBy ?? null,
-      },
-    };
-  }
-  const reason = item.overrideReason?.trim() || null;
   if (item.overrideReason != null) {
     assertSafeTextCell(
       { overrideReason: item.overrideReason },
       { overrideReason: held?.overrideReason },
     );
   }
+  if (held && withinStaffOverrideTolerance(typed, Number(held.unitPrice))) {
+    return {
+      unitPrice: roundMoney(Number(held.unitPrice)),
+      stamp: {
+        priceType: (held.priceType ?? "STANDARD") as LinePriceType,
+        originalPrice: held.originalPrice == null ? null : Number(held.originalPrice),
+        overrideReason: reasonOnHeldPrice(item.overrideReason, held),
+        overriddenBy: held.overriddenBy ?? null,
+      },
+    };
+  }
+  const reason = item.overrideReason?.trim() || null;
   const tier = ctx.tierOf(String(product.id));
   const decision =
     unitLabel == null
@@ -237,10 +235,9 @@ export function priceInvoiceLine(args: {
           { ...product, pricePerUnit: product.pricePerUnit },
           tier,
           typed,
-          reason,
           ctx.layerOf?.({ ...product, id: String(product.id) }, null),
         )
-      : decideUnit(ctx, product, unitLabel, tier, typed, reason, held);
+      : decideUnit(ctx, product, unitLabel, tier, typed, held);
   // A layer-MANUAL echo (SA-811a R2) carries `overridden: false`: the ladder priced it, not a staff override.
   const overridden =
     "overridden" in decision
@@ -265,7 +262,6 @@ function decideUnit(
   label: string,
   tier: number,
   typed: number,
-  reason: string | null,
   held: HeldLine | null,
 ) {
   const lp = ladderProduct(product);
@@ -319,9 +315,7 @@ function decideUnit(
     baselinePrice: tierPrice,
     listPrice,
     isSpecialTier: isSpecialPrice(tier, listPrice, layer?.price),
-    hasReason: reason != null,
   });
-  if ("refused" in d) throw specialPriceReasonRequired(product.name);
   // SA-811a R2: the customer's own price above the unit's Retail ladder price is the sticky upsell's twin (MANUAL).
   return layer?.aboveList && d.priceType === "SPECIAL"
     ? { ...d, priceType: "MANUAL" as const, overridden: false }
