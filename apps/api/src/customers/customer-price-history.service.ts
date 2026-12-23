@@ -119,14 +119,12 @@ interface Candidate {
   /** The line's selling unit in pieces: >1 = pack, 1 = piece, null = cannot be known (no cost shown). */
   pack: number | null;
   at: Date;
-  tie: string;
 }
 
 const nz = (v: unknown): number | null => (v == null ? null : Number(v));
 
 interface CandidateMeta {
   at: Date;
-  tie: string;
   source: "INVOICE" | "OPEN_ORDER";
   invoiceId: string | null;
   invoiceNumber: string | null;
@@ -152,7 +150,6 @@ function buildCandidate(
   const qty = roundQty(pack != null && pack > 1 ? qtyPieces / pack : qtyPieces);
   return {
     at: meta.at,
-    tie: meta.tie,
     pack,
     row: {
       date: meta.at.toISOString(),
@@ -270,7 +267,11 @@ export class CustomerPriceHistoryService {
           issueDate: true,
           orderId: true,
           order: { select: { orderNumber: true } },
-          items: { where: { productId }, select: { id: true, ...lineSelect } },
+          items: {
+            where: { productId },
+            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            select: { id: true, ...lineSelect },
+          },
         },
       }),
       // Orders that can still owe an invoice (open + delivered). Over-read: billed lines are dropped by the helper.
@@ -300,7 +301,6 @@ export class CustomerPriceHistoryService {
         candidates.push(
           build(it, Number(it.qty), true, {
             at: new Date(inv.issueDate),
-            tie: `${inv.id}:${it.id}`,
             source: "INVOICE",
             invoiceId: inv.id,
             invoiceNumber: inv.invoiceNumber ?? null,
@@ -317,7 +317,6 @@ export class CustomerPriceHistoryService {
       candidates.push(
         build(it, untouched ? it.qty : it.remainingQty, untouched, {
           at: it.orderDate,
-          tie: `${it.orderId}:${it.orderItemId}`,
           source: "OPEN_ORDER",
           invoiceId: null,
           invoiceNumber: null,
@@ -327,9 +326,8 @@ export class CustomerPriceHistoryService {
       );
     }
 
-    candidates.sort(
-      (a, b) => b.at.getTime() - a.at.getTime() || (a.tie < b.tie ? 1 : a.tie > b.tie ? -1 : 0),
-    );
+    // W-2852: each read is already newest first (date, created, id) and this sort is stable, so a day's sales keep that order.
+    candidates.sort((a, b) => b.at.getTime() - a.at.getTime());
     const kept = candidates.slice(0, limit);
 
     // Cost: only for roles that may see it — the movement history is not even read otherwise.
@@ -514,7 +512,7 @@ export class CustomerPriceHistoryService {
         ...EXCLUDE_OPENING_INVOICES,
         items: { some: { productId } },
       },
-      orderBy: [{ issueDate: "desc" }, { id: "desc" }],
+      orderBy: [{ issueDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       take: COMPARE_INVOICE_CAP,
       select: {
         id: true,
@@ -548,7 +546,6 @@ export class CustomerPriceHistoryService {
       for (const it of inv.items ?? []) {
         const c = buildCandidate(ctx, it, Number(it.qty), true, {
           at: new Date(inv.issueDate),
-          tie: inv.id,
           source: "INVOICE",
           invoiceId: null,
           invoiceNumber: null,
@@ -710,7 +707,6 @@ export class CustomerPriceHistoryService {
           true,
           {
             at: new Date(inv.issueDate),
-            tie: `${inv.id}:${it.id}`,
             source: "INVOICE",
             invoiceId: inv.id,
             invoiceNumber: null,

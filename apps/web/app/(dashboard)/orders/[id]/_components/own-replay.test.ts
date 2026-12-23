@@ -141,3 +141,30 @@ describe("serverHoldsWhatWasSent (row 698: only a PROVEN own replay is success)"
     expect(serverHoldsWhatWasSent(sent, server([L("a", 7)], 6), b)).toBe(false);
   });
 });
+
+describe("W-2854: a lost answer after a reason-only save", () => {
+  const A = base([L("a", 4, 2, { overrideReason: "old" })]);
+  const sent = [{ id: "a", action: "UPDATE", overrideReason: "new" }];
+
+  it("the person's own saved reason is recognised; another text is not", () => {
+    expect(serverHoldsWhatWasSent(sent, server([L("a", 4, 2, { overrideReason: "new" })]), A)).toBe(
+      true,
+    );
+    expect(serverHoldsWhatWasSent(sent, server([L("a", 4, 2, { overrideReason: "x" })]), A)).toBe(
+      false,
+    );
+  });
+
+  it("another user's count beside it is still a difference", () => {
+    expect(serverHoldsWhatWasSent(sent, server([L("a", 9, 2, { overrideReason: "new" })]), A)).toBe(
+      false,
+    );
+  });
+
+  it("a reason sent with a new price is compared too", () => {
+    const priced = [{ id: "a", action: "UPDATE", qty: 4, unitPrice: 3, overrideReason: "new" }];
+    expect(
+      serverHoldsWhatWasSent(priced, server([L("a", 4, 3, { overrideReason: "other" })]), A),
+    ).toBe(false);
+  });
+});

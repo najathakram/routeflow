@@ -209,7 +209,8 @@ describe("SA-890: a customer switch re-suggests untyped picked prices", () => {
     capturedOnScan!("111");
     await screen.findByDisplayValue("Tiered Widget");
     await typePrice(user, "7.25");
-    await user.type(screen.getByLabelText("Reason (required)"), "agreed"); // H3b: off a special price needs a reason
+    await user.click(screen.getByRole("button", { name: /^Add a reason/ }));
+    await user.type(screen.getByLabelText(/^Reason, optional/), "agreed");
     await switchTo(user, "Beta Mart");
     await saveDraft(user);
     await waitFor(() => expect(createInvoiceMutate).toHaveBeenCalled());

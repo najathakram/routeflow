@@ -49,6 +49,7 @@ import {
   readPreviousNavLayout,
   writeNavLayout,
 } from "./nav-layout-settings";
+import { listColumnsKey, readListColumns, UpdateListColumnsDto } from "./list-columns-settings";
 
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
 import {
@@ -178,6 +179,8 @@ export class SettingsController {
       quickKeys: this.quickKeys.fromAll(all),
       // SA-1209: the sidebar layout, defaults filled; a missing or corrupt value is the default. Every staff role reads it here.
       navLayout: parseNavLayoutSettings(all[NAV_LAYOUT_CONFIG_KEY]),
+      // W-2855: the columns the business hides per list; every staff screen reads it here.
+      listColumns: readListColumns(all),
       // IF-9b: the business's default rows per page on lists; null when unset or not an allowed size (lists use 20).
       listDefaultPageSize: parseListPageSize(await this.svc.get(LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY)),
       // W-1374 P-61d: the business's list kit rollout map, the RAW stored string (null when unset). Not parsed
@@ -987,6 +990,17 @@ export class SettingsController {
       );
     }
     return readPreviousNavLayout({ svc: this.svc, db: this.prisma }, tenantId);
+  }
+
+  // ─── List columns (W-2855) ────────────────────────────────────────────────
+  // Read: with GET /settings (every staff role). Write: admin only; `svc.set` writes the audit row. Display only.
+
+  @Patch("list-columns")
+  @Roles(UserRole.TENANT_ADMIN)
+  @UsePipes(new ValidationPipe({ whitelist: true }))
+  async updateListColumns(@Body() dto: UpdateListColumnsDto) {
+    await this.svc.set(listColumnsKey(dto.list), JSON.stringify(dto.hidden), "customer");
+    return { list: dto.list, hidden: dto.hidden }; // the DTO already holds it to what the reader accepts
   }
 
   // ─── Remittance / how-to-pay config (P5-14) ────────────────────────────────

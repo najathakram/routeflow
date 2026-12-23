@@ -22,7 +22,9 @@ function loadTemplate() {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     id.endsWith("pdf-how-to-pay") // Jest has no .tsx transform: the shared block is stubbed (not under test here)
       ? { PdfHowToPay: () => null }
-      : require(id.startsWith(".") ? path.resolve(__dirname, id) : id);
+      : id.endsWith("pdf-product-totals")
+        ? { PdfProductTotals: () => null }
+        : require(id.startsWith(".") ? path.resolve(__dirname, id) : id);
   const mod = { exports: {} as Record<string, any> };
   new Function("require", "module", "exports", outputText)(load, mod, mod.exports);
   return mod.exports;
@@ -170,5 +172,15 @@ describe("the invoice PDF's item count (W-1185)", () => {
     ) as El;
     expect(wrapper).toBeDefined();
     expect(wrapper.props?.wrap).toBe(false);
+  });
+});
+
+describe("an unclear line (W-2776)", () => {
+  it("prints the lines only, as the web page does: a bare line of a boxed product", () => {
+    const items = [
+      line("a", { qty: 2, product: { name: "Sample Cola", unit: "each", unitsPerBox: 10 } }),
+      line("b", { qty: 3, product: { name: "Sample Gum", unit: "each" } }),
+    ];
+    expect(itemsRow(render(items))).toEqual(["Items", "2 lines"]);
   });
 });

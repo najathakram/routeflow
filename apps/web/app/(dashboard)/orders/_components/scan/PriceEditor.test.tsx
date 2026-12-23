@@ -130,26 +130,25 @@ describe("PriceEditor", () => {
       expect(props.onSetDiscountedPrice).toHaveBeenLastCalledWith(6);
     });
 
-    it("a required reason: labelled, invalid while blank, and written through its handler", () => {
+    it("W-2854: a staff price offers a link; the box is optional and writes through its handler", () => {
       const onSetOverrideReason = jest.fn();
       setup(
         line({ priceType: "DISCOUNTED", unitPrice: 6, discountedPrice: 6, specialPrice: 7.5 }),
-        {
-          reasonRequired: true,
-          onSetOverrideReason,
-        },
+        { onSetOverrideReason },
       );
-      const reason = screen.getByLabelText("Reason (required)");
-      expect(reason).toHaveAttribute("aria-invalid", "true");
+      expect(screen.queryByLabelText(/^Reason, optional/)).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /^Add a reason/ }));
+      const reason = screen.getByLabelText(/^Reason, optional/);
+      expect(reason).not.toHaveAttribute("aria-invalid");
       fireEvent.change(reason, { target: { value: "dented" } });
       expect(onSetOverrideReason).toHaveBeenLastCalledWith("dented");
     });
 
-    it("an optional reason on a non-special override; none at all without an override", () => {
+    it("the link on a non-special override; none at all without an override", () => {
       setup(line({ priceType: "DISCOUNTED", unitPrice: 8, discountedPrice: 8 }), {
         onSetOverrideReason: jest.fn(),
       });
-      expect(screen.getByLabelText("Reason (optional)")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Add a reason/ })).toBeInTheDocument();
     });
 
     it("no reason field while the price is not overridden", () => {
