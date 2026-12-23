@@ -359,3 +359,18 @@ export async function deliveryKeptRows<
   }));
   return { feeIds, orderRows };
 }
+
+/** The order's shipping no other invoice of it carries (void ones carry nothing), never below 0 (R-4512). */
+export async function shippingLeft(
+  db: any,
+  order: { id: string; shippingFee?: unknown },
+  rebuiltIds: string[],
+): Promise<number> {
+  const fee = roundMoney(Number(order.shippingFee ?? 0));
+  if (fee <= 0) return 0;
+  const elsewhere = await db.invoice.aggregate({
+    where: { orderId: order.id, status: { not: InvoiceStatus.VOID }, id: { notIn: rebuiltIds } },
+    _sum: { shippingFee: true },
+  });
+  return Math.max(0, roundMoney(fee - Number(elsewhere._sum.shippingFee ?? 0)));
+}

@@ -214,7 +214,7 @@ import {
   placeUnbilledLinesFor,
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
-import { deliveryKeptRows, handFeeIds, loadResyncInputs } from "./resync-plan";
+import { deliveryKeptRows, handFeeIds, loadResyncInputs, shippingLeft } from "./resync-plan";
 import { keepDraftsIfItWouldStop } from "./delivery-rebuild-fallback";
 import { assertNotWrittenOff, bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
@@ -1522,16 +1522,7 @@ export class InvoicesService {
     // Order-driven reconcile: the ORDER owns the fee. Subtract fee dollars already
     // carried by OTHER non-void invoices of this order (split/partial siblings) so
     // Σ(invoice fees) == order.shippingFee stays exact.
-    const otherFeeAgg = await db.invoice.aggregate({
-      where: { orderId, status: { not: InvoiceStatus.VOID }, id: { not: draft.id } },
-      _sum: { shippingFee: true },
-    });
-    const draftFee = Math.max(
-      0,
-      roundMoney(
-        Number((order as any).shippingFee ?? 0) - Number(otherFeeAgg._sum.shippingFee ?? 0),
-      ),
-    );
+    const draftFee = await shippingLeft(db, order, [draft.id]);
     const feeIds = await handFeeIds(db, order, draft); // B1659 PR-K: a hand-added fee on a DRAFT survives
     const nsf = await keptLines(db, draft.id, feeIds, isTaxExempt, discountBase); // #2242: NSF fees survive
     const taxAmount =
@@ -1950,7 +1941,8 @@ export class InvoicesService {
     // so the sums agree). On mismatch (the fee changed on the order side) re-seed
     // the whole fee onto the largest-subtotal sibling and zero the rest — mirrors
     // createSplitInvoices.
-    const orderFee = roundMoney(Number(order.shippingFee ?? 0));
+    const ids = perDraft.map((pd) => pd.draft.id);
+    const orderFee = await shippingLeft(db, order, ids); // a sent invoice keeps the shipping it carries
     const currentFeeSum = roundMoney(
       perDraft.reduce((s, pd) => s + Number(pd.draft.shippingFee ?? 0), 0),
     );

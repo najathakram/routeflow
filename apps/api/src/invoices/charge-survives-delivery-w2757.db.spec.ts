@@ -433,6 +433,61 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
     expect(await flagOf(s)).toEqual({ flagged: false });
   });
 
+  // R-4512: a draft rebuilt after its sibling was sent takes only the shipping no other invoice carries.
+  describe("shipping with one of two invoices already sent", () => {
+    /** Cola on draft 0, tea on draft 1; shipping 7.00 on the order and on draft 0 when `from` is the start. */
+    async function two(charge: boolean, from: "start" | "saved") {
+      const s = await world({ lines: [{}, { qty: 5, draft: 1 }], invoices: [{}, {}] });
+      if (charge) await plant(s);
+      const ship = () =>
+        prisma.order.update({
+          where: { id: s.orderId },
+          data: { shippingFee: 7, total: { increment: 7 } },
+        });
+      if (from === "start") {
+        await ship();
+        await prisma.invoice.update({
+          where: { id: s.invoiceIds[0] },
+          data: { shippingFee: 7, total: { increment: 7 } },
+        });
+      }
+      await deliver(s, 10, 0);
+      if (from === "saved") {
+        await ship();
+        await tenantCtx.run(s.tenantId, () => invoices.resyncOrderInvoicesForEdit(s.orderId));
+      }
+      await tenantCtx.run(s.tenantId, () => invoices.send(s.invoiceIds[0]));
+      await deliver(s, 10, 5);
+      return s;
+    }
+    const liveSum = async (s: W) => {
+      const rows = await prisma.invoice.findMany({
+        where: { orderId: s.orderId, status: { not: "VOID" } },
+      });
+      return [
+        rows.reduce((n, r) => n + Number(r.total), 0),
+        rows.reduce((n, r) => n + Number(r.shippingFee), 0),
+      ];
+    };
+
+    it.each([
+      ["a typed charge, shipping from the start", true, "start", 172],
+      ["a typed charge, shipping saved after the first visit", true, "saved", 172],
+      ["no charge, shipping from the start", false, "start", 157],
+      ["no charge, shipping saved after the first visit", false, "saved", 157],
+    ] as const)("%s: billed once", async (_l, charge, from, total) => {
+      const s = await two(charge, from);
+      expect(await liveSum(s)).toEqual([total, 7]);
+    });
+
+    it("the sent invoice voided afterwards: the shipping comes back once", async () => {
+      const s = await two(true, "start");
+      await tenantCtx.run(s.tenantId, () => invoices.voidInvoice(s.invoiceIds[0]));
+      await deliver(s, 10, 5);
+      expect((await liveSum(s))[1]).toBe(7);
+    });
+  });
+
   // Only a DRAFT can be put right from the order page: goods over-billed on a SENT sibling never ask for it (R-4513).
   it("the draft sentence counts draft rows only", async () => {
     const s = await world({ lines: [{}, { draft: 1 }], invoices: [{ status: "SENT" }, {}] });
