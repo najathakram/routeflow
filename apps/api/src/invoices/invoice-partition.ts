@@ -69,12 +69,9 @@ export function isSoleBillingDraft(draftId: string, invoices: PartitionInvoice[]
 /**
  * True when the draft's lines bill LESS than the order's lines — a line missing from it, or billed
  * for part of its qty: the signature of a partial invoice rather than a mirror of the whole order.
- * Only meaningful when nothing has just edited the order (Mark Delivered), because a mirror is
- * otherwise short only transiently, between an order edit and its own reconcile. ONE deliberate
- * exception (SA-687): a delivered-basis mirror (a driver's short delivery, then a manual Mark
- * Delivered from PARTIALLY_DELIVERED) bills the delivered qty, so it reads as short here and Mark
- * Delivered now bills mirror + ONE remainder invoice instead of one rebuilt invoice — the same
- * total, two invoices (pinned in split-invoice-no-rebuild-sa681.spec.ts).
+ * Only meaningful when the order is finished (Mark Delivered). W-2846: the order's one open short
+ * draft then takes what isn't billed yet (`finishedCounts`), so it stays one invoice; it is left as
+ * it is, with one more invoice for the rest, only where that function says so.
  */
 export function draftBillsLessThanOrder(
   draftItems: Array<{ orderItemId?: string | null; qty?: unknown }>,
