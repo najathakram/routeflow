@@ -10,6 +10,7 @@ import { clearAllLiveCarts } from "./counter-live-cart-keys";
 import { clearAllInvoiceDrafts } from "./invoice-draft-storage";
 import { OP_KEYS, BUYER_KEYS, announceSessionRefresh } from "./auth-keys";
 import { setTenantCookie } from "./tenant-cookie";
+import { rememberLastWorkspace } from "./last-workspace";
 import { setOpPresenceCookie, clearOpPresenceCookie } from "./presence-cookies";
 import { hasReauthHandler, requestReauth } from "./session-expiry";
 import { parsePlanGate, type PlanGateBody } from "./plan-gate";
@@ -220,7 +221,10 @@ apiClient.interceptors.response.use(
       // on this cookie, so it must track the live session (presence-cookies.ts).
       setOpPresenceCookie();
       // W-2916: the refresh re-reads the Workspace ID; send and show the current one.
-      if (data.user?.tenantSlug) setTenantCookie(data.user.tenantSlug);
+      if (data.user?.tenantSlug) {
+        setTenantCookie(data.user.tenantSlug);
+        rememberLastWorkspace(data.user.tenantSlug); // /login fills it in after sign-out
+      }
       announceSessionRefresh();
 
       original.headers.Authorization = `Bearer ${data.accessToken}`;

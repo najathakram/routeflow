@@ -177,7 +177,11 @@ export async function refreshTokens(): Promise<AuthResponse | null> {
     setOpPresenceCookie();
     // Re-sync the tenant cookie in case it drifted (impersonation, multi-tab
     // tenant switch) while this session's access token was still valid.
-    if (data.user?.tenantSlug) setTenantCookie(data.user.tenantSlug);
+    if (data.user?.tenantSlug) {
+      setTenantCookie(data.user.tenantSlug);
+      // W-2916: /login fills this in after sign-out; a support session never changes it.
+      if (!getImpersonation()) rememberLastWorkspace(data.user.tenantSlug);
+    }
     announceSessionRefresh();
     return data;
   } catch (err) {
