@@ -73,7 +73,7 @@ async function openOtherCharge() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
   await user.click(
-    screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+    await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
   );
   return user;
 }

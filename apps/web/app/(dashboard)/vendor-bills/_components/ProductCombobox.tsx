@@ -6,10 +6,11 @@ import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableFlat } from "@/lib/product-search-groups";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
-import { apiClient } from "@/lib/api-client";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 import { pickLineUpdate } from "@/lib/bill-case-prefill";
+import { useToast } from "@routeflow/ui/web";
+import { resolveBillScan } from "./bill-scan";
 
 export interface ProductOption {
   id: string;
@@ -62,7 +63,12 @@ export function ProductCombobox({
   onCreateNew: (search: string) => void;
   escapeCloseRef?: React.MutableRefObject<(() => boolean) | null>;
 }) {
+  const { toast } = useToast();
   const [search, setSearch] = React.useState(value.description);
+  // A scan or the create window fills the line from outside: show that product here too.
+  React.useEffect(() => {
+    if (value.productId) setSearch(value.description);
+  }, [value.productId]); // eslint-disable-line react-hooks/exhaustive-deps
   const [open, setOpen] = React.useState(false);
   const barcodeInputRef = React.useRef<HTMLInputElement>(null);
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -122,28 +128,14 @@ export function ProductCombobox({
   }, []);
 
   const handleBarcodeScanned = async (code: string) => {
-    // 1. Try barcode endpoint
-    try {
-      const res = await apiClient.get(`/products/barcode/${encodeURIComponent(code)}`);
-      if (res.data?.id) {
-        handleSelect(res.data as ProductOption);
-        return;
-      }
-    } catch {
-      /* not found */
-    }
-    // 2. Try exact SKU match from current results
-    const skuMatch = products.find((p) => p.sku === code);
-    if (skuMatch) {
-      handleSelect(skuMatch);
+    const { product, matches, miss } = await resolveBillScan(code);
+    if (product) {
+      handleSelect(product);
       return;
     }
-    // 3. Fall back to first search result
-    if (products.length === 1) {
-      handleSelect(products[0]);
-      return;
-    }
-    // 4. Open dropdown with code pre-filled
+    toast({ title: miss, variant: "error" });
+    if (!matches) return; // archived, or the lookup failed: nothing to choose or create
+    // Unknown code: list the near ones, never pick one (W-2561)
     setSearch(code);
     setOpen(true);
   };

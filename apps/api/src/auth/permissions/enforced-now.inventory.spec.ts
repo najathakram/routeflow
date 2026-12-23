@@ -20,6 +20,7 @@ const SITE_GROUP: Record<string, string> = {
   "customers/customer-price-history.controller.ts": "ORDERS",
   "inventory/inventory.service.ts": "PRICING",
   "inventory/stock-reset.service.ts": "PRICING",
+  "invoices/correction/mirror-door.ts": "ORDERS", // and FINANCE
   "invoices/issued-edit-permission.ts": "FINANCE",
   "invoices/payment-allocation.service.ts": "FINANCE",
   "orders/counter-sale/counter-sale.service.ts": "PRICING",

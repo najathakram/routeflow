@@ -23,7 +23,7 @@ for (const vp of VIEWPORTS) {
     test(`no overflow, Save and Send fully visible (${vp.width}px)`, async ({ page }) => {
       await page.goto("/invoices/new");
       await page
-        .getByRole("button", { name: /other charge \(a fee or correction with no order\)/i })
+        .getByRole("button", { name: /fee or correction \(no products\)/i })
         .click({ timeout: 15_000 });
       const bar = page.getByTestId("invoice-action-bar");
       await expect(bar).toBeVisible({ timeout: 15_000 });

@@ -1,12 +1,10 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import * as Tabs from "@radix-ui/react-tabs";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
-  ArrowLeft,
   Phone,
   Truck,
   Calendar,
@@ -19,6 +17,7 @@ import {
 import { Badge, Button, Card, StatCard, Table, cn, badgeStatusLabel } from "@routeflow/ui/web";
 import { useToast } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
+import { vehicleLabel } from "@/lib/vehicle-label";
 import {
   useDriver,
   useDriverHistory,
@@ -153,10 +152,7 @@ export default function DriverDetailPage() {
     );
   }
 
-  const vehicleLabel =
-    [driver.vehicleMake, driver.vehicleModel, driver.vehicleColour, driver.vehiclePlate]
-      .filter(Boolean)
-      .join(" · ") || "—";
+  const vehicleText = vehicleLabel(driver) ?? "—";
 
   const statusBadge = () => {
     return <Badge status={driver.status === "ACTIVE" ? "ACTIVE" : "INACTIVE"} />;
@@ -184,15 +180,6 @@ export default function DriverDetailPage() {
 
   return (
     <div className="space-y-5 p-6">
-      {/* Back */}
-      <Link
-        href="/drivers"
-        className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Drivers
-      </Link>
-
       {/* Header */}
       <div className="flex items-start justify-between gap-4">
         <div>
@@ -236,7 +223,7 @@ export default function DriverDetailPage() {
             <Card title="Driver information">
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <InfoRow icon={Phone} label="Phone" value={driver.phone ?? "—"} />
-                <InfoRow icon={Truck} label="Vehicle" value={vehicleLabel} />
+                <InfoRow icon={Truck} label="Vehicle" value={vehicleText} />
                 <InfoRow
                   icon={Calendar}
                   label="Driver since"

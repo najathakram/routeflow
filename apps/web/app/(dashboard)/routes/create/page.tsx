@@ -1,9 +1,7 @@
 "use client";
 
 import * as React from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -34,6 +32,7 @@ import {
 import { CreateRouteLeftPanel } from "./CreateRouteLeftPanel";
 import { startPointHint } from "./start-point-hint";
 import { CreateRouteMap } from "./CreateRouteMap";
+import { newClientId } from "@/lib/new-client-id";
 
 // ─── Schema ────────────────────────────────────────────────────────────────────
 
@@ -243,7 +242,7 @@ export default function CreateRoutePage() {
       setStops((prev) => [
         ...prev,
         {
-          id: customer.id + "-" + Date.now(),
+          id: `${customer.id}-${newClientId()}`,
           customerId: customer.id,
           customerName: customer.businessName,
           address: addr
@@ -432,14 +431,6 @@ export default function CreateRoutePage() {
       {/* Top bar */}
       <div className="shrink-0 border-b border-surface-border bg-white px-6 py-4">
         <div className="flex items-center gap-4">
-          <Link
-            href="/routes"
-            className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-          >
-            <ArrowLeft className="h-4 w-4" />
-            Routes
-          </Link>
-          <div className="h-4 w-px bg-surface-border" />
           <h2 className="text-2xl font-bold text-navy">Create route</h2>
         </div>
       </div>

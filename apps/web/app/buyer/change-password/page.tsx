@@ -9,6 +9,7 @@ import Link from "next/link";
 import { ArrowLeft, KeyRound } from "lucide-react";
 import { PasswordInput, Button } from "@routeflow/ui/web";
 import { AuthShell, PasswordChecklist } from "@/components/auth";
+import { ConnectingScreen } from "@/components/ConnectingNote";
 import { newPasswordSchema, passwordErrorMessage } from "@/lib/password-policy";
 import { useBuyerAuth } from "@/lib/buyer-auth-context";
 import {
@@ -114,7 +115,8 @@ export default function BuyerChangePasswordPage() {
     }
   };
 
-  if (isLoading || !isAuthenticated) return null;
+  if (isLoading) return <ConnectingScreen />;
+  if (!isAuthenticated) return null;
 
   const isGoogleOnlyHint =
     hasPassword &&

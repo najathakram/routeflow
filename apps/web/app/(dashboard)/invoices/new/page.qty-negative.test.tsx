@@ -73,7 +73,7 @@ async function openOtherCharge() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
   await user.click(
-    screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+    await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
   );
   return user;
 }
@@ -87,7 +87,7 @@ describe("W-1870 r2 F16: a minus in Qty never lands", () => {
     await user.clear(qty);
     await user.type(qty, "-3");
     expect(screen.getByText(/quantity can't be negative/i)).toBeInTheDocument();
-    expect(screen.getByText(/use a return or credit note/i)).toBeInTheDocument();
+    expect(screen.getByText(/use a return or credit memo/i)).toBeInTheDocument();
     expect(qty.value).not.toMatch(/3/);
   });
 
@@ -108,7 +108,7 @@ describe("W-1870 PR-10: the negative-qty note is one short line, the rest on hov
     const user = await openOtherCharge();
     await user.type(screen.getByLabelText("Qty") as HTMLInputElement, "-");
     const alert = screen.getByRole("alert");
-    expect(alert).toHaveAttribute("title", expect.stringContaining("credit note"));
+    expect(alert).toHaveAttribute("title", expect.stringContaining("credit memo"));
     const visible = alert.querySelector("span:not(.sr-only)")!;
     expect(visible.textContent).toBe("Quantity can't be negative.");
     expect(alert.querySelector(".sr-only")!.textContent).toContain("Press Backspace");
@@ -123,7 +123,7 @@ describe("W-1870 r2 F16 round 2: the lock releases on blur and the note says how
     const qty = screen.getByLabelText("Qty") as HTMLInputElement;
     await user.type(qty, "-");
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "Quantity can't be negative. Press Backspace to change it. To take items back, use a return or credit note.",
+      "Quantity can't be negative. Press Backspace to change it. To take items back, use a return or credit memo.",
     );
   });
 

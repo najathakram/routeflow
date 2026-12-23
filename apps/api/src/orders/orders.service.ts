@@ -51,6 +51,7 @@ import { retryCreditTx } from "../common/tx-retry";
 import { stockTxBounded } from "../common/stock-tx";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
 import { assertNoWrittenOffInvoice, invoiceUpdateOf, judgeEditTail } from "./edit-overpay-judge";
+import { assertAtStopKeepsCredit, recordAtStopMutation } from "./at-stop-mutation";
 import { UpdateFromOrderService } from "../invoices/update-from-order"; // B1659 C1b
 import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 import { syncInvoicesAfterEdit, withEditNotices } from "./order-edit-invoice-sync";
@@ -72,6 +73,7 @@ import {
 } from "./qty-split-consistency";
 import { warnOrderLine } from "./order-line-ambiguity";
 import { mergeIntoStoredLine, pickHeldMergeTarget } from "./stored-line-merge";
+import { addedBoxSplit, addedLineShape } from "./added-line-split";
 import {
   loadLiveUnitsPerBoxByProduct,
   noPackEditQty,
@@ -90,6 +92,7 @@ import {
   assertCustomPricesAllowed,
   assertPriceEditAllowed,
   decideTierOverride,
+  takesReason,
 } from "./staff-override";
 import { assertEditAuthoredCustomPrices } from "./custom-line-authoring";
 import { priceEditAllowedFor } from "../auth/permissions/price-edit";
@@ -97,7 +100,6 @@ import {
   OrderStatus,
   UserRole,
   ItemStatus,
-  MutationType,
   PriceType,
   ChangeRequestStatus,
   ChangeRequestType,
@@ -125,7 +127,8 @@ import {
   ORDER_HAS_NO_LIVE_DELIVERED_LINE,
 } from "./delivered-line-lock";
 import { confirmedEditReverts, deliveredLineEdit } from "./delivered-line-correction";
-import { lockEditedOrder, editGuards } from "./replace-after-delivery";
+import { lockEditedOrder, editGuards, assertStatusUnchanged } from "./replace-after-delivery";
+import { assertPartKeepsALine, readPartLines } from "../invoices/assert-part-keeps-a-line";
 import { assertBuyerEditInput } from "./buyer-edit-input";
 import { CANCELLABLE_FROM, assertOrderStatusTransition } from "./order-status-transitions";
 import { appendStatusNoteInTx, buildStatusUpdateData, claimData } from "./order-status-claim";
@@ -173,7 +176,7 @@ import {
   updateShipmentImpl,
 } from "./order-lifecycle";
 import {
-  EXISTING_LINE_SELECT,
+  doorLinesOf,
   heldLinesOf,
   assertNoMirrorAppearedUnderLock,
 } from "./order-edit-restrictions";
@@ -197,6 +200,7 @@ import { currentTaxRate } from "../common/tax-rate";
 import { NotificationsService } from "../notifications/notifications.service";
 import { InvoicesService } from "../invoices/invoices.service";
 import { dueStamp } from "../invoices/invoice-due-dates";
+import { assertSaleLinesNotReturnedCheck } from "../invoices/nsf-line-tax-guard";
 import { sentRevertNeedsAck } from "../invoices/order-edit-revert-set"; // B1372 N2
 import { assertDoorReachesInvoices } from "../invoices/invoice-order-match"; // B1659
 import {
@@ -1009,18 +1013,11 @@ export class OrdersService implements OnApplicationBootstrap {
       // promotion (PROMO) / tier price (SPECIAL) / list price (STANDARD). Promos
       // populate `activePromos` only on the buyer (CUSTOMER) path (P5-04); staff
       // orders get [] so this reproduces the prior tier/standard ladder exactly.
-      // #2696(c) rule A: a staff price is decided against this customer's TIER price (a special
-      // line needs a reason to move, 400 otherwise); DISCOUNTED < list, MANUAL ≥ list (an upsell —
+      // #2696(c) rule A: a staff price is decided against this customer's TIER price; DISCOUNTED < list, MANUAL ≥ list (an upsell —
       // its base is redacted for the customer, upsell-redaction.ts). Within ½¢ of tier ⇒ the ladder.
       const staff =
         overridePrice != null
-          ? decideTierOverride(
-              product,
-              tierForProduct,
-              Number(overridePrice),
-              item.overrideReason,
-              layer,
-            )
+          ? decideTierOverride(product, tierForProduct, Number(overridePrice), layer)
           : null;
       if (staff?.overridden) {
         // POS-5 / SA-1034: judged vs the SERVER tier price, before any lock or write.
@@ -1443,10 +1440,9 @@ export class OrdersService implements OnApplicationBootstrap {
    * existing open order.
    */
   async createSale(dto: CreateSaleDto, user: JwtPayload, sale: SaleOptions = {}) {
-    // #2493: refuse a due date that names no real day (the DTO's @IsDateString passes
-    // `2026-02-31`) BEFORE the order is created and stock decremented; the invoice step would
-    // otherwise 400 and leave a DELIVERED order with no invoice.
+    // #2493: refuse an unreal due date (`2026-02-31`) before the order and its stock, not after a DELIVERED order.
     dueStamp(dto.dueDate, "dueDate");
+    assertSaleLinesNotReturnedCheck(dto.items); // W-2606: before any read or write
     // Row 735b: the picker's "today" is the tenant's day. The zone is read only when the picker sent a day.
     const saleZone =
       dto.deliveredOn != null || dto.orderDate != null
@@ -1485,7 +1481,7 @@ export class OrdersService implements OnApplicationBootstrap {
         ...(dto.inlineReturn ? { inlineReturn: dto.inlineReturn } : {}),
       },
       user,
-      saleCreateOptions(sale, dto.idempotencyKey, () => (replay = true)),
+      saleCreateOptions(sale, dto.idempotencyKey, () => (replay = true), deliveredNow),
     );
     // A replayed sale that was voided or cancelled must never be resumed (no invoice, send, charge or status write).
     if (replay) await assertSaleReplayable(this.prisma.forTenant(), order);
@@ -1502,17 +1498,18 @@ export class OrdersService implements OnApplicationBootstrap {
     //    OrderItem.invoicedQty (so a later delivery of a not-yet-delivered sale won't
     //    create a second invoice; on a replay it returns the existing invoices instead).
     // W4: may return >1 sibling invoice for a mixed regulated order (standard + category).
-    // Thread the operator's chosen due date / terms through so the invoice matches what
-    // was shown on the "New sale" screen instead of silently falling back to the
-    // tenant default (client-blocking bug: label said one term, math used another).
+    // The operator's due date / terms / reference / subject win over the tenant default (label and math once disagreed).
     const invoices = await keepOrderOnInvoiceFailure(
       order.id,
       this.invoicesService.createInvoiceFromOrder(order.id, undefined, {
         dueDate: dto.dueDate,
         terms: dto.terms,
         paymentTermsLabel: dto.paymentTermsLabel,
+        referenceNumber: dto.referenceNumber,
+        subject: dto.subject,
         invoiceNotes: sale.invoiceNotes,
         plainTerms: sale.plainTerms,
+        keepDraft: sale.invoiceFirstDraft,
       }),
     );
 
@@ -1683,7 +1680,7 @@ export class OrdersService implements OnApplicationBootstrap {
               });
             // The Lane R check ran outside this tx: a product added since (a concurrent draft
             // edit) was never judged — roll back (the claim above included) and promote again.
-            await assertJudgementHolds(judged, tx, id, activeItems);
+            await assertJudgementHolds(judged, tx, id, activeItems, opts.expectedRevision);
             // Row 510: the override re-judged under the claim (a stamp cleared since the pre-read re-warns).
             const stamped = await rGate.recheck(tx, judged?.decision, id, judged?.productIds);
             const stockLines = activeItems.filter((li): li is StockLine => !!li.productId);
@@ -2172,9 +2169,8 @@ export class OrdersService implements OnApplicationBootstrap {
       : [];
     const settlePromos = buyerPromos.length ? buyerPromos : bogoPromos; // row 355 settle list
 
-    // WP3: resolved on its own pooled connection BEFORE the tx opens, like the
-    // reference reads above — the credit guard runs inside the transaction and
-    // must not issue a non-transactional query from in there.
+    // WP3: resolved on its own pooled connection BEFORE the tx opens, like the reference reads above: the
+    // credit guard runs inside the transaction and must not issue a non-transactional query from in there.
     const creditMode = await this.resolveCreditMode();
 
     // WS9: resolved ONCE, before the tx opens (so before any FOR UPDATE); only the boolean enters
@@ -2215,15 +2211,12 @@ export class OrdersService implements OnApplicationBootstrap {
           lockCreditInTx(tx, "order.edit", creditMode, order),
         ); // advisory FIRST (SA-1506 M5: + the returns lock for the lock class; W-1963 C3: then customer-credit)
         const priorOrderTotal = await lockEditedOrder(tx, orderId, this.prisma.getTenantId()); // Order row (+ invoices: walk-in); SA-944 recheck; SA-956 total
+        await assertStatusUnchanged(tx, orderId, order.status); // W-2627: promoted or cancelled meanwhile
         await assertCreditKeyCurrent(tx, orderId, order.customerId); // C3: a customer move since the read is a retryable conflict
         await assertRevisionCurrent(tx, orderId, dto.expectedRevisionNumber); // row 372: stale -> 409, nothing written
         let lineIdentity: "stable" | "recreated" = "stable"; // B1050: deleteMany + re-create flips it
         let markerCarry: Map<string, number> | undefined; // SA-716 M2: the create-merge fold only
         const heldItems = await tx.orderItem.findMany(heldLinesOf(orderId)); // B709: the LOCKED lines
-        // SA-1149 F1: the ONE booked-floor rule, read once. The per-line floor and the stock settle see the same d (a legacy
-        // {q12, d0} on a DELIVERED non-route order reads as {q12, d12}).
-        const heldFloored = await heldAtBookedFloor(tx, orderId, heldItems);
-        const flooredDelivered = new Map(heldFloored.map((h) => [h.id, h.deliveredQty]));
         const authorOf = authorship.editedLineAuthors(heldItems, dto.items ?? [], user); // SA ruling #3418
         restrictionPlan?.assertHeld(heldItems);
         await assertNoMirrorAppearedUnderLock(tx, orderId, judgeEdit, order.status); // DRAFT edit vs a concurrent bill
@@ -2233,6 +2226,10 @@ export class OrdersService implements OnApplicationBootstrap {
         // to note / reason / rename so the write loop never reprices a delivered line (a CORRECT line's real change passes).
         const modes = await dl.assertLocked(tx, heldItems);
         dto.items = dl.reduce(modes, heldItems, dto.items) as typeof dto.items;
+        // SA-1149 F1: the ONE booked-floor rule, read once. The per-line floor and the stock settle see the same d (a legacy
+        // {q12, d0} on a DELIVERED non-route order reads as {q12, d12}).
+        const heldFloored = await heldAtBookedFloor(tx, orderId, heldItems);
+        const flooredDelivered = new Map(heldFloored.map((h) => [h.id, h.deliveredQty]));
         // B1607: an edit the in-place re-sync will restate (post-delivery, not partly invoiced: the same two facts
         // `judgeEditTail` reads) never reaches a WRITTEN_OFF invoice. Refused here, under the Order lock, before any write.
         if (postDeliveryEdit && !shouldSkipInPlaceResync(heldItems))
@@ -2780,16 +2777,12 @@ export class OrdersService implements OnApplicationBootstrap {
                   await unitEdit.createUnitLine(uctx, orderId, product, unitRow, item, slot);
                   continue;
                 }
-                // Recompute qty from boxes/pieces when present.
-                let qty = item.qty ?? 0;
-                if (hasBoxSplit) {
-                  const upb = Number(product.unitsPerBox ?? 0);
-                  qty = (item.boxes ?? 0) * upb + (item.pieces ?? 0);
-                }
+                const {
+                  qty,
+                  boxes: boxesForLine,
+                  pieces: piecesForLine,
+                } = addedLineShape(item, Number(product.unitsPerBox));
                 if (qty <= 0) continue;
-                // Store null (box-unaware), never 0, when box entry wasn't used.
-                const boxesForLine = hasBoxSplit ? (item.boxes ?? null) : null;
-                const piecesForLine = hasBoxSplit ? (item.pieces ?? null) : null;
                 const catalogPrice = Number(product.pricePerUnit);
                 const overridePrice = typedLinePrice(user, item.unitPrice); // a driver's is dropped
                 const unitsPerBoxNum = Number(product.unitsPerBox ?? 0);
@@ -2800,8 +2793,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   ? (operatorCpMap.get(item.productId) ?? operatorDefaultTier)
                   : 1;
                 const layer = tierCaller ? operatorPc.layer(product) : null;
-                // #2716c: ONE rule (staff-line-price.ts -> decideStaffOverride). A special-tier
-                // line (B465) refuses a changed price with no reason; a price within half a cent
+                // #2716c: ONE rule (staff-line-price.ts -> decideStaffOverride). A price within half a cent
                 // of the customer's tier price is no override; otherwise below list is DISCOUNTED,
                 // at/above list MANUAL, originalPrice = list. WP1: ONLY a line with no price at
                 // all falls through to the tier ladder (staff and DRIVER; a driver's price is dropped).
@@ -2816,8 +2808,6 @@ export class OrdersService implements OnApplicationBootstrap {
                           layer?.listPrice ?? catalogPrice,
                           layer?.price,
                         ),
-                        hasReason: !!(item.overrideReason && item.overrideReason.trim()),
-                        productName: product.name,
                         aboveList: layer?.aboveList,
                       })
                     : null;
@@ -2973,7 +2963,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   ? (operatorCpMap.get(item.substituteProductId) ?? operatorDefaultTier)
                   : 1;
                 // The baseline is the SUBSTITUTE's own tier price (list at tier 1, so non-special
-                // behavior is unchanged); within ½¢ of it is not a repricing and needs no reason.
+                // behavior is unchanged); within ½¢ of it is not a repricing.
                 // #2696(c): the ONE rule A, shared with create (decideTierOverride → pricing's
                 // decideStaffOverride, rounded) — pinned byte-identical to this branch's B466 shape.
                 const overridePrice =
@@ -2983,7 +2973,6 @@ export class OrdersService implements OnApplicationBootstrap {
                   product,
                   tierForProduct,
                   overridePrice ?? layerSub?.price ?? Number(getTierPrice(product, tierForProduct)),
-                  item.overrideReason,
                   layerSub,
                 );
                 const { unitPrice, originalPrice, overridden: isOverridden } = decided;
@@ -3079,20 +3068,18 @@ export class OrdersService implements OnApplicationBootstrap {
                     // with a reason/notes edit silently drops the rename.
                     ...(isUnlisted && item.name !== undefined ? { name: item.name } : {}),
                     ...(item.notes !== undefined ? { notes: item.notes } : {}),
-                    ...(item.overrideReason !== undefined
-                      ? {
-                          overrideReason: item.overrideReason ?? null,
-                          overriddenBy: user?.sub ?? null,
-                        }
+                    // W-2854: a reason alone changes the text of a staff price only; the person stays.
+                    ...(item.overrideReason !== undefined && takesReason(li)
+                      ? { overrideReason: item.overrideReason?.trim() || null }
                       : {}),
                   };
-                  // A name-only entry on a listed line carries nothing to write.
+                  // Nothing to write: a name-only entry on a listed line, or a reason on a price nobody typed.
                   if (Object.keys(fastData).length > 0) {
                     await tx.orderItem.update({ where: { id: item.id }, data: fastData });
                   }
                   continue;
                 }
-                const unitRow = unitRows.get(item);
+                const unitRow = unitEdit.unitRowOf(unitRows, item, opts?.sale);
                 if (unitRow && unitLines.isUnitAware(unitRow)) {
                   const p = unitCtx.products.get(li.productId!);
                   if (!p) throw new ConflictException({ code: API_ERROR_CODES.CONCURRENT_UPDATE });
@@ -3107,7 +3094,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   item,
                   (u) => this.warnSplit("orders.update", { ...item, productId: li.productId }, u),
                 );
-                if (qty <= 0 && item.billOnly !== true) continue; // IF-1S PR 2: a "kept" take-off bills 0
+                if (qty <= 0 && !unitEdit.staysAtZero(item, opts?.sale)) continue; // IF-1S PR 2: a take-off that bills 0
                 assertQtyNotBelowDelivered(
                   flooredDelivered.get(li.id) ?? li.deliveredQty,
                   li.qty,
@@ -3122,8 +3109,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   tierCaller && li.productId
                     ? (operatorCpMap.get(li.productId) ?? operatorDefaultTier)
                     : 1;
-                const storedOverrideReason = (li as any).overrideReason ?? null;
-                // #2716c: ONE rule (staff-line-price.ts -> decideStaffOverride); reason baseline =
+                // #2716c: ONE rule (staff-line-price.ts -> decideStaffOverride); baseline =
                 // STORED price (echo = untouched, no re-stamp); the TIER price typed back restores
                 // SPECIAL/STANDARD, reason cleared (SA-592). Else DISCOUNTED < list <= MANUAL, original = LIST.
                 let editProduct: Awaited<ReturnType<typeof tx.product.findFirst>> = null;
@@ -3154,12 +3140,7 @@ export class OrdersService implements OnApplicationBootstrap {
                     layerEdit?.price,
                   ),
                   aboveList: layerEdit?.aboveList,
-                  hasReason: !!(
-                    (item.overrideReason && item.overrideReason.trim()) ||
-                    (storedOverrideReason && String(storedOverrideReason).trim())
-                  ),
                   isUnlisted,
-                  productName: editProduct?.name ?? null,
                 });
                 const isManualOverride = !!repriced && isOverride(repriced);
                 if (isManualOverride) assertPriceEditAllowed(uctx.priceEditAllowed); // SA-1034
@@ -3224,41 +3205,16 @@ export class OrdersService implements OnApplicationBootstrap {
                           priceType: repriced.priceType,
                           originalPrice: repriced.originalPrice,
                           ...(isUnlisted ? {} : { overriddenBy: user?.sub ?? null }),
+                          // W-2854: a new price carries the reason sent with it, or none.
+                          overrideReason: isManualOverride
+                            ? item.overrideReason?.trim() || null
+                            : null,
+                          ...(isManualOverride ? {} : { overriddenBy: null }),
                         }
-                      : {}),
-                    // F2 server half: independent of isManualOverride/isUnlisted — a
-                    // reason-only edit (price unchanged, so isManualOverride is false)
-                    // was silently dropped because this field lived inside that branch.
-                    // Written whenever the payload carries the key at all, empty string
-                    // included, mirroring order-item-diff.ts's client-side fix.
-                    // F4 (independent review, PR-2): overriddenBy must move WITH
-                    // overrideReason — writing the reason alone left the attribution
-                    // stale (whoever last touched the isManualOverride branch, or null),
-                    // so an audit/dispute of THIS edit pointed at the wrong operator.
-                    // B465 fix round 3 (Opus BLOCK item 3, LOW): a blank incoming
-                    // reason that rides along with a GENUINE price change (mobile's
-                    // order-item-diff.ts now always sends overrideReason whenever
-                    // unitPrice changes) must never silently clear a reason already
-                    // on file — fall back to the stored value instead. A reason-only
-                    // edit (isManualOverride false — price unchanged) keeps F2's
-                    // original contract: an explicit blank there is a deliberate
-                    // clear and is written verbatim.
-                    // B465 fix round 4 (Opus BLOCK item 3, LOW): `?.trim()` — a
-                    // caller sending overrideReason: null explicitly (defined,
-                    // not undefined, so this branch runs) would 500 on a bare
-                    // `.trim()`; treat null the same as blank.
-                    ...(item.overrideReason !== undefined
-                      ? {
-                          overrideReason:
-                            isManualOverride && !item.overrideReason?.trim()
-                              ? storedOverrideReason
-                              : (item.overrideReason ?? null),
-                          overriddenBy: user?.sub ?? null,
-                        }
-                      : {}),
-                    ...(repriced && !isManualOverride
-                      ? { overrideReason: null, overriddenBy: null }
-                      : {}),
+                      : // the price did not move: a sent reason replaces the text of a staff price (empty clears)
+                        item.overrideReason !== undefined && takesReason(li)
+                        ? { overrideReason: item.overrideReason?.trim() || null }
+                        : {}),
                   },
                 });
               }
@@ -3362,7 +3318,7 @@ export class OrdersService implements OnApplicationBootstrap {
         }
 
         await restrictionPlan?.stamp(tx, orderId); // row 510: stamps after every line write
-        await stampDeliveredAfterEdit(tx, orderId, heldItems, lineIdentity); // SA-763r: DELIVERED only
+        await stampDeliveredAfterEdit(tx, orderId, heldItems, lineIdentity, corrected); // SA-763r: DELIVERED only
         // Revert a CONFIRMED order back to PENDING when items are edited so the office
         // must re-confirm the updated pick list before dispatch. R1: scope this to a
         // CONFIRMED order whose run has NOT dispatched — once the run is out (dispatched
@@ -3411,7 +3367,7 @@ export class OrdersService implements OnApplicationBootstrap {
             ...dl.judgeFlags(heldItems, order.status, carrier),
           },
         );
-        await dl.restateInvoices(tx, corrected); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
+        await dl.restateInvoices(tx, corrected, postDeliveryEdit && !skipInPlaceResync); // SA-1536 (ab): a correction restates in this tx; SA-1544 (aq) no catch
         // B215: the merge's replay key commits in THIS transaction, atomically with the fold —
         // never a second, later commit that a crash or a post-commit throw can split off.
         if (opts?.idempotency) {
@@ -3897,11 +3853,9 @@ export class OrdersService implements OnApplicationBootstrap {
           .revertLinkedInvoicesForOrderEdit(order.id, tx, { lockRows: true })
           .catch(paidOrderAtStop); // SA-1144 D6: the paid-order refusal, in the at-stop shape
 
-        const heldItems = await tx.orderItem.findMany({
-          where: { orderId: order.id },
-          select: { ...EXISTING_LINE_SELECT, deliveredQty: true, promoFreeUnits: true },
-        });
+        const heldItems = await tx.orderItem.findMany(doorLinesOf(order.id));
         restrictionPlan?.assertHeld(heldItems);
+        const partsBefore = await readPartLines(tx, order.id); // W-2646
 
         // ── G6 atomic claim: FIRST resolution wins and LOCKS ─────────────────
         const claimed = await tx.changeRequest.updateMany({
@@ -4206,7 +4160,7 @@ export class OrdersService implements OnApplicationBootstrap {
                   qty: addQty,
                   unitsPerBox: upb,
                 })
-              : { qty: addQty, boxes: null as number | null, pieces: null as number | null };
+              : addedBoxSplit(addQty, upb);
             const qtyPieces = split.boxes != null ? split.qty : upb > 1 ? addQty * upb : addQty;
             // BUY_N_GET_M threshold: whole SELLING units — mirrors create()/the buyer
             // edit branch's qtyUnits derivation.
@@ -4323,32 +4277,19 @@ export class OrdersService implements OnApplicationBootstrap {
           },
         });
 
+        await assertAtStopKeepsCredit(
+          tx,
+          this.prisma.getTenantId(),
+          order.id,
+          heldItems,
+          resolver.role,
+          this.invoicesService,
+        ); // W-2610
+        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role);
         // SA-1156 E5 (door)
         const shrinking = await settleShrinkPayments(tx, order.id, total);
         await assertNoSourceGoneRestore(tx, shrinking).catch(paidOrderAtStop); // SA-1156 E5d
-        // ── Provenance: the DeliveryMutation row recording the at-door merge
-        // (the P5-09 primitive; same table completeStop writes :2638-2650).
-        if (mutationRow) {
-          const driverId =
-            resolver.role === UserRole.DRIVER
-              ? ((await tx.driver.findFirst({ where: { userId: resolver.sub } }))?.id ?? null)
-              : null;
-          await tx.deliveryMutation.create({
-            data: {
-              orderId: order.id,
-              orderItemId: mutationRow.orderItemId,
-              productId: mutationRow.productId,
-              routeRunStopId: order.routeRunStopId ?? cr.routeRunStopId ?? null,
-              type:
-                cr.type === ChangeRequestType.REMOVE_ITEM
-                  ? MutationType.REFUSED
-                  : MutationType.ADD_ON,
-              qty: mutationRow.qty,
-              note: mutationRow.note,
-              driverId,
-            },
-          });
-        }
+        if (mutationRow) await recordAtStopMutation(tx, { resolver, order, cr, mutationRow });
         // Row 372 MF1: the revision commits with the merge, under this Order lock.
         await appendOrderRevisionInTx(
           tx,

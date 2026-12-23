@@ -2653,6 +2653,22 @@ describe("RoutesService", () => {
       await service.findAllRuns({} as any, operatorPayload);
       expect(prisma.routeRun.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: {} }));
     });
+
+    // W-2480: the active-run list carries the driver's vehicle so the routes page can badge each run.
+    it("selects the driver's vehicle make, model, colour and plate on each run", async () => {
+      prisma.routeRun.findMany.mockResolvedValue([]);
+      prisma.routeRun.count.mockResolvedValue(0);
+      await service.findAllRuns({} as any, operatorPayload);
+      const arg = prisma.routeRun.findMany.mock.calls[0][0];
+      expect(arg.include.driver.select).toMatchObject({
+        id: true,
+        contactName: true,
+        vehicleMake: true,
+        vehicleModel: true,
+        vehicleColour: true,
+        vehiclePlate: true,
+      });
+    });
   });
 
   // ─── G7 / F05: RUN_LINE_ITEMS_SELECT shared across the run read path ─────

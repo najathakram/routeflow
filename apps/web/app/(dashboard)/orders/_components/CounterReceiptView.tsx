@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { wrapBetween } from "@routeflow/pricing";
 import {
   adjustmentLabel,
   formatReceiptMoney as money,
@@ -141,6 +142,33 @@ export function CounterReceiptView({
           </li>
         ))}
       </ul>
+      {m.productTotals ? (
+        // W-2719: the business picked the receipt, so this prints: the name wraps, the number stays on its line
+        <section
+          aria-labelledby="receipt-product-totals-heading"
+          className="border-t pt-2 text-sm"
+          data-testid="receipt-product-totals"
+        >
+          <h2 id="receipt-product-totals-heading" className="font-semibold">
+            Total by product
+          </h2>
+          <ul>
+            {m.productTotals.map((row) => (
+              <li key={row.key} className="flex justify-between gap-2 py-0.5">
+                <span className="min-w-0 break-words">{row.name}</span>
+                <span className="max-w-[65%] shrink-0 text-right tabular-nums">
+                  {wrapBetween(row.headline)}
+                  {row.detail ? (
+                    <span className="block text-xs text-navy/60 print:text-black">
+                      {wrapBetween(row.detail)}
+                    </span>
+                  ) : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {m.onAccount ? (
         <div
           role="status"

@@ -34,9 +34,9 @@ describe("ListPager (K13)", () => {
   });
 
   it("shows the legacy count line", () => {
-    expect(pagerSummary(2, 20, 45, "credit notes")).toBe("Showing 21–40 of 45 credit notes");
-    expect(pagerSummary(3, 20, 45, "credit notes")).toBe("Showing 41–45 of 45 credit notes");
-    expect(pagerSummary(1, 20, 0, "credit notes")).toBe("No credit notes found");
+    expect(pagerSummary(2, 20, 45, "credit memos")).toBe("Showing 21–40 of 45 credit memos");
+    expect(pagerSummary(3, 20, 45, "credit memos")).toBe("Showing 41–45 of 45 credit memos");
+    expect(pagerSummary(1, 20, 0, "credit memos")).toBe("No credit memos found");
   });
 
   it("renders the buttons, marks the current page and moves on a click", () => {

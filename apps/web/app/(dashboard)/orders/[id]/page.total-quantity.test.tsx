@@ -139,3 +139,30 @@ it("Line items counts every non-cancelled row, not only the rows with a quantity
   const dt = (await screen.findAllByText("Line items")).find((el) => el.tagName === "DT");
   expect(dt!.parentElement!.textContent).toBe("Line items3");
 });
+
+// W-2776: a box added by tap before the fix is stored with no split: 1 box, never "1 pc".
+it("Total quantity reads a bare line of a boxed product as boxes", async () => {
+  const product = { id: "p1", name: "Acme Pod", unit: "each", unitsPerBox: 10 };
+  const line = { productId: "p1", product, unitPrice: 24, subtotal: 24, status: "CONFIRMED" };
+  get.mockImplementation((url: string) => {
+    if (url === "/orders/o1")
+      return Promise.resolve({
+        data: {
+          ...order,
+          lineItems: [
+            { ...line, id: "li-1", qty: 10, boxes: 1, pieces: 0, unitsPerBox: 10 },
+            { ...line, id: "li-2", qty: 1 },
+          ],
+        },
+      });
+    if (url === "/tenants/me/addons") return Promise.resolve({ data: { addons: [] } });
+    return Promise.resolve({ data: [] });
+  });
+  render(
+    <Providers>
+      <OrderDetailPage />
+    </Providers>,
+  );
+  const dt = await screen.findByText("Total quantity");
+  expect(dt.parentElement!.textContent).toBe("Total quantity2 boxes");
+});

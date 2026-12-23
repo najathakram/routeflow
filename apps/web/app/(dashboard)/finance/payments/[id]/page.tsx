@@ -3,7 +3,7 @@
 import React from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Ban, Printer } from "lucide-react";
+import { Ban, Printer } from "lucide-react";
 import { usePageTitle } from "@/lib/page-title-context";
 import {
   useInvoice,
@@ -29,6 +29,7 @@ import {
   type ReceiptTender,
 } from "@routeflow/types";
 import { roundMoney } from "@routeflow/pricing";
+import { MovedToCredit } from "@/components/MovedToCredit";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 
 const BANK_DATE_HELP =
@@ -59,6 +60,7 @@ function ReceiptLine({ status, amount }: { status: PaymentStatus; amount: number
       >
         {fmt(amount)}
       </span>
+      <MovedToCredit payment={{ amount, status }} />
     </span>
   );
 }
@@ -237,9 +239,9 @@ export default function PaymentDetailPage() {
     return (
       <div className="p-6 text-center space-y-3">
         <p className="text-navy/70">Payment not found.</p>
-        <button onClick={() => router.back()} className="text-brand-500 hover:underline text-sm">
-          ← Back
-        </button>
+        <Button variant="secondary" href="/finance/payments">
+          Back to Payments
+        </Button>
       </div>
     );
   }
@@ -262,15 +264,6 @@ export default function PaymentDetailPage() {
 
   return (
     <div className="space-y-5 p-6">
-      {/* Back */}
-      <Link
-        href="/finance/payments"
-        className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Payments
-      </Link>
-
       {/* Header (ph-row) */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
@@ -399,7 +392,10 @@ export default function PaymentDetailPage() {
               ) : (
                 <div className="flex justify-between py-1.5 text-[13.5px] text-navy/70">
                   <span>Amount received</span>
-                  <span className="money text-navy">{fmt(payment.amount)}</span>
+                  <span className="flex items-center gap-2">
+                    <MovedToCredit payment={payment} />
+                    <span className="money text-navy">{fmt(payment.amount)}</span>
+                  </span>
                 </div>
               )}
               {hasBankCharges && (

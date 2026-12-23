@@ -7,7 +7,11 @@
  */
 import { readFileSync } from "fs";
 import { join } from "path";
-import type { AccountStatement, AccountStatementInvoice } from "@routeflow/types";
+import {
+  PAYMENT_METHOD_LABELS,
+  type AccountStatement,
+  type AccountStatementInvoice,
+} from "@routeflow/types";
 
 let mockRendered: any[] = [];
 jest.mock("@react-pdf/renderer", () => ({
@@ -191,6 +195,18 @@ describe("PD1: every figure on the page is the read's, to the cent", () => {
     expect(m.credits).toHaveLength(1);
   });
 
+  it("W-2591: a payment moved whole to credit says so beside its $0.00", () => {
+    const [check, credit] = statement().recentPayments;
+    const m = buildAccountStatementPdfModel(
+      statement({ recentPayments: [{ ...check, amount: 0 }, credit] }),
+    );
+    expect(m.payments[0]).toMatchObject({
+      what: "Check · 1042 · Invoice INV-1001 · Moved to credit",
+      amount: "$0.00",
+    });
+    expect(m.payments[1].what).not.toContain("Moved to credit");
+  });
+
   it("notes when the payments list was cut", () => {
     const m = buildAccountStatementPdfModel(statement({ recentPaymentsTruncated: true }));
     expect(m.paymentsNote).toBe("The latest 2 payments are shown.");
@@ -205,7 +221,7 @@ describe("PD3: nothing internal reaches the page", () => {
     });
     const text = allText(withTag);
     expect(text).toContain("Check · 1042 · Invoice INV-1001");
-    expect(text).toContain("Credit note · Invoice INV-1002");
+    expect(text).toContain("Credit memo · Invoice INV-1002");
     expect(text).not.toMatch(/CREDIT_NOTE|CHECK|ADVANCE|CREDIT_CARD|DRAFT/);
     expect(text).not.toMatch(/to collect/i);
   });
@@ -214,6 +230,19 @@ describe("PD3: nothing internal reaches the page", () => {
     expect(methodWords("SOMETHING_NEW")).toBe("Payment");
     expect(methodWords("ACH")).toBe("Bank transfer");
     expect(methodWords("ZELLE")).toBe("Zelle");
+  });
+
+  it("W-2539: prints an OTHER payment as Other, as the invoice and the monthly statement do", () => {
+    const s = statement();
+    s.recentPayments = [{ ...s.recentPayments[0], method: "OTHER", reference: null }];
+    expect(buildAccountStatementPdfModel(s).payments[0].what).toBe("Other · Invoice INV-1001");
+  });
+
+  it("W-2539: the document words match the shared payment labels, except ACH (intended)", () => {
+    const differ = Object.entries(PAYMENT_METHOD_LABELS)
+      .filter(([method, label]) => methodWords(method) !== label)
+      .map(([method, label]) => [method, methodWords(method), label]);
+    expect(differ).toEqual([["ACH", "Bank transfer", "ACH / bank transfer"]]);
   });
 });
 
@@ -628,7 +657,7 @@ describe("PB2: the model prints the view's sections, never its own sums", () => 
     const m = buildAccountStatementPdfModel(statement(), v);
     expect(m.payments).toEqual([]);
     // SA-C (deferred from PR-B): the credit detail rows stay on a past page, today's, never netted from any figure
-    expect(m.credits.map((c) => c.what)).toEqual(["Credit note · CN-7 · Damaged goods"]);
+    expect(m.credits.map((c) => c.what)).toEqual(["Credit memo · CN-7 · Damaged goods"]);
     expect(m.pastNote).toBe(
       "Payments are counted through Oct 15, 2026. Invoice totals are shown as they are today.",
     );
@@ -774,6 +803,19 @@ describe("W-1989: the activity page", () => {
       "Overpaid on INV-1001",
     ]);
     expect(m.payments).toEqual([]);
+  });
+
+  it("W-2591: a payment line moved whole to credit says so, at $0.00 with no minus", () => {
+    const v = activity();
+    (v as any).ledger.lines = [
+      line({ kind: "payment", method: "CHECK", reference: "1042", signed: -0 }),
+      line({ kind: "payment", method: "CHECK", reference: "1043", signed: -30 }),
+    ];
+    const rows = buildAccountStatementPdfModel(statement(), v).ledger!.rows;
+    expect(rows.map((r) => [r.what, r.amount])).toEqual([
+      ["Payment · Check · 1042 · INV-1001 · Moved to credit", "$0.00"],
+      ["Payment · Check · 1043 · INV-1001", "-$30.00"],
+    ]);
   });
 
   it("C1: the settled section of a period reads 'Paid in this period' under the aging grouping, 'Paid' under status", () => {

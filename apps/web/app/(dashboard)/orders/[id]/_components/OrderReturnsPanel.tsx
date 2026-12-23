@@ -11,21 +11,11 @@ import Link from "next/link";
 import { Badge, Card, type BadgeStatus } from "@routeflow/ui/web";
 import { useReturns } from "@/lib/api/returns";
 import { formatMoney } from "@/lib/format";
+import { resolutionLabel } from "@/lib/return-labels";
 import { refundAmountOf } from "@routeflow/returns";
 
 export interface OrderReturnsPanelProps {
   orderId: string;
-}
-
-/** W21b: label a REFUNDED return by how it was resolved: a store-credit resolution (a credit note, or refundMethod
- *  CREDIT_NOTE) reads "Credit"; a cash/card/check refund (refundMethod EXTERNAL_REFUND) keeps "Refunded". */
-function resolutionLabel(ret: {
-  status: string;
-  refundMethod?: string | null;
-  creditNoteId?: string | null;
-}): string | undefined {
-  if (ret.status !== "REFUNDED" || ret.refundMethod === "EXTERNAL_REFUND") return undefined;
-  return ret.refundMethod === "CREDIT_NOTE" || ret.creditNoteId ? "Credit" : undefined;
 }
 
 export function OrderReturnsPanel({ orderId }: OrderReturnsPanelProps) {
@@ -63,7 +53,7 @@ export function OrderReturnsPanel({ orderId }: OrderReturnsPanelProps) {
                     href={`/credit-notes/${ret.creditNoteId}`}
                     className="text-brand-600 underline"
                   >
-                    Credit note
+                    Credit memo
                   </Link>
                 )}
               </div>

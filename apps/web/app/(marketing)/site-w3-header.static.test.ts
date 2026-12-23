@@ -178,7 +178,7 @@ describe("P01 and the band line", () => {
   it("the plan cards of a row stretch to one height, with the leftover space below the button (SA-1189 K2)", () => {
     expect(css).toMatch(/\.pgrid\{[^}]*align-items:stretch/);
     expect(css).not.toMatch(/\.pgrid\{[^}]*align-items:start/);
-    expect(css).toMatch(/\.pcard \.checks\{[^}]*margin-top:22px/);
+    expect(css).toMatch(/\.pcard \.checks\{[^}]*margin-top:24px/);
     expect(css).not.toMatch(/\.pcard \.checks\{[^}]*(margin-top:auto|padding-top)/);
     expect(css).toMatch(/\.pbtn\{[^}]*margin-top:0/);
     // the gap from a list's last text to its button stays under 32 px with the half-leading (the e2e measures it)

@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ArrowLeft, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Badge, type BadgeVariant, Button, PageHeader } from "@routeflow/ui/web";
 import { usePageTitle } from "@/lib/page-title-context";
 import { fmt, fmtDate } from "@/lib/formatting";
@@ -48,14 +48,6 @@ export default function StockCountsHistoryPage() {
 
   return (
     <div className="space-y-5 p-6">
-      <Link
-        href="/inventory"
-        className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Inventory
-      </Link>
-
       <PageHeader
         title="Stock counts"
         subtitle="History of every stock-count session — who counted what, and what it changed."

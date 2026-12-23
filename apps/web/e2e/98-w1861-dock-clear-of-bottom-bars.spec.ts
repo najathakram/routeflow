@@ -80,7 +80,7 @@ test.describe("Drafts dock clears fixed bottom bars at 390 px (W-1861)", () => {
 
   test("row 1: /invoices/new action bar", async ({ page }) => {
     await page.goto("/invoices/new");
-    await page.getByRole("button", { name: "New sale" }).click();
+    await page.getByRole("button", { name: /^new invoice/i }).click();
     await expectPillClear(page, page.getByTestId("invoice-action-bar"));
   });
 

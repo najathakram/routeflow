@@ -69,8 +69,9 @@ function saveToStorage(key: string | null, notifications: BuyerNotification[]) {
  * @param sellerTenantId the active seller's `tenant.id` (the portal layout passes its
  *   `activeSeller`); omitted, the stored active seller is read. Switching seller reloads that
  *   seller's own list.
+ * @param live false while the session is still being checked: no socket on a token that may be over (W-2741).
  */
-export function useBuyerNotifications(sellerTenantId?: string | null) {
+export function useBuyerNotifications(sellerTenantId?: string | null, live = true) {
   // #2167: the socket's token expired and could not be refreshed, so live updates have stopped.
   const [sessionExpired, setSessionExpired] = React.useState(false);
   const qc = useQueryClient();
@@ -126,6 +127,7 @@ export function useBuyerNotifications(sellerTenantId?: string | null) {
   // Connect to WebSocket using the buyer's access token (A5: canonical
   // accessor — the legacy literal is unset for password logins).
   React.useEffect(() => {
+    if (!live) return;
     if (typeof window === "undefined") return;
     if (!getBuyerAccessToken()) return;
 
@@ -136,7 +138,7 @@ export function useBuyerNotifications(sellerTenantId?: string | null) {
     // refresh fails the portal shows the expired state instead of failing silently.
     setSessionExpired(false);
     const socket = connectSocket(getBuyerAccessToken, {
-      refresh: async () => (await buyerRefreshTokens()) !== null,
+      refresh: async () => (await buyerRefreshTokens().catch(() => null)) !== null, // no answer = not refreshed
       onSessionExpired: () => setSessionExpired(true),
     });
 
@@ -203,8 +205,8 @@ export function useBuyerNotifications(sellerTenantId?: string | null) {
       if (!forActiveSeller(data.customerId)) return;
       push({
         type: "invoice",
-        title: "Credit note issued",
-        description: `Credit note ${data.creditNoteNumber ?? ""} has been created`,
+        title: "Credit memo issued",
+        description: `Credit memo ${data.creditNoteNumber ?? ""} has been created`,
       });
     };
 
@@ -213,8 +215,8 @@ export function useBuyerNotifications(sellerTenantId?: string | null) {
       if (!forActiveSeller(data.customerId)) return;
       push({
         type: "invoice",
-        title: "Credit note voided",
-        description: `Credit note ${data.creditNoteNumber ?? ""} has been voided`,
+        title: "Credit memo voided",
+        description: `Credit memo ${data.creditNoteNumber ?? ""} has been voided`,
       });
     };
 
@@ -241,7 +243,7 @@ export function useBuyerNotifications(sellerTenantId?: string | null) {
       // connectSocket returns any live socket as-is). Mirrors useRealtimeUpdates' cleanup.
       disconnectSocket();
     };
-  }, [push, qc]);
+  }, [push, qc, live]);
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 

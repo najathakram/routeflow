@@ -5,6 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { numberYear } from "../common/number-year";
 import { assertSellableLines } from "../products/sellable-lines";
 import { EstimateStatus, PriceType } from "@prisma/client";
@@ -20,7 +21,12 @@ import {
   withinStaffOverrideTolerance,
   type DiscountTaxBase,
 } from "@routeflow/pricing";
-import { ESTIMATE_MOVES, canMoveEstimate, type EstimateAction } from "./estimate-moves";
+import {
+  ESTIMATE_EMAIL_FROM,
+  ESTIMATE_MOVES,
+  canMoveEstimate,
+  type EstimateAction,
+} from "./estimate-moves";
 import { loadMsrpMap } from "../common/msrp";
 import { discountModeOf, stampDiscountMode } from "../common/discount-tax-mode";
 import { configuredTaxRateFraction } from "../common/tax-rate";
@@ -127,24 +133,30 @@ export class EstimatesService {
    * or a value added later) has no move, so no action can reopen it. B70 is that rule for CONVERTED: it is absorbing,
    * or send/decline/accept would launder it back to ACCEPTED and convert would mint a second invoice. VOID is absorbing
    * for the same reason: a voided quote must never reach convert. A revert also counts the revision in the same UPDATE.
+   *
+   * W-2474: the email path passes a `guard` (its own from-list and the `updatedAt` the email was rendered from). A guarded
+   * miss is returned, never thrown, so the caller can say what happened (the row's status, or null when it is gone).
    */
   private async claimTransition(
     id: string,
     action: Exclude<EstimateAction, "edit" | "convert">,
     to: EstimateStatus,
     refusal: (humanizedActualStatus: string) => string,
-  ): Promise<void> {
+    guard?: { from: readonly EstimateStatus[]; updatedAt: Date },
+  ): Promise<{ missStatus: EstimateStatus | null } | undefined> {
     const r = await this.prisma.forTenant().estimate.updateMany({
       where: {
         id,
-        status: { in: [...ESTIMATE_MOVES[action]] },
+        status: { in: [...(guard?.from ?? ESTIMATE_MOVES[action])] },
+        ...(guard ? { updatedAt: guard.updatedAt } : {}),
       },
       data: action === "revert" ? { status: to, revision: { increment: 1 } } : { status: to },
     });
-    if (r.count === 1) return;
+    if (r.count === 1) return undefined;
     const row = await this.prisma.forTenant().estimate.findFirst({
       where: { id },
     });
+    if (guard) return { missStatus: row?.status ?? null };
     if (!row) throw new NotFoundException("Estimate not found");
     // Name the row's REAL current status, not whichever exclusion member the
     // caller wrote the message around — refusing a repeat void/decline of an
@@ -427,15 +439,12 @@ export class EstimatesService {
         if (overridePrice != null) {
           // The staff-override rule every sale path uses (@routeflow/pricing), judged against the CUSTOMER's price:
           // within half a cent of it is that price (no override); below list is DISCOUNTED, at or above list MANUAL.
-          // SA-1182: a quote asks no override reason; the reason is judged at convert, where the price binds.
           const d = decideStaffOverride({
             overridePrice,
             baselinePrice: tierPrice,
             listPrice,
             isSpecialTier: specialPrice,
-            hasReason: true,
           });
-          if ("refused" in d) throw new BadRequestException("A reason is required for this price");
           const overridden = d.priceType === "DISCOUNTED" || d.priceType === "MANUAL";
           // SA-1034 rule 5: a typed price off the customer's price is a staff price override (a held one re-sent is not).
           if (overridden && !unchanged(i)) assertPriceEditAllowed(priceEditAllowed);
@@ -546,7 +555,8 @@ export class EstimatesService {
     const est = await this.prisma.forTenant().estimate.findUnique({
       where: { id },
       include: {
-        customer: { select: { id: true, businessName: true, contactName: true } },
+        // W-2474: the email address, so the email dialog and the send read the same recipient.
+        customer: { select: { id: true, businessName: true, contactName: true, email: true } },
         items: {
           include: { product: { select: { id: true, unit: true, ...LINE_NAME_PRODUCT_SELECT } } },
         },
@@ -565,6 +575,33 @@ export class EstimatesService {
     );
     return this.prisma.forTenant().estimate.findUniqueOrThrow({ where: { id } });
   }
+  /**
+   * W-2474: the status move of an estimate that was just EMAILED. One guarded UPDATE: the estimate must still be in
+   * `ESTIMATE_EMAIL_FROM` AND still have the `updatedAt` the email was rendered from, so an edit, an accept or a void that
+   * landed while the email went out is never overwritten. A missing or unreadable date throws BEFORE any write (Prisma
+   * drops an `undefined` where key, which would silently remove the guard). Returns what the claim found.
+   */
+  async claimEmailSend(
+    id: string,
+    expectedUpdatedAt: string | Date | null | undefined,
+  ): Promise<{ claimed: true } | { claimed: false; status: EstimateStatus | null }> {
+    const at = expectedUpdatedAt == null ? null : new Date(expectedUpdatedAt);
+    if (!at || Number.isNaN(at.getTime())) {
+      throw new BadRequestException({
+        code: API_ERROR_CODES.ESTIMATE_EMAIL_DATE_INVALID,
+        message: "expectedUpdatedAt must be a valid date",
+      });
+    }
+    const miss = await this.claimTransition(
+      id,
+      "send",
+      "SENT",
+      (status) => `${status} estimates cannot be re-sent`,
+      { from: ESTIMATE_EMAIL_FROM, updatedAt: at },
+    );
+    return miss ? { claimed: false, status: miss.missStatus } : { claimed: true };
+  }
+
   // Atomic claim: a CONVERTED or VOID estimate must never be re-accepted, or convert could see it as ACCEPTED again.
   // DECLINED -> ACCEPTED is closed (SA-1263, W-1335): a void is still stored as DECLINED, and this move was how a void
   // became an invoice. A repeat accept of an ACCEPTED estimate stays allowed here (SA-1260 1a makes it a no-write).

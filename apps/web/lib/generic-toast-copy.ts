@@ -40,7 +40,7 @@ import { IMPORT_REFUSAL_COPY } from "./import-job-copy";
 import { COUNTER_SALE_DAY_CLOSED_COPY, DAY_CLOSED_FOR_PAYMENT_DATE_COPY } from "./day-closed-copy";
 import { CUSTOMER_CODE_COPY, KNOWN_SERVER_SENTENCES } from "./customer-form-error-copy";
 import { updateFromOrderCopy } from "./update-from-order-copy";
-import { ORDER_OVERPAY_GENERIC_COPY } from "./order-overpay";
+import { creditedTotalCopy, ORDER_OVERPAY_GENERIC_COPY } from "./order-overpay";
 import { parsePlanGate } from "./plan-gate";
 import { safeTextErrorCopy } from "./safe-text-error-copy";
 import { sellerUnavailableCopy } from "./seller-unavailable";
@@ -74,6 +74,22 @@ export const PROMOTIONS_OFF_COPY =
 const PO_BUSY_SENTENCE =
   "Someone else is updating this purchase order. Nothing was saved. Try again in a moment.";
 const PO_BUSY_ONLY: Record<string, string> = { [PO_BUSY_SENTENCE]: PO_BUSY_SENTENCE };
+/** W-2474: the API's two re-price sentences (estimate-send-email.ts), by state; kept in step by hand, tested on both sides. */
+const REPRICE_LEAD = "This estimate was priced before estimates carried tax. ";
+const ESTIMATE_REPRICE_DRAFT_COPY = REPRICE_LEAD + "Open Edit and save it to re-price.";
+const ESTIMATE_REPRICE_SENT_COPY =
+  REPRICE_LEAD +
+  "Turn it back to a draft, then save it. This makes a new revision at today's prices.";
+const ESTIMATE_REPRICE_FALLBACK_COPY =
+  REPRICE_LEAD + "Open Edit and save it to re-price; a sent estimate goes back to a draft first.";
+const ESTIMATE_REPRICE_ONLY: Record<string, string> = {
+  [ESTIMATE_REPRICE_DRAFT_COPY]: ESTIMATE_REPRICE_DRAFT_COPY,
+  [ESTIMATE_REPRICE_SENT_COPY]: ESTIMATE_REPRICE_SENT_COPY,
+};
+
+/** W-2588: the take-back refusal's words when the server sends none; also an uncoded refusal of a take-back attempt. */
+export const VOID_SALE_FALLBACK_COPY =
+  "This sale can't be voided in one step. Open its payments and credit memos to see why.";
 
 /** Daily-work refusals, by `body.code`. The sentences name the cause and the next step. */
 const CODE_COPY: Record<string, string> = {
@@ -126,6 +142,18 @@ const CODE_COPY: Record<string, string> = {
     "That order is cancelled, so it can't take a return. Nothing was recorded. Pick another order for this credit.",
   INLINE_RETURN_ORDER_CUSTOMER_MISMATCH:
     "That order belongs to a different customer. Nothing was recorded. Pick one of this customer's orders.",
+  // W-2587 G1: the plain form takes no stock, so an invoice-led business sells products on New invoice.
+  [API_ERROR_CODES.INVOICE_PRODUCT_LINE_NEEDS_SALE]:
+    "Nothing was saved. Open New invoice to bill products, so your stock count goes down.",
+  // W-2620: the plain void never asks what came back, so a delivered sale is voided by Void sale.
+  [API_ERROR_CODES.INVOICE_VOID_DELIVERED_SALE]:
+    "This sale was delivered. Use Void sale, so RouteFlow can ask what came back.",
+  // W-2616: an invoice-led sale never goes back to draft.
+  [API_ERROR_CODES.INVOICE_SALE_NO_DRAFT_RETURN]:
+    "You can edit this invoice as it is. Use the Edit button.",
+  // W-2574 (503): a line save that could not read the invoice switch; refused before any write, so a retry is safe.
+  [API_ERROR_CODES.INVOICE_SWITCH_UNREADABLE]:
+    "Your settings couldn't be loaded. Nothing was saved. Try again in a moment.",
   UNIT_AWARE_LINE:
     "A line on this order is sold by a unit such as a case, so this action isn't available for it yet.",
   MERGE_PACK_MISMATCH:
@@ -144,7 +172,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.FILING_NOT_LOCKABLE]:
     "Only a filing that was generated can be locked. Generate it again, then lock it.",
   [API_ERROR_CODES.FILED_PERIOD_LOCKED]:
-    "This change would move money in a filed, locked period. Record a return or a credit note instead.",
+    "This change would move money in a filed, locked period. Record a return or a credit memo instead.",
   // Permanent for a past issue date (manual or from a backdated order): a retry fails the same way.
   [API_ERROR_CODES.LEDGER_PERIOD_LOCKED]:
     "This date is in a filed, locked period. Use a date in the current period.",
@@ -152,6 +180,9 @@ const CODE_COPY: Record<string, string> = {
   DUPLICATE_LINE_ID: "A line appears twice. Refresh the page and try again.",
   // Row 531: a buyer cart whose quantity and box split disagree; nothing was saved.
   QTY_SPLIT_MISMATCH: BUYER_QTY_SPLIT_MISMATCH_COPY,
+  // W-2529: a send refused while a price change waits for review.
+  [API_ERROR_CODES.ORDER_REVIEW_REQUIRED]:
+    "This order has a price change to review. Open the order, review it, then try again.",
   // B692: a partial delivery needs per-line quantities; a delivered order with none recorded is not cancelled blind.
   ORDER_PD_NEEDS_QUANTITIES: "Record what was delivered for each line first.",
   // Row 590 (SA-978a): an office DELIVERED on an order whose run stop has not completed; nothing was written.
@@ -196,6 +227,22 @@ const CODE_COPY: Record<string, string> = {
   // B1549: a PO send, cancel or edit met an email going out; nothing changed, and the supplier is never emailed twice.
   [API_ERROR_CODES.PO_SEND_IN_PROGRESS]:
     "This purchase order is being emailed to the supplier right now. Wait a moment, then try again.",
+  // W-2474: emailing an estimate. Fixed sentences; the dialog words ESTIMATE_ALREADY_SENT itself.
+  [API_ERROR_CODES.ESTIMATE_ALREADY_SENT]:
+    "This estimate was already sent, so nothing new was emailed. Refresh the page to see it.",
+  [API_ERROR_CODES.ESTIMATE_SEND_IN_PROGRESS]:
+    "This estimate is already being sent. Wait a moment, then check its status.",
+  [API_ERROR_CODES.ESTIMATE_CHANGED]:
+    "This estimate changed since you opened it, and nothing was emailed. Reload the page, then try again.",
+  [API_ERROR_CODES.ESTIMATE_CHANGED_WHILE_EMAILING]:
+    "This estimate changed while it was being emailed, so the customer has the earlier version. Send it again.",
+  [API_ERROR_CODES.ESTIMATE_CLOSED_WHILE_EMAILING]:
+    "This estimate was closed while the email was going out, and the customer received it. Refresh the page to see its status.",
+  [API_ERROR_CODES.ESTIMATE_NEEDS_REPRICE]: ESTIMATE_REPRICE_FALLBACK_COPY,
+  [API_ERROR_CODES.ESTIMATE_NOT_EMAILABLE]:
+    "Only draft or sent estimates can be emailed, and this one is in another state. Refresh the page to see its status.",
+  [API_ERROR_CODES.ESTIMATE_EMAIL_DATE_INVALID]:
+    "This estimate's last-saved time was missing, so nothing was emailed. Reload the page, then try again.",
   [API_ERROR_CODES.STOCK_COUNT_COMMITTING]: "This count is being saved. Try again in a moment.",
   [API_ERROR_CODES.STOCK_COUNT_SEEDING]: STOCK_COUNT_SEEDING_COPY,
   // SA-767 r-note 5 SA-3: the count screens name the other count themselves; this is the fallback.
@@ -237,6 +284,11 @@ const CODE_COPY: Record<string, string> = {
     "Email isn't set up for this workspace yet. Connect it under Settings → Email, then try again.",
   EMAIL_SEND_FAILED:
     "The email couldn't be sent. Check your email settings under Settings → Email, then try again.",
+  // W-2528: shared by the invoice and estimate send, so the copy names neither.
+  EMAIL_SEND_THROTTLED:
+    "Too many email tries for this one just now. Wait 15 minutes, then send it again.",
+  [API_ERROR_CODES.INVOICE_SENDS_AFTER_DELIVERY]:
+    "You can send this invoice once its order is delivered or picked up. To change what's billed, edit the order. Choose Update from order if the invoice doesn't match the order.",
   [API_ERROR_CODES.INVALID_LINE_SPLIT]:
     "That line split isn't valid. Check the quantities and try again.",
   [API_ERROR_CODES.SOURCE_LINE_AMBIGUOUS]:
@@ -246,7 +298,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.LINE_PACK_UNDERIVABLE]:
     "This line has no pack size, so it can't be rolled to the next delivery. Set its pack size first.",
   [API_ERROR_CODES.STORED_LINE_PACK_UNREADABLE]:
-    "This line's pack size can't be read from the sale, so its total wasn't changed. Use a return or a credit note to fix the amount.",
+    "This line's pack size can't be read from the sale, so its total wasn't changed. Use a return or a credit memo to fix the amount.",
   [API_ERROR_CODES.RECIPE_PACK_MISMATCH]:
     "The recipe's pack size differs from the line's pack size. Make them match, then try again.",
   [API_ERROR_CODES.COMPOSITION_CORRUPT]:
@@ -307,6 +359,8 @@ const CODE_COPY: Record<string, string> = {
     "An issued invoice can't be deleted. Void it if it is still open; a void invoice is kept for the record.",
   [API_ERROR_CODES.BILL_POSTED_USE_VOID]:
     "A received or paid bill can't be deleted. Void it if it is still open; a void bill is kept for the record.",
+  [API_ERROR_CODES.ORDER_HAS_PAYMENT_CREDIT]:
+    "A payment on this order became customer credit, so the order can't be deleted. Open the order and keep it cancelled instead.",
   INVOICE_HAS_UNSPENT_CREDIT:
     "This invoice has unspent credit. Release or use it first, then try again.",
   // SA-1050 A-1 (draft copy, finished in the apple-write pass): the delete door's refusal of a written-off history.
@@ -316,9 +370,9 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.WRITE_OFF_NOTHING_DUE]:
     "This invoice has nothing left to write off. Nothing was written off. Refresh the page to see its balance.",
   [API_ERROR_CODES.INVOICE_HAS_CASH_REFUND]:
-    "Part of this invoice was refunded in cash. Issue a credit note for the rest instead of voiding.",
+    "Part of this invoice was refunded in cash. Issue a credit memo for the rest instead of voiding.",
   [API_ERROR_CODES.ORDER_HAS_CASH_REFUND]:
-    "Part of this order was refunded in cash. Issue a credit note instead of cancelling.",
+    "Part of this order was refunded in cash. Issue a credit memo instead of cancelling.",
   // B1664: the invoice void's wording; the order cancel shows its own (live-return-credit-copy.ts).
   [API_ERROR_CODES.INVOICE_HAS_LIVE_RETURN_CREDIT]: LIVE_RETURN_VOID_COPY,
   // SA-762r: the counter-sale void's own refusals (the same sentences the void dialog shows).
@@ -333,6 +387,10 @@ const CODE_COPY: Record<string, string> = {
   // IF-1S.5 5b (B986): the invoice "Void sale" dialog's refusals, by code (it reads this table, never the server's text).
   [API_ERROR_CODES.INVOICE_VOID_SALE_NOT_A_SALE]:
     "This invoice can't be voided as a sale. Open its order to see why, or use Void invoice if it has no order.",
+  [API_ERROR_CODES.SALE_LINE_RETURNED_CHECK]:
+    "A returned-check fee can't go on a sale. Add it when you mark the check bounced.",
+  // W-2588: the fallback only; the Void sale dialog (W3) shows the server's own sentence, which names the reason.
+  [API_ERROR_CODES.INVOICE_VOID_SALE_TAKE_BACK_REFUSED]: VOID_SALE_FALLBACK_COPY,
   [API_ERROR_CODES.INVOICE_SALE_HAS_SIBLINGS]:
     "This sale is billed on more than one invoice, so it can't be changed from one of them. Open the order to handle it.",
   [API_ERROR_CODES.INVOICE_ALREADY_WRITTEN_OFF]:
@@ -358,10 +416,13 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY]: ORDER_OVERPAY_GENERIC_COPY,
   // B1595: a surface with the fields uses parseOrderEditBelowCredit
   [API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT]:
-    "A credit note or return already covers that line, so it can't go that low. Change it back, or void the credit note first.",
+    "A credit memo or return on this invoice doesn't allow this change. Change it back.",
   // SA-1506 AD-3 placeholder until SA-C words it.
   [API_ERROR_CODES.ORDER_EDIT_EMPTIES_INVOICE]:
     "This would leave the invoice with nothing on it. To bill nothing for this order, void the invoice.",
+  // W-2646: one draft of a split or part-billed order; a buyer or driver gets their own words (reason).
+  [API_ERROR_CODES.ORDER_EDIT_EMPTIES_ONE_INVOICE]:
+    "This is the only product on one of this order's invoices. Void that invoice, then make this change on the order.",
   HANDOFF_CODE_INVALID: "This sign-in link is invalid or has expired. Sign in again.",
   // SA-733r5 (billing go-live): a manual-pay account completes card setup through its RouteFlow contact, and a card
   // checkout already in progress blocks a second one. Fixed sentences; no ids.
@@ -426,6 +487,11 @@ const CODE_COPY: Record<string, string> = {
   // W-2376: the merge raced a contact logged on the other customer; the plain sentence, no table named.
   [API_ERROR_CODES.CUSTOMER_MERGE_CONTACT_RACE]:
     "A contact was just logged for this customer. Refresh the page and merge again.",
+  // W-2627: a sale with regulated items can't be saved as a draft, and the issue door's refusal.
+  [API_ERROR_CODES.REGULATED_SALE_ISSUES_NOW]:
+    "A regulated sale is issued now. Create the invoice instead of saving a draft.",
+  [API_ERROR_CODES.INVOICE_ISSUE_NOT_AVAILABLE]:
+    "This invoice can't be issued from here. Refresh the page and check it.",
   // W-1491 P3 (D11): the invoice's balance moved after the Apply advance dialog showed it; the page is refetched.
   [API_ERROR_CODES.ALLOCATION_BALANCE_CHANGED]:
     "This invoice's balance changed while you were working. The page was refreshed. Check it, then try again.",
@@ -459,13 +525,16 @@ const KNOWN_REFUSAL_SENTENCES: Record<string, string> = {
   // a buyer reorder where every line is restricted: the API's own sentence, already product text
   "None of these items are available to you right now.":
     "None of these items are available to you right now.",
-  "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit note instead.":
-    "This invoice came from an order, so it can't be duplicated. Create a new invoice or issue a credit note instead.",
+  "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit memo instead.":
+    "This invoice came from an order, so it can't be duplicated. Create a new invoice or issue a credit memo instead.",
 };
 
 /** W-2410: CODE_COPY as the coverage test reads it (read-only; the sentences stay here, one per code). */
 export const CODED_COPY: Readonly<Record<string, string>> = CODE_COPY;
 export const CODED_COPY_CODES: readonly string[] = Object.keys(CODE_COPY).sort();
+
+const DRAFT_CREDIT_COPY =
+  "A credit memo or return already covers this draft invoice, so these amounts can't go lower. Void the credit memo or cancel the return first, or leave the amounts as they are.";
 
 const PLAN_COPY = "This isn't included in your current plan.";
 // SA-776: the owner's sentence, verbatim (shared with mobile); the reason line needs the subscription read.
@@ -512,6 +581,19 @@ const usd = (n: unknown): string | null =>
 export function billHasPaymentsCopy(data: Record<string, unknown>): string {
   const amount = usd(data.amount);
   return `This bill has ${amount ?? "payments"}${amount ? " in payments" : ""}. Move them to a supplier credit first.`;
+}
+
+/** W-2646: a buyer or driver is sent to the office; staff are told which invoice, from the structured fields. */
+function oneInvoiceCopy(data: Record<string, unknown>): string | null {
+  if (data.reason === "ASK_OFFICE")
+    return "This product is on its own invoice. Ask the office to remove it.";
+  const number = data.invoiceNumber;
+  if (typeof number !== "string" || !BILL_NUMBER.test(number)) return null;
+  const only =
+    typeof data.products === "number" && data.products > 1
+      ? "These are the only products"
+      : "This is the only product";
+  return `${only} on invoice ${number}. Void that invoice, then make this change on the order.`;
 }
 
 /** SA-1093: a document received before its units per box were set. A bill has a void; a purchase order keeps its stock. */
@@ -596,6 +678,10 @@ const ACTIONABLE_REFUSALS: Record<string, string> = {
   "This purchase order is already cancelled.": "This purchase order is already cancelled.",
   "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.":
     "Only a draft or sent purchase order with nothing received can be cancelled. Close it instead.",
+  // W-2529: the send refusals on a voided invoice (api invoice-send-guard.ts; send-refusal-toast-copy.test.ts reads it).
+  "The invoice was voided while its email was being sent — the customer received the email; nothing was marked sent":
+    "This invoice was voided while its email was going out. The customer received it, but it wasn't marked sent.",
+  "Cannot send a voided invoice": "This invoice is voided, so it can't be sent.",
 };
 /** W-1477 S2b: cancel refuses a PO with a live supplier bill and names the bill (a bill number, never free text). */
 const PO_CANCEL_LIVE_BILL =
@@ -608,6 +694,21 @@ const DUPLICATE_FIELD: Record<string, string> = {
     "That barcode is already used by another product. Use a different barcode.",
 };
 
+/** W-2588: these two codes carry a sentence written for the person (it names the line and the next step), shown as sent. */
+const OWN_SENTENCE_CODES: ReadonlySet<unknown> = new Set([
+  API_ERROR_CODES.INVOICE_VOID_SALE_TAKE_BACK_REFUSED,
+  API_ERROR_CODES.INVOICE_STALE,
+]);
+const AS_SENT: Record<string, string> = {};
+/**
+ * W-2588 rule 12: the dialog only opens where the sale was offered, so this means the switch was turned off or the invoice
+ * changed while it was open. Never send them to plain Void invoice (no restock).
+ */
+const VOID_SALE_NOT_OFFERED_NOW: Record<string, string> = {
+  "This invoice is not a sale's invoice. Use Void invoice.":
+    "Void sale isn't available for this invoice right now. Reload the page and try again.",
+};
+
 /** A server sentence that is already product text, matched WHOLE against the two closed tables. */
 function sentenceForMessage(
   data: Record<string, unknown>,
@@ -615,6 +716,7 @@ function sentenceForMessage(
 ): string | null {
   const message = data.message;
   if (typeof message !== "string") return null;
+  if (only === AS_SENT) return message.trim() ? message : null;
   if (only) return Object.prototype.hasOwnProperty.call(only, message) ? only[message] : null;
   if (Object.prototype.hasOwnProperty.call(KNOWN_SERVER_SENTENCES, message))
     return KNOWN_SERVER_SENTENCES[message];
@@ -635,6 +737,16 @@ function sentenceForMessage(
   if (liveBill)
     return `Supplier bill ${liveBill[1]} is linked to this purchase order. Void the bill first.`;
   return null;
+}
+
+/** W-2588: the Void sale dialog's own words for a refusal, or null (the caller falls back to `genericToastCopy`). */
+export function voidSaleSentence(err: unknown): string | null {
+  const data = (err as { response?: { data?: Record<string, unknown> } } | null)?.response?.data;
+  if (!data) return null;
+  return sentenceForMessage(
+    data,
+    OWN_SENTENCE_CODES.has(data.code) ? AS_SENT : VOID_SALE_NOT_OFFERED_NOW,
+  );
 }
 
 /**
@@ -673,6 +785,15 @@ export function codedToastCopy(err: unknown): string | null {
   const gate = parsePlanGate(err);
   if (gate && gate.code !== API_ERROR_CODES.PLAN_GATE_UNAVAILABLE) return PLAN_COPY;
   const code = typeof data.code === "string" ? data.code : "";
+  // W-2635: the two credit refusals that carry their own figure or kind of invoice
+  if (
+    (code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT ||
+      code === API_ERROR_CODES.INVOICE_EDIT_REFUSED) &&
+    typeof data.creditedTotal === "number"
+  )
+    return creditedTotalCopy(data.creditedTotal);
+  if (code === API_ERROR_CODES.INVOICE_EDIT_REFUSED && data.draft === true)
+    return DRAFT_CREDIT_COPY;
   // SA-1325 Q1 (SA-C): a plan pick while card-first is off is a 403 with a reason, no code; fixed words, shared with mobile
   if (data.reason === PLAN_PICK_OFF_REASON) return PLAN_PICK_OFF_SENTENCE;
   if (code === API_ERROR_CODES.ADDON_GATE) return PLAN_COPY;
@@ -685,6 +806,10 @@ export function codedToastCopy(err: unknown): string | null {
   const paymentRefusal = paymentRefusalCopy(err);
   if (paymentRefusal) return paymentRefusal;
   if (code === API_ERROR_CODES.INSUFFICIENT_STOCK) return STOCK_COPY;
+  if (code === API_ERROR_CODES.ORDER_EDIT_EMPTIES_ONE_INVOICE) {
+    const named = oneInvoiceCopy(data);
+    if (named) return named;
+  }
   // lens-1636: a refusal whose only way out is the invoice itself never says "update it from the order" (fixed words, B980).
   const changeInvoice: OrderEditNextStep = "CHANGE_INVOICE";
   if (code === API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW && data.nextStep === changeInvoice)
@@ -738,6 +863,10 @@ export function codedToastCopy(err: unknown): string | null {
   if (code === API_ERROR_CODES.LOCK_UNAVAILABLE) {
     const busy = sentenceForMessage(data, PO_BUSY_ONLY);
     if (busy) return busy;
+  }
+  if (code === API_ERROR_CODES.ESTIMATE_NEEDS_REPRICE) {
+    const step = sentenceForMessage(data, ESTIMATE_REPRICE_ONLY);
+    if (step) return step;
   }
   if (Object.prototype.hasOwnProperty.call(CODE_COPY, code)) return CODE_COPY[code];
   return sentenceForMessage(data);

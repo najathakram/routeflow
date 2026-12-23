@@ -111,7 +111,7 @@ async function openStandaloneBuilder() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
   await user.click(
-    screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+    await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
   );
   // Pick a customer — validate() requires one before Save as Draft will submit.
   const customerInput = screen.getByPlaceholderText(/search customers/i);

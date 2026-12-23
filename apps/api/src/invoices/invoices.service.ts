@@ -10,6 +10,7 @@ import { sendAfterCommit } from "./send-after-commit";
 import { invoiceCompositionFields } from "./invoice-line-composition";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { afterIssuedEditInTx, primeIssuedDisplay, writeIfFigureFree } from "./issued-invoice-edit";
+import { judgeCutAgainstPaid } from "./orderless-cut";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import { detachInvoiceCollectionsRows } from "../collections/collections-rows-lifecycle";
 import * as unitAware from "../orders/unit-aware-guard";
@@ -97,6 +98,7 @@ import {
   recheckEmailedFingerprint,
   recordInvoiceEmailed,
   assertOrderInvoiceUnlockedFor,
+  isHeaderOnlyEdit,
   changedSinceSentNumbers,
   type SendEmailArgs,
 } from "./invoice-send-state";
@@ -180,8 +182,9 @@ import {
   withOrderBillingLock,
 } from "./order-billing-lock";
 import { reconcileSplitOrderDrafts, type SplitReconcileDeps } from "./split-draft-reconcile";
+import { planOrderDraft, soleDraftTarget } from "./order-draft-plan";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
-import type { SaleEditPort, SaleRevision } from "./correction/sale-revision";
+import type { SaleEditPort, SaleRevision, UnissuedSaleVoider } from "./correction/sale-revision";
 import * as invAudit from "./invoice-audit";
 import { auditRestatement, countLinesChanged, REVISION_SELECT } from "./invoice-audit";
 import { rebuildKeptItems } from "./kept-invoice-lines";
@@ -208,7 +211,6 @@ import {
   RECONCILE_PARTIALS,
   draftBillsLessThanOrder,
   isCleanDraftPartition,
-  isSoleBillingDraftIn,
   placeUnbilledLinesFor,
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
@@ -256,7 +258,6 @@ import {
   zeroExemptCategoryTax,
 } from "./manual-invoice-context";
 import {
-  assertNotOverpaidByEdit,
   assertEditableUnderLock,
   assertModeUnderLock,
   assertSameOrderLink,
@@ -281,6 +282,7 @@ import { previewInvoiceEdit } from "./invoice-edit-preview";
 import { assertNoCustomerChangeInEdit } from "./invoice-customer-move";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
 import { prepareUnitLadders } from "../orders/unit-line-build";
+import { assertRevisionCurrent } from "../orders/locked-edit-guards";
 import { StandalonePaymentWriter } from "./standalone-payment-writer";
 import { recordDeliveryPayment, type DeliveryPaymentResult } from "./delivery-payment-writer";
 import { retryCreditTx, retryOnTxConflict } from "../common/tx-retry";
@@ -291,6 +293,7 @@ import {
   sendRefusal,
   voidRefusal,
   externalPaidOn,
+  type SendOpts,
 } from "./invoice-send-guard";
 import { writeOffInvoice } from "./invoice-write-off";
 import { updateInvoiceTerms, type InvoiceTermsInput, type TermsActor } from "./invoice-terms-edit";
@@ -308,10 +311,7 @@ import { assertInvoiceDeletable } from "./invoice-delete-guard";
 import { assertPartialRequestShape, bumpInvoicedQtyCas } from "./partial-invoice-cas";
 import { orderInvoiceIssueDate } from "./invoice-issue-date";
 import { SYSTEM_RECORDER, type PaymentRecorder } from "./payment-row-writer";
-import {
-  isPostDeliveryOrderStatus,
-  isTerminalOrderStatus,
-} from "../common/terminal-order-statuses";
+import { isPostDeliveryOrderStatus } from "../common/terminal-order-statuses";
 import {
   writeInvoicePayment,
   updatePayment,
@@ -350,6 +350,8 @@ export class InvoicesService {
   }
   private saleEditor?: SaleEditPort; // IF-1S PR 3: OrdersModule's InvoiceSaleEditor attaches itself (no module cycle)
   attachSaleEditor = (editor: SaleEditPort) => void (this.saleEditor = editor);
+  private saleVoider?: UnissuedSaleVoider;
+  attachSaleVoider = (voider: UnissuedSaleVoider) => void (this.saleVoider = voider);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -666,7 +668,7 @@ export class InvoicesService {
       { defaultTerms, dueDays },
       tenantDefaults,
       issueDate,
-      { db: this.prisma, order }, // W-1855: the marker commits with the order, before any invoice
+      { db: this.prisma, order, featureConfig: this.featureConfig, tenantId }, // W-1855: the marker commits before any invoice
     );
     // Deposit default ("X% upfront, remainder on terms"): applies ONLY when this invoice doesn't
     // already carry an explicit deposit — an explicit caller-supplied deposit
@@ -738,10 +740,10 @@ export class InvoicesService {
     // (reconcileSplitOrderDrafts / reconcileOrderDeliveredInvoices) only ever
     // rebuilds open DRAFTs. Issuing the siblings here would freeze them against
     // later order edits. DELIBERATE LIMITATION: a split order keeps DRAFT mirrors
-    // and collects its deposit the normal way (after delivery); only a
-    // single-invoice order gets deposit-at-placement issuance.
+    // and collects its deposit the normal way (after delivery).
     if (
       !txClient &&
+      !overrides?.keepDraft &&
       created.length === 1 &&
       depositFields.depositPercent != null &&
       !isPostDeliveryOrderStatus(order.status) &&
@@ -1403,8 +1405,17 @@ export class InvoicesService {
   async projectEditedInvoiceTotals(
     tx: any,
     orderId: string,
-    scope: { resync: boolean; partials: boolean },
+    scope: { resync: boolean; partials: boolean; draft?: boolean }, // draft: the pre-delivery reconcile (W-2635)
   ): Promise<Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }>> {
+    if (scope.draft)
+      return planOrderDraft(
+        {
+          ...this.splitDeps(),
+          findOpenOrderDraft: (id, db) => this.findOpenOrderDraft(id, db),
+        },
+        orderId,
+        tx,
+      );
     const out: Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }> = [];
     let rebuilt = false; // the re-sync will restate the invoices: the partial follow does not run (the writer's rule)
     if (scope.resync) {
@@ -1427,8 +1438,8 @@ export class InvoicesService {
   private splitDeps(): SplitReconcileDeps {
     return {
       groupOrderLinesForInvoicing: (items, db) => this.groupOrderLinesForInvoicing(items, db),
-      rebuildSiblingDrafts: (order, pairs, basis, db) =>
-        this.rebuildSiblingDrafts(order, pairs, basis, db),
+      rebuildSiblingDrafts: (order, pairs, basis, db, opts) =>
+        this.rebuildSiblingDrafts(order, pairs, basis, db, opts),
     };
   }
 
@@ -1447,39 +1458,10 @@ export class InvoicesService {
     const split = await reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts.basis, db);
     if (split) return split;
 
-    let draft = await this.findOpenOrderDraft(orderId, db);
-    let isDepositMirror = false;
-    if (!draft) {
-      const orderGate = await db.order.findFirst({
-        where: { id: orderId }, // discount-source: exempt (an order status gate; no mode read)
-        select: { status: true },
-      });
-      if (orderGate && !isTerminalOrderStatus(orderGate.status)) {
-        const nonVoid = await db.invoice.findMany({
-          where: { orderId, status: { not: InvoiceStatus.VOID } },
-          include: { payments: true },
-        });
-        const DEPOSIT_MIRROR_STATUSES: InvoiceStatus[] = [
-          InvoiceStatus.SENT,
-          InvoiceStatus.VIEWED,
-          InvoiceStatus.PARTIAL,
-          InvoiceStatus.OVERDUE,
-        ];
-        if (
-          nonVoid.length === 1 &&
-          nonVoid[0].deliveryBatchId == null &&
-          nonVoid[0].depositPercent != null &&
-          DEPOSIT_MIRROR_STATUSES.includes(nonVoid[0].status)
-        ) {
-          draft = nonVoid[0];
-          isDepositMirror = true;
-        }
-      }
-    }
-    if (!draft) return null;
-    if (!isDepositMirror && !(await isSoleBillingDraftIn(db, orderId, draft.id))) {
-      return RECONCILE_PARTIALS; // SA-681
-    }
+    const target = await soleDraftTarget(db, orderId, await this.findOpenOrderDraft(orderId, db));
+    if (!target) return null;
+    const { draft, isDepositMirror } = target;
+    if (target.partial) return RECONCILE_PARTIALS; // SA-681
     const priorItems = await db.invoiceItem.findMany({
       where: { invoiceId: draft.id },
       // 683 (SA-789 F2): the regulated content too, compared after the re-create below
@@ -1584,7 +1566,7 @@ export class InvoicesService {
 
     // B1600: the sibling path's kept-line step, so an unchanged line keeps its id and a changed one hands its citations over.
     const createLines = await rebuildKeptItems(db, draft.id, nsf.keepIds, itemsData);
-    await restampKeptTail(db, nsf.keepIds, itemsData.length); // W-1187: the kept NSF fee follows the rebuilt lines
+    await restampKeptTail(db, nsf.keptRows, itemsData.length); // W-1187: the kept NSF fee follows the rebuilt lines
     const updated = await db.invoice.update({
       where: { id: draft.id },
       data: {
@@ -2007,7 +1989,7 @@ export class InvoicesService {
         nextStatus = statusFromPayments(
           paid,
           pd.total,
-          pd.draft.dueDate ?? null,
+          { ...pd.draft, ...opts.sale?.headerOf(pd.draft.id) }.dueDate ?? null, // W-2580: the date this save leaves
           pd.draft.status,
           tz,
           "NOT_PAID",
@@ -2016,7 +1998,7 @@ export class InvoicesService {
       await opts?.sale?.assertEditable(db, pd.draft, pd.total); // B1593 (R3): the sale profile, in-tx, before any row
       // B297 PR4: a line whose rebuilt data equals the stored row is KEPT as the same row (kept-invoice-lines.ts).
       const createLines = await rebuildKeptItems(db, pd.draft.id, pd.nsf.keepIds, pd.itemsData);
-      await restampKeptTail(db, pd.nsf.keepIds, pd.itemsData.length); // W-1187: the kept NSF fee follows
+      await restampKeptTail(db, pd.nsf.keptRows, pd.itemsData.length); // W-1187: the kept NSF fee follows
       const inv = await db.invoice.update({
         where: { id: pd.draft.id },
         data: {
@@ -2025,9 +2007,9 @@ export class InvoicesService {
           shippingFee: pd.shippingFee,
           total: pd.total,
           status: nextStatus,
-          // Invalidate a cached PDF only when the invoice is (re)opened as a DRAFT; a
-          // preserved finalized invoice keeps regenerating on demand anyway.
+          // A cached PDF is stale now, for a (re)opened DRAFT and for a finalized invoice (rendered again on demand).
           pdfUrl: null,
+          ...opts?.sale?.headerOf(pd.draft.id), // W-2580: the invoice's own details saved with its lines
           items: { create: createLines },
         },
         include: { items: true },
@@ -2671,9 +2653,9 @@ export class InvoicesService {
     assertNoDuplicateLineIds(dto.items, { keys: ["id"] }); // F3: the invoice line id only (orderItemId = source line)
     const inv = await this.findOneOrThrow(id); // a missing invoice is a 404 whatever else is wrong
     assertNoCustomerChangeInEdit(inv, dto); // W-1850 F4: a different customerId is a 400, never dropped
-    assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3); the IF-2p preview asks it too
     const viaSale = await this.saleEditor?.edit(inv, dto, actor); // IF-1S PR 3: an invoice-led sale edits as one order edit
     if (viaSale) return viaSale as Awaited<ReturnType<InvoicesService["findOne"]>>;
+    assertNoUnitLineOnIssuedEdit(dto.items, inv); // units_v1 (VU-4a, D3), after the sale edit; the IF-2p preview asks it too
     // IF-2c: who may edit an issued invoice, read live once before the transaction (a DRAFT never asks).
     const mayEdit =
       inv.status !== InvoiceStatus.DRAFT &&
@@ -2685,7 +2667,7 @@ export class InvoicesService {
       (inv.status === InvoiceStatus.PAID || inv.status === InvoiceStatus.PARTIAL) &&
         (await readCorrectIssued(this.prisma.forTenant(), this.prisma.getTenantId())),
     ); // SA-1508: DRAFT, or an admin's issued edit
-    await this.assertOrderInvoiceUnlocked(inv);
+    await this.assertOrderInvoiceUnlocked(inv, { headerOnly: isHeaderOnlyEdit(dto) }); // W-2537 PR-B1
     resolveShipmentText(dto, inv); // row 507: a CHANGED formula-led carrier / tracking is a coded 400
     // B297 PR5 (D4a): a DRAFT can carry regulated SALE rows (split drafts book them at creation): a line,
     // discount or shipping edit re-syncs them, so it is refused when they sit in a LOCKED filing period.
@@ -2821,7 +2803,7 @@ export class InvoicesService {
           { discount: invDiscount, subtotal, total },
           storedInvoiceTotals(cur),
         ); // B1030 / SA-651: not worse than stored, before any write
-        assertNotOverpaidByEdit(locked.payments, total, cur.total); // B1046
+        await judgeCutAgainstPaid(tx, locked, total, mode); // B1046, W-2600
         await assertEditableUnderLock(tx, locked, edit, {
           money: true,
           newTotal: total,
@@ -2927,7 +2909,7 @@ export class InvoicesService {
               { discount: totals.discount, subtotal, total: totals.total },
               storedInvoiceTotals(locked.invoice),
             ); // B1030 / SA-651
-            assertNotOverpaidByEdit(locked.payments, totals.total, locked.invoice.total); // B1046
+            await judgeCutAgainstPaid(tx, locked, totals.total, mode); // B1046, W-2600
             await assertEditableUnderLock(tx, locked, edit, {
               money: true,
               newTotal: totals.total,
@@ -2969,9 +2951,9 @@ export class InvoicesService {
 
   /**
    * Enforce "invoice after delivery": an order-linked DRAFT that is the order's
-   * pending mirror (no deliveryBatchId) cannot be sent or hand-edited until the
-   * order has been delivered. Pre-delivery the invoice mirrors the order — staff
-   * edit the order, not the invoice. Van sales (delivered now) and standalone
+   * pending mirror (no deliveryBatchId) cannot be sent, or have its lines or money
+   * edited, until delivery (header-only saves pass). Pre-delivery staff edit the
+   * order, not the invoice. Van sales (delivered now) and standalone
    * no-order invoices are unaffected.
    *
    * `opts.allowPreDelivery` (WP-D1) is a narrow escape hatch used ONLY by
@@ -2984,16 +2966,13 @@ export class InvoicesService {
    */
   private assertOrderInvoiceUnlocked(
     inv: Parameters<typeof assertOrderInvoiceUnlockedFor>[2],
-    opts?: { allowPreDelivery?: boolean },
+    opts?: { allowPreDelivery?: boolean; headerOnly?: boolean },
   ): Promise<void> {
     // #2088: the body moved to invoice-send-state.ts, beside `sendLocked` - ONE predicate for both.
     return assertOrderInvoiceUnlockedFor(this.prisma, this.featureConfig, inv, opts);
   }
 
-  async send(
-    id: string,
-    opts?: { allowPreDelivery?: boolean; suppressNotify?: boolean; principal?: JwtPayload | null },
-  ) {
+  async send(id: string, opts?: SendOpts) {
     const inv = await this.findOneOrThrow(id);
     const refusal = sendRefusal(inv.status); // #2255: fast pre-tx; markSent re-checks under the lock
     if (refusal) throw new BadRequestException(refusal);
@@ -3005,7 +2984,7 @@ export class InvoicesService {
       this.creditDeps(),
       inv,
       opts?.principal,
-      () => this.markSent(id, inv.orderId), // C3: under the customer-credit lock, Block only
+      () => this.markSent(id, inv.orderId, false, opts?.expectedRevision), // C3: under the customer-credit lock, Block only
     );
     this.gateway.emitInvoiceUpdated(this.prisma.getTenantId(), {
       invoiceId: updated.id,
@@ -3041,7 +3020,7 @@ export class InvoicesService {
    * conflict (#2255, SA-269 retryOnTxConflict). Everything it decides comes from the row it locks and re-reads first (SA-404),
    * so a retry can never write SENT over a VOID committed since the caller's read.
    */
-  private async markSent(id: string, orderId: string | null, emailSent = false) {
+  private async markSent(id: string, orderId: string | null, emailSent = false, rev?: number) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const units = await du.resolveDraftIssueUnits(this.prisma.forTenant(), id, this.entitlements); // SA-827: resolved off-tx (no catalog read in the snapshot); written below only at DRAFT -> issued
     const words = await du.loadDraftBaseLabels(
@@ -3056,6 +3035,7 @@ export class InvoicesService {
           // the LOCKED row: a retry runs on a fresh snapshot, never on the caller's pre-tx read.
           const locked = await lockInvoiceRow(tx, id, orderId);
           if (!locked) throw new NotFoundException("Invoice not found");
+          if (orderId) await assertRevisionCurrent(tx, orderId, rev); // W-2706: under the order lock
           const refusal = sendRefusal(locked.status, emailSent);
           if (refusal) throw new BadRequestException(refusal);
           await assertSendInStep(tx, locked, emailSent); // B1659: the one gate on the locked row, every caller
@@ -3203,9 +3183,9 @@ export class InvoicesService {
     await credit.gateEmailSend(this.creditDeps(), inv, opts?.principal); // C3: late judge, right before the email
     const sendResult = await this.emailService.sendInvoice(emailPayload);
 
-    // R5: the email server was configured but the actual send did NOT succeed (bad SMTP credentials, Resend rejected the domain/key, etc.). Do NOT mark the
-    // invoice SENT or return success: surface the real failure so the operator can fix it in Settings → Email rather than believing the customer received it.
+    // R5: configured but not delivered: never mark SENT or report success; surface the real failure.
     if (!sendResult.delivered) {
+      this.logger.warn(`Invoice ${id}: email send failed: ${sendResult.error}`); // W-2549: redacted at source
       throw new BadRequestException({
         code: API_ERROR_CODES.EMAIL_SEND_FAILED,
         message: `The invoice couldn't be emailed${sendResult.error ? ` (${sendResult.error})` : ""}. Check your email settings under Settings → Email and try again.`,
@@ -3308,7 +3288,7 @@ export class InvoicesService {
     };
   }
 
-  async voidInvoice(id: string, user: TillUser, dto?: VoidInvoiceDto) {
+  async voidInvoice(id: string, user: TillUser, dto?: VoidInvoiceDto, inTurn = false) {
     await counterPay.voidScope(this.prisma, id, user); // W-870: VOID_SALE on a till invoice
     const inv = await this.prisma.forTenant().invoice.findUnique({
       where: { id },
@@ -3319,6 +3299,9 @@ export class InvoicesService {
     // #2255 / SA-404: fast pre-tx refusal; the tx re-checks it on the locked row.
     const refusal = voidRefusal(externalPaidOn(inv.payments ?? []));
     if (refusal) throw new BadRequestException(refusal);
+    const again = (): Promise<unknown> => this.voidInvoice(id, user, dto, true); // W-2860: read again once it is this sale's turn
+    const voided = !inTurn && (await this.saleVoider?.voidUnissued(inv, dto?.reason, user, again));
+    if (voided) return voided;
     // One transaction: the void + invoicedQty decrements are atomic. We free the qty on the source order so the operator can
     // re-split into multiple invoices after void — the user's "after delivering
     // an order, it should be possible to split it into multiple invoices"
@@ -3332,7 +3315,7 @@ export class InvoicesService {
           const locked = await lockInvoiceRow(tx, id, inv.orderId);
           if (!locked) throw new NotFoundException("Invoice not found");
           await assertNoCashRefundOnInvoice(tx, id, inv.orderId); // 409 on a cash refund
-          const lockedRefusal = voidRefusal(externalPaidOn(locked.payments ?? []));
+          const lockedRefusal = await voidTx.lockedVoidRefusal(tx, inv, locked); // W-2620: delivered sale
           if (lockedRefusal) throw new BadRequestException(lockedRefusal);
           // W-1504 PR-2: the wallet release (a credit applied here goes back to its note) runs INSIDE the void, after
           // its before snapshot; the row names this user and the optional reason.
@@ -3496,7 +3479,7 @@ export class InvoicesService {
     // canonical billing source and a second copy would double-bill the customer.
     if (inv.orderId !== null) {
       throw new BadRequestException(
-        "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit note instead.",
+        "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit memo instead.",
       );
     }
     unitAware.assertNoUnitAwareLines(inv.items, "duplicated"); // the copy drops the unit
@@ -4032,7 +4015,7 @@ export class InvoicesService {
       invoice.status === InvoiceStatus.VOID
     ) {
       throw new BadRequestException(
-        `Cannot adjust prices on a ${invoice.status} invoice. Issue a credit note instead.`,
+        `Cannot adjust prices on a ${invoice.status} invoice. Issue a credit memo instead.`,
       );
     }
     // units_v1: a bulk price is keyed by productId (a Case price would land on pack lines). The
@@ -4044,7 +4027,7 @@ export class InvoicesService {
     const nsfIds = new Set(invoice.items.filter((li) => isNsfLine(li)).map((li) => li.id));
     if (dto.items.some((i) => nsfIds.has(i.itemId))) {
       throw new BadRequestException(
-        "The NSF fee line can't be re-priced. Void the bounce or issue a credit note instead.",
+        "The NSF fee line can't be re-priced. Void the bounce or issue a credit memo instead.",
       );
     }
 

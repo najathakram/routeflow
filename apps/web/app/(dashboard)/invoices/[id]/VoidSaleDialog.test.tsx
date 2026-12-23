@@ -193,9 +193,7 @@ describe("VoidSaleDialog", () => {
     const { onVoided, onClose } = open();
     fireEvent.click(voidBtn());
     const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(
-      "This sale can't be voided while its invoice has payments. Refund or reverse them on the invoice, then void.",
-    );
+    expect(alert).toHaveTextContent("This sale changed. Check it, then press Void sale again.");
     // B986: the server's own text is never rendered
     expect(alert).not.toHaveTextContent(
       "This sale has a payment. Refund or void the payment first.",
@@ -205,7 +203,7 @@ describe("VoidSaleDialog", () => {
     expect(voidBtn()).toBeEnabled();
   });
 
-  const PAYMENTS = /can't be voided while its invoice has payments/i;
+  const PAYMENTS = /this sale changed/i;
   const GENERIC = "Couldn't void this sale. Try again.";
   const attempt = async (err: unknown) => {
     post.mockRejectedValueOnce(err);

@@ -24,7 +24,8 @@ import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first
 
 /**
  * IF-1S.7 7b: POST /orders/sell and the new POST /orders/sell/finalize open to ORDERS or FINANCE, behind the invoice-first
- * door. A billing (FINANCE-only) operator reaches the draft and the finalize only while invoice-first is on; a draft moves
+ * door. A billing (FINANCE-only) operator reaches the draft only while invoice-first is on, and the finalize also for a
+ * draft they saved (W-1805); a draft moves
  * no stock (the controller never promotes or delivers: only the finalize does).
  */
 const billing = { sub: "u-bill", role: "OPERATOR", tenantId: "t1" } as JwtPayload;
@@ -35,12 +36,14 @@ describe("OrdersController: the invoice-first door (7b)", () => {
   let controller: OrdersController;
   let held: string[];
   let led: boolean;
+  let ownDraft: boolean;
   const createSale = jest.fn(async () => ({ id: "inv-plain" }));
   const changeStatus = jest.fn();
 
   beforeEach(async () => {
     held = ["FINANCE"];
     led = true;
+    ownDraft = false;
     jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
       controllers: [OrdersController],
@@ -51,6 +54,13 @@ describe("OrdersController: the invoice-first door (7b)", () => {
             createSale,
             changeStatus,
             featureConfig: { getEffectiveMode: async () => (led ? "on" : "off") },
+            prisma: {
+              forTenant: () => ({
+                order: { findFirst: async () => ({ id: "o1" }) },
+                product: { count: async () => 0 }, // W-2627: asDraft asks for tracked products
+                auditLog: { count: async () => (ownDraft ? 1 : 0) },
+              }),
+            },
           },
         },
         { provide: ChangeRequestsService, useValue: {} },
@@ -111,6 +121,17 @@ describe("OrdersController: the invoice-first door (7b)", () => {
     expect(Reflect.getMetadata("__httpCode__", OrdersController.prototype.sell)).toBeUndefined();
   });
 
+  it("W-2627: a plain sale carries the typed customer note to its invoice only while invoice-first is on", async () => {
+    held = ["ORDERS"];
+    await controller.sell(dto({ notes: "Leave at the back door" }), billing, "k1");
+    expect((createSale.mock.calls[0] as unknown[])[2]).toEqual({
+      invoiceNotes: "Leave at the back door",
+    });
+    led = false;
+    await controller.sell(dto({ notes: "Leave at the back door" }), billing, "k1");
+    expect((createSale.mock.calls[1] as unknown[])[2]).toBeUndefined();
+  });
+
   it("(b) the same billing operator, invoice-first OFF: that plain sale delivered now is refused 403, naming both doors", async () => {
     led = false;
     await expect(
@@ -164,6 +185,14 @@ describe("OrdersController: the invoice-first door (7b)", () => {
     const res = await controller.finalizeSell(" k1 ", billing, ack);
     expect(res).toMatchObject({ id: "inv-1" });
     expect(finalizeInvoiceFirstSale).toHaveBeenCalledWith(expect.anything(), billing, "k1", ack);
+  });
+
+  it("finalizeSell: a billing operator finishes their own saved draft while invoice-first is off", async () => {
+    led = false;
+    ownDraft = true;
+    await expect(controller.finalizeSell("k1", billing, {})).resolves.toMatchObject({
+      id: "inv-1",
+    });
   });
 
   it("finalizeSell: a billing operator is refused 403 while invoice-first is off", async () => {

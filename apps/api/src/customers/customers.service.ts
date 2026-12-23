@@ -63,13 +63,9 @@ import {
   keyedPayment,
   type KeyedWriterOpts,
 } from "../invoices/payment-idempotency";
-import {
-  collectedDateOf,
-  CONFIRMED_PAYMENT,
-  RECEIVED_METHOD_FILTER,
-  sumConfirmed,
-} from "../invoices/payment-predicates";
+import { collectedDateOf, sumConfirmed } from "../invoices/payment-predicates";
 import { settledDateFilter } from "../invoices/settled-date-filter";
+import { loadMoneyReceived } from "../invoices/money-received";
 import { CREDIT_NOT_APPLICABLE } from "../invoices/invoice-status-sets";
 import { assertPayable } from "../invoices/invoice-send-guard";
 import { statusFromPayments } from "../invoices/invoice-status";
@@ -1577,26 +1573,15 @@ export class CustomersService {
 
     const sixMonthsAgo = months[0].start;
 
-    // Get the CONFIRMED invoice payments for this customer's invoices in the last 6 months
+    // Money received (W-2567, the same rule as getCashFlow) for this customer in the last 6 months: CONFIRMED only, never
+    // a credit memo (B421), on the settledAt ?? paidAt basis (check-payments PR-2b, M2).
+    const money = await loadMoneyReceived(this.prisma.forTenant(), customerId);
     const payments = await this.prisma.forTenant().invoicePayment.findMany({
-      where: {
+      where: money.where({
         invoice: { customerId },
-        // Only confirmed money is income: a DRAFT row is an unconfirmed import and a
-        // bounced/reversed payment (VOID in P5-12) was never really received, so neither
-        // may inflate a month's income. Same predicate as getCashFlow / the bookkeeping
-        // dashboards, so this chart cannot diverge from them.
-        // B421: this comment's own promise didn't hold until now — a CREDIT_NOTE
-        // application (never cash) had no method filter here either. Same
-        // RECEIVED_METHOD_FILTER as getCashFlow's totalIn (B421, 8/N): excludes
-        // only CREDIT_NOTE, keeps ADVANCE.
-        ...CONFIRMED_PAYMENT,
-        method: RECEIVED_METHOD_FILTER,
-        // check-payments PR-2b (M2): collected basis is settledAt ?? paidAt,
-        // same as getCashFlow/the bookkeeping dashboards — this chart is the
-        // 8th collected reader and must not diverge from them either.
         ...settledDateFilter({ gte: sixMonthsAgo }),
-      },
-      select: { amount: true, paidAt: true, settledAt: true },
+      }),
+      select: { id: true, status: true, amount: true, paidAt: true, settledAt: true },
     });
 
     // Get all expenses for this customer in the last 6 months
@@ -1615,7 +1600,7 @@ export class CustomersService {
           const collected = collectedDateOf(p) as Date;
           return collected >= start && collected <= end;
         })
-        .reduce((sum, p) => sum + Number(p.amount), 0);
+        .reduce((sum, p) => sum + money.amountOf(p), 0);
 
       const expense = expenses
         .filter((e) => e.date >= start && e.date <= end)
@@ -2191,9 +2176,9 @@ export class CustomersService {
         `${returnCount} return(s)`,
       ];
       if (hasAdvanceBalance) parts.push("an outstanding advance balance");
-      if (hasOpenCreditNote) parts.push("an open credit note");
+      if (hasOpenCreditNote) parts.push("an open credit memo");
       if (hasMoneyRecords && !hasAdvanceBalance && !hasOpenCreditNote)
-        parts.push("credit notes, payments or advance payments");
+        parts.push("credit memos, payments or advance payments");
       if (hasDeliveryHistory) parts.push("delivery history");
       throw new ConflictException(
         `Cannot delete customer with existing financial records. ` +

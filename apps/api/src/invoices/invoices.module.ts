@@ -2,6 +2,7 @@ import { Module } from "@nestjs/common";
 import { SellingRestrictionsModule } from "../selling-restrictions/selling-restrictions.module";
 import { AdvanceBounceController } from "./advance-bounce.controller";
 import { InvoicesController } from "./invoices.controller";
+import { LoweredAfterPaymentController } from "./lowered-after-payment.controller";
 import { InvoicesService } from "./invoices.service";
 import { OverdueSweepService } from "./overdue-sweep.service";
 import { DueAlertService } from "./due-alert.service";
@@ -56,6 +57,7 @@ import { InvoiceCustomerMove } from "./invoice-customer-move";
     PaymentAllocationController,
     PaymentKeyStatusController,
     AdvanceBounceController,
+    LoweredAfterPaymentController,
     InvoicesController,
   ],
   providers: [

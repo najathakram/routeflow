@@ -2,7 +2,7 @@
  * Wave 3, lane 2.3-inner, project "site-waves": the seven inner pages hold to the role tokens.
  *   T20  the band table: each band of each page paints the role the table names, at 1440x900 and 390x844
  *   T15  every element with an opaque background that covers 25% or more of the window is white, bone or ink
- *   tiles carry no typed colour and sit white on a line or ink on bone; prices.js loads only with [data-plan]
+ *   tiles carry no typed colour and sit white on a line, their icons in their kind of work's colours, else ink on bone; prices.js loads only with [data-plan]
  * Signed out, desktop Chrome, against a running stack (baseURL as in the other site specs). Role colours are read
  * from the page's own token style, never typed here. Each test gathers every problem and asserts once; a sweep
  * that finds nothing throws (L-202). No sleeps.
@@ -174,6 +174,14 @@ for (const [route, bands] of Object.entries(BANDS)) {
             const bg = getComputedStyle(el).backgroundColor;
             const m = bg.match(/[\d.]+/g);
             if (!m || m.length < 3 || (m.length >= 4 && Number(m[3]) < 0.95)) continue;
+            // a picture panel may wear its kind of work's tint, and only that colour (owner, 2026-12-22)
+            if (el.matches(".lp[data-job]")) {
+              const probe = el.appendChild(document.createElement("i"));
+              probe.style.backgroundColor = "var(--rf-job-bg)";
+              const tint = getComputedStyle(probe).backgroundColor;
+              probe.remove();
+              if (bg === tint) continue;
+            }
             const r = el.getBoundingClientRect();
             const iw = Math.max(0, Math.min(r.right, vw) - Math.max(r.left, 0));
             const ih = Math.max(0, Math.min(r.bottom, vh) - Math.max(r.top, 0));
@@ -204,41 +212,49 @@ for (const [route, bands] of Object.entries(BANDS)) {
   }) => {
     await open(page, route, 1440, 900);
     const roles = await roleColours(page);
-    const r = await page.evaluate(() => ({
-      typed: Array.from(document.querySelectorAll('[style*="--pc"], [style*="--pi"]')).length,
-      tiles: Array.from(document.querySelectorAll(".pd-ic")).map((el) => ({
-        own: getComputedStyle(el).backgroundColor,
-      })),
-      loadsPrices: !!document.querySelector('script[src$="/prices.js"]'),
-      hasPlans: !!document.querySelector("[data-plan]"),
-      cards: Array.from(document.querySelectorAll(".pd-tile")).map((el) => {
-        const chip = el.querySelector(".pd-ic");
+    const r = await page.evaluate(() => {
+      // What an icon should wear here: its kind of work's colours, else ink on bone (owner, 2026-12-22).
+      const want = (el: Element) => {
         const probe = document.createElement("i");
-        probe.style.color = "var(--rf-text)";
-        document.body.appendChild(probe);
-        const ink = getComputedStyle(probe).color;
+        probe.style.cssText =
+          "background:var(--rf-job-bg,var(--rf-soft));color:var(--rf-job,var(--rf-text))";
+        el.parentElement!.appendChild(probe);
+        const { backgroundColor, color } = getComputedStyle(probe);
         probe.remove();
-        return {
-          card: getComputedStyle(el).backgroundColor,
-          ring: getComputedStyle(el).boxShadow,
-          chip: chip ? getComputedStyle(chip).backgroundColor : "",
-          icon: chip ? getComputedStyle(chip).color : "",
-          ink,
-        };
-      }),
-    }));
+        return { chip: backgroundColor, icon: color };
+      };
+      return {
+        typed: Array.from(document.querySelectorAll('[style*="--pc"], [style*="--pi"]')).length,
+        tiles: Array.from(document.querySelectorAll(".pd-ic")).map((el) => ({
+          own: getComputedStyle(el).backgroundColor,
+          want: want(el).chip,
+        })),
+        loadsPrices: !!document.querySelector('script[src$="/prices.js"]'),
+        hasPlans: !!document.querySelector("[data-plan]"),
+        cards: Array.from(document.querySelectorAll(".pd-tile")).map((el) => {
+          const chip = el.querySelector(".pd-ic");
+          return {
+            card: getComputedStyle(el).backgroundColor,
+            ring: getComputedStyle(el).boxShadow,
+            chip: chip ? getComputedStyle(chip).backgroundColor : "",
+            icon: chip ? getComputedStyle(chip).color : "",
+            want: chip ? want(chip) : { chip: "", icon: "" },
+          };
+        }),
+      };
+    });
     const problems: string[] = [];
     if (r.typed) problems.push(`${r.typed} elements still carry --pc or --pi`);
     if (TILE_PAGES.has(route)) nonEmpty(r.tiles, `.pd-ic tiles on ${route}`);
     for (const t of r.tiles) {
-      if (t.own !== roles.white && t.own !== roles.bone) problems.push(`tile paints ${t.own}`);
+      if (t.own !== t.want) problems.push(`tile paints ${t.own}, not ${t.want}`);
     }
-    // Tiles are white on a line, the icon chip is bone, the icon is ink.
+    // Tiles are white on a line; the chip and icon wear the tile's kind of work.
     for (const c of r.cards) {
       if (c.card !== roles.white) problems.push(`tile card paints ${c.card}, not white`);
       if (c.ring === "none") problems.push("tile card has no ring");
-      if (c.chip !== roles.bone) problems.push(`tile chip paints ${c.chip}, not bone`);
-      if (c.icon !== c.ink) problems.push(`tile icon is ${c.icon}, not ink ${c.ink}`);
+      if (c.chip !== c.want.chip) problems.push(`tile chip paints ${c.chip}, not ${c.want.chip}`);
+      if (c.icon !== c.want.icon) problems.push(`tile icon is ${c.icon}, not ${c.want.icon}`);
     }
     if (route === "/product" || route === "/does-and-doesnt") {
       nonEmpty(r.cards, `.pd-tile cards on ${route}`);

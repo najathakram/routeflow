@@ -17,16 +17,21 @@ import { cn } from "@routeflow/ui/web";
  * Formatting to a fixed number of decimals happens exactly once: on blur.
  */
 
-/** Strip anything but digits + one dot (+ optional leading minus); clamp decimal places; "." → "0.". */
-function sanitizeDecimalText(raw: string, decimals: number, allowNegative = false): string {
+/**
+ * Strip anything but digits + one dot (+ optional leading minus); clamp decimal places; "." → "0.".
+ * Whole numbers (decimals 0): the dot ends the number and stays in the text, so later digits never join it;
+ * a comma is a thousands separator there.
+ */
+export function sanitizeDecimalText(raw: string, decimals: number, allowNegative = false): string {
   const negative = allowNegative && raw.trimStart().startsWith("-");
   let out = "";
   let seenDot = false;
-  for (const ch of raw.replace(/,/g, ".")) {
+  for (const ch of decimals > 0 ? raw.replace(/,/g, ".") : raw) {
     if (ch >= "0" && ch <= "9") out += ch;
-    else if (ch === "." && !seenDot && decimals > 0) {
+    else if (ch === "." && !seenDot) {
       seenDot = true;
       out += ".";
+      if (decimals === 0) break;
     }
   }
   if (out.startsWith(".")) out = `0${out}`;
@@ -120,12 +125,8 @@ export const DecimalInput = React.forwardRef<HTMLInputElement, DecimalInputProps
       el.select();
     }, [text, selectOnFocus]);
 
-    const clamp = (n: number): number => {
-      let v = n;
-      if (min != null && v < min) v = min;
-      if (max != null && v > max) v = max;
-      return v;
-    };
+    const cap = (n: number): number => (max != null && n > max ? max : n);
+    const clamp = (n: number): number => cap(min != null && n < min ? min : n);
 
     return (
       <input
@@ -145,7 +146,8 @@ export const DecimalInput = React.forwardRef<HTMLInputElement, DecimalInputProps
           const sanitized = sanitizeDecimalText(e.target.value, decimals, allowNegative);
           setText(sanitized);
           const parsed = sanitized === "" || sanitized === "-" ? null : parseFloat(sanitized);
-          onChange(parsed == null || Number.isNaN(parsed) ? null : clamp(parsed));
+          // The minimum waits for blur: "1" may be the start of "12".
+          onChange(parsed == null || Number.isNaN(parsed) ? null : cap(parsed));
         }}
         onKeyDown={(e) => {
           onKeyDown?.(e);

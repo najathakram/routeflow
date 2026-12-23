@@ -58,7 +58,7 @@ export interface LockedInvoiceForEdit {
   /** The customer's tax exemption, read in the same transaction. */
   isTaxExempt: boolean;
   /** Its payment rows (amount + status), read under the lock for the B1046 overpayment guard. */
-  payments: Array<{ amount: unknown; status: unknown }>;
+  payments: Array<{ amount: unknown; status: unknown; method?: unknown }>;
   /** SA-814e: non-VOID invoices sharing the invoice's order, counted under the same lock (null = no order). */
   orderInvoiceCount?: number | null;
   /** SA-1508: the issued invoice's three-state judge, read under the lock (null for a DRAFT or an order-linked invoice). */
@@ -121,7 +121,7 @@ export async function loadLockedInvoiceForEdit(
   });
   const payments = await tx.invoicePayment.findMany({
     where: { invoiceId: id },
-    select: { amount: true, status: true },
+    select: { amount: true, status: true, method: true },
   });
   const orderInvoiceCount = invoice.orderId ? await countOrderInvoices(tx, invoice.orderId) : null;
   const isTaxExempt = !!customer?.isTaxExempt;
@@ -354,7 +354,7 @@ export async function assertEditableUnderLock(
   edit: IssuedEditCtx,
   change: InvoiceEditChange & { newTax?: number; lines?: ReadonlyArray<EditedLine> | null },
 ): Promise<void> {
-  if (edit.mode === "DRAFT") return assertDraftKeepsCredit(tx, locked, change.lines); // B1536
+  if (edit.mode === "DRAFT") return assertDraftKeepsCredit(tx, locked, change); // B1536
   const { blocked, consentBody, consented } = await issuedEditVerdict(tx, locked, edit, change);
   if (blocked)
     throw invoiceEditRefusal(
@@ -369,21 +369,26 @@ export async function assertEditableUnderLock(
   await assertIssuedRaiseCredit(tx, inv, edit.creditCheck, change.newTotal, false, true); // C-2: a raise vs the limit
 }
 
-/** B1536: a DRAFT save may not cut a line below what a live credit note or return took (a reverted invoice keeps them). */
+/**
+ * B1536: a DRAFT save may not cut a line below what a live credit note or return took (a reverted invoice keeps them).
+ * W-2635: nor lower the total (fee, discount) beside a credit memo tied to no line.
+ */
 async function assertDraftKeepsCredit(
   tx: any,
   locked: LockedInvoiceForEdit,
-  lines: ReadonlyArray<EditedLine> | null | undefined,
+  { lines, newTotal }: { lines?: ReadonlyArray<EditedLine> | null; newTotal?: number },
 ): Promise<void> {
   const cuts = lines ? cutsOf(locked.storedRows, lineChangesOf(locked.storedRows, lines)) : {};
-  if (Object.keys(cuts).length === 0) return;
+  const lowersTotal =
+    newTotal !== undefined && roundMoney(newTotal) < roundMoney(Number(locked.invoice.total));
+  if (Object.keys(cuts).length === 0 && !lowersTotal) return;
   const ids = locked.storedRows.map((r) => r.id);
   const credit = await creditByLineOf(tx, locked.invoice.id, ids);
   const { blocked } = invoiceEditDecision(
     { admin: true, status: InvoiceStatus.DRAFT, orderId: locked.invoice.orderId, ...credit },
-    { money: true, lineChanges: cuts },
+    { money: true, lineChanges: cuts, lowersTotal, newTotal },
   );
-  if (blocked) throw invoiceEditRefusal(blocked);
+  if (blocked) throw invoiceEditRefusal({ ...blocked, draft: true });
 }
 
 export { lineChangesOf }; // moved to issued-edit-verdict.ts (W-1757); the save's own callers keep this path

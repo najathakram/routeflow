@@ -12,6 +12,7 @@ describe("InvoicesController — send-reminder (W-1493)", () => {
       {
         send,
       } as never,
+      {} as never, // PrismaService (W-2587)
     );
     await c.sendReminder("inv-1", { email: "a@acme.example" }, { sub: "u1" } as never);
     expect(send).toHaveBeenCalledWith("inv-1", "a@acme.example", "u1");

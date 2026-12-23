@@ -1,10 +1,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
-import {
-  INVOICE_CREATE_KEY_REUSED_COPY,
-  INVOICE_REPLAY_TARGET_REMOVED_COPY,
-} from "@routeflow/types/sale-attempt";
+import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { INVOICE_REPLAY_TARGET_REMOVED_COPY } from "@routeflow/types/sale-attempt";
 import NewInvoicePage from "./page";
 
 /**
@@ -105,22 +102,31 @@ async function fillAndClick(button: RegExp) {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
   await user.click(
-    screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+    await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
   );
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
   capturedOnScan!("012345678905");
   await screen.findByDisplayValue("Widget");
-  await user.click(screen.getByRole("button", { name: button }));
+  await user.click(await screen.findByRole("button", { name: button }));
 }
 
 const reused = {
-  response: { status: 409, data: { code: "INVOICE_CREATE_KEY_CONFLICT", message: "raw" } },
+  response: {
+    status: 409,
+    data: { code: "INVOICE_CREATE_KEY_CONFLICT", message: "raw", savedInvoiceId: "inv-1" },
+  },
 };
 const removed = {
   response: { status: 410, data: { code: "INVOICE_REPLAY_TARGET_REMOVED", message: "raw" } },
 };
 const toasts = () => mockToast.mock.calls.map((c) => c[0]);
+/** W-2762: what happened, the way to the earlier invoice, and what one more press does. */
+const ALREADY_SAVED = {
+  title: "Invoice already saved",
+  description: "Your earlier invoice was saved. Open it, or press Save again to make a second one.",
+  action: { label: "Open invoice", onClick: expect.any(Function) },
+};
 const PLAIN = /check your inputs and try again/i;
 
 describe("IF-1a R-633d2: the composer names the create key's outcome", () => {
@@ -133,14 +139,11 @@ describe("IF-1a R-633d2: the composer names the create key's outcome", () => {
     mockCreateError = reused;
     await fillAndClick(/save and send/i);
     await waitFor(() =>
-      expect(mockToast).toHaveBeenCalledWith(
-        expect.objectContaining({
-          title: "Invoice already saved",
-          description: INVOICE_CREATE_KEY_REUSED_COPY,
-        }),
-      ),
+      expect(mockToast).toHaveBeenCalledWith(expect.objectContaining(ALREADY_SAVED)),
     );
     expect(JSON.stringify(toasts())).not.toMatch(PLAIN);
+    act(() => toasts()[0].action.onClick());
+    expect(mockPush).toHaveBeenCalledWith("/invoices/inv-1");
   });
 
   it("Save as draft, 410 removed: 'that invoice was voided or deleted'", async () => {
@@ -162,9 +165,7 @@ describe("IF-1a R-633d2: the composer names the create key's outcome", () => {
     mockCreateError = reused;
     await fillAndClick(/^preview$/i);
     await waitFor(() =>
-      expect(mockToast).toHaveBeenCalledWith(
-        expect.objectContaining({ description: INVOICE_CREATE_KEY_REUSED_COPY }),
-      ),
+      expect(mockToast).toHaveBeenCalledWith(expect.objectContaining(ALREADY_SAVED)),
     );
     expect(JSON.stringify(toasts())).not.toMatch(PLAIN);
   });

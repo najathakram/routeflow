@@ -1,8 +1,6 @@
 "use client";
 
 import * as React from "react";
-import NextLink from "next/link";
-import { ArrowLeft } from "lucide-react";
 import {
   API_ERROR_CODES,
   AUDIT_ACTIVITY_DEFAULT_DAYS,
@@ -142,12 +140,6 @@ export default function ActivityPage() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-4 p-6">
-      <NextLink
-        href="/settings"
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-navy/60 hover:text-brand-600"
-      >
-        <ArrowLeft className="h-4 w-4" /> All settings
-      </NextLink>
       <h1 className="text-2xl font-bold text-navy">Activity</h1>
       <div className="flex flex-wrap items-end gap-3">
         <select

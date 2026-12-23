@@ -222,22 +222,16 @@ describe("order edit, flag off: a stored MANUAL unit line keeps its price (maste
   });
 });
 
-describe("order edit: the SPECIAL judgement is per line", () => {
-  it("isSpecialTierFor is asked WITH the line, so a Case line can answer with the Case row", () => {
-    const isSpecialTierFor = jest.fn(() => true);
+describe("order edit: a special-priced line at its own price (W-2854)", () => {
+  it("a Case line nobody repriced offers no reason link", () => {
     const caseLine: EditItemState = {
       ...packLine(),
       id: "li-case",
       unitLabel: "Case",
       unitsPerBox: undefined,
     };
-    renderRow([caseLine], { isSpecialTierFor, canEditPrice: true, layerOf: () => LAYER });
-    const withLine = isSpecialTierFor.mock.calls.filter(
-      (c) =>
-        (c as unknown[])[1] &&
-        (c as unknown as [unknown, { unitLabel?: string }])[1].unitLabel === "Case",
-    );
-    expect(withLine.length).toBeGreaterThan(0);
+    renderRow([caseLine], { canEditPrice: true, layerOf: () => LAYER });
+    expect(screen.queryByRole("button", { name: /^Add a reason/ })).toBeNull();
   });
 });
 
@@ -251,8 +245,8 @@ describe("order edit page wiring (static)", () => {
       /<OrderLineUnitPicker[\s\S]{0,2500}layer=\{layerOf\?\.\(item\.productId\)\}/,
     );
   });
-  it("the save-time reason check judges each line through its own unit row", () => {
-    expect(src).toMatch(/isSpecialTierForProductId\(it\.productId, it\)/);
+  it("there is no save-time reason check (W-2854)", () => {
+    expect(src).not.toMatch(/isSpecialTierForProductId\(it\.productId, it\)/);
   });
   it("Save Draft, Publish Order and Save Changes are held while the layer is unconfirmed (M3)", () => {
     expect(src).toMatch(/const layerBlocked = /);

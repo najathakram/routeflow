@@ -65,6 +65,7 @@ interface GrossMarginData {
   revenue: number;
   cogs: number;
   landedCostTrueUp?: number;
+  returnedCost?: number;
   grossProfit: number;
   grossMarginPct: number;
 }
@@ -445,7 +446,7 @@ function RevenueTab({ from, to }: { from: string; to: string }) {
           from={from}
           to={to}
         />
-        <p className="mb-2 text-xs text-muted-foreground">Net of credit notes, excluding tax</p>
+        <p className="mb-2 text-xs text-muted-foreground">Net of credit memos, excluding tax</p>
         {revenueTrendLoading ? (
           <ChartSkeleton />
         ) : revenueTrend.length === 0 ? (
@@ -513,6 +514,12 @@ function RevenueTab({ from, to }: { from: string; to: string }) {
                   <div className="flex items-center justify-between px-4 text-xs text-navy/60">
                     <dt>Freight, duty and fees on goods already sold</dt>
                     <dd>of which {usd(grossMargin.landedCostTrueUp)}</dd>
+                  </div>
+                ) : null}
+                {grossMargin.returnedCost ? (
+                  <div className="flex items-center justify-between px-4 text-xs text-navy/60">
+                    <dt>Goods back on the shelf, from credit memos</dt>
+                    <dd>of which {usd(-grossMargin.returnedCost)}</dd>
                   </div>
                 ) : null}
                 <div className="flex items-center justify-between rounded-lg bg-surface-raised px-4 py-3">

@@ -36,7 +36,7 @@ function partial(data: Record<string, any>): PriceAdjustmentFailure {
   if (data.refused) {
     lines.push(
       refusedCode === API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS
-        ? `${who} would now be overpaid, so it was not updated. Issue a credit note instead.`
+        ? `${who} would now be overpaid, so it was not updated. Issue a credit memo instead.`
         : refusedCode === API_ERROR_CODES.INVOICE_CHANGED_CONCURRENTLY
           ? `${who} changed while saving and was not updated.`
           : refusedCode === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED // C-2b: the in-tx credit backstop
@@ -63,7 +63,7 @@ function partial(data: Record<string, any>): PriceAdjustmentFailure {
 
 function overpays(data: Record<string, any>): PriceAdjustmentFailure {
   const rows: unknown[] = Array.isArray(data.overpaid) ? data.overpaid : [];
-  const credit = "Issue a credit note instead.";
+  const credit = "Issue a credit memo instead.";
   const title = "Prices not changed";
   // SINGLE scope (and a bulk first-invoice race) carries exactly one entry; an old or odd body may carry none.
   // Never "0 invoices": with nothing to name, say so in one safe sentence.
@@ -94,7 +94,7 @@ function overpays(data: Record<string, any>): PriceAdjustmentFailure {
     lines: [
       `This change would leave ${rows.length} invoices overpaid, so nothing was updated.`,
       ...shown,
-      "Issue a credit note on each of them instead.",
+      "Issue a credit memo on each of them instead.",
     ],
     committed: false,
   };

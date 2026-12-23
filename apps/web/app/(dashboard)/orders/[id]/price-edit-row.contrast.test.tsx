@@ -13,7 +13,6 @@ function Harness({ price }: { price: number }) {
       unitWord="case"
       basePrice={12}
       unitPrice={price}
-      originalUnitPrice={price}
       onPriceChange={() => {}}
       onAmountOffRefused={() => {}}
       onReasonChange={() => {}}

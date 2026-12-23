@@ -53,6 +53,8 @@ export interface QuoteInlineReturnRequest {
    *  without it); a named customer sends it only to pin the matching to that one order. Must be the customer's own
    *  counter sale or delivered order (400 `SOURCE_SALE_INVALID`). */
   sourceOrderId?: string;
+  /** W-2663: the order whose page the return was started on: its goods are taken first. A preference, never a limit. */
+  preferOrderId?: string;
   /** SA-1060 A-4/A-5: the order the return lands on: one being EDITED (the order edit's Returns section), or the merge target
    *  (the New order merge prompt asks once more, for its line). The counter's sale screen and the Returns dialog send nothing.
    *  The quote then prices against the matching set as it will be after the revert of that order's own SENT invoice, the same
@@ -100,6 +102,8 @@ export interface CaptureInlineReturnRequest {
   /** SA-740: the sale the goods are from when it is not the carrying order (send the SAME value the quote priced). A
    *  walk-in capture defaults it to `orderId`. */
   sourceOrderId?: string;
+  /** W-2663: see `QuoteInlineReturnRequest.preferOrderId` (send the SAME value the quote priced). */
+  preferOrderId?: string;
   items: CaptureInlineReturnItem[];
   /** Required for a DRIVER caller only (M8) — never sent by an office capture. */
   routeRunStopId?: string;

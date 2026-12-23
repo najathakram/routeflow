@@ -63,7 +63,7 @@ function harness(opts: { flag: boolean; typed: Array<[string, number]>; tier?: n
 }
 
 describe("loadOverride + priceInvoiceLine: the typed price is the baseline", () => {
-  it("flag on, typed PACK 33: typing 33 is no override (STANDARD-or-SPECIAL, no reason); 30 needs a reason", async () => {
+  it("flag on, typed PACK 33: typing 33 is no override; 30 is one, with or without a reason", async () => {
     const ctx = (await harness({ flag: true, typed: [["pack", 33]] }).load())!;
     const at33 = priceInvoiceLine({ ctx, item: { unitPrice: 33 }, product, unitLabel: null });
     expect(at33.unitPrice).toBe(33);
@@ -72,9 +72,9 @@ describe("loadOverride + priceInvoiceLine: the typed price is the baseline", () 
       originalPrice: 42,
       overriddenBy: null,
     });
-    expect(() =>
-      priceInvoiceLine({ ctx, item: { unitPrice: 30 }, product, unitLabel: null }),
-    ).toThrow(/reason is required/);
+    expect(
+      priceInvoiceLine({ ctx, item: { unitPrice: 30 }, product, unitLabel: null }).stamp,
+    ).toMatchObject({ priceType: "DISCOUNTED", overrideReason: null, overriddenBy: "actor" });
     expect(
       priceInvoiceLine({
         ctx,

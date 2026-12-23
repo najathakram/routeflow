@@ -26,13 +26,23 @@ import { CartQuoteSummary } from "../_components/CartQuoteSummary";
 import {
   BUYER_ORDER_CONFLICT_COPY,
   BUYER_ORDER_CONFLICT_NO_ID_COPY,
-  buyerOrderConflict,
+  BUYER_ORDER_BUSY_COPY,
+  BUYER_ORDER_CANCELLED_COPY,
+  BUYER_ORDER_EDITED_COPY,
+  BUYER_ORDER_NOT_SENT_COPY,
+  BUYER_ORDER_REPLAYED_COPY,
+  BUYER_ORDER_TOO_HINT,
+  buyerReplayBox,
+  buyerKeyRefusal,
+  buyerRefusalForOrder,
+  type BuyerKeyRefusal,
 } from "@/lib/buyer-order-conflict";
 import {
   useBuyerProducts,
   useBuyerCreateOrder,
   useBuyerCartQuote,
   useBuyerActiveOrder,
+  useBuyerOrder,
   useBuyerPromotions,
   toPromotionRules,
 } from "@/lib/api/buyer";
@@ -66,6 +76,24 @@ function fmt(n: number) {
   return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n);
 }
 
+type EarlierOrder = { orderId: string; status: string };
+
+/** Reads the earlier order afresh. A component, so the read happens only while the changed-cart box is up. */
+function EarlierOrderStatus({
+  orderId,
+  onRead,
+}: {
+  orderId: string;
+  onRead: (read: EarlierOrder) => void;
+}) {
+  const { data, isFetchedAfterMount, isError } = useBuyerOrder(orderId, { fresh: true });
+  const status = isFetchedAfterMount && !isError ? data?.status : undefined;
+  React.useEffect(() => {
+    if (status) onRead({ orderId, status });
+  }, [orderId, status, onRead]);
+  return null;
+}
+
 export default function BuyerCartPage() {
   const params = useParams();
   const router = useRouter();
@@ -83,8 +111,18 @@ export default function BuyerCartPage() {
     null,
   );
   const [orderError, setOrderError] = React.useState<string | null>(null);
-  // An idempotency refusal means the order already exists: fixed copy, linked when its id is known.
-  const [conflict, setConflict] = React.useState<{ orderId?: string } | null>(null);
+  // A refusal of this cart's order key (lib/buyer-order-conflict.ts): fixed copy and a way out.
+  const [conflict, setConflict] = React.useState<BuyerKeyRefusal | null>(null);
+  // A changed cart may be over an order that has since been cancelled: the box reads it.
+  const [earlier, setEarlier] = React.useState<EarlierOrder | null>(null);
+  const box =
+    conflict &&
+    buyerRefusalForOrder(
+      conflict,
+      earlier?.orderId === conflict.orderId ? earlier?.status : undefined,
+    );
+  // W-2762: the server answered with the order an earlier press had already made.
+  const [replayedOrderId, setReplayedOrderId] = React.useState<string | null>(null);
 
   // Order ahead: the seller's offer from the ONE buyer capability source (GET /buyer/capabilities).
   // Loading / error / 503 => no data => no choice and no fulfillPath (the server default applies).
@@ -273,11 +311,23 @@ export default function BuyerCartPage() {
     0,
   );
 
-  const handlePlaceOrder = async () => {
+  // While a send is running the box's way out is off: its answer still has to be handled here, with this cart.
+  const linkOffClass = createOrder.isPending ? "opacity-50" : "";
+  const linkOffProps = createOrder.isPending
+    ? {
+        "aria-disabled": true,
+        tabIndex: -1,
+        onClick: (e: React.MouseEvent) => e.preventDefault(),
+      }
+    : {};
+
+  // `again`: "Order this cart too", always its own order. `fresh`: "Send order", after a key that is not ours.
+  const handlePlaceOrder = async (mode?: "again" | "fresh") => {
     // Never submit before the open-order read has succeeded: the label would be a guess.
     if (!activeReady) return;
     setOrderError(null);
-    setConflict(null);
+    // The box stays while "too" is sent: a lost answer is retried from it, with the same key.
+    if (mode !== "again") setConflict(null);
     try {
       const result = await createOrder.mutateAsync({
         items: cartOrderItems(lines),
@@ -286,15 +336,24 @@ export default function BuyerCartPage() {
         requestedDeliveryDate:
           sellerShowsRouteWording(capability) && deliveryDate ? deliveryDate : undefined,
         status: "PENDING",
-        forceNew,
+        forceNew: mode === "again" || forceNew,
+        ...(mode ? { [mode]: true } : {}),
         ...(fulfillPath ? { fulfillPath } : {}),
       });
+
+      const replayBox = buyerReplayBox(result);
+      if (replayBox) {
+        setConflict(replayBox);
+        return;
+      }
 
       // Clear cart ONLY after confirmed success to avoid data loss on network failure
       cart.clearCart();
       setForceNew(false);
 
-      if (mergeTarget) {
+      if (result?.replayed) {
+        setReplayedOrderId(result.id);
+      } else if (mergeTarget && mode !== "again") {
         // The server id is the truth; the client-derived merge target is only a fallback.
         router.push(`/buyer/portal/${sellerSlug}/orders/${result?.id ?? mergeTarget.id}`);
       } else {
@@ -302,9 +361,10 @@ export default function BuyerCartPage() {
       }
     } catch (err: any) {
       const data = err?.response?.data;
-      const existing = buyerOrderConflict(err);
-      if (existing) {
-        setConflict(existing);
+      const refusal = buyerKeyRefusal(err);
+      if (refusal) {
+        if (refusal.kind === "busy") setOrderError(BUYER_ORDER_BUSY_COPY);
+        else setConflict(refusal);
         return;
       }
       // A regulated line the buyer isn't licensed for (e.g. a stale cart item whose
@@ -357,6 +417,39 @@ export default function BuyerCartPage() {
     );
   }
 
+  const continueShopping = (
+    <Button
+      className="bg-buyer-500 hover:bg-buyer-600 focus-visible:ring-buyer-500"
+      onClick={() => router.push(`/buyer/portal/${sellerSlug}/shop`)}
+    >
+      <Store className="mr-1.5 h-4 w-4" /> Continue Shopping
+    </Button>
+  );
+
+  // Ahead of the empty-cart view: the cart was just emptied.
+  if (replayedOrderId) {
+    return (
+      <div className="p-6 max-w-2xl mx-auto">
+        <div
+          role="status"
+          className="rounded-xl border border-surface-border bg-white p-8 text-center"
+        >
+          <h2 className="text-xl font-bold text-navy mb-2">Order already placed</h2>
+          <p className="text-sm text-navy/70 mb-4">{BUYER_ORDER_REPLAYED_COPY}</p>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <Link
+              href={`/buyer/portal/${sellerSlug}/orders/${replayedOrderId}`}
+              className="inline-flex min-h-[44px] items-center font-medium text-buyer-700 underline"
+            >
+              Open that order
+            </Link>
+            {continueShopping}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Success state
   if (orderPlaced) {
     return (
@@ -376,12 +469,7 @@ export default function BuyerCartPage() {
             >
               View order
             </Button>
-            <Button
-              className="bg-buyer-500 hover:bg-buyer-600 focus-visible:ring-buyer-500"
-              onClick={() => router.push(`/buyer/portal/${sellerSlug}/shop`)}
-            >
-              <Store className="mr-1.5 h-4 w-4" /> Continue Shopping
-            </Button>
+            {continueShopping}
           </div>
         </div>
       </div>
@@ -512,132 +600,135 @@ export default function BuyerCartPage() {
         {/* min-w-0: below xl the grid is one auto column, which grew to the items table's 640px min-width and made the whole page (and the refusal banner) scroll sideways at 390px. */}
         <div className="min-w-0 xl:col-span-2">
           <div className="rounded-xl border border-surface-border bg-white overflow-hidden">
-            <div className="overflow-x-auto">
-              <table role="table" className="w-full max-md:block md:min-w-[640px]">
-                <thead role="rowgroup" className="max-md:hidden">
-                  <tr
-                    role="row"
-                    className="border-b border-surface-border bg-surface-raised text-xs text-navy/70 uppercase tracking-wider"
-                  >
-                    <th role="columnheader" className="px-4 py-2.5 text-left">
-                      Product
-                    </th>
-                    <th role="columnheader" className="px-4 py-2.5 text-center w-32">
-                      Qty
-                    </th>
-                    <th role="columnheader" className="px-4 py-2.5 text-right w-24">
-                      Price
-                    </th>
-                    <th role="columnheader" className="px-4 py-2.5 text-right w-24">
-                      Subtotal
-                    </th>
-                    <th role="columnheader" className="px-4 py-2.5 w-12"></th>
-                  </tr>
-                </thead>
-                <tbody role="rowgroup" className="divide-y divide-surface-border max-md:block">
-                  {lines.map((item) => {
-                    const priced = lineByProduct.get(item.productId);
-                    const price = priced?.net ?? 0;
-                    const original = priced?.original ?? null;
-                    const freeUnits = priced?.freeUnits ?? 0;
-                    return (
-                      <tr
-                        role="row"
-                        key={item.productId}
-                        className="hover:bg-surface-raised/50 max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-4 max-md:gap-y-2 max-md:p-3"
-                      >
-                        <td role="cell" className="px-4 py-3 max-md:w-full max-md:p-0">
-                          <div className="flex items-center gap-3">
-                            <div className="h-10 w-10 flex-shrink-0 rounded-lg bg-surface-raised flex items-center justify-center overflow-hidden">
-                              {item.thumbnailUrl ? (
-                                <img
-                                  src={item.thumbnailUrl}
-                                  alt=""
-                                  className="h-full w-full object-cover"
-                                  style={{
-                                    objectPosition: objectPositionForUrl(item.thumbnailUrl),
-                                  }}
-                                />
-                              ) : (
-                                <Package className="h-5 w-5 text-navy/15" />
-                              )}
-                            </div>
-                            <div>
-                              <p className="text-sm font-medium text-navy">{item.name}</p>
-                              <p className="text-xs text-navy/70">
-                                {
-                                  pricedPerLabel({ unit: item.unit, unitsPerBox: item.unitsPerBox })
-                                    .perText
-                                }
-                              </p>
-                              {freeUnits > 0 && (
-                                <p className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-buyer-50 px-1.5 py-0.5 text-[10px] font-semibold text-buyer-700">
-                                  {freeUnits} free
+            {/* A line edit marks the order key, so the lines are locked while a send is running: its answer is not in yet. */}
+            <fieldset disabled={createOrder.isPending} className="min-w-0 disabled:opacity-50">
+              <div className="overflow-x-auto">
+                <table role="table" className="w-full max-md:block md:min-w-[640px]">
+                  <thead role="rowgroup" className="max-md:hidden">
+                    <tr
+                      role="row"
+                      className="border-b border-surface-border bg-surface-raised text-xs text-navy/70 uppercase tracking-wider"
+                    >
+                      <th role="columnheader" className="px-4 py-2.5 text-left">
+                        Product
+                      </th>
+                      <th role="columnheader" className="px-4 py-2.5 text-center w-32">
+                        Qty
+                      </th>
+                      <th role="columnheader" className="px-4 py-2.5 text-right w-24">
+                        Price
+                      </th>
+                      <th role="columnheader" className="px-4 py-2.5 text-right w-24">
+                        Subtotal
+                      </th>
+                      <th role="columnheader" className="px-4 py-2.5 w-12"></th>
+                    </tr>
+                  </thead>
+                  <tbody role="rowgroup" className="divide-y divide-surface-border max-md:block">
+                    {lines.map((item) => {
+                      const priced = lineByProduct.get(item.productId);
+                      const price = priced?.net ?? 0;
+                      const original = priced?.original ?? null;
+                      const freeUnits = priced?.freeUnits ?? 0;
+                      return (
+                        <tr
+                          role="row"
+                          key={item.productId}
+                          className="hover:bg-surface-raised/50 max-md:flex max-md:flex-wrap max-md:items-center max-md:gap-x-4 max-md:gap-y-2 max-md:p-3"
+                        >
+                          <td role="cell" className="px-4 py-3 max-md:w-full max-md:p-0">
+                            <div className="flex items-center gap-3">
+                              <div className="h-10 w-10 flex-shrink-0 rounded-lg bg-surface-raised flex items-center justify-center overflow-hidden">
+                                {item.thumbnailUrl ? (
+                                  <img
+                                    src={item.thumbnailUrl}
+                                    alt=""
+                                    className="h-full w-full object-cover"
+                                    style={{
+                                      objectPosition: objectPositionForUrl(item.thumbnailUrl),
+                                    }}
+                                  />
+                                ) : (
+                                  <Package className="h-5 w-5 text-navy/15" />
+                                )}
+                              </div>
+                              <div>
+                                <p className="text-sm font-medium text-navy">{item.name}</p>
+                                <p className="text-xs text-navy/70">
+                                  {
+                                    pricedPerLabel({
+                                      unit: item.unit,
+                                      unitsPerBox: item.unitsPerBox,
+                                    }).perText
+                                  }
                                 </p>
-                              )}
+                                {freeUnits > 0 && (
+                                  <p className="mt-0.5 inline-flex items-center gap-1 rounded-full bg-buyer-50 px-1.5 py-0.5 text-[10px] font-semibold text-buyer-700">
+                                    {freeUnits} free
+                                  </p>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                        </td>
-                        <td
-                          role="cell"
-                          className="px-4 py-3 max-md:w-full max-md:min-w-0 max-md:p-0"
-                        >
-                          <CartRowQty
-                            item={item}
-                            name={item.name}
-                            onCount={(n) => cart.updateQty(item.productId, n)}
-                            onUnit={(unit) => cart.setUnit(item.productId, unit)}
-                            onRemove={() => cart.removeItem(item.productId)}
-                          />
-                        </td>
-                        <td
-                          role="cell"
-                          className="px-4 py-3 text-right text-sm max-md:p-0 max-md:text-left"
-                        >
-                          <span className="block text-[10px] uppercase tracking-wider text-navy/60 md:hidden">
-                            Price
-                          </span>
-                          {priced?.unresolved ? (
-                            <span className="text-[11px] text-navy/50">Price unavailable</span>
-                          ) : original != null && original > price ? (
-                            <span className="flex flex-col items-end leading-tight">
-                              <span className="text-[11px] text-navy/40 line-through">
-                                {fmt(original)}
-                              </span>
-                              <span className="font-medium text-buyer-600">{fmt(price)}</span>
-                            </span>
-                          ) : (
-                            <span className="text-navy/70">{fmt(price)}</span>
-                          )}
-                        </td>
-                        <td
-                          role="cell"
-                          className="px-4 py-3 text-right text-sm font-medium text-navy max-md:p-0 max-md:text-left"
-                        >
-                          <span className="block text-[10px] font-normal uppercase tracking-wider text-navy/60 md:hidden">
-                            Subtotal
-                          </span>
-                          {priced?.unresolved ? (
-                            <span className="text-navy/40">—</span>
-                          ) : (
-                            fmt(priced?.lineSubtotal ?? 0)
-                          )}
-                        </td>
-                        <td role="cell" className="px-4 py-3 max-md:ml-auto max-md:p-0">
-                          <button
-                            onClick={() => cart.removeItem(item.productId)}
-                            aria-label={`Remove ${item.name}`}
-                            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded p-1.5 text-navy/30 hover:bg-danger-bg hover:text-danger transition-colors"
+                          </td>
+                          <td
+                            role="cell"
+                            className="px-4 py-3 max-md:w-full max-md:min-w-0 max-md:p-0"
                           >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                            <CartRowQty
+                              item={item}
+                              name={item.name}
+                              onCount={(n) => cart.updateQty(item.productId, n)}
+                              onUnit={(unit) => cart.setUnit(item.productId, unit)}
+                              onRemove={() => cart.removeItem(item.productId, true)}
+                            />
+                          </td>
+                          <td
+                            role="cell"
+                            className="px-4 py-3 text-right text-sm max-md:p-0 max-md:text-left"
+                          >
+                            <span className="block text-[10px] uppercase tracking-wider text-navy/60 md:hidden">
+                              Price
+                            </span>
+                            {priced?.unresolved ? (
+                              <span className="text-[11px] text-navy/50">Price unavailable</span>
+                            ) : original != null && original > price ? (
+                              <span className="flex flex-col items-end leading-tight">
+                                <span className="text-[11px] strike">{fmt(original)}</span>
+                                <span className="font-medium text-buyer-600">{fmt(price)}</span>
+                              </span>
+                            ) : (
+                              <span className="text-navy/70">{fmt(price)}</span>
+                            )}
+                          </td>
+                          <td
+                            role="cell"
+                            className="px-4 py-3 text-right text-sm font-medium text-navy max-md:p-0 max-md:text-left"
+                          >
+                            <span className="block text-[10px] font-normal uppercase tracking-wider text-navy/60 md:hidden">
+                              Subtotal
+                            </span>
+                            {priced?.unresolved ? (
+                              <span className="text-navy/40">—</span>
+                            ) : (
+                              fmt(priced?.lineSubtotal ?? 0)
+                            )}
+                          </td>
+                          <td role="cell" className="px-4 py-3 max-md:ml-auto max-md:p-0">
+                            <button
+                              onClick={() => cart.removeItem(item.productId, true)}
+                              aria-label={`Remove ${item.name}`}
+                              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded p-1.5 text-navy/30 hover:bg-danger-bg hover:text-danger transition-colors"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </fieldset>
           </div>
         </div>
 
@@ -742,7 +833,7 @@ export default function BuyerCartPage() {
             )}
             <Button
               className="min-h-[44px] w-full bg-buyer-500 hover:bg-buyer-600 focus-visible:ring-buyer-500"
-              onClick={handlePlaceOrder}
+              onClick={() => handlePlaceOrder()}
               loading={createOrder.isPending || (!activeReady && !activeFailed)}
               disabled={createOrder.isPending || !activeReady || !sellerAccepting}
               aria-describedby={sellerAccepting ? undefined : "seller-unavailable-line"}
@@ -755,17 +846,82 @@ export default function BuyerCartPage() {
             </Button>
           </div>
 
-          {conflict && (
+          {conflict?.kind === "changed" && conflict.orderId && (
+            <EarlierOrderStatus
+              key={conflict.orderId}
+              orderId={conflict.orderId}
+              onRead={setEarlier}
+            />
+          )}
+
+          {box && (
             <div role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger">
-              {conflict.orderId ? (
-                <Link
-                  href={`/buyer/portal/${sellerSlug}/orders/${conflict.orderId}`}
-                  className="underline"
+              {(box.kind === "changed" || box.kind === "cancelled") && (
+                <>
+                  <p className="mb-2">
+                    {box.kind === "cancelled"
+                      ? BUYER_ORDER_CANCELLED_COPY
+                      : BUYER_ORDER_EDITED_COPY}
+                  </p>
+                  <Link
+                    href={`/buyer/portal/${sellerSlug}/orders${box.orderId ? `/${box.orderId}` : ""}`}
+                    {...linkOffProps}
+                    className={`inline-flex min-h-[44px] w-full items-center justify-center rounded-lg bg-buyer-500 px-3 text-sm font-medium text-white hover:bg-buyer-600 ${linkOffClass}`}
+                  >
+                    {box.orderId ? "Open that order" : "Check My orders"}
+                  </Link>
+                </>
+              )}
+              {box.kind === "notSent" && <p>{BUYER_ORDER_NOT_SENT_COPY}</p>}
+              {(box.kind === "placed" || box.kind === "draft") &&
+                (box.orderId ? (
+                  <Link
+                    href={`/buyer/portal/${sellerSlug}/orders/${box.orderId}`}
+                    {...linkOffProps}
+                    className={`underline ${linkOffClass}`}
+                  >
+                    {BUYER_ORDER_CONFLICT_COPY}
+                  </Link>
+                ) : (
+                  BUYER_ORDER_CONFLICT_NO_ID_COPY
+                ))}
+              {box.kind === "draft" && <p>This cart was not sent.</p>}
+              {box.kind === "notSent" && (
+                <button
+                  type="button"
+                  onClick={() => handlePlaceOrder("fresh")}
+                  disabled={createOrder.isPending || !sellerAccepting}
+                  className="inline-flex min-h-[44px] items-center font-medium underline disabled:opacity-50"
                 >
-                  {BUYER_ORDER_CONFLICT_COPY}
-                </Link>
-              ) : (
-                BUYER_ORDER_CONFLICT_NO_ID_COPY
+                  Send order
+                </button>
+              )}
+              {(box.kind === "changed" || box.kind === "cancelled" || box.kind === "draft") && (
+                <>
+                  <div className="mt-2">
+                    <button
+                      type="button"
+                      onClick={() => handlePlaceOrder("again")}
+                      disabled={createOrder.isPending || !sellerAccepting}
+                      aria-describedby={box.kind === "cancelled" ? undefined : "order-too-hint"}
+                      className="inline-flex min-h-[44px] items-center font-medium underline disabled:opacity-50"
+                    >
+                      {box.kind === "cancelled" ? "Order this cart" : "Order this cart too"}
+                    </button>
+                    {box.kind !== "cancelled" && <p id="order-too-hint">{BUYER_ORDER_TOO_HINT}</p>}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      cart.clearCart(true);
+                      setConflict(null);
+                    }}
+                    disabled={createOrder.isPending}
+                    className="inline-flex min-h-[44px] items-center font-medium underline disabled:opacity-50"
+                  >
+                    Empty cart
+                  </button>
+                </>
               )}
             </div>
           )}

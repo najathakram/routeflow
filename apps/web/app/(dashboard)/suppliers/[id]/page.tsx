@@ -4,7 +4,6 @@ import * as React from "react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import {
-  ArrowLeft,
   Building2,
   Phone,
   Mail,
@@ -518,14 +517,6 @@ function SupplierDetailPageInner() {
 
       {/* Header */}
       <div className="flex items-start gap-4">
-        <Link
-          href="/suppliers"
-          aria-label="Back to Suppliers"
-          title="Back to Suppliers"
-          className="mt-0.5 rounded-lg border border-surface-border bg-white p-2 text-navy/70 hover:text-navy transition-colors shadow-card"
-        >
-          <ArrowLeft className="h-4 w-4" />
-        </Link>
         <div className="flex flex-1 items-start justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-brand-50 border border-brand-100">

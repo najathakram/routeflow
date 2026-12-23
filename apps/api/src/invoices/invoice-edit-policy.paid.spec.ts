@@ -1,5 +1,11 @@
 import { InvoiceStatus } from "@prisma/client";
-import { creditByLineOf, invoiceEditDecision, type InvoiceEditInputs } from "./invoice-edit-policy";
+import {
+  creditByLineOf,
+  creditRefusalOf,
+  cutsOf,
+  invoiceEditDecision,
+  type InvoiceEditInputs,
+} from "./invoice-edit-policy";
 import { lineChangesOf } from "./locked-invoice-edit";
 
 // the send state is its own module's concern; here it is a stub (as in invoice-edit-policy.spec.ts)
@@ -25,7 +31,6 @@ const base = (over: Partial<InvoiceEditInputs> & Record<string, unknown> = {}) =
     status: InvoiceStatus.PAID,
     orderId: null,
     payments: { live: 1, confirmed: 1 },
-    openRequests: { cash: false, online: false },
     creditAgainst: false,
     hasUnitLine: false,
     correctIssued: true,
@@ -41,6 +46,10 @@ const money = (lineChanges?: Record<string, Line>, extra: Record<string, unknown
   ...extra,
 });
 const EDIT = { action: "EDIT", blocked: null };
+const STORED = [
+  { id: "l1", qty: 10, subtotal: 100 },
+  { id: "l2", qty: 5, subtotal: 50 },
+];
 
 describe("IF-2a: switch on, a PAID or PARTIAL standalone invoice is edited in place", () => {
   it.each([InvoiceStatus.PAID, InvoiceStatus.PARTIAL])("%s, money edit: EDIT", (status) => {
@@ -68,8 +77,6 @@ describe("IF-2a: switch on, every other refusal keeps its reason and order", () 
     ["PART_OF_ORDER", { orderId: "o1", orderReach: "PART" }, undefined],
     ["ORDER_LINKED", { orderId: "o1", orderReach: "REACHES" }, undefined],
     ["FILED", { filedBlocked: true }, money()],
-    ["PAYING_CASH", { openRequests: { cash: true, online: false } }, money()],
-    ["PAYING_ONLINE", { openRequests: { cash: false, online: true } }, money()],
     ["PENDING_PAYMENT", { payments: { live: 2, confirmed: 1 } }, money()],
     ["UNIT_LINE", { hasUnitLine: true }, money()],
     ["TOTAL_NOT_FROM_LINES", { totalNotFromLines: true }, money()],
@@ -86,7 +93,6 @@ describe("IF-2a: switch on, every other refusal keeps its reason and order", () 
   it("a figure-free save on PAID passes the money-only refusals, credit included", () => {
     const all = base({
       filedBlocked: true,
-      openRequests: { cash: true, online: true },
       payments: { live: 2, confirmed: 1 },
       hasUnitLine: true,
       creditByLine: { l1: { qty: 2, amount: 20 } },
@@ -117,22 +123,24 @@ describe("IF-2a: switch on, credit is judged per cited line, by quantity, money 
   it("a cited line removed outright counts as 0: CREDIT", () => {
     expect(reasonOf(credited, money({ l1: { qty: 0, subtotal: 0 } }))).toBe("CREDIT");
   });
-  it("a cited line kept at exactly its credited quantity and amount: EDIT", () => {
-    expect(decide(credited, money({ l1: { qty: 2, subtotal: 20 } }))).toEqual(EDIT);
+  // W-2601: `lineChanges` are the save's cuts (`cutsOf`), so a staff save that lowers a cited line is refused
+  it("a cited line lowered to exactly its credited quantity and amount: CREDIT", () => {
+    expect(reasonOf(credited, money({ l1: { qty: 2, subtotal: 20 } }))).toBe("CREDIT");
   });
   it("a cited line raised, or another line changed: EDIT", () => {
-    expect(
-      decide(credited, money({ l1: { qty: 12, subtotal: 120 }, l2: { qty: 1, subtotal: 1 } })),
-    ).toEqual(EDIT);
+    const next = { l1: { qty: 12, subtotal: 120 }, l2: { qty: 1, subtotal: 1 } };
+    expect(decide(credited, money(cutsOf(STORED, next)))).toEqual(EDIT);
   });
   it("cited line has 30.00 credited and no credited quantity; subtotal 100.00 to 20.00, quantity kept", () => {
     const amountOnly = base({ creditByLine: { l1: { qty: 0, amount: 30 } } });
     // wrong value: EDIT
     expect(reasonOf(amountOnly, money({ l1: { qty: 10, subtotal: 20 } }))).toBe("CREDIT");
   });
-  it("an amount-only credit with the new subtotal at or above it: EDIT", () => {
+  it("a delivery may lower an amount-only credited line down to the credit, never a staff save", () => {
     const amountOnly = base({ creditByLine: { l1: { qty: 0, amount: 30 } } });
-    expect(decide(amountOnly, money({ l1: { qty: 10, subtotal: 30 } }))).toEqual(EDIT);
+    const change = money({ l1: { qty: 10, subtotal: 30 } });
+    expect(creditRefusalOf(amountOnly, change, false)).toBeNull();
+    expect(reasonOf(amountOnly, change)).toBe("CREDIT");
   });
   it("a cited line whose product changes, quantity and subtotal kept: CREDIT", () => {
     expect(
@@ -144,11 +152,15 @@ describe("IF-2a: switch on, credit is judged per cited line, by quantity, money 
       EDIT,
     );
   });
-  it("a live credit note that cites no line, or has no items, refuses any money edit (answer Q1)", () => {
-    expect(reasonOf(base({ uncitedCredit: true }), money({ l1: { qty: 12, subtotal: 120 } }))).toBe(
-      "CREDIT",
-    );
-    expect(decide(base({ uncitedCredit: true }), { money: false })).toEqual(EDIT);
+  it("W-2601: a live credit memo that names no line refuses only a save that lowers something", () => {
+    const uncited = base({ uncitedCredit: true });
+    const raise = money(cutsOf(STORED, { l1: { qty: 12, subtotal: 120 } }), { newTotal: 120 });
+    expect(decide(uncited, raise)).toEqual(EDIT);
+    expect(decide(uncited, money())).toEqual(EDIT);
+    expect(decide(uncited, { money: false })).toEqual(EDIT);
+    expect(decide(uncited)).toEqual(EDIT); // the detail read: the screen opens
+    expect(reasonOf(uncited, money({ l2: { qty: 4, subtotal: 40 } }))).toBe("CREDIT");
+    expect(reasonOf(uncited, money({}, { lowersTotal: true }))).toBe("CREDIT");
   });
   it("CREDIT is judged after PENDING_PAYMENT and before UNIT_LINE", () => {
     const cut = money({ l1: { qty: 1, subtotal: 10 } });
@@ -198,12 +210,13 @@ describe("IF-2a: credited quantities and money are compared the way the credit h
   it("a credited quantity summed with float drift (0.1 + 0.2) does not refuse a line kept at 0.3", () => {
     const drift = base({ creditByLine: { l1: { qty: 0.1 + 0.2, amount: 3, items: 2 } } });
     // wrong value: CREDIT (0.3 < 0.30000000000000004)
-    expect(decide(drift, money({ l1: { qty: 0.3, subtotal: 3 } }))).toEqual(EDIT);
+    expect(creditRefusalOf(drift, money({ l1: { qty: 0.3, subtotal: 3 } }), false)).toBeNull();
   });
   it("credits a cent over the line (the headroom's drift allowance) do not refuse; ten cents over do", () => {
     const over = (amount: number) => base({ creditByLine: { l1: { qty: 0, amount, items: 3 } } });
-    expect(decide(over(10.01), money({ l1: { qty: 10, subtotal: 10 } }))).toEqual(EDIT);
-    expect(reasonOf(over(10.1), money({ l1: { qty: 10, subtotal: 10 } }))).toBe("CREDIT");
+    const change = money({ l1: { qty: 10, subtotal: 10 } });
+    expect(creditRefusalOf(over(10.01), change, false)).toBeNull();
+    expect(creditRefusalOf(over(10.1), change, false)).toEqual({ lineId: "l1", by: "money" });
   });
   it("creditByLineOf: a return in pieces counts in the line's own unit; credited quantities keep 3 places", async () => {
     const db = {

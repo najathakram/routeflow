@@ -6,7 +6,7 @@
 .gs-step:last-child{padding-bottom:0}
 .gs-step::before{content:"";position:absolute;left:27px;top:56px;bottom:8px;width:2px;background:var(--rf-line)}
 .gs-step:last-child::before{display:none}
-.gs-n{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:var(--rf-btn);color:var(--rf-btn-fg);font-size:24px;font-weight:600;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.gs-n{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:var(--rf-btn);color:var(--rf-btn-fg);font-size:24px;font-weight:560;letter-spacing:0;font-variant-numeric:tabular-nums}
 .gs-step h3{margin-top:10px;text-wrap:balance}
 .gs-step p{margin-top:8px;font-size:18px;line-height:1.45;color:var(--rf-text-2);max-width:34em;text-wrap:pretty}
 .gs-step .pd-more{margin-top:10px}
@@ -22,11 +22,11 @@
   .gs-days{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:560px){
-  .gs-step{grid-template-columns:44px minmax(0,1fr);column-gap:14px}
+  .gs-step{grid-template-columns:44px minmax(0,1fr);column-gap:16px}
   .gs-step::before{left:21px;top:44px}
   .gs-n{width:44px;height:44px;font-size:20px}
-  .gs-step h3{margin-top:6px;font-size:21px}
-  .gs-step p{font-size:17px}
+  .gs-step h3{margin-top:6px;font-size:20px}
+  .gs-step p{font-size:16px}
 }
 
 .gs-people{padding:clamp(72px,9vw,128px) 0}

@@ -6,7 +6,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   SupplierFilterChip,
   SupplierFilterSelect,
-  SupplierNameLink,
   useSupplierBills,
   useSupplierFilter,
 } from "./_components/SupplierBillsFilter";
@@ -21,9 +20,6 @@ import {
   Trash2,
   Filter,
   Sparkles,
-  ChevronUp,
-  ChevronDown,
-  ChevronsUpDown,
   ArrowUp,
   ArrowDown,
   Paperclip,
@@ -34,7 +30,6 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { Button, cn, Modal, useToast, EmptyState, Badge, Select } from "@routeflow/ui/web";
-import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { FiltersDisclosure, activeFilterCount } from "@/components/FiltersDisclosure";
 import { SelectionBar, SelectionBarSpacer } from "@/components/SelectionBar";
 import { usePageTitle } from "@/lib/page-title-context";
@@ -64,13 +59,17 @@ import { poStatusBadge } from "../inventory/_components/PurchaseOrdersTab";
 import { billablePurchaseOrders, PO_STATUS_FILTERS } from "./po-status";
 import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
+import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { DuplicateBillBanner } from "./_components/DuplicateBillBanner";
+import { BILL_COLUMNS, BillsList } from "./_components/BillsList";
+import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
+import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
-import { sellableFlat, sellableOnly } from "@/lib/product-search-groups";
+import { sellableFlat } from "@/lib/product-search-groups";
 import {
   useExpenses,
   useExpenseCategories,
@@ -96,8 +95,9 @@ import {
   useTenantTimeZone,
   useTenantToday,
 } from "@/lib/tenant-timezone";
-import { billBalance, dueThisWeek, isOverdue } from "./bill-due";
+import { billBalance, dueThisWeek } from "./bill-due";
 import { apiClient } from "@/lib/api-client";
+import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import {
   SELECTABLE_PAYMENT_METHODS,
   PAYMENT_METHOD_LABELS,
@@ -294,31 +294,22 @@ function CreateBillModal({
     lineItemsRef.current = lineItems;
   }, [lineItems]);
 
+  // W-2561: near matches of a scanned code: a choice (`picked`), never added by themselves
+  const [scanMatches, setScanMatches] = React.useState<ProductOption[]>([]);
+
   const handleBillScan = React.useCallback(
-    async (code: string) => {
-      if (!code.trim()) return;
-      let product: ProductOption | null = null;
-      // 1. barcode endpoint
-      try {
-        const res = await apiClient.get(`/products/barcode/${encodeURIComponent(code.trim())}`);
-        if (res.data?.id) product = res.data as ProductOption;
-      } catch {
-        /* not found */
-      }
-      // 2. search by SKU
+    async (code: string, picked?: ProductOption) => {
+      if (!code.trim() && !picked) return;
+      setScanMatches([]);
+      let product = picked;
+      let miss = "";
       if (!product) {
-        try {
-          const res = await apiClient.get("/products", {
-            params: { search: code.trim(), limit: 5, isActive: true },
-          });
-          const results: ProductOption[] = sellableOnly<ProductOption>(res.data?.data ?? []);
-          product = results.find((p) => p.sku === code.trim()) ?? results[0] ?? null;
-        } catch {
-          /* ignore */
-        }
+        const found = await resolveBillScan(code);
+        ({ product, miss } = found);
+        setScanMatches(found.matches ?? []);
       }
       if (!product) {
-        toast({ title: `Item not found: ${code.trim()}`, variant: "error" });
+        toast({ title: miss, variant: "error" });
         setScanInput("");
         scheduleScannerRefocus(scanInputRef, 50);
         return;
@@ -331,7 +322,11 @@ function CreateBillModal({
           ),
         );
       } else {
-        const newItem: LineItemRow = { productId: product.id, description: product.name, ...fresh };
+        const newItem: LineItemRow = {
+          productId: product.id,
+          description: displayProductName(product),
+          ...fresh,
+        };
         setLineItems((prev) => {
           // Replace a single empty item if present
           if (prev.length === 1 && !prev[0].productId && !prev[0].description) return [newItem];
@@ -363,6 +358,7 @@ function CreateBillModal({
       setNotes("");
       setSupplierInvoiceNumber("");
       setLineItems([emptyLineItem()]);
+      setScanMatches([]);
       setErrors({});
       setDuplicate(null);
       setPoRefusal(null);
@@ -665,6 +661,21 @@ function CreateBillModal({
               className="flex-1 bg-transparent text-sm text-navy placeholder:text-navy/30 outline-none"
             />
           </div>
+          {scanMatches.length > 0 && (
+            <DidYouMeanPicker
+              matches={scanMatches.map((p) => ({ id: p.id, name: displayProductName(p) }))}
+              onConfirm={(m) =>
+                handleBillScan(
+                  "",
+                  scanMatches.find((p) => p.id === m.id),
+                )
+              }
+              onCancel={() => {
+                setScanMatches([]);
+                scheduleScannerRefocus(scanInputRef, 50);
+              }}
+            />
+          )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy/80">Supplier</label>
@@ -948,6 +959,7 @@ function InventoryPurchasesTab() {
   const [dateFrom, setDateFrom] = React.useState("");
   const [dateTo, setDateTo] = React.useState("");
   const [needsMappingOnly, setNeedsMappingOnly] = React.useState(false);
+  const columns = useBusinessColumns("vendorBills", BILL_COLUMNS);
   const [page, setPage] = useUrlPage("page", debouncedSearch);
   const [sortCol, setSortCol] = React.useState("billDate");
   const [sortDir, setSortDir] = React.useState<"asc" | "desc">("desc");
@@ -1002,16 +1014,6 @@ function InventoryPurchasesTab() {
       setSortDir("asc");
     }
   };
-  const SortIcon = ({ col }: { col: string }) => {
-    if (sortCol !== col)
-      return <ChevronsUpDown className="h-3 w-3 ml-0.5 text-current/40 inline" />;
-    return sortDir === "asc" ? (
-      <ChevronUp className="h-3 w-3 ml-0.5 inline" />
-    ) : (
-      <ChevronDown className="h-3 w-3 ml-0.5 inline" />
-    );
-  };
-
   const toggleSelect = (bill: VendorBill) => {
     setSelectedBills((prev) => {
       const next = new Map(prev);
@@ -1345,14 +1347,14 @@ function InventoryPurchasesTab() {
       <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:gap-3">
         <input
           type="search"
-          placeholder="Search by bill # or supplier…"
+          placeholder="Bill #, supplier or supplier's invoice no."
           aria-label="Search bills"
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
             setPage(1);
           }}
-          className="h-11 w-full rounded border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/70 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 md:h-10 md:w-64"
+          className="h-11 w-full rounded border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/70 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 md:h-10 md:w-80"
         />
         <FiltersDisclosure
           layout="contents"
@@ -1477,266 +1479,40 @@ function InventoryPurchasesTab() {
             </div>
           </div>
         </FiltersDisclosure>
+        {columns.picker && (
+          <ColumnPicker
+            {...columns.picker}
+            onPhone
+            description="Choose what this list shows. Saved for everyone in your business. Bill # and Supplier always show."
+          />
+        )}
       </div>
 
       <SupplierFilterChip fallbackName={bills[0]?.supplier?.name} />
-      {/* Phone cards below md; the table takes over from md up. Loading, error and empty keep the
-          table's own state rows at every width. Same balance rule and selection as the table. */}
-      {!isLoading && !isError && bills.length > 0 && (
-        <>
-          {/* While bills are selected the fixed bar covers the bottom of the screen: pad the list. */}
-          <RecordCardList>
-            {sortedBills.map((bill: VendorBill) => {
-              const overdue = isOverdue(bill, today);
-              const balance = billBalance(bill);
-              return (
-                <RecordCard
-                  key={bill.id}
-                  href={`/vendor-bills/${bill.id}`}
-                  title={bill.billNumber}
-                  amountLabel="Balance"
-                  amount={fmt(balance)}
-                  amountTone={balance > 0 ? "danger" : "default"}
-                  subtitle={bill.supplier?.name ?? "—"}
-                  badges={
-                    <>
-                      <Badge status={bill.status} />
-                      {bill.status === "DRAFT" &&
-                        ((bill.items ?? []).length === 0 ||
-                          (bill.items ?? []).some((i) => !i.productId)) && (
-                          <span className="inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                            needs items
-                          </span>
-                        )}
-                    </>
-                  }
-                  meta={
-                    <span className="flex flex-wrap gap-x-2 gap-y-0.5">
-                      <span>{fmtCalendarDate(bill.billDate ?? bill.createdAt)}</span>
-                      <span className={cn(overdue && "font-medium text-red-600")}>
-                        Due {fmtCalendarDate(bill.dueDate)}
-                        {overdue && (
-                          <span className="ml-1 text-xs font-semibold text-red-500">Overdue</span>
-                        )}
-                      </span>
-                      <span>Total {fmt(Number(bill.totalOwed ?? 0))}</span>
-                      <span>Paid {fmt(Number(bill.totalPaid ?? 0))}</span>
-                      {bill.purchaseOrder?.poNumber && (
-                        <span>PO {bill.purchaseOrder.poNumber}</span>
-                      )}
-                    </span>
-                  }
-                  selected={selectedBills.has(bill.id)}
-                  onSelectedChange={() => toggleSelect(bill)}
-                />
-              );
-            })}
-          </RecordCardList>
-        </>
-      )}
-
-      {/* Table */}
-      <div
-        className={cn(
-          "overflow-hidden rounded-lg border border-surface-border",
-          !isLoading && !isError && bills.length > 0 && "hidden md:block",
-        )}
-      >
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="border-b border-surface-border bg-surface-raised">
-              <tr>
-                <th className="w-10 px-4 py-3">
-                  <input
-                    type="checkbox"
-                    checked={allOnPageSelected}
-                    onChange={toggleSelectAll}
-                    className="h-4 w-4 rounded border-surface-border text-brand-500 accent-brand-500"
-                  />
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Bill #</th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("supplier")}
-                >
-                  Supplier <SortIcon col="supplier" />
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">PO #</th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("billDate")}
-                >
-                  Bill date <SortIcon col="billDate" />
-                </th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("dueDate")}
-                >
-                  Due date <SortIcon col="dueDate" />
-                </th>
-                <th
-                  className="px-4 py-3 text-right text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("total")}
-                >
-                  Total <SortIcon col="total" />
-                </th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-navy/70">Paid</th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-navy/70">Balance</th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("status")}
-                >
-                  Status <SortIcon col="status" />
-                </th>
-                <th className="w-10 px-3 py-3" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-surface-border bg-white">
-              {isLoading ? (
-                <tr>
-                  <td colSpan={11} className="px-4 py-12 text-center">
-                    <Loader2 className="mx-auto h-6 w-6 animate-spin text-navy/70" />
-                  </td>
-                </tr>
-              ) : isError ? (
-                <tr>
-                  <td colSpan={11} className="px-4 py-12 text-center text-sm text-danger">
-                    Failed to load. Please try again.
-                  </td>
-                </tr>
-              ) : bills.length === 0 ? (
-                <tr>
-                  <td colSpan={11} className="p-0">
-                    {search || statusFilter || dateFrom || dateTo || supplierId ? (
-                      <EmptyState
-                        variant="data"
-                        title="No matching bills"
-                        description="No bills match your current search and filters."
-                        action={
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => {
-                              setSearch("");
-                              setStatusFilter("");
-                              setDateFrom("");
-                              setDateTo("");
-                              setSupplier("");
-                            }}
-                          >
-                            Clear filters
-                          </Button>
-                        }
-                      />
-                    ) : (
-                      <EmptyState
-                        variant="data"
-                        title="No supplier bills yet"
-                        description="Record a supplier bill to track inventory spend."
-                        action={
-                          <Button size="sm" onClick={() => setIsCreateOpen(true)}>
-                            New bill
-                          </Button>
-                        }
-                      />
-                    )}
-                  </td>
-                </tr>
-              ) : (
-                sortedBills.map((bill: VendorBill) => {
-                  const overdue = isOverdue(bill, today);
-                  return (
-                    <tr
-                      key={bill.id}
-                      onClick={() => router.push(`/vendor-bills/${bill.id}`)}
-                      className={cn(
-                        "cursor-pointer transition-colors hover:bg-surface-raised",
-                        overdue && "border-l-4 border-l-red-400",
-                        selectedBills.has(bill.id) && "bg-brand-50",
-                      )}
-                    >
-                      <td className="w-10 px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={selectedBills.has(bill.id)}
-                          onChange={() => toggleSelect(bill)}
-                          className="h-4 w-4 rounded border-surface-border text-brand-500 accent-brand-500"
-                        />
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs font-semibold text-navy">
-                        {bill.billNumber}
-                        {bill.status === "DRAFT" &&
-                          ((bill.items ?? []).length === 0 ||
-                            (bill.items ?? []).some((i) => !i.productId)) && (
-                            <span
-                              title="No items or unmapped lines — receiving won't update inventory costs"
-                              className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
-                            >
-                              needs items
-                            </span>
-                          )}
-                      </td>
-                      <td className="px-4 py-3 font-medium text-navy">
-                        <SupplierNameLink supplier={bill.supplier} />
-                      </td>
-                      <td className="px-4 py-3 text-navy font-mono text-xs">
-                        {(bill as any).purchaseOrder?.poNumber ?? "—"}
-                      </td>
-                      <td className="px-4 py-3 text-navy">
-                        {fmtCalendarDate(bill.billDate ?? bill.createdAt)}
-                      </td>
-                      <td
-                        className={cn(
-                          "px-4 py-3",
-                          overdue ? "text-red-600 font-medium" : "text-navy",
-                        )}
-                      >
-                        {fmtCalendarDate(bill.dueDate)}
-                        {overdue && (
-                          <span className="ml-1.5 text-xs font-semibold text-red-500">Overdue</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right font-medium text-navy">
-                        {fmt(Number(bill.totalOwed ?? 0))}
-                      </td>
-                      <td className="px-4 py-3 text-right text-navy">
-                        {fmt(Number(bill.totalPaid ?? 0))}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        {(() => {
-                          const bal = Math.max(
-                            0,
-                            Number(bill.totalOwed ?? 0) - Number(bill.totalPaid ?? 0),
-                          );
-                          return (
-                            <span
-                              className={cn("font-medium", bal > 0 ? "text-danger" : "text-navy")}
-                            >
-                              {fmt(bal)}
-                            </span>
-                          );
-                        })()}
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge status={bill.status} />
-                      </td>
-                      <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          title="View bill"
-                          onClick={() => router.push(`/vendor-bills/${bill.id}`)}
-                          className="rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy transition-colors"
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <BillsList
+        show={columns.show}
+        bills={bills}
+        sortedBills={sortedBills}
+        isLoading={isLoading || columns.loading}
+        isError={isError}
+        today={today}
+        selectedBills={selectedBills}
+        allOnPageSelected={allOnPageSelected}
+        toggleSelect={toggleSelect}
+        toggleSelectAll={toggleSelectAll}
+        sortCol={sortCol}
+        sortDir={sortDir}
+        toggleSort={toggleSort}
+        hasFilters={!!(search || statusFilter || dateFrom || dateTo || supplierId)}
+        onClearFilters={() => {
+          setSearch("");
+          setStatusFilter("");
+          setDateFrom("");
+          setDateTo("");
+          setSupplier("");
+        }}
+        onNewBill={() => setIsCreateOpen(true)}
+      />
 
       {/* Pagination */}
       {meta && meta.totalPages > 1 && (

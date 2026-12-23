@@ -3,6 +3,7 @@ import type {
   InvoiceAccountRow,
   InvoiceDisplayUnitView,
   InvoiceItemSystemKind,
+  InvoiceRestated,
   InvoiceSettingsDto,
   InvoiceStatus,
   LineComponentView,
@@ -30,10 +31,16 @@ import type {
   ShippedLineAnswerValue,
   InvoiceEditAction,
   InvoiceEditBlocked,
+  InvoiceEditFields,
   FulfillPath,
 } from "@routeflow/types";
 import { useState } from "react";
-import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-attempt";
+import {
+  createAttemptKeyHolder,
+  invoiceCreateKeyCopy,
+  isInvoiceCreateKeyReused,
+  withAttemptKey,
+} from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
 import { isDayClosedRefusal } from "../day-closed-copy";
@@ -62,6 +69,8 @@ import type {
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
 import { keptDraftInvoiceId } from "@/lib/kept-draft-invoice";
+import { createSubmitKey, type SubmitKey } from "@/lib/invoice-draft-storage";
+import { serverDidNotJudge } from "@/lib/refresh-no-answer";
 import { sendWithPaymentKey, type PaymentKeyHolder } from "@/lib/payment-submit-key";
 import type { HandOverSoldBy } from "@/lib/handover-stamp";
 import { splitIdAck, type IdWithAck } from "@/lib/api/restriction-warning";
@@ -82,7 +91,15 @@ export function invalidateInvoiceMoney(qc: QueryClient, invoiceId?: string) {
   }
   qc.invalidateQueries({ queryKey: ["orders"] });
   qc.invalidateQueries({ queryKey: ["collections"] }); // W-1490: Follow up balances
+  qc.invalidateQueries({ queryKey: ["finance-dashboard"] }); // W-2737: the Finance overview tiles
 }
+
+/** W-2740: a payment voided or bounced takes the credit it made with it; the invoice's "Give back" reads this list. */
+const staleAdvances = (qc: QueryClient) =>
+  qc.invalidateQueries({
+    queryKey: ["customers"],
+    predicate: (q) => q.queryKey.length === 3 && q.queryKey[2] === "advance-payments",
+  });
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -137,6 +154,8 @@ export interface InvoiceItem extends Partial<OverrideStampView> {
   discount?: number;
   originalPrice?: number | null;
   priceType?: PriceType;
+  /** Why staff changed the price. Staff reads only. */
+  overrideReason?: string | null;
   taxRate?: number;
   subtotal?: number;
   /** Regulated category snapshot (set at invoice creation) — drives credit-note ledger reversal. */
@@ -217,7 +236,10 @@ export interface InvoicePayment {
   voidedAt?: string | null;
 }
 
-export interface Invoice {
+export interface Invoice extends Pick<
+  InvoiceEditFields,
+  "issueSaleOffered" | "orderRevisionNumber" | "deliverLater" | "voidCancelsSale"
+> {
   id: string;
   invoiceNumber: string;
   /** W-1913 PR-B: read-only; the invoice's order sits on a delivery stop (its move asks for a reason, admins only). */
@@ -241,6 +263,10 @@ export interface Invoice {
   issuedEditOn?: boolean;
   /** IF-1S.5 PR 5b: the server's test for the "Void sale" menu item (never derived here). */
   voidSaleOffered?: boolean;
+  /** W-2592: this person may change this draft's lines here before delivery; read only under `EDIT_ORDER`. */
+  linesEditableBeforeDelivery?: boolean;
+  /** W-2592: the order's edit revision, sent back with a line edit before delivery. */
+  orderRevisionNumber?: number;
   revisionCount?: number;
   /** SA-1141 R7: the document's discount tax base, derived by the API; absent = LEGACY. Never computed from a client clock. */
   discountTaxBase?: DiscountTaxBaseValue;
@@ -500,18 +526,33 @@ export interface CreateInvoiceDto extends RestrictionAck {
   depositDueDate?: string;
 }
 
-export function useCreateInvoice() {
+export function useCreateInvoice(submitKey?: SubmitKey) {
   const qc = useQueryClient();
-  // IF-1a: one Idempotency-Key per create attempt (reused while the body is unchanged or the outcome unknown), so a
-  // retry replays the first invoice instead of writing a second. One holder per mounted form; mobile mirrors this.
-  const [keys] = useState(createAttemptKeyHolder);
-  return useMutation<Invoice, Error, CreateInvoiceDto>({
-    mutationFn: (dto) =>
-      withAttemptKey(keys, dto, (key) =>
-        apiClient
-          .post("/invoices", dto, { headers: { "Idempotency-Key": key } })
-          .then((r) => r.data),
-      ),
+  // IF-1a + W-2762: the Idempotency-Key stays until its invoice is known to be saved (or removed). The server stores a
+  // key only with the invoice it saved, so a refused or changed request under the same key can never write a second one.
+  const [own] = useState(() => createSubmitKey());
+  const keys = submitKey ?? own;
+  return useMutation<Invoice & { replayed?: boolean }, Error, CreateInvoiceDto>({
+    // No answer / 5xx / already saved: the form says what it knows; the app-wide toast would contradict it.
+    meta: {
+      localErrorToast: (err: unknown) => serverDidNotJudge(err) || isInvoiceCreateKeyReused(err),
+    },
+    mutationFn: async function send(dto, _ctx, again = false): Promise<Invoice> {
+      const key = keys.current();
+      try {
+        const res = await apiClient.post("/invoices", dto, {
+          headers: { "Idempotency-Key": key },
+        });
+        keys.renew(key);
+        return res.data;
+      } catch (err) {
+        if (!invoiceCreateKeyCopy(err)) throw err;
+        keys.renew(key); // 409: the person is told, and the next press saves
+        // 410: the earlier invoice is gone, so nothing can be made twice; post once more instead of asking for a press
+        if (again || isInvoiceCreateKeyReused(err)) throw err;
+        return send(dto, _ctx, true);
+      }
+    },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["invoices"] }),
     // Row 466: a send that failed after the draft committed still created an invoice.
     onError: (err) => {
@@ -542,15 +583,23 @@ export function useDuplicateInvoice() {
   });
 }
 
-export function useUpdateInvoice() {
+export function useUpdateInvoice({
+  ownsLostSave = false,
+  muted,
+}: { ownsLostSave?: boolean; muted?: (err: unknown) => boolean } = {}) {
   const qc = useQueryClient();
   return useMutation<
-    Invoice,
+    /** W-2591: a sale edit's answer also names the money it moved, as the order edit's does. */
+    Invoice & { invoicesRestated?: InvoiceRestated[] },
     Error,
-    { id: string } & Partial<Omit<CreateInvoiceDto, "items">> & {
+    { id: string } & Partial<Omit<CreateInvoiceDto, "items" | "dueDate">> & {
+        /** null clears the due date of a sent sale. */
+        dueDate?: string | null;
         items?: UpdateInvoiceItem[];
         /** H4: the invoice's `updatedAt` when the editor opened it; behind the server's it is 409 INVOICE_STALE. */
         expectedUpdatedAt?: string;
+        /** W-2592: `orderRevisionNumber` as the editor opened it; behind the server's it is 409 ORDER_REVISION_STALE. */
+        expectedOrderRevisionNumber?: number;
         /** IF-2.13: the server's own figures echoed from a 409 TOTAL_NOT_FROM_LINES, once the user agrees to save at them. */
         acceptLineTotal?: AcceptLineTotal;
         /** W-1721: why an issued invoice was changed (optional, kept on its revision row). */
@@ -559,7 +608,16 @@ export function useUpdateInvoice() {
         shippedLines?: Array<{ orderItemId: string; answer: ShippedLineAnswerValue }>;
       }
   >({
-    meta: { localErrorToast: isIssuedEditLocalRefusal }, // IF-2.13: the editor words these itself
+    meta: {
+      // IF-2.13: the editor words these itself. W-2583: also a lost (uncoded) save, where it asked to.
+      localErrorToast: ownsLostSave
+        ? (err: unknown) =>
+            isIssuedEditLocalRefusal(err) ||
+            !(err as { response?: { data?: { code?: unknown } } }).response?.data?.code
+        : muted
+          ? (err: unknown) => isIssuedEditLocalRefusal(err) || muted(err)
+          : isIssuedEditLocalRefusal,
+    },
     mutationFn: ({ id, ...dto }) => apiClient.patch(`/invoices/${id}`, dto).then((r) => r.data),
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
@@ -606,6 +664,7 @@ export interface UpdateInvoiceTermsDto {
 export function useUpdateInvoiceTerms() {
   const qc = useQueryClient();
   return useMutation<Invoice, Error, { id: string } & UpdateInvoiceTermsDto>({
+    meta: { localErrorToast: true }, // its one caller words the error
     mutationFn: ({ id, ...dto }) =>
       apiClient.patch(`/invoices/${id}/terms`, dto).then((r) => r.data),
     // B76: a new due date can move the status (OVERDUE <-> SENT), and the order card shows both.
@@ -738,7 +797,33 @@ export function useVoidSale() {
           .then((r) => r.data),
       );
     },
-    onSuccess: (_, v) => invalidateInvoiceMoney(qc, v.id),
+    onSuccess: (_, v) => {
+      invalidateInvoiceMoney(qc, v.id);
+      // the take-back and the wallet release change the customer's credit
+      qc.invalidateQueries({ queryKey: ["customers"] });
+      qc.invalidateQueries({ queryKey: ["credit-notes"] });
+    },
+  });
+}
+
+/**
+ * W-2627: issue a saved invoice-first draft (POST /invoices/:id/issue-sale). No Idempotency-Key: the server finalizes by
+ * the order's own sale key, so a repeat sells nothing twice. The page words every failure.
+ */
+export function useIssueSale() {
+  const qc = useQueryClient();
+  return useMutation<
+    Invoice,
+    Error,
+    { id: string; expectedUpdatedAt: string; expectedOrderRevisionNumber: number } & RestrictionAck
+  >({
+    meta: { localErrorToast: true },
+    mutationFn: ({ id, ...body }) =>
+      apiClient.post(`/invoices/${id}/issue-sale`, body).then((r) => r.data),
+    onSuccess: (_, v) => {
+      invalidateInvoiceMoney(qc, v.id);
+      qc.invalidateQueries({ queryKey: ["recurring-invoices"] }); // W-2609: a run's card message clears
+    },
   });
 }
 
@@ -919,6 +1004,7 @@ export function useUpdateInvoicePayment() {
     meta: { localErrorToast: () => true },
     onSuccess: (updated, { paymentId }) => {
       invalidateInvoiceMoney(qc, updated.id);
+      staleAdvances(qc);
       qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
@@ -949,6 +1035,7 @@ export function useDeleteInvoicePayment() {
     },
     onSuccess: (updated) => {
       invalidateInvoiceMoney(qc, updated.id);
+      staleAdvances(qc);
     },
   });
 }
@@ -1100,6 +1187,7 @@ export function useSetCheckStatus() {
     },
     onSuccess: (_, { invoiceId, paymentId }) => {
       invalidateInvoiceMoney(qc, invoiceId);
+      staleAdvances(qc);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });
       qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
@@ -1206,19 +1294,20 @@ export function useActivateRecurringInvoice() {
 }
 
 /**
- * Run a template now. The server claims the cycle atomically before generating,
- * so a losing racer (a second "Run now" tap, or the daily cron) gets NO invoice
- * back — the response body is empty. Typed nullable so callers must branch;
- * axios yields `""` for that empty body, so guard on `inv?.id`, not `inv != null`.
+ * Run a template now. Send `nextRunAt`, the date the person saw (W-2594): the server bills only that period and
+ * answers 409 RECURRING_PERIOD_CHANGED, with the current date, when it is no longer the one due. An empty body means a
+ * sale whose order was saved and whose invoice wasn't made (or, for a press with no date, a lost claim). Typed nullable
+ * so callers must branch; axios yields `""` for that empty body, so guard on `inv?.id`, not `inv != null`.
  */
 export function useRunRecurringInvoice() {
   const qc = useQueryClient();
-  return useMutation<Invoice | null, Error, IdWithAck>({
+  return useMutation<Invoice | null, Error, IdWithAck | { id: string; nextRunAt: string }>({
     mutationFn: (v) => {
-      const { id, ack } = splitIdAck(v); // row 510 Q2: a manual run is judged for the clicker, who may acknowledge
+      // the body: the period the clicker saw (W-2594) and, on a resubmit, the ack (row 510 Q2)
+      const { id, ack: body } = splitIdAck(v);
       return (
-        ack
-          ? apiClient.post(`/recurring-invoices/${id}/run`, ack)
+        body
+          ? apiClient.post(`/recurring-invoices/${id}/run`, body)
           : apiClient.post(`/recurring-invoices/${id}/run`)
       ).then((r) => r.data);
     },
@@ -1226,6 +1315,8 @@ export function useRunRecurringInvoice() {
       qc.invalidateQueries({ queryKey: ["invoices"] });
       qc.invalidateQueries({ queryKey: ["recurring-invoices"] });
     },
+    // W-2594: a refused press (the period moved on) leaves the list stale
+    onError: () => qc.invalidateQueries({ queryKey: ["recurring-invoices"] }),
   });
 }
 
@@ -1339,7 +1430,11 @@ export function useUpdateInvoiceSettings() {
   const qc = useQueryClient();
   return useMutation<InvoiceSettings, Error, Partial<InvoiceSettings>>({
     mutationFn: (dto) => apiClient.patch("/settings/invoice", dto).then((r) => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["invoice-settings"] }),
+    onSuccess: () => {
+      // W-2719: GET /settings folds in invoice settings too, and the screens read it there
+      void qc.invalidateQueries({ queryKey: ["settings"] });
+      return qc.invalidateQueries({ queryKey: ["invoice-settings"] });
+    },
   });
 }
 

@@ -5,7 +5,6 @@ import * as React from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
-  ArrowLeft,
   CheckCircle2,
   XCircle,
   Truck,
@@ -33,6 +32,7 @@ import {
   useUndoReturnAccess,
 } from "../_components/UndoReturnSheet";
 import { RETURN_MIXED_UNIT_PRODUCT_COPY, refundErrorMessage } from "@/lib/credit-note-error-copy";
+import { REASON_LABELS } from "@/lib/return-labels";
 import { orderedItemQtyText, returnedItemQtyText } from "@/lib/return-line-qty";
 import {
   useReturn,
@@ -44,7 +44,6 @@ import {
   useCancelReturn,
   type Return,
   type ReturnStatus,
-  type ReturnReason,
   type RefundMethod,
 } from "@/lib/api/returns";
 
@@ -83,16 +82,8 @@ const STATUS_LABELS: Record<ReturnStatus, string> = {
 
 // ─── Reason label ─────────────────────────────────────────────────────────────
 
-const REASON_LABELS: Record<ReturnReason, string> = {
-  DAMAGED: "Damaged",
-  WRONG_ITEM: "Wrong Item",
-  EXCESS_ORDER: "Excess / Overdelivery",
-  CUSTOMER_REFUSED: "Customer Refused",
-  QUALITY_ISSUE: "Quality Issue",
-};
-
 const REFUND_METHOD_LABELS: Record<RefundMethod, string> = {
-  CREDIT_NOTE: "Store credit (credit note)",
+  CREDIT_NOTE: "Store credit (credit memo)",
   EXTERNAL_REFUND: "Refunded (cash / card / check)",
 };
 
@@ -193,10 +184,10 @@ function ResolveReturnModal({
             />
             <span>
               <span className="block text-sm font-medium text-navy">
-                Issue store credit (credit note)
+                Issue store credit (credit memo)
               </span>
               <span className="block text-xs text-navy/70">
-                Mints a {amountLabel} credit note for the customer, linked to this return.
+                Mints a {amountLabel} credit memo for the customer, linked to this return.
               </span>
             </span>
           </label>
@@ -590,15 +581,6 @@ export default function ReturnDetailPage() {
 
   return (
     <div className="space-y-5 p-6">
-      {/* Back */}
-      <Link
-        href="/returns"
-        className="flex items-center gap-1.5 text-sm text-navy/70 hover:text-navy transition-colors"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        Returns
-      </Link>
-
       {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-center gap-3">
@@ -866,7 +848,7 @@ export default function ReturnDetailPage() {
                 </div>
                 {ret.creditNoteId && (
                   <div className="flex justify-between border-t border-surface-border pt-2">
-                    <dt className="text-navy/70">Credit note</dt>
+                    <dt className="text-navy/70">Credit memo</dt>
                     <dd>
                       <Link
                         href={`/credit-notes/${ret.creditNoteId}`}

@@ -24,7 +24,8 @@ import { ApiTags, ApiBearerAuth, ApiHeader } from "@nestjs/swagger";
 import { OrdersService } from "./orders.service";
 import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first-sale";
 import { requireIdempotencyKey } from "./counter-sale/required-idempotency-key";
-import { assertInvoiceFirstSaleDoor } from "./invoice-first-sale-gate";
+import { assertInvoiceFirstSaleDoor, plainSaleOptions } from "./invoice-first-sale-gate";
+import { assertSaleDraftNotRegulated } from "./invoice-draft-regulated";
 import { RestrictionAckDto } from "../selling-restrictions/dto/restriction-ack.dto";
 import { EditDryRun } from "./edit-overpay-judge"; // B1659 C1b
 import { fulfilCaller } from "./fulfil-path-resolver";
@@ -545,16 +546,21 @@ export class OrdersController {
     const idempotencyKey = this.normalizeIdempotencyKey(rawIdempotencyKey);
     const sale = idempotencyKey ? Object.assign(dto, { idempotencyKey }) : dto;
     // IF-1S.7 7a: `asDraft` saves an invoice-led business's sale as a draft (no stock); any other sale rings as before.
-    return assertInvoiceFirstSaleDoor(this.saleDoor(), user).then(() =>
-      dto.asDraft
-        ? draftInvoiceFirstSale(this.ordersService, sale, user)
-        : this.ordersService.createSale(sale, user),
-    );
+    return assertInvoiceFirstSaleDoor(this.saleDoor(), user).then(async () => {
+      if (!dto.asDraft)
+        return this.ordersService.createSale(
+          sale,
+          user,
+          ...(await plainSaleOptions(this.ordersService.featureConfig, user, sale)),
+        );
+      await assertSaleDraftNotRegulated(this.ordersService.prisma, dto.items); // W-2627: before any write
+      return draftInvoiceFirstSale(this.ordersService, sale, user);
+    });
   }
 
   /**
    * IF-1S.7 7b: finalize the draft sale saved under this Idempotency-Key (required): promote it (stock is taken there),
-   * deliver it now and send its invoice, resuming wherever a crash stopped. Billing may call it only while invoice-first is on.
+   * deliver it now and send its invoice, resuming wherever a crash stopped. Billing: invoice-first on, or their own draft.
    */
   @Post("sell/finalize")
   @RequirePermission("ORDERS", "FINANCE")
@@ -567,12 +573,13 @@ export class OrdersController {
     @Body() ack: RestrictionAckDto,
   ) {
     const key = requireIdempotencyKey(rawIdempotencyKey, "finalize a sale");
-    await assertInvoiceFirstSaleDoor(this.saleDoor(), user);
+    await assertInvoiceFirstSaleDoor(this.saleDoor(), user, key);
     return finalizeInvoiceFirstSale(this.ordersService, user, key, ack);
   }
 
   private saleDoor() {
-    return { permissions: this.permissions, featureConfig: this.ordersService.featureConfig };
+    const { featureConfig, prisma } = this.ordersService;
+    return { permissions: this.permissions, featureConfig, prisma };
   }
 
   /** #3168: mark several carrier orders shipped in one request (per-order outcomes, never all-or-nothing). */

@@ -118,4 +118,13 @@ describe("CreateOrderModal default selling unit wiring (#2784)", () => {
       /const r = submitOrder\(data, options\);[\s\S]*?return typeof r === "object" \? r : undefined;/,
     );
   });
+
+  it("the merge never writes qty without the split (W-2502)", () => {
+    const merge = src.slice(
+      src.indexOf("const merge = (li: LineItem)"),
+      src.indexOf("// Built once, outside the updater"),
+    );
+    expect(merge.length).toBeGreaterThan(100);
+    expect(merge).not.toMatch(/qty:\s*li\.qty\s*[+-]/);
+  });
 });

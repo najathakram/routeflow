@@ -393,6 +393,15 @@ describe("CreateOrderModal pending selling unit (#2865 case c/d)", () => {
     });
   };
 
+  it("W-2502 guard: order_ui_v2 OFF, two fast taps while units load say nothing and count 2", async () => {
+    mockFetchProductUnits.mockReturnValue(new Promise(() => {}));
+    await open(2);
+    expect(await screen.findByText("2 · loading units")).toBeInTheDocument();
+    expect(mockToast).not.toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Added to existing line" }),
+    );
+  });
+
   it("SA-632 H2: a scan of a DIFFERENT level while pending is REFUSED visibly: not counted, no 'Added', the line is untouched", async () => {
     let release!: (u: unknown[]) => void;
     mockFetchProductUnits.mockReturnValue(new Promise((r) => (release = r)));
@@ -591,5 +600,56 @@ describe("CreateOrderModal pending selling unit (#2865 case c/d)", () => {
     expect(createOrderMutate.mock.calls[0][0].items).toEqual([
       { productId: "prod-1", qty: 2, unitLabel: "Bottle" },
     ]);
+  });
+});
+
+describe("Total by product on New order (W-2719)", () => {
+  const flavor = (id: string) => ({
+    notFound: false,
+    archived: false,
+    product: {
+      id,
+      name: id,
+      pricePerUnit: "2",
+      unit: "Case",
+      unitsPerBox: 12,
+      // one code on both levels: the scan starts pending on the default unit
+      barcodes: [
+        { code: id, level: "BOX" },
+        { code: id, level: "UNIT" },
+      ],
+      parentProductId: "fam",
+      parent: { name: "Acme Pod" },
+    },
+  });
+  const block = () => screen.queryByRole("region", { name: "Total by product" });
+
+  it("counts an Each of 1, and hides while a line waits for its default unit", async () => {
+    jest.clearAllMocks();
+    mockScanV2 = false;
+    mockCustomers = [cust];
+    mockUnitsEnabled = true;
+    mockPickerLadder = undefined;
+    (apiClient.get as jest.Mock).mockImplementation((url: string) =>
+      Promise.resolve({
+        data: String(url).includes("/billing/subscription")
+          ? { flags: ["flag.units_v1"] }
+          : { taxRate: 0 },
+      }),
+    );
+    const each = { ...bottleLevel, label: "Each" };
+    mockFetchProductUnits.mockImplementation((id: string) =>
+      id === "slow" ? new Promise(() => undefined) : Promise.resolve([each]),
+    );
+    mockResolveProductByCode.mockImplementation((code: string) => Promise.resolve(flavor(code)));
+    renderWithProviders(<CreateOrderModal isOpen onClose={jest.fn()} />);
+    fireEvent.change(screen.getByPlaceholderText("Search by business name…"), {
+      target: { value: "Acm" },
+    });
+    fireEvent.click(await screen.findByText("Acme Foods"));
+    for (const code of ["lime", "plum"]) await act(async () => capturedOnScan!(code));
+    await waitFor(() => expect(block()).toHaveTextContent("Acme Pod2 pcs"));
+    await act(async () => capturedOnScan!("slow"));
+    await waitFor(() => expect(block()).toBeNull());
   });
 });

@@ -114,6 +114,8 @@ export interface RecordLeaveGuard {
   dialog: React.ReactNode;
   /** Leave without the question, for the page's own move after a successful Save. */
   leaveWithoutAsking: (go: () => void) => void;
+  /** How many times the question has been put up, so a page can tell it was asked while something ran. */
+  asks: () => number;
 }
 
 interface GuardState {
@@ -121,6 +123,7 @@ interface GuardState {
   shouldAsk: () => boolean;
   /** The person chose to leave (Discard, or Save then leave): stand down until the record changes again. */
   standDown: () => void;
+  asked: () => void;
 }
 
 /**
@@ -152,11 +155,16 @@ export function useRecordLeaveGuard({
   const live = React.useRef({ dirty, now, held: false });
   live.current = { dirty, now, held: ready && !!warning };
   const leftAt = React.useRef<string | null>(null);
+  const askCount = React.useRef(0);
+  const asks = React.useCallback(() => askCount.current, []);
   const state = React.useRef<GuardState>({
     shouldAsk: () =>
       (live.current.dirty || live.current.held) && leftAt.current !== live.current.now,
     standDown: () => {
       leftAt.current = live.current.now;
+    },
+    asked: () => {
+      askCount.current += 1;
     },
   }).current;
   const leaveWithoutAsking = React.useCallback(
@@ -169,7 +177,7 @@ export function useRecordLeaveGuard({
 
   const mounted = React.useContext(KitMounted);
   const dialog = mounted ? <RecordLeaveDialog what={what} guard={state} warning={warning} /> : null;
-  return { dirty, dialog, leaveWithoutAsking };
+  return { dirty, dialog, leaveWithoutAsking, asks };
 }
 
 function RecordLeaveDialog({
@@ -200,9 +208,14 @@ function RecordLeaveDialog({
     return () => window.removeEventListener("click", onClick, true);
   }, [guard]);
 
+  const open = nav.active || linkTo !== null;
+  React.useEffect(() => {
+    if (open) guard.asked();
+  }, [open, guard]);
+
   return (
     <ConfirmDialog
-      open={nav.active || linkTo !== null}
+      open={open}
       onClose={() => {
         if (linkTo !== null) setLinkTo(null);
         else nav.reject();

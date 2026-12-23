@@ -33,6 +33,7 @@ import {
 } from "../selling-restrictions/selling-restrictions.service";
 import {
   ACCOUNT_BALANCE_MODE_KEY,
+  PRODUCT_TOTALS_PLACES_KEY,
   INVOICE_LAYOUT_KEYS,
   INVOICE_TEXT_KEYS,
   LINE_GROUPING_SEED_KEY,
@@ -254,8 +255,9 @@ describe("settings registry — every SystemConfig key the settings writers writ
     expect(written).toContain("margin.floor.category.SNACKS");
   });
 
-  it("driving every settings.* field writes only settings.taxRate, settings.logoUrl and settings.receiptFooter", () => {
+  it("driving every settings.* field writes only settings.taxRate, settings.logoUrl, settings.receiptFooter and the list columns", () => {
     expect([...written].filter((k) => k.startsWith("settings.")).sort()).toEqual([
+      "settings.listColumns.vendorBills", // W-2855: written only by PATCH /settings/list-columns
       "settings.logoUrl",
       "settings.receiptFooter",
       "settings.taxRate",
@@ -443,6 +445,11 @@ describe("settings registry — structural source scan of every SystemConfig wri
     "system-config/nav-layout-settings.ts": { NAV_LAYOUT_CONFIG_KEY: [NAV_LAYOUT_CONFIG_KEY] },
     // the invoice display switches are written by PATCH /settings/invoice under the one layout key map
     "system-config/settings.controller.ts": {
+      "listColumnsKey(dto.list)": [
+        "settings.listColumns.vendorBills", // W-2855
+        "settings.listColumns.orders", // W-2863
+        "settings.listColumns.invoices",
+      ],
       // one loop in the controller writes every layout switch; the per-key proof is the "writes EVERY invoice layout key" test
       "INVOICE_LAYOUT_KEYS[name]": Object.values(INVOICE_LAYOUT_KEYS),
       // IF-8b: the business CC list and its automatic-sends switch (constants from ./invoice-cc)
@@ -453,6 +460,8 @@ describe("settings registry — structural source scan of every SystemConfig wri
       LINE_GROUPING_SEED_KEY: [LINE_GROUPING_SEED_KEY],
       // IF-4b: how the account block reads
       ACCOUNT_BALANCE_MODE_KEY: [ACCOUNT_BALANCE_MODE_KEY],
+      // W-2719: where "Total by product" shows
+      PRODUCT_TOTALS_PLACES_KEY: [PRODUCT_TOTALS_PLACES_KEY],
       // IF-9b: the business default rows per page
       LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY: [LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY],
       // IF-1b: what New invoice opens on

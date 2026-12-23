@@ -128,3 +128,57 @@ describe("DecimalInput onCommit passes the FOCUS-time value (P0 2026-10-14: the 
     expect(onCommit).not.toHaveBeenCalled();
   });
 });
+
+// W-2713: a minimum applies when the field is left, never to each key.
+describe("DecimalInput minimum", () => {
+  const typeInto = async (keys: string) => {
+    const onChange = jest.fn();
+    const user = userEvent.setup();
+    render(<DecimalInput decimals={0} min={2} value={null} onChange={onChange} aria-label="N" />);
+    await user.type(screen.getByLabelText("N"), keys);
+    return { onChange, user };
+  };
+
+  it("typing 12 reports 1 then 12, never the minimum", async () => {
+    const { onChange } = await typeInto("12");
+    expect(onChange.mock.calls).toEqual([[1], [12]]);
+  });
+
+  it("leaving a 1 reports the minimum", async () => {
+    const { onChange, user } = await typeInto("1");
+    await user.tab();
+    expect(onChange).toHaveBeenLastCalledWith(2);
+    expect(screen.getByLabelText("N")).toHaveValue("2");
+  });
+});
+
+// W-2720: digits after a dot never join a whole number (1.5 must never become 15).
+describe("DecimalInput whole numbers and the dot", () => {
+  const setup = () => {
+    const onChange = jest.fn();
+    const user = userEvent.setup();
+    render(<DecimalInput decimals={0} value={null} onChange={onChange} aria-label="N" />);
+    return { onChange, user, input: screen.getByLabelText("N") };
+  };
+
+  it("typing 1 . 5 key by key stays 1", async () => {
+    const { onChange, user, input } = setup();
+    await user.type(input, "1.5");
+    expect(input).toHaveValue("1.");
+    expect(onChange.mock.calls.every(([v]) => v === 1)).toBe(true);
+    await user.tab();
+    expect(input).toHaveValue("1");
+  });
+
+  it.each([
+    ["1.5", "1.", 1],
+    ["1,500.00", "1500.", 1500],
+    ["1,500", "1500", 1500],
+  ])("pasting %s reads %s", async (pasted, text, parsed) => {
+    const { onChange, user, input } = setup();
+    await user.click(input);
+    await user.paste(pasted);
+    expect(input).toHaveValue(text);
+    expect(onChange).toHaveBeenLastCalledWith(parsed);
+  });
+});

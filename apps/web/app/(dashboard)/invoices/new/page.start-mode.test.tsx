@@ -10,8 +10,8 @@ import NewInvoicePage from "./page";
 
 /**
  * IF-1b (decision 2026-12-01 invoice-first, PR 8): the business's start mode (GET /settings `invoiceStartMode`). In
- * `sale` mode /invoices/new opens straight on the sale form, the primary button reads "Create invoice", and a link
- * "Bill an existing order / Other charge" keeps the other two ways in. `chooser` (the default, and any failed or
+ * `sale` mode /invoices/new opens straight on the sale form, the primary button reads "Issue invoice", and a link
+ * "Bill an order / Fee or correction" keeps the other two ways in. `chooser` (the default, and any failed or
  * unknown read) keeps the chooser every business has today. Harness copied from page.sale-date-chip.test.tsx.
  */
 
@@ -66,7 +66,7 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
 
 const chooserQuestion = () => screen.queryByText("What is this invoice for?");
 const otherWaysLink = () =>
-  screen.queryByRole("button", { name: "Bill an existing order / Other charge" });
+  screen.queryByRole("button", { name: "Bill an order / Fee or correction" });
 
 describe("IF-1b: how /invoices/new starts follows the business's start mode", () => {
   beforeEach(() => {
@@ -74,13 +74,13 @@ describe("IF-1b: how /invoices/new starts follows the business's start mode", ()
     mockSettings = undefined;
   });
 
-  it("sale mode opens on the direct-sale form, with Create invoice and the other-ways link", async () => {
+  it("sale mode opens on the direct-sale form, with Issue invoice and the other-ways link", async () => {
     mockSettings = () => Promise.resolve({ data: { invoiceStartMode: "sale" } });
     renderWithProviders(<NewInvoicePage />);
-    expect(await screen.findByRole("heading", { name: "New sale" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "New invoice" })).toBeInTheDocument();
     expect(chooserQuestion()).toBeNull();
-    expect(screen.getByRole("button", { name: "Create invoice" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /create sale & invoice/i })).toBeNull();
+    expect(screen.getByRole("button", { name: "Issue invoice" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /create (sale|invoice)/i })).toBeNull();
     expect(otherWaysLink()).toBeInTheDocument();
   });
 
@@ -89,12 +89,12 @@ describe("IF-1b: how /invoices/new starts follows the business's start mode", ()
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
     await user.click(
-      await screen.findByRole("button", { name: "Bill an existing order / Other charge" }),
+      await screen.findByRole("button", { name: "Bill an order / Fee or correction" }),
     );
     expect(await screen.findByText("What is this invoice for?")).toBeInTheDocument();
     await new Promise((r) => setTimeout(r, 50));
     expect(chooserQuestion()).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /bill an existing order/i })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /bill an order/i })).toBeInTheDocument();
   });
 
   it("chooser mode shows the chooser, as every business has it today (guard)", async () => {
@@ -102,7 +102,7 @@ describe("IF-1b: how /invoices/new starts follows the business's start mode", ()
     renderWithProviders(<NewInvoicePage />);
     expect(await screen.findByText("What is this invoice for?")).toBeInTheDocument();
     await waitFor(() => expect(mockApiGet).toHaveBeenCalledWith("/settings"));
-    expect(screen.queryByRole("heading", { name: "New sale" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "New invoice" })).toBeNull();
   });
 
   it("a business that never chose, or a failed read, gets the chooser (guard)", async () => {
@@ -115,8 +115,8 @@ describe("IF-1b: how /invoices/new starts follows the business's start mode", ()
     mockSettings = () => Promise.resolve({ data: {} });
     const user = userEvent.setup();
     renderWithProviders(<NewInvoicePage />);
-    await user.click(await screen.findByRole("button", { name: /new sale/i }));
-    expect(screen.getByRole("button", { name: /create sale & invoice/i })).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
+    expect(screen.getByRole("button", { name: /issue invoice/i })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Change" })).toBeInTheDocument();
     expect(otherWaysLink()).toBeNull();
   });

@@ -19,7 +19,10 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomerPrices: () => ({ data: [] }),
 }));
 let mockBarcodeProduct: Record<string, unknown> | undefined;
-jest.mock("@/lib/api/units-v2", () => ({ usePricesV2Enabled: () => true }));
+jest.mock("@/lib/api/units-v2", () => ({
+  usePricesV2Enabled: () => true,
+  usePricesV2Pending: () => false,
+}));
 const LADDER = [
   {
     id: "u-case",
@@ -111,7 +114,7 @@ async function openWithSoda() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
   await user.click(
-    screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+    await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
   );
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));

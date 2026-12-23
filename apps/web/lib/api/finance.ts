@@ -7,7 +7,7 @@ import type {
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
-import type { ExpenseCategory } from "@routeflow/types";
+import type { BackorderReport, ExpenseCategory } from "@routeflow/types";
 export type { ExpenseCategory } from "@routeflow/types";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
@@ -291,6 +291,17 @@ export function useCustomerCreditHeld() {
   return useQuery<CustomerCreditHeldReport>({
     queryKey: ["reports", "customer-credit-held"],
     queryFn: () => apiClient.get("/bookkeeping/reports/customer-credit-held").then((r) => r.data),
+  });
+}
+
+export function useBackorderReport(params: {
+  from?: string;
+  to?: string;
+  status?: "live" | "all";
+}) {
+  return useQuery<BackorderReport>({
+    queryKey: ["reports", "backorder", params],
+    queryFn: () => apiClient.get("/bookkeeping/reports/backorder", { params }).then((r) => r.data),
   });
 }
 

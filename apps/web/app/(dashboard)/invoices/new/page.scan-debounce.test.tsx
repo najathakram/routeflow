@@ -88,7 +88,7 @@ describe("W-1870 PR-7 P5: the product search wait", () => {
     try {
       const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
       renderWithProviders(<NewInvoicePage />);
-      await user.click(screen.getByRole("button", { name: /other charge/i }));
+      await user.click(await screen.findByRole("button", { name: /fee or correction/i }));
       const box = screen.getByPlaceholderText(/scan barcode, or type product name/i);
       await user.type(box, "cola");
       mockSearches.length = 0;

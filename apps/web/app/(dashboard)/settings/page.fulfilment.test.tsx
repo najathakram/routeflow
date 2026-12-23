@@ -57,7 +57,6 @@ describe("SettingsPage — Fulfillment tab", () => {
     renderWithProviders(<SettingsPage />);
     expect(await screen.findByRole("heading", { name: "Fulfillment" })).toBeInTheDocument();
     expect(await screen.findByText("Counter sales")).toBeInTheDocument();
-    expect(screen.getByText("All settings")).toBeInTheDocument();
   });
 
   it("?tab=fulfilment with selfServe off falls back to the hub, as an unknown tab does", async () => {
@@ -72,7 +71,6 @@ describe("SettingsPage — Fulfillment tab", () => {
       expect(screen.queryByRole("heading", { name: "Fulfillment" })).not.toBeInTheDocument(),
     );
     expect(screen.queryByText("Counter sales")).not.toBeInTheDocument();
-    expect(screen.queryByText("All settings")).not.toBeInTheDocument();
   });
 
   it("while loading, no Fulfillment heading, skeleton or tab chrome ever shows (asserted synchronously)", () => {
@@ -81,7 +79,6 @@ describe("SettingsPage — Fulfillment tab", () => {
     renderWithProviders(<SettingsPage />);
     expect(screen.queryByRole("heading", { name: "Fulfillment" })).toBeNull();
     expect(screen.queryByTestId("fulfilment-skeleton")).toBeNull();
-    expect(screen.queryByText("All settings")).toBeNull();
   });
 
   it("on a load error, no Fulfillment heading or error card shows (asserted synchronously)", async () => {
@@ -97,7 +94,6 @@ describe("SettingsPage — Fulfillment tab", () => {
     });
     expect(screen.queryByRole("heading", { name: "Fulfillment" })).toBeNull();
     expect(screen.queryByText("Couldn't load your fulfillment settings.")).toBeNull();
-    expect(screen.queryByText("All settings")).toBeNull();
   });
 
   // PR1: the hub lists Fulfillment / Counter sales ONLY when the flag says so, so the bare hub asks once

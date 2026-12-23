@@ -12,7 +12,6 @@ import {
   ChevronRight,
   ChevronLeft,
   ChevronDown,
-  ArrowLeft,
   LogOut,
   AlertTriangle,
   CheckCircle2,
@@ -72,9 +71,16 @@ import { useDriveMode } from "@/lib/drive-mode";
 import { useTenantFeatures } from "@/lib/tenant-features";
 import { SkipToContentLink } from "@/components/SkipToContentLink";
 import { useNoShellScroll } from "@/lib/use-no-shell-scroll";
+import { useTrackEntry } from "@/lib/entry-from";
 import { useInsightsAccess } from "@/components/insights/use-insights-access";
 import { RouteGuard } from "./_components/gates/RouteGuard";
-import { activeNavLeaf, navShortcuts, navShortcutTargets } from "./_components/nav-index";
+import { HeaderBack } from "./_components/HeaderBack";
+import {
+  activeNavLeaf,
+  navLeaves,
+  navShortcuts,
+  navShortcutTargets,
+} from "./_components/nav-index";
 import {
   buildOperatorNav,
   buildOperatorNavIndex,
@@ -85,6 +91,7 @@ import { OperatorNavContextProvider } from "./_components/operator-nav-context";
 import { useNavLayout } from "@/lib/api/nav-layout";
 import { useOpenNavGroups, type NavGroupMode } from "./_components/use-open-nav-groups";
 
+import { ConnectingNote } from "@/components/ConnectingNote";
 import { type NavEntry, type NavGroup, type NavLeaf } from "./_components/nav-config";
 
 // ─── Auth guard ───────────────────────────────────────────────────────────────
@@ -116,8 +123,9 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
 
   if (isLoading) {
     return (
-      <div className="flex h-screen supports-[height:100dvh]:h-dvh w-full items-center justify-center bg-background">
+      <div className="flex h-screen supports-[height:100dvh]:h-dvh flex-col gap-3 w-full items-center justify-center bg-background">
         <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent" />
+        <ConnectingNote />
       </div>
     );
   }
@@ -802,18 +810,14 @@ function Header({
   onOpenPalette,
   onOpenMobileNav,
   showCounterPref,
+  navIndex,
 }: {
   onOpenPalette: () => void;
   onOpenMobileNav: () => void;
+  navIndex: NavEntry[];
   /** POS-7: staff with the counter on get the "Open the counter on this device" menu item. */
   showCounterPref: boolean;
 }) {
-  const pathname = usePathname();
-  const router = useRouter();
-
-  // Show a back button only on sub-pages (e.g. /routes/123, /customers/456)
-  const isSubPage = pathname.split("/").filter(Boolean).length > 1;
-
   return (
     <header className="flex h-16 shrink-0 items-center gap-4 border-b border-surface-border bg-white px-4">
       {/* Mobile nav trigger — opens the sidebar drawer below the lg breakpoint */}
@@ -825,17 +829,7 @@ function Header({
         <Menu className="h-5 w-5" />
       </button>
 
-      {isSubPage ? (
-        <button
-          onClick={() => router.back()}
-          className="rounded-lg p-2 text-navy/70 transition-colors hover:bg-surface-raised hover:text-navy"
-          aria-label="Go back"
-        >
-          <ArrowLeft className="h-5 w-5" />
-        </button>
-      ) : (
-        <div className="w-9 shrink-0" />
-      )}
+      <HeaderBack leaves={navLeaves(navIndex)} />
 
       <div className="flex flex-1 items-center gap-2 min-w-0">
         <PageTitleHeading />
@@ -992,6 +986,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   // POS-7: register mode is route-derived. The rail is the existing 64 px collapsed mode; "peek" expands it temporarily
   // and NEVER touches `collapsed` or rf-sidebar-collapsed, so leaving the counter restores the saved state untouched.
+  useTrackEntry(); // W-2538: the header's back link asks what is behind this page
   const register = isRegisterPath(pathname);
   const [peek, setPeek] = React.useState(false);
   React.useEffect(() => setPeek(false), [register]);
@@ -1218,6 +1213,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
             onOpenPalette={() => setPaletteOpen(true)}
             onOpenMobileNav={() => setMobileNavOpen(true)}
             showCounterPref={isStaff && counterEnabled}
+            navIndex={navIndex}
           />
         )}
         {/* pb-24 reserves 96px of clearance below page content so bottom-anchored UI

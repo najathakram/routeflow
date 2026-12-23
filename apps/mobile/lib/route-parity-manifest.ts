@@ -101,6 +101,9 @@ export const ROUTE_PARITY: Readonly<Record<string, ParityRow>> = {
   "(dashboard)/finance/expenses/new": { mobile: ["(operator)/expenses/new"] },
   "(dashboard)/finance/payments/[id]": { mobile: ["(operator)/payments/[id]"] },
   "(dashboard)/finance/payments": { mobile: ["(operator)/payments/index"] },
+  "(dashboard)/finance/payments/review": {
+    webOnly: "mobile paused (standing rule 22); phones use the web page",
+  },
   "(dashboard)/finance/payment-requests": { missing: "W>M, no mobile screen" },
   "(dashboard)/finance/customers": { missing: "AR by customer — W>M, TO VERIFY" },
   "(dashboard)/finance/reports": { mobile: ["(operator)/reports/index"] },

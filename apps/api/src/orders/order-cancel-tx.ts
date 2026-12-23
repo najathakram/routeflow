@@ -67,7 +67,7 @@ export interface CancelOrderTxOptions {
    * Only the void sale passes it (pinned in order-cancel-tx.caller.pin.spec.ts). Absent: unchanged.
    */
   cameBackLines?: ReadonlyMap<string, number>;
-  /** IF-1S.5: lines the customer KEPT whose delivery rows say more than the column, id -> the records' figure; the column is raised to it. */
+  /** IF-1S.5: lines the customer KEPT, id -> the records' figure (W-2598: or the billed quantity when there is none); the column is set to it. */
   keptLines?: ReadonlyMap<string, number>;
 }
 
@@ -89,6 +89,26 @@ export async function assertCameBackRestated(
       code: API_ERROR_CODES.LINE_ALREADY_DELIVERED,
       message: "A driver recorded this delivery, so it cannot be undone from the invoice.",
       orderItemIds: stuck,
+    });
+}
+
+/**
+ * W-2711 (void sale only): a charge (no product) has no goods to keep, so a voided sale leaves it undelivered and a
+ * reopened order can be cancelled. Office rows are restated to 0; the column then reads what the rows still say (a
+ * driver's record stands, as it does on goods).
+ */
+async function clearChargeDelivered(tx: any, orderId: string): Promise<void> {
+  const charges: Array<{ id: string }> = await tx.orderItem.findMany({
+    where: { orderId, productId: null, status: { not: "CANCELLED" } },
+    select: { id: true },
+  });
+  if (charges.length === 0) return;
+  for (const c of charges) await restateOfficeRows(tx, orderId, c.id, 0);
+  const { byLineId } = await deliveredBasisByLine(tx, orderId);
+  for (const c of charges)
+    await tx.orderItem.update({
+      where: { id: c.id },
+      data: { deliveredQty: byLineId.get(c.id) ?? 0 },
     });
 }
 
@@ -160,6 +180,9 @@ export async function cancelOrderInTx(
   // #2472 (2): decided from the status UNDER the lock, never the unlocked pre-read.
   const lockedStatus = await lockedOrderStatus(tx, id);
   throwIfInTransitUnderLock(carrier, lockedStatus); // #3219 S5
+  // Void sale only: each shipped line's figure becomes the column first, so the check below reads an old line's count (W-2598).
+  for (const [lineId, delivered] of [...(keptLines ?? []), ...(cameBackLines ?? [])])
+    await tx.orderItem.update({ where: { id: lineId }, data: { deliveredQty: delivered } });
   // SA-814h: delivered units / legacy missing quantities, re-read under the lock (the pre-checks are advisory).
   if (!skipDeliveryStateCheck)
     await assertCancelDeliveryStateUnderLock(
@@ -167,14 +190,13 @@ export async function cancelOrderInTx(
       { id, status: lockedStatus },
       keepDeliveredUnits ? { refuseDeliveredUnits: false } : {},
     );
-  // IF-1S.5 (void sale only, pinned): the returns and the kept-column raise, written in this tx under this lock.
+  // IF-1S.5 (void sale only, pinned): the returns, written in this tx under this lock.
   for (const lineId of cameBackLines?.keys() ?? []) {
     await restateOfficeRows(tx, id, lineId, 0);
     await tx.orderItem.update({ where: { id: lineId }, data: { deliveredQty: 0 } });
   }
-  for (const [lineId, delivered] of keptLines ?? [])
-    await tx.orderItem.update({ where: { id: lineId }, data: { deliveredQty: delivered } });
   if (cameBackLines && cameBackLines.size > 0) await assertCameBackRestated(tx, id, cameBackLines);
+  if (cameBackLines) await clearChargeDelivered(tx, id); // W-2711: after the check above, which needs the old count
   const cancelReturnsStock = lockedStatus !== OrderStatus.DRAFT;
   const lockedOrder = { ...order, status: lockedStatus };
   // SA-404f F2: compare-and-set on the cancellable set the pre-check used (`fromStatuses`) — a retry after

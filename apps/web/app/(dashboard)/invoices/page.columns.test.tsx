@@ -1,0 +1,173 @@
+import * as React from "react";
+import userEvent from "@testing-library/user-event";
+import { screen, within, waitFor, renderWithProviders } from "@/test-utils/render";
+import { INVOICE_COLUMNS } from "./invoice-columns";
+import InvoicesPage from "./page";
+
+/** W-2863: the business's choice of columns on the invoices list. A buyer (CUSTOMER) is never asked. */
+
+jest.mock("next/navigation", () => ({
+  useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
+  usePathname: () => "/invoices",
+  useSearchParams: () => new URLSearchParams(""),
+}));
+let mockRole = "TENANT_ADMIN";
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useAuth: () => ({ user: { role: mockRole } }),
+}));
+const mockGet = jest.fn();
+const mockPatch = jest.fn();
+jest.mock("@/lib/api-client", () => ({
+  apiClient: {
+    get: (...a: unknown[]) => mockGet(...a),
+    patch: (...a: unknown[]) => mockPatch(...a),
+    post: jest.fn(),
+  },
+}));
+const mockEmpty = { rows: false, late: false };
+jest.mock("@/lib/api/invoices", () => ({
+  ...jest.requireActual("@/lib/api/invoices"),
+  useInvoices: () => {
+    const rows = mockEmpty.rows
+      ? []
+      : [
+          {
+            id: "inv-1",
+            invoiceNumber: "INV1001",
+            status: "SENT",
+            total: 100,
+            balanceDue: 40,
+            toCollect: "TO_COLLECT",
+            isOverdue: mockEmpty.late,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            issueDate: "2026-01-05T00:00:00.000Z",
+            dueDate: "2099-02-05T00:00:00.000Z",
+            customer: { businessName: "Acme Foods" },
+          },
+        ];
+    return {
+      data: { data: rows, meta: { total: rows.length, page: 1, limit: 20, totalPages: 1 } },
+      isLoading: false,
+      isError: false,
+    };
+  },
+  useInvoiceKpiSummary: () => ({ data: undefined }),
+  useDeleteInvoice: () => ({ mutate: jest.fn(), mutateAsync: jest.fn(), isPending: false }),
+}));
+jest.mock("@/lib/api/bookkeeping", () => ({
+  ...jest.requireActual("@/lib/api/bookkeeping"),
+  useBookkeepingSummary: () => ({ data: undefined }),
+}));
+
+// The pager reads /settings on its own (before W-2863); left out so only the column read is counted.
+jest.mock("@/components/list-kit/useListPageSize", () => ({
+  useListPageSize: () => ({ limit: 20, setLimit: jest.fn(), limits: [20], ready: true }),
+}));
+
+let stored: string[] = [];
+beforeEach(() => {
+  mockRole = "TENANT_ADMIN";
+  mockEmpty.rows = false;
+  mockEmpty.late = false;
+  stored = [];
+  mockGet.mockReset();
+  mockPatch.mockReset();
+  mockGet.mockImplementation((url: string) =>
+    Promise.resolve({ data: url === "/settings" ? { listColumns: { invoices: stored } } : {} }),
+  );
+  mockPatch.mockImplementation((_url: string, body: { hidden: string[] }) => {
+    stored = body.hidden;
+    return Promise.resolve({ data: body });
+  });
+});
+
+const table = () => screen.getByRole("table");
+const headers = () =>
+  within(table())
+    .getAllByRole("columnheader")
+    .map((th) => th.textContent?.trim() ?? "")
+    .filter(Boolean);
+const card = (c: HTMLElement) => c.querySelector("ul.md\\:hidden li") as HTMLElement;
+const row = () => within(table()).getAllByRole("row")[1]!;
+const ready = () => screen.findByRole("button", { name: "Columns" });
+const HEADED = INVOICE_COLUMNS.filter((c) => c.id !== "source" && c.id !== "toCollect");
+
+describe("invoices list: the business's columns", () => {
+  it("every table header has its entry in the column list", async () => {
+    renderWithProviders(<InvoicesPage />);
+    await ready();
+    expect(headers()).toEqual(HEADED.map((c) => c.label));
+  });
+
+  it("hides the stored columns from the table and the card, never Invoice # or Customer", async () => {
+    stored = INVOICE_COLUMNS.map((c) => c.id);
+    const { container } = renderWithProviders(<InvoicesPage />);
+    await ready();
+    expect(headers()).toEqual(["Invoice #", "Customer"]);
+    for (const where of [row(), card(container)]) {
+      expect(where).toHaveTextContent("INV1001");
+      expect(where).toHaveTextContent("Acme Foods");
+      expect(where).not.toHaveTextContent(/\$|2026|2099|Sent|To collect|Manual|Balance|Due/);
+    }
+  });
+
+  it("a late invoice still says so with Status and Due Date hidden", async () => {
+    mockEmpty.late = true;
+    stored = ["status", "dueDate"];
+    const { container } = renderWithProviders(<InvoicesPage />);
+    await ready();
+    expect(row()).toHaveTextContent("Overdue");
+    expect(card(container)).toHaveTextContent("Overdue");
+  });
+
+  it("To collect has its own choice: it stays in its cell when Status is hidden", async () => {
+    stored = ["status"];
+    renderWithProviders(<InvoicesPage />);
+    await ready();
+    expect(headers()).toContain("To collect");
+    expect(headers()).not.toContain("Status");
+    expect(row()).toHaveTextContent("To collect");
+    expect(row()).not.toHaveTextContent("Sent");
+  });
+
+  it("the empty row spans the columns that show", async () => {
+    mockEmpty.rows = true;
+    stored = ["date", "total"];
+    renderWithProviders(<InvoicesPage />);
+    await ready();
+    const cell = within(table()).getByText("No invoices yet").closest("td")!;
+    expect(cell).toHaveAttribute(
+      "colspan",
+      String(within(table()).getAllByRole("columnheader", { hidden: true }).length),
+    );
+  });
+
+  it("an admin's ticks are saved for the invoices list", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<InvoicesPage />);
+    await user.click(await ready());
+    // Visible, with this list's own always-shown columns (the other copy is the screen reader's).
+    const seen = screen.getAllByText(
+      "Choose what this list shows. Saved for everyone in your business. Invoice # and Customer always show.",
+    );
+    expect(seen.filter((el) => !el.closest(".sr-only"))).toHaveLength(1);
+    await user.click(screen.getByRole("checkbox", { name: "Balance Due" }));
+    await waitFor(() =>
+      expect(mockPatch).toHaveBeenLastCalledWith("/settings/list-columns", {
+        list: "invoices",
+        hidden: ["balance"],
+      }),
+    );
+  });
+
+  it("a buyer sees everything at once, with no /settings call and no button", () => {
+    mockRole = "CUSTOMER";
+    stored = INVOICE_COLUMNS.map((c) => c.id);
+    renderWithProviders(<InvoicesPage />);
+    expect(headers()).toEqual(HEADED.map((c) => c.label));
+    expect(row()).toHaveTextContent("$40.00");
+    expect(screen.queryByRole("button", { name: "Columns" })).toBeNull();
+    expect(mockGet).not.toHaveBeenCalledWith("/settings");
+  });
+});

@@ -53,7 +53,7 @@
 - `apps/api/src/common/line-pack-factors.ts`: `type PackFactor`, `interface PackLine`, `needsPackResolution(li)`, `resolvePackFactors(args)`
 - `apps/api/src/common/local-db-bypass-urls.ts`: `NON_LOCAL_DB_URLS`
 - `apps/api/src/common/lock-conflict.filter.ts`: `LOCK_UNAVAILABLE_BODY`, `LOCK_RETRY_AFTER_SECONDS`, `LockConflictFilter`
-- `apps/api/src/common/money-invariants.util.ts`: `assertMoneyInvariantsOrThrow(input)`, `interface LineSubtotalLike`, `assertNoNegativeLineSubtotal(items)`, `assertInvoiceTotalsSane(after, before?)`, `storedInvoiceTotals(row)`, `sumInvoiceTotalsStrict(lines, opts)`, `finiteStoredMoney(value, label)`, `finiteStoredLevy(row, label)`, `assertFiniteInvoiceInput(input)`
+- `apps/api/src/common/money-invariants.util.ts`: `assertMoneyInvariantsOrThrow(input)`, `assertStoredTotalsReconcileOrThrow(input)`, `interface LineSubtotalLike`, `assertNoNegativeLineSubtotal(items)`, `assertInvoiceTotalsSane(after, before?)`, `storedInvoiceTotals(row)`, `sumInvoiceTotalsStrict(lines, opts)`, `finiteStoredMoney(value, label)`, `finiteStoredLevy(row, label)`, `assertFiniteInvoiceInput(input)`
 - `apps/api/src/common/msrp.ts`: `interface MsrpInputs`, `resolveMsrp(i)`, `wholesalePerPiece(pricePerUnit, unitsPerBox?)`, `isMsrpBelowWholesale(msrp, pricePerUnit, unitsPerBox?)`, `loadMsrpMap(db, customerId, productIds)`
 - `apps/api/src/common/multer-exception.filter.ts`: `MulterExceptionFilter`
 - `apps/api/src/common/next-version.ts`: `pinnedToMajorLine(version, major)`, `meetsMinimumOnMajorLine(version, major, minMinor, minPatch)`
@@ -76,6 +76,7 @@
 - `apps/api/src/common/require-tenant-context.ts`: `requireTenantContext(prisma)`
 - `apps/api/src/common/restriction-override-columns.ts`: `OVERRIDE_STAMP_COLUMNS`, `type OverrideStampColumn`, `interface OverrideStamp`, `OVERRIDE_STAMP_SELECT`, `CLEARED_OVERRIDE_STAMP`, `hasOverrideStamp(line)`, `carryOverrideStamp(src)`, `withoutOverrideStamp(row)`
 - `apps/api/src/common/restriction-override-names.ts`: `stampOverrideNames(db, lines, viewer?)`
+- `apps/api/src/common/returned-cost.ts`: `returnedCost(db, {…})`
 - `apps/api/src/common/safe-text-cell.ts`: `TEXT_CELL_FORMULA_LEAD_CODE`, `isFormulaLedText(value)`, `TEXT_CELL_FIELD_LABELS`, `formulaLeadMessage(field)`, `firstFormulaLedField(next, stored?)`, `assertSafeTextCell(next, stored?)`
 - `apps/api/src/common/secret-at-rest.ts`: `ENCRYPTED_FORMAT`, `interface SecretCipher`, `encryptIfSecret(secrets, cipher, key, value)`, `decryptIfSecret(secrets, cipher, key, value, onFailure?)`, `secretPreview(secret)`
 - `apps/api/src/common/seller-display-name.ts`: `sellerDisplayName(config, tenant, fallback)`
@@ -98,7 +99,7 @@
 - `apps/api/src/common/tier-label.ts`: `tierLabel(labels, n)`
 - `apps/api/src/common/tobacco-category.ts`: `TOBACCO_CATEGORY_NAME`, `isTobaccoCategoryName(name)`
 - `apps/api/src/common/transforms/safe-text-cell.transform.ts`: `SafeTextCell()`
-- `apps/api/src/common/transforms/strip-html.transform.ts`: `StripHtml()`
+- `apps/api/src/common/transforms/strip-html.transform.ts`: `StripHtml()`, `stripHtml(value)`
 - `apps/api/src/common/transforms/trim.transform.ts`: `Trim()`
 - `apps/api/src/common/trip-grouping.ts`: `interface TripGroupableOrder`, `interface TripStopGroup`, `interface TripSkippedOrder`, `interface TripGroupingResult`, `groupOrdersForTrip(orders)`
 - `apps/api/src/common/tx-retry.ts`: `TX_CONFLICT_MAX_ATTEMPTS`, `TX_CONFLICT_BACKOFF_MS`, `LONG_BUDGET_MS`, `txConflictState(err)`, `stockTxRetryState(err)`, `retryOnTxConflict(label, run, retryable)`, `retryCreditTx(label, run)`, `retryRouteTx(label, run)`, `retryStockTx(label, run, opts?)`

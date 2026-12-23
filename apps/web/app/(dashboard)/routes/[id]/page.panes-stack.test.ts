@@ -62,8 +62,7 @@ describe("run detail top bar wraps below md (A54)", () => {
     );
   });
 
-  it("the title block takes its own line below md, and the divider and actions wrap", () => {
-    expect(run).toMatch(/className="hidden h-4 w-px bg-surface-border md:block"/);
+  it("the title block takes its own line below md, and the actions wrap", () => {
     expect(run).toMatch(/className="flex w-full flex-wrap items-center gap-3 md:w-auto md:flex-1"/);
     expect(run).toMatch(/className="flex shrink-0 flex-wrap items-center gap-2"/);
   });

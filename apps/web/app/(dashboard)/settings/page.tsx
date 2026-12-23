@@ -42,7 +42,6 @@ import {
   Truck,
   ShieldCheck,
   Landmark,
-  ArrowLeft,
   ChevronDown,
   Plug,
 } from "lucide-react";
@@ -99,13 +98,14 @@ import { MailboxCard } from "./_components/MailboxCard";
 import { StripeConnectCard } from "./_components/StripeConnectCard";
 import { SidebarEditor } from "./_components/SidebarEditor";
 import { InvoiceLayoutCard } from "./_components/InvoiceLayoutCard";
+import { ProductTotalsCard } from "./_components/ProductTotalsCard";
 import { InvoiceNumberingCard } from "./_components/InvoiceNumberingCard";
 import { PaymentTermsSelect } from "@/components/PaymentTermsSelect";
 import { ListDefaultPageSizeCard } from "./_components/ListDefaultPageSizeCard";
 import GoHighLevelSettingsTab from "./_components/GoHighLevelSettingsTab";
 import { FulfillmentSettingsTab } from "./_components/FulfillmentSettingsTab";
 import { useFulfilmentSettings } from "@/lib/api/fulfilment-settings";
-import NextLink from "next/link";
+import { usePageParent } from "@/lib/page-parent";
 import { useSearchParams, useRouter } from "next/navigation";
 import { describeSaveError } from "@/lib/reason-copy";
 import { TAX_PERCENT_PRECISION_MESSAGE, taxPercentPrecisionError } from "@routeflow/pricing";
@@ -1734,8 +1734,8 @@ function EmailSettingsTab() {
                     <button
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
-                      className="absolute inset-y-0 right-0 flex items-center pr-3 text-navy/70 hover:text-navy"
-                      tabIndex={-1}
+                      className="absolute inset-y-0 right-0 flex items-center pr-3 text-navy/70 hover:text-navy focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
                     >
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
@@ -2701,12 +2701,13 @@ function InvoicingTab() {
   const [invoiceTerms, setInvoiceTerms] = React.useState("");
   const [savingDefaults, setSavingDefaults] = React.useState(false);
 
+  // On the two texts, not the whole answer: another card's save must not wipe what is being typed.
+  const savedNotes = savedSettings?.invoiceNotes;
+  const savedTerms = savedSettings?.invoiceTerms;
   React.useEffect(() => {
-    if (savedSettings) {
-      setInvoiceNotes(savedSettings.invoiceNotes ?? "");
-      setInvoiceTerms(savedSettings.invoiceTerms ?? "");
-    }
-  }, [savedSettings]);
+    setInvoiceNotes(savedNotes ?? "");
+    setInvoiceTerms(savedTerms ?? "");
+  }, [savedNotes, savedTerms]);
 
   // The ONE payment-terms select (B1188, UX guide B9): the draft shows the pick at once; it is dropped once the save settles, when
   // the refetched server value takes over (or the pick reverts on failure).
@@ -2915,6 +2916,7 @@ function InvoicingTab() {
         onToggle={updateSettings.mutate}
         disabled={isLoading || updateSettings.isPending}
       />
+      <ProductTotalsCard />
       <InvoiceNumberingCard />
       <InvoicingPolicyCards isAdmin={canSetStartMode} />
       <Card title="Invoice defaults">
@@ -3074,6 +3076,8 @@ function SettingsPageInner() {
   };
 
   const section = activeTab ? SECTIONS[activeTab] : undefined;
+  const isStaff = user?.role !== "CUSTOMER" && user?.role !== "DRIVER";
+  usePageParent(section && isStaff ? { href: "/settings" } : null);
 
   // REG-B1013: a CUSTOMER or DRIVER manages only their own account — never the business hub, a
   // `?tab=` deep link into it (user management + Add User, invoicing, email ...), the Stripe card
@@ -3112,12 +3116,6 @@ function SettingsPageInner() {
         </>
       ) : (
         <>
-          <NextLink
-            href="/settings"
-            className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-navy/60 transition-colors hover:text-brand-600"
-          >
-            <ArrowLeft className="h-4 w-4" /> All settings
-          </NextLink>
           <h2 className="mb-5 text-2xl font-bold text-navy">{section.title}</h2>
           <div className={section.width ?? ""}>{section.node}</div>
         </>

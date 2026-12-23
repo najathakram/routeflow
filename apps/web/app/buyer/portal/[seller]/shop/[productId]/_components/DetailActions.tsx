@@ -97,7 +97,7 @@ export function DetailActions({
         <div className="flex items-baseline gap-2">
           <p className="text-3xl font-bold text-navy">{fmt(priced.unitPrice)}</p>
           {priced.originalPrice != null && (
-            <p className="text-base text-navy/40 line-through">{fmt(priced.originalPrice)}</p>
+            <p className="text-base strike">{fmt(priced.originalPrice)}</p>
           )}
         </div>
         <p className="mt-1 text-sm text-navy/70">

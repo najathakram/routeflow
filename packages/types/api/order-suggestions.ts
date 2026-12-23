@@ -60,6 +60,14 @@ export interface RecentOrderSummary {
   lines: RecentOrderLine[];
 }
 
+/** The one order "Sell again" names, with what its lines cannot carry. */
+export interface SellAgainOrder extends RecentOrderSummary {
+  /** Charges typed by hand (no product): not copied. */
+  charges: number;
+  /** Mix / bundle lines: not copied. */
+  mixes: number;
+}
+
 export interface OrderSuggestionsResponse {
   customerId: string;
   /** Top 8 active products by order-line count over the last 90 days, most bought first. */
@@ -68,4 +76,6 @@ export interface OrderSuggestionsResponse {
   recentOrders: RecentOrderSummary[];
   /** Every product referenced above, keyed by id (inactive ones included, flagged `isActive`). */
   products: Record<string, OrderSuggestionProduct>;
+  /** Only when the request names an `orderId`; its banned products have no `products` entry. */
+  order?: SellAgainOrder;
 }

@@ -3,10 +3,8 @@ import { renderWithProviders, screen } from "@/test-utils/render";
 import EditInvoicePage from "./page";
 
 /**
- * #2791 (ruled): a pending-mirror DRAFT (order-linked, order not yet delivered) is refused by the API by
- * design — the order is the source of truth until delivery. The detail page hides Edit for it; the edit
- * route must apply the SAME predicate and send the user to the order edit page with a one-line reason,
- * never render an editable form whose save can only fail.
+ * #2791, revised by W-2593: the edit route opens the draft of an undelivered order instead of sending the person to
+ * the order; `page.mirror.test.tsx` pins what may change there. This file pins that no draft is redirected.
  */
 
 const replace = jest.fn();
@@ -72,43 +70,32 @@ beforeEach(() => {
 });
 
 describe("invoice edit page — pending-mirror draft (#2791)", () => {
-  it("redirects to the order edit page and explains why; no form, no save", () => {
+  it("opens the form; no redirect, no toast (W-2593)", () => {
     mockInvoice = base;
     renderWithProviders(<EditInvoicePage />);
 
-    expect(replace).toHaveBeenCalledWith("/orders/ord-9");
-    expect(screen.getByText(/mirrors order #1042/i)).toBeInTheDocument();
-    expect(screen.getByText(/edit the order instead/i)).toBeInTheDocument();
-    expect(toastMock).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "This invoice mirrors order 1042", duration: 8000 }),
-    );
-    expect(replace.mock.invocationCallOrder[0]).toBeGreaterThan(
-      toastMock.mock.invocationCallOrder[0],
-    );
+    expect(replace).not.toHaveBeenCalled();
+    expect(toastMock).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: /save changes/i })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /open order #1042/i })).toHaveAttribute(
       "href",
       "/orders/ord-9",
     );
-    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
     expect(updateMutate).not.toHaveBeenCalled();
   });
 
-  it("R3c: the toast says handed over for a PICKUP order, delivered for a ROUTE order", () => {
+  it("R3c: a PICKUP order is handed over, a ROUTE order delivered", () => {
     mockInvoice = { ...base, order: { ...base.order, fulfillPath: "PICKUP" } };
     const { unmount } = renderWithProviders(<EditInvoicePage />);
-    expect(toastMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        description: "It can't be edited until the order is handed over — edit the order instead.",
-      }),
-    );
+    expect(
+      screen.getByText(/issue date can't be changed until the order is handed over/i),
+    ).toBeInTheDocument();
     unmount();
     mockInvoice = { ...base, order: { ...base.order, fulfillPath: "ROUTE" } };
     renderWithProviders(<EditInvoicePage />);
-    expect(toastMock).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        description: "It can't be edited until the order is delivered — edit the order instead.",
-      }),
-    );
+    expect(
+      screen.getByText(/issue date can't be changed until the order is delivered/i),
+    ).toBeInTheDocument();
   });
 
   it.each(["DELIVERED", "PARTIALLY_DELIVERED"])(

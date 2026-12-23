@@ -302,6 +302,16 @@ describe("genericToastCopy: codes users rely on", () => {
     expect(genericToastCopy(e)).not.toMatch(/[–—]/);
   });
 
+  // W-2574: a line save that could not read the invoice switch is refused before any write.
+  it("INVOICE_SWITCH_UNREADABLE (503) says nothing was saved and to retry, never the server message", () => {
+    const e = err(503, { code: API_ERROR_CODES.INVOICE_SWITCH_UNREADABLE });
+    expect(genericToastCopy(e)).toBe(
+      "Your settings couldn't be loaded. Nothing was saved. Try again in a moment.",
+    );
+    expect(codedToastCopy(e)).toBe(genericToastCopy(e));
+    expect(genericToastCopy(e)).not.toContain(RAW);
+  });
+
   it("ORDER_LINE_CHANGED is mapped through the shared constant", () => {
     expect(genericToastCopy(err(409, { code: API_ERROR_CODES.ORDER_LINE_CHANGED }))).toMatch(
       /changed while it was being billed/,
@@ -421,7 +431,7 @@ describe("genericToastCopy: codes users rely on", () => {
       genericToastCopy(
         err(400, {
           message:
-            "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit note instead.",
+            "Cannot duplicate an order-linked invoice. Create a new invoice or issue a credit memo instead.",
         }),
       ),
     ).toMatch(/came from an order/);
@@ -636,13 +646,17 @@ describe("genericToastCopy: codes users rely on", () => {
       ["UNIT_NOT_OFFERED", /unit isn't offered for this product.*another unit.*admin/],
       ["EMAIL_NOT_CONFIGURED", /Email isn't set up.*Settings → Email/],
       ["EMAIL_SEND_FAILED", /email couldn't be sent.*Settings → Email/],
+      [
+        "EMAIL_SEND_THROTTLED",
+        /^Too many email tries for this one just now\. Wait 15 minutes, then send it again\.$/,
+      ],
       ["INVALID_LINE_SPLIT", /line split isn't valid.*quantities/],
       ["SOURCE_LINE_AMBIGUOUS", /more than one line.*order lines directly/],
       ["SOURCE_LINE_INVALID", /pack size or price isn't valid/],
       ["LINE_PACK_UNDERIVABLE", /no pack size.*next delivery.*Set its pack size/],
       [
         "STORED_LINE_PACK_UNREADABLE",
-        /pack size can't be read from the sale.*total wasn't changed.*return or a credit note/,
+        /pack size can't be read from the sale.*total wasn't changed.*return or a credit memo/,
       ],
       ["RECIPE_PACK_MISMATCH", /recipe's pack size differs.*match/],
       ["COMPOSITION_CORRUPT", /mixed-pack composition is inconsistent.*pack split/],
@@ -654,7 +668,7 @@ describe("genericToastCopy: codes users rely on", () => {
       ["INVOICE_CHANGED_CONCURRENTLY", /invoice changed.*Refresh and try again/],
       [
         "INVOICE_TAX_STATE_STALE",
-        /stored tax can't be recalculated safely.*Issue a credit note/, // the no-path default
+        /stored tax can't be recalculated safely.*Issue a credit memo/, // the no-path default
       ],
       [
         "INVOICE_TOTAL_BELOW_PAID",
@@ -1009,7 +1023,7 @@ describe("SA-814g: 409 INVOICE_TAX_STATE_STALE copy follows the kind of invoice 
   it("an issued invoice points at a credit note", () => {
     const copy = genericToastCopy(stale({ path: "ISSUED" }));
     expect(copy).toBe(INVOICE_TAX_STATE_STALE_COPY.ISSUED);
-    expect(copy).toMatch(/Issue a credit note or contact support/);
+    expect(copy).toMatch(/Issue a credit memo or contact support/);
   });
 
   it("a body with no (or an unknown) path gets the issued sentence, which claims nothing about drafts", () => {
@@ -1321,5 +1335,50 @@ describe("genericToastCopy: W-2427 a busy purchase order says so plainly", () =>
       PO_BUSY,
     );
     expect(genericToastCopy(err(503, { message: PO_BUSY }))).not.toBe(PO_BUSY);
+  });
+});
+
+describe("genericToastCopy: W-2474 the estimate re-price refusal names the real next step", () => {
+  const LEAD = "This estimate was priced before estimates carried tax. ";
+  const DRAFT = LEAD + "Open Edit and save it to re-price.";
+  const SENT =
+    LEAD + "Turn it back to a draft, then save it. This makes a new revision at today's prices.";
+
+  it.each([
+    ["a draft", DRAFT],
+    ["a sent estimate", SENT],
+  ])("%s shows the server's sentence for its state", (_name, message) => {
+    expect(codedToastCopy(err(400, { code: "ESTIMATE_NEEDS_REPRICE", message }))).toBe(message);
+  });
+
+  it("an unknown message under the code falls back to copy that covers both states", () => {
+    const copy = codedToastCopy(
+      err(400, { code: "ESTIMATE_NEEDS_REPRICE", message: "something else" }),
+    );
+    expect(copy).toBe(
+      LEAD + "Open Edit and save it to re-price; a sent estimate goes back to a draft first.",
+    );
+  });
+});
+
+describe("genericToastCopy: W-2474 estimate send in progress", () => {
+  it("ESTIMATE_SEND_IN_PROGRESS maps to the API's fixed sentence, not the neutral 409", () => {
+    expect(codedToastCopy(err(409, { code: "ESTIMATE_SEND_IN_PROGRESS" }))).toBe(
+      "This estimate is already being sent. Wait a moment, then check its status.",
+    );
+  });
+});
+
+describe("genericToastCopy: W-2474 the other estimate email refusals", () => {
+  it("ESTIMATE_NOT_EMAILABLE says what the estimate cannot do and what to do", () => {
+    expect(codedToastCopy(err(400, { code: "ESTIMATE_NOT_EMAILABLE" }))).toBe(
+      "Only draft or sent estimates can be emailed, and this one is in another state. Refresh the page to see its status.",
+    );
+  });
+
+  it("ESTIMATE_EMAIL_DATE_INVALID says nothing was emailed and what to do", () => {
+    expect(codedToastCopy(err(400, { code: "ESTIMATE_EMAIL_DATE_INVALID" }))).toBe(
+      "This estimate's last-saved time was missing, so nothing was emailed. Reload the page, then try again.",
+    );
   });
 });

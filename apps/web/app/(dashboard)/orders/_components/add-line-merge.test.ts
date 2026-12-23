@@ -90,3 +90,14 @@ describe("mergedLineMessage", () => {
     ).toBe("Sample Cola — now 1 box + 3 pcs");
   });
 });
+
+describe("mergeQtyIntoLine on a drifted case-packed line (W-2502 guard)", () => {
+  it("re-derives qty from the split: {13, 1 box} + 1 case = {24, 2 boxes}", () => {
+    expect(mergeQtyIntoLine({ qty: 13, boxes: 1, pieces: 0, unitsPerBox: 12 }, 1)).toEqual({
+      qty: 24,
+      boxes: 2,
+      pieces: 0,
+      unitsPerBox: 12,
+    });
+  });
+});

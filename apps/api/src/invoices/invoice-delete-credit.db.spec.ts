@@ -75,7 +75,7 @@ function freshTenantSlug(label: string): string {
   );
 }
 
-describeDb("B214 invoice delete vs sourced credit notes — real Postgres", () => {
+describeDb("B214 invoice delete vs sourced credit memos — real Postgres", () => {
   let prisma: PrismaService;
   let tenantCtx: TenantContextService;
   let invoicesService: InvoicesService;
