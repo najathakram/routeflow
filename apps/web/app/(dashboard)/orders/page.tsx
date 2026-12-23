@@ -149,8 +149,6 @@ function OrderDateCell({ order }: { order: Order }) {
   );
 }
 
-// ─── Pager (shared by the desktop table-card footer and the mobile-only card) ─────
-
 /**
  * A row's two marks, each with its own tick (W-2863). They stand with the status, and beside the Order # when the
  * business hides Status.
@@ -176,6 +174,8 @@ function OrderChips({ order, show }: { order: Order; show: (id: string) => boole
     </>
   );
 }
+
+// ─── Pager (shared by the desktop table-card footer and the mobile-only card) ─────
 
 interface PagerMeta {
   total: number;
