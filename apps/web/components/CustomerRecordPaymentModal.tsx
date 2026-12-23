@@ -94,7 +94,7 @@ export function CustomerRecordPaymentModal({
   invoiceIds,
   start,
 }: CustomerRecordPaymentModalProps) {
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
   const router = useRouter();
   const focusReturn = useFocusReturn(returnFocus, { focusFirst: true });
   const { user } = useAuth();
@@ -136,8 +136,11 @@ export function CustomerRecordPaymentModal({
   const [notes, setNotes] = React.useState(start?.notes ?? "");
   const [file, setFile] = React.useState<File | null>(start?.file ?? null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
-  // W-2931: the form keeps the focus inside, so the duplicate refusal's "Record anyway" is offered in it too
-  const [anyway, setAnyway] = React.useState<"DRAFT" | "PAID" | null>(null);
+  // W-2931: the form keeps the focus inside, so the duplicate refusal's "Record anyway" is offered in it too,
+  // for the method and reference (a check's number) that were refused
+  const [anyway, setAnyway] = React.useState<{ status: "DRAFT" | "PAID"; of: string } | null>(null);
+  const refOf = JSON.stringify([method, method === "CHECK" ? check.checkNumber : reference]);
+  const duplicateToast = React.useRef("");
 
   // W-1503 A5: the plan is the server's. Typed amounts are pins; the rest spreads oldest first unless switched off.
   const deniedGroups = useDeniedGroups();
@@ -187,6 +190,8 @@ export function CustomerRecordPaymentModal({
     const shown = shownPlan(form);
     if (blocked || !shown) return;
     setAnyway(null);
+    // W-2931: a new save takes the old message away, so its button cannot record the same money again
+    if (duplicateToast.current) dismiss(duplicateToast.current);
     // X1: bind TMethod to web's enterable subset at the use site.
     const dto: StandalonePaymentDto<SelectablePaymentMethod> = {
       customerId,
@@ -254,8 +259,9 @@ export function CustomerRecordPaymentModal({
       // M1-09: balances or open invoices moved since the preview; a hand split refused (W-1503 A3).
       if (handlePlanSaveError(form, err, toast)) return;
       // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
-      if (toastDuplicatePaymentRef(err, toast, user?.role, () => void handleSave(status, true))) {
-        if (canRecordAnyway(user?.role)) setAnyway(status);
+      const say = (t: Parameters<typeof toast>[0]) => (duplicateToast.current = toast(t));
+      if (toastDuplicatePaymentRef(err, say, user?.role, () => void handleSave(status, true))) {
+        if (canRecordAnyway(user?.role)) setAnyway({ status, of: refOf });
         return;
       }
       toast({
@@ -282,8 +288,14 @@ export function CustomerRecordPaymentModal({
       footer={
         <div className="flex w-full flex-col gap-2">
           <PaymentStatusCheck status={statusCheck} />
-          {anyway && (
-            <Button variant="secondary" onClick={() => void handleSave(anyway, true)}>
+          {anyway?.of === refOf && (
+            <Button
+              variant="secondary"
+              onClick={() => void handleSave(anyway.status, true)}
+              loading={record.isPending}
+              // off whenever that save is off, so a press is never silent
+              disabled={blocked || (anyway.status === "DRAFT" && excess > 0.001)}
+            >
               {RECORD_ANYWAY_LABEL}
             </Button>
           )}
