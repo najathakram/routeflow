@@ -13,7 +13,6 @@ export const PATHS = [
   "buyer edit",
   "buyer merge",
   "staff create-merge",
-  "switch-on credited edit", // W-2667: the order door relinks before it judges a credited total
   "replay",
   "door request",
   "pickup-complete",

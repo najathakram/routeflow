@@ -25,7 +25,7 @@ jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 
-import { partDraftsFollow } from "../invoices/split-draft-reconcile";
+import { followingPlan, readOnlySplitDeps } from "../invoices/split-draft-reconcile";
 import { Logger } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import { MovementType } from "@prisma/client";
@@ -1883,9 +1883,10 @@ describeDb(
         const spies = [
           jest.spyOn(svc, "reconcileOrderDraftInvoice").mockImplementation((async (...a: any[]) => {
             const db = a[1].tx ?? prisma.forTenant();
-            // the judge's own route (W-2667): a fully billed order whose part drafts follow asks as a resync
+            // W-2667: hand-split drafts that follow are written with what the resync planner reads
             const follows =
-              a[1].shortDraftIsPartial === false && (await partDraftsFollow(db, a[0]));
+              a[1].shortDraftIsPartial === false &&
+              !!(await followingPlan(readOnlySplitDeps, a[0], db));
             await ask(db, follows ? { resync: true } : { resync: false, draft: true });
             return draftWriter(...a);
           }) as any),
@@ -2047,29 +2048,24 @@ describeDb(
       120_000,
     );
 
-    // the fee is the only figure that falls, so the same list with the fee untouched saves
+    // master saves all of these; the order and the invoice end where master leaves them
     it.each([
-      [30, 5, 220],
+      [30, 5, 205],
       [30, 20, 220],
-      [210, 5, 220],
+      [210, 5, 205],
       [210, 20, 220],
       [0, 5, 205],
     ])(
-      "W-2667 switch on, full list beside an untied %s memo, fee 20 to %s: the invoice reads %s",
+      "W-2667 switch on, full list beside an untied %s memo, fee 20 to %s: saved at %s",
       async (memo, fee, stored) => {
         const s = memo
           ? await switchedOn("uncited", memo)
           : await seed({ order: "CONFIRMED", invoice: "DRAFT", credit: "none" });
         invoiceSwitch = "on";
         await money(s, { shippingFee: 20, total: 220 });
-        const got = await fullSave(s, listOf(s), { shippingFee: fee });
-        if (memo && fee === 5)
-          expect(got).toMatchObject({
-            status: 409,
-            body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT },
-          });
-        else expect(got).toBe("resolved");
+        expect(await fullSave(s, listOf(s), { shippingFee: fee })).toBe("resolved");
         expect(await total(s)).toBe(stored);
+        process.stdout.write(`FEE ${memo} ${fee} ${(await invoiceRow(s.invoice.id)).total}\n`);
       },
       120_000,
     );

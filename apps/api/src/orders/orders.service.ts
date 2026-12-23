@@ -140,6 +140,7 @@ import {
   IDEMPOTENCY_KEY_CONFLICT,
   otherOrderConflict,
   shouldSkipInPlaceResync,
+  shortDraftOf,
   findOrderIdByKeyCheckingReturn as findOrderIdByKey,
   insertMergeIdempotencyKey,
   loadReplayCandidateByKey,
@@ -4349,10 +4350,9 @@ export class OrdersService implements OnApplicationBootstrap {
     );
 
     // Post-commit: mirror the draft invoice in lockstep. Never a new money formula.
-    const lonePartial = shouldSkipInPlaceResync(order.lineItems); // B1659 R9: partly invoiced; a mirror made short is rebuilt
     await this.invoicesService.reconcileOrderDraftInvoice(order.id, {
       basis: "order",
-      shortDraftIsPartial: lonePartial || undefined, // W-2667: hand-split drafts stay; the door judges its credit floor
+      shortDraftIsPartial: shortDraftOf(order.lineItems), // B1659 R9, W-2667
     });
 
     // SA-1156 section 0: the door apply re-synced the DRAFT above, so run the same credit settle the office edit runs

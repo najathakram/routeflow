@@ -387,3 +387,7 @@ export const draftMismatchConflict = (orderId: string, storedIsDraft: boolean) =
       ? "This order was saved as a draft — open it to confirm"
       : "This order was already created — open it instead of saving it as a draft",
   });
+
+/** What the after-save sync is told: partly billed (B1659 R9), fully billed (W-2667: part drafts follow), or neither. */
+export const shortDraftOf = (lines: Parameters<typeof isFullyBilled>[0]) =>
+  shouldSkipInPlaceResync(lines) || (isFullyBilled(lines) ? false : undefined);

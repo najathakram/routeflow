@@ -53,7 +53,7 @@ export async function reconcileSplitOrderDrafts(
     const feeIds = await handFeeIds(db, split.order, ...split.pairs.map((p) => p.draft)); // a hand-added fee stays on its draft (the writer takes each draft's own)
     plan = { order: split.order, pairs: split.pairs.map((p) => ({ ...p, feeIds })) };
   } else if (basis === "order" && opts.shortDraftIsPartial === false) {
-    // no relink: a full-list save dropped the links, so it gets the notice; the judge asks this same partition
+    // no relink: a full-list save dropped the links, so it gets the notice
     plan = await followingPlan(deps, orderId, db);
   }
   if (!plan) return null;
@@ -170,12 +170,7 @@ async function handSplitPlan(
   return groups.length > 1 ? null : plan; // a category split keeps its own rule
 }
 
-/** W-2667: will the after-save rebuild reach this order's hand-split drafts? Reads only (the edit judge asks it). */
-export async function partDraftsFollow(db: any, orderId: string): Promise<boolean> {
-  return !!(await followingPlan(readOnlySplitDeps, orderId, db));
-}
-
-/** W-2667: the hand-split drafts' rebuild, the one answer the writer, the judge and the planner ask; NULL: none. */
+/** W-2667: the hand-split drafts' rebuild, NULL: they stay as they are. */
 export async function followingPlan(
   deps: Pick<SplitReconcileDeps, "groupOrderLinesForInvoicing">,
   orderId: string,

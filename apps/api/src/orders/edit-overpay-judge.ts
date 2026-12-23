@@ -19,10 +19,8 @@ import {
 import { assertEditReachesInvoices, isOutOfStepRefusal } from "../invoices/invoice-order-match";
 import type { UpdateFromOrderService } from "../invoices/update-from-order";
 import { notAllowed } from "../invoices/update-from-order-refusal";
-import { relinkExactPairs } from "../invoices/invoice-line-relink";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
-import { partDraftsFollow } from "../invoices/split-draft-reconcile";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
 import { isFullyBilled, shouldSkipInPlaceResync } from "./merge-idempotency";
 import { heldLinesOf } from "./order-edit-restrictions";
@@ -393,21 +391,12 @@ async function judgeTail(
         throw await refusalWithPlan(e, tx, edit);
       },
     );
-  const billedBefore = !edit.postDeliveryEdit && isFullyBilled(edit.heldItems);
-  if (billedBefore) edit.markFullyBilled?.();
+  // W-2667: only tells the after-save sync; the judge itself refuses nothing it did not refuse before
+  if (!edit.postDeliveryEdit && isFullyBilled(edit.heldItems)) edit.markFullyBilled?.();
   // B1593 (R4): the judge projects what the edit restates; a sale restates its invoice even when nothing was delivered
   const sale = edit.sale === true || (edit.invoiceLed === true && staffEdit && !edit.preEdit); // W-2628: so does an invoice-led office edit
   // W-1726 a1: a CORRECT edit restates in its own tx whatever its pre-edit lines read, so it is judged with resync scope
-  const resync =
-    (edit.postDeliveryEdit && !skip) ||
-    sale ||
-    edit.hasCorrectEntry === true ||
-    (!edit.preEdit && billedBefore && (await partDraftsFollow(tx, orderId))); // W-2667: the floors see the drafts' rebuild
-  // W-2667: a resync asks the floor for no plan, so relink here, before both judges, as the restate will.
-  if (resync && edit.invoiceLed && !edit.postDeliveryEdit) {
-    await withOrderBillingLock(tx, deps.tenantId, orderId);
-    await relinkExactPairs(tx, orderId);
-  }
+  const resync = (edit.postDeliveryEdit && !skip) || sale || edit.hasCorrectEntry === true;
   const projected = await assertEditCannotOverpay(deps, tx, orderId, {
     resync, // the in-place re-sync will restate the invoices
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the
@@ -435,16 +424,12 @@ async function judgeTail(
     plan:
       resync || (edit.postDeliveryEdit && !edit.invoiceLed)
         ? undefined
-        : async () => {
-            // W-2667: the restate relinks exact pairs first, so the plan must too. Only here: the floor has read its
-            // rows by now (they still match by product), and holds the billing lock.
-            if (edit.invoiceLed) await relinkExactPairs(tx, orderId);
-            return deps.invoices.projectEditedInvoiceTotals(tx, orderId, {
+        : () =>
+            deps.invoices.projectEditedInvoiceTotals(tx, orderId, {
               resync: !!edit.invoiceLed,
               partials: false,
               draft: !edit.invoiceLed,
-            });
-          },
+            }),
     postDelivery: edit.postDeliveryEdit,
     locked: resync || staffEdit, // the overpay judge already holds the billing lock
     // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)
@@ -574,7 +559,7 @@ export async function assertNoCutBelowCredit(
       changes[s.id] = {
         qty: roundQty(Math.max(0, Number(s.qty) - Math.max(0, was.qty - now.qty))),
         subtotal: roundMoney(Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal)),
-        productChanged: !!s.orderItemId && !!wasRows[0] && now.productId !== was.productId,
+        productChanged: !!s.orderItemId && now.productId !== was.productId,
         unitChanged: !!wasRows[0] && !!nowRows[0] && !sameAxis(wasRows[0], nowRows[0]),
       };
     }
