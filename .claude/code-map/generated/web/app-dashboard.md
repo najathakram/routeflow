@@ -198,7 +198,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/RevisedSendPrompt.tsx`: `RevisedSendPrompt({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderAction.tsx`: `UpdateFromOrderAction(props)`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderSheet.tsx`: `interface UpdateFromOrderSheetProps`, `UpdateFromOrderSheet(props)`
-- `apps/web/app/(dashboard)/invoices/[id]/_components/VoidReasonModals.tsx`: `VoidConfirmModal({…})`, `UnvoidConfirmModal({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/VoidReasonModals.tsx`: `voidedToast(invoiceNumber, saleStays)`, `VoidConfirmModal({…})`, `UnvoidConfirmModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/WhatsNextBanner.tsx`: `WhatsNextBanner({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/invoice-bar-fold.tsx`: `SHOW_OTHER_ACTIONS`, `HIDE_OTHER_ACTIONS`, `interface FoldContext`, `useAdjustFromMenu(panelOpen)`, `foldedBarItems(c)`, `OtherAction({…})`, `BarButton({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/payment-form.ts`: `interface PaymentFormState`, `BANK_DATE_LABEL`, `BANK_DATE_HELP`
@@ -235,6 +235,7 @@
 - `apps/web/app/(dashboard)/invoices/follow-up-log-contact.tsx`: `FollowUpLogContact({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-promise.tsx`: `PromiseLine({…})`, `FollowUpPromise({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-view.tsx`: `FOLLOW_UP_BATCH_KEY`, `FOLLOW_UP_BATCHES`, `FollowUpView({…})`
+- `apps/web/app/(dashboard)/invoices/invoice-columns.ts`: `INVOICE_COLUMNS`
 - `apps/web/app/(dashboard)/invoices/invoice-list-balance.ts`: `resolveInvoiceListBalance(inv)`, `isInvoiceOverdue(inv)`, `resolveInvoiceListBalanceTone(inv)`
 - `apps/web/app/(dashboard)/invoices/invoice-scan-level.ts`: `{scanLevelForHit}`, `seedLineQty(upb, level?)`, `bumpInvoiceLine(it, level?)`, `scanRowQty(code, product)`
 - `apps/web/app/(dashboard)/invoices/new/InvoiceDraftBanner.tsx`: `DRAFT_BANNER_TITLE`, `DRAFT_BANNER_LABEL`, `DRAFT_KIND_LABEL`, `DRAFT_CANCELLED_COPY`, `DRAFT_RESTORED_COPY`, `DRAFT_BANNER_WARNING`, `draftNoticeCopy(droppedLines, customerCleared, pricesUpdated, unitsDropped, pricesUnchecked)`, `draftSummary(snapshot, savedAt)`, `InvoiceDraftBanner({…})`
@@ -254,6 +255,7 @@
 - `apps/web/app/(dashboard)/invoices/new/_components/use-sale-submit.ts`: `interface LineItemState`, `SALE_BLOCKED_COPY`, `isCharge(it)`, `saleLineIssue(it)`, `saleLineMessage(it, canAddCharge)`, `soldLinesOf(lines)`, `useSaleSubmit({…})`
 - `apps/web/app/(dashboard)/invoices/new/goods-lines.ts`: `goodsLines(items, ...known)`, `goodsCount(goods)`, `ProductTotals({…})`
 - `apps/web/app/(dashboard)/invoices/new/invoice-catalog-price.ts`: `catalogPricing(product, o)`
+- `apps/web/app/(dashboard)/invoices/new/invoice-create-answer.ts`: `useInvoiceCreateAnswer({…})`
 - `apps/web/app/(dashboard)/invoices/new/invoice-draft-customer.ts`: `interface DraftCustomerState`, `alignDraftCustomer(args)`, `useDraftCustomerAlign(deps)`, `alignFailed(toast, handled)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-draft-restore.ts`: `interface RestoreCheck`, `isRetiredRow(data)`, `type UnitLadder`, `repriceLine(stored, product, o)`, `checkDraftReferences(snapshot, get, opts?)`
 - `apps/web/app/(dashboard)/invoices/new/invoice-layer-correct.ts`: `correctLayerLevelLines(lines, lineFor)`
@@ -263,7 +265,7 @@
 - `apps/web/app/(dashboard)/invoices/new/qty-sign-note.tsx`: `QTY_NEGATIVE_NOTE`, `useQtySignNote()`
 - `apps/web/app/(dashboard)/invoices/new/row-grid.ts`: `LINE_ROW_CLASS`, `MOBILE_FIELD_LABEL`, `lineRowGrid(isSale, showAvgCost)`, `EDIT_LINE_GRID`
 - `apps/web/app/(dashboard)/invoices/new/sale-undo.ts`: `saleUndoAction(inv, body, revert, toast, open)`
-- `apps/web/app/(dashboard)/invoices/new/use-bar-height.ts`: `useBarHeight()`, `useBarHeightWithInset(active)`
+- `apps/web/app/(dashboard)/invoices/new/use-bar-height.ts`: `useBarHeight()`, `useToastInset(px)`, `useBarHeightWithInset(active)`
 - `apps/web/app/(dashboard)/invoices/new/use-default-deposit.ts`: `useDefaultDeposit(customer, tenantDefault, issueDate)`
 - `apps/web/app/(dashboard)/invoices/new/use-focus-new-line.ts`: `useFocusNewLine(rowRefs, items)`, `focusSkipTargetNextFrame()`, `focusAddLineNextFrame()`, `focusRowInputNextFrame(rowRefs, key)`, `focusPageHeadingNextFrame()`
 - `apps/web/app/(dashboard)/invoices/new/use-invoice-draft.ts`: `useInvoiceDraft(key, form)`
@@ -407,6 +409,7 @@
 - `apps/web/app/(dashboard)/orders/_components/counter-scan-guard.ts`: `scanPauseHeld()`, `counterDialogOpen()`, `dialogOpenBesides(own)`, `cameraFrameBlocked(scanEl)`
 - `apps/web/app/(dashboard)/orders/_components/merge-return-change.ts`: `mergeReturnChange(box, merged)`
 - `apps/web/app/(dashboard)/orders/_components/order-again.ts`: `ORDER_AGAIN_COPY`, `unavailableMessage(n)`, `unclearMessage(n)`, `repackMessage(n)`, `interface OrderedQty`, `UNCLEAR_QTY`, `orderedQtyFields(line, product)`, `interface OrderedAdd`, `mergeOrderedIntoLine(line, ordered)`, `interface OrderAgainItem`, `interface OrderAgainPlan`, `planOrderAgain(order, products)`, `orderAgainSummary(order, products)`
+- `apps/web/app/(dashboard)/orders/_components/order-columns.ts`: `ORDER_COLUMNS`
 - `apps/web/app/(dashboard)/orders/_components/order-created-toast.ts`: `interface AddedLine`, `addedLineQty(li)`, `interface OrderCreatedToastInput`, `ACTION_TOAST_MS`, `orderCreatedToast({…})`, `showOrderCreatedToast(api, input)`, `dismissOrderCreatedToast(api)`
 - `apps/web/app/(dashboard)/orders/_components/paste-list/PasteListButton.tsx`: `PasteListButton({…})`
 - `apps/web/app/(dashboard)/orders/_components/paste-list/PasteListDialog.tsx`: `PasteListDialog({…})`
@@ -664,5 +667,3 @@
 - `apps/web/app/(dashboard)/settings/restrictions/rules/[id]/_components/RemoveTargetsDialog.tsx`: `RemoveTargetsDialog({…})`
 - `apps/web/app/(dashboard)/settings/restrictions/rules/[id]/_components/RuleHistory.tsx`: `RuleHistory({…})`
 - `apps/web/app/(dashboard)/settings/restrictions/rules/[id]/page.tsx`: `RuleDetailPage()`
-- `apps/web/app/(dashboard)/settings/restrictions/rules/_components/EditRuleDialog.tsx`: `NOTE_MAX`, `EditRuleDialog({…})`
-- `apps/web/app/(dashboard)/settings/restrictions/rules/_components/LiftRuleDialog.tsx`: `LiftRuleDialog({…})`

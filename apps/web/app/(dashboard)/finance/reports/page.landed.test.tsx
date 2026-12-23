@@ -85,9 +85,9 @@ describe("P&L landed-cost of-which line", () => {
   });
 });
 
-const BACK = "Goods back on the shelf, from credit memos";
+const BACK = "Goods back on the shelf, from returns";
 const NOTE =
-  "Since 22 December 2026, goods that came back on a credit memo and went on the shelf no longer count as cost. Past months changed too.";
+  "Since 22 December 2026, goods that came back on a credit memo and went on the shelf no longer count as cost. Since 23 December 2026, this covers refunds too. Past months changed too.";
 
 describe("P&L returned-cost of-which line (W-2565)", () => {
   beforeEach(() => mockGet.mockReset());

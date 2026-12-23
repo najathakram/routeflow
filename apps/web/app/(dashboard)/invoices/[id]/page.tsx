@@ -1731,11 +1731,11 @@ export default function InvoiceDetailPage() {
       {/* Row 616: a Stripe refund/dispute flag written to the staff-only internal notes. */}
       <ReviewFlagNotice notes={invoice.internalNotes} role={user?.role} />
 
-      {/* What's Next guidance banner */}
       {isStaff ? (
         <div data-testid="whats-next-banner" data-state={facts.state.toLowerCase()}>
           <WhatsNextBanner
             {...facts}
+            balanceDue={balanceDue}
             issue={saleUi.issuable}
             deliver={saleUi.deliver}
             creditOnly={creditApplied > 0 && amountPaid <= 0 && advanceApplied <= 0}

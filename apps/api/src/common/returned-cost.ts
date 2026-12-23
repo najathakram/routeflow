@@ -7,8 +7,10 @@ import {
   packFactor,
   packIntrosOf,
 } from "../products/pack-intro-undo";
+import { CASH_REFUNDED_RETURN_WHERE } from "../returns/inline-return-refund";
 import { DEFAULT_SOLD_WINDOW_DAYS } from "../returns/inline-returns-quote.service";
 import { DEAD_RETURN_STATUSES } from "../returns/return-statuses";
+import { returnNettingDate } from "../sales-facts/sales-facts.rules";
 import { chunks } from "./id-chunks";
 import {
   ACCRUAL_CREDIT_NOTE_FILTER,
@@ -22,10 +24,11 @@ import {
 } from "./invoiced-sales";
 
 /**
- * W-2565: the cost of goods that came back on a credit memo and went back on the shelf, which both profit reports take
- * out of cost of goods, in the memo's month (tenant time). Per returned line: its billed part of the pieces the
+ * W-2565, W-2718: the cost of goods that came back on a credit memo, or with the money paid back, and went back on the
+ * shelf, which both profit reports take out of cost of goods, in the month sales drop (`returnNettingDate`, tenant
+ * time). Per returned line: its billed part of the pieces the
  * return's `RET-` stock rows show on the shelf, at what its sale line was charged, and never more than a sale line was
- * charged over all returns of it (memo order). Counted in today's pieces, so a pack size answered later moves no month.
+ * charged over all returns of it (in that date order). Counted in today's pieces, so a pack size answered later moves no month.
  * A positive number, rounded once.
  */
 export async function returnedCost(
@@ -46,16 +49,20 @@ export async function returnedCost(
     where: { ...liveMemos, createdAt: window },
     select: { id: true },
   });
-  if (inWindow.length === 0) return 0;
-  const counted = new Set(inWindow.map((m) => m.id));
   const liveReturns = { status: { notIn: DEAD_RETURN_STATUSES } };
   // Postgres takes 32,766 values in one statement: every id list below goes in batches, each value once
   const unique = (ids: string[]) => chunks([...new Set(ids)]);
   const first = (
     await Promise.all(
-      unique([...counted]).map((ids) =>
+      [
+        ...unique(inWindow.map((m) => m.id)).map((ids) => ({
+          ...liveReturns,
+          creditNoteId: { in: ids },
+        })),
+        { ...CASH_REFUNDED_RETURN_WHERE, refundedAt: window },
+      ].map((where) =>
         db.return.findMany({
-          where: { ...liveReturns, creditNoteId: { in: ids } },
+          where,
           select: { items: { where: { restock: true }, select: { productId: true } } },
         }),
       ),
@@ -65,10 +72,11 @@ export async function returnedCost(
   if (sold.length === 0) return 0;
 
   // every live return of these products: the earlier ones use up the sale lines first, also from before the window
+  const upToEnd = { ...window, gte: undefined };
   const returns = await db.return.findMany({
     where: {
       ...liveReturns,
-      creditNoteId: { not: null },
+      OR: [{ creditNoteId: { not: null } }, { ...CASH_REFUNDED_RETURN_WHERE, refundedAt: upToEnd }],
       items: { some: { restock: true, productId: { in: sold } } },
     },
     select: {
@@ -77,6 +85,8 @@ export async function returnedCost(
       customerId: true,
       orderId: true,
       creditNoteId: true,
+      refundMethod: true,
+      refundedAt: true,
       items: {
         where: { restock: true, productId: { in: sold } },
         select: {
@@ -93,22 +103,22 @@ export async function returnedCost(
     await Promise.all(
       unique(returns.flatMap((r) => r.creditNoteId ?? [])).map((ids) =>
         db.creditNote.findMany({
-          where: { ...liveMemos, id: { in: ids }, createdAt: { ...window, gte: undefined } },
+          where: { ...liveMemos, id: { in: ids }, createdAt: upToEnd },
           select: { id: true, createdAt: true },
         }),
       ),
     )
   ).flat();
-  const memoAt = new Map(memos.map((m) => [m.id, m.createdAt.getTime()]));
+  const memoById = new Map(memos.map((m) => [m.id, m]));
 
-  // one claim per returned line, in memo order; on one return a line naming its sale goes first
+  // one claim per returned line, in the order sales dropped; on one return a line naming its sale goes first
   const claims = returns
-    .filter((r) => memoAt.has(r.creditNoteId!))
-    .sort(
-      (a, b) =>
-        memoAt.get(a.creditNoteId!)! - memoAt.get(b.creditNoteId!)! || a.id.localeCompare(b.id),
-    )
-    .flatMap((r) =>
+    .flatMap((r) => {
+      const at = returnNettingDate(r, memoById)?.getTime(); // none: a memo after the window, or voided
+      return at == null ? [] : [{ r, at }];
+    })
+    .sort((a, b) => a.at - b.at || a.r.id.localeCompare(b.r.id))
+    .flatMap(({ r, at }) =>
       [...r.items]
         .sort((a, b) => Number(!a.sourceInvoiceItemId) - Number(!b.sourceInvoiceItemId))
         .map((item) => {
@@ -119,8 +129,8 @@ export async function returnedCost(
           return {
             reference: `RET-${r.id.slice(0, 8)}`,
             productId: item.productId,
-            counted: counted.has(r.creditNoteId!),
-            memoAt: memoAt.get(r.creditNoteId!)!,
+            counted: at >= window.gte.getTime(), // everything later than the window was left out above
+            at,
             share: ofProduct > 0 ? billed / ofProduct : 0, // of what the return put on the shelf
             pinned: item.sourceInvoiceItemId,
             // a credit memo made with products hangs on a carrying order, which is not the sale
@@ -233,17 +243,18 @@ export async function returnedCost(
   for (const claim of claims) {
     const back = Math.max(0, shelf.get(`${claim.reference} ${claim.productId}`) ?? 0) * claim.share;
     // the pinned sale line; gone (edited or voided) or never stored: the sale order's lines; no sale named at all (sold
-    // before what the memo screen looks at): the customer's sales of the product before the memo: older than the screen looks first, newest first
+    // before what the return screen looks at): the customer's sales of the product before the return: older than the
+    // screen looks first, newest first
     const pinned = claim.pinned != null && live.has(claim.pinned);
     const anySale = !claim.pinned && !claim.orderId;
     // a sale older than the return screen looked at is the one a memo with no stored sale was given from
-    const lookBack = claim.memoAt - DEFAULT_SOLD_WINDOW_DAYS * 86_400_000;
+    const lookBack = claim.at - DEFAULT_SOLD_WINDOW_DAYS * 86_400_000;
     const old = (l: (typeof lines)[number]) => Number(l.issueDate.getTime() < lookBack);
     const own = (linesOf.get(claim.productId) ?? [])
       .filter((l) => {
         if (pinned) return l.id === claim.pinned;
         if (!anySale) return l.orderId != null && l.orderId === claim.orderId;
-        return l.customerId === claim.customerId && l.issueDate.getTime() <= claim.memoAt;
+        return l.customerId === claim.customerId && l.issueDate.getTime() <= claim.at;
       })
       .sort(
         (a, b) =>

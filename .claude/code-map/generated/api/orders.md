@@ -138,11 +138,11 @@
 - `apps/api/src/orders/fulfil-path-restrictions.ts`: `interface FulfilPathSwitchOrder`, `assertFulfilPathAddress(order, target)`, `interface FulfilSwitch`, `judgeFulfilSwitch(self, order, toPath, user, assertSellable, ack)`
 - `apps/api/src/orders/handover-stamp.ts`: `HANDOVER_SOLD_BY_SELECT`, `seesHandOverStamp(user)`, `stampHandedOverBy(order, user)`
 - `apps/api/src/orders/invoice-draft-regulated.ts`: `assertSaleDraftNotRegulated(prisma, items)`
-- `apps/api/src/orders/invoice-first-origin.ts`: `recordInvoiceFirstDraft(tx, user, created, options?)`, `beganAsInvoiceFirstDraft(db, order, savedBy?)`, `notAnInvoiceFirstDraft()`
-- `apps/api/src/orders/invoice-first-sale-gate.ts`: `SALE_DOOR_DENIED_MESSAGE`, `assertInvoiceFirstSaleDoor(deps, user, finishingKey?)`, `typedInvoiceNotes(featureConfig, user, notes)`
+- `apps/api/src/orders/invoice-first-origin.ts`: `recordInvoiceFirstDraft(tx, user, created, options?)`, `beganAsInvoiceFirstDraft(db, order, savedBy?, savedDraft?)`, `savedToDeliverLater(db, order)`, `notAnInvoiceFirstDraft()`
+- `apps/api/src/orders/invoice-first-sale-gate.ts`: `SALE_DOOR_DENIED_MESSAGE`, `assertInvoiceFirstSaleDoor(deps, user, finishingKey?)`, `plainSaleOptions(featureConfig, user, sale)`
 - `apps/api/src/orders/invoice-first-sale.ts`: `interface FinalizeAck`, `underKey(tenantId, key, run)`, `interface FinalizeInternal`, `draftInvoiceFirstSale(orders, dto, user, internal)`, `finalizeInvoiceFirstSale(orders, user, key, ack, internal)`
-- `apps/api/src/orders/invoice-first-terms.ts`: `interface TermsOverrides`, `draftTermsOverrides(rows, issueDay)`, `interface RestampPatch`, `restampPatch(row, issueDay)`
-- `apps/api/src/orders/invoice-issue-offer.ts`: `type IssuableInvoice`, `type IssuableSale`, `readIssuableSale(db, invoice)`, `issueSaleOffered(deps, actor, invoice)`
+- `apps/api/src/orders/invoice-first-terms.ts`: `interface TermsOverrides`, `draftTermsOverrides(rows, issueDay, keepTypedDue)`, `interface RestampPatch`, `restampPatch(row, issueDay, keepTypedDue)`
+- `apps/api/src/orders/invoice-issue-offer.ts`: `type IssuableInvoice`, `type IssuableSale`, `readIssuableSale(db, invoice)`, `assertNotWaitingForStop(prisma, order)`, `STOP_ORDER_SELECT`, `issueSaleOffered(deps, actor, invoice)`
 - `apps/api/src/orders/invoice-issue-sale.controller.ts`: `InvoiceIssueSaleController{issueSale(id, dto, user)}`
   - routes: `POST /invoices/:id/issue-sale issueSale`
 - `apps/api/src/orders/line-author-channel.ts`: `ORDER_ITEM_AUTHOR_CHANNELS`, `type OrderItemAuthorChannel`, `authorMarkerOf(channel)`, `lineAuthorFor(principal)`, `type AuthorOrPrincipal`, `authorOf(options, principal)`, `withAuthor(rows, author)`, `channelOfAuthorMarker(marker)`, `stricterChannel(a, b)`, `channelOfRole(role)`, `orderSourceForRole(role)`, `orderSourceForChannel(channel)`, `channelOfOrderSource(source)`, `interface AuthorOrder`, `creationChannelOf(order)`, `resolvedLineAuthor(line, order)`, `loserLinesOf(losers)`, `interface AuthorRevision`, `interface LineAuthors`, `resolveLineAuthors(order, revisions, lines)`, `editedLineAuthors(prior, next, by)`, `type LineAuthorLookup`, `raisedBy(editor, before, after)`, `channelsToJudge(productIds, authors, promoter)`, `leastPrivilegedPrincipal(resolver, requesterRole)`
@@ -250,7 +250,7 @@
 - `apps/api/src/orders/replay-same-cart.ts`: `assertReplaySameCart(existing, dto)`, `isIdempotencyKeyViolation(e)`
 - `apps/api/src/orders/route-fill-rate.ts`: `FILL_RATE_WINDOW_DAYS`, `readRouteFillRate(db, zone, now)`
 - `apps/api/src/orders/route-held-lines.ts`: `interface RouteHeldLine`, `routeHeldLines(tx, orderId)`
-- `apps/api/src/orders/sale-options.ts`: `interface SaleOptions`, `resolveSaleDelivery(dto, user, zone, now, gate)`, `assertDraftNotDelivered(isDraft, deliveredNow)`, `oldestFirst(invoices)`, `saleCreateOptions(sale, idempotencyKey, markReplay)`
+- `apps/api/src/orders/sale-options.ts`: `interface SaleOptions`, `resolveSaleDelivery(dto, user, zone, now, gate)`, `assertDraftNotDelivered(isDraft, deliveredNow)`, `oldestFirst(invoices)`, `saleCreateOptions(sale, idempotencyKey, markReplay, deliveredNow?)`
 - `apps/api/src/orders/sale-replay-guard.ts`: `type StoredSaleState`, `storedSaleState(orderStatus, invoiceStatuses)`, `saleChangedConflict()`, `saleOrderChangedConflict()`, `saleVoidedConflict()`, `assertSaleReplayable(db, order)`, `sendSale(invoices, inv, orderId, replay, ...opts)`, `keepOrderOnInvoiceFailure(orderId, invoicing)`
 - `apps/api/src/orders/settle-split-free-units.ts`: `settleSplitFreeUnits(tx, orderId, held, promos)`
 - `apps/api/src/orders/ship-state-markers.ts`: `SHIP_STATE_UNMARKED`, `SHIP_STATE_REOPENED`, `SHIP_STATE_SOURCES`, `EDIT_REVISIONS`
