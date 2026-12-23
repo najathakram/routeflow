@@ -297,3 +297,30 @@ describe("categorySummaryRows (W-1367)", () => {
     expect(categorySummaryRows(planPdfSections(ITEMS, null, 21.5), true)).toBeNull();
   });
 });
+
+describe("W-2719: Total by product on the invoice PDF", () => {
+  it("prints every product's row, not only the first", () => {
+    const row = (key: string, name: string, headline: string, detail: string | null) => ({
+      key,
+      name,
+      lines: 2,
+      headline,
+      detail,
+    });
+    const t = texts({
+      productTotals: [
+        row("a", "Acme Cola", "25 cans", "2 boxes · 1 can"),
+        row("b", "Acme Juice", "6 bottles", null),
+      ],
+    });
+    for (const word of [
+      "Total by product",
+      "Acme Cola",
+      "25\u00a0cans",
+      "Acme Juice",
+      "6\u00a0bottles",
+    ])
+      expect(t).toContain(word);
+    expect(t).toContain("2\u00a0boxes · 1\u00a0can");
+  });
+});
