@@ -319,7 +319,8 @@ export async function handFeeIds(
  * hand-added fees `keptFeeLines` vouches for over ALL the order's live invoices (never the drafts alone: a finalized
  * sibling's billed lines count too). `orderRows`: the same invoices without those rows, for the partition check. The
  * rule reads every invoice as DRAFT here, an issued deposit mirror included (W-2743) and a SENT sibling too (W-2836).
- * Nothing is read unless an invoice holds an unlinked row.
+ * Nothing is read unless an invoice holds an unlinked row. A row named almost like an unlisted line is never kept
+ * (R-4511).
  */
 export async function deliveryKeptRows<
   T extends {
@@ -347,11 +348,16 @@ export async function deliveryKeptRows<
   const nothingBilled =
     !rows.some((r) => r.orderItemId) && lines.every((l: any) => !(Number(l.invoicedQty ?? 0) > 0));
   const vouched = keptFeeLines(full, { lines, nothingBilled });
+  // R-4511: a row named almost like an unlisted line may be that line's own; keeping it freezes the draft later.
+  const unlisted = lines.filter((l: any) => l.status !== "CANCELLED" && !l.productId && l.name);
+  const twins = new Set(unlisted.map((l: any) => unitNameKey(l.name)));
+  const charge = (it: ResyncItem, inv: ResyncInvoice) =>
+    vouched(it, inv) && !twins.has(unitNameKey(it.description ?? ""));
   const feeIds: string[] = [];
   const orderRows = full.map((inv, n) => ({
     ...invoices[n],
     items: inv.items.filter((it) => {
-      const kept = isNsfLine(it) || vouched(it, inv);
+      const kept = isNsfLine(it) || charge(it, inv);
       if (kept) feeIds.push(it.id);
       return !kept;
     }),

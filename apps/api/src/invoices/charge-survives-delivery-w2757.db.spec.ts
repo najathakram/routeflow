@@ -691,6 +691,49 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
     expect((await read(s)).total).toBe(total);
   });
 
+  // Nearly the same name as an unlisted line (capitals, outer spaces): never kept as a charge, or the draft freezes
+  // after a visit without that line (lead ruling, R-4511).
+  const FEE_LINE: Line = { name: "Delivery Fee", qty: 1, price: 30 };
+  it.each([
+    ["6 and 0 delivered, then all", [6, 0], "deliver"],
+    ["6 and 0 delivered, then Undo", [6, 0], "undo"],
+    ["all refused, then all delivered", [0, 0], "deliver"],
+  ])("a charge named almost like an unlisted line: %s", async (_l, first, next) => {
+    const s = await world({ lines: [{}, FEE_LINE] });
+    await plant(s); // "Delivery fee", the line is "Delivery Fee"
+    await deliver(s, ...first);
+    if (next === "undo") await undo(s);
+    else await deliver(s, 10, 1);
+    expect((await read(s)).total).toBe(145);
+  });
+
+  it("that charge on a SENT sibling: the draft still bills its lines", async () => {
+    const s = await world({ lines: [{}, UNLISTED], invoices: [{}, { status: "SENT" }] });
+    await plant(s, { description: " acme setup " }, 1);
+    await deliver(s, 0, 0);
+    await deliver(s, 10, 1);
+    expect((await read(s)).total).toBe(130);
+  });
+
+  // Pins the withdrawn rewritten-draft rule (seat A): the draft bills the setup line and the fee, then the office counts
+  // the goods. Nothing was rewritten, so the charge stays and everything is billed.
+  it("the office counts goods the draft never billed: the charge stays, all billed", async () => {
+    const s = await world({ lines: [{}, UNLISTED] });
+    await plant(s);
+    await deliver(s, 0, 1);
+    await prisma.deliveryMutation.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.orderId,
+        orderItemId: s.lineIds[0],
+        type: "DELIVERED",
+        quantityDelivered: 10,
+      },
+    });
+    await deliver(s, 10, 1);
+    expect((await read(s)).total).toBe(145);
+  });
+
   // A void and un-void loses the row's link. MANUAL = it came from an order line, so it is never kept as a charge.
   it.each([
     ["draft", {}, 130],
