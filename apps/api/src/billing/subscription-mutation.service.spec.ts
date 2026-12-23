@@ -272,6 +272,7 @@ function make(opts: Opts = {}) {
   // W-2917: no card end was ever recorded for this business; a created row comes back as the database gives it.
   const auditLog = {
     findFirst: jest.fn().mockResolvedValue(null),
+    findMany: jest.fn().mockResolvedValue([]),
     create: jest.fn(async ({ data }: any) => ({ id: "audit_1", createdAt: new Date(), ...data })),
   };
   const tx = {

@@ -140,6 +140,7 @@ function make(
       })),
     },
     user: { findMany: jest.fn(async () => []) },
+    auditLog: { findMany: jest.fn(async () => []) }, // W-2917: no card end was recorded
     // `upsert` is ensureStripeCustomer's; no `update`, so a slot that writes a column (a URL, a snapshot) throws here.
     tenantSubscription: {
       upsert: jest.fn(async () => ({})),

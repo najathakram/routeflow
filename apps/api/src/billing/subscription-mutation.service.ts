@@ -139,7 +139,6 @@ import {
   endStripeSubscriptionNow,
   finishCardBillingEnd,
   openCardBillingEndTx,
-  payPageRow,
   releaseStripeSubscriptionTx,
   type CardBillingEnd,
 } from "./end-card-billing";
@@ -657,11 +656,7 @@ export class SubscriptionMutationService {
     }
 
     // W-1338 L14: under the tenant-price lock; close the open payment link (completion writes planKey from its metadata).
-    await expireOpenCheckoutSessions(
-      { prisma: this.prisma, stripe: this.stripe },
-      tenantId,
-      await payPageRow(this.prisma, tenantId),
-    );
+    await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId);
     const transition = {
       tenantId,
       fromPlanKey: fromKey,
@@ -1655,11 +1650,7 @@ export class SubscriptionMutationService {
       override != null ? 0 : this.proration.proratedDiff(sub, newMonthly - oldMonthly);
 
     // W-1338 L14: under the tenant-price lock; close the open payment link first.
-    await expireOpenCheckoutSessions(
-      { prisma: this.prisma, stripe: this.stripe },
-      tenantId,
-      await payPageRow(this.prisma, tenantId),
-    );
+    await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId);
     const transition = {
       tenantId,
       fromPlanKey: fromKey,
@@ -1892,11 +1883,7 @@ export class SubscriptionMutationService {
       );
     }
 
-    await expireOpenCheckoutSessions(
-      { prisma: this.prisma, stripe: this.stripe },
-      tenantId,
-      await payPageRow(this.prisma, tenantId),
-    ); // W-1338 L14, under the lock
+    await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId); // W-1338 L14, under the lock
     await this.prisma.$transaction(async (tx) => {
       await lockTenantForLedger(tx, tenantId); // #2551 / SA-503a: Tenant before the subscription
       await tx.tenantSubscription.update({

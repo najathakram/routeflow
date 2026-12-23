@@ -4,6 +4,11 @@ import { LeaderCron } from "../common/cron-lock";
 import { PrismaService } from "../prisma/prisma.service";
 import { isStripeResourceMissing } from "./addon.service";
 import type { BillingEventService } from "./billing-event.service";
+import {
+  CARD_BILLING_END_ENTITY,
+  CARD_BILLING_ENDED_ACTION,
+  CARD_BILLING_STILL_TO_END_ACTION,
+} from "./config-snapshot-audit.constants";
 import { applyCouponStateTx } from "./coupon-state";
 import { NO_COUPON } from "./coupon-unbilled";
 import { writeUnlinkedMarker } from "./link-pending";
@@ -22,11 +27,6 @@ import { updateAddonRowsTx, type AddonActor } from "./tenant-addon-writer";
  *  2. `finishCardBillingEnd`, after the commit: ends it at Stripe and writes the row that resolves the open one.
  *  3. `EndCardBillingJob`, hourly: repeats step 2 for every open row that has no resolution.
  */
-export const CARD_BILLING_END_ENTITY = "card_billing_end";
-/** The open row: `entityId` = the released subscription id (null = only pay pages to close). */
-export const CARD_BILLING_STILL_TO_END_ACTION = "CARD_BILLING_STILL_TO_END";
-/** The resolution: `entityId` = the open row's own id. */
-export const CARD_BILLING_ENDED_ACTION = "CARD_BILLING_ENDED";
 
 const logger = new Logger("EndCardBilling");
 /** A pay page lives at most a day; one finished yesterday can still be waiting for its webhook. */
@@ -203,36 +203,6 @@ export async function finishCardBillingEnd(
     );
     return "pending";
   }
-}
-
-/**
- * The subscription row the pay-page slot compares a finished page with. A subscription ended above was applied once, so
- * its page must not read as "payment in progress" for the rest of its day and refuse a plan or fee change.
- */
-export async function payPageRow(
-  prisma: PrismaService,
-  tenantId: string,
-  known?: { stripeCustomerId: string | null; stripeSubId: string | null } | null,
-) {
-  const row =
-    known !== undefined
-      ? known
-      : await prisma.tenantSubscription.findUnique({
-          where: { tenantId },
-          select: { stripeCustomerId: true, stripeSubId: true },
-        });
-  if (!row?.stripeCustomerId || row.stripeSubId) return row;
-  const last = await prisma.auditLog.findFirst({
-    where: {
-      tenantId,
-      entityType: CARD_BILLING_END_ENTITY,
-      action: CARD_BILLING_STILL_TO_END_ACTION,
-      entityId: { not: null },
-    },
-    orderBy: { createdAt: "desc" },
-    select: { entityId: true },
-  });
-  return { ...row, stripeSubId: last?.entityId ?? null };
 }
 
 @Injectable()

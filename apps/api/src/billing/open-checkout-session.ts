@@ -17,6 +17,7 @@ import {
   TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS,
   TENANT_PRICE_LOCK_WAIT_MS,
 } from "./price-lock";
+import { CARD_BILLING_END_ENTITY } from "./config-snapshot-audit.constants";
 import { assertTenantLivePaymentsAllowed } from "./live-payments-wall";
 import { PICK_META, readPickSession } from "./self-checkout-plan-pick";
 import {
@@ -159,14 +160,35 @@ async function tenantSessions(
   }
 }
 
-/** A complete session (inside Stripe's 24 h window) whose subscription the webhook has not yet stored. */
-const hasUnapplied = (sessions: Sess[], row: SubRow | null) =>
-  sessions.some(
-    (s) =>
-      s.status === "complete" &&
-      Date.now() / 1000 - s.created < DAY_S &&
-      subIdOf(s.subscription) !== (row?.stripeSubId ?? null),
-  );
+/**
+ * A complete session (inside Stripe's 24 h window) whose subscription the webhook has not yet stored. One RouteFlow
+ * itself ended since (W-2917) is over, not in progress: it never refuses a new page or a plan change.
+ */
+async function hasUnapplied(
+  d: SlotDeps,
+  tenantId: string,
+  sessions: Sess[],
+  row: SubRow | null,
+): Promise<boolean> {
+  const waiting = sessions
+    .filter((s) => s.status === "complete" && Date.now() / 1000 - s.created < DAY_S)
+    .map((s) => subIdOf(s.subscription))
+    .filter((id) => id !== (row?.stripeSubId ?? null));
+  if (waiting.length === 0) return false;
+  const ends = await d.prisma.auditLog.findMany({
+    where: {
+      tenantId,
+      entityType: CARD_BILLING_END_ENTITY,
+      createdAt: { gte: new Date(Date.now() - LIST_WINDOW_S * 1000) },
+    },
+    select: { entityId: true, meta: true },
+  });
+  const ended = ends.flatMap((e) => [
+    e.entityId,
+    ...((e.meta as { endedSubscriptionIds?: string[] } | null)?.endedSubscriptionIds ?? []),
+  ]);
+  return waiting.some((id) => id === null || !ended.includes(id));
+}
 
 /** Expire every open session in `sessions`. A failure on a still-live one refuses (a stale session could revert a plan). */
 async function closeOpen(d: SlotDeps, tenantId: string, sessions: Sess[]): Promise<void> {
@@ -235,7 +257,8 @@ export async function openCheckoutSession(
       await a.beforeOffer?.();
       const customerId = typeof a.customerId === "function" ? await a.customerId() : a.customerId;
       const sessions = await tenantSessions(d, a.tenantId, customerId);
-      if (hasUnapplied(sessions, await readRow(d, a.tenantId))) throw inProgress();
+      if (await hasUnapplied(d, a.tenantId, sessions, await readRow(d, a.tenantId)))
+        throw inProgress();
       const { terms, params } = await a.readOffer(); // the ONLY term read, under the lock
       // SA-1547 PR-5: a pick session must carry the terms completion applies (ONE validator, shared with completion);
       // refused BEFORE anything is expired or created.
@@ -294,7 +317,7 @@ export async function expireOpenCheckoutSessions(
   const row = known === undefined ? await readRow(d, tenantId) : (known as SubRow | null);
   if (!row?.stripeCustomerId) return;
   const sessions = await tenantSessions(d, tenantId, row.stripeCustomerId);
-  if (hasUnapplied(sessions, row)) throw inProgress();
+  if (await hasUnapplied(d, tenantId, sessions, row)) throw inProgress();
   await closeOpen(d, tenantId, sessions);
 }
 

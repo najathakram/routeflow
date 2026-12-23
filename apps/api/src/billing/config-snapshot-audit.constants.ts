@@ -91,3 +91,9 @@ export const STRIPE_CHECKOUT_DUPLICATE_ACTION = "STRIPE_CHECKOUT_DUPLICATE";
 /** An automatic restore that failed or was abandoned: the plan change went ahead without it. */
 export const CONFIG_SNAPSHOT_RESTORE_FAILED_ACTION = "CONFIG_SNAPSHOT_RESTORE_FAILED";
 export const STRIPE_CHECKOUT_HOOK_FAILED_ACTION = "STRIPE_CHECKOUT_HOOK_FAILED";
+/** W-2917: ending a business's card payments (`end-card-billing.ts`). */
+export const CARD_BILLING_END_ENTITY = "card_billing_end";
+/** The open row: `entityId` = the released subscription id (null = only pay pages to close). */
+export const CARD_BILLING_STILL_TO_END_ACTION = "CARD_BILLING_STILL_TO_END";
+/** The resolution: `entityId` = the open row's own id. */
+export const CARD_BILLING_ENDED_ACTION = "CARD_BILLING_ENDED";

@@ -11,23 +11,23 @@ import { randomUUID } from "crypto";
 import { PrismaClient, TenantClass, TenantStatus } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PlatformAdminService } from "../platform-admin/platform-admin.service";
 import { buildCheckoutHarness } from "../testing/checkout-completed-harness";
 import { dropPublishedCatalog, ensurePublishedCatalog } from "../testing/ensure-published-catalog";
 import { BillingEventService } from "./billing-event.service";
 import {
+  CARD_BILLING_END_ENTITY,
+  CARD_BILLING_ENDED_ACTION,
+  CARD_BILLING_STILL_TO_END_ACTION,
   STRIPE_CHECKOUT_LINK_ENTITY,
   STRIPE_CHECKOUT_LINKED_ACTION,
   STRIPE_CHECKOUT_UNLINKED_ACTION,
 } from "./config-snapshot-audit.constants";
-import {
-  CARD_BILLING_END_ENTITY,
-  CARD_BILLING_ENDED_ACTION,
-  CARD_BILLING_STILL_TO_END_ACTION,
-  EndCardBillingJob,
-} from "./end-card-billing";
+import { EndCardBillingJob } from "./end-card-billing";
 import { MrrService } from "./mrr.service";
+import { openCheckoutSession } from "./open-checkout-session";
 import { PlanCatalogService } from "./plan-catalog.service";
 import { ProrationService } from "./proration.service";
 import { SubscriptionMutationService } from "./subscription-mutation.service";
@@ -75,7 +75,10 @@ class FakeStripe {
     ),
   }));
   updateSubscription = this.call("update", () => ({}));
-  client = { checkout: { sessions: { list: this.list, expire: this.expire } } };
+  create = this.call("create", () => ({ id: "cs_new", url: "https://pay.example.test/c/new" }));
+  client = {
+    checkout: { sessions: { list: this.list, expire: this.expire, create: this.create } },
+  };
 }
 
 describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
@@ -495,6 +498,52 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
       page(b, "open");
       await expect(admin.extendTrial(b.id, 7)).rejects.toMatchObject({ status: 409 });
       expect(stripe.expire).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("a new pay page the same day", () => {
+    const openPage = (b: { id: string; customer: string }) =>
+      openCheckoutSession({ prisma: prisma as any, stripe: stripe as any }, {
+        tenantId: b.id,
+        customerId: b.customer,
+        surface: "TENANT_SELF",
+        readOffer: async () => ({
+          terms: {
+            planKey: "GROWTH",
+            unitAmount: 24900,
+            addonSkus: [],
+            addonLines: [],
+            anchorAt: new Date("2027-01-01T12:00:00.000Z"),
+          },
+          params: { mode: "subscription", metadata: { tenantId: b.id } },
+        }),
+      } as any);
+
+    it("opens after the card subscription behind the last page was ended", async () => {
+      const b = await business({ status: "TRIAL", card: true });
+      page(b, "complete", { sub: b.subId });
+      await mutations.cancel(b.id);
+      await expect(openPage(b)).resolves.toMatchObject({ sessionId: "cs_new" });
+    });
+
+    it("opens after a page that was paid but not applied yet was ended", async () => {
+      const b = await business({ status: "TRIAL" });
+      const sub = `${b.subId}_paid`;
+      stripe.subs.set(sub, { id: sub, customer: b.customer, status: "active" });
+      page(b, "complete", { sub });
+      await mutations.cancel(b.id);
+      await expect(openPage(b)).resolves.toMatchObject({ sessionId: "cs_new" });
+    });
+
+    it("still says payment in progress for a page nobody ended", async () => {
+      const b = await business({ status: "TRIAL" });
+      page(b, "open");
+      await mutations.cancel(b.id);
+      page(b, "complete", { sub: `${b.subId}_later` });
+      await expect(openPage(b)).rejects.toMatchObject({
+        response: { code: API_ERROR_CODES.CHECKOUT_PAYMENT_IN_PROGRESS },
+      });
+      expect(stripe.create).not.toHaveBeenCalled();
     });
   });
 

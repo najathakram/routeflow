@@ -33,7 +33,6 @@ import { PlatformPricingService } from "../billing/platform-pricing.service";
 import {
   finishCardBillingEnd,
   openCardBillingEndTx,
-  payPageRow,
   type CardBillingEnd,
 } from "../billing/end-card-billing";
 import { expireOpenCheckoutSessions } from "../billing/open-checkout-session";
@@ -1245,11 +1244,7 @@ export class PlatformAdminService {
     let leavingToBill: LeavingAddon[] = [];
     // W-1338 L14: a plan move closes the open payment link (it would complete and revert planKey), after every refusal above.
     if (fromKey !== targetPlanKey)
-      await expireOpenCheckoutSessions(
-        { prisma: this.prisma, stripe: this.stripe },
-        id,
-        await payPageRow(this.prisma, id),
-      );
+      await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, id);
     // R1 Option B: undo an early pre-renewal downgrade push BEFORE this change prorates from Stripe's price.
     if (priorSub?.stripeSubId && priorSub.downgradeToPlanKey && fromKey !== targetPlanKey) {
       await this.scheduledPrice?.restoreIfPushedLocked(id, priorSub.downgradeToPlanKey, {
@@ -2547,11 +2542,7 @@ export class PlatformAdminService {
     }
     // W-1338 L14: a fee change closes the open payment link (it would complete at the old price), after the refusal above
     // and before the first Stripe write (the push refusals below are outcomes of that write).
-    await expireOpenCheckoutSessions(
-      { prisma: this.prisma, stripe: this.stripe },
-      id,
-      await payPageRow(this.prisma, id, existing),
-    );
+    await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, id, existing);
 
     // R1 Option B: if a pre-renewal push already moved Stripe onto a scheduled downgrade's LOWER price, put the
     // current plan's price back FIRST - the override then applies (and prorates, if asked) from the right price,
