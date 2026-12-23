@@ -8,6 +8,7 @@ import {
   Optional,
   ServiceUnavailableException,
 } from "@nestjs/common";
+import type { Prisma } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantStatusGuard } from "../tenant/tenant-status.guard";
 import { fromCents, roundMoney, toCents } from "@routeflow/pricing";
