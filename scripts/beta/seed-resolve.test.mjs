@@ -218,6 +218,7 @@ test("W-2413 overdue keys: each resolves by its fixed number and that number is 
     "invoice.overdue": ["/invoices", "E2E-FIX-INV-OVERDUE", "invoiceNumber"],
     "invoice.orderOverdue": ["/invoices", "E2E-FIX-INV-ORD-OVERDUE", "invoiceNumber"],
     "order.overdue": ["/orders", "E2E-FIX-ORD-OVERDUE", "orderNumber"],
+    "order.short": ["/orders", "E2E-FIX-ORD-SHORT", "orderNumber"],
   };
   for (const [key, [p, search, field]] of Object.entries(want)) {
     assert.deepEqual(

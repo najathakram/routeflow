@@ -1139,6 +1139,9 @@ const BETA_SHIPPED_ORDER = { number: "E2E-FIX-ORD-SHIPPED", qty: 2, unitCents: W
 // W-2479: its own order for the fixture return, so the shipped-order betas keep their order untouched.
 const BETA_RETURNED_ORDER = { number: "E2E-FIX-ORD-RETURNED", qty: 2, unitCents: WIDGET_A_CENTS };
 const BETA_RETURNED_INVOICE_NUMBER = "E2E-FIX-INV-RETURNED";
+// W-2853: 10 ordered, 6 delivered and billed, 4 put back in stock by the stop; on the returns customer like the order above.
+const BETA_SHORT_ORDER = { number: "E2E-FIX-ORD-SHORT", qty: 6, unitCents: WIDGET_A_CENTS };
+const BETA_SHORT_INVOICE_NUMBER = "E2E-FIX-INV-SHORT";
 const BETA_VARIANT_ORDER = { number: "E2E-FIX-ORD-VARIANT", qty: 2, unitCents: WIDGET_A_CENTS };
 const BETA_VARIANT_INVOICE_NUMBER = "E2E-FIX-INV-VARIANT";
 const BETA_PAID_INVOICE_NUMBER = "E2E-FIX-INV-PAID";
@@ -2505,6 +2508,17 @@ async function ensureBetaStateFixtures2(tenantId) {
     BETA_RETURNED_ORDER,
     BETA_RETURNED_INVOICE_NUMBER,
   );
+  const shortOrder = await ensureDeliveredOrder(
+    tenantId,
+    returnsCustomer.id,
+    await prisma.product.findFirstOrThrow({ where: { tenantId, sku: "E2E-FIX-001" } }),
+    BETA_SHORT_ORDER,
+    BETA_SHORT_INVOICE_NUMBER,
+  );
+  await prisma.orderItem.update({
+    where: { id: shortOrder.lineItems[0].id },
+    data: { qty: 10, releasedQty: 4 },
+  });
   const existingReturn = await prisma.return.findFirst({
     where: { tenantId, returnNumber: FIXTURE_RETURN_NUMBER },
   });
