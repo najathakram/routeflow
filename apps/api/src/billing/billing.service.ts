@@ -1579,7 +1579,7 @@ export class BillingService {
     if (sub?.stripeSubId !== subscriptionId) return;
     await this.noticeNonProductionCheckout(tenantId, session, subscriptionId, undefined);
     const lapsed = { status: "READ_ONLY" as const, readOnlyReason: "trial_expired" };
-    const paidIn = { OR: from.status === "TRIAL" ? [from, lapsed] : [from] };
+    const paidIn = { deletedAt: null, OR: from.status === "TRIAL" ? [from, lapsed] : [from] };
     await this.activatePaid(tenantId, session, subscriptionId, sub, paidIn);
   }
 
@@ -1931,7 +1931,7 @@ export class BillingService {
             }
           } catch (err) {
             this.logger.error(
-              `billing.reconcileFinishedCheckouts: ${s.id} for tenant ${tenantId} not finished, tried again next run: ${(err as Error)?.message}`,
+              `billing.reconcileFinishedCheckouts: ${s.id} for tenant ${tenantId} not finished, tried again later: ${(err as Error)?.message}`,
             );
           }
         }
@@ -2731,7 +2731,8 @@ export class BillingService {
           },
           select: { id: true },
         });
-        if (newerDowngrade) {
+        // W-2917: a session applied since the check above left that snapshot itself; the transaction below finds its marker
+        if (newerDowngrade && !(await this.hasAppliedMarker(tenantId, session.id ?? ""))) {
           this.logger.warn(
             `checkout.session.completed ${session.id}: tenant ${tenantId} downgraded after this ` +
               `session was created — recording Stripe ids/period but NOT changing the plan`,

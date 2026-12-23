@@ -2266,6 +2266,30 @@ describe("onCheckoutCompleted — B445 planKey + basePriceSnapshot write", () =>
         expect(create.planKey).toBeNull(); // the create branch honours the skipped plan too
       });
 
+      it("W-2917: the message applied this session a moment ago, so the snapshot is its own: no 'plan not changed' mail, no stale row", async () => {
+        const { svc, prisma } = make({ transitionCount: 1 });
+        const audits = prisma.auditLog.findFirst.getMockImplementation();
+        let committed = false; // the message's transaction, between the two reads of this run
+        prisma.tenantFeatureConfigSnapshot.findFirst.mockImplementation(async () => {
+          committed = true;
+          return { id: "snap-of-the-message" };
+        });
+        prisma.auditLog.findFirst.mockImplementation(async (args: any) =>
+          args.where.action === "STRIPE_CHECKOUT_APPLIED" && committed
+            ? { id: "a1" }
+            : (audits?.(args) ?? null),
+        );
+
+        await (svc as any).onCheckoutCompleted(withId("cs_twin", { created: 1_700_000_000 }));
+
+        expect(
+          (svc as any).billingNotification.notifyCheckoutPlanNotApplied,
+        ).not.toHaveBeenCalled();
+        expect(prisma.auditLog.create.mock.calls.map((c: any[]) => c[0].data.action)).not.toContain(
+          "STRIPE_CHECKOUT_PLAN_SKIPPED_STALE",
+        );
+      });
+
       it("MUST-FIX: a legacy session with NO planKey is guarded too (flag on): unknown tenant / foreign customer refused", async () => {
         const noPlan = {
           metadata: { tenantId: "t1" },

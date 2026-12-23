@@ -569,6 +569,58 @@ describeDb(
         await finishedWithPack(o);
       });
 
+      it("the job alone retries a failed add-on step, then a failed price step", async () => {
+        const w = world();
+        const o = await withPack(w, "job-retries");
+        w.packItems.mockRejectedValueOnce(brokenOff);
+        const price = jest.spyOn(w.billing, "syncStripeSubscriptionPrice");
+        price.mockClear();
+
+        await w.job(); // breaks off at the add-on
+        expect(price).not.toHaveBeenCalled();
+        price.mockRejectedValueOnce(brokenOff);
+        await w.job(); // attaches it, breaks off at the price
+        expect(price).toHaveBeenCalledTimes(1);
+        expect(await marks(o.s.id, STRIPE_CHECKOUT_FINISHED_ACTION)).toBe(0);
+        await w.job();
+        await finishedWithPack(o);
+        await w.job(); // closed: nothing runs again
+        expect(price).toHaveBeenCalledTimes(2);
+      });
+
+      it("the return never says done before the business is ACTIVE; one marker of each kind, $249 once", async () => {
+        const w = world();
+        const b = await w.business("not-done");
+        const s = w.paid(b);
+        w.activation().mockRejectedValueOnce(brokenOff).mockRejectedValueOnce(brokenOff);
+        const error = jest.spyOn(Logger.prototype, "error");
+        await w.job();
+        expect(error.mock.calls.map((c) => String(c[0])).join()).toContain(
+          `${s.id} for tenant ${b.id} not finished, tried again later`,
+        );
+        expect(await w.finish(b)).toEqual({ status: "processing" });
+        expect(await statusOf(b)).toBe(TenantStatus.TRIAL);
+
+        await w.job();
+        await appliedOnce(b, s);
+        expect(await monthly(b)).toBe(249);
+        expect(await marks(s.id, STRIPE_CHECKOUT_FINISHED_ACTION)).toBe(1);
+        expect(await w.finish(b)).toEqual({ status: "done" });
+      });
+
+      it("a business deleted in between stays as it is", async () => {
+        const w = world();
+        const b = await w.business("deleted");
+        w.paid(b);
+        w.activation().mockRejectedValueOnce(brokenOff);
+        await w.job();
+        await prisma.tenant.update({ where: { id: b.id }, data: { deletedAt: new Date() } });
+
+        await w.job();
+        expect(await statusOf(b)).toBe(TenantStatus.TRIAL);
+        expect(await crossings(b)).toEqual([]);
+      });
+
       it("the server stops between the two (no error is ever raised): the job finishes it", async () => {
         const w = world();
         const o = await withPack(w, "stopped");
