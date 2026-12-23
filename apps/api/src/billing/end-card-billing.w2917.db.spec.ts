@@ -728,7 +728,6 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
 
     it("check, card, check: no invoiced-by-hand plan is possible, so the ordinary link is offered and opens", async () => {
       const b = await business({ status: "ACTIVE", card: true });
-      await prisma.tenantAddon.deleteMany({ where: { tenantId: b.id } });
       await record(b.id);
       // that check was for October; since then they paid by card again, and that card is over at Stripe
       for (const m of await prisma.auditLog.findMany({
@@ -809,7 +808,6 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
       it("pressed right after the check on a page not reloaded: the card is kept, nothing counts as paid", async () => {
         await onDate("2026-12-23T08:00:00.000Z", async () => {
           const b = await business({ status: "ACTIVE", card: true });
-          await prisma.tenantAddon.deleteMany({ where: { tenantId: b.id } });
           const { periodEnd } = await record(b.id, { billingPeriodDays: 90 });
           const params = await pressCreateLink(b.id);
           expectNothingBefore(params, "2027-04-01T12:00:00.000Z");
@@ -856,7 +854,7 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
             where: { tenantId: b.id, action: "STRIPE_CARD_REPLACED_MANUAL_PAY" },
           });
           expect(notices.map((n) => (n.meta as any).message)).toEqual([
-            "A card was added for this business, so its manual (bank transfer) invoicing was turned off. Nothing was charged. The card is first charged on April 1, 2027. They had paid through March 23, 2027, and the card doesn't bill the days between. Check that no RouteFlow invoice for the same period is still open.",
+            "A card was added for this business, so its manual (bank transfer) invoicing was turned off. Nothing was charged. The card is first charged on April 1, 2027. March 23 to March 31 isn't billed (about $73.63). Check that no RouteFlow invoice for the same period is still open.",
           ]);
         });
       });

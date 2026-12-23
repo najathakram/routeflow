@@ -97,7 +97,7 @@ import {
   checkoutAddonItems,
 } from "./stripe-addon-items";
 import { lockTenantForLedger } from "./addon-ledger";
-import { trialEndFor } from "./catchup-plan";
+import { stubLines, trialEndFor } from "./catchup-plan";
 import { checkoutAnchorParams, planCheckoutAnchor } from "./checkout-anchor";
 import { snapToBoundary } from "./rf-invoice/calendar-windows";
 import { CatchupClaimService } from "./catchup-claim.service";
@@ -177,6 +177,8 @@ const MANUAL_MARKER_SKEW_S = 60;
 
 /** W-2917: on a session that charges nothing yet, the date the business had paid through when it was opened. */
 const PAID_THROUGH_META = "paidThrough";
+/** What the days from there to the first charge would have cost, in cents: not billed, named in the staff notice. */
+const UNBILLED_META = "unbilledCents";
 
 /** On a trial, or locked by one (`READ_ONLY` for a `trial_*` reason): the business has never been activated by a payment. */
 function isTrialState(tenant: { status: string; readOnlyReason: string | null }): boolean {
@@ -899,6 +901,20 @@ export class BillingService {
     const priceData = moved
       ? await this.pricing.checkoutPriceData(tenantId, interval, undefined, { plan: pricing })
       : await this.pricing.checkoutPriceData(tenantId, interval);
+    const unbilledLines =
+      paidThrough && startsAt
+        ? stubLines(
+            fromCents(priceData.unit_amount),
+            addons.lineItems.map((l, n) => ({
+              sku: addons.skus[n],
+              unitPrice: fromCents(l.price_data.unit_amount),
+              quantity: l.quantity,
+            })),
+            snapToBoundary(paidThrough),
+            startsAt,
+          )
+        : [];
+    const unbilledCents = unbilledLines.reduce((sum, l) => sum + l.cents, 0);
     const baseUrl = webBaseUrl();
     // the terms a PAID pick session is completed on; a bodyless session carries none of this
     const pickMeta: Record<string, string> = pick
@@ -936,7 +952,12 @@ export class BillingService {
         metadata: {
           tenantId,
           slug,
-          ...(paidThrough ? { [PAID_THROUGH_META]: paidThrough.toISOString() } : {}),
+          ...(paidThrough
+            ? {
+                [PAID_THROUGH_META]: paidThrough.toISOString(),
+                [UNBILLED_META]: String(unbilledCents),
+              }
+            : {}),
           planKey: pricing.planKey,
           interval,
           ...pickMeta,
@@ -2571,16 +2592,19 @@ export class BillingService {
     const noticeManualReplacedTx = async (tx: Prisma.TransactionClient, wasManual: boolean) => {
       if (!wasManual || !settled || isCatchupSession(session)) return;
       const paidThrough = session.metadata?.[PAID_THROUGH_META];
-      const starts = stripeSub?.trial_end;
-      const [from, to] = [new Date(paidThrough ?? 0), new Date((starts ?? 0) * 1000)].map((d) =>
-        d.toLocaleDateString("en-US", { dateStyle: "long", timeZone: "UTC" }),
-      );
+      const starts = (stripeSub?.trial_end ?? 0) * 1000;
+      const unbilled = Number(session.metadata?.[UNBILLED_META] ?? 0);
+      const day = (at: number, o: Intl.DateTimeFormatOptions = { month: "long", day: "numeric" }) =>
+        new Date(at).toLocaleDateString("en-US", { ...o, timeZone: "UTC" });
+      const from = day(Date.parse(paidThrough ?? ""));
+      const last = day(starts - 86_400_000);
+      const days = from === last ? from : `${from} to ${last}`;
       const lead =
         paidThrough && starts
-          ? `A card was added for this business, so its manual (bank transfer) invoicing was turned off. Nothing was charged. The card is first charged on ${to}.` +
-            (from === to
-              ? ""
-              : ` They had paid through ${from}, and the card doesn't bill the days between.`)
+          ? `A card was added for this business, so its manual (bank transfer) invoicing was turned off. Nothing was charged. The card is first charged on ${day(starts, { dateStyle: "long" })}.` +
+            (unbilled > 0
+              ? ` ${days} isn't billed (about $${fromCents(unbilled).toFixed(2)}).`
+              : "")
           : "A card payment now bills this business, so its manual (bank transfer) invoicing was turned off.";
       await writeAdminNotice(tx, {
         tenantId,
