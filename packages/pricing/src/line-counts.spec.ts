@@ -418,7 +418,7 @@ describe("summarizeByFamily", () => {
     const lines = [boxed(20, 2, 0), boxed(5, 0, 5), boxed(6, 1, 0, 6), { qty: 1, fam: null } as L];
     expect(rows(lines)).toEqual([
       ["Acme Pod", "31 pcs", "3 boxes · 5 pcs"],
-      ["Other lines", "1 pc", null],
+      ["Other lines", "1 line", null],
     ]);
   });
 
