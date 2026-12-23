@@ -18,7 +18,11 @@ import { TenantContextService } from "../tenant/tenant-context.service";
 import { UsersService } from "../users/users.service";
 import { TenantsService } from "../tenants/tenants.service";
 import { AuthService } from "../auth/auth.service";
-import { claimSignupLink, issueSignupLink } from "../auth/verification-link-eligibility";
+import {
+  claimSignupLink,
+  hasProvenAddress,
+  issueSignupLink,
+} from "../auth/verification-link-eligibility";
 import { revokeUserLinkTokens } from "../auth/link-token-revocation";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { MAIL_WALL_HOLD_CODE } from "../email/recipient-wall";
@@ -258,6 +262,29 @@ describeDb("W-2918a: letting a waiting sign-up in, on a real database", () => {
       expect(await liveLinks(user.id)).toBe(1);
     }, 60_000);
   });
+
+  it("a let-in never makes the address look confirmed; opening the link or confirming a new address does", async () => {
+    const tenant = await mkTenant("r");
+    const proven = async (id: string) => hasProvenAddress(prisma, await read(id));
+    const [letInUser, opened] = [await mkWaiting(tenant.id), await mkWaiting(tenant.id)];
+    expect(await proven(letInUser.id)).toBe(false); // still waiting
+    const { tempPassword } = await letIn(tenant.id, letInUser.id);
+    expect(await liveLinks(letInUser.id)).toBe(0);
+    expect(await proven(letInUser.id)).toBe(false);
+    await auth.login((await auth.validateUser(letInUser.username, tempPassword, tenant.id))!);
+    expect(await proven(letInUser.id)).toBe(false); // signing in proves nothing about the mailbox
+
+    expect(await tenants.sendVerificationAgain(opened.email)).toBe(true);
+    await auth.verifyEmailAndLogin(lastLink());
+    expect(await proven(opened.id)).toBe(true);
+
+    // what confirming a login-email change writes
+    await prisma.user.update({
+      where: { id: letInUser.id },
+      data: { emailVerifiedAt: new Date() },
+    });
+    expect(await proven(letInUser.id)).toBe(true);
+  }, 60_000);
 
   describe("the link and the let-in at the same moment", () => {
     it("let in first: no live link is left and the mailed one answers ALREADY_VERIFIED", async () => {
