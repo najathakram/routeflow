@@ -113,6 +113,18 @@ describe("W-1470 PR2: the invoice detail reads the two-fact view", () => {
     expect(screen.getByTestId("whats-next-banner")).toHaveAttribute("data-state", "overdue");
   });
 
+  it.each(["SENT", "OVERDUE"])(
+    "W-2890: overpaid past its due day, stored %s: reads Sent, no banner, actions stay",
+    (status) => {
+      seedSession("OPERATOR");
+      mockInvoice = invoice({ status, paidAmount: "50.00", balanceDue: "0.00", isOverdue: false });
+      renderWithProviders(<InvoiceDetailPage />);
+      expect(screen.getByTestId("invoice-status-badge")).toHaveTextContent(/^Sent$/);
+      expect(screen.getByTestId("whats-next-banner")).toBeEmptyDOMElement();
+      expect(screen.getAllByRole("button", { name: /record payment/i }).length).toBeGreaterThan(0);
+    },
+  );
+
   it("the badge has an aria-label with both facts", () => {
     seedSession("OPERATOR");
     mockInvoice = invoice();

@@ -449,6 +449,8 @@ describe("settings registry — structural source scan of every SystemConfig wri
         "settings.listColumns.vendorBills", // W-2855
         "settings.listColumns.orders", // W-2863
         "settings.listColumns.invoices",
+        "settings.listColumns.customers",
+        "settings.listColumns.products",
       ],
       // one loop in the controller writes every layout switch; the per-key proof is the "writes EVERY invoice layout key" test
       "INVOICE_LAYOUT_KEYS[name]": Object.values(INVOICE_LAYOUT_KEYS),

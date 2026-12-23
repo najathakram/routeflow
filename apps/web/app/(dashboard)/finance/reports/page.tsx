@@ -1712,7 +1712,7 @@ function ExpensesByCustomerReport({ from, to }: { from?: string; to?: string }) 
 
 // W-2565: how cost of goods reads now
 const RETURNED_COST_NOTE =
-  "Since 22 December 2026, goods that came back on a credit memo and went on the shelf no longer count as cost. Past months changed too.";
+  "Since 22 December 2026, goods that came back on a credit memo and went on the shelf no longer count as cost. Since 23 December 2026, this covers refunds too. Past months changed too.";
 
 function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = useProfitAndLoss(from, to);
@@ -1796,7 +1796,7 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
             {d.returnedCost ? (
               <tr>
                 <td className="px-4 py-2 pl-12 text-xs text-navy/60">
-                  Goods back on the shelf, from credit memos
+                  Goods back on the shelf, from returns
                 </td>
                 <td className="px-4 py-2 text-right text-xs text-navy/60">
                   of which {fmt(-d.returnedCost)}
