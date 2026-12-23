@@ -29,7 +29,8 @@ const DEFAULT_ADMIN: ResettableAdmin = {
   email: null,
   status: "ACTIVE",
 };
-interface Result {
+export interface AdminPasswordResult {
+  tenantId: string;
   emailTo: string | null;
   username: string;
   tempPassword: string;
@@ -47,23 +48,15 @@ interface Notice {
 const TOUCH = "!min-h-[44px] min-w-[44px]";
 const WIDE = `${TOUCH} w-full sm:w-auto`;
 const TRY_AGAIN: Notice = { text: "That didn't work. Try again.", bad: true };
-/** They can sign in already, so nothing was changed. */
-const ALREADY_IN: Record<string, Notice> = {
-  [API_ERROR_CODES.ADMIN_ALREADY_CONFIRMED]: {
-    text: "They've just confirmed. They can sign in with their own password.",
-  },
-  [API_ERROR_CODES.ADMIN_ALREADY_LET_IN]: {
-    text: "They've already been let in. If nobody has the temporary password, reset it.",
-  },
+/** What opens the business again: a cancelled one has no Reactivate button. */
+const CLOSED_COPY = {
+  SUSPENDED: "Reactivate the business first, then let them in.",
+  CANCELLED:
+    "This business is cancelled. Extend its trial in Plan & billing first, then let them in.",
 };
-const RESEND_SKIPPED: Record<string, Notice> = {
-  "test-business": { text: "Not sent. Test businesses don't send email.", bad: true },
-  confirmed: { text: "They've confirmed. They can sign in." },
-};
-/** The business was suspended or cancelled after the page loaded. */
-const CLOSED: Notice = { text: "Reactivate the business first, then let them in.", bad: true };
-const NOT_DELIVERED: Notice = {
-  text: "The email didn't go out. Let them in instead.",
+/** It was suspended or cancelled after the page loaded; the re-read says which. */
+const JUST_CLOSED: Notice = {
+  text: "This business isn't open, so nobody can be let in yet.",
   bad: true,
 };
 
@@ -104,7 +97,9 @@ export function AdminPasswordReset({
   onReread,
   onPick,
   waitingOnly = false,
-  closed = false,
+  closed = null,
+  trialEndsAt = null,
+  keep,
 }: {
   tenantId: string;
   admins: ResettableAdmin[];
@@ -116,12 +111,18 @@ export function AdminPasswordReset({
   /** Only the admins who wait to confirm; nothing at all when nobody waits (the top of Overview). */
   waitingOnly?: boolean;
   /** A suspended or cancelled business: the API lets nobody in until it is open again. */
-  closed?: boolean;
+  closed?: keyof typeof CLOSED_COPY | null;
+  /** When the trial ends or ended, for a business on one. */
+  trialEndsAt?: string | null;
+  /** The page's own state for the shown password, where a tab change unmounts this card. */
+  keep?: [AdminPasswordResult | null, (result: AdminPasswordResult | null) => void];
 }) {
   const [pickedId, setPickedId] = React.useState<string | null>(null);
   const [confirming, setConfirming] = React.useState(false);
   const [busy, setBusy] = React.useState(false);
-  const [result, setResult] = React.useState<Result | null>(null);
+  const own = React.useState<AdminPasswordResult | null>(null);
+  const [shown, setResult] = keep ?? own;
+  const result = shown?.tenantId === tenantId ? shown : null; // never another business's password
   const [problem, setProblem] = React.useState<Problem | null>(null);
   const [refused, setRefused] = React.useState<Record<string, Refusal>>({});
   const [copyState, setCopyState] = React.useState<"idle" | "copied" | "failed">("idle");
@@ -129,6 +130,7 @@ export function AdminPasswordReset({
   const [notice, setNotice] = React.useState<Notice | null>(null);
   const pickerId = React.useId();
   const resultRef = React.useRef<HTMLDivElement>(null);
+  const announced = React.useRef(result); // coming back to the tab does not take focus again
   const noticeRef = React.useRef<HTMLParagraphElement>(null);
   const valuesRef = React.useRef<HTMLDListElement>(null);
   const passwordRef = React.useRef<HTMLElement>(null);
@@ -146,7 +148,8 @@ export function AdminPasswordReset({
       null);
 
   React.useEffect(() => {
-    if (!result) return;
+    if (!result || announced.current === result) return;
+    announced.current = result;
     resultRef.current?.scrollIntoView?.({ block: "nearest" });
     resultRef.current?.focus();
   }, [result]);
@@ -163,10 +166,16 @@ export function AdminPasswordReset({
   /** Shared by both presses on a waiting sign-up: true when the refusal was one that changes what the card shows. */
   function waitingRefused(admin: ResettableAdmin, err: unknown): boolean {
     const { status, code } = statusOf(err);
+    // They can sign in already, so nothing was changed. By name: the card may show another admin by then.
+    const alreadyIn: Record<string, string> = {
+      [API_ERROR_CODES.ADMIN_ALREADY_CONFIRMED]:
+        "has just confirmed. They can sign in with their own password.",
+      [API_ERROR_CODES.ADMIN_ALREADY_LET_IN]: `has already been let in. If nobody has the temporary password, reset it${waitingOnly ? " in Business details" : ""}.`,
+    };
     if (status === 409 && code === API_ERROR_CODES.ADMIN_NOT_ACTIVE) {
       setRefused((r) => ({ ...r, [admin.id]: "off" }));
-    } else if (status === 409 && code && ALREADY_IN[code]) {
-      setNotice(ALREADY_IN[code]);
+    } else if (status === 409 && code && alreadyIn[code]) {
+      setNotice({ text: `${admin.username} ${alreadyIn[code]}` });
       onReread?.();
     } else return false;
     return true;
@@ -183,6 +192,7 @@ export function AdminPasswordReset({
       setCopyState("idle");
       setProblem(null);
       setResult({
+        tenantId,
         emailTo: typeof res.data.emailTo === "string" ? dots(res.data.emailTo) : null,
         username: res.data.username ?? admin.username,
         tempPassword: res.data.tempPassword,
@@ -203,8 +213,10 @@ export function AdminPasswordReset({
       }
       if (letIn && waitingRefused(admin, err)) return;
       if (letIn && (status === undefined || status >= 500)) setNotice(TRY_AGAIN);
-      else if (letIn && code === API_ERROR_CODES.ADMIN_PENDING_SIGNUP) setNotice(CLOSED);
-      else if (status === 409 && code === API_ERROR_CODES.ADMIN_PENDING_SIGNUP) {
+      else if (letIn && code === API_ERROR_CODES.ADMIN_PENDING_SIGNUP) {
+        setNotice(JUST_CLOSED);
+        onReread?.();
+      } else if (status === 409 && code === API_ERROR_CODES.ADMIN_PENDING_SIGNUP) {
         setRefused((r) => ({ ...r, [admin.id]: "pending" }));
       } else if (status === 409 && code === API_ERROR_CODES.ADMIN_NOT_ACTIVE) {
         setRefused((r) => ({ ...r, [admin.id]: "off" }));
@@ -247,15 +259,22 @@ export function AdminPasswordReset({
       if (data.sent) {
         const at = new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
         setNotice({ text: `Sent to ${dots(data.emailTo)} at ${at}. Ask them to look in spam.` });
+      } else if (data.reason === "confirmed") {
+        setNotice({ text: `${admin.username} has confirmed. They can sign in.` });
+        onReread?.();
+      } else if (data.reason === "test-business") {
+        setNotice({ text: "Not sent. Test businesses don't send email.", bad: true });
       } else {
-        setNotice(RESEND_SKIPPED[data.reason] ?? NOT_DELIVERED);
-        if (data.reason === "confirmed") onReread?.();
+        setNotice({
+          text: `The email didn't go out.${closed ? "" : " Let them in instead."}`,
+          bad: true,
+        });
       }
     } catch (err) {
       if (waitingRefused(admin, err)) return;
       setNotice(
         statusOf(err).status === 429
-          ? { text: "Give it a few minutes, or let them in.", bad: true }
+          ? { text: `Give it a few minutes${closed ? "" : ", or let them in"}.`, bad: true }
           : TRY_AGAIN,
       );
     } finally {
@@ -270,7 +289,7 @@ export function AdminPasswordReset({
       ref={noticeRef}
       tabIndex={-1}
       role={notice.bad ? "alert" : "status"}
-      className={`rounded text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${notice.bad ? "text-yellow-400" : "text-green-400"}`}
+      className={`rounded text-sm [overflow-wrap:anywhere] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-400 ${notice.bad ? "text-yellow-400" : "text-green-400"}`}
     >
       {notice.text}
     </p>
@@ -407,14 +426,20 @@ export function AdminPasswordReset({
       title = "Waiting to confirm";
       action = (
         <div className="flex flex-col items-start gap-3">
-          <p className="break-words text-sm text-slate-300">
+          <p className="max-w-full text-sm text-slate-300 [overflow-wrap:anywhere]">
             {chosen.username}
             {address ? ` (${maskAddress(address)})` : ""}
             {chosen.createdAt ? ` signed up ${longDate(new Date(chosen.createdAt))} and` : ""}{" "}
             hasn&apos;t confirmed their email.
           </p>
+          {trialEndsAt && (
+            <p className="text-sm text-slate-300">
+              The trial {new Date(trialEndsAt) > new Date() ? "ends" : "ended"}{" "}
+              {longDate(new Date(trialEndsAt))}.
+            </p>
+          )}
           {closed ? (
-            <p className="text-sm text-slate-300">{CLOSED.text}</p>
+            <p className="text-sm text-slate-300">{CLOSED_COPY[closed]}</p>
           ) : (
             <>
               <button

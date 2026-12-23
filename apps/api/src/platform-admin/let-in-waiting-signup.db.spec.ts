@@ -251,6 +251,18 @@ describeDb("W-2918a: letting a waiting sign-up in, on a real database", () => {
       expect(await liveLinks(user.id)).toBe(1);
     }, 60_000);
 
+    it("a cancelled business: refused the same, and let in once its trial is extended, as the card says", async () => {
+      const tenant = await mkTenant("s", { status: "CANCELLED" });
+      const user = await mkWaiting(tenant.id);
+      expect(await refusal(letIn(tenant.id, user.id))).toEqual({
+        status: 409,
+        code: API_ERROR_CODES.ADMIN_PENDING_SIGNUP,
+      });
+      await platform.extendTrial(tenant.id, 14);
+      const { tempPassword } = await letIn(tenant.id, user.id);
+      expect(await auth.validateUser(user.username, tempPassword, tenant.id)).toBeTruthy();
+    }, 60_000);
+
     it("without letIn a waiting admin is refused exactly as before", async () => {
       const tenant = await mkTenant("f");
       const user = await mkWaiting(tenant.id);

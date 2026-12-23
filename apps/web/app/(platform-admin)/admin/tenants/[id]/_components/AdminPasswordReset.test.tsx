@@ -268,6 +268,10 @@ describe("AdminPasswordReset", () => {
         screen.getByText("You'll get a temporary password to read to them. No email needed."),
       ).toBeInTheDocument();
       expect(container).not.toHaveTextContent("new@acme.com");
+      expect(screen.getByText(/signed up December/)).toHaveClass(
+        "max-w-full",
+        "[overflow-wrap:anywhere]",
+      );
       expect(screen.queryByRole("button", { name: "Reset admin password" })).toBeNull();
       for (const name of ["Let them in", "Send the email again"]) {
         const button = screen.getByRole("button", { name });
@@ -317,11 +321,11 @@ describe("AdminPasswordReset", () => {
     it.each([
       [
         "ADMIN_ALREADY_CONFIRMED",
-        "They've just confirmed. They can sign in with their own password.",
+        "new_admin has just confirmed. They can sign in with their own password.",
       ],
       [
         "ADMIN_ALREADY_LET_IN",
-        "They've already been let in. If nobody has the temporary password, reset it.",
+        "new_admin has already been let in. If nobody has the temporary password, reset it in Business details.",
       ],
     ])("%s: says so, and still does when the page reads them as active", async (code, message) => {
       post.mockRejectedValue(apiError(409, code));
@@ -360,13 +364,92 @@ describe("AdminPasswordReset", () => {
       expect(screen.queryByRole("alert")).toBeNull();
     });
 
-    it("a suspended business: says what to do first instead of a button that cannot work", () => {
-      render(<AdminPasswordReset tenantId="t-1" admins={[pending]} readState="loaded" closed />);
-      expect(
-        screen.getByText("Reactivate the business first, then let them in."),
-      ).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Let them in" })).toBeNull();
-      expect(screen.getByRole("button", { name: "Send the email again" })).toBeInTheDocument();
+    it.each([
+      ["SUSPENDED", "Reactivate the business first, then let them in."],
+      [
+        "CANCELLED",
+        "This business is cancelled. Extend its trial in Plan & billing first, then let them in.",
+      ],
+    ] as const)(
+      "%s: says what to do first, and never points at the button that is not there",
+      async (closed, words) => {
+        render(
+          <AdminPasswordReset
+            tenantId="t-1"
+            admins={[pending]}
+            readState="loaded"
+            closed={closed}
+          />,
+        );
+        expect(screen.getByText(words)).toBeInTheDocument();
+        expect(screen.queryByRole("button", { name: "Let them in" })).toBeNull();
+        post.mockResolvedValueOnce({ data: { sent: false, reason: "not-delivered" } });
+        sendAgain();
+        expect((await screen.findByRole("alert")).textContent).toBe("The email didn't go out.");
+        post.mockRejectedValueOnce(apiError(429));
+        sendAgain();
+        expect(await screen.findByText("Give it a few minutes.")).toBeInTheDocument();
+      },
+    );
+
+    it("a business closed since the page loaded: says so and reads the page again", async () => {
+      post.mockRejectedValue(apiError(409, "ADMIN_PENDING_SIGNUP"));
+      renderCard([pending]);
+      letIn();
+      expect(await screen.findByRole("alert")).toHaveTextContent(
+        "This business isn't open, so nobody can be let in yet.",
+      );
+      expect(onReread).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ["2099-01-06T15:00:00.000Z", "The trial ends January 6, 2099."],
+      ["2026-01-06T15:00:00.000Z", "The trial ended January 6, 2026."],
+    ])("says when the trial ends (%s)", (trialEndsAt, words) => {
+      render(
+        <AdminPasswordReset
+          tenantId="t-1"
+          admins={[pending]}
+          readState="loaded"
+          trialEndsAt={trialEndsAt}
+        />,
+      );
+      expect(screen.getByText(words)).toBeInTheDocument();
+    });
+
+    it("two waiting: the answer names the one who confirmed, not the one the card shows next", async () => {
+      const second = { ...pending, id: "u5", username: "second_admin" };
+      post.mockRejectedValue(apiError(409, "ADMIN_ALREADY_CONFIRMED"));
+      const card = (admins: ResettableAdmin[]) => (
+        <AdminPasswordReset tenantId="t-1" admins={admins} readState="loaded" waitingOnly />
+      );
+      const { rerender } = render(card([pending, second]));
+      letIn();
+      await screen.findByRole("status");
+      rerender(card([{ ...pending, status: "ACTIVE", pendingSignup: false }, second]));
+      expect(screen.getByText(/^second_admin \(/)).toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent("new_admin has just confirmed.");
+    });
+
+    it("a password kept for another business is never shown", () => {
+      const kept = {
+        tenantId: "t-2",
+        emailTo: null,
+        username: "other",
+        tempPassword: "XXXXXX-XXXXXX",
+        emailSent: false,
+        emailSkippedReason: null,
+        slug: null,
+      };
+      render(
+        <AdminPasswordReset
+          tenantId="t-1"
+          admins={[jo]}
+          readState="loaded"
+          keep={[kept, jest.fn()]}
+        />,
+      );
+      expect(screen.queryByLabelText("Temporary password")).toBeNull();
     });
 
     it("the email went out: names the masked address and the time, by tenant and user id", async () => {
@@ -377,6 +460,7 @@ describe("AdminPasswordReset", () => {
       expect(status.textContent).toMatch(
         /^Sent to n•••@acme\.com at \d{1,2}:\d{2}\s[AP]M\. Ask them to look in spam\.$/,
       );
+      expect(status).toHaveClass("[overflow-wrap:anywhere]");
       expect(status).toHaveFocus();
       expect(post).toHaveBeenCalledWith(RESEND, { userId: "u4" });
       expect(onReread).not.toHaveBeenCalled();
@@ -385,7 +469,7 @@ describe("AdminPasswordReset", () => {
     it.each([
       ["not-delivered", "The email didn't go out. Let them in instead."],
       ["test-business", "Not sent. Test businesses don't send email."],
-      ["confirmed", "They've confirmed. They can sign in."],
+      ["confirmed", "new_admin has confirmed. They can sign in."],
     ])("the email was not sent (%s): says why", async (reason, words) => {
       post.mockResolvedValue({ data: { sent: false, reason } });
       renderCard([pending]);
