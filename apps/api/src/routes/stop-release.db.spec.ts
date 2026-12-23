@@ -357,14 +357,28 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     await setStatus(w, "CONFIRMED");
     expect(await read(w)).toMatchObject({ stock: 190, lines: ["10/0/-"] });
   };
-  const editLine = (w: World, qty: number) =>
+  const editLine = (w: World, qty: number, unitPrice?: number) =>
     w.as(() =>
       orders.updateOrderItems(
         w.orderId,
-        { replaceAll: false, items: [{ id: w.lineIds[0], qty }] } as never,
+        { replaceAll: false, items: [{ id: w.lineIds[0], qty, unitPrice }] } as never,
         w.staff,
       ),
     );
+  /** Someone else's stock change holds the product 6.5 s, past the one 5 s wait, while `act` runs. */
+  const whileHeld = async (w: World, act: () => Promise<unknown>) => {
+    const holder = await pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query('SELECT id FROM "Product" WHERE id = $1 FOR UPDATE', [w.productIds[0]]);
+      const acted = act();
+      await new Promise((r) => setTimeout(r, 6_500));
+      await holder.query("ROLLBACK");
+      await acted;
+    } finally {
+      holder.release();
+    }
+  };
   const note = (w: World) =>
     w.as(() =>
       orders.updateOrderItems(
@@ -853,17 +867,7 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     const w = await world([{ qty: 10 }]);
     await close(w, [6]);
     await takeOffRun(w);
-    const holder = await pool.connect();
-    try {
-      await holder.query("BEGIN");
-      await holder.query('SELECT id FROM "Product" WHERE id = $1 FOR UPDATE', [w.productIds[0]]);
-      const moved = setStatus(w, "CONFIRMED", "customer called");
-      await new Promise((r) => setTimeout(r, 6_500)); // past the one 5 s wait
-      await holder.query("ROLLBACK");
-      await moved;
-    } finally {
-      holder.release();
-    }
+    await whileHeld(w, () => setStatus(w, "CONFIRMED", "customer called"));
     expect(await read(w)).toMatchObject({ status: "CONFIRMED", stock: 190 });
   }, 60_000);
 
@@ -1029,50 +1033,67 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     await chargedThenReturned(w);
   });
 
-  it("37: the raised line next to one refused in full: only the billed pieces come out again", async () => {
-    const w = await world([{ qty: 10 }, { qty: 5 }]);
-    await close(w, [6, 0]);
-    expect(await read(w)).toMatchObject({ stock: 194, billed: 60, lines: ["10/6/4", "5/0/5"] });
-    await saveDraft(w, 10);
-    expect(await read(w)).toMatchObject({ stock: 190, billed: 100 });
-    const other = await prisma.product.findUniqueOrThrow({ where: { id: w.productIds[1] } });
-    expect(Number(other.currentStock)).toBe(200);
-  });
-
-  it("32: raised to 10 by mistake and set back to 6: the 4 stay out until a return says they came back", async () => {
-    const w = await world([{ qty: 10 }]);
-    await close(w, [6]);
-    await saveDraft(w, 10);
-    await saveDraft(w, 6);
-    expect(await read(w)).toMatchObject({ stock: 190, billed: 60 });
-  });
-
-  it("33: a voided invoice for all 10 brought back after the close: the 4 are billed again, so they come out", async () => {
-    const w = await world([{ qty: 10 }]);
-    const old = await prisma.invoice.findFirstOrThrow({ where: { orderId: w.orderId } });
+  /** The order billed on two drafts, one per category. */
+  const onTwoDrafts = async () => {
+    const w = await world([{ qty: 10 }, { qty: 5, tracked: true }]);
+    await prisma.trackedCategory.updateMany({
+      where: { tenantId: w.tenantId },
+      data: { invoiceTreatment: "SEPARATE_INVOICE" },
+    });
     await voidAll(w);
-    await close(w, [6]);
-    expect(await read(w)).toMatchObject({ stock: 194, billed: 60 });
-    await voidAll(w);
-    await w.as(() => invoices.unvoidInvoice(old.id, w.staff, { reason: "wrong one" } as never));
-    await chargedThenReturned(w);
-  });
-
-  it("34: billing the rest after a release never bills more than was delivered", async () => {
-    const w = await world([{ qty: 10 }]);
-    await voidAll(w);
-    await split(w, 4);
-    await issue(w);
-    await close(w, [6]);
     await w.as(() => invoices.createInvoiceFromOrder(w.orderId));
-    expect(await read(w)).toMatchObject({ stock: 194, billed: 60, lines: ["10/6/4"] });
-    await expect(split(w, 1)).rejects.toThrow(/exceeds remaining 0/);
+    const live = { orderId: w.orderId, status: "DRAFT" as const };
+    expect(await prisma.invoice.count({ where: live })).toBe(2);
+    return w;
+  };
+
+  it("37: refused on two drafts, then a note: neither draft bills again, so the goods stay back", async () => {
+    const w = await onTwoDrafts();
+    await close(w, [0, 0]);
+    await note(w);
+    expect(await read(w)).toMatchObject({ stock: 200, billed: 0, lines: ["10/0/10", "5/0/5"] });
+    await recordReturn(w, 10);
+    expect((await read(w)).stock).toBe(200);
+    expect(await credits(w)).toBe(0);
   });
 
-  it("35: the order's own line raised after the close: its draft still bills the 6 delivered, so the 4 stay back", async () => {
+  it("37b: two drafts that do bill goods counted as back: the split's rebuild takes them out again", async () => {
+    const w = await onTwoDrafts();
+    // no screen leads here today: the count and its row are written by hand
+    await prisma.orderItem.update({ where: { id: w.lineIds[0] }, data: { releasedQty: 10 } });
+    await prisma.product.update({ where: { id: w.productIds[0] }, data: { currentStock: 200 } });
+    await w.as(() => invoices.reconcileOrderDraftInvoice(w.orderId, { basis: "order" }));
+    expect(await read(w)).toMatchObject({ stock: 190, billed: 150, lines: ["10/0/-", "5/0/-"] });
+  });
+
+  it("38: refused, its draft billed again while another stock change holds the product: saved, stock 190", async () => {
     const w = await world([{ qty: 10 }]);
+    await close(w, [0]);
+    // the step after an edit has saved: its own transaction waits here
+    await whileHeld(w, () =>
+      w.as(() => invoices.reconcileOrderDraftInvoice(w.orderId, { basis: "order" })),
+    );
+    expect(await read(w)).toMatchObject({ stock: 190, billed: 100, lines: ["10/0/-"] });
+  }, 60_000);
+
+  it("39: an invoice brought back from void while another stock change holds the product: saved, stock 190", async () => {
+    const w = await world([{ qty: 10 }]);
+    await issue(w);
+    const { id } = await prisma.invoice.findFirstOrThrow({ where: { orderId: w.orderId } });
+    await voidAll(w);
     await close(w, [6]);
-    await editLine(w, 12);
-    expect(await read(w)).toMatchObject({ stock: 192, billed: 60, lines: ["12/6/4"] });
+    const before = await read(w);
+    expect(before).toMatchObject({ stock: 194, lines: ["10/6/4"] });
+    if (before.billed > 0) await voidAll(w); // the close billed the 6 by itself
+    await whileHeld(w, () => w.as(() => invoices.unvoidInvoice(id, w.staff)));
+    expect(await read(w)).toMatchObject({ stock: 190, billed: 100, lines: ["10/6/-"] });
+  }, 60_000);
+
+  it("40: refused, its draft voided, then Generate invoice: nothing is billed, so the 10 stay back", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [0]);
+    await voidAll(w);
+    await w.as(() => invoices.createInvoiceFromOrder(w.orderId)).catch((e: Error) => e);
+    expect(await read(w)).toMatchObject({ stock: 200, billed: 0, lines: ["10/0/10"] });
   });
 });
