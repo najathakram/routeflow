@@ -133,6 +133,70 @@ for (const { w, h } of [
   });
 }
 
+for (const { w, h } of [
+  { w: 390, h: 657 },
+  { w: 479, h: 600 },
+  { w: 320, h: 800 },
+  { w: 390, h: 844 },
+]) {
+  test(`with text at 150% the facts stay under the link and Skip stays off the button @${w}x${h}`, async ({
+    page,
+  }) => {
+    await open(page, w, h);
+    await expect(page.locator("html")).toHaveClass(/js-motion/);
+    const box = await page.evaluate(() => {
+      const cap = document.querySelector(".stx-cap[data-first]")!;
+      const sized = Array.from(cap.querySelectorAll<HTMLElement>("*"), (el) => {
+        const cs = getComputedStyle(el);
+        return { el, size: parseFloat(cs.fontSize), line: parseFloat(cs.lineHeight) };
+      });
+      for (const { el, size, line } of sized) {
+        el.style.fontSize = `${size * 1.5}px`;
+        if (line) el.style.lineHeight = `${line * 1.5}px`;
+      }
+      const at = (sel: string) => cap.querySelector(sel)!.getBoundingClientRect();
+      const skip = document.querySelector(".stx-skip")!.getBoundingClientRect();
+      const steps = document.querySelector(".stx-steps")!.getBoundingClientRect();
+      return {
+        skip: skip.bottom,
+        steps: steps.top,
+        buttonTop: at(".btn").top,
+        button: at(".btn").bottom,
+        link: at(".hx-more").bottom,
+        facts: at(".does").top,
+      };
+    });
+    expect(box.link).toBeGreaterThan(box.button);
+    expect(box.facts).toBeGreaterThanOrEqual(box.link - 0.5);
+    expect(box.skip).toBeLessThanOrEqual(box.buttonTop);
+    // the step row runs along the bottom, so Skip is never on it, whichever step shows
+    expect(box.skip).toBeLessThanOrEqual(box.steps);
+  });
+}
+
+test("on a phone the header's Pricing link reads on the dark closing band", async ({ page }) => {
+  await open(page, 390, 844);
+  // the page grows as its pinned scenes are set up, so go to the band until the header is over it
+  await expect(async () => {
+    await page.evaluate(() => {
+      const top =
+        document.querySelector("section.end")!.getBoundingClientRect().top + window.scrollY;
+      window.scrollTo({ top: top + 80, behavior: "instant" });
+    });
+    await expect(page.locator(".site-header")).toHaveClass(/on-dark/, { timeout: 500 });
+  }).toPass({ timeout: 10_000 });
+  const price = page.locator(".site-header .nav-price");
+  await expect(price).toBeVisible();
+  const want = await page.evaluate(() => {
+    const probe = document.querySelector(".site-header")!.appendChild(document.createElement("i"));
+    probe.style.color = "var(--rf-on-panel-2)";
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  await expect(price).toHaveCSS("color", want);
+});
+
 // ─── T15 ────────────────────────────────────────────────────────────────────
 
 for (const { w, h } of SCREENS) {

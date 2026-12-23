@@ -408,11 +408,22 @@ function installReader(cfg: ReaderCfg): void {
     candCache = { n, els: [...out] };
     return candCache.els;
   };
+  /** Inside a box cut to one pixel (a table head on a phone): read aloud, never drawn. */
+  const screenReaderOnly = (e: Element) => {
+    for (let p: Element | null = e; p && p !== body; p = p.parentElement) {
+      const cs = getComputedStyle(p);
+      if (cs.position !== "absolute" || cs.overflow !== "hidden") continue;
+      const r = p.getBoundingClientRect();
+      if (r.width <= 1 && r.height <= 1) return true;
+    }
+    return false;
+  };
   /** A text a visitor could see: rendered, not visibility:hidden, not inside an aria-hidden decoration (opacity is left to the settle). */
   const visibleInPrinciple = (e: HTMLElement) =>
     e.getClientRects().length > 0 &&
     getComputedStyle(e).visibility === "visible" &&
-    !e.closest('[aria-hidden="true"]');
+    !e.closest('[aria-hidden="true"]') &&
+    !screenReaderOnly(e);
   const inView = (e: Element) => {
     const r = e.getBoundingClientRect();
     return (
@@ -467,7 +478,7 @@ function installReader(cfg: ReaderCfg): void {
           plant: plantOf(b),
         });
       }
-      const l = e.closest("a.link, .band-ink a:not(.btn)");
+      const l = e.closest("a.link, a.hx-more, .fq a, .band-ink a:not(.btn)");
       if (l && sp.shown(l) && once(S.seenLink, l, partOf(l) === "header" ? hs : "*")) {
         const behind = bgOf(l.parentElement);
         const dark = behind ? lum(behind) < 0.2 : null;
@@ -843,7 +854,8 @@ function installReader(cfg: ReaderCfg): void {
             : e.closest("dialog:not([open])")
               ? "closed-dialog"
               : "unreached";
-        const listed = reason === "unreached" && hit(e, "not-rendered");
+        const listed =
+          reason === "unreached" && e.getClientRects().length === 0 && hit(e, "not-rendered");
         unreached.push({
           ...infoOf(e),
           reason,
