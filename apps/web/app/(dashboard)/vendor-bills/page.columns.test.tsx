@@ -254,7 +254,7 @@ describe("bills list: the business's columns", () => {
     expect(sent[1]).toEqual(["status", "paid"]);
   });
 
-  it("a late bill still says Overdue on its card with Due date hidden", async () => {
+  it("a late bill still says Overdue on its card and row with Due date hidden", async () => {
     stored = ["dueDate"];
     BILLS[1]!.dueDate = "2020-01-05T00:00:00.000Z";
     const { container } = renderWithProviders(<ExpensesPage />);
@@ -263,6 +263,11 @@ describe("bills list: the business's columns", () => {
     expect(a).not.toHaveTextContent(/Due |Overdue/);
     expect(b).toHaveTextContent("Overdue");
     expect(b).not.toHaveTextContent("Due Jan");
+
+    const row = (no: string) => within(table()).getByText(no).closest("tr") as HTMLTableRowElement;
+    expect(row("BILL-A")).not.toHaveTextContent("Overdue");
+    expect(row("BILL-B").cells[1]).toHaveTextContent("Overdue");
+    expect(row("BILL-B")).toHaveClass("!border-l-red-400");
     BILLS[1]!.dueDate = "2099-01-05T00:00:00.000Z";
   });
 
