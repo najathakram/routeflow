@@ -8,12 +8,14 @@ export function WhatsNextBanner({
   state,
   lateBy,
   partial,
+  balanceDue,
   issue,
   deliver,
 }: {
   state: string;
   lateBy: string;
   partial: boolean;
+  balanceDue: number;
   /** W-2627: a draft sale is issued from this page, not sent. */
   issue?: boolean;
   /** W-2860: that sale's goods already left the stock count: delivering it is what issues it. */
@@ -35,6 +37,7 @@ export function WhatsNextBanner({
   }
 
   if (state === "SENT" || state === "VIEWED") {
+    if (balanceDue <= 0) return null; // W-2890: overpaid, so there is no payment to wait for
     return (
       <div className="flex items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
         <div className="flex items-start gap-3">
