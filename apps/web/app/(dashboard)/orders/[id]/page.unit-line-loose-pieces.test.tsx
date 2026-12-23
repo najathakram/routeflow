@@ -259,6 +259,42 @@ describe("order edit: 3 Cases + 8 pcs says its 44 pieces before Save (W-2801)", 
     expect(entry).not.toHaveProperty("qty");
   });
 
+  describe("W-2841: 0 Cases + 8 pcs, a line no count can name", () => {
+    const EIGHT = { ...PART, qty: 8, boxes: 0, subtotal: 16 };
+    const delivered = { status: "DELIVERED", deliveredQty: 8, lineEditMode: "CORRECT" };
+
+    it("30.00 is on the 8 pieces: 20.00, and its own split goes with it", async () => {
+      await open(EIGHT);
+      expect(within(row()).getByRole("status")).toHaveTextContent("8 pcs");
+      price("30");
+      expect(shown()).toEqual(all("$20.00")); // before: $16.00, then "Nothing was saved."
+      const [entry] = await saved();
+      expect(entry).toMatchObject({ id: "li-1", unitLabel: "Case", unitPrice: 30 });
+      expect(entry).toMatchObject({ boxes: 0, pieces: 8 });
+      expect(entry).not.toHaveProperty("qty");
+    });
+
+    it("delivered, an admin's correction: the price goes alone", async () => {
+      await open({ ...EIGHT, ...delivered }, { status: "DELIVERED" });
+      price("30");
+      expect(shown()).toEqual(all("$20.00"));
+      const [entry] = await saved();
+      expect(entry).toMatchObject({ id: "li-1", unitLabel: "Case", unitPrice: 30 });
+      for (const key of ["qty", "boxes", "pieces"]) expect(entry).not.toHaveProperty(key);
+    });
+
+    it("a note goes with no quantity and no price", async () => {
+      await open(EIGHT);
+      const note = within(row()).getByPlaceholderText(/Note for this line/);
+      fireEvent.change(note, { target: { value: "Top shelf" } });
+      expect(shown()).toEqual(all("$16.00"));
+      const [entry] = await saved();
+      expect(entry).toMatchObject({ id: "li-1", notes: "Top shelf" });
+      for (const key of ["qty", "boxes", "pieces", "unitPrice"])
+        expect(entry).not.toHaveProperty(key);
+    });
+  });
+
   it("delivered and locked: the quantity as text says the pieces too", async () => {
     const line = { status: "DELIVERED", deliveredQty: 44, lineEditMode: "LOCKED" };
     await open({ ...PART, ...line }, { status: "PARTIALLY_DELIVERED" });

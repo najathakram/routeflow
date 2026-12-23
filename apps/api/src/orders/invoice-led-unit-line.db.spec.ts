@@ -1002,18 +1002,24 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     90_000,
   );
 
+  /** The line on a confirmed order, setting off: nothing delivered, nothing billed. */
+  async function seedOpen(shape: SeedOptions["shape"]) {
+    const s = await seed({ on: false, shape });
+    const open = { status: "PENDING", deliveredQty: 0, invoicedQty: 0 } as const;
+    await prisma.invoice.delete({ where: { id: s.invoice.id } });
+    await prisma.deliveryMutation.deleteMany({ where: { tenantId: s.tenantId } });
+    await prisma.orderItem.update({ where: { id: s.line.id }, data: open });
+    await prisma.order.update({ where: { id: s.order.id }, data: { status: "CONFIRMED" } });
+    return s;
+  }
+
   it.each([
     ["30.00", REPRICED, 110], // before: 36 pieces, 90.00, and 8 pieces back on the shelf
     ["a note alone", { notes: "Top shelf" }, 88], // before: 36 pieces, 72.00
   ])(
     "W-2801, setting off: the order page on 3 Cases + 8 pcs not delivered yet, %s: 44 pieces stay",
     async (_what, change, total) => {
-      const s = await seed({ on: false, shape: PART });
-      const open = { status: "PENDING", deliveredQty: 0, invoicedQty: 0 } as const;
-      await prisma.invoice.delete({ where: { id: s.invoice.id } });
-      await prisma.deliveryMutation.deleteMany({ where: { tenantId: s.tenantId } });
-      await prisma.orderItem.update({ where: { id: s.line.id }, data: open });
-      await prisma.order.update({ where: { id: s.order.id }, data: { status: "CONFIRMED" } });
+      const s = await seedOpen(PART);
       await edit(s, pageBody(s, change));
       expect(await figuresOf(s)).toEqual({
         ...{ line: [44, 3, 8, total], delivered: 0, invoice: null, stock: [] },
@@ -1052,12 +1058,58 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     });
   }, 90_000);
 
-  it("W-2816: 8 loose pieces and no whole Case has no count: a new price alone is refused, nothing moves", async () => {
-    const s = await seed({ shape: { unitsPerBox: 12, boxes: 0, pieces: 8, qty: 8, subtotal: 16 } });
-    await expect(edit(s, priceOnly(s, 30))).rejects.toMatchObject({
-      status: 409,
-      response: { code: "UNIT_AWARE_LINE" },
-    }); // before: 8 Cases, 96 pieces, 240.00
-    expect(await figuresOf(s)).toEqual(held(8, 0, 8, 16));
-  }, 90_000);
+  /** 0 Cases + 8 pcs: a line no count can name. */
+  const LOOSE_ONLY = { unitsPerBox: 12, boxes: 0, pieces: 8, qty: 8, subtotal: 16 };
+
+  it.each([
+    ["on", true, { overrideReason: "Agreed price" }],
+    ["on, the entry with nothing beside the price", true, { overrideReason: undefined }],
+    ["off, the order page's body", false, { boxes: 0, pieces: 8 }],
+  ])(
+    "W-2816: 8 loose pieces and no whole Case, setting %s: a new price alone is on the 8 pieces",
+    async (_what, on, more) => {
+      const s = await seed({ on, shape: LOOSE_ONLY });
+      await edit(s, priceOnly(s, 30, more)); // before: 8 Cases, 96 pieces, 240.00
+      expect(await figuresOf(s)).toEqual(held(8, 0, 8, 20));
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  it.each([
+    ["30.00", { ...REPRICED, boxes: 0, pieces: 8 }, 20], // before: 400, the page refused it too
+    ["a note alone", { notes: "Top shelf" }, 16],
+  ])(
+    "W-2841: the order page on 8 loose pieces not delivered yet, %s: the 8 pieces stay",
+    async (_what, change, total) => {
+      const s = await seedOpen(LOOSE_ONLY);
+      const { id, unitLabel } = s.line;
+      await edit(s, [{ id, action: "UPDATE", unitLabel, productId: s.product.id, ...change }]);
+      expect(await figuresOf(s)).toEqual({
+        ...{ line: [8, 0, 8, total], delivered: 0, invoice: null, stock: [] },
+      });
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  it.each([
+    ["3 Cases", WHOLE, held(36, 3, 0, 60), 72], // before: 432 pieces, 720.00
+    ["3 Cases + 8 pcs", PART, held(44, 3, 8, 73.33), 88], // before: 528 pieces, 880.00
+    ["8 loose pieces", LOOSE_ONLY, held(8, 0, 8, 13.33), 16], // before: 96 pieces, 160.00
+  ])(
+    "W-2816: %s paid in full: a lower price alone is saved, the invoice stays paid",
+    async (_what, shape, after, amount) => {
+      const s = await seed({ shape, invoice: { status: "PAID" } });
+      const { tenantId } = s;
+      await prisma.invoicePayment.create({
+        data: { tenantId, invoiceId: s.invoice.id, amount, method: "CASH", status: "PAID" },
+      });
+      await edit(s, priceOnly(s, 20));
+      expect(await figuresOf(s)).toEqual(after);
+      const invoice = await prisma.invoice.findUnique({ where: { id: s.invoice.id } });
+      expect(invoice).toMatchObject({ status: "PAID" });
+    },
+    90_000,
+  );
 });

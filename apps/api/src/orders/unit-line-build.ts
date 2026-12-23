@@ -151,13 +151,25 @@ const toLadderProduct = (p: UnitLineProduct): LadderProduct => ({
 export const requestsUnit = (item: { unitLabel?: string | null } | null | undefined): boolean =>
   (item?.unitLabel ?? "").trim() !== "";
 
-/** W-2801: the split a stored unit line keeps when an entry names its unit and its stored count (`storedUnitSplit`). */
+/**
+ * W-2801: the split a stored unit line keeps when an entry names its unit and its stored count (`storedUnitSplit`), or
+ * (W-2841) sends its own split back with no count: "0 Cases + 8 pcs" has no count to name.
+ */
 export function keptLooseSplit(
-  sent: { qty?: unknown; unitLabel?: string | null },
+  sent: {
+    qty?: unknown;
+    unitLabel?: string | null;
+    boxes?: number | null;
+    pieces?: number | null;
+  },
   held: HeldSplitLine | null | undefined,
 ): LineSplit | null {
-  if (!requestsUnit(sent) || !keepsHeldUnit(sent.unitLabel, held?.unitLabel)) return null;
-  return storedUnitSplit(sent, held);
+  if (!held || !requestsUnit(sent) || !keepsHeldUnit(sent.unitLabel, held.unitLabel)) return null;
+  if (sent.qty != null) return storedUnitSplit(sent, held);
+  const sameSplit = sent.pieces === (held.pieces ?? 0) && (sent.boxes ?? 0) === (held.boxes ?? 0);
+  const qty = Number(held.qty);
+  const split = normalizeBoxesPieces({ qty, unitsPerBox: Number(held.unitsPerBox) });
+  return sameSplit && qty > 0 && split.qty === qty ? split : null;
 }
 
 /** true when `resolveLineUnits` decided this line is NOT the pack — the only lines built here. */
@@ -394,7 +406,8 @@ export function buildUnitLine(input: {
   const ladderProduct = toLadderProduct(product);
   const label = resolved.unitLabel;
   if (label == null) throw new Error("buildUnitLine needs a unit-aware resolution, not the pack");
-  if ((item.boxes ?? 0) > 0 || (item.pieces ?? 0) > 0) {
+  const ownSplit = input.keptSplit != null && item.qty == null; // the line's own split, sent back
+  if (!ownSplit && ((item.boxes ?? 0) > 0 || (item.pieces ?? 0) > 0)) {
     throw new BadRequestException(
       `A line sold by the ${label} takes a quantity of ${label} units only — leave boxes and pieces out.`,
     );

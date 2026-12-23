@@ -139,9 +139,16 @@ describe("W-2801 / W-2816: a new price alone never changes how much a unit line 
     },
   );
 
-  it("a line with no whole Case has no count: 409, never its 8 pieces as 8 Cases", () => {
-    expect(() => carried({ boxes: 0, qty: 8 })).toThrow(ConflictException);
-  });
+  it.each([
+    ["8 pcs", { boxes: 0, qty: 8 }, { boxes: 0, pieces: 8 }], // before: 8 Cases
+    ["40 pieces with no split", { boxes: null, pieces: null, qty: 40 }, { boxes: 0, pieces: 0 }],
+  ])(
+    "a price-only entry on %s, a line with no count, carries its split back",
+    (_w, line, split) => {
+      const [entry] = carried(line)!;
+      expect(entry).toEqual({ id: "L1", unitLabel: "Case", unitPrice: 30, ...split });
+    },
+  );
 
   async function written(item: Record<string, unknown>, line = {}, isSubstitute = false) {
     const row = { ...part, priceType: "STANDARD", ...line };
@@ -171,6 +178,31 @@ describe("W-2801 / W-2816: a new price alone never changes how much a unit line 
     const resized = { unitsPerBox: 10, qty: 38 };
     expect(await written({ qty: 3, unitPrice: 30 }, resized)).toEqual([38, 3, 8, 114]);
     expect(await written({ qty: 3 }, {}, true)).toEqual([36, 3, 0, 72]);
+  });
+
+  const loose = { boxes: 0, pieces: 8, qty: 8, deliveredQty: 8 };
+  const noSplit = { boxes: null, pieces: null, qty: 40, deliveredQty: 40 };
+  it.each([
+    ["8 pcs", { boxes: 0, pieces: 8 }, loose, [8, 0, 8, 20]], // before: 400
+    ["40 pieces, all loose", { pieces: 40 }, { ...noSplit, pieces: 40 }, [40, 3, 4, 100]],
+    ["40 pieces with no split", { boxes: 0, pieces: 0 }, noSplit, [40, 3, 4, 100]],
+    ["3 Cases + 8 pcs", { boxes: 3, pieces: 8 }, {}, [44, 3, 8, 110]],
+    ["8 pcs, no pack size on it", { pieces: 8 }, { ...loose, unitsPerBox: null }, [8, 0, 8, 20]],
+  ])("%s sent back as its own split at 30.00 keeps its pieces", async (_w, sent, line, after) => {
+    expect(await written({ unitPrice: 30, ...sent }, line)).toEqual(after);
+  });
+
+  it.each([
+    ["other pieces", { pieces: 5 }, loose],
+    ["other Cases", { boxes: 1, pieces: 8 }, loose],
+    ["no quantity at all", {}, loose],
+    ["a line of nothing", { pieces: 0 }, { boxes: 0, pieces: 0, qty: 0 }],
+    ["part of a piece", { pieces: 0 }, { ...noSplit, qty: 7.5 }],
+    ["a substitute", { pieces: 8 }, loose, true],
+  ])("guard: %s stay refused", async (_w, sent, line, substitute = false) => {
+    await expect(written({ unitPrice: 30, ...sent }, line, substitute)).rejects.toThrow(
+      BadRequestException,
+    );
   });
 
   it("guard: pieces or a split beside the count stay refused", async () => {

@@ -444,7 +444,7 @@ const isUnitLine = (held: DeliveredLockLine): boolean => (held.unitLabel ?? "").
  * a bare `{ id, unitPrice }` is silently dropped (the web always sends the quantity along). A price-only entry on a
  * CORRECT line therefore carries the line's own quantity, so the price is applied, never accepted and ignored.
  * W-2816: an entry's `qty` on a unit line COUNTS the unit, and the line stores pieces, so it carries the count (3 Cases,
- * never 36). A line with no whole unit ("0 Cases + 8 pcs") has no count to carry: refused, never guessed.
+ * never 36). "0 Cases + 8 pcs" has no count: it carries its own split back, and the unit writer keeps it (`keptLooseSplit`).
  */
 function withHeldQtyWhenPriceOnly<T extends DeliveredLockEntry>(
   entry: T,
@@ -459,11 +459,7 @@ function withHeldQtyWhenPriceOnly<T extends DeliveredLockEntry>(
   if (!priceOnly || removes || held.qty == null) return entry;
   if (!isUnitLine(held)) return { ...entry, qty: Number(held.qty) };
   const count = unitLineCount(held);
-  if (count == null)
-    throw new ConflictException({
-      code: API_ERROR_CODES.UNIT_AWARE_LINE,
-      message: `This line holds loose pieces and no whole ${held.unitLabel}, so its price can't be changed by the ${held.unitLabel}.`,
-    });
+  if (count == null) return { ...entry, boxes: held.boxes ?? 0, pieces: held.pieces ?? 0 };
   return { ...entry, qty: count };
 }
 

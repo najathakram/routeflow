@@ -39,6 +39,7 @@ export interface LockableEditLine {
  * SA-388: the first LOCKED unit line (no derivable count) that this session changed — its price,
  * note, qty or a substitution. Cancelling is still allowed (it sends no qty). Both save paths
  * call this BEFORE building a payload and refuse with a visible message when it returns a line.
+ * W-2841: a line that says its loose pieces ("8 pcs") takes a price or a note on them; only its count is locked.
  */
 export function findLockedUnitLineEdit<T extends LockableEditLine>(
   items: T[],
@@ -51,9 +52,10 @@ export function findLockedUnitLineEdit<T extends LockableEditLine>(
     const priceChanged = Math.abs(edited.unitPrice - Number(orig.unitPrice)) > 0.0001;
     const noteChanged = (edited.notes ?? "").trim() !== ((orig.notes as string) ?? "").trim();
     const qtyChanged = Math.abs(edited.qty - edited.originalQty) > 0.0001;
+    const saysPieces = !edited.packLocked && Number(orig.pieces ?? 0) > 0;
     return (
-      priceChanged ||
-      (noteChanged && !edited.packLocked) ||
+      (priceChanged && !saysPieces) ||
+      (noteChanged && !edited.packLocked && !saysPieces) ||
       qtyChanged ||
       !!edited.substituteProductId
     );

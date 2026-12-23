@@ -506,7 +506,10 @@ export async function updateUnitLine(
     existing: isSubstitute ? undefined : (ctx.held?.get(lineId) as UnitSnapshotLine | undefined),
     keptSplit: isSubstitute
       ? null
-      : keptLooseSplit(item, ctx.held?.get(lineId) as HeldSplitLine | undefined),
+      : keptLooseSplit(item, {
+          ...(ctx.held?.get(lineId) as HeldSplitLine | undefined),
+          unitsPerBox: resolved.unitsPerBox, // the line's own, or the ladder's when the line has none
+        }),
   });
   if (!isSubstitute) {
     const held = ctx.held?.get(lineId) as any;

@@ -546,10 +546,13 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
     } else if (qtyChanged || priceChanged || noteChanged) {
       // SA-1546 M2: a correctable line's price-only edit names no quantity (a price is never a delivered statement); a changed
       // quantity opts in to the server's correction with `correctDelivered`.
+      // W-2841: "8 pcs" of a Case has no count to send: a new price sends the line's own split back, a note nothing.
       const quantityFields =
-        isLineCorrectable(orig) && !qtyChanged
+        !qtyChanged && (isLineCorrectable(orig) || (edited.countLocked && !priceChanged))
           ? {}
-          : { qty: edited.qty, ...boxedDtoFields(edited) };
+          : edited.countLocked
+            ? { boxes: orig.boxes ?? 0, pieces: orig.pieces ?? 0 }
+            : { qty: edited.qty, ...boxedDtoFields(edited) };
       updates.push({
         id: edited.id,
         action: "UPDATE",
@@ -605,11 +608,19 @@ export function editLineSubtotal(it: {
   promoBaseUnits?: number | null;
   countLocked?: boolean;
   lockedSubtotal?: number;
+  originalUnitPrice?: number | null;
   unitLabel?: string;
   storedLine?: HeldSplitLine;
 }): number {
   // SA-388: a LOCKED line previews its stored money, never a qty-0 recompute (order total).
-  if (it.countLocked) return it.lockedSubtotal ?? 0;
+  if (it.countLocked) {
+    const line = it.storedLine;
+    if (!line?.pieces || it.unitPrice === it.originalUnitPrice) return it.lockedSubtotal ?? 0;
+    // W-2841: a new price is on its stored pieces, as the server saves it
+    const unitsPerBox = Number(line.unitsPerBox);
+    const split = normalizeBoxesPieces({ qty: Number(line.qty), unitsPerBox });
+    return computeLineSubtotal({ unitPrice: it.unitPrice, ...split, unitsPerBox });
+  }
   // W-2801: 3 Cases + 8 pcs is priced on its 44 pieces while its unit and count stay, as the server stores it.
   const kept = storedUnitSplit(it, it.storedLine);
   return computeLineSubtotal({
