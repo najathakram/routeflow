@@ -156,20 +156,15 @@ export function planResyncPairs(
   return invoices.map((inv) => ({ draft: inv, lines: linesByInvoice.get(inv.id) ?? [] }));
 }
 
-/**
- * The reads of a post-delivery re-sync (moved out of `InvoicesService.resyncOrderInvoicesForEdit`, SA-763r
- * P-3, so the overpay judge's projection and the writer plan from ONE read): the order's live invoices
- * with the lines they bill and the payments they carry, the order with its live lines, and the planned
- * (invoice, lines) pairs. NULL when there is nothing to re-sync or the partition is unclean (the writer bails).
- * The caller holds the SA-760 R-1 locks.
- */
-export async function loadResyncInputs(
-  db: any,
-  orderId: string,
-): Promise<{ order: any; pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }> } | null> {
-  const invoices = await db.invoice.findMany({
+/** The order's live invoices as `rebuildSiblingDrafts` reads them, oldest first (`except`: all but this one). */
+export const readResyncInvoices = (db: any, orderId: string, except?: string): Promise<any[]> =>
+  db.invoice.findMany({
     // discount-source: exempt (the mode comes from the ORDER (orderMode), never an invoice row)
-    where: { orderId, status: { not: InvoiceStatus.VOID } },
+    where: {
+      orderId,
+      status: { not: InvoiceStatus.VOID },
+      ...(except ? { id: { not: except } } : {}),
+    },
     // invoiceNumber tiebreak: split siblings share a createdAt (one tx timestamp),
     // so createdAt alone is non-deterministic for picking the primary/base.
     orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
@@ -187,6 +182,19 @@ export async function loadResyncInputs(
       payments: { select: { amount: true, status: true, method: true } },
     },
   });
+
+/**
+ * The reads of a post-delivery re-sync (moved out of `InvoicesService.resyncOrderInvoicesForEdit`, SA-763r
+ * P-3, so the overpay judge's projection and the writer plan from ONE read): the order's live invoices
+ * with the lines they bill and the payments they carry, the order with its live lines, and the planned
+ * (invoice, lines) pairs. NULL when there is nothing to re-sync or the partition is unclean (the writer bails).
+ * The caller holds the SA-760 R-1 locks.
+ */
+export async function loadResyncInputs(
+  db: any,
+  orderId: string,
+): Promise<{ order: any; pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }> } | null> {
+  const invoices = await readResyncInvoices(db, orderId);
   if (invoices.length === 0) return null;
   // B1659 PR-K: the order's lines (cancelled ones too) are read BEFORE the partition only when an invoice holds a loose
   // (unlinked, non-NSF) line the fee rule must vouch for; the reach judge reads the same facts in the same transaction.

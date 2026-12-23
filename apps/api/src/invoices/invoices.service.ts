@@ -1308,6 +1308,7 @@ export class InvoicesService {
       backSync: (orderId, tx, actor) => this.recomputeOrderFromInvoices(orderId, tx, actor),
       settleCredits: (tx, orderId) =>
         this.creditNotes.settleOrderCreditsInTx(tx, orderId, SYSTEM_RECORDER, t),
+      ...this.splitDeps(), // W-2783: the one rebuild, for the sale's other invoices
     };
   }
 
@@ -2127,20 +2128,22 @@ export class InvoicesService {
     // sent only once THAT transaction commits — never from inside it.
     // Exactly once per rebuilt invoice: rebuildSiblingDrafts returns one row per
     // linked invoice (the partition bails on any shared/unprovenanced line).
-    if (updated) {
-      const tenantId = this.prisma.getTenantId();
-      const gateway = gatewayFor(tx, after, this.gateway, "resyncOrderInvoicesForEdit");
-      for (const inv of updated) {
-        gateway.emitInvoiceUpdated(tenantId, {
-          invoiceId: inv.id,
-          invoiceNumber: inv.invoiceNumber,
-          customerId: inv.customerId,
-          status: inv.status,
-          total: Number(inv.total),
-        });
-      }
-    }
+    if (updated) this.emitRestated(updated, tx, after);
     return updated;
+  }
+
+  /** One invoice-updated event per row: now, or inside a caller's `tx` on its AfterCommit queue. */
+  emitRestated(rows: any[], tx?: any, after?: AfterCommit) {
+    const tenantId = this.prisma.getTenantId();
+    const gateway = gatewayFor(tx, after, this.gateway, "emitRestated");
+    for (const inv of rows)
+      gateway.emitInvoiceUpdated(tenantId, {
+        invoiceId: inv.id,
+        invoiceNumber: inv.invoiceNumber,
+        customerId: inv.customerId,
+        status: inv.status,
+        total: Number(inv.total),
+      });
   }
 
   /**

@@ -21,7 +21,7 @@ export interface SplitReconcileDeps {
     pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }>,
     basis: "order" | "delivered",
     db: any,
-    opts?: { preserveStatus?: boolean; planOnly?: boolean },
+    opts?: { preserveStatus?: boolean; planOnly?: boolean; actor?: string | null },
   ): Promise<any[]>;
 }
 

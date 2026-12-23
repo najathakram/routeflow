@@ -33,9 +33,11 @@ import {
 import { planUpdateFromOrder, type UpdateFromOrderPlan } from "./update-from-order.plan";
 import { attributeSiblings, setInvoicedQty } from "./invoiced-qty-derive";
 import { choiceMissing, notAllowed, refusalBody, staleUpdate } from "./update-from-order-refusal";
+import { restateSiblings } from "./update-from-order-siblings";
+import type { SplitReconcileDeps } from "./split-draft-reconcile";
 
 /** The writers Update from order reuses from InvoicesService: one copier, one MSRP stamp, one ledger funnel. */
-export interface UpdateFromOrderDeps {
+export interface UpdateFromOrderDeps extends Pick<SplitReconcileDeps, "rebuildSiblingDrafts"> {
   /** units_v1: the draft-invoice rewrite guard; the back-sync writes onto the order line that carries the unit. */
   assertRewriteAllowed(db: any, invoice: { id: string; orderId?: string | null }): Promise<void>;
   build(li: any, qty: number, opts: { priorBilledQty: number; priorPack?: number | null }): any;
@@ -112,8 +114,17 @@ export class UpdateFromOrderService {
    * the preview of a refused staff edit (nothing is written by the caller's throw rolling back). A dry run returns the
    * preview after the write and lets the caller roll back; the confirm refuses like the standalone apply and a stale
    * figure is a 409 carrying a FRESH preview, so the sheet refreshes in place.
+   * W-2783: the sale's other invoices come first (`judge`: money and credit on their stored rows), so the draft and the
+   * order are built beside what those invoices bill after the edit.
    */
-  async inEdit(tx: any, orderId: string, block: UpdateFromOrderInvoiceBlock, actor: string | null) {
+  async inEdit(
+    tx: any,
+    orderId: string,
+    block: UpdateFromOrderInvoiceBlock,
+    actor: string | null,
+    judge?: Parameters<typeof restateSiblings>[3],
+  ) {
+    const siblings = await this.siblings(tx, orderId, block.invoiceId, actor, judge);
     const built = await this.build(tx, block.invoiceId, block.choices ?? {}, actor);
     if (built.orderId !== orderId) throw notAllowed("NO_ORDER"); // the block names this order's own invoice
     const dry = block.dryRun === true;
@@ -121,16 +132,16 @@ export class UpdateFromOrderService {
     if (!dry && built.plan.missing.length) throw choiceMissing(built.plan.missing);
     // W-2635: the credit floor's answer is thrown by the caller AFTER the order's own judge, which says it more exactly
     const blocked = built.write ? await built.write() : null;
-    const p = await built.preview();
+    const p = { ...(await built.preview()), ...others(siblings) };
     if (dry) {
       const wouldRefuse = built.refusal
         ? API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED
         : built.plan.missing.length
           ? API_ERROR_CODES.UPDATE_FROM_ORDER_CHOICE_MISSING
           : null;
-      return { preview: p, wouldRefuse, blocked };
+      return { preview: p, wouldRefuse, blocked, siblings };
     }
-    if (blocked) return { preview: p, wouldRefuse: null, blocked }; // nothing written: no figure to compare
+    if (blocked) return { preview: p, wouldRefuse: null, blocked, siblings }; // the draft isn't written: no figure to compare
     const b = block as UpdateFromOrderApply;
     if (
       built.updatedAt !== new Date(b.expectedUpdatedAt).toISOString() ||
@@ -138,14 +149,25 @@ export class UpdateFromOrderService {
       p.orderTotalAfter !== roundMoney(num(b.expectedOrderTotal))
     )
       throw staleUpdate(p);
-    return { preview: p, wouldRefuse: null, blocked };
+    return { preview: p, wouldRefuse: null, blocked, siblings };
   }
 
   /** The plan of the edited lines for a refused staff edit (read in the edit's tx, which the refusal rolls back). */
-  async refusalPlan(tx: any, invoiceId: string) {
+  async refusalPlan(tx: any, orderId: string, invoiceId: string) {
+    const siblings = await this.siblings(tx, orderId, invoiceId, null);
     const built = await this.build(tx, invoiceId, {}, null);
     if (built.write) await built.write();
-    return built.preview();
+    return { ...(await built.preview()), ...others(siblings) };
+  }
+
+  private siblings(
+    tx: any,
+    orderId: string,
+    draftId: string,
+    actor: string | null,
+    judge?: Parameters<typeof restateSiblings>[3],
+  ) {
+    return restateSiblings(tx, this.invoices.fromOrderDeps(), { orderId, draftId, actor }, judge);
   }
 
   private async headOf(id: string, tx?: any) {
@@ -434,6 +456,10 @@ export class UpdateFromOrderService {
     return null;
   }
 }
+
+/** The sheet's list of the sale's other invoices the save changes; no field when it changes none. */
+const others = (s: Awaited<ReturnType<typeof restateSiblings>>) =>
+  s?.changed.length ? { otherInvoices: s.changed } : {};
 
 /** Every refusal names its next step (O-09). Any payment row counts, any method or status but VOID (R5 b). */
 async function refusalOf(

@@ -18,6 +18,7 @@ import {
 } from "../invoices/invoice-edit-policy";
 import { assertEditReachesInvoices, isOutOfStepRefusal } from "../invoices/invoice-order-match";
 import type { UpdateFromOrderService } from "../invoices/update-from-order";
+import type { SiblingPlan } from "../invoices/update-from-order-siblings";
 import { notAllowed } from "../invoices/update-from-order-refusal";
 import { relinkExactPairs } from "../invoices/invoice-line-relink";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
@@ -73,6 +74,8 @@ export interface OverpayJudgeScope {
   overpayMessage?: string;
   /** W-1900: a staff correction or sale edit that restates in its own tx may move an excess to customer credit instead of refusing. */
   excessToCredit?: ExcessMoves;
+  /** W-2783: invoices "Update from order" judged on their stored rows and restated already; nothing rewrites them again. */
+  judged?: ReadonlySet<string>;
 }
 
 const OVERPAY_MESSAGE =
@@ -105,8 +108,10 @@ export async function assertEditCannotOverpay(
         "built with the real InvoicesService (Nest DI does) or a complete fake (orders/testing/invoice-edit-stubs.ts).",
     );
   await withOrderBillingLock(tx, deps.tenantId, orderId);
-  const projected = await deps.invoices.projectEditedInvoiceTotals(tx, orderId, scope);
-  if (scope.resync)
+  const projected = (await deps.invoices.projectEditedInvoiceTotals(tx, orderId, scope)).filter(
+    (p) => !scope.judged?.has(p.invoiceId),
+  );
+  if (scope.resync && !scope.judged)
     await assertOrderTotalCoversUnprojected(tx, orderId, projected, scope.priorOrderTotal, scope);
   if (projected.length === 0) return projected;
   const payments: Array<{ invoiceId: string; amount: unknown }> = await tx.invoicePayment.findMany({
@@ -269,7 +274,13 @@ export async function judgeEditTail(
       await tx.invoice.findMany({ where: { orderId }, select: { id: true, shippingFee: true } })
     ).map((i: { id: string; shippingFee: unknown }) => [i.id, i.shippingFee]),
   );
-  const done = await iu.svc.inEdit(tx, orderId, iu.block, iu.actor);
+  const dry = iu.block.dryRun === true;
+  let refused: UpdateFromOrderDryRunResult["wouldRefuse"] = null;
+  const done = await iu.svc.inEdit(tx, orderId, iu.block, iu.actor, (moving) =>
+    judgeSiblings(deps, tx, orderId, edit, moving).catch((e) => {
+      if (!dry || !(refused = codeOf(e))) throw e; // a dry run still shows the figures
+    }),
+  );
   // The reach rule reads the lines as they are now, after the invoice was brought in step with them.
   const heldItems = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
@@ -282,26 +293,61 @@ export async function judgeEditTail(
     preEdit: edit.heldItems,
     feesBefore,
     excessToCredit: undefined,
+    judged: done.siblings?.ids,
   }; // W-1900: "Update from order" keeps the refusal
-  if (iu.block.dryRun !== true) {
+  if (!dry) {
     await judgeTail(deps, tx, orderId, rest);
     if (done.blocked) throw notAllowed(done.blocked);
-    edit.markRestated?.(); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
+    edit.markRestated?.(done.siblings?.rows); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
     return true;
   }
   // Amendment 4: the full path, then always roll back; the 200 body names the code a real save would get.
-  let wouldRefuse: UpdateFromOrderDryRunResult["wouldRefuse"] = done.wouldRefuse;
+  let wouldRefuse: UpdateFromOrderDryRunResult["wouldRefuse"] = refused ?? done.wouldRefuse;
   if (!wouldRefuse)
     await judgeTail(deps, tx, orderId, rest)
       .then(() => edit.checkParts?.(tx))
       .catch((e) => {
-        const code =
-          e instanceof HttpException ? (e.getResponse() as { code?: string })?.code : null;
-        if (!code) throw e;
-        wouldRefuse = code as UpdateFromOrderDryRunResult["wouldRefuse"];
+        if (!(wouldRefuse = codeOf(e))) throw e;
       });
   if (done.blocked) wouldRefuse ??= API_ERROR_CODES.UPDATE_FROM_ORDER_NOT_ALLOWED;
   throw new EditDryRun({ dryRun: true, invoicePreview: done.preview, wouldRefuse });
+}
+
+const codeOf = (e: unknown) =>
+  ((e instanceof HttpException && (e.getResponse() as { code?: string })?.code) ||
+    null) as UpdateFromOrderDryRunResult["wouldRefuse"];
+
+/**
+ * W-2783: the sale's other invoices, judged by the two rules every order edit meets (money received, credit taken) on
+ * their stored rows against what "Update from order" is about to write on them.
+ */
+async function judgeSiblings(
+  deps: Parameters<typeof assertEditCannotOverpay>[0],
+  tx: any,
+  orderId: string,
+  edit: EditTailInput,
+  moving: SiblingPlan[],
+): Promise<void> {
+  const unproven = moving.find((m) => m.unproven);
+  if (unproven)
+    throw new ConflictException({
+      code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
+      message: fill(UNPROJECTED_CUTTING_MESSAGE, { invoiceNumber: unproven.invoiceNumber }),
+    });
+  const invoices = { projectEditedInvoiceTotals: async () => moving };
+  const projected = await assertEditCannotOverpay({ ...deps, invoices }, tx, orderId, {
+    resync: false,
+    partials: true,
+    overpayMessage: edit.hasCorrectEntry === true ? CORRECT_OVERPAY_MESSAGE : undefined,
+  });
+  await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {
+    projected,
+    held: edit.heldItems,
+    postDelivery: true, // only the invoices in `moving` are rewritten here
+    locked: true,
+    staffEdit: true,
+    judges: (id) => moving.some((m) => m.invoiceId === id),
+  });
 }
 
 /** The dry run's answer travels as this error: thrown at the tail, it rolls the edit back; the controller returns 200. */
@@ -332,7 +378,7 @@ export function invoiceUpdateOf(
 }
 
 /** Amendment 3: a staff edit the reach rule refuses carries the plan of the edited lines (built here, rolled back). */
-async function refusalWithPlan(e: unknown, tx: any, edit: EditTailInput) {
+async function refusalWithPlan(e: unknown, tx: any, orderId: string, edit: EditTailInput) {
   const iu = edit.invoiceUpdate;
   const staff = edit.role === UserRole.OPERATOR || edit.role === UserRole.TENANT_ADMIN;
   const body = isOutOfStepRefusal(e) ? ((e as ConflictException).getResponse() as any) : null;
@@ -341,7 +387,7 @@ async function refusalWithPlan(e: unknown, tx: any, edit: EditTailInput) {
   try {
     return new ConflictException({
       ...body,
-      invoicePreview: await iu.svc.refusalPlan(tx, body.invoiceId),
+      invoicePreview: await iu.svc.refusalPlan(tx, orderId, body.invoiceId),
     });
   } catch {
     return e; // the refusal itself still stands without a plan
@@ -364,7 +410,8 @@ export type EditTailInput = {
   /** B1659 C1b: the builder for the combined write, the refusal plan and the dry run. */
   invoiceUpdate?: EditInvoiceUpdate;
   /** B1659 C1b: set once the invoice was restated in this tx, so the post-commit resync and price follow are skipped. */
-  markRestated?: () => void;
+  markRestated?: (rows?: any[]) => void;
+  judged?: OverpayJudgeScope["judged"]; // W-2783
   /** B1593 (R4): an invoice-led sale correction (PATCH /invoices/:id), restated in this tx delivered or not. */
   sale?: boolean;
   /** W-2667: called before delivery when the held lines read as not partly billed; the after-save sync needs it. */
@@ -390,7 +437,7 @@ async function judgeTail(
   if (edit.postDeliveryEdit)
     await assertEditReachesInvoices(tx, deps.tenantId, orderId, edit.heldItems, edit.role).catch(
       async (e) => {
-        throw await refusalWithPlan(e, tx, edit);
+        throw await refusalWithPlan(e, tx, orderId, edit);
       },
     );
   const billedBefore = !edit.postDeliveryEdit && isFullyBilled(edit.heldItems);
@@ -420,6 +467,7 @@ async function judgeTail(
       ? { requireFullProjection: true }
       : {}),
     overpayMessage: edit.hasCorrectEntry === true ? CORRECT_OVERPAY_MESSAGE : undefined,
+    judged: edit.judged,
     // W-1900: only a staff edit that restates in its own tx, by a signed-in user (the recorder needs one)
     ...(staffEdit && edit.excessToCredit?.user.sub && (edit.hasCorrectEntry === true || sale)
       ? { excessToCredit: edit.excessToCredit }
@@ -431,6 +479,7 @@ async function judgeTail(
     held: edit.preEdit ?? edit.heldItems,
     feesBefore: edit.feesBefore,
     restates: edit.invoiceLed,
+    judges: (id) => !edit.judged?.has(id),
     // By the writer's own branch: a resync already asked (at.projected); after delivery nothing else is rebuilt
     plan:
       resync || (edit.postDeliveryEdit && !edit.invoiceLed)
@@ -494,6 +543,7 @@ export async function assertNoCutBelowCredit(
     staffEdit: boolean;
     feesBefore?: ReadonlyMap<string, unknown>; // only when this save already rewrote an invoice
     restates?: boolean; // W-2635: every invoice is restated after this check
+    judges?: (invoiceId: string) => boolean; // W-2783: only these invoices
     plan?: () => Promise<Projected[]>; // W-2635: the writers' totals, for an invoice with no projection
   },
 ): Promise<void> {
@@ -529,6 +579,7 @@ export async function assertNoCutBelowCredit(
   // W-2635: a fee split over the order's invoices is compared as their sum, not invoice by invoice
   const billedFees = roundMoney(invoices.reduce((n, i) => n + Number(i.shippingFee ?? 0), 0));
   for (const inv of invoices) {
+    if (at.judges?.(inv.id) === false) continue;
     const items = inv.items ?? [];
     const projection = at.projected.find((p) => p.invoiceId === inv.id);
     const plan = projection?.lines;

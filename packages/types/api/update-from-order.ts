@@ -114,6 +114,14 @@ export interface UpdateFromOrderRow {
   lowersOrderLine: boolean;
 }
 
+/** W-2783: another live invoice of the sale whose total the same save changes. */
+export interface UpdateFromOrderOtherInvoice {
+  invoiceId: string;
+  invoiceNumber: string;
+  totalNow: number;
+  newTotal: number;
+}
+
 export interface UpdateFromOrderPreview {
   invoiceId: string;
   invoiceNumber: string;
@@ -132,6 +140,8 @@ export interface UpdateFromOrderPreview {
   updatedAt: string;
   /** The order is out of step by the rule Send uses (isOrderInStep), read before this request writes anything. */
   outOfStep: boolean;
+  /** Saved with an order edit only: the sale's other invoices whose total changes. Absent when none does. */
+  otherInvoices?: UpdateFromOrderOtherInvoice[];
 }
 
 /** POST /invoices/:id/update-from-order/preview — choices may be partial. Writes nothing. */

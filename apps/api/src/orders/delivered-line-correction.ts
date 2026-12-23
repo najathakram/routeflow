@@ -108,7 +108,10 @@ export interface DeliveredLineEditInput {
     RestatedMoneyDeps & {
       invoicesService?: Pick<
         InvoicesService,
-        "resyncOrderInvoicesForEdit" | "voidInvoiceInTx" | "reconcileOrderDraftInvoice"
+        | "resyncOrderInvoicesForEdit"
+        | "voidInvoiceInTx"
+        | "reconcileOrderDraftInvoice"
+        | "emitRestated"
       >;
     };
   /** The pre-tx order read (with `lineItems`). */
@@ -160,7 +163,8 @@ export interface DeliveredLineEdit {
     hasCorrectEntry: boolean;
     sale: boolean;
     invoiceLed: boolean;
-    markRestated: () => void;
+    /** `rows` (W-2783): the sale's other invoices, restated by "Update from order"; undefined when the sale has none. */
+    markRestated: (rows?: any[]) => void;
     markFullyBilled: () => void;
     checkParts: (tx: any) => Promise<void>;
     /** W-1900: this attempt's collector of excess-to-credit moves (see `judgeTail`). */
@@ -297,6 +301,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let restatedRows: any[] = []; // W-1763: the rebuilt rows of the attempt that restated
   let excess = newExcessMoves({}); // W-1900: the judge collects, `restateInvoices` runs or refuses (one per attempt)
   let partsBefore: PartLines | null = null; // W-2646: read under the Order lock, before the line writes
+  let siblingRows: any[] | undefined; // W-2783: set when "Update from order" brought the sale's other invoices in line
   let restatedByEdit = false; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let fullyBilledBefore = false; // W-2667: set by the judge, per attempt
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
@@ -374,10 +379,11 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           });
       }
       const led = !!i.sale || (await ledRead()); // a sale correction always restates its invoice
-      if ((!corrected || corrected.size === 0) && !led) {
+      const restates = led || (!!corrected && corrected.size > 0);
+      if (!restates || siblingRows) {
         // W-2646: this edit rebuilds no invoice in this tx.
         if (!resyncFollows) await assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role);
-        return ended(tx);
+        if (!siblingRows) return ended(tx);
       }
       const live: Array<{
         id: string;
@@ -386,6 +392,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         status: string;
         deliveryBatchId: string | null;
         total: unknown;
+        customerId: string | null;
       }> = await tx.invoice.findMany({
         where: { orderId: i.order.id, status: { not: InvoiceStatus.VOID } },
         select: {
@@ -395,6 +402,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
           status: true,
           deliveryBatchId: true,
           total: true,
+          customerId: true,
         },
         orderBy: { id: "asc" },
       });
@@ -422,6 +430,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             tenantId,
           )
         : undefined;
+      if (siblingRows) i.deps.invoicesService!.emitRestated(live, tx, after); // W-2783: every invoice is written already
       const rebuilt = i.sale?.mirror // W-2592: an undelivered order's draft keeps its own writer
         ? await restateMirrorInTx({
             tx,
@@ -433,13 +442,14 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             sale: sale!,
             actor: i.user?.sub ?? null,
           })
-        : await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
+        : (siblingRows ??
+          (await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
             i.order.id,
             tx,
             after,
             i.user?.sub ?? null,
             sale,
-          ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
+          ))); // no catch: a lock or timeout error is the retry loop's, never "needs review"
       if (rebuilt === null) {
         await assertNoWrittenOffInvoice(tx, i.order.id); // B1652: a written-off invoice says so, in its own words
         throw needReview("the invoices cannot be restated"); // an unclean partition
@@ -453,7 +463,9 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
               select: { id: true, total: true },
             })
           : [];
-        const was = new Map(issued.map((inv) => [inv.id, roundMoney(Number(inv.total))]));
+        const heldTotal = (inv: { id: string; total: unknown }) =>
+          siblingRows?.find((r) => r.id === inv.id)?.restatedFrom?.total ?? inv.total; // W-2783: `live` is read after it
+        const was = new Map(issued.map((inv) => [inv.id, roundMoney(Number(heldTotal(inv)))]));
         if (now.some((inv) => roundMoney(Number(inv.total)) > (was.get(inv.id) ?? Infinity)))
           throw needReview("an issued invoice would cost more");
       }
@@ -531,6 +543,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     reduce: (modes, held, items) =>
       reduceDeliveredLineEntries({ status: lockedStatus }, held, items, modes, ledByFacts(modes)),
     judgeFlags: (held, status, carrier) => {
+      siblingRows = undefined;
       restatedByEdit = false; // one answer per attempt: judged before restateInvoices, which resets `restated`
       excess = newExcessMoves(i.user ?? {});
       fullyBilledBefore = false;
@@ -542,8 +555,9 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         // order door's edit; W-2672: not a saved draft's, which nothing else projects (money received must still count)
         sale: !!i.sale && (!i.sale.mirror || status === "DRAFT"),
         invoiceLed: ledOn, // W-2635: the invoice is the sale, so this edit restates it whatever the credit check planned
-        markRestated: () => {
+        markRestated: (rows) => {
           restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
+          siblingRows = rows;
         },
         markFullyBilled: () => {
           fullyBilledBefore = true;

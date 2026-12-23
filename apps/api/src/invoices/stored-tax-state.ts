@@ -94,7 +94,7 @@ export const orderAllocationToleranceCents = (siblings: number): number =>
 const toCents = (v: unknown): number => Math.round(roundMoney(Number(v ?? 0)) * 100);
 
 /** True when two money figures differ by more than `toleranceCents` plus half a cent (both cents-rounded first, L-170). */
-const differsBeyond = (a: unknown, b: unknown, toleranceCents: number): boolean =>
+export const differsBeyond = (a: unknown, b: unknown, toleranceCents: number): boolean =>
   Math.abs(toCents(a) - toCents(b)) > toleranceCents + 0.5;
 
 /**
