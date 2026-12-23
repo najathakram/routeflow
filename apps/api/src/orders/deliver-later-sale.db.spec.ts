@@ -21,6 +21,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { calendarDateFromIso, startOfCalendarDay } from "../common/calendar-date";
 import { describeDb } from "../common/testing/db-spec";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
+import { CustomerOrderSuggestionsService } from "../customers/customer-order-suggestions.service";
 import { InvoiceSaleVoider } from "../invoices/correction/void-sale";
 import { InvoiceIssueSaleController } from "./invoice-issue-sale.controller";
 import { latestEditRevisionNumber } from "./order-revisions";
@@ -269,6 +270,8 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
   // 2 boxes and 3 pieces at 12.00 a box = 30.00, 4 at 5.00 = 20.00, 10% tax 5.00, fee 5.00
   const SAVED = { order: "PENDING", invoice: "DRAFT", total: 60, shelf: [85, 96], moves: 2 };
 
+  const SAVED_AGAIN = { order: "PENDING", invoice: "DRAFT", total: 60, shelf: [85, 96] };
+
   it("Mark delivered: DELIVERED and sent; stock moved once and the credit used once, also when pressed twice", async () => {
     const t = await seed();
     const d = await t.save();
@@ -430,6 +433,29 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
     },
     60_000,
   );
+
+  it("after such a Void, Sell again reads the sale's lines and a new sale takes the goods out once", async () => {
+    const t = await seed();
+    const d = await t.save();
+    await t.voidIt(d.id);
+    const customerId = (await h.prisma.order.findUniqueOrThrow({ where: { id: d.orderId } }))
+      .customerId;
+    const again = new CustomerOrderSuggestionsService(h.prisma, {
+      evaluate: async () => ({ blocked: [], warnings: [] }),
+    } as never);
+    const { order } = await t.inTenant(() => again.getSuggestions(customerId, d.orderId));
+    expect(order!.lines.map((l) => [l.qty, l.boxes, l.pieces])).toEqual([
+      [15, 2, 3],
+      [4, null, null],
+    ]);
+    const items = order!.lines.map(({ productId, qty, boxes, pieces }) => ({
+      productId,
+      qty,
+      ...(boxes != null ? { boxes, pieces } : {}),
+    }));
+    const next = await t.save({ items });
+    expect(await t.book(next)).toMatchObject(SAVED_AGAIN);
+  }, 60_000);
 
   it("Void that can't cancel the sale voids the draft alone, as today: out with a driver, or billed on two drafts", async () => {
     const out = await seed();

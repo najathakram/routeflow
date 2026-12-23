@@ -649,6 +649,22 @@ describe("W-2860: a deliver-later draft (its goods went out when it was saved)",
   });
 });
 
+it("W-2860: a deliver-later sale cancelled by Void has no Unvoid; Sell again opens it as a new sale", async () => {
+  mockInvoice = {
+    ...DRAFT,
+    status: "VOID",
+    issueSaleOffered: false,
+    pendingMirror: false,
+    sendLocked: null,
+    customerId: "c-1",
+    order: { ...DRAFT.order, status: "CANCELLED" },
+  };
+  const { user } = mount();
+  expect(await moreItems(user)).not.toContain("Unvoid");
+  await user.click(screen.getByRole("menuitem", { name: "Sell again" }));
+  expect(mockPush).toHaveBeenCalledWith("/invoices/new?customerId=c-1&orderId=o-1");
+});
+
 describe("W-2857: Unvoid on a void invoice", () => {
   const realMatchMedia = window.matchMedia;
   const setNarrow = (narrow: boolean) =>
