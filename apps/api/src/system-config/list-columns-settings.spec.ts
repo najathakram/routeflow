@@ -34,7 +34,13 @@ describe("list columns (W-2855)", () => {
     "a stored value of %p reads as nothing hidden",
     (raw) => {
       const all = raw === undefined ? {} : { [listColumnsKey("vendorBills")]: raw };
-      expect(readListColumns(all)).toEqual({ vendorBills: [], orders: [], invoices: [] });
+      expect(readListColumns(all)).toEqual({
+        vendorBills: [],
+        orders: [],
+        invoices: [],
+        customers: [],
+        products: [],
+      });
     },
   );
 
@@ -44,6 +50,8 @@ describe("list columns (W-2855)", () => {
       vendorBills: ["paid", "status"],
       orders: [],
       invoices: [],
+      customers: [],
+      products: [],
     });
   });
 
@@ -53,7 +61,7 @@ describe("list columns (W-2855)", () => {
   });
 
   it.each([
-    { list: "customers", hidden: [] },
+    { list: "suppliers", hidden: [] },
     { list: "vendorBills" },
     { list: "vendorBills", hidden: "paid" },
     { list: "vendorBills", hidden: ["paid", "paid"] },

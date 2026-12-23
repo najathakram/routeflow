@@ -8,6 +8,9 @@ import CustomersPage from "./page";
  * loaded, and on a failed read opens nothing and says so. The list row itself carries no tax ID, as ruled (SI-3,
  * pinned on the list endpoint in customer-identity-by-role.sa1084.db.spec.ts: SI-18 is that row, unchanged).
  */
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/customers",

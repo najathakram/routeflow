@@ -33,6 +33,9 @@ const VARIANT = {
 };
 const SOLO = { ...BASE, id: "p2", name: "Acme Lighter", sku: "AL-1" };
 
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/products",
