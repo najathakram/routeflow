@@ -14,7 +14,6 @@ const toast = jest.fn();
 const push = jest.fn();
 const replace = jest.fn();
 const voidMutate = jest.fn();
-const removeOrder = jest.fn();
 let mockOrder: Record<string, unknown> | undefined;
 
 jest.mock("next/navigation", () => ({
@@ -34,7 +33,6 @@ jest.mock("@/lib/api/invoices", () => ({
 jest.mock("@/lib/api/orders", () => ({
   ...jest.requireActual("@/lib/api/orders"),
   useOrder: (id: string) => ({ data: id ? mockOrder : undefined }),
-  useDeleteOrder: () => ({ mutateAsync: removeOrder, isPending: false }),
 }));
 jest.mock("@/lib/api/invoice-issued-edit", () => ({
   useInvoiceEditPreview: () => ({ mutate: previewMutate, isPending: mockChecking }),
@@ -414,32 +412,19 @@ describe("pending mirror: lines editable", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
-  it("W-2860: the last product taken off a deliver-later draft leads to Discard draft, not Void", async () => {
-    mockInvoice = invoice({ issueSaleOffered: true, plainVoidClosed: true });
+  it("W-2860: on a deliver-later draft the last product leads to Void, which cancels the sale and says so", async () => {
+    mockInvoice = invoice({ issueSaleOffered: true, deliverLater: true, voidCancelsSale: true });
     renderWithProviders(<EditInvoicePage />);
     await removeFirst();
     expect(
       screen.getByText(
-        "This is the only product on this invoice. Discard the draft instead, so the goods go back in stock.",
+        "This is the only product on this invoice. To cancel the sale, void this invoice: the goods go back in stock.",
       ),
     ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Void invoice" })).toBeNull();
-    await press("Discard draft");
-    await user().click(screen.getAllByRole("button", { name: "Discard draft" }).at(-1)!);
-    expect(removeOrder).toHaveBeenCalledWith("o1");
-    expect(push).toHaveBeenCalledWith("/invoices");
-  });
-
-  it("W-2860: on a route it can't be discarded here, so it points at the order", async () => {
-    mockInvoice = invoice({ issueSaleOffered: false, plainVoidClosed: true });
-    renderWithProviders(<EditInvoicePage />);
-    await removeFirst();
-    expect(
-      screen.getByText(
-        "This is the only product on this invoice. To cancel the sale, cancel its order.",
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /void invoice|discard draft/i })).toBeNull();
+    await press("Void invoice");
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "The sale is cancelled too, and the goods go back in stock.",
+    );
   });
 
   it("holds the form while the check runs, so typing is not lost", () => {

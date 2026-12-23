@@ -24,7 +24,11 @@ export function VoidConfirmModal({
   onConfirm,
   invoiceNumber,
   isPending,
-}: ConfirmProps) {
+  cancelsSale,
+}: ConfirmProps & {
+  /** W-2860: the server says this void cancels the sale (`voidCancelsSale`). */
+  cancelsSale?: boolean;
+}) {
   const [reason, setReason] = useReasonText(isOpen);
   // F3/F4: a void is a write: a WriteButton, disabled up front (with the shared line) while read-only.
   return (
@@ -51,6 +55,7 @@ export function VoidConfirmModal({
     >
       <p className="mb-3 text-sm text-navy/70">
         Voiding this invoice will mark it as cancelled. No further payments can be recorded on it.
+        {cancelsSale ? " The sale is cancelled too, and the goods go back in stock." : null}
       </p>
       <ReasonField
         question="Why are you voiding this invoice?"

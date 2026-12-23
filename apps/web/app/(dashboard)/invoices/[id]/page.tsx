@@ -1052,6 +1052,12 @@ export default function InvoiceDetailPage() {
 
   const canRecordPayment = isOpenInvoiceStatus(status);
   const canWriteOff = isOpenInvoiceStatus(status);
+  // W-2860: a deliver-later sale is still an order to pack and route, so its link stays beside Mark delivered.
+  const showLinkedOrder =
+    (!invoiceFirst || isPendingMirror) &&
+    (!saleUi.issuable || saleUi.deliver) &&
+    !!(invoice as any).orderId;
+  const canUnvoid = status === "VOID" && invoice.order?.status !== "CANCELLED"; // W-2857: the server refuses it
   const canVoid = status !== "PAID" && status !== "VOID" && status !== "WRITTEN_OFF";
 
   // REG-B1: what a non-staff (customer) session reads instead of the staff "What's next" banner.
@@ -1689,7 +1695,7 @@ export default function InvoiceDetailPage() {
                 invoice={invoice}
                 status={status}
                 sale={hideReopen}
-                hidden={saleUi.issuable}
+                hidden={saleUi.issuable && !saleUi.deliver}
               />
             </OtherAction>
             {/* #2088: Send / Email again; a locked draft says why, a draft sale (W-2627) has Issue instead. */}
@@ -1780,7 +1786,7 @@ export default function InvoiceDetailPage() {
             )}
 
             {/* Unvoid — VOID invoices */}
-            {!folded && status === "VOID" && (
+            {!folded && canUnvoid && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -1823,7 +1829,7 @@ export default function InvoiceDetailPage() {
                       edit: barEdit,
                       canReminder: canSendReminder({ status, balanceDue }),
                       showRevert,
-                      showUnvoid: status === "VOID",
+                      showUnvoid: canUnvoid,
                       showAdjust,
                       busy: {
                         reminder: sendInvoiceReminder.isPending,
@@ -1956,7 +1962,7 @@ export default function InvoiceDetailPage() {
       {/* What's Next guidance banner */}
       {isStaff ? (
         <div data-testid="whats-next-banner" data-state={facts.state.toLowerCase()}>
-          <WhatsNextBanner {...facts} issue={saleUi.issuable} />
+          <WhatsNextBanner {...facts} issue={saleUi.issuable} deliver={saleUi.deliver} />
         </div>
       ) : user?.role === "CUSTOMER" && customerDueLine ? (
         <p className="text-sm text-muted-foreground" data-testid="customer-due-line">
@@ -2026,11 +2032,14 @@ export default function InvoiceDetailPage() {
                     onVoid={saleUi.noPlainVoid ? undefined : () => setIsVoidOpen(true)}
                     onReopen={hideReopen ? undefined : () => setIsReopenOpen(true)}
                     // W-1909: Unvoid now, after a void invoice moved; the move was the reason's occasion (W-1504 Flip)
-                    onUnvoid={(v) =>
-                      unvoid.mutateAsync({
-                        ...(typeof v === "string" ? { id: v } : v),
-                        reason: "Unvoided after the customer change",
-                      })
+                    onUnvoid={
+                      canUnvoid
+                        ? (v) =>
+                            unvoid.mutateAsync({
+                              ...(typeof v === "string" ? { id: v } : v),
+                              reason: "Unvoided after the customer change",
+                            })
+                        : undefined
                     }
                   />
                 </p>
@@ -2282,7 +2291,7 @@ export default function InvoiceDetailPage() {
         {/* ── Sidebar (1/3) ── */}
         <div className="space-y-4">
           {/* Linked order */}
-          {(!invoiceFirst || isPendingMirror) && !saleUi.issuable && (invoice as any).orderId && (
+          {showLinkedOrder && (
             <Card title="Linked Order">
               <div className="flex items-center gap-3">
                 <Package className="h-4 w-4 text-navy/70" />
@@ -2656,6 +2665,7 @@ export default function InvoiceDetailPage() {
         onConfirm={handleVoid}
         invoiceNumber={invoice.invoiceNumber}
         isPending={voidInvoice.isPending}
+        cancelsSale={invoice.voidCancelsSale}
       />
 
       <Modal
@@ -2810,7 +2820,7 @@ export default function InvoiceDetailPage() {
         isPending={sendInvoice.isPending}
       />
 
-      {(!invoiceFirst || isPendingMirror) && !saleUi.issuable && (invoice as any).orderId && (
+      {showLinkedOrder && (
         <OrderPreviewModal
           open={orderPreviewOpen}
           onClose={() => setOrderPreviewOpen(false)}

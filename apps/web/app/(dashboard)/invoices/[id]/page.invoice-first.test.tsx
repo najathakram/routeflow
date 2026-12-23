@@ -554,7 +554,8 @@ describe("W-2860: a deliver-later draft (its goods went out when it was saved)",
   const LATER = {
     ...DRAFT,
     order: { ...DRAFT.order, status: "PENDING" },
-    plainVoidClosed: true,
+    deliverLater: true,
+    voidCancelsSale: true,
   };
   const markDelivered = () => screen.getByRole("button", { name: "Mark delivered" });
   const box = () => screen.findByRole("dialog", { name: "Mark invoice INV-0014 delivered?" });
@@ -610,12 +611,33 @@ describe("W-2860: a deliver-later draft (its goods went out when it was saved)",
     expect(toasts()).toBe(0);
   });
 
-  it("More offers Discard draft, not Void invoice, and says the goods go back", async () => {
+  it("a promoted saved draft (issue later) keeps its own words", async () => {
+    mockInvoice = { ...LATER, deliverLater: false, voidCancelsSale: false };
+    const { user } = mount();
+    expect(screen.queryByRole("button", { name: "Mark delivered" })).toBeNull();
+    await user.click(issueButton()!);
+    expect(await screen.findByRole("dialog", { name: "Issue invoice INV-0014" })).toHaveTextContent(
+      "Stock already went out. The invoice is marked sent",
+    );
+  });
+
+  it("Void invoice stays beside Discard draft and says what it does; its question is the same", async () => {
+    mockInvoice = LATER;
+    const { user } = mount();
+    expect(await moreItems(user)).toEqual(
+      expect.arrayContaining(["Void invoice", "Discard draft"]),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Void invoice" }));
+    expect(await screen.findByRole("dialog", { name: "Void invoice?" })).toHaveTextContent(
+      "The sale is cancelled too, and the goods go back in stock.",
+    );
+  });
+
+  it("Discard draft says the goods go back", async () => {
     mockInvoice = LATER;
     const { user } = mount();
     const items = await moreItems(user);
     expect(items).toContain("Discard draft");
-    expect(items).not.toContain("Void invoice");
     await user.click(screen.getByRole("menuitem", { name: "Discard draft" }));
     const dialog = await screen.findByRole("dialog", { name: /discard draft INV-0014/i });
     expect(dialog).toHaveTextContent(
@@ -624,12 +646,6 @@ describe("W-2860: a deliver-later draft (its goods went out when it was saved)",
     await user.click(within(dialog).getByRole("button", { name: "Discard draft" }));
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices"));
     expect(mockDelete).toHaveBeenCalledWith("/orders/o-1");
-  });
-
-  it("a draft the server still lets void keeps Void invoice", async () => {
-    mockInvoice = { ...LATER, issueSaleOffered: false, plainVoidClosed: false };
-    const { user } = mount();
-    expect(await moreItems(user)).toContain("Void invoice");
   });
 });
 
