@@ -141,7 +141,8 @@ describe("products list: the business's columns", () => {
     await table();
     expect(headers()).not.toContain("Avg cost");
     const nameCell = within(bodyRow()).getAllByRole("cell")[0]!;
-    expect(nameCell).toHaveTextContent("No cost set");
+    // A real space: the chip is not glued to the name.
+    expect(nameCell.textContent).toContain(" No cost set");
   });
 
   it("Quick Edit shows every column, and the choice comes back after it", async () => {

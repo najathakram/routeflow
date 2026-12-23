@@ -349,14 +349,11 @@ function ProductCard({
 
 // ─── Table column defs ────────────────────────────────────────────────────────
 
-function NoCostChip({ className }: { className?: string }) {
+function NoCostChip() {
   return (
     <span
       title="No cost basis recorded — set one from Inventory → Set Costs, or receive a purchase"
-      className={cn(
-        "inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800",
-        className,
-      )}
+      className="inline-flex items-center rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
     >
       No cost set
     </span>
@@ -548,7 +545,10 @@ function makeTableColumns(
                   </span>
                 )}
                 {!show("averageCost") && show("noCost") && p.averageCost == null && (
-                  <NoCostChip className="ml-2" />
+                  <>
+                    {" "}
+                    <NoCostChip />
+                  </>
                 )}
               </p>
               <p className="text-[11px] text-navy/40">
