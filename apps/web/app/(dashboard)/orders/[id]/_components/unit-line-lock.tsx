@@ -144,9 +144,9 @@ export function deliveredQtyText(item: CountedEditLine): string {
 }
 
 /**
- * The words after the count. W-2801: a line that keeps its loose pieces says its own unit and them ("3" "Cases" "+ 8 pcs"),
- * so the row never reads as whole Cases. The pieces stand under the unit, so the amount stays on the row; they are never
- * cut short, a long unit name is.
+ * The words after the count. W-2801: a unit line says its own unit at every count, and its loose pieces while it keeps them
+ * ("3" "Cases" "+ 8 pcs"), so the row never reads as whole Cases. The pieces stand under the unit, so the amount stays on
+ * the row; they are never cut short, a long unit name is.
  */
 export function QtyWords({ item }: { item: CountedEditLine }) {
   const kept = storedUnitSplit(item, item.storedLine);
@@ -154,7 +154,7 @@ export function QtyWords({ item }: { item: CountedEditLine }) {
   if (!kept)
     return (
       <span aria-hidden className={word}>
-        {item.unit?.trim() || "qty"}
+        {item.unitLabel ? plural(item.unitLabel, item.qty) : item.unit?.trim() || "qty"}
       </span>
     );
   return (

@@ -5,6 +5,7 @@ import type { LineItemState } from "./edit-body";
 /**
  * W-2583: the quantity of a sent sale's unit line, a count of its unit. W-2801: while that count is the stored one the line
  * keeps its loose pieces, and says so under it ("3 Cases", "+ 8 pcs"): the Qty column is too narrow for both side by side.
+ * From md up it is 68 px, so the unit stands under the count too: beside it, a word like "Cases" cuts the digits off.
  */
 export function UnitLineQty({
   item,
@@ -16,7 +17,7 @@ export function UnitLineQty({
   const kept = storedUnitSplit(item, item.storedLine);
   return (
     <>
-      <div className="flex min-w-0 items-center gap-1">
+      <div className="flex min-w-0 items-center gap-1 md:flex-col md:items-end md:text-right">
         <DecimalInput
           aria-label="Qty"
           decimals={0}

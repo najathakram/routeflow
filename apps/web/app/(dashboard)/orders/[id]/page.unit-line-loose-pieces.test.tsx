@@ -161,6 +161,29 @@ describe("order edit: 3 Cases + 8 pcs says its 44 pieces before Save (W-2801)", 
     expect(shown()).toEqual(all("$120.00"));
   });
 
+  it("the word after the count is the line's own unit at every count, never the product's", async () => {
+    await open(PART);
+    const word = () =>
+      within(row()).getByRole("spinbutton", { name: /^Qty/ }).nextElementSibling!.textContent;
+    expect(word()).toBe("Cases+ 8 pcs");
+    count(4);
+    expect(word()).toBe("Cases");
+    count(1);
+    expect(word()).toBe("Case");
+    count(3);
+    expect(word()).toBe("Cases+ 8 pcs");
+  });
+
+  it.each([
+    ["3 whole Cases", WHOLE, "Cases"],
+    ["5 Each", EACH, "Each"],
+    ["a line without a unit of its own", SINGLE, "ea"],
+  ])("the word after the count: %s", async (_what, line, word) => {
+    await open(line);
+    const field = within(row()).getByRole("spinbutton", { name: /^Qty/ });
+    expect(field.nextElementSibling).toHaveTextContent(new RegExp(`^${word}$`));
+  });
+
   it("another unit counts from 1 as today; back on the Case, 3 is 3 Cases + 8 pcs again", async () => {
     units = [level("Case", 12, "24.00"), level("Pack", 6, "12.00")];
     await open(PART);
