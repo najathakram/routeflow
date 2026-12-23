@@ -15,13 +15,16 @@ import {
   heldLevelState,
   heldSnapshotPrices,
   resolveUnitPrice,
+  storedUnitSplit,
   unitNameKey,
   type CategoryTaxSnapshot,
   type CategoryTaxType,
   type CustomerLayerPrice,
   type HeldLevel,
+  type HeldSplitLine,
   type LadderProduct,
   type LadderUnit,
+  type LineSplit,
   type TrackedCategoryRow,
   roundMoney,
 } from "@routeflow/pricing";
@@ -33,8 +36,8 @@ import {
   type ResolvedLineUnits,
 } from "../products/line-units";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { assertPriceEditAllowed, specialPriceReasonRequired } from "./staff-override";
-import { norm } from "./unit-label-norm";
+import { assertPriceEditAllowed, reasonOnHeldPrice } from "./staff-override";
+import { keepsHeldUnit, norm } from "./unit-label-norm";
 
 /**
  * units_v1, step 4b-2 — building ONE order line that is sold by a non-pack unit (a Case, a Pallet,
@@ -53,8 +56,7 @@ import { norm } from "./unit-label-norm";
  *   - price mirrors the pack branch (H3): a staff-typed price is decided by THE staff-override rule
  *     (`decideStaffOverride`, @routeflow/pricing) against the customer's TIER unit price — within
  *     half a cent of it is no override (the ladder price at the customer's tier: STANDARD at tier 1,
- *     SPECIAL with original = tier-1 price otherwise); a real change on a special tier needs a
- *     reason (400 otherwise); an override BELOW the tier-1 unit price is DISCOUNTED, at or ABOVE it a
+ *     SPECIAL with original = tier-1 price otherwise); an override BELOW the tier-1 unit price is DISCOUNTED, at or ABOVE it a
  *     MANUAL upsell (both keep the tier-1 unit price as `originalPrice`) and carries
  *     `overrideReason` + `overriddenBy`. Promotions and a customer's remembered upsell price are
  *     keyed by pack pricing and apply to pack lines only (v1 ruling).
@@ -70,7 +72,7 @@ export interface UnitLineRequest {
   unitLabel?: string | null;
   notes?: string | null;
   itemNote?: string | null;
-  /** Why a special-tier customer's price was changed (H3); required by the override rule there. */
+  /** Why staff changed the price (H3); optional. */
   overrideReason?: string | null;
 }
 
@@ -120,7 +122,6 @@ type Money = number | string | { toString(): string };
 
 /** The subset of `Product` a unit line reads (tracked-category snapshots + the ladder base). */
 export interface UnitLineProduct {
-  /** Names the product in the "reason required" 400. */
   name?: string | null;
   unit?: string | null;
   unitsPerBox?: number | null;
@@ -147,6 +148,27 @@ const toLadderProduct = (p: UnitLineProduct): LadderProduct => ({
 /** true when the request asks to sell by a named unit (`""`/null/undefined = the pack). */
 export const requestsUnit = (item: { unitLabel?: string | null } | null | undefined): boolean =>
   (item?.unitLabel ?? "").trim() !== "";
+
+/**
+ * W-2801: the split a stored unit line keeps when an entry names its unit and its stored count (`storedUnitSplit`), or
+ * (W-2841) sends its own split back with no count: "0 Cases + 8 pcs" has no count to name.
+ */
+export function keptLooseSplit(
+  sent: {
+    qty?: unknown;
+    unitLabel?: string | null;
+    boxes?: number | null;
+    pieces?: number | null;
+  },
+  held: HeldSplitLine | null | undefined,
+): LineSplit | null {
+  if (!held || !requestsUnit(sent) || !keepsHeldUnit(sent.unitLabel, held.unitLabel)) return null;
+  if (sent.qty != null) return storedUnitSplit(sent, held);
+  const sameSplit = sent.pieces === (held.pieces ?? 0) && (sent.boxes ?? 0) === (held.boxes ?? 0);
+  const qty = Number(held.qty);
+  const split = normalizeBoxesPieces({ qty, unitsPerBox: Number(held.unitsPerBox) });
+  return sameSplit && qty > 0 && split.qty === qty ? split : null;
+}
 
 /** true when `resolveLineUnits` decided this line is NOT the pack — the only lines built here. */
 export const isUnitAware = (resolved: ResolvedLineUnits): boolean => resolved.unitLabel != null;
@@ -362,9 +384,8 @@ export function buildUnitLine(input: {
   priceEditAllowed: boolean;
   /**
    * H3: the stored line this one re-writes. Sending NO price, or re-sending the price ALREADY on it, is not a new override: the
-   * line keeps its stored price, type, original price, reason and stamp, no reason needed (an internal
-   * re-write must never 400 on a stored override). A CHANGED price is re-decided against the tier price
-   * and needs a reason sent with it (a 400 otherwise).
+   * line keeps its stored price, type, original price and stamp (a staff editor's sent reason replaces the
+   * text). A CHANGED price is re-decided against the tier price and carries the reason sent, or none.
    */
   stored?: StoredUnitLine | null;
   /**
@@ -375,12 +396,15 @@ export function buildUnitLine(input: {
   repriceTierOnQtyOnly?: boolean;
   /** The line being rewritten, when one exists (see {@link UnitSnapshotLine}). */
   existing?: UnitSnapshotLine | null;
+  /** W-2801: the stored quantity this rewrite keeps ({@link keptLooseSplit}); null counts `item.qty` whole units. */
+  keptSplit?: LineSplit | null;
 }): UnitLineData {
   const { product, units, resolved, item, tier, taxFor } = input;
   const ladderProduct = toLadderProduct(product);
   const label = resolved.unitLabel;
   if (label == null) throw new Error("buildUnitLine needs a unit-aware resolution, not the pack");
-  if ((item.boxes ?? 0) > 0 || (item.pieces ?? 0) > 0) {
+  const ownSplit = input.keptSplit != null && item.qty == null; // the line's own split, sent back
+  if (!ownSplit && ((item.boxes ?? 0) > 0 || (item.pieces ?? 0) > 0)) {
     throw new BadRequestException(
       `A line sold by the ${label} takes a quantity of ${label} units only — leave boxes and pieces out.`,
     );
@@ -393,12 +417,14 @@ export function buildUnitLine(input: {
   // than the old `Math.trunc`, which used to silently bill 1 for a typed 1.5 on the EDIT
   // path (CREATE's own DTO is already `@IsInt`, so it never reached here truncated).
   const factor = resolved.unitsPerBox;
-  let split: { boxes: number | null; pieces: number | null; qty: number };
+  let split: LineSplit;
   try {
-    split = buildLine({
-      axis: { kind: "unit", label, count: Number(item.qty), factorToBase: factor },
-      unitPrice: 0,
-    });
+    split =
+      input.keptSplit ??
+      buildLine({
+        axis: { kind: "unit", label, count: Number(item.qty), factorToBase: factor },
+        unitPrice: 0,
+      });
   } catch (e) {
     if (e instanceof AmbiguousLineError) {
       throw new BadRequestException(
@@ -482,10 +508,8 @@ export function buildUnitLine(input: {
           baselinePrice: tierPrice,
           listPrice,
           isSpecialTier: special,
-          hasReason: !!item.overrideReason?.trim(),
         })
       : null;
-  if (decision && "refused" in decision) throw specialPriceReasonRequired(product.name);
   // Units P0b: a line held on a unit the ladder lost keeps how its snapshot was classified (never re-derived from the
   // ladder that lost the level); otherwise the tier decides.
   const ladderType: PriceType = gone
@@ -504,7 +528,7 @@ export function buildUnitLine(input: {
     !!layer?.aboveList &&
     !gone &&
     !echoesHeld &&
-    (decision == null || ("priceType" in decision && decision.priceType === "SPECIAL"));
+    (decision == null || decision.priceType === "SPECIAL");
   const priceType: PriceType = echoesHeld
     ? (held.priceType as PriceType)
     : layerManual
@@ -532,7 +556,10 @@ export function buildUnitLine(input: {
     ? null
     : echoesHeld
       ? {
-          overrideReason: held.overrideReason ?? null,
+          // W-2854: a staff editor's sent reason replaces the text; the price and its author stay
+          overrideReason: input.overriddenBy
+            ? reasonOnHeldPrice(item.overrideReason, held)
+            : (held.overrideReason ?? null),
           overriddenBy: held.overriddenBy ?? undefined,
         }
       : gone && snap && !decision

@@ -175,7 +175,7 @@ export default function FinanceDashboardPage() {
     setTitle("Finance overview");
   }, [setTitle]);
   const router = useRouter();
-  const { data, isLoading, isError, refetch } = useFinanceDashboard();
+  const { data, isLoading, refetch } = useFinanceDashboard();
   const arLink = arAgingLink(usePlanFlag("flag.reports"), "finance");
 
   const summaryRows = [
@@ -194,9 +194,9 @@ export default function FinanceDashboardPage() {
     );
   }
 
-  // One flag: the query errored and there is nothing to show. The whole page is then one not-loaded state (no figure
-  // falls back to $0.00); a failed refresh that still has data keeps showing it.
-  const failed = isError && !data;
+  // One flag: nothing to show (the query errored, or offline it was never sent). The whole page is then one not-loaded
+  // state (no figure falls back to $0.00); a failed refresh that still has data keeps showing it.
+  const failed = !data;
   if (failed) {
     return (
       <div className="space-y-6 p-6">
@@ -462,48 +462,55 @@ export default function FinanceDashboardPage() {
         <div className="border-b border-surface-border px-5 py-3.5">
           <h3 className="text-base font-semibold text-navy">Sales, Receipts &amp; Dues</h3>
         </div>
-        <table className="w-full text-sm">
-          <thead>
-            <tr className="border-b border-surface-border bg-surface-raised">
-              <th className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
-                Period
-              </th>
-              <th className="px-5 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
-                Sales
-              </th>
-              <th className="px-5 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
-                Receipts
-              </th>
-              <th className="px-5 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
-                Due
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-surface-border">
-            {summaryRows.map((row) => {
-              const d = table?.[row.key];
-              return (
-                <tr key={row.key} className="hover:bg-surface-raised/50 transition-colors">
-                  <td className="px-5 py-3 font-medium text-navy">{row.label}</td>
-                  <td className="px-5 py-3 text-right font-mono tabular-nums text-navy">
-                    {fmt(d?.sales ?? 0)}
-                  </td>
-                  <td className="px-5 py-3 text-right font-mono tabular-nums text-success">
-                    {fmt(d?.receipts ?? 0)}
-                  </td>
-                  <td
-                    className={cn(
-                      "px-5 py-3 text-right font-mono tabular-nums font-medium",
-                      (d?.due ?? 0) > 0 ? "text-danger" : "text-navy/70",
-                    )}
-                  >
-                    {fmt(d?.due ?? 0)}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <div
+          className="overflow-x-auto"
+          role="region"
+          aria-label="Sales, Receipts & Dues"
+          tabIndex={0}
+        >
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-surface-border bg-surface-raised">
+                <th className="px-3 py-3 sm:px-5 text-left text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
+                  Period
+                </th>
+                <th className="px-3 py-3 sm:px-5 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
+                  Sales
+                </th>
+                <th className="px-3 py-3 sm:px-5 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
+                  Receipts
+                </th>
+                <th className="px-3 py-3 sm:px-5 text-right text-[11px] font-semibold uppercase tracking-[0.08em] text-navy/70">
+                  Due
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-surface-border">
+              {summaryRows.map((row) => {
+                const d = table?.[row.key];
+                return (
+                  <tr key={row.key} className="hover:bg-surface-raised/50 transition-colors">
+                    <td className="px-3 py-3 sm:px-5 font-medium text-navy">{row.label}</td>
+                    <td className="px-3 py-3 sm:px-5 text-right font-mono tabular-nums text-navy">
+                      {fmt(d?.sales ?? 0)}
+                    </td>
+                    <td className="px-3 py-3 sm:px-5 text-right font-mono tabular-nums text-success">
+                      {fmt(d?.receipts ?? 0)}
+                    </td>
+                    <td
+                      className={cn(
+                        "px-3 py-3 sm:px-5 text-right font-mono tabular-nums font-medium",
+                        (d?.due ?? 0) > 0 ? "text-danger" : "text-navy/70",
+                      )}
+                    >
+                      {fmt(d?.due ?? 0)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* Action Stats */}
@@ -598,9 +605,9 @@ export default function FinanceDashboardPage() {
             <ArrowRight className="h-4 w-4 text-navy/20 transition-transform group-hover:translate-x-0.5" />
           </div>
           <p className="mt-3 font-mono tabular-nums text-lg font-bold text-navy">
-            {fmt((table?.thisMonth?.sales ?? 0) - (table?.thisMonth?.receipts ?? 0))}
+            {fmt(table?.thisMonth?.due ?? 0)}
           </p>
-          <p className="text-xs text-navy/70">Net outstanding this month</p>
+          <p className="text-xs text-navy/70">Still owed on this month&apos;s invoices</p>
         </Link>
       </div>
     </div>

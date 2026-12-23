@@ -101,6 +101,7 @@ import {
   lockRefundOrders,
   type RefundTender,
 } from "./inline-return-refund";
+import { assertSaleNotTakenBack } from "../invoices/correction/take-back-payments";
 import { assertCashRefundWithinCap, refundAmountsBySale } from "./cash-refund-cap";
 import {
   dbClockNow,
@@ -1456,6 +1457,7 @@ export class InlineReturnsService {
           select: { sourceInvoiceItemId: true },
         }),
       );
+      await assertSaleNotTakenBack(tx, returnId, fresh.orderId);
 
       const amount = roundMoney(
         Number(fresh.creditSubtotal ?? 0) +
@@ -1553,6 +1555,7 @@ export class InlineReturnsService {
       // SA-1091 piece 3: a source invoice voided or written off since the capture refuses the approval (409), before any
       // restock, ledger reversal or mint below. Locks the source invoices (Return -> Order -> Invoice).
       await assertInlineSourcesOpen(tx, tenantId, fresh.items);
+      await assertSaleNotTakenBack(tx, id, fresh.orderId);
       const heldAmount = roundMoney(Number(fresh.heldAmount ?? 0));
       const amount = dto?.amount != null ? roundMoney(dto.amount) : heldAmount;
       if (amount > heldAmount + 0.001) {
@@ -1694,6 +1697,7 @@ export class InlineReturnsService {
       // W-829: a pickup stamped by a hand-over while this waited for the Order lock needs the close lock first: retry
       if (await tillRegisterStampedUnderLock(tx, fresh.orderId, registerKey)) throw refundBusy();
 
+      await assertSaleNotTakenBack(tx, id, fresh.orderId); // W-2588
       // M2: the SERVER's figure (exactly what the credit mint would issue); the client only confirms it
       const amount = inlineReturnAmount(fresh);
       if (!(amount > 0.001)) {
@@ -1908,6 +1912,9 @@ export class InlineReturnsService {
           })) ?? [];
         await lockRefundInvoices(tx, tenantId, [...new Set(lines.map((l) => l.invoiceId))]);
       }
+      // SA-1091: no store credit for goods whose sale has been voided or written off since (the same rows, already locked).
+      await assertInlineSourcesOpen(tx, tenantId, items);
+      await assertSaleNotTakenBack(tx, id, fresh.orderId); // W-2588
 
       const amount = inlineReturnAmount(fresh);
       if (!(amount > 0.001)) {

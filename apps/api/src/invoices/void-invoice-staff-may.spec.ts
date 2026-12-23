@@ -83,13 +83,13 @@ describe("InvoicesService.voidInvoice: a till invoice needs VOID_SALE (W-870)", 
       (e: any) => e.getStatus?.() ?? e,
     );
 
-  it("an operator denied ORDERS is refused 403 on a till invoice (was: past the door)", async () => {
+  it("an operator denied COUNTER is refused 403 on a till invoice (was: past the door)", async () => {
     tillInvoice();
-    deny(["ORDERS"]);
+    deny(["COUNTER"]);
     expect(await statusOf(operator)).toBe(403);
   });
 
-  it("an operator holding ORDERS, and a TENANT_ADMIN, get past the door on a till invoice", async () => {
+  it("an operator holding COUNTER, and a TENANT_ADMIN, get past the door on a till invoice", async () => {
     tillInvoice();
     deny(["PRICING"]);
     expect(await statusOf(operator)).toBe(404);
@@ -107,7 +107,7 @@ describe("InvoicesService.voidInvoice: a till invoice needs VOID_SALE (W-870)", 
       counterSale: false,
       fulfillPath: "ROUTE",
     });
-    deny(["ORDERS"]);
+    deny(["COUNTER"]);
     expect(await statusOf(operator)).toBe(404);
   });
 });

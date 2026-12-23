@@ -48,7 +48,7 @@ import type { PrismaService } from "../prisma/prisma.service";
  */
 export type AuditReadDb = Pick<
   PrismaService,
-  "auditLog" | "customer" | "invoicePayment" | "stockMovement" | "user"
+  "advancePayment" | "auditLog" | "customer" | "invoicePayment" | "stockMovement" | "user"
 >;
 
 export type AuditHistoryScope = {
@@ -362,8 +362,20 @@ export async function readAuditHistory(
         orderBy: { id: "asc" },
         take: AUDIT_HISTORY_CHILD_MAX,
       });
+      // W-2591: and the customer credit kept from one of its payments (made, used or given back by its own edits)
+      const credits = children.length
+        ? await db.advancePayment.findMany({
+            where: { tenantId, sourcePaymentId: { in: children.map((c) => c.id) } },
+            select: { id: true },
+            orderBy: { id: "asc" },
+            take: AUDIT_HISTORY_CHILD_MAX,
+          })
+        : [];
       const childIds = [
-        ...new Set(children.flatMap((c) => (c.creditNoteId ? [c.id, c.creditNoteId] : [c.id]))),
+        ...new Set([
+          ...children.flatMap((c) => (c.creditNoteId ? [c.id, c.creditNoteId] : [c.id])),
+          ...credits.map((c) => c.id),
+        ]),
       ].slice(0, AUDIT_HISTORY_CHILD_MAX);
       if (childIds.length)
         await audit({

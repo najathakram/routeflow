@@ -29,6 +29,8 @@ export async function recomputeLineCategoryTaxes(
   lines: any[],
   logger?: { warn(message: string): void },
   isTaxExempt = false,
+  /** W-2801: a look at other quantities (`totalWithoutKeptPieces`): sets the lines in memory only, no row, no warning, no sum. */
+  look = false,
 ): Promise<number> {
   // A3: the live category is read only for the lines that must price at it (a NULL-trio regulated line).
   const catIds = [
@@ -65,6 +67,10 @@ export async function recomputeLineCategoryTaxes(
     );
     // exempt: the amount is 0 and nothing is stamped or warned (the trio stays as snapshotted)
     const result = isTaxExempt ? { ...priced, amount: 0, stamp: null, warn: null } : priced;
+    if (look) {
+      li.categoryTaxAmount = result.amount;
+      continue;
+    }
     if (result.warn)
       logger?.warn(`recomputeLineCategoryTaxes: order line ${li.id}: ${result.warn}`);
     if (result.stamp) {

@@ -3,7 +3,9 @@
 import { NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
 import { clampLimit } from "../common/pagination";
+import { roundMoney } from "@routeflow/pricing";
 import { RECEIVED_METHOD_FILTER } from "./payment-predicates";
+import { loadMoneyReceived } from "./money-received";
 import { filterAvailableAdvances } from "../customers/available-credit";
 import {
   RECEIPT_INVOICE_SELECT,
@@ -122,9 +124,17 @@ export async function listAllPayments(
   };
   const paidPayments = await deps.prisma.forTenant().invoicePayment.findMany({
     where: summaryWhere,
-    select: { amount: true },
+    select: { amount: true, advancePayment: { select: { sourcePaymentId: true } } },
   });
-  const totalReceived = paidPayments.reduce((s, p) => s + Number(p.amount), 0);
+  // W-2567: a use of linked credit is not money received; the credit counts with its source payment, under the same
+  // filters (no status: a source voided as MISAPPLIED still stands). `count` stays the PAID rows shown.
+  const money = await loadMoneyReceived(deps.prisma.forTenant(), customerId);
+  const { status: _status, ...sourceWhere } = summaryWhere;
+  const totalReceived = roundMoney(
+    paidPayments
+      .filter((p) => !p.advancePayment?.sourcePaymentId)
+      .reduce((s, p) => s + Number(p.amount), 0) + (await money.creditsOf(sourceWhere)),
+  );
 
   const advanceWhere: any = customerId ? { customerId } : {};
   const advanceDb = deps.prisma.forTenant();

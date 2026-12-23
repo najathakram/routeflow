@@ -15,12 +15,19 @@ jest.mock("@/lib/api-client", () => ({
 }));
 
 const LABEL = "Freight, duty and fees on goods already sold";
-function arrange(landedCostTrueUp: number) {
+function arrange(landedCostTrueUp: number, returnedCost = 0) {
   mockGet.mockImplementation((url: string) =>
     Promise.resolve({
       data:
         url === "/analytics/gross-margin"
-          ? { revenue: 300, cogs: 124, landedCostTrueUp, grossProfit: 176, grossMarginPct: 58.7 }
+          ? {
+              revenue: 300,
+              cogs: 124,
+              landedCostTrueUp,
+              returnedCost,
+              grossProfit: 176,
+              grossMarginPct: 58.7,
+            }
           : Object.assign([], { dso: 0, count: 0 }), // list endpoints read an array, the DSO card reads .dso
     }),
   );
@@ -37,9 +44,16 @@ describe("Analytics gross margin card, landed-cost of-which line", () => {
     expect(screen.getByText("$124.00")).toBeInTheDocument();
   });
 
+  it("returned cost 6 shows 'of which -$6.00' (W-2565); 0 hides it", async () => {
+    arrange(0, 6);
+    expect(await screen.findByText("Goods back on the shelf, from returns")).toBeInTheDocument();
+    expect(screen.getByText("of which -$6.00")).toBeInTheDocument();
+  });
+
   it("true-up 0 hides the line", async () => {
     arrange(0);
     await screen.findByText("Gross margin %");
     expect(screen.queryByText(LABEL)).toBeNull();
+    expect(screen.queryByText("Goods back on the shelf, from returns")).toBeNull();
   });
 });

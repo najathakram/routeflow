@@ -1480,23 +1480,19 @@ describe("CreateOrderModal", () => {
       expect(within(sheet).getByText(/special price \$2\.00/i)).toBeInTheDocument();
     });
 
-    it("(c) moving off the special price with no reason blocks saving, naming the product", async () => {
+    it("(c) W-2854: moving off the special price with no reason saves, behind a quiet link", async () => {
       await setup(special, 2);
       typePrice(await openSheet(), "1.50");
-      expect(screen.getByLabelText("Reason (required)")).toBeInTheDocument();
-      fireEvent.click(screen.getByRole("button", { name: /save as draft/i }));
-      expect(createOrderMutate).not.toHaveBeenCalled();
-      expect(mockToast).toHaveBeenCalledWith(
-        expect.objectContaining({
-          title: expect.stringMatching(/reason is required to change Soda/),
-        }),
-      );
+      expect(screen.getByRole("button", { name: /^Add a reason/ })).toBeInTheDocument();
+      expect(screen.queryByLabelText(/^Reason, optional/)).not.toBeInTheDocument();
+      expect(saveDraft()).toEqual([{ productId: "prod-2", qty: 1, unitPrice: 1.5 }]);
     });
 
     it("(c) with a reason the override is sent: unitPrice + overrideReason", async () => {
       await setup(special, 2);
       typePrice(await openSheet(), "1.50");
-      fireEvent.change(screen.getByLabelText("Reason (required)"), {
+      fireEvent.click(screen.getByRole("button", { name: /^Add a reason/ }));
+      fireEvent.change(screen.getByLabelText(/^Reason, optional/), {
         target: { value: "dented cans" },
       });
       expect(saveDraft()).toEqual([
@@ -1504,10 +1500,10 @@ describe("CreateOrderModal", () => {
       ]);
     });
 
-    it("(c) typing the LIST price on a special line is a real change too — it needs a reason", async () => {
+    it("(c) typing the LIST price on a special line is a real change too — a reason is offered", async () => {
       await setup(special, 2);
       typePrice(await openSheet(), "2.50");
-      expect(screen.getByLabelText("Reason (required)")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Add a reason/ })).toBeInTheDocument();
     });
 
     it("(c) typing the special price back restores it: no reason, nothing overridden", async () => {
@@ -1516,7 +1512,9 @@ describe("CreateOrderModal", () => {
       const sheet = await openSheet();
       typePrice(sheet, "1.50");
       typePrice(sheet, "2.00");
-      expect(screen.queryByLabelText("Reason (required)")).not.toBeInTheDocument();
+      expect(
+        screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ }),
+      ).not.toBeInTheDocument();
       expect(saveDraft()).toEqual([{ productId: "prod-2", qty: 1 }]);
       mockPriceHistory = undefined;
     });

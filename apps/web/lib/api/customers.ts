@@ -273,6 +273,8 @@ export interface StatementTransaction {
   runningBalance: number;
   status?: string;
   expiresAt?: string | null;
+  /** Staff statement, invoice rows: the Open balance counts this invoice (absent from an older API). */
+  inOpenBalance?: boolean;
 }
 
 export interface CustomerStatement {
@@ -369,6 +371,8 @@ export interface AdvancePayment {
   reference?: string;
   notes?: string;
   createdAt: string;
+  /** The invoice payment this credit was made from; null for money received as an advance. */
+  sourcePaymentId?: string | null;
 }
 
 export function useCustomerAdvancePayments(customerId: string) {

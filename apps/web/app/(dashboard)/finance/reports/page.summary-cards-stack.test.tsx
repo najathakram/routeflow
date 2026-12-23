@@ -31,6 +31,7 @@ jest.mock("@/lib/api/finance", () => ({
       netProfit: -1234567.89,
     }),
   useCashFlow: () => query({ totalIn: 1234567.89, totalOut: 2469135.78, netCashFlow: -1234567.89 }),
+  usePaymentsReceivedReport: () => query({ data: [], total: 0 }),
 }));
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
@@ -56,5 +57,16 @@ describe("Report summary cards on a narrow report column", () => {
     expect(grid.className).not.toMatch(/(^|\s)grid-cols-3/);
     expect(card.className).toContain("min-w-0");
     expect(figure.className).toContain("tabular-nums");
+  });
+});
+
+// W-2567: both reports that show money received say, with its date, how it reads now
+describe("The money-received note", () => {
+  it.each(["payments-received", "cashflow"])("is on the %s report", async (report) => {
+    mockReport = report;
+    renderWithProviders(<FinanceReportsPage />);
+    expect(
+      await screen.findByText(/^Since 22 December 2026, a payment counts in full/),
+    ).toBeInTheDocument();
   });
 });

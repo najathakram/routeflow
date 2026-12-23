@@ -13,6 +13,9 @@ const mockReplace = jest.fn();
 let mockQuery = "toCollect=true&customerId=c1";
 let mockRows: unknown[] = [];
 
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: mockReplace }),
   usePathname: () => "/invoices",

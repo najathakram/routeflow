@@ -181,12 +181,11 @@ export function stampConvertedLinePrices(
   lines.forEach((line, idx) => {
     const product = line.productId ? productMap.get(line.productId) : undefined;
     if (!product) return;
-    // The accepted quote is the reason (SA-1182 K2), so the decision is never refused for a missing one.
+    // The accepted quote is the reason (SA-1182 K2).
     const d = decideTierOverride(
       product,
       ctx.tierOf(product.id),
       roundMoney(line.unitPrice),
-      ctx.reason,
       ctx.layerOf?.(product, null),
     );
     if (!d.overridden) return; // the customer's own price, or a layer echo: no stamp

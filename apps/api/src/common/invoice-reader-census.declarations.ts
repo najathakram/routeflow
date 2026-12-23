@@ -17,6 +17,7 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     why: "paid count and open balance of the buyer's own account; spend goes through buyer-spend (X)",
   },
   "buyer/statement.service.ts": { v: "I", why: "buyer statement lists what is owed" },
+  "common/returned-cost.ts": { v: "X", why: "cost of returned goods, from sale lines (W-2565)" },
   "common/invoiced-sales.ts": {
     v: "per-site",
     why: "sales fetchers (X) and the bad-debt read (I); each site is marked",
@@ -152,6 +153,7 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     v: "N/A",
     why: "a write or guard on one invoice by id: a marked invoice is reached only by its own id",
   },
+  "invoices/order-draft-plan.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
   "invoices/resync-plan.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
   "invoices/standalone-payment-writer.ts": {
     v: "N/A",
@@ -171,11 +173,16 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     v: "N/A",
     why: "order-bound: a marked invoice has no order",
   },
+  "invoices/restated-money.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
   "orders/delivered-line-correction.ts": {
     v: "N/A",
     why: "order-bound: a marked invoice has no order",
   },
   "orders/edit-overpay-judge.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "orders/invoice-first-sale.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
   "orders/merge-lock-recheck.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
   "orders/order-cancel-impact.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
   "orders/order-edit-invoice-sync.ts": {

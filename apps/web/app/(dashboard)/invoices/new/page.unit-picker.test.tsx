@@ -414,6 +414,33 @@ describe("U: the picker", () => {
     expect(posted()[0]).toMatchObject({ unitLabel: "Case", qty: 1 });
   });
 
+  it("W-2719: no Total by product while a line waits for its unit; it shows once resolved", async () => {
+    mockLadderFail = true;
+    const { user } = await open("sale");
+    const input = screen.getByPlaceholderText(/scan barcode, or type product name/i);
+    for (const [id, name] of [
+      ["p-24", "Soda"],
+      ["p-3", "Gum"],
+    ]) {
+      mockBarcodeProduct = {
+        ...BOXED,
+        id,
+        name,
+        variantName: name,
+        parentProductId: "fam",
+        parent: { name: "Acme Pod" },
+      };
+      await user.type(input, "CODE{Enter}");
+      await screen.findByDisplayValue(`Acme Pod - ${name}`);
+    }
+    const block = () => screen.queryByRole("region", { name: "Total by product" });
+    expect((await screen.findAllByText(/Couldn't load the selling units/)).length).toBe(2);
+    expect(block()).toBeNull();
+    mockLadderFail = false;
+    for (const retry of screen.getAllByRole("button", { name: /retry/i })) await user.click(retry);
+    await waitFor(() => expect(block()).not.toBeNull());
+  });
+
   it("U6: Save while units are still loading is blocked with the copy and sends nothing", async () => {
     mockLadder = [level({ isDefaultSelling: true })];
     let release!: () => void;
@@ -523,13 +550,13 @@ describe("S: submit paths", () => {
     );
   });
 
-  it("S2: a generic 500 keeps the old text", async () => {
+  it("S2: a generic 500 says the save is unconfirmed (W-2762)", async () => {
     const { user } = await open("other");
     await scan(user, BOXED);
     await pick(user, "Soda", "Case");
     createInvoiceMutate.mockImplementation((_d, o) => o.onError(refusal()));
     await saveDraft(user);
-    expect(await screen.findByText("Please check your inputs and try again.")).toBeInTheDocument();
+    expect(await screen.findByText(/We couldn't confirm that your invoice/)).toBeInTheDocument();
     expect(screen.queryByText(OFFERED)).not.toBeInTheDocument();
   });
 
@@ -545,19 +572,21 @@ describe("S: submit paths", () => {
     expect(screen.getByText("Could not create the sale")).toBeInTheDocument();
   });
 
-  it("S3: sale basis at tier 3: a picked Case sends unitLabel and NO unitPrice; a typed 20.00 sends unitPrice 20 and asks for a Reason", async () => {
+  it("S3: sale basis at tier 3: a picked Case sends unitLabel and NO unitPrice; a typed 20.00 sends unitPrice 20 and offers a reason", async () => {
     const { user } = await open("sale", 3);
     await scan(user, BOXED);
     await pick(user, "Soda", "Case");
-    expect(screen.queryByLabelText("Reason (required)")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ }),
+    ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /issue invoice/i }));
     const items = () => (createSaleMutate.mock.calls.at(-1)![0] as { items: any[] }).items;
     expect(items()[0]).toMatchObject({ productId: "p-24", qty: 1, unitLabel: "Case" });
     expect("unitPrice" in items()[0]).toBe(false);
     createSaleMutate.mockClear();
     await typeInto(user, screen.getByLabelText("Unit price"), "20");
-    expect(await screen.findByLabelText("Reason (required)")).toBeInTheDocument();
-    await typeInto(user, screen.getByLabelText("Reason (required)"), "Spot deal");
+    await user.click(await screen.findByRole("button", { name: /^Add a reason/ }));
+    await typeInto(user, screen.getByLabelText(/^Reason, optional/), "Spot deal");
     await user.click(screen.getByRole("button", { name: /issue invoice/i }));
     expect(items()[0]).toMatchObject({ unitLabel: "Case", unitPrice: 20 });
   });
@@ -655,8 +684,6 @@ describe("SA-891: a customer switch re-resolves an untyped unit line", () => {
     await scan(user, BOXED);
     await pick(user, "Soda", "Case");
     await typeInto(user, screen.getByLabelText("Unit price"), "21.50");
-    const reason = screen.queryByLabelText("Reason (required)");
-    if (reason) await user.type(reason, "agreed"); // H3b: off a special price needs a reason
     await switchToBeta(user);
     await saveDraft(user);
     await waitFor(() => expect(createInvoiceMutate).toHaveBeenCalled());

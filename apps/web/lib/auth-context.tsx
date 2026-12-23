@@ -20,6 +20,7 @@ import { isOperatorSurface } from "./api-client";
 import { clearAllLiveCarts } from "./counter-live-cart-keys";
 import { clearAllInvoiceDrafts } from "./invoice-draft-storage";
 import { MARKETING_PAGE_PATHS } from "./marketing-routes";
+import { refreshUntilJudged } from "./refresh-until-judged";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -41,6 +42,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = React.useState<AuthUser | null>(null);
   const [isLoading, setIsLoading] = React.useState(true);
 
+  // Ends the wait below; a sign-in or sign-out here does too.
+  const stopWait = React.useRef(() => {});
+
   // On mount: restore session from stored token (or try refresh)
   React.useEffect(() => {
     // A hard load with an expired impersonation token never runs the request interceptor: end it here, through the one
@@ -52,15 +56,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(stored);
       setIsLoading(false);
     } else {
-      refreshTokens()
-        .then((data) => {
-          if (data) setUser(data.user);
-          // No restorable session → any lingering presence cookie is stale;
-          // drop it so the landing page stops auto-redirecting.
-          else clearOpPresenceCookie();
-        })
-        .finally(() => setIsLoading(false));
+      stopWait.current = refreshUntilJudged(refreshTokens, (data) => {
+        // null with a stored session: another tab renewed it while this one asked.
+        const restored = data?.user ?? getStoredUser();
+        if (restored) setUser(restored);
+        // No restorable session → any lingering presence cookie is stale;
+        // drop it so the landing page stops auto-redirecting.
+        else clearOpPresenceCookie();
+        setIsLoading(false);
+      });
     }
+    return () => stopWait.current();
   }, []);
 
   // Impersonation set/clear swaps the active token without a route change —
@@ -95,11 +101,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = React.useCallback(async (username: string, password: string): Promise<AuthUser> => {
     const data = await apiLogin(username, password);
+    stopWait.current();
     setUser(data.user);
+    setIsLoading(false);
     return data.user;
   }, []);
 
   const logout = React.useCallback(async () => {
+    stopWait.current();
     setUser(null);
     await apiLogout(); // redirects to /login
   }, []);

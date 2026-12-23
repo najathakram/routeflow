@@ -53,9 +53,12 @@ const VARIANT_CONFIG: Record<ToastVariant, { icon: () => React.ReactNode; tile: 
 
 // ─── Context ──────────────────────────────────────────────────────────────────
 
+/** `id`: a fixed name, so another screen can `dismiss` this toast. */
+type NewToast = Omit<ToastData, "id"> & { id?: string };
+
 interface ToastContextValue {
   /** Show a toast; returns its id so it can be dismissed early (e.g. on Undo). */
-  toast: (data: Omit<ToastData, "id">) => string;
+  toast: (data: NewToast) => string;
   /** Dismiss a toast by id. */
   dismiss: (id: string) => void;
 }
@@ -76,11 +79,12 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
     gone.onDismiss?.();
   }, []);
 
-  const addToast = React.useCallback((data: Omit<ToastData, "id">): string => {
+  const addToast = React.useCallback((data: NewToast): string => {
     const id =
-      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      data.id ??
+      (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
         ? crypto.randomUUID()
-        : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+        : `${Date.now()}-${Math.random().toString(36).slice(2)}`);
     live.current = [...live.current, { ...data, id }];
     setToasts(live.current);
     return id;

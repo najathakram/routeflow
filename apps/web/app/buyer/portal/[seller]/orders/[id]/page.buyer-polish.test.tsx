@@ -212,6 +212,13 @@ describe("buyer order detail - Order again (F32)", () => {
     expect(push).toHaveBeenCalledWith("/buyer/portal/acme/cart");
   });
 
+  it("W-2779: a boxed line with no split lands in the cart as a box", () => {
+    mockOrder = order([{ ...BOXED, qty: 1, boxes: null, pieces: null }], { status: "DELIVERED" });
+    renderWithProviders(<BuyerOrderDetailPage />);
+    fireEvent.click(screen.getByRole("button", { name: /order again/i }));
+    expect(addItem.mock.calls[0][0]).toMatchObject({ qty: 12, boxes: 1, pieces: 0 });
+  });
+
   it("row 604 M2: a CANCELLED order (every line CANCELLED) adds its catalog lines", () => {
     mockOrder = order(
       [

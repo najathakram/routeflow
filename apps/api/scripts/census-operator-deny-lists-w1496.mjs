@@ -3,7 +3,7 @@
  * lead runs it under the standing read-only yes for number-only reads, and records the result in Ops. Five queries, run one at a time,
  * every one split by tenant class (`test` = an approved test tenant, `live` = any other tenant, `no_tenant` = a user with no tenant;
  * the classification is `scripts/lib/test-tenants.cjs`, passed in as parameters) and, where it makes sense, by role:
- *   Q1  per class and role: users, users whose deny list has ORDERS (expected 0), users whose list is not the default {BAD_DEBT}
+ *   Q1  per class and role: users, users whose deny list has ORDERS (expected 0), the two Counter-split counts (W-2229: ORDERS denied with COUNTER held, COUNTER denied with ORDERS held), users whose list is not the default {BAD_DEBT}
  *   Q2  per class: distinct deny-list shapes other than {} and {BAD_DEBT}: the groups named, and how many users hold each shape
  *   Q3  per class: users with a non-default deny list, operators and non-operators told apart
  *   Q4  users with a NULL tenantId, per role
@@ -35,12 +35,14 @@ export function classParams() {
 }
 
 export const CENSUS_SQL = String.raw`-- W-1496 T3a census. SELECT only, for a read-only session. Counts and group names only: no id, email, name, username, slug or tenant id.
--- Q1 per class and role: users, ORDERS denied, not the default {BAD_DEBT}
+-- Q1 per class and role: users, ORDERS denied, ORDERS denied with COUNTER held, COUNTER denied with ORDERS held (W-2229), not the default {BAD_DEBT}
 SELECT
   CASE WHEN t.id IS NULL THEN 'no_tenant' WHEN t.slug = ANY($1::text[]) OR t.slug ~ $2::text THEN 'test' ELSE 'live' END AS tenant_class,
   u.role::text AS role,
   count(*) AS users,
   count(*) FILTER (WHERE 'ORDERS' = ANY(u."deniedPermissionGroups"::text[])) AS orders_denied,
+  count(*) FILTER (WHERE 'ORDERS' = ANY(u."deniedPermissionGroups"::text[]) AND NOT ('COUNTER' = ANY(u."deniedPermissionGroups"::text[]))) AS orders_denied_counter_held,
+  count(*) FILTER (WHERE 'COUNTER' = ANY(u."deniedPermissionGroups"::text[]) AND NOT ('ORDERS' = ANY(u."deniedPermissionGroups"::text[]))) AS counter_denied_orders_held,
   count(*) FILTER (WHERE NOT (u."deniedPermissionGroups"::text[] @> ARRAY['BAD_DEBT']::text[] AND u."deniedPermissionGroups"::text[] <@ ARRAY['BAD_DEBT']::text[])) AS not_default
 FROM "User" u
 LEFT JOIN "Tenant" t ON t.id = u."tenantId"
@@ -141,6 +143,7 @@ export async function runCensus(client, { timeoutS = DEFAULT_TIMEOUT_S, log = ()
   }
   out.timingMs.total = Date.now() - t0;
   out.verdict = stopVerdict(out.q1);
+  out.counterSplit = counterSplitCounts(out.q1);
   return out;
 }
 
@@ -150,6 +153,20 @@ export function stopVerdict(q1Rows) {
     .filter((r) => r.tenant_class === "live")
     .reduce((n, r) => n + Number(r.orders_denied), 0);
   return { liveOrdersDenied, stopT3a: liveOrdersDenied > 0 };
+}
+
+/**
+ * W-2229 (T3b): the two live-operator counts the Counter split makes meaningful, as named numbers. Read-only extras; they never stop
+ * anything (`stopVerdict` stays the live ORDERS deny alone). `ordersDeniedCounterHeld` is who an old build lets onto the till
+ * though their Selling & orders is off; `counterDeniedOrdersHeld` is who it would hand the till back to.
+ */
+export function counterSplitCounts(q1Rows) {
+  const live = (q1Rows ?? []).filter((r) => r.tenant_class === "live" && r.role === "OPERATOR");
+  const sum = (key) => live.reduce((n, r) => n + Number(r[key] ?? 0), 0);
+  return {
+    ordersDeniedCounterHeld: sum("orders_denied_counter_held"),
+    counterDeniedOrdersHeld: sum("counter_denied_orders_held"),
+  };
 }
 
 async function main(argv) {

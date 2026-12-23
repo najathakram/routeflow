@@ -21,6 +21,7 @@ export const INVOICE_PATCH_FIELD_FATE: Readonly<Record<string, Fate>> = {
   depositPercent: "written",
   discount: "written",
   dueDate: "written",
+  expectedOrderRevisionNumber: "control",
   expectedUpdatedAt: "control",
   issueDate: "written",
   items: "written",

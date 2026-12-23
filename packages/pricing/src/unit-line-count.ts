@@ -1,3 +1,6 @@
+import { lineAmbiguity } from "./pricing";
+import { unitNameKey } from "./unit-levels";
+
 /**
  * #2276 / SA-388 (#938, tier 1): the ONE count function for a stored unit-aware order line — the
  * count of its named unit ("3 Cases"), derived from the server's stored fields. Web (orders/[id]
@@ -33,6 +36,39 @@ export function unitLineCount(li: {
     return qty / factor;
   }
   return null;
+}
+
+/** A line's quantity as stored: base pieces, and their split into whole units and loose pieces. */
+export interface LineSplit {
+  qty: number;
+  boxes: number | null;
+  pieces: number | null;
+}
+
+/** The columns of a stored order or invoice line its split is read from. */
+export interface HeldSplitLine {
+  qty?: unknown;
+  boxes?: number | null;
+  pieces?: number | null;
+  unitsPerBox?: unknown;
+  unitLabel?: string | null;
+}
+
+/**
+ * W-2801: the split a stored unit line KEEPS while it has its own unit and the count it was stored with. A count can't say
+ * the loose pieces of "3 Cases + 8 pcs", so reading an unchanged 3 as whole Cases would cut them. Null when the line now
+ * says something else (another count or unit), or has no loose pieces or a split that disagrees with its own `qty`: it is
+ * then counted in whole units. The ONE rule: the server saves by it, the order and invoice pages show and price by it.
+ */
+export function storedUnitSplit(
+  line: { qty?: unknown; unitLabel?: string | null },
+  stored: HeldSplitLine | null | undefined,
+): LineSplit | null {
+  if (!stored?.unitLabel || !stored.pieces) return null;
+  if (unitNameKey(line.unitLabel ?? "") !== unitNameKey(stored.unitLabel)) return null;
+  if (unitLineCount(stored) !== Number(line.qty)) return null;
+  const split = { qty: Number(stored.qty), boxes: stored.boxes ?? null, pieces: stored.pieces };
+  return lineAmbiguity({ ...split, unitsPerBox: Number(stored.unitsPerBox) }) ? null : split;
 }
 
 /**

@@ -1,6 +1,6 @@
 import { BadRequestException, ConflictException } from "@nestjs/common";
 import { OrderStatus } from "@prisma/client";
-import { withinStaffOverrideTolerance } from "@routeflow/pricing";
+import { unitLineCount, withinStaffOverrideTolerance } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
   CORRECT_IDENTITY_MESSAGE,
@@ -46,6 +46,7 @@ export interface DeliveredLockLine {
   qty?: unknown;
   boxes?: number | null;
   pieces?: number | null;
+  unitsPerBox?: unknown;
   unitLabel?: string | null;
   unitPrice?: unknown;
   deliveredQty?: unknown;
@@ -434,11 +435,16 @@ const DELIVERED_LINE_ALLOWED_FIELDS = [
   "overrideReason",
 ] as const;
 
+/** A line sold by a named unit: it stores pieces, and an entry for it counts the unit. */
+const isUnitLine = (held: DeliveredLockLine): boolean => (held.unitLabel ?? "").trim() !== "";
+
 /** A CORRECT entry keeps its real changes; a price or unit label equal to the held line's is dropped (same entry if none). */
 /**
  * SA-1536 (ad): the write loop reaches an existing line's price only through a quantity, a box split, a note or a reason;
  * a bare `{ id, unitPrice }` is silently dropped (the web always sends the quantity along). A price-only entry on a
  * CORRECT line therefore carries the line's own quantity, so the price is applied, never accepted and ignored.
+ * W-2816: an entry's `qty` on a unit line COUNTS the unit, and the line stores pieces, so it carries the count (3 Cases,
+ * never 36). "0 Cases + 8 pcs" has no count: it carries its own split back, and the unit writer keeps it (`keptLooseSplit`).
  */
 function withHeldQtyWhenPriceOnly<T extends DeliveredLockEntry>(
   entry: T,
@@ -451,7 +457,10 @@ function withHeldQtyWhenPriceOnly<T extends DeliveredLockEntry>(
     entry.pieces == null;
   const removes = entry.action === "CANCEL" || entry.action === "DELETE";
   if (!priceOnly || removes || held.qty == null) return entry;
-  return { ...entry, qty: Number(held.qty) };
+  if (!isUnitLine(held)) return { ...entry, qty: Number(held.qty) };
+  const count = unitLineCount(held);
+  if (count == null) return { ...entry, boxes: held.boxes ?? 0, pieces: held.pieces ?? 0 };
+  return { ...entry, qty: count };
 }
 
 function withoutUnchangedPriceAndUnit<T extends DeliveredLockEntry>(
@@ -463,9 +472,8 @@ function withoutUnchangedPriceAndUnit<T extends DeliveredLockEntry>(
     withinStaffOverrideTolerance(Number(entry.unitPrice), Number(held.unitPrice ?? 0));
   // IF-1S PR 6: a unit line keeps its restated label: the unit writer needs it (UNIT_AWARE_LINE otherwise), and it
   // can never reprice (the held unit keeps its own snapshot, `resolveLineUnits` rule 2).
-  const unitLine = typeof held.unitLabel === "string" && held.unitLabel.trim() !== "";
   const sameUnit =
-    !unitLine && entry.unitLabel != null && entry.unitLabel === (held.unitLabel ?? null);
+    !isUnitLine(held) && entry.unitLabel != null && entry.unitLabel === (held.unitLabel ?? null);
   if (!samePrice && !sameUnit) return entry;
   const out = { ...entry } as Record<string, unknown>;
   if (samePrice) delete out.unitPrice;

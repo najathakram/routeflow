@@ -9,9 +9,9 @@ describe("buyerSubmitKeyFor", () => {
     expect(buyerSubmitKeyFor(cart())).toBe(buyerSubmitKeyFor(cart()));
   });
 
-  it("an edited cart is a different cart: a new key", () => {
+  it("an edited cart keeps the key until a submit succeeds", () => {
     const first = buyerSubmitKeyFor(cart());
-    expect(buyerSubmitKeyFor({ items: [{ productId: "p1", qty: 4 }] })).not.toBe(first);
+    expect(buyerSubmitKeyFor({ items: [{ productId: "p1", qty: 4 }] })).toBe(first);
   });
 
   it("after a successful submit the next cart mints a fresh key", () => {

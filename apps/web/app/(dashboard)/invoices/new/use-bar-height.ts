@@ -23,6 +23,18 @@ export function useBarHeight(): [number, (el: HTMLElement | null) => void] {
   return [height, ref];
 }
 
+/** Lifts every message (the toast viewport reads it, B1182) `px` + 12 off the page's bottom edge; 0 leaves it alone. */
+export function useToastInset(px: number) {
+  React.useEffect(() => {
+    if (px <= 0) return;
+    const root = document.documentElement.style;
+    root.setProperty("--toast-bottom-inset", `${px + 12}px`);
+    return () => {
+      root.removeProperty("--toast-bottom-inset");
+    };
+  }, [px]);
+}
+
 /** `useBarHeight` plus the drafts-dock inset (W-1861) while `active`; one callback ref for the bar. */
 export function useBarHeightWithInset(active: boolean): [number, (el: HTMLElement | null) => void] {
   const [height, setEl] = useBarHeight();

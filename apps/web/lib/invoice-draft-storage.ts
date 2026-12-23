@@ -11,6 +11,7 @@
  *   the page re-checks a restored product / customer against the server before it keeps them.
  */
 
+import { mintSaleKey } from "@routeflow/types/sale-attempt";
 import { getImpersonation } from "./impersonation";
 
 export const INVOICE_DRAFT_VERSION = 1;
@@ -59,6 +60,7 @@ export interface InvoiceDraftLine {
   unitPrice: number;
   discount: number;
   taxable: boolean;
+  charge?: boolean;
   priceEdited?: boolean;
   regularPrice?: number;
   isSpecialPrice?: boolean;
@@ -93,6 +95,8 @@ export interface InvoiceDraftSnapshot {
     businessName: string;
     pricingTier?: number;
     defaultPaymentTerms?: string;
+    /** Never stored: read live on a restore. */
+    isTaxExempt?: boolean;
   } | null;
   reference: string;
   subject: string;
@@ -112,12 +116,52 @@ export interface InvoiceDraftSnapshot {
   depositDueDate: string;
   adjustment: number;
   lines: InvoiceDraftLine[];
+  /** W-2762: the create's Idempotency-Key, so a reload + Restore resends it. */
+  submitKey?: string;
+  /**
+   * W-2762: what the person took off (sent as null / ""), not merely left empty (not sent). The server compares the whole
+   * request, so a restored one must say the same. Read only with a `submitKey`.
+   */
+  depositCleared?: boolean;
+  notesCleared?: boolean;
+  termsCleared?: boolean;
 }
 
 export interface StoredInvoiceDraft {
   /** Epoch ms of the write. */
   savedAt: number;
   snapshot: InvoiceDraftSnapshot;
+}
+
+// ─── Create key ───────────────────────────────────────────────────────────────
+
+export interface SubmitKey {
+  /** The held key; mints one when none is held. */
+  current(): string;
+  /** Drops the key only if `sent` is still the held one: a late old answer must not drop a newer key. */
+  renew(sent: string): void;
+}
+
+export function createSubmitKey(onChange?: () => void) {
+  let held: string | undefined;
+  return {
+    current(): string {
+      if (!held) {
+        held = mintSaleKey();
+        onChange?.();
+      }
+      return held;
+    },
+    renew(sent: string): void {
+      if (held !== sent) return;
+      held = undefined;
+      onChange?.();
+    },
+    adopt(key: string | undefined): void {
+      held = key;
+    },
+    peek: () => held,
+  };
 }
 
 // ─── Sanitizers (closed whitelist) ────────────────────────────────────────────
@@ -167,6 +211,7 @@ function sanitizeLine(v: unknown): InvoiceDraftLine | null {
   };
   const productId = str(v.productId, 100);
   if (productId) out.productId = productId;
+  if (v.charge === true) out.charge = true;
   if (v.priceEdited === true) out.priceEdited = true;
   if (v.isSpecialPrice === true) out.isSpecialPrice = true;
   for (const k of ["regularPrice", "unitsPerBox", "boxes", "pieces", "listPrice"] as const) {
@@ -215,7 +260,12 @@ export function sanitizeSnapshot(raw: unknown): InvoiceDraftSnapshot | null {
     if (dpt) customer.defaultPaymentTerms = dpt;
   }
   const percent = raw.depositPercent === null ? null : (num(raw.depositPercent) ?? null);
+  const submitKey = str(raw.submitKey, 100);
   return {
+    ...(submitKey ? { submitKey } : {}),
+    ...(raw.depositCleared === true ? { depositCleared: true } : {}),
+    ...(raw.notesCleared === true ? { notesCleared: true } : {}),
+    ...(raw.termsCleared === true ? { termsCleared: true } : {}),
     basis: raw.basis,
     customer,
     reference: str(raw.reference, 200) ?? "",

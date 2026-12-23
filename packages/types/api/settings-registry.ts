@@ -96,6 +96,8 @@ export const OFF_HUB_SCREENS: Record<string, string> = {
   "/invoices": "Invoices list pager: Rows per page saves the person's own page size (IF-9b)",
   "/products": "Products list pager: Rows per page saves the person's own page size (IF-9b)",
   "/suppliers": "Suppliers page: the List/Grid toggle saves the person's own view (W-2344)",
+  "/vendor-bills":
+    "Bills list: the Columns button saves what the list shows for the whole business (W-2855)",
   "/customers/[id]":
     "Customer page, Invoices tab pager: Rows per page saves the person's own page size (IF-9b)",
 };
@@ -120,6 +122,12 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   // from Settings > Sidebar (W-1499 S2).
   cfg("settings.navLayout", "/settings?tab=sidebar", { adminOnly: true }),
   cfg("settings.receiptFooter", "/settings?tab=profile"),
+  // W-2855: the columns the business hides on a list; a tenant admin ticks them on the list itself.
+  cfg("settings.listColumns.vendorBills", "/vendor-bills", { adminOnly: true }),
+  cfg("settings.listColumns.orders", "/orders", { adminOnly: true }),
+  cfg("settings.listColumns.invoices", "/invoices", { adminOnly: true }),
+  cfg("settings.listColumns.customers", "/customers", { adminOnly: true }),
+  cfg("settings.listColumns.products", "/products", { adminOnly: true }),
   // IF-9b: the business's default rows per page on lists (a person's own pick wins).
   cfg("lists.defaultPageSize", "/settings?tab=profile"),
   // IF-1b: what New invoice opens on (chooser or sale); a tenant admin sets it on Settings > Invoicing.
@@ -160,6 +168,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("invoice.hideDueTerms", "/settings?tab=invoicing"), // W-1486
   cfg("invoice.showPaymentInstructions", "/settings?tab=invoicing"),
   cfg("invoice.footerText", "/settings?tab=invoicing"),
+  cfg("invoice.productTotalsPlaces", "/settings?tab=invoicing"), // W-2719
   cfg("invoice.depositDefaultPercent", "/settings?tab=invoicing"),
   {
     key: "invoice.depositCollectAtOrder",
@@ -363,6 +372,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
       ["catalog_varieties", "Back office Setup: product varieties"],
       ["mixed_packs", "Back office Setup: mixed packs"],
       ["invoice_edit_moves_stock", "Back office Setup: invoice edits move stock"],
+      ["invoice_edit_before_delivery", "Back office Setup: invoice edits before delivery"],
       ["routes_dispatch", "Back office Setup: how routes run"],
       ["promotions", "Back office Setup: promotions"],
       ["import_opening_balances", "Back office Setup: opening balances import"],

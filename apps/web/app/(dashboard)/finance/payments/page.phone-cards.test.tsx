@@ -109,6 +109,35 @@ describe("FinancePaymentsPage — phone cards", () => {
     expect(within(cards[1]).getByText("$75.50").className).not.toContain("text-danger");
   });
 
+  it("W-2591: a payment moved whole to credit says so on the card and in the table, once each", () => {
+    mockUsePayments.mockReturnValue({
+      data: {
+        data: [makePayment({ id: "pay-m", paymentNumber: "PAY-M", amount: "0.00" }), PAYMENTS[0]],
+        meta: { total: 2, page: 1, limit: 25, totalPages: 1 },
+        summary: SUMMARY,
+      },
+      isLoading: false,
+    });
+    const { container } = renderWithProviders(<FinancePaymentsPage />);
+    const cards = cardList(container);
+    expect(within(cards[0]).getByText("Moved to credit")).toBeInTheDocument();
+    expect(within(cards[1]).queryByText("Moved to credit")).toBeNull();
+    expect(within(screen.getByRole("table")).getAllByText("Moved to credit")).toHaveLength(1);
+  });
+
+  it("W-2591: Bank date and Reference leave the table below lg, so Amount fits a tablet", () => {
+    renderWithProviders(<FinancePaymentsPage />);
+    const [head, ...rows] = within(screen.getByRole("table")).getAllByRole("row");
+    const below = (row: HTMLElement) =>
+      [...row.children].flatMap((c, i) =>
+        /\bhidden\b.*\blg:table-cell\b/.test(c.className) ? [i] : [],
+      );
+    const named = (text: RegExp) => [...head.children].findIndex((c) => text.test(c.textContent!));
+    const hidden = [named(/^Bank date/), named(/^Reference$/)];
+    expect(hidden).not.toContain(-1);
+    for (const row of [head, ...rows]) expect(below(row)).toEqual(hidden);
+  });
+
   it("puts View invoice and Void on the card, Void last and 16px from its neighbour, no View receipt", async () => {
     const user = userEvent.setup();
     const { container } = renderWithProviders(<FinancePaymentsPage />);

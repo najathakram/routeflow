@@ -11,6 +11,9 @@ import OrdersPage from "./page";
 let search = "";
 let rows: Record<string, unknown>[] = [];
 const replace = jest.fn();
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace }),
   usePathname: () => "/orders",

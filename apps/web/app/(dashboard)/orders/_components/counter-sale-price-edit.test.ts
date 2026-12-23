@@ -5,7 +5,6 @@ import {
   discountsTotal,
   editedCount,
   editedLineFigures,
-  lineNeedingReason,
   lineTierPrice,
   priceEditLineOf,
   resetPriceEdit,
@@ -144,22 +143,6 @@ describe("editedLineFigures / discountsTotal", () => {
     expect(editedLineFigures(lines[1])!.discount).toBe(5.4);
     expect(discountsTotal(lines)).toBe(7.4);
     expect(editedCount(lines)).toBe(2);
-  });
-});
-
-describe("lineNeedingReason (the shared decideStaffOverride rule)", () => {
-  const edited = (reason?: string) =>
-    applyPriceEdit([plain], "a", edit({ ...(reason ? { reason } : {}) }));
-
-  it("a special tier + a real change + no reason is flagged; with a reason it is not", () => {
-    expect(lineNeedingReason(edited(), () => 2)?.tempId).toBe("a");
-    expect(lineNeedingReason(edited("Damaged box"), () => 2)).toBeNull();
-    expect(lineNeedingReason(edited("   "), () => 2)?.tempId).toBe("a");
-  });
-
-  it("tier 1 never needs a reason; a plain line is never flagged", () => {
-    expect(lineNeedingReason(edited(), () => 1)).toBeNull();
-    expect(lineNeedingReason([plain], () => 2)).toBeNull();
   });
 });
 

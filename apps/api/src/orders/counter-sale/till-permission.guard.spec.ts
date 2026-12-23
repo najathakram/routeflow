@@ -33,7 +33,7 @@ import { QuickKeysService } from "./quick-keys.service";
 const request = require("supertest");
 
 /**
- * BO-07 (D3): an OPERATOR whose admin switched the ORDERS group off cannot reach the till. TENANT_ADMIN and
+ * BO-07 (D3): an OPERATOR whose admin switched the COUNTER group off cannot reach the till. TENANT_ADMIN and
  * SUPER_ADMIN always pass. The refusal is a live read per request, never a JWT claim.
  */
 
@@ -185,8 +185,8 @@ describe("the till guard over HTTP", () => {
   const deny = (groups: string[]) =>
     findFirst.mockResolvedValue({ deniedPermissionGroups: groups, permissionsVersion: 2 });
 
-  it("OPERATOR with ORDERS denied: ringing a sale is 403 PERMISSION_DENIED with the group, and the service never runs", async () => {
-    deny(["ORDERS"]);
+  it("OPERATOR with COUNTER denied: ringing a sale is 403 PERMISSION_DENIED with the group, and the service never runs", async () => {
+    deny(["COUNTER"]);
     const res = await send("post", "/orders/counter-sale", "OPERATOR").send({});
     expect(res.status).toBe(403);
     expect(res.body).toMatchObject({
@@ -194,7 +194,7 @@ describe("the till guard over HTTP", () => {
       code: "PERMISSION_DENIED",
       groups: [STAFF_CAPABILITY_RULES.USE_POS_MODE.group],
     });
-    expect(res.body.groups).toEqual(["ORDERS"]);
+    expect(res.body.groups).toEqual(["COUNTER"]);
     expect(services.sale.ring).not.toHaveBeenCalled();
   });
 
@@ -213,20 +213,20 @@ describe("the till guard over HTTP", () => {
     ["post", `/orders/counter-sale/day-close/${ID}/reopen`],
     ["post", `/orders/counter-sale/day-close/${ID}/report`],
   ] as const)("a denied OPERATOR is refused on %s %s", async (verb, path) => {
-    deny(["ORDERS"]);
+    deny(["COUNTER"]);
     const res = await send(verb, path, "OPERATOR").send({});
     expect(res.status).toBe(403);
     expect(res.body.code).toBe("PERMISSION_DENIED");
   });
 
   it("a denied OPERATOR can still settle an unknown outcome: GET by-key is 200 and reads no permissions", async () => {
-    deny(["ORDERS"]);
+    deny(["COUNTER"]);
     const res = await send("get", "/orders/counter-sale/by-key/k-1", "OPERATOR");
     expect(res.status).toBe(200);
     expect(findFirst).not.toHaveBeenCalled();
   });
 
-  it("OPERATOR with other groups denied (not ORDERS) still passes", async () => {
+  it("OPERATOR with other groups denied (not COUNTER) still passes", async () => {
     deny(["PRICING", "FINANCE"]);
     const res = await send("get", "/orders/counter-sale/today", "OPERATOR");
     expect(res.status).toBe(200);
@@ -254,13 +254,13 @@ describe("the till guard over HTTP", () => {
     findFirst.mockResolvedValue(null);
     const res = await send("get", "/orders/counter-sale/today", "OPERATOR");
     expect(res.status).toBe(403);
-    expect(res.body.groups).toEqual(["ORDERS"]);
+    expect(res.body.groups).toEqual(["COUNTER"]);
   });
 
   it.each(["TENANT_ADMIN", "SUPER_ADMIN"])(
     "%s passes with no permissions read, whatever any row says",
     async (role) => {
-      deny(["ORDERS"]);
+      deny(["COUNTER"]);
       const res = await send("get", "/orders/counter-sale/today", role);
       expect(res.status).toBe(200);
       expect(findFirst).not.toHaveBeenCalled();
@@ -268,7 +268,7 @@ describe("the till guard over HTTP", () => {
   );
 
   it("an impersonation token passes with no permissions read", async () => {
-    deny(["ORDERS"]);
+    deny(["COUNTER"]);
     const res = await send("get", "/orders/counter-sale/today", "TENANT_ADMIN", true);
     expect(res.status).toBe(200);
     expect(findFirst).not.toHaveBeenCalled();
@@ -286,12 +286,12 @@ describe("the till guard over HTTP", () => {
 
   it("the permissions are read live per request: a switch-off takes effect on the next call", async () => {
     expect((await send("get", "/orders/counter-sale/today", "OPERATOR")).status).toBe(200);
-    deny(["ORDERS"]);
+    deny(["COUNTER"]);
     expect((await send("get", "/orders/counter-sale/today", "OPERATOR")).status).toBe(403);
   });
 
   it("the counter-sale void is unchanged: a denied OPERATOR is not stopped by the till guard", async () => {
-    deny(["ORDERS"]);
+    deny(["COUNTER"]);
     const res = await send("post", `/orders/counter-sale/${ID}/void`, "OPERATOR").send({});
     expect(res.body.code).not.toBe("PERMISSION_DENIED");
     expect(findFirst).not.toHaveBeenCalled();

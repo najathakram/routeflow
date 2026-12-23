@@ -53,3 +53,34 @@ describe("splitLineHintText — singular/plural (Opus nit, #2764)", () => {
     expect(splitLineHintText(1, 12)).toBe("0 boxes + 1 pc");
   });
 });
+
+// W-2776: a saved boxed line carries a split, so a tap on one with no loose pieces means one more BOX.
+describe("bumpLineForScan: a split line with no loose pieces", () => {
+  const box = { qty: 10, unitsPerBox: 10, unitLabel: null, boxSplit: true };
+
+  it("tap, pick or shared code adds one whole box (10 -> 20)", () => {
+    expect(bumpLineForScan(box, false).qty).toBe(20);
+    expect(bumpLineForScan(box, false, "BOX").qty).toBe(20);
+  });
+  it("a piece code still adds one piece (10 -> 11)", () => {
+    expect(bumpLineForScan(box, true, "UNIT").qty).toBe(11);
+  });
+  it("a pack of 1 and a named unit line: +1, as before", () => {
+    expect(bumpLineForScan({ ...box, qty: 3, unitsPerBox: 1 }, false).qty).toBe(4);
+    expect(bumpLineForScan({ ...box, qty: 2, unitLabel: "Case" }, false).qty).toBe(3);
+  });
+});
+
+// W-2776: a line sold by the Piece (derivedBase) is stored as a split but counts pieces.
+describe("bumpLineForScan: a derived Piece line", () => {
+  const piece = { qty: 10, unitsPerBox: 10, unitLabel: null, boxSplit: true, derivedBase: "Piece" };
+
+  it("a tap adds one piece at a whole box of pieces (10 -> 11 -> 12)", () => {
+    const once = bumpLineForScan(piece, false);
+    expect(once.qty).toBe(11);
+    expect(bumpLineForScan(once, false).qty).toBe(12);
+  });
+  it("an explicit BOX scan still adds a box", () => {
+    expect(bumpLineForScan(piece, false, "BOX").qty).toBe(20);
+  });
+});

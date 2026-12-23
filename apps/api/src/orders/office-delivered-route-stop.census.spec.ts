@@ -70,9 +70,10 @@ describe("row 590: the office-DELIVERED stop check and the run-link release have
     expect(throwers).toEqual(["orders/office-delivered-route-stop.ts"]);
   });
 
-  it("assertStopDoneForOfficeDelivered is called by the office status change and the counter pickup completion only", () => {
+  it("assertStopDoneForOfficeDelivered is called by the office status change, the counter pickup completion and Mark delivered on the invoice only", () => {
     expect(callers("assertStopDoneForOfficeDelivered")).toEqual([
       "orders/counter-sale/pickup-complete.service.ts",
+      "orders/invoice-issue-offer.ts",
       "orders/orders.service.ts",
     ]);
   });

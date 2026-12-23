@@ -34,6 +34,8 @@ const TABLE: Record<string, Row> = {
   "invoices/delivery-payment-writer.ts::<fn>.recordDeliveryPayment": T,
   // SA-824: recordPayment / recordStandalonePayment are the Idempotency-Key entry points; the bodies are these.
   "invoices/invoice-payments.ts::<fn>.writeInvoicePayment": T,
+  // W-2591: a raise uses the invoice's own credit; its `restatusInTx` is the Invoice update.
+  "invoices/own-credit.ts::<fn>.useOwnCreditInTx": T,
   "invoices/standalone-payment-writer.ts::StandalonePaymentWriter.writeStandalonePayment": T,
   // #2262 / SA-424: the bulk import now writes payments and the Invoice row in one tx.
   "import/import.service.ts::ImportService.importInvoices": T,
@@ -120,6 +122,9 @@ function inventory(): Site[] {
           n.arguments[0]
         )
           creates.push({ node: n, receiver: n.arguments[0].getText(sf).replace(/\s+/g, "") });
+        // W-2591: `restatusInTx(<client>, ...)` always updates the Invoice row (excess-to-credit.ts), on its first argument.
+        if (ts.isCallExpression(n) && n.expression.getText(sf) === "restatusInTx" && n.arguments[0])
+          updates.push({ node: n, receiver: n.arguments[0].getText(sf).replace(/\s+/g, "") });
         if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression)) {
           const callee = n.expression.getText(sf).replace(/\s+/g, "");
           const c = callee.match(/^(.*)\.invoicePayment\.(create|createMany|upsert)$/);
