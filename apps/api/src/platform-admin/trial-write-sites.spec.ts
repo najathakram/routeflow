@@ -77,6 +77,8 @@ describe("TRIAL / tenant-status write sites (back-office P2)", () => {
       // the one transition-to-ACTIVE helper (clears readOnlyReason, closes the dunning clock); writes ACTIVE, never TRIAL
       "billing/transition-to-active.ts",
       "platform-admin/platform-admin.service.ts",
+      // W-2916: the Workspace ID rename sets Tenant.slug only (no status)
+      "platform-admin/workspace-id.service.ts",
     ]);
   });
 
