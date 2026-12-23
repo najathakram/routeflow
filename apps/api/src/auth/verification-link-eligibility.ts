@@ -161,7 +161,9 @@ export async function admitWaitingSignup(
  * enough: a let-in burns the links of an address nobody has proven.
  */
 export async function hasProvenAddress(
-  db: Pick<Prisma.TransactionClient, "userEmailVerificationToken" | "auditLog">,
+  db:
+    | Pick<Prisma.TransactionClient, "userEmailVerificationToken" | "auditLog">
+    | Pick<PrismaService, "userEmailVerificationToken" | "auditLog">,
   user: { id: string; status: string; emailVerifiedAt: Date | null },
 ): Promise<boolean> {
   if (user.status !== "ACTIVE") return false;
@@ -174,7 +176,7 @@ export async function hasProvenAddress(
 
 /** Let in by the back office, and no address confirmed since. */
 export async function wasLetInUnconfirmed(
-  db: Pick<Prisma.TransactionClient, "auditLog">,
+  db: Pick<Prisma.TransactionClient, "auditLog"> | Pick<PrismaService, "auditLog">,
   user: { id: string; emailVerifiedAt: Date | null },
 ): Promise<boolean> {
   if (user.emailVerifiedAt) return false;
