@@ -4,6 +4,7 @@ import {
   formatLineWord,
   formatUnitCounts,
   summarizeByFamily,
+  boxesIfUnclear,
   summarizeLineCounts,
   type CountableLine,
 } from "./line-counts";
@@ -436,6 +437,43 @@ describe("summarizeByFamily", () => {
     expect(rows([old, boxed(10, 1, 0)])).toEqual([]); // boxed now, no split: 3 boxes or 3 pcs?
   });
 
+  it("a renamed piece word totals in that word, on a draft and once issued", () => {
+    const draft = [boxed(20, 2, 0), boxed(5, 0, 5)];
+    const issued = draft.map((l) => ({ ...l, baseLabel: "Can" }));
+    expect(rows(draft)).toEqual([["Acme Pod", "25 pcs", "2 boxes · 5 pcs"]]);
+    expect(rows(issued)).toEqual([["Acme Pod", "25 cans", "2 boxes · 5 cans"]]);
+    const mixed = [draft[0], issued[1]];
+    expect(rows(mixed)).toEqual([["Acme Pod", "2 boxes · 5 cans", null]]);
+    expect(rows([draft[1], issued[1]])).toEqual([["Acme Pod", "5 cans · 5 pcs", null]]);
+  });
+
+  it("a line with a quantity but an empty split hides the block", () => {
+    expect(rows([single(1), single(2), boxed(7, 0, 0)])).toEqual([]);
+  });
+
+  it("a many-piece unit named like a piece hides the block; a real single one counts", () => {
+    const twelve: L = { qty: 36, boxes: 3, unitsPerBox: 12, unitLabel: "Unit", fam: pod };
+    expect(rows([twelve, single(4)])).toEqual([]);
+    expect(rows([{ ...twelve, unitsPerBox: undefined }, single(4)])).toEqual([]);
+    const each: L = { qty: 1, boxes: 1, unitsPerBox: 1, unitLabel: "Each", fam: pod };
+    expect(rows([each, single(4)])).toEqual([["Acme Pod", "5 pcs", null]]);
+  });
+
+  it("a locked unit line with no safe count hides the block", () => {
+    const locked: L = { qty: 30, unitsPerBox: 12, unitLabel: "Case", fam: pod };
+    const two: L = { qty: 24, boxes: 2, unitsPerBox: 12, unitLabel: "Case", fam: pod };
+    expect(rows([two, locked])).toEqual([]);
+    expect(rows([two, two])).toEqual([["Acme Pod", "4 cases", null]]);
+  });
+
+  // W-2719 R-4461: singles sold before the product was boxed, its unit word changed to "box" since.
+  it("a bare line reads as boxes only when the line itself was packed", () => {
+    const old = single(3, { product: { unit: "box", unitsPerBox: 10 } });
+    expect(rows([old, boxed(10, 1, 0)])).toEqual([]);
+    const sold = single(3, { unitsPerBox: 10, product: { unit: "box", unitsPerBox: 10 } });
+    expect(rows([sold, boxed(10, 1, 0)])).toEqual([["Acme Pod", "4 boxes", null]]);
+  });
+
   // R-4456: three more lines that gave a wrong total.
   it("a bare line packed when sold hides, though the product is no longer boxed", () => {
     expect(rows([boxed(20, 2, 0), single(1, { unitsPerBox: 10 })])).toEqual([]);
@@ -498,5 +536,52 @@ describe("a part-Case line keeps its loose pieces", () => {
   it("the Items words say the same, and loose pieces are never also read as Cases", () => {
     expect(formatInvoiceLineCounts([part(1, 5), part(2, 0)])).toBe("2 lines · 3 cases · 5 pcs");
     expect(formatInvoiceLineCounts([part(0, 12)])).toBe("1 line · 12 pcs");
+  });
+});
+
+// W-2776: a line saved with no split of a boxed product (qty 1 = 1 box) next to one with a split.
+describe("a bare line of a boxed product (W-2776)", () => {
+  const split = { qty: 10, boxes: 1, pieces: 0, unitsPerBox: 10, unit: "each" };
+  const soldBare = { qty: 1, unitsPerBox: 10, unit: "each" };
+  const packedNow = { qty: 1, product: { unit: "each", unitsPerBox: 10 } };
+
+  it("the invoice's Items row shows the lines only (today 1 box, 1 pc)", () => {
+    expect(formatInvoiceLineCounts([split, soldBare])).toBe("2 lines");
+    expect(formatInvoiceLineCounts([split, packedNow])).toBe("2 lines");
+  });
+  it("the order total reads it as boxes, the way its own row does (today 1 box, 1 pc)", () => {
+    const read = [split, packedNow].map(boxesIfUnclear);
+    expect(formatLineCounts(summarizeLineCounts(read))).toBe("2 lines · 2 boxes");
+  });
+  it("a clear line is untouched: a pack of 1, a box unit word, a named unit, a split", () => {
+    for (const li of [
+      { qty: 3, unitsPerBox: 1, unit: "each" },
+      { qty: 2, unitsPerBox: 10, unit: "Box" },
+      { qty: 2, unitsPerBox: 10, unitLabel: "Case" },
+      split,
+    ])
+      expect(boxesIfUnclear(li)).toBe(li);
+  });
+});
+
+// W-2776 / W-2719: the joint unclear-line rule.
+describe("the unclear-line rule: quantity, the word box, an uncounted quantity (W-2776)", () => {
+  const split = { qty: 10, boxes: 1, pieces: 0, unitsPerBox: 10, unit: "each" };
+
+  it("a bare line of quantity 0 does not hide the others' units", () => {
+    expect(formatInvoiceLineCounts([split, { qty: 0, unitsPerBox: 10, unit: "each" }])).toBe(
+      "1 line · 1 box",
+    );
+  });
+  it('the unit "box" with no saved pack is unclear', () => {
+    const relabelled = { qty: 2, product: { unit: "Box", unitsPerBox: 10 } };
+    expect(formatInvoiceLineCounts([split, relabelled])).toBe("2 lines");
+  });
+  it("a quantity nothing counted empties the family rows", () => {
+    const loose = { qty: 2, unit: "each" };
+    const uncounted = { qty: 25, unitsPerBox: 12, unitLabel: "Case" };
+    expect(
+      summarizeByFamily([loose, loose, uncounted], () => ({ key: "f", name: "Acme" })),
+    ).toEqual([]);
   });
 });
