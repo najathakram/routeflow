@@ -795,8 +795,17 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
       "2026-12-22",
       { ...NET_30, dueDate: "2027-01-17" },
       null,
-      { issueDate: "2026-12-20", dueDate: "2027-01-17", ...NET_30 },
+      { issueDate: new Date("2026-12-20T00:00:00Z") },
       "2027-01-17",
+    ],
+    [
+      "terms changed to Net 15 count from the delivery day",
+      "2026-12-18",
+      "2026-12-22",
+      { ...NET_30, dueDate: "2027-01-17" },
+      null,
+      { paymentTermsLabel: "Net 15", dueDate: "2027-01-02" },
+      "2027-01-06",
     ],
   ])(
     "due date: %s",
@@ -809,9 +818,12 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
         await h.prisma.tenantConfig.create({ data: { tenantId: t.tenantId, timezone: zone } });
       clock(at(saved));
       const d = await t.save({ ...terms, deliveredOn: "2027-06-01" });
-      if (edit) await t.inTenant(() => h.invoicesService.update(d.id, edit as never, t.user));
+      // No door moves the invoice date while the order waits, so that one is written on the row itself.
+      if (edit && "issueDate" in edit)
+        await h.prisma.invoice.update({ where: { id: d.id }, data: edit });
+      else if (edit) await t.inTenant(() => h.invoicesService.update(d.id, edit as never, t.user));
       const [before] = await t.invoices(d);
-      expect(before.paymentTermsLabel).toBe("Net 30");
+      expect(before.paymentTermsLabel).toBe((edit as any)?.paymentTermsLabel ?? "Net 30");
       clock(at(delivered));
       await t.markDelivered(d);
       const [after] = await t.invoices(d);
