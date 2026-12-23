@@ -534,7 +534,9 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
         ...(edited.unitLabel ? { unitLabel: edited.unitLabel, productId: edited.productId } : {}),
         ...(priceChanged
           ? { unitPrice: edited.unitPrice, overrideReason: edited.overrideReason }
-          : {}),
+          : reasonChanged
+            ? { overrideReason: (edited.overrideReason ?? "").trim() }
+            : {}),
         ...notePatch,
       });
     }

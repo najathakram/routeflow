@@ -83,4 +83,9 @@ describe("edit page — the reason follows the price (W-2854)", () => {
     const [update] = buildItemUpdates(edited({ overrideReason: "dented cans" }), orig);
     expect(update).toEqual({ id: "li-1", action: "UPDATE", overrideReason: "dented cans" });
   });
+
+  it("quantity and reason both changed: the new reason goes with the quantity", () => {
+    const [update] = buildItemUpdates(edited({ qty: 6, overrideReason: "dented cans" }), orig);
+    expect(update).toMatchObject({ id: "li-1", qty: 6, overrideReason: "dented cans" });
+  });
 });

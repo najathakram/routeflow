@@ -5656,7 +5656,7 @@ describe("OrdersService", () => {
       );
     });
 
-    it("(g2) B465: a price change on a SPECIAL line falls back to the LINE's stored reason when the payload omits one (client re-saving under its existing reason)", async () => {
+    it("(g2) W-2854: a new price on a SPECIAL line with a stored reason saves when the payload sends no reason", async () => {
       prisma.order.findUnique.mockResolvedValue({
         ...MOCK_ORDER,
         status: "DRAFT" as const,

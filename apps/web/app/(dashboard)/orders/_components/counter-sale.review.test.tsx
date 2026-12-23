@@ -46,7 +46,7 @@ describe("review item 4: the till's price edit reads the layer's isSpecial", () 
 });
 
 describe("nit 3: the till's percent re-apply path judges by the layer's isSpecial", () => {
-  it("a percent edit re-applied for a tier-1 customer with a typed SPECIAL price needs a reason: it keeps its net", () => {
+  it("W-2854: a percent edit re-applies on a tier-1 customer's typed SPECIAL price with no reason: 10% off 33 is 29.70", () => {
     const [plain] = addScannedProduct([], product, "CASE" as never, 1, 1);
     const edited: SaleLine = {
       ...plain,
@@ -60,9 +60,9 @@ describe("nit 3: the till's percent re-apply path judges by the layer's isSpecia
       () => 1,
       () => typed33,
     );
-    // 10% off the layer's $33 would be $29.70, a real change on a SPECIAL line with no reason: not re-applied (kept)
-    expect(r.lines[0].unitPrice).toBe(37.8);
-    expect(r.kept).toBe(1);
+    // ruling 6(a): 10% off the layer's $33 is $29.70
+    expect(r.lines[0].unitPrice).toBe(29.7);
+    expect(r.kept).toBe(0);
   });
 });
 

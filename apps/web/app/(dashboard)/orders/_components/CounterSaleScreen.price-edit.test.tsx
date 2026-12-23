@@ -159,7 +159,8 @@ async function editPrice(
   if (o.mode) fireEvent.click(screen.getByRole("radio", { name: o.mode }));
   fireEvent.change(screen.getByRole("textbox", { name: o.label }), { target: { value: o.value } });
   if (o.reason !== undefined) {
-    fireEvent.change(screen.getByRole("textbox", { name: /^Reason \((optional|required)\)$/ }), {
+    fireEvent.click(screen.getByRole("button", { name: /^Add a reason/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: /^Reason, optional/ }), {
       target: { value: o.reason },
     });
   }
@@ -449,7 +450,7 @@ describe("POS-5 price edit: the request", () => {
   });
 });
 
-describe("POS-5 price edit: a special-price customer needs a reason", () => {
+describe("POS-5 price edit: a special-price customer needs no reason (W-2854)", () => {
   it("tier 1 (walk-in), blank reason: allowed", async () => {
     renderTill(<CounterSaleScreen />);
     await scan("COLA");
@@ -473,7 +474,8 @@ describe("POS-5 price edit: a special-price customer needs a reason", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Card" }));
     fireEvent.click(completeBtn());
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
-    expect(sentItems()[0]).toMatchObject({ unitPrice: 6, priceReason: "Damaged box" });
+    expect(sentItems()[0]).toMatchObject({ unitPrice: 6 });
+    expect(sentItems()[0]).not.toHaveProperty("priceReason");
   });
 });
 
@@ -542,24 +544,25 @@ describe("POS-5 price edit: the receipt", () => {
 });
 
 describe("POS-5 price edit: a customer pick keeps the edited price (POS-2 survive rule)", () => {
-  it("50% off at tier 1 is kept as the net at tier 2: the 'was' figure, the chip and the note follow", async () => {
+  it("W-2854: 50% off at tier 1 re-applies on the special tier price: 4.00, the 'was' figure and the chip follow", async () => {
     renderTill(<CounterSaleScreen />);
     await scan("COLA");
     await scan("JUICE");
     await editPrice("Cola", { mode: "Percent off", label: "Percent off", value: "50" });
     await waitFor(() => expect(total()).toHaveTextContent("$10.00")); // 5.00 + 5.00
     await pickAcme();
-    await waitFor(() => expect(total()).toHaveTextContent("$9.00")); // cola kept 5.00, juice re-priced to 4.00
+    await waitFor(() => expect(total()).toHaveTextContent("$8.00")); // cola 50% off 8.00, juice 4.00
     const li = lineOf("Cola");
     // row 322d: the struck figure is the LIST total (10.00), the receipt's reference, not the customer's tier total (8.00)
     expect(struckOf(li)).toHaveTextContent("$10.00");
-    expect(within(li).getByTestId("line-total")).toHaveTextContent("$5.00");
+    expect(within(li).getByTestId("line-total")).toHaveTextContent("$4.00");
     // ...and the chip is measured from that same list: 5.00 is 50% off 10.00 (it was 37.5% off the tier's 8.00)
     expect(within(li).getByTestId("line-price-chip")).toHaveTextContent(/^50% off$/);
     expect(within(lineOf("Juice")).queryByTestId("line-price-chip")).toBeNull();
     expect(screen.getByTestId("counter-reprice-note")).toHaveTextContent(
-      "Prices updated for Acme Cafe (Tier 2). 1 edited price kept.",
+      "Prices updated for Acme Cafe (Tier 2).",
     );
+    expect(screen.getByTestId("counter-reprice-note")).not.toHaveTextContent("edited price");
   });
 
   it("with no edits the note is exactly POS-2's (no edited-price sentence)", async () => {
@@ -585,18 +588,18 @@ describe("POS-5 price edit: a customer pick keeps the edited price (POS-2 surviv
     expect(total()).toHaveTextContent("$8.00");
   });
 
-  it("a kept net above the new tier price but below the list is still struck from the list: 10.00 struck, 9.00 net, 10% off, Discounts 1.00", async () => {
+  it("W-2854: 10% off re-applies on the special tier price: 10.00 struck, 7.20 net, Discounts 2.80", async () => {
     renderTill(<CounterSaleScreen />);
     await scan("COLA");
     await editPrice("Cola", { mode: "Percent off", label: "Percent off", value: "10" }); // 9.00
-    await pickAcme(); // tier 2 price is 8.00: 9.00 is now ABOVE it, but still below the 10.00 list
+    await pickAcme(); // tier 2 price is 8.00: 10% off it is 7.20
     const li = lineOf("Cola");
     await waitFor(() => expect(struckOf(li)).toHaveTextContent("$10.00"));
-    expect(within(li).getByTestId("line-total")).toHaveTextContent("$9.00");
-    // struck -> net -> chip -> Discounts agree: 9.00 is 10% off the 10.00 list, which is 1.00 off
+    expect(within(li).getByTestId("line-total")).toHaveTextContent("$7.20");
+    // struck -> net -> chip -> Discounts agree: 7.20 is 2.80 off the 10.00 list
     expect(within(li).getByTestId("line-price-chip")).toHaveTextContent(/^10% off$/);
-    expect(screen.getByTestId("running-discounts")).toHaveTextContent("−$1.00");
-    expect(total()).toHaveTextContent("$9.00");
+    expect(screen.getByTestId("running-discounts")).toHaveTextContent("−$2.80");
+    expect(total()).toHaveTextContent("$7.20");
   });
 
   it("W-2854: a special-tier pick over a kept override with no reason completes, with no reason sent", async () => {
