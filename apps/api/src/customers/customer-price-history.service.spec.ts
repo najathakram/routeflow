@@ -300,6 +300,59 @@ describe("CustomerPriceHistoryService", () => {
       expect(res.rows.map((r) => r.invoiceNumber ?? "open")).toEqual(["open", "B", "A"]);
     });
 
+    // W-2852: the reads answer newest first; the ids here sort the other way round.
+    it("two invoices on one day: the one created last is first, whatever their ids", async () => {
+      const day = new Date("2026-07-05T00:00:00Z");
+      prisma.invoice.findMany.mockResolvedValue([
+        invoice({
+          id: "inv-a",
+          invoiceNumber: "INV-2",
+          issueDate: day,
+          items: [invLine({ unitPrice: D(12) })],
+        }),
+        invoice({
+          id: "inv-z",
+          invoiceNumber: "INV-1",
+          issueDate: day,
+          items: [invLine({ unitPrice: D(10) })],
+        }),
+      ]);
+      const r = await run();
+      expect(r.rows.map((x) => x.invoiceNumber)).toEqual(["INV-2", "INV-1"]);
+      expect(r.references.changeSinceLast).toBe(0.2);
+      expect((await run({ limit: 1 })).rows.map((x) => x.unitPrice)).toEqual([12]);
+    });
+
+    it("two open orders on one day keep the read's order", async () => {
+      const day = new Date("2026-07-05T00:00:00Z");
+      prisma.order.findMany.mockResolvedValue([
+        openOrder({
+          id: "o-a",
+          orderNumber: "ORD-2",
+          orderDate: day,
+          lineItems: [openItem({ id: "x" })],
+        }),
+        openOrder({
+          id: "o-z",
+          orderNumber: "ORD-1",
+          orderDate: day,
+          lineItems: [openItem({ id: "y" })],
+        }),
+      ]);
+      expect((await run()).rows.map((x) => x.orderNumber)).toEqual(["ORD-2", "ORD-1"]);
+    });
+
+    it("every invoice read asks for issue date, then created, then id; lines newest first", async () => {
+      await service.getHistory("c1", "p1", { role: UserRole.OPERATOR, compare: "all" } as any);
+      const reads = prisma.invoice.findMany.mock.calls
+        .map((c: any) => c[0])
+        .filter((q: any) => q.orderBy);
+      expect(reads).toHaveLength(2);
+      for (const q of reads)
+        expect(q.orderBy).toEqual([{ issueDate: "desc" }, { createdAt: "desc" }, { id: "desc" }]);
+      expect(reads[0].select.items.orderBy).toEqual([{ createdAt: "desc" }, { id: "desc" }]);
+    });
+
     it("an invoice with no order carries empty order refs (contract fields are strings)", async () => {
       prisma.invoice.findMany.mockResolvedValue([invoice({ orderId: null, order: null })]);
       const res = await run();
