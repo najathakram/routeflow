@@ -186,6 +186,27 @@ describe("order edit: 3 Cases + 8 pcs says its 44 pieces before Save (W-2801)", 
     expect(shown()).toEqual(all("$88.00", LOOSE));
   });
 
+  it("the total by product counts the loose pieces while the line keeps them", async () => {
+    units = [level("Case", 12, "24.00"), level("Pack", 6, "12.00")];
+    const product = { ...PART.product, parentProductId: null };
+    const lines = [
+      { ...PART, product },
+      { ...WHOLE, product, id: "li-2" },
+    ];
+    await open(PART, { lineItems: lines, subtotal: 160, total: 160 });
+    const block = await screen.findByRole("region", { name: "Total by product" });
+    const counted = () => block.textContent!.replace(/\u00a0/g, " ").split("Widget")[1];
+    expect(counted()).toBe("6 cases · 8 pcs");
+    price("30");
+    expect(counted()).toBe("6 cases · 8 pcs");
+    count(4);
+    expect(counted()).toBe("7 cases");
+    await sellBy("Pack");
+    await sellBy("Case");
+    count(3);
+    expect(counted()).toBe("6 cases · 8 pcs");
+  });
+
   it.each([
     ["sales tax", { tax: 8.8, total: 96.8 }, {}, "$96.80", "$121.00"],
     ["a tax per piece", { total: 92.4 }, { categoryTaxAmount: 4.4 }, "$92.40", "$114.40"],
