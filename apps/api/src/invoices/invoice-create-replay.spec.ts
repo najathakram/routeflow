@@ -119,6 +119,8 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
     const first: any = await service.create(body(10, true), undefined, keyed("k-1"));
     const again: any = await service.create(body(10, true), undefined, keyed("k-1"));
     expect(again.id).toBe(first.id);
+    expect(first).not.toHaveProperty("replayed"); // W-2754: a first create
+    expect(again.replayed).toBe(true);
     expect(again.invoiceNumber).toBe("INV-2026-0001");
     expect(prisma.invoice.create).toHaveBeenCalledTimes(1);
     expect(numbering.reserveNext).toHaveBeenCalledTimes(1); // the replay reserves no number
@@ -202,6 +204,7 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
     const again: any = await service.create(body(10, true), actor, keyed("k-draft"));
     expect(again.id).toBe("inv-1");
     expect(again.status).toBe("SENT");
+    expect(again.replayed).toBe(true); // the replay that sends the kept draft
     expect(send).toHaveBeenCalledTimes(2);
     expect(send).toHaveBeenLastCalledWith("inv-1", { principal: actor });
     expect(prisma.invoice.create).toHaveBeenCalledTimes(1);
@@ -219,6 +222,7 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
     idem.check.mockResolvedValueOnce(null).mockResolvedValueOnce(twin);
     const out: any = await service.create(body(10, true), undefined, keyed("k-twin"));
     expect(out.id).toBe("inv-twin");
+    expect(out.replayed).toBe(true);
     expect(idem.check).toHaveBeenCalledTimes(2); // before() missed, run() hit
     expect(prisma.invoice.create).not.toHaveBeenCalled();
     expect(send).toHaveBeenCalledTimes(0); // the twin's own request sends it

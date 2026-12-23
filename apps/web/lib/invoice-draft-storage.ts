@@ -11,6 +11,7 @@
  *   the page re-checks a restored product / customer against the server before it keeps them.
  */
 
+import { mintSaleKey } from "@routeflow/types/sale-attempt";
 import { getImpersonation } from "./impersonation";
 
 export const INVOICE_DRAFT_VERSION = 1;
@@ -115,12 +116,43 @@ export interface InvoiceDraftSnapshot {
   depositDueDate: string;
   adjustment: number;
   lines: InvoiceDraftLine[];
+  /** W-2762: the create's Idempotency-Key, so a reload + Restore resends it. */
+  submitKey?: string;
 }
 
 export interface StoredInvoiceDraft {
   /** Epoch ms of the write. */
   savedAt: number;
   snapshot: InvoiceDraftSnapshot;
+}
+
+// ─── Create key ───────────────────────────────────────────────────────────────
+
+export interface SubmitKey {
+  /** The held key; mints one when none is held. */
+  current(): string;
+  /** Drops the key only if `sent` is still the held one: a late old answer must not drop a newer key. */
+  renew(sent: string): void;
+}
+
+export function createSubmitKey(onMint?: () => void) {
+  let held: string | undefined;
+  return {
+    current(): string {
+      if (!held) {
+        held = mintSaleKey();
+        onMint?.();
+      }
+      return held;
+    },
+    renew(sent: string): void {
+      if (held === sent) held = undefined;
+    },
+    adopt(key: string | undefined): void {
+      held = key;
+    },
+    peek: () => held,
+  };
 }
 
 // ─── Sanitizers (closed whitelist) ────────────────────────────────────────────
@@ -219,7 +251,9 @@ export function sanitizeSnapshot(raw: unknown): InvoiceDraftSnapshot | null {
     if (dpt) customer.defaultPaymentTerms = dpt;
   }
   const percent = raw.depositPercent === null ? null : (num(raw.depositPercent) ?? null);
+  const submitKey = str(raw.submitKey, 100);
   return {
+    ...(submitKey ? { submitKey } : {}),
     basis: raw.basis,
     customer,
     reference: str(raw.reference, 200) ?? "",

@@ -113,9 +113,12 @@ export function invoiceCreateReplay(
       sendInvoice: (id: string) => Promise<R>,
     ): Promise<R> | T {
       const go = send && (!replayed || (committedReplay && invoice.status === "DRAFT"));
-      return go
+      const out = go
         ? sendAfterCommit({ invoiceId: invoice.id }, () => sendInvoice(invoice.id))
         : invoice;
+      // W-2754: the client says "already saved" instead of claiming a new invoice.
+      if (!replayed) return out;
+      return Promise.resolve(out as R).then((answer) => ({ ...answer, replayed: true }));
     },
 
     /** The create transaction: lock, re-check, `write`, save. Returns the new invoice or the twin's. */

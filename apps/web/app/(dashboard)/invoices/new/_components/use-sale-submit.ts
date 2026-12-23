@@ -115,7 +115,7 @@ interface SaleSubmitDeps {
     ) => void;
   };
   rw: ReturnType<typeof useRestrictionWarningRetry>;
-  draft: { clear: () => void };
+  draft: { clear: () => void; submitKey: { renew: (sent: string) => void } };
   revertToDraft: { mutateAsync: (id: string) => Promise<unknown> };
   toast: ReturnType<typeof useToast>["toast"];
   router: ReturnType<typeof useRouter>;
@@ -272,6 +272,7 @@ export function useSaleSubmit({
         },
         onError: (err: unknown) => {
           saleKey.settle({ ok: false, error: err });
+          if (!saleKey.peek()) draft.submitKey.renew(idempotencyKey); // W-2762: the sale let its key go
           const unknown = saleKey.unknown();
           setSaleUnknown(unknown);
           if (unknown) {
