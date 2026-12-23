@@ -60,6 +60,7 @@ let mockAdmin: unknown = null;
 // W-2458: every admin of the tenant (the reset picker's list); undefined = the read answers `admin` only.
 let mockAdmins: unknown[] | undefined;
 let mockAdminReadFails = false;
+let mockTenantReadFails = false;
 // When set, the next admin read answers with this promise instead (a read held in flight).
 let mockHeldAdminRead: Promise<{ data: unknown }> | null = null;
 let mockAuditLogs: unknown[] = [];
@@ -138,7 +139,9 @@ jest.mock("@/lib/admin-api", () => ({
       if (/\/feature-config\/counter_sales$/.test(url))
         return Promise.resolve({ data: { value: "unset" } });
       if (new RegExp(`/tenants/${mockRouteId}$`).test(url))
-        return Promise.resolve({ data: tenantFixture() });
+        return mockTenantReadFails
+          ? Promise.reject(new Error("Network Error"))
+          : Promise.resolve({ data: tenantFixture() });
       return Promise.resolve({ data: [] });
     }),
     post: jest.fn((url: string, body: unknown) => {
@@ -213,6 +216,7 @@ beforeEach(() => {
   mockAdmin = null;
   mockAdmins = undefined;
   mockAdminReadFails = false;
+  mockTenantReadFails = false;
   mockHeldAdminRead = null;
   mockRouteId = TENANT_ID;
   mockAuditLogs = [];
@@ -835,6 +839,123 @@ describe("SA-1: only the server's matched preset is marked 'Current'", () => {
     capabilitiesValue = capabilitiesFixture({ shipping: true, counter: true, matchedPreset: null });
     await openMenu();
     expect(screen.queryByText("Current")).toBeNull();
+  });
+});
+
+describe("W-2918: a sign-up is waiting", () => {
+  const WAITING = {
+    id: "u4",
+    username: "new_admin",
+    email: "new@acme.com",
+    status: "INACTIVE",
+    createdAt: "2026-12-20T15:00:00.000Z",
+    forcePasswordChange: false,
+    pendingSignup: true,
+  };
+  beforeEach(() => {
+    // A counter business: "Ready to take a sale?" stays on Overview.
+    capabilitiesValue = capabilitiesFixture({ counter: true, counterCapability: "always" });
+  });
+
+  it("the card is at the top of Overview; the password survives the re-read and a tab change", async () => {
+    mockAdmin = WAITING;
+    tenantOverrides = { status: "READ_ONLY", trialEndsAt: "2026-01-06T15:00:00.000Z" };
+    render(<TenantDetailPage />);
+    expect(await screen.findByText("The trial ended January 6, 2026.")).toBeInTheDocument();
+    const card = await screen.findByRole("heading", { name: "Waiting to confirm" });
+    const ready = await screen.findByRole("heading", { name: "Ready to take a sale?" });
+    expect(card.compareDocumentPosition(ready) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByText("Read-only").length).toBeGreaterThan(0);
+    (superAdminClient.post as unknown as jest.Mock).mockImplementationOnce(() => {
+      mockAdmin = { ...WAITING, status: "ACTIVE", pendingSignup: false, forcePasswordChange: true };
+      tenantOverrides = { status: "TRIAL" }; // the let-in started the trial
+      return Promise.resolve({
+        data: { userId: "u4", username: "new_admin", slug: "acme", tempPassword: "XXXXXX-XXXXXX" },
+      });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Let them in" }));
+    expect(await screen.findByLabelText("Temporary password")).toHaveTextContent("XXXXXX-XXXXXX");
+    await waitFor(() => expect(screen.queryAllByText("Read-only")).toHaveLength(0));
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    expect(screen.getByLabelText("Temporary password")).not.toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    expect(screen.getByLabelText("Temporary password")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("heading", { name: "They can sign in now" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Waiting to confirm" })).toBeNull();
+  });
+
+  it.each([
+    ["Let them in", WAITING, ["Let them in"], "They can sign in now"],
+    [
+      "an ordinary reset",
+      { ...WAITING, status: "ACTIVE", pendingSignup: false },
+      ["Reset admin password", "Reset password"],
+      "Admin password reset",
+    ],
+  ])(
+    "%s in Business details: the password survives failed reads and a tab change, until Done",
+    async (_n, admin, presses, heading) => {
+      mockAdmin = admin;
+      render(<TenantDetailPage />);
+      fireEvent.click(await screen.findByRole("button", { name: "Business details" }));
+      await screen.findByRole("button", { name: presses[0] });
+      (superAdminClient.post as unknown as jest.Mock).mockImplementationOnce(() => {
+        mockAdminReadFails = mockTenantReadFails = true; // the signal drops right after the press
+        return Promise.resolve({
+          data: {
+            username: "new_admin",
+            slug: "acme",
+            tempPassword: "XXXXXX-XXXXXX",
+            emailSkippedReason: "no-email",
+          },
+        });
+      });
+      const details = () => within(screen.getByTestId("delete-zone").parentElement as HTMLElement);
+      for (const name of presses) fireEvent.click(details().getByRole("button", { name }));
+      expect(await details().findByLabelText("Temporary password")).toBeVisible();
+      await act(async () => {});
+      expect(screen.queryByRole("alert")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+      expect(screen.queryByLabelText("Temporary password")).toBeNull();
+      const tab = screen.getByRole("button", { name: "Business details" });
+      tab.focus();
+      fireEvent.click(tab);
+      expect(details().getByRole("heading", { name: heading })).toBeInTheDocument();
+      expect(details().getByLabelText("Temporary password")).toHaveTextContent("XXXXXX-XXXXXX");
+      expect(tab).toHaveFocus();
+      fireEvent.click(details().getByRole("button", { name: "Done" }));
+      expect(screen.queryByLabelText("Temporary password")).toBeNull();
+    },
+  );
+
+  it("on Overview the password survives a failed read of the business", async () => {
+    mockAdmin = WAITING;
+    render(<TenantDetailPage />);
+    const button = await screen.findByRole("button", { name: "Let them in" });
+    (superAdminClient.post as unknown as jest.Mock).mockImplementationOnce(() => {
+      mockTenantReadFails = true;
+      return Promise.resolve({
+        data: { username: "new_admin", slug: "acme", tempPassword: "XXXXXX-XXXXXX" },
+      });
+    });
+    fireEvent.click(button);
+    await screen.findByLabelText("Temporary password");
+    await act(async () => {});
+    expect(screen.getByLabelText("Temporary password")).toBeVisible();
+    expect(screen.queryByText("Failed to load tenant")).toBeNull();
+  });
+
+  it("Business details keeps its card, and nobody waiting means no card on Overview", async () => {
+    mockAdmin = WAITING;
+    const { unmount } = render(<TenantDetailPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Business details" }));
+    expect(await screen.findByRole("button", { name: "Let them in" })).toBeInTheDocument();
+    unmount();
+    mockAdmin = { ...WAITING, status: "ACTIVE", pendingSignup: false };
+    render(<TenantDetailPage />);
+    await screen.findByRole("heading", { name: "Ready to take a sale?" });
+    expect(screen.queryByRole("button", { name: "Let them in" })).toBeNull();
   });
 });
 

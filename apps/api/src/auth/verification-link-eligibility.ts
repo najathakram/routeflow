@@ -13,6 +13,7 @@
 import * as crypto from "crypto";
 import type { Prisma } from "@prisma/client";
 import type { PrismaService } from "../prisma/prisma.service";
+import { revokeUserLinkTokens } from "./link-token-revocation";
 
 /** Earliest creation date for which the sign-in timestamp (`User.lastLoginAt`) is reliable. */
 export const SIGN_IN_TIMESTAMP_RELIABLE_FROM = new Date("2026-09-29T00:00:00.000Z");
@@ -122,6 +123,71 @@ export async function mayUseVerificationLink(
  * holds (a tenant transaction, a plain one, or the service).
  */
 type RawDb = Pick<Prisma.TransactionClient, "$executeRaw"> | Pick<PrismaService, "$executeRaw">;
+
+/** The audit reason of a let-in; opening the link writes `email_verify` in the same row. */
+const LET_IN = "let_in";
+
+/**
+ * W-2918: the back office lets a waiting sign-up in without its link. The caller holds the User row lock and passes the
+ * row read under it. True: the account is ACTIVE and its links are burned. False: it is not waiting, nothing written.
+ * The rule is `mayUseVerificationLink`, never the status alone, so an admin somebody turned off stays off (B448).
+ * `emailVerifiedAt` is left alone: nobody proved the mailbox. The audit row says so (`hasProvenAddress` reads it); it
+ * has the shape of the one opening the link writes, and commits or rolls back with the let-in.
+ */
+export async function admitWaitingSignup(
+  tx: VerificationDb & Pick<Prisma.TransactionClient, "$executeRaw" | "user" | "auditLog">,
+  user: VerificationCandidate,
+): Promise<boolean> {
+  const state = await verificationLinkState(tx, user);
+  if (state === "none") return false;
+  if (state === "legacy") await issueSignupLink(tx, user.id); // so it has a row too, burned with the rest just below
+  await tx.user.update({ where: { id: user.id }, data: { status: "ACTIVE" } });
+  await revokeUserLinkTokens(tx, user.id);
+  await tx.auditLog.create({
+    data: {
+      tenantId: user.tenantId,
+      action: "user.activate",
+      entityType: "User",
+      entityId: user.id,
+      meta: { reason: LET_IN },
+    },
+  });
+  return true;
+}
+
+/**
+ * Is this staff address safe to mail private details to? ACTIVE, no sign-up link still waiting, and not let in by the
+ * back office, unless a confirmed address change has proven one since. "ACTIVE with no unused link" alone is not
+ * enough: a let-in burns the links of an address nobody has proven.
+ */
+export async function hasProvenAddress(
+  db: Pick<Prisma.TransactionClient, "userEmailVerificationToken" | "auditLog">,
+  user: { id: string; status: string; emailVerifiedAt: Date | null },
+): Promise<boolean> {
+  if (user.status !== "ACTIVE") return false;
+  if (user.emailVerifiedAt) return true;
+  if (await db.userEmailVerificationToken.count({ where: { userId: user.id, usedAt: null } })) {
+    return false;
+  }
+  return !(await wasLetInUnconfirmed(db, user));
+}
+
+/** Let in by the back office, and no address confirmed since. */
+export async function wasLetInUnconfirmed(
+  db: Pick<Prisma.TransactionClient, "auditLog">,
+  user: { id: string; emailVerifiedAt: Date | null },
+): Promise<boolean> {
+  if (user.emailVerifiedAt) return false;
+  const letIns = await db.auditLog.count({
+    where: {
+      entityType: "User",
+      entityId: user.id,
+      action: "user.activate",
+      meta: { path: ["reason"], equals: LET_IN },
+    },
+  });
+  return letIns > 0;
+}
 
 /**
  * Write a fresh sign-up link row for the user, burning any live one first (a resend makes earlier links dead).

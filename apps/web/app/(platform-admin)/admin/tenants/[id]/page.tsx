@@ -35,7 +35,7 @@ import {
 import { TenantPricingCard } from "./_components/TenantPricingCard";
 import { StaffRefundSection } from "./_components/StaffRefundDialog";
 import { BillingEventsList } from "./_components/BillingEventsList";
-import { AdminPasswordReset } from "./_components/AdminPasswordReset";
+import { AdminPasswordReset, type AdminPasswordResult } from "./_components/AdminPasswordReset";
 import { ReadinessCard, type AdminReadState } from "./_components/ReadinessCard";
 import { useFocusTarget } from "./_features/useFocusTarget";
 import { LayoutDashboard, CreditCard, Puzzle, Building2, History } from "lucide-react";
@@ -184,6 +184,20 @@ interface TenantAdminUser {
   /** An admin who has not confirmed their email (not one a person turned off). */
   pendingSignup?: boolean;
 }
+
+/** What the reset card needs to know about the business itself. */
+const businessState = ({
+  id,
+  status,
+  trialEndsAt,
+}: TenantDetail): Pick<
+  React.ComponentProps<typeof AdminPasswordReset>,
+  "tenantId" | "closed" | "trialEndsAt"
+> => ({
+  tenantId: id,
+  closed: status === "SUSPENDED" || status === "CANCELLED" ? status : null,
+  trialEndsAt: status === "ACTIVE" ? null : trialEndsAt,
+});
 
 function TenantAdminSection({
   tenantId,
@@ -992,6 +1006,7 @@ function BusinessDetailsTab({
   adminRead,
   onAdminChange,
   onReloadAdmin,
+  keptPassword,
   onPressReload,
   reloading,
   reloadFailed,
@@ -1003,6 +1018,7 @@ function BusinessDetailsTab({
   onAdminChange: (admin: TenantAdminUser | null, state: AdminReadState) => void;
   /** A quiet re-read of the Admin Account (no loading state): after a reset, and from "Reload admin account". */
   onReloadAdmin: () => void;
+  keptPassword: React.ComponentProps<typeof AdminPasswordReset>["keep"];
   /** The Reload admin account button: shows Reloading… and a failure line. */
   onPressReload: () => void;
   reloading: boolean;
@@ -1157,11 +1173,12 @@ function BusinessDetailsTab({
           />
         </div>
         <AdminPasswordReset
-          tenantId={tenant.id}
+          {...businessState(tenant)}
           admins={adminRead.admins}
           readState={adminRead.state}
           onReread={onReloadAdmin}
           onPick={setPickedAdminId}
+          keep={keptPassword}
         />
       </div>
 
@@ -1503,7 +1520,18 @@ export default function AdminTenantDetailPage() {
     },
     [id],
   );
-  const quietReload = React.useCallback(() => reloadAdmin(), [reloadAdmin]);
+  const quietReload = () => {
+    reloadAdmin();
+    // A let-in can start the trial (W-2918). A failed read keeps the page, and the password on it.
+    superAdminClient
+      .get<TenantDetail>(`/platform-admin/tenants/${id}`)
+      .then((res) => {
+        if (currentId.current === id) setTenant(res.data);
+      })
+      .catch(() => {});
+  };
+  // Held here because a tab change unmounts Business details: a password shown there stays until Done.
+  const keptPassword = React.useState<AdminPasswordResult | null>(null);
   // The Reload admin account button: it shows Reloading… and, if the read fails again, says so.
   const [reloading, setReloading] = React.useState(false);
   const [reloadFailed, setReloadFailed] = React.useState(false);
@@ -1628,6 +1656,17 @@ export default function AdminTenantDetailPage() {
       <AdminTabs tabs={TABS} active={activeTab} onChange={changeTab} />
 
       {/* Tab Content */}
+      {/* W-2918: hidden, not unmounted, on the other tabs: the temporary password stays until Done. */}
+      <div hidden={activeTab !== "overview"} className="mb-6 empty:hidden">
+        <AdminPasswordReset
+          key={tenant.id}
+          {...businessState(tenant)}
+          admins={adminRead.admins}
+          readState={adminRead.state}
+          onReread={quietReload}
+          waitingOnly
+        />
+      </div>
       {activeTab === "overview" && <OverviewTab tenant={tenant} adminRead={adminRead} />}
       {activeTab === "setup" && (
         <SetupTab
@@ -1657,6 +1696,7 @@ export default function AdminTenantDetailPage() {
           adminRead={adminRead}
           onAdminChange={handleAdminChange}
           onReloadAdmin={quietReload}
+          keptPassword={keptPassword}
           onPressReload={pressReload}
           reloading={reloading}
           reloadFailed={reloadFailed}
