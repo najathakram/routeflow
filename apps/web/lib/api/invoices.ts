@@ -17,6 +17,7 @@ import type {
   ToCollectState,
 } from "@routeflow/types";
 import { API_ERROR_CODES } from "@routeflow/types";
+import type { ProductTotalsPlace } from "@routeflow/pricing";
 import type { InvoiceSendLock, InvoiceSendState } from "@/lib/invoice-send-state";
 import {
   isAlreadyBilledRunError,
@@ -1397,6 +1398,12 @@ export interface PriceAdjustmentDto {
 /** W-1486: the DTO lives in @routeflow/types (packages/types/api/invoice-template.ts) beside the template list. */
 export type InvoiceSettings = InvoiceSettingsDto;
 
+/** W-2799: PATCH also takes one "Total by product" place to turn on or off. */
+export type InvoiceSettingsUpdate = Partial<InvoiceSettings> & {
+  productTotalsOn?: ProductTotalsPlace;
+  productTotalsOff?: ProductTotalsPlace;
+};
+
 export function useInvoiceSettings() {
   return useQuery<InvoiceSettings>({
     queryKey: ["invoice-settings"],
@@ -1406,7 +1413,7 @@ export function useInvoiceSettings() {
 
 export function useUpdateInvoiceSettings() {
   const qc = useQueryClient();
-  return useMutation<InvoiceSettings, Error, Partial<InvoiceSettings>>({
+  return useMutation<InvoiceSettings, Error, InvoiceSettingsUpdate>({
     mutationFn: (dto) => apiClient.patch("/settings/invoice", dto).then((r) => r.data),
     onSuccess: () => {
       // W-2719: GET /settings folds in invoice settings too, and the screens read it there

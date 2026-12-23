@@ -49,6 +49,24 @@ describe("SystemConfigService (F5-004 secret encryption)", () => {
     });
   });
 
+  it("W-2799: a value worked out from the stored one is read after the row lock", async () => {
+    const key = "invoice.productTotalsPlaces";
+    prisma.systemConfig.findFirst.mockResolvedValue({ id: "cfg-1", key, value: "a" });
+    const change = jest.fn((before: string | null) => `${before}b`);
+    await service.set(key, change, "customer");
+    expect(change.mock.calls).toEqual([["a"]]);
+    expect(prisma.systemConfig.update).toHaveBeenCalledWith({
+      where: { id: "cfg-1" },
+      data: { value: "ab" },
+    });
+    expect(prisma.txExecuteRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      prisma.systemConfig.findFirst.mock.invocationCallOrder[0],
+    );
+    expect(change.mock.invocationCallOrder[0]).toBeGreaterThan(
+      prisma.systemConfig.findFirst.mock.invocationCallOrder[0],
+    );
+  });
+
   it("does not encrypt an empty (cleared) secret", async () => {
     prisma.systemConfig.findFirst.mockResolvedValue(null);
     await service.set("anthropic.apiKey", "", "customer");

@@ -1,10 +1,11 @@
 "use client";
 
 import * as React from "react";
-import { Card, useToast } from "@routeflow/ui/web";
-import { DEFAULT_PRODUCT_TOTALS_PLACES, type ProductTotalsPlace } from "@routeflow/pricing";
+import { useToast } from "@routeflow/ui/web";
+import type { ProductTotalsPlace } from "@routeflow/pricing";
 import { useInvoiceSettings, useUpdateInvoiceSettings } from "@/lib/api/invoices";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
+import { SettingsCardLoadState } from "./SettingsCardLoadState";
 
 /** The paper places join this list with their renderers; the stored list already accepts them. */
 const PLACES: ReadonlyArray<[ProductTotalsPlace, string]> = [
@@ -15,32 +16,38 @@ const PLACES: ReadonlyArray<[ProductTotalsPlace, string]> = [
 
 /**
  * W-2719: where "Total by product" shows (Settings > Invoicing). Saved on tick through
- * PATCH /settings/invoice, which takes the change from Finance.
+ * PATCH /settings/invoice, which takes the change from Finance. A tick sends its own place only, so two
+ * people never undo each other (W-2799).
  */
 export function ProductTotalsCard() {
   const { toast } = useToast();
   const settings = useInvoiceSettings();
   const update = useUpdateInvoiceSettings();
-  const saved = (update.isPending ? update.variables : settings.data)?.productTotalsPlaces;
-  const places = (saved ?? DEFAULT_PRODUCT_TOTALS_PLACES) as ProductTotalsPlace[];
-  // an unread setting is not the default: ticking then would overwrite the saved list
-  const locked = !settings.data || update.isPending;
+  const saving = update.isPending ? update.variables : undefined;
+  const ticked = (place: ProductTotalsPlace) =>
+    saving?.productTotalsOn === place ||
+    (saving?.productTotalsOff !== place && !!settings.data?.productTotalsPlaces?.includes(place));
 
-  const tick = (place: ProductTotalsPlace, on: boolean) =>
-    update.mutate(
-      { productTotalsPlaces: on ? [...places, place] : places.filter((p) => p !== place) },
-      {
-        onSuccess: () => toast({ variant: "success", title: "Total by product saved" }),
-        onError: (err) =>
-          ownedErrorToast(toast, err, () => ({
-            variant: "error",
-            title: "Couldn't save Total by product",
-          })),
-      },
-    );
+  const tick = (place: ProductTotalsPlace, on: boolean) => {
+    if (update.isPending) return;
+    update.mutate(on ? { productTotalsOn: place } : { productTotalsOff: place }, {
+      onSuccess: () => toast({ variant: "success", title: "Total by product saved" }),
+      onError: (err) =>
+        ownedErrorToast(toast, err, () => ({
+          variant: "error",
+          title: "Couldn't save Total by product",
+        })),
+    });
+  };
 
   return (
-    <Card id="product-totals" title="Total by product">
+    <SettingsCardLoadState
+      id="product-totals"
+      title="Total by product"
+      query={settings}
+      ready={!!settings.data}
+      failedText="Couldn't load the Total by product setting."
+    >
       <p className="text-xs text-navy/70">Adds up every flavor of a product under the lines.</p>
       <fieldset>
         <legend className="mt-3 text-sm font-medium text-navy">Show it on</legend>
@@ -48,8 +55,8 @@ export function ProductTotalsCard() {
           <label key={place} className="flex min-h-[44px] items-center gap-3 text-sm text-navy">
             <input
               type="checkbox"
-              checked={places.includes(place)}
-              disabled={locked}
+              checked={ticked(place)}
+              aria-disabled={update.isPending} // not `disabled`: that drops the keyboard focus
               onChange={(e) => tick(place, e.target.checked)}
               className="h-4 w-4 rounded border-surface-border"
             />
@@ -57,6 +64,6 @@ export function ProductTotalsCard() {
           </label>
         ))}
       </fieldset>
-    </Card>
+    </SettingsCardLoadState>
   );
 }

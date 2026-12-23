@@ -18,7 +18,10 @@ describe("SettingsController: productTotalsPlaces", () => {
   const build = async (stored: Record<string, string>) => {
     const svc = {
       get: jest.fn(async (k: string) => stored[k] ?? null),
-      set: jest.fn(async (k: string, v: string) => void (stored[k] = v)),
+      set: jest.fn(
+        async (k: string, v: string | ((before: string | null) => string)) =>
+          void (stored[k] = typeof v === "string" ? v : v(stored[k] ?? null)),
+      ),
       getAll: jest.fn(async (prefix: string) =>
         Object.fromEntries(Object.entries(stored).filter(([k]) => k.startsWith(prefix))),
       ),
@@ -56,6 +59,23 @@ describe("SettingsController: productTotalsPlaces", () => {
     expect((await controller.getSettings()).productTotalsPlaces).toEqual([]);
   });
 
+  // W-2799: a tick sends its own place; the server changes the list as it stands at the write.
+  it("one place on or off keeps the rest of the stored list, a paper place included", async () => {
+    const { controller } = await build({ [KEY]: '["orders","receipt"]' });
+    const on = await controller.updateInvoiceSettings({ productTotalsOn: "counter" });
+    expect(on.productTotalsPlaces).toEqual(["orders", "counter", "receipt"]);
+    const off = await controller.updateInvoiceSettings({ productTotalsOff: "orders" });
+    expect(off.productTotalsPlaces).toEqual(["counter", "receipt"]);
+    await controller.updateInvoiceSettings({ productTotalsOn: "counter" });
+    expect((await controller.getSettings()).productTotalsPlaces).toEqual(["counter", "receipt"]);
+  });
+
+  it("one place off, never saved before, starts from the three screens", async () => {
+    const { controller } = await build({});
+    const saved = await controller.updateInvoiceSettings({ productTotalsOff: "orders" });
+    expect(saved.productTotalsPlaces).toEqual(["invoices", "counter"]);
+  });
+
   it("drops an unknown place already stored", async () => {
     const { controller } = await build({ [KEY]: '["orders","estimates"]' });
     expect((await controller.getSettings()).productTotalsPlaces).toEqual(["orders"]);
@@ -65,6 +85,9 @@ describe("SettingsController: productTotalsPlaces", () => {
     await expect(validate({ productTotalsPlaces: ["counter", "estimates"] })).rejects.toThrow();
     await expect(validate({ productTotalsPlaces: "counter" })).rejects.toThrow();
     await expect(validate({ productTotalsPlaces: null })).rejects.toThrow();
+    await expect(validate({ productTotalsOn: "estimates" })).rejects.toThrow();
+    await expect(validate({ productTotalsOff: null })).rejects.toThrow();
+    await expect(validate({ productTotalsOff: "receipt" })).resolves.toBeTruthy();
     await expect(validate({ productTotalsPlaces: ["receipt"] })).resolves.toBeTruthy();
   });
 
