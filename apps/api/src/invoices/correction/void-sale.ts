@@ -13,6 +13,7 @@ import { FeatureConfigService } from "../../billing/feature-config.service";
 import { AfterCommit } from "../../common/after-commit";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { IdempotencyService } from "../../common/idempotency.service";
+import { lockProductsForStock } from "../../common/product-locks";
 import { retryStockTx } from "../../common/tx-retry";
 import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
 import * as carrierGuard from "../../orders/order-carrier-guard";
@@ -258,6 +259,12 @@ export interface VoidSaleDeps {
 
 const SCOPE = "invoice-void-sale";
 
+/**
+ * W-2911: a sale not yet issued is voided while others sell the same goods, and a try that loses the goods' lock has
+ * written nothing, so it is run again for this long. A try already started may finish (tx budget 15 s + 2 s wait).
+ */
+const UNISSUED_BUSY_MS = 25_000;
+
 export async function voidSale(
   deps: VoidSaleDeps,
   id: string,
@@ -299,10 +306,14 @@ export async function voidSale(
 
   // 2. The cancel, in one Serializable transaction, judged again under the Order lock.
   const after = new AfterCommit();
-  const outcome = await retryStockTx(`void sale invoice=${id}`, () =>
+  const until = Date.now() + UNISSUED_BUSY_MS;
+  let atGoodsLock = false; // did the last try lose at the goods' lock?
+  const keepTrying = unissued ? () => atGoodsLock && Date.now() < until : undefined;
+  const cancelOnce = () =>
     deps.prisma.tenantTransaction(
       async (tx) => {
         after.reset();
+        atGoodsLock = false;
         // The cancel's own first statements, run up front: lock Order > Invoices, then refuse a payment or cash refund
         // BEFORE the came-back / kept writes below (the cancel runs them again, idempotently, under the same locks).
         // W-2588: the take-back locks the same rows without the payments refusal; the cancel re-runs it after the move.
@@ -311,6 +322,18 @@ export async function voidSale(
         await lockInlineReturnsOfSale(tx, orderId);
         if (dto.takeBack) await lockOrderAndInvoicesInTx(tx, orderId);
         else await lockOrderForCancel(tx, orderId);
+        // W-2911: the goods' lock the cancel takes anyway, in the same order (Order, Invoices, Products), taken here
+        // because under Serializable a sale that commits between the first read and this lock loses the try.
+        if (unissued) {
+          const goods: { productId: string }[] = await tx.orderItem.findMany({
+            where: { orderId, productId: { not: null }, status: { not: "CANCELLED" } },
+            select: { productId: true },
+          });
+          const ids = goods.map((g) => g.productId);
+          atGoodsLock = true;
+          await lockProductsForStock(tx, tenantId, ids);
+          atGoodsLock = false;
+        }
         await assertNoCashRefundOfSale(tx, orderId);
         await assertNoWrittenOffInvoice(tx, orderId); // B1607, under the lock, before any write
         if (key && deps.idempotency) {
@@ -388,8 +411,8 @@ export async function voidSale(
         return { replayed: false, credit };
       },
       { isolationLevel: "Serializable", timeout: 15_000 },
-    ),
-  );
+    );
+  const outcome = await retryStockTx(`void sale invoice=${id}`, cancelOnce, { keepTrying });
   if (!outcome.replayed) after.flush();
   const invoice = await deps.invoices.findOne(id, user);
   // W-2588: the credit the take-back made (`VoidSaleTakeBackResult`), so the screen can say it after the save.

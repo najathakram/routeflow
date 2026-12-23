@@ -155,3 +155,31 @@ describe("retryStockTx busyMessage (W-2427)", () => {
     });
   });
 });
+
+describe("retryStockTx keepTrying (W-2911)", () => {
+  const busy = (times: number) => {
+    let calls = 0;
+    return jest.fn(async () => {
+      calls += 1;
+      if (calls <= times) throw conflict("40001");
+      return "ok";
+    });
+  };
+
+  it("goes past 3 tries while it says so", async () => {
+    const run = busy(6);
+    await expect(retryStockTx("t", run, { keepTrying: () => true })).resolves.toBe("ok");
+    expect(run).toHaveBeenCalledTimes(7);
+  });
+
+  it("is asked only after the third try, and a no ends in the same coded 503", async () => {
+    const run = busy(Infinity);
+    const keepTrying = jest.fn().mockReturnValueOnce(true).mockReturnValue(false);
+    await expect(retryStockTx("t", run, { keepTrying })).rejects.toMatchObject({
+      status: 503,
+      response: { code: "LOCK_UNAVAILABLE" },
+    });
+    expect(run).toHaveBeenCalledTimes(4);
+    expect(keepTrying).toHaveBeenCalledTimes(2);
+  });
+});

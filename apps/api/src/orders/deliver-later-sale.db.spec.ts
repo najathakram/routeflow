@@ -22,6 +22,7 @@ import { calendarDateFromIso, startOfCalendarDay } from "../common/calendar-date
 import { describeDb } from "../common/testing/db-spec";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
 import { CustomerOrderSuggestionsService } from "../customers/customer-order-suggestions.service";
+import * as productLocks from "../common/product-locks";
 import { InvoiceSaleVoider } from "../invoices/correction/void-sale";
 import { InvoiceIssueSaleController } from "./invoice-issue-sale.controller";
 import { latestEditRevisionNumber } from "./order-revisions";
@@ -887,5 +888,43 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
       creditUsed: 0,
       creditHeld: 0,
     });
+  }, 60_000);
+
+  // W-2911: the void of a sale not yet issued waits out another seller of the same goods.
+  const goodsBusy = () => Object.assign(new Error("write conflict"), { code: "P2034" });
+
+  it("Void that finds the goods busy many times goes through, and moves stock, credit and history once", async () => {
+    const t = await seed();
+    const d = await t.save();
+    const lock = jest.spyOn(productLocks, "lockProductsForStock");
+    for (let i = 0; i < 8; i++) lock.mockRejectedValueOnce(goodsBusy());
+    await t.voidIt(d.id);
+    expect(lock.mock.calls.length).toBeGreaterThan(8);
+    expect(await t.book(d)).toMatchObject({
+      order: "CANCELLED",
+      invoice: "VOID",
+      shelf: [100, 100],
+      moves: 4,
+      creditUsed: 0,
+      creditHeld: 0,
+      creditRows: 0,
+    });
+    expect(await events(t.tenantId, "order.cancelled")).toBe(1);
+    expect(await events(t.tenantId, "invoice.voided")).toBe(1);
+  }, 60_000);
+
+  it("Void whose goods never free gives up with the busy answer after its time, saving nothing", async () => {
+    const t = await seed();
+    const d = await t.save();
+    const before = await t.book(d);
+    clock(new Date());
+    // each try takes 7 s on the clock: the fourth ends past the 25 s
+    const lock = jest.spyOn(productLocks, "lockProductsForStock").mockImplementation(async () => {
+      jest.setSystemTime(Date.now() + 7_000);
+      throw goodsBusy();
+    });
+    expect(await refusal(t.voidIt(d.id))).toMatchObject({ code: "LOCK_UNAVAILABLE" });
+    expect(lock).toHaveBeenCalledTimes(4);
+    expect(await t.book(d)).toEqual(before);
   }, 60_000);
 });

@@ -122,11 +122,13 @@ export async function retryRouteTx<T>(label: string, run: () => Promise<T>): Pro
  * `opts.busyMessage` replaces the 503 text for a caller whose user needs to hear what was busy (W-2427).
  * A lock wait that timed out (55P03) or a tx budget that expired (P2028) is retried the same way
  * (`stockTxRetryState`; SA-767 r-note 2 (c)). Any other error propagates untouched.
+ * `opts.keepTrying` (W-2911) is asked once the 3 attempts are used, and true runs one more, after a short uneven
+ * wait (10 to 50 ms) so the tries do not fall in step with the writer they lose to.
  */
 export async function retryStockTx<T>(
   label: string,
   run: () => Promise<T>,
-  opts?: { budgetMs?: number; busyMessage?: string },
+  opts?: { budgetMs?: number; busyMessage?: string; keepTrying?: () => boolean },
 ): Promise<T> {
   // A tx given a LONG budget (>= 30 s: a bulk delete, a count commit) that still expired is not a lock race the
   // 5 s lock timeout lost; re-running it would hold the caller for 3 x the budget. P2028 is not retried there.
@@ -137,7 +139,16 @@ export async function retryStockTx<T>(
   try {
     return await retryOnTxConflict(label, run, retryable);
   } catch (err) {
-    if (!retryable(err)) throw err;
+    let last = err;
+    while (retryable(last) && opts?.keepTrying?.()) {
+      await new Promise((r) => setTimeout(r, 10 + Math.random() * 40));
+      try {
+        return await run();
+      } catch (again) {
+        last = again;
+      }
+    }
+    if (!retryable(last)) throw last;
     throw new ServiceUnavailableException({
       code: API_ERROR_CODES.LOCK_UNAVAILABLE,
       message:
