@@ -28,6 +28,7 @@ import { PdfHowToPay } from "../common/pdf-how-to-pay";
 import type { HowToPayRow } from "../system-config/how-to-pay";
 import { pdfTotalsVisibility } from "./invoice-pdf-totals-visibility";
 import { categorySummaryRows, planPdfSections } from "./invoice-pdf-sections";
+import { PdfProductTotals } from "./pdf-product-totals";
 import { pdfPaymentState, pdfStatusBadge, type PdfStatusBadge } from "./invoice-pdf-status";
 import type { InvoiceAccountRow } from "@routeflow/types";
 import { methodWords } from "../customers/account-statement-pdf-model";
@@ -35,6 +36,8 @@ import { methodWords } from "../customers/account-statement-pdf-model";
 type DecimalLike = { toNumber(): number } | number | string;
 
 export interface InvoicePdfData {
+  /** W-2719: "Total by product" rows; absent = not printed. */
+  productTotals?: import("@routeflow/pricing").FamilyRow[];
   id: string;
   invoiceNumber: string;
   status: string;
@@ -170,7 +173,7 @@ export interface InvoicePdfData {
     priceType?: string | null;
     /** BUY_N_GET_M free units on this line — null/0 renders no note. */
     promoFreeUnits?: number | null;
-    product?: { name: string; unit?: string | null } | null;
+    product?: { name: string; unit?: string | null; unitsPerBox?: number | null } | null;
     /** CQ-03: the levy this line billed and its category: the totals show it as its own named charge, not inside Tax. */
     categoryTaxAmount?: DecimalLike | null;
     trackedCategoryId?: string | null;
@@ -943,6 +946,8 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
             </View>
           ) : null}
 
+          <PdfProductTotals rows={invoice.productTotals} />
+
           {/* Totals */}
           <View style={styles.totalsWrapper} wrap={false}>
             <View style={styles.totalsBox}>
@@ -960,6 +965,7 @@ export function InvoicePdfTemplate({ invoice }: { invoice: InvoicePdfData }) {
                       packLabel: i.packLabel,
                       baseLabel: i.baseLabel,
                       unit: i.product?.unit,
+                      product: { unitsPerBox: i.product?.unitsPerBox },
                       systemKind: i.systemKind,
                     })),
                   )}

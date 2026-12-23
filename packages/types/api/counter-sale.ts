@@ -4,6 +4,7 @@
 // never keep a second copy. The server always rings the sale as a PICKUP order (the client sends no fulfillPath).
 
 import type { InlineReturnLinesRequest } from "./inline-returns";
+import type { ReceiptProductTotal } from "./receipt";
 import type { ToCollectMethod, ToCollectState } from "./enums";
 import type { DuplicatePaymentRefExisting } from "./payment-ref";
 import type { RestrictionAck } from "./restrictions";
@@ -143,6 +144,8 @@ export interface CounterReturnItem {
 }
 
 export interface CounterSaleResponse extends CounterTenderSplitFields {
+  /** W-2719: "Total by product" for the receipt, only when the business picked it there. */
+  productTotals?: ReceiptProductTotal[];
   orderId: string;
   orderNumber: string;
   invoiceId: string;

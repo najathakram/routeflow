@@ -36,6 +36,8 @@ import {
 } from "./packing-slip-data";
 import { PackingSlipPdfTemplate } from "./packing-slip-pdf-template";
 import { ORDER_LINE_ORDER_BY } from "./line-position";
+import { readInvoiceLayout } from "../invoices/invoice-layout";
+import { SystemConfigService } from "../system-config/system-config.service";
 
 export interface PackingSlipsOut {
   url: string | null;
@@ -52,6 +54,8 @@ export class PackingSlipService {
     private readonly storage: StorageService,
     // Absent (a narrow test module) reads as the key's default, every order.
     @Optional() private readonly policies?: PolicyService,
+    // Absent reads as the default: no paper prints "Total by product".
+    @Optional() private readonly systemConfig?: SystemConfigService,
   ) {}
 
   private async allPaths(): Promise<boolean> {
@@ -148,7 +152,16 @@ export class PackingSlipService {
         })) as PackingSlipSeller | null)
       : null;
 
-    const pages = buildSlipPages(include, cfg ?? {});
+    // W-2719: the list is an extra; a failed settings read leaves it off and the slip still prints
+    let productTotals = false;
+    try {
+      productTotals =
+        !!this.systemConfig &&
+        (await readInvoiceLayout(this.systemConfig)).productTotalsPlaces.includes("packingSlip");
+    } catch (err) {
+      this.logger.warn(`Packing slip prints without "Total by product": ${String(err)}`);
+    }
+    const pages = buildSlipPages(include, cfg ?? {}, { productTotals });
     let pdf: Buffer;
     try {
       pdf = await renderToBuffer(

@@ -9,8 +9,7 @@ import type { UnknownSale } from "@routeflow/types/sale-attempt";
 import { roundMoney } from "@routeflow/pricing";
 import { buildSaleDto } from "@/lib/sale-dto";
 import { codedToastCopy } from "@/lib/generic-toast-copy";
-import { saleLineMovedOffSpecial, saleLineNeedsReason } from "@/lib/sale-line-pricing";
-import { reasonRequiredMessage } from "@/lib/staff-price-override";
+import { saleLineStaffPriced } from "@/lib/sale-line-pricing";
 import { priceRightsRefusalCopy } from "@/lib/price-rights-copy";
 import { saleUndoAction } from "../sale-undo";
 import { useInvoiceLedSwitch } from "@/lib/invoice-first-business";
@@ -177,7 +176,7 @@ export function useSaleSubmit({
           // prices it from the ladder; a typed price off it is a one-time DISCOUNTED / MANUAL price).
           ...saleUnitPriceField(it),
           ...unitPayload(it),
-          ...(saleLineMovedOffSpecial(it) && it.overrideReason?.trim()
+          ...(saleLineStaffPriced(it) && it.overrideReason?.trim()
             ? { overrideReason: it.overrideReason.trim() }
             : {}),
           // Defense in depth (#1176 review): boxedUnitsPerBox() already keeps unitsPerBox out of
@@ -209,13 +208,6 @@ export function useSaleSubmit({
   function handleSubmitSale(send: boolean, lines: LineItemState[] = items, asDraft?: boolean) {
     if (saleLocked || priceBlocked || lines.some((it) => saleLineIssue(it))) return;
     const saleLines = soldLinesOf(lines);
-    // #2696(c) SA-558e: never send what the server refuses — a special price needs its reason.
-    const needsReason = saleLines.find(saleLineNeedsReason);
-    if (needsReason) {
-      toast({ title: reasonRequiredMessage(needsReason.description), variant: "error" });
-      return;
-    }
-
     const errs: Record<string, string> = {};
     if (!customer) errs.customer = "Please select a customer.";
     // charges alone are a fee: an order needs a product

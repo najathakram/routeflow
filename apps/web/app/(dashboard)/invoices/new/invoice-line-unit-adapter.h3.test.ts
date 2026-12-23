@@ -1,5 +1,5 @@
 import type { UnitOption } from "@/lib/unit-options";
-import { saleLineMovedOffSpecial, saleLineNeedsReason } from "@/lib/sale-line-pricing";
+import { saleLineStaffPriced } from "@/lib/sale-line-pricing";
 import { computeInvoiceLineTotal } from "@routeflow/pricing";
 import {
   chooseUnit,
@@ -62,18 +62,15 @@ describe("H3: a Case typed at the LIST price on a tier customer (New sale)", () 
     expect(preview(caseLine({}))).toBe(60);
   });
 
-  it("typed $24 sends unitPrice 24, needs a reason, and sends the reason once given", () => {
+  it("W-2854: typed $24 sends unitPrice 24 and offers a reason", () => {
     const typed = caseLine({ unitPrice: 24 });
     expect(saleUnitPriceField(typed)).toEqual({ unitPrice: 24 });
-    expect(saleLineMovedOffSpecial(typed)).toBe(true);
-    expect(saleLineNeedsReason(typed)).toBe(true);
-    expect(saleLineNeedsReason({ ...typed, overrideReason: "agreed at list" })).toBe(false);
+    expect(saleLineStaffPriced(typed)).toBe(true);
   });
 
-  it("typing the tier price back sends no price and needs no reason", () => {
+  it("typing the tier price back sends no price and offers no reason", () => {
     const tier = caseLine({ unitPrice: 20 });
     expect(saleUnitPriceField(tier)).toEqual({});
-    expect(saleLineNeedsReason(tier)).toBe(false);
-    expect(saleLineMovedOffSpecial(tier)).toBe(false);
+    expect(saleLineStaffPriced(tier)).toBe(false);
   });
 });

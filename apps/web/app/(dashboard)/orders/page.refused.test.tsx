@@ -6,6 +6,9 @@ import OrdersPage from "./page";
 // Partly delivered amber, not Cancelled's red), a "Refused" saved-view pill that filters on REFUSED, and never the
 // word "Delivered". Fixtures are placeholders.
 const routerReplace = jest.fn();
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@/lib/api/addons", () => ({
   ...jest.requireActual("@/lib/api/addons"),
   useDeliveryAccess: () => ({ enabled: false, resolved: true }),

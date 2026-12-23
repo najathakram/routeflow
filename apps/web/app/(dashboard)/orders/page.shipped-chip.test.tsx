@@ -6,6 +6,9 @@ import OrdersPage from "./page";
  * UX E: the "Shipped" chip on the orders list uses the design system's one neutral chip tone (Badge neutral), not a
  * per-screen colour (it was sky blue), in both the mobile card and the table row.
  */
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/orders",

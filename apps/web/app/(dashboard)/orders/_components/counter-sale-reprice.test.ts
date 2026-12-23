@@ -171,14 +171,14 @@ describe("repriceLines: a percent or dollars-off edit is RE-APPLIED to the new c
     expect(r).toMatchObject({ changed: 1, kept: 0, dropped: 1 });
   });
 
-  it("a special-tier customer's edit with no reason on file cannot be re-applied: the net is kept", () => {
-    const l = off({ mode: "percent", value: 10 }, 9); // no reason
+  it("W-2854 (accepted): 10% off typed with no reason follows a special-price customer: $7.20, not the old $9.00", () => {
+    const l = off({ mode: "percent", value: 10 }, 9); // no reason: none is needed
     const r = repriceLines([l], () => 2);
-    expect(r.lines[0]).toMatchObject({ unitPrice: 9, tierPrice: 8 });
-    expect(r).toMatchObject({ changed: 0, kept: 1 });
+    expect(r.lines[0]).toMatchObject({ unitPrice: 7.2, tierPrice: 8, priceType: "SPECIAL" });
+    expect(r).toMatchObject({ changed: 1, kept: 0 });
   });
 
-  it("a standard-tier customer needs no reason", () => {
+  it("a re-applied edit needs no reason on either tier", () => {
     const at2 = off({ mode: "percent", value: 10 }, 7.2, { tierPrice: 8, priceType: "SPECIAL" });
     const r = repriceLines([at2], () => 1);
     expect(r.lines[0]).toMatchObject({ unitPrice: 9, tierPrice: 10, priceType: "STANDARD" });

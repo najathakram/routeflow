@@ -790,3 +790,69 @@ describe("InvoicePdfService.generateAndUpload - section totals guard (W-1485)", 
     expect(await warnsFor(grouped(16, null))).toHaveLength(0);
   });
 });
+
+describe("InvoicePdfService: Total by product (W-2719)", () => {
+  const flavor = (id: string, variantName: string, qty: number, parentTenant = "tenant-1") => ({
+    ...baseInvoiceFixture().items[0],
+    id: `item-${id}`,
+    productId: id,
+    description: variantName,
+    qty,
+    product: {
+      id,
+      name: variantName,
+      variantName,
+      parentProductId: "fam",
+      tenantId: "tenant-1",
+      parent: { name: "Acme Pod", tenantId: parentTenant },
+      unit: "each",
+      unitsPerBox: null,
+    },
+  });
+
+  async function render(places: string | null, parentTenant?: string) {
+    mockCapturedInvoice = null;
+    const prisma = createMockPrisma() as any;
+    prisma.invoice.findUnique.mockResolvedValue(
+      baseInvoiceFixture({
+        items: [flavor("a", "Grape", 12, parentTenant), flavor("b", "Lime", 8, parentTenant)],
+      }),
+    );
+    const service = await makeService(
+      prisma,
+      makeStorage(),
+      null,
+      null,
+      places == null ? {} : { "invoice.productTotalsPlaces": places },
+    );
+    await service.generateAndUpload("inv-1");
+    return mockCapturedInvoice;
+  }
+
+  it("hands the template the family rows when the business picked the invoice PDF", async () => {
+    const model = await render('["invoicePdf"]');
+    expect(model.productTotals).toEqual([
+      expect.objectContaining({ name: "Acme Pod", headline: "20 pcs" }),
+    ]);
+  });
+
+  it.each([null, "[]", '["packingSlip","receipt"]'])(
+    "adds nothing when the invoice PDF is not picked (%s)",
+    async (places) => {
+      expect(await render(places)).not.toHaveProperty("productTotals");
+    },
+  );
+
+  it("never hands over another business's family name", async () => {
+    const model = await render('["invoicePdf"]', "tenant-2");
+    // two different products and no shared family: nothing to add up
+    expect(model).not.toHaveProperty("productTotals");
+  });
+
+  it("the template prints the rows between the category summary and the totals", () => {
+    const src = readFileSync(join(__dirname, "invoice-pdf-template.tsx"), "utf8");
+    const list = src.indexOf("<PdfProductTotals rows={invoice.productTotals}");
+    expect(list).toBeGreaterThan(src.indexOf("Summary by category"));
+    expect(list).toBeLessThan(src.indexOf("{/* Totals */}"));
+  });
+});

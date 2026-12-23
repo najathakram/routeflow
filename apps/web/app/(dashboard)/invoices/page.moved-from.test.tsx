@@ -11,6 +11,9 @@ let mockSearchString = "";
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
 const mockApiGet = jest.fn();
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
   apiClient: { get: (...a: unknown[]) => mockApiGet(...a) },

@@ -10,7 +10,6 @@
  * — the only call site, in updateOrderItems — still supplies itself). Returns `null` exactly
  * where the original `continue`d (a normalized qty <= 0).
  */
-import { lineProductName } from "../invoices/invoice-line-name";
 import {
   categoryTaxSnapshotOf,
   computeLineSubtotal,
@@ -23,7 +22,7 @@ import {
 import { PriceType } from "@prisma/client";
 import { isSpecialPrice, type CustomerLayerPrice } from "@routeflow/pricing";
 import { rescaleBogoFreeUnits, resolveBuyerLinePrice } from "./buyer-merge-pricing";
-import { assertPriceEditAllowed, decideTierOverride } from "./staff-override";
+import { assertPriceEditAllowed, decideTierOverride, reasonOnHeldPrice } from "./staff-override";
 import type { UpdateOrderItemsDto } from "./dto/update-order-items.dto";
 import { decideReplaceAllLinePrice } from "./staff-line-price";
 import { carriedCategory, type CarriedCategorySource } from "./carry-line-category";
@@ -211,20 +210,6 @@ export function buildReplaceAllLineData(
   // Not a repricing decision ⇒ the line's override attribution survives
   // the re-create, exactly as the qty-edit oracle leaves it untouched.
   const preservedOverride = bogoPriceUnchanged ? bogoCounterpart : null;
-  // B465 fix round 3 (Opus BLOCK item 2, HIGH): the same guard as the
-  // diff-add/diff-update branches — a bare PRICE CHANGE on a
-  // SPECIAL-tier line needs a documented reason, or the request is
-  // refused before any mutation. Scoped to an ACTUAL change: skip
-  // entirely when the price isn't moving relative either to the BOGO
-  // snapshot (bogoPriceUnchanged) or to the general unambiguous
-  // existing line for this product (replaceAllExisting) — an echoed
-  // MANUAL line saved earlier with no reason, or ANY untouched line,
-  // must round-trip unchanged, never retroactively demand a reason
-  // for a price nobody is repricing. `foldMergeItems` (the staff
-  // auto-merge's own caller) carries a surviving MANUAL override's
-  // reason forward as `item.overrideReason`; when the payload omits
-  // one anyway, fall back to the existing line's own stored reason
-  // before refusing (mirrors the UPDATE branch's same fallback).
   // SA-124f item 1 / SA-124i (option i): a folded payload item carries `sourceLineId` when
   // foldMergeItems seeded its bucket from an existing line — not a DTO field (see the ctx
   // interface's comment), read loosely since UpdateOrderItemsDto has no such property.
@@ -235,46 +220,22 @@ export function buildReplaceAllLineData(
   const replaceAllTierForProduct = ctx.atCustomerTier
     ? (ctx.operatorCpMap.get(productId) ?? ctx.operatorDefaultTier)
     : 1;
-  const replaceAllHasOverrideReason = !!(
-    (item.overrideReason && item.overrideReason.trim()) ||
-    (replaceAllExisting?.overrideReason && replaceAllExisting.overrideReason.trim())
-  );
-  // B465 fix round 4 (Opus BLOCK item 1, HIGH), comment fixed round 5
-  // (NIT): `replaceAllExisting == null` is null both for a line
-  // genuinely NEW to the order and for an AMBIGUOUS pre-edit/incoming
-  // pairing (0 or 2+ lines of that product — the same "no sound
-  // mapping" shape bogoCounterparts/existingLineByProduct both refuse
-  // above). Skipping the reason check for either shape here is safe:
-  // this is the STAFF CREATE PATH's own auto-merge (gated on the
-  // explicit isCreateMerge flag from the ONE call site that means it),
-  // and `foldMergeItems` only ever forwards a stored price for an
-  // EXISTING line whose priceType is MANUAL (R0's own contract) — an
-  // ambiguous pairing here never carries a SPECIAL/derived price
-  // forward to under-check, only ever a brand-new or MANUAL one, both
-  // of which this PR's create path already leaves unchecked. Never
-  // inferred from replaceAllExisting being null alone: an operator's
-  // own replaceAll:true edit of an EXISTING order (isCreateMerge
-  // unset) still needs the guard for a brand-new OR ambiguous line.
+  // `replaceAllExisting == null` is null both for a line genuinely NEW to the order and for an
+  // AMBIGUOUS pre-edit/incoming pairing (0 or 2+ lines of that product). Only the STAFF CREATE
+  // PATH's own auto-merge (the isCreateMerge flag) takes create's rule A for such a line.
   const skipAsCreateMergeNewLine = !!ctx.isCreateMerge && replaceAllExisting == null;
   const layer = ctx.layerOf?.(product) ?? null; // S19, flag.units_prices_v2 only
   // #2696(c) SA-558d (i): that NEW line IS a staff create, so it takes create's rule A
-  // (decideTierOverride: tier baseline, the sent reason, the same 400; within ½¢ of tier ⇒ the
+  // (decideTierOverride: tier baseline; within ½¢ of tier ⇒ the
   // tier ladder below) — a fresh order and a folded one price the same payload identically.
   const createMergeDecision =
     skipAsCreateMergeNewLine && overridePrice !== null && !bogoPriceUnchanged
-      ? decideTierOverride(
-          product,
-          replaceAllTierForProduct,
-          overridePrice,
-          item.overrideReason,
-          layer,
-        )
+      ? decideTierOverride(product, replaceAllTierForProduct, overridePrice, layer)
       : null;
   const createMergeOverride = createMergeDecision?.overridden ? createMergeDecision : null;
   // #2716c / SA-558d: ONE rule (staff-line-price.ts -> decideStaffOverride) for a typed price that
   // is not the BOGO snapshot's echo. Against a stored counterpart the baseline is its stored
-  // price and an echo is preserved verbatim (never re-stamped); otherwise the tier price. A
-  // special-tier change needs a reason (B465); below list is DISCOUNTED, at/above list MANUAL,
+  // price and an echo is preserved verbatim (never re-stamped); otherwise the tier price. Below list is DISCOUNTED, at/above list MANUAL,
   // originalPrice = list. WP1: ONLY a line carrying no price at all falls through to the tier
   // ladder, and only for staff.
   const replaceAllDecision =
@@ -289,9 +250,6 @@ export function buildReplaceAllLineData(
             layer?.listPrice ?? catalogPrice,
             layer?.price,
           ),
-          hasReason: replaceAllHasOverrideReason,
-          skipReasonGuard: skipAsCreateMergeNewLine,
-          productName: lineProductName(product), // W-2424: portalGateArgs loads the parent's name
           aboveList: layer?.aboveList,
         })
       : null;
@@ -307,6 +265,13 @@ export function buildReplaceAllLineData(
     replaceAllExisting
       ? replaceAllExisting
       : null;
+  // W-2854: a line whose price did not move keeps its stored reason and author; staff may replace or clear the text.
+  const kept = preservedOverride ?? echoedExisting;
+  const keptReason = !kept
+    ? null
+    : ctx.atCustomerTier
+      ? reasonOnHeldPrice(item.overrideReason, kept)
+      : (kept.overrideReason ?? null);
   const upb = Number(product.unitsPerBox ?? 0);
   // B661-sweep: box-unaware multiply, converts to regulatedUnitBasis in a follow-up PR.
   const qtyPieces = boxes != null ? qty : upb > 1 ? qty * upb : qty;
@@ -397,18 +362,8 @@ export function buildReplaceAllLineData(
     promoFreeUnits: priced.freeUnits > 0 ? priced.freeUnits : null,
     // B60: on the preservation arm the attribution of WHO authorized
     // this price is carried over, not erased by a no-op save.
-    // B465 fix round 3 (Opus BLOCK item 3): a blank incoming reason on
-    // a genuine override falls back to the existing line's own stored
-    // reason (the same unambiguous-pairing lookup the reason-required
-    // guard above uses) rather than clearing it — mirrors the diff/
-    // incremental UPDATE branch's identical fix.
-    overrideReason: isManualOverride
-      ? item.overrideReason?.trim()
-        ? createMergeOverride
-          ? item.overrideReason.trim()
-          : item.overrideReason
-        : (replaceAllExisting?.overrideReason ?? null)
-      : (preservedOverride?.overrideReason ?? echoedExisting?.overrideReason ?? null),
+    // W-2854: a new price carries the reason sent with it, or none.
+    overrideReason: isManualOverride ? item.overrideReason?.trim() || null : keptReason,
     overriddenBy: isManualOverride
       ? (ctx.userId ?? null)
       : (preservedOverride?.overriddenBy ?? echoedExisting?.overriddenBy ?? null),
