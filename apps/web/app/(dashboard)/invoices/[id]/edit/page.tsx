@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
-import { Plus, Trash2, Search, Loader2 } from "lucide-react";
+import { Plus, Pencil, Trash2, Search, Loader2 } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
 import { creditMovedWords } from "@/lib/credit-moved-words";
 import { useOrder } from "@/lib/api/orders";
@@ -30,6 +30,10 @@ import { InvoiceNotEditable } from "./_components/InvoiceNotEditable";
 import { EmptyDraftNotice, LastLineNotice } from "./_components/LastLineNotice";
 import { DOOR_LINK } from "./_components/RefusalNotice";
 import { useStartCarry } from "./_components/useStartCarry";
+import { lineChangesOf, lineWords } from "./_components/line-changes";
+import { ChargeNameField } from "./_components/ChargeNameField";
+import { isCharge, saleLineMessage } from "../../new/_components/use-sale-submit";
+import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { AdvanceIds } from "../_components/CreditBackButton";
 import { useMayRefundMoney } from "@/lib/api/refunds";
 import { rememberSavedCredit } from "@/lib/credit-back";
@@ -69,6 +73,8 @@ import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
 import { LockedPackInput } from "./LockedPackInput";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
+import { editTotalsLines } from "./_components/edit-totals-lines";
+import { EditedTotals } from "@/components/ProductTotals";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 
 import { EditSaveBar } from "./_components/EditSaveBar";
@@ -159,6 +165,7 @@ function ProductSearchInput({
   pricingFailed = false,
   keepWording = false,
   fixedText = false,
+  charge = false,
 }: {
   value: string;
   onChange: (
@@ -166,7 +173,7 @@ function ProductSearchInput({
     productId?: string,
     unitPrice?: number,
     unitsPerBox?: number,
-    /** #2717 M4a-1: the qty a SCAN put on the row (undefined = a tap / shared code: leave it). */
+    /** #2717 M4a-1: the qty a SCAN put on the row (undefined = a tap / shared code: another boxed product is 1 box). */
     scanQty?: number,
     /** W-1870: the picked catalog product (a fresh pick may start at the customer's last price). */
     product?: any,
@@ -182,10 +189,12 @@ function ProductSearchInput({
   pricingPending: boolean;
   /** S19b: the customer's price layer failed to load (flag on). Selection stays held, but it is a failure, not a spinner. */
   pricingFailed?: boolean;
-  /** W-2583: typing only searches; the line's wording changes by picking a product. */
+  /** W-2583/W-2680: typing only searches (sent sale, mirror, any line with a product); wording changes by a pick. */
   keepWording?: boolean;
   /** W-2583: a unit line keeps its product and unit: text only, no search or scan. */
   fixedText?: boolean;
+  /** W-2653: a new charge: a typed name, no product search. */
+  charge?: boolean;
 }) {
   const [query, setQuery] = React.useState(value);
   const [debouncedQuery, setDebouncedQuery] = React.useState("");
@@ -220,6 +229,7 @@ function ProductSearchInput({
   }, []);
 
   if (fixedText) return <p className="py-2 text-sm text-navy">{value}</p>;
+  if (charge) return <ChargeNameField value={value} onChange={(name) => onChange(name)} />;
 
   return (
     <div ref={ref} className="relative flex items-center gap-1">
@@ -385,6 +395,12 @@ function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
 function lineTotal(it: LineItemState): number {
   return computeInvoiceLineTotal(toTotalsLine(it));
 }
+
+/** W-2705: a form line in words; a locked line keeps its stored split. */
+const formWords = (it: LineItemState) => {
+  const split = it.locked ? { boxes: it.storedBoxes, pieces: it.storedPieces } : lineSplit(it);
+  return lineWords({ ...it, ...split }, lineTotal(it));
+};
 
 function createEmptyItem(): LineItemState {
   return {
@@ -570,6 +586,7 @@ export default function EditInvoicePage() {
   const memoHold = React.useRef<MemoHold>({});
   const [stale, setStale] = React.useState(false);
   const saleEdit = !!invoice && isSentSale(invoice);
+  const priceEditAllowed = usePriceEditAllowed();
   // A sent sale words its own lost save (it may have landed), so the app-wide toast stays off for it.
   const pendingDraft = !!invoice && mirrorState(invoice).mirror;
   // on a pending draft this page words a bare 400 itself; no answer keeps the app-wide toast
@@ -828,8 +845,8 @@ export default function EditInvoicePage() {
     setItems((prev) => prev.filter((it) => it.key !== key));
   }
 
-  function addItem() {
-    setItems((prev) => [...prev, createEmptyItem()]);
+  function addItem(extra?: Partial<LineItemState>) {
+    setItems((prev) => [...prev, { ...createEmptyItem(), ...extra }]);
   }
 
   // ── Payment Terms → Due Date recompute (mirrors invoices/new/page.tsx) ───────
@@ -858,10 +875,19 @@ export default function EditInvoicePage() {
     if (noGoods || emptied) return false;
     if (items.length === 0) errs.items = "Add at least one line item.";
     for (const it of items) {
+      // W-2653: a new line of a sent sale with no product is a charge, or refused in New invoice's words. A blank row is
+      // sent too, so it reads as a typed one.
+      const unlisted =
+        saleEdit && !it.id && !it.productId
+          ? saleLineMessage(isCharge(it) ? it : { ...it, description: "-" }, priceEditAllowed)
+          : null;
+      if (unlisted) {
+        errs.items = unlisted;
+        break;
+      }
       if (!it.description.trim()) {
-        errs.items = saleEdit
-          ? "Pick a product from the list for every line. A sent sale can't take a free-text line."
-          : mirrorEdit
+        errs.items =
+          saleEdit || mirrorEdit
             ? "Pick a product from the list for every line."
             : "All line items must have a description.";
         break;
@@ -961,7 +987,8 @@ export default function EditInvoicePage() {
             !stale &&
             leave.asks() === asked &&
             ["DELIVERED", "PARTIALLY_DELIVERED"].includes(invoice.order?.status ?? "") &&
-            // A charge taken off or lowered in quantity is money the server's shipped cuts never name.
+            // W-2653: a charge added, taken off or lowered in quantity is money the server's shipped cuts never name.
+            items.every((i) => i.id || i.productId) &&
             opened.current?.lines.every(
               (l) => l.productId || items.some((i) => i.id === l.id && i.qty >= l.qty),
             ) &&
@@ -1399,6 +1426,15 @@ export default function EditInvoicePage() {
         onStock={(rows) => (stockRows.current = rows)}
         hideBalance={hideBalance}
         saving={updateInvoice.isPending || !!checking}
+        saveFailed={updateInvoice.isError}
+        lineChanges={
+          invoice.orderId
+            ? undefined
+            : lineChangesOf(
+                (invoice.items ?? []).map((it) => lineWords(it, it.subtotal)),
+                items.map(formWords),
+              )
+        }
         initialReason={reviewReason.current}
         onReason={(v) => (reviewReason.current = v)}
         consent={consent}
@@ -1568,6 +1604,12 @@ export default function EditInvoicePage() {
                   Wording, line discount and tax can&apos;t be changed from the invoice.
                 </ReadOnlyWhy>
               )}
+              {!orderLines && items.some((it) => it.productId) && (
+                <ReadOnlyWhy>
+                  Typing in a product line only searches. For your own wording, add a line without a
+                  product.
+                </ReadOnlyWhy>
+              )}
               {mirror && !mirrorEdit && (
                 <p className="text-sm text-navy/80">
                   The items can&apos;t be changed here before delivery. Change them on the order.{" "}
@@ -1603,8 +1645,13 @@ export default function EditInvoicePage() {
                   >
                     <div className="col-span-3 row-start-1 min-w-0 md:col-span-1 md:row-start-auto">
                       <ProductSearchInput
-                        keepWording={orderLines}
-                        fixedText={!!item.unitLabel || (orderLines && isNsfLine(item))}
+                        keepWording={orderLines || !!item.productId}
+                        charge={item.charge}
+                        fixedText={
+                          !!item.unitLabel ||
+                          (orderLines && isNsfLine(item)) ||
+                          (saleEdit && !!item.id && !item.productId) // W-2653: a stored charge keeps its name
+                        }
                         value={item.description}
                         tierPriceFor={tierPriceFor}
                         pricingPending={tierPricingPending}
@@ -1627,7 +1674,7 @@ export default function EditInvoicePage() {
                         onChange={(description, productId, unitPrice, upb, scanQty, picked) => {
                           // Re-picking the SAME product keeps the row's own pack (never the live one); a real swap is a
                           // NEW line (SA-186): no stored id, and the picker's pack.
-                          const swapped = productId !== item.productId;
+                          const swapped = (productId ?? null) !== (item.productId ?? null);
                           // W-1870: only a fresh pick may start at the last price; a saved line's price is never replaced.
                           const begin =
                             swapped && picked
@@ -1660,7 +1707,7 @@ export default function EditInvoicePage() {
                             productId,
                             unitPrice:
                               begin?.unitPrice ??
-                              (unitPrice !== undefined ? unitPrice : item.unitPrice),
+                              (swapped && unitPrice !== undefined ? unitPrice : item.unitPrice),
                             unitsPerBox: swapped
                               ? upb && upb > 1
                                 ? upb
@@ -1668,8 +1715,8 @@ export default function EditInvoicePage() {
                               : item.unitsPerBox,
                             // A scanned distinct UNIT / BOX code sets the qty (one piece / a case).
                             ...(swapped && scanQty !== undefined ? { qty: scanQty } : {}),
-                            // W-2583: on a sent sale, picking a boxed product means 1 box, not 1 piece.
-                            ...(orderLines && swapped && scanQty === undefined && upb && upb > 1
+                            // W-2583/W-2562: picking a boxed product means 1 box, not 1 piece.
+                            ...(swapped && scanQty === undefined && upb && upb > 1
                               ? { qty: oneBox(upb) }
                               : {}),
                           });
@@ -1852,13 +1899,30 @@ export default function EditInvoicePage() {
                   />
                 )}
 
-                <button
-                  onClick={addItem}
-                  className="mt-2 flex items-center gap-1.5 text-sm font-medium text-brand-500 hover:text-brand-600 transition-colors"
-                >
-                  <Plus className="h-4 w-4" />
-                  Add line item
-                </button>
+                <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+                  <button
+                    onClick={() => addItem()}
+                    className="flex items-center gap-1.5 text-sm font-medium text-brand-500 hover:text-brand-600 transition-colors max-md:min-h-11"
+                  >
+                    <Plus className="h-4 w-4" />
+                    Add line item
+                  </button>
+                  {saleEdit && priceEditAllowed && (
+                    <button
+                      type="button"
+                      onClick={() => addItem({ charge: true })}
+                      className="flex items-center gap-1.5 text-sm font-medium text-navy/70 hover:text-navy transition-colors max-md:min-h-11"
+                    >
+                      <Pencil className="h-4 w-4" />
+                      Add a charge
+                    </button>
+                  )}
+                </div>
+                <EditedTotals
+                  place="invoices"
+                  lines={editTotalsLines(items, invoice.items ?? [])}
+                  stored={invoice.items ?? []}
+                />
               </fieldset>
             </div>
           </Card>
@@ -2078,16 +2142,12 @@ export default function EditInvoicePage() {
                       unitPrice: tierPriceFor(product),
                       offeredPrice: tierPriceFor(product),
                       startedFrom: undefined,
-                      // W-2583: on a sent sale a new product is a new line, as a picked one is.
-                      ...(orderLines
-                        ? {
-                            id: undefined,
-                            unitsPerBox: undefined,
-                            locked: undefined,
-                            attestedPack: undefined,
-                          }
-                        : {}),
-                      ...(orderLines && Number(product.unitsPerBox ?? 0) > 1
+                      // W-2680/W-2785: a created product is always a new line: no stored id, only its own pack.
+                      id: undefined,
+                      unitsPerBox: undefined,
+                      locked: undefined,
+                      attestedPack: undefined,
+                      ...(Number(product.unitsPerBox ?? 0) > 1
                         ? {
                             unitsPerBox: Number(product.unitsPerBox),
                             qty: oneBox(Number(product.unitsPerBox)),

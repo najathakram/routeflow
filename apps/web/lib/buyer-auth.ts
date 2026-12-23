@@ -1,7 +1,7 @@
 import axios from "axios";
 import { BUYER_KEYS } from "./auth-keys";
 import { setBuyerPresenceCookie, clearBuyerPresenceCookie } from "./presence-cookies";
-import { clearBuyerSubmitKey } from "./api/buyer-submit-key";
+import { clearAllBuyerSubmitKeys } from "./api/buyer-submit-key";
 import { requireToken, serverDidNotJudge } from "./refresh-no-answer";
 
 const BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000/api/v1").replace(
@@ -111,12 +111,10 @@ export function getStoredActiveSeller(): BuyerSeller | null {
 
 export function storeActiveSeller(seller: BuyerSeller): void {
   localStorage.setItem(BUYER_KEYS.activeSeller, JSON.stringify(seller));
-  clearBuyerSubmitKey(); // B1094: the submit key is customer-scoped; never carried across sellers
 }
 
 export function clearActiveSeller(): void {
   localStorage.removeItem(BUYER_KEYS.activeSeller);
-  clearBuyerSubmitKey();
 }
 
 export { BUYER_PRESENCE_COOKIE, clearBuyerPresenceCookie } from "./presence-cookies";
@@ -154,7 +152,8 @@ export async function buyerRegister(
   return data;
 }
 
-export async function buyerLogout(): Promise<void> {
+/** `"session-expired"` is a forced sign-in, not the buyer leaving: the order submit keys stay (W-2762). */
+export async function buyerLogout(reason?: "session-expired"): Promise<void> {
   try {
     const token = localStorage.getItem(BUYER_KEYS.accessToken);
     if (token) {
@@ -171,7 +170,7 @@ export async function buyerLogout(): Promise<void> {
   localStorage.removeItem(BUYER_KEYS.refreshToken);
   localStorage.removeItem(BUYER_KEYS.activeSeller);
   LEGACY_BUYER_KEYS.forEach((k) => localStorage.removeItem(k)); // B139
-  clearBuyerSubmitKey(); // B1094: the next buyer on this browser must not inherit this one's key
+  if (reason !== "session-expired") clearAllBuyerSubmitKeys(); // keys are per buyer and seller
   Object.keys(localStorage)
     .filter(
       (k) =>

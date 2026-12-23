@@ -104,7 +104,7 @@
       <div class="stx-caps">
         <div class="stx-cap" data-first data-story-caption><p class="kick">For businesses that sell to stores</p><h1 id="hx-h">From the order to the payment, by the box or the piece</h1><p class="sub">Take orders, send invoices, record payments, plan deliveries, and count your stock</p>
           <div class="hx-cta"><a class="btn btn-primary btn-lg" href="/signup" data-track="trial_start_click" data-where="hero">Start free trial</a><a class="hx-more" href="#use-cases">See what you can do <svg class="ico"><use href="#i-arrow"/></svg></a></div>
-          <ul class="does" aria-label="What {{brand:name}} does"><li>Orders</li><li>Invoices</li><li>Payments</li><li>Deliveries</li><li>Stock</li></ul></div>
+          <ul class="does" aria-label="Good to know"><li><svg class="ico"><use href="#i-check"/></svg>14 days free. No card needed.</li><li><svg class="ico"><use href="#i-check"/></svg>Each business’s data is kept apart</li><li><svg class="ico"><use href="#i-check"/></svg>Download your main lists as CSV files</li></ul></div>
         <div class="stx-cap" data-story-caption><p class="kick">How it is today</p><h2>Orders by text. Prices from memory. Bills on paper.</h2><p class="sub">{{brand:name}} keeps the order, its price, and its invoice together</p></div>
         <div class="stx-cap" data-story-caption><p class="kick">Inside {{brand:name}}</p><h2>Follow one order</h2><p class="sub">Watch it go from start to paid</p></div>
         <div class="stx-cap" data-story-caption><p class="kick">Orders</p><h2>Every order on one list</h2><p class="sub">By phone or online, it lands on the same screen</p></div>
@@ -157,7 +157,7 @@
       <p class="sub"><span class="only-wide">Each store sees its own prices, your stock, and, after its first order, what it usually reorders. </span>After a store has ordered, one tap adds the items it’s running low on to the cart.</p>
       <p class="st-note">Works on a phone or a computer</p>
     </div>
-    <figure class="sc-ill" data-board="stores">
+    <figure class="sc-ill" data-board="stores" data-job="sell">
       <svg viewBox="0 0 360 232" role="img" aria-label="A store owner walks to a shelf with an empty spot, orders on a phone and leaves. The order arrives and the shelf is full.">
         <rect class="sc-f-white sc-s-line" x="196" y="44" width="146" height="162" rx="6" stroke-width="2"/>
         <path class="sc-g" d="M196 92h146M196 140h146M196 188h146"/>
@@ -184,7 +184,7 @@
       <p class="sub">Scan, record the payment, print a receipt</p>
       <p class="ct-note">Counter sales have no fee. Select them when you set up your account. To change this later, <a href="mailto:{{brand:email}}">email us</a>.</p>
     </div>
-    <figure class="sc-ill" data-board="counter">
+    <figure class="sc-ill" data-board="counter" data-job="sell">
       <svg viewBox="0 0 360 232" role="img" aria-label="A customer brings a box to the counter. The clerk scans it and a receipt prints. Both leave and the sale is saved.">
         <path class="sc-g" d="M8 206h344"/>
         <g class="p" data-person="clerk"></g>
@@ -210,7 +210,7 @@
       <p class="sub">Put the stops in order, or let it sort them for you. Drivers see the stops on the web and can start or skip a stop.</p>
       <p class="ct-note">Routes and drivers have no fee. Select them when you set up your account. To change this later, <a href="mailto:{{brand:email}}">email us</a>.</p>
     </div>
-    <figure class="sc-ill" data-board="delivery">
+    <figure class="sc-ill" data-board="delivery" data-job="deliver">
       <svg viewBox="0 0 360 232" role="img" aria-label="A truck arrives. The driver carries a box to the shop door, taps the phone, walks back and drives away.">
         <path class="sc-g" d="M8 206h344"/>
         <rect class="sc-f-line" x="272" y="74" width="70" height="132" rx="6"/><rect class="sc-f-white sc-s-mid" x="282" y="86" width="50" height="120" rx="3"/><circle class="sc-f-steel" cx="324" cy="150" r="3.5"/>
@@ -262,9 +262,9 @@
       <p class="sub">Put each store on a price level. Its orders use that price.</p>
     </div>
     <ul class="sl-tiers" role="list" aria-label="Sparkling water 12-pack at three stores">
-      <li class="tier t-a"><svg class="ico tier-ic" aria-hidden="true"><use href="#i-store"/></svg><p class="tier-n">Lake Mart</p><p class="tier-p"><b data-count="1.65">$1.65</b><span class="only-wide"> a piece</span></p><p class="tier-b">$19.80 a box of 12</p></li>
-      <li class="tier t-b"><svg class="ico tier-ic" aria-hidden="true"><use href="#i-store"/></svg><p class="tier-n">Corner Market</p><p class="tier-p"><b data-count="1.50">$1.50</b><span class="only-wide"> a piece</span></p><p class="tier-b">$18.00 a box of 12</p></li>
-      <li class="tier t-c"><svg class="ico tier-ic" aria-hidden="true"><use href="#i-store"/></svg><p class="tier-n">Bayside Deli</p><p class="tier-p"><b data-count="1.35">$1.35</b><span class="only-wide"> a piece</span></p><p class="tier-b">$16.20 a box of 12</p></li>
+      <li class="tier t-a" data-job="sell"><svg class="ico tier-ic" aria-hidden="true"><use href="#i-store"/></svg><p class="tier-n">Lake Mart</p><p class="tier-p"><b data-count="1.65">$1.65</b><span class="only-wide"> a piece</span></p><p class="tier-b">$19.80 a box of 12</p></li>
+      <li class="tier t-b" data-job="sell"><svg class="ico tier-ic" aria-hidden="true"><use href="#i-store"/></svg><p class="tier-n">Corner Market</p><p class="tier-p"><b data-count="1.50">$1.50</b><span class="only-wide"> a piece</span></p><p class="tier-b">$18.00 a box of 12</p></li>
+      <li class="tier t-c" data-job="sell"><svg class="ico tier-ic" aria-hidden="true"><use href="#i-store"/></svg><p class="tier-n">Bayside Deli</p><p class="tier-p"><b data-count="1.35">$1.35</b><span class="only-wide"> a piece</span></p><p class="tier-b">$16.20 a box of 12</p></li>
     </ul>
     <p class="sl-prod"><span class="only-wide">Sparkling water 12-pack, sample prices</span><span class="only-narrow">Sample prices for one piece</span></p>
   </div>
@@ -279,16 +279,16 @@
       <p class="sub">Every trial includes all of these</p>
     </div>
     <ul class="inc-grid" role="list">
-      <li class="inc-i"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-repeat"/></svg><h3>See the last price</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>See what a store paid last time. Use that price again.</p></details></li>
-      <li class="inc-i"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-note"/></svg><h3>Let stores see their account</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>Stores see their invoices, their payments, and where each order is.</p></details></li>
-      <li class="inc-i"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-search"/></svg><h3>See who’s late</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>See what’s owed by how many days late, in 30-day steps. You can choose 15-day steps.</p></details></li>
-      <li class="inc-i"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-mail"/></svg><h3>Send statements</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>Email a store its statement, or save it as a PDF.</p></details></li>
-      <li class="inc-i"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-bell"/></svg><h3>Send a reminder</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>Remind a store about an invoice it hasn’t paid.</p></details></li>
-      <li class="inc-i"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-check"/></svg><h3>Follow every check</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>Recorded, deposited, cleared, or bounced. If a check bounces, the invoice opens again.</p></details></li>
-      <li class="inc-i"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-coins"/></svg><h3>Part and early payments</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>Record part of an invoice, one payment across invoices, or money paid early.</p></details></li>
+      <li class="inc-i" data-job="sell"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-repeat"/></svg><h3>See the last price</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>See what a store paid last time. Use that price again.</p></details></li>
+      <li class="inc-i" data-job="money"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-note"/></svg><h3>Let stores see their account</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>Stores see their invoices, their payments, and where each order is.</p></details></li>
+      <li class="inc-i" data-job="money"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-search"/></svg><h3>See who’s late</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>See what’s owed by how many days late, in 30-day steps. You can choose 15-day steps.</p></details></li>
+      <li class="inc-i" data-job="money"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-mail"/></svg><h3>Send statements</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>Email a store its statement, or save it as a PDF.</p></details></li>
+      <li class="inc-i" data-job="money"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-bell"/></svg><h3>Send a reminder</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>Remind a store about an invoice it hasn’t paid.</p></details></li>
+      <li class="inc-i" data-job="money"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-check"/></svg><h3>Follow every check</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>Recorded, deposited, cleared, or bounced. If a check bounces, the invoice opens again.</p></details></li>
+      <li class="inc-i" data-job="money"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-coins"/></svg><h3>Part and early payments</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>Record part of an invoice, one payment across invoices, or money paid early.</p></details></li>
       <li class="inc-i"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-gear"/></svg><h3>Add sales tax</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>Set your tax rate. Orders add it. Tax-exempt stores pay none, and you keep their certificates.</p></details></li>
-      <li class="inc-i"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-repeat"/></svg><h3>Send estimates and repeat invoices</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>Send an estimate first. Repeat an invoice on a schedule.</p></details></li>
-      <li class="inc-i"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-users"/></svg><h3>Keep customer pages</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>One page for each customer, with a credit limit. Send customers email notices.</p></details></li>
+      <li class="inc-i" data-job="sell"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-repeat"/></svg><h3>Send estimates and repeat invoices</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>Send an estimate first. Repeat an invoice on a schedule.</p></details></li>
+      <li class="inc-i" data-job="sell"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-users"/></svg><h3>Keep customer pages</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>One page for each customer, with a credit limit. Send customers email notices.</p></details></li>
       <li class="inc-i"><details open><summary><svg class="ico inc-ic" aria-hidden="true"><use href="#i-upload"/></svg><h3>Move from another system</h3><svg class="ico inc-plus" aria-hidden="true"><use href="#i-plus"/></svg></summary><p>Bring your customers, products, stock, invoices, and payments in with CSV files.</p></details></li>
     </ul>
   </div>

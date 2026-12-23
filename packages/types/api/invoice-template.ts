@@ -300,6 +300,8 @@ export interface InvoiceSettingsDto {
   showPaymentInstructions?: boolean;
   /** W-1486: plain text in the PDF footer and the invoice email; absent/"" = nothing. */
   footerText?: string;
+  /** W-2719: the places "Total by product" shows (`ProductTotalsPlace` in @routeflow/pricing); [] = none. */
+  productTotalsPlaces?: string[];
   /** Tenant-wide deposit default (0–100). null/absent = no tenant deposit policy;
    *  a customer's own `defaultDepositPercent` still wins when set. */
   depositDefaultPercent?: number | null; // GET: null when never set; PATCH: a number (0 clears), never null

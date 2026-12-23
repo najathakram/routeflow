@@ -40,6 +40,8 @@ const open = () =>
       </BuyerAuthProvider>
     </QueryClientProvider>,
   );
+/** W-2762: the order submit key goes only when the buyer signs out themselves. */
+const ORDER_KEY = "buyerSubmitKey_b1:t1";
 const shows = () => screen.getByRole("status").textContent;
 const press = (name: string) => act(async () => screen.getByRole("button", { name }).click());
 
@@ -59,6 +61,7 @@ beforeEach(() => {
   });
   localStorage.clear();
   localStorage.setItem(BUYER_KEYS.refreshToken, "old");
+  localStorage.setItem(ORDER_KEY, "held");
   document.cookie = `${BUYER_PRESENCE_COOKIE}=1; path=/`;
 });
 afterEach(() => {
@@ -77,9 +80,12 @@ it.each([
   expect(post).toHaveBeenCalledTimes(5);
   expect(shows()).toMatch(/^waiting/);
   expect(document.cookie).toContain(BUYER_PRESENCE_COOKIE);
+  expect(localStorage.getItem(BUYER_KEYS.refreshToken)).toBe("old");
+  expect(localStorage.getItem(ORDER_KEY)).toBe("held");
   post.mockResolvedValue(pair("b1", "r2"));
   await wait(15_000);
   expect(shows()).toBe("b1 ready 1");
+  expect(localStorage.getItem(ORDER_KEY)).toBe("held");
 });
 
 it.each([401, 403])("a %s ends the session at once", async (s) => {
@@ -89,6 +95,7 @@ it.each([401, 403])("a %s ends the session at once", async (s) => {
   expect(post).toHaveBeenCalledTimes(1);
   expect(shows()).toBe("signed out ready 0");
   expect(document.cookie).not.toContain(BUYER_PRESENCE_COOKIE);
+  expect(localStorage.getItem(ORDER_KEY)).toBe("held");
 });
 
 it.each(["sign in", "register"])("%s during the wait stops it", async (door) => {

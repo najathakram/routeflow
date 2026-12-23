@@ -26,7 +26,9 @@ describe("SA-186/189: web invoice edit line ids, locked lines, attested pack", (
   });
 
   it("swapping a line's product drops its stored id (a NEW line); re-picking the SAME product keeps the row's pack", () => {
-    expect(src).toMatch(/const swapped = productId !== item\.productId;/);
+    expect(src).toMatch(
+      /const swapped = \(productId \?\? null\) !== \(item\.productId \?\? null\);/,
+    );
     expect(src).toMatch(
       /swapped\s*\? \{ id: undefined, locked: undefined, attestedPack: undefined \}/,
     );

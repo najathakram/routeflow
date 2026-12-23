@@ -47,6 +47,7 @@ describe('parseInvoiceLayout (T1, guard: the `=== "true"` rule)', () => {
     const layout = parseInvoiceLayout({});
     expect(layout.showAccountBalance).toBe(true);
     expect(layout.accountBalanceMode).toBe("owed");
+    expect(layout.productTotalsPlaces).toEqual(["invoices", "orders", "counter"]); // W-2719
   });
 
   it("keys keep their stored names", () => {
@@ -79,6 +80,7 @@ describe("readInvoiceLayout (T2)", () => {
     expect(getAll).toHaveBeenCalledWith("invoice.");
     expect(get).not.toHaveBeenCalled();
     expect(layout).toEqual({
+      productTotalsPlaces: ["invoices", "orders", "counter"], // W-2719
       hideOriginalPrice: false,
       hideBarcodes: true,
       hidePerPiece: false,

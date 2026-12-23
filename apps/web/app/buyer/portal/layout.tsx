@@ -511,7 +511,7 @@ export default function BuyerPortalLayout({ children }: { children: React.ReactN
         />
         <button
           type="button"
-          onClick={logout}
+          onClick={() => logout()}
           title={collapsed ? "Sign out" : undefined}
           className={cn(
             "flex w-full items-center rounded-lg py-2 text-sm text-buyer-300/70 hover:bg-red-900/30 hover:text-red-400 transition-colors",
@@ -591,7 +591,7 @@ export default function BuyerPortalLayout({ children }: { children: React.ReactN
                   const redirect = encodeURIComponent(
                     window.location.pathname + window.location.search,
                   );
-                  await logout();
+                  await logout("session-expired");
                   router.push(`/buyer/login?redirect=${redirect}`);
                 }}
                 className="rounded-lg bg-white px-3 py-1.5 font-medium text-navy shadow-sm hover:bg-surface-raised"
