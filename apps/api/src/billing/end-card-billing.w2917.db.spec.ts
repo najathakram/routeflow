@@ -109,7 +109,10 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
           { planKey: "STARTER", name: "Starter", monthlyPrice: 99 },
           { planKey: "GROWTH", name: "Growth", monthlyPrice: 249 },
         ],
-        addons: [{ sku: "ACME_EXTRA", name: "Acme extra", monthlyPrice: 15 }],
+        addons: [
+          { sku: "ACME_EXTRA", name: "Acme extra", monthlyPrice: 15 },
+          { sku: "FORECASTING", name: "Acme self-serve", monthlyPrice: 20 },
+        ],
       },
       SPEC,
     );
@@ -555,6 +558,14 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
     });
     expect(added).toMatchObject({ active: true, stripeItemId: null });
     expect(Number(added.priceSnapshot)).toBe(0);
+    await addons.enableAddon(b.id, "FORECASTING", "price_acme"); // self-serve: the next checkout bills it, so no notice
+    // only staff can grant ACME_EXTRA, so no checkout bills it: they are told to invoice it, at the catalog price
+    const due = await prisma.auditLog.findMany({
+      where: { tenantId: b.id, action: "ADDON_MANUAL_INVOICE_DUE" },
+    });
+    expect(due.map((n) => n.meta)).toEqual([
+      expect.objectContaining({ sku: "ACME_EXTRA", monthlyPrice: 15, quantity: 1, kind: "add" }),
+    ]);
     await addons.disableAddon(b.id, "ACME_EXTRA");
     await addons.enableAddon(b.id, "ACME_EXTRA", "price_acme");
   });

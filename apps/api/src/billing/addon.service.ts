@@ -14,6 +14,7 @@ import { PlanCatalogService, PlanVersionWithCatalog } from "./plan-catalog.servi
 import {
   LEGACY_ADDON_KEY_TO_SKU,
   addonSkuCode,
+  isSelfServiceAddon,
   normalizePlanKey,
   planKeyFromEnum,
 } from "./plan-catalog.constants";
@@ -595,14 +596,15 @@ export class AddonService {
               before: { priceSnapshot: 0, quantity: 0 },
               after: { priceSnapshot, quantity: qty },
             });
-            if (byHand && skuDef) {
+            // The next checkout bills a self-serve add-on; one only staff can grant would stay at 0 with nobody told.
+            if (skuDef && (byHand || (cardEnded && !isSelfServiceAddon(sku)))) {
               await writeManualInvoiceNotice(tx, {
                 tenantId,
                 actorId: opts?.actorId,
                 action: AdminAuditAction.ADDON_MANUAL_INVOICE_DUE,
                 sku,
                 quantity: qty,
-                monthlyPrice: priceSnapshot,
+                monthlyPrice: roundMoney(Number(skuDef.monthlyPrice)),
                 kind: "add",
                 addonName: skuDef.name,
                 fromQty: 0,
