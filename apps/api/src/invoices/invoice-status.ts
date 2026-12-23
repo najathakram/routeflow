@@ -17,8 +17,8 @@ export type OnOverpaid = "NOT_PAID" | "PAID";
  * has ENDED in `timeZone` (UTC when it is null), the shared `isOverdue` rule, never at 00:00Z of it.
  *
  * SA-763r P-3 [L-O1] (B1098): `totalPaid > total + OVERPAID_EPSILON` is never PAID (unless `onOverpaid` is `"PAID"`):
- * OVERDUE once the due day has ended, else SENT (VIEWED falls back to SENT). The balance is then zero
- * and `overpaidBy` (below) carries the excess.
+ * it is SENT whatever the due day (W-2890: nothing is owed, so never OVERDUE; VIEWED falls back to SENT). The balance
+ * is then zero and `overpaidBy` (below) carries the excess.
  */
 export function statusFromPayments(
   totalPaid: number,
@@ -40,7 +40,7 @@ export function statusFromPayments(
     return currentStatus;
   }
   if (onOverpaid === "NOT_PAID" && totalPaid > total + OVERPAID_EPSILON) {
-    return isOverdue(dueDate, now, timeZone) ? InvoiceStatus.OVERDUE : InvoiceStatus.SENT;
+    return InvoiceStatus.SENT;
   }
   if (totalPaid >= total - 0.001) return InvoiceStatus.PAID;
   if (totalPaid > 0) return InvoiceStatus.PARTIAL;

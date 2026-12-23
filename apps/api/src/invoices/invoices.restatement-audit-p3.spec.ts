@@ -179,11 +179,11 @@ describe("SA-763r P-3: restating an issued invoice is audited and never shows an
       expect(db.invoices[0].issueDate).toEqual(new Date("2026-03-01T00:00:00Z"));
     });
 
-    it("past its due day the overpaid invoice is OVERDUE, still never PAID", async () => {
+    it("past its due day the overpaid invoice is SENT: never OVERDUE with nothing owed, never PAID (W-2890)", async () => {
       seedMirror({ dueDate: new Date("2026-01-15T00:00:00Z") });
       cutLineInHalf();
       await service.reconcileOrderDraftInvoice("ord-1", { basis: "order", actor: "user-1" });
-      expect(db.invoices[0].status).toBe("OVERDUE");
+      expect(db.invoices[0].status).toBe("SENT");
     });
 
     it("not overpaid (paid exactly the new total): stays PAID, one revised row, no overpaid row", async () => {
