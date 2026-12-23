@@ -8,7 +8,8 @@
 import axios from "axios";
 import { clearAllLiveCarts } from "./counter-live-cart-keys";
 import { clearAllInvoiceDrafts } from "./invoice-draft-storage";
-import { OP_KEYS, BUYER_KEYS } from "./auth-keys";
+import { OP_KEYS, BUYER_KEYS, announceSessionRefresh } from "./auth-keys";
+import { setTenantCookie } from "./tenant-cookie";
 import { setOpPresenceCookie, clearOpPresenceCookie } from "./presence-cookies";
 import { hasReauthHandler, requestReauth } from "./session-expiry";
 import { parsePlanGate, type PlanGateBody } from "./plan-gate";
@@ -218,6 +219,9 @@ apiClient.interceptors.response.use(
       // Sliding presence window — the middleware's landing-page redirect keys
       // on this cookie, so it must track the live session (presence-cookies.ts).
       setOpPresenceCookie();
+      // W-2916: the refresh re-reads the Workspace ID; send and show the current one.
+      if (data.user?.tenantSlug) setTenantCookie(data.user.tenantSlug);
+      announceSessionRefresh();
 
       original.headers.Authorization = `Bearer ${data.accessToken}`;
       processQueue(null, data.accessToken);

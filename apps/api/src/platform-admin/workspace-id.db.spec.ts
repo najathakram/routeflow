@@ -194,20 +194,16 @@ describeDb("changing a Workspace ID, on a real database", () => {
     return tokenHash;
   };
 
-  it("ends every saved session of the business, and none of another's", async () => {
+  it("a session from before the rename refreshes and carries the new ID", async () => {
     const b = await mkBusiness("sessions");
-    const other = await mkBusiness("sessions-other");
-    const staff = await mkAdmin(b.id, UserStatus.INACTIVE);
-    const [mine, theirs] = [await mkSession(b.admin.id), await mkSession(other.admin.id)];
-    await mkSession(staff.id);
+    const token = await mkSession(b.admin.id);
+    const next = name("sessions2");
 
-    await svc.change(b.id, name("sessions-dry"), null, true);
-    expect(await prisma.refreshToken.count({ where: { user: { tenantId: b.id } } })).toBe(2);
-    await svc.change(b.id, name("sessions2"), null);
+    await svc.change(b.id, next, null);
 
-    expect(await prisma.refreshToken.count({ where: { user: { tenantId: b.id } } })).toBe(0);
-    await expect(renew(mine)).rejects.toThrow();
-    await expect(renew(theirs)).resolves.toMatchObject({ user: { id: other.admin.id } });
+    await expect(renew(token)).resolves.toMatchObject({
+      user: { id: b.admin.id, tenantSlug: next },
+    });
   });
 
   it.each(["customer", "order", "invoice", "buyer link"])(

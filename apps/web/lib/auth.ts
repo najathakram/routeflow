@@ -1,7 +1,7 @@
 import { apiClient } from "./api-client";
 import { setTenantCookie, clearTenantCookie } from "./tenant-cookie";
 import { rememberLastWorkspace } from "./last-workspace";
-import { OP_KEYS } from "./auth-keys";
+import { OP_KEYS, announceSessionRefresh } from "./auth-keys";
 import { setOpPresenceCookie, clearOpPresenceCookie } from "./presence-cookies";
 import { getImpersonation, clearImpersonation } from "./impersonation";
 import { clearAllLiveCarts, liveCartKey } from "./counter-live-cart-keys";
@@ -178,6 +178,7 @@ export async function refreshTokens(): Promise<AuthResponse | null> {
     // Re-sync the tenant cookie in case it drifted (impersonation, multi-tab
     // tenant switch) while this session's access token was still valid.
     if (data.user?.tenantSlug) setTenantCookie(data.user.tenantSlug);
+    announceSessionRefresh();
     return data;
   } catch (err) {
     if (serverDidNotJudge(err)) throw err;

@@ -20,7 +20,10 @@ function refusalText(err: unknown, wanted: string, fallback: string): string {
     if (body?.reason === "test") {
       return "Test names are only for test businesses, and a test business keeps one. Try another ID.";
     }
-    return "Use 3 to 30 letters, numbers and hyphens, starting with a letter or number.";
+    if (body?.reason === "shape") {
+      return "Use 3 to 30 letters, numbers and hyphens, starting with a letter or number.";
+    }
+    return "This ID can't be used. Try another ID.";
   }
   return fallback;
 }
@@ -136,9 +139,7 @@ export function WorkspaceIdRow({
               {check.text}
             </p>
           )}
-          <p className="text-xs text-slate-400">
-            Anyone signed in will sign in again with the new ID.
-          </p>
+          <p className="text-xs text-slate-400">They&apos;ll sign in with the new ID.</p>
           <div className="flex flex-col gap-2 sm:flex-row">
             <button
               type="submit"

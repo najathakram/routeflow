@@ -3,7 +3,7 @@
  * no customers (the walk-in customer aside), orders, invoices or buyer links. Customer links and printed codes
  * hold the ID, so a used business is refused. An ID held by a DELETED business that passes the same test is freed
  * in the same transaction. The slug is stored on Tenant only; the platform's mirror customer keys on tenant id.
- * The rename ends the business's saved sessions, so everyone signs in once with the new ID.
+ * Sessions stay: a token refresh re-reads the ID, and the web picks it up without a new sign-in.
  */
 import {
   BadRequestException,
@@ -15,7 +15,6 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { TenantClass, type Prisma } from "@prisma/client";
 import { AuditService } from "../audit/audit.service";
-import { revokeUserSessions } from "../auth/link-token-revocation";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { isInternalEmail } from "../common/internal-email";
 import { ALL_RESERVED_IDS, WORKSPACE_ID_SHAPE } from "../common/workspace-id";
@@ -123,8 +122,6 @@ export class WorkspaceIdService {
           await tx.tenant.update({ where: { id: freed.id }, data: { slug: freed.slug } });
         }
         await tx.tenant.update({ where: { id: tenantId }, data: { slug } });
-        const users = await tx.user.findMany({ where: { tenantId }, select: { id: true } });
-        for (const { id } of users) await revokeUserSessions(tx, id);
         return { from: tenant.slug, freed };
       });
     } catch (err) {

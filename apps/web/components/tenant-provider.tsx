@@ -1,9 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { getSessionTenantSlug } from "@/lib/auth";
+import { getSessionTenantSlug, refreshTokens } from "@/lib/auth";
+import { SESSION_REFRESHED } from "@/lib/auth-keys";
 import { setTenantCookie } from "@/lib/tenant-cookie";
-import { subscribeImpersonation } from "@/lib/impersonation";
+import { getImpersonation, subscribeImpersonation } from "@/lib/impersonation";
 import { shadeHex, TENANT_SHADE } from "@routeflow/ui/accent";
 
 export interface TenantBranding {
@@ -78,6 +79,8 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
   // against the LATEST resolved slug even though the effect that calls it only
   // ever closes over the mount-time fetchBranding (see the empty-deps effect).
   const slugRef = React.useRef<string | null>(null);
+  // W-2916: one refresh per load for a session ID that no longer exists, never a loop.
+  const refreshedOn404 = React.useRef(false);
 
   // Wrapped in useCallback so the Settings page (or any caller) can invoke
   // `refresh()` after a logo / colour change to re-pull the branding without
@@ -99,6 +102,18 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
         // Bust the browser cache so a freshly uploaded logo shows up immediately.
         { cache: "no-store" },
       );
+      // The session's own ID is gone: the business's ID was changed. A refresh re-reads it and announces itself,
+      // and the recheck below then loads the new ID's branding.
+      if (
+        res.status === 404 &&
+        !refreshedOn404.current &&
+        !getImpersonation() &&
+        tenantSlug === getSessionTenantSlug()
+      ) {
+        refreshedOn404.current = true;
+        await refreshTokens();
+        return;
+      }
       if (!res.ok) return;
       const data: TenantBranding | null = await res.json();
       if (!data) return;
@@ -141,10 +156,12 @@ export function TenantProvider({ children }: { children: React.ReactNode }) {
       if (next && next !== slugRef.current) void fetchBranding();
     };
     window.addEventListener("focus", recheck);
+    window.addEventListener(SESSION_REFRESHED, recheck);
     document.addEventListener("visibilitychange", recheck);
     const unsubImp = subscribeImpersonation(recheck);
     return () => {
       window.removeEventListener("focus", recheck);
+      window.removeEventListener(SESSION_REFRESHED, recheck);
       document.removeEventListener("visibilitychange", recheck);
       unsubImp();
     };

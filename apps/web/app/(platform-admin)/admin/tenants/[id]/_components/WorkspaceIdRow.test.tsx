@@ -90,6 +90,7 @@ it("shows the new ID when the first answer was lost and the second says nothing 
 it.each([
   ["shape", "Use 3 to 30 letters, numbers and hyphens, starting with a letter or number."],
   ["reserved", "acme is reserved. Try another ID."],
+  ["something-new", "This ID can't be used. Try another ID."],
 ])("words an invalid ID by its reason: %s", async (reason, words) => {
   patch.mockRejectedValue(refusal("WORKSPACE_ID_INVALID", reason));
   await open();
