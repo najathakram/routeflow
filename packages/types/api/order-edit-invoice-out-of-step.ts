@@ -37,6 +37,8 @@ export interface InvoiceLeftAsIs {
   invoiceId: string;
   invoiceNumber: string;
   total: number;
+  /** The sheet's own draft instead: saved at this total, not the one the sheet showed. */
+  changed?: true;
 }
 
 /** W-1900: why a cut that would leave an invoice paid past its new total is still refused (the first that applies). */

@@ -23,6 +23,7 @@ import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { attachInvoicesNeedReview } from "./order-invoices-review";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
+import { appendInvoiceSyncRevisionInTx, latestEditRevisionNumber } from "./order-revisions";
 import { OrdersService } from "./orders.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -203,6 +204,7 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
     await raw.orderItem.deleteMany(w);
     await raw.order.deleteMany(w);
     await raw.stockMovement.deleteMany(w);
+    await raw.productUnit.deleteMany(w);
     await raw.product.deleteMany(w);
     await raw.trackedCategory.deleteMany(w);
     await raw.customer.deleteMany(w);
@@ -456,7 +458,9 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
     more: object = {},
   ) {
     const invoiceId = s.invoices[on].id;
-    const dto = { replaceAll: false, items, ...more };
+    // as the order page: each request names the revision of the order the editor opened
+    const expectedRevisionNumber = await latestEditRevisionNumber(raw, s.order.id);
+    const dto = { replaceAll: false, items, expectedRevisionNumber, ...more };
     const dry = await call(s, { ...dto, invoiceUpdate: { invoiceId, choices, dryRun: true } }).then(
       () => ({ dryRun: false, wouldRefuse: "no dry run", invoicePreview: null }) as any,
       (e: any) => {
@@ -474,14 +478,28 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
           expectedUpdatedAt: p.updatedAt,
           expectedNewTotal: p.newInvoiceTotal,
           expectedOrderTotal: p.orderTotalAfter,
-          expectedOtherInvoices: p.otherInvoices,
         },
       }).then(
         (r: any): any => ({
           code: "saved",
           message: null,
           ...(r?.invoicesLeftAsIs
-            ? { left: r.invoicesLeftAsIs.map((l: any) => [l.invoiceNumber, l.total]) }
+            ? {
+                left: r.invoicesLeftAsIs.map((l: any) => [
+                  l.invoiceNumber,
+                  l.total,
+                  ...(l.changed ? ["changed"] : []),
+                ]),
+              }
+            : {}),
+          ...(r?.invoicesRestated
+            ? {
+                moved: r.invoicesRestated.map((m: any) => [
+                  m.invoiceNumber,
+                  m.totalBefore,
+                  m.totalAfter,
+                ]),
+              }
             : {}),
         }),
         (e: any) => ({
@@ -546,7 +564,11 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
           wouldRefuse: null,
           shown: { draft: 80, order: 130, others: [[0, true, 100, 30]] },
           before: { invoices: [100, 80], order: 200, lines: expect.anything() },
-          answer: { code: "saved", message: null },
+          answer: {
+            code: "saved",
+            message: null,
+            moved: [[s.invoices[0].invoiceNumber, 100, 30]],
+          },
           now: {
             invoices: [30, 80],
             order: 130,
@@ -568,7 +590,11 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
       expect({ wouldRefuse: dry.wouldRefuse, shown: shown(s, p), answer, now }).toEqual({
         wouldRefuse: null,
         shown: { draft: 100, order: 130, others: [[0, true, 100, 30]] },
-        answer: { code: "saved", message: null },
+        answer: {
+          code: "saved",
+          message: null,
+          moved: [[s.invoices[0].invoiceNumber, 100, 30]],
+        },
         now: {
           invoices: [30, 100],
           order: 130,
@@ -695,7 +721,11 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
         outOfStep: [true, true],
         wouldRefuse: null,
         shown: { draft: 100, order: 130, others: [[0, true, 100, 30]] },
-        answer: { code: "saved", message: null },
+        answer: {
+          code: "saved",
+          message: null,
+          moved: [[s.invoices[0].invoiceNumber, 100, 30]],
+        },
         now: {
           invoices: [30, 100],
           order: 130,
@@ -707,13 +737,8 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
       });
     }, 120_000);
 
-    it("R-4535: a payment on the other invoice while the sheet is open: nothing is saved, the fresh sheet says it stays", async () => {
-      const s = await split();
-      const items = [priceOf(s, A, 3)];
-      const open = await sheet(s, 1, items, keep(s, B));
-      expect(shown(s, open.p).others).toEqual([[0, true, 100, 30]]);
-      const before = await totals(s);
-      const pay = await raw.invoicePayment.create({
+    const pay = (s: Sale) =>
+      raw.invoicePayment.create({
         data: {
           tenantId,
           invoiceId: s.invoices[0].id,
@@ -722,17 +747,83 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
           status: "PAID",
         } as any,
       });
-      expect((await open.save()).code).toBe(API_ERROR_CODES.UPDATE_FROM_ORDER_STALE);
-      expect(await totals(s)).toEqual(before);
-      const again = await sheet(s, 1, items, keep(s, B));
-      expect(shown(s, again.p).others).toEqual([[0, true, 100, 100, "stays"]]);
-      // the other way round: it was to stay, and the payment is voided
-      await raw.invoicePayment.update({ where: { id: pay.id }, data: { status: "VOID" } });
-      expect((await again.save()).code).toBe(API_ERROR_CODES.UPDATE_FROM_ORDER_STALE);
-      expect(await totals(s)).toEqual(before);
-      expect((await (await sheet(s, 1, items, keep(s, B))).save()).code).toBe("saved");
-      expect((await totals(s)).invoices).toEqual([30, 80]);
+
+    it.each([
+      { pick: "Keep", choice: keep, stays: [100, 80, 130], follows: [30, 80, 130] },
+      { pick: "Use order", choice: use, stays: [100, 100, 200], follows: [30, 100, 130] },
+    ])(
+      "a payment on the other invoice, or its void, while the sheet is open never stops the save; $pick",
+      async ({ choice, stays, follows }) => {
+        const after = async (s: Sale) => {
+          const t = await totals(s);
+          return [...t.invoices, t.order];
+        };
+        const s = await split();
+        const open = await sheet(s, 1, [priceOf(s, A, 3)], choice(s, B));
+        expect(shown(s, open.p).others).toEqual([[0, true, 100, 30]]);
+        await pay(s);
+        expect(await open.save()).toMatchObject({
+          code: "saved",
+          left: [[s.invoices[0].invoiceNumber, 100]],
+        });
+        expect(await after(s)).toEqual(stays);
+
+        const v = await split();
+        const paid = await pay(v);
+        const again = await sheet(v, 1, [priceOf(v, A, 3)], choice(v, B));
+        expect(shown(v, again.p).others).toEqual([[0, true, 100, 100, "stays"]]);
+        await raw.invoicePayment.update({ where: { id: paid.id }, data: { status: "VOID" } });
+        const saved = await again.save();
+        expect(saved).toMatchObject({
+          code: "saved",
+          moved: [[v.invoices[0].invoiceNumber, 100, 30]],
+        });
+        expect(saved.left).toBeUndefined();
+        expect(await after(v)).toEqual(follows);
+      },
+      120_000,
+    );
+
+    it("the order edited while the sheet is open still stops, with a payment on the other invoice too", async () => {
+      const s = await split();
+      const open = await sheet(s, 1, [priceOf(s, A, 3)], use(s, B));
+      await pay(s);
+      await appendInvoiceSyncRevisionInTx(raw as any, tenantId, s.order.id);
+      const before = await state(s);
+      expect((await open.save()).code).toBe(API_ERROR_CODES.ORDER_REVISION_STALE);
+      expect(await state(s)).toEqual(before);
     }, 120_000);
+
+    describe("a line on both invoices, 6 sent and 4 on the draft", () => {
+      const shared = () =>
+        sale({
+          status: "CONFIRMED",
+          lines: [10, 10],
+          invoices: [
+            { status: "SENT", items: [{ line: A, qty: 6 }] },
+            {
+              items: [
+                { line: A, qty: 4 },
+                { line: B, qty: 10 },
+              ],
+            },
+          ],
+        });
+      const ack = { ackSentRevert: true };
+
+      it("the sent one voided meanwhile: the draft bills its 6 too, and the answer names the new total", async () => {
+        const s = await shared();
+        const open = await sheet(s, 1, [priceOf(s, B, 9)], { ...use(s, A), ...use(s, B) }, ack);
+        expect(open.p.newInvoiceTotal).toBe(130);
+        await raw.invoice.update({ where: { id: s.invoices[0].id }, data: { status: "VOID" } });
+        await raw.orderItem.update({ where: { id: s.lines[A].id }, data: { invoicedQty: 4 } });
+        expect(await open.save()).toMatchObject({
+          code: "saved",
+          left: [[s.invoices[1].invoiceNumber, 190, "changed"]],
+        });
+        expect(await totals(s)).toMatchObject({ invoices: [60, 190], order: 190 });
+      }, 120_000);
+    });
 
     /** The way in: a plain save is refused with the sheet of invoice `on`. */
     const refused = async (s: Sale, items: object[]) => {
@@ -1194,6 +1285,108 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
       expect(r.now.invoices).toEqual([30, 110, 80]);
       expect((await state(s)).invoices[1]).toEqual(still);
     }, 120_000);
+
+    describe("R-4534: a category tax on the sent invoice, A adjusted to 9.00, the customer exempt since", () => {
+      const levied = (first: Partial<Inv> = {}, more: Partial<Shape> = {}) =>
+        sale({
+          lines: [10, 10, 10],
+          tax: 8.25,
+          category: true,
+          invoices: [
+            {
+              status: "SENT",
+              items: [
+                { line: A, qty: 10, price: 9 },
+                { line: C, qty: 10 },
+              ],
+              ...first,
+            },
+            { items: [{ line: B, qty: 10 }] },
+          ],
+          ...more,
+        });
+      const exempt = () =>
+        raw.customer.update({ where: { id: customerId }, data: { isTaxExempt: true } });
+
+      it.each([
+        ["exempt since", true, 167.7],
+        ["not exempt", false, 190.54],
+      ])(
+        "C typed 7.77, %s",
+        async (_n, since, want) => {
+          const s = await levied();
+          const before = (await totals(s)).invoices;
+          if (since) await exempt();
+          const r = await both(s, [priceOf(s, C, 7.77)], use(s, B));
+          agree(r, before);
+          expect(r.now.invoices[0]).toBe(want);
+          const { items, ...inv } = (await state(s)).invoices[0];
+          const levy = items.reduce((t, i) => t + Number(i.categoryTaxAmount), 0);
+          expect([levy, Number(inv.taxAmount) > 0]).toEqual([since ? 0 : 9, !since]);
+          await call(s, { replaceAll: false, items: [], orderNotes: "Call first" });
+          expect((await totals(s)).invoices[0]).toBe(want);
+        },
+        120_000,
+      );
+
+      it("only the fee typed, 5.00 to 2.00: the fee and the total move, every row as it was", async () => {
+        const s = await levied({ shippingFee: 5 }, { shippingFee: 5 });
+        await exempt();
+        const still = (await state(s)).invoices[0];
+        const r = await both(s, [], {}, { shippingFee: 2 });
+        expect(r.answer).toBe("saved");
+        const now = (await state(s)).invoices[0];
+        expect([now.total, now.taxAmount, now.shippingFee].map(Number)).toEqual([216.68, 24.68, 2]);
+        expect(r.shown.others).toEqual([[0, true, 219.68, 216.68]]);
+        expect(now.items).toEqual(still.items);
+      }, 120_000);
+    });
+
+    describe("R-4534: the unit of a line on the sent invoice, one box of 12 adjusted to 9.00", () => {
+      const boxed = async (more: object) => {
+        const s = await sale({
+          status: "CONFIRMED",
+          pack: 12,
+          lines: [12, 12],
+          invoices: [
+            { status: "SENT", items: [{ line: A, qty: 12, price: 9 }] },
+            { items: [{ line: B, qty: 12 }] },
+          ],
+        });
+        const { id, productId } = s.lines[A];
+        await raw.product.update({ where: { id: productId }, data: { unitsPerBox: 12 } });
+        await raw.orderItem.update({ where: { id }, data: more });
+        await raw.invoiceItem.updateMany({ where: { orderItemId: id }, data: more });
+        return s;
+      };
+      const ack = { ackSentRevert: true };
+
+      it("a unit renamed from Case to Carton: refused as before, nothing written", async () => {
+        const s = await boxed({ unitLabel: "Case" });
+        const { id, productId } = s.lines[A];
+        await raw.productUnit.create({
+          data: { tenantId, productId, label: "Carton", factorToBase: 12, price: "10.00" },
+        });
+        const before = await state(s);
+        const items = [{ id, qty: 1, unitPrice: 10, unitLabel: "Carton" }];
+        await expect(sheet(s, 1, items, use(s, B), ack)).rejects.toMatchObject({
+          response: { code: API_ERROR_CODES.UNIT_AWARE_LINE },
+        });
+        expect(await state(s)).toEqual(before);
+      }, 120_000);
+
+      it("the save writes a pack where an old line had none: not an edit of the line, 9.00 stays", async () => {
+        const s = await boxed({ unitsPerBox: null });
+        const line = { id: s.lines[A].id, boxes: 1, pieces: 0, unitPrice: 10 };
+        const r = await both(s, [line], use(s, B), ack);
+        agree(r, [9, 10]);
+        expect(r.now.invoices).toEqual([9, 10]);
+        const now = await state(s);
+        const row = now.invoices[0].items[0];
+        expect([row.unitsPerBox, Number(row.subtotal)]).toEqual([null, 9]);
+        expect(now.order.lineItems[A].unitsPerBox).toBe(12);
+      }, 120_000);
+    });
 
     it("an invoice nothing changes on keeps its stored tax to the cent, also when only its fee moves", async () => {
       const s = await split({ tax: 10, shippingFee: 12 }, { shippingFee: 12, taxAmount: 9.97 });

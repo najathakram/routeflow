@@ -5,7 +5,6 @@ import type {
   UpdateFromOrderApply,
   UpdateFromOrderChoice,
   UpdateFromOrderInvoiceBlock,
-  UpdateFromOrderOtherInvoice,
   UpdateFromOrderPreview,
   UpdateFromOrderRefusal,
   UpdateFromOrderResult,
@@ -124,6 +123,7 @@ export class UpdateFromOrderService {
     block: UpdateFromOrderInvoiceBlock,
     actor: string | null,
     edit: Parameters<typeof restateSiblings>[3],
+    versioned = false,
   ) {
     const built = await this.build(tx, block.invoiceId, block.choices ?? {}, actor, () =>
       this.siblings(tx, orderId, block.invoiceId, actor, edit),
@@ -146,14 +146,17 @@ export class UpdateFromOrderService {
     }
     if (blocked) return { preview: p, wouldRefuse: null, blocked, siblings }; // the draft isn't written: no figure to compare
     const b = block as UpdateFromOrderApply;
+    const changed = p.newInvoiceTotal !== roundMoney(num(b.expectedNewTotal));
+    // `versioned`: nobody edited the order, its revision says so. Then another total comes from another invoice (paid,
+    // voided): no reason to stop, the figures are fresh and the save's answer names what differs.
     if (
       built.updatedAt !== new Date(b.expectedUpdatedAt).toISOString() ||
-      p.newInvoiceTotal !== roundMoney(num(b.expectedNewTotal)) ||
-      p.orderTotalAfter !== roundMoney(num(b.expectedOrderTotal)) ||
-      (b.expectedOtherInvoices && figuresOf(p.otherInvoices) !== figuresOf(b.expectedOtherInvoices))
+      (!versioned && (changed || p.orderTotalAfter !== roundMoney(num(b.expectedOrderTotal))))
     )
       throw staleUpdate(p);
-    return { preview: p, wouldRefuse: null, blocked, siblings };
+    const { invoiceId, invoiceNumber } = p;
+    const draft = { invoiceId, invoiceNumber, total: p.newInvoiceTotal!, changed: true as const };
+    return { preview: p, wouldRefuse: null, blocked, siblings, changed: changed ? [draft] : [] };
   }
 
   /** The plan of the edited lines for a refused staff edit (read in the edit's tx, which the refusal rolls back). */
@@ -473,9 +476,6 @@ export class UpdateFromOrderService {
 /** The sheet's list of the sale's other invoices the save changes or leaves behind; no field when there are none. */
 const others = (s: Awaited<ReturnType<typeof restateSiblings>>) =>
   s?.others.length ? { otherInvoices: s.others } : {};
-/** What the sheet said each of them would hold, to compare with what this save makes of it. */
-const figuresOf = (o: UpdateFromOrderOtherInvoice[] = []) =>
-  JSON.stringify(o.map((i) => [i.invoiceId, roundMoney(num(i.newTotal))]).sort());
 
 /** Every refusal names its next step (O-09). Any payment row counts, any method or status but VOID (R5 b). */
 async function refusalOf(

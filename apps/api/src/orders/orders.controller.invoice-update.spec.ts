@@ -133,9 +133,6 @@ describe("PATCH /orders/:id/items with invoiceUpdate (B1659 C1b, OP-14 wire)", (
       expectedUpdatedAt: "2026-12-04T05:00:00.000Z",
       expectedNewTotal: 150,
       expectedOrderTotal: 150,
-      expectedOtherInvoices: [
-        { invoiceId: "inv-2", invoiceNumber: "INV-2", totalNow: 100, newTotal: 30 },
-      ],
     };
     expect((await patch({ items, invoiceUpdate: block })).status).toBe(200);
     expect(updateOrderItems.mock.calls[0][1].invoiceUpdate).toMatchObject(block);

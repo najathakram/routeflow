@@ -230,7 +230,6 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
       expectedUpdatedAt: p.updatedAt,
       expectedNewTotal: p.newInvoiceTotal!,
       expectedOrderTotal: p.orderTotalAfter!,
-      expectedOtherInvoices: p.otherInvoices,
     };
     setLocalError(null);
     if (onCommit) return onCommit(body);

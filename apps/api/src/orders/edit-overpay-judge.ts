@@ -1,6 +1,10 @@
 import { ConflictException, ForbiddenException, HttpException } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
-import type { UpdateFromOrderDryRunResult, UpdateFromOrderInvoiceBlock } from "@routeflow/types";
+import type {
+  InvoiceLeftAsIs,
+  UpdateFromOrderDryRunResult,
+  UpdateFromOrderInvoiceBlock,
+} from "@routeflow/types";
 import {
   BLOCKING_PAYMENT,
   CASH_METHOD_FILTER,
@@ -281,6 +285,7 @@ export async function judgeEditTail(
     iu.block,
     iu.actor,
     judgeSibling(deps, tx, orderId, edit),
+    iu.versioned,
   );
   // The reach rule reads the lines as they are now, after the invoice was brought in step with them.
   const heldItems = await tx.orderItem.findMany({
@@ -300,7 +305,7 @@ export async function judgeEditTail(
   if (!dry) {
     await judgeTail(deps, tx, orderId, rest);
     if (done.blocked) throw notAllowed(done.blocked);
-    edit.markRestated?.(done.siblings ?? undefined); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
+    edit.markRestated?.(done.siblings ?? undefined, done.changed); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
     return true;
   }
   // Amendment 4: the full path, then always roll back; the 200 body names the code a real save would get.
@@ -359,11 +364,12 @@ export interface EditInvoiceUpdate {
   svc: UpdateFromOrderService;
   actor: string | null;
   block?: UpdateFromOrderInvoiceBlock;
+  versioned?: boolean; // W-2783: the save names the order's revision, which `assertRevisionCurrent` compares
 }
 
 /** The staff-only gate and the wiring in one call; `svc` is missing only in a hand-built service (fail closed). */
 export function invoiceUpdateOf(
-  dto: { invoiceUpdate?: unknown },
+  dto: { invoiceUpdate?: unknown; expectedRevisionNumber?: number },
   svc: UpdateFromOrderService | undefined,
   user?: { sub?: string; role?: string },
 ): EditInvoiceUpdate | undefined {
@@ -371,7 +377,12 @@ export function invoiceUpdateOf(
   if (user?.role !== UserRole.OPERATOR && user?.role !== UserRole.TENANT_ADMIN)
     throw new ForbiddenException("Only staff can update an invoice with an order edit.");
   if (!svc) throw new Error("invoiceUpdate needs the UpdateFromOrderService (Nest DI provides it)");
-  return { svc, actor: user.sub ?? null, block: dto.invoiceUpdate as UpdateFromOrderInvoiceBlock };
+  return {
+    svc,
+    actor: user.sub ?? null,
+    block: dto.invoiceUpdate as UpdateFromOrderInvoiceBlock,
+    versioned: dto.expectedRevisionNumber != null,
+  };
 }
 
 /** Amendment 3: a staff edit the reach rule refuses carries the plan of the edited lines (built here, rolled back). */
@@ -418,7 +429,7 @@ export type EditTailInput = {
   /** B1659 C1b: the builder for the combined write, the refusal plan and the dry run. */
   invoiceUpdate?: EditInvoiceUpdate;
   /** B1659 C1b: set once the invoice was restated in this tx, so the post-commit resync and price follow are skipped. */
-  markRestated?: (siblings?: RestatedSiblings) => void;
+  markRestated?: (siblings?: RestatedSiblings, changed?: InvoiceLeftAsIs[]) => void;
   judged?: OverpayJudgeScope["judged"]; // W-2783
   leftBehind?: boolean; // W-2783: an invoice of the sale stays as it is, and the save's answer names it
   /** B1593 (R4): an invoice-led sale correction (PATCH /invoices/:id), restated in this tx delivered or not. */

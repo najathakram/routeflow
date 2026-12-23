@@ -832,8 +832,7 @@ describe("Update from order sheet in an order edit (B1659 C2b, amendments 3 and 
           });
         }),
     );
-    const onCommit = jest.fn();
-    openEdit({ onCommit });
+    openEdit();
     keepAll();
     act(() => {
       jest.advanceTimersByTime(400);
@@ -846,11 +845,6 @@ describe("Update from order sheet in an order edit (B1659 C2b, amendments 3 and 
       "$50.00 → $20.00",
     ]);
     expect(commit()).toBeEnabled();
-    fireEvent.click(commit());
-    // the save confirms what the sheet said about them too
-    expect(
-      onCommit.mock.calls[0][0].expectedOtherInvoices.map((o: { newTotal: number }) => o.newTotal),
-    ).toEqual([100, 20]);
   });
 
   it("a stale confirm whose fresh preview has no totals is priced again by a dry run", async () => {

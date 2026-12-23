@@ -11,6 +11,7 @@ import { invoiceUpdateFromOrderHref } from "./invoice-update-link";
  * holds the earlier one, with Review and resend to the invoice's saved=issued prompt (nothing is sent from the edit).
  * W-2591: and where the invoice's money went, when the edit moved any (`creditMovedWords`).
  * W-2783: and each other invoice of the sale "Update from order" left as it was (`invoicesLeftAsIs`), with its total.
+ * Its own draft is named there too when it was saved at another total than the sheet showed (`changed`).
  * Without any of them it is today's success toast.
  */
 export const INVOICE_NOT_UPDATED_TITLE = "Saved. The invoice was not updated. Open the invoice.";
@@ -18,6 +19,8 @@ export const INVOICE_NOT_UPDATED_TITLE = "Saved. The invoice was not updated. Op
 export const INVOICE_RESTATED_TITLE = "Saved. The customer still has the earlier invoice.";
 
 export const INVOICE_LEFT_TITLE = "Saved. Not every invoice could change.";
+
+export const INVOICE_CHANGED_TITLE = "Saved. The invoice total changed.";
 
 export function orderEditSavedToast(
   title: string,
@@ -28,7 +31,9 @@ export function orderEditSavedToast(
   const out = saved?.invoiceOutOfStep;
   const moved = creditMovedWords(saved?.invoicesRestated ?? []);
   const left = saved?.invoicesLeftAsIs ?? [];
-  const leftWords = left.map((i) => `${i.invoiceNumber} stays at ${formatMoney(i.total)}.`);
+  const leftWords = left.map(
+    (i) => `${i.invoiceNumber} ${i.changed ? "is now" : "stays"} at ${formatMoney(i.total)}.`,
+  );
   const restated = saved?.invoicesRestated?.filter((r) => r.totalBefore !== r.totalAfter); // the total changed
   if (!out && restated && restated.length > 0) {
     const first = restated[0];
@@ -51,7 +56,7 @@ export function orderEditSavedToast(
   }
   if (!out && left.length > 0)
     return {
-      title: INVOICE_LEFT_TITLE,
+      title: left.every((i) => i.changed) ? INVOICE_CHANGED_TITLE : INVOICE_LEFT_TITLE,
       description: [...leftWords, ...(moved ? [moved] : [])].join(" "),
       variant: "warning" as const,
       duration: 15000,

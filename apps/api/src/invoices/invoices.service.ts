@@ -1877,7 +1877,7 @@ export class InvoicesService {
       held?: HeldCounts;
       prior?: HeldCounts; // W-2783: what the sale's earlier invoices bill of each line, so parts add up to the line
       stored?: ReadonlyMap<string, any[]>; // W-2783: a line's rows written back as they are
-      tax?: "OWN_LINES" | "STORED"; // W-2783: instead of a share of the order's tax
+      tax?: "OWN_LINES" | "STORED"; // W-2783: not a share of the order's tax; STORED: only the fee moves, so no row is written
     },
   ): Promise<any[]> {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
@@ -2010,8 +2010,11 @@ export class InvoicesService {
       }
       await opts?.sale?.assertEditable(db, pd.draft, pd.total); // B1593 (R3): the sale profile, in-tx, before any row
       // B297 PR4: a line whose rebuilt data equals the stored row is KEPT as the same row (kept-invoice-lines.ts).
-      const createLines = await rebuildKeptItems(db, pd.draft.id, pd.nsf.keepIds, pd.itemsData);
-      await restampKeptTail(db, pd.nsf.keptRows, pd.itemsData.length); // W-1187: the kept NSF fee follows
+      let createLines: any[] = [];
+      if (opts?.tax !== "STORED") {
+        createLines = await rebuildKeptItems(db, pd.draft.id, pd.nsf.keepIds, pd.itemsData);
+        await restampKeptTail(db, pd.nsf.keptRows, pd.itemsData.length); // W-1187: the kept NSF fee follows
+      }
       const inv = await db.invoice.update({
         where: { id: pd.draft.id },
         data: {

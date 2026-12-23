@@ -161,8 +161,6 @@ export interface UpdateFromOrderApply {
   expectedUpdatedAt: string;
   expectedNewTotal: number;
   expectedOrderTotal: number;
-  /** Saved with an order edit only: the preview's `otherInvoices`. Absent (none listed, or an older page) = not compared. */
-  expectedOtherInvoices?: UpdateFromOrderOtherInvoice[];
 }
 
 /**
@@ -193,9 +191,9 @@ export interface UpdateFromOrderDryRunBlock {
 /**
  * The confirm: `PATCH /orders/:id/items` re-sends the refused edit's own body (items, `expectedRevisionNumber`) plus
  * this block as `invoiceUpdate`, with the dry run's values. Under the billing lock the server rebuilds the plan and
- * checks the revision, `expectedUpdatedAt` and both totals (roundMoney equality); any mismatch is a 409
- * UPDATE_FROM_ORDER_STALE carrying a fresh `invoicePreview`, with nothing written. The edit and the update land
- * together or not at all.
+ * checks the revision (409 ORDER_REVISION_STALE) and `expectedUpdatedAt`; without a revision both totals too (roundMoney
+ * equality). Any other mismatch is a 409 UPDATE_FROM_ORDER_STALE carrying a fresh `invoicePreview`. Nothing is written
+ * then: the edit and the update land together or not at all.
  */
 export interface UpdateFromOrderConfirmBlock extends UpdateFromOrderApply {
   /** The refusal preview's `invoiceId`: a DRAFT of this order. */

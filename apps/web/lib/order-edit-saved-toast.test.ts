@@ -186,6 +186,27 @@ describe("orderEditSavedToast (W-1763 restated invoices)", () => {
     expect(b.description).toContain("INV-8 stays at $50.00.");
   });
 
+  it("W-2783: the sheet's own draft, saved at another total than shown, is named with its new one", () => {
+    const draft = {
+      invoiceId: "inv-2",
+      invoiceNumber: "INV-2",
+      total: 190,
+      changed: true as const,
+    };
+    const alone = orderEditSavedToast("Order updated", { invoicesLeftAsIs: [draft] }, { push });
+    expect(alone).toMatchObject({
+      title: "Saved. The invoice total changed.",
+      description: "INV-2 is now at $190.00.",
+      variant: "warning",
+    });
+    const stays = { invoiceId: "inv-7", invoiceNumber: "INV-7", total: 100 };
+    const both = { invoicesLeftAsIs: [stays, draft] };
+    expect(orderEditSavedToast("Order updated", both, { push })).toMatchObject({
+      title: "Saved. Not every invoice could change.",
+      description: "INV-7 stays at $100.00. INV-2 is now at $190.00.",
+    });
+  });
+
   it("an empty or null list is today's success toast", () => {
     for (const invoicesRestated of [[], null]) {
       expect(orderEditSavedToast("Order updated", { invoicesRestated }, { push })).toEqual({
