@@ -13,6 +13,7 @@
 import * as crypto from "crypto";
 import type { Prisma } from "@prisma/client";
 import type { PrismaService } from "../prisma/prisma.service";
+import { revokeUserLinkTokens } from "./link-token-revocation";
 
 /** Earliest creation date for which the sign-in timestamp (`User.lastLoginAt`) is reliable. */
 export const SIGN_IN_TIMESTAMP_RELIABLE_FROM = new Date("2026-09-29T00:00:00.000Z");
@@ -122,6 +123,22 @@ export async function mayUseVerificationLink(
  * holds (a tenant transaction, a plain one, or the service).
  */
 type RawDb = Pick<Prisma.TransactionClient, "$executeRaw"> | Pick<PrismaService, "$executeRaw">;
+
+/**
+ * W-2918: the back office lets a waiting sign-up in without its link. The caller holds the User row lock and passes the
+ * row read under it. True: the account is ACTIVE and its links are burned. False: it is not waiting, nothing written.
+ * The rule is `mayUseVerificationLink`, never the status alone, so an admin somebody turned off stays off (B448).
+ * `emailVerifiedAt` is left alone: nobody proved the mailbox.
+ */
+export async function admitWaitingSignup(
+  tx: VerificationDb & Pick<Prisma.TransactionClient, "$executeRaw" | "user">,
+  user: VerificationCandidate,
+): Promise<boolean> {
+  if (!(await mayUseVerificationLink(tx, user))) return false;
+  await tx.user.update({ where: { id: user.id }, data: { status: "ACTIVE" } });
+  await revokeUserLinkTokens(tx, user.id);
+  return true;
+}
 
 /**
  * Write a fresh sign-up link row for the user, burning any live one first (a resend makes earlier links dead).

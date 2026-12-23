@@ -26,7 +26,10 @@ import {
 import { PrismaService } from "../prisma/prisma.service";
 import { EncryptionService } from "../common/encryption.service";
 import { StorageService } from "../storage/storage.service";
-import { EmailService } from "../email/email.service";
+import { EmailService, type EmailSendResult } from "../email/email.service";
+import { MAIL_WALL_HOLD_CODE } from "../email/recipient-wall";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { maskEmail } from "../messaging/messaging-deliveries.service";
 import { verifyEmailMessage } from "../email/routeflow-mail";
 import { RegisterTenantDto } from "./dto/register-tenant.dto";
 import { IRS_SYSTEM_CATEGORIES } from "../bookkeeping/irs-categories.constant";
@@ -331,6 +334,54 @@ export class TenantsService {
     // The same eligibility test the link itself is checked against; a refused class gets the
     // same silent answer as an unknown address.
     if (!(await mayUseVerificationLink(this.prisma, user))) return false;
+    return (await this.mailNewSignupLink({ ...user, tenant: user.tenant }))?.delivered === true;
+  }
+
+  /**
+   * W-2918: the back office sends the sign-up link again for ONE business, by its id and the admin's id, and hears what
+   * really happened. An admin somebody turned off is refused.
+   */
+  async resendSignupEmail(
+    tenantId: string,
+    userId: string,
+  ): Promise<
+    | { sent: true; emailTo: string }
+    | { sent: false; reason: "not-delivered" | "test-business" | "confirmed" }
+  > {
+    const user = await this.prisma.user.findFirst({
+      where: { id: userId, tenantId, role: "TENANT_ADMIN", deletedAt: null },
+      include: { tenant: { select: { id: true, name: true, slug: true } } },
+    });
+    if (!user?.tenant) {
+      throw new NotFoundException({
+        code: API_ERROR_CODES.TENANT_ADMIN_NOT_FOUND,
+        message: "That admin was not found for this business.",
+      });
+    }
+    const mail = await this.mailNewSignupLink({ ...user, tenant: user.tenant });
+    if (mail?.delivered) return { sent: true, emailTo: maskEmail(user.email) };
+    if (mail) {
+      const held = mail.holdCode === MAIL_WALL_HOLD_CODE;
+      return { sent: false, reason: held ? "test-business" : "not-delivered" };
+    }
+    const now = await this.prisma.user.findUnique({ where: { id: user.id } });
+    if (now?.status === "ACTIVE") return { sent: false, reason: "confirmed" };
+    throw new ConflictException({
+      code: API_ERROR_CODES.ADMIN_NOT_ACTIVE,
+      message: "This admin account is turned off.",
+    });
+  }
+
+  /**
+   * One new sign-up link for one waiting account, mailed to the address on the account. Null: the account is not
+   * waiting any more (nothing issued, nothing sent). A failed send is logged and answered as not delivered.
+   */
+  private async mailNewSignupLink(user: {
+    id: string;
+    username: string;
+    email: string;
+    tenant: { id: string; name: string; slug: string };
+  }): Promise<Pick<EmailSendResult, "delivered" | "holdCode"> | null> {
     // B448: a resend rotates the link: the earlier live row is burned and a new one written with its id in the JWT.
     // The account row is locked and the test re-run inside the transaction: a deactivation writes the same row and
     // burns the links in its own transaction, so the two serialize and a resend can never mint a row after the burn.
@@ -340,7 +391,7 @@ export class TenantsService {
       if (!locked || locked.deletedAt || !(await mayUseVerificationLink(tx, locked))) return null;
       return issueSignupLink(tx, user.id);
     });
-    if (!linkId) return false;
+    if (!linkId) return null;
 
     try {
       const webUrl = this.config.get<string>("WEB_URL") ?? "http://localhost:3001";
@@ -378,13 +429,13 @@ export class TenantsService {
             `error=${sendResult.error ?? sendResult.smtpFallbackReason ?? "unknown"}.`,
         );
       }
-      return sendResult.delivered;
+      return sendResult;
     } catch (err: any) {
       this.logger.error(
         `Failed to resend verification email for tenant "${user.tenant.slug}" ` +
           `(user ${user.id}): ${err?.message ?? err}`,
       );
-      return false;
+      return { delivered: false };
     }
   }
 

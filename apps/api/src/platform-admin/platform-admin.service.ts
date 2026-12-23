@@ -160,7 +160,7 @@ import { API_BILLING_PORTAL_RETURN_PATH } from "../billing/billing-return-paths"
 import { issueSetPasswordLink, sendSetPasswordLink } from "../users/set-password-token";
 import { maskEmail } from "../messaging/messaging-deliveries.service";
 import { isInternalEmail } from "../common/internal-email";
-import { mayUseVerificationLink } from "../auth/verification-link-eligibility";
+import { admitWaitingSignup, mayUseVerificationLink } from "../auth/verification-link-eligibility";
 import { assertSafeTextCell } from "../common/safe-text-cell";
 import { normalizeMailWallEntry, readMailWall, writeMailWall } from "../email/recipient-wall";
 import { assertValidTenantTimeZone } from "../system-config/tenant-timezone.writer";
@@ -3043,7 +3043,17 @@ export class PlatformAdminService {
     });
   }
 
-  async resetTenantAdminPassword(tenantId: string, adminId: string | null = null, userId?: string) {
+  /**
+   * `letIn` (W-2918): the admin is a sign-up still waiting on its email. The same transaction makes the account ACTIVE
+   * and burns its sign-up links, and no mail goes out (the address may be mistyped). It never resets an account that
+   * can sign in already, and a suspended or cancelled business keeps the answer it gives without `letIn`.
+   */
+  async resetTenantAdminPassword(
+    tenantId: string,
+    adminId: string | null = null,
+    userId?: string,
+    letIn = false,
+  ) {
     const tenant = await this._findOrThrow(tenantId);
     const adminUser = await this.prisma.user.findFirst(this.tenantAdminArgs(tenantId, userId));
     if (!adminUser) {
@@ -3054,7 +3064,10 @@ export class PlatformAdminService {
           : "This business has no admin.",
       });
     }
-    if (adminUser.status !== "ACTIVE") await this.refuseNonActiveAdmin(this.prisma, adminUser);
+    const mayLetIn = letIn && tenant.status !== "SUSPENDED" && tenant.status !== "CANCELLED";
+    if (adminUser.status !== "ACTIVE" && !mayLetIn) {
+      await this.refuseNonActiveAdmin(this.prisma, adminUser);
+    }
 
     const tempPassword = `${crypto.randomBytes(3).toString("hex").toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     // Hashed before the transaction opens: the row lock below is held for the writes only.
@@ -3067,7 +3080,20 @@ export class PlatformAdminService {
     const { link, refreshTokensRevoked, account } = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${adminUser.id} FOR UPDATE`;
       const locked = await tx.user.findUnique({ where: { id: adminUser.id } });
-      if (!locked || locked.deletedAt || locked.status !== "ACTIVE") {
+      if (letIn && locked?.status === "ACTIVE" && !locked.deletedAt) {
+        throw new ConflictException({
+          code: API_ERROR_CODES.ADMIN_ALREADY_CONFIRMED,
+          // A temporary password is still waiting to be used: somebody else let them in, they did not confirm.
+          message: locked.forcePasswordChange
+            ? "They've already been let in. If nobody has the temporary password, reset it."
+            : "They've just confirmed. They can sign in with their own password.",
+        });
+      }
+      if (
+        !locked ||
+        locked.deletedAt ||
+        (locked.status !== "ACTIVE" && !(mayLetIn && (await admitWaitingSignup(tx, locked))))
+      ) {
         await this.refuseNonActiveAdmin(tx, locked ?? adminUser);
       }
       // The row as it stands under the lock decides everything below (a login-email change may have committed
@@ -3096,7 +3122,8 @@ export class PlatformAdminService {
       await revokeUserEmailChanges(tx, adminUser.id);
       const hasEmail = !!now.email && !isInternalEmail(now.email);
       return {
-        link: hasEmail ? await issueSetPasswordLink(tx, adminUser.id, webBase) : undefined,
+        link:
+          hasEmail && !letIn ? await issueSetPasswordLink(tx, adminUser.id, webBase) : undefined,
         refreshTokensRevoked: revoked,
         account: {
           email: now.email ?? null,
@@ -3108,31 +3135,35 @@ export class PlatformAdminService {
     });
 
     // After the commit: the mail never holds the transaction open, and a failed send never undoes the reset.
-    const sent = await sendSetPasswordLink(
-      { prisma: this.prisma, email: this.emailService, webUrl: webBase, logger: this.logger },
-      {
-        id: adminUser.id,
-        email: account.email,
-        username: account.username,
-        tenantId: account.tenantId,
-        status: "ACTIVE",
-      },
-      { kind: "reset", businessName: tenant.name ?? tenant.slug, link },
-    );
+    const sent = letIn
+      ? { emailSent: false, skippedReason: null }
+      : await sendSetPasswordLink(
+          { prisma: this.prisma, email: this.emailService, webUrl: webBase, logger: this.logger },
+          {
+            id: adminUser.id,
+            email: account.email,
+            username: account.username,
+            tenantId: account.tenantId,
+            status: "ACTIVE",
+          },
+          { kind: "reset", businessName: tenant.name ?? tenant.slug, link },
+        );
     // Never the password, the link or the address.
     await this.recordAdminAction(tenantId, adminId, AdminAuditAction.TENANT_ADMIN_PASSWORD_RESET, {
       username: account.username,
       userId: adminUser.id,
       emailSent: sent.emailSent,
       refreshTokensRevoked,
+      ...(letIn ? { letIn } : {}),
     });
     return {
       userId: adminUser.id,
       username: account.username,
       tempPassword,
       emailSent: sent.emailSent,
-      emailTo: account.hasEmail ? maskEmail(account.email!) : null,
+      emailTo: account.hasEmail && !letIn ? maskEmail(account.email!) : null,
       emailSkippedReason: sent.skippedReason,
+      ...(letIn ? { slug: tenant.slug } : {}),
     };
   }
 
@@ -3259,7 +3290,7 @@ export class PlatformAdminService {
   private async _findOrThrow(id: string) {
     const tenant = await this.prisma.tenant.findUnique({
       where: { id },
-      select: { id: true, slug: true, name: true },
+      select: { id: true, slug: true, name: true, status: true },
     });
     if (!tenant) throw new NotFoundException(`Tenant ${id} not found`);
     return tenant;
