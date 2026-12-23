@@ -22,7 +22,8 @@ import * as React from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
 import { Button, Modal, Select, useToast } from "@routeflow/ui/web";
-import { useOrders } from "@/lib/api/orders";
+import { useOrder, useOrders } from "@/lib/api/orders";
+import { alreadyBackText } from "@/lib/undelivered-copy";
 import {
   refundReturn,
   storeCreditInstead,
@@ -164,6 +165,8 @@ export function RecordInlineReturnDialog({
   const preferOrderId = sourceOrderId ? undefined : orderId;
   const role = useOptionalAuth()?.user?.role;
   const { toast } = useToast();
+  const { data: entryOrder } = useOrder(orderId ?? ""); // the order page's own cached read
+  const alreadyBack = alreadyBackText(entryOrder?.lineItems);
   const { data: customerOrders } = useOrders(
     { customerId, limit: 25 },
     { enabled: open && !orderId },
@@ -510,6 +513,11 @@ export function RecordInlineReturnDialog({
             ]}
           />
         </div>
+      )}
+      {phase === "capture" && alreadyBack && (
+        <p className="mb-4 text-sm text-navy" data-testid="already-back-note">
+          {alreadyBack} Record only what the customer gave back.
+        </p>
       )}
       <InlineReturnSection
         hidden={phase !== "capture"}

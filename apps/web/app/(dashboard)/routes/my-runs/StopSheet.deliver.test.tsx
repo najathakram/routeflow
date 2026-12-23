@@ -654,3 +654,66 @@ describe("StopSheet: Delivered and Refused (SA-1098 PR-2)", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 });
+
+describe("StopSheet: undelivered goods go back in stock (W-2853)", () => {
+  const typeNapkins = async (n: string) => {
+    const user = userEvent.setup();
+    const qty = screen.getByRole("spinbutton", { name: "Delivered Napkins" });
+    await user.clear(qty);
+    await user.type(qty, n);
+    return user;
+  };
+  const withOrders = (over: object, li: Partial<RunStopLine> = {}) =>
+    STOP({
+      orders: STOP().orders!.map((o) => ({
+        ...o,
+        ...over,
+        lineItems: o.lineItems!.map((l) => ({ ...l, ...li })),
+      })),
+    });
+  beforeEach(() => {
+    jest.clearAllMocks();
+    patch.mockResolvedValue({ data: {} });
+    jest.spyOn(window, "confirm").mockReturnValue(false);
+  });
+
+  it("says it under a short line, and only there", async () => {
+    renderWithProviders(<StopSheet stop={STOP()} runId="run-1" onClose={jest.fn()} />);
+    expect(screen.queryByText(/not delivered/)).toBeNull();
+    await typeNapkins("6");
+    expect(screen.getAllByText(/not delivered/).map((el) => el.textContent)).toEqual([
+      "4 not delivered. They go back in stock when you tap Delivered.",
+    ]);
+  });
+
+  it("an order already billed: only the count, and a refusal makes no stock promise", async () => {
+    const stop = withOrders({ _count: { invoices: 1 } });
+    renderWithProviders(<StopSheet stop={stop} runId="run-1" onClose={jest.fn()} />);
+    const user = await typeNapkins("6");
+    expect(screen.getByText("4 not delivered.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refused" }));
+    expect(screen.queryByText(/goes back in stock/)).toBeNull();
+  });
+
+  it("a refusal says where the goods go", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<StopSheet stop={STOP()} runId="run-1" onClose={jest.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Refused" }));
+    expect(
+      screen.getByText("Nothing is delivered. Everything on this stop goes back in stock."),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    [4, "Undo this stop? It goes back on the route, and its goods come out of stock again."],
+    [null, "Undo this stop? It goes back on the route."],
+  ])("Undo with %s back in stock asks: %s", async (releasedQty, question) => {
+    const user = userEvent.setup();
+    const stop = { ...withOrders({ status: "DELIVERED" }, { releasedQty }), status: "COMPLETED" };
+    renderWithProviders(
+      <StopSheet stop={stop as RouteRunStop} runId="run-1" onClose={jest.fn()} />,
+    );
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(window.confirm).toHaveBeenCalledWith(question);
+  });
+});

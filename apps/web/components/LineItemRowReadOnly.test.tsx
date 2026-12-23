@@ -226,6 +226,22 @@ describe("LineItemRowReadOnly — SKU, thumbnail, status, delivery, note", () =>
     expect(screen.getByText("Partial")).toBeInTheDocument();
   });
 
+  it("W-2853: says what went back in stock, and what is billed and still needs a return", () => {
+    const back = renderRow({
+      deliveredQty: 6,
+      qty: 10,
+      showDeliveryProgress: true,
+      releasedQty: "4.000",
+    });
+    expect(back.container.textContent).toContain("6 of 10 delivered4 back in stock.");
+    back.unmount();
+    renderRow({ deliveredQty: 6, qty: 10, showDeliveryProgress: true, undeliveredBilledQty: 4 });
+    expect(
+      screen.getByText("4 not delivered, already billed. Record a return to credit them."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/back in stock/)).toBeNull();
+  });
+
   it("'N of M delivered' only when the caller opts in AND the line is short-picked", () => {
     const r = renderRow({ deliveredQty: 6, qty: 8, showDeliveryProgress: true });
     expect(screen.getByText("6 of 8 delivered")).toBeInTheDocument();

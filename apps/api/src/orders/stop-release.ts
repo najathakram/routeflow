@@ -16,7 +16,11 @@
 import { OrderStatus } from "@prisma/client";
 import { evidenceOrigin, isEvidenceRow } from "../invoices/delivered-basis-by-line";
 import { ISSUED_DEPOSIT_MIRROR_STATUSES } from "../invoices/invoice-status-sets";
-import { saleMovementRow } from "../inventory/sale-movement";
+import {
+  SALE_NOT_DELIVERED_NOTE,
+  SALE_OUT_AGAIN_NOTE,
+  saleMovementRow,
+} from "../inventory/sale-movement";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
 import { invoicedQtyFromInvoices } from "../returns/never-billed-gap";
 import {
@@ -29,9 +33,6 @@ import { orderStockReference, STOCK_SETTLE_SELECT, toPieces } from "./order-stoc
 
 const EPS = 1e-6;
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
-/** What the SALE row says happened (`OrderStockEvent.notes`). */
-const BACK = "NOT_DELIVERED";
-const OUT_AGAIN = "OUT_AGAIN";
 const CLOSED: string[] = [OrderStatus.DELIVERED, OrderStatus.REFUSED];
 
 export interface StopReleaseOptions {
@@ -87,7 +88,7 @@ export async function settleRelease(
           productId,
           quantity,
           reference: orderStockReference(orderId),
-          notes: quantity > 0 ? BACK : OUT_AGAIN,
+          notes: quantity > 0 ? SALE_NOT_DELIVERED_NOTE : SALE_OUT_AGAIN_NOTE,
           performedById: opts.performedById ?? null,
         });
         if (row) rows.push(row);

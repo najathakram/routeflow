@@ -3,6 +3,10 @@ import { costDecimal } from "./costing";
 import { pairedReceiptIds } from "./bill-revert";
 import type { StockMovementRow } from "./stock-movements";
 
+/** `notes` of the SALE rows a stop's close and its Undo write (W-2853, orders/stop-release.ts). */
+export const SALE_NOT_DELIVERED_NOTE = "NOT_DELIVERED";
+export const SALE_OUT_AGAIN_NOTE = "OUT_AGAIN";
+
 /**
  * B562 PR-2 (SA-136 §2): the ONE SALE-side StockMovement row builder. Extracted from
  * `InventoryService.recordSale` so the order stock paths (orders/order-stock.ts) and the inventory

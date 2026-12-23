@@ -262,6 +262,10 @@ export interface OrderItem extends Partial<OverrideStampView>, Partial<LineEditM
   components?: LineComponentView[];
   /** Cumulative qty actually delivered — advanced by the route completeStop flow. */
   deliveredQty?: number;
+  /** W-2853: undelivered goods that went back in stock when the stop closed, in the line's own unit; null = none. */
+  releasedQty?: number | string | null;
+  /** W-2853: undelivered goods an issued invoice already charges (they did not go back by themselves). Staff reads only. */
+  undeliveredBilledQty?: number;
 }
 
 interface PaginatedResponse<T> {

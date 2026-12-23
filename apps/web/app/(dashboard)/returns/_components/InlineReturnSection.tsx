@@ -823,6 +823,9 @@ function ReturnLine({
     facts && facts.extraDeliveryPieces > 0
       ? `${facts.extraDeliveryPieces} extra from the delivery · no credit`
       : null,
+    facts && facts.alreadyBackPieces > 0
+      ? `${facts.alreadyBackPieces} already back in stock · no credit`
+      : null,
     hasAlreadyReturned ? ALREADY_RETURNED_LABEL : null,
     hasExcess
       ? `${facts!.notOnInvoicePieces} not on any invoice · ${

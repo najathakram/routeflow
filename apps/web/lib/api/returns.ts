@@ -165,9 +165,15 @@ export interface CreateReturnDto {
   items: (CreateReturnItemDto | CreateReturnLineItemDto)[];
 }
 
+/** W-2853: `id` is null when every piece sent was back in stock already, so no return was needed. */
+export type CreatedReturn = Omit<Return, "id"> & {
+  id: string | null;
+  alreadyBackInStock?: Array<{ productId: string; qty: number }>;
+};
+
 export function useCreateReturn() {
   const qc = useQueryClient();
-  return useMutation<Return, Error, CreateReturnDto>({
+  return useMutation<CreatedReturn, Error, CreateReturnDto>({
     mutationFn: (dto) => apiClient.post("/returns", dto).then((r) => r.data),
     meta: { localErrorToast: isCreateReturnRefusal }, // the form toasts these itself, and only it has the sentence
     onSuccess: () => qc.invalidateQueries({ queryKey: ["returns"] }),

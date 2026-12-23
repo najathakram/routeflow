@@ -29,6 +29,12 @@ import {
   stopUndoErrorCopy,
   type StopErrorCopy,
 } from "@/lib/driver-stop-copy";
+import {
+  notDeliveredText,
+  REFUSED_STOP_NOTE,
+  UNDO_STOP_QUESTION,
+  UNDO_STOP_STOCK_QUESTION,
+} from "@/lib/undelivered-copy";
 import { releaseStopKey } from "@/lib/stop-completion-key";
 
 /** Apple Maps on iOS/iPadOS, Google Maps everywhere else — mirrors the native
@@ -53,6 +59,10 @@ export function stopMapsUrl(stop: {
   return isApplePhoneOrTablet()
     ? `http://maps.apple.com/?q=${encodeURIComponent(query)}`
     : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}`;
+}
+
+function NotDelivered({ text }: { text: string | null }) {
+  return text ? <p className="text-xs text-navy/70">{text}</p> : null;
 }
 
 /** The chip beside an order. The stop's own status wins once the stop is done: a held run shows the snapshot from before the
@@ -351,7 +361,10 @@ export function StopSheet({
 
   const handleUndo = () => {
     if (!stop || !runId) return;
-    if (!window.confirm("Undo this stop? It goes back on the route.")) return;
+    const goodsBack = orders.some((o) =>
+      (o.lineItems ?? []).some((li) => Number(li.releasedQty ?? 0) > 0),
+    );
+    if (!window.confirm(goodsBack ? UNDO_STOP_STOCK_QUESTION : UNDO_STOP_QUESTION)) return;
     setError(null);
     reopen.mutate({ runId, stopId: stop.id }, { onSuccess: onClose, onError: failUndo });
   };
@@ -490,6 +503,14 @@ export function StopSheet({
                         <p className="text-xs text-navy/60">
                           Left to deliver: {leftToDeliverText(li, units[li.orderItemId])}
                         </p>
+                        <NotDelivered
+                          text={notDeliveredText(
+                            li,
+                            shown[li.orderItemId],
+                            (order._count?.invoices ?? 0) > 0,
+                            units[li.orderItemId],
+                          )}
+                        />
                       </div>
                       <LineQty
                         line={li}
@@ -517,6 +538,9 @@ export function StopSheet({
             onChange={(e) => setReason(e.target.value)}
             rows={3}
           />
+          {orders.every((o) => !o._count?.invoices) && (
+            <p className="mt-2 text-sm text-navy/70">{REFUSED_STOP_NOTE}</p>
+          )}
         </div>
       )}
       {open && runStatus === "SCHEDULED" && (

@@ -5,6 +5,8 @@ import { Package } from "lucide-react";
 import { Badge, cn } from "@routeflow/ui/web";
 import { computeLineSubtotal, isAboveListLine } from "@routeflow/pricing";
 import { lineBackorderPieces } from "@routeflow/types";
+import { UndeliveredNote } from "@/components/UndeliveredNote";
+import { lineCountText } from "@/lib/undelivered-copy";
 import { BackorderTag } from "@/components/BackorderTag";
 import { invoiceLineQtyText, isUnitLine } from "@/lib/invoice-line-unit";
 import { formatMoney } from "@/lib/format";
@@ -112,6 +114,22 @@ function PlainRow({
     <tr role="row" data-line-id={id} className={className}>
       {children}
     </tr>
+  );
+}
+
+/** W-2853: on a line a stop delivered short, what arrived and what became of the rest. */
+function LineDelivery({ line }: { line: OrderItem }) {
+  const released = Number(line.releasedQty ?? 0);
+  const billed = Number(line.undeliveredBilledQty ?? 0);
+  if (line.status === "CANCELLED" || !(released > 0 || billed > 0)) return null;
+  const text = (qty: number) => lineCountText(line, qty);
+  return (
+    <>
+      <p className="text-xs text-navy/70">
+        {text(Number(line.deliveredQty ?? 0))} of {text(Number(line.qty))} delivered
+      </p>
+      <UndeliveredNote released={released} billed={billed} text={text} />
+    </>
   );
 }
 
@@ -224,6 +242,7 @@ function TableBody({
                         }}
                       />
                     )}
+                    <LineDelivery line={li} />
                     {li.notes && <LineNote note={li.notes} className="text-xs text-navy/60" />}
                     <ComponentSubLines components={li.components} />
                     <RestrictionOverrideNote line={li} />

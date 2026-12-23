@@ -1361,6 +1361,7 @@ export default function OrderDetailPage() {
               status={localStatus}
               onDeliverAgain={handleConfirm} // SA-1101: REFUSED to CONFIRMED, no reason
               loading={updateStatus.isPending}
+              goodsBack={order.lineItems?.some((li) => Number(li.releasedQty ?? 0) > 0)}
             />
           )}
 

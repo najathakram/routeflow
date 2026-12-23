@@ -52,6 +52,8 @@ export function lineRowProps(
     originalPrice: li.originalPrice ?? null,
     lineStatus: displayLineStatus(li, orderStatus, fulfillPath) ?? undefined,
     deliveredQty: li.deliveredQty ?? null,
+    releasedQty: li.releasedQty ?? null,
+    undeliveredBilledQty: li.undeliveredBilledQty ?? null,
     showDeliveryProgress: DELIVERY_PROGRESS_STATUSES.has(orderStatus),
     note: li.notes ?? null,
     custom: !li.productId,

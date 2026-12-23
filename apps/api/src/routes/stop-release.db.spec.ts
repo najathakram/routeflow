@@ -25,6 +25,7 @@ import { Pool } from "pg";
 import { RoutesService } from "./routes.service";
 import { OrdersService } from "../orders/orders.service";
 import { orderStockReference } from "../orders/order-stock";
+import { productsUsedSinceReceipt } from "../inventory/po-use-since-receipt";
 import { attachUndeliveredBilled } from "../orders/stop-release";
 import { oversellReaderOffProvider } from "../orders/testing/policy-reader-provider";
 import { InvoicesService } from "../invoices/invoices.service";
@@ -524,6 +525,18 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
       billed: 100,
       lines: ["10/10/-"],
     });
+  });
+
+  it("2b: goods that come back and go out again use up no receipt posted in between (a PO edit stays allowed)", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    const now = new Date();
+    const receipt = { productId: w.productIds[0], effectiveAt: now, createdAt: now };
+    await undo(w);
+    expect(await read(w)).toMatchObject({ stock: 190, rows: 3 });
+    expect(await productsUsedSinceReceipt(prisma as never, [receipt])).toEqual([]);
+    await editLine(w, 12); // a real sale after the receipt still counts
+    expect(await productsUsedSinceReceipt(prisma as never, [receipt])).toEqual(w.productIds);
   });
 
   it("3: refused in full: 200; Deliver again: 190; delivered in full on the next stop: 190", async () => {

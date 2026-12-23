@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import type { LineComponentView } from "@routeflow/types";
+import { UndeliveredNote } from "@/components/UndeliveredNote";
 import { BackorderTag } from "@/components/BackorderTag";
 import { ComponentSubLines } from "./ComponentSubLines";
 import { Package } from "lucide-react";
@@ -63,6 +64,9 @@ export interface LineItemRowReadOnlyProps {
   /** Show "N of M delivered" for a short-picked line. The CALLER sets this only once the order is
    *  past DRAFT/PENDING — `deliveredQty` is 0 (not null) on every undelivered line. */
   showDeliveryProgress?: boolean;
+  /** W-2853: undelivered goods already back in stock, and undelivered goods an issued invoice charges. */
+  releasedQty?: Numeric | null;
+  undeliveredBilledQty?: Numeric | null;
   note?: string | null;
   /** An ad-hoc (unlisted, non-catalog) line — shows the "Custom" pill the table shows. */
   custom?: boolean;
@@ -114,6 +118,8 @@ export function LineItemRowReadOnly({
   lineStatus,
   deliveredQty,
   showDeliveryProgress,
+  releasedQty,
+  undeliveredBilledQty,
   note,
   custom,
   components,
@@ -283,6 +289,13 @@ export function LineItemRowReadOnly({
           <p className="text-xs text-navy/70">
             {progressText(delivered)} of {progressText(qty)} delivered
           </p>
+        )}
+        {!cancelled && (
+          <UndeliveredNote
+            released={Number(releasedQty ?? 0)}
+            billed={Number(undeliveredBilledQty ?? 0)}
+            text={progressText}
+          />
         )}
         {note?.trim() && <LineNote note={note.trim()} className="text-xs text-navy/70" />}
         <ComponentSubLines components={components} />

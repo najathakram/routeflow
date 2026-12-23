@@ -21,6 +21,13 @@ describe("DeliverAgainTier", () => {
     expect(screen.getByTestId("refused-note")).toHaveTextContent(/^Refused at delivery\./);
   });
 
+  it("W-2853: says the goods are back in stock when the refusal put them back", () => {
+    render(<DeliverAgainTier status="REFUSED" onDeliverAgain={() => undefined} goodsBack />);
+    expect(screen.getByTestId("refused-note")).toHaveTextContent(
+      "Refused at delivery, and the goods are back in stock. Deliver again takes them out for another try.",
+    );
+  });
+
   it.each([
     "DRAFT",
     "PENDING",

@@ -14,10 +14,13 @@ export function DeliverAgainTier({
   status,
   onDeliverAgain,
   loading = false,
+  goodsBack = false,
 }: {
   status: string;
   onDeliverAgain: () => void;
   loading?: boolean;
+  /** W-2853: the refusal put this order's goods back in stock. */
+  goodsBack?: boolean;
 }) {
   if (status !== "REFUSED") return null;
   return (
@@ -33,7 +36,9 @@ export function DeliverAgainTier({
           Deliver again
         </Button>
         <p className="text-[11px] text-navy/50" data-testid="refused-note">
-          Refused at delivery. Deliver again puts it back to Confirmed.
+          {goodsBack
+            ? "Refused at delivery, and the goods are back in stock. Deliver again takes them out for another try."
+            : "Refused at delivery. Deliver again puts it back to Confirmed."}
         </p>
       </div>
     </ActionTier>

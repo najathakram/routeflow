@@ -480,7 +480,11 @@ export function notBoughtBeforeNames(
   const dropped = new Set(
     quote.chunks
       .filter(
-        (c) => c.sourceOrderId == null && c.pieces > 0 && !((covered.get(c.productId) ?? 0) > 0),
+        (c) =>
+          c.sourceOrderId == null &&
+          !c.alreadyBack &&
+          c.pieces > 0 &&
+          !((covered.get(c.productId) ?? 0) > 0),
       )
       .map((c) => c.productId),
   );
@@ -530,6 +534,8 @@ export interface LineQuoteFacts {
   alreadyReturnedPieces: number;
   /** W-2146 O1: pieces the server took from the units handed over above the ordered qty (credited 0.00). */
   extraDeliveryPieces: number;
+  /** W-2853: pieces that weren't delivered and are already back in stock (credited 0.00, not added again). */
+  alreadyBackPieces: number;
   /** The product's credit as the quote priced it (the server's per-product figure when it sent one). */
   total: number;
   /** True when the covered chunks span more than one earlier order. */
@@ -547,7 +553,7 @@ export function lineQuoteFacts(
   const chunks = quote.chunks.filter((c) => c.productId === productId);
   const covered = chunks.filter((c) => c.sourceOrderId != null);
   const excess = chunks.filter((c) => c.sourceOrderId == null);
-  const notOnInvoice = excess.filter((c) => !c.alreadyReturned);
+  const notOnInvoice = excess.filter((c) => !c.alreadyReturned && !c.alreadyBack);
   const alreadyReturned = excess.filter((c) => c.alreadyReturned);
   const sumPieces = (cs: InlineReturnQuoteChunk[]) => cs.reduce((s, c) => s + c.pieces, 0);
   const server = quote.productBreakdown?.[productId];
@@ -558,6 +564,7 @@ export function lineQuoteFacts(
     notOnInvoicePieces: sumPieces(notOnInvoice),
     alreadyReturnedPieces: sumPieces(alreadyReturned),
     extraDeliveryPieces: sumPieces(chunks.filter((c) => c.overDelivery === true)),
+    alreadyBackPieces: sumPieces(chunks.filter((c) => c.alreadyBack === true)),
     total: server ? server.total : sumChunkTotals(chunks).total,
     spansOrders: new Set(covered.map((c) => c.sourceOrderId)).size > 1,
     neverSold: chunks.some((c) => c.neverSold === true),

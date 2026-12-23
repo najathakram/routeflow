@@ -146,6 +146,7 @@ export interface RunStopLine {
   product?: { id: string; name: string; unit?: string | null } | null;
   qty: number | string;
   deliveredQty?: number | string | null;
+  releasedQty?: number | string | null;
   status?: string | null;
   subtotal?: number | string | null;
   boxes?: number | null;
@@ -162,6 +163,8 @@ export interface RunStopOrder {
   orderNumber: string;
   status: string;
   lineItems?: RunStopLine[];
+  /** W-2853: how many issued invoices charge this order. */
+  _count?: { invoices?: number };
 }
 
 interface PaginatedResponse<T> {
