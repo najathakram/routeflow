@@ -11,12 +11,19 @@ export interface RouteHeldLineView {
   lineId: string;
   delivered: number;
   qty: number;
+  /** W-2853: how many of the rest are back in stock already (absent when none are). */
+  released?: number;
 }
 
-/** "{name} stays at 6 of 10, as the driver recorded. To put the other 4 back in stock, lower its quantity." */
-export function routeHeldLineCopy(name: string, delivered: number, qty: number): string {
+/** "{name} stays at 6 of 10, as the driver recorded. To put the other 4 back in stock, lower its quantity." Goods already back: "4 back in stock." */
+export function routeHeldLineCopy(
+  name: string,
+  { delivered, qty, released }: Pick<RouteHeldLineView, "delivered" | "qty" | "released">,
+): string {
+  const held = `${name} stays at ${delivered} of ${qty}, as the driver recorded.`;
+  if (released) return `${held} ${released} back in stock.`;
   const rest = Math.round((qty - delivered) * 1000) / 1000;
-  return `${name} stays at ${delivered} of ${qty}, as the driver recorded. To put the other ${rest} back in stock, lower its quantity.`;
+  return `${held} To put the other ${rest} back in stock, lower its quantity.`;
 }
 
 /**
@@ -36,7 +43,7 @@ export function routeHeldNotice(
   const description = held
     .map((h) => {
       const li = lines?.find((l) => l.id === h.lineId);
-      return routeHeldLineCopy(li?.product?.name ?? li?.name ?? "A line", h.delivered, h.qty);
+      return routeHeldLineCopy(li?.product?.name ?? li?.name ?? "A line", h);
     })
     .join(" ");
   toast({ title: "Order delivered", description, variant: "warning" });

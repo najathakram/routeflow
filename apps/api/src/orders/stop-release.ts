@@ -5,6 +5,7 @@
  *
  *  - The order is DELIVERED or REFUSED by a stop: `qty - max(deliveredQty, billed on an issued invoice)`, never below 0.
  *  - Any other status: 0.
+ *  - Closed, but on no stop now (handed over after Deliver again, or taken off its run): what it has, neither more nor less.
  *
  * A piece an issued invoice charges stays out: Record return is the one way back for it, because it credits it too.
  * The count lives on the line (`OrderItem.releasedQty`, the line's own unit) and the stock on the order's own SALE rows, one
@@ -14,6 +15,7 @@
  * Runs in the caller's transaction, under the Order row locks, BEFORE the invoices are touched (Order, Products, the rest).
  */
 import { OrderStatus } from "@prisma/client";
+import { lockProductsForStock } from "../common/product-locks";
 import { evidenceOrigin, isEvidenceRow } from "../invoices/delivered-basis-by-line";
 import { ISSUED_DEPOSIT_MIRROR_STATUSES } from "../invoices/invoice-status-sets";
 import {
@@ -60,8 +62,9 @@ export async function settleRelease(
 
   const order = await tx.order.findUnique({
     where: { id: orderId },
-    select: { status: true, fulfillPath: true },
+    select: { status: true, fulfillPath: true, routeRunStopId: true },
   });
+  if (order && CLOSED.includes(order.status) && !order.routeRunStopId) return;
   const target = new Map<string, number>(lines.map((l) => [l.id, 0]));
   if (order && CLOSED.includes(order.status) && short.length > 0)
     for (const l of await undelivered(tx, orderId, order, lines, short, opts))
@@ -104,6 +107,35 @@ export async function settleRelease(
     });
 }
 
+/**
+ * Several orders settled in one transaction: every product they may move is locked first, in the shared order, so two stops
+ * with the same products never wait for each other.
+ */
+export async function lockReleaseProducts(
+  tx: any,
+  orderIds: readonly string[],
+  opts: StopReleaseOptions,
+): Promise<void> {
+  if (orderIds.length < 2) return; // one order locks its own in order
+  const lines: any[] = await tx.orderItem.findMany({
+    where: {
+      orderId: { in: [...orderIds] },
+      status: { not: "CANCELLED" },
+      productId: { not: null },
+    },
+    select: { productId: true, qty: true, deliveredQty: true, releasedQty: true },
+  });
+  const moves = lines.filter(
+    (l) => Number(l.releasedQty) > 0 || Number(l.qty) - Number(l.deliveredQty ?? 0) > EPS,
+  );
+  if (moves.length > 0)
+    await lockProductsForStock(
+      tx,
+      opts.tenantId,
+      moves.map((l) => l.productId as string),
+    );
+}
+
 /** Takes `over` pieces off the releases of one product's lines, last line first: more than the order booked out never goes back. */
 function capAtBookedOut(
   lines: any[],
@@ -126,15 +158,17 @@ function capAtBookedOut(
 async function undelivered(
   tx: any,
   orderId: string,
-  order: { status: string; fulfillPath?: string | null },
+  order: { status: string; fulfillPath?: string | null; routeRunStopId: string | null },
   lines: any[],
   short: any[],
   opts: StopReleaseOptions,
 ): Promise<Array<{ id: string; productId: string; unbilled: number; billed: number }>> {
-  // Only a stop decides that a line stayed on the van: an order the office marked delivered counts as handed over.
+  // Only the stop the order is on now decides that a line stayed on the van. The rows of an earlier, refused stop say nothing
+  // about goods that went out again.
+  if (!order.routeRunStopId) return [];
   const evidence: any[] =
     (await tx.deliveryMutation.findMany({
-      where: { orderId },
+      where: { orderId, routeRunStopId: order.routeRunStopId },
       select: {
         orderItemId: true,
         type: true,
@@ -199,7 +233,13 @@ async function undelivered(
  */
 export async function attachUndeliveredBilled(
   db: any,
-  order: { id: string; status: string; fulfillPath?: string | null; lineItems?: any[] | null },
+  order: {
+    id: string;
+    status: string;
+    fulfillPath?: string | null;
+    routeRunStopId: string | null;
+    lineItems?: any[] | null;
+  },
 ): Promise<void> {
   const lines = (order.lineItems ?? []).filter((l) => l.productId && l.status !== "CANCELLED");
   const short = lines.filter((l) => Number(l.qty) - Number(l.deliveredQty ?? 0) > EPS);

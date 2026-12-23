@@ -23,7 +23,7 @@
  * The marker constants live in `ship-state-markers.ts` (a leaf), so `order-status-invoicing.ts`, which
  * this file imports, can read them without importing this file back (SA-689 b).
  */
-import { FulfillPath, OrderStatus } from "@prisma/client";
+import { FulfillPath, OrderStatus, type Prisma } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { PrismaService } from "../prisma/prisma.service";
 import { appendOrderRevisionInTx } from "./order-revisions";
@@ -38,6 +38,7 @@ import {
   recordPartialDeliveryInTx,
 } from "./order-pd-quantities";
 import { STOCK_TX_OPTIONS } from "../common/product-locks";
+import { retryStockTx } from "../common/tx-retry";
 import { settleRelease } from "./stop-release";
 import { deliverAgainCredit, deliverAgainInTx } from "./deliver-again";
 import { OUT_OF_STEP_PICKUP_MESSAGE, assertInvoicesInStep } from "../invoices/invoice-order-match";
@@ -130,6 +131,11 @@ export async function updateStatusWithShipMarker(
       tenantId: order.tenantId ?? prisma.getTenantId(),
       performedById: user?.sub ?? null,
     });
+  // Those writes wait for the product rows, so a held product is tried again, as cancel and edit do.
+  const stockTx = <T>(run: (tx: Prisma.TransactionClient) => Promise<T>) =>
+    retryStockTx(`order ${order.id} to ${to}`, () =>
+      prisma.tenantTransaction(run, STOCK_TX_OPTIONS),
+    );
   if (
     !source ||
     !(await billsAtShipment(featureConfig, order.tenantId ?? prisma.getTenantId(), order))
@@ -137,21 +143,21 @@ export async function updateStatusWithShipMarker(
     if (order.status === OrderStatus.REFUSED && to === OrderStatus.CONFIRMED) {
       // SA-1101 A-3: Deliver again = the move + the run-link release + the live-return guard, in one tx.
       const credit = await deliverAgainCredit(deps, order, user); // W-1963 C4: before the tx opens
-      return prisma.tenantTransaction(async (tx) => {
+      return stockTx(async (tx) => {
         const row = await deliverAgainInTx(tx, order.id, data, credit);
         await release(tx);
         return row;
-      }, STOCK_TX_OPTIONS);
+      });
     }
     if (to === OrderStatus.PARTIALLY_DELIVERED) {
       // B692: a manual PARTIALLY_DELIVERED books its per-line quantities (or refuses) in the SAME tx as the status.
-      return prisma.tenantTransaction(async (tx) => {
+      return stockTx(async (tx) => {
         await guardDeliveredDemotion(tx, order, to);
         const row = await writeStatusIfUnchanged(tx, order.id, order.status, data);
         await recordPartialDeliveryInTx(tx, order.id, deliveries);
         if (order.status === OrderStatus.DELIVERED) await release(tx);
         return row;
-      }, STOCK_TX_OPTIONS);
+      });
     }
     // Depends on shipStateMarker(PARTIALLY_DELIVERED -> OUT_FOR_DELIVERY) being null (pinned in b692-office-pd-quantities.spec.ts).
     if (order.status === OrderStatus.PARTIALLY_DELIVERED && to === OrderStatus.OUT_FOR_DELIVERY) {
@@ -165,12 +171,12 @@ export async function updateStatusWithShipMarker(
     if (to !== OrderStatus.DELIVERED) {
       if (order.status === OrderStatus.DELIVERED) {
         // SA-1101 A-5: the delivered demotion alone moves into a transaction, for the lock and the live-return count.
-        return prisma.tenantTransaction(async (tx) => {
+        return stockTx(async (tx) => {
           await guardDeliveredDemotion(tx, order, to);
           const row = await writeStatusIfUnchanged(tx, order.id, order.status, data);
           await release(tx);
           return row;
-        }, STOCK_TX_OPTIONS);
+        });
       }
       // B1624: a reason line is appended after the CAS in the SAME tx (its row lock covers the notes read).
       return data.statusNote
@@ -178,7 +184,7 @@ export async function updateStatusWithShipMarker(
         : writeStatusIfUnchanged(prisma.forTenant(), order.id, order.status, data);
     }
     // SA-763r: a manual DELIVERED books what left, in the SAME tx as the status write (no ship marker here).
-    return prisma.tenantTransaction(async (tx) => {
+    return stockTx(async (tx) => {
       // B1659 (F3): a hand-over never completes on an out-of-step invoice; judged under the R-1 locks, before the write.
       if (opts.requireInvoiceInStep)
         await assertInvoicesInStep(tx, order.id, {
@@ -197,8 +203,11 @@ export async function updateStatusWithShipMarker(
         impersonatedBy: user?.impersonatedBy ?? null,
       });
       // Row 590 (SA-978 §1): the lines that keep the driver's figure are named too (read only, never completed from here).
-      const routeHeld = await routeHeldLines(tx, order.id);
-      if (routeHeld.length) await release(tx);
+      let routeHeld = await routeHeldLines(tx, order.id);
+      if (routeHeld.length) {
+        await release(tx);
+        routeHeld = await routeHeldLines(tx, order.id); // again: the answer says what is back in stock now
+      }
       return officeCompletedLines.length || routeHeld.length
         ? {
             ...row,
@@ -206,7 +215,7 @@ export async function updateStatusWithShipMarker(
             ...(routeHeld.length ? { routeHeldLines: routeHeld } : {}),
           }
         : row;
-    }, STOCK_TX_OPTIONS);
+    });
   }
   return prisma.tenantTransaction(async (tx) => {
     await guardDeliveredDemotion(tx, order, to);

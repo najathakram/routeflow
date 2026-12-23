@@ -12,6 +12,8 @@ export interface RouteHeldLine {
   lineId: string;
   delivered: number;
   qty: number;
+  /** W-2853: how many of the rest are back in stock already (absent when none are). */
+  released?: number;
 }
 
 /**
@@ -45,10 +47,10 @@ export async function routeHeldLines(tx: any, orderId: string): Promise<RouteHel
       .flatMap((m) => (m.orderItemId ? [m.orderItemId] : [])),
   );
   if (routeLineIds.size === 0) return [];
-  const lines: Array<{ id: string; qty: unknown; deliveredQty: unknown }> =
+  const lines: Array<{ id: string; qty: unknown; deliveredQty: unknown; releasedQty?: unknown }> =
     await tx.orderItem.findMany({
       where: { orderId, status: { not: "CANCELLED" } },
-      select: { id: true, qty: true, deliveredQty: true },
+      select: { id: true, qty: true, deliveredQty: true, releasedQty: true },
       orderBy: [{ position: "asc" }, { id: "asc" }],
     });
   const basis = await deliveredBasisByLine(tx, orderId);
@@ -57,7 +59,9 @@ export async function routeHeldLines(tx: any, orderId: string): Promise<RouteHel
     if (!routeLineIds.has(li.id)) continue;
     const delivered = r3(deliveredQtyFromBasis(li, basis));
     const qty = Number(li.qty);
-    if (delivered < qty - EPS) held.push({ lineId: li.id, delivered, qty });
+    const released = Number(li.releasedQty ?? 0);
+    if (delivered < qty - EPS)
+      held.push({ lineId: li.id, delivered, qty, ...(released > 0 ? { released } : {}) });
   }
   return held;
 }

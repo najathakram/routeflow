@@ -2,7 +2,11 @@ import { NotificationEvent, OrderStatus } from "@prisma/client";
 import { orderOutcomeAfterStop, type StopOrderOutcome } from "@routeflow/pricing";
 import { formatDate, formatMoney } from "../messaging/messaging.helpers";
 import type { MessagingService } from "../messaging/messaging.service";
-import { settleRelease, type StopReleaseOptions } from "../orders/stop-release";
+import {
+  lockReleaseProducts,
+  settleRelease,
+  type StopReleaseOptions,
+} from "../orders/stop-release";
 import { deliveredQtyRecompute, type DeletedEvidenceRow } from "./delivered-so-far";
 import { NON_ROUTABLE_ORDER_STATUSES } from "./routes.constants";
 
@@ -73,6 +77,11 @@ export async function applyStopOutcomes(
     });
   }
   // W-2853: what the driver didn't deliver goes back in stock here, before the invoice reconcile (Products, then Invoices).
+  await lockReleaseProducts(
+    tx,
+    candidates.map((o) => o.id),
+    release,
+  );
   for (const o of candidates) await settleRelease(tx, o.id, release);
   return outcomes;
 }
@@ -87,7 +96,9 @@ export async function settleUndoneOrders(
   deletedRows: DeletedEvidenceRow[],
   release: StopReleaseOptions,
 ): Promise<void> {
-  for (const orderId of orderIds) {
+  const ids = [...orderIds];
+  await lockReleaseProducts(tx, ids, release);
+  for (const orderId of ids) {
     const lines: { id: string }[] = await tx.orderItem.findMany({
       where: { orderId, status: { not: "CANCELLED" } },
       select: { id: true },

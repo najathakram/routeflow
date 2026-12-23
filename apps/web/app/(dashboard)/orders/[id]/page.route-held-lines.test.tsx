@@ -90,6 +90,14 @@ describe("order detail: lines the driver's figure holds after an office DELIVERE
     );
   });
 
+  it("goods that are back in stock already get no advice", async () => {
+    await deliver({ routeHeldLines: [{ lineId: "L1", delivered: 6, qty: 10, released: 4 }] });
+    await waitFor(() => expect(held()).toHaveLength(1));
+    expect(held()[0].description).toBe(
+      "Widget stays at 6 of 10, as the driver recorded. 4 back in stock.",
+    );
+  });
+
   it("a response with no routeHeldLines adds no such toast", async () => {
     await deliver({});
     await waitFor(() => expect(post).toHaveBeenCalled()); // handleDeliver ran to its invoice step
