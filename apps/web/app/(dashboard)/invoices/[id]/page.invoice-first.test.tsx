@@ -549,3 +549,131 @@ describe("W-2627: a saved invoice-first draft", () => {
     expect(mockPush).not.toHaveBeenCalled();
   });
 });
+
+describe("W-2860: a deliver-later draft (its goods went out when it was saved)", () => {
+  const LATER = {
+    ...DRAFT,
+    order: { ...DRAFT.order, status: "PENDING" },
+    plainVoidClosed: true,
+  };
+  const markDelivered = () => screen.getByRole("button", { name: "Mark delivered" });
+  const box = () => screen.findByRole("dialog", { name: "Mark invoice INV-0014 delivered?" });
+
+  it("leads with Mark delivered; the order stays reachable, nothing says to wait for the order", () => {
+    mockInvoice = LATER;
+    mount();
+    expect(within(bar()).getByRole("button", { name: "Mark delivered" })).toBeInTheDocument();
+    expect(issueButton()).toBeNull();
+    expect(screen.queryByText(/this invoice follows|sends after delivery/i)).toBeNull();
+    expect(screen.getByText("Linked Order")).toBeInTheDocument();
+    expect(screen.getByTestId("whats-next-banner")).toHaveTextContent(
+      "Mark this invoice delivered when the customer has the goods.",
+    );
+  });
+
+  it.each([
+    ["ap@acme.test", "The customer gets your usual invoice notice."],
+    [null, "This customer has no email on file."],
+  ])(
+    "asks first in plain words (email %s), then posts what the box showed",
+    async (email, says) => {
+      mockInvoice = { ...LATER, customer: { ...DRAFT.customer, email } };
+      const { user } = mount();
+      await user.click(markDelivered());
+      const dialog = await box();
+      expect(dialog).toHaveTextContent(
+        `The goods count as delivered today and the invoice is issued. Stock already went out when you saved it. ${says}`,
+      );
+      expect(within(dialog).getByRole("button", { name: "Not yet" })).toBeInTheDocument();
+      await user.click(within(dialog).getByRole("button", { name: "Mark delivered" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(mockPost).toHaveBeenCalledWith("/invoices/inv-1/issue-sale", BODY);
+      expect(mockToast).toHaveBeenCalledWith({
+        title: "Marked delivered and invoice issued",
+        variant: "success",
+      });
+      expect(toasts()).toBe(1);
+    },
+  );
+
+  it("put on a route meanwhile: the refusal in the box names the stop", async () => {
+    mockInvoice = LATER;
+    mockPost.mockRejectedValueOnce(
+      refusal(409, { code: "ORDER_DELIVERED_ON_ROUTE_STOP", message: "RAW" }),
+    );
+    const { user } = mount();
+    await user.click(markDelivered());
+    await user.click(within(await box()).getByRole("button", { name: "Mark delivered" }));
+    expect(await within(await box()).findByRole("alert")).toHaveTextContent(
+      "This order is on a delivery run. Complete its stop on the route",
+    );
+    expect(toasts()).toBe(0);
+  });
+
+  it("More offers Discard draft, not Void invoice, and says the goods go back", async () => {
+    mockInvoice = LATER;
+    const { user } = mount();
+    const items = await moreItems(user);
+    expect(items).toContain("Discard draft");
+    expect(items).not.toContain("Void invoice");
+    await user.click(screen.getByRole("menuitem", { name: "Discard draft" }));
+    const dialog = await screen.findByRole("dialog", { name: /discard draft INV-0014/i });
+    expect(dialog).toHaveTextContent(
+      "This deletes the draft invoice and puts the goods back in stock. You can't undo this.",
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Discard draft" }));
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices"));
+    expect(mockDelete).toHaveBeenCalledWith("/orders/o-1");
+  });
+
+  it("a draft the server still lets void keeps Void invoice", async () => {
+    mockInvoice = { ...LATER, issueSaleOffered: false, plainVoidClosed: false };
+    const { user } = mount();
+    expect(await moreItems(user)).toContain("Void invoice");
+  });
+});
+
+describe("W-2857: Unvoid on a void invoice", () => {
+  const realMatchMedia = window.matchMedia;
+  const setNarrow = (narrow: boolean) =>
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: narrow && query.includes("max-width"),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+      }),
+    });
+  afterEach(() =>
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: realMatchMedia,
+    }),
+  );
+
+  it.each([
+    ["CANCELLED", false],
+    ["DELIVERED", true],
+  ])("order %s: offered %s, in the bar and in the folded menu", async (status, offered) => {
+    mockInvoice = {
+      ...DRAFT,
+      status: "VOID",
+      issueSaleOffered: false,
+      pendingMirror: false,
+      sendLocked: null,
+      order: { ...DRAFT.order, status },
+    };
+    setNarrow(false);
+    const wide = mount();
+    expect(within(bar()).queryByRole("button", { name: "Unvoid" }) !== null).toBe(offered);
+    wide.unmount();
+    setNarrow(true);
+    const { user } = mount();
+    expect((await moreItems(user)).includes("Unvoid")).toBe(offered);
+  });
+});
