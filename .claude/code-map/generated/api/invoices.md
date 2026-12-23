@@ -172,6 +172,7 @@
 - `apps/api/src/invoices/own-credit.ts`: `useOwnCreditInTx(tx, ctx, invoiceId, raise)`
 - `apps/api/src/invoices/pack-at-sale.ts`: `packAtSaleByProduct(db, items)`, `priorUnitsPerBoxMap(items)`, `toSaleLedgerLines(items, packMap)`
 - `apps/api/src/invoices/paid-window-bounds.ts`: `tenantCalendarDayStart(dateStr, timeZone)`, `tenantCalendarDayEnd(dateStr, timeZone)`
+- `apps/api/src/invoices/paper-product-totals.ts`: `type PaperLine`, `paperProductTotals(lines)`
 - `apps/api/src/invoices/partial-invoice-cas.ts`: `assertPartialRequestShape(items)`, `INVOICE_LINE_CAS_FIELDS`, `bumpInvoicedQtyCas(tx, items, itemById)`
 - `apps/api/src/invoices/partial-invoice-terms.ts`: `resolvePartialInvoiceTerms(input)`
 - `apps/api/src/invoices/partial-price-follow.ts`: `interface FollowDeps`, `type FollowLedgerResync`, `noFollow()`, `hasLiveOrderInvoice(db, orderId)`, `interface FollowDraftPlan`, `interface FollowPlan`, `planPartialPriceFollow(deps, db, orderId)`, `applyPartialPriceFollow(deps, db, orderId, resyncLedger)`
@@ -199,6 +200,7 @@
 - `apps/api/src/invoices/payment-terms.ts`: `PAYMENT_TERM_PRESETS`, `type PaymentTermPreset`, `PAYMENT_TERM_MIN_DAYS`, `PAYMENT_TERM_MAX_DAYS`, `termDays(label)`, `netLabel(n)`, `IsPaymentTerm(options, validationOptions?)`
 - `apps/api/src/invoices/payment-void-tx.ts`: `interface PaymentVoidTxDeps`, `voidPaymentInTx(deps, tx, after, invoiceId, paymentId, tz, why, door, ack?)`
 - `apps/api/src/invoices/payments-csv.ts`: `PAYMENTS_CSV_HEADER`, `buildPaymentsCsv(rows)`
+- `apps/api/src/invoices/pdf-product-totals.tsx`: `PdfProductTotals({…})`
 - `apps/api/src/invoices/pending-mirror.ts`: `resolvePendingMirror(featureConfig, tenantId, inv, order)`
 - `apps/api/src/invoices/price-adjustment-ledger.ts`: `syncLedgerAfterPriceChange(deps, inv, items, adjustedItemIds, tx)`, `buildPriceAdjustmentUpdates(args)`, `priceAdjustmentTaxState(inv, isTaxExempt, preferredRate?)`, `totalsFromLines(lines, invoice, isTaxExempt, discountBase)`, `assertAdjustedTotalsSane(inv, updates, isTaxExempt)`, `type PriceReferenceDb`, `preflightBulkPriceAdjustment(plans, isTaxExempt, db, tenantId, orderInvoiceCounts?, creditCheck?)`, `assertBulkRaiseCredit(db, plans, projected, creditCheck)`, `bulkChangedPrices(items, requested)`, `applyBulkPriceAdjustment(plans, apply, sourceId?)`, `loadPriceAdjustmentReference(tx, items, localPriceMap)`, `lockInvoiceForPriceAdjustment(tx, inv)`, `overpaymentOf(confirmedPaid, newTotal)`, `assertNotOverpaidByPriceChange(confirmedPaid, newTotal, inv)`, `commitPriceAdjustment(args)`
 - `apps/api/src/invoices/product-door-guard.ts`: `assertNoNewProductLines(prisma, lines, invoiceId?)`, `assertDuplicateTakesNoProducts(prisma, invoiceId)`
