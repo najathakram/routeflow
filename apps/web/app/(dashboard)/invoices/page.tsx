@@ -942,13 +942,7 @@ export default function InvoicesPage() {
             {statusKeyOpen && <InvoiceStatusLegend className="mt-1.5" />}
           </div>
         )}
-        {columns.picker && (
-          <ColumnPicker
-            {...columns.picker}
-            onPhone
-            description="Choose what this list shows. Saved for everyone in your business. Invoice # and Customer always show."
-          />
-        )}
+        {columns.picker && <ColumnPicker {...columns.picker} onPhone business />}
       </div>
 
       {/* Phone cards — below md; the table below takes over from md up. Same balance helper and

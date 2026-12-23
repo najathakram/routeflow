@@ -40,6 +40,9 @@ import { isAccountAdmin } from "@/lib/auth";
 import { usePageTitle } from "@/lib/page-title-context";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { CustomerFormModal } from "./_components/CustomerFormModal";
+import { CUSTOMER_COLUMNS } from "./customer-columns";
+import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
+import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import {
   useCustomers,
   useUpdateCustomerStatus,
@@ -346,8 +349,14 @@ export default function CustomersPage() {
   };
   const customersQuery = useCustomers(customersQueryParams, { enabled: pageSize.ready });
   const { data: result, isError, refetch } = customersQuery;
+  // W-2863: the columns the business shows (display only).
+  const businessColumns = useBusinessColumns("customers", CUSTOMER_COLUMNS);
+  const show = businessColumns.show;
+  const showPhone = show("phone");
+  const showTags = show("tags");
   // Held until the page size is known; a held read is still loading, not an empty list.
-  const isLoading = customersQuery.isLoading || (!pageSize.ready && !result);
+  const isLoading =
+    customersQuery.isLoading || (!pageSize.ready && !result) || businessColumns.loading;
   const customers: Customer[] = result?.data ?? [];
   const meta = result?.meta;
   const rowIds = React.useMemo(() => result?.data?.map((c: Customer) => c.id), [result?.data]);
@@ -575,7 +584,9 @@ export default function CustomersPage() {
         cell: ({ row }) => {
           const c = row.original;
           const tagList = c.tagAssignments ?? [];
-          const hasSecondary = Boolean(c.phone) || tagList.length > 0;
+          const phone = showPhone ? c.phone : undefined;
+          const shownTags = showTags ? tagList : [];
+          const hasSecondary = Boolean(phone) || shownTags.length > 0;
           return (
             <div className="min-w-0 max-w-[4.5rem] [overflow-wrap:anywhere] sm:max-w-none">
               <Link
@@ -595,17 +606,17 @@ export default function CustomersPage() {
                   data-testid="name-secondary-line"
                   className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-navy/70 sm:hidden"
                 >
-                  {c.phone && (
+                  {phone && (
                     <a
                       data-testid="name-secondary-phone"
-                      href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}
+                      href={`tel:${phone.replace(/[^\d+]/g, "")}`}
                       onClick={(e) => e.stopPropagation()}
                       className="font-mono text-[11px] tabular-nums underline"
                     >
-                      {c.phone}
+                      {phone}
                     </a>
                   )}
-                  {tagList.slice(0, 2).map((ta) => (
+                  {shownTags.slice(0, 2).map((ta) => (
                     <span
                       key={ta.tag.id}
                       data-testid="name-secondary-tag"
@@ -616,7 +627,7 @@ export default function CustomersPage() {
                       {ta.tag.name}
                     </span>
                   ))}
-                  {tagList.length > 2 && <span>+{tagList.length - 2}</span>}
+                  {shownTags.length > 2 && <span>+{shownTags.length - 2}</span>}
                 </div>
               )}
             </div>
@@ -843,6 +854,8 @@ export default function CustomersPage() {
       someChecked,
       sortBy,
       sortDir,
+      showPhone,
+      showTags,
     ],
   );
 
@@ -1269,6 +1282,12 @@ export default function CustomersPage() {
             />
           </div>
 
+          {businessColumns.picker && (
+            <div className="order-5 md:order-4 md:ml-auto">
+              <ColumnPicker {...businessColumns.picker} onPhone business />
+            </div>
+          )}
+
           {/* Search — first at every width (F012) */}
           <input
             type="search"
@@ -1289,7 +1308,8 @@ export default function CustomersPage() {
                 const name = c.contactName || c.businessName;
                 const status = c.user?.status ?? "ACTIVE";
                 const balance = c.openBalance;
-                const tagList = c.tagAssignments ?? [];
+                const tagList = showTags ? (c.tagAssignments ?? []) : [];
+                const showBalance = show("receivables");
                 const tap =
                   "grid min-h-[44px] min-w-[44px] place-items-center rounded p-1.5 transition-colors";
                 return (
@@ -1300,7 +1320,7 @@ export default function CustomersPage() {
                     titleKind="name"
                     amount={
                       // IF-5a: a hidden balance is a dash with no statement button, as in the table cell.
-                      balance == null ? (
+                      !showBalance ? null : balance == null ? (
                         STATEMENT_UNAVAILABLE
                       ) : (
                         <OpenBalanceButton
@@ -1311,14 +1331,14 @@ export default function CustomersPage() {
                         </OpenBalanceButton>
                       )
                     }
-                    amountLabel="Open balance"
+                    amountLabel={showBalance ? "Open balance" : undefined}
                     amountTone={balance != null && balance > 0 ? "danger" : "default"}
                     subtitle={
                       c.businessName && c.businessName !== name ? c.businessName : undefined
                     }
                     badges={
                       <>
-                        {c.deletedAt ? (
+                        {!show("status") ? null : c.deletedAt ? (
                           <Badge variant="danger" label="Removed" />
                         ) : (
                           <Badge status={status as BadgeStatus} />
@@ -1344,7 +1364,7 @@ export default function CustomersPage() {
                       </>
                     }
                     meta={
-                      c.phone ? (
+                      showPhone && c.phone ? (
                         <a
                           href={`tel:${c.phone.replace(/[^\d+]/g, "")}`}
                           className="relative z-10 inline-flex min-h-[44px] items-center font-mono text-[11px] tabular-nums underline"
@@ -1429,6 +1449,7 @@ export default function CustomersPage() {
               className="border-0 rounded-none overflow-x-auto"
               data={visibleCustomers}
               columns={columns}
+              columnVisibility={Object.fromEntries(CUSTOMER_COLUMNS.map((c) => [c.id, show(c.id)]))}
               // F023: the server sorts; without these the th click also client-sorts the page and the two disagree
               sorting={sortBy ? [{ id: sortBy, desc: sortDir === "desc" }] : []}
               manualSorting
