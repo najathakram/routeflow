@@ -6,6 +6,7 @@
  *
  * - An invoice keeps billing the lines it bills, each at the typed price and never above the typed count: what is added
  *   goes on the sheet's draft, as its rows say. A line off the order leaves the invoice.
+ * - A line whose price, count and unit this edit leaves alone keeps its rows as stored: an adjusted price, a split's cent.
  * - Its discount, its fee (while the order's fee covers it), a hand-typed charge and an NSF fee stay.
  * - An invoice nothing changes on is not written: no revision, no new cent.
  * - One that can't follow (a product line nothing can place, money received or a credit memo above its new total, a filed
@@ -13,7 +14,7 @@
  *   it reads any invoice; the sheet and the save's answer name it with its number and total.
  */
 import { HttpException } from "@nestjs/common";
-import { orderLineTest, roundMoney } from "@routeflow/pricing";
+import { orderLineTest, roundMoney, samePack } from "@routeflow/pricing";
 import type { UpdateFromOrderOtherInvoice } from "@routeflow/types";
 import { countLinesChanged } from "./invoice-audit";
 import { stampOrderItemLinks } from "./invoice-line-relink";
@@ -43,6 +44,17 @@ export interface RestatedSiblings {
 
 const num = (v: unknown) => Number(v ?? 0);
 
+/** An order line this edit left alone: same price, count and unit as before it. */
+const untouched = (was: any, now: any) =>
+  !!was &&
+  !!now &&
+  num(was.unitPrice) === num(now.unitPrice) &&
+  num(was.qty) === num(now.qty) &&
+  num(was.promoFreeUnits) === num(now.promoFreeUnits) &&
+  (was.unitLabel ?? null) === (now.unitLabel ?? null) &&
+  (was.boxes == null) === (now.boxes == null) &&
+  samePack(was.unitsPerBox, now.unitsPerBox);
+
 /** A rule's refusal is an answer here: this invoice can't take the change. Any other error (a lock, a timeout) goes on up. */
 const unlessRefused = async <T>(fn: () => Promise<T>): Promise<T | null> => {
   try {
@@ -58,8 +70,12 @@ export async function restateSiblings(
   tx: any,
   deps: Pick<SplitReconcileDeps, "rebuildSiblingDrafts">,
   s: { orderId: string; draftId: string; actor: string | null },
-  /** Money received and credit, judged on the stored rows; throws when the invoice can't take these figures. */
-  judge: (plan: SiblingPlan) => Promise<void>,
+  edit: {
+    /** The order's lines before this edit wrote. */
+    held: ReadonlyArray<any>;
+    /** Money received and credit, judged on the stored rows; throws when the invoice can't take these figures. */
+    judge: (plan: SiblingPlan) => Promise<void>;
+  },
 ): Promise<RestatedSiblings | null> {
   const siblings = await readResyncInvoices(tx, s.orderId, s.draftId);
   if (!siblings.length || firstWrittenOff(siblings)) return null;
@@ -73,6 +89,12 @@ export async function restateSiblings(
   const order = pairingLines(lineItems);
   const live = new Set(order.map((o) => o.id));
   const isOrderLine = orderLineTest(order);
+  const heldLive = edit.held.filter((l) => l.status !== "CANCELLED");
+  const before = pairingLines(heldLive);
+  const beforeIds = new Set(before.map((o) => o.id));
+  const storedRows: any[] = await tx.invoiceItem.findMany({
+    where: { invoiceId: { in: siblings.map((i) => i.id) } },
+  });
   const typed = new Map(lineItems.map((l) => [l.id as string, num(l.qty)]));
   const countLeft = new Map(typed);
   let feeLeft = num(all.shippingFee);
@@ -82,6 +104,7 @@ export async function restateSiblings(
     const feeIds: string[] = [];
     let unproven = false; // a product line that no order line answers for: nothing can prove what the invoice should bill
     const goods = new Map<string, { orderItemId: string; qty: number; subtotal: number }>();
+    const stored = new Map<string, any[]>(); // the rows of its untouched lines
     for (const it of inv.items) {
       if (isNsfLine(it)) continue;
       const { id } = pairOf(it, order, live);
@@ -95,6 +118,25 @@ export async function restateSiblings(
           qty: num(g?.qty) + num(it.qty),
           subtotal: num(g?.subtotal) + num(it.subtotal),
         });
+        const was = pairOf(it, before, beforeIds).id; // a full-list save wrote the lines new: same pairing rule
+        if (
+          untouched(
+            heldLive.find((l) => l.id === was),
+            lineItems.find((l) => l.id === id),
+          )
+        ) {
+          const row = storedRows.find((r) => r.id === it.id);
+          const [qty, unitPrice, subtotal, categoryTaxAmount] = [
+            num(row.qty),
+            num(row.unitPrice),
+            num(row.subtotal),
+            num(row.categoryTaxAmount),
+          ];
+          stored.set(orderItemId, [
+            ...(stored.get(orderItemId) ?? []),
+            { ...row, orderItemId, qty, unitPrice, subtotal, categoryTaxAmount },
+          ]);
+        }
       } else {
         feeIds.push(it.id);
         unproven ||= isOrderLine(it);
@@ -105,7 +147,7 @@ export async function restateSiblings(
     for (const [id, { qty }] of goods) {
       const free = countLeft.get(id);
       if (free === undefined) continue; // off the order
-      const bill = Math.min(qty, free);
+      const bill = stored.has(id) ? qty : Math.min(qty, free);
       held.set(id, bill);
       prior.set(id, typed.get(id)! - free);
       countLeft.set(id, free - bill);
@@ -119,17 +161,18 @@ export async function restateSiblings(
         [{ draft: inv, lines: lineItems.filter((l) => held.has(l.id)), feeIds }],
         "order",
         tx,
-        { preserveStatus: true, actor: s.actor, planOnly, held, prior, tax },
+        { preserveStatus: true, actor: s.actor, planOnly, held, prior, stored, tax },
       );
     const answer = await unlessRefused(async () => {
       let [next] = await rebuild(true);
-      if (!countLinesChanged([...goods.values()], next.lines)) {
+      const typedOnly = (ls: any[]) => ls.filter((l) => !stored.has(l.orderItemId));
+      if (!countLinesChanged(typedOnly([...goods.values()]), typedOnly(next.lines))) {
         if (shippingFee === num(inv.shippingFee)) return "SAME";
         tax = "STORED"; // same goods: only the fee moves
         [next] = await rebuild(true);
       }
       if (unproven) return null;
-      await judge({ invoiceId: inv.id, projectedTotal: next.total, lines: next.lines });
+      await edit.judge({ invoiceId: inv.id, projectedTotal: next.total, lines: next.lines });
       return "MOVES";
     });
     if (answer === "SAME") continue;

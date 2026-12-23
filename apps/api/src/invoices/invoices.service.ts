@@ -1876,6 +1876,7 @@ export class InvoicesService {
       sale?: SaleRevision;
       held?: HeldCounts;
       prior?: HeldCounts; // W-2783: what the sale's earlier invoices bill of each line, so parts add up to the line
+      stored?: ReadonlyMap<string, any[]>; // W-2783: a line's rows written back as they are
       tax?: "OWN_LINES" | "STORED"; // W-2783: instead of a share of the order's tax
     },
   ): Promise<any[]> {
@@ -1897,12 +1898,15 @@ export class InvoicesService {
       const priorPackByLine = priorUnitsPerBoxMap(draft.items ?? []);
       const billable = lines
         .map((li: any) => ({ li, billQty: billQtyOf(li) }))
-        .filter((x: any) => x.billQty > 0.001);
-      const itemsData = billable.map(({ li, billQty }: any) =>
-        this.buildInvoiceItemData(li, billQty, tenantId, {
-          priorPack: priorPackByLine.get(li.id),
-          priorBilledQty: opts?.prior?.get(li.id),
-        }),
+        .filter((x: any) => x.billQty > 0.001 || opts?.stored?.has(x.li.id));
+      const itemsData = billable.flatMap(
+        ({ li, billQty }: any): any[] =>
+          opts?.stored?.get(li.id) ?? [
+            this.buildInvoiceItemData(li, billQty, tenantId, {
+              priorPack: priorPackByLine.get(li.id),
+              priorBilledQty: opts?.prior?.get(li.id),
+            }),
+          ],
       );
       stampFromOrder(itemsData, order.lineItems); // W-1187: the order's order, per draft
       // B294: stamp the order's effective regular-tax rate onto every line so a

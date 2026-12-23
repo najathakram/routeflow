@@ -161,6 +161,8 @@ export interface UpdateFromOrderApply {
   expectedUpdatedAt: string;
   expectedNewTotal: number;
   expectedOrderTotal: number;
+  /** Saved with an order edit only: the preview's `otherInvoices`. Absent (none listed, or an older page) = not compared. */
+  expectedOtherInvoices?: UpdateFromOrderOtherInvoice[];
 }
 
 /**

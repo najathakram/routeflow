@@ -72,6 +72,7 @@ export const EXISTING_LINE_SELECT = {
 export const HELD_LINE_SELECT = {
   ...EXISTING_LINE_SELECT,
   ...STORED_UNIT_LINE_SELECT, // the stored unit snapshot the diff branch reads (master, units_v1)
+  name: true, // W-2783: pairs a custom line once a full-list save has written the lines new
   deliveredQty: true,
   invoicedQty: true,
   unitPrice: true,

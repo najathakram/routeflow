@@ -46,8 +46,9 @@ type Inv = {
 };
 type Shape = {
   status?: string;
-  /** Quantities of the order's lines, 10.00 each; with `pack`, pieces of a 10.00 box. */
+  /** Quantities of the order's lines, 10.00 (`price`) each; with `pack`, pieces of a 10.00 box. */
   lines: number[];
+  price?: number;
   pack?: number;
   delivered?: boolean;
   invoices: Inv[];
@@ -246,7 +247,8 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
           },
         }),
       );
-    const priced = (qty: number, price = 10) => cents((qty * price) / (s.pack ?? 1));
+    const each = s.price ?? 10;
+    const priced = (qty: number, price = each) => cents((qty * price) / (s.pack ?? 1));
     const billed = (it: Bill) =>
       "stray" in it
         ? it.stray
@@ -286,7 +288,7 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
             qty,
             position: k,
             invoicedQty: billedOf(k),
-            unitPrice: 10,
+            unitPrice: each,
             subtotal: priced(qty),
             ...boxed(qty),
             ...levied(k, priced(qty)),
@@ -333,7 +335,7 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
                 productId: products[it.line].id,
                 description: products[it.line].name,
                 qty: it.qty,
-                unitPrice: it.price ?? 10,
+                unitPrice: it.price ?? each,
                 subtotal: billed(it),
                 ...boxed(it.qty),
                 ...levied(it.line, billed(it)),
@@ -472,6 +474,7 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
           expectedUpdatedAt: p.updatedAt,
           expectedNewTotal: p.newInvoiceTotal,
           expectedOrderTotal: p.orderTotalAfter,
+          expectedOtherInvoices: p.otherInvoices,
         },
       }).then(
         (r: any): any => ({
@@ -674,6 +677,224 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
         120_000,
       );
     });
+
+    it("R-4535: A's billed count reads 8 while INV-1 bills 10: the sheet says out of step, so it can save", async () => {
+      const s = await split({}, {}, { items: [{ line: B, qty: 10 }] });
+      await raw.orderItem.update({ where: { id: s.lines[A].id }, data: { invoicedQty: 8 } });
+      const items = [priceOf(s, A, 3)];
+      const refused = await call(s, { replaceAll: false, items }).catch((e: any) => e.response);
+      expect(refused.code).toBe(API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW);
+      const { dry, p, save } = await sheet(s, 1, items, {});
+      expect({
+        outOfStep: [refused.invoicePreview.outOfStep, p.outOfStep],
+        wouldRefuse: dry.wouldRefuse,
+        shown: shown(s, p),
+        answer: await save(),
+        now: await totals(s),
+      }).toEqual({
+        outOfStep: [true, true],
+        wouldRefuse: null,
+        shown: { draft: 100, order: 130, others: [[0, true, 100, 30]] },
+        answer: { code: "saved", message: null },
+        now: {
+          invoices: [30, 100],
+          order: 130,
+          lines: [
+            [10, 3, 10],
+            [10, 10, 10],
+          ],
+        },
+      });
+    }, 120_000);
+
+    it("R-4535: a payment on the other invoice while the sheet is open: nothing is saved, the fresh sheet says it stays", async () => {
+      const s = await split();
+      const items = [priceOf(s, A, 3)];
+      const open = await sheet(s, 1, items, keep(s, B));
+      expect(shown(s, open.p).others).toEqual([[0, true, 100, 30]]);
+      const before = await totals(s);
+      const pay = await raw.invoicePayment.create({
+        data: {
+          tenantId,
+          invoiceId: s.invoices[0].id,
+          amount: 50,
+          method: "CASH",
+          status: "PAID",
+        } as any,
+      });
+      expect((await open.save()).code).toBe(API_ERROR_CODES.UPDATE_FROM_ORDER_STALE);
+      expect(await totals(s)).toEqual(before);
+      const again = await sheet(s, 1, items, keep(s, B));
+      expect(shown(s, again.p).others).toEqual([[0, true, 100, 100, "stays"]]);
+      // the other way round: it was to stay, and the payment is voided
+      await raw.invoicePayment.update({ where: { id: pay.id }, data: { status: "VOID" } });
+      expect((await again.save()).code).toBe(API_ERROR_CODES.UPDATE_FROM_ORDER_STALE);
+      expect(await totals(s)).toEqual(before);
+      expect((await (await sheet(s, 1, items, keep(s, B))).save()).code).toBe("saved");
+      expect((await totals(s)).invoices).toEqual([30, 80]);
+    }, 120_000);
+
+    /** The way in: a plain save is refused with the sheet of invoice `on`. */
+    const refused = async (s: Sale, items: object[]) => {
+      const e = await call(s, { replaceAll: false, items }).then(
+        () => ({ code: "saved" }) as any,
+        (x: any) => x.response,
+      );
+      expect(e.code).toBe(API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW);
+      return { others: shown(s, e.invoicePreview).others };
+    };
+
+    describe.each([
+      ["on its way", { status: "OUT_FOR_DELIVERY" }],
+      ["delivered", { status: "DELIVERED", delivered: true }],
+    ])("R-4534: a line this edit doesn't touch keeps its own price, the order %s", (_o, order) => {
+      // the draft bills B with no link, so a plain price edit is refused and opens the sheet
+      const unlinked = { items: [{ line: B, qty: 8, linked: false }] };
+      const adjusted = (price: number, more: Partial<Inv> = {}) => ({
+        items: [{ line: A, qty: 10, price }],
+        ...more,
+      });
+      const adjustments: Array<[string, Partial<Inv>]> = [
+        ["sent, adjusted to 9.00", adjusted(9)],
+        ["paid, adjusted to 9.00", adjusted(9, { status: "PAID", paid: 90 })],
+        ["sent, adjusted to 11.00", adjusted(11)],
+      ];
+      it.each(
+        adjustments.flatMap(([name, first]) => [
+          { name, first, typed: 12, edit: "B's price typed, Keep", pick: keep, draft: 80 },
+          { name, first, typed: 12, edit: "B's price typed, Use order", pick: use, draft: 120 },
+          { name, first, typed: 10, edit: "only a note", pick: keep, draft: 80 },
+        ]),
+      )(
+        "$name; $edit: nothing is written on it",
+        async ({ first, typed, pick, draft }) => {
+          const s = await split(order, first, unlinked);
+          const still = (await state(s)).invoices[0];
+          const items = [priceOf(s, B, typed)];
+          if (typed !== 10) expect(await refused(s, items)).toEqual({ others: undefined });
+          const note = typed === 10 ? { orderNotes: "Call first" } : {};
+          const r = await both(s, items, pick(s, B), note);
+          agree(r, [Number(still.total), 80]);
+          expect(r.now.invoices).toEqual([Number(still.total), draft]);
+          expect((await state(s)).invoices[0]).toEqual(still);
+        },
+        120_000,
+      );
+
+      it("the adjusted line beside a typed one on the same invoice: only the typed one moves", async () => {
+        const s = await split(
+          { ...order, lines: [10, 10, 10] },
+          {
+            items: [
+              { line: A, qty: 4, price: 9 },
+              { line: A, qty: 6, price: 8 },
+              { line: C, qty: 10 },
+            ],
+          },
+          unlinked,
+        );
+        const rows = async () =>
+          (await state(s)).invoices[0].items.filter((i) => i.orderItemId === s.lines[A].id);
+        const still = await rows();
+        await refused(s, [priceOf(s, C, 12)]);
+        const r = await both(s, [priceOf(s, C, 12)], keep(s, B));
+        agree(r, [184, 80]);
+        expect(r.now.invoices).toEqual([204, 80]); // 36 + 48, and C's 10 at 12.00
+        expect(await rows()).toEqual(still);
+      }, 120_000);
+    });
+
+    describe("R-4534: a box of 12 at 10.50 split 3 and 9: 2.63 and 7.87 stay", () => {
+      const split39 = (status: string) =>
+        sale({
+          status,
+          price: 10.5,
+          pack: 12,
+          lines: [12, 12],
+          invoices: [
+            {
+              items: [
+                { line: A, qty: 3, subtotal: 2.63 },
+                { line: B, qty: 12, linked: false },
+              ],
+            },
+            { status: "SENT", items: [{ line: A, qty: 9, subtotal: 7.87 }] },
+          ],
+        });
+      const typedB = (s: Sale) => ({ id: s.lines[B].id, boxes: 1, pieces: 0, unitPrice: 12 });
+
+      it("saved before the order is on its way: the order line keeps 10.50", async () => {
+        const s = await split39("CONFIRMED");
+        const { dry, p, save } = await sheet(
+          s,
+          0,
+          [typedB(s)],
+          { ...keep(s, A), ...keep(s, B) },
+          { ackSentRevert: true },
+        );
+        expect({ wouldRefuse: dry.wouldRefuse, shown: shown(s, p), answer: await save() }).toEqual({
+          wouldRefuse: null,
+          shown: { draft: 13.13, order: 21, others: undefined },
+          answer: { code: "saved", message: null },
+        });
+        const now = await state(s);
+        expect(now.invoices.map((i) => i.items.map((l) => Number(l.subtotal)))).toEqual([
+          [2.63, 10.5],
+          [7.87],
+        ]);
+        expect(now.order.lineItems.map((l) => Number(l.subtotal))).toEqual([10.5, 10.5]);
+      }, 120_000);
+
+      it("the sheet a refused save opens on an order on its way leaves the other invoice out", async () => {
+        const s = await split39("OUT_FOR_DELIVERY");
+        expect(await refused(s, [typedB(s)])).toEqual({ others: undefined });
+      }, 120_000);
+    });
+
+    it.each([
+      ["a product", false],
+      ["a custom line", true],
+    ])(
+      "R-4534: a save that sends the whole list writes the lines new; %s left as it was still keeps its price",
+      async (_n, custom) => {
+        const s = await split(
+          { status: "CONFIRMED" },
+          { items: [{ line: A, qty: 10, price: 9 }] },
+          { items: [{ line: B, qty: 10 }] },
+        );
+        const name = "Acme shelf help";
+        if (custom) {
+          await raw.orderItem.update({
+            where: { id: s.lines[A].id },
+            data: { productId: null, name },
+          });
+          await raw.invoiceItem.updateMany({
+            where: { orderItemId: s.lines[A].id },
+            data: { productId: null, description: name },
+          });
+        }
+        const r = await both(
+          s,
+          [
+            {
+              ...(custom ? { name } : { productId: s.lines[A].productId }),
+              qty: 10,
+              unitPrice: 10,
+            },
+            { productId: s.lines[B].productId, qty: 10, unitPrice: 10 },
+            { name: "Delivery help", qty: 1, unitPrice: 5 },
+          ],
+          {},
+          { replaceAll: true, ackSentRevert: true },
+        );
+        agree(r, [90, 100]);
+        expect(r.now.invoices).toEqual([90, 105]);
+        const row = (await state(s)).invoices[0].items[0];
+        expect([Number(row.unitPrice), Number(row.subtotal)]).toEqual([9, 90]);
+        expect(await raw.orderItem.count({ where: { id: s.lines[A].id } })).toBe(0); // the lines did get new ids
+      },
+      120_000,
+    );
 
     it("the other invoice bills a product nothing can place: it stays as it is, the draft is saved", async () => {
       const s = await split({}, { items: [{ line: A, qty: 10 }, { stray: 5 }] });

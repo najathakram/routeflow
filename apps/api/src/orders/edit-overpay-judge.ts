@@ -323,14 +323,14 @@ const codeOf = (e: unknown) =>
  * W-2783: another invoice of the sale, judged by the two rules every order edit meets (money received, credit taken) on
  * its stored rows against what "Update from order" would write. A no leaves that invoice as it is, never the save.
  */
-const judgeSibling =
-  (
-    deps: Parameters<typeof assertEditCannotOverpay>[0],
-    tx: any,
-    orderId: string,
-    edit: EditTailInput,
-  ) =>
-  async (plan: SiblingPlan): Promise<void> => {
+const judgeSibling = (
+  deps: Parameters<typeof assertEditCannotOverpay>[0],
+  tx: any,
+  orderId: string,
+  edit: EditTailInput,
+) => ({
+  held: edit.heldItems,
+  judge: async (plan: SiblingPlan): Promise<void> => {
     const invoices = { projectEditedInvoiceTotals: async () => [plan] };
     const projected = await assertEditCannotOverpay({ ...deps, invoices }, tx, orderId, {
       resync: false,
@@ -344,7 +344,8 @@ const judgeSibling =
       staffEdit: true,
       judges: (id) => id === plan.invoiceId,
     });
-  };
+  },
+});
 
 /** The dry run's answer travels as this error: thrown at the tail, it rolls the edit back; the controller returns 200. */
 export class EditDryRun extends Error {

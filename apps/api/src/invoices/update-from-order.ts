@@ -5,6 +5,7 @@ import type {
   UpdateFromOrderApply,
   UpdateFromOrderChoice,
   UpdateFromOrderInvoiceBlock,
+  UpdateFromOrderOtherInvoice,
   UpdateFromOrderPreview,
   UpdateFromOrderRefusal,
   UpdateFromOrderResult,
@@ -114,18 +115,20 @@ export class UpdateFromOrderService {
    * the preview of a refused staff edit (nothing is written by the caller's throw rolling back). A dry run returns the
    * preview after the write and lets the caller roll back; the confirm refuses like the standalone apply and a stale
    * figure is a 409 carrying a FRESH preview, so the sheet refreshes in place.
-   * W-2783: the sale's other invoices come first (`judge`: money and credit on their stored rows), so the draft and the
-   * order are built beside what those invoices bill after the edit.
+   * W-2783: the sale's other invoices come first (`edit`: the lines before it, the judge of money and credit), so the
+   * draft and the order are built beside what those invoices bill after the edit.
    */
   async inEdit(
     tx: any,
     orderId: string,
     block: UpdateFromOrderInvoiceBlock,
     actor: string | null,
-    judge: Parameters<typeof restateSiblings>[3],
+    edit: Parameters<typeof restateSiblings>[3],
   ) {
-    const siblings = await this.siblings(tx, orderId, block.invoiceId, actor, judge);
-    const built = await this.build(tx, block.invoiceId, block.choices ?? {}, actor);
+    const built = await this.build(tx, block.invoiceId, block.choices ?? {}, actor, () =>
+      this.siblings(tx, orderId, block.invoiceId, actor, edit),
+    );
+    const siblings = built.restated;
     if (built.orderId !== orderId) throw notAllowed("NO_ORDER"); // the block names this order's own invoice
     const dry = block.dryRun === true;
     if (!dry && built.refusal) throw notAllowed(built.refusal);
@@ -146,7 +149,8 @@ export class UpdateFromOrderService {
     if (
       built.updatedAt !== new Date(b.expectedUpdatedAt).toISOString() ||
       p.newInvoiceTotal !== roundMoney(num(b.expectedNewTotal)) ||
-      p.orderTotalAfter !== roundMoney(num(b.expectedOrderTotal))
+      p.orderTotalAfter !== roundMoney(num(b.expectedOrderTotal)) ||
+      (b.expectedOtherInvoices && figuresOf(p.otherInvoices) !== figuresOf(b.expectedOtherInvoices))
     )
       throw staleUpdate(p);
     return { preview: p, wouldRefuse: null, blocked, siblings };
@@ -157,12 +161,13 @@ export class UpdateFromOrderService {
     tx: any,
     orderId: string,
     invoiceId: string,
-    judge: Parameters<typeof restateSiblings>[3],
+    edit: Parameters<typeof restateSiblings>[3],
   ) {
-    const siblings = await this.siblings(tx, orderId, invoiceId, null, judge);
-    const built = await this.build(tx, invoiceId, {}, null);
+    const built = await this.build(tx, invoiceId, {}, null, () =>
+      this.siblings(tx, orderId, invoiceId, null, edit),
+    );
     if (built.write) await built.write();
-    return { ...(await built.preview()), ...others(siblings) };
+    return { ...(await built.preview()), ...others(built.restated) };
   }
 
   private siblings(
@@ -170,9 +175,9 @@ export class UpdateFromOrderService {
     orderId: string,
     draftId: string,
     actor: string | null,
-    judge: Parameters<typeof restateSiblings>[3],
+    edit: Parameters<typeof restateSiblings>[3],
   ) {
-    return restateSiblings(tx, this.invoices.fromOrderDeps(), { orderId, draftId, actor }, judge);
+    return restateSiblings(tx, this.invoices.fromOrderDeps(), { orderId, draftId, actor }, edit);
   }
 
   private async headOf(id: string, tx?: any) {
@@ -196,6 +201,7 @@ export class UpdateFromOrderService {
     id: string,
     choices: Record<string, UpdateFromOrderChoice>,
     actor: string | null,
+    restate?: () => ReturnType<typeof restateSiblings>,
   ) {
     const deps = this.invoices.fromOrderDeps();
     const invoice = await tx.invoice.findUnique({
@@ -209,6 +215,7 @@ export class UpdateFromOrderService {
     const outOfStep = orderId
       ? (await findOutOfStepOrders(tx, invoice.tenantId, { orderId })).found.length > 0
       : false;
+    const restated = restate ? await restate() : null; // after the flag: it repairs a wrong count, and the sheet must still save
     const order = orderId
       ? await tx.order.findUnique({
           where: { id: orderId },
@@ -342,6 +349,7 @@ export class UpdateFromOrderService {
       : undefined;
     return {
       orderId,
+      restated,
       refusal,
       plan,
       preview,
@@ -465,6 +473,9 @@ export class UpdateFromOrderService {
 /** The sheet's list of the sale's other invoices the save changes or leaves behind; no field when there are none. */
 const others = (s: Awaited<ReturnType<typeof restateSiblings>>) =>
   s?.others.length ? { otherInvoices: s.others } : {};
+/** What the sheet said each of them would hold, to compare with what this save makes of it. */
+const figuresOf = (o: UpdateFromOrderOtherInvoice[] = []) =>
+  JSON.stringify(o.map((i) => [i.invoiceId, roundMoney(num(i.newTotal))]).sort());
 
 /** Every refusal names its next step (O-09). Any payment row counts, any method or status but VOID (R5 b). */
 async function refusalOf(

@@ -1,4 +1,5 @@
 import {
+  IsArray,
   IsBoolean,
   IsISO8601,
   IsNumber,
@@ -7,7 +8,11 @@ import {
   IsString,
   ValidateIf,
 } from "class-validator";
-import type { UpdateFromOrderApply, UpdateFromOrderChoice } from "@routeflow/types";
+import type {
+  UpdateFromOrderApply,
+  UpdateFromOrderChoice,
+  UpdateFromOrderOtherInvoice,
+} from "@routeflow/types";
 
 /** B1659 PR-C1: POST /invoices/:id/update-from-order/preview (choices may be partial). */
 export class UpdateFromOrderPreviewDto {
@@ -30,4 +35,8 @@ export class UpdateFromOrderInvoiceBlockDto {
   @ValidateIf((o) => o.dryRun !== true) @IsISO8601() expectedUpdatedAt?: string;
   @ValidateIf((o) => o.dryRun !== true) @IsNumber() expectedNewTotal?: number;
   @ValidateIf((o) => o.dryRun !== true) @IsNumber() expectedOrderTotal?: number;
+  @IsOptional()
+  @IsArray()
+  @IsObject({ each: true })
+  expectedOtherInvoices?: UpdateFromOrderOtherInvoice[];
 }
