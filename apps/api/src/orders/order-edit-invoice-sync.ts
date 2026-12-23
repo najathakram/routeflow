@@ -80,6 +80,8 @@ export async function syncInvoicesAfterEdit(
     fullyBilledBefore?: boolean;
     /** W-2846: the lines billed short before the edit: a draft rebuilt here bills no more of them. */
     heldCounts?: HeldCounts;
+    /** W-2846: the edit was saved and this invoice left as it was; it no longer matches the order. */
+    keptInvoiceId?: string;
   },
   actor: string | null,
   staffEdit: boolean,
@@ -102,6 +104,8 @@ export async function syncInvoicesAfterEdit(
     // emits: neither the post-commit resync nor the price follow runs for it.
     rebuilt = true;
     invoicesRestated = restatedOf(routing.restatedRows);
+    if (routing.keptInvoiceId)
+      invoiceOutOfStep = { invoiceId: routing.keptInvoiceId, reason: "RESYNC_BAILED" };
   } else if (routing.postDeliveryEdit) {
     if (!routing.skipInPlaceResync) {
       const resynced = await (actor

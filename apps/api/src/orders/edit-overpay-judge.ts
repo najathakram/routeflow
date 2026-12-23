@@ -266,7 +266,7 @@ export async function judgeEditTail(
   edit: EditTailInput,
 ): Promise<boolean> {
   const iu = edit.invoiceUpdate;
-  if (!iu?.block) return judgeTail(deps, tx, orderId, edit);
+  if (!iu?.block) return judgeOrKeepInvoices(deps, tx, orderId, edit);
   // B1659 C1b / SR-4 (1): the R-1 locks first, THEN the one builder writes the invoice on THIS tx; its back-sync is
   // `recomputeOrderFromInvoices(orderId, tx)`, which skips the advisory (no advisory or recompute lock in the edit tx).
   await withOrderBillingLock(tx, deps.tenantId, orderId);
@@ -292,7 +292,7 @@ export async function judgeEditTail(
     excessToCredit: undefined,
   }; // W-1900: "Update from order" keeps the refusal
   if (iu.block.dryRun !== true) {
-    await judgeTail(deps, tx, orderId, rest);
+    await judgeOrKeepInvoices(deps, tx, orderId, rest);
     if (done.blocked) throw notAllowed(done.blocked);
     edit.markRestated?.(rest.heldCounts); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
     return true;
@@ -300,7 +300,7 @@ export async function judgeEditTail(
   // Amendment 4: the full path, then always roll back; the 200 body names the code a real save would get.
   let wouldRefuse: UpdateFromOrderDryRunResult["wouldRefuse"] = done.wouldRefuse;
   if (!wouldRefuse)
-    await judgeTail(deps, tx, orderId, rest)
+    await judgeOrKeepInvoices(deps, tx, orderId, rest)
       .then(() => edit.checkParts?.(tx))
       .catch((e) => {
         const code =
@@ -377,6 +377,8 @@ export type EditTailInput = {
   heldCounts?: HeldCounts;
   /** B1593 (R4): an invoice-led sale correction (PATCH /invoices/:id), restated in this tx delivered or not. */
   sale?: boolean;
+  /** W-2846: this edit is saved with its invoices left as they are; `asked` are the totals they would have got. */
+  keepInvoices?: (tx: any, asked: Projected[]) => Promise<void>;
   /** W-2667: called before delivery when the held lines read as not partly billed; the after-save sync needs it. */
   markFullyBilled?: () => void;
   /** W-2646: the part check the real save runs after this judge; the dry run asks it before it stops. */
@@ -386,6 +388,64 @@ export type EditTailInput = {
   /** W-1900: the attempt's collector (see `OverpayJudgeScope.excessToCredit`); used only by a staff correction or sale edit. */
   excessToCredit?: ExcessMoves;
 };
+
+/** What this edit's rebuild will bill, by the writer's own branch. */
+const projectRebuild = (
+  deps: Parameters<typeof assertEditCannotOverpay>[0],
+  tx: any,
+  orderId: string,
+  edit: EditTailInput,
+) =>
+  deps.invoices.projectEditedInvoiceTotals(tx, orderId, {
+    resync: !!edit.invoiceLed,
+    partials: false,
+    draft: !edit.invoiceLed,
+    held: edit.heldCounts,
+  });
+
+const isMoneyRefusal = (e: unknown): boolean => {
+  const code = e instanceof ConflictException && (e.getResponse() as { code?: string })?.code;
+  return (
+    code === API_ERROR_CODES.ORDER_EDIT_WOULD_OVERPAY ||
+    code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT
+  );
+};
+
+/**
+ * W-2846: holding a short line's count never turns a save away and never takes a bill below 0. Where money, a credit
+ * memo or a discount on the invoice stands above the held total but not above the order's own counts, the edit is saved,
+ * the invoices stay as they are and the save says so. What the order's own counts don't cover either goes as before.
+ */
+async function judgeOrKeepInvoices(
+  deps: Parameters<typeof assertEditCannotOverpay>[0],
+  tx: any,
+  orderId: string,
+  edit: EditTailInput,
+): Promise<boolean> {
+  if (!edit.heldCounts || !edit.keepInvoices) return judgeTail(deps, tx, orderId, edit);
+  const unheld = { ...edit, heldCounts: undefined }; // the order's own counts
+  let refused = false;
+  let skip = await judgeTail(deps, tx, orderId, edit).catch((e) => {
+    if (!isMoneyRefusal(e)) throw e;
+    refused = true;
+    return false;
+  });
+  if (refused) {
+    edit.excessToCredit?.pending.splice(0);
+    skip = await judgeTail(deps, tx, orderId, unheld);
+  }
+  const asked = await projectRebuild(deps, tx, orderId, edit);
+  const belowZero = asked.some((p) => p.projectedTotal < 0);
+  if (
+    refused ||
+    (belowZero &&
+      (await projectRebuild(deps, tx, orderId, unheld)).every((p) => p.projectedTotal >= 0))
+  ) {
+    edit.excessToCredit?.pending.splice(0); // nothing is restated, so no money moves
+    await edit.keepInvoices(tx, asked);
+  }
+  return skip;
+}
 
 async function judgeTail(
   deps: Parameters<typeof assertEditCannotOverpay>[0],
@@ -450,12 +510,7 @@ async function judgeTail(
             // W-2667: the restate relinks exact pairs first, so the plan must too. Only here: the floor has read its
             // rows by now (they still match by product), and holds the billing lock.
             if (edit.invoiceLed) await relinkExactPairs(tx, orderId);
-            return deps.invoices.projectEditedInvoiceTotals(tx, orderId, {
-              resync: !!edit.invoiceLed,
-              partials: false,
-              draft: !edit.invoiceLed,
-              held: edit.heldCounts,
-            });
+            return projectRebuild(deps, tx, orderId, edit);
           },
     postDelivery: edit.postDeliveryEdit,
     locked: resync || staffEdit, // the overpay judge already holds the billing lock

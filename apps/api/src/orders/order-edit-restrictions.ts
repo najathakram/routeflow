@@ -26,6 +26,7 @@ import type {
   SellingRestrictionsService,
 } from "../selling-restrictions/selling-restrictions.service";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { ORDER_LINE_ORDER_BY } from "./line-position";
 import { STORED_UNIT_LINE_SELECT } from "./unit-line-build";
 
 /**
@@ -79,6 +80,7 @@ export const HELD_LINE_SELECT = {
   promoFreeUnits: true,
   overrideReason: true,
   authorChannel: true, // SA ruling #3418: carried onto a re-created line (editedLineAuthors)
+  name: true, // W-2846: what a re-created unlisted line is matched by
 } as const;
 
 /** The at-stop door's held read (narrower than `heldLinesOf`: no invoiced count). */
@@ -91,7 +93,7 @@ export const doorLinesOf = (orderId: string) =>
 
 /** The `findMany` args of that LOCKED read, for one order. */
 export const heldLinesOf = (orderId: string) =>
-  ({ where: { orderId }, select: HELD_LINE_SELECT }) as const;
+  ({ where: { orderId }, orderBy: ORDER_LINE_ORDER_BY, select: HELD_LINE_SELECT }) as const;
 
 /** How `updateOrderItems` applies this payload for this principal (mirrors its branches). */
 export type OrderEditMode = { kind: "merge" } | { kind: "replace"; actor: ReplaceActor };

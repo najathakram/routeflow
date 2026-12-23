@@ -27,6 +27,7 @@ import type { OrderItem } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { describeDb } from "../common/testing/db-spec";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
+import { invoicesNeedReview } from "../invoices/invoice-partition";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
 import { captureProductsReturn } from "./testing/capture-products-return";
@@ -301,6 +302,8 @@ describeDb(
     }
     type Seeded = Awaited<ReturnType<typeof seed>>;
 
+    let marker: unknown; // the last save's `invoiceOutOfStep`: "Saved. The invoice was not updated."
+
     /** A save on the order page; the refusal's code (and words) when it is refused. */
     const save = (s: Seeded, dto: Record<string, unknown>, role: Role = "TENANT_ADMIN") =>
       h.tenantCtx
@@ -312,7 +315,10 @@ describeDb(
           ),
         )
         .then(
-          () => "saved",
+          (edited: any) => {
+            marker = edited.invoiceOutOfStep;
+            return "saved";
+          },
           (e: any) => {
             if (e?.result) return e.result;
             if (typeof e?.getStatus !== "function") throw e;
@@ -357,6 +363,28 @@ describeDb(
           orderBy: { id: "asc" },
         })
       ).map((i) => i.id);
+    /** Saved, the invoice left at `total`, and the save says so: "Saved. The invoice was not updated." */
+    const expectKept = async (s: Seeded, answer: string, total: number) => {
+      expect(answer).toBe("saved");
+      expect((await bills(s)).map((i) => i.total)).toEqual([total]);
+      expect(marker).toEqual({ invoiceId: s.first, reason: "RESYNC_BAILED" });
+    };
+    const memo = (s: Seeded, amount = 102) =>
+      h.prisma.creditNote.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: s.customer.id,
+          invoiceId: s.first,
+          creditNoteNumber: `CN-W2846-${s.slug}`,
+          amount,
+          status: "ISSUED",
+        },
+      });
+    const uncleared = (s: Seeded) =>
+      h.prisma.invoicePayment.updateMany({
+        where: { invoiceId: s.first },
+        data: { method: "CHECK", status: "PENDING" },
+      });
     const revisions = (s: Seeded) =>
       h.prisma.auditLog.count({ where: { tenantId: s.tenantId, action: "invoice.revised" } });
 
@@ -516,26 +544,21 @@ describeDb(
         items: [{ id: s.a.id, unitPrice: to, overrideReason: "deal" }],
       });
 
-      it("a credit memo on the invoice: the floor reads the held count", async () => {
+      it("a credit memo on the invoice: a cut it stands above is saved, the invoice stays and the save says so", async () => {
         const s = await seed();
-        await h.prisma.creditNote.create({
-          data: {
-            tenantId: s.tenantId,
-            customerId: s.customer.id,
-            invoiceId: s.first,
-            creditNoteNumber: `CN-W2846-${s.slug}`,
-            amount: 102,
-            status: "ISSUED",
-          },
-        });
-        // W-2579: staff may not cut what a memo took from. 44 pcs at 29.00 is 106.33, a cut; 48 pcs read 116.00 and passed
-        expect(await save(s, cheaper(s, 29))).toMatch(/^409 ORDER_EDIT_BELOW_CREDIT/);
-        expect((await bills(s))[0].total).toBe(120);
-        expect(await save(s, price(s))).toBe("saved");
-        expect((await bills(s))[0].total).toBe(142);
+        await memo(s);
+        // W-2579: 44 pcs at 29.00 is 106.33, a cut of what the memo took from; 48 pcs read 116.00 and passed
+        await expectKept(s, await save(s, cheaper(s, 29)), 120);
+        await expectKept(s, await save(s, orderNote()), 120); // a later save says it again
+        // the price back: the order and the invoice agree again
+        expect(await save(s, cheaper(s, 30))).toBe("saved");
+        expect([(await bills(s))[0].total, marker]).toEqual([120, undefined]);
+        expect(await save(s, cheaper(s, 29))).toBe("saved");
+        expect(await save(s, price(s))).toBe("saved"); // a rise the memo allows restates the invoice
+        expect([(await bills(s))[0].total, marker]).toEqual([142, undefined]);
       }, 120_000);
 
-      it("a credit memo made with products: the floor reads the held count", async () => {
+      it("a credit memo made with products: the same", async () => {
         const s = await seed();
         const who = {
           tenantId: s.tenantId,
@@ -544,8 +567,15 @@ describeDb(
         };
         await captureProductsReturn(h.prisma, h.tenantCtx, who, s.orderId, s.a.productId!, 44); // 110.00
         // 44 pcs at 28.00 is 102.67; 48 pcs would have been 112.00 and passed
-        expect(await save(s, cheaper(s, 28))).toMatch(/^409 ORDER_EDIT_BELOW_CREDIT/);
-        expect((await bills(s))[0].total).toBe(120);
+        await expectKept(s, await save(s, cheaper(s, 28)), 120);
+      }, 120_000);
+
+      it("paid by a check still to clear: 3.67 can't become credit, so the invoice stays and the save says so", async () => {
+        const s = await seed({ paid: 120 });
+        await uncleared(s);
+        await expectKept(s, await save(s, cheaper(s, 29)), 120); // 48 pcs read 126.00 and passed
+        // what 48 pcs doesn't cover either is refused as today, in the same words
+        expect(await save(s, cheaper(s, 20))).toMatch(/^409 ORDER_EDIT_WOULD_OVERPAY .*cleared/);
       }, 120_000);
 
       it("PAID 120.00, A at 29.00: judged and written at 116.33, so 3.67 becomes the customer's credit", async () => {
@@ -558,16 +588,22 @@ describeDb(
         expect(over.meta).toMatchObject({ overpaidBy: 3.67 });
       }, 90_000);
 
-      it("a price cut under the invoice's discount is refused, never a bill below 0", async () => {
+      it("a price cut under the invoice's discount: never a bill below 0", async () => {
         const s = await seed({ discount: 100 });
-        expect(await save(s, cheaper(s, 3))).toMatch(/^409 ORDER_EDIT_WOULD_OVERPAY/); // 11.00 + 10.00 - 100.00
-        expect((await bills(s))[0].total).toBe(20);
+        await expectKept(s, await save(s, cheaper(s, 24)), 20); // 88.00 + 10.00 - 100.00; 48 pcs read 6.00 and passed
+        expect(await save(s, cheaper(s, 3))).toMatch(/^409 ORDER_EDIT_WOULD_OVERPAY/); // as today: 12.00 + 10.00 - 100.00
       }, 90_000);
 
       it("a driver's edit", async () => {
         const s = await seed();
         expect(await save(s, otherQty(s), "DRIVER")).toBe("saved");
         expect((await bills(s))[0].total).toBe(125);
+      }, 90_000);
+
+      it("the only billed line taken off: A stays not billed", async () => {
+        const s = await seed({ status: "CONFIRMED", lines: [{ ...A, billed: 0 }, B] });
+        expect(await save(s, { items: [{ id: s.b.id, action: "DELETE" }] })).toBe("saved");
+        expect((await bills(s)).map((i) => i.total)).toEqual([0]); // was 120
       }, 90_000);
     });
 
@@ -609,15 +645,16 @@ describeDb(
     }, 90_000);
 
     describe("a full-list save (every line sent, new ids) before delivery", () => {
-      const list = (s: Seeded) =>
+      const list = (s: Seeded, role: Role = "CUSTOMER") =>
         s.rows.map((r) => ({
+          ...(role === "TENANT_ADMIN" ? { id: r.id } : {}), // the office names its lines
           productId: r.productId,
           qty: Number(r.qty),
           ...(r.boxes != null ? { boxes: r.boxes, pieces: r.pieces } : {}),
         }));
       const wholeList = async (role: Role, on: boolean, lines: Line[]) => {
         const s = await seed({ status: "CONFIRMED", on, lines });
-        const answer = await save(s, { replaceAll: true, items: list(s) }, role);
+        const answer = await save(s, { replaceAll: true, items: list(s, role) }, role);
         return { answer, totals: (await bills(s)).map((i) => i.total), billed: await billed(s) };
       };
       it.each<Role>(["TENANT_ADMIN", "CUSTOMER", "DRIVER"])(
@@ -639,16 +676,110 @@ describeDb(
         240_000,
       );
 
-      it("two lines of one product: which one was short can't be told, so it is refused", async () => {
-        const lines = [{ ...A, billed: 0 }, B, { ...A, again: true, billed: 48 }];
-        for (const on of [true, false])
-          expect(await wholeList("CUSTOMER", on, lines)).toEqual({
-            answer:
-              "409 ORDER_INVOICES_NEED_REVIEW We couldn't change this order. Contact your supplier to update it.",
-            totals: [130],
-            billed: ["0 of 48", "2 of 2", "48 of 48"], // was 48 of 48 twice
-          });
+      const again: Line = { ...A, again: true, billed: 48 };
+      it.each<[string, Line[], number[], string[]]>([
+        ["not billed", [{ ...A, billed: 0 }, B, again], [130], ["0 of 48", "2 of 2", "48 of 48"]], // was 250
+        ["billed short", [A, B, again], [240], ["44 of 48", "2 of 2", "48 of 48"]], // was 250
+      ])(
+        "two lines of one product, the first %s: matched first to first",
+        async (_n, lines, totals, counts) => {
+          for (const role of ["TENANT_ADMIN", "CUSTOMER"] as const)
+            expect(await wholeList(role, false, lines)).toEqual({
+              answer: "saved",
+              totals,
+              billed: counts,
+            });
+        },
+        120_000,
+      );
+
+      it.each<[string, Line[], (s: Seeded) => object[], number, string[]]>([
+        [
+          "A counted in Cases now: 44 pcs are 3.666 Cases, never 4",
+          [A, B],
+          (s) => [
+            { id: s.a.id, productId: s.a.productId, qty: 4 },
+            { productId: s.b.productId, qty: 2 },
+          ],
+          119.98, // was 130
+          ["3.666 of 4", "2 of 2"],
+        ],
+        [
+          "A in Cases, now in pieces: 3 Cases are 36 pcs",
+          [{ ...A, qty: 4, billed: 3, byCase: true }, B],
+          (s) => [
+            { id: s.a.id, productId: s.a.productId, qty: 48, boxes: 4, pieces: 0 },
+            { productId: s.b.productId, qty: 2 },
+          ],
+          100, // was 130
+          ["36 of 48", "2 of 2"],
+        ],
+        [
+          "A split over two lines: together the 44 pcs",
+          [A, B],
+          (s) => [
+            { id: s.a.id, productId: s.a.productId, qty: 24, boxes: 2, pieces: 0 },
+            { productId: s.b.productId, qty: 2 },
+            { productId: s.a.productId, qty: 24, boxes: 2, pieces: 0 },
+          ],
+          120, // was 130
+          ["24 of 24", "2 of 2", "20 of 24"],
+        ],
+        [
+          "two lines of A made one: the pieces of both",
+          [A, B, again],
+          (s) => [
+            { id: s.a.id, productId: s.a.productId, qty: 96, boxes: 8, pieces: 0 },
+            { productId: s.b.productId, qty: 2 },
+          ],
+          240, // was 250
+          ["92 of 96", "2 of 2"],
+        ],
+      ])(
+        "%s",
+        async (_n, lines, items, total, counts) => {
+          const s = await seed({ status: "CONFIRMED", on: false, lines });
+          expect(await save(s, { replaceAll: true, items: items(s) })).toBe("saved");
+          expect((await bills(s)).map((i) => i.total)).toEqual([total]);
+          expect(await billed(s)).toEqual(counts);
+        },
+        90_000,
+      );
+
+      it("a list that takes the delivery charge off under a credit memo: kept, and the next save finds its lines", async () => {
+        const s = await seed({ status: "CONFIRMED", on: false, fee: 7 });
+        await memo(s, 122);
+        const items = list(s, "TENANT_ADMIN");
+        await expectKept(s, await save(s, { replaceAll: true, items, shippingFee: 0 }), 127); // 120.00 now; 48 pcs read 130.00
+        expect(await billed(s)).toEqual(["44 of 48", "2 of 2"]);
+        const db = h.prisma.forTenant.bind(h.prisma);
+        const review = () => h.tenantCtx.run(s.tenantId, () => invoicesNeedReview(db(), s.orderId));
+        expect(await review()).toBe(false); // true refuses the next edit and Generate Invoice
+        const a = await h.prisma.orderItem.findFirstOrThrow({
+          where: { orderId: s.orderId, productId: s.a.productId },
+        });
+        const up = { items: [{ id: a.id, unitPrice: 36, overrideReason: "deal" }] };
+        expect(await save(s, up)).toBe("saved");
+        expect((await bills(s)).map((i) => i.total)).toEqual([142]);
       }, 120_000);
+
+      it("switch off, a list with a cheaper A under a discount: never a bill below 0", async () => {
+        const s = await seed({ status: "CONFIRMED", on: false, discount: 100 });
+        const items = list(s, "TENANT_ADMIN");
+        Object.assign(items[0], { unitPrice: 24, overrideReason: "deal" });
+        await expectKept(s, await save(s, { replaceAll: true, items }), 20); // 88.00 + 10.00 - 100.00; 48 pcs read 6.00
+        expect(await billed(s)).toEqual(["44 of 48", "2 of 2"]);
+      }, 90_000);
+
+      it("a list that takes the delivery charge off under a bigger discount: kept, and A stays not billed on the next save", async () => {
+        const lines = [{ ...A, billed: 0 }, B];
+        const s = await seed({ status: "CONFIRMED", lines, fee: 7, discount: 15 });
+        const items = list(s, "TENANT_ADMIN");
+        const answer = await save(s, { replaceAll: true, items, shippingFee: 0 });
+        await expectKept(s, answer, 2); // 10.00 - 15.00; 48 pcs read 115.00 and passed
+        await expectKept(s, await save(s, orderNote()), 2); // was 115
+        expect(await billed(s)).toEqual(["0 of 48", "2 of 2"]);
+      }, 90_000);
     });
 
     it.each([
@@ -687,7 +818,7 @@ describeDb(
       120_000,
     );
 
-    it("3 of 4 Cases billed, the line rewritten in pieces: refused, never billed as 3 pieces or as 48", async () => {
+    it("3 of 4 Cases billed, the line rewritten in pieces: 36 pcs, never 3 pieces or 48", async () => {
       for (const on of [true, false]) {
         const s = await seed({
           status: "CONFIRMED",
@@ -695,8 +826,8 @@ describeDb(
           lines: [{ ...A, qty: 4, billed: 3, byCase: true }, B],
         });
         const inPieces = { items: [{ id: s.a.id, qty: 48, boxes: 4, pieces: 0 }] };
-        expect(await save(s, inPieces)).toMatch(/^409 ORDER_INVOICES_NEED_REVIEW/);
-        expect((await bills(s))[0].total).toBe(100);
+        expect(await save(s, inPieces)).toBe("saved");
+        expect((await bills(s))[0]).toMatchObject({ total: 100, lines: ["36@30=90", "2@5=10"] });
       }
     }, 90_000);
 
