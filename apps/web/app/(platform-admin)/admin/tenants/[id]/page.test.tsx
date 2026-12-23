@@ -295,8 +295,14 @@ describe("REG-B857: tenant plan controls offer the published catalog, not a hard
     superAdminClient.post.mockResolvedValueOnce({
       data: { plan: "GROWTH", periodEnd: "2026-10-25T00:00:00.000Z", cardBillingEnded: ended },
     });
+    const planReads = () =>
+      superAdminClient.get.mock.calls.filter(([u]: [string]) => u.includes("catchup")).length;
+    await waitFor(() => expect(planReads()).toBeGreaterThan(0));
+    const before = planReads();
     fireEvent.click(screen.getByRole("button", { name: "Activate subscription" }));
     const done = await screen.findByText(/Subscription activated/);
+    // the Pricing card reads again how they pay, so its Create link is the right one without a reload
+    await waitFor(() => expect(planReads()).toBe(before + 1));
     if (line) expect(done).toHaveTextContent(line);
     else expect(done).not.toHaveTextContent(/Payment recorded/);
   });

@@ -63,6 +63,8 @@ export interface SessionTerms {
   planVersionId?: string;
   /** AUTOPAY-1 PR-A1 fix 1: a Pay now marker. In the hash, so a marked and an unmarked session are never each other's. */
   payNow?: "active_no_card";
+  /** W-2917: paid by hand up to here, so nothing is charged before `anchorAt`. In the hash: never a page that charges today. */
+  paidThrough?: Date;
 }
 export interface OpenLink {
   kind: "card" | "catch_up";
@@ -239,6 +241,7 @@ const termsHash = (terms: SessionTerms, surface: CheckoutSurface) =>
       checkoutUiMode(surface),
       ...(terms.planVersionId ? [terms.planVersionId] : []),
       ...(terms.payNow ? [`payNow:${terms.payNow}`] : []),
+      ...(terms.paidThrough ? [`paidThrough:${terms.paidThrough.getTime()}`] : []),
     ]),
   ).slice(0, 32);
 

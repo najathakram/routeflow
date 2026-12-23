@@ -994,7 +994,7 @@ function BillingTab({
       </AdminCard>
 
       {/* Pricing — resolved catalog/custom price + the sole checkout entry point */}
-      <TenantPricingCard tenantId={tenant.id} />
+      <TenantPricingCard tenantId={tenant.id} readAgainOn={tenant} />
     </div>
   );
 }

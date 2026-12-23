@@ -296,7 +296,14 @@ function savedMessage(sync: PriceSyncResult, asked: PriceOverrideEffective): str
  * point for a tenant — it absorbs the page's former plain "Create Checkout Session"
  * button, which had no interval and used the retired env-price path.
  */
-export function TenantPricingCard({ tenantId }: { tenantId: string }) {
+export function TenantPricingCard({
+  tenantId,
+  readAgainOn,
+}: {
+  tenantId: string;
+  /** The business as the page last read it: a new read (a payment recorded) reads the link and the pay plan again. */
+  readAgainOn?: unknown;
+}) {
   const [pricing, setPricing] = React.useState<TenantPricingResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState<string | null>(null);
@@ -338,7 +345,7 @@ export function TenantPricingCard({ tenantId }: { tenantId: string }) {
 
   React.useEffect(() => {
     loadOpenLink();
-  }, [loadOpenLink]);
+  }, [loadOpenLink, readAgainOn]);
 
   const loadPayReport = React.useCallback(() => {
     setPayReadFailed(false);
@@ -354,7 +361,7 @@ export function TenantPricingCard({ tenantId }: { tenantId: string }) {
 
   React.useEffect(() => {
     loadPayReport();
-  }, [loadPayReport]);
+  }, [loadPayReport, readAgainOn]);
 
   // The link expires at its own `expiresAt`: a timer, plus a re-check when the tab wakes or regains focus (timers
   // are delayed across sleep), plus the check below for a link already past its expiry when read. An expired link is

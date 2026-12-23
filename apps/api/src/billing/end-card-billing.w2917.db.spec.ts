@@ -80,6 +80,10 @@ class FakeStripe {
   create = this.call("create", () => ({ id: "cs_new", url: "https://pay.example.test/c/new" }));
   client = {
     checkout: { sessions: { list: this.list, expire: this.expire, create: this.create } },
+    products: {
+      retrieve: this.call("product", (id: string) => ({ id, active: true })),
+      create: this.call("productCreate", ({ name }: any) => ({ id: `prod_${name}` })),
+    },
   };
 }
 
@@ -670,6 +674,32 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
         harness.billing,
       ).plan(id);
 
+    /** Presses Create link and returns the body Stripe was asked to open. */
+    const pressCreateLink = async (id: string) => {
+      Object.assign((harness.billing as any).pricing, {
+        resolveTenantPricing: async () => ({
+          planKey: "GROWTH",
+          planName: "Growth",
+          monthly: 249,
+        }),
+        checkoutPriceData: async () => ({
+          currency: "usd",
+          unit_amount: 24900,
+          recurring: { interval: "month" },
+        }),
+      });
+      await harness.billing.createCheckoutSession(id, { surface: "ADMIN_LINK" } as any);
+      return (stripe.create.mock.calls.at(-1) as any[])[0];
+    };
+    const day = (epochS: number) => new Date(epochS * 1000).toISOString();
+    const expectNothingBefore = (params: any, firstCharge: string) => {
+      expect(day(params.subscription_data.trial_end)).toBe(firstCharge);
+      expect(params.subscription_data).not.toHaveProperty("billing_cycle_anchor");
+      expect(params.subscription_data).not.toHaveProperty("proration_behavior");
+      // a line that does not recur would be charged today, trial or not
+      expect(params.line_items.every((l: any) => l.price_data.recurring)).toBe(true);
+    };
+
     // On December 23: what the check paid is never charged again, so the invoiced-by-hand link is the one offered.
     it.each([
       [90, "2027-04-01", 7363],
@@ -732,6 +762,126 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
       expect(r.plan).toEqual({ ok: false, reason: "paid_after_gap" });
       expect(r.hasStripeSubscription).toBe(true);
       await expect(createLinkCheck(b.id)).resolves.toBeUndefined();
+      const paidThrough = (await row(b.id)).periodEnd!;
+      const { trial_end } = (await pressCreateLink(b.id)).subscription_data;
+      expect(trial_end * 1000).toBeGreaterThan(paidThrough.getTime() - DAY / 2); // a 1st is a 1st from noon
+    });
+
+    describe("the ordinary link takes the card today and charges nothing before what was paid runs out", () => {
+      const onDate = async (iso: string, fn: () => Promise<void>) => {
+        jest.useFakeTimers({
+          now: new Date(iso),
+          doNotFake: ["nextTick", "setImmediate", "setTimeout", "setInterval"],
+        });
+        try {
+          await fn();
+        } finally {
+          jest.useRealTimers();
+        }
+      };
+      it("a 90-day check, an add-on only staff can grant still on", async () => {
+        await onDate("2026-12-23T08:00:00.000Z", async () => {
+          const b = await business({ status: "ACTIVE", card: true });
+          await record(b.id, { billingPeriodDays: 90 });
+          expect((await catchup(b.id)).ineligible).toContain("billable_addon_not_card_billable");
+          const params = await pressCreateLink(b.id);
+          expectNothingBefore(params, "2027-04-01T12:00:00.000Z");
+          expect(params.line_items).toHaveLength(1);
+        });
+      });
+
+      it("a 90-day check, a self-serve add-on at an older price", async () => {
+        await onDate("2026-12-23T08:00:00.000Z", async () => {
+          const b = await business({ status: "ACTIVE", card: true });
+          await prisma.tenantAddon.updateMany({
+            where: { tenantId: b.id },
+            data: { addonKey: "FORECASTING", sku: "FORECASTING", priceSnapshot: 18 },
+          });
+          await record(b.id, { billingPeriodDays: 90 });
+          const params = await pressCreateLink(b.id);
+          expectNothingBefore(params, "2027-04-01T12:00:00.000Z");
+          expect(params.line_items.map((l: any) => l.price_data.unit_amount)).toEqual([
+            24900, 2000,
+          ]);
+        });
+      });
+
+      it("pressed right after the check on a page not reloaded: the card is kept, nothing counts as paid", async () => {
+        await onDate("2026-12-23T08:00:00.000Z", async () => {
+          const b = await business({ status: "ACTIVE", card: true });
+          await prisma.tenantAddon.deleteMany({ where: { tenantId: b.id } });
+          const { periodEnd } = await record(b.id, { billingPeriodDays: 90 });
+          const params = await pressCreateLink(b.id);
+          expectNothingBefore(params, "2027-04-01T12:00:00.000Z");
+          expect(params.success_url).toContain("card=1"); // "Card added", never "Payment received"
+
+          const sub = `${b.subId}_new`;
+          const period = {
+            current_period_start: nowS(),
+            current_period_end: params.subscription_data.trial_end,
+          };
+          stripe.subs.set(sub, {
+            id: sub,
+            customer: b.customer,
+            status: "trialing",
+            trial_end: params.subscription_data.trial_end,
+            items: { data: [{ id: `si_${sub}`, price: { unit_amount: 24900 }, ...period }] },
+          });
+          const session = {
+            id: `cs_${sub}`,
+            customer: b.customer,
+            subscription: sub,
+            status: "complete",
+            payment_status: "no_payment_required",
+            amount_total: 0,
+            created: nowS(),
+            metadata: params.metadata,
+          };
+          await harness.complete(session);
+          await harness.complete(session); // Stripe may send it twice
+          await harness.billing.handleWebhookEvent({
+            id: `evt_inv_${sub}`,
+            type: "invoice.payment_succeeded",
+            data: {
+              object: { id: `in_${sub}`, customer: b.customer, subscription: sub, amount_paid: 0 },
+            },
+          });
+          expect(await statusOf(b.id)).toBe("ACTIVE");
+          const after = await row(b.id);
+          expect(after).toMatchObject({ stripeSubId: sub, externalPayment: false });
+          expect(after.periodEnd!.getTime()).toBeGreaterThanOrEqual(periodEnd.getTime());
+          expect(stripe.subs.get(sub).status).toBe("trialing");
+          expect(await mrrBooked(b.id)).toEqual([]); // it was paying and it still is
+          const notices = await prisma.auditLog.findMany({
+            where: { tenantId: b.id, action: "STRIPE_CARD_REPLACED_MANUAL_PAY" },
+          });
+          expect(notices.map((n) => (n.meta as any).message)).toEqual([
+            "A card was added for this business, so its manual (bank transfer) invoicing was turned off. Nothing was charged. The card is first charged on April 1, 2027. They had paid through March 23, 2027, and the card doesn't bill the days between. Check that no RouteFlow invoice for the same period is still open.",
+          ]);
+        });
+      });
+
+      it("paid through tomorrow, too close for Stripe: the next possible 1st, never today", async () => {
+        await onDate("2026-12-30T08:00:00.000Z", async () => {
+          const b = await business({ status: "ACTIVE", card: true });
+          await record(b.id, { billingPeriodDays: 1 });
+          expectNothingBefore(await pressCreateLink(b.id), "2027-02-01T12:00:00.000Z");
+        });
+      });
+
+      it("nothing paid ahead any more: today's link, as before", async () => {
+        await onDate("2026-12-23T08:00:00.000Z", async () => {
+          const b = await business({ status: "ACTIVE", card: true });
+          await record(b.id);
+          await prisma.tenantSubscription.update({
+            where: { tenantId: b.id },
+            data: { periodEnd: new Date(Date.now() - DAY) },
+          });
+          const { subscription_data } = await pressCreateLink(b.id);
+          expect(subscription_data).not.toHaveProperty("trial_end");
+          expect(day(subscription_data.billing_cycle_anchor)).toBe("2027-01-01T12:00:00.000Z");
+        });
+      });
     });
 
     it("waits while Stripe has not confirmed the old card is over", async () => {
