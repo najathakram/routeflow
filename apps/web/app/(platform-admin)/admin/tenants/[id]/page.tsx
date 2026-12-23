@@ -196,7 +196,7 @@ const businessState = ({
 > => ({
   tenantId: id,
   closed: status === "SUSPENDED" || status === "CANCELLED" ? status : null,
-  trialEndsAt: status === "TRIAL" || status === "READ_ONLY" ? trialEndsAt : null,
+  trialEndsAt: status === "ACTIVE" ? null : trialEndsAt,
 });
 
 function TenantAdminSection({

@@ -140,8 +140,8 @@ export async function admitWaitingSignup(
 ): Promise<boolean> {
   const state = await verificationLinkState(tx, user);
   if (state === "none") return false;
-  await tx.user.update({ where: { id: user.id }, data: { status: "ACTIVE" } });
   if (state === "legacy") await issueSignupLink(tx, user.id); // so it has a row too, burned with the rest just below
+  await tx.user.update({ where: { id: user.id }, data: { status: "ACTIVE" } });
   await revokeUserLinkTokens(tx, user.id);
   await tx.auditLog.create({
     data: {
