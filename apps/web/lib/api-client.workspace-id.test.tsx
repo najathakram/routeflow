@@ -48,3 +48,17 @@ it("follows the new ID in the page, the cookie and the sign-in page's remembered
   await endStaffSession();
   expect(readLastWorkspace()).toBe("acme");
 });
+
+it("takes a new ID another tab's refresh stored", () => {
+  localStorage.setItem(OP_KEYS.accessToken, token("acme-2"));
+  render(
+    <AuthProvider>
+      <Seen />
+    </AuthProvider>,
+  );
+
+  localStorage.setItem(OP_KEYS.accessToken, token("acme"));
+  act(() => void window.dispatchEvent(new StorageEvent("storage")));
+
+  expect(screen.getByText("acme")).toBeInTheDocument();
+});

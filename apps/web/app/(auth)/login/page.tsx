@@ -262,7 +262,7 @@ export default function LoginPage() {
             />
             {!errors.workspace && (
               <p id="workspace-hint" className="text-xs text-navy/70">
-                It&rsquo;s in your sign-up email.
+                It&rsquo;s in the email we sent you.
               </p>
             )}
           </div>

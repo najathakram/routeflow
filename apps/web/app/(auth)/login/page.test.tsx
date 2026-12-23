@@ -337,8 +337,8 @@ describe("LoginPage — Workspace ID (W2 B3)", () => {
   it("labels the field Workspace ID and says where to find it", () => {
     renderWithProviders(<LoginPage />);
     const field = screen.getByLabelText("Workspace ID");
-    expect(screen.getByText("It’s in your sign-up email.")).toBeInTheDocument();
-    expect(field).toHaveAccessibleDescription("It’s in your sign-up email.");
+    expect(screen.getByText("It’s in the email we sent you.")).toBeInTheDocument();
+    expect(field).toHaveAccessibleDescription("It’s in the email we sent you.");
   });
 
   it("starts empty on a device that has signed in to nothing", () => {
