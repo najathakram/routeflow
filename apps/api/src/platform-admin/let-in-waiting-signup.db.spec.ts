@@ -43,6 +43,7 @@ describeDb("W-2918a: letting a waiting sign-up in, on a real database", () => {
   let audits: { action: string; meta: Record<string, unknown> }[] = [];
   let sendAnswer: Record<string, unknown> = { delivered: true, transport: "test" };
   let ownHash = "";
+  const invalidated: string[] = [];
   let seq = 0;
 
   const mkTenant = async (tag: string, over: Partial<Prisma.TenantUncheckedCreateInput> = {}) => {
@@ -142,7 +143,7 @@ describeDb("W-2918a: letting a waiting sign-up in, on a real database", () => {
       none,
       none,
       none,
-      { invalidate: () => undefined } as never,
+      { invalidate: (id: string) => invalidated.push(id) } as never,
       {
         log: async (row: { action: string; meta: Record<string, unknown> }) => {
           audits.push(row);
@@ -341,6 +342,61 @@ describeDb("W-2918a: letting a waiting sign-up in, on a real database", () => {
       const { tempPassword } = (won[0] as PromiseFulfilledResult<{ tempPassword: string }>).value;
       expect(await auth.validateUser(user.username, tempPassword, tenant.id)).not.toBeNull();
     }, 60_000);
+  });
+
+  describe("the trial starts when somebody can finally sign in", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const daysFromNow = (d: Date | null) => Math.round((d!.getTime() - Date.now()) / DAY);
+    const readTenant = (id: string) => prisma.tenant.findUniqueOrThrow({ where: { id } });
+    const trialAudits = () => audits.filter((a) => a.action === "TENANT_TRIAL_EXTENDED");
+
+    it("ended 3 days ago and nobody ever signed in: open again, 14 days from now, once", async () => {
+      const tenant = await mkTenant("p", {
+        status: "READ_ONLY",
+        readOnlyReason: "trial_expired",
+        trialEndsAt: new Date(Date.now() - 3 * DAY),
+      });
+      const user = await mkWaiting(tenant.id);
+      await letIn(tenant.id, user.id);
+      const after = await readTenant(tenant.id);
+      expect([after.status, after.readOnlyReason]).toEqual(["TRIAL", null]);
+      expect(daysFromNow(after.trialEndsAt)).toBe(14);
+      expect(invalidated).toContain(tenant.id);
+      expect(trialAudits()).toHaveLength(1);
+      await refusal(letIn(tenant.id, user.id));
+      expect(trialAudits()).toHaveLength(1);
+      expect((await readTenant(tenant.id)).trialEndsAt).toEqual(after.trialEndsAt);
+    }, 60_000);
+
+    it.each([
+      ["somebody had signed in", "TRIAL", null, -3, true],
+      ["the trial ends later than 14 days from now", "TRIAL", null, 20, false],
+      ["a paying business", "ACTIVE", null, -3, false],
+      ["read-only for another reason", "READ_ONLY", "payment_overdue", -3, false],
+    ] as const)(
+      "%s: the trial stays as it is",
+      async (_n, status, reason, days, signedIn) => {
+        const tenant = await mkTenant(`q${++seq}`, {
+          status,
+          readOnlyReason: reason,
+          trialEndsAt: new Date(Date.now() + days * DAY),
+        });
+        if (signedIn) {
+          await mkAdmin(tenant.id, { status: UserStatus.ACTIVE, lastLoginAt: new Date() });
+        }
+        const user = await mkWaiting(tenant.id);
+        await letIn(tenant.id, user.id);
+        expect((await read(user.id)).status).toBe(UserStatus.ACTIVE);
+        const after = await readTenant(tenant.id);
+        expect([after.status, after.readOnlyReason, after.trialEndsAt]).toEqual([
+          status,
+          reason,
+          tenant.trialEndsAt,
+        ]);
+        expect(trialAudits()).toHaveLength(0);
+      },
+      60_000,
+    );
   });
 
   describe("send the sign-up email again, for one business", () => {
