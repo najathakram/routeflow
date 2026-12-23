@@ -671,6 +671,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "PlatformAdminController.previewBusinessProfile": "UNGUARDED",
   "PlatformAdminController.previewConfigSnapshotRestore": "UNGUARDED",
   "PlatformAdminController.previewTenantFeatures": "UNGUARDED",
+  "PlatformAdminController.resendSignupEmail": "UNGUARDED",
   "PlatformAdminController.resetAdminPassword": "UNGUARDED",
   "PlatformAdminController.restoreConfigSnapshot": "UNGUARDED",
   "PlatformAdminController.revokeFeatureOverride": "UNGUARDED",

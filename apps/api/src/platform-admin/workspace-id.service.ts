@@ -15,6 +15,7 @@ import {
 import { ConfigService } from "@nestjs/config";
 import { TenantClass, type Prisma } from "@prisma/client";
 import { AuditService } from "../audit/audit.service";
+import { hasProvenAddress } from "../auth/verification-link-eligibility";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { isInternalEmail } from "../common/internal-email";
 import { ALL_RESERVED_IDS, WORKSPACE_ID_SHAPE } from "../common/workspace-id";
@@ -164,7 +165,7 @@ export class WorkspaceIdService {
   }
 
   /**
-   * Mails the new ID to the admins whose address is confirmed: ACTIVE, with no sign-up link still waiting.
+   * Mails the new ID to the admins whose address is proven (`hasProvenAddress`).
    * Never throws (the ID has changed already); returns the masked addresses a mail really left for.
    */
   private async tellAdmins(tenantId: string, slug: string): Promise<string[]> {
@@ -181,9 +182,8 @@ export class WorkspaceIdService {
           role: "TENANT_ADMIN",
           status: "ACTIVE",
           deletedAt: null,
-          emailVerificationTokens: { none: { usedAt: null } },
         },
-        select: { email: true },
+        select: { id: true, email: true, status: true, emailVerifiedAt: true },
       });
       const mail = routeflowNotice({
         subject: `Your Workspace ID is now ${slug}`,
@@ -195,8 +195,10 @@ export class WorkspaceIdService {
         cta: { label: "Sign in", url: `${webBase}/login?workspace=${slug}` },
         why: "You are getting this because you are an admin of this business.",
       });
-      for (const { email } of admins) {
+      for (const admin of admins) {
+        const { email } = admin;
         if (!email || isInternalEmail(email)) continue;
+        if (!(await hasProvenAddress(this.prisma, admin))) continue;
         const r = await this.email.sendPlatform({ to: email, tenantId, ...mail });
         if (r.delivered) sent.push(maskEmail(email));
       }

@@ -43,6 +43,8 @@ import { UpdateTenantPlanDto } from "./dto/update-tenant-plan.dto";
 import { CreateTenantDto } from "./dto/create-tenant.dto";
 import { CreateTenantAdminDto } from "./dto/create-tenant-admin.dto";
 import { ResetAdminPasswordDto } from "./dto/reset-admin-password.dto";
+import { ResendSignupEmailDto } from "./dto/resend-signup-email.dto";
+import { TenantsService } from "../tenants/tenants.service";
 import { ExtendTrialDto } from "./dto/extend-trial.dto";
 import { ActivateSubscriptionDto } from "./dto/activate-subscription.dto";
 import { UpdateTenantConfigDto } from "./dto/update-tenant-config.dto";
@@ -148,6 +150,8 @@ export class PlatformAdminController {
     @Optional() private readonly featureChanges?: FeatureChangeService,
     // W-1954 A1b: the live and pinned catalogs for a row's `includedIn` and `planGives`. Last and optional, like the two above.
     @Optional() private readonly planCatalog?: PlanCatalogService,
+    // W-2918: the sign-up link's own service. Last and optional, like the three above.
+    @Optional() private readonly tenants?: TenantsService,
   ) {}
 
   /**
@@ -358,7 +362,24 @@ export class PlatformAdminController {
     @CurrentUser() admin: JwtPayload,
     @Body() dto: ResetAdminPasswordDto,
   ) {
-    return this.svc.resetTenantAdminPassword(id, admin.sub, dto?.userId);
+    return this.svc.resetTenantAdminPassword(id, admin.sub, dto?.userId, dto?.letIn);
+  }
+
+  @Post("tenants/:id/resend-signup-email")
+  @HttpCode(HttpStatus.OK)
+  @Throttle({ default: { ttl: 900_000, limit: 5 } })
+  @ApiOperation({ summary: "Send a new sign-up link to one waiting admin of this business" })
+  async resendSignupEmail(
+    @Param("id") id: string,
+    @CurrentUser() admin: JwtPayload,
+    @Body() dto: ResendSignupEmailDto,
+  ) {
+    const result = await this.tenants!.resendSignupEmail(id, dto.userId);
+    await this.svc.recordAdminAction(id, admin.sub, AdminAuditAction.TENANT_SIGNUP_EMAIL_RESENT, {
+      userId: dto.userId,
+      ...(result.sent ? { sent: true } : { sent: false, reason: result.reason }),
+    });
+    return result;
   }
 
   @Get("tenants/:id/admin")

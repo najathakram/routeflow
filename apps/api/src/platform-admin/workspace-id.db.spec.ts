@@ -16,6 +16,7 @@ import { UsersService } from "../users/users.service";
 import { TenantsService } from "../tenants/tenants.service";
 import { TenantsController } from "../tenants/tenants.controller";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { admitWaitingSignup } from "../auth/verification-link-eligibility";
 import { WorkspaceIdService } from "./workspace-id.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -144,6 +145,12 @@ describeDb("changing a Workspace ID, on a real database", () => {
       data: { userId: pending.id, tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 1e6) },
     });
     await mkAdmin(b.id, UserStatus.INACTIVE);
+    // Let in by hand: ACTIVE with the link burned, but nobody proved the address.
+    const letIn = await mkAdmin(b.id, UserStatus.INACTIVE);
+    await prisma.userEmailVerificationToken.create({
+      data: { userId: letIn.id, tokenHash: randomUUID(), expiresAt: new Date(Date.now() + 1e6) },
+    });
+    expect(await prisma.$transaction((tx) => admitWaitingSignup(tx, letIn))).toBe(true);
     mails.length = 0;
     const next = name("new");
 

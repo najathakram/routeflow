@@ -25,6 +25,7 @@ import { RfInvoicesAdminService } from "./rf-invoices.service";
 import { AppConfig } from "../config/configuration";
 import { EmailModule } from "../email/email.module";
 import { BillingModule } from "../billing/billing.module";
+import { TenantsModule } from "../tenants/tenants.module";
 
 @Module({
   imports: [
@@ -42,6 +43,7 @@ import { BillingModule } from "../billing/billing.module";
     EmailModule,
     BillingModule,
     PolicyModule,
+    TenantsModule,
   ],
   controllers: [
     PlatformAdminController,
