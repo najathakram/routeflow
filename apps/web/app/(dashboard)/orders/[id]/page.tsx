@@ -224,7 +224,7 @@ export default function OrderDetailPage() {
     (customerDetail as { pricingTier?: number } | undefined)?.pricingTier,
   );
   // units_v1: the EFFECTIVE numeric tier `OrderLineUnitPicker` needs (it resolves the ladder
-  // price at this tier, same source as isSpecialTierForProductId below).
+  // price at this tier, same source as `isSpecialTierFor` above).
   const tierForProductId = React.useCallback(
     (productId: string) => customerTierFor(cpMap.get(productId), customerTier),
     [cpMap, customerTier],

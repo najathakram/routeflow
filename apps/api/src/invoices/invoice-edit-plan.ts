@@ -85,7 +85,11 @@ export interface EditPayloadLine {
 }
 
 /** A stored InvoiceItem row, as this module reads it (Prisma Decimals arrive as objects). */
-export type StoredEditRow = Record<string, any> & { id: string };
+export type StoredEditRow = Record<string, any> & {
+  id: string;
+  priceType?: string | null;
+  overrideReason?: string | null;
+};
 
 export interface LineMatch {
   row: StoredEditRow | null;

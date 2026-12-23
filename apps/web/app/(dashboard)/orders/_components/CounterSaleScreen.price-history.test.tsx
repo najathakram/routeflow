@@ -265,16 +265,6 @@ const openHistory = async (name: string) => {
 };
 const priceBtn = (dialog: HTMLElement, price: string) =>
   within(dialog).findByRole("button", { name: `Use this price (${price})` });
-/** Opens the panel for `name`, taps Use on the `price` row and waits for the price dialog it opens. */
-const chooseHistoryPrice = async (name: string, price: string) => {
-  const panel = await openHistory(name);
-  fireEvent.click(await priceBtn(panel, price));
-  await waitFor(() =>
-    expect(screen.queryAllByRole("dialog", { name: `Change the price for ${name}` })).toHaveLength(
-      1,
-    ),
-  );
-};
 const completeBtn = () => screen.getByRole("button", { name: "Complete & show receipt" });
 const interactiveCount = (name: string) => lineOf(name).querySelectorAll("button, input").length;
 
@@ -408,10 +398,12 @@ describe("W-853 the panel's pack rule, on the counter", () => {
   });
 });
 
-describe("W-853 Use this price: a line that needs a reason opens the dialog, and Apply is the write (SA-1071 P1 applies the rest at once)", () => {
+describe("W-853 Use this price writes at once; a reason is never required (SA-1071 P1, W-2854)", () => {
   const priceDialog = (name = "Cola") =>
     screen.findByRole("dialog", { name: `Change the price for ${name}` });
   const priceField = () => screen.getByRole("textbox", { name: "Price per item" });
+  const useAt = async (name: string, price: string) =>
+    fireEvent.click(await priceBtn(await openHistory(name), price));
   /** Charges the sale and returns the first item sent. */
   const charge = async () => {
     fireEvent.click(screen.getByRole("radio", { name: "Card" }));
@@ -420,17 +412,16 @@ describe("W-853 Use this price: a line that needs a reason opens the dialog, and
     return mutateAsync.mock.calls[0][0].dto.items[0] as Record<string, unknown>;
   };
 
-  it("opens the dialog with the history price in the number field, and nothing is priced until Apply", async () => {
+  it("W-2854: a special-price line takes the history price at once: no dialog, no reason", async () => {
     renderTill(<CounterSaleScreen />);
     await scan("COLA");
-    await pick("Acme Cafe"); // a special price: the change needs a reason
-    await chooseHistoryPrice("Cola", "$9.00");
-    expect(priceField()).toHaveValue("9.00");
-    await waitFor(() => expect(priceField()).toHaveFocus());
-    expect(screen.queryByRole("dialog", { name: "Price history" })).toBeNull();
-    expect(total()).toHaveTextContent("$8.00");
-    expect(screen.queryAllByTestId("line-price-chip")).toHaveLength(0);
-    expect(mutateAsync).not.toHaveBeenCalled();
+    await pick("Acme Cafe"); // a special price
+    await useAt("Cola", "$9.00");
+    await waitFor(() => expect(total()).toHaveTextContent("$9.00"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const item = await charge();
+    expect(item).toMatchObject({ unitPrice: 9 });
+    expect(item).not.toHaveProperty("priceReason");
   });
 
   it("a Use writes the line once, exactly as a typed price does for the same number", async () => {
@@ -491,7 +482,7 @@ describe("W-853 Use this price: a line that needs a reason opens the dialog, and
     });
   });
 
-  it("a dialog left on Percent off, with a reason and an error in it, opens from history clean: 9.00 is a price, not 9% off", async () => {
+  it("a dialog left on Percent off, with a reason in it, does not colour a history Use: 9.00 is a price, not 9% off, and no reason goes", async () => {
     renderTill(<CounterSaleScreen />);
     await scan("COLA");
     await pick("Acme Cafe");
@@ -509,14 +500,12 @@ describe("W-853 Use this price: a line that needs a reason opens the dialog, and
     expect(await screen.findByRole("alert")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await chooseHistoryPrice("Cola", "$9.00");
-    expect(priceField()).toHaveValue("9.00");
-    expect(screen.getByRole("textbox", { name: "Reason (required)" })).toHaveValue("");
-    expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("radio", { name: "Set price" })).toBeChecked();
+    await useAt("Cola", "$9.00");
+    await waitFor(() => expect(total()).toHaveTextContent("$9.00"));
+    expect(await charge()).not.toHaveProperty("priceReason");
   });
 
-  it("SA-1021 C9(b): a history price applied for a plain customer, then a special-tier customer: Charge asks for the reason and nothing is sent", async () => {
+  it("SA-1021 C9(b): a history price applied for a plain customer, then a special-tier customer: Charge goes through with no reason", async () => {
     renderTill(<CounterSaleScreen />);
     await scan("COLA");
     await pick("Beta Deli");
@@ -524,52 +513,43 @@ describe("W-853 Use this price: a line that needs a reason opens the dialog, and
     await waitFor(() => expect(total()).toHaveTextContent("$9.00"));
     await pick("Acme Cafe");
     await waitFor(() => expect(screen.getByTestId("counter-reprice-note")).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("radio", { name: "Card" }));
-    fireEvent.click(completeBtn());
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Add a reason for Cola. Acme Cafe has a special price on it.",
-    );
-    expect(mutateAsync).not.toHaveBeenCalled();
+    const item = await charge();
+    expect(item).toMatchObject({ unitPrice: 9 });
+    expect(item).not.toHaveProperty("priceReason");
   });
 
-  it("Cancel from a history Use that opened the dialog leaves the line untouched, and the next plain Change price opens empty", async () => {
+  it("after a history Use, the next plain Change price opens empty", async () => {
     renderTill(<CounterSaleScreen />);
     await scan("COLA");
     await pick("Acme Cafe");
-    await chooseHistoryPrice("Cola", "$9.00");
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    expect(total()).toHaveTextContent("$8.00");
-    expect(within(lineOf("Cola")).queryAllByTestId("line-price-chip")).toHaveLength(0);
-    expect(mutateAsync).not.toHaveBeenCalled();
+    await useAt("Cola", "$9.00");
+    await waitFor(() => expect(total()).toHaveTextContent("$9.00"));
     fireEvent.click(screen.getByRole("button", { name: "Change price for Cola" }));
     await priceDialog();
     expect(priceField()).toHaveValue("");
   });
 
-  it("using the same price twice opens the dialog twice", async () => {
+  it("using the same price twice, with a reset between, writes it both times", async () => {
     renderTill(<CounterSaleScreen />);
     await scan("COLA");
     await pick("Acme Cafe");
-    await chooseHistoryPrice("Cola", "$9.00");
-    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-    await chooseHistoryPrice("Cola", "$9.00");
-    expect(priceField()).toHaveValue("9.00");
+    await useAt("Cola", "$9.00");
+    await waitFor(() => expect(total()).toHaveTextContent("$9.00"));
+    fireEvent.click(within(lineOf("Cola")).getByRole("button", { name: "Reset price" }));
+    await waitFor(() => expect(total()).toHaveTextContent("$8.00"));
+    await useAt("Cola", "$9.00");
+    await waitFor(() => expect(total()).toHaveTextContent("$9.00"));
   });
 
-  it("a special-tier customer's dialog asks for the reason: no reason, no write, no POST; with one it is sent", async () => {
+  it("W-2854: a reason typed in the Change price dialog of a special-tier customer is sent", async () => {
     renderTill(<CounterSaleScreen />);
     await scan("COLA");
     await pick("Acme Cafe");
-    await chooseHistoryPrice("Cola", "$9.00"); // Acme's price is 8.00
-    expect(screen.getByRole("textbox", { name: "Reason (required)" })).toHaveValue("");
-    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(/reason/i);
-    expect(screen.getByRole("dialog", { name: "Change the price for Cola" })).toBeInTheDocument();
-    expect(total()).toHaveTextContent("$8.00");
-    expect(mutateAsync).not.toHaveBeenCalled();
-    fireEvent.change(screen.getByRole("textbox", { name: "Reason (required)" }), {
+    fireEvent.click(screen.getByRole("button", { name: "Change price for Cola" }));
+    await priceDialog();
+    fireEvent.change(priceField(), { target: { value: "9" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Add a reason/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: /^Reason, optional/ }), {
       target: { value: "Matched last invoice" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
@@ -613,7 +593,8 @@ describe("W-853 Use this price: a line that needs a reason opens the dialog, and
     renderTill(<CounterSaleScreen />);
     await scan("COLA");
     await pick("Acme Cafe");
-    await chooseHistoryPrice("Cola", "$9.00");
+    fireEvent.click(screen.getByRole("button", { name: "Change price for Cola" }));
+    await screen.findByRole("dialog", { name: "Change the price for Cola" });
     fireEvent.keyDown(screen.getByRole("dialog", { name: "Change the price for Cola" }), {
       key: "Escape",
       code: "Escape",
@@ -703,17 +684,12 @@ describe("SA-1071 P1: Use applies at once on an ordinary line", () => {
     expect(await observed()).toEqual({ dialogs: 0, panel: 0, total: "$9.00", reset: 1 });
   });
 
-  it("P1a: a special-tier line with a real change still opens the dialog and asks for the reason", async () => {
+  it("P1a (W-2854): a special-tier line with a real change applies at once too", async () => {
     renderTill(<CounterSaleScreen />);
     await scan("COLA");
     await pick("Acme Cafe"); // tier 2 is a special price
     await usePrice("Cola", "$9.00");
-    expect(
-      await screen.findByRole("dialog", { name: "Change the price for Cola" }),
-    ).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Price per item" })).toHaveValue("9.00");
-    expect(screen.getByRole("textbox", { name: "Reason (required)" })).toHaveValue("");
-    expect(total()).toHaveTextContent("$8.00");
+    expect(await observed()).toEqual({ dialogs: 0, panel: 0, total: "$9.00", reset: 1 });
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 

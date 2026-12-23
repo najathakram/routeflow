@@ -4,11 +4,9 @@ import { renderWithProviders, screen } from "@/test-utils/render";
 import EditInvoicePage from "./page";
 
 /**
- * H3b — the invoice edit form sends a line's `overrideReason` the way the New-sale builder does: the
- * Reason field shows once a product line's price moves off the price it was offered at, and the trimmed
- * reason rides that line of the PATCH. A line whose price did not move never shows the field and never
- * sends a reason (the server keeps its stored type/reason/author). The server decides whether the move
- * NEEDS a reason (a special price does) and its 400 text reaches the save-error toast.
+ * H3b / W-2854: the invoice edit form sends a line's `overrideReason` the way the New-sale builder does. The reason
+ * is optional: a link offers it beside a staff price or a saved reason, and the trimmed text rides that line of the
+ * PATCH. A held price sends it only when it changed; a price typed back to the original sends none.
  */
 
 const updateMutate = jest.fn();

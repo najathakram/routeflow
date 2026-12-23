@@ -15,14 +15,7 @@ const HINT = "Press Enter again to apply.";
 function mount(over: Partial<CounterLinePriceEditProps> = {}) {
   const onApply = jest.fn();
   const utils = render(
-    <CounterLinePriceEdit
-      canEditPrices
-      name="Cola"
-      line={plain}
-      customerName="Acme"
-      onApply={onApply}
-      {...over}
-    />,
+    <CounterLinePriceEdit canEditPrices name="Cola" line={plain} onApply={onApply} {...over} />,
   );
   return { ...utils, onApply };
 }

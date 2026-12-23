@@ -287,10 +287,11 @@ export function priceWrite(it: PriceMove, price: number) {
 }
 
 /** W-2854: offer a reason on a staff price or beside a stored one; never on a price nobody typed. */
-function offersReason(it: EditItemState): boolean {
+export function offersReason(it: EditItemState): boolean {
   if (it.isUnlisted) return false;
   if (it.overrideReason?.trim()) return true;
-  if (it.isNew) return isPriceOverridden(it);
+  // A new line's own price is the customer's, not list: only a unit pick records it apart.
+  if (it.isNew && it.reasonBaselinePrice == null) return isPriceOverridden(it);
   if (movedFrom(it.unitPrice, it)) return true;
   return (
     it.reasonBaselinePrice == null && (it.priceType === "DISCOUNTED" || it.priceType === "MANUAL")
@@ -507,10 +508,18 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
         ...(priceChanged ? { unitPrice: edited.unitPrice } : {}),
         ...notePatch,
       });
+    } else if (!edited.isUnlisted && reasonChanged && !qtyChanged && !priceChanged) {
+      // W-2854: a reason alone names no quantity, so it saves on a count-locked line too.
+      updates.push({
+        id: edited.id,
+        action: "UPDATE",
+        overrideReason: (edited.overrideReason ?? "").trim(),
+        ...notePatch,
+      });
     } else if (edited.packLocked) {
       // SA-1097 A-2: a pack-locked line takes a note only - no qty or split, so the server's note-only path writes it.
       if (noteChanged) updates.push({ id: edited.id, action: "UPDATE", ...notePatch });
-    } else if (qtyChanged || priceChanged || noteChanged || reasonChanged) {
+    } else if (qtyChanged || priceChanged || noteChanged) {
       // SA-1546 M2: a correctable line's price-only edit names no quantity (a price is never a delivered statement); a changed
       // quantity opts in to the server's correction with `correctDelivered`.
       const quantityFields =
@@ -525,9 +534,7 @@ export function buildItemUpdates(items: EditItemState[], original: OrderItem[]):
         ...(edited.unitLabel ? { unitLabel: edited.unitLabel, productId: edited.productId } : {}),
         ...(priceChanged
           ? { unitPrice: edited.unitPrice, overrideReason: edited.overrideReason }
-          : reasonChanged
-            ? { overrideReason: (edited.overrideReason ?? "").trim() }
-            : {}),
+          : {}),
         ...notePatch,
       });
     }

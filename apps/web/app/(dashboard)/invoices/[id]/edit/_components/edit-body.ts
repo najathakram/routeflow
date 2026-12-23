@@ -80,10 +80,20 @@ export function carryReason(was: LineItemState, next: LineItemState): LineItemSt
   return next.overrideReason === undefined ? { ...next, overrideReason: next.storedReason } : next;
 }
 
+/** W-2854: where the reason link shows: a staff price, or a saved reason. */
+export const offersReason = (it: LineItemState): boolean =>
+  !!it.productId &&
+  (priceMoved(it) ||
+    !!it.storedReason ||
+    (!!it.id && (it.priceType === "DISCOUNTED" || it.priceType === "MANUAL")));
+
 /** W-2854: a new price sends the typed reason; a held price sends it only when it changed ("" empties). */
 function reasonPayload(it: LineItemState) {
   const typed = (it.overrideReason ?? "").trim();
-  const send = priceMoved(it) ? !!typed : typed !== (it.storedReason ?? "").trim();
+  // A price typed back hides the link: what was typed beside the dropped price is not sent.
+  const send = priceMoved(it)
+    ? !!typed
+    : offersReason(it) && typed !== (it.storedReason ?? "").trim();
   return send ? { overrideReason: typed } : {};
 }
 

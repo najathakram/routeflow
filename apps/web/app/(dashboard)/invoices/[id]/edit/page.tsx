@@ -83,7 +83,7 @@ import {
   editBody,
   lineFreeUnits,
   lineSplit,
-  priceMoved,
+  offersReason,
   carryReason,
   type LineItemState,
 } from "./_components/edit-body";
@@ -1821,19 +1821,14 @@ export default function EditInvoicePage() {
                             />
                           )}
                           {/* W-2854: an optional reason, only beside a staff price or a saved one. */}
-                          {item.productId &&
-                            (priceMoved(item) ||
-                              item.storedReason ||
-                              (item.id &&
-                                (item.priceType === "DISCOUNTED" ||
-                                  item.priceType === "MANUAL"))) && (
-                              <PriceReason
-                                key={item.key}
-                                value={item.overrideReason}
-                                productName={item.description}
-                                onChange={(v) => updateItem(item.key, { overrideReason: v })}
-                              />
-                            )}
+                          {offersReason(item) && (
+                            <PriceReason
+                              key={item.key}
+                              value={item.overrideReason}
+                              productName={item.description}
+                              onChange={(v) => updateItem(item.key, { overrideReason: v })}
+                            />
+                          )}
                         </MobileField>
                         <MobileField label="Disc. $" className="col-span-2 md:col-span-1">
                           <MoneyInput

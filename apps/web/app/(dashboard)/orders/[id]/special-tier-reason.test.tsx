@@ -5,7 +5,7 @@ jest.mock("@/lib/api/product-units", () => ({ useProductUnits: () => ({ data: []
 jest.mock("@/lib/api/margin", () => ({ useMarginConfig: () => ({ data: undefined }) }));
 jest.mock("@/lib/api/products", () => ({ useProducts: () => ({ data: undefined }) }));
 
-import { buildItemUpdates, priceWrite } from "./_components/order-line-edit";
+import { buildItemUpdates, offersReason, priceWrite } from "./_components/order-line-edit";
 
 const move = { originalUnitPrice: 18, originalOverrideReason: "price match" };
 const orig = [
@@ -64,5 +64,23 @@ describe("edit page — the reason follows the price (W-2854)", () => {
     const [update] = buildItemUpdates(edited({ unitPrice: 29, overrideReason: undefined }), orig);
     expect(update.unitPrice).toBe(29);
     expect(update.overrideReason).toBeUndefined();
+  });
+
+  it("a product added on a unit, its price untouched, offers no reason: it is the customer's own price, not list", () => {
+    // Case picked for a special-price customer: unit price = their price, basePrice = list
+    const added = {
+      isNew: true,
+      productId: "p",
+      unitPrice: 8,
+      basePrice: 10,
+      reasonBaselinePrice: 8,
+    };
+    expect(offersReason(added as never)).toBe(false);
+    expect(offersReason({ ...added, unitPrice: 9 } as never)).toBe(true);
+  });
+
+  it("only the reason changed: the entry is the id, the action and the text, no quantity", () => {
+    const [update] = buildItemUpdates(edited({ overrideReason: "dented cans" }), orig);
+    expect(update).toEqual({ id: "li-1", action: "UPDATE", overrideReason: "dented cans" });
   });
 });
