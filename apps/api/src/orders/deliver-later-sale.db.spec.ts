@@ -313,6 +313,23 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
       invoices,
     };
   }
+  /** The date is set, the timers run: the database client needs them. */
+  const clock = (now: Date) =>
+    jest.useFakeTimers({
+      now,
+      doNotFake: [
+        "hrtime",
+        "nextTick",
+        "performance",
+        "queueMicrotask",
+        "setImmediate",
+        "clearImmediate",
+        "setInterval",
+        "clearInterval",
+        "setTimeout",
+        "clearTimeout",
+      ],
+    });
   const refusal = (p: Promise<unknown>): Promise<any> =>
     p.then(
       () => "done",
@@ -363,21 +380,7 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
   it("saved for a later date, marked delivered today: the delivery day is the business's today, where UTC is already tomorrow", async () => {
     // 7 pm on 22 December in Los Angeles; the picker's planned day is the 26th
     const now = new Date("2026-12-23T03:00:00Z");
-    jest.useFakeTimers({
-      now,
-      doNotFake: [
-        "hrtime",
-        "nextTick",
-        "performance",
-        "queueMicrotask",
-        "setImmediate",
-        "clearImmediate",
-        "setInterval",
-        "clearInterval",
-        "setTimeout",
-        "clearTimeout",
-      ],
-    });
+    clock(now);
     const t = await seed();
     const zone = "America/Los_Angeles";
     await h.prisma.tenantConfig.create({ data: { tenantId: t.tenantId, timezone: zone } });
@@ -744,5 +747,133 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
     expect(await due({ dueDate: inDays(30), paymentTermsLabel: "Net 30" }, 30)).toEqual([4, 34]);
     // a due date already behind the delivery day is still the one the person typed
     expect(await due({ dueDate: inDays(1) }, 1)).toEqual([4, 1]);
+  }, 60_000);
+
+  const NET_30 = { paymentTermsLabel: "Net 30" };
+  // The modal sends the changed date alone, so the row keeps its "Net 30".
+  const TYPED = { dueDate: "2027-03-15", referenceNumber: "", subject: "" };
+  it.each<[string, string, string, object, string | null, object | null, string]>([
+    [
+      "a date typed in Edit terms stays",
+      "2026-12-18",
+      "2026-12-22",
+      { ...NET_30, dueDate: "2027-01-17" },
+      null,
+      TYPED,
+      "2027-03-15",
+    ],
+    [
+      "an untouched Net 30 counts from the delivery day",
+      "2026-12-18",
+      "2026-12-22",
+      { ...NET_30, dueDate: "2027-01-17" },
+      null,
+      null,
+      "2027-01-21",
+    ],
+    [
+      "Net 30 over a month end",
+      "2027-01-31",
+      "2027-02-28",
+      { ...NET_30, dueDate: "2027-03-02" },
+      null,
+      null,
+      "2027-03-30",
+    ],
+    [
+      "Net 30 on the business's own days",
+      "2026-12-18",
+      "2026-12-22",
+      { ...NET_30, dueDate: "2027-01-17" },
+      "America/Los_Angeles",
+      null,
+      "2027-01-21",
+    ],
+    [
+      "a new invoice date with the due date left as it was",
+      "2026-12-18",
+      "2026-12-22",
+      { ...NET_30, dueDate: "2027-01-17" },
+      null,
+      { issueDate: "2026-12-20", dueDate: "2027-01-17", ...NET_30 },
+      "2027-01-17",
+    ],
+  ])(
+    "due date: %s",
+    async (_name, saved, delivered, terms, zone, edit, due) => {
+      // 7 pm in Los Angeles is the next day in UTC
+      const at = (day: string) =>
+        zone ? new Date(Date.parse(`${day}T03:00:00Z`) + DAY_MS) : new Date(`${day}T15:00:00Z`);
+      const t = await seed();
+      if (zone)
+        await h.prisma.tenantConfig.create({ data: { tenantId: t.tenantId, timezone: zone } });
+      clock(at(saved));
+      const d = await t.save({ ...terms, deliveredOn: "2027-06-01" });
+      if (edit) await t.inTenant(() => h.invoicesService.update(d.id, edit as never, t.user));
+      const [before] = await t.invoices(d);
+      expect(before.paymentTermsLabel).toBe("Net 30");
+      clock(at(delivered));
+      await t.markDelivered(d);
+      const [after] = await t.invoices(d);
+      expect([after.issueDate, after.dueDate].map((x) => calendarDateFromIso(x!))).toEqual([
+        delivered,
+        due,
+      ]);
+    },
+    60_000,
+  );
+
+  it("a date typed in Edit terms is also the due date of the draft that comes back", async () => {
+    const t = await seed({ regulated: true });
+    const d = await t.save({ ...NET_30, dueDate: inDays(30) });
+    const [a, b] = await t.invoices(d);
+    const [other, pressed] = Number(a.total) === 22 ? [a, b] : [b, a];
+    await t.voidIt(other.id);
+    await t.inTenant(() => h.invoicesService.update(pressed.id, TYPED as never, t.user));
+    const { leftAsDraft } = await t.markDelivered({ ...d, id: pressed.id });
+    const live = (await t.invoices(d)).filter((i) => i.status !== "VOID");
+    expect(live.map((i) => i.id).sort()).toEqual([pressed.id, leftAsDraft[0].id].sort());
+    expect(live.map((i) => calendarDateFromIso(i.dueDate!))).toEqual(["2027-03-15", "2027-03-15"]);
+  }, 60_000);
+
+  it("Void that loses a stock write conflict on all three tries saves nothing; pressed again, it works", async () => {
+    const t = await seed();
+    const d = await t.save();
+    const everything = async () => {
+      const w = { where: { tenantId: t.tenantId }, orderBy: { id: "asc" as const } };
+      return {
+        invoices: await h.prisma.invoice.findMany(w),
+        invoiceItems: await h.prisma.invoiceItem.findMany(w),
+        payments: await h.prisma.invoicePayment.findMany(w),
+        orders: await h.prisma.order.findMany(w),
+        orderItems: await h.prisma.orderItem.findMany(w),
+        products: await h.prisma.product.findMany(w),
+        moves: await h.prisma.stockMovement.findMany(w),
+        credit: await h.prisma.creditNote.findMany(w),
+        held: await h.prisma.orderCreditNote.findMany({ where: { orderId: d.orderId } }),
+        audit: await h.prisma.auditLog.findMany(w),
+      };
+    };
+    const before = await everything();
+    const cancel = h.orders.cancelOrderInTx.bind(h.orders);
+    let wrote = 0;
+    // every write of the cancel is made, then the database turns the transaction down
+    const spy = jest.spyOn(h.orders, "cancelOrderInTx").mockImplementation(async (...a: any) => {
+      await (cancel as any)(...a);
+      wrote += await a[0].order.count({ where: { id: d.orderId, status: "CANCELLED" } });
+      throw Object.assign(new Error("write conflict"), { code: "P2034" });
+    });
+    expect(await refusal(t.voidIt(d.id))).toMatchObject({ code: "LOCK_UNAVAILABLE" });
+    expect(wrote).toBe(3);
+    expect(await everything()).toEqual(before);
+    spy.mockRestore();
+    await t.voidIt(d.id);
+    expect(await t.book(d)).toMatchObject({
+      order: "CANCELLED",
+      invoice: "VOID",
+      shelf: [100, 100],
+      creditUsed: 0,
+      creditHeld: 0,
+    });
   }, 60_000);
 });
