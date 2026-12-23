@@ -24,7 +24,12 @@ import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { partDraftsFollow } from "../invoices/split-draft-reconcile";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
-import { isFullyBilled, shouldSkipInPlaceResync } from "./merge-idempotency";
+import {
+  heldShortCounts,
+  isFullyBilled,
+  shouldSkipInPlaceResync,
+  type HeldCounts,
+} from "./merge-idempotency";
 import { heldLinesOf } from "./order-edit-restrictions";
 import {
   CORRECT_OVERPAY_MESSAGE,
@@ -61,6 +66,8 @@ export interface OverpayJudgeScope {
   partials: boolean;
   /** W-2635: the pre-delivery reconcile's own plan (the credit floor asks it). */
   draft?: boolean;
+  /** W-2846: the lines billed short before the edit, as the writer gets them. */
+  held?: HeldCounts;
   /** SA-956: the Order row's total before this edit wrote, read in-tx under the Order lock (the fallback judges a CUT only). */
   priorOrderTotal?: number;
   /**
@@ -279,6 +286,7 @@ export async function judgeEditTail(
   const rest = {
     ...edit,
     heldItems,
+    heldCounts: edit.invoiceLed ? heldShortCounts(heldItems) : undefined, // W-2846: what the update billed is kept
     preEdit: edit.heldItems,
     feesBefore,
     excessToCredit: undefined,
@@ -286,7 +294,7 @@ export async function judgeEditTail(
   if (iu.block.dryRun !== true) {
     await judgeTail(deps, tx, orderId, rest);
     if (done.blocked) throw notAllowed(done.blocked);
-    edit.markRestated?.(); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
+    edit.markRestated?.(rest.heldCounts); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
     return true;
   }
   // Amendment 4: the full path, then always roll back; the 200 body names the code a real save would get.
@@ -364,7 +372,9 @@ export type EditTailInput = {
   /** B1659 C1b: the builder for the combined write, the refusal plan and the dry run. */
   invoiceUpdate?: EditInvoiceUpdate;
   /** B1659 C1b: set once the invoice was restated in this tx, so the post-commit resync and price follow are skipped. */
-  markRestated?: () => void;
+  markRestated?: (heldCounts?: HeldCounts) => void;
+  /** W-2846: the lines billed short before the edit (`heldCountsAfter`). */
+  heldCounts?: HeldCounts;
   /** B1593 (R4): an invoice-led sale correction (PATCH /invoices/:id), restated in this tx delivered or not. */
   sale?: boolean;
   /** W-2667: called before delivery when the held lines read as not partly billed; the after-save sync needs it. */
@@ -414,6 +424,7 @@ async function judgeTail(
     // re-sync bails on an unclean partition). Whether it does is decided by projectEditedInvoiceTotals with
     // the SAME predicate the writer uses (reconcileOrderAfterEdit's `rebuilt`), so the scope is a superset.
     partials: staffEdit,
+    held: edit.heldCounts,
     priorOrderTotal: edit.priorOrderTotal,
     // Only set when true, so an ordinary edit hands the judge exactly the scope it always did.
     ...(edit.routedByHeldLines === true || edit.hasCorrectEntry === true
@@ -443,6 +454,7 @@ async function judgeTail(
               resync: !!edit.invoiceLed,
               partials: false,
               draft: !edit.invoiceLed,
+              held: edit.heldCounts,
             });
           },
     postDelivery: edit.postDeliveryEdit,

@@ -1,5 +1,6 @@
 import { InvoiceStatus } from "@prisma/client";
 import { isTerminalOrderStatus } from "../common/terminal-order-statuses";
+import type { HeldCounts } from "../orders/merge-idempotency";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { isSoleBillingDraftIn } from "./invoice-partition";
 import { handFeeIds } from "./resync-plan";
@@ -50,6 +51,7 @@ export async function planOrderDraft(
   deps: SplitReconcileDeps & { findOpenOrderDraft(orderId: string, tx: any): Promise<any> },
   orderId: string,
   db: any,
+  held?: HeldCounts,
 ): Promise<Array<{ invoiceId: string; projectedTotal: number }>> {
   let plan: { order: any; pairs: Array<{ draft: any; lines: any[] }> } | null =
     await splitDraftPairs(deps, orderId, db);
@@ -75,7 +77,7 @@ export async function planOrderDraft(
     plan.pairs.map((p) => ({ ...p, feeIds })),
     "order",
     db,
-    { preserveStatus: true, planOnly: true },
+    { preserveStatus: true, planOnly: true, held },
   );
   return rows.map((p) => ({ invoiceId: p.id, projectedTotal: p.total }));
 }

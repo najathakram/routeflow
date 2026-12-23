@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "util";
 import { OVERPAID_EPSILON, roundMoney } from "@routeflow/pricing";
 import type { InvoiceRevisionSource } from "@routeflow/types";
 import { currentImpersonatedBy } from "../tenant/impersonation-context";
@@ -115,6 +116,8 @@ function writeRevised(
     linesChanged: number;
     /** B1611: an extra's `source` (the sale edit's) overrides the writer's, so it is a shared source too. */
     extra?: { source?: InvoiceRevisionSource } & Record<string, unknown>;
+    /** W-2846: write no row when every figure, every line and the status stayed as they were. */
+    skipUnchanged?: boolean;
   },
 ) {
   const meta = {
@@ -133,6 +136,8 @@ function writeRevised(
     before: revisionFigures(p.before, p.paid),
     after: revisionFigures(p.after, p.paid),
   };
+  if (p.skipUnchanged && p.fromStatus === p.toStatus && isDeepStrictEqual(meta.before, meta.after))
+    return;
   // IF-2b: the support user rides on every writer, passed or read from the request's support session.
   const impersonatedBy = p.impersonatedBy ?? currentImpersonatedBy();
   const extra = impersonatedBy ? { impersonatedBy } : {};
@@ -284,6 +289,7 @@ export async function auditRestatement(
     /** External money only: the overpaid judge's basis. */
     paid: number;
     extra?: { source?: InvoiceRevisionSource } & Record<string, unknown>;
+    skipUnchanged?: boolean;
   },
 ) {
   const invoiceId = p.before.id;
@@ -299,6 +305,7 @@ export async function auditRestatement(
     paid: paidOf(p.before),
     linesChanged: p.linesChanged,
     extra: p.extra,
+    skipUnchanged: p.skipUnchanged,
   });
   const totalAfter = num(p.after.total);
   const overpaidBy = roundMoney(p.paid - totalAfter);

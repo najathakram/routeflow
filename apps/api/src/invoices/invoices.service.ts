@@ -182,7 +182,11 @@ import {
   inOrderBillingTxAfter,
   withOrderBillingLock,
 } from "./order-billing-lock";
-import { reconcileSplitOrderDrafts, type SplitReconcileDeps } from "./split-draft-reconcile";
+import {
+  reconcileSplitOrderDrafts,
+  type DraftReconcileOpts,
+  type SplitReconcileDeps,
+} from "./split-draft-reconcile";
 import { planOrderDraft, soleDraftTarget } from "./order-draft-plan";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import type { SaleEditPort, SaleRevision } from "./correction/sale-revision";
@@ -1355,17 +1359,7 @@ export class InvoicesService {
    * invoice keeps this OUT of split/partial territory — never fold every order line
    * onto just one of several sibling/partial invoices.
    */
-  async reconcileOrderDraftInvoice(
-    orderId: string,
-    opts: {
-      basis: "order" | "delivered";
-      tx?: any;
-      after?: AfterCommit;
-      shortDraftIsPartial?: boolean;
-      /** The editing user's id, for the revision audit rows (null: a system caller). */
-      actor?: string | null;
-    },
-  ) {
+  async reconcileOrderDraftInvoice(orderId: string, opts: DraftReconcileOpts) {
     // SA-760 R-1: always in a tx, Order -> Invoices locked before the sole-draft check is re-read.
     return inOrderBillingTxAfter(this.prisma, opts.tx, opts.after, orderId, (tx, after) =>
       this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after }),
@@ -1402,7 +1396,8 @@ export class InvoicesService {
   async projectEditedInvoiceTotals(
     tx: any,
     orderId: string,
-    scope: { resync: boolean; partials: boolean; draft?: boolean }, // draft: the pre-delivery reconcile (W-2635)
+    // draft: the pre-delivery reconcile (W-2635); held: W-2846
+    scope: { resync: boolean; partials: boolean; draft?: boolean; held?: HeldCounts },
   ): Promise<Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }>> {
     if (scope.draft)
       return planOrderDraft(
@@ -1412,6 +1407,7 @@ export class InvoicesService {
         },
         orderId,
         tx,
+        scope.held,
       );
     const out: Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }> = [];
     let rebuilt = false; // the re-sync will restate the invoices: the partial follow does not run (the writer's rule)
@@ -1422,6 +1418,7 @@ export class InvoicesService {
         for (const p of await this.rebuildSiblingDrafts(loaded.order, loaded.pairs, "order", tx, {
           preserveStatus: true,
           planOnly: true,
+          held: scope.held,
         }))
           out.push({ invoiceId: p.id, projectedTotal: p.total, lines: p.lines }); // B1595: the floor's lines
       }
@@ -1442,13 +1439,7 @@ export class InvoicesService {
 
   private async reconcileOrderDraftInvoiceLocked(
     orderId: string,
-    opts: {
-      basis: "order" | "delivered";
-      tx: any;
-      after?: AfterCommit;
-      shortDraftIsPartial?: boolean;
-      actor?: string | null;
-    },
+    opts: DraftReconcileOpts & { tx: any },
   ) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const db = opts.tx;
@@ -1494,7 +1485,9 @@ export class InvoicesService {
     const billable = order.lineItems
       .map((li: any) => ({
         li,
-        billQty: evidenceBasis ? deliveredQtyFromBasis(li, evidenceBasis) : Number(li.qty),
+        billQty: evidenceBasis
+          ? deliveredQtyFromBasis(li, evidenceBasis)
+          : billedCountOf(li, opts.held),
       }))
       .filter((x: any) => x.billQty > 0.001);
 
@@ -2027,6 +2020,7 @@ export class InvoicesService {
           linesChanged: countLinesChanged(pd.draft.items ?? [], pd.itemsData),
           paid: splitConfirmed(pd.draft.payments).cash, // external money only
           extra: opts?.sale?.auditExtra(pd.draft.id),
+          skipUnchanged: !!opts?.held,
         });
       // Re-sync the regulated-sales ledger to the rebuilt qty (no-op for non-regulated).
       await this.resyncInvoiceLedger(pd.draft.id, order.id, inv.items ?? [], db);
@@ -2073,13 +2067,10 @@ export class InvoicesService {
    * BAILS rather than risk a double-bill, leaving the invoices as-is. Runs in its own
    * transaction when none is supplied (mirrors the post-commit reconcile call site).
    *
-   * PRECONDITION (caller-enforced): the order must be either wholly un-invoiced OR
-   * wholly invoiced (EVERY billable line's cumulative invoicedQty == its qty) — never
-   * partially invoiced, whether that's a line billed for only part of its qty OR a
-   * subset of lines billed at full qty while others are un-invoiced. `updateOrderItems`
-   * gates this on the pre-edit invoicedQty (`anyInvoiced && !allFullyInvoiced` → skip),
-   * because this method rebuilds each invoice at the full current line qty and would
-   * otherwise expand an already-issued invoice to cover units/lines it never billed.
+   * PRECONDITION (caller-enforced): the order must be either wholly un-invoiced OR wholly invoiced (EVERY billable line's
+   * cumulative invoicedQty == its qty), or the caller names the lines billed short before the edit (`held`, W-2846): each of
+   * those bills no more than it billed. Without it this method rebuilds each invoice at the full current line qty and would
+   * expand an already-issued invoice to cover units/lines it never billed.
    */
   async resyncOrderInvoicesForEdit(
     orderId: string,
@@ -2087,6 +2078,7 @@ export class InvoicesService {
     after?: AfterCommit,
     actor?: string | null,
     sale?: SaleRevision, // IF-1S PR 3: a sale correction's token (checked under the invoice lock) and its audit lines
+    held?: HeldCounts,
   ): Promise<any[] | null> {
     const run = async (db: any): Promise<any[] | null> => {
       await sale?.assertCurrent(db); // before any invoice write; the billing lock (Order, then invoices) is held here
@@ -2103,6 +2095,7 @@ export class InvoicesService {
         preserveStatus: true,
         actor,
         sale,
+        held,
       });
 
       // Clear invoicedQty on any order line NO LONGER billed (removed / soft-cancelled

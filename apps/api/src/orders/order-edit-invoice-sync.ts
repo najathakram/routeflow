@@ -4,6 +4,7 @@ import { RECONCILE_PARTIALS } from "../invoices/invoice-partition";
 import type { OutOfStepReason } from "../invoices/invoice-order-match";
 import type { InvoiceRestated } from "@routeflow/types";
 import { staleDraftOf } from "../invoices/split-draft-reconcile";
+import type { HeldCounts } from "./merge-idempotency";
 
 /** B1659: a post-commit invoice update that did not happen. Never a plain success: the response carries it. */
 export interface InvoiceOutOfStep {
@@ -77,6 +78,8 @@ export async function syncInvoicesAfterEdit(
     skipInvoiceSync?: boolean;
     /** W-2667: not delivered, and the held lines read as not partly billed (the edit judge says so). */
     fullyBilledBefore?: boolean;
+    /** W-2846: the lines billed short before the edit: a draft rebuilt here bills no more of them. */
+    heldCounts?: HeldCounts;
   },
   actor: string | null,
   staffEdit: boolean,
@@ -115,6 +118,7 @@ export async function syncInvoicesAfterEdit(
       basis: "order",
       ...(actor ? { actor } : {}),
       ...(routing.fullyBilledBefore ? { shortDraftIsPartial: false } : {}), // W-2667: part drafts follow
+      ...(routing.heldCounts ? { held: routing.heldCounts } : {}),
     });
     rebuilt = res !== null && res !== RECONCILE_PARTIALS;
     if (res === RECONCILE_PARTIALS)

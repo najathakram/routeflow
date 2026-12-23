@@ -1,5 +1,6 @@
 import { InvoiceStatus } from "@prisma/client";
 import { orderLineTest } from "@routeflow/pricing";
+import type { AfterCommit } from "../common/after-commit";
 import { QTY_EPSILON, type HeldCounts } from "../orders/merge-idempotency";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
@@ -25,6 +26,18 @@ export interface SplitReconcileDeps {
   ): Promise<any[]>;
 }
 
+/** What `reconcileOrderDraftInvoice` is asked. */
+export interface DraftReconcileOpts {
+  basis: "order" | "delivered";
+  tx?: any;
+  after?: AfterCommit;
+  shortDraftIsPartial?: boolean;
+  /** The editing user's id, for the revision audit rows (null: a system caller). */
+  actor?: string | null;
+  /** W-2846: an order edit's lines that were billed short ("order" basis only). */
+  held?: HeldCounts;
+}
+
 /**
  * Sibling-aware "order"/"delivered"-basis rebuild for a regulated SEPARATE_INVOICE
  * order whose createSplitInvoices left it with base + -R# open DRAFTs. Partitions the
@@ -42,7 +55,7 @@ export interface SplitReconcileDeps {
 export async function reconcileSplitOrderDrafts(
   deps: SplitReconcileDeps,
   orderId: string,
-  opts: { basis: "order" | "delivered"; shortDraftIsPartial?: boolean },
+  opts: DraftReconcileOpts,
   db: any,
 ): Promise<any[] | null> {
   const { basis } = opts;
@@ -57,7 +70,9 @@ export async function reconcileSplitOrderDrafts(
     plan = await followingPlan(deps, orderId, db);
   }
   if (!plan) return null;
-  const rebuilt = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, basis, db);
+  const rebuilt = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, basis, db, {
+    held: opts.held,
+  });
   // a line taken off is billed by no draft now: left as it was, its count would read as unclean on the next rebuild
   await db.orderItem.updateMany({
     where: { orderId, status: "CANCELLED", invoicedQty: { not: 0 } },
