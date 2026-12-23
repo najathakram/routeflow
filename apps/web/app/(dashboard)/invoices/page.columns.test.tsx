@@ -25,7 +25,7 @@ jest.mock("@/lib/api-client", () => ({
     post: jest.fn(),
   },
 }));
-const mockEmpty = { rows: false };
+const mockEmpty = { rows: false, late: false };
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
   useInvoices: () => {
@@ -39,6 +39,7 @@ jest.mock("@/lib/api/invoices", () => ({
             total: 100,
             balanceDue: 40,
             toCollect: "TO_COLLECT",
+            isOverdue: mockEmpty.late,
             createdAt: "2026-01-01T00:00:00.000Z",
             issueDate: "2026-01-05T00:00:00.000Z",
             dueDate: "2099-02-05T00:00:00.000Z",
@@ -68,6 +69,7 @@ let stored: string[] = [];
 beforeEach(() => {
   mockRole = "TENANT_ADMIN";
   mockEmpty.rows = false;
+  mockEmpty.late = false;
   stored = [];
   mockGet.mockReset();
   mockPatch.mockReset();
@@ -108,6 +110,15 @@ describe("invoices list: the business's columns", () => {
       expect(where).toHaveTextContent("Acme Foods");
       expect(where).not.toHaveTextContent(/\$|2026|2099|Sent|To collect|Manual|Balance|Due/);
     }
+  });
+
+  it("a late invoice still says so with Status and Due Date hidden", async () => {
+    mockEmpty.late = true;
+    stored = ["status", "dueDate"];
+    const { container } = renderWithProviders(<InvoicesPage />);
+    await ready();
+    expect(row()).toHaveTextContent("Overdue");
+    expect(card(container)).toHaveTextContent("Overdue");
   });
 
   it("To collect has its own choice: it stays in its cell when Status is hidden", async () => {

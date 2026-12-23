@@ -8,6 +8,9 @@ import OrdersPage from "./page";
  * right after the search box moves focus to the first row, so the next Enter opens it.
  */
 const push = jest.fn();
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace: jest.fn() }),
   usePathname: () => "/orders",

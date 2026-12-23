@@ -19,6 +19,9 @@ const setQuery = (q: string) => {
   listeners.forEach((l) => l());
 };
 const replace = jest.fn((url: string) => setQuery(url.split("?")[1] ?? ""));
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace }),
   usePathname: () => "/orders",

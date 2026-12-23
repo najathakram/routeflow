@@ -602,6 +602,11 @@ export default function InvoicesPage() {
   // The status cell also carries the staff's To collect chip, which has its own choice.
   const showToCollect = !isCustomer && show("toCollect");
   const showStatusCell = show("status") || showToCollect;
+  // With Status hidden nothing else says "late" in words (Due Date may be hidden too): the mark moves next to it.
+  const lateMark = (inv: Invoice) =>
+    !show("status") && resolveInvoiceListBalanceTone(inv) === "danger" ? (
+      <span className="font-sans text-xs font-semibold text-danger">Overdue</span>
+    ) : null;
   // Invoice #, Customer and the actions, plus the columns that show.
   const span =
     3 +
@@ -982,6 +987,7 @@ export default function InvoicesPage() {
                     />
                   )}
                   {showToCollect && <ToCollectChip state={inv.toCollect} />}
+                  {lateMark(inv)}
                 </>
               }
               meta={
@@ -1153,6 +1159,7 @@ export default function InvoicesPage() {
                           <span className="font-mono text-xs font-semibold text-brand-500">
                             {inv.invoiceNumber}
                           </span>
+                          {lateMark(inv)}
                           {show("source") && (
                             <span
                               className={cn(

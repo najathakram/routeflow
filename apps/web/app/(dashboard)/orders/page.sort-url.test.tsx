@@ -9,6 +9,9 @@ import OrdersPage from "./page";
  * F51: urgent orders are pinned above the sorted rows; sorted by Total that looked like a broken sort. The list
  * says so whenever a sort is on and the pin shows.
  */
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@/lib/api/addons", () => ({
   ...jest.requireActual("@/lib/api/addons"),
   useDeliveryAccess: () => ({ enabled: false, resolved: true }),

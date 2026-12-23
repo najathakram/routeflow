@@ -7,6 +7,9 @@ import OrdersPage from "./page";
 // filter, row chip). Every other account, including one with no fleet modules, sees today's labels.
 // Display only: the filter VALUE stays OUT_FOR_DELIVERY.
 let ship = false;
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@/lib/api/addons", () => ({
   ...jest.requireActual("@/lib/api/addons"),
   useDeliveryAccess: () => ({ enabled: false, resolved: true }),

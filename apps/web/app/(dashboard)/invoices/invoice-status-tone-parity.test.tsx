@@ -15,6 +15,9 @@ let mockSearch = "report=ar-aging-details";
 let mockDetails: Record<string, unknown>[] = [];
 const mockUseInvoices = jest.fn();
 
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@/lib/tenant-timezone", () => ({
   ...jest.requireActual("@/lib/tenant-timezone"),
   useTenantToday: () => undefined,
