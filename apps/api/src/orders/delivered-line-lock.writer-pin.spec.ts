@@ -189,6 +189,10 @@ const REGISTRY: Record<string, Entry> = {
     kind: "not-a-lock-column",
     reason: "invoicedQty of a taken-off line reset only",
   },
+  "invoices/update-from-order-siblings.ts::restateSiblings": {
+    kind: "not-a-lock-column",
+    reason: "invoicedQty only, on CANCELLED lines no invoice bills any more",
+  },
   "invoices/invoices.service.ts::resyncOrderInvoicesForEdit": {
     kind: "not-a-lock-column",
     reason: "invoicedQty reset only",

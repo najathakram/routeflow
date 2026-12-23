@@ -104,6 +104,7 @@ describe("SA-1544 (as): the edit transaction's lock order and budget", () => {
     const methods = inTx.map((c) => c.method).sort();
     expect(methods).toEqual(
       [
+        "emitRestated", // W-2783: the sale's other invoices, already written by "Update from order"
         "projectEditedInvoiceTotals",
         "projectEditedInvoiceTotals", // W-2635: the credit floor's read, on the edit's tx too
         "resyncOrderInvoicesForEdit",
