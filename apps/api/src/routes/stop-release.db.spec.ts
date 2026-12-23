@@ -27,7 +27,7 @@ import { OrdersService } from "../orders/orders.service";
 import { PickupCompleteService } from "../orders/counter-sale/pickup-complete.service";
 import { orderStockReference } from "../orders/order-stock";
 import { productsUsedSinceReceipt } from "../inventory/po-use-since-receipt";
-import { attachUndeliveredBilled } from "../orders/stop-release";
+import { attachUndeliveredBilled, lowerReleaseToBilled } from "../orders/stop-release";
 import { oversellReaderOffProvider } from "../orders/testing/policy-reader-provider";
 import { InvoicesService } from "../invoices/invoices.service";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
@@ -419,7 +419,7 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     );
   const staffReturn = (w: World, qty: number) => driverReturn(w, qty, "OPERATOR");
   /** The office opens the order's draft invoice and saves it, with another count when one is given. */
-  const saveDraft = async (w: World, qty?: number) => {
+  const saveDraft = async (w: World, qty?: number, unitPrice?: number) => {
     const inv = await prisma.invoice.findFirstOrThrow({
       where: { orderId: w.orderId, status: "DRAFT" },
       include: { items: true },
@@ -433,7 +433,7 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
             productId: i.productId,
             description: i.description,
             qty: qty ?? Number(i.qty),
-            unitPrice: Number(i.unitPrice),
+            unitPrice: unitPrice ?? Number(i.unitPrice),
           })),
         } as never,
         w.staff,
@@ -450,6 +450,28 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     const live = { orderId: w.orderId, status: { not: "VOID" as const } };
     for (const { id } of await prisma.invoice.findMany({ where: live }))
       await w.as(() => invoices.voidInvoice(id, { reason: "billed again" } as never, w.staff));
+  };
+  /** The draft bills `qty` of the first line, and the release follows it. */
+  const billByHand = async (w: World, qty: number) => {
+    const { id } = await prisma.invoice.findFirstOrThrow({ where: { orderId: w.orderId } });
+    await prisma.invoiceItem.deleteMany({ where: { invoiceId: id } });
+    await prisma.invoiceItem.create({
+      data: {
+        invoiceId: id,
+        orderItemId: w.lineIds[0],
+        productId: w.productIds[0],
+        description: "Olive Oil",
+        qty,
+        unitPrice: PRICE,
+        subtotal: qty * PRICE,
+        tenantId: w.tenantId,
+      } as never,
+    });
+    await w.as(() =>
+      prisma.tenantTransaction((tx: any) =>
+        lowerReleaseToBilled(tx, w.orderId, { tenantId: w.tenantId }),
+      ),
+    );
   };
   /** "Split into invoice…" on the order's page: one draft of `qty` of the first line. */
   const split = (w: World, qty: number) =>
@@ -1192,5 +1214,130 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     await recordReturn(w, 10);
     expect((await read(w)).stock).toBe(200);
     expect(await credits(w)).toBe(100);
+  }, 60_000);
+
+  const fee = (w: World) =>
+    w.as(() =>
+      orders.updateOrderItems(
+        w.orderId,
+        { replaceAll: false, items: [], shippingFee: 5 } as never,
+        w.staff,
+      ),
+    );
+
+  it.each<[string, (w: World) => Promise<unknown>, number]>([
+    ["a note", note, 100],
+    ["a new price", (w) => editLine(w, 10, 8), 80],
+    ["a shipping fee", fee, 105],
+  ])(
+    "45: refused, all 10 sent back as Damaged, then %s: the broken 10 are out once (190)",
+    async (_name, edit, billed) => {
+      const refusedAndBroken = async () => {
+        const w = await world([{ qty: 10 }]);
+        await close(w, [0]);
+        await driverReturn(w, 10, "DRIVER", "DAMAGED");
+        expect((await read(w)).stock).toBe(190);
+        await edit(w);
+        expect(await read(w)).toMatchObject({ stock: 190, billed, lines: ["10/0/-"] });
+        await edit(w);
+        expect((await read(w)).stock).toBe(190);
+        return w;
+      };
+      const voided = await refusedAndBroken();
+      await voidAll(voided);
+      expect((await read(voided)).stock).toBe(190);
+
+      const returned = await refusedAndBroken();
+      await issue(returned);
+      await recordReturn(returned, 10, returned.staff, { reason: "DAMAGED" });
+      expect((await read(returned)).stock).toBe(190);
+      expect(await writeOffs(returned)).toHaveLength(1);
+    },
+  );
+
+  /** Refused, 3 of the 10 broken, then a note bills all 10 again: 7 more leave the shelf. */
+  const threeBrokenThenNote = async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [0]);
+    await driverReturn(w, 3, "DRIVER", "DAMAGED");
+    expect((await read(w)).stock).toBe(197);
+    await note(w);
+    await note(w);
+    expect(await read(w)).toMatchObject({ stock: 190, lines: ["10/0/-"] });
+    return w;
+  };
+
+  it("46: 3 of 10 damaged, a note, then all 10 returned at once or in parts: 197, the 3 stay broken", async () => {
+    const w = await threeBrokenThenNote();
+    await issue(w);
+    await recordReturn(w, 10);
+    expect((await read(w)).stock).toBe(197);
+    expect(await credits(w)).toBe(100);
+
+    const parts = await threeBrokenThenNote();
+    await issue(parts);
+    await recordReturn(parts, 2);
+    expect((await read(parts)).stock).toBe(190);
+    await recordReturn(parts, 8);
+    expect((await read(parts)).stock).toBe(197);
+  });
+
+  it("47: 3 of 10 damaged, a note, then Undo or Deliver again: 10 good ones go out (187)", async () => {
+    const undone = await threeBrokenThenNote();
+    await undo(undone);
+    expect((await read(undone)).stock).toBe(187);
+    await close(undone, [10]);
+    expect(await read(undone)).toMatchObject({ stock: 187, billed: 100, lines: ["10/10/-"] });
+
+    const again = await threeBrokenThenNote();
+    await setStatus(again, "CONFIRMED");
+    expect((await read(again)).stock).toBe(187);
+  });
+
+  it("48: 3 of 10 damaged, then Undo or Deliver again with no edit between: the full 10 go out (187)", async () => {
+    for (const back of [undo, (w: World) => setStatus(w, "CONFIRMED")]) {
+      const w = await world([{ qty: 10 }]);
+      await close(w, [0]);
+      await driverReturn(w, 3, "DRIVER", "DAMAGED");
+      await back(w);
+      expect(await read(w)).toMatchObject({ stock: 187, lines: ["10/0/-"] });
+    }
+  });
+
+  it("49: one product on two lines, 6 and 4, 7 damaged, then a note: 3 more leave (190), and a return of 10 ends at 193", async () => {
+    const w = await world([{ qty: 6 }, { qty: 4, sameAs: 0 }]);
+    await close(w, [0, 0]);
+    await driverReturn(w, 7, "DRIVER", "DAMAGED");
+    expect((await read(w)).stock).toBe(193);
+    await note(w);
+    expect(await read(w)).toMatchObject({ stock: 190, lines: ["6/0/-", "4/0/-"] });
+    await issue(w);
+    await recordReturn(w, 10);
+    expect((await read(w)).stock).toBe(193);
+  });
+
+  it("50: 3 of 10 damaged, billed again for 4 and then for all 10: the 3 are left out once (190)", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [0]);
+    await driverReturn(w, 3, "DRIVER", "DAMAGED");
+    await billByHand(w, 4);
+    expect(await read(w)).toMatchObject({ stock: 196, lines: ["10/0/6"] });
+    await billByHand(w, 10);
+    expect(await read(w)).toMatchObject({ stock: 190, lines: ["10/0/-"] });
+  });
+
+  it("51: only a new price on the draft while a bulk stock change holds the product: saved without waiting", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    const holder = await pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query('SELECT id FROM "Product" WHERE id = $1 FOR UPDATE', [w.productIds[0]]);
+      await saveDraft(w, 6, 8);
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+    expect(await read(w)).toMatchObject({ stock: 194, billed: 48, lines: ["10/6/4"] });
   }, 60_000);
 });
