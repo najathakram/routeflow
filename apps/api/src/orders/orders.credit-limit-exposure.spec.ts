@@ -187,6 +187,7 @@ describe("OrdersService — credit-limit exposure (D6 / B462, option B)", () => 
   // projected total = 15.
   const editableOrder = () => ({
     ...MOCK_ORDER,
+    total: 10, // its line: 2 at 5.00
     status: "PENDING" as const,
     routeRun: null,
     lineItems: [
