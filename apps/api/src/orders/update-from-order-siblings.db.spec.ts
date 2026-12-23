@@ -732,7 +732,12 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
 
     it.each([
       ["a count typed lower", (s: Sale) => ({ ...priceOf(s, A, 10), qty: 7 }), 170, [7, 10, 7]],
-      ["the product taken off", (s: Sale) => ({ id: s.lines[A].id, action: "CANCEL" }), 100, null],
+      [
+        "the product taken off",
+        (s: Sale) => ({ id: s.lines[A].id, action: "CANCEL" }),
+        100,
+        [0, 10, 10],
+      ],
     ] as Array<[string, (s: Sale) => object, number, any]>)(
       "%s on an invoice paid in full: the invoice stays; Use order brings the order back to it, Keep asks for review",
       async (_name, typed, kept, line) => {
@@ -758,7 +763,7 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
           now: { invoices: [100, 80], order: kept },
           left: [[k.invoices[0].invoiceNumber, 100]],
         });
-        if (line) expect(q.now.lines[A]).toEqual(line);
+        expect(q.now.lines[A]).toEqual(line); // taken off, INV-1 still bills its 10 (red: 0, and the next edit refused)
         expect(await flagged(k)).toBe(true);
       },
       120_000,

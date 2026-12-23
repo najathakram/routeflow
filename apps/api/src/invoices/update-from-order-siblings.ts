@@ -148,9 +148,17 @@ export async function restateSiblings(
     }
     await tx.$executeRaw`RELEASE SAVEPOINT update_from_order_sibling`;
   }
-  // a line taken off is billed by no invoice now: left as it was, its count would read as unclean on the next rebuild
+  // a line taken off that no invoice bills now: left as it was, its count would read as unclean on the next rebuild
+  const stillBilled = siblings
+    .filter((i) => left.includes(i.id))
+    .flatMap((i) => i.items.map((it: any) => it.orderItemId).filter(Boolean));
   await tx.orderItem.updateMany({
-    where: { orderId: s.orderId, status: "CANCELLED", invoicedQty: { not: 0 } },
+    where: {
+      orderId: s.orderId,
+      status: "CANCELLED",
+      invoicedQty: { not: 0 },
+      id: { notIn: stillBilled },
+    },
     data: { invoicedQty: 0 },
   });
   const now = new Map(rows.map((r) => [r.id as string, num(r.total)]));
