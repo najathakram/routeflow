@@ -1,6 +1,6 @@
 import { InvoiceStatus } from "@prisma/client";
 import { orderLineTest } from "@routeflow/pricing";
-import { QTY_EPSILON } from "../orders/merge-idempotency";
+import { QTY_EPSILON, type HeldCounts } from "../orders/merge-idempotency";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { isOpenOrderDraft } from "./invoice-partition";
@@ -21,7 +21,12 @@ export interface SplitReconcileDeps {
     pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }>,
     basis: "order" | "delivered",
     db: any,
-    opts?: { preserveStatus?: boolean; planOnly?: boolean; actor?: string | null },
+    opts?: {
+      preserveStatus?: boolean;
+      planOnly?: boolean;
+      actor?: string | null;
+      held?: HeldCounts;
+    },
   ): Promise<any[]>;
 }
 
