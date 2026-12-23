@@ -8,7 +8,7 @@ import { WorkspaceIdRow } from "./WorkspaceIdRow";
 jest.mock("@/lib/admin-api", () => ({ superAdminClient: { patch: jest.fn() } }));
 const patch = superAdminClient.patch as jest.Mock;
 
-const refusal = (code: string, message: string) => ({ response: { data: { code, message } } });
+const refusal = (code: string) => ({ response: { data: { code } } });
 
 async function open() {
   const onChanged = jest.fn();
@@ -54,10 +54,12 @@ it("says to read the ID out when no mail left", async () => {
   ).toBeInTheDocument();
 });
 
-it("shows the server's sentence for a refusal and keeps the field open", async () => {
-  patch.mockRejectedValue(refusal("WORKSPACE_ID_TAKEN", "Another business uses acme."));
+it("words a refusal by its code and keeps the field open", async () => {
+  patch.mockRejectedValue(refusal("WORKSPACE_ID_TAKEN"));
   const { user, onChanged } = await open();
-  expect(await screen.findByText("Another business uses acme.")).toBeInTheDocument();
+  expect(
+    await screen.findByText("Another business uses acme. Try another ID."),
+  ).toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
   expect(screen.getByLabelText("New Workspace ID")).toBeInTheDocument();

@@ -4,17 +4,19 @@ import * as React from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { superAdminClient } from "@/lib/admin-api";
 
-/** Refusals whose server sentence is written for the person and is shown as it is. */
-const SHOWN_CODES = new Set<string>([
-  API_ERROR_CODES.WORKSPACE_ID_INVALID,
-  API_ERROR_CODES.WORKSPACE_ID_TAKEN,
-  API_ERROR_CODES.WORKSPACE_ID_BUSINESS_IN_USE,
-]);
-
-function refusalText(err: unknown, fallback: string): string {
-  const data = (err as { response?: { data?: { code?: string; message?: string } } })?.response
-    ?.data;
-  return data?.code && data.message && SHOWN_CODES.has(data.code) ? data.message : fallback;
+/** The words for each refusal, keyed by its code. */
+function refusalText(err: unknown, wanted: string, fallback: string): string {
+  const code = (err as { response?: { data?: { code?: string } } })?.response?.data?.code;
+  if (code === API_ERROR_CODES.WORKSPACE_ID_TAKEN) {
+    return `Another business uses ${wanted}. Try another ID.`;
+  }
+  if (code === API_ERROR_CODES.WORKSPACE_ID_BUSINESS_IN_USE) {
+    return "This business already has customers or orders, so changing the ID would break their links. This isn't available yet.";
+  }
+  if (code === API_ERROR_CODES.WORKSPACE_ID_INVALID) {
+    return `${wanted} can't be used: it is reserved, kept for test businesses, or not 3 to 30 letters, numbers and hyphens. Try another ID.`;
+  }
+  return fallback;
 }
 
 const BUTTON = "min-h-[44px] w-full rounded-lg px-4 text-sm font-semibold sm:w-auto";
@@ -47,7 +49,7 @@ export function WorkspaceIdRow({
         .patch(url, { slug: wanted, dryRun: true })
         .then(() => !stale && setCheck({ free: true, text: `${wanted} is free.` }))
         .catch((err) => {
-          const text = refusalText(err, "");
+          const text = refusalText(err, wanted, "");
           if (!stale && text) setCheck({ free: false, text });
         });
     }, 400);
@@ -74,7 +76,7 @@ export function WorkspaceIdRow({
         onChanged();
       }
     } catch (err) {
-      setCheck({ free: false, text: refusalText(err, "Couldn't save. Try again.") });
+      setCheck({ free: false, text: refusalText(err, wanted, "Couldn't save. Try again.") });
     } finally {
       setBusy(false);
     }
