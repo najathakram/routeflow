@@ -175,7 +175,7 @@ import {
   writtenOffLockedCopy,
 } from "@/lib/written-off-locked";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
-import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
+import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
 import { unvoidToastFields } from "@/lib/unvoid-refusal-copy";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { voidFailureToast } from "@/lib/invoice-void-copy";
@@ -637,6 +637,7 @@ export default function InvoiceDetailPage() {
   // SA-824: one Idempotency-Key per open, kept across a Cancel -> reopen while the outcome is unknown
   const keyScope = paymentKeyScope.invoice(id);
   const paymentKey = usePaymentSubmitKey(isPaymentOpen, keyScope);
+  const dupRecord = useDuplicatePaymentWarning(isPaymentOpen ? invoice?.customerId : undefined);
   const [isAdvanceOpen, setIsAdvanceOpen] = React.useState(false);
   // SA-824: an unknown outcome offers "Check payment status"; found closes like a 2xx, and attaches the
   // selected proof photo to the found payment (the same upload the 2xx path runs).
@@ -688,6 +689,7 @@ export default function InvoiceDetailPage() {
     null | { kind: "no-email" } | ReturnType<typeof sendFailedCopy>
   >(null);
   const [editingPayment, setEditingPayment] = React.useState<InvoicePayment | null>(null);
+  const dupEdit = useDuplicatePaymentWarning(editingPayment?.id);
   const [deletingPayment, setDeletingPayment] = React.useState<InvoicePayment | null>(null);
   const [bouncingPayment, setBouncingPayment] = React.useState<InvoicePayment | null>(null);
   // Explicit Draft/Final PDF-stage override; null = follow the smart default.
@@ -1058,6 +1060,7 @@ export default function InvoiceDetailPage() {
 
   const handleRecordPayment = (data: PaymentFormState, file: File | null, recordAnyway = false) => {
     if (paymentKey.hasUnknown()) return; // SA-824: the status check comes before any new attempt
+    dupRecord.drop(); // W-2937: a new save takes the old message away (below, the edit's)
     rememberPaymentProof(keyScope, file); // so a status check that finds the payment can attach it
     recordPayment.mutate(
       {
@@ -1100,12 +1103,7 @@ export default function InvoiceDetailPage() {
         },
         onError: (err: any) => {
           // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
-          if (
-            toastDuplicatePaymentRef(err, toast, user?.role, () =>
-              handleRecordPayment(data, file, true),
-            )
-          )
-            return;
+          if (dupRecord.warn(err, user?.role, () => handleRecordPayment(data, file, true))) return;
           toast({
             title: "Failed to record payment",
             description:
@@ -1141,6 +1139,7 @@ export default function InvoiceDetailPage() {
       reference: data.reference.trim() || null,
       notes: data.notes.trim() || null,
     };
+    dupEdit.drop();
     updatePayment.mutate(
       recordAnyway ? withRecordAnyway(body) : body, // W-718: the resend is the SAME body plus the flag
       {
@@ -1150,8 +1149,7 @@ export default function InvoiceDetailPage() {
         },
         onError: (err: any) => {
           // W-718: an edit onto a used reference names the existing payment; staff may "Record anyway".
-          if (toastDuplicatePaymentRef(err, toast, user?.role, () => handleSavePayment(data, true)))
-            return;
+          if (dupEdit.warn(err, user?.role, () => handleSavePayment(data, true))) return;
           ownedErrorToast(toast, err, () => ({
             title: "Failed to update payment",
             description: payEditCopy(err) ?? genericToastCopy(err),

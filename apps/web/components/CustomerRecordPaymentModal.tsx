@@ -5,7 +5,7 @@ import { roundMoney } from "@routeflow/pricing";
 import { useRouter } from "next/navigation";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
-import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
+import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
 import { Paperclip, Wallet } from "lucide-react";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { fmt } from "@/lib/formatting";
@@ -94,7 +94,7 @@ export function CustomerRecordPaymentModal({
   invoiceIds,
   start,
 }: CustomerRecordPaymentModalProps) {
-  const { toast, dismiss } = useToast();
+  const { toast } = useToast();
   const router = useRouter();
   const focusReturn = useFocusReturn(returnFocus, { focusFirst: true });
   const { user } = useAuth();
@@ -140,9 +140,7 @@ export function CustomerRecordPaymentModal({
   // for the method and reference (a check's number) that were refused
   const [anyway, setAnyway] = React.useState<{ status: "DRAFT" | "PAID"; of: string } | null>(null);
   const refOf = JSON.stringify([method, method === "CHECK" ? check.checkNumber : reference]);
-  // W-2931: one message per customer, under a name a reopened form knows too; opening takes the old one away
-  const messageId = `duplicate-payment:${customerId}`;
-  React.useEffect(() => dismiss?.(messageId), [dismiss, messageId]);
+  const duplicate = useDuplicatePaymentWarning(customerId); // W-2931: opening takes the old message away
 
   // W-1503 A5: the plan is the server's. Typed amounts are pins; the rest spreads oldest first unless switched off.
   const deniedGroups = useDeniedGroups();
@@ -193,7 +191,7 @@ export function CustomerRecordPaymentModal({
     if (blocked || !shown) return;
     setAnyway(null);
     // W-2931: a new save takes the old message away, so its button cannot record the same money again
-    dismiss?.(messageId);
+    duplicate.drop();
     // X1: bind TMethod to web's enterable subset at the use site.
     const dto: StandalonePaymentDto<SelectablePaymentMethod> = {
       customerId,
@@ -261,8 +259,7 @@ export function CustomerRecordPaymentModal({
       // M1-09: balances or open invoices moved since the preview; a hand split refused (W-1503 A3).
       if (handlePlanSaveError(form, err, toast)) return;
       // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
-      const say = (t: Parameters<typeof toast>[0]) => toast({ ...t, id: messageId });
-      if (toastDuplicatePaymentRef(err, say, user?.role, () => void handleSave(status, true))) {
+      if (duplicate.warn(err, user?.role, () => void handleSave(status, true))) {
         if (canRecordAnyway(user?.role)) setAnyway({ status, of: refOf });
         return;
       }

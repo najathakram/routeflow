@@ -77,7 +77,7 @@ import { useTransactions, useRecordPayment, type Transaction } from "@/lib/api/b
 import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
-import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
+import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import { useFleetAccess } from "@/lib/api/addons";
@@ -1968,6 +1968,7 @@ function LedgerReport() {
   const meta = data?.meta;
   useClampPage(setPage, page, meta?.totalPages);
 
+  const duplicate = useDuplicatePaymentWarning(paymentModal?.customerId); // W-2937
   const openPayment = (tx: Transaction) => {
     setPaymentModal(tx);
     setPayAmount(String(Math.max(0, tx.totalOwed - tx.totalPaid).toFixed(2)));
@@ -1983,6 +1984,7 @@ function LedgerReport() {
       toast({ title: "Please enter a valid amount greater than 0", variant: "error" });
       return;
     }
+    duplicate.drop(); // W-2937: a new save takes the old message away
     try {
       await recordPayment.mutateAsync({
         id: paymentModal.id,
@@ -1995,10 +1997,7 @@ function LedgerReport() {
       setPaymentModal(null);
     } catch (err: unknown) {
       // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
-      if (
-        toastDuplicatePaymentRef(err, toast, user?.role, () => void handleRecordPayment(null, true))
-      )
-        return;
+      if (duplicate.warn(err, user?.role, () => void handleRecordPayment(null, true))) return;
       // The global toast is quiet for a closed-day refusal (the hook's option): this one says why, once.
       const closedDay = dayClosedCopy(err);
       // The page's toast has no description line, and the global one is quiet: the fixed reason rides the title.

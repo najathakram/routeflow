@@ -32,7 +32,7 @@ import {
 } from "@/components/PaymentPlanSection";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
-import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
+import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { withWriteOffGrowConfirm, writtenOffLockedCopy } from "@/lib/written-off-locked";
 import { useCustomers } from "@/lib/api/customers";
@@ -209,6 +209,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
     form.setPins({});
   };
 
+  const duplicate = useDuplicatePaymentWarning(customerId); // W-2937
   const handleSave = async (status: "DRAFT" | "PAID", recordAnyway = false) => {
     if (paymentKey.hasUnknown()) return; // SA-824: the status check comes before any new attempt
     if (!customerId || !keyScope) {
@@ -222,6 +223,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
     // The save sends the current answer itself (ready: nothing newer is loading), never a plan from an earlier render.
     const shown = shownPlan(form);
     if (blocked || !shown) return;
+    duplicate.drop(); // W-2937: a new save takes the old message away
     // X1: bind TMethod to web's enterable subset at the use site — `method`
     // is now typed `SelectablePaymentMethod` above, so this compiles without
     // the `as any` the loosened (generic, `TMethod = string`) shared DTO used
@@ -279,8 +281,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
       // M1-09: balances or open invoices moved since the preview; a hand split refused (W-1503 A3).
       if (handlePlanSaveError(form, err, toast)) return;
       // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
-      if (toastDuplicatePaymentRef(err, toast, user?.role, () => void handleSave(status, true)))
-        return;
+      if (duplicate.warn(err, user?.role, () => void handleSave(status, true))) return;
       toast({
         title: "Failed to record payment",
         description: genericToastCopy(err),
