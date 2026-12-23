@@ -1,9 +1,10 @@
 import type { ListKitColumn } from "@/components/list-kit/useListKit";
 
 /**
- * The invoices table's columns, in order (W-2863). Every header word is here: a new column or label goes in this list,
- * so the business can hide it. `source` (the chip under the number) and `toCollect` (the chip in the status cell) are
- * labels without a header. Invoice # and Customer tell one row from the next and always show.
+ * The invoices table's columns, in order (W-2863), so the business can hide them. The header test catches a new column
+ * with a header word; a label without one, as `source` (the chip under the number) and `toCollect` (the chip in the
+ * status cell), is added here by hand. Invoice # and Customer tell one row from the next and always show. "Moved from"
+ * has no tick: it belongs to Customer.
  */
 export const INVOICE_COLUMNS: readonly ListKitColumn[] = [
   { id: "date", label: "Date", hideable: true },

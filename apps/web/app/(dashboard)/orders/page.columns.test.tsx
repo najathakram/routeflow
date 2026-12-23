@@ -87,11 +87,13 @@ describe("orders list: the business's columns", () => {
   it("every table header has its entry in the column list", async () => {
     renderWithProviders(<OrdersPage />);
     await ready();
-    await waitFor(() => expect(headers()).toEqual(ORDER_COLUMNS.map((c) => c.label)));
+    // The two chips have a tick and no header of their own.
+    const headed = ORDER_COLUMNS.filter((c) => c.id !== "shipped" && c.id !== "changes");
+    await waitFor(() => expect(headers()).toEqual(headed.map((c) => c.label)));
   });
 
   it("hides the stored columns from the table and the card, never Order # or Customer", async () => {
-    stored = ["number", "customer", "items", "total", "status", "deliveryDate", "created"];
+    stored = ORDER_COLUMNS.map((c) => c.id);
     const { container } = renderWithProviders(<OrdersPage />);
     await ready();
     await waitFor(() => expect(headers()).toEqual(["Order #", "Customer"]));
@@ -100,6 +102,34 @@ describe("orders list: the business's columns", () => {
       expect(where).toHaveTextContent("ORD-1001");
       expect(where).toHaveTextContent("Acme Foods");
       expect(where).not.toHaveTextContent(/\$25|2026|2 changes|Shipped|Confirmed|1 item|Delivery/);
+    }
+  });
+
+  it("with Status hidden, both chips stand beside the Order # on the row and the card", async () => {
+    stored = ["status"];
+    const { container } = renderWithProviders(<OrdersPage />);
+    await ready();
+    await waitFor(() => expect(headers()).not.toContain("Status"));
+    const row = container.querySelector("tr[data-order-row]") as HTMLElement;
+    for (const where of [row, card(container)]) {
+      expect(where).not.toHaveTextContent("Confirmed");
+      for (const chip of ["Shipped", "2 changes"]) {
+        const at = within(where).getByText(chip);
+        expect(at.closest("td, div")).toHaveTextContent("ORD-1001");
+      }
+    }
+  });
+
+  it("each chip has its own tick", async () => {
+    stored = ["changes"];
+    const { container } = renderWithProviders(<OrdersPage />);
+    await ready();
+    const row = container.querySelector("tr[data-order-row]") as HTMLElement;
+    await waitFor(() => expect(row).not.toHaveTextContent("2 changes"));
+    for (const where of [row, card(container)]) {
+      expect(where).toHaveTextContent("Confirmed");
+      expect(where).toHaveTextContent("Shipped");
+      expect(where).not.toHaveTextContent("2 changes");
     }
   });
 

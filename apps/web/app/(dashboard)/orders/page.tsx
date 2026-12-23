@@ -151,6 +151,32 @@ function OrderDateCell({ order }: { order: Order }) {
 
 // ─── Pager (shared by the desktop table-card footer and the mobile-only card) ─────
 
+/**
+ * A row's two marks, each with its own tick (W-2863). They stand with the status, and beside the Order # when the
+ * business hides Status.
+ */
+function OrderChips({ order, show }: { order: Order; show: (id: string) => boolean }) {
+  // P5-11: pending post-dispatch change requests (filtered _count from the list endpoint).
+  const changes = order._count?.changeRequests ?? 0;
+  return (
+    <>
+      {show("shipped") && order.fulfillPath === "SHIP" && (
+        <Badge variant="neutral" title="Shipped by supplier/carrier">
+          Shipped
+        </Badge>
+      )}
+      {show("changes") && changes > 0 && (
+        <span
+          title={`${changes} pending change request${changes > 1 ? "s" : ""}`}
+          className="inline-flex h-[21px] shrink-0 items-center rounded-full bg-amber-50 px-2 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200"
+        >
+          {changes} change{changes > 1 ? "s" : ""}
+        </span>
+      )}
+    </>
+  );
+}
+
 interface PagerMeta {
   total: number;
   totalPages?: number;
@@ -1420,6 +1446,7 @@ export default function OrdersPage() {
                       >
                         {order.orderNumber}
                       </span>
+                      {!show("status") && <OrderChips order={order} show={show} />}
                     </div>
                     {show("total") && (
                       <span className="shrink-0 font-mono text-sm font-semibold text-ink-900">
@@ -1443,22 +1470,7 @@ export default function OrdersPage() {
                           order.fulfillPath,
                         )}
                       />
-                      {order.fulfillPath === "SHIP" && (
-                        <Badge variant="neutral" title="Shipped by supplier/carrier">
-                          Shipped
-                        </Badge>
-                      )}
-                      {(order._count?.changeRequests ?? 0) > 0 && (
-                        <span
-                          title={`${order._count!.changeRequests} pending change request${
-                            (order._count!.changeRequests ?? 0) > 1 ? "s" : ""
-                          }`}
-                          className="inline-flex h-[21px] items-center rounded-full bg-amber-50 px-2 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200"
-                        >
-                          {order._count!.changeRequests} change
-                          {(order._count!.changeRequests ?? 0) > 1 ? "s" : ""}
-                        </span>
-                      )}
+                      <OrderChips order={order} show={show} />
                     </div>
                   )}
                   <div className="flex items-center justify-between text-xs text-navy/60">
@@ -1594,6 +1606,11 @@ export default function OrdersPage() {
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 max-lg:px-3 font-mono text-xs font-semibold text-ink-900">
                         {order.orderNumber}
+                        {!show("status") && (
+                          <span className="ml-1.5 inline-flex gap-1.5 align-middle font-sans">
+                            <OrderChips order={order} show={show} />
+                          </span>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 max-lg:px-3 font-medium text-navy">
                         {/* r5 (768 table): one line; a long name truncates, the title keeps all of it. */}
@@ -1625,24 +1642,7 @@ export default function OrdersPage() {
                                 order.fulfillPath,
                               )}
                             />
-                            {order.fulfillPath === "SHIP" && (
-                              <Badge variant="neutral" title="Shipped by supplier/carrier">
-                                Shipped
-                              </Badge>
-                            )}
-                            {/* P5-11: pending post-dispatch change requests on this order
-                                (filtered _count from the list endpoint; absent = no pill). */}
-                            {(order._count?.changeRequests ?? 0) > 0 && (
-                              <span
-                                title={`${order._count!.changeRequests} pending change request${
-                                  (order._count!.changeRequests ?? 0) > 1 ? "s" : ""
-                                }`}
-                                className="inline-flex h-[21px] items-center rounded-full bg-amber-50 px-2 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200"
-                              >
-                                {order._count!.changeRequests} change
-                                {(order._count!.changeRequests ?? 0) > 1 ? "s" : ""}
-                              </span>
-                            )}
+                            <OrderChips order={order} show={show} />
                           </div>
                         </td>
                       )}
