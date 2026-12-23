@@ -421,7 +421,10 @@ function make(opts: Opts = {}) {
       // the X1 re-check re-reads the stored subscription under the tenant lock
       findUnique: jest.fn(async () => ({ ...sub })),
     },
+    // W-2917: the notice reads what covers the business (nothing here)
+    rfInvoice: { findMany: jest.fn().mockResolvedValue([]) },
     auditLog: {
+      findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn(async ({ data }: any) => {
         audits.push({ ...data, createdAt: new Date() });
         return {};

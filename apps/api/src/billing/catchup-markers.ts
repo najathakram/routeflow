@@ -1,5 +1,11 @@
 import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../platform-admin/audit-actions.constant";
-import { CATCHUP_GO_LIVE, isAnchorFirst, type ActivationRecord } from "./catchup-plan";
+import {
+  CATCHUP_GO_LIVE,
+  isAnchorFirst,
+  walkCoverage,
+  type ActivationRecord,
+  type CoverageWindow,
+} from "./catchup-plan";
 
 /**
  * SA-733r11 + r12 (row 385): the AuditLog markers the catch-up reads. ONE query loads all of them
@@ -175,35 +181,44 @@ export function readCatchupMarkers(rows: readonly MarkerAuditRow[]): CatchupMark
 }
 
 /**
- * W-2917: how far a business paid by hand is paid, or owes by invoice: the latest end among its recorded payments that
- * aren't voided and its RouteFlow invoices that aren't voided. Never the subscription row's period end: the nightly roll
- * moves that on with nobody paying, and a shorter payment recorded later moves it back.
+ * W-2917: how far a business paid by hand is covered from now, without a gap, by its recorded payments and its RouteFlow
+ * invoices (paid, or still open and so owed) that aren't voided. Never the subscription row's period end: the nightly roll
+ * moves that on with nobody paying. `lastPayment` is the marker id of the payment recorded last.
  */
-export async function paidThroughOf(
-  db: {
-    auditLog: { findMany: (args: any) => Promise<any[]> };
-    rfInvoice: { findFirst: (args: any) => Promise<{ periodEnd: Date | null } | null> };
-  },
+export async function coveredFromNow(
+  db: Record<"auditLog" | "rfInvoice", { findMany: (args: any) => Promise<any[]> }>,
   tenantId: string,
-): Promise<Date | null> {
+) {
   const rows: MarkerAuditRow[] = await db.auditLog.findMany({
     where: {
       tenantId,
       entityType: ADMIN_AUDIT_ENTITY,
       action: { in: [...CATCHUP_MARKER_ACTIONS] },
     },
+    orderBy: { createdAt: "asc" },
     select: CATCHUP_MARKER_SELECT,
   });
-  const invoice = await db.rfInvoice.findFirst({
-    where: { tenantId, status: { in: ["OPEN", "PAID"] }, periodEnd: { not: null } },
-    orderBy: { periodEnd: "desc" },
-    select: { periodEnd: true },
+  const invoices: (CoverageWindow & { status: string })[] = await db.rfInvoice.findMany({
+    where: {
+      tenantId,
+      status: { in: ["OPEN", "PAID"] },
+      periodStart: { not: null },
+      periodEnd: { gt: new Date() },
+    },
+    orderBy: { periodStart: "asc" },
+    select: { status: true, periodStart: true, periodEnd: true },
   });
-  const { activations } = readCatchupMarkers(rows);
-  // a payment's marker and its trail row carry the same end: a void of the marker takes both out
-  const voided = new Set(activations.filter((a) => a.voided).map((a) => a.periodEnd?.getTime()));
-  const ends = [...activations.filter((a) => !voided.has(a.periodEnd?.getTime())), invoice]
-    .map((x) => x?.periodEnd?.getTime())
-    .filter((t): t is number => t != null);
-  return ends.length ? new Date(Math.max(...ends)) : null;
+  const { markers, activations } = readCatchupMarkers(rows);
+  const isMarker = (a: ActivationRecord) => markers.some((m) => m.id === a.id);
+  const payments = activations.flatMap((a) =>
+    // a trail row speaks only for a payment whose marker did not record that end
+    !a.periodEnd ||
+    a.voided ||
+    (!isMarker(a) && markers.some((m) => m.periodEnd === a.periodEnd?.toISOString()))
+      ? []
+      : [{ status: "PAID", periodStart: a.periodStart ?? a.at, periodEnd: a.periodEnd }],
+  );
+  const windows = [...payments, ...invoices];
+  const { paidThrough, reached } = walkCoverage(new Date(), windows);
+  return { until: reached ? paidThrough : null, lastPayment: markers.at(-1)?.id ?? null, windows };
 }

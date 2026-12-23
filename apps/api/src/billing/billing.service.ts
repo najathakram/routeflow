@@ -97,8 +97,8 @@ import {
   checkoutAddonItems,
 } from "./stripe-addon-items";
 import { lockTenantForLedger } from "./addon-ledger";
-import { paidThroughOf } from "./catchup-markers";
-import { stubLines, trialEndFor } from "./catchup-plan";
+import { coveredFromNow } from "./catchup-markers";
+import { describeStubPeriod, stubLines, trialEndFor } from "./catchup-plan";
 import { checkoutAnchorParams, planCheckoutAnchor } from "./checkout-anchor";
 import { snapToBoundary } from "./rf-invoice/calendar-windows";
 import { CatchupClaimService } from "./catchup-claim.service";
@@ -178,6 +178,8 @@ const MANUAL_MARKER_SKEW_S = 60;
 
 /** W-2917: on a session that charges nothing yet, the date the business had paid through when it was opened. */
 const PAID_THROUGH_META = "paidThrough";
+/** The payment recorded last when it was opened: a later one makes the session out of date, whatever dates it carries. */
+const LAST_PAYMENT_META = "lastPayment";
 /** What the days from there to the first charge would have cost, in cents: not billed, named in the staff notice. */
 const UNBILLED_META = "unbilledCents";
 
@@ -891,11 +893,12 @@ export class BillingService {
       where: { tenantId },
       select: { externalPayment: true, stripeSubId: true },
     });
-    const paidUntil =
+    const paid =
       held?.externalPayment && !held.stripeSubId
-        ? await paidThroughOf(this.prisma, tenantId)
+        ? await coveredFromNow(this.prisma, tenantId)
         : null;
-    const paidThrough = paidUntil && paidUntil > now ? paidUntil : null;
+    const paidThrough = paid?.until ?? null;
+    const lastPayment = paid?.lastPayment ?? "";
     const startsAt = paidThrough && trialEndFor({ start: snapToBoundary(paidThrough), now });
     const pricing = await this.offerPlanPricing(pick, () =>
       this.pricing.resolveTenantPricing(tenantId),
@@ -936,7 +939,7 @@ export class BillingService {
           quantity: l.quantity,
         })),
         anchorAt: startsAt ?? anchor.anchorAt,
-        ...(paidThrough ? { paidThrough } : {}),
+        ...(paidThrough ? { paidThrough, lastPayment } : {}),
         ...(pick ? { planVersionId: pick.planVersionId } : {}),
         ...(payNow ? { payNow } : {}),
       },
@@ -957,6 +960,7 @@ export class BillingService {
           ...(paidThrough
             ? {
                 [PAID_THROUGH_META]: paidThrough.toISOString(),
+                [LAST_PAYMENT_META]: lastPayment,
                 [UNBILLED_META]: String(unbilledCents),
               }
             : {}),
@@ -1967,15 +1971,14 @@ export class BillingService {
     } | null,
     storedLive: boolean,
     manualActivatedAt: Date | null,
-    paidThroughNow: Date | null,
+    lastPaymentNow: string | null,
   ): DuplicateVerdict | null {
     const stored = row?.stripeSubId ?? null;
     if (stored === subscriptionId) return null;
     if (stored && storedLive) return { reason: "duplicate_checkout", storedSubId: stored };
     const created = typeof session.created === "number" ? session.created : null;
     // W-2917: opened knowing this very payment (it charges nothing before it runs out), however soon after it was recorded
-    const paidThrough = session.metadata?.[PAID_THROUGH_META];
-    if (paidThrough && paidThrough === paidThroughNow?.toISOString()) return null;
+    if (lastPaymentNow && session.metadata?.[LAST_PAYMENT_META] === lastPaymentNow) return null;
     if (
       row?.externalPayment === true &&
       created != null &&
@@ -2539,15 +2542,17 @@ export class BillingService {
         ? await this.latestManualActivationAt(this.prisma, tenantId)
         : null;
     // W-2917: read only for a page opened over a recorded payment
-    const paidThroughNow = async (db: Prisma.TransactionClient | PrismaService) =>
-      session.metadata?.[PAID_THROUGH_META] ? paidThroughOf(db, tenantId) : null;
+    const lastPaymentNow = async (db: Prisma.TransactionClient | PrismaService) =>
+      session.metadata?.[LAST_PAYMENT_META]
+        ? (await coveredFromNow(db, tenantId)).lastPayment
+        : null;
     const earlyVerdict = this.judgeDuplicate(
       session,
       subscriptionId,
       existingOverride,
       storedLive,
       earlyManualAt,
-      await paidThroughNow(this.prisma),
+      await lastPaymentNow(this.prisma),
     );
     if (earlyVerdict) {
       await this.handleDuplicate(session, tenantId, stripeSub, earlyVerdict);
@@ -2594,7 +2599,7 @@ export class BillingService {
         current,
         storedLive,
         manualAt,
-        await paidThroughNow(tx),
+        await lastPaymentNow(tx),
       );
       if (verdict) throw new DuplicateCheckoutSignal(verdict);
       return current?.externalPayment === true;
@@ -2605,23 +2610,46 @@ export class BillingService {
       if (!wasManual || !settled || isCatchupSession(session)) return;
       const paidThrough = session.metadata?.[PAID_THROUGH_META];
       const starts = (stripeSub?.trial_end ?? 0) * 1000;
-      const unbilled = Number(session.metadata?.[UNBILLED_META] ?? 0);
+      const { until, windows } = await coveredFromNow(tx, tenantId);
+      // the figure holds only while what covered the business when the page was opened still does
+      const same = until?.toISOString() === paidThrough;
+      const unbilled = same ? Number(session.metadata?.[UNBILLED_META] ?? 0) : 0;
+      const uncoveredFrom = until?.getTime() ?? Date.now();
       const day = (at: number, o: Intl.DateTimeFormatOptions = { month: "long", day: "numeric" }) =>
         new Date(at).toLocaleDateString("en-US", { ...o, timeZone: "UTC" });
-      const from = day(Date.parse(paidThrough ?? ""));
+      const from = day(uncoveredFrom);
       const last = day(starts - 86_400_000);
       const days = from === last ? from : `${from} to ${last}`;
       const lead =
         paidThrough && starts
           ? `A card was added for this business, so its manual (bank transfer) invoicing was turned off. Nothing was charged. The card is first charged on ${day(starts, { dateStyle: "long" })}.` +
-            (unbilled > 0
-              ? ` ${days} isn't billed (about $${fromCents(unbilled).toFixed(2)}).`
+            (uncoveredFrom < starts
+              ? ` ${days} isn't billed${unbilled > 0 ? ` (about $${fromCents(unbilled).toFixed(2)})` : ""}.`
               : "")
           : "A card payment now bills this business, so its manual (bank transfer) invoicing was turned off.";
+      const cardFrom = paidThrough && starts ? starts : Date.now();
+      const invoices = windows.flatMap(({ status, periodStart, periodEnd }) => {
+        const end = snapToBoundary(periodEnd);
+        const period = describeStubPeriod(periodStart, end);
+        if (end.getTime() > cardFrom)
+          return status === "OPEN"
+            ? `Their invoice for ${period} is also open. Void it, the card covers it.`
+            : `They already paid for ${period}, and the card charges it too. Refund one of the two.`;
+        // an open invoice a payment already covers is left to its own review flag, never "keep it"
+        const paid = windows.some(
+          (w) =>
+            w.status === "PAID" &&
+            w.periodStart <= periodStart &&
+            snapToBoundary(w.periodEnd) >= end,
+        );
+        return status === "OPEN" && !paid
+          ? `Their open invoice covers the time until ${day(end.getTime(), { dateStyle: "long" })}. Keep it.`
+          : [];
+      });
       await writeAdminNotice(tx, {
         tenantId,
         action: AdminAuditAction.STRIPE_CARD_REPLACED_MANUAL_PAY,
-        message: `${lead} Check that no RouteFlow invoice for the same period is still open.`,
+        message: [lead, ...invoices].join(" "),
         meta: { checkoutSessionId: session.id ?? null, stripeSubId: subscriptionId },
       });
     };

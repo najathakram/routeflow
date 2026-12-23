@@ -787,12 +787,15 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
         beforeWeHear?: () => Promise<unknown>,
       ) => {
         const sub = `${b.subId}_new`;
-        const { trial_end } = params.subscription_data;
-        const period = { current_period_start: nowS(), current_period_end: trial_end };
+        const { trial_end, billing_cycle_anchor } = params.subscription_data;
+        const period = {
+          current_period_start: nowS(),
+          current_period_end: trial_end ?? billing_cycle_anchor,
+        };
         stripe.subs.set(sub, {
           id: sub,
           customer: b.customer,
-          status: "trialing",
+          status: trial_end ? "trialing" : "active",
           trial_end,
           items: { data: [{ id: `si_${sub}`, price: { unit_amount: 24900 }, ...period }] },
         });
@@ -801,8 +804,8 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
           customer: b.customer,
           subscription: sub,
           status: "complete",
-          payment_status: "no_payment_required",
-          amount_total: 0,
+          payment_status: trial_end ? "no_payment_required" : "paid",
+          amount_total: trial_end ? 0 : 23300,
           created: nowS(),
           metadata: params.metadata,
         };
@@ -865,7 +868,7 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
             where: { tenantId: b.id, action: "STRIPE_CARD_REPLACED_MANUAL_PAY" },
           });
           expect(notices.map((n) => (n.meta as any).message)).toEqual([
-            "A card was added for this business, so its manual (bank transfer) invoicing was turned off. Nothing was charged. The card is first charged on April 1, 2027. March 23 to March 31 isn't billed (about $73.63). Check that no RouteFlow invoice for the same period is still open.",
+            "A card was added for this business, so its manual (bank transfer) invoicing was turned off. Nothing was charged. The card is first charged on April 1, 2027. March 23 to March 31 isn't billed (about $73.63).",
           ]);
         });
       });
@@ -968,29 +971,156 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
         });
       });
 
-      it.each(["OPEN", "PAID"])(
-        "the check ran out, a RouteFlow invoice (%s) covers the next stretch: starts after it, and charges now once it is voided",
-        async (status) => {
-          await onDate("2026-12-23T08:00:00.000Z", async () => {
-            const b = await business({ status: "ACTIVE", card: true });
-            await paid(b.id, 30, "CHK-ONLY");
-            const { id } = await prisma.rfInvoice.create({
-              data: {
-                tenantId: b.id,
-                number: `RF-QA-${run}-${status}`,
-                amount: 249,
-                status,
-                periodStart: new Date("2027-02-01T12:00:00.000Z"),
-                periodEnd: new Date("2027-03-01T12:00:00.000Z"),
-              },
-            });
-            await february3();
-            expectNothingBefore(await pressCreateLink(b.id), "2027-03-01T12:00:00.000Z");
-            await prisma.rfInvoice.update({ where: { id }, data: { status: "VOID" } });
-            expectChargesNow(await pressCreateLink(b.id), "2027-03-01T12:00:00.000Z");
-          });
+      const invoiced = (tenantId: string, status: string, from: string, to: string) =>
+        prisma.rfInvoice.create({
+          data: {
+            tenantId,
+            number: `RF-QA-${randomUUID().slice(0, 13)}`,
+            amount: 249,
+            status,
+            periodStart: new Date(`${from}T12:00:00.000Z`),
+            periodEnd: new Date(`${to}T12:00:00.000Z`),
+          },
+        });
+      const voidInvoices = (tenantId: string) =>
+        prisma.rfInvoice.updateMany({ where: { tenantId }, data: { status: "VOID" } });
+      const february = (id: string, status = "OPEN") =>
+        invoiced(id, status, "2027-02-01", "2027-03-01");
+      const march = (id: string, status: string) =>
+        invoiced(id, status, "2027-03-01", "2027-04-01");
+      const ranOut = async (id: string) => {
+        await paid(id, 30, "CHK-ONLY");
+        await february3();
+      };
+      const BILLS_NOW =
+        "A card payment now bills this business, so its manual (bank transfer) invoicing was turned off.";
+      const FIRST = (date: string) =>
+        `A card was added for this business, so its manual (bank transfer) invoicing was turned off. Nothing was charged. The card is first charged on ${date}.`;
+      type Row = {
+        name: string;
+        before: (id: string) => Promise<unknown>;
+        /** Between the page being finished and Stripe's message. */
+        then?: (id: string) => Promise<unknown>;
+        /** null: charges now. */
+        firstCharge: string | null;
+        unbilled?: string;
+        /** null: the new card is ended, so nothing replaced invoicing by hand. */
+        notice: string | null;
+      };
+      it.each<Row>([
+        {
+          name: "two rolls with nobody paying",
+          before: ranOut,
+          firstCharge: null,
+          notice: BILLS_NOW,
         },
-      );
+        {
+          name: "nothing recorded",
+          before: async (id) => {
+            await ranOut(id);
+            const rows = await activationRows(id);
+            await prisma.auditLog.deleteMany({ where: { id: { in: rows.map((r) => r.id) } } });
+          },
+          firstCharge: null,
+          notice: BILLS_NOW,
+        },
+        {
+          name: "a gap, then an open invoice",
+          before: async (id) => [await ranOut(id), await march(id, "OPEN")],
+          firstCharge: null,
+          notice: `${BILLS_NOW} Their invoice for March 2027 is also open. Void it, the card covers it.`,
+        },
+        {
+          name: "a gap, then a paid invoice",
+          before: async (id) => [await ranOut(id), await march(id, "PAID")],
+          firstCharge: null,
+          notice: `${BILLS_NOW} They already paid for March 2027, and the card charges it too. Refund one of the two.`,
+        },
+        {
+          name: "an open invoice covers today",
+          before: async (id) => [await ranOut(id), await february(id)],
+          firstCharge: "2027-03-01",
+          unbilled: "0",
+          notice: `${FIRST("March 1, 2027")} Their open invoice covers the time until March 1, 2027. Keep it.`,
+        },
+        {
+          name: "an open invoice that a 30-day check already covers",
+          before: async (id) => {
+            jest.setSystemTime(new Date("2026-12-10T08:00:00.000Z"));
+            await invoiced(id, "OPEN", "2026-12-01", "2027-01-01");
+            await paid(id, 30, "CHK-ONE");
+          },
+          firstCharge: "2027-01-01",
+          unbilled: "0",
+          notice: FIRST("January 1, 2027"),
+        },
+        {
+          name: "a paid invoice covers today",
+          before: async (id) => [await ranOut(id), await february(id, "PAID")],
+          firstCharge: "2027-03-01",
+          unbilled: "0",
+          notice: FIRST("March 1, 2027"),
+        },
+        {
+          name: "that open invoice voided after the link was made",
+          before: async (id) => [await ranOut(id), await february(id)],
+          then: voidInvoices,
+          firstCharge: "2027-03-01",
+          unbilled: "0",
+          notice: `${FIRST("March 1, 2027")} February 3 to February 28 isn't billed.`,
+        },
+        {
+          name: "90 days, then 30 recorded with Stripe down after the page was finished",
+          before: (id) => paid(id, 90, "CHK-LONG"),
+          then: async (id) => {
+            nextDay();
+            stripe.down = true;
+            await paid(id, 30, "CHK-SHORT");
+            stripe.down = false;
+          },
+          firstCharge: "2027-04-01",
+          unbilled: "7363",
+          notice: null,
+        },
+        {
+          name: "two checks that end at the same instant, one voided",
+          before: async (id) => {
+            jest.setSystemTime(new Date("2026-12-10T08:00:00.000Z"));
+            await invoiced(id, "OPEN", "2026-12-01", "2027-01-01"); // both checks count from its start
+            await paid(id, 30, "CHK-ONE");
+            await voidPayment(id, await paid(id, 30, "CHK-TWO"));
+            await voidInvoices(id);
+          },
+          firstCharge: "2027-01-01",
+          unbilled: "0",
+          notice: FIRST("January 1, 2027"),
+        },
+      ])("$name", async ({ before, then, firstCharge, unbilled, notice }) => {
+        await onDate("2026-12-23T08:00:00.000Z", async () => {
+          const b = await business({ status: "ACTIVE", card: true });
+          await before(b.id);
+          const params = await pressCreateLink(b.id);
+          if (firstCharge) expectNothingBefore(params, `${firstCharge}T12:00:00.000Z`);
+          else expectChargesNow(params, "2027-03-01T12:00:00.000Z");
+          expect(params.metadata.unbilledCents).toBe(unbilled);
+
+          const sub = await finish(b, params, then && (() => then(b.id)));
+          await job.endCardBilling();
+          const notices = await prisma.auditLog.findMany({
+            where: { tenantId: b.id, action: "STRIPE_CARD_REPLACED_MANUAL_PAY" },
+          });
+          expect(notices.map((n) => (n.meta as any).message)).toEqual(notice ? [notice] : []);
+          expect(stripe.subs.get(sub).status === "canceled").toBe(!notice);
+          expect(await row(b.id)).toMatchObject({
+            stripeSubId: notice ? sub : null,
+            externalPayment: !notice,
+          });
+          if (notice) return;
+          // a link pressed now is a new page, opened knowing the later check
+          const next = await pressCreateLink(b.id);
+          expect(next.metadata.termsHash).not.toBe(params.metadata.termsHash);
+        });
+      });
 
       it("a wrong payment voided and the right one recorded minutes later: the right one counts", async () => {
         await onDate("2026-12-23T08:00:00.000Z", async () => {

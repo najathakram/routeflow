@@ -69,7 +69,13 @@ export function paidCoverage(
     activationWindows: readonly CoverageWindow[];
   },
 ): PaidCoverage {
-  const all = [...w.paidRfWindows, ...w.activationWindows]
+  const { gap, ...cov } = walkCoverage(floor, [...w.paidRfWindows, ...w.activationWindows]);
+  return gap ? { ok: false, reason: "paid_after_gap" } : { ok: true, ...cov };
+}
+
+/** The walk itself: how far it gets, and whether a window still ends after the first gap. */
+export function walkCoverage(floor: Date, windows: readonly CoverageWindow[]) {
+  const all = windows
     .map((x) => ({
       start: snapToBoundary(x.periodStart).getTime(),
       end: snapToBoundary(x.periodEnd).getTime(),
@@ -84,8 +90,7 @@ export function paidCoverage(
       reached = true;
     }
   }
-  if (all.some((x) => x.end > cursor)) return { ok: false, reason: "paid_after_gap" };
-  return { ok: true, paidThrough: new Date(cursor), reached };
+  return { paidThrough: new Date(cursor), reached, gap: all.some((x) => x.end > cursor) };
 }
 
 export type PaidThrough =

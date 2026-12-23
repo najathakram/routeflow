@@ -65,6 +65,8 @@ export interface SessionTerms {
   payNow?: "active_no_card";
   /** W-2917: paid by hand up to here, so nothing is charged before `anchorAt`. In the hash: never a page that charges today. */
   paidThrough?: Date;
+  /** The payment recorded last (its marker id): a later one is new terms, though the dates may not move. */
+  lastPayment?: string;
 }
 export interface OpenLink {
   kind: "card" | "catch_up";
@@ -241,7 +243,9 @@ const termsHash = (terms: SessionTerms, surface: CheckoutSurface) =>
       checkoutUiMode(surface),
       ...(terms.planVersionId ? [terms.planVersionId] : []),
       ...(terms.payNow ? [`payNow:${terms.payNow}`] : []),
-      ...(terms.paidThrough ? [`paidThrough:${terms.paidThrough.getTime()}`] : []),
+      ...(terms.paidThrough
+        ? [`paidThrough:${terms.paidThrough.getTime()}:${terms.lastPayment}`]
+        : []),
     ]),
   ).slice(0, 32);
 
