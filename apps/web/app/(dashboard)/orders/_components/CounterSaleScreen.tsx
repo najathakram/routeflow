@@ -131,12 +131,7 @@ import { PlaceTotals } from "@/components/ProductTotals";
 import { addScannedProduct, stepLine, type SaleLine, type StepUnit } from "./counter-sale-scan";
 import { COUNTER_LICENSE_NOTE, CounterLineRow } from "./CounterLineRow";
 import type { CounterPriceEdit } from "./CounterLinePriceEdit";
-import {
-  applyPriceEdit,
-  discountsTotal,
-  lineNeedingReason,
-  resetPriceEdit,
-} from "./counter-sale-price-edit";
+import { applyPriceEdit, discountsTotal, resetPriceEdit } from "./counter-sale-price-edit";
 import {
   isBoxedLine,
   lineQtyLabel,
@@ -1373,14 +1368,6 @@ export function CounterSaleScreen() {
     // exactly that, so the sale waits rather than tender against a figure the server will refuse (CQ-01 / CQ-28).
     if (!categoriesLoaded && lines.some((l) => l.trackedCategoryId)) {
       setError("Still loading the regulated charges. Try again in a moment.");
-      return null;
-    }
-    // POS-5: the shared rule (decideStaffOverride) says a special-price customer's edited line needs a reason: no POST.
-    const unreasoned = lineNeedingReason(lines, reprice.tierFor);
-    if (unreasoned) {
-      setError(
-        `Add a reason for ${unreasoned.name}. ${customer?.businessName ?? "This customer"} has a special price on it.`,
-      );
       return null;
     }
     // W-863: the return is quoted BEFORE Complete (a blocked one says why); the key pair is minted here, once per attempt.

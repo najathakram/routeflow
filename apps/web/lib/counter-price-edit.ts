@@ -21,8 +21,7 @@ export type PriceEditRefusal =
   | "PERCENT_RANGE"
   | "PERCENT_PRECISION"
   | "AMOUNT_OVER_PRICE"
-  | "OVER_LIMIT"
-  | "REASON_REQUIRED";
+  | "OVER_LIMIT";
 
 /** What the edit needs to know about the line. `tierPrice` is the system price for this customer (no edit). */
 export interface PriceEditLine {
@@ -90,14 +89,12 @@ function parse(value: string | number): number | null {
 /**
  * `value` is the typed number: the new price (`set`), a percent (`percent`) or dollars off per selling unit
  * (`amount`, per box on a boxed line). Percent and amount always start from the TIER price, never from a
- * previous edit. A result within 1/2 cent of the tier price is no override. A special-tier customer's real
- * change needs a reason (the shared rule, `decideStaffOverride`), so `reason` is judged here too.
+ * previous edit. A result within 1/2 cent of the tier price is no override.
  */
 export function resolveCounterPriceEdit(
   mode: PriceEditMode,
   value: string | number,
   line: PriceEditLine,
-  reason?: string | null,
 ): PriceEditResult {
   const n = parse(value);
   if (n === null) return { ok: false, refused: "NOT_A_NUMBER" };
@@ -122,9 +119,7 @@ export function resolveCounterPriceEdit(
     baselinePrice: line.tierPrice,
     listPrice: line.listPrice,
     isSpecialTier: line.isSpecial ?? isSpecialTier(line.tier),
-    hasReason: !!reason?.trim(),
   });
-  if ("refused" in decision) return { ok: false, refused: "REASON_REQUIRED" };
   const unitPrice = decision.unitPrice;
   return {
     ok: true,

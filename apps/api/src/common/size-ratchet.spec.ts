@@ -63,7 +63,7 @@ const BASELINE: Record<string, number> = {
   "apps/web/app/(dashboard)/settings/page.tsx": 3145, // W-2228 PR-b: team table row actions -> settings/_components/UserRowActions.tsx (was 3148 on master; measured 3145 after merging master; baseline = measured, never raised)
   "apps/web/app/(dashboard)/dashboard/page.tsx": 315, // W-1497 B1: the sections became widgets under dashboard/_widgets (was 914 on master 6c8ec041ea; measured 315)
   "apps/web/app/(dashboard)/orders/_components/CounterSaleScreen.tsx": 2618,
-  "apps/web/app/(dashboard)/vendor-bills/page.tsx": 2611,
+  "apps/web/app/(dashboard)/vendor-bills/page.tsx": 2382, // W-2855: the bill table and phone cards -> vendor-bills/_components/BillsList.tsx (was 2630)
   "apps/web/app/(dashboard)/finance/reports/page.tsx": 2582,
 };
 

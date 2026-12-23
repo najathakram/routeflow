@@ -296,6 +296,10 @@ describe("CreateOrderModal - the customer's price layer (S19b slice B)", () => {
     });
     fireEvent.click(await screen.findByText("Beta Bakery"));
   };
+  const typeReason = (value: string) => {
+    fireEvent.click(screen.getByRole("button", { name: /^Add a reason/ }));
+    fireEvent.change(screen.getByLabelText(/^Reason, optional/), { target: { value } });
+  };
   const openEditor = (shown: string) => fireEvent.click(screen.getByText(shown));
   const closeEditor = () =>
     fireEvent.click(
@@ -327,7 +331,7 @@ describe("CreateOrderModal - the customer's price layer (S19b slice B)", () => {
     cust.pricingTier = 1;
     await addWidgetForCustomer();
     openEditor("$36.00 / each");
-    fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "dented cans" } });
+    typeReason("dented cans");
     closeEditor();
     await switchToBeta();
     await new Promise((r) => setTimeout(r, 50));
@@ -427,7 +431,7 @@ describe("CreateOrderModal - the customer's price layer (S19b slice B)", () => {
       expect(item.overrideReason).toBeUndefined();
     });
 
-    it("M21: the customer effect keeps the tier baseline, so list on a tier 3 line asks a reason", async () => {
+    it("M21: the customer effect keeps the tier baseline, so list on a tier 3 line is a staff price", async () => {
       mockScanV2 = true;
       history = undefined;
       const view = await addWidgetForCustomer();
@@ -436,7 +440,7 @@ describe("CreateOrderModal - the customer's price layer (S19b slice B)", () => {
       expect(await screen.findByText("$45.00 / each")).toBeInTheDocument();
       openEditor("$45.00 / each");
       fireEvent.change(screen.getByLabelText("Price"), { target: { value: "42" } });
-      expect(await screen.findByLabelText("Reason (required)")).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: /^Add a reason/ })).toBeInTheDocument();
     });
 
     it("T26: a line at its memory has the memory as the box's placeholder", async () => {
@@ -622,13 +626,13 @@ describe("CreateOrderModal - the customer's price layer (S19b slice B)", () => {
         await shows("38");
         openEditor("$38.00 / each");
         fireEvent.change(screen.getByLabelText("Price"), { target: { value: "30" } });
-        fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "dented cans" } });
+        typeReason("dented cans");
         closeEditor();
         await shows("30");
         land(view, B);
         await new Promise((r) => setTimeout(r, 50));
         await shows("30");
-        expect((await saved()).unitPrice).toBe(30);
+        expect(await saved()).toMatchObject({ unitPrice: 30, overrideReason: "dented cans" });
       });
 
       it("T44 guard: a Retail price pre-filled at $45 stands when A is picked again", async () => {
@@ -766,7 +770,7 @@ describe("CreateOrderModal - the customer's price layer (S19b slice B)", () => {
           await shows("38");
           openEditor("$38.00 / each");
           fireEvent.change(screen.getByLabelText("Price"), { target: { value: "30" } });
-          fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "dented cans" } });
+          typeReason("dented cans");
           closeEditor();
           await shows("30");
           await switchTo("Beta Bakery", B);
@@ -776,7 +780,7 @@ describe("CreateOrderModal - the customer's price layer (S19b slice B)", () => {
           await undoChipX(B);
           await new Promise((r) => setTimeout(r, 50));
           await shows("30");
-          expect((await saved()).unitPrice).toBe(30);
+          expect(await saved()).toMatchObject({ unitPrice: 30, overrideReason: "dented cans" });
         });
 
         it("T14 guard: an unlisted line stands, A to B", async () => {

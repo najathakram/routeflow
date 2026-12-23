@@ -198,6 +198,9 @@ const NON_WRITERS = new Set([
   // W-2207: the margin-alert report reads the live pack ONLY to put the piece cost on the box price's basis
   // (computeMarginFraction / costPerSellingUnit). Read-only figure: no line, no write.
   "analytics/analytics.service.ts",
+  // W-2719 / W-2776: hands the live product's pack on to the "Items" count wording (`formatInvoiceLineCounts`),
+  // which reads it only to tell an unclear bare line: no line factor, no amount, no write.
+  "invoices/invoice-pdf-item.ts",
   // W-2565: the returned-cost read takes the live pack only as the `toPieces` fallback for a stored invoice line
   // with no own snapshot. Read-only figure for the profit reports: no line, no write.
   "common/returned-cost.ts",

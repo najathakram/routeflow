@@ -55,3 +55,10 @@ export function parseProductTotalsPlaces(raw: string | null | undefined): Produc
   }
   return [...DEFAULT_PRODUCT_TOTALS_PLACES];
 }
+
+/** A part never breaks ("25 pcs"); a long list of units may wrap between parts (screen and paper). */
+export const wrapBetween = (text: string): string =>
+  text
+    .split(" · ")
+    .map((part) => part.replace(/ /g, "\u00a0"))
+    .join(" · ");

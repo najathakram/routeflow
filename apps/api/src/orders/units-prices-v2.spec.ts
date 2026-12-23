@@ -346,20 +346,19 @@ describe("decideTierOverride: the layer price is the baseline a staff-typed pric
     aboveList: false,
   };
   it("master: judged against the tier price (unchanged without a layer)", () => {
-    expect(decideTierOverride(product, 2, 40, null)).toMatchObject({ overridden: false });
-    expect(() => decideTierOverride(product, 2, 38, null)).toThrow(/reason is required/);
+    expect(decideTierOverride(product, 2, 40)).toMatchObject({ overridden: false });
+    expect(decideTierOverride(product, 2, 38)).toMatchObject({ overridden: true });
   });
-  it("layer 33: 33 is no override; 30 on a special price needs a reason", () => {
-    expect(decideTierOverride(product, 1, 33, null, layer)).toMatchObject({
+  it("layer 33: 33 is no override; 30 on a special price is one, with no reason", () => {
+    expect(decideTierOverride(product, 1, 33, layer)).toMatchObject({
       overridden: false,
       priceType: "SPECIAL",
     });
-    expect(() => decideTierOverride(product, 1, 30, null, layer)).toThrow(/reason is required/);
-    expect(decideTierOverride(product, 1, 30, "volume", layer)).toMatchObject({ overridden: true });
+    expect(decideTierOverride(product, 1, 30, layer)).toMatchObject({ overridden: true });
   });
   it("R2: an above-list layer echoed back is MANUAL but not a staff override", () => {
     expect(
-      decideTierOverride(product, 1, 45, null, { ...layer, price: 45, aboveList: true }),
+      decideTierOverride(product, 1, 45, { ...layer, price: 45, aboveList: true }),
     ).toMatchObject({ priceType: "MANUAL", originalPrice: 42, overridden: false });
   });
 });

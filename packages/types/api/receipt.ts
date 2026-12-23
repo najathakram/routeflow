@@ -56,7 +56,19 @@ export interface ReceiptCharge {
   amount: number;
 }
 
+/** W-2719: one "Total by product" row (`@routeflow/pricing` `FamilyRow`), printed as given. */
+export interface ReceiptProductTotal {
+  key: string;
+  name: string;
+  lines: number;
+  /** "25 pcs", or the unit words when no piece total is sure */
+  headline: string;
+  detail: string | null;
+}
+
 export interface ReceiptModel {
+  /** W-2719: present only when the business picked the counter receipt and there is something to add up. */
+  productTotals?: ReceiptProductTotal[];
   header: { name: string | null; addressLines: string[]; phone: string | null };
   orderNumber: string;
   invoiceNumber: string;

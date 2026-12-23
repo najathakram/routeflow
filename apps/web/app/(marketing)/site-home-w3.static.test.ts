@@ -222,7 +222,7 @@ describe("the opening caption fits above the wheel on a short phone", () => {
   it("the short-phone block is there and its rules say so", () => {
     // the 540 px floor keeps a phone held sideways on the old layout, where the wheel is large
     expect(css).toContain(
-      "@media (max-width:899.98px) and (min-height:540px) and (max-height:799.98px){",
+      "@media (max-width:899.98px) and (min-height:540px) and (max-height:799.98px),(max-width:479.98px) and (min-height:540px){",
     );
     expect(bodies(".js-motion .stx-grid").join(";")).toContain(
       "grid-template-rows:auto minmax(0,1fr)",
