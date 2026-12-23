@@ -276,7 +276,33 @@ describe("RouteFlow's own mail", () => {
     // REG-B15: reset mail that names the business (cast keeps this compiling before the builder
     // accepts tenantName).
     resetWithName("Alpha Supply"),
+    verifyEmailMessage({
+      verifyUrl: TOKEN_URL,
+      webUrl: "https://app.test",
+      workspaceId: "acme",
+      businessName: "Acme Foods",
+      resendFor: { username: "jamie" },
+      forgot: true,
+    }),
   ];
+
+  it.each([undefined, { username: "jamie" }])(
+    "W-2918b: nobody confirmed this address yet, so the business name is cut at 60 characters (%j)",
+    (resendFor) => {
+      const long = "é".repeat(60);
+      const mail = verifyEmailMessage({
+        verifyUrl: TOKEN_URL,
+        webUrl: "https://app.test",
+        workspaceId: "acme",
+        businessName: `${long}Read this message`,
+        resendFor,
+      });
+      for (const part of [mail.html, mail.text]) {
+        expect(part).toContain(long);
+        expect(part).not.toContain("Read this");
+      }
+    },
+  );
 
   it.each(all().map((m, i) => [i, m.subject, m] as const))(
     "#%i %s: marked, has a text part, says why",

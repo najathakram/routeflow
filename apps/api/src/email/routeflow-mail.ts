@@ -20,6 +20,9 @@ function signIn(webUrl: string, workspaceId: string) {
   };
 }
 
+const FORGOT_LINE =
+  "This link confirms your email and signs you in. If you don't remember your password, choose Forgot password on the sign-in page afterwards.";
+
 /** The verify-your-email message sent when a business signs up, and again on "resend". */
 export function verifyEmailMessage(p: {
   verifyUrl: string;
@@ -28,20 +31,29 @@ export function verifyEmailMessage(p: {
   businessName: string;
   /** Set for a resend: addresses the person and says it is a new link. */
   resendFor?: { username: string };
+  /** Set when the person asked for a new password but never confirmed the address. */
+  forgot?: boolean;
 }): BuiltEmail {
+  // Nobody has confirmed this address, so a stranger may have typed the name: it is cut, never a whole message.
+  const businessName = [...p.businessName].slice(0, 60).join("");
   const reminder = signIn(p.webUrl, p.workspaceId);
   const introHtml = p.resendFor
-    ? `Hi ${escapeHtml(p.resendFor.username)}, here is a new verification link for your ${escapeHtml(BRAND.name)} account (<strong>${escapeHtml(p.businessName)}</strong>).`
-    : `Thanks for signing up. Verify your email to open your 14-day ${escapeHtml(BRAND.name)} free trial for <strong>${escapeHtml(p.businessName)}</strong>.`;
+    ? `Hi ${escapeHtml(p.resendFor.username)}, here is a new verification link for your ${escapeHtml(BRAND.name)} account (<strong>${escapeHtml(businessName)}</strong>).`
+    : `Thanks for signing up. Verify your email to open your 14-day ${escapeHtml(BRAND.name)} free trial for <strong>${escapeHtml(businessName)}</strong>.`;
   const introText = p.resendFor
-    ? `Hi ${p.resendFor.username}, here is a new verification link for your ${BRAND.name} account (${p.businessName}).`
-    : `Thanks for signing up. Verify your email to open your 14-day ${BRAND.name} free trial for ${p.businessName}.`;
+    ? `Hi ${p.resendFor.username}, here is a new verification link for your ${BRAND.name} account (${businessName}).`
+    : `Thanks for signing up. Verify your email to open your 14-day ${BRAND.name} free trial for ${businessName}.`;
   const { html, text } = renderEmailLayout({
     look: { kind: "routeflow" },
     heading: "Verify your email",
     preheader: `Verify your email to open your ${BRAND.name} account.`,
-    bodyHtml: `${emailParagraph(introHtml)}${emailParagraph("The link works for 24 hours.")}${reminder.html}`,
-    bodyText: [introText, "The link works for 24 hours.", reminder.text],
+    bodyHtml: `${emailParagraph(introHtml)}${emailParagraph("The link works for 24 hours.")}${p.forgot ? emailParagraph(FORGOT_LINE) : ""}${reminder.html}`,
+    bodyText: [
+      introText,
+      "The link works for 24 hours.",
+      ...(p.forgot ? [FORGOT_LINE] : []),
+      reminder.text,
+    ],
     cta: { label: "Verify my email", url: p.verifyUrl },
     footerNote: `You are getting this because this address was used to sign up for a ${BRAND.name} account. If that was not you, you can ignore this email.`,
   });

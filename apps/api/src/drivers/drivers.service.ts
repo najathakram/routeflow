@@ -20,6 +20,7 @@ import { ChangeDriverStatusDto } from "./dto/change-driver-status.dto";
 import { PostLocationDto } from "./dto/post-location.dto";
 import { geocodeAddress } from "../common/geocode.util";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { emailToStore } from "../common/any-case";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 
 /** The Driver columns a caller may set when it writes the row (the Drivers add flow sends all of them). */
@@ -237,8 +238,11 @@ export class DriversService {
 
   async create(dto: CreateDriverDto) {
     return this.prisma.tenantTransaction(async (tx) => {
+      const email = await emailToStore(dto.email, (held) =>
+        tx.user.findFirst({ where: { email: held } }),
+      );
       const [existingEmail, existingUsername] = await Promise.all([
-        tx.user.findFirst({ where: { email: dto.email } }),
+        tx.user.findFirst({ where: { email } }),
         tx.user.findFirst({ where: { username: dto.username } }),
       ]);
       if (existingEmail) throw new BadRequestException("Email already in use");
@@ -249,7 +253,7 @@ export class DriversService {
 
       const user = await tx.user.create({
         data: {
-          email: dto.email,
+          email,
           username: dto.username,
           password: hashedPassword,
           role: UserRole.DRIVER,

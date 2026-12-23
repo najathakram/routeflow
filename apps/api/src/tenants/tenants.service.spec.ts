@@ -312,6 +312,26 @@ describe("TenantsService", () => {
       expect(createCall.data.status).toBe("INACTIVE");
     });
 
+    it("W-2918b: stores the address in small letters, and checks and mails that same spelling", async () => {
+      email.send.mockResolvedValue({ delivered: true, transport: "resend" });
+      await service.register({ ...REGISTER_DTO, adminEmail: "Owner@Acme.example" });
+      const create = (prisma.user.create as jest.Mock).mock.calls[0][0];
+      expect(create.data.email).toBe("owner@acme.example");
+      const check = (prisma.user.findFirst as jest.Mock).mock.calls[0][0];
+      expect(check.where.OR[0]).toEqual({ email: "owner@acme.example" });
+    });
+
+    it("W-2918b: a first mail that didn't go out doesn't hold back Send it again, and never fails the sign-up", async () => {
+      email.send.mockResolvedValue({ delivered: false, transport: "none" });
+      const sql = prisma.$executeRaw as jest.Mock;
+      sql.mockImplementation(async (parts: string[]) => {
+        if (parts[0].includes(`SET "createdAt"`)) throw new Error("database busy");
+        return 1;
+      });
+      expect((await service.register(REGISTER_DTO)).emailSent).toBe(false);
+      expect(sql.mock.calls.filter((c) => c[0][0].includes(`SET "createdAt"`))).toHaveLength(1);
+    });
+
     it("B448: writes the live sign-up link row inside the register transaction, and the mailed JWT carries its id", async () => {
       email.send.mockResolvedValue({ delivered: true, transport: "resend" });
       const jwt = (service as any).jwt as { sign: jest.Mock };
@@ -426,12 +446,14 @@ describe("TenantsService", () => {
     beforeEach(() => {
       (prisma.refreshToken.count as jest.Mock).mockResolvedValue(0);
       // B448: a pending sign-up holds one live link row; the resend re-reads the locked account row.
-      (prisma.userEmailVerificationToken.count as jest.Mock).mockResolvedValue(1);
+      (prisma.userEmailVerificationToken.count as jest.Mock).mockImplementation(
+        async ({ where }) => (where.createdAt ? 0 : 1), // none of them recent
+      );
       (prisma.user.findUnique as jest.Mock).mockResolvedValue(PENDING_USER);
     });
 
     it("returns true and dispatches the email for a real pending account", async () => {
-      (prisma.user.findFirst as jest.Mock).mockResolvedValue(PENDING_USER);
+      (prisma.user.findMany as jest.Mock).mockResolvedValue([PENDING_USER]);
       email.send.mockResolvedValue({ delivered: true, transport: "resend" });
 
       const sent = await service.sendVerificationAgain("owner@acme.example");
@@ -448,7 +470,7 @@ describe("TenantsService", () => {
     });
 
     it("W2 B2: the resend mail carries the Workspace ID and the sign-in address too", async () => {
-      (prisma.user.findFirst as jest.Mock).mockResolvedValue(PENDING_USER);
+      (prisma.user.findMany as jest.Mock).mockResolvedValue([PENDING_USER]);
       email.send.mockResolvedValue({ delivered: true, transport: "resend" });
 
       await service.sendVerificationAgain("owner@acme.example");
@@ -467,14 +489,14 @@ describe("TenantsService", () => {
     });
 
     it("returns false without calling email.send for a non-existent/already-verified address (enumeration-safe)", async () => {
-      (prisma.user.findFirst as jest.Mock).mockResolvedValue(null);
+      (prisma.user.findMany as jest.Mock).mockResolvedValue([]);
       const sent = await service.sendVerificationAgain("nobody@nowhere.example");
       expect(sent).toBe(false);
       expect(email.send).not.toHaveBeenCalled();
     });
 
     it("returns false and logs when delivery fails for a real pending account — previously silent", async () => {
-      (prisma.user.findFirst as jest.Mock).mockResolvedValue(PENDING_USER);
+      (prisma.user.findMany as jest.Mock).mockResolvedValue([PENDING_USER]);
       email.send.mockResolvedValue({ delivered: false, transport: "none", error: "no transport" });
       const loggerErrorSpy = jest.spyOn((service as any).logger, "error");
 

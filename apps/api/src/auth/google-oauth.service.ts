@@ -543,6 +543,7 @@ export class GoogleOAuthService {
     findFirst: (args: Record<string, unknown>) => Promise<T | null>,
     baseWhere: Record<string, unknown>,
     profile: GoogleProfile,
+    anyCase = false,
   ): Promise<T | null> {
     // #2664: fail closed before touching the DB at all — a falsy sub or email means
     // `verifyCallback`'s profile is malformed, and an undefined/empty filter would turn `where`
@@ -558,6 +559,7 @@ export class GoogleOAuthService {
       column: "googleId",
       sub: profile.googleId,
       email: profile.email,
+      anyCase,
     });
   }
 
@@ -613,6 +615,7 @@ export class GoogleOAuthService {
       (args: any) => this.prisma.user.findFirst(args),
       { tenantId: null, role: "SUPER_ADMIN", deletedAt: null },
       profile,
+      true,
     );
 
     if (!user || user.status !== "ACTIVE") {
@@ -675,6 +678,8 @@ export class GoogleOAuthService {
         role: { in: ["OPERATOR", "DRIVER", "TENANT_ADMIN"] },
       },
       profile,
+      // From the customer portal a staff match is refused below, so there it stays the exact one.
+      profile.context !== "portal",
     );
 
     if (staffUser) {

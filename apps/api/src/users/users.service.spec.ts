@@ -88,7 +88,8 @@ describe("UsersService", () => {
 
       const call = prisma.user.findFirst.mock.calls[0][0] as any;
       expect(call.where.OR[1]).toEqual({
-        email: { equals: "Acme_Owner@Example.com", mode: "insensitive" },
+        // W-2918b: `_` stands for itself, never for any letter
+        email: { equals: "Acme\\_Owner@Example.com", mode: "insensitive" },
         tenantId: "tenant-1",
       });
     });
@@ -194,6 +195,19 @@ describe("UsersService", () => {
       prisma.user.findMany.mockResolvedValue([{ id: "a" }, { id: "b" }] as any);
       expect(await service.findByEmailCrossTenant("shared@example.com")).toBeNull();
     });
+
+    it("W-2918b: the address as typed decides first; other capitals only when it finds nobody", async () => {
+      prisma.user.findMany.mockResolvedValueOnce([{ id: "exact" }] as any);
+      expect(await service.findByEmailCrossTenant("Owner@Acme.example")).toEqual({ id: "exact" });
+      expect(prisma.user.findMany).toHaveBeenCalledTimes(1);
+
+      prisma.user.findMany.mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: "a" }] as any);
+      expect(await service.findByEmailCrossTenant("Owner@Acme.example")).toEqual({ id: "a" });
+      expect((prisma.user.findMany.mock.calls[2][0] as any).where.email).toEqual({
+        equals: "Owner@Acme.example",
+        mode: "insensitive",
+      });
+    });
   });
 
   describe("findByUsernameCrossTenant", () => {
@@ -238,6 +252,15 @@ describe("UsersService", () => {
       expect(email.sendSetPasswordEmail.mock.calls[0][0].setPasswordUrl).toContain(
         "https://app.example.com/reset-password?token=",
       );
+    });
+
+    it("W-2918b: stores the address in small letters, and checks that same spelling", async () => {
+      prisma.user.findFirst.mockResolvedValue(null);
+      prisma.user.create.mockResolvedValue({ id: "u-new", email: "op@acme.example" } as any);
+      await service.createOperator({ email: "Op@Acme.example", username: "acme_op" } as any);
+      expect(prisma.user.create.mock.calls[0][0].data.email).toBe("op@acme.example");
+      const checks = prisma.user.findFirst.mock.calls.map((c) => (c[0] as any).where);
+      expect(checks).toContainEqual({ email: "op@acme.example" });
     });
 
     it("still returns the created user + tempPassword when the email fails to send", async () => {

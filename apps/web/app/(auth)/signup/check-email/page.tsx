@@ -63,11 +63,7 @@ function CheckEmailInner() {
             Back to sign in
           </a>
           <p className="text-xs text-navy/70">
-            Wrong email?{" "}
-            <a href="/signup" className="text-brand-600 hover:underline">
-              Sign up again
-            </a>{" "}
-            with a new Workspace ID, or email{" "}
+            Wrong email? Write to{" "}
             <a href={`mailto:${site.email}`} className="text-brand-600 hover:underline">
               {site.email}
             </a>

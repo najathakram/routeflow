@@ -5821,6 +5821,14 @@ describe("PlatformAdminService — audit provenance", () => {
       } as any);
     });
 
+    it("W-2918b: stores the address in small letters, and checks that same spelling", async () => {
+      const dto = { username: "newadmin", email: "NewAdmin@Example.com", password: "S3cret!!" };
+      await service.createTenantAdmin(TENANT_ID, dto, ADMIN_ID);
+      expect(prisma.user.create.mock.calls[0][0].data.email).toBe("newadmin@example.com");
+      const checks = prisma.user.findFirst.mock.calls.map((c: any) => c[0].where.OR?.[0]);
+      expect(checks).toContainEqual({ email: "newadmin@example.com" });
+    });
+
     it("REG-B125 creates the admin with canActAsDriver: false and never creates a Driver row", async () => {
       await service.createTenantAdmin(
         TENANT_ID,
@@ -5989,6 +5997,11 @@ describe("PlatformAdminService — audit provenance", () => {
     it("stores the case-corrected name of a valid zone", async () => {
       await service.createTenant({ ...dto, timezone: "america/chicago" });
       expect(prisma.tenantConfig.create.mock.calls[0][0].data.timezone).toBe("America/Chicago");
+    });
+
+    it("W-2918b: stores the admin's address in small letters", async () => {
+      await service.createTenant({ ...dto, adminEmail: "Owner@Acme.example.com" });
+      expect(prisma.user.create.mock.calls[0][0].data.email).toBe("owner@acme.example.com");
     });
 
     it("records the zone in the TENANT_CREATED audit meta", async () => {

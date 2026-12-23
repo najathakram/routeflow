@@ -39,6 +39,8 @@ const OWN_PASSWORD = "their-own-password";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 describeDb("W-2918a: letting a waiting sign-up in, on a real database", () => {
+  const ctx = new TenantContextService();
+  let users: UsersService;
   let prisma: PrismaService;
   let tenants: TenantsService;
   let auth: AuthService;
@@ -76,7 +78,7 @@ describeDb("W-2918a: letting a waiting sign-up in, on a real database", () => {
   /** A sign-up that still waits: INACTIVE, never signed in, one live link row. */
   const mkWaiting = async (tenantId: string, over?: Partial<Prisma.UserUncheckedCreateInput>) => {
     const user = await mkAdmin(tenantId, over);
-    await issueSignupLink(prisma, user.id);
+    await issueSignupLink(prisma, user.id, new Date(Date.now() - 3 * 60_000));
     return user;
   };
   const letIn = (tenantId: string, userId?: string) =>
@@ -99,7 +101,7 @@ describeDb("W-2918a: letting a waiting sign-up in, on a real database", () => {
   beforeAll(async () => {
     requireLocalDatabaseUrl();
     ownHash = await bcrypt.hash(OWN_PASSWORD, 4);
-    prisma = new PrismaService(new TenantContextService());
+    prisma = new PrismaService(ctx);
     await prisma.$connect();
     const send = async (m: { to: string; html?: string }) => {
       mailed.push({ to: m.to, html: m.html ?? "" });
@@ -124,7 +126,7 @@ describeDb("W-2918a: letting a waiting sign-up in, on a real database", () => {
     };
     const none = {} as never;
     const jwt = new JwtService({ secret: SECRET });
-    const users = new UsersService(prisma, email as never, config as never);
+    users = new UsersService(prisma, email as never, config as never);
     tenants = new TenantsService(prisma, none, none, email as never, config as never, jwt);
     auth = new AuthService(
       prisma,
@@ -310,7 +312,11 @@ describeDb("W-2918a: letting a waiting sign-up in, on a real database", () => {
     mailed.length = 0;
 
     const quiet = await reset(user.id);
-    expect(quiet).toMatchObject({ emailSent: false, emailTo: null, emailSkippedReason: null });
+    expect(quiet).toMatchObject({
+      emailSent: false,
+      emailTo: null,
+      emailSkippedReason: "unconfirmed",
+    });
     expect(await auth.validateUser(user.username, quiet.tempPassword, tenant.id)).toBeTruthy();
     expect([mailed.length, await resetLinks(user.id)]).toEqual([0, 0]);
 
@@ -320,6 +326,27 @@ describeDb("W-2918a: letting a waiting sign-up in, on a real database", () => {
     await prisma.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
     expect((await reset(user.id)).emailTo).not.toBeNull();
     expect([mailed.length, await resetLinks(user.id)]).toEqual([2, 1]);
+  }, 60_000);
+
+  it("a reset by the business's own administrator says the same", async () => {
+    const tenant = await mkTenant("v");
+    const reset = (id: string) =>
+      ctx.run(tenant.id, () => users.resetPassword(id, UserRole.TENANT_ADMIN));
+    const resetLinks = (userId: string) => prisma.passwordResetToken.count({ where: { userId } });
+    const user = await mkWaiting(tenant.id);
+    const other = await mkWaiting(tenant.id, { status: UserStatus.ACTIVE });
+    await letIn(tenant.id, user.id);
+    mailed.length = 0;
+
+    const { tempPassword, emailSkippedReason } = await reset(user.id);
+    expect(await auth.validateUser(user.username, tempPassword, tenant.id)).toBeTruthy();
+    expect([mailed.length, await resetLinks(user.id)]).toEqual([0, 0]);
+    expect(emailSkippedReason).toBe("unconfirmed");
+
+    expect(await reset(other.id)).toEqual({ tempPassword: expect.any(String) });
+    await prisma.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
+    expect(await reset(user.id)).toEqual({ tempPassword: expect.any(String) });
+    expect(mailed.map((m) => m.to)).toEqual([other.email, user.email]);
   }, 60_000);
 
   it("an older sign-up without a link row, let in and later turned off, stays off", async () => {

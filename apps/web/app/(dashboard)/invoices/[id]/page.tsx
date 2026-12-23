@@ -1956,10 +1956,14 @@ export default function InvoiceDetailPage() {
       {/* Row 616: a Stripe refund/dispute flag written to the staff-only internal notes. */}
       <ReviewFlagNotice notes={invoice.internalNotes} role={user?.role} />
 
-      {/* What's Next guidance banner */}
       {isStaff ? (
         <div data-testid="whats-next-banner" data-state={facts.state.toLowerCase()}>
-          <WhatsNextBanner {...facts} issue={saleUi.issuable} deliver={saleUi.deliver} />
+          <WhatsNextBanner
+            {...facts}
+            balanceDue={balanceDue}
+            issue={saleUi.issuable}
+            deliver={saleUi.deliver}
+          />
         </div>
       ) : user?.role === "CUSTOMER" && customerDueLine ? (
         <p className="text-sm text-muted-foreground" data-testid="customer-due-line">

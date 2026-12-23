@@ -247,6 +247,30 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
       });
     };
 
+    const refundedOn = (id: string, at: Date) =>
+      db.return.update({ where: { id }, data: { refundedAt: at } });
+    /** The customer paid the sale in cash: money can only be paid back on a paid sale. */
+    const paid = async (s: { invoiceId: string }) => {
+      const invoice = await db.invoice.findUniqueOrThrow({ where: { id: s.invoiceId } });
+      await db.invoicePayment.create({
+        data: {
+          tenantId,
+          invoiceId: invoice.id,
+          amount: invoice.total,
+          method: "CASH",
+          status: "PAID",
+        },
+      });
+      await db.invoice.update({ where: { id: invoice.id }, data: { status: "PAID" } });
+    };
+    /** A return paid back in cash on the order screen or the counter: captured, then paid. */
+    async function cashBack(orderId: string, pieces: number, at: Date = IN_MARCH, reason?: string) {
+      const ret = await withProducts(orderId, pieces, { refund: true, reason });
+      await run(() => inline.refund(ret.id, { tender: "CASH", expectedAmount: pieces * 5 }, staff));
+      await refundedOn(ret.id, at);
+      return ret;
+    }
+
     /** The return the Returns screen makes: created, received, refunded as credit (a memo naming the invoice). */
     async function standard(
       orderId: string,
@@ -271,6 +295,7 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
       );
       const ret = await db.return.findUniqueOrThrow({ where: { id: made.id } });
       if (ret.creditNoteId) await stamp(ret.creditNoteId, opts.at ?? IN_MARCH);
+      else if (ret.refundedAt) await refundedOn(ret.id, opts.at ?? IN_MARCH);
       return ret;
     }
 
@@ -278,7 +303,7 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
     async function withProducts(
       orderId: string,
       pieces: number,
-      opts: { at?: Date; reason?: string; anySale?: boolean } = {},
+      opts: { at?: Date; reason?: string; anySale?: boolean; refund?: boolean } = {},
     ) {
       const made: any = await run(() =>
         inline.capture(
@@ -295,14 +320,14 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
               },
             ],
             returnKey: `w2565-${RUN}-${++seq}`,
-            resolution: "STORE_CREDIT",
+            resolution: opts.refund ? "REFUND" : "STORE_CREDIT",
             ...(opts.anySale ? {} : { sourceOrderId: orderId }),
           },
           staff,
         ),
       );
       const ret = await db.return.findUniqueOrThrow({ where: { id: made.id } });
-      await stamp(ret.creditNoteId, opts.at ?? IN_MARCH);
+      if (!opts.refund) await stamp(ret.creditNoteId, opts.at ?? IN_MARCH);
       return ret;
     }
 
@@ -360,6 +385,8 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
       sale,
       standard,
       withProducts,
+      paid,
+      cashBack,
       profit,
       margin,
       costFrom,
@@ -601,22 +628,95 @@ describeDb("returned cost in the profit reports (W-2565, db)", () => {
     expect((await b.profit(APRIL)).returned).toBe(0);
   }, 60_000);
 
-  it("a cash refund with no memo keeps the cost", async () => {
+  it("a cash refund with no memo, 2 of 10 back: cost 24.00, profit 16.00", async () => {
     const b = await business();
     const s = await b.sale("2026-03-05");
-    await b.db.invoicePayment.create({
+    await b.paid(s);
+    const ret = await b.standard(s.orderId, 2, { method: "EXTERNAL_REFUND" });
+    expect(ret.creditNoteId).toBeNull();
+    expect(await b.profit()).toEqual(figures(40, 24, 6, 16));
+    expect(await b.margin()).toEqual(figures(40, 24, 6, 16));
+    excludeTobacco = true; // the product is not tobacco: the switch changes nothing
+    try {
+      expect((await b.margin()).returned).toBe(6);
+    } finally {
+      excludeTobacco = false;
+    }
+  }, 60_000);
+
+  it("a cash refund counts in the month the money went back, business time: 02:00Z on 1 April is March", async () => {
+    const b = await business({ zone: "America/Chicago" });
+    const s = await b.sale("2026-02-05");
+    await b.paid(s);
+    await b.standard(s.orderId, 2, {
+      method: "EXTERNAL_REFUND",
+      at: new Date("2026-04-01T02:00:00Z"),
+    });
+    expect((await b.profit()).returned).toBe(6);
+    expect((await b.profit(APRIL)).returned).toBe(0);
+    expect((await b.profit(["2026-02-01", "2026-02-28"])).returned).toBe(0);
+  }, 60_000);
+
+  it("a cash refund on the order screen takes the cost of the sale the goods came from: 6.00", async () => {
+    const b = await business({ recent: true });
+    const s = await b.sale(day(0, 1));
+    await b.paid(s);
+    await b.cashBack(s.orderId, 2, TODAY);
+    expect(await b.profit(THIS)).toEqual(figures(40, 24, 6, 16));
+  }, 60_000);
+
+  it("a refund not yet paid, goods not put back, and money without goods leave the cost", async () => {
+    const b = await business({ recent: true });
+    const s = await b.sale(day(0, 1));
+    await b.paid(s);
+    await b.withProducts(s.orderId, 2, { refund: true });
+    await b.standard(s.orderId, 2, { restock: false, method: "EXTERNAL_REFUND", at: TODAY });
+    await b.db.creditNote.create({
       data: {
         tenantId: b.tenantId,
-        invoiceId: s.invoiceId,
-        amount: 50,
-        method: "CASH",
-        status: "PAID",
+        customerId: b.customerId,
+        creditNoteNumber: `CN-W2718-${RUN}-${++seq}`,
+        amount: 5,
+        reason: "goodwill",
       },
     });
-    await b.db.invoice.update({ where: { id: s.invoiceId }, data: { status: "PAID" } });
-    await b.standard(s.orderId, 2, { method: "EXTERNAL_REFUND" });
-    expect((await b.profit()).returned).toBe(0);
-    expect((await b.profit()).cogs).toBe(30);
+    await b.db.invoicePayment.updateMany({
+      where: { invoiceId: s.invoiceId },
+      data: { status: "VOID" },
+    });
+    expect((await b.profit(THIS)).returned).toBe(0);
+    expect((await b.profit(THIS)).cogs).toBe(30);
+  }, 60_000);
+
+  it("a cash refund and a later memo on one line never take more than it billed: 18.00 then 12.00", async () => {
+    const b = await business({ recent: true });
+    const s = await b.sale(day(0, 1));
+    await b.paid(s);
+    await b.cashBack(s.orderId, 6, TODAY);
+    await b.withProducts(s.orderId, 6, { at: IN_NEXT, reason: `sent back again ${RUN}` });
+    await b.db.invoice.update({ where: { id: b.second.invoiceId }, data: { status: "VOID" } });
+    expect((await b.profit(THIS)).returned).toBe(18);
+    expect((await b.profit(NEXT)).returned).toBe(12);
+  }, 60_000);
+
+  it("boxed and taxed sales refunded in cash read as with a memo: 6.00", async () => {
+    const boxed = await business({ cost: 0.5, unitsPerBox: 12 });
+    const s = await boxed.sale("2026-03-05", {
+      qty: 24,
+      unitPrice: 12,
+      boxes: 2,
+      pieces: 0,
+      unitsPerBox: 12,
+    });
+    await boxed.paid(s);
+    await boxed.standard(s.orderId, 12, { method: "EXTERNAL_REFUND" });
+    expect((await boxed.profit()).returned).toBe(6);
+
+    const taxed = await business();
+    const t = await taxed.sale("2026-03-05", { taxRate: 0.083 });
+    await taxed.paid(t);
+    await taxed.standard(t.orderId, 2, { method: "EXTERNAL_REFUND" });
+    expect(await taxed.profit()).toEqual(figures(40, 24, 6, 16));
   }, 60_000);
 
   it("tobacco left out of analytics takes no tobacco cost back there; the profit report counts it", async () => {

@@ -32,6 +32,7 @@ import { DOOR_LINK } from "./_components/RefusalNotice";
 import { useStartCarry } from "./_components/useStartCarry";
 import { lineChangesOf, lineWords } from "./_components/line-changes";
 import { ChargeNameField } from "./_components/ChargeNameField";
+import { UnitLineQty } from "./_components/UnitLineQty";
 import { isCharge, saleLineMessage } from "../../new/_components/use-sale-submit";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { AdvanceIds } from "../_components/CreditBackButton";
@@ -107,6 +108,7 @@ import {
   customerTierFor,
   isNsfLine,
   roundMoney,
+  storedUnitSplit,
   TAX_PERCENT_DECIMALS,
   taxFractionToPercent,
   taxPercentToFraction,
@@ -378,13 +380,12 @@ function ProductSearchInput({
 
 /** The pricing-helper view of a line: boxed split, BUY_N_GET_M free units, discount, tax rate. */
 function toTotalsLine(it: LineItemState): InvoiceTotalsLine {
-  const { boxes, pieces } = lineSplit(it);
+  // W-2801: 3 Cases + 8 pcs is priced on its 44 pieces while its count stays, as the server stores it.
+  const kept = storedUnitSplit(it, it.storedLine);
   return {
     unitPrice: Number(it.unitPrice),
-    qty: Number(it.qty),
-    boxes,
-    pieces,
-    unitsPerBox: it.unitsPerBox ?? null,
+    ...(kept ?? { qty: Number(it.qty), ...lineSplit(it) }),
+    unitsPerBox: kept ? Number(it.storedLine?.unitsPerBox) : (it.unitsPerBox ?? null),
     // BUY_N_GET_M: free whole units come off before pricing, exactly like the server.
     freeUnits: lineFreeUnits(it),
     discount: Number(it.discount),
@@ -441,6 +442,7 @@ function hydrateLine(stored: NonNullable<Invoice["items"]>[number], sale: boolea
     id: it.id,
     orderItemId: it.orderItemId,
     unitLabel,
+    storedLine: unitLabel ? stored : undefined,
     locked: locked || undefined,
     storedBoxes: locked ? Number(it.boxes ?? 0) : undefined,
     storedPieces: locked ? Number(it.pieces ?? 0) : undefined,
@@ -1773,19 +1775,10 @@ export default function EditInvoicePage() {
                               inputClassName="h-11 w-full min-w-[36px] rounded border border-surface-border bg-white px-1.5 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
                             />
                           ) : item.unitLabel ? (
-                            <div className="flex min-w-0 items-center gap-1">
-                              <DecimalInput
-                                aria-label="Qty"
-                                decimals={0}
-                                min={0}
-                                value={item.qty}
-                                onChange={(v) => updateItem(item.key, { qty: v ?? 0 })}
-                                className="h-9 w-full min-w-0 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
-                              />
-                              <span className="shrink-0 text-xs text-navy/60">
-                                {item.unitLabel}
-                              </span>
-                            </div>
+                            <UnitLineQty
+                              item={item}
+                              onChange={(qty) => updateItem(item.key, { qty })}
+                            />
                           ) : (
                             <DecimalInput
                               aria-label="Qty"

@@ -4,7 +4,7 @@ import { renderWithProviders, screen } from "@/test-utils/render";
 import VerifyEmailPage from "./page";
 
 // B2: a verification link past its 24h expiry used to show the server's raw message with only
-// "Sign up again" / "Back to sign in". The page now names the problem and offers a new link
+// "Back to sign in". The page now names the problem and offers a new link
 // through the same resend endpoint the check-email page uses.
 
 let mockSearchParams = new URLSearchParams();
@@ -17,8 +17,9 @@ const EXPIRED_COPY =
   "This link has expired. Links last 24 hours. Enter your email and we'll send you a new one.";
 const INVALID_COPY = "This link didn't work. Enter your email and we'll send you a new one.";
 // check-email's current resend copy, verbatim.
-const RESEND_SENT_COPY = "If that address has a pending account, a new link is on its way.";
-const RESEND_FAILED_COPY = "Something went wrong. Please try again in a moment.";
+const RESEND_SENT_COPY =
+  "If there's a business waiting for that email, a new link is on its way. Look in spam too.";
+const RESEND_FAILED_COPY = "We couldn't do that right now. Try again in a minute.";
 
 describe("VerifyEmailPage — expired link offers a new link (B2)", () => {
   let fetchSpy: jest.Mock;
@@ -43,6 +44,9 @@ describe("VerifyEmailPage — expired link offers a new link (B2)", () => {
     expect(screen.getByRole("heading", { name: "Link expired" })).toBeInTheDocument();
     expect(screen.getByText(EXPIRED_COPY)).toBeInTheDocument();
     expect(screen.queryByText(/SERVER TEXT/)).not.toBeInTheDocument();
+    // W-2918b: two ways on, neither of them one more business
+    expect(screen.getByRole("link", { name: "Back to sign in" })).toHaveAttribute("href", "/login");
+    expect(screen.queryByRole("link", { name: "Sign up again" })).not.toBeInTheDocument();
   });
 
   it("REG-B2 submitting an email posts it to the resend endpoint and shows the success copy", async () => {

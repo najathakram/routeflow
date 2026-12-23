@@ -196,12 +196,6 @@ function VerifyEmailInner() {
                 Back to sign in
               </a>
             </div>
-            <p className="mt-4 text-sm text-navy/60">
-              Need a different email?{" "}
-              <a href="/signup" className="underline">
-                Sign up again
-              </a>
-            </p>
           </>
         )}
       </div>

@@ -11,6 +11,7 @@ import { AuditService } from "../audit/audit.service";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { operatorEntryStamp } from "../auth/permissions/operator-default-denied";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { emailIs, emailToStore } from "../common/any-case";
 import { SUPPORT_SESSION_REFUSAL_MESSAGE } from "../auth/guards/no-impersonation.guard";
 import { assertNotWalkIn } from "../customers/walk-in-protected";
 import { assertMayChangeAccount } from "./admin-account-protection";
@@ -44,6 +45,7 @@ import {
   revokeUserLinkTokens,
   revokeUserSessions,
 } from "../auth/link-token-revocation";
+import { wasLetInUnconfirmed } from "../auth/verification-link-eligibility";
 import {
   EMAIL_CHANGE_LINK_TTL_MS,
   emailChangeNeedsHold,
@@ -166,7 +168,7 @@ export class UsersService {
       where: {
         OR: [
           { username, tenantId: tenantId ?? null },
-          { email: { equals: username, mode: "insensitive" }, tenantId: tenantId ?? null },
+          { email: emailIs(username), tenantId: tenantId ?? null },
         ],
       },
     });
@@ -175,14 +177,23 @@ export class UsersService {
   /**
    * Cross-tenant email lookup — used as fallback when no tenant cookie is present.
    * Finds a user by email across ALL tenants. Returns null if zero or multiple matches
-   * (ambiguous), so login is only allowed when the email is globally unique.
+   * (ambiguous), so login is only allowed when the email is globally unique. The address as typed decides first; other
+   * capitals count only when it finds nobody. A deleted business's account is no match; RouteFlow's own (no business) is.
    */
   async findByEmailCrossTenant(email: string): Promise<User | null> {
-    const matches = await this.prisma.user.findMany({
-      where: { email, deletedAt: null, status: "ACTIVE" },
-      take: 2, // we only need to know if there's 0, 1, or 2+
-    });
-    return matches.length === 1 ? matches[0] : null;
+    for (const address of [email, emailIs(email)]) {
+      const matches = await this.prisma.user.findMany({
+        where: {
+          email: address,
+          deletedAt: null,
+          status: "ACTIVE",
+          OR: [{ tenantId: null }, { tenant: { deletedAt: null } }],
+        },
+        take: 2, // we only need to know if there's 0, 1, or 2+
+      });
+      if (matches.length > 0) return matches.length === 1 ? matches[0] : null;
+    }
+    return null;
   }
 
   /**
@@ -355,8 +366,11 @@ export class UsersService {
         message: "Add a driver from the Drivers page.",
       });
     }
+    const email = await emailToStore(dto.email, (held) =>
+      this.prisma.forTenant().user.findFirst({ where: { email: held } }),
+    );
     const [existingEmail, existingUsername] = await Promise.all([
-      this.prisma.forTenant().user.findFirst({ where: { email: dto.email } }),
+      this.prisma.forTenant().user.findFirst({ where: { email } }),
       this.prisma.forTenant().user.findFirst({ where: { username: dto.username } }),
     ]);
     if (existingEmail) throw new BadRequestException("Email already in use");
@@ -369,7 +383,7 @@ export class UsersService {
     const user = await this.prisma.tenantTransaction(async (tx) => {
       const row = await tx.user.create({
         data: {
-          email: dto.email,
+          email,
           username: dto.username,
           password: hashedPassword,
           role: UserRole.OPERATOR,
@@ -557,7 +571,7 @@ export class UsersService {
       const taken = await this.prisma.forTenant().user.findFirst({
         where: {
           id: { not: userId },
-          email: { equals: normalizedEmail as string, mode: "insensitive" },
+          email: emailIs(normalizedEmail as string),
         },
         select: { id: true },
       });
@@ -859,7 +873,7 @@ export class UsersService {
     // B461: a reset kills a pending login-email change (one requested from a stolen session must not outlive it), in
     // the same transaction as the write. User row first, then the burn: the lock order of confirm and changeStatus.
     // W-1504 PR-5b (R10): `user.password-reset` records the first-sign-in flag only, never the password or its hash.
-    await this.prisma.tenantTransaction(async (tx) =>
+    const quiet = await this.prisma.tenantTransaction(async (tx) =>
       this.withUserAudit(tx, user, [USER_EVENTS.passwordReset], async () => {
         await tx.user.update({
           where: { id: userId },
@@ -867,8 +881,11 @@ export class UsersService {
         });
         await revokeUserEmailChanges(tx, userId);
         await revokeUserSessions(tx, userId);
+        return !!user.email && (await wasLetInUnconfirmed(tx, user));
       }),
     );
+    // No mail: the password is handed over by the person who pressed.
+    if (quiet) return { tempPassword, emailSkippedReason: "unconfirmed" as const };
 
     // N2 review fix: never email a set-password link for a deactivated/deleted
     // account — an admin resetting a SUSPENDED/INACTIVE user's password (e.g. to
