@@ -4,7 +4,7 @@ import { clearPaymentKeyRegistry } from "@routeflow/types/payment-submit-key";
 import { previewRoute } from "@/test-utils/payment-preview-fake";
 import { CustomerRecordPaymentModal } from "./CustomerRecordPaymentModal";
 
-/** W-2858: `startAmount` is the figure already typed on the invoice; the rest of that one invoice is credit. */
+/** W-2858: `start` is what was already typed on the invoice's own form; the rest of that one invoice is credit. */
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
 }));
@@ -43,7 +43,28 @@ jest.mock("@/lib/api-client", () => ({
 const amount = () => (screen.getAllByPlaceholderText("0.00")[0] as HTMLInputElement).value;
 const last = () => mockPreview.mock.calls.at(-1)?.[1] as Record<string, unknown>;
 
-describe("CustomerRecordPaymentModal: startAmount (W-2858)", () => {
+const start = {
+  amount: "250.00",
+  method: "CHECK" as const,
+  paidAt: "2026-10-05",
+  settledAt: "2026-10-07",
+  reference: "",
+  notes: "Paid at the door",
+  check: { checkNumber: "4411", bankName: "Acme Bank", checkDate: "2026-10-04" },
+  file: new File(["x"], "check.png", { type: "image/png" }),
+};
+const render = (from: object = start) =>
+  renderWithProviders(
+    <CustomerRecordPaymentModal
+      customerId="c1"
+      focusInvoiceId="b"
+      invoiceIds={["b"]}
+      start={from as typeof start}
+      onClose={jest.fn()}
+    />,
+  );
+
+describe("CustomerRecordPaymentModal: starting values (W-2858)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     clearPaymentKeyRegistry();
@@ -54,15 +75,7 @@ describe("CustomerRecordPaymentModal: startAmount (W-2858)", () => {
     "keeps the typed amount, pays only that invoice and leaves the rest as credit (denied %p)",
     async (denied) => {
       mockDenied = denied;
-      renderWithProviders(
-        <CustomerRecordPaymentModal
-          customerId="c1"
-          focusInvoiceId="b"
-          invoiceIds={["b"]}
-          startAmount="250.00"
-          onClose={jest.fn()}
-        />,
-      );
+      render();
       await waitFor(() => expect(screen.getAllByRole("row")).toHaveLength(2));
       await waitFor(() => expect(last()).toMatchObject({ totalAmount: 250 }));
       expect(amount()).toBe("250.00");
@@ -71,4 +84,39 @@ describe("CustomerRecordPaymentModal: startAmount (W-2858)", () => {
       expect(plan.excess).toBe(50);
     },
   );
+
+  it("nothing is typed twice: every value and the photo are on the form and in the save", async () => {
+    mockPost.mockResolvedValue({ data: { payments: [] } });
+    render();
+    for (const value of ["2026-10-05", "2026-10-07", "Paid at the door", "4411", "Acme Bank"])
+      expect(screen.getByDisplayValue(value)).toBeInTheDocument();
+    expect(screen.getByDisplayValue("2026-10-04")).toBeInTheDocument();
+    expect(screen.getByLabelText("Payment method *")).toHaveValue("CHECK");
+    expect(screen.getByText("check.png")).toBeInTheDocument();
+    const save = screen.getByRole("button", { name: "Save as paid" });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    expect(mockPost.mock.calls[0][0]).toBe("/invoices/payments/record");
+    expect(mockPost.mock.calls[0][1]).toMatchObject({
+      customerId: "c1",
+      totalAmount: 250,
+      method: "CHECK",
+      paidAt: "2026-10-05",
+      settledAt: "2026-10-07",
+      checkNumber: "4411",
+      bankName: "Acme Bank",
+      checkDate: "2026-10-04",
+      notes: "Paid at the door",
+      status: "PAID",
+      allocations: [{ invoiceId: "b", amount: 200, seenBalance: 200 }],
+      scopeInvoiceIds: ["b"],
+    });
+  });
+
+  it("keeps a typed reference and a method the person picked", () => {
+    render({ ...start, method: "ZELLE", reference: "Z-77", check: undefined, file: null });
+    expect(screen.getByLabelText("Payment method *")).toHaveValue("ZELLE");
+    expect(screen.getByDisplayValue("Z-77")).toBeInTheDocument();
+  });
 });

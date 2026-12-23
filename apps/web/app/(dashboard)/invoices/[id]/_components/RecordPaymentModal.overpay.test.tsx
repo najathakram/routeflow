@@ -5,7 +5,7 @@ import { RecordPaymentModal } from "./RecordPaymentModal";
 const KEEP = "Record it and keep the rest as credit";
 const statusCheck = { unknown: false } as never;
 
-function open(onKeepAsCredit?: (amount: string) => void) {
+function open(onKeepAsCredit?: (form: unknown, file: File | null) => void) {
   renderWithProviders(
     <RecordPaymentModal
       isOpen
@@ -29,12 +29,18 @@ describe("RecordPaymentModal: more than is owed (W-2858)", () => {
     }
   });
 
-  it("says what is owed and hands the typed amount over", () => {
+  it("says what is owed and hands over everything typed", () => {
     const onKeep = jest.fn();
     fireEvent.change(open(onKeep), { target: { value: "100" } });
+    fireEvent.change(screen.getByPlaceholderText("Additional payment notes…"), {
+      target: { value: "at the door" },
+    });
     expect(screen.getByText("This is more than the $69.00 owed.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: KEEP }));
-    expect(onKeep).toHaveBeenCalledWith("100");
+    expect(onKeep).toHaveBeenCalledWith(
+      expect.objectContaining({ amount: "100", notes: "at the door", method: "ACH" }),
+      null,
+    );
   });
 
   it("shows the sentence without the button where no credit can be kept", () => {

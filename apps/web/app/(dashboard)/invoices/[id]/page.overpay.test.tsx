@@ -121,7 +121,7 @@ describe("invoices/[id]: paying more than is owed (W-2858)", () => {
   });
   afterEach(() => seedSession(null));
 
-  it("swaps to the customer form on this invoice, with the typed amount", () => {
+  it("swaps to the customer form on this invoice, with what was typed", () => {
     typeMore();
     fireEvent.click(screen.getByRole("button", { name: KEEP }));
     expect(screen.getByTestId("customer-payment-form")).toBeInTheDocument();
@@ -131,7 +131,7 @@ describe("invoices/[id]: paying more than is owed (W-2858)", () => {
       customerName: "Acme Foods",
       focusInvoiceId: "inv-1",
       invoiceIds: ["inv-1"],
-      startAmount: "100",
+      start: { amount: "100", method: "ACH", file: null },
     });
   });
 
