@@ -48,7 +48,7 @@ import {
   writeManualInvoiceNotice,
 } from "./manual-invoice-notice";
 import { isPayingRow } from "./mrr.service";
-import { applyCouponStateTx, readCouponStateFromStripe } from "./coupon-state";
+import { readCouponStateFromStripe } from "./coupon-state";
 import { markNeedsReconcile } from "./needs-reconcile";
 import { b58GuardRefusal } from "./b58-guard";
 import {
