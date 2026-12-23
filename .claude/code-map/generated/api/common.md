@@ -98,7 +98,7 @@
 - `apps/api/src/common/tier-label.ts`: `tierLabel(labels, n)`
 - `apps/api/src/common/tobacco-category.ts`: `TOBACCO_CATEGORY_NAME`, `isTobaccoCategoryName(name)`
 - `apps/api/src/common/transforms/safe-text-cell.transform.ts`: `SafeTextCell()`
-- `apps/api/src/common/transforms/strip-html.transform.ts`: `StripHtml()`
+- `apps/api/src/common/transforms/strip-html.transform.ts`: `StripHtml()`, `stripHtml(value)`
 - `apps/api/src/common/transforms/trim.transform.ts`: `Trim()`
 - `apps/api/src/common/trip-grouping.ts`: `interface TripGroupableOrder`, `interface TripStopGroup`, `interface TripSkippedOrder`, `interface TripGroupingResult`, `groupOrdersForTrip(orders)`
 - `apps/api/src/common/tx-retry.ts`: `TX_CONFLICT_MAX_ATTEMPTS`, `TX_CONFLICT_BACKOFF_MS`, `LONG_BUDGET_MS`, `txConflictState(err)`, `stockTxRetryState(err)`, `retryOnTxConflict(label, run, retryable)`, `retryCreditTx(label, run)`, `retryRouteTx(label, run)`, `retryStockTx(label, run, opts?)`

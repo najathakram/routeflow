@@ -1,5 +1,5 @@
-/* Marketing site, the shared stylesheet. Look: white-first, calm, big type, flat. Three backgrounds (white, bone, ink), buttons in ink,
-   one copper thing per screen, no gradient, blur or shadow; the one edge is the one-pixel ring.
+/* Marketing site, the shared stylesheet. Look: white-first, calm, big type, flat. Three backgrounds (white, bone, deep blue), buttons in blue,
+   one blue for what you can click, no gradient or blur; the one edge is the one-pixel ring and its faint shadow.
    Colour: graphics/rf-graphics.css is the one source; a rule names a job token, never a palette colour.
    One shared file for every page. Motion states live in site.js; the default state here is the FINAL state. */
 @font-face{font-family:"Geist";src:url(../fonts/Geist-Variable.woff2) format("woff2");font-weight:100 900;font-display:swap}
@@ -44,7 +44,7 @@ ul,ol{padding:0;list-style:none}
 .mobile-menu{display:none}
 
 /* ---------- buttons and links ---------- */
-.btn{white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:48px;padding:0 28px;border-radius:999px;border:0;font:inherit;font-size:16px;font-weight:500;letter-spacing:0;text-decoration:none;cursor:pointer;transition:background .2s,transform .15s var(--ease)}
+.btn{white-space:nowrap;display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:48px;padding:0 28px;border-radius:var(--rf-r-btn);border:0;font:inherit;font-size:16px;font-weight:500;letter-spacing:0;text-decoration:none;cursor:pointer;transition:background .2s,transform .15s var(--ease)}
 .btn:active{transform:scale(.97);transition:transform .1s ease-out}
 .btn-primary{background:var(--rf-btn);color:var(--rf-btn-fg)}
 .btn-primary:hover{background:var(--rf-btn-press)}
@@ -58,7 +58,7 @@ ul,ol{padding:0;list-style:none}
 .link:hover .ico{transform:translateX(4px)}
 
 /* ---------- type ---------- */
-.eyebrow,.kick{font-size:16px;font-weight:500;color:var(--rf-text);letter-spacing:0;margin-bottom:16px}
+.eyebrow,.kick{font-size:16px;font-weight:500;color:var(--rf-accent);letter-spacing:0;margin-bottom:16px}
 h1{font-size:var(--rf-h1);line-height:1.03;font-weight:560;letter-spacing:var(--rf-h1-tr);text-wrap:balance}
 h2{font-size:var(--rf-h2);line-height:var(--rf-h2-lh);font-weight:560;letter-spacing:var(--rf-h2-tr);text-wrap:balance}
 h3{font-size:var(--rf-h4);line-height:1.15;font-weight:560;letter-spacing:-.02em}
@@ -262,8 +262,8 @@ h2+.lede,.section-head h2+.lede{margin-top:20px}
 .cmp-list li{font-size:18px;line-height:1.35}
 /* /pricing/ notes: one block, even spacing. */
 .pg-notes{display:grid;gap:10px;margin-top:28px}
-/* /pricing/ label above the headline: plain text with a copper dot, the same at every width */
-.pg-top .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:15px;line-height:1.2;color:var(--rf-text);margin-bottom:16px}
+/* /pricing/ label above the headline: plain text with a blue dot, the same at every width */
+.pg-top .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:15px;line-height:1.2;color:var(--rf-accent);margin-bottom:16px}
 .pg-top .eyebrow::before{content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--rf-accent)}
 
 @media (max-width:899.98px){
