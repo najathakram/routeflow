@@ -89,11 +89,11 @@
     <p class="pd-note">14 days free. No card needed.</p>
   </div>
   <figure class="dd-flow" aria-label="A picture of three things in a row. {{brand:name}}, then a CSV file, then your accounting tool. You move data between them with CSV files.">
-    <div class="dd-box"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-truck"/></svg><b>{{brand:name}}</b><span>Orders, invoices, payments, stock</span></div>
+    <div class="dd-box" data-job="deliver"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-truck"/></svg><b>{{brand:name}}</b><span>Orders, invoices, payments, stock</span></div>
     <svg class="ico dd-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
     <div class="dd-box"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-file"/></svg><b>A CSV file</b><span>You move it</span></div>
     <svg class="ico dd-arrow" aria-hidden="true"><use href="#i-arrow"/></svg>
-    <div class="dd-box"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-receipt"/></svg><b>Your accounting tool</b><span>Your books stay there</span></div>
+    <div class="dd-box" data-job="money"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-receipt"/></svg><b>Your accounting tool</b><span>Your books stay there</span></div>
   </figure>
 </div></section>
 
@@ -101,13 +101,13 @@
 <section class="pd-all" id="does" aria-labelledby="does-h"><div class="w">
   <h2 id="does-h">What it does</h2>
   <ul class="pd-tiles" role="list">
-    <li><a class="pd-tile" href="/product#sell"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-order"/></svg><b>Sell</b><span>Orders, prices, promotions, and estimates</span></a></li>
-    <li><a class="pd-tile" href="/product#stores"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-store"/></svg><b>Let stores order</b><span>Stores see their own prices and order online</span></a></li>
-    <li><a class="pd-tile" href="/product#paid"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-receipt"/></svg><b>Get paid</b><span>Invoices, payments, and returns</span></a></li>
-    <li><a class="pd-tile" href="/product#buy"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-box"/></svg><b>Buy and keep stock</b><span>Suppliers and what you have</span></a></li>
-    <li><a class="pd-tile" href="/product#deliver"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-truck"/></svg><b>Deliver</b><span>Routes and stops for drivers</span></a></li>
-    <li><a class="pd-tile" href="/product#counter"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-register"/></svg><b>Sell at the counter</b><span>Scan items and print a receipt</span></a></li>
-    <li><a class="pd-tile" href="/product#numbers"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-chart"/></svg><b>See your numbers</b><span>Sales, profit, and who owes you</span></a></li>
+    <li><a class="pd-tile" href="/product#sell" data-job="sell"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-order"/></svg><b>Sell</b><span>Orders, prices, promotions, and estimates</span></a></li>
+    <li><a class="pd-tile" href="/product#stores" data-job="sell"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-store"/></svg><b>Let stores order</b><span>Stores see their own prices and order online</span></a></li>
+    <li><a class="pd-tile" href="/product#paid" data-job="money"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-receipt"/></svg><b>Get paid</b><span>Invoices, payments, and returns</span></a></li>
+    <li><a class="pd-tile" href="/product#buy" data-job="stock"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-box"/></svg><b>Buy and keep stock</b><span>Suppliers and what you have</span></a></li>
+    <li><a class="pd-tile" href="/product#deliver" data-job="deliver"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-truck"/></svg><b>Deliver</b><span>Routes and stops for drivers</span></a></li>
+    <li><a class="pd-tile" href="/product#counter" data-job="sell"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-register"/></svg><b>Sell at the counter</b><span>Scan items and print a receipt</span></a></li>
+    <li><a class="pd-tile" href="/product#numbers" data-job="money"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-chart"/></svg><b>See your numbers</b><span>Sales, profit, and who owes you</span></a></li>
     <li><a class="pd-tile" href="/product#regulated"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-shield"/></svg><b>Sell regulated items</b><span>Goods like tobacco, with extra legal rules</span></a></li>
   </ul>
 </div></section>
@@ -177,7 +177,7 @@
   <ul class="pd-three" role="list">
     <li class="pd-k reveal"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-file"/></svg><h3>A spreadsheet</h3><p>It’s free to start, and you know it already. By itself, it won’t give each store its price, plan a route, or take an order from a store.</p></li>
     <li class="pd-k reveal"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-gear"/></svg><h3>A big business system</h3><p>It often covers books, warehouses, and EDI. It’s usually bigger, and it takes longer to start.</p></li>
-    <li class="pd-k reveal"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-truck"/></svg><h3>{{brand:name}}</h3><p>It covers the selling side, from order to payment. The trial is 14 days, with no card. It doesn’t do the things in the list above.</p></li>
+    <li class="pd-k reveal" data-job="deliver"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-truck"/></svg><h3>{{brand:name}}</h3><p>It covers the selling side, from order to payment. The trial is 14 days, with no card. It doesn’t do the things in the list above.</p></li>
   </ul>
 </div></section>
 

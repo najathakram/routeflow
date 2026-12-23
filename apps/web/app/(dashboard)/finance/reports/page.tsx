@@ -1241,6 +1241,10 @@ function ReceivableSummaryReport({ from, to }: { from?: string; to?: string }) {
   );
 }
 
+// W-2567: how money received reads now; shown on both reports that show it
+const MONEY_RECEIVED_NOTE =
+  "Since 22 December 2026, a payment counts in full on the day it came in, even if part of it later became customer credit. Past months follow the same rule. Overpayments saved before 23 October 2026, or taken by a driver before 11 December 2026, still count when they are used.";
+
 function PaymentsReceivedReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = usePaymentsReceivedReport(from, to);
   if (isError) return <ErrorState onRetry={() => refetch()} />;
@@ -1262,6 +1266,7 @@ function PaymentsReceivedReport({ from, to }: { from?: string; to?: string }) {
           Total Received: {fmt(dataTotal)}
         </div>
       )}
+      <p className="mb-4 px-4 pt-3 text-xs text-navy/70">{MONEY_RECEIVED_NOTE}</p>
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-surface-border bg-gray-50 text-navy/70">
@@ -1705,6 +1710,10 @@ function ExpensesByCustomerReport({ from, to }: { from?: string; to?: string }) 
   );
 }
 
+// W-2565: how cost of goods reads now
+const RETURNED_COST_NOTE =
+  "Since 22 December 2026, goods that came back on a credit memo and went on the shelf no longer count as cost. Past months changed too.";
+
 function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = useProfitAndLoss(from, to);
   void isFetching;
@@ -1715,6 +1724,7 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
     revenue: number;
     cogs: number;
     landedCostTrueUp?: number;
+    returnedCost?: number;
     grossProfit: number;
     operatingExpenses: number;
     badDebtExpense?: number;
@@ -1783,6 +1793,16 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
                 </td>
               </tr>
             ) : null}
+            {d.returnedCost ? (
+              <tr>
+                <td className="px-4 py-2 pl-12 text-xs text-navy/60">
+                  Goods back on the shelf, from credit memos
+                </td>
+                <td className="px-4 py-2 text-right text-xs text-navy/60">
+                  of which {fmt(-d.returnedCost)}
+                </td>
+              </tr>
+            ) : null}
             <tr className="bg-surface-raised/50">
               <td className="px-4 py-2.5 font-semibold text-navy">Gross Profit</td>
               <td className="px-4 py-2.5 text-right font-semibold text-navy">
@@ -1824,6 +1844,7 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
             </tr>
           </tbody>
         </table>
+        <p className="px-4 py-3 text-xs text-navy/70">{RETURNED_COST_NOTE}</p>
       </div>
     </div>
   );
@@ -1864,6 +1885,7 @@ function CashFlowReport({ from, to }: { from?: string; to?: string }) {
           {fmt(d.netCashFlow)}
         </p>
       </div>
+      <p className="col-span-full px-4 pb-3 text-xs text-navy/70">{MONEY_RECEIVED_NOTE}</p>
     </div>
   );
 }

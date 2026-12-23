@@ -93,6 +93,26 @@ export async function assertCameBackRestated(
 }
 
 /**
+ * W-2711 (void sale only): a charge (no product) has no goods to keep, so a voided sale leaves it undelivered and a
+ * reopened order can be cancelled. Office rows are restated to 0; the column then reads what the rows still say (a
+ * driver's record stands, as it does on goods).
+ */
+async function clearChargeDelivered(tx: any, orderId: string): Promise<void> {
+  const charges: Array<{ id: string }> = await tx.orderItem.findMany({
+    where: { orderId, productId: null, status: { not: "CANCELLED" } },
+    select: { id: true },
+  });
+  if (charges.length === 0) return;
+  for (const c of charges) await restateOfficeRows(tx, orderId, c.id, 0);
+  const { byLineId } = await deliveredBasisByLine(tx, orderId);
+  for (const c of charges)
+    await tx.orderItem.update({
+      where: { id: c.id },
+      data: { deliveredQty: byLineId.get(c.id) ?? 0 },
+    });
+}
+
+/**
  * SA-814h: the delivery-state refusals, decided from lines/evidence read UNDER the Order lock. The pre-checks
  * (`assertCancellableOrThrow` / `cancelImpact`) read the same facts before the lock and stay for the early,
  * friendly message; they are advisory. A route stop that delivered between the pre-check and the lock moves the
@@ -176,6 +196,7 @@ export async function cancelOrderInTx(
     await tx.orderItem.update({ where: { id: lineId }, data: { deliveredQty: 0 } });
   }
   if (cameBackLines && cameBackLines.size > 0) await assertCameBackRestated(tx, id, cameBackLines);
+  if (cameBackLines) await clearChargeDelivered(tx, id); // W-2711: after the check above, which needs the old count
   const cancelReturnsStock = lockedStatus !== OrderStatus.DRAFT;
   const lockedOrder = { ...order, status: lockedStatus };
   // SA-404f F2: compare-and-set on the cancellable set the pre-check used (`fromStatuses`) — a retry after

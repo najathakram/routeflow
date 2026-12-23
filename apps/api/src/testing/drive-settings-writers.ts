@@ -84,6 +84,7 @@ export async function driveSettingsWriters(): Promise<Set<string>> {
     hideDueTerms: true,
     showPaymentInstructions: true,
     footerText: "Thank you",
+    productTotalsPlaces: ["counter"],
     depositDefaultPercent: 10,
     depositCollectAtOrder: true,
   } as any);

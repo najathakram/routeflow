@@ -33,6 +33,7 @@ import {
 } from "../selling-restrictions/selling-restrictions.service";
 import {
   ACCOUNT_BALANCE_MODE_KEY,
+  PRODUCT_TOTALS_PLACES_KEY,
   INVOICE_LAYOUT_KEYS,
   INVOICE_TEXT_KEYS,
   LINE_GROUPING_SEED_KEY,
@@ -453,6 +454,8 @@ describe("settings registry — structural source scan of every SystemConfig wri
       LINE_GROUPING_SEED_KEY: [LINE_GROUPING_SEED_KEY],
       // IF-4b: how the account block reads
       ACCOUNT_BALANCE_MODE_KEY: [ACCOUNT_BALANCE_MODE_KEY],
+      // W-2719: where "Total by product" shows
+      PRODUCT_TOTALS_PLACES_KEY: [PRODUCT_TOTALS_PLACES_KEY],
       // IF-9b: the business default rows per page
       LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY: [LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY],
       // IF-1b: what New invoice opens on

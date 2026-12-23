@@ -1,7 +1,7 @@
 "use client";
 
-// W-2627: "Issue invoice" and "Discard draft" on a saved invoice-first draft. Own file so the invoice page takes one
-// hook. The server's `issueSaleOffered` decides; nothing is derived here.
+// W-2627: "Issue invoice" and "Discard draft" on a saved invoice-first draft; W-2860: "Mark delivered" on a sale saved to
+// deliver later. Own file so the invoice page takes one hook. The server's `issueSaleOffered` decides; nothing is derived here.
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
@@ -70,6 +70,8 @@ export function useIssueDraftSale(
   const issuable = isIssuable(invoice);
   // The goods can be gone already: a repeating run that could not email leaves a delivered sale's draft.
   const delivered = invoice?.order?.status === "DELIVERED";
+  const deliver = invoice?.deliverLater === true && !delivered;
+  const confirmDelivers = confirm?.deliverLater === true && confirm.order?.status !== "DELIVERED";
 
   const open = async () => {
     setNotice("");
@@ -89,7 +91,9 @@ export function useIssueDraftSale(
       read = answer.data;
     }
     if (!isIssuable(read)) {
-      setNotice("This invoice can't be issued now. Check it first.");
+      setNotice(
+        `This invoice can't be ${deliver ? "marked delivered" : "issued"} now. Check it first.`,
+      );
       return;
     }
     setError("");
@@ -111,7 +115,10 @@ export function useIssueDraftSale(
       );
       unknown.current = false;
       setConfirm(null);
-      toast({ title: "Invoice issued", variant: "success" });
+      toast({
+        title: confirmDelivers ? "Marked delivered and invoice issued" : "Invoice issued",
+        variant: "success",
+      });
     } catch (err) {
       refused(err, read);
     } finally {
@@ -173,14 +180,16 @@ export function useIssueDraftSale(
     </p>
   ) : null;
   const email = confirm?.customer?.email;
+  const noEmail = !email || isInternalEmail(email);
 
   return {
     issuable,
+    deliver: issuable && deliver,
     noPlainVoid: voidSaleUi.noPlainVoid,
     button: issuable ? (
       <>
         <WriteButton size="sm" loading={waiting} disabled={waiting} onClick={() => void open()}>
-          Issue invoice
+          {deliver ? "Mark delivered" : "Issue invoice"}
         </WriteButton>
         <ReadOnlyHint />
       </>
@@ -213,7 +222,11 @@ export function useIssueDraftSale(
           <Modal
             open
             onClose={closeConfirm}
-            title={`Issue invoice ${confirm.invoiceNumber}`}
+            title={
+              confirmDelivers
+                ? `Mark invoice ${confirm.invoiceNumber} delivered?`
+                : `Issue invoice ${confirm.invoiceNumber}`
+            }
             className="max-w-md"
             footer={
               <div className="flex flex-wrap justify-end gap-2">
@@ -231,7 +244,7 @@ export function useIssueDraftSale(
                   disabled={issueSale.isPending}
                   onClick={() => void send(confirm)}
                 >
-                  Issue invoice
+                  {confirmDelivers ? "Mark delivered" : "Issue invoice"}
                 </WriteButton>
               </div>
             }
@@ -242,14 +255,24 @@ export function useIssueDraftSale(
                 {fmt(Number(confirm.total))} ·{" "}
                 {formatLineWord(summarizeLineCounts(confirm.items ?? []).lines)}
               </p>
-              <p>
-                {confirm.order?.status === "DRAFT"
-                  ? "Stock goes out now, the invoice is marked sent"
-                  : "Stock already went out. The invoice is marked sent"}
-                {!email || isInternalEmail(email)
-                  ? ". This customer has no email on file."
-                  : ", and the customer gets your usual invoice notice."}
-              </p>
+              {confirmDelivers ? (
+                <p>
+                  The goods count as delivered today and the invoice is issued. Stock already went
+                  out when you saved it.{" "}
+                  {noEmail
+                    ? "This customer has no email on file."
+                    : "The customer gets your usual invoice notice."}
+                </p>
+              ) : (
+                <p>
+                  {confirm.order?.status === "DRAFT"
+                    ? "Stock goes out now, the invoice is marked sent"
+                    : "Stock already went out. The invoice is marked sent"}
+                  {noEmail
+                    ? ". This customer has no email on file."
+                    : ", and the customer gets your usual invoice notice."}
+                </p>
+              )}
               {errorLine}
             </div>
           </Modal>
@@ -283,7 +306,12 @@ export function useIssueDraftSale(
             }
           >
             <div className="space-y-2 text-sm">
-              <p>This deletes the draft invoice. You can&apos;t undo this.</p>
+              <p>
+                {discard.order?.status === "DRAFT"
+                  ? "This deletes the draft invoice."
+                  : "This deletes the draft invoice and puts the goods back in stock."}{" "}
+                You can&apos;t undo this.
+              </p>
               {errorLine}
             </div>
           </Modal>

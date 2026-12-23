@@ -84,7 +84,7 @@
     </div>
     <p class="pd-note">14 days free. No card needed.</p>
   </div>
-  <figure class="lp" aria-label="A loop of four steps. A store orders. You deliver or hand it over. You send the invoice. You get paid. Then the store orders again.">
+  <figure class="lp" data-job="sell" aria-label="A loop of four steps. A store orders. You deliver or hand it over. You send the invoice. You get paid. Then the store orders again.">
     <svg class="lp-ring" viewBox="0 0 400 400" aria-hidden="true">
       <circle class="lp-c" cx="200" cy="200" r="140"/>
       <path class="lp-a" d="M294 94l10 8-11 7"/>
@@ -107,13 +107,13 @@
 <section class="pd-all" id="all" aria-labelledby="all-h"><div class="w">
   <h2 id="all-h">The main things you can do</h2>
   <ul class="pd-tiles" role="list">
-    <li><a class="pd-tile" href="#sell"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-order"/></svg><b>Sell</b><span>Orders, prices, promotions, and estimates</span></a></li>
-    <li><a class="pd-tile" href="#stores"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-store"/></svg><b>Let stores order</b><span>Stores see their own prices and order online</span></a></li>
-    <li><a class="pd-tile" href="#paid"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-receipt"/></svg><b>Get paid</b><span>Invoices, payments, and returns</span></a></li>
-    <li><a class="pd-tile" href="#buy"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-box"/></svg><b>Buy and keep stock</b><span>Suppliers and what you have</span></a></li>
-    <li><a class="pd-tile" href="#deliver"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-truck"/></svg><b>Deliver</b><span>Routes and stops for drivers</span></a></li>
-    <li><a class="pd-tile" href="#counter"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-register"/></svg><b>Sell at the counter</b><span>Scan items and print a receipt</span></a></li>
-    <li><a class="pd-tile" href="#numbers"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-chart"/></svg><b>See your numbers</b><span>Sales, profit, and who owes you</span></a></li>
+    <li><a class="pd-tile" href="#sell" data-job="sell"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-order"/></svg><b>Sell</b><span>Orders, prices, promotions, and estimates</span></a></li>
+    <li><a class="pd-tile" href="#stores" data-job="sell"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-store"/></svg><b>Let stores order</b><span>Stores see their own prices and order online</span></a></li>
+    <li><a class="pd-tile" href="#paid" data-job="money"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-receipt"/></svg><b>Get paid</b><span>Invoices, payments, and returns</span></a></li>
+    <li><a class="pd-tile" href="#buy" data-job="stock"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-box"/></svg><b>Buy and keep stock</b><span>Suppliers and what you have</span></a></li>
+    <li><a class="pd-tile" href="#deliver" data-job="deliver"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-truck"/></svg><b>Deliver</b><span>Routes and stops for drivers</span></a></li>
+    <li><a class="pd-tile" href="#counter" data-job="sell"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-register"/></svg><b>Sell at the counter</b><span>Scan items and print a receipt</span></a></li>
+    <li><a class="pd-tile" href="#numbers" data-job="money"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-chart"/></svg><b>See your numbers</b><span>Sales, profit, and who owes you</span></a></li>
     <li><a class="pd-tile" href="#regulated"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-shield"/></svg><b>Sell regulated items</b><span>Goods like tobacco, with extra legal rules</span></a></li>
   </ul>
 </div></section>
@@ -125,9 +125,9 @@
     <p class="sub">We ask this one question when you set up your account. Select one or more.</p>
   </div>
   <ul class="pd-three" role="list">
-    <li class="pd-k reveal"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-truck"/></svg><h3>We deliver with our own trucks</h3><p>Select this, and routes and drivers are on, at no added fee.</p></li>
-    <li class="pd-k reveal"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-box"/></svg><h3>We ship by carrier</h3><p>Select this, and an order can keep the carrier’s name. {{brand:name}} doesn’t connect to the carrier.</p></li>
-    <li class="pd-k reveal"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-register"/></svg><h3>Customers pick up or buy at the counter</h3><p>Select this, and counter sales are on, at no fee.</p></li>
+    <li class="pd-k reveal" data-job="deliver"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-truck"/></svg><h3>We deliver with our own trucks</h3><p>Select this, and routes and drivers are on, at no added fee.</p></li>
+    <li class="pd-k reveal" data-job="deliver"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-box"/></svg><h3>We ship by carrier</h3><p>Select this, and an order can keep the carrier’s name. {{brand:name}} doesn’t connect to the carrier.</p></li>
+    <li class="pd-k reveal" data-job="sell"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-register"/></svg><h3>Customers pick up or buy at the counter</h3><p>Select this, and counter sales are on, at no fee.</p></li>
   </ul>
   <p class="pd-foot">To change it later, <a href="mailto:{{brand:email}}">email us</a>.</p>
 </div></section>
@@ -139,7 +139,7 @@
     <p class="sub">Most of it is on when you start. If something needs a selection or a fee, it says so.</p>
   </div>
 
-  <article class="pd-g" id="sell" aria-labelledby="g-sell">
+  <article class="pd-g" id="sell" data-job="sell" aria-labelledby="g-sell">
     <div class="pd-gh"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-order"/></svg><h3 id="g-sell">Sell</h3><p>Take the order in boxes or pieces, at that store’s price.</p></div>
     <ul class="pd-cs" role="list">
       <li class="pd-c"><h4>Take orders</h4><p>A store calls. Your staff enter the order.</p><details class="pd-more"><summary>Read more <svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></summary><p>Save an unfinished order as a draft.</p></details></li>
@@ -162,7 +162,7 @@
     </figure>
   </article>
 
-  <article class="pd-g" id="stores" aria-labelledby="g-stores">
+  <article class="pd-g" id="stores" data-job="sell" aria-labelledby="g-stores">
     <div class="pd-gh"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-store"/></svg><h3 id="g-stores">Let stores order</h3><p>Stores order online, on a phone or a computer.</p></div>
     <ul class="pd-cs" role="list">
       <li class="pd-c"><h4>Store ordering</h4><p>Each store sees its own prices and your stock. It’s free for the store.</p><details class="pd-more"><summary>Read more <svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></summary><p>After a store has ordered, it also sees what it usually reorders. Stores use a web browser.</p></details><a class="link pd-in" href="/#stores">See it on the home page <svg class="ico" aria-hidden="true"><use href="#i-arrow"/></svg></a></li>
@@ -179,7 +179,7 @@
     </figure>
   </article>
 
-  <article class="pd-g" id="paid" aria-labelledby="g-paid">
+  <article class="pd-g" id="paid" data-job="money" aria-labelledby="g-paid">
     <div class="pd-gh"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-receipt"/></svg><h3 id="g-paid">Get paid</h3><p>Send the invoice. See who paid and who still owes you.</p></div>
     <ul class="pd-cs" role="list">
       <li class="pd-c"><h4>Invoices</h4><p>Turn the order into an invoice. Send it by email after the order is delivered.</p><details class="pd-more"><summary>Read more <svg class="ico" aria-hidden="true"><use href="#i-chev"/></svg></summary><p>Until then, the invoice waits as a draft. Change the order, and the invoice follows.</p></details></li>
@@ -206,7 +206,7 @@
     </figure>
   </article>
 
-  <article class="pd-g" id="buy" aria-labelledby="g-buy">
+  <article class="pd-g" id="buy" data-job="stock" aria-labelledby="g-buy">
     <div class="pd-gh"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-box"/></svg><h3 id="g-buy">Buy and keep stock</h3><p>Buy from your suppliers. See what you have.</p></div>
     <ul class="pd-cs" role="list">
       <li class="pd-c"><h4>Suppliers</h4><p>Keep a list of who you buy from.</p></li>
@@ -225,7 +225,7 @@
     </figure>
   </article>
 
-  <article class="pd-g" id="deliver" aria-labelledby="g-deliver">
+  <article class="pd-g" id="deliver" data-job="deliver" aria-labelledby="g-deliver">
     <div class="pd-gh"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-truck"/></svg><h3 id="g-deliver">Deliver</h3><span class="cap">If you deliver</span><p>Make the route. Drivers see the stops on the web.</p></div>
     <ul class="pd-cs" role="list">
       <li class="pd-c"><h4>Routes and stops</h4><p>Put orders on a route. See each delivery.</p></li>
@@ -237,14 +237,14 @@
     <p class="pd-know"><b>Three limits.</b> There’s no live map of your drivers on the web. Drivers can’t take payment at the door. There’s no proof photo or signature.</p>
   </article>
 
-  <article class="pd-g pd-g--flat" id="counter" aria-labelledby="g-counter">
+  <article class="pd-g pd-g--flat" id="counter" data-job="sell" aria-labelledby="g-counter">
     <div class="pd-gh"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-register"/></svg><h3 id="g-counter">Sell at the counter</h3><span class="cap">If you sell at a counter</span></div>
     <ul class="pd-cs pd-cs--one" role="list">
       <li class="pd-c"><h4>Counter sales</h4><p>Scan, record the payment, print a receipt.</p></li>
     </ul>
   </article>
 
-  <article class="pd-g" id="numbers" aria-labelledby="g-numbers">
+  <article class="pd-g" id="numbers" data-job="money" aria-labelledby="g-numbers">
     <div class="pd-gh"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-chart"/></svg><h3 id="g-numbers">See your numbers</h3><p>See your sales, your profit, and who owes you.</p></div>
     <ul class="pd-cs" role="list">
       <li class="pd-c"><h4>Reports</h4><p>Sales, money owed, profit and loss, and cash flow.</p></li>
@@ -279,9 +279,9 @@
   </div>
   <ul class="pd-four" role="list">
     <li class="pd-k reveal"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-gear"/></svg><h3>Admin</h3><p>Everything staff can do. Admins also change billing and settings, and add staff.</p></li>
-    <li class="pd-k reveal"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-users"/></svg><h3>Staff</h3><p>Orders, customers, invoices, and stock.</p></li>
-    <li class="pd-k reveal"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-phone"/></svg><h3>Driver</h3><p>The route and the stops, in a web browser.</p></li>
-    <li class="pd-k reveal"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-store"/></svg><h3>Store</h3><p>Its own prices, orders, and invoices, in a web browser.</p></li>
+    <li class="pd-k reveal" data-job="sell"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-users"/></svg><h3>Staff</h3><p>Orders, customers, invoices, and stock.</p></li>
+    <li class="pd-k reveal" data-job="deliver"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-phone"/></svg><h3>Driver</h3><p>The route and the stops, in a web browser.</p></li>
+    <li class="pd-k reveal" data-job="sell"><svg class="ico pd-ic" aria-hidden="true"><use href="#i-store"/></svg><h3>Store</h3><p>Its own prices, orders, and invoices, in a web browser.</p></li>
   </ul>
   <p class="pd-foot">Access starts with the role you give each person.</p>
 </div></section>

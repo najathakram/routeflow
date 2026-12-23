@@ -128,6 +128,10 @@ export interface InvoiceEditFields {
   linesEditableBeforeDelivery?: boolean;
   /** W-2627: the server's test for "Issue invoice" on a saved invoice-first draft (staff only). Never derived here. */
   issueSaleOffered?: boolean;
+  /** W-2860: this draft's sale was saved as "deliver later": its goods are already out of stock (staff only). */
+  deliverLater?: boolean;
+  /** W-2860: voiding this draft cancels its sale and puts the goods and used credit back (staff only). */
+  voidCancelsSale?: boolean;
   /** The order's edit revision on a draft invoice (staff only), sent back as `expectedOrderRevisionNumber`. */
   orderRevisionNumber?: number;
 }

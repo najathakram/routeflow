@@ -309,7 +309,6 @@ export function VoidSaleDialog({
 
 /** W-2588 rule 11: true where Void sale replaces plain "Void invoice". Never true where that would leave no way to void. */
 const plainVoidGone = (
-  invoiceFirst: boolean | undefined,
   invoice:
     | (Pick<Invoice, "voidSaleOffered" | "orderId"> & {
         status?: string;
@@ -317,7 +316,6 @@ const plainVoidGone = (
       })
     | undefined,
 ) =>
-  !!invoiceFirst &&
   invoice?.voidSaleOffered === true &&
   invoice.status !== "DRAFT" &&
   !!invoice.orderId &&
@@ -337,8 +335,6 @@ export function useVoidSaleMenu(
   const { readOnly } = useReadOnlyGate();
   const denied = useDeniedGroups();
   const role = useOptionalAuth()?.user?.role;
-  // W-2588 rule 11: an invoice-first business's delivered sale has no plain void (POST /invoices/:id/void never restocks)
-  const noPlainVoid = plainVoidGone(invoiceFirst, invoice);
   const till = invoice?.order?.counterSale === true || invoice?.order?.fulfillPath === "PICKUP";
   // the route is FINANCE's, and a till sale also needs VOID_SALE (the server still decides)
   const mayVoid = !denied.includes("FINANCE") && (!till || staffMay(role, "VOID_SALE", denied));
@@ -347,6 +343,8 @@ export function useVoidSaleMenu(
     invoice?.voidSaleOffered && mayVoid
       ? [{ label: "Void sale", onClick: () => setOpen(true), danger: true, disabled: readOnly }]
       : [];
+  // W-2588 rule 11: a delivered sale has no plain void (the server refuses it), but only where Void sale stands in its place.
+  const noPlainVoid = items.length > 0 && plainVoidGone(invoice);
   const dialog = invoice ? (
     <VoidSaleDialog
       open={open}

@@ -87,13 +87,12 @@ const rgbOf = (hex: string): string => {
   return `rgb(${n.join(", ")})`;
 };
 export const INK = rgbOf(PALETTE.color.ink);
-export const WHITE = rgbOf(PALETTE.color.white);
-export const LINK_ON_LIGHT = rgbOf(PALETTE.color["copper-dark"]);
-export const LINK_ON_DARK = rgbOf(PALETTE.color["copper-light"]);
 
 /** What the walk read for one page and size. */
 /** The dark bands spec 85 requires focus stops inside, on the pages that carry them. */
 export const DARK_BAND_SELECTORS = [".pcard.featured", ".end", ".price"];
+
+export type ShadowRow = { el: string; shadow: string; ring: string };
 
 export type Walk = {
   label: string;
@@ -107,8 +106,8 @@ export type Walk = {
   links: LinkRow[];
   unread: UnreadRow[];
   unreached: Skip[];
-  shadows: { el: string; shadow: string }[];
-  ringShadow: string;
+  /** Each element with a shadow, next to the ring its own frame's tokens give. */
+  shadows: ShadowRow[];
   /** N2: one printed line per distinct header state the scroll-through saw. */
   flips: string[];
   hasHeader: boolean;
@@ -182,7 +181,7 @@ type Reader = {
   menuOpened(): Promise<boolean>;
   menuStep(ctx: Ctx): Promise<StepOut>;
   menuClosed(): Promise<boolean>;
-  shadows(scope: "all" | "menu"): { ringShadow: string; shadows: { el: string; shadow: string }[] };
+  shadows(scope: "all" | "menu"): { shadows: ShadowRow[] };
   hasHeader(): boolean;
   finalize(): {
     texts: TextRow[];
@@ -276,6 +275,9 @@ function installReader(cfg: ReaderCfg): void {
     probe.style[prop] = "";
     return prop === "backgroundColor" && c[3] === 0 ? null : rgb(c);
   };
+  /** A colour token as the element itself sees it: the sign-in pages and the 404 set their own. */
+  const tokenOf = (e: Element, name: string): string | null =>
+    resolveColor("color", getComputedStyle(e).getPropertyValue(name));
   const tokens = () => {
     const panel = resolveColor("backgroundColor", "var(--rf-panel)");
     const onPanel = resolveColor("color", "var(--rf-on-panel)");
@@ -456,6 +458,10 @@ function installReader(cfg: ReaderCfg): void {
           el: sp.name(b),
           bg: rgb(parse(bs.backgroundColor)),
           fg: rgb(parse(bs.color)),
+          want: [
+            `${tokenOf(b, "--rf-btn-fg")} on ${tokenOf(b, "--rf-btn")}`,
+            `${tokenOf(b, "--rf-text")} on ${tokenOf(b, "--rf-white")}`,
+          ],
           part: partOf(b),
           headerState: hs,
           plant: plantOf(b),
@@ -464,10 +470,12 @@ function installReader(cfg: ReaderCfg): void {
       const l = e.closest("a.link, .band-ink a:not(.btn)");
       if (l && sp.shown(l) && once(S.seenLink, l, partOf(l) === "header" ? hs : "*")) {
         const behind = bgOf(l.parentElement);
+        const dark = behind ? lum(behind) < 0.2 : null;
         S.links.push({
           el: sp.name(l),
           color: rgb(parse(getComputedStyle(l).color)),
-          dark: behind ? lum(behind) < 0.2 : null,
+          want: dark === null ? null : tokenOf(l, dark ? "--rf-link-on-panel" : "--rf-link"),
+          dark,
           part: partOf(l),
           headerState: hs,
           plant: plantOf(l),
@@ -796,9 +804,12 @@ function installReader(cfg: ReaderCfg): void {
     },
     // T18c: every element's box-shadow is none or the ring.
     shadows: (scope: "all" | "menu") => {
-      probe.style.boxShadow = "var(--rf-ring)";
-      const ringShadow = getComputedStyle(probe).boxShadow;
-      probe.style.boxShadow = "";
+      const ringOf = (e: Element): string => {
+        probe.style.boxShadow = getComputedStyle(e).getPropertyValue("--rf-ring");
+        const ring = getComputedStyle(probe).boxShadow;
+        probe.style.boxShadow = "";
+        return ring;
+      };
       const m = menuEl();
       const els =
         scope === "menu"
@@ -806,13 +817,13 @@ function installReader(cfg: ReaderCfg): void {
             ? [m, ...m.querySelectorAll("*")]
             : []
           : [document.documentElement, body, ...body.querySelectorAll("*")];
-      const shadows: { el: string; shadow: string }[] = [];
+      const shadows: { el: string; shadow: string; ring: string }[] = [];
       for (const e of els) {
         if (e !== document.documentElement && e !== body && skipEl(e)) continue;
         const s = getComputedStyle(e).boxShadow;
-        if (s !== "none") shadows.push({ el: sp.name(e), shadow: s });
+        if (s !== "none") shadows.push({ el: sp.name(e), shadow: s, ring: ringOf(e) });
       }
-      return { ringShadow, shadows };
+      return { shadows };
     },
     hasHeader: () => !!headerEl(),
     // S10: everything the three passes never reached.
@@ -1077,7 +1088,7 @@ async function walkPage(
   // N2: revisit one position per header state seen, settle it, and measure every header focusable there.
   const headerStates: HeaderSeen[] = [];
   let menuDone = false;
-  let menuShadows: { el: string; shadow: string }[] = [];
+  let menuShadows: ShadowRow[] = [];
   const menuPass = async (how: string) => {
     menuDone = true;
     const prep = await call(page, "menuPrep");
@@ -1149,7 +1160,6 @@ async function walkPage(
     unread: fin.unread,
     unreached: fin.unreached,
     shadows: [...all.shadows, ...menuShadows],
-    ringShadow: all.ringShadow,
     flips,
     hasHeader: await call(page, "hasHeader"),
     headerStates,
@@ -1261,26 +1271,24 @@ export function judgeColours(walk: Walk): {
       );
   }
   for (const b of walk.buttons) {
-    const ok = (b.bg === INK && b.fg === WHITE) || (b.bg === WHITE && b.fg === INK);
-    if (!ok)
+    if (!b.want.includes(`${b.fg} on ${b.bg}`))
       problems.push(
         textLine(
           b,
           "button-colour",
-          `button ${b.el}: not white on ink or ink on white`,
+          `button ${b.el}: want ${b.want.join(" or ")}`,
           `${b.fg} on ${b.bg}`,
         ),
       );
   }
   for (const l of walk.links) {
     if (l.dark === null) continue;
-    const want = l.dark ? LINK_ON_DARK : LINK_ON_LIGHT;
-    if (l.color !== want)
+    if (l.color !== l.want)
       problems.push(
         textLine(
           l,
           "link-colour",
-          `link ${l.el} on a ${l.dark ? "dark" : "light"} band, want ${want}`,
+          `link ${l.el} on a ${l.dark ? "dark" : "light"} band, want ${l.want}`,
           l.color,
         ),
       );
@@ -1359,8 +1367,7 @@ export function judgeColours(walk: Walk): {
 /** T18c: every element's box-shadow is none or the ring. */
 export function judgeShadows(walk: Walk): string[] {
   const out: string[] = [];
-  expect(walk.ringShadow).not.toBe("none");
   for (const s of walk.shadows)
-    if (s.shadow !== walk.ringShadow) out.push(`${s.el}: ${s.shadow} is not the ring`);
+    if (s.shadow !== s.ring) out.push(`${s.el}: ${s.shadow} is not its frame's ring ${s.ring}`);
   return out;
 }

@@ -232,7 +232,7 @@ describe("invoice page: order words for an invoice-first business", () => {
     fireEvent.keyDown(sheet, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     await openMenu();
-    await screen.findByText("Void invoice");
+    await screen.findByText("Edit terms");
     expect(screen.queryByText("Reopen invoice") !== null).toBe(shown);
   });
 

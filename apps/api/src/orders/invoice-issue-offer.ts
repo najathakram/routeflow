@@ -5,7 +5,8 @@ import { OperatorPermissionsService } from "../auth/permissions/operator-permiss
 import type { PrismaService } from "../prisma/prisma.service";
 import { DEAD_INVOICE_STATUSES } from "./counter-sale/counter-sale-today";
 import { assertInvoiceFirstSaleDoor } from "./invoice-first-sale-gate";
-import { beganAsInvoiceFirstDraft } from "./invoice-first-origin";
+import { beganAsInvoiceFirstDraft, savedToDeliverLater } from "./invoice-first-origin";
+import { assertStopDoneForOfficeDelivered } from "./office-delivered-route-stop";
 
 /** The statuses a finalize can resume (sale-replay-guard.ts); a sale staff moved on is not issued from here. */
 const RESUMABLE: ReadonlySet<string> = new Set([
@@ -43,6 +44,25 @@ export async function readIssuableSale(
   return { key: order.idempotencyKey, done };
 }
 
+/** A sale in one of these can still wait for its driver. */
+const UNDELIVERED: ReadonlySet<string> = new Set([
+  OrderStatus.PENDING,
+  OrderStatus.CONFIRMED,
+  OrderStatus.OUT_FOR_DELIVERY,
+]);
+
+/** W-2860: 409 naming the stop while the order waits for its driver, who finishes it; any other order passes. */
+export async function assertNotWaitingForStop(
+  prisma: Pick<PrismaService, "forTenant">,
+  order: { status: OrderStatus; routeRunStopId?: string | null } | null,
+): Promise<void> {
+  if (order && UNDELIVERED.has(order.status))
+    await assertStopDoneForOfficeDelivered(prisma, order, OrderStatus.DELIVERED);
+}
+
+/** The order columns `assertNotWaitingForStop` reads. */
+export const STOP_ORDER_SELECT = { status: true, routeRunStopId: true } as const;
+
 /** The flag of the staff invoice read: true only when the door would take this invoice from this person. */
 export async function issueSaleOffered(
   deps: {
@@ -55,15 +75,24 @@ export async function issueSaleOffered(
   const prisma = deps.prisma as unknown as PrismaService;
   if (!actor || !prisma.getTenantId() || !ROLE_SATISFIES[actor.role]?.includes("OPERATOR"))
     return false;
-  const sale = await readIssuableSale(prisma.forTenant(), invoice);
+  const db = prisma.forTenant();
+  const sale = await readIssuableSale(db, invoice);
   if (!sale || sale.done) return false;
+  const where = { id: invoice.orderId! };
+  const order = await db.order.findUnique({ where, select: STOP_ORDER_SELECT });
+  // a saved draft is offered whatever its stop
+  const byStop = !!order?.routeRunStopId && (await savedToDeliverLater(db, where));
   const permissions = new OperatorPermissionsService(prisma);
-  return assertInvoiceFirstSaleDoor(
-    { permissions, featureConfig: deps.featureConfig, prisma },
-    actor,
-    sale.key,
-  ).then(
-    () => true,
-    () => false,
-  );
+  return assertNotWaitingForStop(prisma, byStop ? order : null)
+    .then(() =>
+      assertInvoiceFirstSaleDoor(
+        { permissions, featureConfig: deps.featureConfig, prisma },
+        actor,
+        sale.key,
+      ),
+    )
+    .then(
+      () => true,
+      () => false,
+    );
 }

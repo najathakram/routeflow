@@ -84,7 +84,15 @@ export function invalidateInvoiceMoney(qc: QueryClient, invoiceId?: string) {
   }
   qc.invalidateQueries({ queryKey: ["orders"] });
   qc.invalidateQueries({ queryKey: ["collections"] }); // W-1490: Follow up balances
+  qc.invalidateQueries({ queryKey: ["finance-dashboard"] }); // W-2737: the Finance overview tiles
 }
+
+/** W-2740: a payment voided or bounced takes the credit it made with it; the invoice's "Give back" reads this list. */
+const staleAdvances = (qc: QueryClient) =>
+  qc.invalidateQueries({
+    queryKey: ["customers"],
+    predicate: (q) => q.queryKey.length === 3 && q.queryKey[2] === "advance-payments",
+  });
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -223,7 +231,7 @@ export interface InvoicePayment {
 
 export interface Invoice extends Pick<
   InvoiceEditFields,
-  "issueSaleOffered" | "orderRevisionNumber"
+  "issueSaleOffered" | "orderRevisionNumber" | "deliverLater" | "voidCancelsSale"
 > {
   id: string;
   invoiceNumber: string;
@@ -974,6 +982,7 @@ export function useUpdateInvoicePayment() {
     meta: { localErrorToast: () => true },
     onSuccess: (updated, { paymentId }) => {
       invalidateInvoiceMoney(qc, updated.id);
+      staleAdvances(qc);
       qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
   });
@@ -1004,6 +1013,7 @@ export function useDeleteInvoicePayment() {
     },
     onSuccess: (updated) => {
       invalidateInvoiceMoney(qc, updated.id);
+      staleAdvances(qc);
     },
   });
 }
@@ -1155,6 +1165,7 @@ export function useSetCheckStatus() {
     },
     onSuccess: (_, { invoiceId, paymentId }) => {
       invalidateInvoiceMoney(qc, invoiceId);
+      staleAdvances(qc);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });
       qc.invalidateQueries({ queryKey: auditHistoryKey("payment", paymentId) }); // W-1504 PR1: History shows the write
     },
@@ -1397,7 +1408,11 @@ export function useUpdateInvoiceSettings() {
   const qc = useQueryClient();
   return useMutation<InvoiceSettings, Error, Partial<InvoiceSettings>>({
     mutationFn: (dto) => apiClient.patch("/settings/invoice", dto).then((r) => r.data),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["invoice-settings"] }),
+    onSuccess: () => {
+      // W-2719: GET /settings folds in invoice settings too, and the screens read it there
+      void qc.invalidateQueries({ queryKey: ["settings"] });
+      return qc.invalidateQueries({ queryKey: ["invoice-settings"] });
+    },
   });
 }
 

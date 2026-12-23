@@ -4,6 +4,7 @@ import {
   HttpException,
   Injectable,
   NotFoundException,
+  OnModuleInit,
   Optional,
 } from "@nestjs/common";
 import { OrderStatus } from "@prisma/client";
@@ -25,6 +26,7 @@ import {
   lockOrderForCancel,
 } from "../../orders/order-cancel-impact";
 import { readInvoiceLed } from "../../orders/delivered-line-facts";
+import { savedToDeliverLater } from "../../orders/invoice-first-origin";
 import { throwIfWithCarrier } from "../../orders/order-status-invoicing";
 import { CANCEL_CREDITS_FROM } from "../../orders/order-status-transitions";
 import { OrdersService } from "../../orders/orders.service";
@@ -38,6 +40,7 @@ import type { InvoiceLedConfig } from "../invoice-led";
 import { InvoicesService } from "../invoices.service";
 import { withDeliveredCounts } from "../../orders/old-delivered-count";
 import { isShippedLine } from "./invoice-line-to-order-edit";
+import type { UnissuedSaleVoider } from "./sale-revision";
 import { lockReturnCustomersOf } from "../../returns/return-customer-lock";
 import { liveInvoicesOfSale, saleHasSiblings, type SaleInvoiceLink } from "./sale-invoice-links";
 import {
@@ -149,12 +152,13 @@ export async function assertVoidSaleAcceptable(
   inv: { orderId?: string | null; status?: unknown },
   answers: ReadonlyMap<string, ShippedLineAnswer> = new Map(),
   takeBack = false, // W-2588: the take-back turns the payments into credit under the lock, so they do not refuse it here
+  unissued = false, // W-2860: a deliver-later draft, whose goods are out of stock already
 ): Promise<void> {
   // The sale test first: an order-less or draft invoice reads nothing. Any other reads the switch (the database, when the
   // cached answer is not "on"), and a tenant that is not invoice-led reads nothing after that.
   if (
     !inv.orderId ||
-    inv.status === "DRAFT" ||
+    (inv.status === "DRAFT" && !unissued) ||
     !(await readInvoiceLed({ featureConfig }, reader, tenantId))
   )
     throw notASale("This invoice is not a sale's invoice. Use Void invoice.");
@@ -203,6 +207,44 @@ export async function voidSaleAccepts(
   }
 }
 
+/** The carrier rule the office cancel applies. */
+const carrierOf = async (deps: Pick<VoidSaleDeps, "prisma" | "featureConfig">, orderId: string) =>
+  carrierGuard.carrierEditGuard(
+    { featureConfig: deps.featureConfig, prisma: deps.prisma } as any,
+    (await deps.prisma.forTenant().order.findUnique({ where: { id: orderId } })) as any,
+  );
+
+/**
+ * W-2860: does voiding this draft cancel its sale? Only for a sale saved to deliver later, and only where Void sale's own
+ * rules take it (one live invoice, the goods not out with a driver or a carrier); any other draft voids as it always did.
+ */
+export async function voidCancelsSale(
+  deps: Pick<VoidSaleDeps, "prisma" | "featureConfig">,
+  inv: { id: string; orderId?: string | null; status?: unknown },
+): Promise<boolean> {
+  const tenantId = deps.prisma.getTenantId();
+  if (inv.status !== "DRAFT" || !inv.orderId || !tenantId) return false;
+  const db = deps.prisma.forTenant();
+  if (!(await savedToDeliverLater(db, { id: inv.orderId }))) return false;
+  try {
+    const { featureConfig } = deps;
+    await assertVoidSaleAcceptable(
+      featureConfig,
+      tenantId,
+      db,
+      inv.id,
+      inv,
+      new Map(),
+      false,
+      true,
+    );
+    return !(await carrierOf(deps, inv.orderId)).withCarrier;
+  } catch (e) {
+    if (!(e instanceof HttpException)) throw e;
+    return false;
+  }
+}
+
 export interface VoidSaleDeps {
   prisma: PrismaService;
   featureConfig: InvoiceLedConfig;
@@ -220,6 +262,7 @@ export async function voidSale(
   dto: VoidSaleDto,
   user: JwtPayload,
   key?: string,
+  unissued = false,
 ) {
   const tenantId = deps.prisma.getTenantId();
   if (!tenantId) throw new NotFoundException("Invoice not found");
@@ -243,11 +286,12 @@ export async function voidSale(
       inv,
       answers,
       dto.takeBack === true,
+      unissued,
     );
   }
-  const carrier = await carrierGuard.carrierEditGuard(
-    { featureConfig: (deps.orders as any).featureConfig, prisma: deps.prisma } as any,
-    (await deps.prisma.forTenant().order.findUnique({ where: { id: orderId } })) as any,
+  const carrier = await carrierOf(
+    { featureConfig: (deps.orders as any).featureConfig, prisma: deps.prisma },
+    orderId,
   );
   if (carrier.withCarrier) throwIfWithCarrier("WITH_CARRIER");
 
@@ -352,15 +396,37 @@ export async function voidSale(
 
 /** The OrdersModule provider: Nest wires OrdersService here (InvoicesService cannot import it: no module cycle). */
 @Injectable()
-export class InvoiceSaleVoider {
+export class InvoiceSaleVoider implements OnModuleInit, UnissuedSaleVoider {
   constructor(
-    private readonly prisma: PrismaService,
-    private readonly invoices: InvoicesService,
-    private readonly orders: OrdersService,
-    @Optional() private readonly featureConfig?: FeatureConfigService,
-    @Optional() private readonly gateway?: RouteFlowGateway,
-    @Optional() private readonly idempotency?: IdempotencyService,
+    readonly prisma: PrismaService,
+    readonly invoices: InvoicesService,
+    readonly orders: OrdersService,
+    @Optional() readonly featureConfig?: FeatureConfigService,
+    @Optional() readonly gateway?: RouteFlowGateway,
+    @Optional() readonly idempotency?: IdempotencyService,
   ) {}
+
+  onModuleInit(): void {
+    this.invoices.attachSaleVoider(this);
+  }
+
+  /**
+   * W-2860: the plain void of a deliver-later draft cancels its sale. `null`: not such a draft, or one Void sale doesn't
+   * take (it changed meanwhile), so the plain void answers as it always did; a busy database (503) is still an error.
+   */
+  async voidUnissued(
+    inv: { id: string; orderId?: string | null; status?: unknown },
+    reason: string | undefined,
+    user: object,
+  ): Promise<any> {
+    if (!(await voidCancelsSale(this, inv))) return null;
+    try {
+      return await voidSale(this, inv.id, { reason }, user as JwtPayload, undefined, true);
+    } catch (e) {
+      if (e instanceof HttpException && e.getStatus() < 500) return null;
+      throw e;
+    }
+  }
 
   voidSale(id: string, dto: VoidSaleDto, user: JwtPayload, key?: string) {
     const { prisma, featureConfig, orders, invoices, gateway, idempotency } = this;

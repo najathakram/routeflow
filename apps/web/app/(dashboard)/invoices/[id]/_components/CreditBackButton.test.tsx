@@ -2,15 +2,26 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithProviders } from "@/test-utils/render";
+import {
+  useDeleteInvoicePayment,
+  useSetCheckStatus,
+  useUpdateInvoicePayment,
+} from "@/lib/api/invoices";
 import { CreditBackButton } from "./CreditBackButton";
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
+const mockVoid = jest.fn();
 let mockRole = "OPERATOR";
 let mockDenied: string[] = [];
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
-  apiClient: { get: (...a: unknown[]) => mockGet(...a), post: (...a: unknown[]) => mockPost(...a) },
+  apiClient: {
+    get: (...a: unknown[]) => mockGet(...a),
+    post: (...a: unknown[]) => mockPost(...a),
+    patch: (...a: unknown[]) => mockVoid(...a),
+    delete: (...a: unknown[]) => mockVoid(...a),
+  },
 }));
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
@@ -70,6 +81,42 @@ describe("CreditBackButton (W-2603)", () => {
       rows = rows.map((r) => (r.id === body.sourceId ? { ...r, balance: 0 } : r));
       return { data: {} };
     });
+  });
+
+  it.each([
+    ["Void payment", { data: { id: "inv-1", customerId: "c1" } }],
+    ["Void on an unconfirmed payment", { data: { id: "inv-1", customerId: "c1" } }],
+    ["Bounced", { data: { success: true, checkStatus: "BOUNCED" } }],
+  ])("W-2740: %s on the invoice takes the button away without a reload", async (door, reply) => {
+    const ids = { invoiceId: "inv-1", paymentId: "p1" };
+    function Page() {
+      const gone = useDeleteInvoicePayment();
+      const edit = useUpdateInvoicePayment();
+      const check = useSetCheckStatus();
+      const press = {
+        "Void payment": () => gone.mutate(ids),
+        "Void on an unconfirmed payment": () =>
+          edit.mutate({ ...ids, method: "CASH", amount: 30, status: "VOID" }),
+        Bounced: () => check.mutate({ ...ids, status: "BOUNCED" }),
+      }[door];
+      return (
+        <>
+          <CreditBackButton invoice={invoice} />
+          <button onClick={press}>void</button>
+        </>
+      );
+    }
+    // the server lists only credit whose payment still stands
+    mockVoid.mockImplementation(async () => {
+      rows = rows.filter((r) => r.sourcePaymentId !== "p1");
+      return reply;
+    });
+    remember();
+    renderWithProviders(<Page />);
+    await give("$30.00");
+    fireEvent.click(screen.getByRole("button", { name: "void" }));
+    await waitFor(() => expect(mockVoid).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /give back/i })).toBeNull());
   });
 
   it("offers this save's 30.00, pays it once on a double tap, then is gone", async () => {

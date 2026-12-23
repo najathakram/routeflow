@@ -30,7 +30,7 @@ export function LastLineNotice({ invoice, onDone }: { invoice: Invoice; onDone: 
       <p>
         {voidItem
           ? `Everything came back? Void this sale instead.${invoice.items?.some((i) => isNsfLine(i)) ? " This also cancels the returned-check fee." : ""}`
-          : "Everything came back? Give a credit memo instead. Profit will still count the cost of these goods."}
+          : "Everything came back? Give a credit memo instead."}
       </p>
       {voidItem ? (
         <Button
@@ -79,7 +79,10 @@ export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone
       className="space-y-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-navy"
     >
       <p>
-        {only} on this invoice. Void this invoice, then take {them} off on the order.
+        {only} on this invoice.{" "}
+        {invoice.voidCancelsSale
+          ? "To cancel the sale, void this invoice: the goods go back in stock."
+          : `Void this invoice, then take ${them} off on the order.`}
       </p>
       {mayVoid && (
         <WriteButton size="sm" variant="secondary" onClick={() => setOpen(true)}>
@@ -111,6 +114,7 @@ export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone
         }
         invoiceNumber={invoice.invoiceNumber}
         isPending={voidInvoice.isPending}
+        cancelsSale={invoice.voidCancelsSale}
       />
     </div>
   );

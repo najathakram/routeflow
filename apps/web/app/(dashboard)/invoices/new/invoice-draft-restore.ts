@@ -19,6 +19,8 @@ import { catalogPricing } from "./invoice-catalog-price";
  */
 export interface RestoreCheck {
   snapshot: InvoiceDraftSnapshot;
+  /** Each product row that could be read, by id. */
+  products: Map<string, unknown>;
   /** Lines left out because their product no longer exists. */
   droppedLines: number;
   /** The customer no longer exists and was cleared. */
@@ -333,6 +335,7 @@ export async function checkDraftReferences(
     },
     droppedLines: snapshot.lines.length - lines.length - unitsDropped,
     customerCleared,
+    products: productById,
     pricesUpdated,
     unitsDropped,
     pricesUnchecked,

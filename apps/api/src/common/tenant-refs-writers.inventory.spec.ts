@@ -190,7 +190,7 @@ const TABLE: Record<string, Row> = {
     "order.routeRunStopId",
     "copies the routeRunStopId of the order it just loaded tenant-scoped; a change request never takes a stop id from the body",
   ),
-  [f("orders/orders.service.ts", "OrdersService.approveChangeRequestAtStop")]: D(
+  [f("orders/at-stop-mutation.ts", "recordAtStopMutation")]: D(
     "order.routeRunStopId",
     "the at-door provenance row carries the loaded order's stop (or the change request's own, itself copied from that order)",
   ),
