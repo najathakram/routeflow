@@ -889,11 +889,11 @@ export class BillingService {
     // out, by the invoiced-by-hand link's own date rule. The days up to that 1st are named in the completion's notice.
     const held = await this.prisma.tenantSubscription.findUnique({
       where: { tenantId },
-      select: { externalPayment: true, stripeSubId: true, periodEnd: true },
+      select: { externalPayment: true, stripeSubId: true },
     });
     const paidUntil =
       held?.externalPayment && !held.stripeSubId
-        ? await paidThroughOf(this.prisma, tenantId, held.periodEnd)
+        ? await paidThroughOf(this.prisma, tenantId)
         : null;
     const paidThrough = paidUntil && paidUntil > now ? paidUntil : null;
     const startsAt = paidThrough && trialEndFor({ start: snapToBoundary(paidThrough), now });
@@ -2407,7 +2407,6 @@ export class BillingService {
         // X1: the stale/duplicate-checkout guard judges from these (and re-reads them under the lock).
         stripeSubId: true,
         externalPayment: true,
-        periodEnd: true,
         // SA-1547 R3: a conversion already stamped is never stamped (or emitted) twice; the tenant's status rides the
         // SAME read (no extra query) for the conversion judgement below.
         trialConvertedAt: true,
@@ -2540,18 +2539,15 @@ export class BillingService {
         ? await this.latestManualActivationAt(this.prisma, tenantId)
         : null;
     // W-2917: read only for a page opened over a recorded payment
-    const paidThroughNow = async (
-      db: Prisma.TransactionClient | PrismaService,
-      row: { periodEnd?: Date | null } | null,
-    ) =>
-      session.metadata?.[PAID_THROUGH_META] ? paidThroughOf(db, tenantId, row?.periodEnd) : null;
+    const paidThroughNow = async (db: Prisma.TransactionClient | PrismaService) =>
+      session.metadata?.[PAID_THROUGH_META] ? paidThroughOf(db, tenantId) : null;
     const earlyVerdict = this.judgeDuplicate(
       session,
       subscriptionId,
       existingOverride,
       storedLive,
       earlyManualAt,
-      await paidThroughNow(this.prisma, existingOverride),
+      await paidThroughNow(this.prisma),
     );
     if (earlyVerdict) {
       await this.handleDuplicate(session, tenantId, stripeSub, earlyVerdict);
@@ -2576,7 +2572,7 @@ export class BillingService {
     const recheckUnderLock = async (tx: Prisma.TransactionClient): Promise<boolean> => {
       const current = await tx.tenantSubscription.findUnique({
         where: { tenantId },
-        select: { stripeSubId: true, externalPayment: true, periodEnd: true },
+        select: { stripeSubId: true, externalPayment: true },
       });
       const now = current?.stripeSubId ?? null;
       // A racing delivery of THIS SAME session may have stored its own subscription since the read above:
@@ -2598,7 +2594,7 @@ export class BillingService {
         current,
         storedLive,
         manualAt,
-        await paidThroughNow(tx, current),
+        await paidThroughNow(tx),
       );
       if (verdict) throw new DuplicateCheckoutSignal(verdict);
       return current?.externalPayment === true;

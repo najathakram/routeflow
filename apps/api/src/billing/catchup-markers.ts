@@ -1,11 +1,5 @@
-import type { Prisma } from "@prisma/client";
 import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../platform-admin/audit-actions.constant";
-import {
-  CATCHUP_GO_LIVE,
-  activationClusters,
-  isAnchorFirst,
-  type ActivationRecord,
-} from "./catchup-plan";
+import { CATCHUP_GO_LIVE, isAnchorFirst, type ActivationRecord } from "./catchup-plan";
 
 /**
  * SA-733r11 + r12 (row 385): the AuditLog markers the catch-up reads. ONE query loads all of them
@@ -181,15 +175,18 @@ export function readCatchupMarkers(rows: readonly MarkerAuditRow[]): CatchupMark
 }
 
 /**
- * W-2917: how far a business paid by hand is paid: the later of its period end and the latest end among its recorded
- * payments that aren't voided (a shorter payment recorded later moves the period end back, never what was paid).
+ * W-2917: how far a business paid by hand is paid, or owes by invoice: the latest end among its recorded payments that
+ * aren't voided and its RouteFlow invoices that aren't voided. Never the subscription row's period end: the nightly roll
+ * moves that on with nobody paying, and a shorter payment recorded later moves it back.
  */
 export async function paidThroughOf(
-  db: Pick<Prisma.TransactionClient, "auditLog">,
+  db: {
+    auditLog: { findMany: (args: any) => Promise<any[]> };
+    rfInvoice: { findFirst: (args: any) => Promise<{ periodEnd: Date | null } | null> };
+  },
   tenantId: string,
-  periodEnd: Date | null | undefined,
 ): Promise<Date | null> {
-  const rows = await db.auditLog.findMany({
+  const rows: MarkerAuditRow[] = await db.auditLog.findMany({
     where: {
       tenantId,
       entityType: ADMIN_AUDIT_ENTITY,
@@ -197,11 +194,16 @@ export async function paidThroughOf(
     },
     select: CATCHUP_MARKER_SELECT,
   });
-  // a payment from before periods were recorded says nothing here; the period end still counts for it
-  const read = activationClusters(
-    readCatchupMarkers(rows as MarkerAuditRow[]).activations.filter((a) => a.periodEnd || a.voided),
-  );
-  const ends = read.ok ? read.clusters.filter((c) => !c.voided).map((c) => c.end) : [];
-  if (periodEnd) ends.push(periodEnd);
-  return ends.length ? new Date(Math.max(...ends.map((e) => e.getTime()))) : null;
+  const invoice = await db.rfInvoice.findFirst({
+    where: { tenantId, status: { in: ["OPEN", "PAID"] }, periodEnd: { not: null } },
+    orderBy: { periodEnd: "desc" },
+    select: { periodEnd: true },
+  });
+  const { activations } = readCatchupMarkers(rows);
+  // a payment's marker and its trail row carry the same end: a void of the marker takes both out
+  const voided = new Set(activations.filter((a) => a.voided).map((a) => a.periodEnd?.getTime()));
+  const ends = [...activations.filter((a) => !voided.has(a.periodEnd?.getTime())), invoice]
+    .map((x) => x?.periodEnd?.getTime())
+    .filter((t): t is number => t != null);
+  return ends.length ? new Date(Math.max(...ends)) : null;
 }

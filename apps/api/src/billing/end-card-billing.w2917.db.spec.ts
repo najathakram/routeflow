@@ -18,6 +18,7 @@ import { PlatformAdminService } from "../platform-admin/platform-admin.service";
 import { buildCheckoutHarness } from "../testing/checkout-completed-harness";
 import { dropPublishedCatalog, ensurePublishedCatalog } from "../testing/ensure-published-catalog";
 import { AddonService } from "./addon.service";
+import { BillingCronService } from "./billing-cron.service";
 import { BillingEventService } from "./billing-event.service";
 import { CatchupCheckoutService } from "./catchup-checkout.service";
 import {
@@ -913,21 +914,110 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
         },
       );
 
+      const voidPayment = (tenantId: string, voidsMarkerId: string) =>
+        prisma.auditLog.create({
+          data: {
+            tenantId,
+            action: "TENANT_MANUAL_ACTIVATION_COVERAGE_VOID",
+            entityType: ADMIN_AUDIT_ENTITY,
+            entityId: tenantId,
+            meta: { voidsMarkerId, reason: "bounced" },
+          },
+        });
+
+      const roll = () =>
+        (BillingCronService.prototype as any).rollCycles.call({
+          prisma: onlyMine(),
+          logger: { log: () => undefined },
+        });
+      /** The real roll and the real rows, for this run's businesses only (the scratch database is shared). */
+      const onlyMine = () => {
+        const subs = prisma.tenantSubscription;
+        return {
+          forSystem: (_: string, fn: () => unknown) => fn(),
+          tenantSubscription: {
+            findMany: (q: any) =>
+              subs.findMany({ ...q, where: { ...q.where, tenantId: { in: tenantIds } } }),
+            update: (q: any) => subs.update(q),
+          },
+        };
+      };
+      const february3 = async () => {
+        jest.setSystemTime(new Date("2027-01-23T09:00:00.000Z"));
+        await roll();
+        jest.setSystemTime(new Date("2027-02-02T00:30:00.000Z"));
+        await roll();
+        jest.setSystemTime(new Date("2027-02-03T08:00:00.000Z"));
+      };
+      const expectChargesNow = (params: any, anchor: string) => {
+        expect(params.subscription_data).not.toHaveProperty("trial_end");
+        expect(day(params.subscription_data.billing_cycle_anchor)).toBe(anchor);
+        expect(params.subscription_data.proration_behavior).toBe("create_prorations");
+      };
+
+      it("a 30-day check ran out and the nightly roll moved the period on twice: charges now", async () => {
+        await onDate("2026-12-23T08:00:00.000Z", async () => {
+          const b = await business({ status: "ACTIVE", card: true });
+          await paid(b.id, 30, "CHK-ONLY");
+          await february3();
+          expect((await row(b.id)).periodEnd!.toISOString()).toBe("2027-03-01T12:00:00.000Z");
+          expectChargesNow(await pressCreateLink(b.id), "2027-03-01T12:00:00.000Z");
+          // the invoiced-by-hand link, for the same business without the add-on, charges from January 22 now
+          await prisma.tenantAddon.deleteMany({ where: { tenantId: b.id } });
+          expect(((await catchup(b.id)).plan as any).stub.totalCents).toBe(33066);
+        });
+      });
+
+      it.each(["OPEN", "PAID"])(
+        "the check ran out, a RouteFlow invoice (%s) covers the next stretch: starts after it, and charges now once it is voided",
+        async (status) => {
+          await onDate("2026-12-23T08:00:00.000Z", async () => {
+            const b = await business({ status: "ACTIVE", card: true });
+            await paid(b.id, 30, "CHK-ONLY");
+            const { id } = await prisma.rfInvoice.create({
+              data: {
+                tenantId: b.id,
+                number: `RF-QA-${run}-${status}`,
+                amount: 249,
+                status,
+                periodStart: new Date("2027-02-01T12:00:00.000Z"),
+                periodEnd: new Date("2027-03-01T12:00:00.000Z"),
+              },
+            });
+            await february3();
+            expectNothingBefore(await pressCreateLink(b.id), "2027-03-01T12:00:00.000Z");
+            await prisma.rfInvoice.update({ where: { id }, data: { status: "VOID" } });
+            expectChargesNow(await pressCreateLink(b.id), "2027-03-01T12:00:00.000Z");
+          });
+        },
+      );
+
+      it("a wrong payment voided and the right one recorded minutes later: the right one counts", async () => {
+        await onDate("2026-12-23T08:00:00.000Z", async () => {
+          const b = await business({ status: "ACTIVE", card: true });
+          await voidPayment(b.id, await paid(b.id, 30, "CHK-WRONG"));
+          jest.setSystemTime(new Date("2026-12-23T08:05:00.000Z"));
+          await paid(b.id, 90, "CHK-RIGHT");
+          expectNothingBefore(await pressCreateLink(b.id), "2027-04-01T12:00:00.000Z");
+        });
+      });
+
+      it("on the last paid day: the next possible 1st, not today", async () => {
+        await onDate("2026-12-23T08:00:00.000Z", async () => {
+          const b = await business({ status: "ACTIVE", card: true });
+          await paid(b.id, 30, "CHK-ONLY");
+          jest.setSystemTime(new Date("2027-01-22T07:59:00.000Z"));
+          expectNothingBefore(await pressCreateLink(b.id), "2027-02-01T12:00:00.000Z");
+        });
+      });
+
       it("the longer check is voided: only the shorter one counts", async () => {
         await onDate("2026-12-23T08:00:00.000Z", async () => {
           const b = await business({ status: "ACTIVE", card: true });
           const voidsMarkerId = await paid(b.id, 90, "CHK-LONG");
           nextDay();
           await paid(b.id, 30, "CHK-SHORT");
-          await prisma.auditLog.create({
-            data: {
-              tenantId: b.id,
-              action: "TENANT_MANUAL_ACTIVATION_COVERAGE_VOID",
-              entityType: ADMIN_AUDIT_ENTITY,
-              entityId: b.id,
-              meta: { voidsMarkerId, reason: "bounced" },
-            },
-          });
+          await voidPayment(b.id, voidsMarkerId);
           expectNothingBefore(await pressCreateLink(b.id), "2027-02-01T12:00:00.000Z");
         });
       });
