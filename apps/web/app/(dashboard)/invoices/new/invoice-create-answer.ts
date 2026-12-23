@@ -8,7 +8,15 @@ const UNCONFIRMED_COPY =
   "We couldn't confirm that your invoice was saved. Press Save again. It won't be made twice.";
 const REPLAYED_COPY = "Your earlier invoice had already been saved. No second invoice was made.";
 
-export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof useToast>) {
+// The toast viewport's own bottom offset reads it (B1182): the message stays up, so it must not cover the Save it asks for.
+const TOAST_INSET = "--toast-bottom-inset";
+
+export function useInvoiceCreateAnswer(
+  { toast, dismiss }: ReturnType<typeof useToast>,
+  barHeight: number,
+) {
+  const bar = React.useRef(barHeight);
+  bar.current = barHeight;
   const api = React.useRef({ toast, dismiss });
   api.current = { toast, dismiss };
   const [answer] = React.useState(() => {
@@ -28,10 +36,13 @@ export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof use
     const unconfirmed = (err: unknown) => {
       if (!serverDidNotJudge(err)) return false;
       close();
+      const root = document.documentElement.style;
+      root.setProperty(TOAST_INSET, `${bar.current + 12}px`);
       shown = api.current.toast({
         title: UNCONFIRMED_COPY,
         variant: "warning",
         duration: Infinity,
+        onDismiss: () => root.removeProperty(TOAST_INSET),
       });
       return true;
     };

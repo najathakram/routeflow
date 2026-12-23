@@ -201,7 +201,6 @@ export default function NewInvoicePage() {
   const { setTitle } = usePageTitle();
   const toaster = useToast();
   const { toast } = toaster;
-  const answer = useInvoiceCreateAnswer(toaster);
   const updateInvoice = useUpdateInvoice();
   const createSale = useCreateSale();
   const revertToDraft = useRevertInvoiceToDraft({ localErrorToast: true }); // F13: the success toast's Undo
@@ -221,6 +220,7 @@ export default function NewInvoicePage() {
   const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
   const shell = useShellInsets(); // the bar spans the page: not under the sidebar rail, not under the scrollbar
   const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
+  const answer = useInvoiceCreateAnswer(toaster, actionBarH);
   const barOn = basis !== null && basis !== "existing" && actionBarH > 0;
   useMainScrollPadding(barOn ? actionBarH + 16 : 0); // F02
   const { saleStart, startLoading } = useInvoiceStartBasis(setBasis); // IF-1b: `sale` opens on the sale form

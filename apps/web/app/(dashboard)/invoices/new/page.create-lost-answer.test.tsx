@@ -197,6 +197,17 @@ describe("W-2762: the create key survives a lost answer", () => {
     },
   );
 
+  it("the message sits above the action bar while it is up, and leaves no offset behind", async () => {
+    const inset = () => document.documentElement.style.getPropertyValue("--toast-bottom-inset");
+    mockPost.mockRejectedValue(fail());
+    const { user } = await open();
+    await press(user, SAVE);
+    await waitFor(() => expect(said(UNCONFIRMED)).toHaveLength(1));
+    expect(inset()).toBe("12px"); // jsdom lays nothing out: a 0 px bar + the 12 px gap
+    said(UNCONFIRMED)[0].onDismiss();
+    expect(inset()).toBe("");
+  });
+
   it("leaving the page closes the message", async () => {
     mockPost.mockRejectedValue(fail(500));
     const { user, view } = await open();
