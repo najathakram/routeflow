@@ -111,7 +111,7 @@ import {
 import { useInvoiceTaxSplit } from "@/lib/use-invoice-tax-split";
 import { useDuplicateInvoiceAction } from "@/lib/use-duplicate-invoice-action";
 import { EditPaymentModal } from "./_components/EditPaymentModal";
-import { UnvoidConfirmModal, VoidConfirmModal } from "./_components/VoidReasonModals";
+import { UnvoidConfirmModal, VoidConfirmModal, voidedToast } from "./_components/VoidReasonModals";
 import { PaymentRowActions, isPaymentEditable } from "./_components/PaymentRowActions";
 import { BANK_DATE_HELP, BANK_DATE_LABEL, type PaymentFormState } from "./_components/payment-form";
 import { RestrictionOverrideNote } from "@/components/RestrictionOverrideNote";
@@ -1226,20 +1226,7 @@ export default function InvoiceDetailPage() {
       {
         onSuccess: (saved: Invoice & VoidInvoiceResult) => {
           setIsVoidOpen(false);
-          if (promised && saved?.saleNotCancelled) {
-            toast({
-              title: "Invoice voided",
-              description:
-                "The sale was not cancelled and its goods are still out. To cancel it, open its order.",
-              variant: "warning",
-            });
-            return;
-          }
-          toast({
-            title: "Invoice voided",
-            description: `Invoice ${invoice.invoiceNumber} has been voided.`,
-            variant: "info",
-          });
+          toast(voidedToast(invoice.invoiceNumber, promised && saved?.saleNotCancelled));
         },
         onError: (err: any) => {
           // The server explains exactly what's in the way (e.g. "$80.00 in

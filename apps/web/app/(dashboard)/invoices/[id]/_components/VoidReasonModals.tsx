@@ -18,6 +18,21 @@ type ConfirmProps = {
   isPending: boolean;
 };
 
+/** The message after a void. W-2860: `saleStays` when the box said the sale would be cancelled and the server could not. */
+export const voidedToast = (invoiceNumber: string, saleStays: boolean | undefined) =>
+  saleStays
+    ? {
+        title: "Invoice voided",
+        description:
+          "The sale was not cancelled and its goods are still out. To cancel it, open its order.",
+        variant: "warning" as const,
+      }
+    : {
+        title: "Invoice voided",
+        description: `Invoice ${invoiceNumber} has been voided.`,
+        variant: "info" as const,
+      };
+
 export function VoidConfirmModal({
   isOpen,
   onClose,
