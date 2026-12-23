@@ -18,6 +18,7 @@ import { withAdvisoryLock, LockTimeoutError, LockUnavailableError } from "../com
 import { BillingCycle, Prisma, TenantPlan } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import {
+  appliedFrom,
   cancelOpenLink,
   listFinishedCheckouts,
   openCheckoutSession,
@@ -146,6 +147,7 @@ import {
   STRIPE_CHECKOUT_APPLIED_ACTION,
   STRIPE_CHECKOUT_ASYNC_FAILED_ACTION,
   STRIPE_CHECKOUT_ENTITY,
+  STRIPE_CHECKOUT_FINISHED_ACTION,
   STRIPE_CHECKOUT_HOOK_FAILED_ACTION,
   STRIPE_CHECKOUT_LINK_ENTITY,
   STRIPE_CHECKOUT_LINKED_ACTION,
@@ -1339,7 +1341,7 @@ export class BillingService {
         // only written for a settled session, so the unpaid completion before it left none). A settled pick it
         // refuses ends its session's link: while pending, or by a session marker when it arrives BEFORE the unpaid
         // completion (SA-1340; the handler cannot tell this event from a card's completion).
-        await this.onCheckoutCompleted(event.data.object);
+        await this.completeCheckout(event.data.object);
         break;
 
       case "checkout.session.async_payment_failed":
@@ -1528,22 +1530,79 @@ export class BillingService {
     await this.mutations.adoptCheckoutAddons(tenantId, stripeSub, adoptCtx);
   }
 
-  /** The APPLIED marker row of a checkout session: written by EVERY apply path, inside its apply transaction. */
+  /**
+   * The APPLIED marker row of a checkout session: written by EVERY apply path, inside its apply transaction. `from` is the
+   * business's state at that moment (the transaction holds its row lock): what a later run may still activate from. The
+   * FINISHED row that ends the retries is the same row under its own action.
+   */
   private async writeAppliedMarker(
     tx: Prisma.TransactionClient,
     tenantId: string,
     sessionId: string,
     meta: Prisma.InputJsonObject,
+    action = STRIPE_CHECKOUT_APPLIED_ACTION,
   ): Promise<void> {
+    const from = await tx.tenant.findUnique({
+      where: { id: tenantId },
+      select: { status: true, readOnlyReason: true },
+    });
     await tx.auditLog.create({
       data: {
         tenantId,
-        action: STRIPE_CHECKOUT_APPLIED_ACTION,
+        action,
         entityType: STRIPE_CHECKOUT_ENTITY,
         entityId: sessionId,
-        meta,
+        meta: { ...meta, from },
       },
     });
+  }
+
+  /** W-2917: an APPLIED session with steps still to do: the business's state when it was applied. Null: nothing to do. */
+  private async unfinishedFrom(tenantId: string, entityId: string) {
+    const row = (action: string) =>
+      this.prisma.auditLog.findFirst({
+        where: { tenantId, entityType: STRIPE_CHECKOUT_ENTITY, entityId, action },
+        select: { action: true, meta: true },
+      });
+    const from = appliedFrom(await row(STRIPE_CHECKOUT_APPLIED_ACTION));
+    return from && !(await row(STRIPE_CHECKOUT_FINISHED_ACTION)) ? from : null;
+  }
+
+  /**
+   * W-2917: a session applied by a run that broke off before the activation. Same step, same guard, and only from the
+   * state it was paid in (or that trial run out): a business cancelled or locked since stays so, and staff are told.
+   */
+  private async activateUnfinished(tenantId: string, session: any, subscriptionId: string) {
+    const from = session.id ? await this.unfinishedFrom(tenantId, session.id) : null;
+    if (!from) return;
+    const sub = await this.prisma.tenantSubscription.findUnique({ where: { tenantId } });
+    if (sub?.stripeSubId !== subscriptionId) return;
+    await this.noticeNonProductionCheckout(tenantId, session, subscriptionId, undefined);
+    const lapsed = { status: "READ_ONLY" as const, readOnlyReason: "trial_expired" };
+    const paidIn = { OR: from.status === "TRIAL" ? [from, lapsed] : [from] };
+    await this.activatePaid(tenantId, session, subscriptionId, sub, paidIn);
+  }
+
+  /** The activation of a paid checkout (see its call in `onCheckoutCompleted`); true when THIS call activated it. */
+  private async activatePaid(
+    tenantId: string,
+    session: any,
+    subscriptionId: string,
+    sub: Parameters<typeof scheduleLeftArmed>[0],
+    paidIn?: Prisma.TenantWhereInput,
+  ): Promise<boolean> {
+    const reinstated = await this.transitionAndEmit(
+      tenantId,
+      { status: { not: "ACTIVE" }, ...paymentReinstatableWhere(), ...(paidIn && { AND: paidIn }) },
+      "ACTIVE",
+      1,
+      BILLING_EVENTS.SUBSCRIPTION_RESUMED,
+      { source: "stripe", reason: "checkout_completed", ...scheduleLeftArmed(sub) },
+    );
+    this.tenantStatusGuard.invalidate(tenantId);
+    if (!reinstated)
+      await this.alertCheckoutPaidOnLockedTenant(tenantId, session, subscriptionId, !!paidIn);
+    return reinstated;
   }
 
   /**
@@ -1842,6 +1901,10 @@ export class BillingService {
     await this.onCheckoutCompleted(session);
     // Catch-up claim: advances only a session this handler actually applied; idempotent on a redelivery.
     await this.catchup?.onSessionCompleted(session);
+    // W-2917: every step is done (or this session has none left): the marker that ends the retries.
+    const [tenantId, id] = [session.metadata?.tenantId, session.id];
+    if (!tenantId || !id || !(await this.unfinishedFrom(tenantId, id))) return;
+    await this.writeAppliedMarker(this.prisma, tenantId, id, {}, STRIPE_CHECKOUT_FINISHED_ACTION);
   }
 
   /**
@@ -1866,7 +1929,7 @@ export class BillingService {
             }
           } catch (err) {
             this.logger.error(
-              `billing.reconcileFinishedCheckouts: ${s.id} for tenant ${tenantId} not applied, tried again next run: ${(err as Error)?.message}`,
+              `billing.reconcileFinishedCheckouts: ${s.id} for tenant ${tenantId} not finished, tried again next run: ${(err as Error)?.message}`,
             );
           }
         }
@@ -1886,7 +1949,10 @@ export class BillingService {
       for (const s of (await unhandledCheckouts(deps, own)).reverse()) {
         await this.completeCheckout(s);
       }
-      return { status: (await this.hasAppliedMarker(tenantId, own[0].id)) ? "done" : "processing" };
+      const done =
+        (await this.hasAppliedMarker(tenantId, own[0].id)) &&
+        !(await this.unfinishedFrom(tenantId, own[0].id));
+      return { status: done ? "done" : "processing" };
     } catch (err) {
       this.logger.error(`finishCheckout tenant ${tenantId}: ${(err as Error)?.message}`);
       return { status: "processing" };
@@ -1897,7 +1963,7 @@ export class BillingService {
     const session = await this.stripe.getCheckoutSession(sessionId);
     const tenantId: string | null = session?.metadata?.tenantId ?? null;
     try {
-      await this.onCheckoutCompleted(session);
+      await this.completeCheckout(session);
     } catch (err) {
       if (!(err instanceof SupersededPaymentProcessingError)) throw err;
       const ageMs = Date.now() - parkedAt.getTime();
@@ -2454,6 +2520,8 @@ export class BillingService {
     }
     if (session.id && (await this.hasAppliedMarker(tenantId, session.id))) {
       this.logger.log(`checkout.session.completed ${session.id} already applied — ignoring`);
+      // Activation first: the crossing prices the add-ons at their stored snapshot (see the end of this handler).
+      await this.activateUnfinished(tenantId, session, subscriptionId);
       // SA-690: the add-on adoption is idempotent (a row that already holds its item books nothing) and runs
       // on a redelivery too — an earlier attempt may have applied the plan and then failed on Stripe before
       // adopting, and a retry that skipped it would leave the customer billed for an item no row owns. But ONLY
@@ -3003,6 +3071,7 @@ export class BillingService {
 
     if (upserted === ALREADY_APPLIED) {
       this.logger.log(`checkout.session.completed ${session.id} already applied — ignoring`);
+      await this.activateUnfinished(tenantId, session, subscriptionId);
       // a racing delivery applied it: what the tenant stores is read FRESH (it may have moved on since)
       const nowStored = await this.prisma.tenantSubscription.findUnique({
         where: { tenantId },
@@ -3053,16 +3122,7 @@ export class BillingService {
     // SA-832 row 453: ONLY a billing-caused lock lifts (paymentReinstatableWhere is the CAS form of the one predicate), so
     // a session an admin's lock outlived (opened before an admin cancel / read-only / suspend) can never reinstate the
     // tenant: the CAS misses and the payment is alerted below instead.
-    const reinstated = await this.transitionAndEmit(
-      tenantId,
-      { status: { not: "ACTIVE" }, ...paymentReinstatableWhere() },
-      "ACTIVE",
-      1,
-      BILLING_EVENTS.SUBSCRIPTION_RESUMED,
-      { source: "stripe", reason: "checkout_completed", ...scheduleLeftArmed(upserted) },
-    );
-    this.tenantStatusGuard.invalidate(tenantId);
-    if (!reinstated) await this.alertCheckoutPaidOnLockedTenant(tenantId, session, subscriptionId);
+    const reinstated = await this.activatePaid(tenantId, session, subscriptionId, upserted);
 
     // B216: this reinstatement does NOT touch the tenant's scheduled downgrade — see
     // scheduleLeftArmed(). The ledger event above carries it, but emitPayingDelta short-circuits
@@ -3324,6 +3384,8 @@ export class BillingService {
     tenantId: string,
     session: any,
     subscriptionId: string,
+    /** W-2917: also tell of a lock a payment may lift, when it came AFTER this payment was applied. */
+    lockedSince = false,
   ): Promise<void> {
     let now: { status: string; readOnlyReason: string | null } | null;
     try {
@@ -3339,7 +3401,8 @@ export class BillingService {
       );
       throw e;
     }
-    if (!now || paymentReinstatable(now.status, now.readOnlyReason)) return;
+    if (!now || now.status === "ACTIVE") return;
+    if (!lockedSince && paymentReinstatable(now.status, now.readOnlyReason)) return;
     const reason = now.readOnlyReason ?? null;
     const amount = typeof session?.amount_total === "number" ? session.amount_total : null;
     this.logger.warn(

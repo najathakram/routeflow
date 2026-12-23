@@ -52,6 +52,12 @@ export function heldAuditMeta(
 export const STRIPE_CHECKOUT_ENTITY = "stripe_checkout_session";
 export const STRIPE_CHECKOUT_APPLIED_ACTION = "STRIPE_CHECKOUT_APPLIED";
 /**
+ * W-2917: everything after an APPLIED row is done too (activation, add-ons, price, coupon, catch-up claim). An APPLIED row
+ * whose meta holds `from` (the business's state when it was applied) and that has no FINISHED row broke off halfway: the
+ * job, the return and a late message carry on with it. A row without `from` is from before this and counts as finished.
+ */
+export const STRIPE_CHECKOUT_FINISHED_ACTION = "STRIPE_CHECKOUT_FINISHED";
+/**
  * SA-774 (card first, then active): a checkout LINKS a Stripe subscription to the tenant without activating it.
  * The LINKED marker (entityType `STRIPE_CHECKOUT_LINK`, entityId = the Stripe subscription id, meta carries the
  * session id and the pick) stays "link-pending" until the ACTIVATED marker (`STRIPE_CHECKOUT_APPLIED_ACTION`,

@@ -6,7 +6,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import type Stripe from "stripe";
-import type { TenantSubscription } from "@prisma/client";
+import type { Tenant, TenantSubscription } from "@prisma/client";
 import type { CheckoutStart } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
@@ -23,6 +23,7 @@ import {
   STRIPE_CHECKOUT_ASYNC_FAILED_ACTION,
   STRIPE_CHECKOUT_DUPLICATE_ACTION,
   STRIPE_CHECKOUT_ENTITY,
+  STRIPE_CHECKOUT_FINISHED_ACTION,
   STRIPE_CHECKOUT_LINK_ENTITY,
   STRIPE_CHECKOUT_LINKED_ACTION,
   STRIPE_CHECKOUT_PAYMENT_PROCESSING_ACTION,
@@ -59,6 +60,7 @@ const FINISHED_MAX_PAGES = 10;
 /** The markers that mean the webhook's handler (or the hourly parked-checkout job) already owns the session. */
 const DECIDED_ACTIONS = [
   STRIPE_CHECKOUT_APPLIED_ACTION,
+  STRIPE_CHECKOUT_FINISHED_ACTION,
   STRIPE_CHECKOUT_REFUSED_ACTION,
   STRIPE_CHECKOUT_PAYMENT_PROCESSING_ACTION,
   STRIPE_CHECKOUT_ASYNC_FAILED_ACTION,
@@ -224,10 +226,17 @@ export async function listFinishedCheckouts(d: SlotDeps): Promise<Sess[]> {
   return all.filter(isFinished).reverse();
 }
 
+/** The business's state when this APPLIED row was written; null on a row from before W-2917, which counts as finished. */
+export const appliedFrom = (row: { action: string; meta: unknown } | null) =>
+  row?.action === STRIPE_CHECKOUT_APPLIED_ACTION
+    ? ((row.meta as { from?: Pick<Tenant, "status" | "readOnlyReason"> } | null)?.from ?? null)
+    : null;
+
 /**
  * W-2917: the sessions the webhook's handler has not finished with, read in ONE marker query. Skipped: a business this
- * database does not know, an applied, refused, failed or parked session (the hourly job owns parks), an unpaid one already
- * linked, and a duplicate, unless its subscription is known to be still alive (its cancel failed and must run again).
+ * database does not know, a finished, refused, failed or parked session (the hourly job owns parks), an applied one from
+ * before the FINISHED marker (its row holds no `from`), an unpaid one already linked, and a duplicate, unless its
+ * subscription is known to be still alive (its cancel failed and must run again).
  */
 export async function unhandledCheckouts(d: SlotDeps, sessions: Sess[]): Promise<Sess[]> {
   if (!sessions.length) return [];
@@ -247,14 +256,17 @@ export async function unhandledCheckouts(d: SlotDeps, sessions: Sess[]): Promise
           },
         ],
       },
-      select: { entityId: true, action: true },
+      select: { entityId: true, action: true, meta: true },
     }),
     d.prisma.tenant.findMany({
       where: { id: { in: sessions.map((s) => s.metadata!.tenantId) } },
       select: { id: true },
     }),
   ]);
-  const marks = new Set(rows.map((r) => `${r.action}:${r.entityId}`));
+  // an APPLIED row that names its `from` decides nothing by itself: its FINISHED row does
+  const marks = new Set(
+    rows.filter((r) => !appliedFrom(r)).map((r) => `${r.action}:${r.entityId}`),
+  );
   const known = new Set(tenants.map((t) => t.id));
   return sessions.filter((s) => {
     if (!known.has(s.metadata!.tenantId)) return false;

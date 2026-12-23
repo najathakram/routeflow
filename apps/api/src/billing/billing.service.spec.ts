@@ -2299,7 +2299,7 @@ describe("onCheckoutCompleted — B445 planKey + basePriceSnapshot write", () =>
         });
       });
 
-      it("flag OFF: none of the flag-ON guards read anything — no snapshot lookup, no tenant read; the only audit reads are the sticky duplicate decision and the session's APPLIED marker (both read for every flag state, S2)", async () => {
+      it("flag OFF: none of the flag-ON guards read anything — no snapshot lookup, no tenant read but the APPLIED row's own; the only audit reads are the sticky duplicate decision and the session's APPLIED marker (both read for every flag state, S2)", async () => {
         const { svc, prisma, tx, planTransition } = make({ transitionCount: 1 });
         // an unresolvable price is now alerted (go-live M3): this test is about something else
         jest
@@ -2317,7 +2317,10 @@ describe("onCheckoutCompleted — B445 planKey + basePriceSnapshot write", () =>
           ),
         ).toBe(true);
         expect(prisma.tenantFeatureConfigSnapshot.findFirst).not.toHaveBeenCalled();
-        expect(prisma.tenant.findUnique).not.toHaveBeenCalled();
+        // W-2917: the one tenant read is the APPLIED row's own `from`, not a guard's
+        expect(prisma.tenant.findUnique.mock.calls).toEqual([
+          [{ where: { id: "t1" }, select: { status: true, readOnlyReason: true } }],
+        ]);
         // no CAS, no tx write (the reinstatement's dunning clear is the one subscription updateMany, SA-733r2 N5)
         expect(
           tx.tenantSubscription.updateMany.mock.calls.filter(

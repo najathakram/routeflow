@@ -22,6 +22,7 @@ import {
   STRIPE_CHECKOUT_APPLIED_ACTION,
   STRIPE_CHECKOUT_DUPLICATE_ACTION,
   STRIPE_CHECKOUT_ENTITY,
+  STRIPE_CHECKOUT_FINISHED_ACTION,
   STRIPE_CHECKOUT_LINKED_ACTION,
   STRIPE_CHECKOUT_PAYMENT_PROCESSING_ACTION,
 } from "./config-snapshot-audit.constants";
@@ -31,6 +32,7 @@ import { BILLING_EVENTS } from "./plan-catalog.constants";
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
 
 const HOUR_S = 3600;
+const PACK = "CUSTOMER_PACK_100";
 const now = () => Math.floor(Date.now() / 1000);
 
 describeDb(
@@ -99,6 +101,13 @@ describeDb(
           client: { checkout: { sessions: { list, create } } },
           getSubscription,
           cancelSubscription,
+          // the coupon sync's two reads after an add-on is attached: no discount, no upcoming invoice
+          retrieveSubscriptionWithDiscounts: jest.fn(async (id: string) => ({
+            id,
+            status: "active",
+            discounts: [],
+          })),
+          previewNextInvoice: jest.fn(async () => null),
           getInvoice: jest.fn(async (id: string) => ({ id, status: "paid", amount_due: 24900 })),
           getInvoiceFacts: jest.fn(async () => ({
             status: "open",
@@ -192,6 +201,9 @@ describeDb(
         create,
         getSubscription,
         cancelSubscription,
+        /** The step right after the APPLIED marker, made to break off by the case under test. */
+        activation: () => jest.spyOn(billing, "transitionAndEmit"),
+        packItems: jest.spyOn(billing.mutations, "adoptCheckoutAddons"),
         job: (): Promise<void> => billing.reconcileFinishedCheckouts(),
         finish: (b: { id: string }): Promise<{ status: string }> => billing.finishCheckout(b.id),
         message: h.complete,
@@ -213,6 +225,41 @@ describeDb(
           where: { tenantId: b.id, type: BILLING_EVENTS.SUBSCRIPTION_RESUMED },
         })
       ).map((e) => Number(e.amountDelta));
+
+    /** The monthly count: every amount the ledger holds for the business. */
+    const monthly = async (b: { id: string }) =>
+      (await prisma.billingEvent.findMany({ where: { tenantId: b.id } })).reduce(
+        (sum, e) => sum + Number(e.amountDelta ?? 0),
+        0,
+      );
+    /** A trial on the $99 plan with a $50 pack x2, paid for in one checkout. */
+    async function withPack(w: ReturnType<typeof world>, label: string) {
+      const b = await w.business(label, {}, { planKey: "STARTER", basePriceSnapshot: 99 });
+      await prisma.tenantAddon.create({
+        data: { tenantId: b.id, addonKey: PACK, sku: PACK, quantity: 2, priceSnapshot: 0 },
+      });
+      const s = w.paid(b);
+      const items = w.subs.get(s.subscription).items.data;
+      items[0].price.unit_amount = 9900;
+      items.push({
+        ...items[0],
+        id: `${items[0].id}_pack`,
+        quantity: 2,
+        price: { unit_amount: 5000, product: { name: PACK, metadata: { addonSku: PACK } } },
+      });
+      return { b, s, item: `${items[0].id}_pack` };
+    }
+    /** ACTIVE once, the pack attached to its one Stripe item, $99 + 2 x $50 a month, applied once and closed. */
+    async function finishedWithPack(o: Awaited<ReturnType<typeof withPack>>) {
+      expect(await statusOf(o.b)).toBe(TenantStatus.ACTIVE);
+      const packs = await prisma.tenantAddon.findMany({ where: { tenantId: o.b.id } });
+      expect(packs.map((a) => [a.stripeItemId, a.active, a.quantity])).toEqual([[o.item, true, 2]]);
+      expect(await crossings(o.b)).toHaveLength(1);
+      expect(await monthly(o.b)).toBe(199);
+      expect(await marks(o.s.id)).toBe(1);
+      // two runs that close it at the same moment may each say so: only "is there one" is ever read
+      expect(await marks(o.s.id, STRIPE_CHECKOUT_FINISHED_ACTION)).toBeGreaterThan(0);
+    }
 
     async function appliedOnce(b: { id: string }, s: { id: string; subscription: string }) {
       expect(await statusOf(b)).toBe(TenantStatus.ACTIVE);
@@ -486,6 +533,153 @@ describeDb(
       w.list.mockRejectedValueOnce(new Error("Stripe is down"));
       expect(await w.finish(debit)).toEqual({ status: "processing" });
       expect(await statusOf(debit)).toBe(TenantStatus.TRIAL);
+    });
+
+    describe("the handling breaks off after the payment was applied", () => {
+      const brokenOff = new Error("the database went away");
+
+      it.each(["job", "return", "message"] as const)(
+        "an error in the activation: the next %s finishes it, once",
+        async (by) => {
+          const w = world();
+          const o = await withPack(w, `error-${by}`);
+          w.activation().mockRejectedValueOnce(brokenOff);
+          await w.job();
+          expect(await marks(o.s.id)).toBe(1);
+          expect(await statusOf(o.b)).toBe(TenantStatus.TRIAL);
+
+          if (by === "return") expect(await w.finish(o.b)).toEqual({ status: "done" });
+          else await (by === "job" ? w.job() : w.message(o.s));
+          await finishedWithPack(o);
+          await w.job();
+          await w.message(o.s);
+          await finishedWithPack(o);
+        },
+      );
+
+      it("an error on the add-on: processing until it is attached, then done", async () => {
+        const w = world();
+        const o = await withPack(w, "pack-error");
+        w.packItems.mockRejectedValueOnce(brokenOff).mockRejectedValueOnce(brokenOff);
+
+        await w.job();
+        expect(await monthly(o.b)).toBe(99);
+        expect(await w.finish(o.b)).toEqual({ status: "processing" });
+        expect(await w.finish(o.b)).toEqual({ status: "done" });
+        await finishedWithPack(o);
+      });
+
+      it("the server stops between the two (no error is ever raised): the job finishes it", async () => {
+        const w = world();
+        const o = await withPack(w, "stopped");
+        let reached = () => undefined as void;
+        const applied = new Promise<void>((r) => (reached = r));
+        w.activation().mockImplementationOnce(() => {
+          reached();
+          return new Promise(() => undefined);
+        });
+        void w.message(o.s); // never answers
+        await applied;
+        expect(await marks(o.s.id)).toBe(1);
+
+        await w.job();
+        await finishedWithPack(o);
+      });
+
+      it("two runs at once finish it once, with one add-on", async () => {
+        const w = world();
+        const o = await withPack(w, "two");
+        w.activation().mockRejectedValueOnce(brokenOff);
+        await w.job();
+
+        await Promise.allSettled([w.job(), w.finish(o.b), w.message(o.s)]);
+        await w.job();
+        await finishedWithPack(o);
+      });
+
+      it.each([
+        ["the owner ends the trial", TenantStatus.READ_ONLY, "trial_cancelled"],
+        ["the plan is cancelled", TenantStatus.READ_ONLY, "subscription_cancelled"],
+        ["Stripe's cancellation arrives", TenantStatus.CANCELLED, "stripe_cancelled"],
+        ["an admin cancels", TenantStatus.CANCELLED, null],
+        ["an admin locks it", TenantStatus.READ_ONLY, "admin_set"],
+      ])("%s in between: not activated again, and staff are told", async (_l, status, reason) => {
+        const w = world();
+        const b = await w.business("cancelled");
+        const s = w.paid(b);
+        w.activation().mockRejectedValueOnce(brokenOff);
+        await w.job();
+        await prisma.tenant.update({
+          where: { id: b.id },
+          data: { status, readOnlyReason: reason },
+        });
+
+        await w.job();
+        await w.finish(b);
+        await w.message(s);
+        expect(await statusOf(b)).toBe(status);
+        expect(await crossings(b)).toEqual([]);
+        expect(await marks(s.id, STRIPE_CHECKOUT_FINISHED_ACTION)).toBe(1);
+        const told = { tenantId: b.id, action: AdminAuditAction.PAID_WHILE_ADMIN_LOCKED };
+        expect(await prisma.auditLog.count({ where: told })).toBe(1);
+      });
+
+      it("the trial runs out in between: it was paid for, so it is activated", async () => {
+        const w = world();
+        const b = await w.business("ran-out");
+        const s = w.paid(b);
+        w.activation().mockRejectedValueOnce(brokenOff);
+        await w.job();
+        await prisma.tenant.update({
+          where: { id: b.id },
+          data: { status: TenantStatus.READ_ONLY, readOnlyReason: "trial_expired" },
+        });
+
+        await w.job();
+        await appliedOnce(b, s);
+      });
+
+      it("another subscription took its place in between: this payment activates nothing", async () => {
+        const w = world();
+        const b = await w.business("replaced");
+        const s = w.paid(b);
+        w.activation().mockRejectedValueOnce(brokenOff);
+        await w.job();
+        await prisma.tenantSubscription.update({
+          where: { tenantId: b.id },
+          data: { stripeSubId: `sub_other_${run}` },
+        });
+
+        await w.job();
+        expect(await statusOf(b)).toBe(TenantStatus.TRIAL);
+        expect(await crossings(b)).toEqual([]);
+      });
+
+      it("a marker from before this release is left alone, and its return is done", async () => {
+        const w = world();
+        const b = await w.business("old");
+        const s = w.paid(b);
+        await prisma.tenantSubscription.update({
+          where: { tenantId: b.id },
+          data: { stripeSubId: s.subscription },
+        });
+        await prisma.auditLog.create({
+          data: {
+            tenantId: b.id,
+            action: STRIPE_CHECKOUT_APPLIED_ACTION,
+            entityType: STRIPE_CHECKOUT_ENTITY,
+            entityId: s.id,
+            meta: { toPlanKey: "GROWTH", subscriptionId: s.subscription },
+          },
+        });
+
+        await w.job();
+        expect(w.getSubscription).not.toHaveBeenCalled();
+        expect(await w.finish(b)).toEqual({ status: "done" });
+        await w.message(s);
+        expect(await statusOf(b)).toBe(TenantStatus.TRIAL);
+        expect(await marks(s.id, STRIPE_CHECKOUT_FINISHED_ACTION)).toBe(0);
+      });
     });
   },
 );
