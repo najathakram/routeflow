@@ -108,6 +108,7 @@ export async function openOrderLinesWithOrderCount(
       customer: { select: { id: true, businessName: true } },
       lineItems: {
         where: { productId: productFilter, status: { not: "CANCELLED" } },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }], // W-2852: never the order Postgres happens to return
         select: {
           id: true,
           productId: true,

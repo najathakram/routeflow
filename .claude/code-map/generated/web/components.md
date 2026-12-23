@@ -23,6 +23,7 @@
 - `apps/web/components/CommandPalette.tsx`: `CommandPalette({…})`, `useCommandPalette()`
 - `apps/web/components/ComponentSubLines.tsx`: `ComponentSubLines({…})`
 - `apps/web/components/ConfirmDialog.tsx`: `interface ConfirmDialogProps`, `ConfirmDialog({…})`
+- `apps/web/components/ConnectingNote.tsx`: `ConnectingNote()`, `ConnectingScreen()`
 - `apps/web/components/CopyButton.tsx`: `CopyButton({…})`
 - `apps/web/components/CostPerBox.tsx`: `CostPerBox({…})`, `avgCostText(value, unitsPerBox?, short)`
 - `apps/web/components/CreditLimitGuardDialog.tsx`: `CreditLimitGuardDialog({…})`, `useCreditLimitGuard(customerId?)`

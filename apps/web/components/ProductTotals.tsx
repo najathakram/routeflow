@@ -3,6 +3,7 @@ import {
   DEFAULT_PRODUCT_TOTALS_PLACES,
   productFamily,
   summarizeByFamily,
+  wrapBetween,
   type CountableLine,
   type ProductTotalsPlace,
 } from "@routeflow/pricing";
@@ -14,13 +15,6 @@ export type ProductTotalsLine = Omit<CountableLine, "product"> & {
   productId?: string | null;
   product?: (CountableLine["product"] & TotalsProduct) | null;
 };
-
-/** A part never breaks ("25 pcs"); a long list of units may wrap between parts. */
-const wrapBetween = (text: string) =>
-  text
-    .split(" · ")
-    .map((part) => part.replace(/ /g, "\u00a0"))
-    .join(" · ");
 
 /**
  * W-2719: every flavor of a product added up, under the lines, so a pile can be checked against the
