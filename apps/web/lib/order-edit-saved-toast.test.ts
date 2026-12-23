@@ -224,9 +224,9 @@ describe("orderEditSavedToast (W-1763 restated invoices)", () => {
       description: "INV-1 is now at $110.00. The order total is now $210.00.",
     });
     const restated = { orderTotalChangedTo, invoicesRestated: [one] };
-    expect(orderEditSavedToast("Order updated", restated, { push }).description).toContain(
-      "The order total is now $210.00.",
-    );
+    expect(orderEditSavedToast("Order updated", restated, { push })).toMatchObject({
+      description: expect.stringContaining("The order total is now $210.00."),
+    });
   });
 
   it("an empty or null list is today's success toast", () => {
