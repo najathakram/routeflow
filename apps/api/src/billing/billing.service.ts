@@ -1904,7 +1904,9 @@ export class BillingService {
     // W-2917: every step is done (or this session has none left): the marker that ends the retries.
     const [tenantId, id] = [session.metadata?.tenantId, session.id];
     if (!tenantId || !id || !(await this.unfinishedFrom(tenantId, id))) return;
-    await this.writeAppliedMarker(this.prisma, tenantId, id, {}, STRIPE_CHECKOUT_FINISHED_ACTION);
+    await this.prisma.$transaction((tx) =>
+      this.writeAppliedMarker(tx, tenantId, id, {}, STRIPE_CHECKOUT_FINISHED_ACTION),
+    );
   }
 
   /**
