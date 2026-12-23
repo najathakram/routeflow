@@ -1014,6 +1014,7 @@ function BusinessDetailsTab({
   reloading,
   reloadFailed,
   onRefreshTenant,
+  onRenamed,
   onAskDelete,
 }: {
   tenant: TenantDetail;
@@ -1027,6 +1028,7 @@ function BusinessDetailsTab({
   reloading: boolean;
   reloadFailed: boolean;
   onRefreshTenant: () => void;
+  onRenamed: (slug: string) => void;
   onAskDelete: () => void;
 }) {
   // A missing storage object (or a cancelled business) makes the logo route 404: fall back to the placeholder.
@@ -1100,7 +1102,7 @@ function BusinessDetailsTab({
             </p>
           )}
         </div>
-        <WorkspaceIdRow tenantId={tenant.id} slug={tenant.slug} onChanged={onRefreshTenant} />
+        <WorkspaceIdRow tenantId={tenant.id} slug={tenant.slug} onChanged={onRenamed} />
         <dl className="mb-6 flex flex-col gap-3 text-sm">
           <div className="flex items-center justify-between">
             <dt className="text-slate-400">Business Name</dt>
@@ -1705,6 +1707,11 @@ export default function AdminTenantDetailPage() {
           reloading={reloading}
           reloadFailed={reloadFailed}
           onRefreshTenant={fetchTenant}
+          onRenamed={(slug) => {
+            // The new ID shows even when the re-read fails; a shown temporary password stays.
+            setTenant((t) => t && { ...t, slug });
+            quietReload();
+          }}
           onAskDelete={() => {
             setDeleteError(null);
             setConfirming("delete");

@@ -38,7 +38,8 @@ export function WorkspaceIdRow({
 }: {
   tenantId: string;
   slug: string;
-  onChanged: () => void;
+  /** Given the ID the server now holds. */
+  onChanged: (slug: string) => void;
 }) {
   const [editing, setEditing] = React.useState(false);
   const [value, setValue] = React.useState("");
@@ -83,7 +84,7 @@ export function WorkspaceIdRow({
               ? `We emailed ${emailed.join(", ").replace(/\*\*\*/g, "•••")}. Tell everyone else too.`
               : `Tell them, drivers and staff too: they sign in with ${data.slug} from now on.`),
         );
-        onChanged();
+        onChanged(data.slug);
       }
     } catch (err) {
       setCheck({ free: false, text: refusalText(err, wanted, "Couldn't save. Try again.") });
