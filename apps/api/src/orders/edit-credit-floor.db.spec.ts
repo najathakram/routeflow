@@ -2065,7 +2065,6 @@ describeDb(
         await money(s, { shippingFee: 20, total: 220 });
         expect(await fullSave(s, listOf(s), { shippingFee: fee })).toBe("resolved");
         expect(await total(s)).toBe(stored);
-        process.stdout.write(`FEE ${memo} ${fee} ${(await invoiceRow(s.invoice.id)).total}\n`);
       },
       120_000,
     );
