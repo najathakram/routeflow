@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { isNsfLine } from "@routeflow/pricing";
+import type { VoidInvoiceResult } from "@routeflow/types";
 import { Button, useToast } from "@routeflow/ui/web";
 import { useReadOnlyGate, WriteButton } from "@/lib/read-only-gate";
 import { useVoidInvoice, type Invoice } from "@/lib/api/invoices";
@@ -9,7 +10,7 @@ import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { voidFailureToast } from "@/lib/invoice-void-copy";
 import { ownedErrorToast } from "@/lib/read-only-refusal";
 import { useRouter } from "next/navigation";
-import { VoidConfirmModal } from "../../_components/VoidReasonModals";
+import { VoidConfirmModal, voidedToast } from "../../_components/VoidReasonModals";
 import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { GiveCreditAction } from "../../GiveCreditAction";
 import { useVoidSaleMenu } from "../../VoidSaleDialog";
@@ -96,13 +97,14 @@ export function EmptyDraftNotice({ invoice, onDone }: { invoice: Invoice; onDone
           voidInvoice.mutate(
             { id: invoice.id, reason },
             {
-              onSuccess: () => {
+              onSuccess: (saved: Invoice & VoidInvoiceResult) => {
                 setOpen(false);
-                toast({
-                  title: "Invoice voided",
-                  description: `Invoice ${invoice.invoiceNumber} has been voided.`,
-                  variant: "info",
-                });
+                toast(
+                  voidedToast(
+                    invoice.invoiceNumber,
+                    invoice.voidCancelsSale && saved?.saleNotCancelled,
+                  ),
+                );
                 onDone();
               },
               onError: (err: unknown) =>
