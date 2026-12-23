@@ -3,9 +3,9 @@ export const meta = {
   description: 'Bounded-work loop: ground the brief, build, pack, review, fix, re-check, close out.',
   phases: [
     { title: 'Baseline', detail: 'host-contention preflight + brief grounding' },
-    { title: 'Implement', detail: 'one Sonnet 5.5 builder per package' },
+    { title: 'Implement', detail: 'one Sonnet builder per package' },
     { title: 'Gate & Review', detail: 'review pack + correctness lens (two lenses if spansSkillAndRepo)' },
-    { title: 'Fix', detail: 'Opus 5.5 fix plan, Sonnet 5.5/Opus executors' },
+    { title: 'Fix', detail: 'Opus fix plan, Sonnet/Opus executors' },
     { title: 'Final pass', detail: 'pack refresh + one Opus re-check, up to maxFixRounds' },
   ],
 }
@@ -39,14 +39,12 @@ const PHASE_ORDER = [
 
 // OWNER RULING 2026-09-29 (Sonnet 5.5 builds, Opus 5.5 plans and reviews every task): builders are
 // Sonnet 5.5 at medium (never low for code), the reviewer is Opus 5.5 (medium routine / high HIGH-risk),
-// and the fix plan that used to run on Fable runs on Opus 5.5 at high. MODEL.fable stays defined for
-// owner-requested use only; nothing in this script calls it.
-// Full model ids only — never a bare alias (model-routing/references/ROUTING-PLAN.md §1).
+// and the fix plan runs on Opus at high. The Fable model is not used (owner ruling 2026-10-15).
+// Generic aliases only, never a version: the owner wants the newest model always (2026-12-23).
 const MODEL = {
-  fable: 'claude-fable-5-1',
-  opus: 'claude-opus-5-5',
-  sonnet: 'claude-sonnet-5-5',
-  haiku: 'claude-haiku-4-5',
+  opus: 'opus',
+  sonnet: 'sonnet',
+  haiku: 'haiku',
 }
 
 // Static per-phase model/effort labels for phaseReport (F9, owner ruling
@@ -69,12 +67,11 @@ const PHASE_EFFORTS = {
 }
 
 // FABLE BRIEF CAP (F5, owner ruling 2026-09-11; mirrors pipeline.js's
-// capFableBrief()/CFG.caps.fableBriefBytes exactly). Fable decides from a
+// capFableBrief()/CFG.caps.fableBriefBytes exactly). The planner (Opus) decides from a
 // compact brief and never gathers, so a brief over the cap is truncated HERE,
 // in the script, rather than trusted to fit on its own -- the packager that
 // built it gets the marker as a note to tighten next round. Applied to the
-// brief text whichever model actually reads it (Fable, or its Opus fallback
-// when Fable declines): it is the same content either way.
+// brief text whichever model actually reads it (the Opus planner, or its xhigh retry): it is the same content either way.
 const FABLE_BRIEF_CAP_BYTES = 8192
 // Twin of pipeline.js's utf8ByteLength/utf8Truncate (kept byte-for-byte
 // identical — see the comment there). Buffer-free so a cut never lands
@@ -375,7 +372,7 @@ const FIX_PLAN_SCHEMA = {
           design: { type: 'string' },
           invariant: { type: 'string' },
           testPin: { type: 'string', description: 'the test that pins this fix, or empty when none is runnable' },
-          executorTier: { type: 'string', enum: ['mechanical', 'sonnet', 'opus'], description: 'mechanical = fully determined once named; sonnet = a designed LOW-risk change; opus = a HIGH-risk file or a judgment call the executor still has to make (executed by Sonnet 5.5 at high; Opus only decides)' },
+          executorTier: { type: 'string', enum: ['mechanical', 'sonnet', 'opus'], description: 'mechanical = fully determined once named; sonnet = a designed LOW-risk change; opus = a HIGH-risk file or a judgment call the executor still has to make (executed by Sonnet at high; Opus only decides)' },
         },
         required: ['findingRef', 'action', 'design', 'invariant', 'testPin', 'executorTier'],
       },
@@ -666,9 +663,9 @@ function fixPlanPrompt(brief) {
 async function runFixPlan(brief) {
   const alias = 'Fix'
   if (!brief.items || !brief.items.length) return { fixes: [], deferred: [], note: 'nothing to plan' }
-  // Inline when the session itself IS Fable (no agent hop needed) is a
+  // Inline when the session itself IS the planner (Opus) (no agent hop needed) is a
   // caller-side decision this script cannot make -- it always spawns the
-  // planner agent; a Fable-session caller can instead rule inline and pass
+  // planner agent; an Opus-session caller can instead rule inline and pass
   // the ruling in as args.fixPlanOverride to skip this call entirely.
   if (_args.fixPlanOverride) return _args.fixPlanOverride
   // F5: cap the brief once, reuse the SAME (possibly truncated) text on the
@@ -678,7 +675,7 @@ async function runFixPlan(brief) {
   if (capped.truncated) fixPlanBriefTruncated = true
   let result = await askAgent(capped.text, { label: 'fix-plan', phase: alias, model: MODEL.opus, effort: 'high', schema: FIX_PLAN_SCHEMA })
   if (!result) {
-    // Ruling 2026-09-29: the planner is Opus 5.5 @ high (was Fable). A dead/declined call retries
+    // Ruling 2026-09-29: the planner is Opus 5.5 @ high (was Fable, retired 2026-10-15). A dead/declined call retries
     // once on Opus at xhigh, the effort a re-read deserves. This retry call stays EXEMPT from the F8 tool-call cap: it
     // decides from the brief text alone, zero repo access.
     result = await askAgent(capped.text, { label: 'fix-plan:fallback', phase: alias, model: MODEL.opus, effort: 'xhigh', schema: FIX_PLAN_SCHEMA })

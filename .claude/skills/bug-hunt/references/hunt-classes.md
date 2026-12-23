@@ -126,7 +126,7 @@ in or out of Regulated mid-period. → B57, B65.
 
 ## Tier C — classes opened in round 3 (fresh ground, verify yields)
 
-- **Data model & migrations** (_Fable_) — money-column precision, missing unique constraints,
+- **Data model & migrations** (_Opus_) — money-column precision, missing unique constraints,
   nullable columns the code always dereferences, cascade behaviour, indexes for real-size tenants,
   `ALTER` without backfill so prod rows differ from what the schema promises.
 - **Generated documents** (_Sonnet_) — invoice PDFs, statements, emails. Money re-derived in a
@@ -142,7 +142,7 @@ in or out of Regulated mid-period. → B57, B65.
   hiding data in pickers, jobs that die on a large tenant. Not slowness — _wrongness_. → B12.
 - **Freshly merged code** (_Opus_) — after any merge train, the new surface has never been audited
   and prior line numbers have drifted. Diff the merges and read with fresh eyes.
-- **Forensic data integrity** (_Fable_) — find the database _footprints_ of bugs that already
+- **Forensic data integrity** (_Opus_) — find the database _footprints_ of bugs that already
   fired, rather than code paths. Deliverable is `scripts/data-integrity-report.mjs` (read-only,
   IDs and counts only, never customer data). Detection by damage, not by reading.
 

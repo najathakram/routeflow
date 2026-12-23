@@ -75,7 +75,7 @@ than the run.
 > **Task loop (2026-09-12 rebuild):** this ten-phase table describes the pre-rebuild `pipeline.js`. The
 > rebuilt engine runs a per-task chain instead (brief → test-author → RED check → implement → pack →
 > review → fix loop, waved by `dependsOn`); HIGH-risk reviewer/implementer/fix-designer/final-read work
-> now routes to **Opus** (generic alias `opus`; Fable retired 2026-10-15), with `CFG.fallbackModel` still the pinned `claude-opus-5-5` until R7-d
+> now routes to **Opus** (generic alias `opus`; Fable retired 2026-10-15), with `CFG.models.fallbackModel` also `opus` since 2026-12-23
 > (task loop: Opus) — see `dev-pipeline/SKILL.md`'s task-loop table and
 > `dev-pipeline/references/ENGINE-NOTES.md`'s `## 2026-09-12 — task-loop rebuild`.
 
