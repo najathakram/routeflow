@@ -163,7 +163,7 @@ export class UpdateFromOrderService {
       blocked,
       siblings,
       changed: changed ? [draft] : [],
-      ...(orderChanged ? { orderTotalChangedTo: p.orderTotalAfter! } : {}),
+      orderTotalChangedTo: orderChanged ? p.orderTotalAfter! : undefined,
     };
   }
 
