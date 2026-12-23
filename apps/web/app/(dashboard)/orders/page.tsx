@@ -1429,7 +1429,7 @@ export default function OrdersPage() {
                   )}
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
                       {selectMode && (
                         <input
                           type="checkbox"
@@ -1607,9 +1607,12 @@ export default function OrdersPage() {
                       <td className="whitespace-nowrap px-4 py-3 max-lg:px-3 font-mono text-xs font-semibold text-ink-900">
                         {order.orderNumber}
                         {!show("status") && (
-                          <span className="ml-1.5 inline-flex gap-1.5 align-middle font-sans">
-                            <OrderChips order={order} show={show} />
-                          </span>
+                          <>
+                            {" "}
+                            <span className="inline-flex gap-1.5 align-middle font-sans">
+                              <OrderChips order={order} show={show} />
+                            </span>
+                          </>
                         )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 max-lg:px-3 font-medium text-navy">
