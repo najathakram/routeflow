@@ -412,6 +412,38 @@ describe("pending mirror: lines editable", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
+  it("W-2860: on a deliver-later draft the last product leads to Void, which cancels the sale and says so", async () => {
+    mockInvoice = invoice({ issueSaleOffered: true, deliverLater: true, voidCancelsSale: true });
+    renderWithProviders(<EditInvoicePage />);
+    await removeFirst();
+    expect(
+      screen.getByText(
+        "This is the only product on this invoice. To cancel the sale, void this invoice: the goods go back in stock.",
+      ),
+    ).toBeInTheDocument();
+    await press("Void invoice");
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "The sale is cancelled too, and the goods go back in stock.",
+    );
+  });
+
+  it("W-2860: the box promised a cancel but the server kept the sale: the message says so, as on the invoice", async () => {
+    mockInvoice = invoice({ issueSaleOffered: true, deliverLater: true, voidCancelsSale: true });
+    voidMutate.mockImplementation((_d, o) => o.onSuccess({ saleNotCancelled: true }));
+    renderWithProviders(<EditInvoicePage />);
+    await removeFirst();
+    await press("Void invoice");
+    await user().type(screen.getByLabelText(/why are you voiding/i), "entered twice");
+    await user().click(screen.getAllByRole("button", { name: /void invoice/i }).at(-1)!);
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith({
+      title: "Invoice voided",
+      description:
+        "The sale was not cancelled and its goods are still out. To cancel it, open its order.",
+      variant: "warning",
+    });
+  });
+
   it("holds the form while the check runs, so typing is not lost", () => {
     mockChecking = true;
     renderWithProviders(<EditInvoicePage />);

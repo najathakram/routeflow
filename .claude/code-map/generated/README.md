@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4467 files in 139 modules.
+4471 files in 139 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -23,7 +23,7 @@
 - api `apps/api/src/crm/`: 12 files, [crm](api/crm.md)
 - api `apps/api/src/customers/`: 67 files, [customers](api/customers.md)
 - api `apps/api/src/demo-booking/`: 7 files, [demo-booking](api/demo-booking.md)
-- api `apps/api/src/documents/`: 9 files, [documents](api/documents.md)
+- api `apps/api/src/documents/`: 10 files, [documents](api/documents.md)
 - api `apps/api/src/drafts/`: 4 files, [drafts](api/drafts.md)
 - api `apps/api/src/drivers/`: 9 files, [drivers](api/drivers.md)
 - api `apps/api/src/email/`: 22 files, [email](api/email.md)
@@ -31,7 +31,7 @@
 - api `apps/api/src/gateways/`: 3 files, [gateways](api/gateways.md)
 - api `apps/api/src/import/`: 47 files, [import](api/import.md)
 - api `apps/api/src/inventory/`: 74 files, [inventory](api/inventory.md)
-- api `apps/api/src/invoices/`: 220 files, [invoices](api/invoices.md)
+- api `apps/api/src/invoices/`: 222 files, [invoices](api/invoices.md)
 - api `apps/api/src/layouts/`: 4 files, [layouts](api/layouts.md)
 - api `apps/api/src/legacy-import/`: 61 files, [legacy-import](api/legacy-import.md)
 - api `apps/api/src/messages/`: 5 files, [messages](api/messages.md)
@@ -93,7 +93,7 @@
 - web `apps/web/app/handoff/`: 1 files, [app-handoff](web/app-handoff.md)
 - web `apps/web/app/site-page/`: 1 files, [app-site-page](web/app-site-page.md)
 - web `apps/web/app/verify-email/`: 1 files, [app-verify-email](web/app-verify-email.md)
-- web `apps/web/components/`: 128 files, [components](web/components.md)
+- web `apps/web/components/`: 129 files, [components](web/components.md)
 - web `apps/web/components/account-statement/`: 6 files, [components-account-statement](web/components-account-statement.md)
 - web `apps/web/components/audit/`: 2 files, [components-audit](web/components-audit.md)
 - web `apps/web/components/auth/`: 4 files, [components-auth](web/components-auth.md)

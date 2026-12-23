@@ -24,7 +24,7 @@ import { ApiTags, ApiBearerAuth, ApiHeader } from "@nestjs/swagger";
 import { OrdersService } from "./orders.service";
 import { draftInvoiceFirstSale, finalizeInvoiceFirstSale } from "./invoice-first-sale";
 import { requireIdempotencyKey } from "./counter-sale/required-idempotency-key";
-import { assertInvoiceFirstSaleDoor, typedInvoiceNotes } from "./invoice-first-sale-gate";
+import { assertInvoiceFirstSaleDoor, plainSaleOptions } from "./invoice-first-sale-gate";
 import { assertSaleDraftNotRegulated } from "./invoice-draft-regulated";
 import { RestrictionAckDto } from "../selling-restrictions/dto/restriction-ack.dto";
 import { EditDryRun } from "./edit-overpay-judge"; // B1659 C1b
@@ -551,7 +551,7 @@ export class OrdersController {
         return this.ordersService.createSale(
           sale,
           user,
-          ...(await typedInvoiceNotes(this.ordersService.featureConfig, user, dto.notes)),
+          ...(await plainSaleOptions(this.ordersService.featureConfig, user, sale)),
         );
       await assertSaleDraftNotRegulated(this.ordersService.prisma, dto.items); // W-2627: before any write
       return draftInvoiceFirstSale(this.ordersService, sale, user);

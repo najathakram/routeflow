@@ -10,6 +10,7 @@ export function WhatsNextBanner({
   partial,
   balanceDue,
   issue,
+  deliver,
 }: {
   state: string;
   lateBy: string;
@@ -17,15 +18,19 @@ export function WhatsNextBanner({
   balanceDue: number;
   /** W-2627: a draft sale is issued from this page, not sent. */
   issue?: boolean;
+  /** W-2860: that sale's goods already left the stock count: delivering it is what issues it. */
+  deliver?: boolean;
 }) {
   if (state === "DRAFT") {
     return (
       <div className="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
         <p className="text-sm text-blue-700">
-          {issue
-            ? "Issue this invoice when you're ready."
-            : "Review this invoice and send it to your customer when ready."}
+          {issue && deliver
+            ? "Mark this invoice delivered when the customer has the goods."
+            : issue
+              ? "Issue this invoice when you're ready."
+              : "Review this invoice and send it to your customer when ready."}
         </p>
       </div>
     );
