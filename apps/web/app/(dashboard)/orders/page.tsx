@@ -1245,7 +1245,7 @@ export default function OrdersPage() {
               showDelivery ? ORDER_COLUMNS : ORDER_COLUMNS.filter((c) => c.id !== "deliveryDate")
             }
             onPhone
-            description="Choose what this list shows. Saved for everyone in your business."
+            description="Choose what this list shows. Saved for everyone in your business. Order # and Customer always show."
           />
         )}
       </div>

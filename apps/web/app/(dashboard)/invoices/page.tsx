@@ -941,7 +941,7 @@ export default function InvoicesPage() {
           <ColumnPicker
             {...columns.picker}
             onPhone
-            description="Choose what this list shows. Saved for everyone in your business."
+            description="Choose what this list shows. Saved for everyone in your business. Invoice # and Customer always show."
           />
         )}
       </div>

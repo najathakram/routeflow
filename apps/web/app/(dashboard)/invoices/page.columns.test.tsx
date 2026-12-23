@@ -136,6 +136,11 @@ describe("invoices list: the business's columns", () => {
     const user = userEvent.setup();
     renderWithProviders(<InvoicesPage />);
     await user.click(await ready());
+    // Visible, with this list's own always-shown columns (the other copy is the screen reader's).
+    const seen = screen.getAllByText(
+      "Choose what this list shows. Saved for everyone in your business. Invoice # and Customer always show.",
+    );
+    expect(seen.filter((el) => !el.closest(".sr-only"))).toHaveLength(1);
     await user.click(screen.getByRole("checkbox", { name: "Balance Due" }));
     await waitFor(() =>
       expect(mockPatch).toHaveBeenLastCalledWith("/settings/list-columns", {

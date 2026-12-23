@@ -14,7 +14,7 @@ export interface ColumnPickerProps {
   hidden: readonly string[];
   onToggle: (id: string) => void;
   onReset: () => void;
-  /** The sentence under the title, when the choice is not the person's own. */
+  /** When the choice is not the person's own: the sentence shown in the window (the default is read aloud only). */
   description?: string;
   /** Show the button on a phone too (the list's cards follow the choice). */
   onPhone?: boolean;
@@ -25,7 +25,7 @@ export function ColumnPicker({
   hidden,
   onToggle,
   onReset,
-  description = "Choose the columns this list shows. Your choice is kept for you only.",
+  description,
   onPhone,
 }: ColumnPickerProps) {
   const [open, setOpen] = React.useState(false);
@@ -56,22 +56,36 @@ export function ColumnPicker({
         anchor={opener}
         origin={opener}
         title="Columns"
-        description={description}
+        description={
+          description ?? "Choose the columns this list shows. Your choice is kept for you only."
+        }
         footer={
           <div className="flex items-center justify-between gap-2">
-            <Button variant="ghost" size="sm" disabled={hidden.length === 0} onClick={onReset}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="max-md:min-h-[44px]"
+              disabled={hidden.length === 0}
+              onClick={onReset}
+            >
               Reset to default
             </Button>
-            <Button size="sm" onClick={() => setOpen(false)}>
+            <Button size="sm" className="max-md:min-h-[44px]" onClick={() => setOpen(false)}>
               Done
             </Button>
           </div>
         }
       >
+        {/* FloatingPanel reads `description` to a screen reader only; this is the sighted copy. */}
+        {description && (
+          <p aria-hidden="true" className="mb-2 px-2 text-sm text-navy/70">
+            {description}
+          </p>
+        )}
         <ul className="space-y-1">
           {hideable.map((col) => (
             <li key={col.id}>
-              <label className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-navy hover:bg-surface-raised">
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm text-navy hover:bg-surface-raised max-md:min-h-[44px]">
                 <input
                   type="checkbox"
                   className="h-4 w-4 rounded border-surface-border accent-brand-500"

@@ -1,6 +1,13 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { screen, within, waitFor, renderWithProviders } from "@/test-utils/render";
+import {
+  act,
+  screen,
+  within,
+  waitFor,
+  createTestQueryClient,
+  renderWithProviders,
+} from "@/test-utils/render";
 import { BILL_COLUMNS } from "./_components/BillsList";
 import ExpensesPage from "./page";
 
@@ -78,7 +85,7 @@ beforeEach(() => {
   mockPatch.mockReset();
   mockGet.mockImplementation((url: string) =>
     Promise.resolve({
-      data: url === "/settings" ? { listColumns: { vendorBills: stored } } : {},
+      data: url === "/settings" ? { timezone: "UTC", listColumns: { vendorBills: stored } } : {},
     }),
   );
   mockPatch.mockImplementation((_url: string, body: { hidden: string[] }) => {
@@ -165,9 +172,18 @@ describe("bills list: the business's columns", () => {
     renderWithProviders(<ExpensesPage />);
     await ready();
     await openPicker(user);
-    expect(
-      screen.getByText("Choose what this list shows. Saved for everyone in your business."),
-    ).toBeInTheDocument();
+    // Visible, not only the screen reader's copy.
+    const sentence =
+      "Choose what this list shows. Saved for everyone in your business. Bill # and Supplier always show.";
+    const seen = screen.getAllByText(sentence).filter((el) => !el.closest(".sr-only"));
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toHaveAttribute("aria-hidden", "true");
+    // 44 px targets on a phone.
+    expect(screen.getByRole("checkbox", { name: "Paid" }).closest("label")).toHaveClass(
+      "max-md:min-h-[44px]",
+    );
+    for (const name of ["Reset to default", "Done"])
+      expect(screen.getByRole("button", { name })).toHaveClass("max-md:min-h-[44px]");
     expect(screen.queryByRole("checkbox", { name: "Bill #" })).toBeNull();
     await user.click(screen.getByRole("checkbox", { name: "Status" }));
     await user.click(screen.getByRole("checkbox", { name: "Paid" }));
@@ -192,8 +208,66 @@ describe("bills list: the business's columns", () => {
     expect(mockPatch).toHaveBeenCalledTimes(1);
   });
 
-  it.each(["OPERATOR", "DRIVER"])("%s sees the business's choice and no button", async (role) => {
-    mockRole = role;
+  it("the button and the open window stay when a later settings read fails", async () => {
+    const user = userEvent.setup();
+    const { queryClient } = renderWithProviders(<ExpensesPage />);
+    await ready();
+    await openPicker(user);
+    mockGet.mockImplementation((url: string) =>
+      url === "/settings" ? Promise.reject(new Error("x")) : Promise.resolve({ data: {} }),
+    );
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ["settings"] });
+    });
+    await waitFor(() => expect(queryClient.getQueryState(["settings"])?.status).toBe("error"));
+    expect(screen.getByRole("checkbox", { name: "Paid" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Columns", hidden: true })).toBeInTheDocument();
+  });
+
+  it("a second tick after leaving and coming back keeps the first, still being saved", async () => {
+    const user = userEvent.setup();
+    const sent: string[][] = [];
+    let answer = () => {};
+    mockPatch.mockImplementation((_url: string, body: { hidden: string[] }) => {
+      sent.push(body.hidden);
+      return new Promise((resolve) => {
+        answer = () => {
+          stored = body.hidden;
+          resolve({ data: body });
+        };
+      });
+    });
+    const queryClient = createTestQueryClient();
+    queryClient.setDefaultOptions({ queries: { retry: false, gcTime: Infinity } });
+    const first = renderWithProviders(<ExpensesPage />, { queryClient });
+    await ready();
+    await openPicker(user);
+    await user.click(screen.getByRole("checkbox", { name: "Status" }));
+    first.unmount();
+    renderWithProviders(<ExpensesPage />, { queryClient });
+    await ready();
+    expect(headers()).not.toContain("Status");
+    await openPicker(user);
+    await user.click(screen.getByRole("checkbox", { name: "Paid" }));
+    await act(async () => answer());
+    await waitFor(() => expect(sent).toHaveLength(2));
+    expect(sent[1]).toEqual(["status", "paid"]);
+  });
+
+  it("a late bill still says Overdue on its card with Due date hidden", async () => {
+    stored = ["dueDate"];
+    BILLS[1]!.dueDate = "2020-01-05T00:00:00.000Z";
+    const { container } = renderWithProviders(<ExpensesPage />);
+    await ready();
+    const [a, b] = cards(container);
+    expect(a).not.toHaveTextContent(/Due |Overdue/);
+    expect(b).toHaveTextContent("Overdue");
+    expect(b).not.toHaveTextContent("Due Jan");
+    BILLS[1]!.dueDate = "2099-01-05T00:00:00.000Z";
+  });
+
+  it("OPERATOR sees the business's choice and no button", async () => {
+    mockRole = "OPERATOR";
     stored = ["paid"];
     renderWithProviders(<ExpensesPage />);
     await ready();

@@ -117,17 +117,18 @@ export function BillsList({
                       {show("supplierInvoiceNumber") && bill.supplierInvoiceNumber && (
                         <span>
                           Supplier&apos;s invoice no.{" "}
-                          <span className="font-mono">{bill.supplierInvoiceNumber}</span>
+                          <span className="break-all font-mono">{bill.supplierInvoiceNumber}</span>
                         </span>
                       )}
                       {show("billDate") && (
                         <span>{fmtCalendarDate(bill.billDate ?? bill.createdAt)}</span>
                       )}
-                      {show("dueDate") && (
+                      {/* A late bill says so even with Due date hidden. */}
+                      {(show("dueDate") || overdue) && (
                         <span className={cn(overdue && "font-medium text-red-600")}>
-                          Due {fmtCalendarDate(bill.dueDate)}
+                          {show("dueDate") && <>Due {fmtCalendarDate(bill.dueDate)} </>}
                           {overdue && (
-                            <span className="ml-1 text-xs font-semibold text-red-500">Overdue</span>
+                            <span className="text-xs font-semibold text-red-500">Overdue</span>
                           )}
                         </span>
                       )}

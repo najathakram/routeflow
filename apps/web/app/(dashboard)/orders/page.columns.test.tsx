@@ -107,9 +107,11 @@ describe("orders list: the business's columns", () => {
     const user = userEvent.setup();
     renderWithProviders(<OrdersPage />);
     await user.click(await screen.findByRole("button", { name: "Columns" }));
-    expect(
-      screen.getByText("Choose what this list shows. Saved for everyone in your business."),
-    ).toBeInTheDocument();
+    // Visible, with this list's own always-shown columns (the other copy is the screen reader's).
+    const seen = screen.getAllByText(
+      "Choose what this list shows. Saved for everyone in your business. Order # and Customer always show.",
+    );
+    expect(seen.filter((el) => !el.closest(".sr-only"))).toHaveLength(1);
     await user.click(screen.getByRole("checkbox", { name: "Total" }));
     await waitFor(() =>
       expect(mockPatch).toHaveBeenLastCalledWith("/settings/list-columns", {
