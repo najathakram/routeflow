@@ -77,7 +77,9 @@
 - `apps/web/lib/counter-void-copy.ts`: `COUNTER_VOID_ERROR_CODES`, `type CounterVoidErrorCode`, `COUNTER_VOID_ERROR_COPY`, `VOID_REASON_MIN`, `VOID_REASON_MAX`, `VOID_REASON_REQUIRED_COPY`, `cleanVoidReason(raw)`, `voidReasonProblem(raw)`, `handBackLines(handBack)`
 - `apps/web/lib/counter-void-error.ts`: `voidErrorCode(err)`, `counterVoidErrorCopy(err)`
 - `apps/web/lib/counter-week.ts`: `lastDays(day, n)`, `sumWeek(summaries)`, `csvText(v)`, `weekCsv(days)`
+- `apps/web/lib/credit-back.ts`: `interface CreditBackMemo`, `rememberSavedCredit(invoiceId, customerId, before, saved)`, `readCreditBack(invoiceId)`, `creditBackSources(advances, paymentIds, memo)`
 - `apps/web/lib/credit-limit-copy.ts`: `CREDIT_REFUSED_PLACE_COPY`, `CREDIT_REFUSED_EDIT_COPY`, `creditRefusedSentence(action)`, `creditLimitSentence(limit, exposure)`, `creditLimitCounterSentence(limit, exposure)`
+- `apps/web/lib/credit-moved-words.ts`: `creditMovedWords(rows)`
 - `apps/web/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `orderBoundCopy(data)`, `excessBoundCopy(data)`, `isExcessBoundRefusal(err)`, `UNCONFIRMED_COPY`, `noResponse(err)`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `RETURN_ALREADY_REFUNDED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
 - `apps/web/lib/credit-use-line.ts`: `creditUseLineParts(l, zone)`, `creditUseLineText(l, zone)`, `earlierUsesText(more)`, `mayOpenInvoice(role, deniedGroups)`
 - `apps/web/lib/csv-export-request.ts`: `isoDay(daysAgo)`, `exportErrorMessage(err)`, `exportTailWarning(blob)`, `filenameFromDisposition(value)`
@@ -125,7 +127,7 @@
 - `apps/web/lib/front-door-metadata.ts`: `FRONT_DOOR_SHARE_DESCRIPTION`, `FRONT_DOOR_THEME_COLOR`, `frontDoorViewport`, `interface FrontDoorInput`, `frontDoorMetadata(input)`
 - `apps/web/lib/fulfil-path-options.ts`: `type FulfilPath`, `fulfilPathLabel(path)`, `fulfilPathOptions(current)`
 - `apps/web/lib/fulfilment-caps.ts`: `useFulfilmentCaps()`, `type FormFulfilPath`, `useStaffFulfilment()`, `useOrderStatusLabel()`, `isUnsetCapabilities(c)`
-- `apps/web/lib/generic-toast-copy.ts`: `PROMOTIONS_OFF_COPY`, `CODED_COPY`, `CODED_COPY_CODES`, `CONFLICT_COPY`, `billHasPaymentsCopy(data)`, `LONG_TOAST_MS`, `codedToastCopy(err)`, `genericToastCopy(err, surfaceRefusal?)`
+- `apps/web/lib/generic-toast-copy.ts`: `PROMOTIONS_OFF_COPY`, `VOID_SALE_FALLBACK_COPY`, `CODED_COPY`, `CODED_COPY_CODES`, `CONFLICT_COPY`, `billHasPaymentsCopy(data)`, `voidSaleSentence(err)`, `LONG_TOAST_MS`, `codedToastCopy(err)`, `genericToastCopy(err, surfaceRefusal?)`
 - `apps/web/lib/gmaps-export.ts`: `interface GmapsPoint`, `interface GmapsLeg`, `buildGoogleMapsLegs(points)`
 - `apps/web/lib/google-callback-destination.ts`: `buyerLandingDestination(linked, invite)`
 - `apps/web/lib/google-oauth.tsx`: `apiBaseUrl()`, `type GoogleStartResult`, `startGoogleSignIn(opts)`, `GoogleIcon({…})`
@@ -140,14 +142,14 @@
 - `apps/web/lib/invoice-customer-move-failure-copy.ts`: `moveFailureCopy(err, targetName?)`
 - `apps/web/lib/invoice-draft-storage.ts`: `INVOICE_DRAFT_VERSION`, `INVOICE_DRAFT_MAX_AGE_MS`, `INVOICE_DRAFT_DEBOUNCE_MS`, `INVOICE_DRAFT_MAX_BYTES`, `INVOICE_DRAFT_MAX_LINES`, `invoiceDraftKey(tenant, userId)`, `type DraftBasis`, `interface DraftPackBase`, `interface InvoiceDraftLine`, `interface InvoiceDraftSnapshot`, `interface StoredInvoiceDraft`, `sanitizeSnapshot(raw)`, `isPristineSnapshot(s)`, `isPristineForm(form)`, `clearInvoiceDraft(key)`, `resumeInvoiceDraftWrites()`, `clearAllInvoiceDrafts()`, `writeInvoiceDraft(key, form, now)`, `readInvoiceDraft(key, now)`
 - `apps/web/lib/invoice-edit-rebase.ts`: `interface RebaseServer`, `interface SameChange`, `rebaseInvoiceEdit(base, mine, fresh, unanswered)`
-- `apps/web/lib/invoice-edit-refusal-copy.ts`: `INVOICE_EDIT_REFUSAL_COPY`, `INVOICE_LOCKED_BY_CREDIT`, `invoiceLockedCopy(reason)`, `invoiceEditRefusalCopy(reason)`, `voidDisabledReason(status)`, `invoiceEditHint(reason, status)`, `voidMenuHint(canVoid, status, readOnlyGate)`, `type ReviewDoor`, `interface ReviewRefusal`, `HOLD_REFUSALS`, `CODE_REFUSALS`, `reviewRefusal(code, extra)`
+- `apps/web/lib/invoice-edit-refusal-copy.ts`: `INVOICE_EDIT_REFUSAL_COPY`, `INVOICE_LOCKED_BY_CREDIT`, `invoiceLockedCopy(reason)`, `invoiceEditRefusalCopy(reason, body?)`, `voidDisabledReason(status)`, `invoiceEditHint(reason, status)`, `voidMenuHint(canVoid, status, readOnlyGate)`, `type ReviewDoor`, `interface ReviewRefusal`, `HOLD_REFUSALS`, `CODE_REFUSALS`, `reviewRefusal(code, extra)`
 - `apps/web/lib/invoice-email-copy.ts`: `INVOICE_COPY_TOAST`, `withCcNote(text, ccTo?)`, `withCopyNote(text, copiedTo?)`
-- `apps/web/lib/invoice-first-business.ts`: `isInvoiceFirstBusiness(s)`, `useInvoiceFirstBusiness(o)`, `useInvoiceLedSwitch(o)`
+- `apps/web/lib/invoice-first-business.ts`: `isInvoiceFirstBusiness(s)`, `useInvoiceFirstBusiness(o)`, `useInvoiceFirstRead()`, `useInvoiceLedSwitch(o)`
 - `apps/web/lib/invoice-item-display-lines.ts`: `invoiceItemDisplayLines(item)`, `showPerPieceColumn(items, opts?)`
 - `apps/web/lib/invoice-line-sections.ts`: `type InvoiceLineSectionRow`, `invoiceLineSections(items, lineGrouping, storedSubtotal?)`, `invoiceCategorySummary(items, lineGrouping, storedSubtotal)`
 - `apps/web/lib/invoice-line-unit.ts`: `{invoiceLineQtyText}`, `isUnitLine(it)`, `hasUnitLine(items)`, `unitLabelsOf(items)`
 - `apps/web/lib/invoice-list-filter.ts`: `OVERDUE_FILTER`, `invoiceListStatusParams(statusFilter)`
-- `apps/web/lib/invoice-pending-mirror.ts`: `isPendingMirrorInvoice(inv)`, `pendingMirrorCopy(storeOnly)`, `pendingMirrorBannerTail(storeOnly)`, `paidInAdvance(inv)`
+- `apps/web/lib/invoice-pending-mirror.ts`: `isPendingMirrorInvoice(inv)`, `pendingMirrorCopy(storeOnly)`, `pendingMirrorBannerTail(storeOnly, linesHere)`, `paidInAdvance(inv)`
 - `apps/web/lib/invoice-reminder.ts`: `canSendReminder(inv)`
 - `apps/web/lib/invoice-revision.ts`: `revisedBadgeText(revisedAt?, timeZone?)`, `overpaidText(overpaidBy?)`, `ORDER_REVISIONS_HASH`, `orderRevisionLogHref(orderId?)`
 - `apps/web/lib/invoice-sale-terms.ts`: `{AT_SALE_WINDOW_MS, isPaidAtSale, isPaymentTermsText, termsAndConditionsToShow} from @routeflow/pricing`, `{PaidAtSaleInvoice} from @routeflow/pricing`
@@ -158,7 +160,7 @@
 - `apps/web/lib/invoice-terms.ts`: `getDaysForTerms(terms)`, `addDaysIso(iso, days)`
 - `apps/web/lib/invoice-update-link.ts`: `UPDATE_FROM_ORDER_PARAM`, `invoiceUpdateFromOrderHref(invoiceId)`
 - `apps/web/lib/invoice-void-copy.ts`: `VOID_FALLBACK_COPY`, `voidFailureDescription(err)`, `voidFailureToast(err, open)`
-- `apps/web/lib/issued-edit-local-refusal.ts`: `isIssuedEditLocalRefusal(err)`
+- `apps/web/lib/issued-edit-local-refusal.ts`: `isServerWordedEditRefusal(err)`, `isIssuedEditLocalRefusal(err)`
 - `apps/web/lib/json-export.ts`: `downloadJsonFile(filename, data)`, `jsonExportFilename(prefix, disposition)`
 - `apps/web/lib/kept-draft-invoice.ts`: `keptDraftInvoiceId(err)`, `KEPT_DRAFT_TOAST`, `keptDraftToast(err)`, `keptOrderId(err)`, `keptSaleHref(err)`
 - `apps/web/lib/kept-labels-copy.ts`: `keptLabelsNote(labels)`, `keptLabelsNoteForBulk(kept)`
@@ -190,7 +192,7 @@
 - `apps/web/lib/order-line-lock.ts`: `DELIVERED_LINE_LOCK_HINT`, `correctableLineNote(qty, unit?)`, `takeOffTitle(item)`, `TAKE_OFF_BODY`, `CORRECTED_SAVED_TITLE`, `isLineDeliveredLocked(orderStatus, line)`, `isLineCorrectable(line)`, `takeOffFields(line)`, `correctedQtyFields(line, qtyChanged)`, `deleteUpdates(lines, ids)`, `deliveredLockedLineIds(orderStatus, lines)`, `lockedLineHint(line, itemName?)`, `savedTitle(order, items, pendingDeletes)`
 - `apps/web/lib/order-line-unit.ts`: `interface PackBase`, `interface UnitLine`, `applyLineUnit(li, option, ctx)`, `customerLineSpecial(lp, keep?)`, `interface LayerFrom`, `interface LayerPricedLine`, `masterLayerFrom(tierPrices, tier)`, `repriceLineFromLayer(li, ctx)`, `unitPickerValueOf(li)`, `ladderProductOf(li)`, `unitLabelPayload(li)`, `sameProductUnit(a, b)`, `mergeSameLine(into, add)`, `lineIsSpecialAt(i)`, `isLayerManualLine(line, layer?)`
 - `apps/web/lib/order-list-columns.tsx`: `orderStatusColumn()`, `orderDateColumn()`
-- `apps/web/lib/order-overpay.ts`: `interface OrderOverpayInfo`, `parseOrderEditWouldOverpay(err)`, `orderOverpayCopy(info, canRecordReturn)`, `ORDER_OVERPAY_GENERIC_COPY`, `parseOrderEditBelowCredit(err)`
+- `apps/web/lib/order-overpay.ts`: `interface OrderOverpayInfo`, `parseOrderEditWouldOverpay(err)`, `orderOverpayCopy(info, canRecordReturn)`, `ORDER_OVERPAY_GENERIC_COPY`, `creditedTotalCopy(total)`, `parseOrderEditBelowCredit(err)`, `ORDER_BELOW_CREDIT_UNCITED_COPY`
 - `apps/web/lib/order-preview-totals.ts`: `interface OrderPreviewTotalsSource`, `interface OrderPreviewRow`, `orderPreviewTotalsRows(o)`
 - `apps/web/lib/order-status-label.ts`: `{FULFILMENT_METHODS}`, `orderStatusText(status, method, normal)`
 - `apps/web/lib/order-tax-label.ts`: `orderTaxLabel(order, invoices, configuredPercent)`
@@ -244,6 +246,7 @@
 - `apps/web/lib/receivable-summary-total.ts`: `receivableSummaryBalanceTotal(rows)`, `receivableSummaryBreakdown(rows)`
 - `apps/web/lib/recent-contact.ts`: `DUPLICATE_OUTREACH_DAYS`, `CONTACT_NOT_RECORDED`, `useRecentContactCtx()`, `recentContactLine(last, ctx)`, `lastContactAgo(last, ctx)`, `isOwnEmailToday(last, ctx)`
 - `apps/web/lib/refocus-scanner.ts`: `insideClosingDialog(el)`, `isTextEntryElement(el)`, `isTextEntryActive(doc)`, `scheduleScannerRefocus(ref, delaysMs, opts)`
+- `apps/web/lib/refresh-no-answer.ts`: `serverDidNotJudge(err)`
 - `apps/web/lib/refund-line.ts`: `refundLineText(l, zone)`, `appliedMemoWords(paidOut, applied)`
 - `apps/web/lib/refund-slip.ts`: `interface RefundSlipProfile`, `interface RefundSlipLine`, `type RefundSlipPayout`, `interface RefundSlipModel`, `buildRefundSlip(input)`
 - `apps/web/lib/refund-toast.ts`: `refundSuccessToast(method, res)`
@@ -309,6 +312,7 @@
 - `apps/web/lib/tier-label.ts`: `tierLabel(labels, n)`
 - `apps/web/lib/tier-one-label.ts`: `TIER_ONE_DEFAULT_LABEL`, `tierOneLabel(labels)`, `productTierLabel(labels, n)`
 - `apps/web/lib/timezones.ts`: `SUGGESTED_TIME_ZONE`, `TIME_ZONE_REQUIRED_COPY`, `listTimeZones()`, `canonicalTimeZone(value)`, `isValidTimeZone(value)`
+- `apps/web/lib/totals-product.ts`: `type TotalsProduct`, `totalsProduct(p)`
 - `apps/web/lib/touch-first.ts`: `TOUCH_FIRST_QUERY`, `isTouchFirst()`
 - `apps/web/lib/trip-draft.ts`: `interface TripDraft`, `saveTripDraft(orderIds)`, `loadTripDraft()`, `clearTripDraft()`
 - `apps/web/lib/umami-tag.ts`: `UMAMI_SCRIPT_SRC`, `STATIC_SITE_PATHS`, `UMAMI_OWN_DOMAIN`, `umamiAllowedPath(pathname)`, `umamiScriptProps(websiteId, pathname)`

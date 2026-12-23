@@ -27,7 +27,7 @@ jest.mock("@/lib/tenant-features", () => ({
     data: { capabilities: { fulfilment: { counter: "always", methods: ["PICKUP"] } } },
   }),
 }));
-let mockGroups = ["PRICING", "ORDERS", "FINANCE"];
+let mockGroups = ["PRICING", "ORDERS", "COUNTER", "FINANCE"];
 const mockGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: { get: (...a: unknown[]) => mockGet(...a) },
@@ -116,7 +116,7 @@ beforeEach(() => {
   mockPush.mockClear();
   mockPath = "/orders";
   mockRole = "OPERATOR";
-  mockGroups = ["PRICING", "ORDERS", "FINANCE"];
+  mockGroups = ["PRICING", "ORDERS", "COUNTER", "FINANCE"];
   mockGet.mockReset();
   mockGet.mockImplementation((url: string) =>
     Promise.resolve({

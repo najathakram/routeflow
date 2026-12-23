@@ -123,7 +123,7 @@ export default function PrivacyPage() {
           route sequencing, proof-of-delivery (POD) photos, signatures, and delivery notes.
         </li>
         <li>
-          <strong>Financial data:</strong> invoices, credit notes, vendor bills, payment records
+          <strong>Financial data:</strong> invoices, credit memos, vendor bills, payment records
           (including post-dated check details where a Tenant uses that feature), and billing
           history. Card payments are processed by <strong>Stripe</strong>; {BRAND.name} does not
           store full card numbers.

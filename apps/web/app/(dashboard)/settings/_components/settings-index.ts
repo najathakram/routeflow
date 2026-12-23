@@ -601,6 +601,16 @@ const ENTRIES: IndexEntry[] = [
     ["discount", "list price", "invoice"],
   ),
   ...card(
+    "product-totals",
+    "Total by product",
+    "Add up every flavor of a product under the lines",
+    "invoicing",
+    "payments",
+    "Invoicing",
+    ["flavor", "variant", "totals", "count"],
+    { anchor: "product-totals" },
+  ),
+  ...card(
     "deposits",
     "Deposits",
     "Collect a deposit when the order is placed",

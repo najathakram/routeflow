@@ -30,7 +30,13 @@ export function newDocumentDiscountBase(now: Date = new Date()): DiscountTaxBase
  */
 export function invoiceFooterTotals(
   lines: readonly InvoiceTotalsLine[],
-  o: { discount: number; shipping: number; taxRate?: number; discountBase: DiscountTaxBase },
+  o: {
+    discount: number;
+    shipping: number;
+    taxRate?: number;
+    isTaxExempt?: boolean;
+    discountBase: DiscountTaxBase;
+  },
 ) {
   return computeInvoiceTotals(lines, { ...o, discountBase: o.discountBase });
 }

@@ -31,7 +31,6 @@ const base = (over: Partial<InvoiceEditInputs> = {}): InvoiceEditInputs => ({
   status: InvoiceStatus.SENT,
   orderId: null,
   payments: { live: 0, confirmed: 0 },
-  openRequests: { cash: false, online: false },
   creditAgainst: false,
   hasUnitLine: false,
   ...over,
@@ -75,7 +74,6 @@ describe("invoiceEditDecision: the state table (SA-1508 section 6)", () => {
       reasonOf({
         ...base({ admin: false }),
         payments: boom,
-        openRequests: boom,
         creditAgainst: undefined,
       }),
     ).toBe("NOT_ADMIN");
@@ -127,8 +125,6 @@ describe("invoiceEditDecision: the state table (SA-1508 section 6)", () => {
 describe("invoiceEditDecision: money gates and precedence (A2-6)", () => {
   it.each<[string, Partial<InvoiceEditInputs>, string]>([
     ["filed month", { filedBlocked: true }, "FILED"],
-    ["cash declaration waiting", { openRequests: { cash: true, online: false } }, "PAYING_CASH"],
-    ["card request open", { openRequests: { cash: false, online: true } }, "PAYING_ONLINE"],
     ["a payment row not yet confirmed", { payments: { live: 1, confirmed: 0 } }, "PENDING_PAYMENT"],
     ["a confirmed payment", { payments: { live: 1, confirmed: 1 } }, "PAID"],
     ["a credit note or return", { creditAgainst: true }, "CREDIT"],
@@ -142,7 +138,6 @@ describe("invoiceEditDecision: money gates and precedence (A2-6)", () => {
   it("a figure-free save passes every money gate", () => {
     const all = base({
       filedBlocked: true,
-      openRequests: { cash: true, online: true },
       payments: { live: 2, confirmed: 1 },
       creditAgainst: true,
       hasUnitLine: true,
@@ -151,10 +146,9 @@ describe("invoiceEditDecision: money gates and precedence (A2-6)", () => {
     expect(invoiceEditDecision(all, { money: false })).toEqual({ action: "EDIT", blocked: null });
   });
 
-  it("precedence, first hit wins: FILED, PAYING_CASH, PAYING_ONLINE, PENDING_PAYMENT, PAID, CREDIT, UNIT_LINE, TOTAL_NOT_FROM_LINES", () => {
+  it("precedence, first hit wins: FILED, PENDING_PAYMENT, PAID, CREDIT, UNIT_LINE, TOTAL_NOT_FROM_LINES", () => {
     let i = base({
       filedBlocked: true,
-      openRequests: { cash: true, online: true },
       payments: { live: 2, confirmed: 1 },
       creditAgainst: true,
       hasUnitLine: true,
@@ -163,10 +157,6 @@ describe("invoiceEditDecision: money gates and precedence (A2-6)", () => {
     const seen: string[] = [];
     seen.push(reasonOf(i)!);
     i = { ...i, filedBlocked: false };
-    seen.push(reasonOf(i)!);
-    i = { ...i, openRequests: { cash: false, online: true } };
-    seen.push(reasonOf(i)!);
-    i = { ...i, openRequests: { cash: false, online: false } };
     seen.push(reasonOf(i)!); // live 2 > confirmed 1: pending first
     i = { ...i, payments: { live: 1, confirmed: 1 } };
     seen.push(reasonOf(i)!);
@@ -178,8 +168,6 @@ describe("invoiceEditDecision: money gates and precedence (A2-6)", () => {
     seen.push(reasonOf(i)!);
     expect(seen).toEqual([
       "FILED",
-      "PAYING_CASH",
-      "PAYING_ONLINE",
       "PENDING_PAYMENT",
       "PAID",
       "CREDIT",
@@ -253,17 +241,11 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
           .fn()
           .mockResolvedValue([{ status: "PAID" }, { status: "VOID" }, { status: "DRAFT" }]),
       },
-      buyerPaymentRequest: { findMany: jest.fn().mockResolvedValue([{ kind: "CARD" }]) },
       creditNote: { count: jest.fn().mockResolvedValue(1) },
     });
     const r = await loadInvoiceEditInputs(db, inv());
     expect(r.payments).toEqual({ live: 2, confirmed: 1 }); // the VOID row carries no money and never blocks
-    expect(r.openRequests).toEqual({ cash: false, online: true });
     expect(r.creditAgainst).toBe(true);
-    expect(db.buyerPaymentRequest.findMany).toHaveBeenCalledWith({
-      where: { customerId: "cust-1", status: { in: ["PENDING", "SETTLING"] } },
-      select: { kind: true },
-    });
     expect(db.creditNote.count).toHaveBeenCalledWith({
       where: { invoiceId: "inv-1", status: { not: "VOID" } },
     });
@@ -491,7 +473,6 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     });
     expect((await draft.run()).editAction).toBe("EDIT");
     expect(db.invoicePayment.findMany).not.toHaveBeenCalled();
-    expect(db.buyerPaymentRequest.findMany).not.toHaveBeenCalled();
   });
 
   it("REG-B1593 P2: the detail read of a sale invoice with the switch on answers what the PATCH answers (EDIT; PAID with correctIssued off)", async () => {
@@ -506,6 +487,10 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
         orderItem: { findMany: jest.fn().mockResolvedValue([]) },
         invoiceItem: { findMany: jest.fn().mockResolvedValue([]) },
         return: { findFirst: jest.fn().mockResolvedValue(null) },
+        returnItem: {
+          count: jest.fn().mockResolvedValue(0),
+          findFirst: jest.fn().mockResolvedValue(null),
+        },
         deliveryMutation: { findMany: jest.fn().mockResolvedValue([]) },
         systemConfig: {
           findFirst: jest
@@ -672,7 +657,7 @@ describe("REG-B1593: the sale profile (R3)", () => {
   const seam = (newTotal = 60) => ({ money: true, newTotal });
   const paid = { status: InvoiceStatus.PARTIAL, payments: { live: 1, confirmed: 1 } };
 
-  it("REG-B1593 P1: the sale profile judges status with correctIssued and ZERO_TOTAL, and leaves PAYING_*, PENDING_PAYMENT, CREDIT, UNIT_LINE and TOTAL_NOT_FROM_LINES to the engine", () => {
+  it("REG-B1593 P1: the sale profile judges status with correctIssued and ZERO_TOTAL, and leaves PENDING_PAYMENT, CREDIT, UNIT_LINE and TOTAL_NOT_FROM_LINES to the engine", () => {
     const credit = {
       creditAgainst: true,
       creditByLine: { l1: { qty: 4, amount: 20, items: 1 } },
@@ -685,14 +670,6 @@ describe("REG-B1593: the sale profile (R3)", () => {
       ["PARTIAL + off", paid, seam(), "PAID", "PAID"], // red today: EDIT (the sale returned EDIT before any check)
       ["PARTIAL + on", { ...paid, correctIssued: true }, seam(), null, null],
       ["newTotal 0", {}, seam(0), "ZERO_TOTAL", "ZERO_TOTAL"], // red today: EDIT
-      ["open cash", { openRequests: { cash: true, online: false } }, seam(), null, "PAYING_CASH"],
-      [
-        "open online",
-        { openRequests: { cash: false, online: true } },
-        seam(),
-        null,
-        "PAYING_ONLINE",
-      ],
       [
         "live 2 / confirmed 1 + on",
         { ...paid, payments: { live: 2, confirmed: 1 }, correctIssued: true },

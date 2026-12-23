@@ -18,6 +18,7 @@ import { useBuyerAnalytics, useBuyerStatement } from "@/lib/api/buyer";
 import { paymentMethodLabel } from "@/lib/payment-methods";
 import { refundHow } from "@routeflow/types";
 import { fmtCalendarDate } from "@/lib/formatting";
+import { MovedToCredit } from "@/components/MovedToCredit";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -333,7 +334,7 @@ export default function FinancesPage() {
                     </p>
                   </div>
                   <span className="ml-3 flex-shrink-0 text-sm font-semibold text-success">
-                    {fmt(p.amount)}
+                    <MovedToCredit payment={p} /> {fmt(p.amount)}
                   </span>
                 </div>
               ))}

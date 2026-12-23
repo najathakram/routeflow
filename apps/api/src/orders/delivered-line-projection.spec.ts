@@ -158,8 +158,8 @@ describe("W-1726 projectedHeldForCut: what a decrease-only cut leaves", () => {
     it("an uncited note (no items)", async () => {
       expect(await project([line()], cut(20), fakeDb({ notes: [{ items: [] }] }))).toBeNull();
     });
-    it("a CREDIT_NOTE or ADVANCE payment row", async () => {
-      expect(await project([line()], cut(20), fakeDb({ creditPayment: true }))).toBeNull();
+    it("credit applied as a payment does not count: the cut gives it back (W-2591)", async () => {
+      expect(await project([line()], cut(20), fakeDb({ creditPayment: true }))).not.toBeNull();
     });
     it("no credit at all: the cut projects", async () => {
       expect(await project([line()], cut(20), fakeDb())).not.toBeNull();

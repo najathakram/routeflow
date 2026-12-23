@@ -21,7 +21,9 @@ import {
   FLOOR_ENV,
   MAX_DEFAULT_FLOOR_GB,
   GATE_TIMEOUT_EXIT_CODE,
+  LOCK_BUSY_EXIT_CODE,
   LOCK_NAME,
+  OWN_SLOT_ENV,
   WAIT_LINE_MS,
   enterApiTypecheckGate,
   locksDir,
@@ -29,7 +31,7 @@ import {
   freeFloor,
   needsGate,
   ramWaitMs,
-  waitForRamBeforeSlot,
+  waitBeforeSlot,
 } from "./lib/api-typecheck-gate.mjs";
 import { withHeavySlot } from "./lib/heavy-slot.mjs";
 import { bootStamp, ownerPath } from "./lib/mkdir-lock.mjs";
@@ -490,10 +492,11 @@ test("inside a held heavy slot, a below-floor type check times out and a queued 
   assert.deepEqual(order, ["gate-returned", "second-ran"]);
 });
 
-test("waitForRamBeforeSlot: holds nothing, waits up to the max wait, then fails loud; skips in CI or with the gate off", async () => {
+test("waitBeforeSlot: holds nothing, waits up to the max wait, then fails loud; skips in CI or with the gate off", async () => {
   for (const env of [{ CI: "1" }, { RF_API_TYPECHECK_GATE: "off" }]) {
-    const r = await waitForRamBeforeSlot({
+    const r = await waitBeforeSlot({
       env,
+      dir: tmp(),
       ...clock(),
       log: () => {},
       free: () => GB,
@@ -503,8 +506,9 @@ test("waitForRamBeforeSlot: holds nothing, waits up to the max wait, then fails 
   }
   const lines = [];
   let n = 0;
-  const ok = await waitForRamBeforeSlot({
+  const ok = await waitBeforeSlot({
     env: {},
+    dir: tmp(),
     ...clock(),
     log: (l) => lines.push(l),
     free: () => (++n < 40 ? 4 * GB : 13 * GB),
@@ -517,8 +521,9 @@ test("waitForRamBeforeSlot: holds nothing, waits up to the max wait, then fails 
   );
   const c = clock();
   const t0 = c.now();
-  const low = await waitForRamBeforeSlot({
+  const low = await waitBeforeSlot({
     env: {},
+    dir: tmp(),
     ...c,
     log: () => {},
     free: () => GB,
@@ -538,7 +543,7 @@ test("the ratchet waits for RAM BEFORE it takes its own slot, and takes none whe
   const code = await runInOwnSlot({
     env: {},
     log: () => {},
-    waitForRam: async () => (calls.push("ram"), { ok: true }),
+    waitBeforeSlot: async () => (calls.push("ram"), { ok: true }),
     withSlot: async (o, fn) => (calls.push(`slot:${o.label}`), fn()),
     runChild: async () => (calls.push("child"), 0),
   });
@@ -549,7 +554,7 @@ test("the ratchet waits for RAM BEFORE it takes its own slot, and takes none whe
   const code2 = await runInOwnSlot({
     env: {},
     log: (l) => logged.push(l),
-    waitForRam: async () => ({
+    waitBeforeSlot: async () => ({
       ok: false,
       code: 75,
       reason: "api-typecheck: not enough free RAM ...",
@@ -561,8 +566,205 @@ test("the ratchet waits for RAM BEFORE it takes its own slot, and takes none whe
   assert.deepEqual(calls2, []);
   assert.deepEqual(logged, ["api-typecheck: not enough free RAM ..."]);
   const src = readFileSync(join(ROOT, "apps", "api", "scripts", "check-types-ratchet.mjs"), "utf8");
-  assert.match(
-    src,
-    /runInOwnSlot\(\{[\s\S]*waitForRam: waitForRamBeforeSlot,[\s\S]*withSlot: withHeavySlot,/,
+  assert.match(src, /runInOwnSlot\(\{[\s\S]*waitBeforeSlot,[\s\S]*withSlot: withHeavySlot,/);
+});
+
+// W-2633: a check that waits for another check's lock must hold no heavy slot (12-22: 3 of 4 slots only waited).
+const writeOwner = (dir, owner) => {
+  mkdirSync(join(dir, LOCK_NAME), { recursive: true });
+  writeFileSync(
+    ownerPath(join(dir, LOCK_NAME)),
+    JSON.stringify({ pid: process.pid, token: "t", at: Date.now(), bootAt: bootStamp(), ...owner }),
   );
+};
+
+test("a held lock is waited for BEFORE the slot is asked for, one line every 30 s", async () => {
+  const dir = tmp();
+  writeOwner(dir);
+  const c = clock();
+  const t0 = c.now();
+  const events = [];
+  const lines = [];
+  const code = await runInOwnSlot({
+    env: {},
+    waitBeforeSlot: () =>
+      waitBeforeSlot({
+        env: {},
+        dir,
+        now: c.now,
+        sleep: async (ms) => {
+          await c.sleep(ms);
+          if (c.now() - t0 >= 94_000)
+            rmSync(join(dir, LOCK_NAME), { recursive: true, force: true });
+        },
+        log: (l) => lines.push(l),
+        free: PLENTY,
+        floorInfo: FLOOR12,
+      }),
+    withSlot: async (o, fn) => (events.push(`slot at ${(c.now() - t0) / 1000}s`), fn()),
+    runChild: async () => 0,
+  });
+  assert.equal(code, 0);
+  assert.deepEqual(events, ["slot at 94s"]);
+  assert.equal(lines.length, 4, lines.join("\n")); // at 0, 30, 60 and 90 s
+  assert.match(lines[0], /API type check already running \(pid \d+, .*before taking a heavy slot/);
+});
+
+test("before the slot: a free lock, a dead holder or an earlier boot's holder is not waited for", async () => {
+  const dead = spawnSync(process.execPath, ["-e", "0"]).pid;
+  for (const owner of [null, { pid: dead }, { bootAt: bootStamp() - 3_600_000 }]) {
+    const dir = tmp();
+    if (owner) writeOwner(dir, owner);
+    const lines = [];
+    const r = await waitBeforeSlot({
+      env: {},
+      dir,
+      ...clock(),
+      sleep: async () => assert.fail(`must not wait: ${JSON.stringify(owner)}`),
+      log: (l) => lines.push(l),
+      free: PLENTY,
+      floorInfo: FLOOR12,
+    });
+    assert.equal(r.ok, true);
+    assert.deepEqual(lines, []);
+  }
+});
+
+test("before the slot: a lock never freed gives up at the max wait, exit 75, the check did not run", async () => {
+  const dir = tmp();
+  writeOwner(dir);
+  const c = clock();
+  const t0 = c.now();
+  const r = await waitBeforeSlot({
+    env: { RF_API_TYPECHECK_MAX_WAIT_MIN: "1" },
+    dir,
+    ...c,
+    log: () => {},
+    free: PLENTY,
+    floorInfo: FLOOR12,
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, GATE_TIMEOUT_EXIT_CODE);
+  assert.match(r.reason, /the API type-check lock; the type check did NOT run \(exit 75\)/);
+  assert.equal(c.now() - t0, 60_000);
+  assert.equal(existsSync(join(dir, LOCK_NAME)), true, "the holder's lock is left alone");
+});
+
+// R-4455 B1: every outside waiter sees the lock free at once. Those that lose it must give the slot back.
+const SLOT_URL = pathToFileURL(
+  join(ROOT, "apps", "api", "scripts", "lib", "check-types-slot.mjs"),
+).href;
+const HEAVY_URL = pathToFileURL(join(ROOT, "scripts", "lib", "heavy-slot.mjs")).href;
+
+test("two waiters and a holder, real processes: no waiter waits for the lock inside a slot", async () => {
+  const locks = tmp();
+  const slots = tmp();
+  writeFileSync(join(slots, "slots"), "3");
+  // The child in the slot: the real gate, then a 1.5 s "type check". CHECK logs like the ratchet does.
+  const child = `const { enterApiTypecheckGate } = await import(${JSON.stringify(GATE_URL)});
+    const g = await enterApiTypecheckGate({ free: () => 64 * 1024 ** 3, pollMs: 50 });
+    if (!g.ok) process.exit(g.code);
+    setTimeout(() => { g.release(); console.log("CHECKED"); }, 1500);`;
+  const waiter = `const gate = await import(${JSON.stringify(GATE_URL)});
+    const { runInOwnSlot } = await import(${JSON.stringify(SLOT_URL)});
+    const { spawnAsync, withHeavySlot } = await import(${JSON.stringify(HEAVY_URL)});
+    const code = await runInOwnSlot({
+      waitBeforeSlot: (o) => gate.waitBeforeSlot({ ...o, free: () => 64 * 1024 ** 3, pollMs: 50 }),
+      withSlot: (o, fn) => withHeavySlot({ ...o, branch: "t", dir: ${JSON.stringify(slots)}, env: {},
+        pollMs: 20, maxCpuPct: 100, maxMemPct: 100, sampleLoad: async () => ({ cpuPct: 0, memPct: 0 }),
+        log: () => {} }, fn),
+      runChild: async (extra) => (await spawnAsync(process.execPath,
+        ["--input-type=module", "-e", ${JSON.stringify(child)}], { env: { ...process.env, ...extra } })).status,
+    });
+    process.exit(code);`;
+  const env = { ...process.env, CI: "", RF_LOCKS_DIR: locks, RF_API_TYPECHECK_GATE: "" };
+  delete env.RF_HEAVY_SLOT_TOKEN;
+  delete env.RF_HEAVY_SLOT;
+  const run = (args) => {
+    const p = spawn(process.execPath, ["--input-type=module", "-e", ...args], { env });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (out += d));
+    return { p, done: new Promise((res) => p.on("close", (code) => res({ code, out }))) };
+  };
+  const holder = run([
+    `const { enterApiTypecheckGate } = await import(${JSON.stringify(GATE_URL)});
+     const g = await enterApiTypecheckGate({ free: () => 64 * 1024 ** 3 });
+     console.log("HELD"); setTimeout(() => g.release(), 2500);`,
+  ]);
+  const all = [holder];
+  try {
+    await new Promise((res, rej) => {
+      holder.p.stdout.on("data", (d) => String(d).includes("HELD") && res());
+      holder.p.on("exit", (code) => rej(new Error(`holder exited ${code} before holding`)));
+    });
+    all.push(run([waiter]), run([waiter]));
+    const [, a, b] = await Promise.all(all.map((x) => x.done));
+    for (const r of [a, b]) {
+      assert.equal(r.code, 0, r.out);
+      assert.match(r.out, /CHECKED/);
+      for (const line of r.out.split("\n").filter((l) => /already running/.test(l)))
+        assert.match(line, /before taking a heavy slot/, `waited inside a slot:\n${r.out}`);
+    }
+  } finally {
+    for (const x of all) x.p.kill();
+    for (const d of [locks, slots]) rmSync(d, { recursive: true, force: true });
+  }
+});
+
+test("the own-slot child tries the lock once; busy is its own exit code, never a wait", async () => {
+  let tries = 0;
+  const g = await enterApiTypecheckGate({
+    env: { [OWN_SLOT_ENV]: "1" },
+    dir: tmp(),
+    ...clock(),
+    sleep: async () => assert.fail("must not wait inside the slot"),
+    log: () => {},
+    free: PLENTY,
+    tryLock: () => (tries++, false),
+  });
+  assert.equal(g.ok, false);
+  assert.equal(g.code, LOCK_BUSY_EXIT_CODE);
+  assert.equal(tries, 1);
+});
+
+test("a busy lock gives the slot back, waits 1-2 s, keeps one start time and never leaks the code", async () => {
+  const starts = [];
+  const pauses = [];
+  const results = [LOCK_BUSY_EXIT_CODE, LOCK_BUSY_EXIT_CODE, 0];
+  let slots = 0;
+  const code = await runInOwnSlot({
+    env: {},
+    now: () => 5_000,
+    sleep: async (ms) => void pauses.push(ms),
+    log: () => {},
+    waitBeforeSlot: async ({ start }) => (starts.push(start), { ok: true }),
+    withSlot: async (o, fn) => (slots++, fn()),
+    runChild: async (extra) => {
+      assert.deepEqual(extra, { [OWN_SLOT_ENV]: "1" });
+      return results.shift();
+    },
+  });
+  assert.equal(code, 0);
+  assert.equal(slots, 3);
+  assert.deepEqual(starts, [5_000, 5_000, 5_000]);
+  assert.equal(pauses.length, 2);
+  for (const ms of pauses) assert.ok(ms >= 1000 && ms <= 2000, `${ms} ms`);
+  const src = readFileSync(join(ROOT, "apps", "api", "scripts", "check-types-ratchet.mjs"), "utf8");
+  assert.match(src, /env: \{ \.\.\.process\.env, \.\.\.childEnv \}/);
+});
+
+test("the max wait is one total: a start long ago gives up even with the lock free", async () => {
+  const c = clock();
+  const r = await waitBeforeSlot({
+    env: { RF_API_TYPECHECK_MAX_WAIT_MIN: "1" },
+    dir: tmp(),
+    ...c,
+    start: c.now() - 60_000,
+    log: () => {},
+    free: PLENTY,
+    floorInfo: FLOOR12,
+  });
+  assert.equal(r.ok, false);
+  assert.equal(r.code, GATE_TIMEOUT_EXIT_CODE);
 });

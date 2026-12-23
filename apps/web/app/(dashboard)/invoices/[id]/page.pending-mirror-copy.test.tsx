@@ -100,6 +100,15 @@ describe("invoice page: the pending-mirror wording follows the order, then the c
     expect(text).not.toMatch(/deliver/i);
   });
 
+  it("W-2593: where the lines can be changed, the banner's Edit is a link to the edit page", () => {
+    mockInvoice = { ...draftMirror(), linesEditableBeforeDelivery: true, editAction: "EDIT_ORDER" };
+    renderWithProviders(<InvoiceDetailPage />);
+    expect(document.body.textContent).toContain("To change what's billed, choose Edit. If");
+    const banner = screen.getByRole("link", { name: "Edit this invoice" });
+    expect(banner).toHaveAttribute("href", "/invoices/inv-1/edit");
+    expect(banner).toHaveClass("min-h-11");
+  });
+
   it("R3a: a ROUTE order at the same business says delivery", () => {
     const text = show("ROUTE", MIXED);
     expect(text).toContain("until it's delivered.");
@@ -137,5 +146,34 @@ describe("invoice page: the pending-mirror wording follows the order, then the c
     const send = screen.getByRole("button", { name: "Send" });
     expect(send).toBeDisabled();
     expect(send).toHaveAccessibleDescription("Sends after delivery");
+  });
+});
+
+describe("invoice page: a saved draft (W-2672)", () => {
+  const saved = (linesEditableBeforeDelivery: boolean) => {
+    mockCapability = STORE_ONLY;
+    mockInvoice = {
+      ...draftMirror(),
+      editAction: "EDIT_ORDER",
+      linesEditableBeforeDelivery,
+      issueSaleOffered: linesEditableBeforeDelivery, // the server offers both to the same people
+      order: { ...draftMirror().order, status: "DRAFT" },
+    };
+    renderWithProviders(<InvoiceDetailPage />);
+    return document.body.textContent ?? "";
+  };
+
+  it("lines open: no note, no locked Send, no Update from order, no Edit on order; Edit stays", () => {
+    const text = saved(true);
+    expect(text).not.toContain("This invoice follows order");
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(screen.queryByText("Update from order")).toBeNull();
+    expect(screen.queryByText("Edit on order")).toBeNull();
+    expect(screen.getAllByRole("link", { name: "Edit" }).length).toBeGreaterThan(0);
+  });
+
+  it("lines shut (switch off, or not theirs to issue): as before", () => {
+    expect(saved(false)).toContain("This invoice follows order");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   });
 });

@@ -33,6 +33,7 @@ import { paymentRowBadge } from "@/lib/check-badge";
 import { invoiceStatusVariant } from "@/lib/buyer-invoice-status";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { paymentMethodLabel } from "@/lib/payment-methods";
+import { MovedToCredit } from "@/components/MovedToCredit";
 import { isPaymentTermsText } from "@/lib/invoice-sale-terms";
 import { InvoiceAccountRows } from "@/components/InvoiceAccountRows";
 import { InvoiceRevisionMarks } from "@/components/InvoiceRevisionMarks";
@@ -520,7 +521,8 @@ export default function BuyerInvoiceDetailPage() {
                       {paymentMethodLabel(p.method)}
                     </td>
                     <td className="px-4 py-3 text-sm">
-                      {badge && <Badge variant={badge.variant}>{badge.label}</Badge>}
+                      {badge && <Badge variant={badge.variant}>{badge.label}</Badge>}{" "}
+                      <MovedToCredit payment={p} />
                     </td>
                     <td
                       className={`px-4 py-3 text-right text-sm font-medium ${

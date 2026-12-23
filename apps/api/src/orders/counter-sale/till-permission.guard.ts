@@ -64,7 +64,7 @@ export async function assertStaffMay(
 }
 
 /**
- * BO-07 (D3): an OPERATOR whose admin switched the ORDERS group off cannot use the till. Runs AFTER
+ * BO-07 (D3): an OPERATOR whose admin switched the COUNTER group off cannot use the till. Runs AFTER
  * RolesGuard (a DRIVER or CUSTOMER never reaches a permissions read). Refusal is a 403 PERMISSION_DENIED
  * naming the group. Not on the counter-sale void, which stays on VOID_SALE.
  */

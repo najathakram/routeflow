@@ -16,6 +16,8 @@ export interface BarAction {
   disabled?: boolean;
   /** A write: disabled while the workspace is read-only, like the WriteButton it mirrors. */
   write?: boolean;
+  /** Why it is off, read out inside the menu (the bar's own line is hidden from assistive tech while it is open). */
+  hint?: string;
 }
 
 export function NewSaleBarMore({ actions }: { actions: BarAction[] }) {
@@ -24,6 +26,7 @@ export function NewSaleBarMore({ actions }: { actions: BarAction[] }) {
     label: a.label,
     onSelect: a.run,
     disabled: a.disabled || (a.write && readOnly),
+    hint: a.hint,
   }));
   return (
     <div className="md:hidden">
@@ -32,14 +35,15 @@ export function NewSaleBarMore({ actions }: { actions: BarAction[] }) {
   );
 }
 
-type Slot = Pick<BarAction, "run" | "disabled">;
+type Slot = Pick<BarAction, "run" | "disabled" | "hint">;
 
-/** New sale offers only Cancel here; Other charge also folds Preview, Download and Save as draft. */
+/** New sale offers Cancel here (and an invoice-first Save draft, W-2627); Other charge also folds Preview, Download and Save as draft. */
 export function newSaleBarActions(
   isSale: boolean,
-  s: { preview: Slot; download: Slot; saveDraft: Slot; cancel: Slot },
+  s: { preview: Slot; download: Slot; saveDraft: Slot; cancel: Slot; saleDraft?: Slot },
 ): BarAction[] {
   return [
+    ...(isSale && s.saleDraft ? [{ label: "Save draft", write: true, ...s.saleDraft }] : []),
     ...(isSale
       ? []
       : [

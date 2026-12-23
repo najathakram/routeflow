@@ -1467,6 +1467,38 @@ export const FEATURE_REGISTRY: readonly FeatureDef[] = [
     },
   },
   {
+    key: "invoice_edit_before_delivery",
+    grant: { override: false, plan: false, mode: true },
+    nature: { purpose: "business", category: "hand_over" },
+    keywords: ["invoice edit", "before delivery", "draft invoice", "order"],
+    ifOff:
+      "The lines of an undelivered order's invoice change only from the order, not from the invoice.",
+    kind: "boolean",
+    area: "sales",
+    label: "Edit an invoice before delivery",
+    description:
+      "Editing the lines of an undelivered order's draft invoice changes the order and its stock to match.",
+    gate: {
+      via: "none",
+      state: "none",
+      added: "2026-12-22",
+      routes: [],
+      grantPath: NEW_ROW_GRANT_PATH,
+      backfill: NEW_ROW_BACKFILL,
+    },
+    billing: { skus: [], selfService: false },
+    defaultGranted: false,
+    // W-2592: read from the stored row, never the cache, by invoices/correction/mirror-door.ts; never a tenant setting.
+    config: {
+      fallbackMode: "off",
+      editableBy: "platform",
+      modes: {
+        off: { label: "Off (today's behavior)", available: true, settings: [] },
+        on: { label: "On", available: true, settings: [] },
+      },
+    },
+  },
+  {
     key: "routes_dispatch",
     grant: { override: false, plan: false, mode: true },
     nature: { purpose: "business", category: "hand_over" },

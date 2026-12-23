@@ -1,5 +1,6 @@
 import { InvoiceStatus } from "@prisma/client";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
+import { handFeeIds } from "./resync-plan";
 
 /**
  * Extracted verbatim from InvoicesService (SA-760 R-1 / SA-763r P-3: invoices.service.ts is held under its
@@ -13,9 +14,10 @@ export interface SplitReconcileDeps {
   ): Promise<Array<{ trackedCategoryId: string | null; category: any; items: any[] }>>;
   rebuildSiblingDrafts(
     order: any,
-    pairs: Array<{ draft: any; lines: any[] }>,
+    pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }>,
     basis: "order" | "delivered",
     db: any,
+    opts?: { preserveStatus?: boolean; planOnly?: boolean },
   ): Promise<any[]>;
 }
 
@@ -36,6 +38,25 @@ export async function reconcileSplitOrderDrafts(
   basis: "order" | "delivered",
   db: any,
 ): Promise<any[] | null> {
+  const plan = await splitDraftPairs(deps, orderId, db);
+  if (!plan) return null;
+  const feeIds = await handFeeIds(db, plan.order, ...plan.pairs.map((p) => p.draft)); // a hand-added fee stays on its draft (the writer takes each draft's own)
+  const pairs = plan.pairs.map((p) => ({ ...p, feeIds }));
+  const rebuilt = await deps.rebuildSiblingDrafts(plan.order, pairs, basis, db);
+  // a line taken off is billed by no draft now: left as it was, its count would read as unclean on the next rebuild
+  await db.orderItem.updateMany({
+    where: { orderId, status: "CANCELLED", invoicedQty: { not: 0 } },
+    data: { invoicedQty: 0 },
+  });
+  return rebuilt;
+}
+
+/** The split's drafts, each with the current order lines it bills; NULL as above. Reads only (the mirror door asks it too). */
+export async function splitDraftPairs(
+  deps: Pick<SplitReconcileDeps, "groupOrderLinesForInvoicing">,
+  orderId: string,
+  db: any,
+): Promise<{ order: any; pairs: Array<{ draft: any; lines: any[] }> } | null> {
   const invoices = await db.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     orderBy: { createdAt: "asc" },
@@ -97,5 +118,5 @@ export async function reconcileSplitOrderDrafts(
     pairs.push({ draft: d, lines: g.items.map((x: any) => x.li) });
   }
 
-  return deps.rebuildSiblingDrafts(order, pairs, basis, db);
+  return { order, pairs };
 }

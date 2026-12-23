@@ -24,6 +24,8 @@ export function UpdateFromOrderAction(props: {
   invoice: { id: string; orderId?: string | null; payments?: ReadonlyArray<unknown> | null };
   status: string;
   hidden?: boolean;
+  /** W-2616: an invoice-led sale, edited as it stands. */
+  sale?: boolean;
 }) {
   const fromBadge = useSearchParams()?.get(PARAM) === PARAM_VALUE;
   const usable = props.status === "DRAFT" && !!props.invoice.orderId && !props.hidden;
@@ -60,7 +62,7 @@ export function UpdateFromOrderAction(props: {
   if (!usable) {
     return landed ? (
       <p role="status" className="basis-full text-sm text-navy">
-        {LANDED_ON_INVOICE_COPY[landed.kind]}
+        {LANDED_ON_INVOICE_COPY[props.sale && landed.kind === "SENT" ? "SENT_SALE" : landed.kind]}
       </p>
     ) : null;
   }

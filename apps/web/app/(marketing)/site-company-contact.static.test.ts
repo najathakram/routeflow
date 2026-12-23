@@ -28,15 +28,16 @@ const paragraphs = (html: string, from: string, to: string) => {
 };
 
 describe("Company page", () => {
-  it("tells the founder's story in the same nine paragraphs as the home page", () => {
+  it("tells the founder's story in the same eight paragraphs as the home page", () => {
     const onHome = paragraphs(home, 'id="fd-note"', "</div>");
     const onCompany = paragraphs(company, 'class="co-body"', 'class="co-sig"');
-    expect(onHome).toHaveLength(9);
+    // owner 12-21: the "imagine a wholesaler's day" paragraph is cut (nine became eight)
+    expect(onHome).toHaveLength(8);
     expect(onCompany).toEqual(onHome);
   });
 
   it("has the same heading on both pages, a plain sentence and not a quote", () => {
-    const h = "We built this with the people who use it every day.";
+    const h = "We built this with the people who use it every day"; // owner 12-21: headlines carry no period
     expect(home).toContain(`<h2 id="fd-h" class="fd-q">${h}</h2>`);
     expect(company).toContain(`<h2 id="story-h" class="co-q">${h}</h2>`);
     expect(home).not.toContain("fd-qm");
@@ -53,7 +54,13 @@ describe("Company page", () => {
     expect(fs.existsSync(path.join(SITE, "does-and-doesnt.html"))).toBe(true);
     expect(note).toContain("14 days, with no card");
     expect(note).toContain("We reply within one business day.");
-    expect(note).toContain("I want to be honest with you.");
+    // owner 12-21: the note shows it is honest instead of announcing it
+    expect(note).not.toContain("I want to be honest");
+    expect(
+      paragraphs(home, 'id="fd-note"', "</div>").some((p) =>
+        p.startsWith(`${BRAND.name} is still new.`),
+      ),
+    ).toBe(true);
     expect(note).toContain(
       'We show the <a href="/pricing">prices</a> for Starter, Growth, and Scale before you start.',
     );
@@ -72,16 +79,18 @@ describe("Company page", () => {
       ),
     ).toContain("prorates loose pieces below a full box");
     // the owner's own words and offer (no code backs these; the PR body names them as the owner's): no degrees, customizing at no cost,
-    // working every feature with the people who use it, the market review, living the day with them
+    // working every feature with them, the market review (owner 12-21 trimmed the wording of both and cut
+    // "living the day with them" and the other software teams line)
     for (const gone of ["PhD", "University of Texas", "graduated", "straight with you"])
       expect(note).not.toContain(gone);
     for (const owner of [
       "We’ll customize it for your business at no cost, and we’ll tell you up front what we can do and when.",
-      "We worked on every feature with the people who use it every day, until it was the quickest way we could find to do the job.",
-      `We also looked at most of the products on the market: what they do, why they’re hard to use, and what they leave out. ${BRAND.name} is built to fill that gap.`,
-      `Many software teams have to imagine a wholesaler’s day. We live it with the people who use ${BRAND.name}, so we know what you need.`,
+      "We worked on every feature with them, until it was the quickest way we could find to do the job.",
+      `We also looked at the other products on the market: where they’re hard to use and what they leave out. We built ${BRAND.name} around that list.`,
     ])
       expect(note).toContain(owner);
+    for (const cut of ["imagine a wholesaler", "fill that gap", "so we know what you need"])
+      expect(note).not.toContain(cut);
     // the short version on a phone opens on the same first sentence and the same ask for help
     const short = paragraphs(home, 'class="fd-short"', "</div>");
     expect(short).toHaveLength(3);
@@ -93,10 +102,10 @@ describe("Company page", () => {
     );
     expect(short[0]).toBe(paragraphs(home, 'id="fd-note"', "</div>")[0]);
     expect(short[1]).toBe(
-      `We built ${BRAND.name} with wholesalers who use it every day, starting with my <span class="nb">co-founder’s</span> father. Many software teams have to imagine a wholesaler’s day. We live it with them.`,
+      `We built ${BRAND.name} with wholesalers who use it every day, starting with my <span class="nb">co-founder’s</span> father.`,
     );
     expect(short[2]).toBe(
-      "It takes you from order to payment. If we don’t have something you need, tell us. We’ll customize it for your business at no cost.",
+      "It takes you from order to payment. If we don’t have something you need, tell us. We’ll customize it for your business at no cost, and we’ll tell you up front what we can do and when.",
     );
   });
 
@@ -112,7 +121,9 @@ describe("Company page", () => {
 
   it("has one h1, and the line the header and footer use for the company", () => {
     expect(company.match(/<h1\b/g)).toHaveLength(1);
-    expect(company).toContain("We make wholesalers’ lives easier.");
+    // owner 12-21: the company line is the founder story in one line, and the tagline left the site
+    expect(company).toContain('<h1 id="pd-h">Built with a wholesaler, for wholesalers</h1>');
+    expect(company).not.toContain("lives easier");
   });
 
   it("has no stock photo, photo credit, or image at all in the page body", () => {
@@ -123,8 +134,11 @@ describe("Company page", () => {
   });
 
   it("makes no claim the code does not prove (the old page's list of strengths is gone)", () => {
+    // "Built with" stays banned as a strength claim; the one allowed use is the owner-approved h1 (12-21),
+    // which the founder note backs ("So we built it with him").
+    const body = company.split("Built with a wholesaler, for wholesalers").join("");
     for (const gone of ["Ships fast", "Small by design", "Built with", "award", "trusted by"]) {
-      expect(company.toLowerCase()).not.toContain(gone.toLowerCase());
+      expect(body.toLowerCase()).not.toContain(gone.toLowerCase());
     }
   });
 

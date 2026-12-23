@@ -96,6 +96,10 @@ const REGISTRY: Record<string, Entry> = {
   },
   // SA-762r F1: the cancel's line-status flip, moved verbatim out of changeStatus into the shared unwind.
   "orders/order-cancel-tx.ts::cancelOrderInTx": { kind: "exempt", reason: "status only" },
+  "orders/order-cancel-tx.ts::clearChargeDelivered": {
+    kind: "exempt",
+    reason: "deliveredQty only; no qty, price or composition column",
+  },
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": {
     kind: "exempt",
     reason: "deliveredQty reset to 0 only; no qty, price or composition column",
@@ -103,6 +107,11 @@ const REGISTRY: Record<string, Entry> = {
   "orders/delivered-stamp.ts::stampDeliveredInFull": {
     kind: "exempt",
     reason: "SA-763r: writes only OrderItem.deliveredQty, on lines with no delivery evidence",
+  },
+  "orders/delivered-stamp.ts::stampAddedCharges": {
+    kind: "exempt",
+    reason:
+      "W-2653: writes only OrderItem.deliveredQty, on product-less charge lines, which have no components",
   },
   "orders/delivered-line-correction.ts::applyLineCorrections": {
     kind: "exempt",
@@ -128,7 +137,7 @@ const REGISTRY: Record<string, Entry> = {
   "invoices/invoice-line-position.ts::restampKeptTail": {
     kind: "exempt",
     reason:
-      "W-1187: writes only InvoiceItem.position (a rebuild moves the kept NSF fee rows after the rebuilt lines); no qty, price or composition column",
+      "W-1187: writes only InvoiceItem.position (a rebuild moves the kept NSF fee rows after the rebuilt lines) and, W-2614, an old tax rate on that fee to 0; no qty, price or composition column",
   },
   "invoices/invoice-follow-order.ts::followOrderLineOrder": {
     kind: "exempt",
@@ -215,6 +224,10 @@ const REGISTRY: Record<string, Entry> = {
   "invoices/invoices.service.ts::adjustInvoicedQtyForInvoice": {
     kind: "exempt",
     reason: "invoicedQty only",
+  },
+  "invoices/split-draft-reconcile.ts::reconcileSplitOrderDrafts": {
+    kind: "exempt",
+    reason: "invoicedQty of a taken-off line reset only",
   },
   "invoices/invoices.service.ts::resyncOrderInvoicesForEdit": {
     kind: "exempt",

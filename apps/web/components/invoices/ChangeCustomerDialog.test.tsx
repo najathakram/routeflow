@@ -33,6 +33,10 @@ jest.mock("@/lib/auth-context", () => ({
   useOptionalAuth: () => (mockRole ? { user: { role: mockRole } } : null),
 }));
 jest.mock("@/lib/api/my-permissions", () => ({ useDeniedGroups: () => [] }));
+let mockLed = false;
+jest.mock("@/lib/invoice-first-business", () => ({
+  useInvoiceLedSwitch: () => mockLed,
+}));
 const ALL_CUSTOMERS = {
   data: {
     data: [
@@ -92,6 +96,7 @@ const warning409 = {
 beforeEach(() => {
   jest.clearAllMocks();
   mockUseCustomers.mockImplementation(() => ALL_CUSTOMERS);
+  mockLed = false;
 });
 
 describe("ChangeCustomerDialog", () => {
@@ -109,6 +114,78 @@ describe("ChangeCustomerDialog", () => {
       "Prices, terms and notes were set for Acme Old. Check them before you send.",
     );
     expect(screen.getByRole("button", { name: "Move to Acme New" })).toBeEnabled();
+  });
+
+  const USE_VOID_SALE = "Use Void sale, then make a new invoice for the right customer.";
+
+  it("W-2588: where the page offers no plain void, a refusal says Use Void sale", async () => {
+    mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+      h.onError({
+        response: {
+          data: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason: "PAYMENT_RECORDED" },
+        },
+      }),
+    );
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        plainVoid={false}
+        onClose={jest.fn()}
+        invoice={invoice}
+        onNextStep={jest.fn()}
+      />,
+    );
+    await pickNew();
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(screen.getByRole("alert")).toHaveTextContent(USE_VOID_SALE);
+    expect(screen.getByRole("alert")).not.toHaveTextContent(/void it/i);
+    expect(screen.queryByRole("button", { name: "Void this invoice" })).toBeNull();
+  });
+
+  it.each([
+    ["part paid", "PARTIAL", "CASH"],
+    ["part paid by credit only", "PARTIAL", "ADVANCE"],
+    ["paid by credit only", "PAID", "CREDIT_NOTE"],
+  ])("W-2588: %s with no plain void says Use Void sale", (_n, status, method) => {
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        plainVoid={false}
+        onClose={jest.fn()}
+        invoice={
+          {
+            ...(invoice as object),
+            status,
+            payments: [{ id: "p1", amount: 5, method, status: "PAID" }],
+          } as any
+        }
+        onNextStep={jest.fn()}
+      />,
+    );
+    expect(screen.getByText(USE_VOID_SALE)).toBeInTheDocument();
+    expect(screen.queryByText(/void the invoice|void it and/i)).toBeNull();
+  });
+
+  it("W-2588: a paid split sale, where Void sale is not offered, is not told to use it", () => {
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        onClose={jest.fn()}
+        invoice={
+          {
+            ...(invoice as object),
+            status: "PAID",
+            voidSaleOffered: false,
+            payments: [{ id: "p1", amount: 5, method: "CASH", status: "PAID" }],
+          } as any
+        }
+        onNextStep={jest.fn()}
+      />,
+    );
+    expect(
+      screen.getByText("This invoice is paid, so its customer can't change."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Use Void sale/)).toBeNull();
   });
 
   it("a refusal shows its sentence and next-step button, and keeps the pick and the reason", async () => {
@@ -1615,5 +1692,74 @@ describe("W-1913 PR-B: a route order's move records a reason", () => {
       expectedUpdatedAt: "t1",
       undoOf: "move-1",
     });
+  });
+});
+
+describe("W-2616: Change customer on an invoice-led sale", () => {
+  const paid = (method: string) => ({ id: "p1", amount: 5, method, status: "PAID" });
+  const sale = (over: object) =>
+    ({ ...(invoice as object), status: "SENT", orderId: "o1", payments: [], ...over }) as never;
+  const show = (inv: never, canMoveSent = false, onReopen?: () => void) =>
+    renderWithProviders(
+      <ChangeCustomerDialog
+        open
+        onClose={jest.fn()}
+        invoice={inv}
+        canMoveSent={canMoveSent}
+        onReopen={onReopen}
+        onNextStep={jest.fn()}
+      />,
+    );
+
+  it("staff on a sent sale read Ask an admin, with no Revert to draft", () => {
+    mockLed = true;
+    show(sale({}));
+    expect(screen.getByText("Ask an admin to change the customer.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Revert to draft" })).toBeNull();
+  });
+
+  it("the same invoice with the switch off keeps Revert to draft", () => {
+    show(sale({}));
+    expect(screen.getByRole("button", { name: "Revert to draft" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["paid", "PAID", "PAID"],
+    ["partly paid", "PARTIAL", "PAID"],
+    ["sent, with a payment", "SENT", "PAID"],
+    ["partly paid, check not cleared", "PARTIAL", "DRAFT"],
+  ])("staff on a %s sale read Ask an admin, with no other step", (_n, status, payStatus) => {
+    mockLed = true;
+    show(sale({ status, payments: [{ ...paid("CASH"), status: payStatus }] }), false, jest.fn());
+    expect(screen.getByText("Ask an admin to change the customer.")).toBeInTheDocument();
+    expect(screen.queryByText(/payment first/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /Reopen|Revert|Void/ })).toBeNull();
+  });
+
+  it("an admin picks the new customer on a sent sale whose only payment is voided", () => {
+    mockLed = true;
+    show(sale({ payments: [{ ...paid("CASH"), status: "VOID" }] }), true);
+    expect(screen.getByLabelText("Search customers")).toBeInTheDocument();
+  });
+
+  it("a server refusal with saleStep shows the sale sentence", async () => {
+    mockLed = true;
+    mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
+      h.onError({
+        response: {
+          data: {
+            code: "INVOICE_CUSTOMER_MOVE_REFUSED",
+            reason: "NOT_DRAFT",
+            saleStep: "ASK_ADMIN",
+          },
+        },
+      }),
+    );
+    show(sale({}), true);
+    await pickNew();
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "wrong" } });
+    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Ask an admin to change the customer.");
+    expect(screen.queryByRole("button", { name: "Revert to draft" })).toBeNull();
   });
 });

@@ -15,6 +15,10 @@
     "overdue-bg": "#FBE0DC",
     "overdue-text": "#A1261D"
   },
+  "site": {
+    "ink": "#0A162A",
+    "steel": "#4A6485"
+  },
   "font": {
     "family": "Inter",
     "headline-weight": 700,

@@ -6,8 +6,8 @@ import EditInvoicePage from "./page";
 /**
  * #2717 M4a-1 / SA-595c (1): the invoice EDIT screen's row scanner resolves the scanned code's
  * LEVEL like the order screens. A distinct UNIT code puts ONE loose piece on the row; a distinct
- * BOX code puts a whole case (qty = pack); a SHARED code is a picker tap (the row's qty is left
- * alone); a upb <= 1 product keeps today's line. Sent as the boxed split, so nothing is hidden.
+ * BOX code puts a whole case (qty = pack); a SHARED code is a picker tap (another boxed product is
+ * 1 box); a upb <= 1 product keeps today's line. Sent as the boxed split, so nothing is hidden.
  */
 
 const updateMutate = jest.fn();
@@ -111,9 +111,9 @@ describe("SA-595c (1) — invoice edit scan applies the scanned level", () => {
     expect(await scanAndSave("COLA-24")).toMatchObject({ qty: 24, boxes: 1, pieces: 0 });
   });
 
-  it("a SHARED code equals a picker tap: the row's qty is left alone", async () => {
+  it("a SHARED code equals a picker tap: 1 box", async () => {
     mockBarcodeProduct = { ...BOXED, scanMatch: { levels: ["BOX", "UNIT"] } };
-    expect(await scanAndSave("4000000000019")).toMatchObject({ qty: 5, boxes: 0, pieces: 5 });
+    expect(await scanAndSave("4000000000019")).toMatchObject({ qty: 24, boxes: 1, pieces: 0 });
   });
 
   it("upb <= 1: a UNIT code keeps today's line (qty untouched, no split)", async () => {

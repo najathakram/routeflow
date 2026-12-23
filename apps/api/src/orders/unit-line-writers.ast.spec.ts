@@ -158,6 +158,11 @@ const INVENTORY: Record<string, Row> = {
     kind: "FIELD_ONLY",
     why: "deliveredQty raised on lines with no delivery evidence; never factor or price",
   },
+  // W-2653: a charge added to a delivered sale counts as delivered.
+  "orders/delivered-stamp.ts::stampAddedCharges": {
+    kind: "FIELD_ONLY",
+    why: "deliveredQty = qty on the product-less lines a sale edit just added; never factor or price",
+  },
   // Row 587 (SA-833): PD -> DELIVERED completes office-evidenced lines to their qty.
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": {
     kind: "FIELD_ONLY",
@@ -551,6 +556,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
   "orders/order-delete-invoices.ts::teardownOrderInvoicesInTx": ["..."],
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": ["deliveredQty"],
   "orders/delivered-stamp.ts::stampDeliveredInFull": ["deliveredQty"],
+  "orders/delivered-stamp.ts::stampAddedCharges": ["deliveredQty"],
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": ["deliveredQty"],
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": ["promoFreeUnits", "subtotal"],
   "orders/line-position.ts::densifyOrderLines": ["position"],
@@ -1230,8 +1236,15 @@ const REVISIONS: Record<string, RevisionRow> = {
     "order cancel: line status; deliveredQty / kept columns only on the void-sale path (cameBackLines / keptLines)",
     "moves lines TO cancelled with the order; a cancelled order takes no edit, and reopenOrder (BUMPS) is the only way back",
   ),
+  "orders/order-cancel-tx.ts::clearChargeDelivered": statusOnly(
+    "void sale: a charge line's deliveredQty only",
+    "runs inside cancelOrderInTx on an order moving to cancelled; reopenOrder (BUMPS) is the only way back",
+  ),
   "orders/delivered-stamp.ts::stampDeliveredInFull": statusOnly(
     "delivery evidence (deliveredQty), not the sale",
+  ),
+  "orders/delivered-stamp.ts::stampAddedCharges": statusOnly(
+    "delivery evidence on the added charge lines; updateOrderItems' own EDIT revision covers the new lines",
   ),
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": statusOnly(
     "delivery evidence (deliveredQty), not the sale",
@@ -1287,6 +1300,8 @@ const REVISIONS: Record<string, RevisionRow> = {
   "invoices/invoices.service.ts::InvoicesService.rebuildSiblingDrafts":
     statusOnly("invoicedQty bookkeeping"),
   "invoices/invoices.service.ts::InvoicesService.reconcileOrderDraftInvoiceLocked":
+    statusOnly("invoicedQty bookkeeping"),
+  "invoices/split-draft-reconcile.ts::reconcileSplitOrderDrafts":
     statusOnly("invoicedQty bookkeeping"),
   "invoices/invoices.service.ts::InvoicesService.resyncOrderInvoicesForEdit":
     statusOnly("invoicedQty bookkeeping"),
@@ -1521,6 +1536,9 @@ const INV1_WRITERS: Record<string, Inv1Entry> = {
   // W8 / W9 / W10 / W11: rebuild, sibling, resync and Update-from-order
   [`${S}.reconcileOrderDraftInvoiceLocked`]: inv1("W8 sole draft replace-all"),
   [`${S}.rebuildSiblingDrafts`]: inv1("W9 regulated sibling drafts"),
+  "invoices/split-draft-reconcile.ts::reconcileSplitOrderDrafts": inv1(
+    "W9 regulated sibling drafts",
+  ),
   "invoices/kept-invoice-lines.ts::rebuildKeptItems": inv1("W9 regulated sibling drafts"),
   [`${S}.resyncOrderInvoicesForEdit`]: inv1("W10 resync after edit"),
   [`${S}.followDeps`]: inv1("W10 resync after edit"),

@@ -68,7 +68,7 @@ const open = async (role: Role, status: string, extra: Record<string, unknown> =
             ? {
                 role,
                 isAccountAdmin: false,
-                groups: ["PRICING", "ORDERS", "FINANCE"],
+                groups: ["PRICING", "ORDERS", "COUNTER", "FINANCE"],
                 version: 1,
                 mode: "shadow",
               }

@@ -1,7 +1,7 @@
 import { BadRequestException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { PrismaService } from "../prisma/prisma.service";
-import { readInvoiceLedStrict } from "./invoice-led";
+import { confirmInvoiceLed } from "../orders/delivered-line-facts";
 
 /**
  * W-2587 G1: the plain invoice form never takes stock, so an invoice-led business may not bill a NEW product line on an
@@ -20,7 +20,7 @@ const storedInvoice = (prisma: Db, id: string) =>
 
 async function refuseWhenInvoiceLed(prisma: Db): Promise<void> {
   const tenantId = prisma.getTenantId();
-  if (!tenantId || !(await readInvoiceLedStrict(prisma, tenantId))) return;
+  if (!tenantId || !(await confirmInvoiceLed(prisma, tenantId))) return;
   throw new BadRequestException({
     code: API_ERROR_CODES.INVOICE_PRODUCT_LINE_NEEDS_SALE,
     message: "Nothing was saved. Open New invoice to bill products, so your stock count goes down.",

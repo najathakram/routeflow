@@ -52,6 +52,8 @@ export const UPDATE_FROM_ORDER_REFUSAL_VALUES = [
   "GROUP",
   /** A credit memo or a return names one of its lines. */
   "CITED",
+  /** The update would lower an invoice that has a credit memo naming no line. */
+  "CREDITED_TOTAL",
   /** Another invoice of the same order is written off. */
   "WRITTEN_OFF",
   /** Another live invoice of the order has a product or custom line that pairs with no single order line. */

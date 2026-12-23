@@ -20,7 +20,7 @@ import { CounterDrawerService } from "./counter-drawer.service";
  * `GET orders/:id` can never take them. Record and read: OPERATOR behind the till guard (TENANT_ADMIN passes through the role
  * hierarchy). Correct: TENANT_ADMIN only (the till guard is on it too: the census pins every counter handler, and an admin always passes it).
  */
-@RequirePermission("ORDERS") // SA ruling (#3799): ORDERS alone on read/record; correct stays TENANT_ADMIN, so the map reads ADMIN
+@RequirePermission("COUNTER") // W-2229 panel 2026-12-21 (local-assets/architect-panel/2026-12-21-w2229-counter-group/decision.md), supersedes SA #3799; correct stays TENANT_ADMIN, so the map reads ADMIN
 @ApiTags("orders")
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
