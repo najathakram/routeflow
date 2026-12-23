@@ -3299,7 +3299,7 @@ export class InvoicesService {
     // #2255 / SA-404: fast pre-tx refusal; the tx re-checks it on the locked row.
     const refusal = voidRefusal(externalPaidOn(inv.payments ?? []));
     if (refusal) throw new BadRequestException(refusal);
-    const again = () => this.voidInvoice(id, user, dto, true); // W-2860: read again once it is this sale's turn
+    const again = (): Promise<unknown> => this.voidInvoice(id, user, dto, true); // W-2860: read again once it is this sale's turn
     const voided = !inTurn && (await this.saleVoider?.voidUnissued(inv, dto?.reason, user, again));
     if (voided) return voided;
     // One transaction: the void + invoicedQty decrements are atomic. We free the qty on the source order so the operator can

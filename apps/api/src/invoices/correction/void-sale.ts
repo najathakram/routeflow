@@ -445,7 +445,7 @@ export class InvoiceSaleVoider implements OnModuleInit, UnissuedSaleVoider {
         }
       const voided = await plainVoid();
       if (now?.status !== "DRAFT" || !(await savedToDeliverLater(db, order))) return voided;
-      const { status } = (await readOrder()) ?? {};
+      const status = (await readOrder())?.status;
       const goodsOut = status && status !== OrderStatus.DRAFT && status !== OrderStatus.CANCELLED;
       return goodsOut ? { ...voided, saleNotCancelled: true } : voided;
     });

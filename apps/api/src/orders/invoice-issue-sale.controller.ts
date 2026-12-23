@@ -81,7 +81,7 @@ export class InvoiceIssueSaleController {
       user,
       sale.key,
     );
-    let leftAsDraft: IssueSaleResult["leftAsDraft"];
+    const left: IssueSaleResult = {};
     if (!sale.done) {
       const { expectedUpdatedAt, expectedOrderRevisionNumber: revision, ...ack } = dto;
       try {
@@ -96,7 +96,7 @@ export class InvoiceIssueSaleController {
             await assertRevisionCurrent(db, current.orderId!, revision);
           },
           expectedRevision: revision,
-          onLeftAsDraft: (drafts) => (leftAsDraft = drafts),
+          onLeftAsDraft: (drafts) => void (left.leftAsDraft = drafts),
         });
       } catch (err) {
         if (!(await read())) throw notAvailable(); // discarded while this ran
@@ -105,6 +105,6 @@ export class InvoiceIssueSaleController {
     }
     await clearIssuedRunError(db, sale.key); // W-2609: also when a second press finds the sale done
     const issued = await invoicesService.findOne(id, user);
-    return leftAsDraft?.length ? { ...issued, leftAsDraft } : issued;
+    return left.leftAsDraft?.length ? { ...issued, ...left } : issued;
   }
 }
