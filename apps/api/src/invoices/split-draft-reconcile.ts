@@ -149,16 +149,24 @@ export const readOnlySplitDeps: Pick<SplitReconcileDeps, "groupOrderLinesForInvo
     groupOrderLinesForInvoicing(items, db, () => undefined),
 };
 
-/**
- * Two or more live invoices, every one an open draft: does a live credit memo or return take from one of them
- * (the floor's own reader)? NULL: not that shape.
- */
-async function openDraftsCredit(db: any, orderId: string): Promise<boolean | null> {
+/** Two or more live invoices, every one an open draft, with their rows; NULL: not that shape. */
+async function openDrafts(db: any, orderId: string): Promise<any[] | null> {
   const invoices = await db.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
-    select: { id: true, status: true, deliveryBatchId: true, items: { select: { id: true } } },
+    select: {
+      id: true,
+      status: true,
+      deliveryBatchId: true,
+      items: {
+        select: { id: true, orderItemId: true, productId: true, trackedCategoryId: true },
+      },
+    },
   });
-  if (invoices.length < 2 || !invoices.every(isOpenOrderDraft)) return null;
+  return invoices.length < 2 || !invoices.every(isOpenOrderDraft) ? null : invoices;
+}
+
+/** Does a live credit memo or return take from one of these (the floor's own reader)? */
+async function anyCredit(db: any, invoices: any[]) {
   for (const invoice of invoices) {
     const lineIds = invoice.items.map((line: { id: string }) => line.id);
     const credit = await creditByLineOf(db, invoice.id, lineIds);
@@ -168,16 +176,20 @@ async function openDraftsCredit(db: any, orderId: string): Promise<boolean | nul
 }
 
 /**
- * W-2667: two or more open drafts split by hand (a category split keeps its own rule). No save and no delivery is
- * refused over them; read off the drafts' own rows, which this edit has not touched.
+ * W-2667: open drafts split by hand: no line or product on two of them (that is part billing), and no category split
+ * (its own rule). No save and no delivery is refused over them.
  */
 export async function handSplitDrafts(db: any, orderId: string) {
-  if ((await openDraftsCredit(db, orderId)) === null) return false;
-  const rows = await db.invoiceItem.findMany({
-    where: { invoice: { orderId, status: { not: InvoiceStatus.VOID } } },
-    select: { trackedCategoryId: true },
-  });
-  const items = rows.map((li: any) => ({ li, remainingQty: 1 }));
+  const invoices = await openDrafts(db, orderId);
+  if (!invoices) return false;
+  const holder = new Map<string, string>();
+  for (const invoice of invoices)
+    for (const row of invoice.items) {
+      const key = row.orderItemId ?? row.productId;
+      if (key && (holder.get(key) ?? invoice.id) !== invoice.id) return false;
+      if (key) holder.set(key, invoice.id);
+    }
+  const items = invoices.flatMap((i: any) => i.items.map((li: any) => ({ li, remainingQty: 1 })));
   return (await readOnlySplitDeps.groupOrderLinesForInvoicing(items, db)).length <= 1;
 }
 
@@ -192,7 +204,10 @@ export async function draftsThatFollow<T>(
   staffEdit: boolean,
   of: (p: T) => { invoiceId: string; total: number; lines: any[] },
 ): Promise<T[]> {
-  if (!planned.length || !(await handSplitDrafts(db, orderId))) return planned;
+  const drafts = planned.length ? await openDrafts(db, orderId) : null;
+  // only a draft with a credit can stay
+  if (!drafts || !(await anyCredit(db, drafts)) || !(await handSplitDrafts(db, orderId)))
+    return planned;
   const follow: T[] = [];
   for (const one of planned) {
     const next = of(one);
@@ -250,7 +265,7 @@ async function handSplitPlan(
 /** The writer's own planned drafts, minus those a credit holds; `actor`'s role judges (none: the office). */
 export async function writableOf(db: any, orderId: string, perDraft: any[], actor?: string | null) {
   const by = actor
-    ? await db.user.findUnique({ where: { id: actor }, select: { role: true } })
+    ? await db.user?.findUnique({ where: { id: actor }, select: { role: true } })
     : null;
   const staff = by?.role !== "DRIVER" && by?.role !== "CUSTOMER";
   return draftsThatFollow(db, orderId, perDraft, staff, (pd) => ({
@@ -262,7 +277,7 @@ export async function writableOf(db: any, orderId: string, perDraft: any[], acto
 
 /** W-2667: the hand-split drafts' rebuild, NULL: they stay as they are. */
 export async function followingPlan(deps: SplitReconcileDeps, orderId: string, db: any) {
-  return (await openDraftsCredit(db, orderId)) === null ? null : handSplitPlan(deps, orderId, db);
+  return (await openDrafts(db, orderId)) ? handSplitPlan(deps, orderId, db) : null;
 }
 
 /**
@@ -283,6 +298,7 @@ export async function staleDraftOf(
       deliveryBatchId: true,
       items: {
         select: {
+          id: true,
           orderItemId: true,
           productId: true,
           qty: true,
@@ -307,7 +323,7 @@ export async function staleDraftOf(
   const live = lines.filter((l: any) => l.status !== "CANCELLED");
   const byId = new Map<string, any>(live.map((l: any) => [l.id, l]));
   const isOrderLine = orderLineTest(live);
-  const held = await openDraftsCredit(db, orderId); // a draft under a credit may have been left behind
+  const held = await anyCredit(db, invoices); // a draft under a credit may have been left behind
   const billed = new Map<string, number>();
   for (const it of invoices.flatMap((i: any) => i.items))
     billed.set(it.orderItemId, (billed.get(it.orderItemId) ?? 0) + Number(it.qty));

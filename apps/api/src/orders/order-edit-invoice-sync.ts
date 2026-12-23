@@ -124,7 +124,10 @@ export async function syncInvoicesAfterEdit(
   const issuedPartialsUnchanged = followed?.issuedPartialsUnchanged ?? [];
   // after the price follow, so a price it just wrote doesn't read as missed
   // W-2667: a hand-split draft left behind is named, whichever path left it
-  invoiceOutOfStep ??= await reportStale(orderId, !!routing.fullyBilledBefore, report);
+  // advisory and after the commit: a failed read never fails a saved order
+  invoiceOutOfStep ??= await reportStale(orderId, !!routing.fullyBilledBefore, report).catch(
+    () => undefined,
+  );
   return {
     issuedPartialsUnchanged,
     ...(invoiceOutOfStep ? { invoiceOutOfStep } : {}),

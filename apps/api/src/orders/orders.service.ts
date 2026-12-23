@@ -4309,7 +4309,7 @@ export class OrdersService implements OnApplicationBootstrap {
     await this.invoicesService.reconcileOrderDraftInvoice(order.id, {
       basis: "order", // post-commit: the draft follows in lockstep, never by a new money formula
       shortDraftIsPartial: await atStopShortDraft(order.lineItems, this, this.prisma), // B1659 R9, W-2667
-      actor: resolver.sub, // W-2667: a driver's cut is judged as a driver's
+      ...(/DRIVER|CUSTOMER/.test(resolver.role) && { actor: resolver.sub }), // W-2667
     });
 
     // SA-1156 section 0: the door apply re-synced the DRAFT above, so run the same credit settle the office edit runs
