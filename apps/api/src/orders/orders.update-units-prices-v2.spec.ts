@@ -383,16 +383,15 @@ describe("OrdersService.updateOrderItems — billing reads typed customer unit p
     });
   });
 
-  it("flag on: a staff-typed price below the typed baseline needs a reason (the baseline is the typed price, not list)", async () => {
+  it("W-2854: flag on: a staff-typed price below the typed baseline saves with no reason (the baseline is the typed price, not list)", async () => {
     flagV2(true);
     typed(["pack", 8]);
-    await expect(
-      service.updateOrderItems(
-        "ord-1",
-        { replaceAll: false, items: [{ productId: "prod-case", qty: 2, unitPrice: 7 }] } as never,
-        operatorPayload as never,
-      ),
-    ).rejects.toThrow(/reason/i);
+    await service.updateOrderItems(
+      "ord-1",
+      { replaceAll: false, items: [{ productId: "prod-case", qty: 2, unitPrice: 7 }] } as never,
+      operatorPayload as never,
+    );
+    expect(written()[0]).toMatchObject({ unitPrice: 7, overrideReason: null });
   });
 
   it("flag OFF with typed rows present: master's prices (pack 10, Case 100), rows ignored", async () => {
@@ -511,10 +510,14 @@ describe("OrdersService.updateOrderItems — billing reads typed customer unit p
       prisma.order.findUnique.mockResolvedValue({ ...MOCK_ORDER, lineItems: [packLine] });
       prisma.product.findFirst.mockResolvedValue(caseProduct);
     });
-    it("flag on: moving a customer-layer price needs a reason", async () => {
+    it("W-2854: flag on: moving a customer-layer price saves with no reason", async () => {
       flagV2(true);
       typed(["pack", 8]);
-      await expect(edit(7)).rejects.toThrow(/reason/i);
+      await edit(7);
+      expect(prisma.orderItem.update.mock.calls.at(-1)![0].data).toMatchObject({
+        unitPrice: 7,
+        overrideReason: null,
+      });
     });
     it("flag OFF with typed rows: master's tier-1 line takes a below-list price with no reason (DISCOUNTED)", async () => {
       flagV2(false);

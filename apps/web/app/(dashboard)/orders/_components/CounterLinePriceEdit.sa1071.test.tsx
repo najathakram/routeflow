@@ -80,13 +80,12 @@ describe("SA-1071 P1: Use on an ordinary line applies at once", () => {
     expect(onApply.mock.calls[0][0]).toMatchObject({ mode: "set", value: 21, unitPrice: 21 });
   });
 
-  it("P1a: a special-tier line with a real change opens the dialog prefilled and writes nothing", () => {
+  it("W-2854: a special-tier line's pick writes at once, like any other line", () => {
     const { onApply, pick } = mount({ line: special });
     pick(9);
-    expect(screen.getByRole("dialog", DIALOG)).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Price per item" })).toHaveValue("9.00");
-    expect(screen.getByRole("textbox", { name: "Reason (required)" })).toHaveValue("");
-    expect(onApply).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", DIALOG)).toBeNull();
+    expect(onApply).toHaveBeenCalledTimes(1);
+    expect(onApply.mock.calls[0][0]).toMatchObject({ mode: "set", unitPrice: 9 });
   });
 
   it("P1a: a refused number (over the unit price limit) opens the dialog, no write", () => {

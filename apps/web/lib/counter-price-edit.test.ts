@@ -90,22 +90,10 @@ describe("resolveCounterPriceEdit (POS-5 money, golden)", () => {
     });
   });
 
-  it("a special-tier customer's real change needs a reason; a trimmed reason clears it; the tier price needs none", () => {
+  it("W-2854: a special-tier customer's real change needs no reason; the tier price is no override", () => {
     const special = plain(8, { tier: 3, listPrice: 10 });
-    expect(resolveCounterPriceEdit("set", 6, special)).toEqual({
-      ok: false,
-      refused: "REASON_REQUIRED",
-    });
-    expect(resolveCounterPriceEdit("set", 6, special, "   ")).toMatchObject({
-      refused: "REASON_REQUIRED",
-    });
-    expect(resolveCounterPriceEdit("set", 6, special, "damaged")).toMatchObject({
-      ok: true,
-      unitPrice: 6,
-    });
+    expect(resolveCounterPriceEdit("set", 6, special)).toMatchObject({ ok: true, unitPrice: 6 });
     expect(resolveCounterPriceEdit("set", 8, special)).toMatchObject({ ok: true, override: false });
-    // a standard-tier customer needs no reason
-    expect(resolveCounterPriceEdit("set", 6, plain(8))).toMatchObject({ ok: true });
   });
 
   describe("a boxed line (12 per box, box price 24.00, 2 boxes + 3 pieces)", () => {

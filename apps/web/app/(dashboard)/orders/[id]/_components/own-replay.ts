@@ -81,6 +81,7 @@ export function serverHoldsWhatWasSent(
     action?: string;
     qty?: number;
     unitPrice?: number;
+    overrideReason?: string;
     notes?: string;
   }>;
   if (!server?.lineItems || !base?.lines || opts.unverifiable || sent.length === 0) return false;
@@ -115,11 +116,16 @@ export function serverHoldsWhatWasSent(
     } else if (u.action === "CANCEL") {
       if (live && text(live.status) !== "CANCELLED") return false;
     } else if (u.action === "UPDATE") {
-      if (!live || u.qty == null || qty4(live.qty) !== qty4(u.qty)) return false;
+      // W-2854: a reason-only entry names no quantity; drift below then holds the line to its opened count.
+      const textOnly = u.qty == null && u.unitPrice == null && u.overrideReason != null;
+      if (!live || (!textOnly && (u.qty == null || qty4(live.qty) !== qty4(u.qty)))) return false;
+      if (u.overrideReason != null && text(live.overrideReason) !== text(u.overrideReason))
+        return false;
       if (u.unitPrice != null && !eq("money", live.unitPrice, u.unitPrice)) return false;
       if (u.notes != null && text(live.notes) !== text(u.notes)) return false;
       // Fields we did not send must be what the editor opened (another user's price / note / name edit).
-      const skip = new Set<string>(["qty"]);
+      const skip = new Set<string>(u.qty == null ? [] : ["qty"]);
+      if (u.overrideReason != null) skip.add("overrideReason");
       if (u.unitPrice != null) {
         skip.add("unitPrice");
         skip.add("overrideReason");

@@ -43,6 +43,7 @@ import {
   MobileSidebarDrawer,
   MobileDrawerCloseButton,
 } from "@/components/ResponsiveSidebar";
+import { ConnectingNote } from "@/components/ConnectingNote";
 
 function buyerExpiryLabel(a: ExpiringAuthorization): string {
   if (a.expired) return "Expired";
@@ -173,7 +174,7 @@ export default function BuyerPortalLayout({ children }: { children: React.ReactN
     !pathname.includes("/cart") &&
     !/\/shop\/?$/.test(pathname);
   const { notifications, unreadCount, markAllRead, clearAll, sessionExpired } =
-    useBuyerNotifications(activeSeller?.tenant.id ?? null);
+    useBuyerNotifications(activeSeller?.tenant.id ?? null, isAuthenticated);
   const { data: expiring = [] } = useBuyerExpiringAuthorizations(!!activeSeller);
   const bellCount = unreadCount + expiring.length;
   const [sellersOpen, setSellersOpen] = React.useState(false);
@@ -198,8 +199,9 @@ export default function BuyerPortalLayout({ children }: { children: React.ReactN
 
   if (isLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-surface-raised">
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-surface-raised">
         <Loader2 className="h-8 w-8 animate-spin text-buyer-500" />
+        <ConnectingNote />
       </div>
     );
   }

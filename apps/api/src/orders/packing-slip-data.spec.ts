@@ -11,6 +11,8 @@ import {
   classifyForSlip,
   classifyInvoiceForSlip,
   packLinesFor,
+  PACKING_SLIP_INVOICE_LINE_SELECT,
+  PACKING_SLIP_LINE_SELECT,
   type PackingSlipInvoiceLike,
 } from "./packing-slip-data";
 import { invoiceLinesInOrder } from "../invoices/invoice-line-position";
@@ -383,5 +385,124 @@ describe("W-2167 slip names and order", () => {
       "Alpha - Strawberry",
       "Bravo - Strawberry",
     ]);
+  });
+});
+
+describe("W-2719 Total by product on a slip", () => {
+  const flavor = (id: string, variantName: string, parentTenant = "t1") => ({
+    id,
+    name: variantName,
+    variantName,
+    parentProductId: "fam",
+    tenantId: "t1",
+    parent: { name: "Acme Pod", tenantId: parentTenant },
+    unit: "each",
+    unitsPerBox: 10,
+  });
+  const line = (id: string, variantName: string, qty: number, over: object = {}) => ({
+    name: null,
+    productId: id,
+    product: flavor(id, variantName),
+    qty,
+    boxes: 0,
+    pieces: qty,
+    unitLabel: null,
+    status: "PENDING",
+    ...over,
+  });
+  const two = () =>
+    order({
+      items: [
+        line("a", "Grape", 12),
+        line("b", "Lime", 8),
+        line("c", "Mint", 99, { status: "CANCELLED" }),
+      ],
+    } as never);
+  const invoiceTwo = () =>
+    invoice({
+      items: [
+        // split as stored: a bare line of a boxed product has no sure total (W-2776)
+        invItem({
+          id: "1",
+          productId: "a",
+          product: flavor("a", "Grape"),
+          qty: 12,
+          boxes: 0,
+          pieces: 12,
+        }),
+        invItem({
+          id: "2",
+          productId: "b",
+          product: flavor("b", "Lime"),
+          qty: 8,
+          boxes: 0,
+          pieces: 8,
+        }),
+        invItem({ id: "3", description: "Fee", systemKind: "NSF_FEE" }),
+      ],
+    });
+  const docs = () => [
+    { kind: "order" as const, order: two() },
+    { kind: "invoice" as const, invoice: invoiceTwo() },
+  ];
+
+  it("lists the family on an order slip and an invoice slip, without cancelled or system lines", () => {
+    for (const page of buildSlipPages(docs(), seller, { productTotals: true })) {
+      expect(page.productTotals?.map((r) => [r.name, r.headline])).toEqual([
+        ["Acme Pod", "20 pcs"],
+      ]);
+      expect(JSON.stringify(page)).not.toMatch(/price|amount|tax|discount|subtotal|\$/i);
+    }
+  });
+
+  it("adds no key when the slip is not picked", () => {
+    for (const page of buildSlipPages(docs(), seller)) {
+      expect(page).not.toHaveProperty("productTotals");
+    }
+  });
+
+  it("a parent in another business is never named", () => {
+    const foreign = order({
+      items: [
+        line("a", "Grape", 1, { product: flavor("a", "Grape", "t2") }),
+        line("a", "Grape", 2, { product: flavor("a", "Grape", "t2") }),
+      ],
+    } as never);
+    const [page] = buildSlipPages([{ kind: "order", order: foreign }], seller, {
+      productTotals: true,
+    });
+    expect(page.productTotals?.map((r) => r.name)).toEqual(["Grape"]);
+  });
+
+  it("names an order slip's lines with their family, so they match the rows", () => {
+    const typed = {
+      name: "Loose candy",
+      productId: null,
+      product: null,
+      qty: 1,
+      status: "PENDING",
+    };
+    const foreign = line("c", "Mint", 1, { product: flavor("c", "Mint", "t2") });
+    const nameless = { name: null, productId: null, product: null, qty: 1, status: "PENDING" };
+    const o = order({ items: [line("a", "Grape", 1), foreign, typed, nameless] } as never);
+    expect(packLinesFor({ kind: "order", order: o }).map((l) => l.name)).toEqual([
+      "Acme Pod - Grape",
+      "Mint",
+      "Loose candy",
+      "Item",
+    ]);
+  });
+
+  it("reads what the count needs, and no money column", () => {
+    for (const select of [PACKING_SLIP_LINE_SELECT, PACKING_SLIP_INVOICE_LINE_SELECT]) {
+      expect(select).toMatchObject({
+        productId: true,
+        unitsPerBox: true,
+        packLabel: true,
+        baseLabel: true,
+        product: { select: { id: true, unit: true, unitsPerBox: true } },
+      });
+      expect(Object.keys(select).join()).not.toMatch(/price|total|tax|discount|amount/i);
+    }
   });
 });

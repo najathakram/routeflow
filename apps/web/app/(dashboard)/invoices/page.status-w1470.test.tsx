@@ -14,6 +14,9 @@ let mockRole = "ADMIN";
 const mockTenantEnabled: (boolean | undefined)[] = [];
 const mockUseInvoices = jest.fn();
 
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@/lib/tenant-timezone", () => ({
   ...jest.requireActual("@/lib/tenant-timezone"),
   useTenantToday: (enabled?: boolean) => {

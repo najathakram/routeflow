@@ -37,6 +37,11 @@ describe("RecordCard", () => {
     expect(screen.getByText("Jan 5, 2026")).toBeInTheDocument();
   });
 
+  it("has no amount block without an amount or a label (a hidden Balance, W-2863)", () => {
+    const { container } = renderCard({ amount: null });
+    expect(container.querySelector("div.flex-col.items-end")).toBeNull();
+  });
+
   it("wraps the cards in a list that is hidden from md up", () => {
     const { container } = renderCard();
     const list = container.querySelector("ul") as HTMLElement;

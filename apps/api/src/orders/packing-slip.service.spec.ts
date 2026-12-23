@@ -1,5 +1,5 @@
 import { FulfillPath, OrderStatus } from "@prisma/client";
-import { NotFoundException } from "@nestjs/common";
+import { Logger, NotFoundException } from "@nestjs/common";
 import { PackingSlipService } from "./packing-slip.service";
 import { policyEntry } from "../policy/policy-registry";
 
@@ -241,5 +241,66 @@ describe("PackingSlipService.generate with invoiceIds (IF-6a)", () => {
     expect(res.included).toEqual([]);
     expect(res.skipped).toEqual([{ orderId: "ri", outcome: "NOT_CARRIER_ORDER" }]);
     expect(storage.upload).not.toHaveBeenCalled();
+  });
+});
+
+describe("PackingSlipService: Total by product setting (W-2719)", () => {
+  const product = (id: string) => ({
+    id,
+    name: id,
+    variantName: id,
+    parentProductId: "fam",
+    tenantId: "t1",
+    parent: { name: "Acme Pod", tenantId: "t1" },
+    unit: "each",
+    unitsPerBox: null,
+  });
+  const lineItems = ["a", "b"].map((id) => ({
+    name: null,
+    productId: id,
+    product: product(id),
+    qty: 2,
+    boxes: null,
+    pieces: null,
+    unitLabel: null,
+    status: "PENDING",
+  }));
+
+  async function pagesFor(places: string | null) {
+    const render = jest.requireMock("@react-pdf/renderer").renderToBuffer as jest.Mock;
+    render.mockClear();
+    const { svc } = build([full("a", { lineItems })]);
+    const systemConfig = {
+      getAll: jest.fn(async () =>
+        places == null ? {} : { "invoice.productTotalsPlaces": places },
+      ),
+    };
+    (svc as unknown as { systemConfig: unknown }).systemConfig = systemConfig;
+    await svc.generate(["a"]);
+    return (render.mock.calls[0] as any)[0].props.pages;
+  }
+
+  it("prints the list when the packing slip is picked", async () => {
+    const [page] = await pagesFor('["packingSlip"]');
+    expect(page.productTotals.map((r: { headline: string }) => r.headline)).toEqual(["4 pcs"]);
+  });
+
+  it.each([null, "[]", '["invoicePdf"]'])("prints none otherwise (%s)", async (places) => {
+    const [page] = await pagesFor(places);
+    expect(page).not.toHaveProperty("productTotals");
+  });
+
+  it("still prints the slip, without the list, when the setting can't be read", async () => {
+    const render = jest.requireMock("@react-pdf/renderer").renderToBuffer as jest.Mock;
+    render.mockClear();
+    const warn = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    const { svc } = build([full("a", { lineItems })]);
+    (svc as unknown as { systemConfig: unknown }).systemConfig = {
+      getAll: jest.fn().mockRejectedValue(new Error("db down")),
+    };
+    await expect(svc.generate(["a"])).resolves.toMatchObject({ included: ["a"] });
+    expect((render.mock.calls[0] as any)[0].props.pages[0]).not.toHaveProperty("productTotals");
+    expect(warn).toHaveBeenCalledTimes(1);
+    warn.mockRestore();
   });
 });

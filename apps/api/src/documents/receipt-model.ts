@@ -29,6 +29,7 @@ import {
   TODAYS_SALE_METHOD_ORDER,
   todaysMethodOf,
 } from "../orders/counter-sale/counter-sale-today";
+import { receiptProductTotals } from "./receipt-product-totals";
 
 /**
  * The pure half of the order receipt (SA-751r): stored rows in, the shared `ReceiptModel` out. It mirrors the web's
@@ -58,13 +59,20 @@ export interface ReceiptLineInput {
   pieces: number | null;
   /** SA-1040 B4a: the stored selling unit of a unit line ("Case"); null or absent on a pack line */
   unitLabel?: string | null;
+  /** W-2719: what "Total by product" counts with */
+  productId?: string | null;
+  packLabel?: string | null;
+  baseLabel?: string | null;
   product: {
+    id?: string;
     name: string;
     variantName: string | null;
     parentProductId: string | null;
-    parent: { name: string } | null;
+    tenantId?: string | null;
+    parent: { name: string; tenantId?: string | null } | null;
     /** the product's own selling unit ("each", "lb"): the unit word a plain line's detail prints (row 317b) */
     unit?: string | null;
+    unitsPerBox?: number | null;
   } | null;
 }
 
@@ -133,6 +141,8 @@ export interface ReceiptBranding {
   configuredTaxPercent?: number | null;
   /** the tenant's `invoice.hideOriginalPrice`: no struck price and no Discounts row (the invoices' own setting) */
   hideOriginalPrice?: boolean;
+  /** W-2719: the business picked the counter receipt for "Total by product" */
+  productTotals?: boolean;
 }
 
 const DEAD_INVOICE_STATUSES: readonly string[] = [InvoiceStatus.VOID, InvoiceStatus.WRITTEN_OFF];
@@ -342,7 +352,10 @@ export function buildReceiptModel(
   const drift = order.counterSale ? orderDateDrift(order.orderDate, order.createdAt, zone) : null;
   const soldAt = order.counterSale ? order.createdAt : (order.orderDate ?? order.createdAt);
 
+  const productTotals = branding.productTotals ? receiptProductTotals(order.lineItems) : [];
+
   return {
+    ...(productTotals.length ? { productTotals } : {}),
     header: receiptHeader(branding),
     orderNumber: order.orderNumber ?? "",
     invoiceNumber: shown?.invoiceNumber ?? "",

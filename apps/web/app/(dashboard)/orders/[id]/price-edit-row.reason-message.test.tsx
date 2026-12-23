@@ -3,54 +3,55 @@ import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen } from "@/test-utils/render";
 import { PriceEditRow } from "./price-edit-row";
 
-/**
- * Row 329b: a special-price line whose price changed in this edit needs a reason (the server refuses the save without a
- * non-blank one). The box used to turn red with no words; it now says what is wrong, in a message the input is described by.
- */
-function Harness({ price = 9, isSpecial = true }: { price?: number; isSpecial?: boolean }) {
-  const [reason, setReason] = React.useState("");
+/** W-2854: the row never asks for a reason. It offers one behind a quiet link when the caller says the line may carry it. */
+function Harness({ showReason = true, reason = "" }: { showReason?: boolean; reason?: string }) {
+  const [value, setValue] = React.useState(reason);
   return (
     <PriceEditRow
       unitWord="case"
       basePrice={12}
-      unitPrice={price}
-      originalUnitPrice={10}
-      overrideReason={reason}
+      unitPrice={9}
+      overrideReason={value}
+      showReason={showReason}
       onPriceChange={() => {}}
       onAmountOffRefused={() => {}}
-      onReasonChange={setReason}
-      isSpecial={isSpecial}
+      onReasonChange={setValue}
     />
   );
 }
-const reasonBox = () => screen.getByPlaceholderText("reason (required)");
+const box = () => screen.queryByRole("textbox", { name: /^Reason, optional/ });
 
-describe("PriceEditRow: the required-reason message", () => {
-  it("a changed special price with no reason says what is wrong, in words", () => {
+describe("PriceEditRow: the optional reason", () => {
+  it("a changed price shows a link and no box, nothing required, nothing red", () => {
     renderWithProviders(<Harness />);
-    const message = screen.getByText("Add a reason to change this customer's special price.");
-    expect(message).toBeVisible();
-    expect(reasonBox()).toHaveAttribute("aria-invalid", "true");
-    expect(reasonBox()).toHaveAccessibleDescription(
-      "Add a reason to change this customer's special price.",
+    expect(screen.getByRole("button", { name: "Add a reason" })).toHaveAttribute(
+      "aria-expanded",
+      "false",
     );
+    expect(box()).toBeNull();
+    expect(screen.queryByText(/required|special price/i)).toBeNull();
   });
 
-  it("typing a reason clears the message and the invalid state; a blank one keeps them", async () => {
+  it("the link opens the box with the cursor in it, and it stays open when emptied or left", async () => {
     renderWithProviders(<Harness />);
-    await userEvent.type(reasonBox(), "   ");
-    expect(screen.getByText(/Add a reason to change/)).toBeInTheDocument();
-    await userEvent.type(reasonBox(), "Damaged box");
-    expect(screen.queryByText(/Add a reason to change/)).toBeNull();
-    expect(reasonBox()).not.toHaveAttribute("aria-invalid");
+    await userEvent.click(screen.getByRole("button", { name: "Add a reason" }));
+    expect(box()).toHaveFocus();
+    expect(box()).toHaveAttribute("maxLength", "200");
+    expect(box()).not.toBeRequired();
+    expect(box()).not.toHaveAttribute("aria-invalid");
+    await userEvent.type(box()!, "dented cans");
+    await userEvent.clear(box()!);
+    await userEvent.tab();
+    expect(box()).toBeInTheDocument();
   });
 
-  it("an untouched special line, and a plain line's optional reason, show no message", () => {
-    const { unmount } = renderWithProviders(<Harness price={10} />);
-    expect(screen.queryByText(/Add a reason to change/)).toBeNull();
+  it("a stored reason reads as one line; a line with no staff price offers nothing", () => {
+    const { unmount } = renderWithProviders(<Harness reason="dented cans" />);
+    expect(screen.getByRole("button", { name: "Reason: dented cans, edit" })).toHaveTextContent(
+      "Reason: dented cans",
+    );
     unmount();
-    renderWithProviders(<Harness isSpecial={false} />);
-    expect(screen.queryByText(/Add a reason to change/)).toBeNull();
-    expect(screen.getByPlaceholderText("reason (optional)")).not.toHaveAttribute("aria-invalid");
+    renderWithProviders(<Harness showReason={false} />);
+    expect(screen.queryByRole("button", { name: /reason/i })).toBeNull();
   });
 });

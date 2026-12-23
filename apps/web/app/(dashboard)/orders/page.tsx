@@ -64,6 +64,9 @@ import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { bulkDeleteResultTitle } from "@/lib/order-error-text";
 import { ReadOnlyHint, useReadOnlyGate, WriteButton } from "@/lib/read-only-gate";
 import { NewOrderButton } from "./_components/NewOrderButton";
+import { ORDER_COLUMNS } from "./_components/order-columns";
+import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
+import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { seesStaffControls } from "@/lib/default-unit-line";
 
 // ─── Saved view definitions ───────────────────────────────────────────────────
@@ -143,6 +146,32 @@ function OrderDateCell({ order }: { order: Order }) {
         </span>
       )}
     </span>
+  );
+}
+
+/**
+ * A row's two marks, each with its own tick (W-2863). They stand with the status, and beside the Order # when the
+ * business hides Status.
+ */
+function OrderChips({ order, show }: { order: Order; show: (id: string) => boolean }) {
+  // P5-11: pending post-dispatch change requests (filtered _count from the list endpoint).
+  const changes = order._count?.changeRequests ?? 0;
+  return (
+    <>
+      {show("shipped") && order.fulfillPath === "SHIP" && (
+        <Badge variant="neutral" title="Shipped by supplier/carrier">
+          Shipped
+        </Badge>
+      )}
+      {show("changes") && changes > 0 && (
+        <span
+          title={`${changes} pending change request${changes > 1 ? "s" : ""}`}
+          className="inline-flex h-[21px] shrink-0 items-center rounded-full bg-amber-50 px-2 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200"
+        >
+          {changes} change{changes > 1 ? "s" : ""}
+        </span>
+      )}
+    </>
   );
 }
 
@@ -692,7 +721,10 @@ export default function OrdersPage() {
     },
     { enabled: !weekPending },
   );
-  const isLoading = ordersLoading || weekPending;
+  // W-2863: the columns the business shows (display only).
+  const columns = useBusinessColumns("orders", ORDER_COLUMNS);
+  const show = columns.show;
+  const isLoading = ordersLoading || weekPending || columns.loading;
 
   const orders = data?.data ?? [];
   const meta = data?.meta;
@@ -1232,6 +1264,16 @@ export default function OrdersPage() {
             Clear all
           </button>
         )}
+        {columns.picker && (
+          <ColumnPicker
+            {...columns.picker}
+            columns={
+              showDelivery ? ORDER_COLUMNS : ORDER_COLUMNS.filter((c) => c.id !== "deliveryDate")
+            }
+            onPhone
+            description="Choose what this list shows. Saved for everyone in your business. Order # and Customer always show."
+          />
+        )}
       </div>
 
       {narrow && (
@@ -1387,7 +1429,7 @@ export default function OrdersPage() {
                   )}
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-2">
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
                       {selectMode && (
                         <input
                           type="checkbox"
@@ -1404,10 +1446,13 @@ export default function OrdersPage() {
                       >
                         {order.orderNumber}
                       </span>
+                      {!show("status") && <OrderChips order={order} show={show} />}
                     </div>
-                    <span className="shrink-0 font-mono text-sm font-semibold text-ink-900">
-                      {formatMoney(order.total)}
-                    </span>
+                    {show("total") && (
+                      <span className="shrink-0 font-mono text-sm font-semibold text-ink-900">
+                        {formatMoney(order.total)}
+                      </span>
+                    )}
                   </div>
                   <p
                     className="truncate text-sm font-medium text-navy"
@@ -1415,42 +1460,30 @@ export default function OrdersPage() {
                   >
                     {order.customer?.businessName ?? "—"}
                   </p>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge
-                      status={order.status}
-                      label={statusLabel(
-                        order.status,
-                        orderStatusLabel(order.status),
-                        order.fulfillPath,
-                      )}
-                    />
-                    {order.fulfillPath === "SHIP" && (
-                      <Badge variant="neutral" title="Shipped by supplier/carrier">
-                        Shipped
-                      </Badge>
-                    )}
-                    {(order._count?.changeRequests ?? 0) > 0 && (
-                      <span
-                        title={`${order._count!.changeRequests} pending change request${
-                          (order._count!.changeRequests ?? 0) > 1 ? "s" : ""
-                        }`}
-                        className="inline-flex h-[21px] items-center rounded-full bg-amber-50 px-2 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200"
-                      >
-                        {order._count!.changeRequests} change
-                        {(order._count!.changeRequests ?? 0) > 1 ? "s" : ""}
-                      </span>
-                    )}
-                  </div>
+                  {show("status") && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Badge
+                        status={order.status}
+                        label={statusLabel(
+                          order.status,
+                          orderStatusLabel(order.status),
+                          order.fulfillPath,
+                        )}
+                      />
+                      <OrderChips order={order} show={show} />
+                    </div>
+                  )}
                   <div className="flex items-center justify-between text-xs text-navy/60">
                     <span>
-                      {order.lineItems.length} item{order.lineItems.length === 1 ? "" : "s"}
+                      {show("items") &&
+                        `${order.lineItems.length} item${order.lineItems.length === 1 ? "" : "s"}`}
                     </span>
-                    <OrderDateCell order={order} />
+                    {show("created") && <OrderDateCell order={order} />}
                   </div>
                   {/* B823 review (Opus): the desktop table's own Delivery Date column,
                       missing from the card entirely — same formatDateOnly, same em-dash
                       fallback. */}
-                  {showDelivery && (
+                  {showDelivery && show("deliveryDate") && (
                     <div className="text-xs text-navy/60">
                       Delivery:{" "}
                       {order.requestedDeliveryDate ? (
@@ -1485,22 +1518,28 @@ export default function OrdersPage() {
                     >
                       Customer <SortIcon col="customer" />
                     </th>
-                    <th className="whitespace-nowrap px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70 max-lg:hidden">
-                      Items
-                    </th>
-                    <th
-                      className="whitespace-nowrap px-4 py-3 max-lg:px-3 text-right text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
-                      onClick={() => toggleSort("total")}
-                    >
-                      Total <SortIcon col="total" />
-                    </th>
-                    <th
-                      className="whitespace-nowrap px-4 py-3 max-lg:px-3 text-left text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
-                      onClick={() => toggleSort("status")}
-                    >
-                      Status <SortIcon col="status" />
-                    </th>
-                    {showDelivery && (
+                    {show("items") && (
+                      <th className="whitespace-nowrap px-4 py-3 text-right text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70 max-lg:hidden">
+                        Items
+                      </th>
+                    )}
+                    {show("total") && (
+                      <th
+                        className="whitespace-nowrap px-4 py-3 max-lg:px-3 text-right text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
+                        onClick={() => toggleSort("total")}
+                      >
+                        Total <SortIcon col="total" />
+                      </th>
+                    )}
+                    {show("status") && (
+                      <th
+                        className="whitespace-nowrap px-4 py-3 max-lg:px-3 text-left text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
+                        onClick={() => toggleSort("status")}
+                      >
+                        Status <SortIcon col="status" />
+                      </th>
+                    )}
+                    {showDelivery && show("deliveryDate") && (
                       <th
                         className="whitespace-nowrap px-4 py-3 max-lg:px-3 text-left text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
                         onClick={() => toggleSort("deliveryDate")}
@@ -1508,12 +1547,14 @@ export default function OrdersPage() {
                         Delivery date <SortIcon col="deliveryDate" />
                       </th>
                     )}
-                    <th
-                      className="whitespace-nowrap px-4 py-3 max-lg:px-3 text-left text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
-                      onClick={() => toggleSort("createdAt")}
-                    >
-                      Created <SortIcon col="createdAt" />
-                    </th>
+                    {show("created") && (
+                      <th
+                        className="whitespace-nowrap px-4 py-3 max-lg:px-3 text-left text-[11px] font-semibold uppercase tracking-[0.06em] text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
+                        onClick={() => toggleSort("createdAt")}
+                      >
+                        Created <SortIcon col="createdAt" />
+                      </th>
+                    )}
                     <th className="w-10 whitespace-nowrap px-3 py-3" />
                   </tr>
                 </thead>
@@ -1565,6 +1606,14 @@ export default function OrdersPage() {
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 max-lg:px-3 font-mono text-xs font-semibold text-ink-900">
                         {order.orderNumber}
+                        {!show("status") && (
+                          <>
+                            {" "}
+                            <span className="inline-flex gap-1.5 align-middle font-sans">
+                              <OrderChips order={order} show={show} />
+                            </span>
+                          </>
+                        )}
                       </td>
                       <td className="whitespace-nowrap px-4 py-3 max-lg:px-3 font-medium text-navy">
                         {/* r5 (768 table): one line; a long name truncates, the title keeps all of it. */}
@@ -1575,43 +1624,32 @@ export default function OrdersPage() {
                           {order.customer?.businessName ?? "—"}
                         </span>
                       </td>
-                      <td className="whitespace-nowrap px-4 py-3 text-right font-mono tabular-nums text-navy/70 max-lg:hidden">
-                        {order.lineItems.length}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 max-lg:px-3 text-right font-mono tabular-nums font-medium text-ink-900">
-                        {formatMoney(order.total)}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3 max-lg:px-3">
-                        <div className="flex items-center gap-1.5">
-                          <Badge
-                            status={order.status}
-                            label={statusLabel(
-                              order.status,
-                              orderStatusLabel(order.status),
-                              order.fulfillPath,
-                            )}
-                          />
-                          {order.fulfillPath === "SHIP" && (
-                            <Badge variant="neutral" title="Shipped by supplier/carrier">
-                              Shipped
-                            </Badge>
-                          )}
-                          {/* P5-11: pending post-dispatch change requests on this order
-                              (filtered _count from the list endpoint; absent = no pill). */}
-                          {(order._count?.changeRequests ?? 0) > 0 && (
-                            <span
-                              title={`${order._count!.changeRequests} pending change request${
-                                (order._count!.changeRequests ?? 0) > 1 ? "s" : ""
-                              }`}
-                              className="inline-flex h-[21px] items-center rounded-full bg-amber-50 px-2 text-[11px] font-semibold text-amber-700 ring-1 ring-amber-200"
-                            >
-                              {order._count!.changeRequests} change
-                              {(order._count!.changeRequests ?? 0) > 1 ? "s" : ""}
-                            </span>
-                          )}
-                        </div>
-                      </td>
-                      {showDelivery && (
+                      {show("items") && (
+                        <td className="whitespace-nowrap px-4 py-3 text-right font-mono tabular-nums text-navy/70 max-lg:hidden">
+                          {order.lineItems.length}
+                        </td>
+                      )}
+                      {show("total") && (
+                        <td className="whitespace-nowrap px-4 py-3 max-lg:px-3 text-right font-mono tabular-nums font-medium text-ink-900">
+                          {formatMoney(order.total)}
+                        </td>
+                      )}
+                      {show("status") && (
+                        <td className="whitespace-nowrap px-4 py-3 max-lg:px-3">
+                          <div className="flex items-center gap-1.5">
+                            <Badge
+                              status={order.status}
+                              label={statusLabel(
+                                order.status,
+                                orderStatusLabel(order.status),
+                                order.fulfillPath,
+                              )}
+                            />
+                            <OrderChips order={order} show={show} />
+                          </div>
+                        </td>
+                      )}
+                      {showDelivery && show("deliveryDate") && (
                         <td className="whitespace-nowrap px-4 py-3 max-lg:px-3 text-sm">
                           {order.requestedDeliveryDate ? (
                             <span className="text-navy/70">
@@ -1622,9 +1660,11 @@ export default function OrdersPage() {
                           )}
                         </td>
                       )}
-                      <td className="whitespace-nowrap px-4 py-3 max-lg:px-3 text-sm text-navy/70">
-                        <OrderDateCell order={order} />
-                      </td>
+                      {show("created") && (
+                        <td className="whitespace-nowrap px-4 py-3 max-lg:px-3 text-sm text-navy/70">
+                          <OrderDateCell order={order} />
+                        </td>
+                      )}
                       <td
                         className="whitespace-nowrap px-3 py-3"
                         onClick={(e) => e.stopPropagation()}

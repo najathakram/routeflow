@@ -29,7 +29,6 @@ jest.mock("../notifications/notifications.service", () => ({
 import { operatorWithRights } from "../common/testing/operator-with-rights";
 import { oversellReaderOffProvider } from "./testing/policy-reader-provider";
 import { Test, TestingModule } from "@nestjs/testing";
-import { BadRequestException } from "@nestjs/common";
 import * as fs from "fs";
 import * as path from "path";
 import { getQueueToken } from "@nestjs/bull";
@@ -325,16 +324,15 @@ describe("OrdersService — staff price-override rule (#2716c)", () => {
       expect(d.unitPrice).toBe(4);
     });
 
-    it("B5: special-tier line, no reason sent or stored is refused; a stored reason counts", async () => {
+    it("B5 (W-2854): special-tier line, no reason sent or stored is an override, attributed", async () => {
       prime([line({ priceType: "SPECIAL", originalPrice: 6, unitPrice: 5 })], 3);
-      await expect(edit(4)).rejects.toThrow(BadRequestException);
-      expect(prisma.orderItem.update).not.toHaveBeenCalled();
-      prime(
-        [line({ priceType: "SPECIAL", originalPrice: 6, unitPrice: 5, overrideReason: "r" })],
-        3,
-      );
       await edit(4);
-      expect(updated()).toMatchObject({ priceType: "DISCOUNTED", originalPrice: 6 });
+      expect(updated()).toMatchObject({
+        priceType: "DISCOUNTED",
+        originalPrice: 6,
+        overrideReason: null,
+        overriddenBy: "user-op",
+      });
     });
   });
 
@@ -396,9 +394,10 @@ describe("OrdersService — staff price-override rule (#2716c)", () => {
       });
     });
 
-    it("C4: special tier, a different price with no reason is refused", async () => {
+    it("C4 (W-2854): special tier, a different price with no reason saves", async () => {
       prime([], 3);
-      await expect(add(4)).rejects.toThrow(BadRequestException);
+      await add(4);
+      expect(created()).toMatchObject({ priceType: "DISCOUNTED", overrideReason: null });
     });
 
     it("C5: non-special typed at list stays STANDARD with no original", async () => {
@@ -455,6 +454,81 @@ describe("OrdersService — staff price-override rule (#2716c)", () => {
       prime([line()]);
       await replace(4, { overrideReason: "x" });
       expect(created()).toMatchObject({ priceType: "DISCOUNTED", originalPrice: 6, unitPrice: 4 });
+    });
+  });
+
+  describe("W-2854: a new price carries its own reason; a reason alone changes no price", () => {
+    const staffLine = (over: Record<string, unknown> = {}) =>
+      line({
+        priceType: "MANUAL",
+        originalPrice: 6,
+        unitPrice: 18,
+        overrideReason: "price match",
+        overriddenBy: "user-a",
+        ...over,
+      });
+    const special = () => line({ priceType: "SPECIAL", originalPrice: 6, unitPrice: 5 });
+    const replace = (unitPrice: number, extra: Record<string, unknown> = {}) =>
+      service.updateOrderItems(
+        "ord-1",
+        { items: [{ productId: "prod-1", qty: 3, unitPrice, ...extra }], replaceAll: true } as any,
+        operatorPayload as any,
+      );
+    const send = (item: Record<string, unknown>) =>
+      service.updateOrderItems(
+        "ord-1",
+        { items: [{ id: "li-1", action: "UPDATE", ...item }] } as any,
+        operatorPayload as any,
+      );
+
+    it("a new price with no reason drops the old text and stamps the editor", async () => {
+      prime([staffLine()]);
+      await edit(29);
+      expect(updated()).toMatchObject({ overrideReason: null, overriddenBy: "user-op" });
+    });
+
+    it("only the count changes: price, text and person stay", async () => {
+      prime([staffLine()]);
+      await send({ qty: 5 });
+      expect(updated()).not.toHaveProperty("overrideReason");
+      expect(updated()).not.toHaveProperty("overriddenBy");
+    });
+
+    it.each([
+      ["edited", "dented cans", "dented cans"],
+      ["emptied", "", null],
+    ])("only the reason is %s: the text changes, the person stays", async (_n, sent, stored) => {
+      prime([staffLine()]);
+      await send({ overrideReason: sent });
+      expect(updated()).toEqual({ overrideReason: stored });
+    });
+
+    it("a reason alone on an untouched SPECIAL line writes nothing", async () => {
+      prime([special()], 3);
+      await send({ overrideReason: "note" });
+      expect(prisma.orderItem.update).not.toHaveBeenCalled();
+    });
+
+    it("a reason beside the echoed price of a SPECIAL line is not stored and stamps nobody", async () => {
+      prime([special()], 3);
+      await edit(5, { overrideReason: "note" });
+      expect(updated()).not.toHaveProperty("overrideReason");
+      expect(updated()).not.toHaveProperty("overriddenBy");
+    });
+
+    it.each([
+      ["a new text", "dented cans", "dented cans", "user-a"],
+      ["an emptied box", "", null, "user-a"],
+    ])("replace-all echo of a staff price with %s", async (_n, sent, stored, by) => {
+      prime([staffLine({ unitPrice: 4 })]);
+      await replace(4, { overrideReason: sent });
+      expect(created()).toMatchObject({ overrideReason: stored, overriddenBy: by });
+    });
+
+    it("replace-all new price with no reason drops the old text", async () => {
+      prime([staffLine()]);
+      await replace(4);
+      expect(created()).toMatchObject({ overrideReason: null, overriddenBy: "user-op" });
     });
   });
 

@@ -131,7 +131,7 @@ describe("setLineUnit — picking a unit sets a fresh reasonBaselinePrice (A3-2)
     // This customer is at a special tier (isSpecialTierFor=true, tierForProductId=2 in
     // renderRow) — exactly the case that needs a fresh baseline: without one, jumping from the
     // pack's $40 to the Case's tier-2 ladder price would look like an undocumented operator
-    // override and block the save (B465's reason-required guard, needsSpecialTierReason).
+    // price change (a reason link would offer itself for it).
     let captured: EditItemState[] = [];
     renderRow([packLine()], (items) => {
       captured = items;

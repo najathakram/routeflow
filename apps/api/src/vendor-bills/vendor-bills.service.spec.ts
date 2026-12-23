@@ -1192,6 +1192,28 @@ describe("VendorBillsService", () => {
       });
     });
 
+    it("W-2855: an older bill shows the supplier's number kept in its notes, and the PO number is read", async () => {
+      prisma.vendorBill.findMany.mockResolvedValue([
+        bill({ supplierInvoiceNumber: null, notes: "Batch import — Supplier invoice #INV1001" }),
+        bill({
+          supplierInvoiceNumber: "INV2002",
+          notes: "Batch import — Supplier invoice #INV1001",
+        }),
+        bill({ supplierInvoiceNumber: null, notes: "called the driver" }),
+      ]);
+
+      const result = await service.findAll();
+
+      expect(result.data.map((b: any) => b.supplierInvoiceNumber)).toEqual([
+        "INV1001",
+        "INV2002",
+        null,
+      ]);
+      expect(prisma.vendorBill.findMany.mock.calls[0][0].include.purchaseOrder).toEqual({
+        select: { id: true, poNumber: true },
+      });
+    });
+
     it("filters to DRAFT bills with missing/unlinked items when needsMapping is set", async () => {
       prisma.vendorBill.findMany.mockResolvedValue([]);
 
