@@ -160,6 +160,7 @@ export const SETTINGS_REGISTRY: SettingRow[] = [
   cfg("invoice.hideDueTerms", "/settings?tab=invoicing"), // W-1486
   cfg("invoice.showPaymentInstructions", "/settings?tab=invoicing"),
   cfg("invoice.footerText", "/settings?tab=invoicing"),
+  cfg("invoice.productTotalsPlaces", "/settings?tab=invoicing"), // W-2719
   cfg("invoice.depositDefaultPercent", "/settings?tab=invoicing"),
   {
     key: "invoice.depositCollectAtOrder",

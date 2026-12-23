@@ -76,6 +76,7 @@
 - `apps/api/src/common/require-tenant-context.ts`: `requireTenantContext(prisma)`
 - `apps/api/src/common/restriction-override-columns.ts`: `OVERRIDE_STAMP_COLUMNS`, `type OverrideStampColumn`, `interface OverrideStamp`, `OVERRIDE_STAMP_SELECT`, `CLEARED_OVERRIDE_STAMP`, `hasOverrideStamp(line)`, `carryOverrideStamp(src)`, `withoutOverrideStamp(row)`
 - `apps/api/src/common/restriction-override-names.ts`: `stampOverrideNames(db, lines, viewer?)`
+- `apps/api/src/common/returned-cost.ts`: `returnedCost(db, {…})`
 - `apps/api/src/common/safe-text-cell.ts`: `TEXT_CELL_FORMULA_LEAD_CODE`, `isFormulaLedText(value)`, `TEXT_CELL_FIELD_LABELS`, `formulaLeadMessage(field)`, `firstFormulaLedField(next, stored?)`, `assertSafeTextCell(next, stored?)`
 - `apps/api/src/common/secret-at-rest.ts`: `ENCRYPTED_FORMAT`, `interface SecretCipher`, `encryptIfSecret(secrets, cipher, key, value)`, `decryptIfSecret(secrets, cipher, key, value, onFailure?)`, `secretPreview(secret)`
 - `apps/api/src/common/seller-display-name.ts`: `sellerDisplayName(config, tenant, fallback)`

@@ -282,6 +282,7 @@ import { previewInvoiceEdit } from "./invoice-edit-preview";
 import { assertNoCustomerChangeInEdit } from "./invoice-customer-move";
 import { assertUnitLineSplit } from "../orders/unit-line-split";
 import { prepareUnitLadders } from "../orders/unit-line-build";
+import { assertRevisionCurrent } from "../orders/locked-edit-guards";
 import { StandalonePaymentWriter } from "./standalone-payment-writer";
 import { recordDeliveryPayment, type DeliveryPaymentResult } from "./delivery-payment-writer";
 import { retryCreditTx, retryOnTxConflict } from "../common/tx-retry";
@@ -292,6 +293,7 @@ import {
   sendRefusal,
   voidRefusal,
   externalPaidOn,
+  type SendOpts,
 } from "./invoice-send-guard";
 import { writeOffInvoice } from "./invoice-write-off";
 import { updateInvoiceTerms, type InvoiceTermsInput, type TermsActor } from "./invoice-terms-edit";
@@ -2968,10 +2970,7 @@ export class InvoicesService {
     return assertOrderInvoiceUnlockedFor(this.prisma, this.featureConfig, inv, opts);
   }
 
-  async send(
-    id: string,
-    opts?: { allowPreDelivery?: boolean; suppressNotify?: boolean; principal?: JwtPayload | null },
-  ) {
+  async send(id: string, opts?: SendOpts) {
     const inv = await this.findOneOrThrow(id);
     const refusal = sendRefusal(inv.status); // #2255: fast pre-tx; markSent re-checks under the lock
     if (refusal) throw new BadRequestException(refusal);
@@ -2983,7 +2982,7 @@ export class InvoicesService {
       this.creditDeps(),
       inv,
       opts?.principal,
-      () => this.markSent(id, inv.orderId), // C3: under the customer-credit lock, Block only
+      () => this.markSent(id, inv.orderId, false, opts?.expectedRevision), // C3: under the customer-credit lock, Block only
     );
     this.gateway.emitInvoiceUpdated(this.prisma.getTenantId(), {
       invoiceId: updated.id,
@@ -3019,7 +3018,7 @@ export class InvoicesService {
    * conflict (#2255, SA-269 retryOnTxConflict). Everything it decides comes from the row it locks and re-reads first (SA-404),
    * so a retry can never write SENT over a VOID committed since the caller's read.
    */
-  private async markSent(id: string, orderId: string | null, emailSent = false) {
+  private async markSent(id: string, orderId: string | null, emailSent = false, rev?: number) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const units = await du.resolveDraftIssueUnits(this.prisma.forTenant(), id, this.entitlements); // SA-827: resolved off-tx (no catalog read in the snapshot); written below only at DRAFT -> issued
     const words = await du.loadDraftBaseLabels(
@@ -3034,6 +3033,7 @@ export class InvoicesService {
           // the LOCKED row: a retry runs on a fresh snapshot, never on the caller's pre-tx read.
           const locked = await lockInvoiceRow(tx, id, orderId);
           if (!locked) throw new NotFoundException("Invoice not found");
+          if (orderId) await assertRevisionCurrent(tx, orderId, rev); // W-2706: under the order lock
           const refusal = sendRefusal(locked.status, emailSent);
           if (refusal) throw new BadRequestException(refusal);
           await assertSendInStep(tx, locked, emailSent); // B1659: the one gate on the locked row, every caller

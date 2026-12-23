@@ -130,6 +130,11 @@ const PINNED_B: Record<string, PinB> = {
     { OUT: 1 },
     "replayLineKey :255 reads a STORED line's boxes/pieces to build an idempotency key",
   ],
+  "orders/added-line-split.ts": [
+    1,
+    { OUT: 1 },
+    "addedBoxSplit files a BARE qty of a boxed product as whole boxes (W-2776): derived from qty, not client boxes; addedLineShape passes a typed split through unsplit",
+  ],
   "recurring-invoices/recurring-line-split.ts": [
     1,
     { OUT: 1 },
