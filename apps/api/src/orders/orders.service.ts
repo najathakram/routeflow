@@ -55,6 +55,7 @@ import { assertAtStopKeepsCredit, recordAtStopMutation } from "./at-stop-mutatio
 import { UpdateFromOrderService } from "../invoices/update-from-order"; // B1659 C1b
 import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
 import { syncInvoicesAfterEdit, withEditNotices } from "./order-edit-invoice-sync";
+import { atStopShortDraft } from "./delivered-line-facts";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
 import {
@@ -141,7 +142,6 @@ import {
   IDEMPOTENCY_KEY_CONFLICT,
   otherOrderConflict,
   shouldSkipInPlaceResync,
-  shortDraftOf,
   findOrderIdByKeyCheckingReturn as findOrderIdByKey,
   insertMergeIdempotencyKey,
   loadReplayCandidateByKey,
@@ -4309,7 +4309,7 @@ export class OrdersService implements OnApplicationBootstrap {
     // Post-commit: mirror the draft invoice in lockstep. Never a new money formula.
     await this.invoicesService.reconcileOrderDraftInvoice(order.id, {
       basis: "order",
-      shortDraftIsPartial: shortDraftOf(order.lineItems), // B1659 R9, W-2667
+      shortDraftIsPartial: await atStopShortDraft(order.lineItems, this, this.prisma), // B1659 R9, W-2667
     });
 
     // SA-1156 section 0: the door apply re-synced the DRAFT above, so run the same credit settle the office edit runs

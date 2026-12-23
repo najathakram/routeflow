@@ -1975,6 +1975,22 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     expect(await totals(s)).toEqual([50, 20]);
   }, 90_000);
 
+  // R-4515 note 3: with the switch on an approval leaves the drafts, so a full list back to 10 still saves.
+  it.each([12, 8])(
+    "W-2667 switch on: approved to %s, then a staff full list back to 10 saves",
+    async (newQty) => {
+      const s = await seed({ partials: true, led: true });
+      await approveA(s, newQty, "TENANT_ADMIN");
+      const list = [
+        { productId: s.pA.id, qty: 10, unitPrice: 5 },
+        { productId: s.pB.id, qty: 5, unitPrice: 4 },
+      ];
+      expect(await outcome(fullList(s, list))).toBe("saved");
+      expect(await totals(s)).toEqual([50, 20]);
+    },
+    90_000,
+  );
+
   it("W-2667 Update from order: the preview names the refusal the save gives", async () => {
     (h.orders as any).fromOrder = new UpdateFromOrderService(h.prisma, h.invoicesService);
     const s = await seed({ partials: true });
