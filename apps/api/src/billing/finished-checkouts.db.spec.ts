@@ -583,6 +583,7 @@ describeDb(
         "moved to a higher plan by staff since",
         "trial ended on purpose since",
         "an old duplicate whose subscription staff stored since",
+        "a linked bank debit whose invoice made it active since",
       ])("%s: nothing changes, and staff are told once", async (since) => {
         const w = world();
         const b = await w.business("lost");
@@ -608,6 +609,9 @@ describeDb(
           await set({ status: TenantStatus.ACTIVE }, { stripeSubId: s.subscription });
           await audit(b, STRIPE_CHECKOUT_DUPLICATE_ACTION, STRIPE_CHECKOUT_ENTITY, s.id);
         }
+        if (since.startsWith("a linked bank debit"))
+          await set({ status: TenantStatus.ACTIVE }, { stripeSubId: s.subscription });
+        const inUse = (await subOf(b)).stripeSubId === s.subscription;
         const before = await rowsOf(b);
 
         await w.finish(b); // the return page changes nothing and tells nobody
@@ -621,9 +625,13 @@ describeDb(
         const told = await notices(b, LEFT);
         expect(told).toHaveLength(1);
         expect(told[0]).toContain(
-          "A card payment from before this update was never applied. " +
-            "Open Stripe and decide: use it, or cancel and refund it.",
+          inUse
+            ? "A payment from before this update was not finished. Its subscription is the one in use: " +
+                "check the plan, do not cancel it."
+            : "A card payment is not applied yet. Its pay page was opened before this update. " +
+                "Stripe may still apply it: check the business in RouteFlow first.",
         );
+        expect(told[0]).not.toContain("refund");
         for (const part of ["-lost", "249.00 USD", s.subscription]) expect(told[0]).toContain(part);
 
         await w.job();
@@ -651,6 +659,21 @@ describeDb(
         await appliedOnce(b, s);
         await w.job();
         expect(await notices(b, LEFT)).toHaveLength(1);
+      });
+
+      it("applied by its message between the job's read and its notice: no notice", async () => {
+        const w = world();
+        const b = await w.business("in-between");
+        const s = w.paid(b, old);
+        const leave = w.billing.leaveToStaff.bind(w.billing);
+        jest.spyOn(w.billing, "leaveToStaff").mockImplementationOnce(async (...a: unknown[]) => {
+          await w.message(s);
+          await leave(...a);
+        });
+
+        await w.job();
+        await appliedOnce(b, s);
+        expect(await notices(b, LEFT)).toEqual([]);
       });
 
       it("applied by its message after the release, then broken off: the job finishes it", async () => {
@@ -865,9 +888,13 @@ describeDb(
         },
       );
 
-      it.each([TenantStatus.ACTIVE, TenantStatus.TRIAL])(
-        "another subscription took its place and the business is %s: activates nothing, and staff are told once",
-        async (status) => {
+      it.each([
+        [TenantStatus.ACTIVE, "another"],
+        [TenantStatus.TRIAL, "another"],
+        [TenantStatus.TRIAL, "no"],
+      ])(
+        "the business is %s and %s subscription is stored by now: activates nothing, and staff are told once",
+        async (status, stored) => {
           const w = world();
           const b = await w.business("replaced");
           const s = w.paid(b);
@@ -876,7 +903,7 @@ describeDb(
           await prisma.tenant.update({ where: { id: b.id }, data: { status } });
           await prisma.tenantSubscription.update({
             where: { tenantId: b.id },
-            data: { stripeSubId: `sub_other_${b.id}` },
+            data: { stripeSubId: stored === "no" ? null : `sub_other_${b.id}` },
           });
 
           await w.job();
@@ -885,7 +912,11 @@ describeDb(
           expect(await crossings(b)).toEqual([]);
           const told = await notices(b, AdminAuditAction.STRIPE_PAID_CHECKOUT_NOT_APPLIED);
           expect(told).toHaveLength(1);
-          expect(told[0]).toContain("another subscription is stored");
+          expect(told[0]).toContain(
+            stored === "no"
+              ? "no subscription is stored"
+              : "its subscription is not the stored one",
+          );
           expect(told[0]).toContain(s.subscription);
         },
       );

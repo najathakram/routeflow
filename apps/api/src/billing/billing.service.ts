@@ -1413,6 +1413,8 @@ export class BillingService {
     meta: Prisma.InputJsonObject,
     opts: {
       action?: string;
+      /** W-2917: write nothing when the session is APPLIED by now. */
+      unlessApplied?: boolean;
       alsoWrite?: (tx: Prisma.TransactionClient) => Promise<void>;
       rethrow?: boolean;
     } = {},
@@ -1425,7 +1427,7 @@ export class BillingService {
           where: {
             entityType: STRIPE_CHECKOUT_ENTITY,
             entityId: session.id,
-            action,
+            action: opts.unlessApplied ? { in: [action, STRIPE_CHECKOUT_APPLIED_ACTION] } : action,
           },
           select: { id: true },
         });
@@ -1449,31 +1451,40 @@ export class BillingService {
     else await written.catch(() => undefined);
   }
 
-  /** W-2917: a card payment the job must not act on: ONE staff notice per session, and nothing else is written. */
-  private async leaveToStaff(session: any, tenantId: string, why: string): Promise<void> {
-    const tenant = await this.prisma.tenant.findUnique({
-      where: { id: tenantId },
-      select: { name: true, slug: true },
-    });
+  /**
+   * W-2917: a card payment the job must not act on: ONE staff notice per session, and nothing else is written. `replaced`:
+   * it was applied, but its subscription is not the stored one. Else its pay page is from before the release, and there is
+   * no notice when Stripe's message has applied it by now (read under the lock the apply takes).
+   */
+  private async leaveToStaff(session: any, tenantId: string, replaced = false): Promise<void> {
     const subscriptionId = stripeRefId(session.subscription);
     const amount =
       typeof session.amount_total === "number"
         ? `${roundMoney(fromCents(session.amount_total)).toFixed(2)} ${String(session.currency ?? "").toUpperCase()}`
         : "amount unknown";
-    const message =
-      `${why} Open Stripe and decide: use it, or cancel and refund it. ` +
-      `${tenant?.name ?? tenant?.slug ?? tenantId}, ${amount}, subscription ${subscriptionId}.`;
     const meta = { checkoutSessionId: session.id, subscriptionId };
     await this.recordCheckoutRefusal(session, tenantId, meta, {
       action: STRIPE_CHECKOUT_LEFT_TO_STAFF_ACTION,
+      unlessApplied: !replaced,
       rethrow: true,
-      alsoWrite: (tx) =>
-        writeAdminNotice(tx, {
+      alsoWrite: async (tx) => {
+        const tenant = await tx.tenant.findUnique({
+          where: { id: tenantId },
+          select: { name: true, slug: true, subscription: { select: { stripeSubId: true } } },
+        });
+        const stored = tenant?.subscription?.stripeSubId;
+        const why = replaced
+          ? `A card payment was not used: ${stored ? "its subscription is not the stored one" : "no subscription is stored"}. Open Stripe and decide: use it, or cancel and refund it.`
+          : stored === subscriptionId
+            ? "A payment from before this update was not finished. Its subscription is the one in use: check the plan, do not cancel it."
+            : "A card payment is not applied yet. Its pay page was opened before this update. Stripe may still apply it: check the business in RouteFlow first.";
+        await writeAdminNotice(tx, {
           tenantId,
           action: AdminAuditAction.STRIPE_PAID_CHECKOUT_NOT_APPLIED,
-          message,
+          message: `${why} ${tenant?.name ?? tenant?.slug ?? tenantId}, ${amount}, subscription ${subscriptionId}.`,
           meta,
-        }),
+        });
+      },
     });
   }
 
@@ -1606,12 +1617,7 @@ export class BillingService {
     const from = session.id ? await this.unfinishedFrom(tenantId, session.id) : null;
     if (!from) return;
     const sub = await this.prisma.tenantSubscription.findUnique({ where: { tenantId } });
-    if (sub?.stripeSubId !== subscriptionId)
-      return this.leaveToStaff(
-        session,
-        tenantId,
-        "A card payment was not used: another subscription is stored.",
-      );
+    if (sub?.stripeSubId !== subscriptionId) return this.leaveToStaff(session, tenantId, true);
     await this.noticeNonProductionCheckout(tenantId, session, subscriptionId, undefined);
     const lapsed = { status: "READ_ONLY" as const, readOnlyReason: "trial_expired" };
     const trial = { status: "TRIAL" as const };
@@ -1965,11 +1971,7 @@ export class BillingService {
           const tenantId = s.metadata!.tenantId;
           try {
             if (forStaff.includes(s)) {
-              await this.leaveToStaff(
-                s,
-                tenantId,
-                "A card payment from before this update was never applied.",
-              );
+              await this.leaveToStaff(s, tenantId);
               continue;
             }
             await this.completeCheckout(s);
