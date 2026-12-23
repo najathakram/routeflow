@@ -58,8 +58,19 @@ export interface CustomerRecordPaymentModalProps {
   focusInvoiceId?: string;
   /** P-30 Follow up: pay only these invoices (the rows the person ticked), oldest first. */
   invoiceIds?: string[];
-  /** W-2858: the amount already typed elsewhere; it wins over the focused invoice's balance. */
-  startAmount?: string;
+  /** W-2858: what was already typed on another form; its amount wins over the focused invoice's balance. */
+  start?: PaymentStart;
+}
+
+export interface PaymentStart {
+  amount: string;
+  method: SelectablePaymentMethod;
+  paidAt: string;
+  settledAt: string;
+  reference: string;
+  notes: string;
+  check?: PaymentCheckFields;
+  file?: File | null;
 }
 
 /**
@@ -75,7 +86,7 @@ export function CustomerRecordPaymentModal({
   onSuccess,
   focusInvoiceId,
   invoiceIds,
-  startAmount,
+  start,
 }: CustomerRecordPaymentModalProps) {
   const { toast } = useToast();
   const router = useRouter();
@@ -106,17 +117,17 @@ export function CustomerRecordPaymentModal({
     onSuccess?.();
     onClose();
   });
-  const [totalAmount, setTotalAmount] = React.useState(startAmount ?? "");
+  const [totalAmount, setTotalAmount] = React.useState(start?.amount ?? "");
   const [bankCharges, setBankCharges] = React.useState("");
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
-  const [paidAt, setPaidAt] = React.useState(() => tenantTodayIso(zone));
+  const [paidAt, setPaidAt] = React.useState(() => start?.paidAt ?? tenantTodayIso(zone));
   useResyncOnZone(zone, tenantTodayIso, paidAt, setPaidAt);
-  const [settledAt, setSettledAt] = React.useState("");
-  const [method, setMethod] = React.useState<SelectablePaymentMethod>("CASH");
-  const [check, setCheck] = React.useState<PaymentCheckFields>({});
-  const [reference, setReference] = React.useState("");
-  const [notes, setNotes] = React.useState("");
-  const [file, setFile] = React.useState<File | null>(null);
+  const [settledAt, setSettledAt] = React.useState(start?.settledAt ?? "");
+  const [method, setMethod] = React.useState<SelectablePaymentMethod>(start?.method ?? "CASH");
+  const [check, setCheck] = React.useState<PaymentCheckFields>(start?.check ?? {});
+  const [reference, setReference] = React.useState(start?.reference ?? "");
+  const [notes, setNotes] = React.useState(start?.notes ?? "");
+  const [file, setFile] = React.useState<File | null>(start?.file ?? null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
 
   // W-1503 A5: the plan is the server's. Typed amounts are pins; the rest spreads oldest first unless switched off.
@@ -141,12 +152,12 @@ export function CustomerRecordPaymentModal({
     focusSeeded.current = true;
     const focus = plan.rows.find((r) => r.invoiceId === focusInvoiceId);
     if (!focus) return;
-    if (!startAmount) setTotalAmount(String(focus.balanceBefore));
+    if (!start?.amount) setTotalAmount(String(focus.balanceBefore));
     if (mayHand) {
       focusPin.current = { id: focus.invoiceId, value: String(focus.balanceBefore) };
       setPins({ [focus.invoiceId]: String(focus.balanceBefore) });
     }
-  }, [plan, focusInvoiceId, mayHand, setPins, startAmount]);
+  }, [plan, focusInvoiceId, mayHand, setPins, start]);
 
   const { total } = form;
   const blocked = planBlocked(form) || statusCheck.unknown;
@@ -318,7 +329,8 @@ export function CustomerRecordPaymentModal({
               onMethodChange={setMethod}
               check={check}
               onCheckChange={setCheck}
-              applyDefault
+              storedMethod={start?.method}
+              applyDefault={!start} // a carried method was already chosen
             />
             {method !== "CHECK" && (
               <div>

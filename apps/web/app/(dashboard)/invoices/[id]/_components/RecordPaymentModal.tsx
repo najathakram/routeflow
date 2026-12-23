@@ -34,7 +34,7 @@ export function RecordPaymentModal({
   /** W-1503 H-3w: "Record again" on a voided row opens the form filled from that row. */
   prefill?: Partial<PaymentFormState> | null;
   /** W-2858: record more than is owed on the customer form (rest kept as credit); absent where none can be kept. */
-  onKeepAsCredit?: (amount: string) => void;
+  onKeepAsCredit?: (form: PaymentFormState, file: File | null) => void;
 }) {
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
   // W-1870 r2: Escape / Cancel / X hand focus back to the opener (More actions when it is gone)
@@ -151,7 +151,10 @@ export function RecordPaymentModal({
                   type="button"
                   variant="secondary"
                   disabled={isPending}
-                  onClick={() => onKeepAsCredit(form.amount)}
+                  onClick={() => {
+                    onClose();
+                    onKeepAsCredit(form, file);
+                  }}
                 >
                   Record it and keep the rest as credit
                 </Button>

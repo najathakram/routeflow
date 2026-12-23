@@ -114,7 +114,10 @@ import { UnvoidConfirmModal, VoidConfirmModal, voidedToast } from "./_components
 import { PaymentRowActions, isPaymentEditable } from "./_components/PaymentRowActions";
 import { type PaymentFormState } from "./_components/payment-form";
 import { RecordPaymentModal } from "./_components/RecordPaymentModal";
-import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
+import {
+  CustomerRecordPaymentModal,
+  type PaymentStart,
+} from "@/components/CustomerRecordPaymentModal";
 import { RestrictionOverrideNote } from "@/components/RestrictionOverrideNote";
 import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
 import { CategorySummary, UngroupedInvoiceNote } from "./CategorySummary";
@@ -626,7 +629,7 @@ export default function InvoiceDetailPage() {
 
   const [isPaymentOpen, setIsPaymentOpen] = React.useState(false);
   // W-1503 H-3w: "Record again" fills the form from a voided row; cleared whenever the form closes.
-  const [creditAmount, setCreditAmount] = React.useState<string | null>(null);
+  const [creditStart, setCreditStart] = React.useState<PaymentStart | null>(null);
   const [paymentPrefill, setPaymentPrefill] = React.useState<Partial<PaymentFormState> | null>(
     null,
   );
@@ -2382,22 +2385,18 @@ export default function InvoiceDetailPage() {
         statusCheck={paymentStatus}
         prefill={paymentPrefill}
         onKeepAsCredit={
-          invoice.customer?.isWalkIn // W-2858: the shared walk-in row keeps no credit
-            ? undefined
-            : (amount) => {
-                setIsPaymentOpen(false);
-                setCreditAmount(amount);
-              }
+          // W-2858: the shared walk-in row keeps no credit
+          invoice.customer?.isWalkIn ? undefined : (f, file) => setCreditStart({ ...f, file })
         }
       />
-      {creditAmount !== null && (
+      {creditStart && (
         <CustomerRecordPaymentModal
           customerId={invoice.customerId}
           customerName={invoice.customer?.businessName}
           focusInvoiceId={invoice.id}
           invoiceIds={[invoice.id]} // this invoice only, so the rest is credit
-          startAmount={creditAmount}
-          onClose={() => setCreditAmount(null)}
+          start={creditStart}
+          onClose={() => setCreditStart(null)}
         />
       )}
 
