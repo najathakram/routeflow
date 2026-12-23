@@ -33,12 +33,14 @@ import {
   takeOffFields,
 } from "@/lib/order-line-lock";
 import {
+  deliveredQtyText,
   findLockedUnitLineEdit,
   LockedUnitLineBadge,
   lockedUnitLineDisplay,
   type LockedUnitLineDisplay,
   LockedUnitLineError,
   PackLockedBadge,
+  QtyWords,
   unitLineCount,
 } from "./unit-line-lock";
 import { useProducts } from "@/lib/api/products";
@@ -46,11 +48,13 @@ import {
   computeLineSubtotal,
   type CustomerLayerUnit,
   formatReceiptMoney,
+  type HeldSplitLine,
   isStickyUpsell,
   packsConflict,
   needsOverrideReason,
   normalizeBoxesPieces,
   resolveAmountOff,
+  storedUnitSplit,
 } from "@routeflow/pricing";
 import { type SpecialLine } from "@/lib/useCustomerLinePricing";
 import { useMarginConfig, floorForCategory } from "@/lib/api/margin";
@@ -125,6 +129,8 @@ export interface EditItemState {
   originalPackUnitsPerBox?: number | null;
   /** SA-1044 A-2: the stored line's raw `unitsPerBox` (the held level's factor; null = unknown), never the pack fallback. */
   heldUnitsPerBox?: number | null;
+  /** W-2801: a unit line's quantity as stored: its loose pieces count while the unit and the count stay (`storedUnitSplit`). */
+  storedLine?: HeldSplitLine;
   /** The line's own price, restored alongside the denomination when a
    *  substitution is undone — otherwise the original product would save at the
    *  SUBSTITUTE's price (the UPDATE branch sees `priceChanged` and sends it). */
@@ -424,6 +430,15 @@ export function buildEditItemFromLine(li: OrderItem): EditItemState {
     originalBoxSplit: isUnitLine || noPack ? false : li.boxes != null || li.pieces != null,
     originalUnitLabel: li.unitLabel ?? undefined,
     heldUnitsPerBox: li.unitsPerBox ?? null,
+    storedLine: isUnitLine
+      ? {
+          qty: li.qty,
+          boxes: li.boxes,
+          pieces: li.pieces,
+          unitsPerBox: li.unitsPerBox,
+          unitLabel: li.unitLabel,
+        }
+      : undefined,
     // BUY_N_GET_M snapshot + the whole-unit count it was earned at.
     promoFreeUnits: li.promoFreeUnits ?? null,
     // SA-378/388: unit line = unitLineCount (0 if LOCKED); PACK keeps boxes (boxes:0+pieces ⇒ 0).
@@ -589,16 +604,17 @@ export function editLineSubtotal(it: {
   promoBaseUnits?: number | null;
   countLocked?: boolean;
   lockedSubtotal?: number;
+  unitLabel?: string;
+  storedLine?: HeldSplitLine;
 }): number {
   // SA-388: a LOCKED line previews its stored money, never a qty-0 recompute (order total).
   if (it.countLocked) return it.lockedSubtotal ?? 0;
-  const { boxes, pieces } = editBoxedSplit(it);
+  // W-2801: 3 Cases + 8 pcs is priced on its 44 pieces while its unit and count stay, as the server stores it.
+  const kept = storedUnitSplit(it, it.storedLine);
   return computeLineSubtotal({
     unitPrice: it.unitPrice,
-    qty: it.qty,
-    boxes,
-    pieces,
-    unitsPerBox: it.unitsPerBox ?? null,
+    ...(kept ?? { qty: it.qty, ...editBoxedSplit(it) }),
+    unitsPerBox: kept ? Number(it.storedLine?.unitsPerBox) : (it.unitsPerBox ?? null),
     // BUY_N_GET_M: free whole units come off before pricing, exactly like the
     // server — a plain qty*unitPrice previews a BOGO line at full price.
     freeUnits: editLineFreeUnits(it),
@@ -1198,7 +1214,9 @@ export function EditableLineItems({
             {!item.cancelled && item.packLocked && <PackLockedBadge />}
 
             {/* B1234: a delivered line shows its quantity as text, no input */}
-            {!item.cancelled && isLocked(item.id) && <DeliveredLockedQty qty={item.qty} />}
+            {!item.cancelled && isLocked(item.id) && (
+              <DeliveredLockedQty qty={deliveredQtyText(item)} />
+            )}
 
             {/* O1 (F06): a classic boxed line gets the SAME cases + loose-pieces control as Create. */}
             {!isLocked(item.id) && isCasesPiecesLine(item) && (
@@ -1225,9 +1243,7 @@ export function EditableLineItems({
                         update(item.id, { qty: v, startOnDefaultUnit: false });
                     }}
                   />
-                  <span aria-hidden className="min-w-0 max-w-[6rem] truncate">
-                    {item.unit?.trim() || "qty"}
-                  </span>
+                  <QtyWords item={item} />
                   <scan.SplitLineHint item={item} />
                 </label>
               )}

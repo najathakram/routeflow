@@ -50,6 +50,10 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
   let salesTax: string | null = null; // the business's percent (W-2801's taxed case sets it)
   const createdTenantIds: string[] = [];
 
+  afterEach(() => {
+    salesTax = null; // a red taxed case never taxes the next one
+  });
+
   beforeAll(async () => {
     ({ prisma, tenantCtx, orders, invoicesService, switchOn, bookSale } =
       await buildInvoiceLedHarness());
@@ -905,7 +909,6 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
       const byOrder = await seeded();
       await edit(byOrder, priceOnly(byOrder, 30));
       expect(await figuresOf(byOrder)).toEqual(after);
-      salesTax = null;
     },
     90_000,
   );
@@ -970,6 +973,83 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
       edit(s, [{ id: s.line.id, correctDelivered: true, ...asPacks }]),
     ).rejects.toMatchObject({ status: 409 });
     expect(await figuresOf(s)).toEqual(held(44, 3, 8, 88));
+  }, 90_000);
+
+  // --- the setting off: the order page still sends the count beside the price, and the same 44 pieces stay ---------------
+
+  /** The order page's entry with the setting off (`buildItemUpdates`): the stored count goes along with every change. */
+  const pageBody = (s: Seeded, change: Record<string, unknown>) => {
+    const { id, unitLabel, boxes } = s.line;
+    return [{ id, action: "UPDATE", qty: boxes, unitLabel, productId: s.product.id, ...change }];
+  };
+  const REPRICED = { unitPrice: 30, overrideReason: "Agreed price" };
+
+  it.each([
+    ["30.00, a draft invoice", "DRAFT", "TENANT_ADMIN", REPRICED, 110], // before: 409, the page said 90.00
+    ["30.00, a sent invoice", "SENT", "TENANT_ADMIN", REPRICED, 110],
+    ["30.00, a sent invoice, by an operator", "SENT", "OPERATOR", REPRICED, 110],
+    ["20.00, a draft invoice", "DRAFT", "TENANT_ADMIN", { ...REPRICED, unitPrice: 20 }, 73.33],
+    ["20.00, a sent invoice", "SENT", "TENANT_ADMIN", { ...REPRICED, unitPrice: 20 }, 73.33],
+    ["a note alone", "SENT", "TENANT_ADMIN", { notes: "Top shelf" }, 88],
+  ] as const)(
+    "W-2801, setting off: the order page on a delivered 3 Cases + 8 pcs, %s: 44 pieces stay",
+    async (_what, status, role, change, total) => {
+      const s = await seed({ on: false, shape: PART, role, invoice: { status } });
+      await edit(s, pageBody(s, change));
+      expect(await figuresOf(s)).toEqual(held(44, 3, 8, total));
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  it.each([
+    ["30.00", REPRICED, 110], // before: 36 pieces, 90.00, and 8 pieces back on the shelf
+    ["a note alone", { notes: "Top shelf" }, 88], // before: 36 pieces, 72.00
+  ])(
+    "W-2801, setting off: the order page on 3 Cases + 8 pcs not delivered yet, %s: 44 pieces stay",
+    async (_what, change, total) => {
+      const s = await seed({ on: false, shape: PART });
+      const open = { status: "PENDING", deliveredQty: 0, invoicedQty: 0 } as const;
+      await prisma.invoice.delete({ where: { id: s.invoice.id } });
+      await prisma.deliveryMutation.deleteMany({ where: { tenantId: s.tenantId } });
+      await prisma.orderItem.update({ where: { id: s.line.id }, data: open });
+      await prisma.order.update({ where: { id: s.order.id }, data: { status: "CONFIRMED" } });
+      await edit(s, pageBody(s, change));
+      expect(await figuresOf(s)).toEqual({
+        ...{ line: [44, 3, 8, total], delivered: 0, invoice: null, stock: [] },
+      });
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  /** 4 Cases of 12 ordered, 3 delivered and on the invoice. */
+  async function seedPartDelivered(status: "PARTIALLY_DELIVERED" | "DELIVERED", opts: SeedOptions) {
+    const s = await seed({ shape: WHOLE, ...opts });
+    const ordered = { qty: 48, boxes: 4, subtotal: 96 };
+    const line = await prisma.orderItem.update({ where: { id: s.line.id }, data: ordered });
+    const order = { status, subtotal: 96, total: 96 };
+    await prisma.order.update({ where: { id: s.order.id }, data: order });
+    return { ...s, line };
+  }
+
+  it("W-2816: 3 of 4 Cases delivered, not billed yet: a new price alone is on the 48 pieces ordered", async () => {
+    const s = await seedPartDelivered("PARTIALLY_DELIVERED", {});
+    await prisma.orderItem.update({ where: { id: s.line.id }, data: { invoicedQty: 0 } });
+    await prisma.invoice.delete({ where: { id: s.invoice.id } });
+    await edit(s, priceOnly(s, 30));
+    const line = [48, 4, 0, 120]; // before: 48 Cases, 576 pieces, 1440.00
+    expect(await figuresOf(s)).toEqual({ line, delivered: 36, invoice: null, stock: [] });
+  }, 90_000);
+
+  it("guard: setting off, 3 of 4 Cases delivered on a draft invoice: the order says 48 pieces, the draft bills 36", async () => {
+    const s = await seedPartDelivered("DELIVERED", { on: false, invoice: { status: "DRAFT" } });
+    await edit(s, pageBody(s, REPRICED));
+    const after = { line: [48, 4, 0, 120], delivered: 36, stock: [] };
+    expect(await figuresOf(s)).toEqual({
+      ...after,
+      invoice: { line: [36, 3, 0, 90], total: 90 },
+    });
   }, 90_000);
 
   it("W-2816: 8 loose pieces and no whole Case has no count: a new price alone is refused, nothing moves", async () => {

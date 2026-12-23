@@ -1,4 +1,10 @@
-import { invoiceLineQtyText } from "@routeflow/pricing";
+import {
+  formatQtySplit,
+  type HeldSplitLine,
+  invoiceLineQtyText,
+  plural,
+  storedUnitSplit,
+} from "@routeflow/pricing";
 import type { OrderItem } from "@/lib/api/orders";
 
 // B718 / SA-388: the ONE count function for a unit line lives in @routeflow/pricing (#2276 —
@@ -119,6 +125,46 @@ export function LockedUnitLineBadge({ display }: { display?: LockedUnitLineDispl
       className="shrink-0 rounded-full bg-danger-bg px-2 py-0.5 text-[11px] font-medium text-danger ring-1 ring-danger/30"
     >
       This line needs repair
+    </span>
+  );
+}
+
+/** The fields of an edit row that say what a unit line counts now, and the line as it is stored. */
+export interface CountedEditLine {
+  qty: number;
+  unit?: string;
+  unitLabel?: string;
+  storedLine?: HeldSplitLine;
+}
+
+/** W-2801: a delivered line's quantity as text: "3 Cases + 8 pcs" when it keeps its loose pieces, else its count. */
+export function deliveredQtyText(item: CountedEditLine): string {
+  const kept = storedUnitSplit(item, item.storedLine);
+  return kept ? invoiceLineQtyText({ ...kept, unitLabel: item.unitLabel }) : String(item.qty);
+}
+
+/**
+ * The words after the count. W-2801: a line that keeps its loose pieces says its own unit and them ("3" "Cases" "+ 8 pcs"),
+ * so the row never reads as whole Cases. The pieces stand under the unit, so the amount stays on the row; they are never
+ * cut short, a long unit name is.
+ */
+export function QtyWords({ item }: { item: CountedEditLine }) {
+  const kept = storedUnitSplit(item, item.storedLine);
+  const word = "min-w-0 max-w-[6rem] truncate";
+  if (!kept)
+    return (
+      <span aria-hidden className={word}>
+        {item.unit?.trim() || "qty"}
+      </span>
+    );
+  return (
+    <span className="flex min-w-0 flex-col leading-tight">
+      <span aria-hidden className={word}>
+        {plural(item.unitLabel ?? "", item.qty)}
+      </span>
+      <span data-testid="unit-line-loose" className="whitespace-nowrap">
+        + {formatQtySplit({ ...kept, boxes: 0 })}
+      </span>
     </span>
   );
 }

@@ -11,19 +11,20 @@ import {
   computeCategoryTax,
   computeLineSubtotalStrict,
   isSpecialPrice,
-  lineAmbiguity,
   normalizeBoxesPieces,
   heldLevelState,
   heldSnapshotPrices,
   resolveUnitPrice,
-  unitLineCount,
+  storedUnitSplit,
   unitNameKey,
   type CategoryTaxSnapshot,
   type CategoryTaxType,
   type CustomerLayerPrice,
   type HeldLevel,
+  type HeldSplitLine,
   type LadderProduct,
   type LadderUnit,
+  type LineSplit,
   type TrackedCategoryRow,
   roundMoney,
 } from "@routeflow/pricing";
@@ -150,36 +151,13 @@ const toLadderProduct = (p: UnitLineProduct): LadderProduct => ({
 export const requestsUnit = (item: { unitLabel?: string | null } | null | undefined): boolean =>
   (item?.unitLabel ?? "").trim() !== "";
 
-/** A line's quantity as stored: base pieces, and their split into whole units and loose pieces. */
-export interface LineSplit {
-  qty: number;
-  boxes: number | null;
-  pieces: number | null;
-}
-
-/** The columns of a stored order or invoice line its split is read from. */
-export interface HeldSplitLine {
-  qty?: unknown;
-  boxes?: number | null;
-  pieces?: number | null;
-  unitsPerBox?: unknown;
-  unitLabel?: string | null;
-}
-
-/**
- * W-2801: the split a stored unit line KEEPS when it is sent by its own unit with the count it already has. A count can't say
- * the loose pieces of "3 Cases + 8 pcs", so reading an unchanged 3 as whole Cases would cut them. Null when the entry says
- * something else (another count or unit), or the line has no loose pieces or a split that disagrees with its own `qty`: it
- * is then counted in whole units.
- */
+/** W-2801: the split a stored unit line keeps when an entry names its unit and its stored count (`storedUnitSplit`). */
 export function keptLooseSplit(
   sent: { qty?: unknown; unitLabel?: string | null },
   held: HeldSplitLine | null | undefined,
 ): LineSplit | null {
-  if (!held || !requestsUnit(sent) || !keepsHeldUnit(sent.unitLabel, held.unitLabel)) return null;
-  if (!held.pieces || unitLineCount(held) !== Number(sent.qty)) return null;
-  const split = { qty: Number(held.qty), boxes: held.boxes ?? null, pieces: held.pieces };
-  return lineAmbiguity({ ...split, unitsPerBox: Number(held.unitsPerBox) }) ? null : split;
+  if (!requestsUnit(sent) || !keepsHeldUnit(sent.unitLabel, held?.unitLabel)) return null;
+  return storedUnitSplit(sent, held);
 }
 
 /** true when `resolveLineUnits` decided this line is NOT the pack — the only lines built here. */
