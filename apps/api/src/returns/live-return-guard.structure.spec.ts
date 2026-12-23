@@ -61,8 +61,14 @@ describe("assertNoLiveReturn census (SA-1101 A-4)", () => {
     // three transaction bodies that write a DELIVERED demotion, ahead of the status write.
     const ship = read("orders/order-ship-state.ts");
     expect(ship.match(/guardDeliveredDemotion\(tx, order, to\)/g)).toHaveLength(3);
+    // W-2853: `stockTx` is the retried transaction, `run` its whole body
+    expect(ship).toMatch(
+      /const stockTx =[\s\S]{0,160}prisma\.tenantTransaction\(run, STOCK_TX_OPTIONS\)/,
+    );
     for (const m of ship.matchAll(/guardDeliveredDemotion\(tx, order, to\)/g)) {
-      expect(ship.slice(0, m.index)).toMatch(/tenantTransaction\(async \(tx\) => \{\s*await $/);
+      expect(ship.slice(0, m.index)).toMatch(
+        /(?:tenantTransaction|stockTx)\(async \(tx\) => \{\s*await $/,
+      );
       expect(ship.indexOf("writeStatusIfUnchanged(tx", m.index)).toBeGreaterThan(m.index!);
     }
     const gdd = ship.slice(ship.indexOf("async function guardDeliveredDemotion"));
