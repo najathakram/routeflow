@@ -35,7 +35,7 @@ import {
 } from "@/lib/payment-submit-key";
 import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
 import { PaymentStatusCheck } from "@/components/PaymentStatusCheck";
-import { staffMay } from "@routeflow/types";
+import { RECORD_ANYWAY_LABEL, canRecordAnyway, staffMay } from "@routeflow/types";
 import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
 import { type PaymentCheckFields, type SelectablePaymentMethod } from "@/lib/payment-methods";
 import { PaymentMethodPicker, checkFieldsOf } from "@/components/PaymentMethodPicker";
@@ -136,6 +136,8 @@ export function CustomerRecordPaymentModal({
   const [notes, setNotes] = React.useState(start?.notes ?? "");
   const [file, setFile] = React.useState<File | null>(start?.file ?? null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
+  // W-2931: the form keeps the focus inside, so the duplicate refusal's "Record anyway" is offered in it too
+  const [anyway, setAnyway] = React.useState<"DRAFT" | "PAID" | null>(null);
 
   // W-1503 A5: the plan is the server's. Typed amounts are pins; the rest spreads oldest first unless switched off.
   const deniedGroups = useDeniedGroups();
@@ -184,6 +186,7 @@ export function CustomerRecordPaymentModal({
     // The save sends the current answer itself (ready: nothing newer is loading), never a plan from an earlier render.
     const shown = shownPlan(form);
     if (blocked || !shown) return;
+    setAnyway(null);
     // X1: bind TMethod to web's enterable subset at the use site.
     const dto: StandalonePaymentDto<SelectablePaymentMethod> = {
       customerId,
@@ -251,8 +254,10 @@ export function CustomerRecordPaymentModal({
       // M1-09: balances or open invoices moved since the preview; a hand split refused (W-1503 A3).
       if (handlePlanSaveError(form, err, toast)) return;
       // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
-      if (toastDuplicatePaymentRef(err, toast, user?.role, () => void handleSave(status, true)))
+      if (toastDuplicatePaymentRef(err, toast, user?.role, () => void handleSave(status, true))) {
+        if (canRecordAnyway(user?.role)) setAnyway(status);
         return;
+      }
       toast({
         title: "Failed to record payment",
         description: genericToastCopy(err),
@@ -277,6 +282,11 @@ export function CustomerRecordPaymentModal({
       footer={
         <div className="flex w-full flex-col gap-2">
           <PaymentStatusCheck status={statusCheck} />
+          {anyway && (
+            <Button variant="secondary" onClick={() => void handleSave(anyway, true)}>
+              {RECORD_ANYWAY_LABEL}
+            </Button>
+          )}
           <div className="flex items-center justify-end gap-3">
             <Button variant="secondary" onClick={onClose} disabled={record.isPending}>
               Cancel
