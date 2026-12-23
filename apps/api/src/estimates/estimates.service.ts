@@ -439,15 +439,12 @@ export class EstimatesService {
         if (overridePrice != null) {
           // The staff-override rule every sale path uses (@routeflow/pricing), judged against the CUSTOMER's price:
           // within half a cent of it is that price (no override); below list is DISCOUNTED, at or above list MANUAL.
-          // SA-1182: a quote asks no override reason; the reason is judged at convert, where the price binds.
           const d = decideStaffOverride({
             overridePrice,
             baselinePrice: tierPrice,
             listPrice,
             isSpecialTier: specialPrice,
-            hasReason: true,
           });
-          if ("refused" in d) throw new BadRequestException("A reason is required for this price");
           const overridden = d.priceType === "DISCOUNTED" || d.priceType === "MANUAL";
           // SA-1034 rule 5: a typed price off the customer's price is a staff price override (a held one re-sent is not).
           if (overridden && !unchanged(i)) assertPriceEditAllowed(priceEditAllowed);

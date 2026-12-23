@@ -290,12 +290,16 @@ describeDb("#2696(c) staff price override — real Postgres", () => {
     });
   });
 
-  it("create: an off-tier price with NO reason is a 400 naming the product; no order written", async () => {
+  it("W-2854: create: an off-tier price with NO reason saves, reason null, the person stamped", async () => {
     const c = await customer();
-    await expect(create(c.id, { unitPrice: 6 })).rejects.toThrow(
-      /reason is required to change Tiered Widget/,
-    );
-    expect(await raw.order.count({ where: { tenantId, customerId: c.id } })).toBe(0);
+    const order = (await create(c.id, { unitPrice: 6 })) as any;
+    expect(cols(await lineOf(order.id))).toMatchObject({
+      unitPrice: 6,
+      priceType: "DISCOUNTED",
+      originalPrice: 10,
+      overrideReason: null,
+      overriddenBy: operatorPayload.sub,
+    });
   });
 
   it("create: the tier price itself needs no reason and stays SPECIAL", async () => {
@@ -387,9 +391,33 @@ describeDb("#2696(c) staff price override — real Postgres", () => {
     });
   });
 
-  it("SALE (SA-558e): off the special price with NO reason is a 400; no order written", async () => {
+  it("W-2854: SALE: off the special price with NO reason saves", async () => {
     const c = await customer();
-    await expect(sell(c.id, { unitPrice: 6 })).rejects.toThrow(/reason is required/);
-    expect(await raw.order.count({ where: { tenantId, customerId: c.id } })).toBe(0);
+    await sell(c.id, { unitPrice: 6 });
+    expect(await raw.order.count({ where: { tenantId, customerId: c.id } })).toBe(1);
+  });
+
+  it("W-2854: a price typed with no reason holds when the customer changes the count in the portal", async () => {
+    const c = await customer();
+    const order = (await create(c.id, { unitPrice: 6 })) as any;
+    const line = await lineOf(order.id);
+    await tenantCtx.run(tenantId, () =>
+      svc.updateOrderItems(
+        order.id,
+        {
+          items: [{ productId: product.id, qty: 5, orderItemId: line.id }],
+          namesLines: true,
+        } as never,
+        { ...operatorPayload, sub: c.userId, role: "CUSTOMER", tenantId } as never,
+        { buyerLineIds: true },
+      ),
+    );
+    const after = await lineOf(order.id);
+    expect(Number(after.qty)).toBe(5);
+    expect(cols(after)).toMatchObject({
+      unitPrice: 6,
+      priceType: "DISCOUNTED",
+      overrideReason: null,
+    });
   });
 });

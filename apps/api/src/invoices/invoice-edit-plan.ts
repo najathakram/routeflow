@@ -38,7 +38,8 @@ import { assertSellableLines } from "../products/sellable-lines";
 import type { ResolvedLineUnits } from "../products/line-units";
 import { isUnitAware, prepareUnitLadders, requestsUnit } from "../orders/unit-line-build";
 import { keepsHeldUnit, norm } from "../orders/unit-label-norm";
-import { assertCustomPricesAllowed } from "../orders/staff-override";
+import { assertCustomPricesAllowed, reasonOnHeldPrice } from "../orders/staff-override";
+import { assertSafeTextCell } from "../common/safe-text-cell";
 import { buildInvoiceUnitLine } from "./invoice-unit-line";
 import { isNsfLine } from "./nsf-line";
 import { LINE_NAME_PRODUCT_SELECT, displayLineDescription } from "./invoice-line-name";
@@ -57,6 +58,12 @@ import {
   type CategoryTaxType,
 } from "@routeflow/pricing";
 import { priceReplacedLine, resolveUpdateLinePack } from "./update-pack-resolution";
+
+/** The formula-character check of a newly written reason (change-only). */
+const safeReason = (next: string | null, row: { overrideReason?: string | null }) => {
+  if (next) assertSafeTextCell({ overrideReason: next }, { overrideReason: row.overrideReason });
+  return next;
+};
 
 export interface EditPayloadLine {
   id?: string;
@@ -388,6 +395,8 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
             ctx.productMap.get(row.productId ?? ""),
           ),
           notes: sentItem.notes ?? null,
+          // W-2854: a reason alone changes the text of a staff price only
+          overrideReason: safeReason(reasonOnHeldPrice(sentItem.overrideReason, row), row),
           orderItemId: sentItem.orderItemId ?? row.orderItemId ?? null,
         },
       };
@@ -633,7 +642,7 @@ export function inPlacePatch(line: EditedLine, row: StoredEditRow): Record<strin
   } = line.data as any;
   if (!line.untouched) return data;
   const patch: Record<string, any> = {};
-  for (const k of ["description", "notes", "orderItemId", "position"] as const) {
+  for (const k of ["description", "notes", "orderItemId", "position", "overrideReason"] as const) {
     if ((data[k] ?? null) !== (row[k] ?? null)) patch[k] = data[k] ?? null;
   }
   if (!same(data.categoryTaxAmount ?? 0, row.categoryTaxAmount ?? 0))

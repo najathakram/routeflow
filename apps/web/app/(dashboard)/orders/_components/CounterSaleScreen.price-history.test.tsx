@@ -501,7 +501,8 @@ describe("W-853 Use this price: a line that needs a reason opens the dialog, and
     fireEvent.change(screen.getByRole("textbox", { name: "Percent off" }), {
       target: { value: "abc" },
     });
-    fireEvent.change(screen.getByRole("textbox", { name: "Reason (required)" }), {
+    fireEvent.click(screen.getByRole("button", { name: /^Add a reason/ }));
+    fireEvent.change(screen.getByRole("textbox", { name: /^Reason, optional/ }), {
       target: { value: "Left over" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));

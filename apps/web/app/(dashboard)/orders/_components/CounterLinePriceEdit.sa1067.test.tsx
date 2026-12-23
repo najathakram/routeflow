@@ -74,7 +74,7 @@ describe("SA-1067 M2a: the price dialog's Enter arms, a second Enter applies", (
     expect(onApply).not.toHaveBeenCalled();
   });
 
-  it("D6: an `openWith` prefill that opens the dialog (SA-1071: a special-tier line, an ordinary one applies at once) needs two Enters", async () => {
+  it("D6: an `openWith` prefill that opens the dialog (SA-1071: a pick the rule refuses, or a mounted prefill) needs two Enters", async () => {
     const onApply = jest.fn();
     const props = { canEditPrices: true, name: "Cola", line: special, onApply } as const;
     const { rerender } = render(<CounterLinePriceEdit {...props} openWith={null} />);
@@ -82,7 +82,8 @@ describe("SA-1067 M2a: the price dialog's Enter arms, a second Enter applies", (
     const price = await screen.findByRole("textbox", { name: "Price per item" });
     expect(price).toHaveValue("9.00");
     const user = userEvent.setup();
-    await user.type(screen.getByRole("textbox", { name: "Reason (required)" }), "Matched{Enter}");
+    await user.click(screen.getByRole("button", { name: /^Add a reason/ }));
+    await user.type(screen.getByRole("textbox", { name: /^Reason, optional/ }), "Matched{Enter}");
     expect(onApply).not.toHaveBeenCalled();
     await user.keyboard("{Enter}");
     expect(onApply).toHaveBeenCalledTimes(1);
@@ -108,7 +109,7 @@ describe("SA-1067 M2a: the price dialog's Enter arms, a second Enter applies", (
     expect(onApply).toHaveBeenCalledTimes(1);
   });
 
-  it("D9: `abc` Enter shows the refusal; a special line with no reason shows its refusal", async () => {
+  it("D9: `abc` Enter shows the refusal; a special line with no reason applies on the second Enter (W-2854)", async () => {
     const user = userEvent.setup();
     const { onApply, unmount } = mount();
     const price = await openDialog(user);
@@ -120,8 +121,9 @@ describe("SA-1067 M2a: the price dialog's Enter arms, a second Enter applies", (
     const again = mount({ line: special });
     const p2 = await openDialog(user);
     await user.type(p2, "9{Enter}");
-    expect(screen.getByRole("alert")).toHaveTextContent(/Add a reason\. Acme has a special price/);
-    expect(again.onApply).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.keyboard("{Enter}");
+    expect(again.onApply).toHaveBeenCalledTimes(1);
   });
 
   it("D10: arm, Cancel, reopen, type `4011` Enter: the new session starts disarmed", async () => {

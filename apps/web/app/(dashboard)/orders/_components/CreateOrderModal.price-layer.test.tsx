@@ -427,7 +427,7 @@ describe("CreateOrderModal - the customer's price layer (S19b slice B)", () => {
       expect(item.overrideReason).toBeUndefined();
     });
 
-    it("M21: the customer effect keeps the tier baseline, so list on a tier 3 line asks a reason", async () => {
+    it("M21: the customer effect keeps the tier baseline, so list on a tier 3 line is a staff price", async () => {
       mockScanV2 = true;
       history = undefined;
       const view = await addWidgetForCustomer();
@@ -436,7 +436,7 @@ describe("CreateOrderModal - the customer's price layer (S19b slice B)", () => {
       expect(await screen.findByText("$45.00 / each")).toBeInTheDocument();
       openEditor("$45.00 / each");
       fireEvent.change(screen.getByLabelText("Price"), { target: { value: "42" } });
-      expect(await screen.findByLabelText("Reason (required)")).toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: /^Add a reason/ })).toBeInTheDocument();
     });
 
     it("T26: a line at its memory has the memory as the box's placeholder", async () => {

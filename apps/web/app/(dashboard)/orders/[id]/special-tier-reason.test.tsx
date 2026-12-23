@@ -1,39 +1,68 @@
 /**
- * #2696(c) SA-558b(4): the edit page asks for a reason exactly when the server would refuse —
- * `needsSpecialTierReason` is a thin call to @routeflow/pricing's `needsOverrideReason` with the
- * act's baseline (the stored price for an existing line, the tier price for an add / substitution).
+ * W-2854: on the edit page a new price never carries the old price's reason, and a reason alone is an edit.
  */
 jest.mock("@/lib/api/product-units", () => ({ useProductUnits: () => ({ data: [] }) }));
 jest.mock("@/lib/api/margin", () => ({ useMarginConfig: () => ({ data: undefined }) }));
 jest.mock("@/lib/api/products", () => ({ useProducts: () => ({ data: undefined }) }));
 
-import { needsSpecialTierReason } from "./_components/order-line-edit";
+import { buildItemUpdates, priceWrite } from "./_components/order-line-edit";
 
-const line = (o: Record<string, unknown> = {}) => ({ unitPrice: 8, originalUnitPrice: 8, ...o });
+const move = { originalUnitPrice: 18, originalOverrideReason: "price match" };
+const orig = [
+  {
+    id: "li-1",
+    productId: "p",
+    qty: 2,
+    unitPrice: 18,
+    overrideReason: "price match",
+  },
+] as never;
+const edited = (o: Record<string, unknown> = {}) =>
+  [
+    {
+      id: "li-1",
+      productId: "p",
+      productName: "Widget",
+      qty: 2,
+      unitPrice: 18,
+      basePrice: 20,
+      originalQty: 2,
+      cancelled: false,
+      overrideReason: "price match",
+      ...o,
+    },
+  ] as never;
 
-describe("#2696(c) edit page — needsSpecialTierReason", () => {
-  it("red-first: a move inside the server's ½¢ band is no repricing — no reason asked", () => {
-    expect(needsSpecialTierReason(line({ unitPrice: 8.004 }), true)).toBe(false);
+describe("edit page — the reason follows the price (W-2854)", () => {
+  it("a new price drops the old reason; going back brings it back", () => {
+    const moved = priceWrite({ ...move, overrideReason: "price match" }, 29);
+    expect(moved).toEqual({ unitPrice: 29, overrideReason: undefined });
+    expect(priceWrite({ ...move, ...moved }, 18)).toEqual({
+      unitPrice: 18,
+      overrideReason: "price match",
+    });
   });
 
-  it("a real change on a special line with no reason needs one", () => {
-    expect(needsSpecialTierReason(line({ unitPrice: 7 }), true)).toBe(true);
+  it("a reason typed for the new price stays while the price is adjusted", () => {
+    expect(priceWrite({ ...move, overrideReason: "bulk" }, 27)).toEqual({ unitPrice: 27 });
   });
 
-  it("a reason (typed, or the one on file seeded into overrideReason) satisfies it", () => {
-    expect(needsSpecialTierReason(line({ unitPrice: 7, overrideReason: "bent" }), true)).toBe(
-      false,
-    );
+  it("only the count changes: no reason is sent", () => {
+    expect(buildItemUpdates(edited({ qty: 3 }), orig)[0]).not.toHaveProperty("overrideReason");
   });
 
-  it("a substitution's own baseline wins over the stored price", () => {
-    const sub = line({ unitPrice: 5, originalUnitPrice: 8, reasonBaselinePrice: 5 });
-    expect(needsSpecialTierReason(sub, true)).toBe(false);
+  it.each([
+    ["edited", "dented cans"],
+    ["emptied", ""],
+  ])("only the reason is %s: it is sent, with no price", (_name, overrideReason) => {
+    const [update] = buildItemUpdates(edited({ overrideReason }), orig);
+    expect(update).toMatchObject({ id: "li-1", overrideReason });
+    expect(update).not.toHaveProperty("unitPrice");
   });
 
-  it("never for a non-special, an unlisted line, or one with no baseline", () => {
-    expect(needsSpecialTierReason(line({ unitPrice: 3 }), false)).toBe(false);
-    expect(needsSpecialTierReason(line({ unitPrice: 3, isUnlisted: true }), true)).toBe(false);
-    expect(needsSpecialTierReason({ unitPrice: 3 }, true)).toBe(false);
+  it("a new price with no reason typed sends none", () => {
+    const [update] = buildItemUpdates(edited({ unitPrice: 29, overrideReason: undefined }), orig);
+    expect(update.unitPrice).toBe(29);
+    expect(update.overrideReason).toBeUndefined();
   });
 });

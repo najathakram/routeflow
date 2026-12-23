@@ -2,7 +2,7 @@ import { renderHook } from "@testing-library/react";
 import type { CustomerLayerUnit } from "@routeflow/pricing";
 import { addScannedProduct, type SaleLine } from "./counter-sale-scan";
 import { repriceLines } from "./counter-sale-reprice";
-import { lineNeedingReason, priceEditLineOf } from "./counter-sale-price-edit";
+import { priceEditLineOf } from "./counter-sale-price-edit";
 import { resolveCounterPriceEdit } from "@/lib/counter-price-edit";
 
 // S19b slice B review fixes (Opus xhigh FAIL @9c5dc7f04): items 3, 4 and 5 on the till.
@@ -18,7 +18,7 @@ const typed33: CustomerLayerUnit[] = [
   { ref: "pack", label: null, price: 33, listPrice: 42, source: "customer", aboveList: false },
 ];
 
-describe("review item 4: the till's edit-reason gate reads the layer's isSpecial", () => {
+describe("review item 4: the till's price edit reads the layer's isSpecial", () => {
   // A tier-1 (Retail) customer who typed $33: SPECIAL by the layer, not by the tier.
   const [line] = addScannedProduct([], product, "CASE" as never, 1, 1, typed33);
 
@@ -27,23 +27,10 @@ describe("review item 4: the till's edit-reason gate reads the layer's isSpecial
     expect(line.special).toBe(true);
   });
 
-  it("the price dialog line requires a reason for a typed SPECIAL, with tier 1", () => {
+  it("W-2854: the price dialog takes a new price on a typed SPECIAL with no reason", () => {
     const view = priceEditLineOf(line, 1);
     expect(view.isSpecial).toBe(true);
-    const r = resolveCounterPriceEdit("set", 30, view);
-    expect(r).toEqual(expect.objectContaining({ ok: false, refused: "REASON_REQUIRED" }));
-    expect(resolveCounterPriceEdit("set", 30, view, "damaged").ok).toBe(true);
-  });
-
-  it("the Pay gate refuses an edited SPECIAL line without a reason", () => {
-    const edited: SaleLine = {
-      ...line,
-      unitPrice: 30,
-      tierPrice: 33,
-      priceEdited: true,
-      override: { mode: "set", value: 30 } as never,
-    };
-    expect(lineNeedingReason([edited], () => 1)).toBe(edited);
+    expect(resolveCounterPriceEdit("set", 30, view)).toMatchObject({ ok: true, override: true });
   });
 
   it("repriceLines keeps the flag in step with the layer", () => {

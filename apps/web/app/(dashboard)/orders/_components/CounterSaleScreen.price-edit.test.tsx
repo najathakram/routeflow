@@ -457,7 +457,7 @@ describe("POS-5 price edit: a special-price customer needs a reason", () => {
     expect(screen.getByTestId("line-price-chip")).toBeInTheDocument();
   });
 
-  it("tier 2 customer + a real change + blank reason: the dialog refuses with the reason copy; with a reason it applies and is sent", async () => {
+  it("tier 2 customer + a real change with no reason applies at once (W-2854)", async () => {
     renderTill(<CounterSaleScreen />);
     await pickAcme();
     await scan("COLA"); // 8.00 at tier 2
@@ -466,14 +466,6 @@ describe("POS-5 price edit: a special-price customer needs a reason", () => {
     await screen.findByRole("dialog");
     fireEvent.change(screen.getByRole("textbox", { name: "Price per item" }), {
       target: { value: "6" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Add a reason. Acme Cafe has a special price on this item.",
-    );
-    expect(screen.getByRole("dialog")).toBeInTheDocument();
-    fireEvent.change(screen.getByRole("textbox", { name: /^Reason \((optional|required)\)$/ }), {
-      target: { value: "Damaged box" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -607,27 +599,15 @@ describe("POS-5 price edit: a customer pick keeps the edited price (POS-2 surviv
     expect(total()).toHaveTextContent("$9.00");
   });
 
-  it("a special-tier pick over a kept override with no reason refuses Complete with the reason copy and no POST", async () => {
+  it("W-2854: a special-tier pick over a kept override with no reason completes, with no reason sent", async () => {
     renderTill(<CounterSaleScreen />);
     await scan("COLA");
-    await tenPercentOffCola(); // tier 1, no reason: fine
+    await tenPercentOffCola(); // tier 1, no reason
     await pickAcme();
     await waitFor(() => expect(screen.getByTestId("counter-reprice-note")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("radio", { name: "Card" }));
     fireEvent.click(completeBtn());
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Add a reason for Cola. Acme Cafe has a special price on it.",
-    );
-    expect(mutateAsync).not.toHaveBeenCalled();
-    // giving the line a reason clears the refusal
-    await editPrice("Cola", {
-      mode: "Percent off",
-      label: "Percent off",
-      value: "10",
-      reason: "Damaged box",
-    });
-    fireEvent.click(completeBtn());
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
-    expect(sentItems()[0]).toMatchObject({ priceReason: "Damaged box" });
+    expect(screen.queryByText(/Add a reason for Cola/)).toBeNull();
   });
 });

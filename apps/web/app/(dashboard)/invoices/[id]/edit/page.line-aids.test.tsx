@@ -307,11 +307,11 @@ describe("W-1870 PR-4: invoice edit line aids", () => {
     await screen.findByRole("button", { name: /price history/i });
     await addLine();
     await waitFor(() => expect(unitPriceInputs()[1]!.value).toBe("11.00"));
-    expect(screen.queryByLabelText("Reason for the price change")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Back to $12.50" }));
     expect(unitPriceInputs()[1]!.value).toBe("12.50");
     expect(screen.queryByTestId("price-source")).toBeNull();
-    expect(screen.queryByLabelText("Reason for the price change")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ })).toBeNull();
     // and the new line is saved at the tier price, sent as typed
     await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
     await waitFor(() => expect(updateMutate).toHaveBeenCalled());

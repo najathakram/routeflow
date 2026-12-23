@@ -67,18 +67,19 @@ beforeEach(() => {
 describe("invoice edit page — the price-change reason (H3b)", () => {
   it("an untouched price shows no Reason field and a save sends no overrideReason", async () => {
     renderWithProviders(<EditInvoicePage />);
-    expect(screen.queryByLabelText("Reason for the price change")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
     expect(sentItem()).toMatchObject({ id: "li-1", unitPrice: 20 });
     expect(sentItem()).not.toHaveProperty("overrideReason");
   });
 
-  it("moving the price shows the Reason field; the trimmed reason rides that line", async () => {
+  it("moving the price offers a reason; the trimmed reason rides that line", async () => {
     renderWithProviders(<EditInvoicePage />);
     const price = screen.getByLabelText("Unit price");
     await userEvent.clear(price);
     await userEvent.type(price, "24");
-    await userEvent.type(screen.getByLabelText("Reason for the price change"), "  agreed at list ");
+    await userEvent.click(screen.getByRole("button", { name: /^Add a reason/ }));
+    await userEvent.type(screen.getByLabelText(/^Reason, optional/), "  agreed at list ");
     await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
     expect(sentItem()).toMatchObject({
       id: "li-1",
@@ -87,7 +88,7 @@ describe("invoice edit page — the price-change reason (H3b)", () => {
     });
   });
 
-  it("a moved price with no reason typed sends none (the server answers with its own 400)", async () => {
+  it("W-2854: a moved price with no reason typed saves and sends none", async () => {
     renderWithProviders(<EditInvoicePage />);
     const price = screen.getByLabelText("Unit price");
     await userEvent.clear(price);
@@ -102,27 +103,47 @@ describe("invoice edit page — the price-change reason (H3b)", () => {
     const price = screen.getByLabelText("Unit price");
     await userEvent.clear(price);
     await userEvent.type(price, "24");
-    await userEvent.type(screen.getByLabelText("Reason for the price change"), "stale");
+    await userEvent.click(screen.getByRole("button", { name: /^Add a reason/ }));
+    await userEvent.type(screen.getByLabelText(/^Reason, optional/), "stale");
     await userEvent.clear(price);
     await userEvent.type(price, "20");
-    expect(screen.queryByLabelText("Reason for the price change")).toBeNull();
+    expect(screen.queryByLabelText(/^Reason, optional/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
     expect(sentItem()).toMatchObject({ unitPrice: 20 });
     expect(sentItem()).not.toHaveProperty("overrideReason");
   });
 
-  it("the server's reason-required 400 reaches the save-error toast", async () => {
-    updateMutate.mockImplementation((_dto: unknown, handlers: { onError: (e: unknown) => void }) =>
-      handlers.onError({
-        response: {
-          data: {
-            message: "A reason is required to change Widget — it's this customer's special price",
-          },
-        },
-      }),
-    );
+  const reasoned = {
+    ...draft,
+    items: [{ ...line, priceType: "MANUAL", overrideReason: "price match" }],
+  };
+
+  it("W-2854: a saved reason shows as a link; only the count changing sends no reason", async () => {
+    mockInvoice = reasoned;
     renderWithProviders(<EditInvoicePage />);
+    expect(screen.getByRole("button", { name: /^Reason: price match/ })).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
-    expect(screen.getByText(/A reason is required to change Widget/)).toBeInTheDocument();
+    expect(sentItem()).not.toHaveProperty("overrideReason");
+  });
+
+  it("W-2854: an emptied box saves as empty", async () => {
+    mockInvoice = reasoned;
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.click(screen.getByRole("button", { name: /^Reason: price match/ }));
+    await userEvent.clear(screen.getByLabelText(/^Reason, optional/));
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(sentItem()).toMatchObject({ unitPrice: 20, overrideReason: "" });
+  });
+
+  it("W-2854: a new price never carries the old reason", async () => {
+    mockInvoice = reasoned;
+    renderWithProviders(<EditInvoicePage />);
+    const price = screen.getByLabelText("Unit price");
+    await userEvent.clear(price);
+    await userEvent.type(price, "24");
+    await userEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(sentItem()).toMatchObject({ unitPrice: 24 });
+    expect(sentItem()).not.toHaveProperty("overrideReason");
   });
 });

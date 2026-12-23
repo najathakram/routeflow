@@ -163,7 +163,6 @@ import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate
 import {
   type ApiOrderStatus,
   type EditItemState,
-  needsSpecialTierReason,
   buildEditItemFromLine,
   buildItemUpdates,
   editLineSubtotal,
@@ -230,8 +229,10 @@ export default function OrderDetailPage() {
     (productId: string) => customerTierFor(cpMap.get(productId), customerTier),
     [cpMap, customerTier],
   );
-  const { priceLayer, tierPriceFor, isSpecialTierFor, isSpecialTierForProductId } =
-    useCustomerLinePricing(order?.customerId, tierForProductId);
+  const { priceLayer, tierPriceFor, isSpecialTierFor } = useCustomerLinePricing(
+    order?.customerId,
+    tierForProductId,
+  );
   // S19b: flag on, the customer's price layer must also have settled (a price is UNCONFIRMED while it reads or failed); flag
   // off it is ready at once, no request.
   const pricingGate = customerPricingGate({
@@ -613,23 +614,6 @@ export default function OrderDetailPage() {
     // holds until the write settles; a replayed second write would be judged against the revision the first just moved.
     if (saveLatchRef.current) return;
     if (refuseLockedUnitLineEdit()) return;
-    // B465: refuse client-side before the server has to — a SPECIAL-tier line
-    // whose price was overridden with no reason would otherwise round-trip a
-    // 400 "A reason is required to change a special-price line" with no
-    // indication of WHICH line to fix.
-    const missingReasonLine = editItems.find(
-      (it) =>
-        !it.cancelled &&
-        it.productId != null &&
-        needsSpecialTierReason(it, isSpecialTierForProductId(it.productId, it)),
-    );
-    if (missingReasonLine) {
-      toast({
-        title: `A reason is required to change ${missingReasonLine.productName || "this"} — it's this customer's special price`,
-        variant: "error",
-      });
-      return;
-    }
 
     // Hard-delete (or CANCEL fallback) for lines the user removed with the trash button.
     const updates: ItemUpdate[] = [
