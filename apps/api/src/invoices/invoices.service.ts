@@ -1724,7 +1724,14 @@ export class InvoicesService {
       return this.rebuildSiblingDrafts(order, pairs, onOrder ? "order" : "delivered", db);
     };
     if (!newlyReached) return rebuild();
-    return keepDraftsIfItWouldStop(db, { orderId, draftCount: drafts.length }, rebuild);
+    // One draft can hold two invoice groups (a regulated line landed on it): a line can be left off then too.
+    const live = order.lineItems.filter((li: any) => li.status !== "CANCELLED");
+    const groups = await this.groupOrderLinesForInvoicing(
+      live.map((li: any) => ({ li, remainingQty: 1 })),
+      db,
+    );
+    const parts = Math.max(drafts.length, groups.length);
+    return keepDraftsIfItWouldStop(db, { orderId, parts }, rebuild);
   }
 
   /**
@@ -1795,10 +1802,9 @@ export class InvoicesService {
     // Keyed on the BILLING MOMENT: an order settled at SHIPMENT (and really shipped) is not restated at DELIVERED.
     if (await settledAtShipment(this.featureConfig, this.prisma.getTenantId(), order)) return null;
 
-    const { feeIds } = await deliveryKeptRows(db, orderId, nonVoid); // W-2757
     return this.rebuildSiblingDrafts(
       order,
-      [{ draft: mirror, lines: order.lineItems, feeIds }],
+      [{ draft: mirror, lines: order.lineItems }],
       "delivered",
       db,
       { preserveStatus: true },

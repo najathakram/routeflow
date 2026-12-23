@@ -47,8 +47,6 @@ export type KeepFacts = {
     invoicedQty?: unknown;
     subtotal?: unknown;
   }>;
-  /** W-2757, set by `deliveryKeptRows` alone: nothing is billed, so an unbilled unlisted line is no sign of a replace. */
-  nothingBilled?: boolean;
 };
 
 /**
@@ -98,9 +96,9 @@ function feeRule(invoices: ResyncInvoice[], facts: KeepFacts, beforeDelivery: bo
       stoodFor.add(l.id);
     }
 
-  const survived =
-    facts.nothingBilled ||
-    facts.lines.some((l) => billed.has(l.id ?? "") && Number(l.invoicedQty ?? 0) > 0);
+  const survived = facts.lines.some(
+    (l) => billed.has(l.id ?? "") && Number(l.invoicedQty ?? 0) > 0,
+  );
   const clean =
     (survived ||
       live.every((l) => l.productId || billed.has(l.id ?? "") || stoodFor.has(l.id ?? ""))) &&
@@ -318,7 +316,7 @@ export async function handFeeIds(
  * W-2757: what a DELIVERY rebuild keeps on the invoices it rebuilds. `feeIds`: the returned-check rows, and the
  * hand-added fees `keptFeeLines` vouches for over ALL the order's live invoices (never the drafts alone: a finalized
  * sibling's billed lines count too). `orderRows`: the same invoices without those rows, for the partition check. The
- * rule reads every invoice as DRAFT here, an issued deposit mirror included (W-2743) and a SENT sibling too (W-2836).
+ * rule reads every invoice as DRAFT here, a SENT sibling too (W-2836).
  * Nothing is read unless an invoice holds an unlinked row. A row named almost like an unlisted line is never kept
  * (R-4511).
  */
@@ -344,10 +342,7 @@ export async function deliveryKeptRows<
     status: InvoiceStatus.DRAFT, // the fee rule reads typed rows on any invoice here
     items: rows.filter((r) => r.invoiceId === i.id),
   }));
-  // A sent deposit invoice restated after a fully refused visit holds no billed line at all (R-4500, R-4501).
-  const nothingBilled =
-    !rows.some((r) => r.orderItemId) && lines.every((l: any) => !(Number(l.invoicedQty ?? 0) > 0));
-  const vouched = keptFeeLines(full, { lines, nothingBilled });
+  const vouched = keptFeeLines(full, { lines });
   // R-4511: a row named almost like an unlisted line may be that line's own; keeping it freezes the draft later.
   const unlisted = lines.filter((l: any) => l.status !== "CANCELLED" && !l.productId && l.name);
   const twins = new Set(unlisted.map((l: any) => unitNameKey(l.name)));

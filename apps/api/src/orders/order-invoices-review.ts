@@ -86,14 +86,14 @@ interface AuditUserReader {
   orderItem: {
     findMany(args: {
       where: { orderId: string; status: { not: "CANCELLED" }; deliveredQty?: { gt: 0 } };
-      select: { id?: true; invoicedQty?: true; deliveredQty?: true };
-    }): Promise<Array<{ id: string; invoicedQty?: unknown; deliveredQty?: unknown }>>;
+      select: { id: true; deliveredQty?: true };
+    }): Promise<Array<{ id: string; deliveredQty?: unknown }>>;
   };
   invoiceItem: {
     findMany(args: {
-      where: { orderItemId: { in: string[] }; invoice: { status: { not: "VOID" } } };
-      select: { orderItemId: true };
-    }): Promise<Array<{ orderItemId: string | null }>>;
+      where: { orderItemId: { in: string[] }; invoice: { status: { not: "VOID" } | "DRAFT" } };
+      select: { orderItemId: true; qty?: true };
+    }): Promise<Array<{ orderItemId: string | null; qty?: unknown }>>;
   };
   user: {
     findFirst(args: {
@@ -180,17 +180,16 @@ async function lineLeftOff(
 }
 
 /**
- * W-2757: a delivery left the drafts as they were and a line still bills more than was delivered. Only a row of that
- * kind counts; the line read runs only when one exists, and the flag clears once the invoice is put right.
+ * W-2757: a delivery left the drafts as they were and a DRAFT still bills more of a line than was delivered. Only a row
+ * of that kind counts; the line reads run only when one exists, and the flag clears once the draft is put right. A
+ * refused order says "Refused at delivery" already, and "Deliver again" is its way on.
  */
 async function draftNotRestated(
   db: AuditUserReader,
   order: { id: string; tenantId?: string | null; status?: string | null },
 ): Promise<boolean> {
   // Only while something is delivered: after Undo the draft bills the order again, and that is right.
-  const status = order.status as OrderStatus;
-  const closed = status === OrderStatus.REFUSED || DELIVERED_STATUSES.includes(status);
-  if (!order.tenantId || !closed) return false;
+  if (!order.tenantId || !DELIVERED_STATUSES.includes(order.status as OrderStatus)) return false;
   const row = await db.auditLog.findFirst({
     where: {
       tenantId: order.tenantId,
@@ -206,9 +205,16 @@ async function draftNotRestated(
     return false;
   const lines = await db.orderItem.findMany({
     where: { orderId: order.id, status: { not: "CANCELLED" } },
-    select: { invoicedQty: true, deliveredQty: true },
+    select: { id: true, deliveredQty: true },
   });
-  return lines.some((l) => Number(l.invoicedQty ?? 0) - Number(l.deliveredQty ?? 0) > 0.001);
+  const drafted = await db.invoiceItem.findMany({
+    where: { orderItemId: { in: lines.map((l) => l.id) }, invoice: { status: "DRAFT" } },
+    select: { orderItemId: true, qty: true },
+  });
+  return lines.some((l) => {
+    const billed = drafted.reduce((n, d) => (d.orderItemId === l.id ? n + Number(d.qty) : n), 0);
+    return billed - Number(l.deliveredQty ?? 0) > 0.001;
+  });
 }
 
 /**
