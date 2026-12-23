@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { useShellInsets } from "@/lib/use-shell-left";
+import { PriceReason } from "@/components/PriceReason";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { avgCostText } from "@/components/CostPerBox";
 import { useBarHeightWithInset } from "./use-bar-height";
@@ -44,12 +45,7 @@ import { usePricesV2Enabled } from "@/lib/api/units-v2";
 import { PDF_PREVIEW_UNAVAILABLE, PdfPreview } from "@/components/PdfPreview";
 import { PriceLayerNotice } from "@/components/PriceLayerNotice";
 import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gate";
-import {
-  saleLineMovedOffSpecial,
-  saleLineNeedsReason,
-  saleLinePricing,
-} from "@/lib/sale-line-pricing";
-import { reasonRequiredMessage } from "@/lib/staff-price-override";
+import { saleLineStaffPriced, saleLinePricing } from "@/lib/sale-line-pricing";
 import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
 import { apiClient } from "@/lib/api-client";
 import { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
@@ -136,7 +132,6 @@ import { ProductSearchInput } from "./_components/ProductSearchInput";
 import {
   InvoiceLineAids,
   InvoiceLineCost,
-  SaleReasonInput,
   StruckRegularPrice,
   useInvoiceLineSummary,
 } from "../_components/InvoiceLineAids";
@@ -1204,12 +1199,6 @@ export default function NewInvoicePage() {
         errs.items = "Line discount cannot exceed the line total.";
         break;
       }
-      // H3b: the server judges a typed price on an invoice line exactly as on a sale — a special price
-      // moves only with a reason. Never send what it refuses.
-      if (saleLineNeedsReason(it)) {
-        errs.items = reasonRequiredMessage(it.description);
-        break;
-      }
     }
     if (depositOpen) {
       if (depositPercent != null && depositPercent > 0 && !depositDueDate) {
@@ -1240,9 +1229,6 @@ export default function NewInvoicePage() {
     // tenant's own day, so that is not an error; a date the user cleared once the zone is known still is.
     if (!issueDate && saleToday) errs.issueDate = "Issue date is required.";
     if (!dueDate && saleToday) errs.dueDate = "Due date is required.";
-    // H3b: the preview saves a draft through the same server rule (a special price needs its reason).
-    const needsReason = items.find((it) => Number(it.qty) > 0 && saleLineNeedsReason(it));
-    if (needsReason) errs.items = reasonRequiredMessage(needsReason.description);
     setErrors(errs);
     return Object.keys(errs).length === 0;
   }
@@ -1286,7 +1272,7 @@ export default function NewInvoicePage() {
         // A unit line (Case...) sends its count + per-unit price + label; never boxes/pieces.
         ...unitPayload(it),
         // H3b: the reason a special price moved (the same field the sale path sends)
-        ...(saleLineMovedOffSpecial(it) && it.overrideReason?.trim()
+        ...(saleLineStaffPriced(it) && it.overrideReason?.trim()
           ? { overrideReason: it.overrideReason.trim() }
           : {}),
       })),
@@ -2338,12 +2324,11 @@ export default function NewInvoicePage() {
                             onBackToTier={setLinePrice}
                             avgCost={showAvgCost ? { value: item.avgCost } : undefined}
                           />
-                          {/* #2696(c) SA-558e / H3b: off the customer's special price ⇒ a reason, as the
-                          server requires on a sale AND on an invoice (pricing's decideStaffOverride). */}
-                          {saleLineMovedOffSpecial(item) && (
-                            <SaleReasonInput
+                          {saleLineStaffPriced(item) && (
+                            <PriceReason
+                              key={item.key}
                               value={item.overrideReason}
-                              invalid={saleLineNeedsReason(item)}
+                              productName={item.description}
                               onChange={(v) => updateItem(item.key, { overrideReason: v })}
                             />
                           )}

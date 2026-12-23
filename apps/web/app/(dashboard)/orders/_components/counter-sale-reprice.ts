@@ -59,26 +59,21 @@ export function repriceLines(
     const priceType = lp.priceType;
     if (l.override) {
       // R17-3: a percent or dollars-off edit is RE-APPLIED to the new customer's price; a hand-typed price (mode "set"),
-      // or an edit this customer cannot take (over their price, a special tier with no reason), keeps its net.
+      // or an edit this customer cannot take (over their price), keeps its net.
       let net = l.unitPrice;
       let reapplied = false;
       if (l.override.mode !== "set") {
-        const again = resolveCounterPriceEdit(
-          l.override.mode,
-          l.override.value,
-          {
-            tierPrice: unitPrice,
-            listPrice: l.listPrice ?? unitPrice,
-            tier,
-            ...(lp.layered ? { isSpecial: lp.isSpecial } : {}),
-            qty: l.qty,
-            boxes: l.boxes,
-            pieces: l.pieces,
-            unitsPerBox: l.unitsPerBox,
-            unitWord: priceEditUnitWord(l),
-          },
-          l.override.reason,
-        );
+        const again = resolveCounterPriceEdit(l.override.mode, l.override.value, {
+          tierPrice: unitPrice,
+          listPrice: l.listPrice ?? unitPrice,
+          tier,
+          ...(lp.layered ? { isSpecial: lp.isSpecial } : {}),
+          qty: l.qty,
+          boxes: l.boxes,
+          pieces: l.pieces,
+          unitsPerBox: l.unitsPerBox,
+          unitWord: priceEditUnitWord(l),
+        });
         if (again.ok) {
           net = again.unitPrice;
           reapplied = true;

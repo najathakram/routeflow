@@ -169,10 +169,9 @@ describe("buildUnitLine — an order line sold by a non-pack unit", () => {
   });
 
   it("H3: a typed price is judged against the customer's TIER unit price; the TIER-1 unit price stays the original", () => {
-    // tier 2 Pallet = 9600, tier 1 = 10080: typing 9800 moves the special price (needs a reason)
+    // tier 2 Pallet = 9600, tier 1 = 10080: typing 9800 moves the special price (no reason needed, W-2854)
     // and sits BETWEEN them -> below list = DISCOUNTED, original = the tier-1 unit price
-    expect(() => build({ qty: 1, unitPrice: 9800 }, 2, "Pallet")).toThrow(/reason is required/);
-    const l = build({ qty: 1, unitPrice: 9800, overrideReason: "volume" }, 2, "Pallet");
+    const l = build({ qty: 1, unitPrice: 9800 }, 2, "Pallet");
     expect(l).toMatchObject({
       unitPrice: 9800,
       priceType: PriceType.DISCOUNTED,
@@ -259,11 +258,15 @@ describe("buildUnitLine — a typed price is decided against the customer's TIER
     });
   });
 
-  it("typed $24 with no reason on a special tier is a 400 naming the reason, not a silent SPECIAL $60", () => {
-    expect(() => tierBuild({ unitPrice: 24 })).toThrow(BadRequestException);
-    expect(() => tierBuild({ unitPrice: 24, overrideReason: "   " })).toThrow(
-      /reason is required/i,
-    );
+  it("W-2854: typed $24 with no reason on a special tier saves as typed, reason null, attributed", () => {
+    for (const overrideReason of [undefined, "   "]) {
+      expect(tierBuild({ unitPrice: 24, overrideReason })).toMatchObject({
+        unitPrice: 24,
+        priceType: PriceType.MANUAL,
+        overrideReason: null,
+        overriddenBy: "user-1",
+      });
+    }
   });
 
   it("typed $20 (equal to the tier price) is no override: SPECIAL $20, no reason, no attribution", () => {

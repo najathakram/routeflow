@@ -1,4 +1,3 @@
-import { BadRequestException } from "@nestjs/common";
 import type { LadderUnit } from "@routeflow/pricing";
 import { resolveLineUnits } from "../products/line-units";
 import { createUnitLine, updateUnitLine, type UnitWriteContext } from "./unit-line-edit";
@@ -113,18 +112,18 @@ describe("replace-all createUnitLine — a paired stored line (sourceLineId, sam
     expect(created(ctx)).not.toHaveProperty("overriddenBy");
   });
 
-  it("a CHANGED price is re-decided against the tier price: with no reason sent it 400s, even with one on file", async () => {
+  it("W-2854: a CHANGED price is re-decided against the tier price; the old reason goes unless a new one is sent", async () => {
     const ctx = makeCtx();
-    await expect(
-      createUnitLine(
-        ctx,
-        "ord-1",
-        product,
-        resolved(),
-        item({ sourceLineId: "L1", unitPrice: 18 }),
-        0,
-      ),
-    ).rejects.toThrow(/reason is required/);
+    await createUnitLine(
+      ctx,
+      "ord-1",
+      product,
+      resolved(),
+      item({ sourceLineId: "L1", unitPrice: 18 }),
+      0,
+    );
+    expect(created(ctx)).toMatchObject({ unitPrice: 18, overrideReason: null });
+    (ctx.tx as any).orderItem.create.mockClear();
     await createUnitLine(
       ctx,
       "ord-1",
@@ -141,51 +140,52 @@ describe("replace-all createUnitLine — a paired stored line (sourceLineId, sam
     });
   });
 
-  it("a CHANGED price on a stored SPECIAL line with no reason 400s", async () => {
+  it("W-2854: a CHANGED price on a stored SPECIAL line with no reason is an override, attributed", async () => {
     const ctx = makeCtx([storedSpecial]);
-    await expect(
-      createUnitLine(
-        ctx,
-        "ord-1",
-        product,
-        resolved(),
-        item({ sourceLineId: "L1", unitPrice: 24 }),
-        0,
-      ),
-    ).rejects.toBeInstanceOf(BadRequestException);
-    expect(ctx.tx.orderItem.create).not.toHaveBeenCalled();
+    await createUnitLine(
+      ctx,
+      "ord-1",
+      product,
+      resolved(),
+      item({ sourceLineId: "L1", unitPrice: 24 }),
+      0,
+    );
+    expect(created(ctx)).toMatchObject({
+      unitPrice: 24,
+      overrideReason: null,
+      overriddenBy: "u-now",
+    });
   });
 
-  it("a NEW line (no pairing) typed at the list price with no reason 400s", async () => {
+  it("W-2854: a NEW line (no pairing) typed at the list price with no reason saves", async () => {
     const ctx = makeCtx();
-    await expect(
-      createUnitLine(ctx, "ord-1", product, resolved(), item({ unitPrice: 24 }), 0),
-    ).rejects.toThrow(/reason is required/);
+    await createUnitLine(ctx, "ord-1", product, resolved(), item({ unitPrice: 24 }), 0);
+    expect(created(ctx)).toMatchObject({ unitPrice: 24, overrideReason: null });
   });
 
   it("a pairing to a line of another product, or sold in another unit, is not the same line", async () => {
     const other = makeCtx([{ ...storedOverride, productId: "p2" }]);
-    await expect(
-      createUnitLine(
-        other,
-        "ord-1",
-        product,
-        resolved(),
-        item({ sourceLineId: "L1", unitPrice: 24 }),
-        0,
-      ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    await createUnitLine(
+      other,
+      "ord-1",
+      product,
+      resolved(),
+      item({ sourceLineId: "L1", unitPrice: 24 }),
+      0,
+    );
+    // judged afresh: not the held stamp
+    expect(created(other)).toMatchObject({ overrideReason: null, overriddenBy: "u-now" });
     const pallet = makeCtx(); // the stored line is a Case; this one is a Pallet at the same typed price
-    await expect(
-      createUnitLine(
-        pallet,
-        "ord-1",
-        product,
-        resolved("Pallet"),
-        item({ sourceLineId: "L1", unitLabel: "Pallet", unitPrice: 24 }),
-        0,
-      ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    await createUnitLine(
+      pallet,
+      "ord-1",
+      product,
+      resolved("Pallet"),
+      item({ sourceLineId: "L1", unitLabel: "Pallet", unitPrice: 24 }),
+      0,
+    );
+    // judged afresh: not the held stamp
+    expect(created(pallet)).toMatchObject({ overrideReason: null, overriddenBy: "u-now" });
   });
 });
 
@@ -202,18 +202,21 @@ describe("per-line updateUnitLine — the stored line by id", () => {
     });
   });
 
-  it("a SUBSTITUTE is a new sale: the same typed price is judged against the tier price and 400s", async () => {
+  it("a SUBSTITUTE is a new sale: the same typed price is judged against the tier price", async () => {
     const ctx = makeCtx();
-    await expect(
-      updateUnitLine(
-        ctx,
-        "L1",
-        product,
-        resolved(),
-        { id: "L1", substituteProductId: "p1", qty: 3, unitLabel: "Case", unitPrice: 24 },
-        true,
-      ),
-    ).rejects.toBeInstanceOf(BadRequestException);
+    await updateUnitLine(
+      ctx,
+      "L1",
+      product,
+      resolved(),
+      { id: "L1", substituteProductId: "p1", qty: 3, unitLabel: "Case", unitPrice: 24 },
+      true,
+    );
+    expect(updated(ctx)).toMatchObject({
+      unitPrice: 24,
+      overrideReason: null,
+      overriddenBy: "u-now",
+    });
   });
 
   it("a qty-only edit (no price sent) keeps the stored override: price, type, original, reason and stamp", async () => {

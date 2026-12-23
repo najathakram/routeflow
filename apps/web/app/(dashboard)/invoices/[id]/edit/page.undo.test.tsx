@@ -558,3 +558,23 @@ describe("W-2604 Undo after saving a sent sale", () => {
     expect(post).not.toHaveBeenCalled();
   });
 });
+
+describe("W-2854: Undo after a reason-only save", () => {
+  it("sends the old reason back", async () => {
+    const old = { ...line, priceType: "MANUAL", overrideReason: "price match" };
+    mockInvoice = invoice([old]);
+    checks(preview(44, 44, 0));
+    saves(saved([{ ...old, overrideReason: "dented cans" }]));
+    undoCheck(preview(44, 44, 0));
+    const user = userEvent.setup();
+    renderWithProviders(<EditInvoicePage />);
+    await user.click(screen.getByRole("button", { name: /^Reason: price match/ }));
+    const box = screen.getByLabelText(/^Reason, optional/);
+    await user.clear(box);
+    await user.type(box, "dented cans");
+    await user.click(screen.getByRole("button", { name: /save changes/i }));
+    await undo();
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    expect(patch.mock.calls[0][1].items[0]).toMatchObject({ overrideReason: "price match" });
+  });
+});

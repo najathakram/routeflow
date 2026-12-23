@@ -49,25 +49,18 @@ interface SaleLine {
   overrideReason?: string;
 }
 
-const decide = (li: SaleLine, hasReason: boolean) =>
+const decide = (li: SaleLine) =>
   li.productId && li.pricing
     ? decideStaffOverride({
         overridePrice: li.unitPrice,
         baselinePrice: li.pricing.tierPrice,
         listPrice: li.pricing.listPrice,
         isSpecialTier: li.pricing.isSpecialTier,
-        hasReason,
       })
     : null;
 
-/** The line's price has moved off its special (tier) price — a Reason field is shown. */
-export function saleLineMovedOffSpecial(li: SaleLine): boolean {
-  const d = decide(li, true);
-  return !!li.pricing?.isSpecialTier && d != null && "priceType" in d && d.priceType !== "SPECIAL";
-}
-
-/** True while the server would refuse this line: off the special price with no reason. */
-export function saleLineNeedsReason(li: SaleLine): boolean {
-  const d = decide(li, !!li.overrideReason?.trim());
-  return d != null && "refused" in d;
+/** The line carries a staff price (typed off the customer's own price), so it offers a reason (W-2854). */
+export function saleLineStaffPriced(li: SaleLine): boolean {
+  const type = decide(li)?.priceType;
+  return type === "DISCOUNTED" || type === "MANUAL";
 }

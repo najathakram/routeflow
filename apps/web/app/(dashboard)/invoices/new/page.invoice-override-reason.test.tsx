@@ -137,24 +137,26 @@ describe("H3b — Other charge: a special price moves only with a reason", () =>
     const user = await openOtherCharge();
     capturedOnScan!("111");
     await screen.findByDisplayValue("Tiered Widget");
-    expect(screen.queryByLabelText("Reason (required)")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ }),
+    ).not.toBeInTheDocument();
     await saveDraft(user);
     await waitFor(() => expect(createInvoiceMutate).toHaveBeenCalled());
     expect(sentItems()[0]).toMatchObject({ productId: "prod-1", unitPrice: 8 });
     expect(sentItems()[0]).not.toHaveProperty("overrideReason");
   });
 
-  it("red-first: off the special price the Reason field shows and Save is BLOCKED, naming the product", async () => {
+  it("W-2854: off the special price a quiet link shows, no box, and it saves with no reason", async () => {
     const user = await openOtherCharge();
     capturedOnScan!("111");
     await screen.findByDisplayValue("Tiered Widget");
     await typePrice(user, "6");
-    expect(screen.getByLabelText("Reason (required)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Add a reason/ })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Reason, optional/)).not.toBeInTheDocument();
     await saveDraft(user);
-    expect(createInvoiceMutate).not.toHaveBeenCalled();
-    expect(
-      await screen.findByText(/reason is required to change Tiered Widget/i),
-    ).toBeInTheDocument();
+    await waitFor(() => expect(createInvoiceMutate).toHaveBeenCalled());
+    expect(sentItems()[0]).toMatchObject({ unitPrice: 6 });
+    expect(sentItems()[0]).not.toHaveProperty("overrideReason");
   });
 
   it("red-first: with a reason the create line carries unitPrice + the trimmed overrideReason", async () => {
@@ -162,7 +164,8 @@ describe("H3b — Other charge: a special price moves only with a reason", () =>
     capturedOnScan!("111");
     await screen.findByDisplayValue("Tiered Widget");
     await typePrice(user, "6");
-    await user.type(screen.getByLabelText("Reason (required)"), "  dented ");
+    await user.click(screen.getByRole("button", { name: /^Add a reason/ }));
+    await user.type(screen.getByLabelText(/^Reason, optional/), "  dented ");
     await saveDraft(user);
     await waitFor(() => expect(createInvoiceMutate).toHaveBeenCalled());
     expect(sentItems()[0]).toMatchObject({ unitPrice: 6, overrideReason: "dented" });
@@ -173,9 +176,10 @@ describe("H3b — Other charge: a special price moves only with a reason", () =>
     capturedOnScan!("111");
     await screen.findByDisplayValue("Tiered Widget");
     await typePrice(user, "6");
-    await user.type(screen.getByLabelText("Reason (required)"), "dented");
+    await user.click(screen.getByRole("button", { name: /^Add a reason/ }));
+    await user.type(screen.getByLabelText(/^Reason, optional/), "dented");
     await typePrice(user, "8");
-    expect(screen.queryByLabelText("Reason (required)")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Reason, optional/)).not.toBeInTheDocument();
     await saveDraft(user);
     await waitFor(() => expect(createInvoiceMutate).toHaveBeenCalled());
     expect(sentItems()[0]).toMatchObject({ unitPrice: 8 });

@@ -4,7 +4,6 @@
  * changed-price arm (SA-558d). Below list => DISCOUNTED, at/above list => MANUAL, originalPrice =
  * LIST; an untouched line keeps its stored type (forward-only, no re-stamp).
  */
-import { BadRequestException } from "@nestjs/common";
 import {
   decideAddedLinePrice,
   decideEditedLinePrice,
@@ -17,7 +16,6 @@ describe("decideEditedLinePrice (B: existing-line edit, baseline = stored price)
     tierPrice: 6,
     listPrice: 6,
     isSpecialTier: false,
-    hasReason: false,
     isUnlisted: false,
     productName: "Widget",
   };
@@ -40,7 +38,6 @@ describe("decideEditedLinePrice (B: existing-line edit, baseline = stored price)
       decideEditedLinePrice({
         ...base,
         isSpecialTier: true,
-        hasReason: true,
         tierPrice: 5,
         overridePrice: 6,
       })?.priceType,
@@ -52,18 +49,12 @@ describe("decideEditedLinePrice (B: existing-line edit, baseline = stored price)
     expect(decideEditedLinePrice({ ...base, overridePrice: null })).toBeNull();
   });
 
-  it("a special-tier line with no sent or stored reason is refused", () => {
-    expect(() => decideEditedLinePrice({ ...base, isSpecialTier: true, overridePrice: 4 })).toThrow(
-      new BadRequestException(
-        "A reason is required to change Widget — it's this customer's special price",
-      ),
-    );
-  });
-
-  it("a STORED reason counts (baseline = stored price, reason = sent-or-stored)", () => {
-    expect(
-      decideEditedLinePrice({ ...base, isSpecialTier: true, hasReason: true, overridePrice: 4 }),
-    ).toEqual({ priceType: "DISCOUNTED", unitPrice: 4, originalPrice: 6 });
+  it("W-2854: a special-tier change with no reason is an override, never refused", () => {
+    expect(decideEditedLinePrice({ ...base, isSpecialTier: true, overridePrice: 4 })).toEqual({
+      priceType: "DISCOUNTED",
+      unitPrice: 4,
+      originalPrice: 6,
+    });
   });
 
   it("an unlisted line has no list: MANUAL, rounded, originalPrice null", () => {
@@ -80,7 +71,6 @@ describe("decideAddedLinePrice (C: add-during-edit, baseline = the customer's ti
     tierPrice: 5,
     listPrice: 6,
     isSpecialTier: false,
-    hasReason: false,
     productName: "Widget",
   };
 
@@ -105,13 +95,12 @@ describe("decideAddedLinePrice (C: add-during-edit, baseline = the customer's ti
     });
   });
 
-  it("a special-tier change without a reason is refused; the create-merge skip lets it through", () => {
-    expect(() => decideAddedLinePrice({ ...base, isSpecialTier: true, overridePrice: 4 })).toThrow(
-      BadRequestException,
-    );
-    expect(
-      decideAddedLinePrice({ ...base, isSpecialTier: true, overridePrice: 4, hasReason: true }),
-    ).toEqual({ priceType: "DISCOUNTED", unitPrice: 4, originalPrice: 6 });
+  it("W-2854: a special-tier change without a reason is an override", () => {
+    expect(decideAddedLinePrice({ ...base, isSpecialTier: true, overridePrice: 4 })).toEqual({
+      priceType: "DISCOUNTED",
+      unitPrice: 4,
+      originalPrice: 6,
+    });
   });
 
   it("a non-special typed price equal to list stays STANDARD with no original", () => {
@@ -129,8 +118,6 @@ describe("decideReplaceAllLinePrice (SA-558d: replaceAll changed-price arm)", ()
     tierPrice: 5,
     listPrice: 6,
     isSpecialTier: false,
-    hasReason: false,
-    skipReasonGuard: false,
     productName: "Widget",
   };
 
@@ -179,10 +166,9 @@ describe("decideReplaceAllLinePrice (SA-558d: replaceAll changed-price arm)", ()
     });
   });
 
-  it("special tier: refused without a reason; create-merge new line skips the guard", () => {
+  it("W-2854: special tier, no reason => an override, repriced", () => {
     const sp = { ...base, isSpecialTier: true, existing: null, overridePrice: 4 };
-    expect(() => decideReplaceAllLinePrice(sp)).toThrow(BadRequestException);
-    expect(decideReplaceAllLinePrice({ ...sp, skipReasonGuard: true })).toMatchObject({
+    expect(decideReplaceAllLinePrice(sp)).toMatchObject({
       priceType: "DISCOUNTED",
       repriced: true,
     });
@@ -198,7 +184,6 @@ describe("SA-592 fold 1 — the band is withinStaffOverrideTolerance, not a raw 
         tierPrice: 10,
         listPrice: 10,
         isSpecialTier: false,
-        hasReason: false,
         isUnlisted: false,
       }),
     ).toBeNull();
@@ -211,8 +196,6 @@ describe("SA-592 fold 1 — the band is withinStaffOverrideTolerance, not a raw 
       tierPrice: 10,
       listPrice: 10,
       isSpecialTier: false,
-      hasReason: false,
-      skipReasonGuard: false,
     });
     expect(d).toEqual({
       priceType: "DISCOUNTED",
@@ -227,7 +210,6 @@ describe("SA-592 fold 2 — typing the TIER price back restores the clean type (
   const edited = {
     listPrice: 12,
     isSpecialTier: true,
-    hasReason: false,
     isUnlisted: false,
     productName: "Widget",
   };
@@ -257,10 +239,10 @@ describe("SA-592 fold 2 — typing the TIER price back restores the clean type (
     ).toEqual({ priceType: "STANDARD", unitPrice: 10, originalPrice: null });
   });
 
-  it("edit: a price that is neither stored nor tier still needs the reason on a special tier", () => {
-    expect(() =>
+  it("edit: a price that is neither stored nor tier is an override, no reason needed", () => {
+    expect(
       decideEditedLinePrice({ ...edited, storedPrice: 12, tierPrice: 10, overridePrice: 9 }),
-    ).toThrow(BadRequestException);
+    ).toEqual({ priceType: "DISCOUNTED", unitPrice: 9, originalPrice: 12 });
   });
 
   it("replaceAll: existing MANUAL-12, special tier 10, typed 10 => SPECIAL/10, restored, no reason", () => {
@@ -271,8 +253,6 @@ describe("SA-592 fold 2 — typing the TIER price back restores the clean type (
         tierPrice: 10,
         listPrice: 12,
         isSpecialTier: true,
-        hasReason: false,
-        skipReasonGuard: false,
       }),
     ).toEqual({
       priceType: "SPECIAL",
@@ -291,8 +271,6 @@ describe("SA-592 fold 2 — typing the TIER price back restores the clean type (
         tierPrice: 10,
         listPrice: 10,
         isSpecialTier: false,
-        hasReason: false,
-        skipReasonGuard: false,
       }),
     ).toEqual({
       priceType: "STANDARD",
