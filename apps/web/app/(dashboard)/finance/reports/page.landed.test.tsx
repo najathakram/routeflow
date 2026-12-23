@@ -84,3 +84,31 @@ describe("P&L landed-cost of-which line", () => {
     expect(screen.queryByText(LABEL)).toBeNull();
   });
 });
+
+const BACK = "Goods back on the shelf, from credit memos";
+const NOTE =
+  "Since 22 December 2026, goods that came back on a credit memo and went on the shelf no longer count as cost. Past months changed too.";
+
+describe("P&L returned-cost of-which line (W-2565)", () => {
+  beforeEach(() => mockGet.mockReset());
+  const arrangeBack = (returnedCost: number) => {
+    mockGet.mockImplementation((url: string) =>
+      Promise.resolve({ data: url.endsWith("/reports/pl") ? { ...pl(0), returnedCost } : {} }),
+    );
+    renderWithProviders(<FinanceReportsPage />);
+  };
+
+  it("returned cost 6 shows 'of which -$6.00' under COGS and the dated line", async () => {
+    arrangeBack(6);
+    const row = (await screen.findByText(BACK)).closest("tr")!;
+    expect(within(row).getByText("of which -$6.00")).toBeInTheDocument();
+    expect(screen.getByText("$124.00")).toBeInTheDocument();
+    expect(screen.getByText(NOTE)).toBeInTheDocument();
+  });
+
+  it("returned cost 0 hides the line and keeps the dated line", async () => {
+    arrangeBack(0);
+    await screen.findByText(NOTE);
+    expect(screen.queryByText(BACK)).toBeNull();
+  });
+});

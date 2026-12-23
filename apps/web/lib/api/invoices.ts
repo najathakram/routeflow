@@ -90,6 +90,7 @@ export function invalidateInvoiceMoney(qc: QueryClient, invoiceId?: string) {
   }
   qc.invalidateQueries({ queryKey: ["orders"] });
   qc.invalidateQueries({ queryKey: ["collections"] }); // W-1490: Follow up balances
+  qc.invalidateQueries({ queryKey: ["finance-dashboard"] }); // W-2737: the Finance overview tiles
 }
 
 /** W-2740: a payment voided or bounced takes the credit it made with it; the invoice's "Give back" reads this list. */

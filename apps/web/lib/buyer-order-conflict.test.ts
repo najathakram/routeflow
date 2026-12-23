@@ -39,7 +39,7 @@ describe("buyerOrderConflict", () => {
   });
 
   it("exposes fixed copy", () => {
-    expect(BUYER_ORDER_CONFLICT_COPY).toBe("Your order was already placed — open it");
+    expect(BUYER_ORDER_CONFLICT_COPY).toBe("Your order was already placed. Open it.");
     expect(BUYER_ORDER_CONFLICT_NO_ID_COPY).toBe(
       "Your order may already be placed. Check your orders.",
     );
