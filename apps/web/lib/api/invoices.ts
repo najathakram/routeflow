@@ -537,7 +537,7 @@ export function useCreateInvoice(submitKey?: SubmitKey) {
     meta: {
       localErrorToast: (err: unknown) => serverDidNotJudge(err) || isInvoiceCreateKeyReused(err),
     },
-    mutationFn: async (dto) => {
+    mutationFn: async function send(dto, _ctx, again = false): Promise<Invoice> {
       const key = keys.current();
       try {
         const res = await apiClient.post("/invoices", dto, {
@@ -546,8 +546,11 @@ export function useCreateInvoice(submitKey?: SubmitKey) {
         keys.renew(key);
         return res.data;
       } catch (err) {
-        if (invoiceCreateKeyCopy(err)) keys.renew(key); // 409 / 410: the person was told, the next press saves
-        throw err;
+        if (!invoiceCreateKeyCopy(err)) throw err;
+        keys.renew(key); // 409: the person is told, and the next press saves
+        // 410: the earlier invoice is gone, so nothing can be made twice; post once more instead of asking for a press
+        if (again || isInvoiceCreateKeyReused(err)) throw err;
+        return send(dto, _ctx, true);
       }
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["invoices"] }),

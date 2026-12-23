@@ -7,8 +7,8 @@ import { createSaleKeyHolder } from "@routeflow/types/sale-attempt";
  * attempt) and mints a new one for a changed cart; `settle` drops it on a success or a definitive refusal
  * and keeps it for anything unknown, including every error that names a committed order or invoice.
  */
-export function useSaleAttemptKey(mint?: () => string) {
+export function useSaleAttemptKey() {
   const ref = React.useRef<ReturnType<typeof createSaleKeyHolder> | null>(null);
-  if (!ref.current) ref.current = createSaleKeyHolder(mint);
+  if (!ref.current) ref.current = createSaleKeyHolder();
   return ref.current;
 }

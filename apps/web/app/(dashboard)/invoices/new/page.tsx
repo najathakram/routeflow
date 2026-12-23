@@ -201,8 +201,7 @@ export default function NewInvoicePage() {
   const createSale = useCreateSale();
   const revertToDraft = useRevertInvoiceToDraft({ localErrorToast: true }); // F13: the success toast's Undo
   const rw = useRestrictionWarningRetry(); // row 510: staff warning + override dialog
-  // row 485: one Idempotency-Key per sale attempt; W-2762: the draft's, so a reload resends it
-  const saleKey = useSaleAttemptKey(() => draft.submitKey.current());
+  const saleKey = useSaleAttemptKey(); // row 485: one Idempotency-Key per sale attempt
   // Row 485: set while the outcome of a sale is UNKNOWN; the cart is locked behind it.
   const [saleUnknown, setSaleUnknown] = React.useState<UnknownSale | null>(null);
   const saleLocked = saleUnknown !== null;

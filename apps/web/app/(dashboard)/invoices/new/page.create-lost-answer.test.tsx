@@ -2,6 +2,7 @@ import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { invoiceDraftKey } from "@/lib/invoice-draft-storage";
+import { INVOICE_REPLAY_TARGET_REMOVED_COPY } from "@routeflow/types/sale-attempt";
 import NewInvoicePage from "./page";
 
 /**
@@ -180,6 +181,25 @@ describe("W-2762: the create key survives a lost answer", () => {
     await waitFor(() => expect(said("Draft saved")).toHaveLength(1));
   });
 
+  it.each(BUTTONS)(
+    "%s: lost answer, that invoice deleted, Save: one press saves under a new key",
+    async (_n, button) => {
+      mockPost
+        .mockRejectedValueOnce(fail())
+        .mockRejectedValueOnce(fail(410, { code: "INVOICE_REPLAY_TARGET_REMOVED" }));
+      const { user, view } = await open();
+      await press(user, button);
+      await waitFor(() => expect(said(UNCONFIRMED)).toHaveLength(1));
+      const again = await reload(view);
+      mockToast.mockClear();
+      await press(again, button);
+      await waitFor(() => expect(creates()).toHaveLength(3));
+      expect(keyOf(1)).toBe(keyOf(0));
+      expect(keyOf(2)).not.toBe(keyOf(0));
+      expect(JSON.stringify(toasts())).not.toContain(INVOICE_REPLAY_TARGET_REMOVED_COPY);
+    },
+  );
+
   it.each(
     BUTTONS.flatMap(([n, b]) => [
       [n, "no answer", b, undefined],
@@ -272,15 +292,19 @@ describe("W-2762: the create key survives a lost answer", () => {
     expect(keyOf(1)).not.toBe(keyOf(0));
   });
 
-  it("New sale: reload while out, Restore, Create sale: the same key", async () => {
+  // /orders/sell compares products and counts only: the old key would open the first sale at its old prices.
+  it("New sale is as before: its key is not kept in the draft, so Restore sends a new one", async () => {
     const { user, view } = await open(/^new invoice/i);
     await press(user, /issue invoice/i);
     await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(1));
-    const sent = mockCreateSale.mock.calls[0][0].idempotencyKey;
-    expect(storedKey()).toBe(sent);
+    window.dispatchEvent(new Event("pagehide")); // a real reload writes the draft
+    expect(window.localStorage.getItem(KEY)).toContain("Widget");
+    expect(storedKey()).toBeUndefined();
     const again = await reload(view);
     await press(again, /issue invoice/i);
     await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(2));
-    expect(mockCreateSale.mock.calls[1][0].idempotencyKey).toBe(sent);
+    const [first, second] = mockCreateSale.mock.calls.map((c) => c[0].idempotencyKey);
+    expect(second).toEqual(expect.any(String));
+    expect(second).not.toBe(first);
   });
 });

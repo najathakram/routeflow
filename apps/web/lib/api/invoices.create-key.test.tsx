@@ -65,16 +65,24 @@ const removed = () => ({
   response: { status: 410, data: { code: API_ERROR_CODES.INVOICE_REPLAY_TARGET_REMOVED } },
 });
 
-it("R-633d: after the 410 (the key's invoice was voided or deleted) the same body is a new key", async () => {
+it("W-2762: a 410 (the key's invoice was voided or deleted) posts once more by itself, under a new key", async () => {
   const { result } = renderHook(() => useCreateInvoice(), { wrapper });
   post.mockRejectedValueOnce(new Error("Network Error")); // unknown: the key is held
   post.mockRejectedValueOnce(removed());
   post.mockResolvedValue({ data: { id: "inv-3" } });
   await act(() => result.current.mutateAsync(dto() as any).catch(() => undefined));
-  await act(() => result.current.mutateAsync(dto() as any).catch(() => undefined));
-  await act(() => result.current.mutateAsync(dto() as any));
+  const saved = await act(() => result.current.mutateAsync(dto() as any));
+  expect(saved).toEqual({ id: "inv-3" });
+  expect(post).toHaveBeenCalledTimes(3);
   expect(keyOf(1)).toBe(keyOf(0));
   expect(keyOf(2)).not.toBe(keyOf(1));
+});
+
+it("W-2762: a second 410 is told, never a loop", async () => {
+  const { result } = renderHook(() => useCreateInvoice(), { wrapper });
+  post.mockRejectedValue(removed());
+  await act(() => expect(result.current.mutateAsync(dto() as any)).rejects.toEqual(removed()));
+  expect(post).toHaveBeenCalledTimes(2);
 });
 
 it("R-633d: the 410 reads as 'that invoice was voided or deleted', never 'your earlier invoice was saved'", () => {
