@@ -20,7 +20,13 @@ export interface BarAction {
   hint?: string;
 }
 
-export function NewSaleBarMore({ actions }: { actions: BarAction[] }) {
+export function NewSaleBarMore({
+  actions,
+  menuRef,
+}: {
+  actions: BarAction[];
+  menuRef?: React.Ref<HTMLDivElement>;
+}) {
   const { readOnly } = useReadOnlyGate();
   const items: OrdersMoreMenuItem[] = actions.map((a) => ({
     label: a.label,
@@ -30,7 +36,7 @@ export function NewSaleBarMore({ actions }: { actions: BarAction[] }) {
   }));
   return (
     <div className="md:hidden">
-      <OrdersMoreMenu items={items} />
+      <OrdersMoreMenu items={items} contentRef={menuRef} />
     </div>
   );
 }

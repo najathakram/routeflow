@@ -20,7 +20,8 @@ import {
  * - While an offer is open nothing is written, so typing into a fresh form cannot overwrite the draft being offered.
  * - `clear()` (a save went through) removes the entry and stops writing for the rest of this page's life: the invoice
  *   now exists on the server, and a later write would offer a duplicate on the next visit.
- * - W-2762: it holds the create's Idempotency-Key and writes it at once: a lost answer must not lose it.
+ * - W-2762: it holds the create's Idempotency-Key and writes every change of it at once: a lost
+ *   answer must not lose it, and a used one must not come back.
  * - A pending write is flushed on pagehide so a quick refresh does not lose the last keystrokes.
  */
 export function useInvoiceDraft(key: string | null, form: unknown | null) {
@@ -40,9 +41,17 @@ export function useInvoiceDraft(key: string | null, form: unknown | null) {
   // Stable identity (callers capture it on the first render), so it reads through a ref.
   const live = React.useRef({ key, writable, offer });
   live.current = { key, writable, offer };
+  // An answer that comes after the person left told them nothing: the stored key must stay.
+  const mounted = React.useRef(false);
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const [submitKey] = React.useState(() => {
     const holder = createSubmitKey(() => {
-      if (live.current.writable && !closedRef.current) write(live.current.key);
+      if (mounted.current && live.current.writable && !closedRef.current) write(live.current.key);
     });
     function write(k: string | null) {
       if (formRef.current)

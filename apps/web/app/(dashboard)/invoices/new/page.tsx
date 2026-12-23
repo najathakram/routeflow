@@ -4,7 +4,7 @@ import * as React from "react";
 import { useShellInsets } from "@/lib/use-shell-left";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { avgCostText } from "@/components/CostPerBox";
-import { useBarHeightWithInset } from "./use-bar-height";
+import { useBarHeightWithInset, useToastInset } from "./use-bar-height";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Plus, Pencil, Trash2, Search, Eye, Download } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
@@ -215,9 +215,15 @@ export default function NewInvoicePage() {
   const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
   const shell = useShellInsets(); // the bar spans the page: not under the sidebar rail, not under the scrollbar
   const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
-  const answer = useInvoiceCreateAnswer(toaster, actionBarH);
+  const answer = useInvoiceCreateAnswer(toaster);
   const barOn = basis !== null && basis !== "existing" && actionBarH > 0;
   useMainScrollPadding(barOn ? actionBarH + 16 : 0); // F02
+  const [moreMenuH, setMoreMenuH] = React.useState(0);
+  const moreMenuRef = React.useCallback(
+    (el: HTMLElement | null) => setMoreMenuH(el?.offsetHeight ?? 0),
+    [],
+  );
+  useToastInset(barOn ? actionBarH + moreMenuH : 0); // W-2762: no message over the bar or its open menu
   const { saleStart, startLoading } = useInvoiceStartBasis(setBasis); // IF-1b: `sale` opens on the sale form
   // Unknown (loading or a failed read) is never "on". While it loads, the sale buttons are held (W-2627).
   const { invoiceFirst, loading: settingsLoading } = useInvoiceFirstRead();
@@ -646,6 +652,9 @@ export default function NewInvoicePage() {
   // Inputs only (never a total): the footer totals below are recomputed from the lines on every render, including
   // right after a restore. Offered, never applied silently; this page has no URL prefill to collide with.
   const draftKey = invoiceDraftKey(authUser?.tenantSlug ?? getTenantCookie(), authUser?.id);
+  const depositCleared = depositPayload().depositPercent === null;
+  const notesCleared = notesWire() === "";
+  const termsCleared = termsWire() === "";
   const draftForm = React.useMemo(
     () =>
       basis === "newSale" || basis === "standalone"
@@ -670,6 +679,9 @@ export default function NewInvoicePage() {
             depositOpen,
             depositPercent,
             depositDueDate,
+            depositCleared,
+            notesCleared,
+            termsCleared,
             adjustment,
             lines: items,
           }
@@ -689,6 +701,9 @@ export default function NewInvoicePage() {
       depositOpen,
       depositPercent,
       depositDueDate,
+      depositCleared,
+      notesCleared,
+      termsCleared,
       adjustment,
       items,
     ],
@@ -740,8 +755,8 @@ export default function NewInvoicePage() {
       const restoredIssue = s.issueDate || saleToday || "";
       setIssueDate(restoredIssue);
       setDueDate(s.dueDate || (restoredIssue ? addDaysIso(restoredIssue, 30) : ""));
-      setTermsText(s.termsText);
-      setNotes(s.notes);
+      setTermsText(s.termsText, !!s.submitKey && s.termsCleared);
+      setNotes(s.notes, !!s.submitKey && s.notesCleared);
       setDeliveredNow(s.deliveredNow);
       if (s.deliveredOn) deliveredOnPicked.current = true; // a restored draft keeps its own date
       setDeliveredOn(s.deliveredOn || saleToday || "");
@@ -2737,7 +2752,7 @@ export default function NewInvoicePage() {
             >
               Cancel
             </button>
-            <NewSaleBarMore actions={barActions} />
+            <NewSaleBarMore actions={barActions} menuRef={moreMenuRef} />
             {/* DraftDock portals the parked-drafts button here, so it never floats over a line. */}
             <DraftDockSlot className="max-md:[&_.dd-icon]:inline max-md:[&_.dd-word]:sr-only" />
           </div>

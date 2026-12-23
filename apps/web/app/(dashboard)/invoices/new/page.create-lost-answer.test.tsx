@@ -1,6 +1,6 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import { invoiceDraftKey } from "@/lib/invoice-draft-storage";
 import { INVOICE_REPLAY_TARGET_REMOVED_COPY } from "@routeflow/types/sale-attempt";
 import NewInvoicePage from "./page";
@@ -40,6 +40,7 @@ jest.mock("@/lib/api/customers", () => ({
       data: [
         { id: "cust-1", businessName: "Acme Co" },
         { id: "cust-2", businessName: "Acme Beta" },
+        { id: "cust-3", businessName: "Acme Gamma", defaultDepositPercent: 20 },
       ],
     },
   }),
@@ -99,6 +100,7 @@ jest.mock("@/components/InlineCreateProductModal", () => ({
 const KEY = invoiceDraftKey("acme", "user-1")!;
 const storedKey = () => JSON.parse(window.localStorage.getItem(KEY) ?? "null")?.data?.submitKey;
 const creates = () => mockPost.mock.calls.filter((c) => c[0] === "/invoices");
+const bodyOf = (n: number) => creates()[n]?.[1];
 const keyOf = (n: number) => creates()[n]?.[2]?.headers?.["Idempotency-Key"];
 const toasts = () => mockToast.mock.calls.map((c) => c[0] as Record<string, any>);
 const said = (title: string) => toasts().filter((t) => t.title === title);
@@ -113,12 +115,12 @@ const BUTTONS: Array<[string, RegExp]> = [
   ["Download", /^download$/i],
 ];
 
-async function open(basis: RegExp = /^fee or correction \(no products\)$/i) {
+async function open(basis: RegExp = /^fee or correction \(no products\)$/i, customer = "Acme Co") {
   const user = userEvent.setup();
   const view = renderWithProviders(<NewInvoicePage />);
   await user.click(await screen.findByRole("button", { name: basis }));
   await user.click(screen.getByPlaceholderText(/search customers/i));
-  await user.click(await screen.findByText("Acme Co"));
+  await user.click(await screen.findByText(customer));
   capturedOnScan!("012345678905");
   await screen.findByDisplayValue("Widget");
   return { user, view };
@@ -144,15 +146,34 @@ beforeEach(() => {
     Promise.resolve({
       data: url.startsWith("/products/barcode/")
         ? { id: "prod-1", name: "Widget", pricePerUnit: "9.99" }
-        : {},
+        : url === "/settings"
+          ? { timezone: "America/New_York" }
+          : {},
     }),
   );
 });
 
 describe("W-2762: the create key survives a lost answer", () => {
-  it("reload while the request is out, Restore, Save: the same key", async () => {
+  type User = ReturnType<typeof userEvent.setup>;
+  const typeThenClear = (placeholder: RegExp) => async (user: User) => {
+    await user.type(screen.getByPlaceholderText(placeholder), "x");
+    await user.clear(screen.getByPlaceholderText(placeholder));
+  };
+  // The server compares the whole body: a restored form that sends another one is refused, not recognized.
+  it.each<[string, string, (user: User) => Promise<unknown>]>([
+    ["no deposit", "Acme Co", async () => undefined],
+    ["the customer's deposit", "Acme Gamma", async () => undefined],
+    [
+      "a deposit taken off",
+      "Acme Gamma",
+      (user) => user.click(screen.getByRole("button", { name: /remove deposit/i })),
+    ],
+    ["notes typed and deleted", "Acme Co", typeThenClear(/any notes visible/i)],
+    ["terms typed and deleted", "Acme Co", typeThenClear(/terms and conditions for/i)],
+  ])("reload while out, Restore, Save: the same key and body (%s)", async (_n, customer, edit) => {
     mockPost.mockReturnValueOnce(new Promise(() => {}));
-    const { user, view } = await open();
+    const { user, view } = await open(undefined, customer);
+    await edit(user);
     await press(user, SAVE);
     await waitFor(() => expect(creates()).toHaveLength(1));
     expect(storedKey()).toBe(keyOf(0));
@@ -160,6 +181,42 @@ describe("W-2762: the create key survives a lost answer", () => {
     await press(again, SAVE);
     await waitFor(() => expect(creates()).toHaveLength(2));
     expect(keyOf(1)).toBe(keyOf(0));
+    expect(bodyOf(1)).toEqual(bodyOf(0));
+    expect(JSON.stringify(bodyOf(1))).toBe(JSON.stringify(bodyOf(0))); // null and a missing field are not the same
+  });
+
+  it("told 'already saved', Open invoice, back, Restore, Save: a new key, never refused again", async () => {
+    mockPost
+      .mockRejectedValueOnce(fail())
+      .mockRejectedValueOnce(fail(409, { code: "INVOICE_CREATE_KEY_CONFLICT" }));
+    const { user, view } = await open();
+    await press(user, SAVE);
+    await waitFor(() => expect(said(UNCONFIRMED)).toHaveLength(1));
+    await user.type(screen.getByDisplayValue("Widget"), " two");
+    await press(user, SAVE);
+    await waitFor(() => expect(said("Invoice already saved")).toHaveLength(1));
+    expect(window.localStorage.getItem(KEY)).toContain("Widget two");
+    expect(storedKey()).toBeUndefined();
+    view.unmount();
+    const again = userEvent.setup();
+    renderWithProviders(<NewInvoicePage />);
+    await again.click(await screen.findByRole("button", { name: "Restore" }));
+    await screen.findByDisplayValue("Widget two");
+    await press(again, SAVE);
+    await waitFor(() => expect(creates()).toHaveLength(3));
+    expect(keyOf(2)).toEqual(expect.any(String));
+    expect(keyOf(2)).not.toBe(keyOf(0));
+  });
+
+  it("the answer comes after the person left the page: nobody was told, so the draft keeps its key", async () => {
+    let answer!: (v: unknown) => void;
+    mockPost.mockReturnValueOnce(new Promise((done) => (answer = done)));
+    const { user, view } = await open();
+    await press(user, SAVE);
+    await waitFor(() => expect(creates()).toHaveLength(1));
+    view.unmount();
+    await act(async () => answer({ data: { id: "inv-1", invoiceNumber: "INV-1" } }));
+    expect(storedKey()).toBe(keyOf(0));
   });
 
   it("lost answer, edit, told the earlier one was saved, Save again: a new invoice, never a dead end", async () => {
@@ -170,10 +227,8 @@ describe("W-2762: the create key survives a lost answer", () => {
     await press(user, SAVE);
     await waitFor(() => expect(said(UNCONFIRMED)).toHaveLength(1));
     await user.type(screen.getByDisplayValue("Widget"), " two");
-    said(UNCONFIRMED)[0].onDismiss(); // the real toast says so when the next press closes it
     await press(user, SAVE);
     await waitFor(() => expect(said("Invoice already saved")).toHaveLength(1));
-    expect(document.documentElement.style.getPropertyValue("--toast-bottom-inset")).not.toBe("");
     await press(user, SAVE);
     await waitFor(() => expect(creates()).toHaveLength(3));
     expect(keyOf(1)).toBe(keyOf(0));
@@ -221,15 +276,27 @@ describe("W-2762: the create key survives a lost answer", () => {
     },
   );
 
-  it("the message sits above the action bar while it is up, and leaves no offset behind", async () => {
+  it("every message sits above the action bar, and above its open menu; leaving takes the offset away", async () => {
+    const heights: Record<string, number> = { "invoice-action-bar": 96, menu: 184 };
+    const offsetHeight = jest
+      .spyOn(HTMLElement.prototype, "offsetHeight", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return heights[this.dataset.testid ?? this.getAttribute("role") ?? ""] ?? 0;
+      });
     const inset = () => document.documentElement.style.getPropertyValue("--toast-bottom-inset");
-    mockPost.mockRejectedValue(fail());
-    const { user } = await open();
-    await press(user, SAVE);
-    await waitFor(() => expect(said(UNCONFIRMED)).toHaveLength(1));
-    expect(inset()).toBe("12px"); // jsdom lays nothing out: a 0 px bar + the 12 px gap
-    said(UNCONFIRMED)[0].onDismiss();
-    expect(inset()).toBe("");
+    try {
+      const { user, view } = await open();
+      expect(inset()).toBe("108px"); // the bar + a 12 px gap
+      await user.click(screen.getByRole("button", { name: "More actions" }));
+      expect(await screen.findByRole("menu")).toBeInTheDocument();
+      expect(inset()).toBe("292px");
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(inset()).toBe("108px"));
+      view.unmount();
+      expect(inset()).toBe("");
+    } finally {
+      offsetHeight.mockRestore();
+    }
   });
 
   it("leaving the page closes the message", async () => {
@@ -290,6 +357,33 @@ describe("W-2762: the create key survives a lost answer", () => {
     await waitFor(() => expect(said(REPLAYED)).toHaveLength(1));
     expect(keyOf(1)).toEqual(expect.any(String));
     expect(keyOf(1)).not.toBe(keyOf(0));
+  });
+
+  it("customer switch: the fresh create loses its answer; one message, and Save again resends key and body", async () => {
+    let lost = true;
+    mockPost.mockImplementation((url: string) => {
+      if (url.endsWith("/change-customer"))
+        return Promise.reject(fail(409, { code: "CHANGE_CUSTOMER_OFF" }));
+      if (creates().length === 1) return Promise.resolve({ data: { id: "a" } });
+      if (!lost) return Promise.resolve({ data: { id: "b", replayed: true } });
+      lost = false;
+      return Promise.reject(fail());
+    });
+    const { user } = await open();
+    await press(user, /^preview$/i);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/invoices/a/pdf"));
+    await user.click(screen.getByTitle("Remove customer"));
+    await user.click(screen.getByPlaceholderText(/search customers/i));
+    await user.click(await screen.findByText("Acme Beta"));
+    mockToast.mockClear();
+    await press(user, SAVE);
+    await waitFor(() => expect(said(UNCONFIRMED)).toHaveLength(1));
+    expect(toasts()).toHaveLength(1);
+    await press(user, SAVE);
+    await waitFor(() => expect(said(REPLAYED)).toHaveLength(1));
+    expect(creates()).toHaveLength(3);
+    expect(keyOf(2)).toBe(keyOf(1));
+    expect(bodyOf(2)).toEqual(bodyOf(1));
   });
 
   // /orders/sell compares products and counts only: the old key would open the first sale at its old prices.

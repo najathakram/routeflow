@@ -19,6 +19,7 @@ export function useDefaultDeposit(
   const [percent, setPercent] = React.useState<number | null>(null);
   const [dueDate, setDueDate] = React.useState("");
   const touched = React.useRef(false);
+  const untouchedAsSent = React.useRef(false);
   const seedKey = React.useRef<string | null>(null);
 
   React.useEffect(() => {
@@ -43,6 +44,7 @@ export function useDefaultDeposit(
     <T>(set: (v: T) => void) =>
     (v: T) => {
       touched.current = true;
+      untouchedAsSent.current = false;
       set(v);
     };
 
@@ -55,16 +57,25 @@ export function useDefaultDeposit(
     setDepositOpen: touch(setOpen),
     removeDeposit: () => {
       touched.current = true;
+      untouchedAsSent.current = false;
       setOpen(false);
       setPercent(null);
       setDueDate("");
     },
     /** A restored draft keeps its own deposit, cleared or not (no prefill over it once it has a customer). */
     restoreDeposit: (
-      s: { depositOpen: boolean; depositPercent: number | null; depositDueDate: string },
+      s: {
+        depositOpen: boolean;
+        depositPercent: number | null;
+        depositDueDate: string;
+        depositCleared?: boolean;
+        submitKey?: string;
+      },
       hasCustomer: boolean,
     ) => {
       touched.current = hasCustomer;
+      // W-2762: its request may be saved already, so an empty deposit nobody took off stays unsent, as the first time.
+      untouchedAsSent.current = !!s.submitKey && !s.depositCleared;
       setOpen(s.depositOpen);
       setPercent(s.depositPercent);
       setDueDate(s.depositDueDate);
@@ -73,7 +84,7 @@ export function useDefaultDeposit(
     depositPayload: (): { depositPercent?: number | null; depositDueDate?: string } =>
       open && percent != null && percent > 0 && dueDate
         ? { depositPercent: percent, depositDueDate: dueDate }
-        : touched.current
+        : touched.current && !untouchedAsSent.current
           ? { depositPercent: null }
           : {},
   };

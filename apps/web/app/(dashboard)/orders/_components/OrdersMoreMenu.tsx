@@ -25,6 +25,7 @@ export function OrdersMoreMenu({
   className,
   trigger,
   onCloseAutoFocus,
+  contentRef,
 }: {
   items: OrdersMoreMenuItem[];
   className?: string;
@@ -32,6 +33,8 @@ export function OrdersMoreMenu({
   trigger?: React.ReactNode;
   /** Radix's focus-return hook: `preventDefault()` keeps focus where a chosen entry just put it (W-1870 PR-8). */
   onCloseAutoFocus?: (event: Event) => void;
+  /** The open menu's element, null once it is closed. */
+  contentRef?: React.Ref<HTMLDivElement>;
 }) {
   return (
     <DropdownMenu.Root>
@@ -51,6 +54,7 @@ export function OrdersMoreMenu({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
+          ref={contentRef}
           align="end"
           sideOffset={6}
           onCloseAutoFocus={onCloseAutoFocus}

@@ -12,15 +12,7 @@ const ALREADY_SAVED_COPY =
   "Your earlier invoice was saved. Open it, or press Save again to make a second one.";
 const REPLAYED_COPY = "Your earlier invoice had already been saved. No second invoice was made.";
 
-// The toast viewport's own bottom offset reads it (B1182): the message stays up, so it must not cover the Save it asks for.
-const TOAST_INSET = "--toast-bottom-inset";
-
-export function useInvoiceCreateAnswer(
-  { toast, dismiss }: ReturnType<typeof useToast>,
-  barHeight: number,
-) {
-  const bar = React.useRef(barHeight);
-  bar.current = barHeight;
+export function useInvoiceCreateAnswer({ toast, dismiss }: ReturnType<typeof useToast>) {
   const api = React.useRef({ toast, dismiss });
   api.current = { toast, dismiss };
   const router = React.useRef(useRouter());
@@ -37,12 +29,10 @@ export function useInvoiceCreateAnswer(
       api.current.toast({ title: REPLAYED_COPY, variant: "info", duration: LONG_TOAST_MS });
       return true;
     };
-    /** Closed by the next press, and never over the Save it asks for. */
+    /** Closed by the next press. */
     const ask = (message: Parameters<typeof toast>[0]) => {
       close();
-      const root = document.documentElement.style;
-      root.setProperty(TOAST_INSET, `${bar.current + 12}px`);
-      shown = api.current.toast({ ...message, onDismiss: () => root.removeProperty(TOAST_INSET) });
+      shown = api.current.toast(message);
     };
     /** The key already saved an invoice with other contents (409): say so once; the next press saves a second one. */
     const alreadySaved = (err: unknown) => {

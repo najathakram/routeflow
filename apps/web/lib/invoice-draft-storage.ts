@@ -118,6 +118,13 @@ export interface InvoiceDraftSnapshot {
   lines: InvoiceDraftLine[];
   /** W-2762: the create's Idempotency-Key, so a reload + Restore resends it. */
   submitKey?: string;
+  /**
+   * W-2762: what the person took off (sent as null / ""), not merely left empty (not sent). The server compares the whole
+   * request, so a restored one must say the same. Read only with a `submitKey`.
+   */
+  depositCleared?: boolean;
+  notesCleared?: boolean;
+  termsCleared?: boolean;
 }
 
 export interface StoredInvoiceDraft {
@@ -135,18 +142,20 @@ export interface SubmitKey {
   renew(sent: string): void;
 }
 
-export function createSubmitKey(onMint?: () => void) {
+export function createSubmitKey(onChange?: () => void) {
   let held: string | undefined;
   return {
     current(): string {
       if (!held) {
         held = mintSaleKey();
-        onMint?.();
+        onChange?.();
       }
       return held;
     },
     renew(sent: string): void {
-      if (held === sent) held = undefined;
+      if (held !== sent) return;
+      held = undefined;
+      onChange?.();
     },
     adopt(key: string | undefined): void {
       held = key;
@@ -254,6 +263,9 @@ export function sanitizeSnapshot(raw: unknown): InvoiceDraftSnapshot | null {
   const submitKey = str(raw.submitKey, 100);
   return {
     ...(submitKey ? { submitKey } : {}),
+    ...(raw.depositCleared === true ? { depositCleared: true } : {}),
+    ...(raw.notesCleared === true ? { notesCleared: true } : {}),
+    ...(raw.termsCleared === true ? { termsCleared: true } : {}),
     basis: raw.basis,
     customer,
     reference: str(raw.reference, 200) ?? "",
