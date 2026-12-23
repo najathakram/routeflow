@@ -1,7 +1,6 @@
 "use client";
 
-import * as React from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { BusinessListId, ListColumnsHidden } from "@routeflow/types";
 import type { ListKitColumn } from "@/components/list-kit/useListKit";
 import { apiClient } from "@/lib/api-client";
@@ -25,10 +24,15 @@ export function useBusinessColumns(list: BusinessListId, columns: readonly ListK
     retry: false,
     select: (s: Settings) => s?.listColumns?.[list],
   });
-  // The choice being saved, shown until the last save has been answered.
-  const [picked, setPicked] = React.useState<string[] | null>(null);
-  const latest = React.useRef<string[] | null>(null);
   const mutationKey = ["list-columns", list];
+  // The newest set still being saved. It lives in the mutation cache, so it outlasts leaving the page.
+  const saving = () =>
+    qc.getMutationCache().findAll({ mutationKey, status: "pending" }).at(-1)?.state.variables as
+      string[] | undefined;
+  const picked = useMutationState({
+    filters: { mutationKey, status: "pending" },
+    select: (m) => m.state.variables as string[],
+  }).at(-1);
   const { mutate } = useMutation({
     mutationKey,
     scope: { id: `list-columns-${list}` },
@@ -40,8 +44,6 @@ export function useBusinessColumns(list: BusinessListId, columns: readonly ListK
     },
     onSettled: () => {
       if (qc.isMutating({ mutationKey }) > 1) return; // a newer save is waiting
-      latest.current = null;
-      setPicked(null);
       void qc.invalidateQueries({ queryKey: ["settings"] });
     },
   });
@@ -50,26 +52,21 @@ export function useBusinessColumns(list: BusinessListId, columns: readonly ListK
   const known = (ids: readonly string[]) =>
     ids.filter((id) => columns.some((c) => c.id === id && c.hideable));
   const hidden = known(picked ?? settings.data ?? []);
-  const save = (next: string[]) => {
-    latest.current = next;
-    setPicked(next);
-    mutate(next);
-  };
-
   return {
     // Nothing a business may hide shows before its choice has arrived.
     show: (id: string) => !settings.isPending && !hidden.includes(id),
     loading: settings.isPending,
     picker:
-      user?.role === "TENANT_ADMIN" && settings.isSuccess
+      // A later re-read that fails still holds the last good answer.
+      user?.role === "TENANT_ADMIN" && (settings.isSuccess || settings.isRefetchError)
         ? {
             columns,
             hidden,
             onToggle: (id: string) => {
-              const now = latest.current ?? hidden;
-              save(now.includes(id) ? now.filter((x) => x !== id) : [...now, id]);
+              const now = known(saving() ?? hidden);
+              mutate(now.includes(id) ? now.filter((x) => x !== id) : [...now, id]);
             },
-            onReset: () => save([]),
+            onReset: () => mutate([]),
           }
         : null,
   };

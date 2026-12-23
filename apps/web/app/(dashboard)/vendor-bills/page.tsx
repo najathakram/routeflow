@@ -1483,7 +1483,7 @@ function InventoryPurchasesTab() {
           <ColumnPicker
             {...columns.picker}
             onPhone
-            description="Choose what this list shows. Saved for everyone in your business."
+            description="Choose what this list shows. Saved for everyone in your business. Bill # and Supplier always show."
           />
         )}
       </div>
