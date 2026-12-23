@@ -19,9 +19,8 @@ describe("#2751 tray reason matrix (tier 10.00, list 15.00, special tier)", () =
         baselinePrice: 10,
         listPrice: 15,
         isSpecialTier: true,
-        hasReason: false,
       }),
-    ).toEqual({ refused: "REASON_REQUIRED" });
+    ).toEqual({ priceType: "DISCOUNTED", unitPrice: 12, originalPrice: 15 }); // W-2854: the shared rule
   });
 
   it("off-tier 12.00 with reason 'contract' is set, and the rule stamps DISCOUNTED", () => {
@@ -36,7 +35,6 @@ describe("#2751 tray reason matrix (tier 10.00, list 15.00, special tier)", () =
         baselinePrice: 10,
         listPrice: 15,
         isSpecialTier: true,
-        hasReason: true,
       }),
     ).toEqual({ priceType: "DISCOUNTED", unitPrice: 12, originalPrice: 15 });
   });
@@ -49,7 +47,6 @@ describe("#2751 tray reason matrix (tier 10.00, list 15.00, special tier)", () =
         baselinePrice: 10,
         listPrice: 15,
         isSpecialTier: true,
-        hasReason: true,
       }),
     ).toEqual({ priceType: "SPECIAL", unitPrice: 10, originalPrice: 15 });
   });

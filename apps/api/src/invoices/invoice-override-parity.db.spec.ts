@@ -125,14 +125,10 @@ describeDb("H3b invoice vs order price decision parity, real Postgres", () => {
       invoice,
     };
   }
-  async function bothRefuse(productId: string, over: Record<string, unknown>) {
-    const before = await counts();
-    const fromOrder = await sellOrder(productId, over).catch((e) => e);
-    const fromInvoice = await makeInvoice(productId, over).catch((e) => e);
-    expect(fromOrder).toBeInstanceOf(BadRequestException);
-    expect(fromInvoice).toBeInstanceOf(BadRequestException);
-    expect(fromInvoice.getResponse()).toEqual(fromOrder.getResponse());
-    expect(await counts()).toEqual(before); // neither wrote a row
+  async function bothSaveUnreasoned(productId: string, over: Record<string, unknown>) {
+    const r = await both(productId, over);
+    expect(r.i).toEqual(r.o);
+    expect(r.i).toMatchObject({ overrideReason: null, overriddenBy: operatorUserId });
   }
 
   async function wipe() {
@@ -325,8 +321,8 @@ describeDb("H3b invoice vs order price decision parity, real Postgres", () => {
       expect(r.orderTotal).toBe(60);
     });
 
-    it("K3: typed $24 with NO reason — both 400 with the same message and neither writes a row", async () => {
-      await bothRefuse(packId, { unitPrice: 24 });
+    it("K3: typed $24 with NO reason (W-2854): both save it, reason null, the user stamped", async () => {
+      await bothSaveUnreasoned(packId, { unitPrice: 24 });
     });
 
     it("K4: typed $15 with a reason — both DISCOUNTED, original = list", async () => {
@@ -363,8 +359,9 @@ describeDb("H3b invoice vs order price decision parity, real Postgres", () => {
         overriddenBy: operatorUserId,
         subtotal: 120,
       });
-      // a changed price off the special price needs a reason
-      await expect(edit({ qty: 5, unitPrice: 22 })).rejects.toBeInstanceOf(BadRequestException);
+      // W-2854: a changed price needs no reason, and drops the old one
+      await edit({ qty: 5, unitPrice: 22 });
+      expect(shape(await invoiceLine(invoice.id))).toMatchObject({ overrideReason: null });
       await edit({ qty: 5, unitPrice: 22, overrideReason: "new deal" });
       expect(shape(await invoiceLine(invoice.id))).toMatchObject({
         priceType: "DISCOUNTED",
@@ -415,8 +412,8 @@ describeDb("H3b invoice vs order price decision parity, real Postgres", () => {
       });
     });
 
-    it("P3: typed $24 with NO reason — both 400 and neither writes a row", async () => {
-      await bothRefuse(boxedId, { unitLabel: "Case", unitPrice: 24 });
+    it("P3: typed $24 with NO reason (W-2854): both save it, reason null, the user stamped", async () => {
+      await bothSaveUnreasoned(boxedId, { unitLabel: "Case", unitPrice: 24 });
     });
   });
 });

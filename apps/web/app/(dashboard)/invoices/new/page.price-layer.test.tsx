@@ -159,7 +159,9 @@ describe("S19b C-1: invoices/new adds from the customer layer", () => {
     capturedOnScan!("111");
     await screen.findByDisplayValue("Tiered Widget");
     await waitFor(() => expect(unitPriceValue()).toBe(7));
-    expect(screen.queryByLabelText("Reason (required)")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ }),
+    ).not.toBeInTheDocument();
     await submitSale(user);
     await waitFor(() => expect(mockCreateSale).toHaveBeenCalled());
     expect(sentItems()[0]).toMatchObject({ productId: "prod-1", unitPrice: 7 });
@@ -189,7 +191,9 @@ describe("S19b C-1: invoices/new adds from the customer layer", () => {
     capturedOnScan!("111");
     await screen.findByDisplayValue("Tiered Widget");
     await waitFor(() => expect(unitPriceValue()).toBe(12));
-    expect(screen.queryByLabelText("Reason (required)")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ }),
+    ).not.toBeInTheDocument();
     await submitSale(user);
     await waitFor(() => expect(mockCreateSale).toHaveBeenCalled());
     expect(sentItems()[0]).toMatchObject({ unitPrice: 12 });

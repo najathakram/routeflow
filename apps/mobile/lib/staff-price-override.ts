@@ -1,6 +1,6 @@
 import { decideStaffOverride } from "@routeflow/pricing";
 
-/** The server's refusal text, word for word (apps/api/src/orders/staff-override.ts). */
+/** The paused mobile app's own text; the server no longer refuses a missing reason (W-2854). */
 export const reasonRequiredMessage = (productName: string) =>
   `A reason is required to change ${productName || "this"} — it's this customer's special price`;
 
@@ -30,10 +30,10 @@ export function decideTrayPrice(input: {
     baselinePrice: base,
     listPrice,
     isSpecialTier: isSpecial,
-    hasReason: reason !== "",
   });
-  if ("refused" in d) return { kind: "refused" };
   if (d.priceType === "SPECIAL" || d.priceType === "STANDARD") return { kind: "clear" };
+  // W-2854: the shared rule no longer refuses; the paused mobile app keeps its own ask unchanged.
+  if (isSpecial && !reason) return { kind: "refused" };
   return { kind: "set", price: d.unitPrice, ...(reason ? { overrideReason: reason } : {}) };
 }
 

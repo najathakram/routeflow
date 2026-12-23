@@ -26,7 +26,6 @@ jest.mock("../notifications/notifications.service", () => ({
 import { operatorWithRights } from "../common/testing/operator-with-rights";
 import { oversellReaderOffProvider } from "./testing/policy-reader-provider";
 import { Test, TestingModule } from "@nestjs/testing";
-import { BadRequestException } from "@nestjs/common";
 import { getQueueToken } from "@nestjs/bull";
 import { ConfigService } from "@nestjs/config";
 
@@ -314,15 +313,15 @@ describe("OrdersService.updateOrderItems — a null line price is no override (r
       expect(created().subtotal).toBe(20);
     });
 
-    it("A4 (control): an explicit unitPrice 0 is still a typed price: tier 1 -> DISCOUNTED $0; tier 2 needs a reason", async () => {
+    it("A4 (control): an explicit unitPrice 0 is still a typed price: tier 1 -> DISCOUNTED $0; tier 2 the same", async () => {
       prime([], 1);
       await add("operator", { unitPrice: 0 });
       expect(created()).toMatchObject({ unitPrice: 0, priceType: "DISCOUNTED", originalPrice: 10 });
       expect(created().subtotal).toBe(0);
       clearWrites();
       prime([], 2);
-      await expect(add("operator", { unitPrice: 0 })).rejects.toBeInstanceOf(BadRequestException);
-      expect(prisma.orderItem.create).not.toHaveBeenCalled();
+      await add("operator", { unitPrice: 0 });
+      expect(created()).toMatchObject({ unitPrice: 0, priceType: "DISCOUNTED" });
     });
 
     it("A5 (control): unitPrice absent is unchanged: tier-priced", async () => {
@@ -369,7 +368,7 @@ describe("OrdersService.updateOrderItems — a null line price is no override (r
     });
 
     it("B5: a reason-only edit with unitPrice null is the minimal reason write, not a re-priced line", async () => {
-      prime([line({ unitPrice: 10, subtotal: 30 })], 1);
+      prime([line({ unitPrice: 10, subtotal: 30, priceType: "MANUAL" })], 1);
       await edit("operator", [
         { id: "li-1", action: "UPDATE", unitPrice: null, overrideReason: "note" },
       ]);

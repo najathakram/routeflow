@@ -1,38 +1,10 @@
 /**
- * B465 fix round 2 (Opus BLOCK item 2, client half) — a SPECIAL-tier line's
- * documented reason is REQUIRED before the order editor lets an operator save
- * an override, matching the server's own refusal ("A reason is required to
- * change a special-price line") and closing the mobile hunt's R2/R9 hole on
- * the web reference too.
+ * W-2854 — a price reason is never required. On the order editor a SPECIAL-tier line's price moves
+ * (here to exactly the list price) and saves with no reason; the box never shows by itself, only a
+ * quiet "Add a reason" link. 1440 / 768 / 390. The second test keeps B465's substitute + Undo case.
  *
- * #815 proof-run finding (this test never actually ran until that proof —
- * see the "NOT part of the local red gate" note below): the reason-input
- * block rendered only on `overridden` (unitPrice vs `basePrice`, the LIST
- * price for a SPECIAL line), while `reasonRequired` compares against
- * `originalUnitPrice` (this session's own starting price) instead. Repricing
- * a SPECIAL line to EXACTLY the list price (test below: tier $8 -> list $20)
- * makes `overridden` false — hiding the reason field the server still 400s
- * without — even though `reasonRequired` stays true. This test's core
- * assertion (`reasonInput` visible after typing the list price) is the
- * regression pin for that render-gate fix (`overridden || reasonRequired`).
- *
- * Proof requested by the review: Playwright screenshots at 1440/768/390 of
- * the required-reason state (the reason input styled as required, Save
- * blocked with a toast naming the line).
- *
- * NOT part of the local red gate: like 24-order-edit-pricing.spec.ts (same
- * file, same rationale — apps/web has no unit runner for this page's
- * client-side logic), this runs against a live app instance only. Written
- * and self-contained in this fix round; execution (and the screenshots
- * themselves) happens on the deploy-triggered Playwright run or a
- * `npm run local:e2e` pass, per this suite's own established T15 precedent —
- * see that spec's header for the exact same "proven-pending-deploy" posture.
- *
- * Role: OPERATOR (pre-authenticated storageState, same as 24). Tenant: the
- * approved e2e-routeflow regression seed. Fixtures are fully self-provisioned
- * via the API — a throwaway customer (pricingTier 3) and a throwaway tiered
- * product, plus a DRAFT order carrying one line of it — addressed only by the
- * ids the API hands back (never "the first row" — the #556 lesson).
+ * Role: OPERATOR (pre-authenticated storageState). Tenant: the approved e2e-routeflow seed. Every
+ * fixture is self-provisioned through the API and addressed by the ids it hands back.
  */
 
 import { test, expect, type Page } from "@playwright/test";
@@ -56,12 +28,12 @@ async function apiHeaders(
   return { authorization: `Bearer ${token}`, "x-tenant-slug": TENANT_SLUG };
 }
 
-test.describe("Order-edit SPECIAL-tier reason required (B465 fix round 2)", () => {
+test.describe("Order-edit SPECIAL-tier price needs no reason (W-2854)", () => {
   test.beforeEach(async ({ context }) => {
     await setTenantCookie(context, BASE);
   });
 
-  test("REG-B465-WEB / REG-B815-WEB: a SPECIAL-tier line's price override (including repriced to exactly list) requires a reason before Save, at 1440/768/390", async ({
+  test("W-2854: a SPECIAL-tier line repriced to exactly list saves with no reason, at 1440/768/390", async ({
     page,
     request,
   }) => {
@@ -143,52 +115,23 @@ test.describe("Order-edit SPECIAL-tier reason required (B465 fix round 2)", () =
       // Sanity: the line really did resolve to the tier price, not list.
       await expect(unitPriceInput).toHaveValue(tier3Price.toFixed(2), { timeout: 10_000 });
 
-      // ── Type a bare override with no reason (list price, the exact B465
-      // hole: an operator-typed value with nothing on record explaining it).
-      // This value is ALSO exactly `basePrice` for this line (server sets
-      // originalPrice = list price for a SPECIAL-tier line) — the #815
-      // render-gate finding: `overridden` (unitPrice vs basePrice) goes
-      // FALSE the instant the typed price equals list, even though this is
-      // still a genuine reprice relative to the session's own starting
-      // value and the server still requires a reason.
       await unitPriceInput.fill(listPrice.toFixed(2));
       await unitPriceInput.blur();
 
-      // REG-B815-WEB: the reason input must stay visible even though the
-      // price now equals basePrice (list) — proving the render gate is
-      // `overridden || reasonRequired`, never `overridden` alone.
-      const reasonInput = lineRow.getByPlaceholder(/reason \(required\)/i);
-      await expect(reasonInput).toBeVisible({ timeout: 10_000 });
-
-      // ── Proof screenshot: the required-reason state, reason still blank.
+      await expect(lineRow.getByRole("button", { name: /^Add a reason/ })).toBeVisible();
+      await expect(lineRow.getByRole("textbox", { name: /^Reason/ })).toHaveCount(0);
       await page.screenshot({
-        path: `local-assets/e2e/b465-special-tier-reason-required-${vp.name}.png`,
+        path: `local-assets/e2e/w2854-add-a-reason-${vp.name}.png`,
         fullPage: false,
       });
 
-      // ── Save is refused client-side with no reason typed — never a 400
-      // round-trip the operator has to decode. This order is DRAFT, so the
-      // editor's own save control reads "Save draft" (page.tsx's DRAFT
-      // branch); a non-DRAFT order's equivalent is "Save changes".
-      const saveButton = page.getByRole("button", { name: "Save draft", exact: true });
-      await saveButton.click();
-      // First real run of this spec (#815 proof) surfaced a strict-mode violation: a
-      // bare page-wide getByText matched BOTH the visible toast and its Radix aria-live
-      // announcer mirror (same text, portaled separately to <body>) — the exact
-      // duplication 21-destructive-guards.spec.ts's resultToast locator already scopes
-      // around. Mirroring that established pattern here.
-      const requiredReasonToast = page
-        .getByRole("region", { name: /notifications/i })
-        .getByRole("listitem")
-        .filter({ hasText: new RegExp(`A reason is required to change ${product.name}`, "i") })
-        .first();
-      await expect(requiredReasonToast).toBeVisible({ timeout: 10_000 });
-
-      // ── Typing a reason clears the required-reason state and a retried
-      // save no longer trips the same client-side refusal.
-      await reasonInput.fill("manager approved");
-      await saveButton.click();
-      await expect(requiredReasonToast).not.toBeVisible({ timeout: 10_000 });
+      const [saved] = await Promise.all([
+        page.waitForResponse(
+          (r) => r.url().includes(`/orders/${order.id}/items`) && r.request().method() === "PATCH",
+        ),
+        page.getByRole("button", { name: "Save draft", exact: true }).click(),
+      ]);
+      expect(saved.ok(), `PATCH /orders/${order.id}/items returned ${saved.status()}`).toBe(true);
     }
   });
 

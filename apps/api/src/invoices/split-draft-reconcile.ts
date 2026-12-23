@@ -4,6 +4,7 @@ import type { AfterCommit } from "../common/after-commit";
 import { QTY_EPSILON, type HeldCounts } from "../orders/merge-idempotency";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
+import { creditByLineOf } from "./invoice-edit-policy";
 import { isOpenOrderDraft } from "./invoice-partition";
 import { handFeeIds, loadResyncInputs } from "./resync-plan";
 
@@ -158,13 +159,22 @@ export const readOnlySplitDeps: Pick<SplitReconcileDeps, "groupOrderLinesForInvo
     groupOrderLinesForInvoicing(items, db, () => undefined),
 };
 
-/** Two or more live invoices, every one an open draft. */
+/**
+ * Two or more live invoices, every one an open draft that no live credit memo or return takes from (the floor's own
+ * reader). One that is stays as it is, so the next save meets the same floor as before (R-4515; until W-2885).
+ */
 async function allOpenDrafts(db: any, orderId: string): Promise<boolean> {
   const invoices = await db.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
-    select: { status: true, deliveryBatchId: true },
+    select: { id: true, status: true, deliveryBatchId: true, items: { select: { id: true } } },
   });
-  return invoices.length > 1 && invoices.every(isOpenOrderDraft);
+  if (invoices.length < 2 || !invoices.every(isOpenOrderDraft)) return false;
+  for (const invoice of invoices) {
+    const lineIds = invoice.items.map((line: { id: string }) => line.id);
+    const credit = await creditByLineOf(db, invoice.id, lineIds);
+    if (credit.uncitedCredit || Object.keys(credit.creditByLine ?? {}).length) return false;
+  }
+  return true;
 }
 
 const isLinked = (row: { orderItemId?: string | null }) => !!row.orderItemId;

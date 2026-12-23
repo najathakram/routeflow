@@ -1748,16 +1748,18 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     90_000,
   );
 
-  // W-2667: beside a memo the drafts still follow (a save that would cut below a memo is refused as before).
-  it.each<[string, (s: Seeded) => object, number[]]>([
-    ["a raise", (s) => ({ id: s.items[0].id, qty: 12 }), [66, 20]],
-    ["a line taken off", (s) => ({ id: s.items[2].id, action: "CANCEL" }), [50, 20]],
+  // W-2667: beside a memo the drafts stay as master leaves them, and the save answer says so (R-4515).
+  it.each<[string, (s: Seeded) => object]>([
+    ["a raise", (s) => ({ id: s.items[0].id, qty: 12 })],
+    ["a line taken off", (s) => ({ id: s.items[2].id, action: "CANCEL" })],
   ])(
-    "W-2667 %s beside a credit memo: the draft that holds it follows",
-    async (_n, item, after) => {
+    "W-2667 %s beside a credit memo: saved, the drafts stay, with the notice",
+    async (_n, item) => {
       const s = await seed({ ...PARTS, credited: 4 });
-      expect(await outcome(itemsBy(s, [item(s)]))).toBe("saved");
-      expect(await totals(s)).toEqual(after);
+      const before = await totals(s);
+      const saved: any = await itemsBy(s, [item(s)]);
+      expect(await totals(s)).toEqual(before);
+      expect(saved.invoiceOutOfStep).toMatchObject({ reason: "RESYNC_BAILED" });
     },
     90_000,
   );
@@ -1890,6 +1892,88 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     },
     90_000,
   );
+
+  /** A change request on line A, approved at the door of an active run. */
+  async function approveA(s: Seeded, newQty: number, role: Role = "DRIVER") {
+    const prisma: any = h.prisma;
+    const own = { tenantId: s.tenantId };
+    let order = await prisma.order.findUniqueOrThrow({ where: { id: s.order.id } });
+    if (!order.routeRunId) {
+      const route = await prisma.route.create({ data: { ...own, name: `r-${s.tenantId}` } });
+      const routeStop = await prisma.routeStop.create({
+        data: { ...own, routeId: route.id, stopNumber: 1, customerId: order.customerId },
+      });
+      const run = await prisma.routeRun.create({
+        data: { ...own, routeId: route.id, scheduledDate: new Date(), status: "IN_PROGRESS" },
+      });
+      const stop = await prisma.routeRunStop.create({
+        data: { ...own, routeRunId: run.id, routeStopId: routeStop.id, stopNumber: 1 },
+      });
+      const driver = await prisma.driver.create({
+        data: { ...own, userId: s.principal("DRIVER").sub },
+      });
+      await prisma.routeRun.update({ where: { id: run.id }, data: { driverId: driver.id } });
+      order = await prisma.order.update({
+        where: { id: order.id },
+        data: { routeRunId: run.id, routeRunStopId: stop.id },
+      });
+    }
+    const cr = await prisma.changeRequest.create({
+      data: {
+        ...own,
+        orderId: order.id,
+        orderItemId: s.items[0].id,
+        type: "CHANGE_QTY",
+        payload: { newQty },
+      },
+    });
+    return h.tenantCtx.run(s.tenantId, () =>
+      h.orders.approveChangeRequestAtStop(cr.id, s.principal(role)),
+    );
+  }
+
+  // R-4515: beside a memo (until W-2885) the drafts stay, so the next save meets the floor master's meets.
+  const MEMOS: Array<[string, Shape, boolean]> = [
+    ["on the line", { credited: 5 }, false],
+    ["naming no line", { credited: 5 }, true],
+    ["from products", { credited: 5, memoAlone: true }, false],
+  ];
+  const memoSeed = async (shape: Shape, noLine: boolean, led: boolean) => {
+    const s = await seed({ partials: true, ...shape, led });
+    if (noLine)
+      await (h.prisma as any).creditNoteItem.deleteMany({ where: { tenantId: s.tenantId } });
+    return s;
+  };
+
+  it.each(MEMOS)(
+    "W-2667 switch on, a memo %s: A approved to 12, the office sets it back to 10",
+    async (_n, shape, noLine) => {
+      const s = await memoSeed(shape, noLine, true);
+      await approveA(s, 12);
+      expect(await outcome(itemsBy(s, [{ id: s.items[0].id, qty: 10 }]))).toBe("saved");
+      expect(await totals(s)).toEqual([50, 20]);
+    },
+    90_000,
+  );
+
+  const COUNTED = MEMOS.filter(([, , noLine]) => !noLine);
+  it.each(COUNTED.flatMap((m) => [false, true].map((led) => [...m, led] as const)))(
+    "W-2667 a memo %s: approved 10 to 8, then 4 (%#)",
+    async (_n, shape, noLine, led) => {
+      const s = await memoSeed(shape, noLine, led);
+      await approveA(s, 8);
+      expect(await outcome(approveA(s, 4))).toBe("saved");
+      expect(await totals(s)).toEqual([50, 20]);
+      expect(await flagged(s)).toBe(true);
+    },
+    90_000,
+  );
+
+  it("W-2667 a memo naming no line: the first cut at the door is refused, as before", async () => {
+    const s = await memoSeed({ credited: 5 }, true, false);
+    expect(await outcome(approveA(s, 8))).toMatchObject({ code: "ORDER_EDIT_BELOW_CREDIT" });
+    expect(await totals(s)).toEqual([50, 20]);
+  }, 90_000);
 
   it("W-2667 Update from order: the preview names the refusal the save gives", async () => {
     (h.orders as any).fromOrder = new UpdateFromOrderService(h.prisma, h.invoicesService);

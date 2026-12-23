@@ -445,7 +445,11 @@ describe("settings registry — structural source scan of every SystemConfig wri
     "system-config/nav-layout-settings.ts": { NAV_LAYOUT_CONFIG_KEY: [NAV_LAYOUT_CONFIG_KEY] },
     // the invoice display switches are written by PATCH /settings/invoice under the one layout key map
     "system-config/settings.controller.ts": {
-      "listColumnsKey(dto.list)": ["settings.listColumns.vendorBills"], // W-2855
+      "listColumnsKey(dto.list)": [
+        "settings.listColumns.vendorBills", // W-2855
+        "settings.listColumns.orders", // W-2863
+        "settings.listColumns.invoices",
+      ],
       // one loop in the controller writes every layout switch; the per-key proof is the "writes EVERY invoice layout key" test
       "INVOICE_LAYOUT_KEYS[name]": Object.values(INVOICE_LAYOUT_KEYS),
       // IF-8b: the business CC list and its automatic-sends switch (constants from ./invoice-cc)

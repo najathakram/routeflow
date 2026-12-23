@@ -212,6 +212,7 @@ describeDb(
       subtotal?: number;
       /** the line's own unitsPerBox snapshot (default none) */
       snapshot?: number;
+      priceType?: "MANUAL";
       status?: string;
       invoiced?: boolean;
       /** OrderItem.promoFreeUnits (a promo's free units, priced out of the line) */
@@ -282,6 +283,7 @@ describeDb(
           invoicedQty: shape.invoiced === false ? 0 : soldQty,
           unitPrice: shape.unitPrice ?? 10,
           subtotal: lineSubtotal,
+          ...(shape.priceType ? { priceType: shape.priceType } : {}),
         } as any,
       });
       const invoice =
@@ -611,12 +613,13 @@ describeDb(
       expect(after).toEqual(before);
     }, 120_000);
 
-    it("A2-10 (guard): a reason-only edit on A2-9's line still writes the reason and nothing else", async () => {
+    it("A2-10 (guard): a reason-only edit on A2-9's line, at a staff price, writes the reason and nothing else", async () => {
       const s = await seed("zero-reason", null, 24, {
         boxes: 0,
         pieces: 6,
         qty: 6,
         subtotal: 7,
+        priceType: "MANUAL",
       });
       const before = await state(s);
       await edit(s, { overrideReason: "customer asked" });

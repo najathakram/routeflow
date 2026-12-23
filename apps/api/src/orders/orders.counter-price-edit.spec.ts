@@ -189,18 +189,10 @@ describe("POS-5 priceEditAllowed in create()", () => {
       });
     });
 
-    it("a special-tier customer still needs a reason for a real change (400), and with one it is stored", async () => {
+    it("W-2854: a special-tier customer's real change needs no reason; a sent one is stored", async () => {
       seed(3);
-      await expect(
-        create([{ productId: "prod-1", qty: 1, unitPrice: 6 }], admin, true),
-      ).rejects.toThrow(/reason is required/);
-      nothingWritten();
-      await create(
-        [{ productId: "prod-1", qty: 1, unitPrice: 6, overrideReason: "damaged" }],
-        admin,
-        true,
-      );
-      expect(line()).toMatchObject({ unitPrice: 6, overrideReason: "damaged" });
+      await create([{ productId: "prod-1", qty: 1, unitPrice: 6 }], admin, true);
+      expect(line()).toMatchObject({ unitPrice: 6, overrideReason: null });
     });
   });
 
@@ -215,12 +207,10 @@ describe("POS-5 priceEditAllowed in create()", () => {
       });
     });
 
-    it("a special-tier override WITHOUT a reason is still refused (400), nothing written", async () => {
+    it("W-2854: an operator's special-tier override without a reason saves too", async () => {
       seed(3);
-      await expect(
-        create([{ productId: "prod-1", qty: 1, unitPrice: 6 }], operator, true),
-      ).rejects.toThrow(/reason is required/);
-      nothingWritten();
+      await create([{ productId: "prod-1", qty: 1, unitPrice: 6 }], operator, true);
+      expect(line()).toMatchObject({ unitPrice: 6, overrideReason: null });
     });
   });
 

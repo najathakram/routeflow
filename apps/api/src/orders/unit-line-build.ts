@@ -33,7 +33,7 @@ import {
   type ResolvedLineUnits,
 } from "../products/line-units";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { assertPriceEditAllowed, specialPriceReasonRequired } from "./staff-override";
+import { assertPriceEditAllowed, reasonOnHeldPrice } from "./staff-override";
 import { norm } from "./unit-label-norm";
 
 /**
@@ -53,8 +53,7 @@ import { norm } from "./unit-label-norm";
  *   - price mirrors the pack branch (H3): a staff-typed price is decided by THE staff-override rule
  *     (`decideStaffOverride`, @routeflow/pricing) against the customer's TIER unit price — within
  *     half a cent of it is no override (the ladder price at the customer's tier: STANDARD at tier 1,
- *     SPECIAL with original = tier-1 price otherwise); a real change on a special tier needs a
- *     reason (400 otherwise); an override BELOW the tier-1 unit price is DISCOUNTED, at or ABOVE it a
+ *     SPECIAL with original = tier-1 price otherwise); an override BELOW the tier-1 unit price is DISCOUNTED, at or ABOVE it a
  *     MANUAL upsell (both keep the tier-1 unit price as `originalPrice`) and carries
  *     `overrideReason` + `overriddenBy`. Promotions and a customer's remembered upsell price are
  *     keyed by pack pricing and apply to pack lines only (v1 ruling).
@@ -70,7 +69,7 @@ export interface UnitLineRequest {
   unitLabel?: string | null;
   notes?: string | null;
   itemNote?: string | null;
-  /** Why a special-tier customer's price was changed (H3); required by the override rule there. */
+  /** Why staff changed the price (H3); optional. */
   overrideReason?: string | null;
 }
 
@@ -120,7 +119,6 @@ type Money = number | string | { toString(): string };
 
 /** The subset of `Product` a unit line reads (tracked-category snapshots + the ladder base). */
 export interface UnitLineProduct {
-  /** Names the product in the "reason required" 400. */
   name?: string | null;
   unit?: string | null;
   unitsPerBox?: number | null;
@@ -362,9 +360,8 @@ export function buildUnitLine(input: {
   priceEditAllowed: boolean;
   /**
    * H3: the stored line this one re-writes. Sending NO price, or re-sending the price ALREADY on it, is not a new override: the
-   * line keeps its stored price, type, original price, reason and stamp, no reason needed (an internal
-   * re-write must never 400 on a stored override). A CHANGED price is re-decided against the tier price
-   * and needs a reason sent with it (a 400 otherwise).
+   * line keeps its stored price, type, original price and stamp (a staff editor's sent reason replaces the
+   * text). A CHANGED price is re-decided against the tier price and carries the reason sent, or none.
    */
   stored?: StoredUnitLine | null;
   /**
@@ -482,10 +479,8 @@ export function buildUnitLine(input: {
           baselinePrice: tierPrice,
           listPrice,
           isSpecialTier: special,
-          hasReason: !!item.overrideReason?.trim(),
         })
       : null;
-  if (decision && "refused" in decision) throw specialPriceReasonRequired(product.name);
   // Units P0b: a line held on a unit the ladder lost keeps how its snapshot was classified (never re-derived from the
   // ladder that lost the level); otherwise the tier decides.
   const ladderType: PriceType = gone
@@ -504,7 +499,7 @@ export function buildUnitLine(input: {
     !!layer?.aboveList &&
     !gone &&
     !echoesHeld &&
-    (decision == null || ("priceType" in decision && decision.priceType === "SPECIAL"));
+    (decision == null || decision.priceType === "SPECIAL");
   const priceType: PriceType = echoesHeld
     ? (held.priceType as PriceType)
     : layerManual
@@ -532,7 +527,10 @@ export function buildUnitLine(input: {
     ? null
     : echoesHeld
       ? {
-          overrideReason: held.overrideReason ?? null,
+          // W-2854: a staff editor's sent reason replaces the text; the price and its author stay
+          overrideReason: input.overriddenBy
+            ? reasonOnHeldPrice(item.overrideReason, held)
+            : (held.overrideReason ?? null),
           overriddenBy: held.overriddenBy ?? undefined,
         }
       : gone && snap && !decision
