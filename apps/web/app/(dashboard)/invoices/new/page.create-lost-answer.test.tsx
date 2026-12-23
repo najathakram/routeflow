@@ -185,6 +185,28 @@ describe("W-2762: the create key survives a lost answer", () => {
     expect(JSON.stringify(bodyOf(1))).toBe(JSON.stringify(bodyOf(0))); // null and a missing field are not the same
   });
 
+  it.each<[string, () => unknown]>([
+    ["refused", () => fail(400, { message: "no" })],
+    ["lost", () => fail()],
+  ])(
+    "%s, reload, Restore, a customer with a default deposit: none shown, so null is sent",
+    async (_n, error) => {
+      mockPost.mockRejectedValueOnce(error());
+      const { user, view } = await open();
+      await press(user, /save and send/i);
+      await waitFor(() => expect(creates()).toHaveLength(1));
+      expect(bodyOf(0)).not.toHaveProperty("depositPercent");
+      const again = await reload(view);
+      await again.click(screen.getByTitle("Remove customer"));
+      await again.click(screen.getByPlaceholderText(/search customers/i));
+      await again.click(await screen.findByText("Acme Gamma")); // 20%
+      expect(screen.queryByText("Deposit %")).not.toBeInTheDocument();
+      await press(again, /save and send/i);
+      await waitFor(() => expect(creates()).toHaveLength(2));
+      expect(bodyOf(1)).toMatchObject({ customerId: "cust-3", depositPercent: null });
+    },
+  );
+
   it("told 'already saved', Open invoice, back, Restore, Save: a new key, never refused again", async () => {
     mockPost
       .mockRejectedValueOnce(fail())

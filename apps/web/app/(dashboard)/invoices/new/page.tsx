@@ -760,7 +760,7 @@ export default function NewInvoicePage() {
       setDeliveredNow(s.deliveredNow);
       if (s.deliveredOn) deliveredOnPicked.current = true; // a restored draft keeps its own date
       setDeliveredOn(s.deliveredOn || saleToday || "");
-      restoreDeposit(s, !!s.customer);
+      restoreDeposit(s, s.customer?.id);
       setAdjustment(s.adjustment);
       seenProducts.current = r.products;
       const lines = s.lines.map((l) => ({ ...createEmptyItem(), ...l }) as LineItemState);
