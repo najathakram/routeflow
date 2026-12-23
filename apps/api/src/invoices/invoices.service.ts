@@ -288,6 +288,7 @@ import { assertRevisionCurrent } from "../orders/locked-edit-guards";
 import { StandalonePaymentWriter } from "./standalone-payment-writer";
 import { recordDeliveryPayment, type DeliveryPaymentResult } from "./delivery-payment-writer";
 import { retryCreditTx, retryOnTxConflict } from "../common/tx-retry";
+import { stockTxBounded } from "../common/stock-tx";
 import { AfterCommit, gatewayFor, withAfterCommit } from "../common/after-commit";
 import {
   lockInvoiceRow,
@@ -1370,9 +1371,16 @@ export class InvoicesService {
     },
   ) {
     // SA-760 R-1: always in a tx, Order -> Invoices locked before the sole-draft check is re-read.
-    return inOrderBillingTxAfter(this.prisma, opts.tx, opts.after, orderId, (tx, after) =>
-      this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after }),
-    );
+    return inOrderBillingTxAfter(this.prisma, opts.tx, opts.after, orderId, async (tx, after) => {
+      const res = await this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after });
+      // W-2853: billed at the order's quantities again (a split's drafts too), so those goods are out again
+      if (opts.basis === "order" && res && res !== RECONCILE_PARTIALS)
+        await lowerReleaseToBilled(tx, orderId, {
+          tenantId: this.prisma.getTenantId(),
+          performedById: opts.actor,
+        });
+      return res;
+    });
   }
 
   private followDeps(): FollowDeps {
@@ -3415,7 +3423,7 @@ export class InvoicesService {
     // Voiding RELEASED this invoice's invoicedQty back to the order; bringing it
     // back to DRAFT re-claims that qty so a later invoice can't double-bill the
     // same lines, and re-books the regulated ledger (SA-839 / B706). Atomic with the status flip.
-    return this.prisma.tenantTransaction(async (tx) => {
+    return stockTxBounded(this.prisma, "invoices.unvoid", async (tx) => {
       // SA-760 R-1: Order -> Invoice before the invoicedQty write; the VOID check is re-read under them.
       const locked = await lockInvoiceRow(tx, id, inv.orderId);
       if (locked?.status !== InvoiceStatus.VOID)

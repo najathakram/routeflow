@@ -30,6 +30,7 @@ import { productsUsedSinceReceipt } from "../inventory/po-use-since-receipt";
 import { attachUndeliveredBilled } from "../orders/stop-release";
 import { oversellReaderOffProvider } from "../orders/testing/policy-reader-provider";
 import { InvoicesService } from "../invoices/invoices.service";
+import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { ReturnsService } from "../returns/returns.service";
 import { InlineReturnsService } from "../returns/inline-returns.service";
 import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
@@ -1033,6 +1034,73 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     await chargedThenReturned(w);
   });
 
+  it("37: the raised line next to one refused in full: only the billed pieces come out again", async () => {
+    const w = await world([{ qty: 10 }, { qty: 5 }]);
+    await close(w, [6, 0]);
+    expect(await read(w)).toMatchObject({ stock: 194, billed: 60, lines: ["10/6/4", "5/0/5"] });
+    await saveDraft(w, 10);
+    expect(await read(w)).toMatchObject({ stock: 190, billed: 100 });
+    const other = await prisma.product.findUniqueOrThrow({ where: { id: w.productIds[1] } });
+    expect(Number(other.currentStock)).toBe(200);
+  });
+
+  it("32: raised to 10 by mistake and set back to 6: the 4 stay out until a return says they came back", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    await saveDraft(w, 10);
+    await saveDraft(w, 6);
+    expect(await read(w)).toMatchObject({ stock: 190, billed: 60 });
+  });
+
+  it("33: a voided invoice for all 10 brought back after the close: the 4 are billed again, so they come out", async () => {
+    const w = await world([{ qty: 10 }]);
+    const old = await prisma.invoice.findFirstOrThrow({ where: { orderId: w.orderId } });
+    await voidAll(w);
+    await close(w, [6]);
+    expect(await read(w)).toMatchObject({ stock: 194, billed: 60 });
+    await voidAll(w);
+    await w.as(() => invoices.unvoidInvoice(old.id, w.staff, { reason: "wrong one" } as never));
+    await chargedThenReturned(w);
+  });
+
+  it("34: billing the rest after a release never bills more than was delivered", async () => {
+    const w = await world([{ qty: 10 }]);
+    await voidAll(w);
+    await split(w, 4);
+    await issue(w);
+    await close(w, [6]);
+    await w.as(() => invoices.createInvoiceFromOrder(w.orderId));
+    expect(await read(w)).toMatchObject({ stock: 194, billed: 60, lines: ["10/6/4"] });
+    await expect(split(w, 1)).rejects.toThrow(/exceeds remaining 0/);
+  });
+
+  it("35: the order's own line raised after the close: its draft still bills the 6 delivered, so the 4 stay back", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    await editLine(w, 12);
+    expect(await read(w)).toMatchObject({ stock: 192, billed: 60, lines: ["12/6/4"] });
+  });
+
+  it.each<[string, (w: World) => Promise<unknown>, number, number, string]>([
+    ["a note", (w) => note(w), 190, 100, "10/0/-"],
+    ["a new price", (w) => editLine(w, 10, 8), 190, 80, "10/0/-"],
+    ["10 raised to 12", (w) => editLine(w, 12), 188, 120, "12/0/-"],
+    ["10 cut to 8", (w) => editLine(w, 8), 192, 80, "8/0/-"],
+  ])(
+    "38: refused, then %s in Edit Items bills the goods again: they are out, and a return brings them back once",
+    async (_name, edit, stock, billed, line) => {
+      const w = await world([{ qty: 10 }]);
+      await close(w, [0]);
+      expect(await read(w)).toMatchObject({ stock: 200, billed: 0, lines: ["10/0/10"] });
+      await edit(w);
+      expect(await read(w)).toMatchObject({ stock, billed, lines: [line] });
+      await issue(w);
+      await recordReturn(w, 200 - stock);
+      expect((await read(w)).stock).toBe(200);
+      expect(await credits(w)).toBe(billed);
+    },
+  );
+
   /** The order billed on two drafts, one per category. */
   const onTwoDrafts = async () => {
     const w = await world([{ qty: 10 }, { qty: 5, tracked: true }]);
@@ -1047,7 +1115,7 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     return w;
   };
 
-  it("37: refused on two drafts, then a note: neither draft bills again, so the goods stay back", async () => {
+  it("39: refused on two drafts, then a note: neither draft bills again, so the goods stay back", async () => {
     const w = await onTwoDrafts();
     await close(w, [0, 0]);
     await note(w);
@@ -1057,7 +1125,7 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     expect(await credits(w)).toBe(0);
   });
 
-  it("37b: two drafts that do bill goods counted as back: the split's rebuild takes them out again", async () => {
+  it("40: two drafts that do bill goods counted as back: the split's rebuild takes them out again", async () => {
     const w = await onTwoDrafts();
     // no screen leads here today: the count and its row are written by hand
     await prisma.orderItem.update({ where: { id: w.lineIds[0] }, data: { releasedQty: 10 } });
@@ -1066,7 +1134,7 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     expect(await read(w)).toMatchObject({ stock: 190, billed: 150, lines: ["10/0/-", "5/0/-"] });
   });
 
-  it("38: refused, its draft billed again while another stock change holds the product: saved, stock 190", async () => {
+  it("41: refused, its draft billed again while another stock change holds the product: saved, stock 190", async () => {
     const w = await world([{ qty: 10 }]);
     await close(w, [0]);
     // the step after an edit has saved: its own transaction waits here
@@ -1076,7 +1144,7 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     expect(await read(w)).toMatchObject({ stock: 190, billed: 100, lines: ["10/0/-"] });
   }, 60_000);
 
-  it("39: an invoice brought back from void while another stock change holds the product: saved, stock 190", async () => {
+  it("42: an invoice brought back from void while another stock change holds the product: saved, stock 190", async () => {
     const w = await world([{ qty: 10 }]);
     await issue(w);
     const { id } = await prisma.invoice.findFirstOrThrow({ where: { orderId: w.orderId } });
@@ -1089,11 +1157,40 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     expect(await read(w)).toMatchObject({ stock: 190, billed: 100, lines: ["10/6/-"] });
   }, 60_000);
 
-  it("40: refused, its draft voided, then Generate invoice: nothing is billed, so the 10 stay back", async () => {
+  it("43: refused, its draft voided, then Generate invoice: nothing is billed, so the 10 stay back", async () => {
     const w = await world([{ qty: 10 }]);
     await close(w, [0]);
     await voidAll(w);
     await w.as(() => invoices.createInvoiceFromOrder(w.orderId)).catch((e: Error) => e);
     expect(await read(w)).toMatchObject({ stock: 200, billed: 0, lines: ["10/0/10"] });
   });
+
+  it("44: refused, then Update from order on its draft: billed again, so they are out, and a return brings them back once", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [0]);
+    const draft = () => prisma.invoice.findFirstOrThrow({ where: { orderId: w.orderId } });
+    const { id, updatedAt } = await draft();
+    const fromOrder = new UpdateFromOrderService(prisma, invoices);
+    const p: any = await w.as(() => fromOrder.preview(id));
+    expect(await read(w)).toMatchObject({ stock: 200, billed: 0, lines: ["10/0/10"] });
+    await whileHeld(w, () =>
+      w.as(() =>
+        fromOrder.apply(
+          id,
+          {
+            choices: {},
+            expectedUpdatedAt: updatedAt.toISOString(),
+            expectedNewTotal: p.newInvoiceTotal,
+            expectedOrderTotal: p.orderTotalAfter,
+          } as never,
+          w.opId,
+        ),
+      ),
+    );
+    expect(await read(w)).toMatchObject({ stock: 190, billed: 100, lines: ["10/0/-"] });
+    await issue(w);
+    await recordReturn(w, 10);
+    expect((await read(w)).stock).toBe(200);
+    expect(await credits(w)).toBe(100);
+  }, 60_000);
 });

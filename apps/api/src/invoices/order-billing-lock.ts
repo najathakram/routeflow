@@ -1,6 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
 import { AfterCommit } from "../common/after-commit";
+import { retryStockTx } from "../common/tx-retry";
 
 /**
  * SA-760 R-1: the ONE lock order for every order<->invoice billing-state writer
@@ -35,6 +36,10 @@ import { AfterCommit } from "../common/after-commit";
 /** The transaction client a billing writer runs on (tenantTransaction hands one to its callback). */
 export type OrderBillingTx = Prisma.TransactionClient;
 
+/** The order itself may be saved already (this runs after its edit), so the text speaks of the invoice only. */
+const BILLING_BUSY_MESSAGE =
+  "Another change to these goods was in progress, so the invoice wasn't updated. Please try again.";
+
 /** The statements only: an op-log double or any tx client with `$executeRaw` will do. */
 type BillingLockTx = { $executeRaw: (...args: any[]) => unknown };
 
@@ -56,7 +61,8 @@ export async function withOrderBillingLock(
 /**
  * Run `fn` under the billing lock. With a caller `tx` the locks are taken on it (the caller owns the
  * commit and any realtime queue); with none a `tenantTransaction` is opened FIRST, so the locks and
- * every write share one transaction (the unlocked `forTenant()` path is gone).
+ * every write share one transaction (the unlocked `forTenant()` path is gone). W-2853: `fn` may put goods out of stock
+ * again, so the own transaction is run again when another stock change holds a product (`fn` must be safe to re-run).
  */
 export async function inOrderBillingTx<T>(
   prisma: {
@@ -72,12 +78,17 @@ export async function inOrderBillingTx<T>(
     await withOrderBillingLock(tx, tenantId, orderId);
     return fn(tx);
   }
-  return prisma.tenantTransaction(
-    async (own) => {
-      await withOrderBillingLock(own, tenantId, orderId);
-      return fn(own);
-    },
-    { timeout: 15_000 },
+  return retryStockTx(
+    "orders.billing",
+    () =>
+      prisma.tenantTransaction(
+        async (own) => {
+          await withOrderBillingLock(own, tenantId, orderId);
+          return fn(own);
+        },
+        { timeout: 15_000 },
+      ),
+    { busyMessage: BILLING_BUSY_MESSAGE },
   );
 }
 
