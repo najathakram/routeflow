@@ -37,12 +37,19 @@ export function useInvoiceCreateAnswer(
       api.current.toast({ title: REPLAYED_COPY, variant: "info", duration: LONG_TOAST_MS });
       return true;
     };
+    /** Closed by the next press, and never over the Save it asks for. */
+    const ask = (message: Parameters<typeof toast>[0]) => {
+      close();
+      const root = document.documentElement.style;
+      root.setProperty(TOAST_INSET, `${bar.current + 12}px`);
+      shown = api.current.toast({ ...message, onDismiss: () => root.removeProperty(TOAST_INSET) });
+    };
     /** The key already saved an invoice with other contents (409): say so once; the next press saves a second one. */
     const alreadySaved = (err: unknown) => {
       if (!isInvoiceCreateKeyReused(err)) return false;
       const id = (err as { response?: { data?: { savedInvoiceId?: string } } }).response?.data
         ?.savedInvoiceId;
-      api.current.toast({
+      ask({
         title: "Invoice already saved",
         description: ALREADY_SAVED_COPY,
         variant: "warning",
@@ -57,15 +64,7 @@ export function useInvoiceCreateAnswer(
     const unconfirmed = (err: unknown) => {
       if (alreadySaved(err)) return true;
       if (!serverDidNotJudge(err)) return false;
-      close();
-      const root = document.documentElement.style;
-      root.setProperty(TOAST_INSET, `${bar.current + 12}px`);
-      shown = api.current.toast({
-        title: UNCONFIRMED_COPY,
-        variant: "warning",
-        duration: Infinity,
-        onDismiss: () => root.removeProperty(TOAST_INSET),
-      });
+      ask({ title: UNCONFIRMED_COPY, variant: "warning", duration: Infinity });
       return true;
     };
     return {

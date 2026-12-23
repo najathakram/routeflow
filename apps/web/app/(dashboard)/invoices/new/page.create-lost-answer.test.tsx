@@ -171,6 +171,7 @@ describe("W-2762: the create key survives a lost answer", () => {
     await user.type(screen.getByDisplayValue("Widget"), " two");
     await press(user, SAVE);
     await waitFor(() => expect(said("Invoice already saved")).toHaveLength(1));
+    expect(document.documentElement.style.getPropertyValue("--toast-bottom-inset")).not.toBe("");
     await press(user, SAVE);
     await waitFor(() => expect(creates()).toHaveLength(3));
     expect(keyOf(1)).toBe(keyOf(0));
