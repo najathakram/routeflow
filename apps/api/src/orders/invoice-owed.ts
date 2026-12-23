@@ -23,8 +23,8 @@ interface Owed {
   n: number;
   /** The save left the invoice as it was (money or a discount stands above it): only a judged save may rebuild it. */
   kept: boolean;
-  /** Every invoice of the order, voided ones marked: another set means a person billed it by hand, which ends the record. */
-  invoices: string;
+  /** The live invoices it was written with. It stands while all of them live; an invoice made later doesn't end it. */
+  invoices: string[];
   lines: Array<{ id: string; asked: number; billed: number; delivered: number }>;
 }
 type OwedTx = Pick<Prisma.TransactionClient, "auditLog" | "invoice" | "orderItem">;
@@ -46,28 +46,32 @@ async function newestOwed(tx: OwedTx, orderId: string): Promise<Owed | undefined
     .reduce<Owed | undefined>((a, b) => (a && a.n > b.n ? a : b), undefined);
 }
 
-async function invoicesOf(tx: OwedTx, orderId: string) {
-  const all = await tx.invoice.findMany({
-    where: { orderId },
-    orderBy: { id: "asc" },
-    select: { id: true, status: true },
-  });
-  const live = all.find((i) => i.status !== "VOID")?.id;
-  return { live, key: all.map((i) => (i.status === "VOID" ? `${i.id} void` : i.id)).join() };
-}
+const liveInvoices = async (tx: OwedTx, orderId: string): Promise<string[]> =>
+  (
+    await tx.invoice.findMany({
+      where: { orderId, status: { not: "VOID" } },
+      orderBy: { id: "asc" },
+      select: { id: true },
+    })
+  ).map((i) => i.id);
 
-/** The lines with what is owed counted as billed. A line whose billed or delivered count moved since is owed nothing. */
+/**
+ * The lines with what is owed counted as billed. A line whose billed count moved since is owed nothing: a person billed
+ * it, all or part, on an invoice of their own. It is owed again once that invoice is voided. Goods handed over since are
+ * owed as far as they were handed over.
+ */
 function asked<T extends Line>(lines: ReadonlyArray<T>, owed: Owed | undefined): T[] {
   return lines.map((l) => {
     const o = owed?.lines.find((x) => x.id === l.id);
-    const stands =
-      o && o.billed === Number(l.invoicedQty ?? 0) && o.delivered === Number(l.deliveredQty ?? 0);
-    return stands ? { ...l, invoicedQty: o.asked } : l;
+    if (!o || o.billed !== Number(l.invoicedQty ?? 0)) return l;
+    const delivered = Number(l.deliveredQty ?? 0);
+    const due = delivered === o.delivered ? o.asked : Math.min(o.asked, delivered);
+    return due > o.billed ? { ...l, invoicedQty: due } : l;
   });
 }
 
-const standing = (owed: Owed | undefined, key: string) =>
-  owed?.invoices === key ? owed : undefined;
+const standing = (owed: Owed | undefined, live: ReadonlyArray<string>) =>
+  owed?.invoices.every((id) => live.includes(id)) ? owed : undefined;
 
 /** The locked lines before an edit, each at the count its invoice should show. One read, and only when a line is short. */
 export async function asIfBilled<T extends Line>(
@@ -78,7 +82,7 @@ export async function asIfBilled<T extends Line>(
   if (!lines.some(isShort)) return lines;
   const owed = await newestOwed(tx, orderId);
   if (!owed?.lines.length) return lines;
-  return asked(lines, standing(owed, (await invoicesOf(tx, orderId)).key));
+  return asked(lines, standing(owed, await liveInvoices(tx, orderId)));
 }
 
 /**
@@ -90,9 +94,10 @@ export async function noteOwed(
   by: OwedBy,
   save: { held?: HeldCounts; kept?: boolean; settled?: boolean },
 ): Promise<string | undefined> {
-  const { live, key } = await invoicesOf(tx, by.orderId);
+  const live = await liveInvoices(tx, by.orderId);
+  const last = standing(await newestOwed(tx, by.orderId), live);
   const rows =
-    live && !save.settled
+    live.length > 0 && !save.settled
       ? await tx.orderItem.findMany({
           where: { orderId: by.orderId, status: { not: "CANCELLED" } },
           orderBy: { id: "asc" },
@@ -107,8 +112,17 @@ export async function noteOwed(
       delivered: Number(l.deliveredQty),
     }))
     .filter((l) => l.asked > l.billed + QTY_EPSILON);
-  await write(tx, by, { kept: !!(live && save.kept), invoices: key, lines });
-  return lines.length ? live : undefined;
+  // billed by hand meanwhile: not owed now, but again when that invoice goes before the owed goods are billed
+  const byHand = (last?.lines ?? []).filter((o) =>
+    rows.some((l) => l.id === o.id && Number(l.invoicedQty) > o.billed + QTY_EPSILON),
+  );
+  const invoices = last && (last.kept || last.lines.length) ? last.invoices : live;
+  await write(tx, by, {
+    kept: !!(live.length && save.kept),
+    invoices,
+    lines: [...lines, ...byHand.filter((o) => !lines.some((l) => l.id === o.id))],
+  });
+  return lines.length ? invoices[0] : undefined;
 }
 
 async function write(tx: OwedTx, by: OwedBy, now: Omit<Owed, "n">): Promise<void> {
@@ -147,7 +161,7 @@ export async function noteLineWrites(
   const were = await asIfBilled(tx, by.orderId, before);
   const held = (await heldCountsAfter(tx, by.orderId, before, { asked: were, joined }))?.held;
   // nothing judges these doors' bills, so an invoice the last save had to leave stays left for the next save
-  const last = standing(await newestOwed(tx, by.orderId), (await invoicesOf(tx, by.orderId)).key);
+  const last = standing(await newestOwed(tx, by.orderId), await liveInvoices(tx, by.orderId));
   await noteOwed(tx, by, { held, kept: last?.kept });
   return held;
 }
@@ -171,8 +185,8 @@ export async function rebuildOwed<R>(
   held: HeldCounts | undefined,
   rebuild: (held: HeldCounts | undefined) => Promise<R>,
 ): Promise<R | typeof RECONCILE_KEPT> {
-  const { key } = await invoicesOf(tx, by.orderId);
-  const owed = standing(await newestOwed(tx, by.orderId), key);
+  const live = await liveInvoices(tx, by.orderId);
+  const owed = standing(await newestOwed(tx, by.orderId), live);
   if (owed?.kept) return RECONCILE_KEPT;
   const rows = await tx.orderItem.findMany({
     where: { orderId: by.orderId, status: { not: "CANCELLED" } },
@@ -182,6 +196,6 @@ export async function rebuildOwed<R>(
   const billsNow = now.some((l) => Number(l.qty) > 0 && Number(l.invoicedQty) > QTY_EPSILON);
   const out = await rebuild(billsNow ? heldShortCounts(now) : held);
   if (out && (out as unknown) !== RECONCILE_PARTIALS)
-    await write(tx, by, { kept: false, invoices: key, lines: [] });
+    await write(tx, by, { kept: false, invoices: live, lines: [] });
   return out;
 }

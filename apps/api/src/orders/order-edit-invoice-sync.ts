@@ -118,6 +118,8 @@ export async function syncInvoicesAfterEdit(
       if (!rebuilt) invoiceOutOfStep = await reportBail(orderId, report);
     } else {
       rebuilt = false; // partially invoiced and in step (the judge's PART_IN_STEP): the in-place re-sync is skipped
+      if (routing.owedInvoiceId)
+        invoiceOutOfStep = { invoiceId: routing.owedInvoiceId, reason: "RESYNC_BAILED" }; // W-2846
     }
   } else {
     const res = await invoices.reconcileOrderDraftInvoice(orderId, {

@@ -85,7 +85,7 @@ import {
   writtenOrder,
 } from "./held-short-counts";
 import { asIfBilled, noteOwed } from "./invoice-owed";
-import type { HeldCounts } from "./merge-idempotency";
+import { shouldSkipInPlaceResync, type HeldCounts } from "./merge-idempotency";
 import { heldWithCounts } from "./old-delivered-count";
 import { correctedDeliveredFor, heldDeliveredFor } from "./corrected-delivered";
 import { endCorrection, voidDraftInTx, type CorrectionInput } from "./correction-void-draft";
@@ -323,6 +323,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let heldCounts: HeldCounts | undefined; // W-2846: set after this attempt's line writes; the judge and the restatement read it
   let recreatedCounts: HeldCounts | undefined; // W-2846: what each line a full-list save re-created had billed
   let rebuilds = false; // W-2846: this edit's invoices follow it (per attempt)
+  let laterHeld: HeldCounts | undefined; // W-2846: they don't, so what the edit adds is owed (delivered, switch off)
   let billedLines: ReadonlyArray<CorrectionHeldLine> | undefined; // W-2846: the held lines, what is owed counted as billed
   let kept = false; // W-2846: the judge left the invoices as they are (per attempt)
   let keptInvoiceId: string | undefined;
@@ -386,11 +387,11 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         if (i.correction)
           await endCorrection(db, i.correction, i.order.id, cutLine, restated || kept, saleBefore);
         await dryRunStop(db);
-        if (!rebuilds || isStampedAnswerOnly(i.dto)) return;
+        if (!(rebuilds || laterHeld) || isStampedAnswerOnly(i.dto)) return;
         owedInvoiceId = await noteOwed(
           db,
           { orderId: i.order.id, tenantId, userId: i.user?.sub },
-          { held: heldCounts, kept, settled: (restated || restatedByEdit) && !kept },
+          { held: heldCounts ?? laterHeld, kept, settled: (restated || restatedByEdit) && !kept },
         );
         if (kept) keptInvoiceId ??= owedInvoiceId;
       };
@@ -607,14 +608,16 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       const recreated = lineIdentity === "recreated";
       billedLines = rebuilds ? await asIfBilled(tx, i.order.id, held) : undefined;
       const list = recreated ? writtenOrder(named, held, i.user?.role) : undefined;
-      const placed = rebuilds
-        ? await heldCountsAfter(tx, i.order.id, held, {
-            asked: billedLines,
-            recreated: list,
-            joined: i.mergesCart ? [] : undefined,
-          })
-        : undefined;
-      heldCounts = placed?.held;
+      const placed =
+        rebuilds || shouldSkipInPlaceResync(held)
+          ? await heldCountsAfter(tx, i.order.id, held, {
+              asked: billedLines ?? (await asIfBilled(tx, i.order.id, held)),
+              recreated: list,
+              joined: i.mergesCart ? [] : undefined,
+            })
+          : undefined;
+      heldCounts = rebuilds ? placed?.held : undefined;
+      laterHeld = rebuilds ? undefined : placed?.held;
       recreatedCounts = recreated ? placed?.billed : undefined;
       if (i.sale || i.correction) saleBefore = await saleRowsByProduct(tx, i.order.id); // before the settle, under the Order lock
       if (i.sale && !i.sale.mirror) await stampAddedCharges(tx, i.order.id, held);

@@ -415,8 +415,8 @@ const isMoneyRefusal = (e: unknown): boolean => {
 
 /**
  * W-2846: holding a short line's count never turns a save away and never takes a bill below 0. Where money, a credit
- * memo or a discount on the invoice stands above the held total but not above the order's own counts, the edit is saved,
- * the invoices stay as they are and the save says so. What the order's own counts don't cover either goes as before.
+ * memo or a discount on the invoice stands above the held total, the edit is saved, the invoices stay as they are and the
+ * save says so. What the first look, on the order's own counts, refuses is refused as before.
  */
 async function judgeOrKeepInvoices(
   deps: Parameters<typeof assertEditCannotOverpay>[0],
@@ -442,12 +442,7 @@ async function judgeOrKeepInvoices(
     if (!isMoneyRefusal(e)) throw e;
     refused = true;
   });
-  const belowZero = asked.some((p) => p.projectedTotal < 0);
-  if (
-    refused ||
-    (belowZero &&
-      (await projectRebuild(deps, tx, orderId, unheld)).every((p) => p.projectedTotal >= 0))
-  ) {
+  if (refused || asked.some((p) => p.projectedTotal < 0)) {
     edit.excessToCredit?.pending.splice(0); // nothing is restated, so no money moves
     await edit.keepInvoices(tx, asked);
   }
