@@ -29,7 +29,7 @@
 - `apps/web/components/CreditLimitGuardDialog.tsx`: `CreditLimitGuardDialog({…})`, `useCreditLimitGuard(customerId?)`
 - `apps/web/components/CreditRefusalRecordPayment.tsx`: `CreditRefusalRecordPayment({…})`
 - `apps/web/components/CustomerAccountStrip.tsx`: `ACCOUNT_STRIP_FAILED_COPY`, `CustomerAccountStrip({…})`
-- `apps/web/components/CustomerRecordPaymentModal.tsx`: `interface CustomerRecordPaymentModalProps`, `CustomerRecordPaymentModal({…})`
+- `apps/web/components/CustomerRecordPaymentModal.tsx`: `interface CustomerRecordPaymentModalProps`, `interface PaymentStart`, `CustomerRecordPaymentModal({…})`
 - `apps/web/components/DateRangePicker.tsx`: `interface DateRangeValue`, `interface DateRangePickerProps`, `DateRangePicker({…})`
 - `apps/web/components/DocumentLetterhead.tsx`: `DocumentLetterhead({…})`
 - `apps/web/components/DraftDock.tsx`: `DraftDock()`
