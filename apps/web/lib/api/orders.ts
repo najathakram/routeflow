@@ -59,8 +59,10 @@ export interface Order {
   invoiceOutOfStep?: InvoiceOutOfStep | null;
   /** W-1763: present on an edit response that restated a sent or paid invoice (the customer holds the earlier one). */
   invoicesRestated?: InvoiceRestated[] | null;
-  /** W-2783: present on a save with "Update from order" that left another invoice of the sale as it was. */
+  /** W-2783: present on a save with "Update from order" that left another invoice of the sale as it was, or moved a draft. */
   invoicesLeftAsIs?: InvoiceLeftAsIs[] | null;
+  /** W-2783: present on such a save when the order's total is not the one the sheet showed. */
+  orderTotalChangedTo?: number | null;
   /** SA-1141 R7: the document's discount tax base, derived by the API; absent = LEGACY. */
   discountTaxBase?: DiscountTaxBaseValue;
   /** Row 372: the latest edit revision (GET /orders/:id); the edit save sends it back as `expectedRevisionNumber`. */

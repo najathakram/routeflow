@@ -125,8 +125,8 @@ export async function restateSiblings(
             lineItems.find((l) => l.id === id),
           )
         ) {
-          // without its own keys: a row whose levy changes (the customer is exempt now) is created again
-          const { id: _id, invoiceId: _of, ...row } = storedRows.find((r) => r.id === it.id);
+          // with its id: a row whose levy changes (the customer is exempt now) stays the same row
+          const { invoiceId: _of, ...row } = storedRows.find((r) => r.id === it.id);
           const [qty, unitPrice, subtotal, categoryTaxAmount] = [
             num(row.qty),
             num(row.unitPrice),

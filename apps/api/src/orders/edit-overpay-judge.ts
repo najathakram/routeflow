@@ -305,7 +305,7 @@ export async function judgeEditTail(
   if (!dry) {
     await judgeTail(deps, tx, orderId, rest);
     if (done.blocked) throw notAllowed(done.blocked);
-    edit.markRestated?.(done.siblings ?? undefined, done.changed); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
+    edit.markRestated?.(done.siblings ?? undefined, done.changed, done.orderTotalChangedTo); // the invoice was restated in this tx (restatedInTx): no post-commit resync or price follow
     return true;
   }
   // Amendment 4: the full path, then always roll back; the 200 body names the code a real save would get.
@@ -429,7 +429,11 @@ export type EditTailInput = {
   /** B1659 C1b: the builder for the combined write, the refusal plan and the dry run. */
   invoiceUpdate?: EditInvoiceUpdate;
   /** B1659 C1b: set once the invoice was restated in this tx, so the post-commit resync and price follow are skipped. */
-  markRestated?: (siblings?: RestatedSiblings, changed?: InvoiceLeftAsIs[]) => void;
+  markRestated?: (
+    siblings?: RestatedSiblings,
+    changed?: InvoiceLeftAsIs[],
+    orderTotalChangedTo?: number,
+  ) => void;
   judged?: OverpayJudgeScope["judged"]; // W-2783
   leftBehind?: boolean; // W-2783: an invoice of the sale stays as it is, and the save's answer names it
   /** B1593 (R4): an invoice-led sale correction (PATCH /invoices/:id), restated in this tx delivered or not. */

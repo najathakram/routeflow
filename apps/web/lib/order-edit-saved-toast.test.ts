@@ -207,6 +207,28 @@ describe("orderEditSavedToast (W-1763 restated invoices)", () => {
     });
   });
 
+  it("W-2783: an order total other than the sheet showed is said, alone and beside the invoices", () => {
+    const orderTotalChangedTo = 210;
+    expect(orderEditSavedToast("Order updated", { orderTotalChangedTo }, { push })).toEqual({
+      title: "Saved. The order total changed.",
+      description: "The order total is now $210.00.",
+      variant: "warning",
+      duration: 15000,
+    });
+    const invoicesLeftAsIs = [
+      { invoiceId: "inv-1", invoiceNumber: "INV-1", total: 110, changed: true as const },
+    ];
+    const named = { orderTotalChangedTo, invoicesLeftAsIs };
+    expect(orderEditSavedToast("Order updated", named, { push })).toMatchObject({
+      title: "Saved. The invoice total changed.",
+      description: "INV-1 is now at $110.00. The order total is now $210.00.",
+    });
+    const restated = { orderTotalChangedTo, invoicesRestated: [one] };
+    expect(orderEditSavedToast("Order updated", restated, { push }).description).toContain(
+      "The order total is now $210.00.",
+    );
+  });
+
   it("an empty or null list is today's success toast", () => {
     for (const invoicesRestated of [[], null]) {
       expect(orderEditSavedToast("Order updated", { invoicesRestated }, { push })).toEqual({

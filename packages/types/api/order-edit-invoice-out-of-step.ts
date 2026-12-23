@@ -37,7 +37,7 @@ export interface InvoiceLeftAsIs {
   invoiceId: string;
   invoiceNumber: string;
   total: number;
-  /** The sheet's own draft instead: saved at this total, not the one the sheet showed. */
+  /** A draft at a new total instead: another one of the sale, or the sheet's own when the sheet showed another total. */
   changed?: true;
 }
 
@@ -66,6 +66,8 @@ export interface OrderEditInvoiceOutOfStep {
   invoiceOutOfStep?: InvoiceOutOfStep | null;
   /** W-1763: present (non-empty) only when the edit changed the total of an issued invoice, or moved its money (W-2591). */
   invoicesRestated?: InvoiceRestated[] | null;
-  /** W-2783: present (non-empty) only when "Update from order" left another invoice of the sale as it was. */
+  /** W-2783: present (non-empty) only when "Update from order" left another invoice of the sale as it was, or moved a draft. */
   invoicesLeftAsIs?: InvoiceLeftAsIs[] | null;
+  /** W-2783: the order's total after "Update from order", present only when the sheet showed another one. */
+  orderTotalChangedTo?: number | null;
 }

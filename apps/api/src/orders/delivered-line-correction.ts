@@ -165,8 +165,12 @@ export interface DeliveredLineEdit {
     sale: boolean;
     invoiceLed: boolean;
     /** `siblings` (W-2783): the sale's other invoices, as "Update from order" left them; undefined when it has none.
-     *  `changed`: its draft, when saved at another total than the sheet showed. */
-    markRestated: (siblings?: RestatedSiblings, changed?: InvoiceLeftAsIs[]) => void;
+     *  `changed`: its draft, when saved at another total than the sheet showed; `orderTotalChangedTo`: the order's. */
+    markRestated: (
+      siblings?: RestatedSiblings,
+      changed?: InvoiceLeftAsIs[],
+      orderTotalChangedTo?: number,
+    ) => void;
     markFullyBilled: () => void;
     /** `handled` (W-2783): invoices "Update from order" brought in line itself, emptied ones (0.00) too. */
     checkParts: (tx: any, handled?: ReadonlySet<string>) => Promise<void>;
@@ -202,6 +206,7 @@ export interface DeliveredLineEdit {
     skipInvoiceSync: boolean;
     fullyBilledBefore: boolean;
     leftAsIs?: InvoiceLeftAsIs[];
+    orderTotalChangedTo?: number;
   };
   /** SA-1544 (as): the edit tx options, `EDIT_TX_BUDGET_MS` by lock class. */
   txOptions(): { timeout: number };
@@ -307,6 +312,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
   let partsBefore: PartLines | null = null; // W-2646: read under the Order lock, before the line writes
   let siblings: RestatedSiblings | undefined; // W-2783: set when "Update from order" took care of the sale's other invoices
   let changedDraft: InvoiceLeftAsIs[] = [];
+  let orderTotalChangedTo: number | undefined;
   let restatedByEdit = false; // B1659 C1b: the combined write restated the DRAFT in the edit tx (set by the judge, per attempt)
   let fullyBilledBefore = false; // W-2667: set by the judge, per attempt
   let saleBefore: Map<string, number> | undefined; // IF-1S PR 3: the sale's SALE rows before this attempt's settle
@@ -355,14 +361,20 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
       fullyBilledBefore,
       leftAsIs: [
         ...(siblings?.others ?? [])
-          .filter((o) => o.staysAsIs)
+          // one that stays, or a draft that moved: `restatedRows` names a moved one that had gone out
+          .filter(
+            (o) =>
+              o.staysAsIs || siblings!.rows.some((r) => r.id === o.invoiceId && !r.restatedFrom),
+          )
           .map((o) => ({
             invoiceId: o.invoiceId,
             invoiceNumber: o.invoiceNumber,
             total: o.newTotal,
+            ...(o.staysAsIs ? {} : { changed: true as const }),
           })),
         ...changedDraft,
       ],
+      orderTotalChangedTo,
     }),
     txOptions: () => ({
       timeout: inLockClass ? EDIT_TX_BUDGET_MS.correction : EDIT_TX_BUDGET_MS.other,
@@ -570,6 +582,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
     judgeFlags: (held, status, carrier) => {
       siblings = undefined;
       changedDraft = [];
+      orderTotalChangedTo = undefined;
       restatedByEdit = false; // one answer per attempt: judged before restateInvoices, which resets `restated`
       excess = newExcessMoves(i.user ?? {});
       fullyBilledBefore = false;
@@ -581,10 +594,11 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         // order door's edit; W-2672: not a saved draft's, which nothing else projects (money received must still count)
         sale: !!i.sale && (!i.sale.mirror || status === "DRAFT"),
         invoiceLed: ledOn, // W-2635: the invoice is the sale, so this edit restates it whatever the credit check planned
-        markRestated: (others, changed = []) => {
+        markRestated: (others, changed = [], orderTotal) => {
           restatedByEdit = true; // B1659 C1b: the post-commit tail neither resyncs nor follows prices
           siblings = others;
           changedDraft = changed;
+          orderTotalChangedTo = orderTotal;
         },
         markFullyBilled: () => {
           fullyBilledBefore = true;

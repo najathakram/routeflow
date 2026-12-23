@@ -21,6 +21,8 @@ import { displayLineDescription, LINE_NAME_PRODUCT_SELECT } from "./invoice-line
  *
  * Matched on `orderItemId` (the stable identity of an order-derived line). A line the rebuild writes with a
  * nested object (a composition line's `components`) is never kept: it is re-created as before.
+ * W-2783: a line that names its stored row (`id`: "Update from order" writes an untouched line back) IS that row, whatever
+ * changed on it: what hangs on the row (a mixed pack's contents, a memo's or return's line) stays, the ledger books the difference.
  */
 export function splitKeptItems(
   existing: Array<Record<string, any>>,
@@ -36,8 +38,9 @@ export function splitKeptItems(
   const updates: Array<{ id: string; data: Record<string, any> }> = [];
   const create: Array<Record<string, any>> = [];
   for (const data of itemsData) {
-    const match =
-      data.orderItemId && !hasNested(data)
+    const match = data.id
+      ? existing.find((e) => e.id === data.id)
+      : data.orderItemId && !hasNested(data)
         ? existing.find(
             (e) =>
               !used.has(e.id) && e.orderItemId === data.orderItemId && sameLedgerShape(e, data),

@@ -483,6 +483,7 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
         (r: any): any => ({
           code: "saved",
           message: null,
+          ...(r?.orderTotalChangedTo != null ? { order: r.orderTotalChangedTo } : {}),
           ...(r?.invoicesLeftAsIs
             ? {
                 left: r.invoicesLeftAsIs.map((l: any) => [
@@ -792,6 +793,36 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
       const before = await state(s);
       expect((await open.save()).code).toBe(API_ERROR_CODES.ORDER_REVISION_STALE);
       expect(await state(s)).toEqual(before);
+    }, 120_000);
+
+    it("another draft gets a 10.00 discount while the sheet is open: saved with it, both new totals named", async () => {
+      const two = () => split({}, { status: "DRAFT" }, { items: [{ line: B, qty: 10 }] });
+      const discount = async (s: Sale) => {
+        await raw.invoice.update({
+          where: { id: s.invoices[0].id },
+          data: { discount: 10, total: 90 },
+        });
+        await raw.order.update({ where: { id: s.order.id }, data: { total: 190 } });
+      };
+      const s = await two();
+      const open = await sheet(s, 1, [priceOf(s, A, 12)], {});
+      expect(shown(s, open.p)).toMatchObject({ order: 220, others: [[0, true, 100, 120]] });
+      await discount(s);
+      expect(await open.save()).toEqual({
+        code: "saved",
+        message: null,
+        order: 210,
+        left: [[s.invoices[0].invoiceNumber, 110, "changed"]],
+      });
+      expect(await totals(s)).toMatchObject({ invoices: [110, 100], order: 210 });
+
+      // only the sheet's own invoice edited: the other one isn't written, the order total still differs
+      const t = await two();
+      const again = await sheet(t, 1, [priceOf(t, B, 12)], use(t, B));
+      expect(shown(t, again.p)).toMatchObject({ order: 220, others: undefined });
+      await discount(t);
+      expect(await again.save()).toEqual({ code: "saved", message: null, order: 210 });
+      expect(await totals(t)).toMatchObject({ invoices: [90, 120], order: 210 });
     }, 120_000);
 
     describe("a line on both invoices, 6 sent and 4 on the draft", () => {
@@ -1328,6 +1359,55 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
         },
         120_000,
       );
+
+      it("A is a mixed pack billed in two rows, one of them credited: the rows stay, contents and memo with them", async () => {
+        const s = await levied(
+          {
+            items: [
+              { line: A, qty: 4, price: 9 },
+              { line: A, qty: 6, price: 8 },
+              { line: C, qty: 10 },
+            ],
+            memo: { amount: 5, qty: 1, line: A },
+          },
+          { lines: [10, 12, 10] }, // B part billed: a line in two rows is only edited then
+        );
+        const ofA = async () =>
+          (
+            await raw.invoiceItem.findMany({
+              where: { invoiceId: s.invoices[0].id, orderItemId: s.lines[A].id },
+              include: { components: true },
+              orderBy: { position: "asc" },
+            })
+          ).map((i) => [
+            i.id,
+            i.components.length,
+            Number(i.subtotal),
+            Number(i.categoryTaxAmount),
+          ]);
+        const [four, six] = await ofA();
+        const inside = [s.lines[B], s.lines[C]].map((l, position) => ({
+          tenantId,
+          invoiceItemId: four[0] as string,
+          componentProductId: l.productId,
+          qty: 2,
+          name: "Acme mix",
+          position,
+        }));
+        await raw.invoiceItemComponent.createMany({ data: inside });
+        await exempt();
+        const r = await both(s, [priceOf(s, C, 14)], keep(s, B));
+        expect(r.answer).toBe("saved");
+        expect(r.now.invoices[0]).toBe(224); // 36 + 48 + 140, no tax
+        expect(await ofA()).toEqual([
+          [four[0], 2, 36, 0],
+          [six[0], 0, 48, 0],
+        ]);
+        const [memo] = await raw.creditNoteItem.findMany({
+          where: { creditNote: { invoiceId: s.invoices[0].id } },
+        });
+        expect([four[0], six[0]]).toContain(memo.invoiceItemId);
+      }, 120_000);
 
       it("only the fee typed, 5.00 to 2.00: the fee and the total move, every row as it was", async () => {
         const s = await levied({ shippingFee: 5 }, { shippingFee: 5 });

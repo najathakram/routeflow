@@ -17,6 +17,7 @@ export interface InvoiceSyncResult {
   /** W-1763: issued invoices this edit restated (the total changed or its money moved); set only when non-empty. */
   invoicesRestated?: InvoiceRestated[];
   invoicesLeftAsIs?: InvoiceLeftAsIs[]; // W-2783; set only when non-empty
+  orderTotalChangedTo?: number; // W-2783; set only when the sheet showed another order total
 }
 
 /**
@@ -74,7 +75,8 @@ export async function syncInvoicesAfterEdit(
     skipInPlaceResync: boolean;
     restatedInTx?: boolean;
     restatedRows?: any[]; // W-1763: the in-tx restatement's rebuilt rows
-    leftAsIs?: InvoiceLeftAsIs[]; // W-2783: what "Update from order" left as it was
+    leftAsIs?: InvoiceLeftAsIs[]; // W-2783: what "Update from order" left as it was, and each draft it moved
+    orderTotalChangedTo?: number;
     /** W-2172: a stamped-line answer moves no money: no resync, no price follow. */
     skipInvoiceSync?: boolean;
     /** W-2667: not delivered, and the held lines read as not partly billed (the edit judge says so). */
@@ -131,6 +133,9 @@ export async function syncInvoicesAfterEdit(
     ...(invoiceOutOfStep ? { invoiceOutOfStep } : {}),
     ...(invoicesRestated.length > 0 ? { invoicesRestated } : {}),
     ...(routing.leftAsIs?.length ? { invoicesLeftAsIs: routing.leftAsIs } : {}),
+    ...(routing.orderTotalChangedTo === undefined
+      ? {}
+      : { orderTotalChangedTo: routing.orderTotalChangedTo }),
   };
 }
 
@@ -170,8 +175,15 @@ async function reportStale(
 /** The edit response: the order, plus what its invoices did not follow (SA-760 Q-760-1 partials, B1659 marker). */
 export function withEditNotices<T>(edited: T, synced: InvoiceSyncResult) {
   const { issuedPartialsUnchanged, invoiceOutOfStep, invoicesRestated, invoicesLeftAsIs } = synced;
+  const { orderTotalChangedTo } = synced;
   const restated = invoicesRestated && invoicesRestated.length > 0 ? invoicesRestated : undefined;
-  if (issuedPartialsUnchanged.length === 0 && !invoiceOutOfStep && !restated && !invoicesLeftAsIs)
+  if (
+    issuedPartialsUnchanged.length === 0 &&
+    !invoiceOutOfStep &&
+    !restated &&
+    !invoicesLeftAsIs &&
+    orderTotalChangedTo === undefined
+  )
     return edited; // as master: the order alone
   return {
     ...(edited as object),
@@ -179,5 +191,6 @@ export function withEditNotices<T>(edited: T, synced: InvoiceSyncResult) {
     ...(invoiceOutOfStep ? { invoiceOutOfStep } : {}),
     ...(restated ? { invoicesRestated: restated } : {}),
     ...(invoicesLeftAsIs ? { invoicesLeftAsIs } : {}),
+    ...(orderTotalChangedTo === undefined ? {} : { orderTotalChangedTo }),
   };
 }
