@@ -139,6 +139,21 @@ describe("draftInvoiceFirstSale", () => {
     );
   });
 
+  it.each([
+    ["typed", "Leave at the back door", {}, "Leave at the back door"],
+    ["cleared", "", {}, ""],
+    [
+      "typed, with a repeating run's own",
+      "x",
+      { invoiceNotes: "From the template" },
+      "From the template",
+    ],
+  ])("W-2627: a %s customer note reaches the draft", async (_case, notes, internal, stored) => {
+    const o = fake();
+    await draftInvoiceFirstSale(o as never, dto({ asDraft: true, notes }), user, internal);
+    expect(o.createSale.mock.calls[0][2]).toMatchObject({ invoiceNotes: stored });
+  });
+
   it("W-2627: asDraft without an Idempotency-Key is 400 and nothing is created (it could never be issued)", async () => {
     const o = fake();
     await expect(
@@ -195,7 +210,32 @@ describe("finalizeInvoiceFirstSale", () => {
       "o1",
       expect.any(Date),
       "PENDING",
+      undefined, // no page showed a revision
     );
+  });
+
+  it.each(["DRAFT", "PENDING", "DELIVERED"])(
+    "W-2706: a %s order hands the revision the page showed to the send",
+    async (status) => {
+      const o = fake({ status });
+      await finalizeInvoiceFirstSale(o as never, user, "k1", {}, { expectedRevision: 3 });
+      expect((o.invoicesService.send as jest.Mock).mock.calls[0][1]).toEqual({
+        expectedRevision: 3,
+      });
+    },
+  );
+
+  it("W-2706: a PENDING sale is delivered only at the order revision the page showed", async () => {
+    await finalizeInvoiceFirstSale(
+      fake({ status: "PENDING" }) as never,
+      user,
+      "k1",
+      {},
+      {
+        expectedRevision: 3,
+      },
+    );
+    expect((markSaleDelivered as jest.Mock).mock.calls[0].slice(3)).toEqual(["PENDING", 3]);
   });
 
   it("resumes: a PENDING order is not promoted again; a DELIVERED one is not delivered again; a sent invoice is not re-sent", async () => {

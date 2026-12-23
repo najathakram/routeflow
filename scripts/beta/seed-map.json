@@ -4,6 +4,17 @@
     "search": "E2E-FIX-INV-001",
     "field": "invoiceNumber"
   },
+  "invoice.flavors": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-FLAVORS",
+    "field": "invoiceNumber"
+  },
+  "invoice.led": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-LED",
+    "field": "invoiceNumber",
+    "tenant": "e2e-invoiceled"
+  },
   "invoice.grouped": {
     "path": "/invoices",
     "search": "E2E-FIX-INV-GROUPED",
@@ -70,6 +81,11 @@
   "order.overdue": {
     "path": "/orders",
     "search": "E2E-FIX-ORD-OVERDUE",
+    "field": "orderNumber"
+  },
+  "order.pending": {
+    "path": "/orders",
+    "search": "E2E-FIX-ORD-PENDINV",
     "field": "orderNumber"
   },
   "invoice.pendingOrder": {

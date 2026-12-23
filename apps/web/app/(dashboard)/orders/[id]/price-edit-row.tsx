@@ -6,6 +6,7 @@ import { cn } from "@routeflow/ui/web";
 import { MarginHint } from "@/components/MarginHint";
 import { MoneyInput } from "@/components/MoneyInput";
 import { PriceHistoryButton } from "@/components/PriceHistory";
+import { PriceReason } from "@/components/PriceReason";
 import { farFromListText } from "@/lib/far-from-list";
 import { priceFieldLabel } from "@/lib/product-unit-label";
 import { EDIT_CONTROL_H } from "./edit-line-controls";
@@ -18,8 +19,8 @@ export function PriceEditRow({
   basePrice,
   listReference,
   unitPrice,
-  originalUnitPrice,
   overrideReason,
+  showReason,
   onPriceChange,
   onAmountOffRefused,
   refusedOff,
@@ -27,7 +28,6 @@ export function PriceEditRow({
   unitCost,
   unitsPerBox,
   floor,
-  isSpecial,
   history,
   unitWord,
 }: {
@@ -36,13 +36,9 @@ export function PriceEditRow({
    *  NOT that (it is the customer's tier price on a line added here). Null or absent: no note. */
   listReference?: number | null;
   unitPrice: number;
-  /** B465 fix round 3: this line's OWN price when the edit session started —
-   *  the reason-required check keys on THIS diverging from `unitPrice`, never
-   *  on `overridden` (unitPrice vs `basePrice`, the tier/list reference) — a
-   *  SPECIAL line's stored price is already below/above basePrice by design,
-   *  so that comparison flagged every untouched SPECIAL line. */
-  originalUnitPrice?: number;
   overrideReason?: string;
+  /** W-2854: this line carries a staff price or a stored reason, so it offers one. */
+  showReason?: boolean;
   /** SA-1069 U-2, REQUIRED so the compiler finds every site: the word this price is quoted per ("Case"). */
   unitWord: string;
   onPriceChange: (netPrice: number) => void;
@@ -55,9 +51,6 @@ export function PriceEditRow({
   unitCost?: number | null;
   unitsPerBox?: number | null;
   floor?: number;
-  /** B465: this customer's documented contract price for the product — a
-   *  reason is REQUIRED to override it, never optional like a plain line. */
-  isSpecial?: boolean;
   /** Customer price-history popover for this line (omitted when there is no customer/product). */
   history?: {
     customerId?: string | null;
@@ -108,24 +101,6 @@ export function PriceEditRow({
 
   const overridden = Math.abs(unitPrice - basePrice) > 0.0001;
   const isUpsell = unitPrice > basePrice + 0.0001;
-  // B465 fix round 3: the reason-REQUIRED state is scoped to a price this
-  // session actually changed — never to `overridden` alone, which a SPECIAL
-  // line trips just by being priced at its (correct, untouched) tier rate.
-  const priceChangedThisSession =
-    originalUnitPrice != null && Math.abs(unitPrice - originalUnitPrice) > 0.0001;
-  const reasonRequired = !!isSpecial && priceChangedThisSession;
-  // Row 329b: the box turns red only with words. The server refuses the save without a non-blank reason (no minimum length).
-  const reasonMissing = reasonRequired && !overrideReason?.trim();
-  const reasonMessageId = React.useId();
-  // #815 proof-run finding: the block below (was-$X/upsell badge + reason input) used
-  // to render ONLY on `overridden` (vs basePrice) — so repricing a SPECIAL line to
-  // EXACTLY the list price made `overridden` false and hid the reason field entirely,
-  // even though `reasonRequired` (vs originalUnitPrice, a DIFFERENT baseline) was still
-  // true and the server still 400s without one. The render gate below is
-  // `overridden || reasonRequired`; the was-$X/upsell badge itself stays scoped to
-  // `overridden` alone (showing "was $10.00" when the price literally is $10.00 would
-  // be nonsensical).
-
   // F14: under half or over twice the list price is far more often a slip (3.00 typed into a $6.99 line) than a deal.
   // Display only - nothing blocks.
   const farFromList = farFromListText(unitPrice, listReference ?? 0);
@@ -148,8 +123,8 @@ export function PriceEditRow({
             className="h-full w-16 rounded-none border-0 bg-transparent px-0 py-0 text-right text-sm focus:ring-0"
           />
         </span>
-        {/* "Use this price" is the SAME path as typing: commitPrice -> onPriceChange (the special-price
-            reason and margin-floor rules key off the price that results). */}
+        {/* "Use this price" is the SAME path as typing: commitPrice -> onPriceChange (the reason
+            and margin-floor rules key off the price that results). */}
         {history && <PriceHistoryButton {...history} onUsePrice={commitPrice} />}
       </label>
       {farFromList && (
@@ -181,48 +156,24 @@ export function PriceEditRow({
           {refusalText}
         </span>
       ) : null}
-      {(overridden || reasonRequired) && (
-        <>
-          {overridden &&
-            (isUpsell ? (
-              // Upsell: green "+$X" instead of a struck-through "was" (which would
-              // read as a discount). The base is hidden from the customer server-side.
-              <span className="font-medium text-emerald-700">
-                Upsell +${(unitPrice - basePrice).toFixed(2)}
-              </span>
-            ) : (
-              <span className="text-ink-500">
-                was <span className="strike">${basePrice.toFixed(2)}</span>
-              </span>
-            ))}
-          <input
-            type="text"
-            value={overrideReason ?? ""}
-            onChange={(e) => onReasonChange(e.target.value)}
-            // B465: a SPECIAL-tier line's contract price can only be CHANGED
-            // with a documented reason — the server refuses the save
-            // otherwise (400), so this reads as required, never optional,
-            // but ONLY while this session is actually changing the price
-            // (reasonRequired) — an untouched SPECIAL line, or one whose
-            // price reverted back to its original value, is not a repricing
-            // attempt and keeps the reason optional like any other line.
-            placeholder={reasonRequired ? "reason (required)" : "reason (optional)"}
-            required={reasonRequired}
-            aria-required={reasonRequired}
-            aria-invalid={reasonRequired && !overrideReason?.trim() ? true : undefined}
-            aria-describedby={reasonMissing ? reasonMessageId : undefined}
-            className={
-              reasonRequired && !overrideReason?.trim()
-                ? "min-w-40 flex-1 rounded border border-danger bg-danger-bg/30 px-2 py-1 max-lg:h-11 text-navy outline-none ring-1 ring-danger placeholder:text-danger/70"
-                : "min-w-40 flex-1 rounded border border-surface-border bg-white px-2 py-1 max-lg:h-11 text-navy outline-none placeholder:text-navy/40"
-            }
-          />
-          {reasonMissing ? (
-            <span id={reasonMessageId} className="basis-full text-danger">
-              Add a reason to change this customer&apos;s special price.
-            </span>
-          ) : null}
-        </>
+      {overridden &&
+        (isUpsell ? (
+          // Upsell: green "+$X" instead of a struck-through "was" (which would
+          // read as a discount). The base is hidden from the customer server-side.
+          <span className="font-medium text-emerald-700">
+            Upsell +${(unitPrice - basePrice).toFixed(2)}
+          </span>
+        ) : (
+          <span className="text-ink-500">
+            was <span className="strike">${basePrice.toFixed(2)}</span>
+          </span>
+        ))}
+      {showReason && (
+        <PriceReason
+          value={overrideReason}
+          onChange={onReasonChange}
+          productName={history?.productName}
+        />
       )}
       {/* Live cost & margin — the negotiation floor (pos-cost-roles-spec §1) */}
       {floor != null && (

@@ -11,7 +11,9 @@ import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { FeatureConfigService } from "../../billing/feature-config.service";
 import { mayEditIssuedInvoice } from "../issued-edit-permission";
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
+import { heldWithCounts } from "../../orders/old-delivered-count";
 import { requestsUnit } from "../../orders/unit-line-build";
+import { assertSaleDraftNotRegulated } from "../../orders/invoice-draft-regulated";
 import { OrdersService } from "../../orders/orders.service";
 import { PrismaService } from "../../prisma/prisma.service";
 import type { ShippedLineAnswer, UpdateInvoiceDto } from "../dto/update-invoice.dto";
@@ -26,8 +28,13 @@ import {
 } from "../locked-invoice-edit";
 import { headerOnlyPart } from "../invoice-send-state";
 import { sentPieces, uncarriedFigures } from "../order-carriable";
+import { groupOrderLinesForInvoicing } from "../invoice-line-groups";
+import { stripHtml } from "../../common/transforms/strip-html.transform";
+import { assertSaleLinesNotReturnedCheck } from "../nsf-line-tax-guard";
+import { loadResyncInputs, planResyncPairs } from "../resync-plan";
 import { assertMirrorTokens, billsWholeOrder, mirrorDoorOpen } from "./mirror-door";
 import { liveInvoicesOfSale, saleHasSiblings } from "./sale-invoice-links";
+import { underSaleLock } from "./saved-draft-lock";
 import { isEditableSaleGroup, siblingTokens } from "./sibling-group";
 import {
   SaleEditDryRun,
@@ -45,6 +52,7 @@ import {
 } from "./sale-header-edit";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { assertSalesNotLockedForEdit } from "../../regulated/filing-lock";
+import { takesReason } from "../../orders/staff-override";
 
 /**
  * IF-1S PR 3 (decision 2026-12-01, "PR 3 — translator"): an admin's line edit of an invoice-led sale's one live invoice,
@@ -78,12 +86,16 @@ type StoredRow = {
   description?: string | null;
   notes?: string | null;
   systemKind?: InvoiceItemSystemKind | null;
+  overrideReason?: string | null;
+  priceType?: string | null;
 };
 type SaleLine = {
   id: string;
   productId?: string | null;
   qty?: unknown;
   deliveredQty?: unknown;
+  /** W-2598: no count on record, so `deliveredQty` is the billed quantity (`withDeliveredCounts`). */
+  countFromInvoice?: true;
   unitLabel?: string | null;
   notes?: string | null;
 };
@@ -116,10 +128,18 @@ function assertCarriable(it: EditItem, row: StoredRow | null): void {
  * A line sent by its unit name goes to the order engine the same way: the name and the count, never a split. W-2581: the
  * typed reason goes with a new price only (beside an unchanged one the stored reason and its author stay).
  */
+/** W-2854: a reason that differs from the stored one, on a row that may carry one. */
+const reasonChanged = (it: EditItem, row: StoredRow) =>
+  it.overrideReason !== undefined &&
+  takesReason(row) &&
+  text(it.overrideReason) !== text(row.overrideReason);
+
 const figures = (it: EditItem, row?: StoredRow): Entry => ({
   qty: num(it.qty),
   unitPrice: money(it.unitPrice),
-  ...(text(it.overrideReason) && money(it.unitPrice) !== money(row?.unitPrice)
+  // a reason travels with a new price; on a held price it travels only when it changed (W-2854)
+  ...((text(it.overrideReason) && money(it.unitPrice) !== money(row?.unitPrice)) ||
+  (row && reasonChanged(it, row))
     ? { overrideReason: text(it.overrideReason) }
     : {}),
   ...(requestsUnit(it)
@@ -130,10 +150,56 @@ const figures = (it: EditItem, row?: StoredRow): Entry => ({
       }),
 });
 
+/** W-2653: an added line with no product is a charge: the order's own unlisted line, by New invoice's rule. */
 function added(it: EditItem): Entry {
-  if (!it.productId) throw lineRefused("A line added to a sale needs a product.");
   assertCarriable(it, null);
-  return { productId: it.productId, ...figures(it), notes: text(it.notes) || undefined };
+  const notes = text(it.notes) || undefined;
+  if (it.productId) return { productId: it.productId, ...figures(it), notes };
+  // cleaned and limited as New invoice's line name is (`OrderItemDto.name`)
+  const name = stripHtml(text(it.description)).trim();
+  const qty = num(it.qty);
+  const unitPrice = money(it.unitPrice);
+  // the order engine would drop a nameless or empty entry without a word
+  if (!name || !(unitPrice > 0))
+    throw lineRefused("Enter a name and a price for this charge, or remove it.");
+  if (!Number.isInteger(qty) || qty < 1)
+    throw lineRefused("The quantity of a charge must be a whole number, 1 or more.");
+  if (name.length > 256) throw lineRefused("A charge name can be 256 characters at most.");
+  assertSaleLinesNotReturnedCheck([{ name }]);
+  return { name, qty, unitPrice, notes };
+}
+
+/**
+ * W-2653: on a split sale a charge goes where the resync puts a new line with no category, and only the invoice that is
+ * open may take it. A draft is rebuilt by category, so a charge needs a draft that bills uncategorised lines.
+ */
+async function assertChargeLandsHere(
+  db: any,
+  orderId: string,
+  invoiceId: string,
+  mirror: boolean,
+  /** Order lines this same save takes off: the charge is placed among the lines that stay. */
+  removed: ReadonlySet<string>,
+): Promise<void> {
+  const plan = await loadResyncInputs(db, orderId);
+  if (!plan) return; // the engine refuses an unclean sale itself
+  const kept = plan.order.lineItems.filter((li: any) => !removed.has(li.id));
+  if (mirror) {
+    const lines = kept.map((li: any) => ({ li, remainingQty: 1 }));
+    const groups = await groupOrderLinesForInvoicing(lines, db, () => undefined);
+    if (!groups.some((g) => g.trackedCategoryId === null))
+      throw lineRefused("A charge can't go on this draft. Add it after the goods are delivered.");
+  }
+  const billedBy = new Map<string, string>(
+    plan.pairs.flatMap((p) => p.lines.map((l) => [l.id, p.draft.id] as const)),
+  );
+  const charge = { id: "" };
+  const to = planResyncPairs(
+    plan.pairs.map((p) => p.draft),
+    [...kept, charge],
+    billedBy,
+  ).find((p) => p.lines.includes(charge))!.draft;
+  if (to.id !== invoiceId) throw lineRefused(`Add this charge on invoice ${to.invoiceNumber}.`);
 }
 
 /**
@@ -238,6 +304,7 @@ const sameLine = (it: EditItem, row: StoredRow) =>
     0 &&
   !isUnclearUnit(it) &&
   text(it.notes) === text(row.notes) &&
+  !reasonChanged(it, row) &&
   sameFigures(it, row);
 
 /**
@@ -277,7 +344,11 @@ export function toOrderEdit(
     }
     const note = noteEdit(it, row, line);
     if (!sameFigures(it, row)) entries.push({ ...changedLine(it, row, line, answers), ...note });
-    else if (note) entries.push({ id: line.id, ...note });
+    else if (note || reasonChanged(it, row)) {
+      // W-2854: a reason-only edit carries no figure, so the order engine writes the text and nothing else
+      const reason = reasonChanged(it, row) ? { overrideReason: text(it.overrideReason) } : {};
+      entries.push({ id: line.id, ...reason, ...note });
+    }
   }
   for (const row of stored) {
     const line = seen.has(row.id) ? undefined : lineOfRow(row);
@@ -376,6 +447,15 @@ async function readSaleEdit(
       orderNumber: inv.order?.orderNumber ?? null,
     });
 
+  const addsCharge = dto.items.some((it) => !it.id && !it.productId);
+  if (addsCharge && (mirror || live.length > 1)) {
+    const sentIds = new Set(dto.items.map((it) => it.id));
+    const removed = new Set(
+      stored.flatMap((r) => (r.orderItemId && !sentIds.has(r.id) ? [r.orderItemId] : [])),
+    );
+    await assertChargeLandsHere(db, orderId, inv.id, mirror, removed);
+  }
+
   // every product row of a mirror is linked (`billsWholeOrder`): a loose row is a fee, which only the invoice holds
   const sent = (r: StoredRow) => dto.items!.find((it) => it.id === r.id);
   const fee = stored.find((r) => !r.orderItemId && !(sent(r) && sameLine(sent(r)!, r)));
@@ -386,10 +466,29 @@ async function readSaleEdit(
     );
   }
 
-  const lines: SaleLine[] = await db.orderItem.findMany({
+  // The drafts' rebuild keeps a hand-added fee only while every unlisted line of the ORDER is billed, so a new charge
+  // would drop a fee on any draft of the sale, not just the one being edited.
+  const byHand =
+    mirror && addsCharge
+      ? (
+          await db.invoiceItem.findMany({
+            where: { invoiceId: { in: live.map((i) => i.id) }, orderItemId: null },
+          })
+        ).find((r: any) => !isNsfLine(r))
+      : undefined;
+  if (byHand) {
+    const other =
+      byHand.invoiceId !== inv.id && live.find((i) => i.id === byHand.invoiceId)?.invoiceNumber;
+    throw lineRefused(
+      `“${text(byHand.description)}”${other ? ` on invoice ${other}` : ""} was added by hand, so a charge can't be added to this draft. Bill the charge on a new invoice.`,
+    );
+  }
+
+  const rows = await db.orderItem.findMany({
     where: { orderId },
     select: {
       id: true,
+      status: true,
       productId: true,
       qty: true,
       deliveredQty: true,
@@ -397,6 +496,19 @@ async function readSaleEdit(
       notes: true,
     },
   });
+  const { status } = await db.order.findUniqueOrThrow({
+    where: { id: orderId }, // discount-source: exempt (status only)
+    select: { status: true },
+  });
+  const lines: SaleLine[] = await heldWithCounts(
+    db,
+    { id: orderId, status },
+    rows,
+    async () => true,
+  );
+  // W-2672: a saved draft never takes a regulated sale, sent or already on it (the ledger books on the day of a save).
+  if (mirror && status === "DRAFT")
+    await assertSaleDraftNotRegulated(deps.prisma, [...lines, ...dto.items]);
   return { header, lineEdit: { orderId, live, lines, stored }, mirror };
 }
 
@@ -488,6 +600,7 @@ export function shippedCutsOf(
       delivered,
       qtyBefore: num(row.qty),
       qtyAfter,
+      ...(line.countFromInvoice ? { countFromInvoice: true as const } : {}),
     });
   }
   return cuts;
@@ -501,7 +614,13 @@ export interface SaleAnswerRun {
   heldBy?: ExcessHold;
   reason?: string;
   /** W-2582: `ORDER_EDIT_BELOW_CREDIT`'s fields, for the screen's own words. */
-  floor?: { by?: string; productName?: string; creditNoteId?: string | null };
+  floor?: {
+    by?: string;
+    productName?: string;
+    creditNoteId?: string | null;
+    creditedTotal?: number;
+    uncited?: boolean;
+  };
   retryable: boolean;
 }
 export interface SalePreview {
@@ -531,14 +650,14 @@ async function dryRunOf(edit: () => Promise<unknown>): Promise<SaleAnswerRun> {
     if (!code) throw e;
     if (TRANSIENT_CODES.has(code) || (e as HttpException).getStatus() === 503)
       return { figures: null, wouldRefuse: null, retryable: true };
-    const { heldBy, reason, by, productName, creditNoteId } = body;
+    const { heldBy, reason, by, productName, creditNoteId, creditedTotal, uncited } = body;
     return {
       figures: null,
       wouldRefuse: code,
       ...(heldBy ? { heldBy } : {}),
       ...(reason ? { reason } : {}),
       ...(code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT
-        ? { floor: { by, productName, creditNoteId } }
+        ? { floor: { by, productName, creditNoteId, creditedTotal, uncited } }
         : {}),
       retryable: false,
     };
@@ -619,7 +738,9 @@ export class InvoiceSaleEditor implements OnModuleInit, SaleEditPort {
 
   edit(inv: Record<string, any>, dto: UpdateInvoiceDto, actor?: JwtPayload): Promise<unknown> {
     const { prisma, featureConfig, orders, invoices } = this;
-    return translateInvoiceEdit({ prisma, featureConfig, orders, invoices }, inv, dto, actor);
+    return underSaleLock(prisma, inv, dto, () =>
+      translateInvoiceEdit({ prisma, featureConfig, orders, invoices }, inv, dto, actor),
+    );
   }
 
   preview(inv: Record<string, any>, dto: UpdateInvoiceDto, actor?: JwtPayload) {

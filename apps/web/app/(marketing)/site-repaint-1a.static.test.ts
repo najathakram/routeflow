@@ -12,7 +12,7 @@ import { createHash } from "crypto";
 import { closestIllustration } from "../../e2e/helpers/site-figure-scope";
 import { readServedSitePage } from "@/lib/read-site-page";
 import { brandTokensTag, STATIC_SITE_PAGE_NAMES } from "@/lib/static-site-page";
-import { loadPalette } from "@routeflow/types/brand";
+import { loadSitePalette } from "@routeflow/types/brand";
 import { KNOWN_AT_RULES, readCss, readStyleAttr, type CssRule } from "./site-css-rules";
 
 const WEB = path.resolve(__dirname, "../..");
@@ -216,16 +216,12 @@ describe("review fixes: disc, hero figure, dark-panel pairs", () => {
     const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
     return (hi + 0.05) / (lo + 0.05);
   };
-  const PAL = JSON.parse(
-    fs.readFileSync(
-      path.resolve(__dirname, "../../../../packages/types/brand/palette.json"),
-      "utf8",
-    ),
-  ).color as Record<string, string>;
+  // The colours the site is served: the `site` layer over the palette (owner 12-21).
+  const PAL = loadSitePalette().color as Record<string, string>;
   // Job token to palette colour (the job table in rf-graphics.css).
   const JOB: Record<string, string> = {
     "var(--rf-text)": PAL.ink,
-    "var(--rf-panel)": PAL.ink,
+    "var(--rf-panel)": "#0F2F5C", // the deep blue (owner 12-22), pinned in site-brand-tokens
     "var(--rf-on-panel)": PAL.white,
     "var(--rf-on-panel-2)": PAL.bone,
     "var(--rf-soft)": PAL.bone,
@@ -247,6 +243,24 @@ describe("review fixes: disc, hero figure, dark-panel pairs", () => {
     expect(r.some((x) => x.decls["align-self"] === "center")).toBe(true);
   });
 
+  it("each kind of work has its own tint, and its ink is AA on the tint and on white", () => {
+    const rules = cssRulesOf(read("public/site/graphics/rf-graphics.css"));
+    const hex = (v: string) => (v === "var(--rf-copper-dark)" ? PAL["copper-dark"] : v);
+    const tints = ["sell", "money", "stock", "deliver"].map((job) => {
+      const hits = rules.filter((r) => r.selectors.includes(`[data-job="${job}"]`));
+      expect({ job, rules: hits.length }).toEqual({ job, rules: 1 });
+      const [ink, tint] = [hex(hits[0].decls["--rf-job"]), hex(hits[0].decls["--rf-job-bg"])];
+      expect(ratio(tint, ink)).toBeGreaterThanOrEqual(4.5);
+      expect(ratio(PAL.white, ink)).toBeGreaterThanOrEqual(4.5);
+      return tint;
+    });
+    expect(new Set(tints).size).toBe(4);
+    const used = STATIC_SITE_PAGE_NAMES.flatMap((p) => [
+      ...readServedSitePage(p, { websiteId: undefined }).matchAll(/data-job="([^"]*)"/g),
+    ]).map((m) => m[1]);
+    expect(new Set(used)).toEqual(new Set(["sell", "money", "stock", "deliver"]));
+  });
+
   it("each dark-panel text rule names its intended pair and that pair is AA", () => {
     const pairs: Array<[string, string, string, string]> = [
       ["public/site/css/product.css", ".pd-deep", "background", "color"],
@@ -259,12 +273,20 @@ describe("review fixes: disc, hero figure, dark-panel pairs", () => {
     const sub = ruleFor("public/site/css/product.css", ".pd-deep .sub")[0].decls;
     expect(sub.color).toBe("var(--rf-on-panel-2)");
     expect(ratio(JOB["var(--rf-panel)"], JOB[sub.color])).toBeGreaterThanOrEqual(4.5);
-    // the label on the dark panel is a bone pill with ink text, so its pair is ink on bone
+    // owner 12-22 (unslop): the label has no pill any more, so on the dark panel its pair is on-panel text on the panel
     const kickBg = ruleFor("public/site/css/color-deep.css", ".pd .kick")[0].decls.background;
-    const kickFg = ruleFor("public/site/css/product.css", ".pd-head--deep .kick")[0].decls.color;
-    expect(kickBg).toBe("var(--rf-soft)");
-    expect(kickFg).toBe("var(--rf-text)");
-    expect(ratio(JOB[kickBg], JOB[kickFg])).toBeGreaterThanOrEqual(4.5);
+    const deepKick = ".pd .pd-head--deep .kick";
+    const kickFg = ruleFor("public/site/css/product.css", deepKick)[0].decls.color;
+    // color-deep.css loads after product.css and sets `.pd .kick`, so this rule has to be the
+    // more specific one: at equal weight the label came out ink on ink (found 12-21)
+    const classes = (s: string) => (s.match(/\.[\w-]+/g) ?? []).length;
+    expect(ruleFor("public/site/css/color-deep.css", ".pd .kick")[0].decls.color).toBe(
+      "var(--rf-accent)",
+    );
+    expect(classes(deepKick)).toBeGreaterThan(classes(".pd .kick"));
+    expect(kickBg).toBeUndefined();
+    expect(kickFg).toBe("var(--rf-on-panel)");
+    expect(ratio(JOB["var(--rf-panel)"], JOB[kickFg])).toBeGreaterThanOrEqual(4.5);
   });
 
   it("the legal table does not double its last line against the wrapper ring", () => {
@@ -491,7 +513,8 @@ const palettePageSignature = (css: string) =>
 let paletteSignatureCache: string | null = null;
 const expectedPaletteSignature = () => {
   if (paletteSignatureCache) return paletteSignatureCache;
-  const tag = new JSDOM(brandTokensTag(loadPalette())).window.document.querySelector("style");
+  // The pages are served the site's palette (palette.json `site` over `color`, owner 12-21).
+  const tag = new JSDOM(brandTokensTag(loadSitePalette())).window.document.querySelector("style");
   return (paletteSignatureCache = palettePageSignature(tag?.textContent ?? ""));
 };
 
@@ -860,6 +883,7 @@ const R17_JOBS = [
   "eyebrow dot",
   "one problem-section note",
   "text links",
+  "delivery work (owner, 2026-12-22)",
 ] as const;
 const PICTURE = "picture of the app (owner, 2026-11-21, SA-1203 A4)";
 
@@ -874,22 +898,14 @@ const PICTURE_BRAND_PREFIX = "picture of the app in brand colours";
 const COPPER_ALIAS = "copper alias, every reader tagged (SA-1203 A16)";
 const COPPER_ALIAS_COUNT = 0;
 
-const [LOGO, WHEEL, , BARS, DOT, NOTE, LINK] = R17_JOBS;
+const [LOGO, WHEEL, , BARS, DOT, NOTE, LINK, DELIVER] = R17_JOBS;
 // The source cell of a row for a rule inside an @media block is the scanner's own prefix: file :: chain.
 const HOME_MQ = "css/home.css :: @media (max-width:899.98px)";
 const COPPER_ALLOW: Array<[source: string, selectors: string, property: string, tag: string]> = [
+  // Buttons, links, labels and bars are the site blue since 12-22; sign-in and the 404 keep copper links.
+  ["components/site-frame/site-frame.css", ".rf-frame--app", "--rf-link", LINK],
   ["components/site-frame/site-frame.css", ".rf-legal a", "color", LINK],
-  ["css/color-deep.css", ".pd .kick::before", "background", DOT],
   ["css/company.css", ".co-body a", "color", LINK],
-  [
-    "css/home-color.css",
-    ".home .hx .kick::before, .home #sell .kick::before, .home #journey .kick::before, .home #stores .kick::before, .home #counter .kick::before, .home #use-cases .kick::before",
-    "background",
-    DOT,
-  ],
-  ["css/home-up.css", ".featured .pm-bar i", "background", BARS],
-  ["css/home-up.css", ".pm-bar i", "background", BARS],
-  ["css/home.css", ".end-mail a", "color", LINK],
   [HOME_MQ, ".fd-more", "color", LINK],
   ["css/home.css", ".fd-note a", "color", LINK],
   ["css/home.css", ".home .fq a", "color", LINK],
@@ -898,34 +914,35 @@ const COPPER_ALLOW: Array<[source: string, selectors: string, property: string, 
   ["css/product.css", ".pd main a:not(.btn):not(.pd-tile):not(.link):not(.pd-go)", "color", LINK],
   ["css/product.css", ".pd-go", "color", LINK],
   ["css/product.css", ".pd-more summary", "color", LINK],
-  ["css/site.css", ".band-ink a:not(.btn)", "color", LINK],
-  ["css/site.css", ".cap::before", "background", DOT],
   ["css/site.css", ".footer-grid a:hover", "color", LINK],
   ["css/site.css", ".link", "color", LINK],
-  ["css/site.css", ".pg-top .eyebrow::before", "background", DOT],
   ["css/start.css", ".gs-step a:not(.link)", "color", LINK],
-  ["graphics/rf-graphics.css", ":root", "--rf-accent", TOKEN_DEF],
-  ["graphics/rf-graphics.css", ":root", "--rf-accent-on-panel", TOKEN_DEF],
+  ["landing.html <style>", ".foot a", "color", LINK],
+  // The icon rules read their kind of work's ink; it is copper only inside data-job="deliver".
+  [
+    "css/home-color.css :: @media (max-width:899.98px)",
+    ".home .inc-i .inc-ic, .home .inc-more .inc-ic",
+    "color",
+    DELIVER,
+  ],
+  ["css/home-color.css :: @media (min-width:900px)", ".home .inc-i .inc-ic", "color", DELIVER],
+  ["css/home-scenes.css", ".rg-ic", "stroke", DELIVER],
+  ["css/home.css", ".inc-i .inc-ic", "color", DELIVER],
+  ["css/home.css", ".tier-ic", "color", DELIVER],
+  ["css/product.css", ".pd-ic", "color", DELIVER],
+  ["graphics/rf-graphics.css", '[data-job="deliver"]', "--rf-job", DELIVER],
   ["graphics/rf-graphics.css", ":root", "--rf-copper", TOKEN_DEF],
   ["graphics/rf-graphics.css", ":root", "--rf-copper-dark", TOKEN_DEF],
   ["graphics/rf-graphics.css", ":root", "--rf-copper-light", TOKEN_DEF],
-  ["graphics/rf-graphics.css", ":root", "--rf-link", LINK],
-  ["graphics/rf-graphics.css", ":root", "--rf-link-on-panel", LINK],
   ["graphics/rf-graphics.css", ":root", "--rf-wh-focus", WHEEL],
   ["graphics/rf-graphics.css", ":root", "--rf-wh-focus-wall", WHEEL],
-  ["graphics/rf-wheel-up.css", ".rfw-t .rfw-eye::before", "background", DOT],
   ["graphics/rf-wheel-up.css", ".rfw-w.f", "fill", WHEEL],
   ["graphics/rf-wheel-up.css", ".rfw-w.f", "stroke", WHEEL],
-  ["landing.html <style>", ":root", "--rf-accent", TOKEN_DEF],
-  ["landing.html <style>", ":root", "--rf-accent-on-panel", TOKEN_DEF],
   ["landing.html <style>", ":root", "--rf-copper", TOKEN_DEF],
   ["landing.html <style>", ":root", "--rf-copper-dark", TOKEN_DEF],
   ["landing.html <style>", ":root", "--rf-copper-light", TOKEN_DEF],
-  ["landing.html <style>", ":root", "--rf-link", LINK],
-  ["landing.html <style>", ":root", "--rf-link-on-panel", LINK],
   ["landing.html <style>", ":root", "--rf-wh-focus", WHEEL],
   ["landing.html <style>", ":root", "--rf-wh-focus-wall", WHEEL],
-  ["landing.html <style>", ".foot a", "color", LINK],
 ];
 const ruleKey = (r: CopperRule, property: string) =>
   [r.source, r.at, r.selectors.join(", "), property].filter((x) => x).join(" :: ");
@@ -1173,7 +1190,7 @@ const CENSUS_NOW: SourceCensus = {
   svgStyles: 0,
   dataUrls: 1,
   escapes: 0,
-  inlineSvg: 220,
+  inlineSvg: 223,
   noscript: 0,
   inlineScripts: 11,
 };
@@ -1259,30 +1276,19 @@ describe("T17 static: copper only in listed jobs, never a status", () => {
     expect(allowed.filter((a) => !uses.includes(a))).toEqual([]);
   });
 
-  // SA-1203 A6 2: the five copper tokens may be defined only in these scopes; an alias is a use with its own tag.
-  const DEF_TOKENS = [
-    "--rf-copper",
-    "--rf-copper-light",
-    "--rf-copper-dark",
-    "--rf-accent",
-    "--rf-accent-on-panel",
-  ];
-  const DEF_SCOPES = [
-    "graphics/rf-graphics.css :: :root",
-    "landing.html <style> :: :root",
-    "css/home.css :: .pb",
-    "css/home.css :: .end",
-  ];
-  it("(a) the five copper tokens are defined only in the pinned scopes, ten times in all", () => {
+  // SA-1203 A6 2: the copper tokens may be defined only in these scopes; an alias is a use with its own tag.
+  const DEF_TOKENS = ["--rf-copper", "--rf-copper-light", "--rf-copper-dark"];
+  const DEF_SCOPES = ["graphics/rf-graphics.css :: :root", "landing.html <style> :: :root"];
+  it("(a) the three copper tokens are defined only in the pinned scopes, six times in all", () => {
     const defs = copperSources().flatMap((r) =>
       Object.keys(r.decls)
         .filter((k) => DEF_TOKENS.includes(k))
         .map((k) => `${r.source} :: ${r.selectors.join(", ")} :: ${k}`),
     );
     expect(defs.filter((d) => !DEF_SCOPES.some((sc) => d.startsWith(sc + " ::")))).toEqual([]);
-    expect(defs).toHaveLength(10);
+    expect(defs).toHaveLength(6);
     const tagged = COPPER_ALLOW.filter(([, , , tag]) => tag === TOKEN_DEF);
-    expect(tagged).toHaveLength(10);
+    expect(tagged).toHaveLength(6);
     for (const [src, sel, prop] of tagged) {
       expect(DEF_TOKENS).toContain(prop);
       expect(DEF_SCOPES).toContain(`${src} :: ${sel}`);
@@ -1668,7 +1674,11 @@ describe("T17 static: copper only in listed jobs, never a status", () => {
       expect(auditSources(inp)).toEqual([]);
     });
     it("35: a palette value with one extra letter s is red under the palette rule", () => {
-      const inp = inPalette((c) => c.replace("--brand-ink:#0E1726", "--brand-ink:#0E1726s"));
+      const ink = `--brand-ink:${loadSitePalette().color.ink}`;
+      const inp = inPalette((c) => {
+        expect(c).toContain(ink); // the plant must hit the served value, or it proves nothing
+        return c.replace(ink, `${ink}s`);
+      });
       expect(rules(inp)).toContain("rule=palette-content-mismatch");
     });
     it("36: a decoded data-url stroke that is not a palette colour is red", () => {
@@ -1764,7 +1774,7 @@ describe("T17 static: copper only in listed jobs, never a status", () => {
     const jobs = COPPER_ALLOW.filter((r) => (R17_JOBS as readonly string[]).includes(r[3])).length;
     expect(n(PENDING_OWNER)).toBe(0);
     expect(jobs + n(TOKEN_DEF) + n(PICTURE_BRAND) + n(COPPER_ALIAS)).toBe(COPPER_ALLOW.length);
-    expect([n(TOKEN_DEF), n(PICTURE_BRAND), n(COPPER_ALIAS)]).toEqual([10, 0, 0]);
+    expect([n(TOKEN_DEF), n(PICTURE_BRAND), n(COPPER_ALIAS)]).toEqual([6, 0, 0]);
   });
 
   describe("planted brand-picture and alias fixtures (SA-1203 A9, A16)", () => {

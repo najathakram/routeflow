@@ -12,12 +12,11 @@ export const ENFORCED_NOW: { group: OperatorPermissionGroup; actions: string[] }
   },
   {
     group: "ORDERS",
-    actions: [
-      "Void a counter sale",
-      "Use the counter till",
-      "Sell a restricted product with a reason",
-      "Set an order date",
-    ],
+    actions: ["Sell a restricted product with a reason", "Set an order date"],
+  },
+  {
+    group: "COUNTER",
+    actions: ["Use the counter till", "Void a counter sale"],
   },
   {
     group: "FINANCE",

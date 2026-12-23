@@ -531,9 +531,13 @@ describe("OrdersService.updateOrderItems — units_v1 (A1) staff conversion", ()
       );
     });
 
-    it("changing the price without a reason is a 400 REASON_REQUIRED and writes nothing", async () => {
-      await expect(caseLineUpdate(95)).rejects.toThrow(/reason is required/);
-      expect(prisma.orderItem.update).not.toHaveBeenCalled();
+    it("W-2854: changing the price without a reason saves it and drops the old text", async () => {
+      await caseLineUpdate(95);
+      expect((prisma.orderItem.update as jest.Mock).mock.calls[0][0].data).toMatchObject({
+        unitPrice: 95,
+        overrideReason: null,
+        overriddenBy: "user-op",
+      });
     });
 
     it("changing the price WITH a reason re-decides it and stamps the editor", async () => {

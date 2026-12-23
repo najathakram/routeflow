@@ -1,15 +1,15 @@
 /**
  * #2696(c) — one staff price-override rule on SPECIAL-priced lines (SA-558 / 558a / 558b).
  *
- * decideStaffOverride / needsOverrideReason (@routeflow/pricing, matrix in staff-override.spec.ts)
- * are the ONE rule; this pins the api WIRING of each act:
+ * decideStaffOverride (@routeflow/pricing, matrix in staff-override.spec.ts)
+ * is the ONE rule; this pins the api WIRING of each act:
  *   A  create + substitute — decideStaffOverride, baseline = the customer's TIER price:
  *      within ½¢ of tier ⇒ not an override (SPECIAL / STANDARD at the clean tier price, no reason);
- *      a real change on a special-tier line with no reason ⇒ 400 naming the product;
- *      otherwise DISCOUNTED (< list) / MANUAL (≥ list), originalPrice = list, rounded, reason +
+ *      a real change needs no reason (W-2854);
+ *      it is DISCOUNTED (< list) / MANUAL (≥ list), originalPrice = list, rounded, reason +
  *      overriddenBy recorded. Substitute is pinned byte-identical (it already was rule A, B466).
- *   C  add-during-edit — only the REASON GUARD converges (needsOverrideReason, tier baseline): a
- *      typed tier price no longer 400s. Its classification (≠ catalog ⇒ MANUAL) is byte-identical.
+ *   C  add-during-edit — a typed tier price is accepted, and no
+ *      reason is ever asked (W-2854). Its classification (≠ catalog ⇒ MANUAL) is byte-identical.
  */
 jest.mock("../common/db-locks", () => ({
   ...jest.requireActual("../common/db-locks"),
@@ -106,15 +106,16 @@ describe("#2696(c) staff price override — create (rule A)", () => {
     expect(line()).toMatchObject({ unitPrice: 8, priceType: "SPECIAL", originalPrice: 10 });
   });
 
-  it("A3 red-first: a real change on a special line with no reason is 400 naming the product; nothing written", async () => {
+  it("A3 (W-2854): a real change on a special line with no reason saves; reason null, the person stamped", async () => {
     seed(3);
-    await expect(create([{ productId: "prod-1", qty: 2, unitPrice: 6 }])).rejects.toThrow(
-      /reason is required to change Tiered Widget/,
-    );
-    await expect(create([{ productId: "prod-1", qty: 2, unitPrice: 10 }])).rejects.toThrow(
-      /Tiered Widget/,
-    );
-    expect(h.prisma.order.create).not.toHaveBeenCalled();
+    await create([{ productId: "prod-1", qty: 2, unitPrice: 6 }]);
+    expect(line()).toMatchObject({
+      unitPrice: 6,
+      priceType: "DISCOUNTED",
+      originalPrice: 10,
+      overrideReason: null,
+      overriddenBy: "user-op",
+    });
   });
 
   it("A4 red-first: below list WITH a reason ⇒ DISCOUNTED, originalPrice list, reason + overriddenBy recorded", async () => {
@@ -270,9 +271,18 @@ describe("#2696(c) staff price override — updateOrderItems", () => {
       );
     });
 
-    it("C2: an off-tier price with no reason is still refused", async () => {
-      await expect(add({ unitPrice: 6 })).rejects.toThrow(/Tiered Widget/);
-      expect(h.prisma.orderItem.create).not.toHaveBeenCalled();
+    it("C2 (W-2854): an off-tier price with no reason saves as DISCOUNTED, attributed", async () => {
+      await add({ unitPrice: 6 });
+      expect(h.prisma.orderItem.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            priceType: "DISCOUNTED",
+            originalPrice: 10,
+            overrideReason: null,
+            overriddenBy: "user-op",
+          }),
+        }),
+      );
     });
 
     it("C3 (#2716): off-tier below list with a reason ⇒ DISCOUNTED at the typed price, originalPrice list", async () => {
@@ -412,9 +422,13 @@ describe("#2696(c) staff price override — updateOrderItems", () => {
       });
     });
 
-    it("S off-tier without a reason ⇒ 400 naming the product", async () => {
-      await expect(sub({ unitPrice: 5 })).rejects.toThrow(/Tiered Sub/);
-      expect(h.prisma.orderItem.update).not.toHaveBeenCalled();
+    it("S (W-2854): off-tier without a reason saves, attributed", async () => {
+      await sub({ unitPrice: 5 });
+      expect(written()).toMatchObject({
+        unitPrice: 5,
+        overrideReason: null,
+        overriddenBy: "user-op",
+      });
     });
 
     it("S non-special customer: a below-list price needs no reason ⇒ DISCOUNTED", async () => {
@@ -503,8 +517,9 @@ describe("#2696(c) SA-558d (i) — the create auto-merge's NEW line is a create"
     expect(await viaMerge(item)).toEqual(fresh);
   });
 
-  it("an off-tier price with no reason is refused on both paths", async () => {
-    await expect(viaCreate({ unitPrice: 6 })).rejects.toThrow(/Tiered Widget/);
-    await expect(viaMerge({ unitPrice: 6 })).rejects.toThrow(/Tiered Widget/);
+  it("W-2854: an off-tier price with no reason saves the same on both paths", async () => {
+    const fresh = await viaCreate({ unitPrice: 6 });
+    expect(fresh).toMatchObject({ priceType: "DISCOUNTED", overrideReason: null });
+    expect(await viaMerge({ unitPrice: 6 })).toEqual(fresh);
   });
 });

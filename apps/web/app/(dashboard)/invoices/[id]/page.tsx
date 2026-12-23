@@ -80,6 +80,7 @@ import { invoiceEditHint, voidMenuHint } from "@/lib/invoice-edit-refusal-copy";
 import { useDeniedGroups } from "@/lib/api/my-permissions";
 import { InvoiceRevisionHistory } from "./_components/InvoiceRevisionHistory";
 import { RevisedSendPrompt } from "./_components/RevisedSendPrompt";
+import { CreditBackButton } from "./_components/CreditBackButton";
 import { WhatsNextBanner } from "./_components/WhatsNextBanner";
 import {
   BarButton,
@@ -110,7 +111,7 @@ import {
 import { useInvoiceTaxSplit } from "@/lib/use-invoice-tax-split";
 import { useDuplicateInvoiceAction } from "@/lib/use-duplicate-invoice-action";
 import { EditPaymentModal } from "./_components/EditPaymentModal";
-import { UnvoidConfirmModal, VoidConfirmModal } from "./_components/VoidReasonModals";
+import { UnvoidConfirmModal, VoidConfirmModal, voidedToast } from "./_components/VoidReasonModals";
 import { PaymentRowActions, isPaymentEditable } from "./_components/PaymentRowActions";
 import { BANK_DATE_HELP, BANK_DATE_LABEL, type PaymentFormState } from "./_components/payment-form";
 import { RestrictionOverrideNote } from "@/components/RestrictionOverrideNote";
@@ -120,7 +121,7 @@ import { invoiceLineSections } from "@/lib/invoice-line-sections";
 import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
-import type { PaymentVoidClientReason } from "@routeflow/types";
+import type { PaymentVoidClientReason, VoidInvoiceResult } from "@routeflow/types";
 import { unvoidAmendedPeriodNote, type UnvoidInvoiceResult } from "@routeflow/types";
 import { InvoiceTotalsSummary } from "./InvoiceTotalsSummary";
 import { InvoiceLineAmount } from "./InvoiceLineAmount";
@@ -164,7 +165,7 @@ import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocP
 import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
 import { PendingMirrorNote } from "./_components/PendingMirrorNote";
 import { VoidPaymentModal } from "./VoidPaymentModal";
-import { useVoidSaleMenu } from "./VoidSaleDialog";
+import { useIssueDraftSale } from "./IssueDraftSale";
 import { VoidedPaymentLine } from "./VoidedPaymentLine";
 import { DraftPaymentBadge } from "./DraftPaymentBadge";
 import { usePrintInvoice } from "@/lib/use-print-invoice";
@@ -836,7 +837,7 @@ export default function InvoiceDetailPage() {
   const isStaff = seesStaffControls(user?.role);
   const invoiceFirst = useInvoiceFirstBusiness({ enabled: isStaff }); // W-2557: hides order words only
   const invoiceLed = useInvoiceLedSwitch({ enabled: isStaff });
-  const voidSaleUi = useVoidSaleMenu(invoice, invoiceFirst);
+  const saleUi = useIssueDraftSale(invoice, { invoiceFirst, rw, credit }); // W-2627, and Void sale
   const tenantDay = useTenantToday(isStaff); // W-1470 PR-3: the header badge's day count (staff only read /settings)
   const invoiceCc = useInvoiceCc({ enabled: isStaff }); // IF-8b: only staff read /settings (a customer viewing this page does not)
   const stampZone = useTenantTimeZone(seesHandOverStamp(user?.role)); // row 342: the hand-over time
@@ -1051,6 +1052,12 @@ export default function InvoiceDetailPage() {
 
   const canRecordPayment = isOpenInvoiceStatus(status);
   const canWriteOff = isOpenInvoiceStatus(status);
+  // W-2860: a deliver-later sale is still an order to pack and route, so its link stays beside Mark delivered.
+  const showLinkedOrder =
+    (!invoiceFirst || isPendingMirror) &&
+    (!saleUi.issuable || saleUi.deliver) &&
+    !!(invoice as any).orderId;
+  const canUnvoid = status === "VOID" && invoice.order?.status !== "CANCELLED"; // W-2857: the server refuses it
   const canVoid = status !== "PAID" && status !== "VOID" && status !== "WRITTEN_OFF";
 
   // REG-B1: what a non-staff (customer) session reads instead of the staff "What's next" banner.
@@ -1213,16 +1220,13 @@ export default function InvoiceDetailPage() {
   };
 
   const handleVoid = (reason: string) => {
+    const promised = invoice.voidCancelsSale; // W-2860: what the box said, before the refetch
     voidInvoice.mutate(
       { id: invoice.id, reason },
       {
-        onSuccess: () => {
+        onSuccess: (saved: Invoice & VoidInvoiceResult) => {
           setIsVoidOpen(false);
-          toast({
-            title: "Invoice voided",
-            description: `Invoice ${invoice.invoiceNumber} has been voided.`,
-            variant: "info",
-          });
+          toast(voidedToast(invoice.invoiceNumber, promised && saved?.saleNotCancelled));
         },
         onError: (err: any) => {
           // The server explains exactly what's in the way (e.g. "$80.00 in
@@ -1598,7 +1602,7 @@ export default function InvoiceDetailPage() {
     <div className="space-y-4 p-6">
       {/* Header row */}
       <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
+        <div className="max-sm:w-full">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="font-mono text-xl font-semibold tracking-tight text-navy">
               {invoice.invoiceNumber}
@@ -1611,6 +1615,7 @@ export default function InvoiceDetailPage() {
               orderId={invoiceFirst ? undefined : invoice.orderId}
             />
           </div>
+          <CreditBackButton invoice={invoice} />
           <RevisedSendPrompt
             show={savedIssued && invoice.sendState?.state === "changedSinceSent"}
             sending={sendInvoiceEmail.isPending}
@@ -1644,6 +1649,7 @@ export default function InvoiceDetailPage() {
         {/* Zoho-style action toolbar */}
         {isStaff && (
           <div data-testid="invoice-action-bar" className="flex flex-wrap items-center gap-1.5">
+            {saleUi.button}
             {/* W-1870 r2: Record payment, the one obvious next step, comes first on the bar */}
             {canRecordPayment && readOnlyGate.readOnly && (
               <div>
@@ -1682,28 +1688,33 @@ export default function InvoiceDetailPage() {
               with its reason beside it; the note below says how to change what's billed. */}
             {!folded && barEdit && <BarEditLink href={barEdit.href} label={barEdit.label} />}
             <OtherAction folded={folded} open={showOther}>
-              <UpdateFromOrderAction invoice={invoice} status={status} sale={hideReopen} />
-            </OtherAction>
-            {/* #2088: Send (DRAFT) / Email again (SENT/VIEWED/OVERDUE/PARTIAL/PAID), with the tracked state in the
-              confirmation; a locked draft says why instead of hiding the action. Send reminder stays separate. */}
-            {((status === "DRAFT" && !isPendingMirror) ||
-              canEmailAgain(status) ||
-              invoice.sendLocked) && (
-              <EmailInvoiceAction
-                sendState={invoice.sendState}
-                sendLocked={invoice.sendLocked}
-                lockedLabel={sendsAfterLabel(orderStoreOnly)}
-                loading={sendInvoiceEmail.isPending || sendInvoice.isPending}
-                onSend={handleSend}
-                ccRecipients={invoiceCc.data?.recipients} // IF-8b: a business with a CC list is asked first
-                to={invoice.customer?.email}
-                ccPending={invoiceCc.isLoading} // R-1766: no send while the CC line is still loading
-                ccFailed={invoiceCc.isError}
-                onCcRetry={() => void invoiceCc.refetch()}
-                primary={!paymentPrimary && !noEmailOnRecord} // W-1870 V8: one primary on the bar
-                noEmail={noEmailOnRecord}
+              <UpdateFromOrderAction
+                invoice={invoice}
+                status={status}
+                sale={hideReopen}
+                hidden={saleUi.issuable && !saleUi.deliver}
               />
-            )}
+            </OtherAction>
+            {/* #2088: Send / Email again; a locked draft says why, a draft sale (W-2627) has Issue instead. */}
+            {!saleUi.issuable &&
+              ((status === "DRAFT" && !isPendingMirror) ||
+                canEmailAgain(status) ||
+                invoice.sendLocked) && (
+                <EmailInvoiceAction
+                  sendState={invoice.sendState}
+                  sendLocked={invoice.sendLocked}
+                  lockedLabel={sendsAfterLabel(orderStoreOnly)}
+                  loading={sendInvoiceEmail.isPending || sendInvoice.isPending}
+                  onSend={handleSend}
+                  ccRecipients={invoiceCc.data?.recipients} // IF-8b: a business with a CC list is asked first
+                  to={invoice.customer?.email}
+                  ccPending={invoiceCc.isLoading} // R-1766: no send while the CC line is still loading
+                  ccFailed={invoiceCc.isError}
+                  onCcRetry={() => void invoiceCc.refetch()}
+                  primary={!paymentPrimary && !noEmailOnRecord} // W-1870 V8: one primary on the bar
+                  noEmail={noEmailOnRecord}
+                />
+              )}
             {!folded && canSendReminder({ status, balanceDue }) && (
               <OtherAction folded={!facts.late} open={showOther}>
                 <Button
@@ -1772,7 +1783,7 @@ export default function InvoiceDetailPage() {
             )}
 
             {/* Unvoid — VOID invoices */}
-            {!folded && status === "VOID" && (
+            {!folded && canUnvoid && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -1815,7 +1826,7 @@ export default function InvoiceDetailPage() {
                       edit: barEdit,
                       canReminder: canSendReminder({ status, balanceDue }),
                       showRevert,
-                      showUnvoid: status === "VOID",
+                      showUnvoid: canUnvoid,
                       showAdjust,
                       busy: {
                         reminder: sendInvoiceReminder.isPending,
@@ -1861,8 +1872,7 @@ export default function InvoiceDetailPage() {
                     ]
                   : []),
                 {
-                  // WP3: narrow post-issue correction of dueDate/paymentTermsLabel/
-                  // reference/subject only — blocked exactly where the API blocks it.
+                  // WP3: post-issue fix of due date, terms, reference, subject; blocked where the API does.
                   label: "Edit terms",
                   onSelect: afterMenuCloses(() => setIsEditTermsOpen(true)),
                   disabled: status === "VOID" || status === "WRITTEN_OFF",
@@ -1876,7 +1886,7 @@ export default function InvoiceDetailPage() {
                         disabled: status !== "PAID",
                       },
                     ]),
-                ...(voidSaleUi.noPlainVoid
+                ...(saleUi.noPlainVoid
                   ? []
                   : [
                       {
@@ -1887,7 +1897,7 @@ export default function InvoiceDetailPage() {
                         hint: voidMenuHint(canVoid, status, readOnlyGate),
                       },
                     ]),
-                ...voidSaleUi.items.map(({ onClick, ...item }) => ({
+                ...saleUi.items.map(({ onClick, ...item }) => ({
                   ...item,
                   onSelect: afterMenuCloses(onClick),
                 })),
@@ -1946,10 +1956,14 @@ export default function InvoiceDetailPage() {
       {/* Row 616: a Stripe refund/dispute flag written to the staff-only internal notes. */}
       <ReviewFlagNotice notes={invoice.internalNotes} role={user?.role} />
 
-      {/* What's Next guidance banner */}
       {isStaff ? (
         <div data-testid="whats-next-banner" data-state={facts.state.toLowerCase()}>
-          <WhatsNextBanner state={facts.state} lateBy={facts.lateBy} partial={facts.partial} />
+          <WhatsNextBanner
+            {...facts}
+            balanceDue={balanceDue}
+            issue={saleUi.issuable}
+            deliver={saleUi.deliver}
+          />
         </div>
       ) : user?.role === "CUSTOMER" && customerDueLine ? (
         <p className="text-sm text-muted-foreground" data-testid="customer-due-line">
@@ -1958,7 +1972,10 @@ export default function InvoiceDetailPage() {
       ) : null}
 
       <UngroupedInvoiceNote staff={isStaff} lineGrouping={invoice.lineGrouping} />
-      {isPendingMirror && <PendingMirrorNote invoice={invoice} orderStoreOnly={orderStoreOnly} />}
+      {saleUi.notice}
+      {isPendingMirror && !saleUi.issuable && (
+        <PendingMirrorNote invoice={invoice} orderStoreOnly={orderStoreOnly} />
+      )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         {/* ── Invoice document (2/3) ── */}
@@ -2013,14 +2030,17 @@ export default function InvoiceDetailPage() {
                       afterRevertRef.current = after ?? null;
                       setIsRevertToDraftOpen(true);
                     }}
-                    onVoid={voidSaleUi.noPlainVoid ? undefined : () => setIsVoidOpen(true)}
+                    onVoid={saleUi.noPlainVoid ? undefined : () => setIsVoidOpen(true)}
                     onReopen={hideReopen ? undefined : () => setIsReopenOpen(true)}
                     // W-1909: Unvoid now, after a void invoice moved; the move was the reason's occasion (W-1504 Flip)
-                    onUnvoid={(v) =>
-                      unvoid.mutateAsync({
-                        ...(typeof v === "string" ? { id: v } : v),
-                        reason: "Unvoided after the customer change",
-                      })
+                    onUnvoid={
+                      canUnvoid
+                        ? (v) =>
+                            unvoid.mutateAsync({
+                              ...(typeof v === "string" ? { id: v } : v),
+                              reason: "Unvoided after the customer change",
+                            })
+                        : undefined
                     }
                   />
                 </p>
@@ -2272,7 +2292,7 @@ export default function InvoiceDetailPage() {
         {/* ── Sidebar (1/3) ── */}
         <div className="space-y-4">
           {/* Linked order */}
-          {(!invoiceFirst || isPendingMirror) && (invoice as any).orderId && (
+          {showLinkedOrder && (
             <Card title="Linked Order">
               <div className="flex items-center gap-3">
                 <Package className="h-4 w-4 text-navy/70" />
@@ -2639,13 +2659,14 @@ export default function InvoiceDetailPage() {
         loading={unapplyCreditNote.isPending}
       />
 
-      {voidSaleUi.dialog}
+      {saleUi.dialog}
       <VoidConfirmModal
         isOpen={isVoidOpen}
         onClose={() => setIsVoidOpen(false)}
         onConfirm={handleVoid}
         invoiceNumber={invoice.invoiceNumber}
         isPending={voidInvoice.isPending}
+        cancelsSale={invoice.voidCancelsSale}
       />
 
       <Modal
@@ -2800,7 +2821,7 @@ export default function InvoiceDetailPage() {
         isPending={sendInvoice.isPending}
       />
 
-      {(!invoiceFirst || isPendingMirror) && (invoice as any).orderId && (
+      {showLinkedOrder && (
         <OrderPreviewModal
           open={orderPreviewOpen}
           onClose={() => setOrderPreviewOpen(false)}

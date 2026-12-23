@@ -60,7 +60,7 @@ describe("voidSale: a till invoice needs VOID_SALE (W-2292)", () => {
     expect(err).toBeInstanceOf(ForbiddenException);
     expect((err as ForbiddenException).getResponse()).toMatchObject({
       code: "PERMISSION_DENIED",
-      groups: ["ORDERS"],
+      groups: ["COUNTER"],
     });
     expect(findOne).not.toHaveBeenCalled();
     expect(prisma.tenantTransaction).not.toHaveBeenCalled();
@@ -70,21 +70,21 @@ describe("voidSale: a till invoice needs VOID_SALE (W-2292)", () => {
     expect(emit).not.toHaveBeenCalled();
   };
 
-  it("T1 an operator with Selling & orders off is refused a counter-sale void before any read", async () => {
+  it("T1 an operator with Counter off is refused a counter-sale void before any read", async () => {
     till();
-    deny(["ORDERS"]);
+    deny(["COUNTER"]);
     await expectRefusedBeforeAnyRead(await run(operator));
   });
 
   it("T2 the same refusal for a PICKUP order that is not a counter sale", async () => {
     till({ counterSale: false, fulfillPath: "PICKUP" });
-    deny(["ORDERS"]);
+    deny(["COUNTER"]);
     await expectRefusedBeforeAnyRead(await run(operator));
   });
 
   it("T3 a refused operator's keyed retry of an already voided sale gets 403, not the replay", async () => {
     till();
-    deny(["ORDERS"]);
+    deny(["COUNTER"]);
     findOne.mockResolvedValue({ id: "inv-1", status: "VOID", orderId: "ord-1" });
     await expectRefusedBeforeAnyRead(await run(operator, "key-1"));
     expect(idem.check).not.toHaveBeenCalled();
@@ -108,18 +108,18 @@ describe("voidSale: a till invoice needs VOID_SALE (W-2292)", () => {
 
   it("G2 a tenant admin with every group off reaches the sale test", async () => {
     till();
-    deny(["ORDERS", "PRICING", "FINANCE"]);
+    deny(["ORDERS", "COUNTER", "PRICING", "FINANCE"]);
     expect(await run(admin)).toBe(REACHED);
     expect(findOne).toHaveBeenCalled();
   });
 
-  it("G3 an ordinary (non-till) invoice is not judged for an operator with Selling & orders off", async () => {
+  it("G3 an ordinary (non-till) invoice is not judged for an operator with Counter off", async () => {
     prisma.order.findFirst.mockResolvedValue({
       id: "ord-1",
       counterSale: false,
       fulfillPath: "DELIVERY",
     });
-    deny(["ORDERS"]);
+    deny(["COUNTER"]);
     expect(await run(operator)).toBe(REACHED);
     expect(findOne).toHaveBeenCalled();
     expect(prisma.user.findFirst).not.toHaveBeenCalled();

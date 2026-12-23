@@ -77,7 +77,7 @@ const open = async (status: string, role = "OPERATOR", fleet = false) => {
               ? {
                   role,
                   isAccountAdmin: false,
-                  groups: ["PRICING", "ORDERS", "FINANCE"],
+                  groups: ["PRICING", "ORDERS", "COUNTER", "FINANCE"],
                   version: 1,
                   mode: "shadow",
                 }

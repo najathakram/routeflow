@@ -149,8 +149,8 @@
     var NS = "http://www.w3.org/2000/svg", RAD = Math.PI / 180;
     var q = function (s) { return sec.querySelector(s); }, qa = function (s) { return g.utils.toArray(sec.querySelectorAll(s)); };
     var ICON = {"purchases": "<path d=\"M8 17l16-9 16 9v15l-16 9-16-9z\"/><path d=\"M8 17l16 9 16-9M24 26v15\"/>", "bills": "<path d=\"M12 6h24v36l-4-3.5-4 3.5-4-3.5-4 3.5-4-3.5-4 3.5z\"/><path d=\"M18 15h12M18 22h12M18 29h7\"/>", "inventory": "<rect x=\"7\" y=\"26\" width=\"16\" height=\"14\" rx=\"2.5\"/><rect x=\"25\" y=\"26\" width=\"16\" height=\"14\" rx=\"2.5\"/><rect x=\"16\" y=\"9\" width=\"16\" height=\"14\" rx=\"2.5\"/>", "orders": "<rect x=\"11\" y=\"7\" width=\"26\" height=\"35\" rx=\"4\"/><path d=\"M18 17h12M18 24h12M18 31h7\"/>", "routes": "<circle cx=\"12\" cy=\"37\" r=\"4\"/><circle cx=\"36\" cy=\"11\" r=\"4\"/><path d=\"M16 37h15a7 7 0 0 0 0-14H17a6 6 0 0 1 0-12h15\"/>", "delivery": "<path d=\"M9 35H4V12h25v23H17M29 19h8l7 8v8h-5M31 35h-2\"/><circle cx=\"13\" cy=\"36\" r=\"4\"/><circle cx=\"35\" cy=\"36\" r=\"4\"/>", "invoices": "<path d=\"M13 6h15l9 9v27H13z\"/><path d=\"M28 6v9h9M19 24h12M19 31h12\"/>", "payments": "<circle cx=\"24\" cy=\"24\" r=\"17\"/><path d=\"M16 24.5l6 6 11-12\"/>", "customers": "<path d=\"M8 20l3-11h26l3 11M8 20a5.3 5.3 0 0 0 10.7 0 5.3 5.3 0 0 0 10.6 0 5.3 5.3 0 0 0 10.7 0M11 25v15h26V25M21 40v-9h6v9\"/>", "reports": "<path d=\"M7 41h34\"/><rect x=\"11\" y=\"25\" width=\"7\" height=\"11\" rx=\"1.5\"/><rect x=\"21\" y=\"16\" width=\"7\" height=\"20\" rx=\"1.5\"/><rect x=\"31\" y=\"8\" width=\"7\" height=\"28\" rx=\"1.5\"/>", "boxpiece": "<path d=\"M6 16l13-7 13 7v13l-13 7-13-7zM6 16l13 7 13-7M19 23v13\"/><rect x=\"33\" y=\"30\" width=\"10\" height=\"10\" rx=\"2\"/>", "price": "<path d=\"M8 8h15l17 17-15 15L8 23z\"/><circle cx=\"16\" cy=\"16\" r=\"2.5\"/>", "store": "<rect x=\"14\" y=\"5\" width=\"20\" height=\"38\" rx=\"4.5\"/><path d=\"M21 37h6\"/>", "counter": "<path d=\"M6 13V9h6M36 9h6v4M42 35v4h-6M12 39H6v-4M13 16v16M19 16v16M25 16v16M30 16v16M35 16v16\"/>", "returns": "<path d=\"M18 11L8 21l10 10\"/><path d=\"M8 21h23a9 9 0 0 1 0 18h-8\"/>"};
-    var OUTER = [["purchases", "Purchases"], ["bills", "Supplier bills"], ["inventory", "Inventory"], ["orders", "Orders"], ["routes", "Routes"], ["delivery", "Delivery"], ["invoices", "Invoices"], ["payments", "Payments"], ["customers", "Customers"], ["reports", "Reports"]];
-    var INNER = [["boxpiece", "Box or piece"], ["price", "Each buyer’s price"], ["store", "Store ordering"], ["counter", "Counter sales"], ["returns", "Returns"]];
+    var OUTER = [["purchases", "Purchases", "stock"], ["bills", "Supplier bills", "money"], ["inventory", "Inventory", "stock"], ["orders", "Orders", "sell"], ["routes", "Routes", "deliver"], ["delivery", "Delivery", "deliver"], ["invoices", "Invoices", "money"], ["payments", "Payments", "money"], ["customers", "Customers", "sell"], ["reports", "Reports", "money"]];
+    var INNER = [["boxpiece", "Box or piece", "stock"], ["price", "Each buyer’s price", "sell"], ["store", "Store ordering", "sell"], ["counter", "Counter sales", "sell"], ["returns", "Returns", "money"]];
     function el(tag, attrs, parent, html) { var e = d.createElementNS(NS, tag); for (var k in attrs) e.setAttribute(k, attrs[k]); if (html != null) e.innerHTML = html; if (parent) parent.appendChild(e); return e; }
     function arc(r0, r1, a0, a1) {
       var p = function (r, a) { return (r * Math.cos(a * RAD)).toFixed(2) + " " + (r * Math.sin(a * RAD)).toFixed(2); };
@@ -162,7 +162,7 @@
       list.forEach(function (dd, k) {
         var a = angOf(k), dp = arc(r0, r1, a - span / 2 + 1.1, a + span / 2 - 1.1), rm = (r0 + r1) / 2, cls = inner ? " i" : "";
         var w = el("g", {}, wallG); el("path", { d: dp, "class": "rg-wall" + cls }, w);
-        var t = el("g", { "data-part": dd[1] }, topG); el("path", { d: dp, "class": "rg-top" }, t);
+        var t = el("g", { "data-part": dd[1], "data-job": dd[2] }, topG); el("path", { d: dp, "class": "rg-top" }, t);
         var c = el("path", { d: dp, "class": "rg-col" + cls, opacity: "0" }, t);
         var pos = el("g", { transform: "translate(" + (rm * Math.cos(a * RAD)).toFixed(2) + " " + (rm * Math.sin(a * RAD)).toFixed(2) + ")" }, t);
         var rot = el("g", {}, pos), sc = el("g", {}, rot);
@@ -180,7 +180,7 @@
     var caps = qa(".stx-cap"), steps = qa(".stx-steps li"), progB = q(".stx-prog b"), pillT = q(".pillT"), bts = qa(".bt"), tws = qa(".oTruck .tw");
     var O = { svgOrigin: "0 0" };
     var wide = W.innerWidth >= 1000 && W.innerHeight > 560;
-    var R0 = { x: 200, y: 222, s: wide ? 1.04 : 0.9 }, OP = { x: 200, y: 152 }, FRONT_O = OP.y + 0.5 * (124 + 26), FRONT_I = OP.y + 0.5 * (68 + 12);
+    var R0 = { x: 200, y: 222, s: wide ? 1.04 : 0.9 }, OP = { x: 200, y: 196 }, FRONT_O = OP.y + 0.5 * (124 + 26), FRONT_I = OP.y + 0.5 * (68 + 12);
     function place(sel, x, y, extra) { g.set(sel, Object.assign({ svgOrigin: "0 0", x: x, y: y }, extra || {})); }
     g.set(caps.slice(1), { autoAlpha: 0, y: 16 });
     g.set([ringO, ringI, wallO, wallI], { svgOrigin: "0 0", rotation: 0 });

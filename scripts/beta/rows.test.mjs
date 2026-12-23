@@ -98,7 +98,7 @@ test("W-2348: a persona login is accepted; an unknown one names the known person
   assert.equal(ok[0].login, "pricingOff");
   assert.throws(
     () => validateRows([{ name: "bad", path: "/x", login: "nobody" }], SEED),
-    /row bad: unknown login "nobody" \(pastdue, carrierOnly, pricingOff, financeOff, platformAdmin\)/,
+    /row bad: unknown login "nobody" \(pastdue, carrierOnly, invoiceLed, pricingOff, financeOff, platformAdmin\)/,
   );
 });
 

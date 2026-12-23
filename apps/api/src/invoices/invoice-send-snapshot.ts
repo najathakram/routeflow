@@ -50,6 +50,7 @@ export const SEND_SNAPSHOT_INCLUDE = {
           unitSku: true,
           baseUnitLabel: true,
           unit: true, // W-1185: the live selling unit names a plain line in the "Items" count
+          unitsPerBox: true, // W-2719: "Total by product" claims a piece total only with it (never hashed)
         },
       },
       // CQ-03: the category row names the levy charge ("CRV deposit")

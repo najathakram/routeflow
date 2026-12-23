@@ -412,6 +412,38 @@ describe("pending mirror: lines editable", () => {
     expect(toast).not.toHaveBeenCalled();
   });
 
+  it("W-2860: on a deliver-later draft the last product leads to Void, which cancels the sale and says so", async () => {
+    mockInvoice = invoice({ issueSaleOffered: true, deliverLater: true, voidCancelsSale: true });
+    renderWithProviders(<EditInvoicePage />);
+    await removeFirst();
+    expect(
+      screen.getByText(
+        "This is the only product on this invoice. To cancel the sale, void this invoice: the goods go back in stock.",
+      ),
+    ).toBeInTheDocument();
+    await press("Void invoice");
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "The sale is cancelled too, and the goods go back in stock.",
+    );
+  });
+
+  it("W-2860: the box promised a cancel but the server kept the sale: the message says so, as on the invoice", async () => {
+    mockInvoice = invoice({ issueSaleOffered: true, deliverLater: true, voidCancelsSale: true });
+    voidMutate.mockImplementation((_d, o) => o.onSuccess({ saleNotCancelled: true }));
+    renderWithProviders(<EditInvoicePage />);
+    await removeFirst();
+    await press("Void invoice");
+    await user().type(screen.getByLabelText(/why are you voiding/i), "entered twice");
+    await user().click(screen.getAllByRole("button", { name: /void invoice/i }).at(-1)!);
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith({
+      title: "Invoice voided",
+      description:
+        "The sale was not cancelled and its goods are still out. To cancel it, open its order.",
+      variant: "warning",
+    });
+  });
+
   it("holds the form while the check runs, so typing is not lost", () => {
     mockChecking = true;
     renderWithProviders(<EditInvoicePage />);
@@ -479,12 +511,12 @@ describe("pending mirror: lines editable", () => {
     },
   );
 
-  it("any other code keeps our own words", async () => {
+  it("any other code is told once, by the app-wide toast", async () => {
     previewMutate.mockImplementation((_d, o) => o.onError(refusal("SOMETHING_ELSE")));
     renderWithProviders(<EditInvoicePage />);
     await setQty("4");
     await press("Save changes");
-    expect(toast.mock.calls.at(-1)![0].description).not.toMatch(/server says/i);
+    expect(toast).not.toHaveBeenCalled(); // the page adds nothing to the app's own message
     expect(isIssuedEditLocalRefusal(refusal("SOMETHING_ELSE"))).toBe(false);
   });
 });
@@ -514,5 +546,97 @@ describe("pending mirror: lines not editable here", () => {
     expect(body).toMatchObject({ notes: "call first", expectedUpdatedAt: invoice().updatedAt });
     for (const key of ["items", "discount", "shippingFee", "issueDate"])
       expect(body).not.toHaveProperty(key);
+  });
+});
+
+describe("saved draft (W-2672): the hidden order is a draft too", () => {
+  const draft = (extra: Record<string, unknown> = {}) =>
+    invoice({ order: { status: "DRAFT", orderNumber: "1042" }, ...extra });
+  beforeEach(() => {
+    mockInvoice = draft();
+  });
+
+  it("saves at once with the opened revision: no review, and no words about an order", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await setQty("4");
+    await press("Save changes");
+
+    expect(previewMutate).not.toHaveBeenCalled();
+    const [body, options] = updateMutate.mock.calls[0];
+    expect(body).toMatchObject({ expectedOrderRevisionNumber: 7 });
+    expect(body.items[0]).toMatchObject({ qty: 4 });
+    act(() => options.onSuccess({ status: "DRAFT" }));
+    expect(toast).toHaveBeenCalledWith({
+      title: "Invoice updated",
+      description: "Draft invoice has been saved.",
+      variant: "success",
+    });
+    await waitFor(() => expect(push).toHaveBeenCalledWith("/invoices/inv-1"));
+  });
+
+  // #5865 words an issued save ("Saved.", credit moved, stock, Undo); a draft keeps one plain sentence
+  it("a lowered line saves at once; the answer's credit and status add no words and no Undo", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await setQty("2");
+    await press("Save changes");
+
+    expect(previewMutate).not.toHaveBeenCalled();
+    expect(updateMutate).toHaveBeenCalledTimes(1);
+    act(() =>
+      updateMutate.mock.calls[0][1].onSuccess({
+        status: "DRAFT",
+        orderRevisionNumber: 8,
+        invoicesRestated: [{ invoiceNumber: "INV-x", creditReturned: 5, balanceDue: 0 }],
+      }),
+    );
+    expect(toast.mock.calls).toEqual([
+      [
+        {
+          title: "Invoice updated",
+          description: "Draft invoice has been saved.",
+          variant: "success",
+        },
+      ],
+    ]);
+  });
+
+  it("issued meanwhile: the stale notice with Reload, no toast", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await setQty("4");
+    await press("Save changes");
+    act(() => updateMutate.mock.calls[0][1].onError(refusal("ORDER_CHANGED_DURING_EDIT", 409)));
+    expect(screen.getByTestId("invoice-stale-notice")).toBeInTheDocument();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
+  it("issued by someone else while open: the press shows Reload and saves nothing", async () => {
+    const { rerender } = renderWithProviders(<EditInvoicePage />);
+    mockInvoice = draft({ status: "SENT", issuedEditOn: true, editAction: "EDIT" });
+    rerender(<EditInvoicePage />);
+    await setQty("4");
+    await press("Save changes"); // a sent sale saves quietly (W-2602): the one press that could store
+
+    expect(screen.getByTestId("invoice-stale-notice")).toBeInTheDocument();
+    expect(updateMutate).not.toHaveBeenCalled();
+    expect(previewMutate).not.toHaveBeenCalled();
+  });
+
+  it("every row taken off: asks for a line, no void notice, nothing sent", async () => {
+    renderWithProviders(<EditInvoicePage />);
+    await user().click(screen.getByRole("button", { name: "Remove line" }));
+    await press("Save changes");
+    expect(screen.getByText("Add at least one line item.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Void invoice" })).toBeNull();
+    expect(previewMutate).not.toHaveBeenCalled();
+    expect(updateMutate).not.toHaveBeenCalled();
+  });
+
+  it("the locked date, discount and shipping say draft, not delivery", () => {
+    renderWithProviders(<EditInvoicePage />);
+    for (const what of ["issue date", "discount", "shipping"])
+      expect(
+        screen.getByText(new RegExp(`${what} can't be changed on a draft`, "i")),
+      ).toBeVisible();
+    expect(screen.queryByText(/until the order is/i)).toBeNull();
   });
 });

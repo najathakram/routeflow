@@ -58,6 +58,9 @@ import {
 } from "@/lib/invoice-status-display";
 import { useAuth } from "@/lib/auth-context";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
+import { INVOICE_COLUMNS } from "./invoice-columns";
+import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
+import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 
 /** Add calendar days to a YYYY-MM-DD date, in UTC end to end — mirrors
  *  invoices/new/page.tsx's addDaysIso (local-getter math loses a day across a
@@ -593,8 +596,31 @@ export default function InvoicesPage() {
     { enabled: pageSize.ready },
   );
   const { data, isError } = invoicesQuery;
+  // W-2863: the columns the business shows (display only; a CUSTOMER sees everything).
+  const columns = useBusinessColumns("invoices", INVOICE_COLUMNS);
+  const show = columns.show;
+  // The status cell also carries the staff's To collect chip, which has its own choice.
+  const showToCollect = !isCustomer && show("toCollect");
+  const showStatusCell = show("status") || showToCollect;
+  // With Status hidden nothing else says "late", "Void" or "Draft" in words (Due Date may be hidden
+  // too): the word moves next to the Invoice #.
+  const lateMark = (inv: Invoice) => {
+    if (show("status")) return null;
+    if (inv.status === "VOID" || inv.status === "DRAFT") {
+      const word = inv.status === "VOID" ? "Void" : "Draft";
+      return <span className="font-sans text-xs font-semibold text-navy/70">{word}</span>;
+    }
+    return resolveInvoiceListBalanceTone(inv) === "danger" ? (
+      <span className="font-sans text-xs font-semibold text-danger">Overdue</span>
+    ) : null;
+  };
+  // Invoice #, Customer and the actions, plus the columns that show.
+  const span =
+    3 +
+    [show("date"), showStatusCell, show("dueDate"), show("total"), show("balance")].filter(Boolean)
+      .length;
   // Held until the page size is known; a held read is still loading, not an empty list.
-  const isLoading = invoicesQuery.isLoading || (!pageSize.ready && !data);
+  const isLoading = invoicesQuery.isLoading || (!pageSize.ready && !data) || columns.loading;
 
   const invoices = data?.data ?? [];
   const meta = data?.meta;
@@ -923,6 +949,7 @@ export default function InvoicesPage() {
             {statusKeyOpen && <InvoiceStatusLegend className="mt-1.5" />}
           </div>
         )}
+        {columns.picker && <ColumnPicker {...columns.picker} onPhone business />}
       </div>
 
       {/* Phone cards — below md; the table below takes over from md up. Same balance helper and
@@ -935,8 +962,8 @@ export default function InvoicesPage() {
               key={inv.id}
               href={`/invoices/${inv.id}`}
               title={inv.invoiceNumber}
-              amountLabel="Balance Due"
-              amount={fmt(resolveInvoiceListBalance(inv))}
+              amountLabel={show("balance") ? "Balance Due" : undefined}
+              amount={show("balance") ? fmt(resolveInvoiceListBalance(inv)) : null}
               amountTone={resolveInvoiceListBalanceTone(inv)}
               subtitle={
                 <>
@@ -948,7 +975,7 @@ export default function InvoicesPage() {
               }
               badges={
                 <>
-                  {isCustomer ? (
+                  {!show("status") ? null : isCustomer ? (
                     <CustomerInvoiceStatusText status={inv.status} dueDate={inv.dueDate} />
                   ) : (
                     <InvoiceStatusText
@@ -960,14 +987,15 @@ export default function InvoicesPage() {
                       balanceDue={inv.balanceDue}
                     />
                   )}
-                  {!isCustomer && <ToCollectChip state={inv.toCollect} />}
+                  {showToCollect && <ToCollectChip state={inv.toCollect} />}
+                  {lateMark(inv)}
                 </>
               }
               meta={
                 <span className="flex flex-wrap gap-x-2 gap-y-0.5">
-                  <span>{fmtCalendarDate(invoiceDate(inv))}</span>
-                  <span>Due {fmtCalendarDate(inv.dueDate)}</span>
-                  <span>Total {fmt(Number(inv.total))}</span>
+                  {show("date") && <span>{fmtCalendarDate(invoiceDate(inv))}</span>}
+                  {show("dueDate") && <span>Due {fmtCalendarDate(inv.dueDate)}</span>}
+                  {show("total") && <span>Total {fmt(Number(inv.total))}</span>}
                 </span>
               }
               actions={renderRowActions(inv, "card")}
@@ -989,13 +1017,15 @@ export default function InvoicesPage() {
           <table className="w-full text-sm">
             <thead className="border-b border-surface-border bg-gray-50">
               <tr>
-                <th
-                  className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
-                  onClick={() => toggleSort("issueDate")}
-                  aria-sort={ariaSort("issueDate")}
-                >
-                  Date <SortIcon col="issueDate" />
-                </th>
+                {show("date") && (
+                  <th
+                    className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
+                    onClick={() => toggleSort("issueDate")}
+                    aria-sort={ariaSort("issueDate")}
+                  >
+                    Date <SortIcon col="issueDate" />
+                  </th>
+                )}
                 <th
                   className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
                   onClick={() => toggleSort("invoiceNumber")}
@@ -1006,49 +1036,62 @@ export default function InvoicesPage() {
                 <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70">
                   Customer
                 </th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
-                  onClick={() => toggleSort("status")}
-                  aria-sort={ariaSort("status")}
-                >
-                  Status <SortIcon col="status" />
-                </th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
-                  onClick={() => toggleSort("dueDate")}
-                  aria-sort={ariaSort("dueDate")}
-                >
-                  Due Date <SortIcon col="dueDate" />
-                </th>
-                <th
-                  className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
-                  onClick={() => toggleSort("total")}
-                  aria-sort={ariaSort("total")}
-                >
-                  Amount <SortIcon col="total" />
-                </th>
-                <th className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-navy/70">
-                  Balance Due
-                </th>
+                {showStatusCell &&
+                  (show("status") ? (
+                    <th
+                      className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
+                      onClick={() => toggleSort("status")}
+                      aria-sort={ariaSort("status")}
+                    >
+                      Status <SortIcon col="status" />
+                    </th>
+                  ) : (
+                    <th className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70">
+                      To collect
+                    </th>
+                  ))}
+                {show("dueDate") && (
+                  <th
+                    className="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
+                    onClick={() => toggleSort("dueDate")}
+                    aria-sort={ariaSort("dueDate")}
+                  >
+                    Due Date <SortIcon col="dueDate" />
+                  </th>
+                )}
+                {show("total") && (
+                  <th
+                    className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-navy/70 cursor-pointer select-none hover:text-navy transition-colors"
+                    onClick={() => toggleSort("total")}
+                    aria-sort={ariaSort("total")}
+                  >
+                    Amount <SortIcon col="total" />
+                  </th>
+                )}
+                {show("balance") && (
+                  <th className="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-navy/70">
+                    Balance Due
+                  </th>
+                )}
                 <th className="w-20 px-3 py-3" />
               </tr>
             </thead>
             <tbody className="divide-y divide-surface-border bg-white">
               {isLoading ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center">
+                  <td colSpan={span} className="px-4 py-12 text-center">
                     <Loader2 className="mx-auto h-6 w-6 animate-spin text-navy/70" />
                   </td>
                 </tr>
               ) : isError ? (
                 <tr>
-                  <td colSpan={8} className="px-4 py-12 text-center text-sm text-danger">
+                  <td colSpan={span} className="px-4 py-12 text-center text-sm text-danger">
                     Failed to load invoices. Please try again.
                   </td>
                 </tr>
               ) : invoices.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="p-0">
+                  <td colSpan={span} className="p-0">
                     {search ||
                     statusFilter ||
                     dateFrom ||
@@ -1107,65 +1150,81 @@ export default function InvoicesPage() {
                       onClick={() => router.push(`/invoices/${inv.id}`)}
                       className="group cursor-pointer transition-colors hover:bg-blue-50/40"
                     >
-                      <td className="px-4 py-3 text-sm text-navy">
-                        {fmtCalendarDate(invoiceDate(inv))}
-                      </td>
+                      {show("date") && (
+                        <td className="px-4 py-3 text-sm text-navy">
+                          {fmtCalendarDate(invoiceDate(inv))}
+                        </td>
+                      )}
                       <td className="px-4 py-3">
                         <div className="flex flex-col gap-0.5">
                           <span className="font-mono text-xs font-semibold text-brand-500">
                             {inv.invoiceNumber}
                           </span>
-                          <span
-                            className={cn(
-                              "inline-flex w-fit items-center rounded-full px-1.5 py-px text-[10px] font-medium leading-tight",
-                              (inv as any).orderId
-                                ? "bg-brand-50 text-brand-600"
-                                : "bg-surface-raised text-navy/70",
-                            )}
-                          >
-                            {(inv as any).orderId ? "From Order" : "Manual"}
-                          </span>
+                          {lateMark(inv)}
+                          {show("source") && (
+                            <span
+                              className={cn(
+                                "inline-flex w-fit items-center rounded-full px-1.5 py-px text-[10px] font-medium leading-tight",
+                                (inv as any).orderId
+                                  ? "bg-brand-50 text-brand-600"
+                                  : "bg-surface-raised text-navy/70",
+                              )}
+                            >
+                              {(inv as any).orderId ? "From Order" : "Manual"}
+                            </span>
+                          )}
                         </div>
                       </td>
                       <td className="px-4 py-3 font-medium text-navy">
                         {inv.customer?.businessName ?? "—"}
                         <MovedFromLabel movedFrom={inv.movedFrom} />
                       </td>
-                      <td className="px-4 py-3">
-                        <div className="flex flex-col items-start gap-1">
-                          {isCustomer ? (
-                            <CustomerInvoiceStatusText status={inv.status} dueDate={inv.dueDate} />
-                          ) : (
-                            <InvoiceStatusText
-                              status={inv.status}
-                              dueDate={inv.dueDate}
-                              isOverdue={inv.isOverdue}
-                              tenantDay={tenantDay}
-                              total={inv.total}
-                              balanceDue={inv.balanceDue}
-                            />
-                          )}
-                          {!isCustomer && <ToCollectChip state={inv.toCollect} />}
-                        </div>
-                      </td>
-                      <td className="px-4 py-3 text-sm text-navy">
-                        {fmtCalendarDate(inv.dueDate)}
-                      </td>
-                      <td className="px-4 py-3 text-right text-sm font-medium text-navy">
-                        {fmt(Number(inv.total))}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <span
-                          className={cn(
-                            "text-sm font-semibold",
-                            resolveInvoiceListBalanceTone(inv) === "danger"
-                              ? "text-danger"
-                              : "text-navy",
-                          )}
-                        >
-                          {fmt(balance)}
-                        </span>
-                      </td>
+                      {showStatusCell && (
+                        <td className="px-4 py-3">
+                          <div className="flex flex-col items-start gap-1">
+                            {!show("status") ? null : isCustomer ? (
+                              <CustomerInvoiceStatusText
+                                status={inv.status}
+                                dueDate={inv.dueDate}
+                              />
+                            ) : (
+                              <InvoiceStatusText
+                                status={inv.status}
+                                dueDate={inv.dueDate}
+                                isOverdue={inv.isOverdue}
+                                tenantDay={tenantDay}
+                                total={inv.total}
+                                balanceDue={inv.balanceDue}
+                              />
+                            )}
+                            {showToCollect && <ToCollectChip state={inv.toCollect} />}
+                          </div>
+                        </td>
+                      )}
+                      {show("dueDate") && (
+                        <td className="px-4 py-3 text-sm text-navy">
+                          {fmtCalendarDate(inv.dueDate)}
+                        </td>
+                      )}
+                      {show("total") && (
+                        <td className="px-4 py-3 text-right text-sm font-medium text-navy">
+                          {fmt(Number(inv.total))}
+                        </td>
+                      )}
+                      {show("balance") && (
+                        <td className="px-4 py-3 text-right">
+                          <span
+                            className={cn(
+                              "text-sm font-semibold",
+                              resolveInvoiceListBalanceTone(inv) === "danger"
+                                ? "text-danger"
+                                : "text-navy",
+                            )}
+                          >
+                            {fmt(balance)}
+                          </span>
+                        </td>
+                      )}
                       <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
                         {renderRowActions(inv)}
                       </td>

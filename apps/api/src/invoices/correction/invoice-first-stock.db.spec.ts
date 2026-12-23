@@ -1778,19 +1778,19 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     }, 90_000);
   });
 
-  it("a new price for a special-price customer: refused without a reason, saved with it, the reason and the user stored", async () => {
+  it("W-2854: a new price for a special-price customer saves with no reason; a reason alone then changes only the text", async () => {
     const s = await seed({ shipped: false });
     await h.prisma.customer.update({
       where: { id: s.order.customerId },
       data: { pricingTier: 3 },
     });
     await h.prisma.product.update({ where: { id: s.pA.id }, data: { priceTier3: "4.00" } });
-    const REFUSED = /^A reason is required to change A .* it's this customer's special price/;
-    await expect(saveA(s, { unitPrice: 4.5 })).rejects.toMatchObject({
-      message: expect.stringMatching(REFUSED),
+    await saveA(s, { unitPrice: 4.5 });
+    expect((await lineAOf(s)).line).toMatchObject({
+      overrideReason: null,
+      overriddenBy: s.users.TENANT_ADMIN,
     });
-    await expectUntouched(s);
-    await saveA(s, { unitPrice: 4.5, overrideReason: " Agreed by phone " }); // before: refused all the same
+    await saveA(s, { unitPrice: 4.5, overrideReason: " Agreed by phone " });
     const { line, row } = await lineAOf(s);
     for (const l of [line, row])
       expect({ ...l, unitPrice: Number(l.unitPrice) }).toMatchObject({
@@ -2256,6 +2256,43 @@ describeDb("IF-1S PR 3: invoice-led sale edits through PATCH /invoices, real Pos
     expect(resync).toHaveBeenCalledTimes(1);
     await expectUntouched(s);
   }, 90_000);
+
+  // W-2604: Undo is this pair of saves. Nothing may be left over, or the screen's button would promise what it can't do.
+  it.each([
+    ["a raise", 12, 10],
+    ["a lower that came back", 8, 10],
+  ])(
+    "W-2604 %s, then the save back to 10: stock, totals, status and order quantities equal the start",
+    async (_what, to, back) => {
+      const s = await seed({});
+      const state = async () => {
+        const inv = await invoiceOf(s.invoice.id);
+        const line = await lineOf(s.lineA.id);
+        return {
+          onHand: await onHand(s.pA.id),
+          total: Number(inv.total),
+          tax: Number(inv.taxAmount),
+          status: inv.status,
+          billed: await invoiceQtyOf(s, s.pA.id),
+          ordered: Number(line.qty),
+          delivered: Number(line.deliveredQty),
+        };
+      };
+      const start = await state();
+      for (const qty of [to, back]) {
+        await patch(s, {
+          items: await linesOf(s, { [s.pA.id]: { qty } }),
+          expectedUpdatedAt: await tokenOf(s.invoice.id),
+          ...(qty < (await state()).billed
+            ? { shippedLines: [{ orderItemId: s.lineA.id, answer: "CAME_BACK" }] }
+            : {}),
+        });
+      }
+      expect(await state()).toEqual(start);
+      await expectParity(s);
+    },
+    90_000,
+  );
 
   // --- W-2601 (M6): a return or a credit memo on one line holds that line only -----------------------------------------
 

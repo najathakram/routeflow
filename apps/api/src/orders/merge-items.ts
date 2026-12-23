@@ -31,12 +31,8 @@ export interface MergeLineSnapshot {
   // override freezes it wrongly forever). R0 of the F30 close-out.
   priceType?: string | null;
   notes?: string | null;
-  // B465: the existing row's documented reason for a MANUAL override. Must
-  // travel WITH unitPrice (never separately) — a MANUAL-priced line on a
-  // SPECIAL-tier product that folds through with its price but not its reason
-  // would trip updateOrderItems's "a price change on a SPECIAL line needs a
-  // reason" refusal on every future merge, even though nothing here is
-  // actually changing the price.
+  // B465: the existing row's documented reason for a MANUAL override. Travels WITH unitPrice (never
+  // separately), so a fold never loses it.
   overrideReason?: string | null;
   // B297 row 340: the line's own category and rate trio (a full OrderItem row carries them). They decide, via
   // `foldTarget`, whether an incoming quantity may be ADDED to this line or must go on a new live-stamped one.

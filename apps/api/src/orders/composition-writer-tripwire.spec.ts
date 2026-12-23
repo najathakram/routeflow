@@ -96,6 +96,10 @@ const REGISTRY: Record<string, Entry> = {
   },
   // SA-762r F1: the cancel's line-status flip, moved verbatim out of changeStatus into the shared unwind.
   "orders/order-cancel-tx.ts::cancelOrderInTx": { kind: "exempt", reason: "status only" },
+  "orders/order-cancel-tx.ts::clearChargeDelivered": {
+    kind: "exempt",
+    reason: "deliveredQty only; no qty, price or composition column",
+  },
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": {
     kind: "exempt",
     reason: "deliveredQty reset to 0 only; no qty, price or composition column",
@@ -103,6 +107,11 @@ const REGISTRY: Record<string, Entry> = {
   "orders/delivered-stamp.ts::stampDeliveredInFull": {
     kind: "exempt",
     reason: "SA-763r: writes only OrderItem.deliveredQty, on lines with no delivery evidence",
+  },
+  "orders/delivered-stamp.ts::stampAddedCharges": {
+    kind: "exempt",
+    reason:
+      "W-2653: writes only OrderItem.deliveredQty, on product-less charge lines, which have no components",
   },
   "orders/delivered-line-correction.ts::applyLineCorrections": {
     kind: "exempt",

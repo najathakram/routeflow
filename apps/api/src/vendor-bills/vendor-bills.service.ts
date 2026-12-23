@@ -259,6 +259,14 @@ const ledgerGap = (
       : {}),
   });
 
+/** W-2214 C3: rows written before the column keep the number only in the notes phrase; show it. */
+function withSupplierNumber<
+  T extends { supplierInvoiceNumber: string | null; notes: string | null },
+>(bill: T): T {
+  const stored = bill.supplierInvoiceNumber ?? extractSupplierInvoiceNumber(bill.notes);
+  return { ...bill, supplierInvoiceNumber: stored ?? null };
+}
+
 @Injectable()
 export class VendorBillsService {
   private readonly logger = new Logger(VendorBillsService.name);
@@ -2706,6 +2714,7 @@ export class VendorBillsService {
         where,
         include: {
           supplier: { select: { id: true, name: true } },
+          purchaseOrder: { select: { id: true, poNumber: true } },
           payments: { orderBy: { createdAt: "desc" }, take: 1 },
           items: {
             include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
@@ -2719,7 +2728,7 @@ export class VendorBillsService {
       this.prisma.forTenant().vendorBill.count({ where: { status: "DRAFT", OR: needsMappingOr } }),
     ]);
     return {
-      data,
+      data: data.map(withSupplierNumber),
       meta: { total, page, limit, totalPages: Math.ceil(total / limit), needsMappingCount },
     };
   }
@@ -2757,12 +2766,7 @@ export class VendorBillsService {
       },
     });
     if (!bill) throw new NotFoundException("Vendor bill not found");
-    // W-2214 C3: rows written before the column keep the number only in the notes phrase; show it.
-    return {
-      ...bill,
-      supplierInvoiceNumber:
-        bill.supplierInvoiceNumber ?? extractSupplierInvoiceNumber(bill.notes) ?? null,
-    };
+    return withSupplierNumber(bill);
   }
 
   // ─── Product Mapping Memory ───────────────────────────────────────────────────

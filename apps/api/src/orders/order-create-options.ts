@@ -89,6 +89,8 @@ export interface CreateOrderOptions {
   counterSale?: boolean;
   /** IF-1S.7 7b: the order begins as an invoice-first draft; create() writes its origin marker (audit row) in its own transaction. Only the draft wrapper sets it; never a DTO field. */
   invoiceFirstDraft?: true;
+  /** W-2860: with `invoiceFirstDraft`, the sale was saved as "deliver later" (PENDING, its goods out of stock). */
+  deliverLater?: true;
   /**
    * The author marker every line of this create() is stamped with, instead of the acting principal's. Only the
    * not-on-truck change-request rollover sets it: its draft is created as the buyer pseudo-user, but the line is the

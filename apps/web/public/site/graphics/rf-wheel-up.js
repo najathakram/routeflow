@@ -1,5 +1,5 @@
 /* The wheel, hero variant: the hero's dial IS the wheel. On the first scroll it grows out of the hero, comes apart with every
-   piece named, stops on what a first-time wholesaler most needs, and goes back together as "One system."
+   piece named, stops on what a first-time wholesaler most needs, and goes back together as "One system".
    const w = RFWheel.mount(el, { refreshPriority: 0, scrub: 0.7, snap: true, top: null, copy: ".hx-copy" }); w.destroy() reverts every
    tween, trigger and listener and puts the element back as it was. <div data-scene="wheel" data-copy=".hx-copy"></div> mounts by itself.
    Every number below is made-up sample data. */
@@ -29,7 +29,7 @@
     { k: "bills", t: "Supplier bills", s: "See what you owe." },
     { k: "inventory", t: "Inventory", s: "See what you have, box by box." },
     { k: "orders", t: "Orders", s: "Take orders in boxes or pieces." },
-    { k: "routes", t: "Routes", s: "Put the stops in a good order.", n: ADD },
+    { k: "routes", t: "Routes", s: "Put the stops in order, or let it sort them for you.", n: ADD },
     { k: "delivery", t: "Delivery", s: "Drivers see each stop and can start or skip it.", n: ADD },
     { k: "invoices", t: "Invoices", s: "Turn the order into an invoice. Send it after delivery." },
     { k: "payments", t: "Payments", s: "Record the check. The balance goes to zero, and you see who still owes you." },
@@ -40,8 +40,8 @@
     { k: "boxpiece", t: "Box or piece", s: "Sell a full box or one piece." },
     { k: "price", t: "Each buyer’s price", s: "Put one store on its own price level." },
     { k: "store", t: "Store ordering", s: "Stores see their own prices and order online." },
-    { k: "counter", t: "Counter sales", s: "Select it when you set up your account. No fee. Scan, record the payment, print a receipt." },
-    { k: "returns", t: "Returns", s: "Take goods back. Give store credit. Give cash back on a fully paid invoice with no store credit or advance on it, up to the cash taken." },
+    { k: "counter", t: "Counter sales", s: "Scan, record the payment, print a receipt. No fee. Select it when you set up your account." },
+    { k: "returns", t: "Returns", s: "Take goods back. Give store credit. Cash back needs a fully paid invoice with no store credit or advance on it, and stays within the cash taken on that sale." },
   ];
   const ALL = OUTER.concat(INNER), NO = OUTER.length, N = ALL.length, STEP_O = 360 / NO;
   /* Nothing has been shown yet when the wheel opens, so it stops only on what a first-time wholesaler asks first: what did they
@@ -50,8 +50,8 @@
   const EYE_O = "Your daily work", EYE_I = "How you sell";
   const HINT = "Scroll to look inside";
   const HERO = [
-    { t: "Look inside.", s: "Buy, sell, get paid. Then buy again." },
-    { t: "One system.", s: "You do every step in " + NAME + ", start to finish." },
+    { t: "Look inside", s: "Buy, sell, get paid. Then buy again." },
+    { t: "One system", s: "You do every step in " + NAME + ", start to finish." },
   ];
 
   /* Fine-line icons on a 48 grid. Our own drawings. */

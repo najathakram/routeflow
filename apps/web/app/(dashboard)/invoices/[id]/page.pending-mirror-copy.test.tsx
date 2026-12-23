@@ -148,3 +148,32 @@ describe("invoice page: the pending-mirror wording follows the order, then the c
     expect(send).toHaveAccessibleDescription("Sends after delivery");
   });
 });
+
+describe("invoice page: a saved draft (W-2672)", () => {
+  const saved = (linesEditableBeforeDelivery: boolean) => {
+    mockCapability = STORE_ONLY;
+    mockInvoice = {
+      ...draftMirror(),
+      editAction: "EDIT_ORDER",
+      linesEditableBeforeDelivery,
+      issueSaleOffered: linesEditableBeforeDelivery, // the server offers both to the same people
+      order: { ...draftMirror().order, status: "DRAFT" },
+    };
+    renderWithProviders(<InvoiceDetailPage />);
+    return document.body.textContent ?? "";
+  };
+
+  it("lines open: no note, no locked Send, no Update from order, no Edit on order; Edit stays", () => {
+    const text = saved(true);
+    expect(text).not.toContain("This invoice follows order");
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    expect(screen.queryByText("Update from order")).toBeNull();
+    expect(screen.queryByText("Edit on order")).toBeNull();
+    expect(screen.getAllByRole("link", { name: "Edit" }).length).toBeGreaterThan(0);
+  });
+
+  it("lines shut (switch off, or not theirs to issue): as before", () => {
+    expect(saved(false)).toContain("This invoice follows order");
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+});

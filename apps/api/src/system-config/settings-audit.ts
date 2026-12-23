@@ -4,6 +4,7 @@ import {
   ACCOUNT_BALANCE_MODE_KEY,
   INVOICE_LAYOUT_KEYS,
   LINE_GROUPING_SEED_KEY,
+  PRODUCT_TOTALS_PLACES_KEY,
 } from "../invoices/invoice-layout";
 
 /**
@@ -23,6 +24,11 @@ export const SETTINGS_AUDIT_VALUE_KEYS: readonly string[] = [
   "settings.quickKeys",
   "settings.navLayout",
   "settings.receiptFooter",
+  "settings.listColumns.vendorBills", // W-2855
+  "settings.listColumns.orders", // W-2863
+  "settings.listColumns.invoices",
+  "settings.listColumns.customers",
+  "settings.listColumns.products",
   "lists.defaultPageSize",
   "invoices.startMode",
   "invoice.ccRecipients",
@@ -46,6 +52,7 @@ export const SETTINGS_AUDIT_VALUE_KEYS: readonly string[] = [
   ...Object.values(INVOICE_LAYOUT_KEYS),
   ACCOUNT_BALANCE_MODE_KEY, // IF-4b
   LINE_GROUPING_SEED_KEY, // W-1485 PR-4
+  PRODUCT_TOTALS_PLACES_KEY, // W-2719
   "invoice.depositDefaultPercent",
   "invoice.depositCollectAtOrder",
   "costing.method",

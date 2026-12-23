@@ -49,6 +49,7 @@ import {
   readPreviousNavLayout,
   writeNavLayout,
 } from "./nav-layout-settings";
+import { listColumnsKey, readListColumns, UpdateListColumnsDto } from "./list-columns-settings";
 
 import { RequirePermission, PermissionBase } from "../auth/permissions/permission.decorators";
 import {
@@ -57,6 +58,7 @@ import {
   INVOICE_TEXT_KEYS,
   LINE_GROUPING_SEED_KEY,
   readInvoiceLayout,
+  PRODUCT_TOTALS_PLACES_KEY,
 } from "../invoices/invoice-layout";
 import { readLineGroupingSeed } from "../invoices/invoice-line-grouping";
 import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY, parseListPageSize } from "./list-page-size";
@@ -152,6 +154,7 @@ export class SettingsController {
       }
     }
 
+    const layout = await readInvoiceLayout(this.svc);
     return {
       businessName,
       ownerName,
@@ -167,7 +170,8 @@ export class SettingsController {
       // SA-762r F6: the counter receipt's footer line ("" when the tenant has not set one).
       receiptFooter: all["settings.receiptFooter"] ?? "",
       // the invoices' own switch (Settings > Invoices): the live receipt and the reprint follow it like the emailed receipt
-      hideOriginalPrice: (await readInvoiceLayout(this.svc)).hideOriginalPrice,
+      hideOriginalPrice: layout.hideOriginalPrice,
+      productTotalsPlaces: layout.productTotalsPlaces, // W-2719: every staff screen reads it here
       invoiceNotes,
       invoiceTerms,
       timezone,
@@ -175,6 +179,8 @@ export class SettingsController {
       quickKeys: this.quickKeys.fromAll(all),
       // SA-1209: the sidebar layout, defaults filled; a missing or corrupt value is the default. Every staff role reads it here.
       navLayout: parseNavLayoutSettings(all[NAV_LAYOUT_CONFIG_KEY]),
+      // W-2855: the columns the business hides per list; every staff screen reads it here.
+      listColumns: readListColumns(all),
       // IF-9b: the business's default rows per page on lists; null when unset or not an allowed size (lists use 20).
       listDefaultPageSize: parseListPageSize(await this.svc.get(LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY)),
       // W-1374 P-61d: the business's list kit rollout map, the RAW stored string (null when unset). Not parsed
@@ -856,6 +862,7 @@ export class SettingsController {
       // SA-1197 / IF-4a: the account block, absent = ON (the same parse: only the stored "false" turns it off).
       showAccountBalance: layout.showAccountBalance,
       accountBalanceMode: layout.accountBalanceMode, // IF-4b
+      productTotalsPlaces: layout.productTotalsPlaces, // W-2719
       hideDueTerms: layout.hideDueTerms, // W-1486
       showPaymentInstructions: layout.showPaymentInstructions,
       footerText: layout.footerText,
@@ -891,6 +898,10 @@ export class SettingsController {
     }
     if (dto.accountBalanceMode !== undefined) {
       await this.svc.set(ACCOUNT_BALANCE_MODE_KEY, dto.accountBalanceMode, "customer"); // IF-4b
+    }
+    if (dto.productTotalsPlaces !== undefined) {
+      const places = JSON.stringify([...new Set(dto.productTotalsPlaces)]); // W-2719
+      await this.svc.set(PRODUCT_TOTALS_PLACES_KEY, places, "customer");
     }
     if (dto.depositDefaultPercent !== undefined) {
       await this.svc.set(
@@ -979,6 +990,17 @@ export class SettingsController {
       );
     }
     return readPreviousNavLayout({ svc: this.svc, db: this.prisma }, tenantId);
+  }
+
+  // ─── List columns (W-2855) ────────────────────────────────────────────────
+  // Read: with GET /settings (every staff role). Write: admin only; `svc.set` writes the audit row. Display only.
+
+  @Patch("list-columns")
+  @Roles(UserRole.TENANT_ADMIN)
+  @UsePipes(new ValidationPipe({ whitelist: true }))
+  async updateListColumns(@Body() dto: UpdateListColumnsDto) {
+    await this.svc.set(listColumnsKey(dto.list), JSON.stringify(dto.hidden), "customer");
+    return { list: dto.list, hidden: dto.hidden }; // the DTO already holds it to what the reader accepts
   }
 
   // ─── Remittance / how-to-pay config (P5-14) ────────────────────────────────

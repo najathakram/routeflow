@@ -1,14 +1,13 @@
 /**
  * #2716c / SA-558c / SA-558d — the order-edit call sites' adapters over THE staff price-override
  * rule, `decideStaffOverride` (@routeflow/pricing): within half a cent of the baseline is not an
- * override; a special-tier change needs a reason; otherwise below list => DISCOUNTED, at or above
+ * override; otherwise below list => DISCOUNTED, at or above
  * list => MANUAL, originalPrice = LIST, price rounded to cents. Each arm only chooses its own
  * baseline: the line's STORED price for an existing-line edit (B), the customer's TIER price for a
  * line added during an edit (C) and for a replaceAll line with no stored counterpart. Forward-only:
  * an untouched line keeps its stored type. The only MANUAL stamped here without the shared rule is
  * the unlisted line (no list price exists).
  */
-import { BadRequestException } from "@nestjs/common";
 import { PriceType } from "@prisma/client";
 import { decideStaffOverride, roundMoney, withinStaffOverrideTolerance } from "@routeflow/pricing";
 
@@ -18,27 +17,20 @@ export interface StaffPricedLine {
   originalPrice: number | null;
   /**
    * SA-811a R2: the customer's own price ABOVE the unit's list, echoed back by staff. It is stored as the sticky upsell's twin
-   * (MANUAL, original = list, upsell-redacted) but is NOT a staff override: no attribution, no reason.
+   * (MANUAL, original = list, upsell-redacted) but is NOT a staff override: no attribution.
    */
   layerManual?: true;
 }
 
-function decideOrRefuse(input: {
+function decideLine(input: {
   overridePrice: number;
   baselinePrice: number;
   listPrice: number;
   isSpecialTier: boolean;
-  hasReason: boolean;
-  productName?: string | null;
   /** S19, flag.units_prices_v2 only: the baseline is a customer-layer price above the unit's list (SA-811a R2). */
   aboveList?: boolean;
 }): StaffPricedLine {
   const d = decideStaffOverride(input);
-  if ("refused" in d) {
-    throw new BadRequestException(
-      `A reason is required to change ${input.productName ?? "this line"} — it's this customer's special price`,
-    );
-  }
   // the ONE shared step: an echoed above-list customer price is SPECIAL by the rule, MANUAL by R2
   return input.aboveList && d.priceType === "SPECIAL"
     ? { ...d, priceType: PriceType.MANUAL, layerManual: true }
@@ -51,8 +43,8 @@ export const isOverride = (d: Pick<StaffPricedLine, "priceType" | "layerManual">
 
 /**
  * (B) existing-line edit. `null` = the line is untouched (no price sent, or within ½¢ of stored).
- * The REASON baseline is the stored price, but the CLASSIFICATION keeps rule A's tier band (SA-592):
- * a price within ½¢ of the customer's TIER price restores SPECIAL / STANDARD, no reason needed
+ * The baseline is the stored price, but the CLASSIFICATION keeps rule A's tier band (SA-592):
+ * a price within ½¢ of the customer's TIER price restores SPECIAL / STANDARD
  * (the result is not an override, see {@link isOverride}; the caller clears the stale reason).
  */
 export function decideEditedLinePrice(input: {
@@ -61,10 +53,7 @@ export function decideEditedLinePrice(input: {
   tierPrice: number;
   listPrice: number;
   isSpecialTier: boolean;
-  /** A reason sent with the edit OR already on the line. */
-  hasReason: boolean;
   isUnlisted: boolean;
-  productName?: string | null;
   aboveList?: boolean;
 }): StaffPricedLine | null {
   const { overridePrice, storedPrice } = input;
@@ -78,7 +67,7 @@ export function decideEditedLinePrice(input: {
     };
   }
   const restore = withinStaffOverrideTolerance(overridePrice, input.tierPrice);
-  return decideOrRefuse({
+  return decideLine({
     ...input,
     overridePrice,
     baselinePrice: restore ? input.tierPrice : storedPrice,
@@ -91,11 +80,9 @@ export function decideAddedLinePrice(input: {
   tierPrice: number;
   listPrice: number;
   isSpecialTier: boolean;
-  hasReason: boolean;
-  productName?: string | null;
   aboveList?: boolean;
 }): StaffPricedLine {
-  return decideOrRefuse({ ...input, baselinePrice: input.tierPrice });
+  return decideLine({ ...input, baselinePrice: input.tierPrice });
 }
 
 /**
@@ -109,10 +96,6 @@ export function decideReplaceAllLinePrice(input: {
   tierPrice: number;
   listPrice: number;
   isSpecialTier: boolean;
-  hasReason: boolean;
-  /** The staff create-merge's brand-new lines were never reason-checked. */
-  skipReasonGuard: boolean;
-  productName?: string | null;
   aboveList?: boolean;
 }): StaffPricedLine & { repriced: boolean; restored?: true } {
   const { existing, overridePrice } = input;
@@ -124,15 +107,13 @@ export function decideReplaceAllLinePrice(input: {
       repriced: false,
     };
   }
-  // SA-592: the tier price typed back on an existing line restores its clean type (no reason).
+  // SA-592: the tier price typed back on an existing line restores its clean type.
   const restore = !!existing && withinStaffOverrideTolerance(overridePrice, input.tierPrice);
-  const d = decideOrRefuse({
+  const d = decideLine({
     overridePrice,
     baselinePrice: existing && !restore ? existing.unitPrice : input.tierPrice,
     listPrice: input.listPrice,
     isSpecialTier: input.isSpecialTier,
-    hasReason: input.hasReason || input.skipReasonGuard,
-    productName: input.productName,
     aboveList: input.aboveList,
   });
   return restore ? { ...d, repriced: false, restored: true } : { ...d, repriced: isOverride(d) };
