@@ -52,7 +52,7 @@ export default function ForgotPasswordPage() {
       audience="distributor"
       kicker="Distributor workspace"
       title="Reset your password"
-      lead="Let's get you back in. Enter your email and we'll send a reset link."
+      lead="Let's get you back in. Enter your email. We'll email you a link."
       footer={
         <Link
           href="/login"

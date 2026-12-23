@@ -508,6 +508,14 @@ describeDb("W-2918b: account mails reach the person, on a real database", () => 
       expect(isConfirm(mails[4]!)).toBe(true);
     });
 
+    it("five active and one waiting: five reset mails, and the confirmation still goes", async () => {
+      const email = address("owner");
+      for (let i = 0; i < 5; i++) await mkUser((await mkTenant()).id, email);
+      await mkWaiting((await mkTenant()).id, email);
+      await forgot(email);
+      expect([mails.filter(isReset).length, mails.filter(isConfirm).length]).toEqual([5, 1]);
+    });
+
     it("an admin somebody turned off gets nothing, from here or from Send it again", async () => {
       const t = await mkTenant();
       const user = await mkWaiting(t.id, address("owner"));

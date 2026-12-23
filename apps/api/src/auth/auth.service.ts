@@ -779,8 +779,9 @@ export class AuthService {
         waiting = everywhere[1];
       }
     }
-    if (waiting.length > 0 && matches.length < PASSWORD_RESET_MAX_ACCOUNTS) {
-      const max = PASSWORD_RESET_MAX_ACCOUNTS - matches.length;
+    if (waiting.length > 0) {
+      // Always room for one: a waiting sign-up is never crowded out by active accounts.
+      const max = Math.max(1, PASSWORD_RESET_MAX_ACCOUNTS - matches.length);
       await enqueueAddressRequest(
         this.signupMailQueue,
         RESEND_VERIFICATION_JOB,
