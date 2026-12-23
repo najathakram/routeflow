@@ -273,7 +273,7 @@ export function BillsList({
                       onClick={() => router.push(`/vendor-bills/${bill.id}`)}
                       className={cn(
                         "cursor-pointer transition-colors hover:bg-surface-raised",
-                        overdue && "border-l-4 border-l-red-400",
+                        overdue && "border-l-4 !border-l-red-400",
                         selectedBills.has(bill.id) && "bg-brand-50",
                       )}
                     >
@@ -287,6 +287,12 @@ export function BillsList({
                       </td>
                       <td className="px-4 py-3 font-mono text-xs font-semibold text-navy">
                         {bill.billNumber}
+                        {/* With Due date hidden the late mark moves here. */}
+                        {!show("dueDate") && overdue && (
+                          <span className="ml-1.5 font-sans text-xs font-semibold text-red-500">
+                            Overdue
+                          </span>
+                        )}
                         {bill.status === "DRAFT" &&
                           ((bill.items ?? []).length === 0 ||
                             (bill.items ?? []).some((i) => !i.productId)) && (
