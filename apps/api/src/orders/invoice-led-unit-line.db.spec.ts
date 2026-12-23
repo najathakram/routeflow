@@ -71,6 +71,7 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
   async function cleanupTenant(tenantId: string): Promise<void> {
     const w = { where: { tenantId } };
     await prisma.regulatedSalesLedger.deleteMany(w);
+    await prisma.changeRequest.deleteMany(w);
     await prisma.auditLog.deleteMany(w);
     await prisma.stockMovement.deleteMany(w);
     await prisma.deliveryMutation.deleteMany(w);
@@ -79,6 +80,11 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     await prisma.orderRevision.deleteMany(w);
     await prisma.orderItem.deleteMany(w);
     await prisma.order.deleteMany(w);
+    await prisma.routeRunStop.deleteMany(w);
+    await prisma.routeRun.deleteMany(w);
+    await prisma.routeStop.deleteMany(w);
+    await prisma.route.deleteMany(w);
+    await prisma.driver.deleteMany(w);
     await prisma.customer.deleteMany(w);
     await prisma.productUnit.deleteMany(w);
     await prisma.product.deleteMany(w);
@@ -1002,9 +1008,12 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     90_000,
   );
 
+  /** 0 Cases + 8 pcs: a line no count can name. */
+  const LOOSE_ONLY = { unitsPerBox: 12, boxes: 0, pieces: 8, qty: 8, subtotal: 16 };
+
   /** The line on a confirmed order, setting off: nothing delivered, nothing billed. */
-  async function seedOpen(shape: SeedOptions["shape"]) {
-    const s = await seed({ on: false, shape });
+  async function seedOpen(shape: SeedOptions["shape"], more: SeedOptions = {}) {
+    const s = await seed({ ...more, on: false, shape });
     const open = { status: "PENDING", deliveredQty: 0, invoicedQty: 0 } as const;
     await prisma.invoice.delete({ where: { id: s.invoice.id } });
     await prisma.deliveryMutation.deleteMany({ where: { tenantId: s.tenantId } });
@@ -1028,6 +1037,302 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     },
     90_000,
   );
+
+  // ── W-2801, the credit limit: pieces already on the line never cause the refusal ──────────────────────────────
+
+  /** 3 Cases + 8 pcs not delivered yet, for a customer with a credit limit. */
+  async function seedLimited(
+    limit: number,
+    more: Pick<SeedOptions, "shape" | "order" | "perPiece">,
+  ) {
+    const s = await seedOpen(more.shape ?? PART, more);
+    const creditLimit = limit.toFixed(2);
+    await prisma.customer.update({ where: { id: s.order.customerId }, data: { creditLimit } });
+    return s;
+  }
+  const storedTotal = async (s: Seeded) =>
+    Number((await prisma.order.findUniqueOrThrow({ where: { id: s.order.id } })).total);
+  const watchRecords = async (s: Seeded) =>
+    (
+      await prisma.auditLog.findMany({
+        where: { tenantId: s.tenantId, action: "credit-limit.watch", entityId: s.order.id },
+      })
+    ).map((r) => r.meta as { site: string; counted: number; limit: number });
+  const overLimit = (exposure: number) => ({
+    response: { code: "CREDIT_LIMIT_EXCEEDED", exposure },
+  });
+  const NOTE = { notes: "Top shelf" };
+
+  // [what, the change, business tax %, seed, the total without the 8 pieces, the right total]
+  const LIMITED = [
+    ["a note alone", NOTE, null, {}, 72, 88],
+    ["30.00", REPRICED, null, {}, 90, 110],
+    ["30.00, taxed", REPRICED, "8.25", {}, 97.43, 119.08],
+    ["30.00, an order discount", REPRICED, null, { order: { discountAmount: 10 } }, 80, 100],
+    ["30.00, a tax per piece", REPRICED, null, { perPiece: 0.07 }, 92.52, 113.08],
+  ] as const;
+
+  it.each(LIMITED)(
+    "W-2801, a credit limit the 3 Cases fit exactly: %s is saved, the right total stored and recorded once",
+    async (_what, change, tax, more, whole, right) => {
+      const s = await seedLimited(whole, more);
+      salesTax = tax;
+      await edit(s, pageBody(s, change)); // before: 409, "exposure to" the right total
+      expect((await figuresOf(s)).line?.slice(0, 3)).toEqual([44, 3, 8]);
+      expect(await storedTotal(s)).toBe(right);
+      await edit(s, pageBody(s, { notes: "Second save" }));
+      expect(await storedTotal(s)).toBe(right);
+      const hit = { site: "order.edit", limit: whole, counted: right };
+      expect(await watchRecords(s)).toEqual([expect.objectContaining(hit)]);
+    },
+    90_000,
+  );
+
+  it.each(LIMITED.slice(1))(
+    "W-2801, a credit limit one cent under the 3 Cases: %s is refused at the 3 Cases' figure",
+    async (_what, change, tax, more, whole) => {
+      const s = await seedLimited(Math.round(whole * 100 - 1) / 100, more);
+      salesTax = tax;
+      await expect(edit(s, pageBody(s, change))).rejects.toMatchObject(overLimit(whole));
+      expect(await watchRecords(s)).toEqual([]);
+    },
+    90_000,
+  );
+
+  it.each([
+    ["the 3 Cases alone at 100.00", 100, { unitPrice: 100, overrideReason: "Agreed price" }, 300],
+    ["a raised count: 4 Cases", 95.99, { qty: 4 }, 96],
+  ])(
+    "W-2801, still refused over the credit limit, as before: %s",
+    async (_what, limit, change, exposure) => {
+      const s = await seedLimited(limit, {});
+      await expect(edit(s, pageBody(s, change))).rejects.toMatchObject(overLimit(exposure));
+    },
+    90_000,
+  );
+
+  /** Another product to add: 4 at 5.00. */
+  let trays = 0;
+  const tray = (s: Seeded) => {
+    const { tenantId } = s;
+    const data = {
+      tenantId,
+      name: `Tray ${(trays += 1)} ${tenantId}`,
+      unit: "ea",
+      pricePerUnit: 5,
+    };
+    return prisma.product.create({ data: { ...data, currentStock: 100 } });
+  };
+
+  it("W-2801, the credit limit: a line added after the 8 pieces were kept counts in full, they don't", async () => {
+    const refused = await seedLimited(91.99, {});
+    const adds = async (s: Seeded) => [{ action: "ADD", productId: (await tray(s)).id, qty: 4 }];
+    await expect(edit(refused, await adds(refused))).rejects.toMatchObject(overLimit(92));
+
+    const s = await seedLimited(92, {}); // 3 Cases 72.00 + 20.00
+    await edit(s, await adds(s));
+    expect(await storedTotal(s)).toBe(108);
+  }, 90_000);
+
+  it("W-2801, the credit limit on 0 Cases + 8 pcs: a new price alone is saved, 20.00 stored and recorded", async () => {
+    const s = await seedLimited(5, { shape: LOOSE_ONLY, order: { discountAmount: 2 } });
+    salesTax = "8.25";
+    const { id, unitLabel } = s.line;
+    const entry = { id, action: "UPDATE", unitLabel, productId: s.product.id };
+    await edit(s, [{ ...entry, ...REPRICED, boxes: 0, pieces: 8 }]);
+    expect((await figuresOf(s)).line).toEqual([8, 0, 8, 20]);
+    expect(await watchRecords(s)).toHaveLength(1);
+    await edit(s, [{ ...entry, ...NOTE }]);
+    expect((await figuresOf(s)).line).toEqual([8, 0, 8, 20]);
+  }, 90_000);
+
+  it("W-2801, the credit limit judged again after a return on the same save: the same figure, one record", async () => {
+    const s = await seedLimited(90, {});
+    const captureAndIssueInTx = jest.fn(async () => ({ minted: null }));
+    const wired = orders.inlineReturns;
+    orders.inlineReturns = {
+      ...{ assertInlineReturnAllowed: async () => undefined, preflightCapture: async () => 1 },
+      ...{ reserveCreditNoteNumber: async () => "CM-1", captureAndIssueInTx },
+      lockCustomerInTx: async () => undefined,
+    };
+    try {
+      await tenantCtx.run(s.tenantId, () => {
+        const body = {
+          replaceAll: false,
+          items: pageBody(s, REPRICED),
+          inlineReturn: { items: [] },
+        };
+        return orders.updateOrderItems(s.order.id, body, s.principal);
+      });
+    } finally {
+      orders.inlineReturns = wired;
+    }
+    expect(captureAndIssueInTx).toHaveBeenCalledTimes(1);
+    expect(await storedTotal(s)).toBe(110);
+    expect(await watchRecords(s)).toHaveLength(1);
+  }, 90_000);
+
+  /** The order out for delivery on a running route, and a driver approving `asked` at the stop. */
+  async function approveAtStop(s: Seeded, asked: Record<string, unknown>) {
+    const { tenantId } = s;
+    const orderId = s.order.id;
+    const user = await prisma.user.create({
+      data: { tenantId, email: `d-${orderId}@example.invalid`, username: orderId, role: "DRIVER" },
+    });
+    const driver = await prisma.driver.create({ data: { tenantId, userId: user.id } });
+    const route = await prisma.route.create({ data: { tenantId, name: "Route 1" } });
+    const at = { tenantId, routeId: route.id };
+    const { customerId } = s.order;
+    const stop = await prisma.routeStop.create({ data: { ...at, stopNumber: 1, customerId } });
+    const scheduledDate = new Date("2026-12-04T00:00:00.000Z");
+    const run = await prisma.routeRun.create({
+      data: { ...at, scheduledDate, status: "IN_PROGRESS", driverId: driver.id },
+    });
+    const runStop = await prisma.routeRunStop.create({
+      data: { tenantId, routeRunId: run.id, routeStopId: stop.id, stopNumber: 1 },
+    });
+    await prisma.order.update({
+      where: { id: orderId },
+      data: { status: "OUT_FOR_DELIVERY", routeRunId: run.id, routeRunStopId: runStop.id },
+    });
+    const data: any = { tenantId, orderId, routeRunStopId: runStop.id, requestedByRole: "DRIVER" };
+    const request = await prisma.changeRequest.create({ data: { ...data, ...asked } });
+    const by = { ...s.principal, sub: user.id, username: user.username, role: "DRIVER" };
+    return tenantCtx.run(tenantId, () =>
+      orders.approveChangeRequestAtStop(request.id, by as JwtPayload),
+    );
+  }
+
+  it("W-2801, the credit limit at the stop: an added item is approved after the 8 pieces were kept at a new price", async () => {
+    const approve = async (limit: number) => {
+      const s = await seedLimited(limit, {});
+      await edit(s, pageBody(s, REPRICED)); // 110.00 stored, 90.00 without the 8 pieces
+      const productId = (await tray(s)).id;
+      const payload = { productId, qty: 2, boxes: null, pieces: null };
+      return { s, run: () => approveAtStop(s, { type: "ADD_ITEM", productId, payload }) };
+    };
+    const refused = await approve(99.99); // 90.00 + 2 at 5.00; a driver reads no figure
+    await expect(refused.run()).rejects.toMatchObject({
+      response: { code: "CREDIT_LIMIT_REFUSED" },
+    });
+
+    const { s, run } = await approve(100);
+    await run(); // before: 409, judged at 120.00
+    expect(await storedTotal(s)).toBe(120);
+    expect((await watchRecords(s)).map((r) => r.site).sort()).toEqual([
+      "order.atDoorChange",
+      "order.edit",
+    ]);
+  }, 90_000);
+
+  // ── W-2907: an edit that doesn't raise its own order's total is never refused by the credit limit ─────────────
+
+  const setLimit = (s: Seeded, limit: number) =>
+    prisma.customer.update({
+      where: { id: s.order.customerId },
+      data: { creditLimit: limit.toFixed(2) },
+    });
+
+  /** The customer's OTHER open order, 2 trays and 2 cups at 5.00, once 3 Cases + 8 pcs went to 110.00: 130.00 owed. */
+  async function seedOther(limit: number, more: Record<string, unknown> = {}) {
+    const s = await seedLimited(1000, {});
+    await edit(s, pageBody(s, REPRICED));
+    const { tenantId } = s;
+    const { customerId } = s.order;
+    const order = await prisma.order.create({
+      data: { tenantId, customerId, status: "PENDING", subtotal: 20, total: 20, ...more },
+    });
+    const add = async () => {
+      const productId = (await tray(s)).id;
+      const data = { tenantId, orderId: order.id, productId, qty: 2, unitPrice: 5, subtotal: 10 };
+      return prisma.orderItem.create({ data });
+    };
+    const other = { ...s, order, line: await add(), cups: await add() };
+    if (Object.keys(more).length || salesTax) await edit(other, [entryOf(other.cups, NOTE)]); // stores its own right total
+    await setLimit(s, limit);
+    return other;
+  }
+  const entryOf = (l: { id: string; productId: string | null }, change: object) => ({
+    ...{ id: l.id, action: "UPDATE", productId: l.productId },
+    ...change,
+  });
+  const priced = (unitPrice: number) => ({ unitPrice, overrideReason: "Agreed price" });
+
+  it.each([
+    ["a note", (o) => [entryOf(o.line, NOTE)], 20],
+    ["a lower price", (o) => [entryOf(o.line, priced(4))], 18],
+    ["a lower count", (o) => [entryOf(o.line, { qty: 1 })], 15],
+    ["a line taken off", (o) => [{ id: o.line.id, action: "CANCEL" }], 10],
+    [
+      "one price up, one down, the same total",
+      (o) => [entryOf(o.line, priced(6)), entryOf(o.cups, priced(4))],
+      20,
+    ],
+  ] as [string, (o: Awaited<ReturnType<typeof seedOther>>) => unknown[], number][])(
+    "W-2907, over the credit limit through another order: %s is saved and recorded once",
+    async (_what, items, total) => {
+      const o = await seedOther(115);
+      await edit(o, items(o)); // before: 409
+      expect(await storedTotal(o)).toBe(total);
+      await edit(o, [entryOf(o.cups, { notes: "Second save" })]);
+      expect(await storedTotal(o)).toBe(total);
+      const hit = { site: "order.edit", limit: 115, counted: 110 + total };
+      expect(await watchRecords(o)).toEqual([expect.objectContaining(hit)]);
+    },
+    90_000,
+  );
+
+  it("W-2907, still refused over the credit limit: a raise of any size, at the full total", async () => {
+    const o = await seedOther(115);
+    const refused = (items: unknown[], exposure: number) =>
+      expect(edit(o, items)).rejects.toMatchObject(overLimit(exposure));
+    await refused([entryOf(o.line, priced(6))], 132);
+    await refused([entryOf(o.line, priced(5.01))], 130.02);
+    await refused([entryOf(o.line, { qty: 3 })], 135);
+    await refused([{ action: "ADD", productId: (await tray(o)).id, qty: 1 }], 135);
+    expect(await storedTotal(o)).toBe(20);
+    expect(await watchRecords(o)).toEqual([]);
+  }, 90_000);
+
+  it("W-2907, with a sales tax and an order discount: a note is saved at the same total, one cent more is refused", async () => {
+    salesTax = "8.25";
+    const o = await seedOther(50, { discountAmount: 3 });
+    const total = await storedTotal(o);
+    expect(total).toBe(18.4); // 17.00 + 8.25%
+    await edit(o, [entryOf(o.line, NOTE)]);
+    expect(await storedTotal(o)).toBe(total);
+    await expect(edit(o, [entryOf(o.line, priced(5.01))])).rejects.toMatchObject({
+      response: { code: "CREDIT_LIMIT_EXCEEDED" },
+    });
+  }, 90_000);
+
+  it("W-2907, a change request at the stop: a lower count is approved over the credit limit, a higher one is refused", async () => {
+    const ask = async (newQty: number) => {
+      const o = await seedOther(50);
+      const by = { type: "CHANGE_QTY", orderItemId: o.line.id, productId: o.line.productId };
+      return { o, run: () => approveAtStop(o, { ...by, payload: { newQty } }) };
+    };
+    const lower = await ask(1);
+    await lower.run(); // before: 409
+    expect(await storedTotal(lower.o)).toBe(15);
+    expect((await watchRecords(lower.o)).map((r) => r.site)).toEqual(["order.atDoorChange"]);
+
+    const higher = await ask(3);
+    await expect(higher.run()).rejects.toMatchObject({
+      response: { code: "CREDIT_LIMIT_REFUSED" },
+    });
+  }, 90_000);
+
+  it("W-2907, Edit invoice on a delivered sale: a note and a lower price are saved over the credit limit, a higher one is refused", async () => {
+    const s = await seed({ shape: WHOLE });
+    await setLimit(s, 50);
+    await save(s, await sentBody(s, NOTE)); // before: 409
+    await save(s, await sentBody(s, { unitPrice: 20 }));
+    expect(await storedTotal(s)).toBe(60);
+    await expect(sentBody(s, { unitPrice: 30 }).then((b) => save(s, b))).rejects.toMatchObject(
+      overLimit(90),
+    );
+  }, 90_000);
 
   /** 4 Cases of 12 ordered, 3 delivered and on the invoice. */
   async function seedPartDelivered(status: "PARTIALLY_DELIVERED" | "DELIVERED", opts: SeedOptions) {
@@ -1057,9 +1362,6 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
       invoice: { line: [36, 3, 0, 90], total: 90 },
     });
   }, 90_000);
-
-  /** 0 Cases + 8 pcs: a line no count can name. */
-  const LOOSE_ONLY = { unitsPerBox: 12, boxes: 0, pieces: 8, qty: 8, subtotal: 16 };
 
   it.each([
     ["on", true, { overrideReason: "Agreed price" }],
