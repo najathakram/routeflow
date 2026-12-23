@@ -23,7 +23,7 @@
  * The marker constants live in `ship-state-markers.ts` (a leaf), so `order-status-invoicing.ts`, which
  * this file imports, can read them without importing this file back (SA-689 b).
  */
-import { FulfillPath, OrderStatus, type Prisma } from "@prisma/client";
+import { FulfillPath, OrderStatus } from "@prisma/client";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import type { PrismaService } from "../prisma/prisma.service";
 import { appendOrderRevisionInTx } from "./order-revisions";
@@ -132,7 +132,7 @@ export async function updateStatusWithShipMarker(
       performedById: user?.sub ?? null,
     });
   // Those writes wait for the product rows, so a held product is tried again, as cancel and edit do.
-  const stockTx = <T>(run: (tx: Prisma.TransactionClient) => Promise<T>) =>
+  const stockTx = <T>(run: (tx: any) => Promise<T>) =>
     retryStockTx(`order ${order.id} to ${to}`, () =>
       prisma.tenantTransaction(run, STOCK_TX_OPTIONS),
     );

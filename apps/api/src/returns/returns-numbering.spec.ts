@@ -94,7 +94,7 @@ describe("ReturnsService.create — return numbering via NumberingService (B353)
       tenantId: "tenant-1",
       tx: txHandle,
     });
-    expect(ret.returnNumber).toBe("RET-2026-0001");
+    expect(ret).toMatchObject({ returnNumber: "RET-2026-0001" });
   });
 
   it("REG-B353-2: reserves on the CALLER's own transaction, never a nested one", async () => {
@@ -121,7 +121,7 @@ describe("ReturnsService.create — return numbering via NumberingService (B353)
     const second = await service.create(dto(), "user-1", "OPERATOR");
 
     expect(reserveNext).toHaveBeenCalledTimes(2);
-    expect(first.returnNumber).toBe("RET-2026-0001");
-    expect(second.returnNumber).toBe("RET-2026-0002");
+    expect(first).toMatchObject({ returnNumber: "RET-2026-0001" });
+    expect(second).toMatchObject({ returnNumber: "RET-2026-0002" });
   });
 });

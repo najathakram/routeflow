@@ -7,6 +7,7 @@ import { applyStopOutcomes, notifyStopOutcomes } from "./stop-outcome";
  * statuses behind the NON_ROUTABLE guard. The notice loop reads the map it returns, never the pre-tx status.
  */
 const CLOSED_AT = new Date("2026-11-04T18:30:00Z");
+const RELEASE = { tenantId: "tenant-1" };
 type Line = { orderId: string; status: string; deliveredQty: number | string };
 
 function fakeTx(lines: Line[]) {
@@ -23,7 +24,7 @@ describe("applyStopOutcomes (SA-1101 §2.2)", () => {
       { orderId: "A", status: "CONFIRMED", deliveredQty: 0 },
       { orderId: "A", status: "CONFIRMED", deliveredQty: "0" },
     ]);
-    const out = await applyStopOutcomes(tx, [order("A")], CLOSED_AT);
+    const out = await applyStopOutcomes(tx, [order("A")], CLOSED_AT, RELEASE);
     expect(out.get("A")).toBe("REFUSED");
     expect(tx.order.updateMany).toHaveBeenCalledTimes(1);
     expect(tx.order.updateMany).toHaveBeenCalledWith({
@@ -40,7 +41,7 @@ describe("applyStopOutcomes (SA-1101 §2.2)", () => {
       { orderId: "A", status: "CONFIRMED", deliveredQty: 10 },
       { orderId: "B", status: "CONFIRMED", deliveredQty: 0 },
     ]);
-    const out = await applyStopOutcomes(tx, [order("A"), order("B")], CLOSED_AT);
+    const out = await applyStopOutcomes(tx, [order("A"), order("B")], CLOSED_AT, RELEASE);
     expect(Object.fromEntries(out)).toEqual({ A: "DELIVERED", B: "REFUSED" });
     const calls = tx.order.updateMany.mock.calls.map(([a]) => a.data);
     expect(calls).toEqual(
@@ -53,7 +54,7 @@ describe("applyStopOutcomes (SA-1101 §2.2)", () => {
 
   it("RO-3: a short line (10 -> 7) is DELIVERED with deliveredAt set to the close time", async () => {
     const tx = fakeTx([{ orderId: "A", status: "CONFIRMED", deliveredQty: 7 }]);
-    const out = await applyStopOutcomes(tx, [order("A")], CLOSED_AT);
+    const out = await applyStopOutcomes(tx, [order("A")], CLOSED_AT, RELEASE);
     expect(out.get("A")).toBe("DELIVERED");
     expect(tx.order.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { status: "DELIVERED", deliveredAt: CLOSED_AT } }),
@@ -65,7 +66,9 @@ describe("applyStopOutcomes (SA-1101 §2.2)", () => {
       { orderId: "A", status: "CONFIRMED", deliveredQty: 5 },
       { orderId: "A", status: "CONFIRMED", deliveredQty: 0 },
     ]);
-    expect((await applyStopOutcomes(tx, [order("A")], CLOSED_AT)).get("A")).toBe("DELIVERED");
+    expect((await applyStopOutcomes(tx, [order("A")], CLOSED_AT, RELEASE)).get("A")).toBe(
+      "DELIVERED",
+    );
   });
 
   it("a cancelled line carrying a quantity is ignored: refused plus cancelled is REFUSED", async () => {
@@ -73,12 +76,16 @@ describe("applyStopOutcomes (SA-1101 §2.2)", () => {
       { orderId: "A", status: "CONFIRMED", deliveredQty: 0 },
       { orderId: "A", status: "CANCELLED", deliveredQty: 3 },
     ]);
-    expect((await applyStopOutcomes(tx, [order("A")], CLOSED_AT)).get("A")).toBe("REFUSED");
+    expect((await applyStopOutcomes(tx, [order("A")], CLOSED_AT, RELEASE)).get("A")).toBe(
+      "REFUSED",
+    );
   });
 
   it("an order with no lines closes DELIVERED, as an empty order always did", async () => {
     const tx = fakeTx([]);
-    expect((await applyStopOutcomes(tx, [order("A")], CLOSED_AT)).get("A")).toBe("DELIVERED");
+    expect((await applyStopOutcomes(tx, [order("A")], CLOSED_AT, RELEASE)).get("A")).toBe(
+      "DELIVERED",
+    );
   });
 
   it("DRAFT and already-terminal orders are not read, written or put in the map", async () => {
@@ -93,6 +100,7 @@ describe("applyStopOutcomes (SA-1101 §2.2)", () => {
         order("C", OrderStatus.CANCELLED),
       ],
       CLOSED_AT,
+      RELEASE,
     );
     expect([...out.keys()]).toEqual(["A"]);
     expect(tx.orderItem.findMany).toHaveBeenCalledWith(
@@ -102,7 +110,12 @@ describe("applyStopOutcomes (SA-1101 §2.2)", () => {
 
   it("a stop with nothing to decide makes no query at all", async () => {
     const tx = fakeTx([]);
-    const out = await applyStopOutcomes(tx, [order("X", OrderStatus.DELIVERED)], CLOSED_AT);
+    const out = await applyStopOutcomes(
+      tx,
+      [order("X", OrderStatus.DELIVERED)],
+      CLOSED_AT,
+      RELEASE,
+    );
     expect(out.size).toBe(0);
     expect(tx.orderItem.findMany).not.toHaveBeenCalled();
     expect(tx.order.updateMany).not.toHaveBeenCalled();
@@ -110,7 +123,7 @@ describe("applyStopOutcomes (SA-1101 §2.2)", () => {
 
   it("a garbage deliveredQty throws before any status is written", async () => {
     const tx = fakeTx([{ orderId: "A", status: "CONFIRMED", deliveredQty: "abc" }]);
-    await expect(applyStopOutcomes(tx, [order("A")], CLOSED_AT)).rejects.toThrow(
+    await expect(applyStopOutcomes(tx, [order("A")], CLOSED_AT, RELEASE)).rejects.toThrow(
       /invalid deliveredQty/,
     );
     expect(tx.order.updateMany).not.toHaveBeenCalled();
