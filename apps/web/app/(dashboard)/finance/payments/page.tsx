@@ -202,6 +202,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
   };
   const changeCustomer = () => {
     if (paymentKey.hasUnknown()) return;
+    duplicate.drop(); // W-2937: the form keeps the amount and reference, so the old customer's message goes
     setCustomerId("");
     setPickedName("");
     setCustomerSearch("");

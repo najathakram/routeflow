@@ -18,7 +18,15 @@ jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn(async (url: string) =>
       url.startsWith("/customers")
-        ? { data: { data: [{ id: "cust-1", businessName: "Acme Foods" }], meta: {} } }
+        ? {
+            data: {
+              data: [
+                { id: "cust-1", businessName: "Acme Foods" },
+                { id: "cust-2", businessName: "Beta Foods" },
+              ],
+              meta: {},
+            },
+          }
         : { data: { data: [], meta: { total: 0, page: 1, limit: 25, totalPages: 1 } } },
     ),
     post: (url: string, ...a: unknown[]) =>
@@ -106,5 +114,54 @@ describe("finance/payments: the old duplicate message (W-2937)", () => {
     fireEvent.click(old);
     await settle();
     expect(mockPost).toHaveBeenCalledTimes(2);
+  });
+
+  /** The form keeps the amount and the reference; only the customer is changed. */
+  async function changeTo(name: string) {
+    fireEvent.click(screen.getByRole("button", { name: "Change customer" }));
+    await pickPaymentCustomer(name);
+    await planReady();
+  }
+  const save = () => fireEvent.click(screen.getByRole("button", { name: "Save as paid" }));
+  async function refuseAgain() {
+    const sent = mockPost.mock.calls.length;
+    mockPost.mockRejectedValueOnce(dupError());
+    save();
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(sent + 1));
+    await settle();
+  }
+
+  it("changed to another customer and saved: the first message records nothing", async () => {
+    await refused();
+    await changeTo("Beta Foods");
+    mockPost.mockResolvedValue(saved);
+    save();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await pressAll();
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(mockPost.mock.calls[1]![1]).toMatchObject({ customerId: "cust-2" });
+  });
+
+  it("the other customer refused too: one message, which records once, for them", async () => {
+    await refused();
+    await changeTo("Beta Foods");
+    await refuseAgain();
+    expect(messageButtons()).toHaveLength(1);
+    mockPost.mockResolvedValue(saved);
+    await pressAll();
+    expect(mockPost).toHaveBeenCalledTimes(3);
+    expect(mockPost.mock.calls[2]![1]).toMatchObject({ customerId: "cust-2", recordAnyway: true });
+  });
+
+  it("back to the first customer and saved again: the warning returns and sends once", async () => {
+    await refused();
+    await changeTo("Beta Foods");
+    await changeTo("Acme Foods");
+    await refuseAgain();
+    expect(messageButtons()).toHaveLength(1);
+    mockPost.mockResolvedValue(saved);
+    await pressAll();
+    expect(mockPost).toHaveBeenCalledTimes(3);
+    expect(mockPost.mock.calls[2]![1]).toMatchObject({ customerId: "cust-1", recordAnyway: true });
   });
 });
