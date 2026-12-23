@@ -117,7 +117,8 @@ describe("ProductTotalsCard (W-2719)", () => {
     mockReadFails = true;
     await userEvent.click(box("Orders"));
     await waitFor(() => expect(box("Orders")).toHaveAttribute("aria-disabled", "false"));
-    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(box("Orders")).not.toBeChecked();
+    expect(box("Counter")).toBeChecked();
     expect(screen.queryByText("Couldn't load the Total by product setting.")).toBeNull();
     expect(box("Orders")).toHaveFocus();
   });

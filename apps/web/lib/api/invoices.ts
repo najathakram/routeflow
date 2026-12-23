@@ -1437,7 +1437,8 @@ export function useUpdateInvoiceSettings() {
   const qc = useQueryClient();
   return useMutation<InvoiceSettings, Error, InvoiceSettingsUpdate>({
     mutationFn: (dto) => apiClient.patch("/settings/invoice", dto).then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      qc.setQueryData(["invoice-settings"], saved); // the saved values show even if the re-read below fails
       // W-2719: GET /settings folds in invoice settings too, and the screens read it there
       void qc.invalidateQueries({ queryKey: ["settings"] });
       return qc.invalidateQueries({ queryKey: ["invoice-settings"] });
