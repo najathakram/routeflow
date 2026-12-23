@@ -418,8 +418,16 @@ describe("summarizeByFamily", () => {
     const lines = [boxed(20, 2, 0), boxed(5, 0, 5), boxed(6, 1, 0, 6), { qty: 1, fam: null } as L];
     expect(rows(lines)).toEqual([
       ["Acme Pod", "31 pcs", "3 boxes · 5 pcs"],
-      ["Other lines", "1 pc", null],
+      ["Other lines", "1 line", null],
     ]);
+  });
+
+  it("W-2703: lines with no product are counted as lines, never as pieces", () => {
+    const pods = [boxed(20, 2, 0), boxed(5, 0, 5)];
+    const charge = { qty: 1, fam: null } as L;
+    const typed = { qty: 3, unit: "kg", fam: null } as L;
+    expect(rows([...pods, charge])[1]).toEqual(["Other lines", "1 line", null]);
+    expect(rows([...pods, charge, typed])[1]).toEqual(["Other lines", "2 lines", null]);
   });
 
   it("12 + 8 + 5 single scans on a pack of 10 is 25", () => {
