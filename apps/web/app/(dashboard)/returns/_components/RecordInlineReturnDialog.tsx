@@ -24,7 +24,7 @@ import Link from "next/link";
 import { Button, Modal, Select, useToast } from "@routeflow/ui/web";
 import { useOrders } from "@/lib/api/orders";
 import { useInvoices } from "@/lib/api/invoices";
-import { openCreditBalance, useCreditNote } from "@/lib/api/credit-notes";
+import { useCreditNote } from "@/lib/api/credit-notes";
 import { useInvoiceFirstBusiness } from "@/lib/invoice-first-business";
 import { returnPickerOptions } from "./return-picker";
 import {
@@ -59,11 +59,11 @@ import {
   WALK_IN_REFUND_LINE,
   TENDER_OPTIONS,
   creditOutcomeLine,
+  creditResultLine,
   handBackLine,
   handOverLine,
   refundedLine,
   refundErrorKind,
-  storeCreditAddedLine,
   takeBackCreditLabel,
   takeBackRefundLabel,
   tenderFromPaidMethods,
@@ -76,15 +76,6 @@ import { InlineReturnSection, type InlineReturnSectionState } from "./InlineRetu
 
 function money(n: number): string {
   return n.toLocaleString("en-US", { style: "currency", currency: "USD" });
-}
-
-/** W-2861: what came off invoices, as Give credit says it; "store credit" only for what is left over. */
-function creditResultLine(amount: string, memo?: Parameters<typeof openCreditBalance>[0]): string {
-  const used = Number(memo?.amountUsed ?? 0);
-  if (!memo || !(used > 0)) return storeCreditAddedLine(amount);
-  const left = openCreditBalance(memo);
-  const came = `${money(used)} came off invoices.`;
-  return left > 0 ? `${came} ${storeCreditAddedLine(money(left))}` : came;
 }
 
 export interface RecordInlineReturnDialogProps {
