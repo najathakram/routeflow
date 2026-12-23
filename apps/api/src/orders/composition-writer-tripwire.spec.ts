@@ -225,6 +225,11 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason: "invoicedQty only",
   },
+  "invoices/update-from-order-siblings.ts::restateSiblings": {
+    kind: "exempt",
+    reason:
+      "W-2783: invoicedQty of a taken-off line reset only; the rows are written by rebuildSiblingDrafts",
+  },
   "invoices/split-draft-reconcile.ts::reconcileSplitOrderDrafts": {
     kind: "exempt",
     reason: "invoicedQty of a taken-off line reset only",
