@@ -1,6 +1,7 @@
 -- W-2853 (panel 2026-12-23 short-delivery-stock): "OrderItem"."releasedQty", the undelivered count of a line that went
 -- back in stock when its stop closed, in the line's own unit (like "deliveredQty").
--- One additive nullable NUMERIC(10,3) column: no default, no backfill, no index. Every existing line reads NULL (nothing
+-- One additive nullable NUMERIC(10,3) column with its not-NaN CHECK (SA-816; NOT VALID, so no scan; every existing
+-- row is NULL): no default, no backfill, no index. Every existing line reads NULL (nothing
 -- went back by itself), so every figure of an order closed before this ships stays as it is.
 -- Nothing dropped, rewritten or back-filled.
 --
@@ -20,5 +21,7 @@ SET LOCAL lock_timeout = '5s';
 
 -- AlterTable
 ALTER TABLE "OrderItem" ADD COLUMN "releasedQty" DECIMAL(10,3);
+
+ALTER TABLE "OrderItem" ADD CONSTRAINT "OrderItem_releasedQty_not_nan" CHECK ("releasedQty" <> 'NaN'::numeric) NOT VALID;
 
 COMMIT;

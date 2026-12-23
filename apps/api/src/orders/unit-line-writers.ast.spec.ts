@@ -153,6 +153,10 @@ const INVENTORY: Record<string, Row> = {
     kind: "FIELD_ONLY",
     why: "deliveredQty reset to 0 on lines with no delivery evidence",
   },
+  "orders/stop-release.ts::settleRelease": {
+    kind: "FIELD_ONLY",
+    why: "releasedQty only (W-2853): the undelivered count that went back in stock",
+  },
   // SA-763r: a DELIVERED write / edit books what left, on lines with no delivery evidence.
   "orders/delivered-stamp.ts::stampDeliveredInFull": {
     kind: "FIELD_ONLY",
@@ -454,6 +458,7 @@ const FREE_WRITER_FILES = [
   "orders/line-position.ts",
   "orders/order-line-order.ts",
   "orders/delivered-stamp.ts",
+  "orders/stop-release.ts", // W-2853
   "orders/office-evidence-completion.ts",
   "orders/recompute-line-category-taxes.ts",
   "orders/settle-split-free-units.ts",
@@ -556,6 +561,7 @@ const FREE_WRITER_DATA_KEYS: Record<string, string[]> = {
   "orders/order-delete-invoices.ts::teardownOrderInvoicesInTx": ["..."],
   "orders/delivered-stamp.ts::clearUnevidencedDelivered": ["deliveredQty"],
   "orders/delivered-stamp.ts::stampDeliveredInFull": ["deliveredQty"],
+  "orders/stop-release.ts::settleRelease": ["releasedQty"],
   "orders/delivered-stamp.ts::stampAddedCharges": ["deliveredQty"],
   "orders/office-evidence-completion.ts::completeOfficeEvidencedLines": ["deliveredQty"],
   "orders/settle-split-free-units.ts::settleSplitFreeUnits": ["promoFreeUnits", "subtotal"],
@@ -1141,6 +1147,7 @@ const REVISION_CALLS = [
  */
 const STATUS_COLUMNS = new Set([
   "deliveredQty",
+  "releasedQty", // W-2853: how much of the undelivered count went back in stock
   "invoicedQty",
   "backorderedPieces",
   "categoryTaxAmount",
@@ -1239,6 +1246,16 @@ const REVISIONS: Record<string, RevisionRow> = {
   "orders/order-cancel-tx.ts::clearChargeDelivered": statusOnly(
     "void sale: a charge line's deliveredQty only",
     "runs inside cancelOrderInTx on an order moving to cancelled; reopenOrder (BUMPS) is the only way back",
+  ),
+  // W-2853: what went back in stock when a stop closed, never the sale.
+  "orders/stop-release.ts::settleRelease": statusOnly(
+    "undelivered count back in stock (releasedQty), not the sale",
+  ),
+  "orders/order-stock.ts::shrinkReleases": statusOnly(
+    "releasedQty lowered with a cut line; the edit's own EDIT revision covers the sale",
+  ),
+  "routes/stop-outcome.ts::settleUndoneOrders": statusOnly(
+    "delivery undo (deliveredQty), not the sale",
   ),
   "orders/delivered-stamp.ts::stampDeliveredInFull": statusOnly(
     "delivery evidence (deliveredQty), not the sale",

@@ -104,6 +104,15 @@ const REGISTRY: Record<string, Entry> = {
     kind: "exempt",
     reason: "deliveredQty reset to 0 only; no qty, price or composition column",
   },
+  "orders/stop-release.ts::settleRelease": {
+    kind: "exempt",
+    reason: "W-2853: writes only OrderItem.releasedQty; no qty, price or composition column",
+  },
+  "orders/order-stock.ts::shrinkReleases": {
+    kind: "exempt",
+    reason: "W-2853: writes only OrderItem.releasedQty; the edit syncs the cut line's composition",
+  },
+  "routes/stop-outcome.ts::settleUndoneOrders": { kind: "exempt", reason: "deliveredQty only" },
   "orders/delivered-stamp.ts::stampDeliveredInFull": {
     kind: "exempt",
     reason: "SA-763r: writes only OrderItem.deliveredQty, on lines with no delivery evidence",

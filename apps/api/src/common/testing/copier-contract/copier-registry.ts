@@ -101,7 +101,7 @@ const SA772_ORDER_TAX_GAP: Record<string, GapRef> = { taxRate: "unfiled" };
 const R510_STAMP =
   "restrictionOverrideReason restrictionOverrideBy restrictionOverrideAt restrictionOverrideRuleIds";
 
-const ORDER_FRESH = "deliveredQty invoicedQty overrideReason overriddenBy status";
+const ORDER_FRESH = "deliveredQty releasedQty invoicedQty overrideReason overriddenBy status";
 const MERGE = {
   file: "orders/order-merge-fold.ts", // SA-1162: moved out of orders.service.ts
   target: "OrderItem" as const,
@@ -122,7 +122,7 @@ const MERGE = {
   // carried); the components are rescaled from the winner's own stored rows by syncOrderLineCompositions.
   rederived: "categoryTaxAmount compositionMode recipeId recipeVersion", // recomputeLineCategoryTaxes after the fold
   components: "rederived" as const,
-  na: "deliveredQty invoicedQty name", // a catalog line shows its product's name; only an unlisted line has its own (C9c)
+  na: "deliveredQty releasedQty invoicedQty name", // a catalog line shows its product's name; only an unlisted line has its own (C9c)
   gaps: {
     ...P0A_LABELS,
     ...SA772_ORDER_TAX_GAP,
@@ -299,7 +299,7 @@ export const COPIERS: Copier[] = [
       // SA ruling (#3418): create() stamps the creating principal's marker (the buyer pseudo-user: BUYER).
       "authorChannel",
     components: "rederived", // #2717 M3: written by OrdersService.create, which syncs compositions in its tx
-    na: "deliveredQty invoicedQty status", // overrideReason/overriddenBy ride viaOptions (D-20)
+    na: "deliveredQty releasedQty invoicedQty status", // overrideReason/overriddenBy ride viaOptions (D-20)
     reset: R510_STAMP, // row 510: the rollover is a new sale through create(), re-judged; the source stamp is not passed
     gaps: {
       ...P0A_LABELS,
@@ -324,7 +324,7 @@ export const COPIERS: Copier[] = [
       // boxes pieces: recurringLineSplit's split rides a spread (`...recurringLineSplit(...)`), which this checker cannot see
       "boxes pieces subtotal promoFreeUnits trackedCategoryId trackedSubcategoryId categoryTaxAmount categoryTaxType categoryTaxRate categoryPriceIncludesTax compositionMode recipeId recipeVersion position backorderedPieces authorChannel",
     components: "rederived", // written by OrdersService.create, which syncs compositions in its tx
-    na: "deliveredQty invoicedQty status notes",
+    na: "deliveredQty releasedQty invoicedQty status notes",
     reset: R510_STAMP, // a banned line never reaches here: the template is judged first, and the principal acknowledges nothing
     gaps: { ...P0A_LABELS, ...SA772_ORDER_TAX_GAP, unitLabel: "unfiled" },
   },
@@ -343,7 +343,7 @@ export const COPIERS: Copier[] = [
     rederived: "subtotal categoryTaxAmount compositionMode recipeId recipeVersion", // computeLineSubtotal; the tax pass after the merge
     reset: "productId status", // an unlisted line has no product; it lands PENDING on the winner
     components: "na", // an unlisted line is never composed
-    na: "deliveredQty invoicedQty promoFreeUnits boxes pieces unitsPerBox trackedCategoryId categoryTaxType categoryTaxRate categoryPriceIncludesTax backorderedPieces",
+    na: "deliveredQty releasedQty invoicedQty promoFreeUnits boxes pieces unitsPerBox trackedCategoryId categoryTaxType categoryTaxRate categoryPriceIncludesTax backorderedPieces",
     gaps: {
       ...P0A_LABELS,
       ...SA772_ORDER_TAX_GAP,
@@ -442,7 +442,7 @@ export const COPIERS: Copier[] = [
     // SA ruling (#3418): an invoice edit is a staff-initiated path, so the back-synced new line is STAFF.
     rederived: "name compositionMode recipeId recipeVersion authorChannel",
     components: "rederived", // #2717 M3: syncOrderLineCompositions runs right after the back-sync loop
-    na: "deliveredQty overrideReason overriddenBy",
+    na: "deliveredQty releasedQty overrideReason overriddenBy",
     gaps: {
       ...P0A_LABELS,
       ...SA772_ORDER_TAX_GAP,

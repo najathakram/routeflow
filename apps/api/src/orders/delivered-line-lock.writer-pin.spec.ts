@@ -111,6 +111,18 @@ const REGISTRY: Record<string, Entry> = {
     reason:
       "SA-1506: an admin CORRECT lowers deliveredQty (or zeroes a taken-off line) and restates the office rows, in the guarded edit's transaction",
   },
+  "orders/stop-release.ts::settleRelease": {
+    kind: "not-a-lock-column",
+    reason: "W-2853: releasedQty only, the undelivered count back in stock",
+  },
+  "orders/order-stock.ts::shrinkReleases": {
+    kind: "not-a-lock-column",
+    reason: "W-2853: lowers releasedQty with a line the guarded edit cut",
+  },
+  "routes/stop-outcome.ts::settleUndoneOrders": {
+    kind: "not-a-lock-column",
+    reason: "undoes a stop: deliveredQty recompute (moved out of reopenStop, W-2853)",
+  },
   "orders/delivered-stamp.ts::stampDeliveredInFull": {
     kind: "not-a-lock-column",
     reason: "writes deliveredQty on lines with no delivery evidence",

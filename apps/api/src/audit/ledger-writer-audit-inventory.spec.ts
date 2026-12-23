@@ -98,6 +98,10 @@ const UNAUDITED: Record<string, [number, string]> = {
     2,
     "order stock settle/decrement: stock movements via applyStockMovements",
   ],
+  "src/orders/stop-release.ts": [
+    1,
+    "W-2853 undelivered goods back in stock (or out again): stock movements via applyStockMovements",
+  ],
   "src/orders/order-invoice-delete.ts": [
     1,
     "order invoice delete: calls unlinkSourcedCredits (creditNote.updateMany)",
