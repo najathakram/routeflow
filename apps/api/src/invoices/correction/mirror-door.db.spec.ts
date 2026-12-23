@@ -27,6 +27,7 @@ import { UpdateFromOrderService } from "../update-from-order";
 import { SYSTEM_RECORDER } from "../payment-row-writer";
 import { InvoiceSaleEditor } from "./invoice-line-to-order-edit";
 import { buildInvoiceLedHarness } from "./testing/invoice-led-db-harness";
+import { attachInvoicesNeedReview } from "../../orders/order-invoices-review";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
@@ -1747,6 +1748,20 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     90_000,
   );
 
+  // W-2667: beside a memo the drafts still follow (a save that would cut below a memo is refused as before).
+  it.each<[string, (s: Seeded) => object, number[]]>([
+    ["a raise", (s) => ({ id: s.items[0].id, qty: 12 }), [66, 20]],
+    ["a line taken off", (s) => ({ id: s.items[2].id, action: "CANCEL" }), [50, 20]],
+  ])(
+    "W-2667 %s beside a credit memo: the draft that holds it follows",
+    async (_n, item, after) => {
+      const s = await seed({ ...PARTS, credited: 4 });
+      expect(await outcome(itemsBy(s, [item(s)]))).toBe("saved");
+      expect(await totals(s)).toEqual(after);
+    },
+    90_000,
+  );
+
   it("W-2667 a credit memo on a draft's line: the cut is refused, nothing written", async () => {
     const s = await seed({ ...PARTS, credited: 4 });
     const before = await everything(s);
@@ -1758,6 +1773,14 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
   }, 90_000);
 
   const notice = (s: Seeded) => ({ invoiceId: s.invoice.id, reason: "RESYNC_BAILED" });
+  /** What the office's order read answers: "Invoices need review", on or off. */
+  const flagged = async (s: Seeded) => {
+    const order: any = { id: s.order.id, tenantId: s.tenantId };
+    await h.tenantCtx.run(s.tenantId, () =>
+      attachInvoicesNeedReview(h.prisma as any, order, s.principal()),
+    );
+    return order.invoicesNeedReview?.flagged;
+  };
   const fullList = (s: Seeded, items: object[], more: object = {}) =>
     h.tenantCtx.run(s.tenantId, () =>
       h.orders.updateOrderItems(s.order.id, { replaceAll: true, items, ...more }, s.principal()),
@@ -1782,6 +1805,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     const saved: any = await itemsBy(s, [{ id: c.id, qty: 2 }]);
     expect(await totals(s)).toEqual([50, 20]);
     expect(saved.invoiceOutOfStep).toEqual(notice(s));
+    expect(await flagged(s)).toBe(true);
   }, 90_000);
 
   it("W-2667 custom rows replaced by a product in a full list: the save is refused, both drafts stay", async () => {
@@ -1819,14 +1843,16 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     );
     expect(await totals(s)).toEqual([60, 20]);
     expect(saved.invoiceOutOfStep).toEqual(notice(s));
+    expect(await flagged(s)).toBe(true);
   }, 90_000);
 
-  it.each([
-    ["no memo: approved, the drafts stay", 0],
-    ["a memo on the line: refused by W-2610's floor, nothing written", 5],
+  it.each<[string, number, number, number[]]>([
+    ["cut: approved, the draft follows", 0, 2, [10, 20]],
+    ["raise: approved, the draft follows", 0, 12, [60, 20]],
+    ["a memo on the line: refused by W-2610's floor, nothing written", 5, 2, [50, 20]],
   ])(
     "W-2667 an approved change request on hand-split drafts, %s",
-    async (_name, credited) => {
+    async (_name, credited, newQty, after) => {
       const s = await seed({ partials: true, credited });
       const prisma: any = h.prisma;
       const own = { tenantId: s.tenantId };
@@ -1850,7 +1876,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
           orderId: s.order.id,
           orderItemId: s.items[0].id,
           type: "CHANGE_QTY",
-          payload: { newQty: 2 },
+          payload: { newQty },
         },
       });
       const got = await h.tenantCtx
@@ -1860,7 +1886,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
           (e: any) => e.response?.code,
         );
       expect(got).toBe(credited ? "ORDER_EDIT_BELOW_CREDIT" : "approved");
-      expect(await totals(s)).toEqual([50, 20]);
+      expect(await totals(s)).toEqual(after);
     },
     90_000,
   );

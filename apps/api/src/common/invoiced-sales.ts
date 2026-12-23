@@ -42,7 +42,8 @@ import {
  *   aggregates and contribute $0 to COGS.
  *
  * Known limitation: returns / credit notes are not netted out of the units or
- * COGS these LINE readers return, and their status filter
+ * COGS these LINE readers return (the two profit reports take the cost of
+ * shelved credit-memo goods out themselves, `returned-cost.ts`), and their status filter
  * (`REAL_INVOICE_STATUSES`) drops DRAFT / VOID / WRITTEN_OFF invoices wholesale.
  * The revenue side is different since #2118 (plan A2): `fetchAccrualNetSales`
  * and the product demand / sales reads (`sales-facts/`, which

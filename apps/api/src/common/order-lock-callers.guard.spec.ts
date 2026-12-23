@@ -784,7 +784,6 @@ describe("B1659 B-15 (R4): provenance is written only under the order's locks, n
       "invoices/invoice-order-match.ts#assertEditReachesInvoices",
       "invoices/invoices.service.ts#resyncOrderInvoicesForEdit",
       "invoices/order-backsync.ts#recomputeOrderFromInvoices", // R-1711 PR-1: moved out of invoices.service.ts
-      "orders/edit-overpay-judge.ts#judgeTail", // W-2667: inside the credit floor's plan callback, under its billing lock
     ]);
     expect(callSites("stampBacksyncLink")).toEqual([
       "invoices/invoice-line-relink.ts#stampBacksyncLink",

@@ -134,7 +134,7 @@ export type ExemptState = (typeof EXEMPT_STATES)[number];
 /**
  * An element that legitimately exists at one size only, or legitimately never settles (a marquee), and has no
  * counterpart. One entry is page + size + selector + the ONE state it exempts + a one-line reason. The list
- * starts EMPTY, its length is pinned by a static test (site-colour-walk.static.test.ts, W13), and every new
+ * started EMPTY, its length is pinned by a static test (site-colour-walk.static.test.ts, W13), and every new
  * entry is a reviewed diff. It is never filled from a run (SA-1203 A11 C2, A12 K3).
  */
 export type SizeOnly = {
@@ -144,7 +144,22 @@ export type SizeOnly = {
   state: ExemptState;
   reason: string;
 };
-export const T16_SIZE_ONLY: readonly SizeOnly[] = [];
+export const T16_SIZE_ONLY: readonly SizeOnly[] = [
+  {
+    page: "/",
+    size: "1440x900",
+    selector: ".fd-more",
+    state: "not-rendered",
+    reason: "phones only: a wide window shows the whole founder note, so there is no rest to open",
+  },
+  {
+    page: "/",
+    size: "390x844",
+    selector: ".fq-x > summary",
+    state: "not-rendered",
+    reason: "wide windows only: a phone leaves out the questions the page already answered",
+  },
+];
 
 /** The reasons a focusable element may go unmeasured with no further condition. */
 export const ALLOWED_SKIPS = ["disabled", "inert", "closed-dialog"] as const;
@@ -153,7 +168,7 @@ export const ALLOWED_SKIPS = ["disabled", "inert", "closed-dialog"] as const;
 export const UNREACHED = "unreached";
 
 /** The length pin on the exemption list: an entry is added only by a reviewed diff that changes this number. */
-export const T16_SIZE_ONLY_LENGTH = 0;
+export const T16_SIZE_ONLY_LENGTH = 2;
 export const sizeOnlyLengthOk = (list: readonly unknown[]): boolean =>
   list.length === T16_SIZE_ONLY_LENGTH;
 

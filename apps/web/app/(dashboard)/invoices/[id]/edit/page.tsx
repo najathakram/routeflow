@@ -73,6 +73,8 @@ import { DecimalInput, MoneyInput } from "@/components/MoneyInput";
 import { SoldUnitQty } from "./SoldUnitQty";
 import { LockedPackInput } from "./LockedPackInput";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
+import { editTotalsLines } from "./_components/edit-totals-lines";
+import { EditedTotals } from "@/components/ProductTotals";
 import { useMainScrollPadding } from "@/lib/use-main-scroll-padding";
 
 import { EditSaveBar } from "./_components/EditSaveBar";
@@ -1916,6 +1918,11 @@ export default function EditInvoicePage() {
                     </button>
                   )}
                 </div>
+                <EditedTotals
+                  place="invoices"
+                  lines={editTotalsLines(items, invoice.items ?? [])}
+                  stored={invoice.items ?? []}
+                />
               </fieldset>
             </div>
           </Card>

@@ -1,3 +1,4 @@
+import { totalsProduct, type TotalsProduct } from "@/lib/totals-product";
 import {
   customerLinePrice,
   normalizeBoxesPieces,
@@ -29,6 +30,8 @@ export interface SaleLine {
    */
   packLabel?: string | null;
   baseLabel?: string | null;
+  /** W-2719: for "Total by product" only; a line held before this has none, and the block hides. */
+  product?: TotalsProduct;
   boxes?: number;
   pieces?: number;
   /** POS-3: an optional per-line note (max NOTE_MAX); sent as the wire item's `note`. */
@@ -105,6 +108,7 @@ export function addScannedProduct(
       tempId: `${product.id}-${prev.length}`,
       productId: product.id,
       name: displayProductName(product),
+      product: totalsProduct(product),
       unitPrice: lp.price,
       unitsPerBox: upb,
       ...(product.packLabel ? { packLabel: String(product.packLabel) } : {}),

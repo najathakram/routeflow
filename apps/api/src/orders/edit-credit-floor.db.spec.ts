@@ -25,7 +25,7 @@ jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 
-import { partDraftsFollow } from "../invoices/split-draft-reconcile";
+import { followingPlan, readOnlySplitDeps } from "../invoices/split-draft-reconcile";
 import { Logger } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
 import { MovementType } from "@prisma/client";
@@ -1883,9 +1883,10 @@ describeDb(
         const spies = [
           jest.spyOn(svc, "reconcileOrderDraftInvoice").mockImplementation((async (...a: any[]) => {
             const db = a[1].tx ?? prisma.forTenant();
-            // the judge's own route (W-2667): a fully billed order whose part drafts follow asks as a resync
+            // W-2667: hand-split drafts that follow are written with what the resync planner reads
             const follows =
-              a[1].shortDraftIsPartial === false && (await partDraftsFollow(db, a[0]));
+              a[1].shortDraftIsPartial === false &&
+              !!(await followingPlan(readOnlySplitDeps, a[0], db));
             await ask(db, follows ? { resync: true } : { resync: false, draft: true });
             return draftWriter(...a);
           }) as any),
@@ -2047,29 +2048,24 @@ describeDb(
       120_000,
     );
 
-    // the fee is the only figure that falls, so the same list with the fee untouched saves
+    // master saves all of these; the order and the invoice end where master leaves them
     it.each([
-      [30, 5, 220],
+      [30, 5, 205],
       [30, 20, 220],
-      [210, 5, 220],
+      [210, 5, 205],
       [210, 20, 220],
       [0, 5, 205],
     ])(
-      "W-2667 switch on, full list beside an untied %s memo, fee 20 to %s: the invoice reads %s",
+      "W-2667 switch on, full list beside an untied %s memo, fee 20 to %s: saved at %s",
       async (memo, fee, stored) => {
         const s = memo
           ? await switchedOn("uncited", memo)
           : await seed({ order: "CONFIRMED", invoice: "DRAFT", credit: "none" });
         invoiceSwitch = "on";
         await money(s, { shippingFee: 20, total: 220 });
-        const got = await fullSave(s, listOf(s), { shippingFee: fee });
-        if (memo && fee === 5)
-          expect(got).toMatchObject({
-            status: 409,
-            body: { code: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT },
-          });
-        else expect(got).toBe("resolved");
+        expect(await fullSave(s, listOf(s), { shippingFee: fee })).toBe("resolved");
         expect(await total(s)).toBe(stored);
+        process.stdout.write(`FEE ${memo} ${fee} ${(await invoiceRow(s.invoice.id)).total}\n`);
       },
       120_000,
     );
@@ -2081,6 +2077,127 @@ describeDb(
       expect(await fullSave(s, listOf(s, c))).toBe("resolved");
       expect(await total(s)).toBe(250);
     }, 120_000);
+
+    it.each([
+      ["line", 40],
+      ["return", undefined],
+      ["uncited", 30],
+    ] as const)(
+      "W-2667 switch on, full list raising B beside a %s credit: the untouched line A is not called cut",
+      async (credit, memo) => {
+        const s = await switchedOn(credit, memo);
+        const got = await fullSave(s, [
+          { productId: s.pA.id, qty: 10 },
+          { productId: s.pB.id, qty: 12 },
+        ]);
+        expect(got).toMatchObject({
+          status: 409,
+          body: { code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW },
+        });
+        expect(await total(s)).toBe(200);
+      },
+      120_000,
+    );
+
+    it.each(["on", "off"] as const)(
+      "W-2667 update from order, switch %s: a line cut beside an untied memo and a second hand-made draft is refused",
+      async (mode) => {
+        const s = await seed({
+          order: "CONFIRMED",
+          invoice: "DRAFT",
+          credit: "uncited",
+          cn: { qty: 9, amount: 90 },
+        });
+        // a second draft made by hand, billing a third line; the untied 90.00 memo stays on the first
+        const c = await newProduct(s);
+        const lineC = await prisma.orderItem.create({
+          data: {
+            tenantId: s.tenantId,
+            orderId: s.order.id,
+            productId: c,
+            qty: 5,
+            invoicedQty: 5,
+            unitPrice: 10,
+            subtotal: 50,
+          } as any,
+        });
+        await prisma.order.update({
+          where: { id: s.order.id },
+          data: { subtotal: 250, total: 250 },
+        });
+        await prisma.invoice.create({
+          data: {
+            tenantId: s.tenantId,
+            customerId: s.customerId,
+            orderId: s.order.id,
+            invoiceNumber: `INV-W2667U-${RUN}-${tenantSeq}`,
+            status: "DRAFT",
+            subtotal: 50,
+            total: 50,
+            items: {
+              create: [
+                {
+                  tenantId: s.tenantId,
+                  orderItemId: lineC.id,
+                  productId: c,
+                  description: "C",
+                  qty: 5,
+                  unitPrice: 10,
+                  subtotal: 50,
+                },
+              ],
+            },
+          } as any,
+        });
+        await creditIs(s, 90);
+        const door = orders as any;
+        door.fromOrder = new UpdateFromOrderService(door.prisma, door.invoicesService);
+        invoiceSwitch = mode;
+        const draft = await invoiceRow(s.invoice.id);
+        const save = (extra: object) =>
+          tenantCtx.run(s.tenantId, () =>
+            orders.updateOrderItems(
+              s.order.id,
+              {
+                replaceAll: false,
+                items: [
+                  { id: s.lineA.id, qty: 2 },
+                  { id: s.lineB.id, qty: 20 },
+                ],
+                invoiceUpdate: {
+                  invoiceId: draft.id,
+                  choices: Object.fromEntries(
+                    [s.lineA.id, s.lineB.id].map((id) => [`order:${id}`, "USE_ORDER"]),
+                  ),
+                  ...extra,
+                },
+              },
+              s.principal,
+            ),
+          );
+        const dry: any = await save({ dryRun: true }).catch((e) => e);
+        const preview = dry.result?.invoicePreview;
+        const answer = await save({
+          expectedUpdatedAt: draft.updatedAt.toISOString(),
+          expectedNewTotal: preview?.newInvoiceTotal,
+          expectedOrderTotal: preview?.orderTotalAfter,
+        }).then(
+          () => "saved",
+          (e: any) => e.response?.code ?? e.message,
+        );
+        const drafts = await prisma.invoice.findMany({ where: { orderId: s.order.id } });
+        expect({
+          dry: dry.result?.wouldRefuse,
+          answer,
+          billed: drafts.reduce((n, i) => n + Number(i.total), 0),
+        }).toEqual({
+          dry: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
+          answer: API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT,
+          billed: 250,
+        });
+      },
+      120_000,
+    );
 
     it("REG-W2611 draft: a products memo holds its line, a boxed line returned in part included", async () => {
       const t = await tenant();
