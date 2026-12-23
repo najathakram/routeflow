@@ -1458,7 +1458,7 @@ export class BillingService {
     const subscriptionId = stripeRefId(session.subscription);
     const amount =
       typeof session.amount_total === "number"
-        ? `${fromCents(session.amount_total).toFixed(2)} ${String(session.currency ?? "").toUpperCase()}`
+        ? `${roundMoney(session.amount_total / 100).toFixed(2)} ${String(session.currency ?? "").toUpperCase()}`
         : "amount unknown";
     const message =
       `${why} Open Stripe and decide: use it, or cancel and refund it. ` +
