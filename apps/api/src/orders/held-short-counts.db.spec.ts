@@ -763,6 +763,14 @@ describeDb(
         expect((await bills(s)).map((i) => i.total)).toEqual([142]);
       }, 120_000);
 
+      it("switch on, a list without the delivery charge beside a memo: kept", async () => {
+        const s = await seed({ status: "CONFIRMED", lines: [{ ...A, billed: 0 }, B], fee: 7 });
+        await memo(s, 12);
+        const items = list(s, "TENANT_ADMIN");
+        const answer = await save(s, { replaceAll: true, items, shippingFee: 0 });
+        await expectKept(s, answer, 17); // 10.00 is below the memo; 48 pcs read 130.00 and passed
+      }, 90_000);
+
       it("switch off, a list with a cheaper A under a discount: never a bill below 0", async () => {
         const s = await seed({ status: "CONFIRMED", on: false, discount: 100 });
         const items = list(s, "TENANT_ADMIN");

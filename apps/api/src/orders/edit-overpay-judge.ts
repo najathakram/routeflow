@@ -19,6 +19,7 @@ import {
 import { assertEditReachesInvoices, isOutOfStepRefusal } from "../invoices/invoice-order-match";
 import type { UpdateFromOrderService } from "../invoices/update-from-order";
 import { notAllowed } from "../invoices/update-from-order-refusal";
+import { relinkExactPairs } from "../invoices/invoice-line-relink";
 import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
@@ -424,16 +425,18 @@ async function judgeOrKeepInvoices(
   if (!edit.heldCounts || !edit.keepInvoices) return judgeTail(deps, tx, orderId, edit);
   // the order's own counts; no price follow: it writes the billed counts, and nothing is written when the invoices stay
   const unheld = { ...edit, heldCounts: undefined, noPriceFollow: true };
+  const skip = await judgeTail(deps, tx, orderId, unheld);
+  edit.excessToCredit?.pending.splice(0);
+  if (edit.invoiceLed) {
+    // as the restatement will, or a re-sent list has no total to look at; after the first look, which master asks unlinked
+    await withOrderBillingLock(tx, deps.tenantId, orderId);
+    await relinkExactPairs(tx, orderId);
+  }
   let refused = false;
-  let skip = await judgeTail(deps, tx, orderId, edit).catch((e) => {
+  await judgeTail(deps, tx, orderId, edit).catch((e) => {
     if (!isMoneyRefusal(e)) throw e;
     refused = true;
-    return false;
   });
-  if (refused) {
-    edit.excessToCredit?.pending.splice(0);
-    skip = await judgeTail(deps, tx, orderId, unheld);
-  }
   const asked = await projectRebuild(deps, tx, orderId, edit);
   const belowZero = asked.some((p) => p.projectedTotal < 0);
   if (
