@@ -67,13 +67,19 @@ export async function keptLines(
  * W-989: the tax a restate writes for a draft that KEEPS a hand-added fee under PRE_TAX: the stale check's own sum
  * (`judgedTotalsOf`) over the rebuilt rows plus the kept rows, under the draft's stored discount, so the next edit
  * never reads the draft as stale. null when it does not apply (LEGACY, or no hand-added fee kept): the caller's own tax stands.
+ * W-2783: `ownLines` asks for that sum whatever the mode or the fee (each invoice of an "Update from order" save).
  */
 export function restatedTaxOf(
   rebuilt: ReadonlyArray<StoredTaxLine>,
   kept: Pick<KeptLines, "keptRows" | "feeCount">,
-  o: { discount: unknown; isTaxExempt: boolean; discountBase: DiscountTaxBase },
+  o: {
+    discount: unknown;
+    isTaxExempt: boolean;
+    discountBase: DiscountTaxBase;
+    ownLines?: boolean;
+  },
 ): number | null {
-  if (!(o.discountBase === "PRE_TAX" && kept.feeCount > 0)) return null;
+  if (!o.ownLines && !(o.discountBase === "PRE_TAX" && kept.feeCount > 0)) return null;
   const opts = {
     discount: 0,
     shipping: 0,

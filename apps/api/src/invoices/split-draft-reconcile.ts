@@ -26,6 +26,8 @@ export interface SplitReconcileDeps {
       planOnly?: boolean;
       actor?: string | null;
       held?: HeldCounts;
+      prior?: HeldCounts;
+      tax?: "OWN_LINES" | "STORED";
     },
   ): Promise<any[]>;
 }

@@ -1873,6 +1873,8 @@ export class InvoicesService {
       planOnly?: boolean;
       sale?: SaleRevision;
       held?: HeldCounts;
+      prior?: HeldCounts; // W-2783: what the sale's earlier invoices bill of each line, so parts add up to the line
+      tax?: "OWN_LINES" | "STORED"; // W-2783: instead of a share of the order's tax
     },
   ): Promise<any[]> {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
@@ -1895,7 +1897,10 @@ export class InvoicesService {
         .map((li: any) => ({ li, billQty: billQtyOf(li) }))
         .filter((x: any) => x.billQty > 0.001);
       const itemsData = billable.map(({ li, billQty }: any) =>
-        this.buildInvoiceItemData(li, billQty, tenantId, { priorPack: priorPackByLine.get(li.id) }),
+        this.buildInvoiceItemData(li, billQty, tenantId, {
+          priorPack: priorPackByLine.get(li.id),
+          priorBilledQty: opts?.prior?.get(li.id),
+        }),
       );
       stampFromOrder(itemsData, order.lineItems); // W-1187: the order's order, per draft
       // B294: stamp the order's effective regular-tax rate onto every line so a
@@ -1958,11 +1963,14 @@ export class InvoicesService {
       // RF-4: tax = allocated regular tax + this draft's category tax (both exempt-0).
       pd.nsf = await keptLines(db, pd.draft.id, pd.feeIds, isTaxExempt, discountBase); // #2242: kept after proration
       pd.taxAmount =
+        (opts?.tax === "STORED" ? Number(pd.draft.taxAmount) : null) ??
         restatedTaxOf(pd.itemsData, pd.nsf, {
           discount: pd.draft.discount,
           isTaxExempt,
           discountBase,
-        }) ?? roundMoney(pd.regularTax + pd.categoryTax + pd.nsf.keptTax); // B1659 PR-K: + a fee's tax, one sum under PRE_TAX (W-989)
+          ownLines: opts?.tax === "OWN_LINES",
+        }) ??
+        roundMoney(pd.regularTax + pd.categoryTax + pd.nsf.keptTax); // B1659 PR-K: + a fee's tax, one sum under PRE_TAX (W-989)
       pd.subtotal = roundMoney(pd.subtotal + pd.nsf.keptSubtotal);
       pd.total = roundMoney(
         pd.subtotal - Number(pd.draft.discount ?? 0) + pd.shippingFee + pd.taxAmount,

@@ -26,29 +26,38 @@ import { OrdersService } from "./orders.service";
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
 
-type Bill = { line: number; qty: number; linked?: boolean } | { fee: string; amount: number };
+type Bill =
+  | { line: number; qty: number; linked?: boolean; price?: number; subtotal?: number }
+  | { fee: string; amount: number; taxed?: boolean };
 type Inv = {
   status?: "DRAFT" | "SENT" | "PARTIAL" | "PAID";
   items: Bill[];
   shippingFee?: number;
   discount?: number;
+  /** The tax as stored, when it isn't the invoice's own lines less its discount. */
+  taxAmount?: number;
   paid?: number;
   /** A live credit memo: on this order line's invoice row, or made on the invoice with no line. */
   memo?: { amount: number; qty?: number; line?: number };
 };
 type Shape = {
   status?: string;
-  /** Quantities of the order's lines, 10.00 each. */
+  /** Quantities of the order's lines, 10.00 each; with `pack`, pieces of a 10.00 box. */
   lines: number[];
+  pack?: number;
+  delivered?: boolean;
   invoices: Inv[];
   /** Percent. */
   tax?: number;
+  /** A category tax of 10% of the sale on the first product. */
+  category?: boolean;
   shippingFee?: number;
   discount?: number;
 };
 
 const A = 0;
 const B = 1;
+const C = 2;
 const cents = (n: unknown) => Math.round(Number(n) * 100) / 100;
 
 describeDb("W-2783: Update from order keeps every invoice of the sale right", () => {
@@ -62,6 +71,7 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
   const run = randomUUID().slice(0, 8);
   const slug = assertTestTenant(`qa-w2783-${run}`, "update-from-order-siblings.db.spec.ts");
   let tenantId = "";
+  let categoryId = "";
   let customerId = "";
   let admin: JwtPayload;
   let seq = 0;
@@ -125,6 +135,16 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
       featureConfig: { getEffectiveMode: async () => setting },
     });
     tenantId = (await raw.tenant.create({ data: { slug, name: `w2783 ${slug}` } })).id;
+    categoryId = (
+      await raw.trackedCategory.create({
+        data: {
+          tenantId,
+          name: `w2783 ${run}`,
+          taxType: "PERCENT_OF_SALE",
+          rate: 0.1,
+        },
+      })
+    ).id;
     const user = (tag: string, role: string) =>
       raw.user.create({
         data: {
@@ -152,7 +172,8 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
     ).id;
   }, 120_000);
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await raw.customer.update({ where: { id: customerId }, data: { isTaxExempt: false } });
     setting = "unset";
     taxSetting = null;
   });
@@ -171,6 +192,7 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
     await raw.order.deleteMany(w);
     await raw.stockMovement.deleteMany(w);
     await raw.product.deleteMany(w);
+    await raw.trackedCategory.deleteMany(w);
     await raw.customer.deleteMany(w);
     await raw.user.deleteMany(w);
     await raw.tenant.deleteMany({ where: { id: tenantId } });
@@ -189,20 +211,36 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
           (n, it) => n + ("line" in it && it.line === k && it.linked !== false ? it.qty : 0),
           0,
         );
+    const levied = (k: number, subtotal: number) =>
+      s.category && k === A
+        ? {
+            trackedCategoryId: categoryId,
+            categoryTaxType: "PERCENT_OF_SALE" as const,
+            categoryTaxRate: 0.1,
+            categoryTaxAmount: cents(subtotal * 0.1),
+          }
+        : {};
+    const levyOf = (k: number, subtotal: number) => levied(k, subtotal).categoryTaxAmount ?? 0;
     const products = [];
     for (const [k] of s.lines.entries())
       products.push(
         await raw.product.create({
           data: {
-            name: `w2783 item ${"ABC"[k]} ${run} ${(seq += 1)}`,
+            name: `w2783 item ${"ABCD"[k]} ${run} ${(seq += 1)}`,
             unit: "ea",
             pricePerUnit: "10.00",
             currentStock: "500",
+            trackedCategoryId: levied(k, 0).trackedCategoryId,
             tenantId,
           },
         }),
       );
-    const subtotal = s.lines.reduce((n, q) => n + q * 10, 0);
+    const priced = (qty: number, price = 10) => cents((qty * price) / (s.pack ?? 1));
+    const billed = (it: Bill) =>
+      "fee" in it ? it.amount : (it.subtotal ?? priced(it.qty, it.price));
+    const boxed = (qty: number) =>
+      s.pack ? { boxes: Math.floor(qty / s.pack), pieces: qty % s.pack, unitsPerBox: s.pack } : {};
+    const subtotal = s.lines.reduce((n, q) => n + priced(q), 0);
     const base = subtotal - (s.discount ?? 0);
     const tax = cents(base * rate);
     const order = await raw.order.create({
@@ -214,7 +252,12 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
         tax,
         discountAmount: s.discount ?? 0,
         shippingFee: s.shippingFee ?? 0,
-        total: cents(base + tax + (s.shippingFee ?? 0)),
+        total: cents(
+          base +
+            tax +
+            (s.shippingFee ?? 0) +
+            s.lines.reduce((n, q, k) => n + levyOf(k, priced(q)), 0),
+        ),
       } as any,
     });
     const lines = [];
@@ -229,7 +272,10 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
             position: k,
             invoicedQty: billedOf(k),
             unitPrice: 10,
-            subtotal: qty * 10,
+            subtotal: priced(qty),
+            ...boxed(qty),
+            ...levied(k, priced(qty)),
+            ...(s.delivered ? { deliveredQty: qty, status: "DELIVERED" as const } : {}),
           },
         }),
       );
@@ -244,6 +290,7 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
               qty: 1,
               unitPrice: it.amount,
               subtotal: it.amount,
+              taxRate: it.taxed ? rate : 0,
             }
           : {
               tenantId,
@@ -252,14 +299,20 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
               productId: products[it.line].id,
               description: products[it.line].name,
               qty: it.qty,
-              unitPrice: 10,
-              subtotal: it.qty * 10,
+              unitPrice: it.price ?? 10,
+              subtotal: billed(it),
+              ...boxed(it.qty),
+              ...levied(it.line, billed(it)),
               taxRate: rate,
             },
       );
-      const goods = i.items.reduce((t, it) => t + ("fee" in it ? 0 : it.qty * 10), 0);
+      const goods = i.items.reduce((t, it) => t + ("fee" in it && !it.taxed ? 0 : billed(it)), 0);
       const sum = items.reduce((t, it) => t + it.subtotal, 0);
-      const taxAmount = cents((goods - (i.discount ?? 0)) * rate);
+      const levy = i.items.reduce(
+        (t, it) => t + ("fee" in it ? 0 : levyOf(it.line, billed(it))),
+        0,
+      );
+      const taxAmount = i.taxAmount ?? cents((goods - (i.discount ?? 0)) * rate + levy);
       const total = cents(sum - (i.discount ?? 0) + (i.shippingFee ?? 0) + taxAmount);
       const inv = await raw.invoice.create({
         data: {
@@ -306,9 +359,7 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
                       {
                         tenantId,
                         invoiceItemId: inv.items.find((x) => x.orderItemId === lines[line].id)!.id,
-                        description: "w2783 memo",
                         qty,
-                        unitPrice: cents(amount / qty),
                         amount,
                       },
                     ],
@@ -473,6 +524,343 @@ describeDb("W-2783: Update from order keeps every invoice of the sale right", ()
           ],
         },
       });
+    }, 120_000);
+
+    /** The dry run and the save, side by side: the sheet's figures and what the rows hold after. */
+    const both = async (
+      s: Sale,
+      items: object[],
+      choices: Record<string, string>,
+      more: object = {},
+      on = s.invoices.length - 1,
+    ) => {
+      const { dry, p, save } = await sheet(s, on, items, choices, more);
+      const answer = await save();
+      const now = await totals(s);
+      return { wouldRefuse: dry.wouldRefuse, shown: shown(s, p), answer: answer.code, now };
+    };
+    /** Preview = save, to the cent, for the draft, the order and every other invoice. */
+    const agree = (r: Awaited<ReturnType<typeof both>>, before: number[]) => {
+      expect({ wouldRefuse: r.wouldRefuse, answer: r.answer }).toEqual({
+        wouldRefuse: null,
+        answer: "saved",
+      });
+      expect(r.shown.draft).toBe(r.now.invoices.at(-1));
+      expect(r.shown.order).toBe(r.now.order);
+      expect(r.shown.others ?? []).toEqual(
+        r.now.invoices
+          .slice(0, -1)
+          .flatMap((t, i) => (t === before[i] ? [] : [[i, true, before[i], t]])),
+      );
+    };
+
+    it.each([
+      ["a draft", { status: "DRAFT" }, "DRAFT"],
+      ["paid in part, 20.00", { status: "PARTIAL", paid: 20 }, "PARTIAL"],
+      ["paid the new total, 30.00", { status: "PARTIAL", paid: 30 }, "PAID"],
+    ] as Array<[string, Partial<Inv>, string]>)(
+      "the other invoice is %s: 30.00",
+      async (_name, first, status) => {
+        const s = await split({}, first);
+        const r = await both(s, [priceOf(s, A, 3)], keep(s, B));
+        agree(r, [100, 80]);
+        expect(r.now.invoices).toEqual([30, 80]);
+        expect((await state(s)).invoices[0].status).toBe(status);
+      },
+      120_000,
+    );
+
+    it.each([
+      ["paid 50.00", { status: "PARTIAL", paid: 50 }, "ORDER_EDIT_WOULD_OVERPAY"],
+      ["paid in full", { status: "PAID", paid: 100 }, "ORDER_EDIT_WOULD_OVERPAY"],
+      ["with a memo on the invoice", { memo: { amount: 5 } }, "ORDER_EDIT_BELOW_CREDIT"],
+      ["with a memo on the line", { memo: { amount: 10, line: A } }, "ORDER_EDIT_BELOW_CREDIT"],
+    ] as Array<[string, Partial<Inv>, string]>)(
+      "the other invoice is %s: refused in the preview and in the save, nothing written",
+      async (_name, first, code) => {
+        const s = await split({}, first);
+        const before = await state(s);
+        const r = await both(s, [priceOf(s, A, 3)], keep(s, B));
+        expect([r.wouldRefuse, r.answer]).toEqual([code, code]);
+        expect(r.shown.others).toEqual([[0, true, 100, 30]]);
+        expect(await state(s)).toEqual(before);
+      },
+      120_000,
+    );
+
+    it("an invoice paid in full whose price goes up owes the rest", async () => {
+      const s = await split({}, { status: "PAID", paid: 100 });
+      const r = await both(s, [priceOf(s, A, 12)], keep(s, B));
+      agree(r, [100, 80]);
+      expect(r.now).toMatchObject({ invoices: [120, 80], order: 220 });
+      expect((await state(s)).invoices[0].status).toBe("PARTIAL");
+    }, 120_000);
+
+    it("two other invoices: both follow, one that nothing changes on is not rewritten", async () => {
+      const s = await sale({
+        lines: [10, 10, 10],
+        invoices: [
+          { status: "SENT", items: [{ line: A, qty: 10 }] },
+          { status: "SENT", items: [{ line: C, qty: 10 }] },
+          { items: [{ line: B, qty: 8 }] },
+        ],
+      });
+      const still = (await state(s)).invoices[1];
+      const one = await both(s, [priceOf(s, A, 3)], keep(s, B));
+      agree(one, [100, 100, 80]);
+      expect(one.now.invoices).toEqual([30, 100, 80]);
+      expect((await state(s)).invoices[1]).toEqual(still);
+      expect(await raw.auditLog.count({ where: { entityId: still.id } })).toBe(0);
+      const two = await both(s, [priceOf(s, A, 4), priceOf(s, C, 5)], use(s, B));
+      agree(two, [30, 100, 80]);
+      expect(two.now).toMatchObject({ invoices: [40, 50, 100], order: 190 });
+    }, 120_000);
+
+    it("a line of 4 on the other invoice and 6 on the draft: 12.00 and 18.00, all 10 billed", async () => {
+      const s = await sale({
+        status: "CONFIRMED",
+        lines: [10],
+        invoices: [
+          { status: "DRAFT", items: [{ line: A, qty: 4 }] },
+          { items: [{ line: A, qty: 6 }] },
+        ],
+      });
+      const r = await both(s, [priceOf(s, A, 3)], use(s, A));
+      agree(r, [40, 60]);
+      expect(r.now).toEqual({ invoices: [12, 18], order: 30, lines: [[10, 3, 10]] });
+    }, 120_000);
+
+    it("a count typed higher goes on the draft; the other invoice stays as it is", async () => {
+      const s = await split({ status: "CONFIRMED" }, { status: "DRAFT" });
+      const r = await both(s, [{ ...priceOf(s, A, 10), qty: 12 }], keep(s, B));
+      agree(r, [100, 80]);
+      expect(r.now).toMatchObject({ invoices: [100, 100], order: 220 });
+      expect(await raw.auditLog.count({ where: { entityId: s.invoices[0].id } })).toBe(0);
+    }, 120_000);
+
+    it("a count typed lower comes off the sent invoice that bills it", async () => {
+      const s = await split();
+      const r = await both(s, [{ ...priceOf(s, A, 10), qty: 7 }], keep(s, B));
+      agree(r, [100, 80]);
+      expect(r.now).toMatchObject({ invoices: [70, 80], order: 170 });
+    }, 120_000);
+
+    it("a box of 3 shared by three invoices: the parts add up to the box, to the cent", async () => {
+      const s = await sale({
+        status: "CONFIRMED",
+        lines: [3],
+        pack: 3,
+        invoices: [
+          { status: "DRAFT", items: [{ line: A, qty: 1, subtotal: 3.33 }] },
+          { status: "DRAFT", items: [{ line: A, qty: 1, subtotal: 3.34 }] },
+          { items: [{ line: A, qty: 1, subtotal: 3.33 }] },
+        ],
+      });
+      const r = await both(
+        s,
+        [{ id: s.lines[A].id, boxes: 1, pieces: 0, unitPrice: 20 }],
+        use(s, A),
+      );
+      agree(r, [3.33, 3.34, 3.33]);
+      expect(r.now.invoices.reduce((t, x) => cents(t + x), 0)).toBe(20);
+      expect(r.now.order).toBe(20);
+    }, 120_000);
+
+    it.each([
+      [
+        "the draft",
+        {},
+        {
+          items: [
+            { line: B, qty: 8 },
+            { fee: "Pallet hire", amount: 7 },
+          ],
+        },
+        [30, 87],
+      ],
+      [
+        "the sent invoice",
+        {
+          items: [
+            { line: A, qty: 10 },
+            { fee: "Pallet hire", amount: 7 },
+          ],
+        },
+        {},
+        [37, 80],
+      ],
+    ] as Array<[string, Partial<Inv>, Partial<Inv>, number[]]>)(
+      "a hand charge on %s is kept once",
+      async (_name, first, second, want) => {
+        const s = await split({}, first, second);
+        const before = (await totals(s)).invoices;
+        const r = await both(s, [priceOf(s, A, 3)], keep(s, B));
+        agree(r, before);
+        expect(r.now.invoices).toEqual(want);
+        const fees = (await state(s)).invoices.flatMap((i) => i.items.filter((x) => !x.productId));
+        expect(fees.map((f) => Number(f.subtotal))).toEqual([7]);
+      },
+      120_000,
+    );
+
+    /** Each invoice's tax, and what they add up to. */
+    const taxes = async (s: Sale) => {
+      const { invoices, order } = await state(s);
+      const each = invoices.map((i) => Number(i.taxAmount));
+      return { each, sum: cents(each.reduce((t, x) => t + x, 0)), order: Number(order.tax) };
+    };
+
+    it.each([
+      ["Keep", keep, [39.06, 81.19], { each: [2.06, 6.19], sum: 8.25, order: 9.9 }],
+      ["Use order", use, [39.06, 102.84], { each: [2.06, 7.84], sum: 9.9, order: 9.9 }],
+    ])(
+      "%s, taxed, with an order fee and an order discount: tax and fee add up",
+      async (_n, pick, invoices, want) => {
+        const s = await split(
+          { tax: 8.25, shippingFee: 12, discount: 10 },
+          { shippingFee: 12, discount: 5 },
+          { discount: 5 },
+        );
+        const before = (await totals(s)).invoices;
+        const r = await both(s, [priceOf(s, A, 3)], pick(s, B));
+        agree(r, before);
+        expect(r.now).toMatchObject({ invoices, order: 141.9 });
+        expect(await taxes(s)).toEqual(want);
+        expect((await state(s)).invoices.map((i) => Number(i.shippingFee))).toEqual([12, 0]);
+      },
+      120_000,
+    );
+
+    it("a line of 4 and 6, taxed and discounted: both invoices make the order", async () => {
+      const s = await sale({
+        status: "CONFIRMED",
+        lines: [10],
+        tax: 10,
+        discount: 10,
+        invoices: [
+          { status: "DRAFT", items: [{ line: A, qty: 4 }], discount: 4 },
+          { items: [{ line: A, qty: 6 }], discount: 6 },
+        ],
+      });
+      const r = await both(s, [priceOf(s, A, 3)], use(s, A));
+      agree(r, [39.6, 59.4]);
+      expect(r.now).toEqual({ invoices: [8.8, 13.2], order: 22, lines: [[10, 3, 10]] });
+    }, 120_000);
+
+    it("a category tax beside the sales tax follows the price once", async () => {
+      const s = await split({ tax: 10, category: true });
+      const r = await both(s, [priceOf(s, A, 3)], use(s, B));
+      agree(r, [120, 88]);
+      expect(r.now).toMatchObject({ invoices: [36, 110], order: 146 });
+    }, 120_000);
+
+    it("a taxed hand charge on the sent invoice keeps its amount and its tax", async () => {
+      const fee = { fee: "Pallet hire", amount: 12, taxed: true };
+      const s = await split({ tax: 10 }, { items: [{ line: A, qty: 10 }, fee] });
+      const r = await both(s, [priceOf(s, A, 3)], keep(s, B));
+      agree(r, [123.2, 88]);
+      expect(r.now.invoices).toEqual([46.2, 88]);
+    }, 120_000);
+
+    it("a customer who is exempt now: the sheet names the invoice whose tax goes, an untouched one keeps its own", async () => {
+      const s = await sale({
+        lines: [10, 10, 10],
+        tax: 10,
+        invoices: [
+          { status: "SENT", items: [{ line: A, qty: 10 }] },
+          { status: "SENT", items: [{ line: C, qty: 10 }] },
+          { items: [{ line: B, qty: 8 }] },
+        ],
+      });
+      await raw.customer.update({ where: { id: customerId }, data: { isTaxExempt: true } });
+      const still = (await state(s)).invoices[1];
+      const r = await both(s, [priceOf(s, A, 3)], keep(s, B));
+      agree(r, [110, 110, 88]);
+      expect(r.now.invoices).toEqual([30, 110, 80]);
+      expect((await state(s)).invoices[1]).toEqual(still);
+    }, 120_000);
+
+    it("an invoice nothing changes on keeps its stored tax to the cent, also when only its fee moves", async () => {
+      const s = await split({ tax: 10, shippingFee: 12 }, { shippingFee: 12, taxAmount: 9.97 });
+      const still = (await state(s)).invoices[0];
+      const one = await both(s, [priceOf(s, B, 4)], use(s, B));
+      agree(one, [121.97, 88]);
+      expect(one.now.invoices).toEqual([121.97, 44]);
+      expect((await state(s)).invoices[0]).toEqual(still);
+      const two = await both(s, [], {}, { shippingFee: 5 });
+      agree(two, [121.97, 44]);
+      expect(two.now.invoices).toEqual([114.97, 44]);
+    }, 120_000);
+
+    it("cents left over: half a cent an invoice at most, 2 cents over four", async () => {
+      const s = await sale({
+        lines: [1, 1, 1, 1],
+        tax: 5,
+        invoices: [
+          ...[0, 1, 2].map((line) => ({ status: "SENT" as const, items: [{ line, qty: 1 }] })),
+          { items: [{ line: 3, qty: 1 }] },
+        ],
+      });
+      const r = await both(
+        s,
+        [0, 1, 2, 3].map((k) => priceOf(s, k, 10.1)),
+        use(s, 3),
+      );
+      agree(r, [10.5, 10.5, 10.5, 10.5]);
+      expect(await taxes(s)).toEqual({ each: [0.51, 0.51, 0.51, 0.51], sum: 2.04, order: 2.02 });
+    }, 120_000);
+
+    it("a line two invoices would bill is refused once the order is on its way, as today", async () => {
+      const s = await split();
+      const before = await state(s);
+      const r = await both(s, [{ ...priceOf(s, A, 10), qty: 12 }], keep(s, B));
+      expect([r.wouldRefuse, r.answer]).toEqual(Array(2).fill("ORDER_INVOICES_NEED_REVIEW"));
+      expect(await state(s)).toEqual(before);
+    }, 120_000);
+
+    it("a delivered count corrected in the same save: the kept draft stays as kept", async () => {
+      const s = await split(
+        { status: "PARTIALLY_DELIVERED", delivered: true },
+        {},
+        { items: [{ line: B, qty: 10, price: 9 }] },
+      );
+      const r = await both(s, [{ id: s.lines[A].id, qty: 7, correctDelivered: true }], keep(s, B));
+      agree(r, [100, 90]);
+      expect(r.now).toMatchObject({ invoices: [70, 90], order: 160 });
+    }, 120_000);
+
+    it("a product taken off the order leaves the sent invoice too", async () => {
+      const s = await sale({
+        lines: [10, 10, 10],
+        invoices: [
+          {
+            status: "SENT",
+            items: [
+              { line: A, qty: 10 },
+              { line: C, qty: 10 },
+            ],
+          },
+          { items: [{ line: B, qty: 8 }] },
+        ],
+      });
+      const r = await both(s, [{ id: s.lines[A].id, action: "CANCEL" }], keep(s, B));
+      agree(r, [200, 80]);
+      expect(r.now).toMatchObject({ invoices: [100, 80], order: 200 });
+    }, 120_000);
+
+    it("the sent invoice's only product taken off: it goes to 0.00, as a plain save does with the setting on", async () => {
+      const s = await split();
+      const r = await both(s, [{ id: s.lines[A].id, action: "CANCEL" }], keep(s, B));
+      agree(r, [100, 80]);
+      expect(r.now).toMatchObject({ invoices: [0, 80], order: 100 });
+    }, 120_000);
+
+    it("the other draft's only product taken off is refused, nothing written", async () => {
+      const s = await split({}, { status: "DRAFT" });
+      const before = await state(s);
+      const r = await both(s, [{ id: s.lines[A].id, action: "CANCEL" }], keep(s, B));
+      expect([r.wouldRefuse, r.answer]).toEqual(Array(2).fill("ORDER_EDIT_EMPTIES_ONE_INVOICE"));
+      expect(await state(s)).toEqual(before);
     }, 120_000);
   });
 });

@@ -18,7 +18,6 @@ import { attributeSiblings } from "./invoiced-qty-derive";
 import { isNsfLine } from "./nsf-line";
 import { readResyncInvoices } from "./resync-plan";
 import type { SplitReconcileDeps } from "./split-draft-reconcile";
-import { differsBeyond, orderAllocationToleranceCents } from "./stored-tax-state";
 import { pairingLines, pairOf } from "./update-from-order.plan";
 import { firstWrittenOff } from "./written-off-rule";
 
@@ -62,45 +61,59 @@ export async function restateSiblings(
   const order = pairingLines(lineItems);
   const live = new Set(order.map((o) => o.id));
   const isOrderLine = orderLineTest(order);
-  const countLeft = new Map(lineItems.map((l) => [l.id as string, num(l.qty)]));
+  const typed = new Map(lineItems.map((l) => [l.id as string, num(l.qty)]));
+  const countLeft = new Map(typed);
   let feeLeft = num(all.shippingFee);
   const moving: Array<{ plan: SiblingPlan; write: () => Promise<any[]> }> = [];
   for (const inv of siblings) {
     const feeIds: string[] = [];
     let unproven = false;
-    const goods: any[] = [];
+    const goods = new Map<string, { orderItemId: string; qty: number; subtotal: number }>();
     for (const it of inv.items) {
       if (isNsfLine(it)) continue;
       const { id } = pairOf(it, order, live);
       if (id && !it.orderItemId)
         await stampOrderItemLinks(tx, inv.id, [{ invoiceItemId: it.id, orderItemId: id }]);
-      if (id || it.orderItemId) goods.push({ ...it, orderItemId: id ?? it.orderItemId });
-      else {
+      const orderItemId = id ?? it.orderItemId;
+      if (orderItemId) {
+        const g = goods.get(orderItemId);
+        goods.set(orderItemId, {
+          orderItemId,
+          qty: num(g?.qty) + num(it.qty),
+          subtotal: num(g?.subtotal) + num(it.subtotal),
+        });
+      } else {
         feeIds.push(it.id);
         unproven ||= isOrderLine(it);
       }
     }
-    const { billed } = attributeSiblings([{ items: goods }], lineItems);
-    for (const [id, qty] of billed) countLeft.set(id, Math.max(0, countLeft.get(id)! - qty));
+    const held = new Map<string, number>();
+    const prior = new Map<string, number>();
+    for (const [id, { qty }] of goods) {
+      const left = countLeft.get(id);
+      if (left === undefined) continue; // off the order
+      const bill = Math.min(qty, left);
+      held.set(id, bill);
+      prior.set(id, typed.get(id)! - left);
+      countLeft.set(id, left - bill);
+    }
     const shippingFee = Math.min(num(inv.shippingFee), feeLeft);
     feeLeft = roundMoney(feeLeft - shippingFee);
+    let tax: "OWN_LINES" | "STORED" = "OWN_LINES"; // as the sheet's draft is taxed, so together they are the order's tax
     const rebuild = (planOnly: boolean) =>
       deps.rebuildSiblingDrafts(
         { ...all, lineItems, shippingFee },
-        [{ draft: inv, lines: lineItems.filter((l) => billed.has(l.id)), feeIds }],
+        [{ draft: inv, lines: lineItems.filter((l) => held.has(l.id)), feeIds }],
         "order",
         tx,
-        { preserveStatus: true, actor: s.actor, planOnly },
+        { preserveStatus: true, actor: s.actor, planOnly, held, prior, tax },
       );
-    const [next] = await rebuild(true);
-    // the share of the order's tax can sit a cent off for the same lines: that alone moves nothing
-    const drift = orderAllocationToleranceCents(siblings.length + 1);
-    if (
-      !countLinesChanged(goods, next.lines) &&
-      shippingFee === num(inv.shippingFee) &&
-      !differsBeyond(next.total, inv.total, drift)
-    )
-      continue;
+    let [next] = await rebuild(true);
+    if (!countLinesChanged([...goods.values()], next.lines)) {
+      if (shippingFee === num(inv.shippingFee)) continue;
+      tax = "STORED"; // same goods: only the fee moves
+      [next] = await rebuild(true);
+    }
     moving.push({
       plan: {
         invoiceId: inv.id,
