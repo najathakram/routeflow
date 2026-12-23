@@ -261,7 +261,7 @@
 - `apps/api/src/orders/source-line.ts`: `interface SourceLine`, `type SourceLines`, `sourceLineFor(productId, sourceLines, draftItems)`
 - `apps/api/src/orders/split-promo-group.ts`: `interface SplitPromoGroup`, `planSplitPromos(items, lineItems, productMap, pieceDenominated, namesLines)`
 - `apps/api/src/orders/staff-line-price.ts`: `interface StaffPricedLine`, `isOverride(d)`, `decideEditedLinePrice(input)`, `decideAddedLinePrice(input)`, `decideReplaceAllLinePrice(input)`
-- `apps/api/src/orders/staff-override.ts`: `specialPriceReasonRequired(name)`, `packPriceMovesBaseline(product, tier, typedPrice, layer?)`, `decideTierOverride(product, tier, overridePrice, reason, layer?)`, `assertPriceEditAllowed(priceEditAllowed)`, `isCustomPricedLine(line)`, `assertCustomPricesAllowed(lines, priceEditAllowed)`, `{staffMay} from ../auth/permissions/staff-capabilities`
+- `apps/api/src/orders/staff-override.ts`: `packPriceMovesBaseline(product, tier, typedPrice, layer?)`, `decideTierOverride(product, tier, overridePrice, layer?)`, `takesReason(line)`, `reasonOnHeldPrice(sent, line)`, `assertPriceEditAllowed(priceEditAllowed)`, `isCustomPricedLine(line)`, `assertCustomPricesAllowed(lines, priceEditAllowed)`, `{staffMay} from ../auth/permissions/staff-capabilities`
 - `apps/api/src/orders/stock-availability.service.ts`: `StockAvailabilityService{get(productIds, user, mode, customerId?)}`
 - `apps/api/src/orders/stock-availability.ts`: `MAX_STOCK_AVAILABILITY_IDS`, `getStockAvailability(args)`
 - `apps/api/src/orders/stored-line-merge.ts`: `interface StoredLineShape`, `interface StoredLineAdd`, `interface MergeIntoStoredLineArgs`, `type MergeIntoStoredLineResult`, `mergeIntoStoredLine(args)`, `pickHeldMergeTarget(held, productId, add, livePack)`
