@@ -482,13 +482,18 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
 
     it("the sent invoice voided afterwards: the shipping comes back once", async () => {
       const s = await two(true, "start");
-      await tenantCtx.run(s.tenantId, () => invoices.voidInvoice(s.invoiceIds[0]));
+      await tenantCtx.run(s.tenantId, () =>
+        invoices.voidInvoice(s.invoiceIds[0], {
+          sub: "u-1",
+          role: "TENANT_ADMIN",
+          tenantId: s.tenantId,
+        }),
+      );
       await deliver(s, 10, 5);
       expect((await liveSum(s))[1]).toBe(7);
     });
   });
 
-  // Only a DRAFT can be put right from the order page: goods over-billed on a SENT sibling never ask for it (R-4513).
   // R-4512 r2: with more than one invoice, a delivery never bills less of a line than before (until W-2834).
   describe("two invoices, a short visit", () => {
     /** A visit as the driver leaves it: the evidence rows the Send gate reads, then the rebuild. */
@@ -581,6 +586,7 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
     await tenantCtx.run(s.tenantId, () => invoices.send(s.invoiceIds[0]));
   });
 
+  // Only a DRAFT can be put right from the order page: goods over-billed on a SENT sibling never ask for it (R-4513).
   it("the draft sentence counts draft rows only", async () => {
     const s = await world({ lines: [{}, { draft: 1 }], invoices: [{ status: "SENT" }, {}] });
     await flagUnplacedLines(prisma.forTenant() as any, s.orderId, DRAFT_NOT_RESTATED_KIND);
