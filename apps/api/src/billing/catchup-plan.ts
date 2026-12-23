@@ -93,6 +93,18 @@ export function walkCoverage(floor: Date, windows: readonly CoverageWindow[]) {
   return { paidThrough: new Date(cursor), reached, gap: all.some((x) => x.end > cursor) };
 }
 
+/** The stretches of [from, to) that no window covers, by the same walk. */
+export function uncoveredSpans(from: Date, to: Date, windows: readonly CoverageWindow[]) {
+  const spans: CoverageWindow[] = [];
+  for (let at = from; at < to;) {
+    const periodStart = walkCoverage(at, windows).paidThrough;
+    const later = windows.map((w) => snapToBoundary(w.periodStart)).filter((s) => s > periodStart);
+    at = new Date(Math.min(to.getTime(), ...later.map((s) => s.getTime())));
+    if (periodStart < at) spans.push({ periodStart, periodEnd: at });
+  }
+  return spans;
+}
+
 export type PaidThrough =
   | { ok: true; paidThrough: Date; paidInvoiceIds: string[]; fromInvoices: boolean }
   | { ok: false; reason: "paid_after_gap" | "paid_invoice_without_period" };

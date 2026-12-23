@@ -992,6 +992,7 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
         await paid(id, 30, "CHK-ONLY");
         await february3();
       };
+      const february24 = () => jest.setSystemTime(new Date("2027-02-24T08:00:00.000Z"));
       const BILLS_NOW =
         "A card payment now bills this business, so its manual (bank transfer) invoicing was turned off.";
       const FIRST = (date: string) =>
@@ -1003,6 +1004,8 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
         then?: (id: string) => Promise<unknown>;
         /** null: charges now. */
         firstCharge: string | null;
+        /** The 1st a link that charges now bills next. */
+        anchor?: string;
         unbilled?: string;
         /** null: the new card is ended, so nothing replaced invoicing by hand. */
         notice: string | null;
@@ -1033,8 +1036,88 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
         {
           name: "a gap, then a paid invoice",
           before: async (id) => [await ranOut(id), await march(id, "PAID")],
+          firstCharge: "2027-04-01",
+          unbilled: "0",
+          notice: `${FIRST("April 1, 2027")} February 3 to February 28 isn't billed.`,
+        },
+        {
+          name: "a gap, then March invoiced and a 30-day check recorded for it",
+          before: async (id) => {
+            await ranOut(id);
+            february24();
+            await march(id, "OPEN");
+            await paid(id, 30, "CHK-MARCH"); // counts from that invoice's start
+          },
+          firstCharge: "2027-04-01",
+          unbilled: "0",
+          notice: `${FIRST("April 1, 2027")} February 24 to February 28 isn't billed.`,
+        },
+        {
+          name: "the same with March only invoiced",
+          before: async (id) => {
+            await ranOut(id);
+            february24();
+            await march(id, "OPEN");
+          },
           firstCharge: null,
-          notice: `${BILLS_NOW} They already paid for March 2027, and the card charges it too. Refund one of the two.`,
+          notice: `${BILLS_NOW} Their invoice for March 2027 is also open. Void it, the card covers it.`,
+        },
+        {
+          name: "a paid stretch that starts after the card's next charge",
+          before: async (id) => {
+            await ranOut(id);
+            february24();
+            await invoiced(id, "PAID", "2027-04-01", "2027-05-01");
+          },
+          firstCharge: null,
+          notice: `${BILLS_NOW} They already paid for April 2027, and the card charges it too. Refund one of the two.`,
+        },
+        {
+          name: "a check that still runs, a gap, then a paid month",
+          before: async (id) => {
+            await paid(id, 30, "CHK-ONLY");
+            await february(id, "PAID");
+          },
+          firstCharge: "2027-03-01",
+          unbilled: "0",
+          notice: `${FIRST("March 1, 2027")} January 22 to January 31 isn't billed.`,
+        },
+        {
+          name: "February open and March paid, February voided after the link was made",
+          before: async (id) => {
+            await ranOut(id);
+            february24();
+            await february(id);
+            await march(id, "PAID");
+          },
+          then: (id) =>
+            prisma.rfInvoice.updateMany({
+              where: { tenantId: id, status: "OPEN" },
+              data: { status: "VOID" },
+            }),
+          firstCharge: "2027-04-01",
+          unbilled: "0",
+          notice: `${FIRST("April 1, 2027")} February 24 to February 28 isn't billed.`,
+        },
+        {
+          name: "the last days before the card invoiced after the link was made",
+          before: (id) => paid(id, 90, "CHK-LONG"),
+          then: (id) => invoiced(id, "OPEN", "2027-03-26", "2027-04-01"),
+          firstCharge: "2027-04-01",
+          unbilled: "7363",
+          notice: `${FIRST("April 1, 2027")} March 23 to March 25 isn't billed. Their open invoice covers the time until April 1, 2027. Keep it.`,
+        },
+        {
+          name: "this month invoiced only after the link was made",
+          before: async (id) => {
+            jest.setSystemTime(new Date("2026-10-23T08:00:00.000Z"));
+            await paid(id, 30, "CHK-ONLY");
+            jest.setSystemTime(new Date("2026-12-22T09:00:00.000Z"));
+          },
+          then: (id) => invoiced(id, "OPEN", "2026-12-01", "2027-01-01"),
+          firstCharge: null,
+          anchor: "2027-01-01",
+          notice: `${BILLS_NOW} Their invoice for December 2026 is also open. The card covers it only from December 22.`,
         },
         {
           name: "an open invoice covers today",
@@ -1095,13 +1178,13 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
           unbilled: "0",
           notice: FIRST("January 1, 2027"),
         },
-      ])("$name", async ({ before, then, firstCharge, unbilled, notice }) => {
+      ])("$name", async ({ before, then, firstCharge, anchor, unbilled, notice }) => {
         await onDate("2026-12-23T08:00:00.000Z", async () => {
           const b = await business({ status: "ACTIVE", card: true });
           await before(b.id);
           const params = await pressCreateLink(b.id);
           if (firstCharge) expectNothingBefore(params, `${firstCharge}T12:00:00.000Z`);
-          else expectChargesNow(params, "2027-03-01T12:00:00.000Z");
+          else expectChargesNow(params, `${anchor ?? "2027-03-01"}T12:00:00.000Z`);
           expect(params.metadata.unbilledCents).toBe(unbilled);
 
           const sub = await finish(b, params, then && (() => then(b.id)));

@@ -98,7 +98,13 @@ import {
 } from "./stripe-addon-items";
 import { lockTenantForLedger } from "./addon-ledger";
 import { coveredFromNow } from "./catchup-markers";
-import { describeStubPeriod, stubLines, trialEndFor } from "./catchup-plan";
+import {
+  describeStubPeriod,
+  stubLines,
+  trialEndFor,
+  uncoveredSpans,
+  walkCoverage,
+} from "./catchup-plan";
 import { checkoutAnchorParams, planCheckoutAnchor } from "./checkout-anchor";
 import { snapToBoundary } from "./rf-invoice/calendar-windows";
 import { CatchupClaimService } from "./catchup-claim.service";
@@ -897,9 +903,21 @@ export class BillingService {
       held?.externalPayment && !held.stripeSubId
         ? await coveredFromNow(this.prisma, tenantId)
         : null;
-    const paidThrough = paid?.until ?? null;
+    let paidThrough = paid?.until ?? null;
     const lastPayment = paid?.lastPayment ?? "";
-    const startsAt = paidThrough && trialEndFor({ start: snapToBoundary(paidThrough), now });
+    let startsAt = paidThrough && trialEndFor({ start: snapToBoundary(paidThrough), now });
+    // a stretch already paid that starts by the card's next 1st is never charged again: the card starts after it
+    const paidNext = () =>
+      paid?.windows.find(
+        (w) =>
+          w.status === "PAID" &&
+          snapToBoundary(w.periodStart) <= (startsAt ?? anchor.anchorAt) &&
+          snapToBoundary(w.periodEnd) > (startsAt ?? now),
+      );
+    for (let next = paidNext(); paid && next; next = paidNext()) {
+      paidThrough = walkCoverage(snapToBoundary(next.periodEnd), paid.windows).paidThrough;
+      startsAt = trialEndFor({ start: paidThrough, now });
+    }
     const pricing = await this.offerPlanPricing(pick, () =>
       this.pricing.resolveTenantPricing(tenantId),
     );
@@ -2610,27 +2628,38 @@ export class BillingService {
       if (!wasManual || !settled || isCatchupSession(session)) return;
       const paidThrough = session.metadata?.[PAID_THROUGH_META];
       const starts = (stripeSub?.trial_end ?? 0) * 1000;
-      const { until, windows } = await coveredFromNow(tx, tenantId);
-      // the figure holds only while what covered the business when the page was opened still does
-      const same = until?.toISOString() === paidThrough;
+      const { windows } = await coveredFromNow(tx, tenantId);
+      const gaps = uncoveredSpans(new Date(), new Date(starts), windows);
+      // the figure is for the days after the paid-through date the page was opened with, and for those only
+      const same =
+        gaps[0]?.periodStart.toISOString() === paidThrough &&
+        gaps[0]?.periodEnd.getTime() === starts;
       const unbilled = same ? Number(session.metadata?.[UNBILLED_META] ?? 0) : 0;
-      const uncoveredFrom = until?.getTime() ?? Date.now();
       const day = (at: number, o: Intl.DateTimeFormatOptions = { month: "long", day: "numeric" }) =>
         new Date(at).toLocaleDateString("en-US", { ...o, timeZone: "UTC" });
-      const from = day(uncoveredFrom);
-      const last = day(starts - 86_400_000);
-      const days = from === last ? from : `${from} to ${last}`;
+      const days = gaps
+        .map(({ periodStart: a, periodEnd: b }) => {
+          const last = Math.max(a.getTime(), b.getTime() - 86_400_000);
+          return day(a.getTime()) === day(last) ? day(last) : `${day(a.getTime())} to ${day(last)}`;
+        })
+        .join(" and ");
       const lead =
         paidThrough && starts
           ? `A card was added for this business, so its manual (bank transfer) invoicing was turned off. Nothing was charged. The card is first charged on ${day(starts, { dateStyle: "long" })}.` +
-            (uncoveredFrom < starts
-              ? ` ${days} isn't billed${unbilled > 0 ? ` (about $${fromCents(unbilled).toFixed(2)})` : ""}.`
+            (days
+              ? ` ${days} ${gaps.length > 1 ? "aren't" : "isn't"} billed${unbilled > 0 ? ` (about $${fromCents(unbilled).toFixed(2)})` : ""}.`
               : "")
           : "A card payment now bills this business, so its manual (bank transfer) invoicing was turned off.";
       const cardFrom = paidThrough && starts ? starts : Date.now();
       const invoices = windows.flatMap(({ status, periodStart, periodEnd }) => {
         const end = snapToBoundary(periodEnd);
         const period = describeStubPeriod(periodStart, end);
+        if (
+          end.getTime() > cardFrom &&
+          status === "OPEN" &&
+          snapToBoundary(periodStart).getTime() < cardFrom
+        )
+          return `Their invoice for ${period} is also open. The card covers it only from ${day(cardFrom)}.`;
         if (end.getTime() > cardFrom)
           return status === "OPEN"
             ? `Their invoice for ${period} is also open. Void it, the card covers it.`
