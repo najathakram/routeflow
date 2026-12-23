@@ -7,7 +7,9 @@ import {
   Min,
   Max,
   MaxLength,
+  IsArray,
 } from "class-validator";
+import { PRODUCT_TOTALS_PLACES, type ProductTotalsPlace } from "@routeflow/pricing";
 import { INVOICE_FOOTER_TEXT_MAX } from "../../invoices/invoice-layout";
 import { IsFooterTextWithinLimits } from "../../invoices/invoice-footer-text";
 import { IsPaymentTerm } from "../../invoices/payment-terms";
@@ -98,6 +100,12 @@ export class UpdateInvoiceSettingsDto {
   @IsOptional()
   @IsIn(["owed", "account"])
   accountBalanceMode?: "owed" | "account";
+
+  // W-2719: SystemConfig `invoice.productTotalsPlaces`, the places "Total by product" is on; [] = none.
+  @IsOptionalNotNull()
+  @IsArray()
+  @IsIn(PRODUCT_TOTALS_PLACES, { each: true })
+  productTotalsPlaces?: ProductTotalsPlace[];
 
   // WP-D1: tenant-wide deposit policy. Absent/0 = no tenant deposit default (a
   // customer's own defaultDepositPercent, or no deposit at all, still applies via
