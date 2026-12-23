@@ -23,6 +23,7 @@ import { redactUpsellForCustomer } from "../common/upsell-redaction";
 import { orderFor } from "../common/staff-only-fields";
 import { withComponentViews } from "./component-view";
 import type { OrderReadGateFields } from "@routeflow/types";
+import { attachUndeliveredBilled } from "./stop-release";
 import { attachInvoiceStages } from "./order-invoice-stage";
 import { HANDOVER_SOLD_BY_SELECT, seesHandOverStamp, stampHandedOverBy } from "./handover-stamp";
 import { EDIT_REVISIONS } from "./order-ship-state";
@@ -181,6 +182,9 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
   await attachLinesRearranged(self.prisma.forTenant(), order, user); // W-1187 (staff only)
 
   await attachLineEditModes(self, order as any, user); // SA-1506 C1: each delivered line's edit mode (staff only)
+
+  if (user.role !== UserRole.CUSTOMER)
+    await attachUndeliveredBilled(self.prisma.forTenant(), order); // W-2853 (staff only)
 
   stampHandedOverBy(order, user); // row 342: staff only; the display name is built once, here
   return orderFor(user, order); // customer-facing fields only for the customer

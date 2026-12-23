@@ -255,7 +255,7 @@ describe("order-lock callers: every settle / invoice-create caller declares its 
       ["routes.completeStop", "autoCompleted = false;"],
       ["routes.completeWithPayment", "[autoCompleted, paymentIds, excess, advancePaymentId] ="],
     ] as const) {
-      const at = src.indexOf(`retryRouteTx("${label}"`);
+      const at = src.indexOf(`retryStopTx("${label}"`);
       expect(at).toBeGreaterThan(-1);
       // the attempt resets what the previous attempt may have set, before its first lock
       const body = src.slice(at, at + 600);

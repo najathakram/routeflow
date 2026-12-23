@@ -20,6 +20,14 @@ export const CREDIT_SOURCE_EXCLUDED: InvoiceStatus[] = [
   InvoiceStatus.VOID,
   InvoiceStatus.WRITTEN_OFF,
 ];
+/** An issued deposit invoice that is its order's only one: the delivery restates it (`rebuildIssuedDepositMirrorOnDelivery`). */
+export const ISSUED_DEPOSIT_MIRROR_STATUSES: InvoiceStatus[] = [
+  InvoiceStatus.SENT,
+  InvoiceStatus.VIEWED,
+  InvoiceStatus.PARTIAL,
+  InvoiceStatus.OVERDUE,
+  InvoiceStatus.PAID,
+];
 /** Delivery payment targets (`recordDeliveryPaymentInTx`): an ALLOW-list. */
 export const PAYABLE: InvoiceStatus[] = [
   InvoiceStatus.DRAFT,

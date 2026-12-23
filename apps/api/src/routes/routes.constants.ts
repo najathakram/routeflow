@@ -7,6 +7,13 @@ import { TERMINAL_ORDER_STATUSES } from "../common/terminal-order-statuses";
 // system decline without string-matching a literal in two places.
 export const RELEASED_CHANGE_REQUEST_REASON = "Run cancelled — order released to dispatch";
 
+/** W-2853: an invoice in one of these states charges the customer nothing. */
+const NOT_CHARGING: InvoiceStatus[] = [
+  InvoiceStatus.DRAFT,
+  InvoiceStatus.VOID,
+  InvoiceStatus.WRITTEN_OFF,
+];
+
 // G7: single shared `lineItems` select for the ENTIRE run read path —
 // RUN_STOP_INCLUDE below, findOneRun's main query, and findOneRun's
 // unlinked-orders fallback all reference this SAME object (never re-literal
@@ -23,6 +30,7 @@ export const RUN_LINE_ITEMS_SELECT = {
   // SA-345a: the legacy delivered column — the ONLY evidence for a line delivered before
   // DeliveryMutation rows existed; the run projection reads it when a line has no row.
   deliveredQty: true,
+  releasedQty: true, // W-2853: what the close put back in stock; the Undo question names it
   unitPrice: true,
   status: true,
   subtotal: true,
@@ -107,6 +115,16 @@ export const RUN_STOP_INCLUDE = {
       // routes.service.ts) — nesting it under this `select` throws `Unknown
       // field 'payableInvoices'` against the real Prisma client.
       lineItems: { select: RUN_LINE_ITEMS_SELECT },
+      // W-2853: goods an issued invoice charges don't go back in stock at the close, so the stop sheet must not say they do.
+      _count: {
+        select: {
+          invoices: {
+            where: {
+              status: { notIn: NOT_CHARGING },
+            },
+          },
+        },
+      },
     },
   },
   routeStop: {

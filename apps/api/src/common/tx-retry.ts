@@ -103,17 +103,25 @@ export async function retryCreditTx<T>(label: string, run: () => Promise<T>): Pr
  * (nothing was saved) instead of the raw 40P01 / 40001 / P2034 that surfaced as an uncoded 500.
  * Any other error propagates untouched.
  */
-export async function retryRouteTx<T>(label: string, run: () => Promise<T>): Promise<T> {
+export async function retryRouteTx<T>(
+  label: string,
+  run: () => Promise<T>,
+  retryable: (err: any) => string | null = txConflictState,
+): Promise<T> {
   try {
-    return await retryOnTxConflict(label, run);
+    return await retryOnTxConflict(label, run, retryable);
   } catch (err) {
-    if (!txConflictState(err)) throw err;
+    if (!retryable(err)) throw err;
     throw new ServiceUnavailableException({
       code: API_ERROR_CODES.LOCK_UNAVAILABLE,
       message: "Someone else is updating this route. Nothing was saved; please try again.",
     });
   }
 }
+
+/** `retryRouteTx` for a stop's close and its Undo, which move stock (W-2853): a product lock that gave up answers the same 503. */
+export const retryStopTx = <T>(label: string, run: () => Promise<T>): Promise<T> =>
+  retryRouteTx(label, run, stockTxRetryState);
 
 /**
  * `retryOnTxConflict` for the stock-writer transactions (PO receive / edit, vendor-bill receive /

@@ -37,6 +37,8 @@ import {
   leavePartialDeliveryInTx,
   recordPartialDeliveryInTx,
 } from "./order-pd-quantities";
+import { STOCK_TX_OPTIONS } from "../common/product-locks";
+import { settleRelease } from "./stop-release";
 import { deliverAgainCredit, deliverAgainInTx } from "./deliver-again";
 import { OUT_OF_STEP_PICKUP_MESSAGE, assertInvoicesInStep } from "../invoices/invoice-order-match";
 import { DEMOTE_RETURN_MESSAGE, lockThenAssertNoLiveReturn } from "../returns/live-return-guard";
@@ -121,6 +123,13 @@ export async function updateStatusWithShipMarker(
 ) {
   const { prisma, featureConfig } = deps;
   const source = shipStateMarker(order.fulfillPath, order.status, to);
+  // W-2853: a closed order moved back takes its goods out of stock again, and one marked delivered releases what a stop
+  // left undelivered; each in the status write's own transaction.
+  const release = (tx: any) =>
+    settleRelease(tx, order.id, {
+      tenantId: order.tenantId ?? prisma.getTenantId(),
+      performedById: user?.sub ?? null,
+    });
   if (
     !source ||
     !(await billsAtShipment(featureConfig, order.tenantId ?? prisma.getTenantId(), order))
@@ -128,7 +137,11 @@ export async function updateStatusWithShipMarker(
     if (order.status === OrderStatus.REFUSED && to === OrderStatus.CONFIRMED) {
       // SA-1101 A-3: Deliver again = the move + the run-link release + the live-return guard, in one tx.
       const credit = await deliverAgainCredit(deps, order, user); // W-1963 C4: before the tx opens
-      return prisma.tenantTransaction((tx) => deliverAgainInTx(tx, order.id, data, credit));
+      return prisma.tenantTransaction(async (tx) => {
+        const row = await deliverAgainInTx(tx, order.id, data, credit);
+        await release(tx);
+        return row;
+      }, STOCK_TX_OPTIONS);
     }
     if (to === OrderStatus.PARTIALLY_DELIVERED) {
       // B692: a manual PARTIALLY_DELIVERED books its per-line quantities (or refuses) in the SAME tx as the status.
@@ -136,8 +149,9 @@ export async function updateStatusWithShipMarker(
         await guardDeliveredDemotion(tx, order, to);
         const row = await writeStatusIfUnchanged(tx, order.id, order.status, data);
         await recordPartialDeliveryInTx(tx, order.id, deliveries);
+        if (order.status === OrderStatus.DELIVERED) await release(tx);
         return row;
-      });
+      }, STOCK_TX_OPTIONS);
     }
     // Depends on shipStateMarker(PARTIALLY_DELIVERED -> OUT_FOR_DELIVERY) being null (pinned in b692-office-pd-quantities.spec.ts).
     if (order.status === OrderStatus.PARTIALLY_DELIVERED && to === OrderStatus.OUT_FOR_DELIVERY) {
@@ -153,8 +167,10 @@ export async function updateStatusWithShipMarker(
         // SA-1101 A-5: the delivered demotion alone moves into a transaction, for the lock and the live-return count.
         return prisma.tenantTransaction(async (tx) => {
           await guardDeliveredDemotion(tx, order, to);
-          return writeStatusIfUnchanged(tx, order.id, order.status, data);
-        });
+          const row = await writeStatusIfUnchanged(tx, order.id, order.status, data);
+          await release(tx);
+          return row;
+        }, STOCK_TX_OPTIONS);
       }
       // B1624: a reason line is appended after the CAS in the SAME tx (its row lock covers the notes read).
       return data.statusNote
@@ -182,6 +198,7 @@ export async function updateStatusWithShipMarker(
       });
       // Row 590 (SA-978 §1): the lines that keep the driver's figure are named too (read only, never completed from here).
       const routeHeld = await routeHeldLines(tx, order.id);
+      if (routeHeld.length) await release(tx);
       return officeCompletedLines.length || routeHeld.length
         ? {
             ...row,
@@ -189,7 +206,7 @@ export async function updateStatusWithShipMarker(
             ...(routeHeld.length ? { routeHeldLines: routeHeld } : {}),
           }
         : row;
-    });
+    }, STOCK_TX_OPTIONS);
   }
   return prisma.tenantTransaction(async (tx) => {
     await guardDeliveredDemotion(tx, order, to);

@@ -296,7 +296,10 @@ export function takeNeverBilledPieces(
     for (const li of gap.lines) {
       const counted = gap.basis.byLineId.get(li.id);
       if (counted !== undefined && li.productId === productId && isLive(li))
-        avail = r3(avail - Math.max(0, Number(li.qty ?? 0) - counted) * f);
+        // W-2853: the units a stop's close released are out of the pool already (`shippedQtyOf`)
+        avail = r3(
+          avail - Math.max(0, Number(li.qty ?? 0) - Number(li.releasedQty ?? 0) - counted) * f,
+        );
     }
   if (!(avail > EPS)) return 0;
   const taken = Math.min(pieces, f > 1 ? Math.floor(avail) : avail);

@@ -2,6 +2,8 @@ import { NotificationEvent, OrderStatus } from "@prisma/client";
 import { orderOutcomeAfterStop, type StopOrderOutcome } from "@routeflow/pricing";
 import { formatDate, formatMoney } from "../messaging/messaging.helpers";
 import type { MessagingService } from "../messaging/messaging.service";
+import { settleRelease, type StopReleaseOptions } from "../orders/stop-release";
+import { deliveredQtyRecompute, type DeletedEvidenceRow } from "./delivered-so-far";
 import { NON_ROUTABLE_ORDER_STATUSES } from "./routes.constants";
 
 /**
@@ -24,12 +26,13 @@ export interface StopOrderRef {
  * (`orderOutcomeAfterStop`), and writes both statuses (one `updateMany` each, behind the existing
  * `NON_ROUTABLE_ORDER_STATUSES` guard):
  *   DELIVERED -> `deliveredAt` = the close's time; REFUSED -> `deliveredAt` null.
- * Returns the outcome per order; the notice loops read THIS map, never the pre-transaction status.
+ * then settles what each order releases (`settleRelease`). Returns the outcome per order; the notice loops read THIS map, never the pre-transaction status.
  */
 export async function applyStopOutcomes(
   tx: any,
   stopOrders: ReadonlyArray<{ id: string; status: OrderStatus }>,
   closedAt: Date,
+  release: StopReleaseOptions,
 ): Promise<Map<string, StopOrderOutcome>> {
   const outcomes = new Map<string, StopOrderOutcome>();
   const candidates = stopOrders.filter((o) => !NON_ROUTABLE_ORDER_STATUSES.includes(o.status));
@@ -69,7 +72,31 @@ export async function applyStopOutcomes(
       data: { status: OrderStatus.REFUSED, deliveredAt: null },
     });
   }
+  // W-2853: what the driver didn't deliver goes back in stock here, before the invoice reconcile (Products, then Invoices).
+  for (const o of candidates) await settleRelease(tx, o.id, release);
   return outcomes;
+}
+
+/**
+ * Undo, in the caller's transaction, after the stop's evidence rows are gone and its orders are back on the route: each
+ * order's delivered counts follow the rows that are left, then its goods come out of stock again (W-2853).
+ */
+export async function settleUndoneOrders(
+  tx: any,
+  orderIds: Iterable<string>,
+  deletedRows: DeletedEvidenceRow[],
+  release: StopReleaseOptions,
+): Promise<void> {
+  for (const orderId of orderIds) {
+    const lines: { id: string }[] = await tx.orderItem.findMany({
+      where: { orderId, status: { not: "CANCELLED" } },
+      select: { id: true },
+    });
+    const itemIds = lines.map((li) => li.id);
+    for (const u of await deliveredQtyRecompute(tx, orderId, itemIds, deletedRows))
+      await tx.orderItem.update({ where: { id: u.id }, data: { deliveredQty: u.deliveredQty } });
+    await settleRelease(tx, orderId, release);
+  }
 }
 
 /**

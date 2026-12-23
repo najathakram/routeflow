@@ -50,6 +50,7 @@ export const PACK_LINE_SELECT = {
   productId: true,
   qty: true,
   deliveredQty: true, // IF-1S PR 2 amendment: the return cap reads what left (`shippedQtyOf`)
+  releasedQty: true, // W-2853: less what the stop's close already put back
   status: true,
   position: true,
   boxes: true,
@@ -66,6 +67,8 @@ export interface OrderLineForPieces {
   qty: unknown;
   /** What was delivered, in the line's own unit (absent on a fixture line: read as 0). */
   deliveredQty?: unknown;
+  /** W-2853: undelivered units already back in stock, in the line's own unit. */
+  releasedQty?: unknown;
   status?: string | null;
   position?: number | null;
   boxes?: number | null;
@@ -98,10 +101,20 @@ export function soldQtyForProduct(order: OrderForPieces, productId: string): num
  * IF-1S PR 2 amendment (lead 12-01): what left on a line, in its own unit: `max(qty, deliveredQty)`, the same figure the
  * order's SALE rows book. A line billed down below what was delivered ("kept" on an invoice-led sale, billed 0) still has
  * its delivered pieces out with the customer, so a return of them is taken (and `lineNeverBilled` says nobody paid for
- * them). On every line whose qty is at least its delivered figure this is `qty`, master's cap.
+ * them). On every line whose qty is at least its delivered figure this is `qty`, master's cap. W-2853: less the undelivered
+ * units a stop's close already put back in stock (`releasedQty`): they can't come back twice.
  */
-export function shippedQtyOf(li: { qty: unknown; deliveredQty?: unknown }): number {
-  return Math.max(Number(li.qty ?? 0), Number(li.deliveredQty ?? 0));
+export function shippedQtyOf(li: {
+  qty: unknown;
+  deliveredQty?: unknown;
+  releasedQty?: unknown;
+}): number {
+  const qty = Number(li.qty ?? 0);
+  const released = Number(li.releasedQty ?? 0);
+  return Math.max(
+    released ? Math.round((qty - released) * 1000) / 1000 : qty,
+    Number(li.deliveredQty ?? 0),
+  );
 }
 
 /**

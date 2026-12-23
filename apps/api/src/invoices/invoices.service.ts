@@ -26,6 +26,7 @@ import { randomUUID } from "crypto";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { PrismaService } from "../prisma/prisma.service";
 import { statusFromPayments } from "./invoice-status";
+import { ISSUED_DEPOSIT_MIRROR_STATUSES } from "./invoice-status-sets";
 import { readInvoiceLayout } from "./invoice-layout";
 import * as acct from "../customers/invoice-account-balance"; // SA-1197: the invoice account block
 import { voidPaymentInTx, type PaymentVoidTxDeps } from "./payment-void-tx";
@@ -1764,17 +1765,10 @@ export class InvoicesService {
     });
     if (nonVoid.length !== 1) return null;
     const mirror = nonVoid[0];
-    const REBUILDABLE: InvoiceStatus[] = [
-      InvoiceStatus.SENT,
-      InvoiceStatus.VIEWED,
-      InvoiceStatus.PARTIAL,
-      InvoiceStatus.OVERDUE,
-      InvoiceStatus.PAID,
-    ];
     if (
       mirror.deliveryBatchId != null ||
       mirror.depositPercent == null ||
-      !REBUILDABLE.includes(mirror.status)
+      !ISSUED_DEPOSIT_MIRROR_STATUSES.includes(mirror.status)
     ) {
       return null;
     }

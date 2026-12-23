@@ -12,6 +12,7 @@
  * of one that rolled back (SA-487's retryOnTxConflict hazard).
  */
 import { Logger } from "@nestjs/common";
+import { STOCK_TX_OPTIONS } from "./product-locks";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any gateway-shaped object
 type AnyFn = (...args: any[]) => unknown;
@@ -85,6 +86,13 @@ export async function withAfterCommit<T>(
   after.flush();
   return result;
 }
+
+/** `withAfterCommit` on the stock budget (`STOCK_TX_OPTIONS`), for a body that waits on product locks. */
+export const withStockAfterCommit = <T>(
+  prisma: Parameters<typeof withAfterCommit>[0],
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  body: (tx: any, after: AfterCommit) => Promise<T>,
+): Promise<T> => withAfterCommit(prisma, body, STOCK_TX_OPTIONS);
 
 /**
  * For an InTx helper that may run inside a CALLER's transaction: outside one, `gateway` itself;

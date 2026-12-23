@@ -73,6 +73,7 @@ export const HELD_LINE_SELECT = {
   ...EXISTING_LINE_SELECT,
   ...STORED_UNIT_LINE_SELECT, // the stored unit snapshot the diff branch reads (master, units_v1)
   deliveredQty: true,
+  releasedQty: true, // W-2853: the stock settle books qty less this
   invoicedQty: true,
   unitPrice: true,
   subtotal: true, // SA-1097: the stored money that vouches for a split line's pack when the line can't say
@@ -86,7 +87,13 @@ export const doorLinesOf = (orderId: string) =>
   ({
     where: { orderId },
     // W-2610: `subtotal` so the credit floor sees a money-only cut
-    select: { ...EXISTING_LINE_SELECT, deliveredQty: true, promoFreeUnits: true, subtotal: true },
+    select: {
+      ...EXISTING_LINE_SELECT,
+      deliveredQty: true,
+      releasedQty: true,
+      promoFreeUnits: true,
+      subtotal: true,
+    },
   }) as const;
 
 /** The `findMany` args of that LOCKED read, for one order. */

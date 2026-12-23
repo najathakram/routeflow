@@ -177,6 +177,9 @@ export interface PricedChunk {
    * us. Such a chunk carries no sales tax and is never restocked; the quote sets it, the capture reads it, the client never
    * sends it. False on every matched and every sold-before chunk. */
   neverSold: boolean;
+  /** W-2853: pieces no sale covers because a stop's close already put them back in stock (`releasedPiecesByProduct`). Credited
+   * 0.00, never restocked, sourced to nothing. Set only by the quote engine; absent on every other chunk. */
+  alreadyBack?: boolean;
   /** F8 (owner R3 = A): pieces that left on the source sale but were never billed. Credited 0.00, restocked, and frozen on
    * `ReturnItem.neverBilledQty` at capture. Set only by the quote engine; absent on every other chunk. */
   neverBilled?: boolean;

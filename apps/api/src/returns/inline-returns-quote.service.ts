@@ -82,6 +82,7 @@ import {
   type RemainingSupply,
   type TakenAmounts,
 } from "./inline-returns-pricing";
+import { releasedPiecesByProduct } from "./released-goods";
 import type { QuoteInlineReturnDto, QuoteInlineReturnItemDto } from "./dto/quote-inline-return.dto";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { InlineReturnInvoiceLine } from "@routeflow/types";
@@ -707,6 +708,16 @@ export class InlineReturnsQuoteService {
       return found;
     };
 
+    // W-2853: read once, and only when a sale doesn't cover what is sent back.
+    let released: Promise<Map<string, number>> | undefined;
+    const releasedOf = () =>
+      (released ??= releasedPiecesByProduct(
+        db,
+        dto.customerId,
+        [...gapOrderIds, ...(dto.preferOrderId ? [dto.preferOrderId] : [])],
+        productIds,
+      ));
+
     for (const item of dto.items) {
       const product = productMap.get(item.productId);
 
@@ -856,6 +867,19 @@ export class InlineReturnsQuoteService {
         // past every sale: the one chunk with no line
         if (want > 1e-6) allocated.push({ line: null, pieces: want });
       }
+      // W-2853: what no sale covers is first the pieces a stop's close already put back: accepted, at 0.00, never restocked.
+      const over = allocated.find((c) => !c.line);
+      const alreadyBack = over
+        ? Math.min(over.pieces, (await releasedOf()).get(item.productId) ?? 0)
+        : 0;
+      if (over && alreadyBack > 1e-6) {
+        (await releasedOf()).set(
+          item.productId,
+          (await releasedOf()).get(item.productId)! - alreadyBack,
+        );
+        over.pieces = Math.round((over.pieces - alreadyBack) * 1000) / 1000;
+        if (!(over.pieces > 1e-6)) allocated = allocated.filter((c) => c !== over);
+      }
       // SA-740: a walk-in never gets an unreferenced chunk (cash out with no sale behind it): over the sale is a 409.
       if (walkIn) assertWalkInCoveredBySale(item.productId, productName, allocated);
 
@@ -980,6 +1004,21 @@ export class InlineReturnsQuoteService {
         ...(n.overDelivery ? { overDelivery: true } : {}),
       }));
       chunks.unshift(...neverBilledChunks);
+      if (alreadyBack > 1e-6)
+        chunks.push({
+          sourceOrderId: null,
+          sourceInvoiceItemId: null,
+          sourceOrderItemId: null,
+          productId: item.productId,
+          pieces: alreadyBack,
+          subtotal: 0,
+          taxAmount: 0,
+          categoryTax: 0,
+          priceSource: "SOURCE_INVOICE",
+          unitPrice: 0,
+          neverSold: false,
+          alreadyBack: true,
+        });
       productBreakdown[item.productId] = totalChunks(chunks);
       allChunks.push(...chunks);
     }

@@ -104,6 +104,12 @@ import type { RefundCreditApplied } from "@routeflow/types";
 import { IdempotencyService } from "../common/idempotency.service";
 import { NumberingService } from "../import/numbering.service";
 import {
+  ALREADY_BACK_MESSAGE,
+  alreadyBackByItem,
+  alreadyBackSummary,
+  type AlreadyBack,
+} from "./released-goods";
+import {
   PACK_LINE_SELECT,
   capBasis,
   returnedPiecesByLine,
@@ -316,6 +322,16 @@ const REFUND_RETURN_INCLUDE = {
 
 /** The shape `create` returns — reused to type a replayed (idempotent) result. */
 type CreatedReturn = Prisma.ReturnGetPayload<{ include: { items: true } }>;
+/** W-2853: what `create()` answers. `id` is null when every piece sent was back in stock already, so no return was needed. */
+type SubmittedReturn =
+  | (CreatedReturn & { alreadyBackInStock?: AlreadyBack[]; message?: string })
+  | {
+      id: null;
+      orderId: string;
+      items: never[];
+      alreadyBackInStock: AlreadyBack[];
+      message: string;
+    };
 
 /** The priced refund of a STANDARD return (`billedBasisFor` / `externalRefundBasis`), as the claim and the mint read it. */
 type RefundBasis = {
@@ -466,7 +482,7 @@ export class ReturnsService {
       if (idempotencyKey && this.idempotency) {
         const lockHash = this.idempotency.hashFor(idempotencyKey, tenantId, idemScopeSuffix);
         await this.idempotency.acquireLock(lockHash, tx);
-        const cached = await this.idempotency.check<CreatedReturn>(
+        const cached = await this.idempotency.check<SubmittedReturn>(
           idempotencyKey,
           tenantId,
           idemScopeSuffix,
@@ -576,27 +592,52 @@ export class ReturnsService {
 
       // SA-1042 B9b: an item may name its order line. Resolve the line and the count (the stored qty is in the line's own
       // unit, so the pool cap below runs unchanged), then cap each line on its own pieces. Pooled items pass through.
-      const lineItems = resolveLineItems(order as any, dto.items, packBases);
-      const resolvedAt = new Map(lineItems.map((r) => [r.index, r]));
-      if (lineItems.length)
-        assertLineCaps(
-          lineItems,
-          order as any,
-          await returnedPiecesByLine(
+      const resolved = resolveLineItems(order as any, dto.items, packBases);
+      const priorByLine = resolved.length
+        ? await returnedPiecesByLine(
             tx,
-            [...new Set(lineItems.flatMap((r) => (r.orderItemId ? [r.orderItemId] : [])))],
+            [...new Set(resolved.flatMap((r) => (r.orderItemId ? [r.orderItemId] : [])))],
             packBases,
-          ),
-          packBases,
-          shelf,
-        );
-      // SA-1042 A-2: the row's line key is the resolver's, never the DTO's (a legacy single-unit item is pooled: null).
-      const items: any[] = dto.items.map((it: any, i: number) => {
-        const r = resolvedAt.get(i);
-        return r
-          ? { ...it, qty: r.qty, sourceOrderItemId: r.orderItemId }
-          : { ...it, sourceOrderItemId: null };
+          )
+        : new Map<string, number>();
+      // W-2853: the part of each item a stop's close already put back is taken off first; it adds no stock and no credit.
+      const aside = alreadyBackByItem({
+        role: userRole,
+        lines: order.lineItems as any[],
+        items: dto.items,
+        resolved: new Map(resolved.map((r) => [r.index, r])),
+        packBases,
+        shelf,
+        prior: alreadyReturned,
+        priorByLine,
       });
+      const back = {
+        alreadyBackInStock: alreadyBackSummary(dto.items, aside),
+        message: ALREADY_BACK_MESSAGE,
+      };
+      const lineItems = resolved.map((r) => {
+        const off = aside.get(r.index);
+        if (!off) return r;
+        const qty = Math.round((r.qty - off) * 1000) / 1000;
+        return { ...r, qty, pieces: r.pieces == null ? null : (r.pieces / r.qty) * qty };
+      });
+      const resolvedAt = new Map(lineItems.map((r) => [r.index, r]));
+      if (lineItems.length) assertLineCaps(lineItems, order as any, priorByLine, packBases, shelf);
+      // SA-1042 A-2: the row's line key is the resolver's, never the DTO's (a legacy single-unit item is pooled: null).
+      const items: any[] = dto.items.flatMap((it: any, i: number) => {
+        const r = resolvedAt.get(i);
+        const off = aside.get(i) ?? 0;
+        const qty = r ? r.qty : off ? Math.round((Number(it.qty) - off) * 1000) / 1000 : it.qty;
+        if (off && !(qty > 0)) return []; // W-2853: all of it is back in stock already
+        return [{ ...it, qty, sourceOrderItemId: r ? r.orderItemId : null }];
+      });
+      if (items.length === 0) {
+        // Nothing beyond the goods that are back already: a success with no return row, no stock and no credit.
+        const ret: SubmittedReturn = { id: null, orderId: dto.orderId, items: [], ...back };
+        if (idempotencyKey && this.idempotency)
+          await this.idempotency.save(idempotencyKey, tenantId, idemScopeSuffix, ret, tx);
+        return { ret, replayed: false as const, order };
+      }
 
       // Validate return qty does not exceed ordered qty per item (cumulative)
       for (const item of items) {
@@ -695,7 +736,7 @@ export class ReturnsService {
       }
 
       const returnNumber = await this.generateReturnNumber(tx);
-      const created = await tx.return.create({
+      const row = await tx.return.create({
         data: {
           returnNumber,
           orderId: dto.orderId,
@@ -725,6 +766,8 @@ export class ReturnsService {
         include: { items: true },
       });
 
+      const created: SubmittedReturn = aside.size > 0 ? { ...row, ...back } : row;
+
       // Saved INSIDE this same transaction — the row and its idempotency-key cache entry commit
       // or roll back together (round 1 saved AFTER the transaction committed, on a separate
       // connection, leaving a narrow crash window with no cache entry for an already-created row).
@@ -740,7 +783,7 @@ export class ReturnsService {
     // a replayed return.created would light up the operator dashboard twice. `order` is only
     // ever undefined on the replayed branch (round 3: order lookup now happens AFTER the replay
     // check, so a cache hit never reaches it) — exactly when this block is skipped.
-    if (!replayed) {
+    if (!replayed && ret.id) {
       this.gateway.emitReturnCreated(tenantId, {
         returnId: ret.id,
         customerId: order.customerId,

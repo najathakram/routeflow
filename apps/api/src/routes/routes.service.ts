@@ -27,7 +27,8 @@ import {
   routeHasDeliveryEvidence,
   runHasCompletedStop,
 } from "./delivery-evidence";
-import { retryOnTxConflict, retryRouteTx } from "../common/tx-retry";
+import { setStockLockTimeout, STOCK_TX_OPTIONS } from "../common/product-locks";
+import { retryOnTxConflict, retryRouteTx, retryStopTx } from "../common/tx-retry";
 import { PrismaService } from "../prisma/prisma.service";
 import { reorderRunStopsInTx } from "./run-stop-reorder";
 import { settleRunInTx } from "./run-settlement";
@@ -59,7 +60,7 @@ import {
 // desync from every other confirmed-money read in the codebase.
 import { CONFIRMED_PAYMENT } from "../invoices/payment-predicates";
 import { geocodeAddress } from "../common/geocode.util";
-import { withAfterCommit } from "../common/after-commit";
+import { withStockAfterCommit } from "../common/after-commit";
 import { TripOriginDto, TripOriginType } from "../trips/dto/create-trip.dto";
 import { TripEndDto, TripEndType } from "../trips/dto/route-planning.dto";
 import { ListRoutesDto } from "./dto/list-routes.dto";
@@ -75,7 +76,7 @@ import { MessagingService } from "../messaging/messaging.service";
 import { assertStopNotMoved, readMovedFrom } from "./moved-stop-guard";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { PolicyService } from "../policy/policy.service";
-import { applyStopOutcomes, notifyStopOutcomes } from "./stop-outcome";
+import { applyStopOutcomes, notifyStopOutcomes, settleUndoneOrders } from "./stop-outcome";
 import {
   TERMINAL_ORDER_STATUSES,
   isPostDeliveryOrderStatus,
@@ -122,11 +123,7 @@ import {
   RUN_STOP_INCLUDE,
 } from "./routes.constants";
 import { withDeliveredSoFar } from "./run-delivered-so-far";
-import {
-  DeletedEvidenceRow,
-  deliveredQtyRecompute,
-  deliveredQtyRecomputeForRows,
-} from "./delivered-so-far";
+import { DeletedEvidenceRow, deliveredQtyRecomputeForRows } from "./delivered-so-far";
 import { RUN_LIST_DRIVER_SELECT, withPayableInvoicesFlat } from "./run-projections";
 import {
   replayStopKey,
@@ -2156,7 +2153,7 @@ export class RoutesService {
     const closedAt = new Date();
     let outcomes = new Map<string, StopOrderOutcome>();
     // SA-706f: a 40P01/40001 victim re-runs the WHOLE tx (DB writes only; each attempt starts clean).
-    await retryRouteTx("routes.completeStop", () =>
+    await retryStopTx("routes.completeStop", () =>
       this.prisma.tenantTransaction(async (tx) => {
         autoCompleted = false;
         await lockStopOrdersAndFit(tx, stopId, stop.orders, dto.deliveries);
@@ -2231,7 +2228,10 @@ export class RoutesService {
         }
 
         // 3. SA-1101: each order becomes DELIVERED or REFUSED from its lines (stop-outcome.ts).
-        outcomes = await applyStopOutcomes(tx, stop.orders, closedAt);
+        outcomes = await applyStopOutcomes(tx, stop.orders, closedAt, {
+          tenantId: this.prisma.getTenantId(),
+          performedById: user.sub || null,
+        });
 
         // RF-016: Auto-complete run when last stop is done
         const allStops = await tx.routeRunStop.findMany({
@@ -2285,7 +2285,7 @@ export class RoutesService {
           }
         }
         await saveStopKey(tx, stopKey, stopId); // SA-953 S2: commits with the completion
-      }),
+      }, STOCK_TX_OPTIONS),
     );
 
     // P6-5 / SA-1101: one notice per order this completion flipped, of its own kind (driver bypasses
@@ -2372,8 +2372,8 @@ export class RoutesService {
     let excess: number | undefined;
     let advancePaymentId: string | null | undefined;
     // SA-706f: a conflict victim re-runs the whole tx; the AfterCommit queue resets per attempt.
-    await retryRouteTx("routes.completeWithPayment", () =>
-      withAfterCommit(this.prisma, async (tx, after) => {
+    await retryStopTx("routes.completeWithPayment", () =>
+      withStockAfterCommit(this.prisma, async (tx, after) => {
         [autoCompleted, paymentIds, excess, advancePaymentId] = [false, [], undefined, undefined];
         await lockStopOrdersAndFit(tx, stopId, stop.orders, dto.deliveries);
         await assertStopNotMoved(tx, stopId); // W-1913 S4
@@ -2445,7 +2445,11 @@ export class RoutesService {
         }
 
         // 3. SA-1101: each order becomes DELIVERED or REFUSED from its lines (stop-outcome.ts).
-        outcomes = await applyStopOutcomes(tx, stop.orders, closedAt);
+        outcomes = await applyStopOutcomes(tx, stop.orders, closedAt, {
+          tenantId: this.prisma.getTenantId(),
+          performedById: user.sub || null,
+          restatesDeposit: true, // step 4
+        });
 
         // 4. B663: reconcile every delivered order's invoice onto the DELIVERED
         // quantities, UNCONDITIONALLY — see complete-payment-reconcile.ts for the
@@ -2918,9 +2922,10 @@ export class RoutesService {
 
     const reopened: typeof stop.orders = [];
     // #2631 / SA-550: Order-first (SA-214) vs the stop-first run transition — a deadlock retries, never a 500.
-    await retryOnTxConflict("routes.reopenStop", () =>
+    await retryStopTx("routes.reopenStop", () =>
       this.prisma.tenantTransaction(async (tx) => {
         reopened.length = 0; // a retried attempt starts clean
+        await setStockLockTimeout(tx);
         await credit?.inTx(tx, orderIds); // W-2191: returns lock, then customer-credit, before every row lock
         await lockThenAssertNoLiveReturn(tx, orderIds, UNDO_STOP_RETURN_MESSAGE); // SA-1101 A-4
         await credit?.keysCurrent(tx);
@@ -2968,20 +2973,11 @@ export class RoutesService {
           await tx.transaction.deleteMany({ where: { orderId: order.id, status: "UNPAID" } });
         }
 
-        // Recompute for EVERY affected order (broader than `stop.orders`) — never zeroed (B803).
-        for (const orderId of staleDeliveredQtyOrderIds) {
-          const lines = await tx.orderItem.findMany({
-            where: { orderId, status: { not: "CANCELLED" } },
-            select: { id: true },
-          });
-          const itemIds = lines.map((li) => li.id);
-          for (const u of await deliveredQtyRecompute(tx, orderId, itemIds, deletedRows)) {
-            await tx.orderItem.update({
-              where: { id: u.id },
-              data: { deliveredQty: u.deliveredQty },
-            });
-          }
-        }
+        // Recompute for EVERY affected order (broader than `stop.orders`) — never zeroed (B803); W-2853: goods out again.
+        await settleUndoneOrders(tx, staleDeliveredQtyOrderIds, deletedRows, {
+          tenantId: this.prisma.getTenantId(),
+          performedById: user.sub || null,
+        });
 
         await rebuildDraftsAfterUndo(this.invoicesService, tx, deletedRows); // SA-1098: the draft follows the Undo
 
@@ -3081,7 +3077,7 @@ export class RoutesService {
         } else if (settlementReset) {
           await tx.routeRun.update({ where: { id: runId }, data: settlementReset });
         }
-      }),
+      }, STOCK_TX_OPTIONS),
     );
 
     await this.live.stopReopened(runId, reopened);

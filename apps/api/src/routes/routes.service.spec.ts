@@ -2688,6 +2688,7 @@ describe("RoutesService", () => {
         qty: true,
         // SA-345a: the legacy delivered column (a line with no DeliveryMutation row reads it).
         deliveredQty: true,
+        releasedQty: true, // W-2853: what the close put back in stock
         unitPrice: true,
         status: true,
         subtotal: true,

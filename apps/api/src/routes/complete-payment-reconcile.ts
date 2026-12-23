@@ -1,5 +1,6 @@
 import { InvoiceStatus, OrderStatus } from "@prisma/client";
 import { roundMoney, STOP_QTY_EPS } from "@routeflow/pricing";
+import { setStockLockTimeout } from "../common/product-locks";
 import { lockOrderRows } from "../credit-notes/credit-note-locks";
 import { BadRequestException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -32,6 +33,7 @@ export async function lockStopOrdersAndFit(
   stopOrders: ReadonlyArray<{ id: string }>,
   deliveries: Parameters<typeof assertDeliveriesFitStop>[3],
 ): Promise<void> {
+  await setStockLockTimeout(tx); // W-2853: the close moves stock, so every lock it waits for is bounded
   await lockOrderRows(
     tx,
     null,

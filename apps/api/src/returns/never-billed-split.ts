@@ -108,6 +108,7 @@ export interface FreezeLine {
   productId: string | null;
   qty: unknown;
   deliveredQty?: unknown;
+  releasedQty?: unknown;
   status?: string | null;
 }
 export interface FreezeItem {
@@ -160,7 +161,7 @@ export interface InvoicedQty {
  * says (an invoice SENT before a short delivery charged all 12); a piece neither delivered nor invoiced was never billed.
  */
 export function lineNeverBilled(
-  li: { id: string; qty: unknown; deliveredQty?: unknown },
+  li: { id: string; qty: unknown; deliveredQty?: unknown; releasedQty?: unknown },
   basis: DeliveredBasis,
   invoicedOnLine = 0,
 ): number {

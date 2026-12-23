@@ -77,7 +77,7 @@ describe("routes lock order: Orders → STOP rows → RouteRun (#2631, SA-550, S
     "(ii) %s: no RouteRun access in the tx before claimStopCompletion; the re-check follows it, before any order write",
     (name) => {
       const body = methodBody(name);
-      const txStart = at(body, /tenantTransaction\(async \(tx\) => \{|withAfterCommit\(/);
+      const txStart = at(body, /tenantTransaction\(async \(tx\) => \{|with(?:Stock)?AfterCommit\(/);
       expect(txStart).toBeGreaterThan(-1);
       const inTx = body.slice(txStart);
       const claim = at(inTx, /claimStopCompletion\(tx, stopId/);
@@ -92,14 +92,14 @@ describe("routes lock order: Orders → STOP rows → RouteRun (#2631, SA-550, S
   );
 
   it.each([
-    ["reopenStop", "routes.reopenStop"],
-    ["deleteRoute", "routes.deleteRoute"],
-    ["deleteRun", "routes.deleteRun"],
-  ])("(iii) %s runs its transaction under retryOnTxConflict", (name, label) => {
+    ["reopenStop", "routes.reopenStop", "retryStopTx"], // W-2853: the Undo moves stock, so it takes the stock retry
+    ["deleteRoute", "routes.deleteRoute", "retryOnTxConflict"],
+    ["deleteRun", "routes.deleteRun", "retryOnTxConflict"],
+  ])("(iii) %s runs its transaction under a conflict retry", (name, label, retry) => {
     const body = methodBody(name);
     expect(body).toMatch(
       new RegExp(
-        `retryOnTxConflict\\("${label.replace(".", "\\.")}", \\(\\) =>\\s*this\\.prisma\\.tenantTransaction\\(`,
+        `${retry}\\("${label.replace(".", "\\.")}", \\(\\) =>\\s*this\\.prisma\\.tenantTransaction\\(`,
       ),
     );
   });

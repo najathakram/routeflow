@@ -28,7 +28,7 @@ export interface OrderStockDeps {
 
 /**
  * B562 PR-2 (SA-136 §2): which order stock event a SALE movement records. `reference` on the row is
- * `ORDER:<orderId>`; `notes` is the event — CREATE | EDIT | CANCEL | UNCANCEL | PROMOTE | DEMOTE |
+ * `ORDER:<orderId>`; `notes` is the event — CREATE | EDIT | CANCEL | UNCANCEL | PROMOTE | DEMOTE | NOT_DELIVERED | OUT_AGAIN |
  * TEMPLATE:<templateId>; `performedById` is the acting user, or null for the standing-order cron.
  */
 export interface OrderStockEvent {
@@ -83,6 +83,7 @@ export const STOCK_SALE_LINE_SELECT = {
   productId: true,
   qty: true,
   deliveredQty: true,
+  releasedQty: true,
   position: true,
   ...STOCK_LINE_UNIT_SELECT,
 } as const;
@@ -92,6 +93,7 @@ export const STOCK_SETTLE_SELECT = {
   productId: true,
   qty: true,
   deliveredQty: true,
+  releasedQty: true,
   status: true,
   ...STOCK_LINE_UNIT_SELECT,
 } as const;
@@ -290,7 +292,17 @@ type BookedLine = StockLineUnits & {
   productId?: string | null;
   qty: any;
   deliveredQty?: any;
+  releasedQty?: any;
 };
+const round3Qty = (n: number) => Math.round(n * 1000) / 1000;
+/**
+ * W-2853: a line's release after an edit. It can't be more than what the edited line still doesn't deliver, so a cut
+ * shrinks it first (those pieces are already on the shelf) and a raise leaves it. In the line's own unit.
+ */
+export const releasedAfterEdit = (released: unknown, qty: unknown, delivered: unknown): number =>
+  round3Qty(
+    Math.max(0, Math.min(Number(released) || 0, (Number(qty) || 0) - (Number(delivered) || 0))),
+  );
 const ZERO_PARTS: BookedParts = { fixed: 0, perPack: 0 };
 const plusParts = (x: BookedParts, y: BookedParts): BookedParts => ({
   fixed: x.fixed + y.fixed,
@@ -310,7 +322,10 @@ const termPieces = (t: BookedTerm, pack: unknown): number => {
 
 export type LineIdentity = "stable" | "recreated";
 
-/** The booked-qty terms of ONE product's lines (held = non-cancelled pre-edit lines, final = post-edit). */
+/**
+ * The booked-qty terms of ONE product's lines (held = non-cancelled pre-edit lines, final = post-edit). W-2853: a line
+ * books `max(qty - released, delivered)`; the pieces a stop's close put back are on the shelf, not out.
+ */
 export function bookedTerms(
   held: BookedLine[],
   final: BookedLine[],
@@ -334,13 +349,20 @@ export function bookedTerms(
     const d = partsOf(h, h.deliveredQty ?? 0);
     const f = h.id != null ? finalById.get(h.id) : undefined;
     const cd = h.id != null ? corrected?.get(h.id) : undefined;
-    terms.push({ bucket: f ? "matched" : "unmatched", side: "before", a: partsOf(h, h.qty), b: d });
+    const released = Number(h.releasedQty) || 0;
+    terms.push({
+      bucket: f ? "matched" : "unmatched",
+      side: "before",
+      a: partsOf(h, released ? round3Qty(Number(h.qty) - released) : h.qty),
+      b: d,
+    });
     if (f && !matchedFinal.has(f)) {
       matchedFinal.add(f);
+      const left = releasedAfterEdit(released, f.qty, cd ?? h.deliveredQty);
       terms.push({
         bucket: "matched",
         side: "after",
-        a: partsOf(f, f.qty),
+        a: partsOf(f, left ? round3Qty(Number(f.qty) - left) : f.qty),
         b: cd != null ? partsOf(f, cd) : d,
       });
     } else if (identity === "stable") {
@@ -401,6 +423,27 @@ function effectiveDeltaParts(terms: BookedTerm[]): BookedParts | null {
     delta = plusParts(delta, { fixed: sign * v.fixed, perPack: sign * v.perPack });
   }
   return delta;
+}
+
+/**
+ * W-2853: writes each held line's release as `bookedTerms` books it after this edit (null when none is left, and on a line
+ * the edit struck). Before the settle's short circuits: a draft saved at what was delivered moves no stock and still ends
+ * the release. A line with no release (every line but one a stop closed short) costs nothing.
+ */
+async function shrinkReleases(
+  db: any,
+  held: ReadonlyArray<StockLineUnits & Partial<BookedLine> & { status?: string }>,
+  final: ReadonlyArray<{ id?: string; qty: any }>,
+  corrected?: ReadonlyMap<string, number>,
+): Promise<void> {
+  for (const h of held) {
+    const was = Number(h.releasedQty) || 0;
+    if (!was || h.id == null || h.status === "CANCELLED") continue;
+    const f = final.find((l) => l.id === h.id);
+    const now = f ? releasedAfterEdit(was, f.qty, corrected?.get(h.id) ?? h.deliveredQty) : 0;
+    if (now === was) continue;
+    await db.orderItem.updateMany({ where: { id: h.id }, data: { releasedQty: now || null } });
+  }
 }
 
 /**
@@ -485,6 +528,7 @@ export async function settleStockForEdit(
       productId: string | null;
       qty: any;
       deliveredQty?: any;
+      releasedQty?: any;
       status?: string;
     }
   >,
@@ -513,6 +557,7 @@ export async function settleStockForEdit(
   if (opts?.correctedDelivered && opts.lineIdentity === "recreated")
     throw new Error("settleStockForEdit: correctedDelivered needs the stable line identity");
   if (order.status === "DRAFT") return;
+  await shrinkReleases(db, heldItems ?? [], finalActiveItems, opts?.correctedDelivered);
 
   // SA-696a: an order with the carrier has a fixed line set, unlisted lines included (they carry no
   // product, so the stock deltas below cannot see them). Folded into the SAME refusal as the product
@@ -790,7 +835,14 @@ export async function restoreStockForReopen(
   const held = cancelledLines.map((li, i) => {
     const delivered = Number(li.deliveredQty ?? 0);
     const id = li.id ?? `reopen:${i}`;
-    return { ...li, id, qty: delivered, deliveredQty: delivered, status: "PENDING" };
+    return {
+      ...li,
+      id,
+      qty: delivered,
+      deliveredQty: delivered,
+      releasedQty: null,
+      status: "PENDING",
+    };
   });
   const requested = cancelledLines.map((li, i) => ({
     ...li,

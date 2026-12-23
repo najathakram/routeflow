@@ -42,7 +42,7 @@ export async function settleBackSyncStock(
   db: Prisma.TransactionClient,
   deps: OrderStockDeps,
   order: { id: string; status: string },
-  held: Array<HeldLine & StockLineUnits>,
+  held: Array<HeldLine & StockLineUnits & { releasedQty?: unknown }>,
   actorId: string | null = null,
 ): Promise<void> {
   if (order.status === OrderStatus.DRAFT || order.status === OrderStatus.CANCELLED) return;
@@ -50,7 +50,14 @@ export async function settleBackSyncStock(
     ? held.map((h) =>
         h.status === "CANCELLED"
           ? h
-          : { ...h, deliveredQty: Math.max(Number(h.deliveredQty ?? 0), Number(h.qty)) },
+          : {
+              ...h,
+              // W-2853: what the stop's close released is on the shelf already, so it is no part of the floor
+              deliveredQty: Math.max(
+                Number(h.deliveredQty ?? 0),
+                Number(h.qty) - Number(h.releasedQty ?? 0),
+              ),
+            },
       )
     : held;
   const finalActive = await db.orderItem.findMany({

@@ -25,6 +25,7 @@ import { Pool } from "pg";
 import { RoutesService } from "./routes.service";
 import { OrdersService } from "../orders/orders.service";
 import { orderStockReference } from "../orders/order-stock";
+import { attachUndeliveredBilled } from "../orders/stop-release";
 import { oversellReaderOffProvider } from "../orders/testing/policy-reader-provider";
 import { InvoicesService } from "../invoices/invoices.service";
 import { ReturnsService } from "../returns/returns.service";
@@ -362,7 +363,7 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
       ),
     );
   /** The driver app's return of a stop's leftovers (POST /returns, a STANDARD return). */
-  const driverReturn = (w: World, qty: number) =>
+  const driverReturn = (w: World, qty: number, role = "DRIVER") =>
     w.as(() =>
       returns.create(
         {
@@ -371,9 +372,10 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
           items: [{ productId: w.productIds[0], qty }],
         } as never,
         w.driverUserId,
-        "DRIVER",
+        role,
       ),
     );
+  const staffReturn = (w: World, qty: number) => driverReturn(w, qty, "OPERATOR");
   const saveDraft = async (w: World) => {
     const inv = await prisma.invoice.findFirstOrThrow({
       where: { orderId: w.orderId, status: "DRAFT" },
@@ -428,6 +430,16 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
   }
 
   const n = (v: unknown) => (v == null ? null : Number(v));
+  /** What the office's order page reads per line for goods billed and not delivered. */
+  async function billedNote(w: World) {
+    const order: any = await prisma.order.findUniqueOrThrow({
+      where: { id: w.orderId },
+      include: { lineItems: true },
+    });
+    await attachUndeliveredBilled(prisma, order);
+    return order.lineItems.map((l: any) => l.undeliveredBilledQty);
+  }
+
   async function read(w: World) {
     const order = await prisma.order.findUniqueOrThrow({ where: { id: w.orderId } });
     const rows = await prisma.stockMovement.findMany({
@@ -545,9 +557,11 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     await issue(w);
     await close(w, [6]);
     expect(await read(w)).toMatchObject({ stock: 190, billed: 100, lines: ["10/6/-"] });
+    expect(await billedNote(w)).toEqual([4]); // the order page: "4 not delivered, already billed"
     await recordReturn(w, 4);
     expect((await read(w)).stock).toBe(194);
     expect(await credits(w)).toBe(40);
+    expect(await billedNote(w)).toEqual([undefined]);
   });
 
   it("6: the draft saved after the close, then Undo, then a cancel: everything is back (200)", async () => {
@@ -576,22 +590,54 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     expect(await read(b)).toMatchObject({ stock: 192, lines: ["10/6/2"] });
   });
 
-  it("8: the driver app's return of the 4 is refused in words: 194, no credit, no return row", async () => {
+  it("8: the driver app's return of the 4 is accepted and changes nothing: 194, no credit, no return row", async () => {
     const w = await world([{ qty: 10 }]);
     await close(w, [6]);
-    const err: any = await driverReturn(w, 4).catch((e: unknown) => e);
-    expect(err?.response).toMatchObject({
-      code: "RETURN_GOODS_ALREADY_BACK",
-      message:
-        "These goods weren't delivered and are already back in stock. Ask the office to record anything the customer gave back.",
-    });
-    const door: any = await recordReturn(w, 4, w.driverJwt, { routeRunStopId: w.stopId }).catch(
-      (e: unknown) => e,
-    );
-    expect(door?.response?.code).toBe("RETURN_GOODS_ALREADY_BACK");
+    for (let tap = 0; tap < 2; tap++)
+      expect(await driverReturn(w, 4)).toMatchObject({
+        id: null,
+        items: [],
+        message: "Already back in stock.",
+        alreadyBackInStock: [{ productId: w.productIds[0], qty: 4 }],
+      });
     expect((await read(w)).stock).toBe(194);
     expect(await credits(w)).toBe(0);
     expect(await prisma.return.count({ where: { tenantId: w.tenantId } })).toBe(0);
+  });
+
+  it("8b: the driver sends 5: the 4 are back already, the fifth is a real return", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    const ret: any = await driverReturn(w, 5);
+    expect(ret.items.map((i: any) => Number(i.qty))).toEqual([1]);
+    expect(ret.alreadyBackInStock).toEqual([{ productId: w.productIds[0], qty: 4 }]);
+    expect((await read(w)).stock).toBe(194); // the one piece waits for the office, as on master
+  });
+
+  it("8c: the office records all 10: the 6 come back and credit 60.00, the 4 add nothing (200)", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    await issue(w);
+    await recordReturn(w, 10);
+    expect((await read(w)).stock).toBe(200);
+    expect(await credits(w)).toBe(60);
+  });
+
+  it("8d: a return of everything on a refused order is accepted and adds nothing twice (200)", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [0]);
+    const ret: any = await staffReturn(w, 10);
+    expect(ret).toMatchObject({ id: null, message: "Already back in stock." });
+    expect(await read(w)).toMatchObject({ stock: 200 });
+    expect(await credits(w)).toBe(0);
+  });
+
+  it("8e: the office's own form, 10 on the short order: 6 real, 4 already back", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    const ret: any = await staffReturn(w, 10);
+    expect(ret.items.map((i: any) => Number(i.qty))).toEqual([6]);
+    expect(ret.alreadyBackInStock).toEqual([{ productId: w.productIds[0], qty: 4 }]);
   });
 
   it("9: the customer hands back 2 of the 6: 196 and 20.00, and never more than the 6", async () => {
