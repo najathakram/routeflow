@@ -344,7 +344,7 @@ export async function deliveryKeptRows<
     status: InvoiceStatus.DRAFT, // the fee rule reads typed rows on any invoice here
     items: rows.filter((r) => r.invoiceId === i.id),
   }));
-  // A fully refused visit leaves no billed line at all (R-4500, R-4501).
+  // A sent deposit invoice restated after a fully refused visit holds no billed line at all (R-4500, R-4501).
   const nothingBilled =
     !rows.some((r) => r.orderItemId) && lines.every((l: any) => !(Number(l.invoicedQty ?? 0) > 0));
   const vouched = keptFeeLines(full, { lines, nothingBilled });

@@ -47,6 +47,12 @@ import { StorageService } from "../storage/storage.service";
 import { EntitlementsService } from "../billing/entitlements.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { FeatureConfigService } from "../billing/feature-config.service";
+import { Logger } from "@nestjs/common";
+import { OrdersService } from "../orders/orders.service";
+import { INVOICE_EDIT_MOVES_STOCK_KEY } from "../invoices/invoice-led";
+import { attachInvoicesNeedReview } from "../orders/order-invoices-review";
+import { UpdateFromOrderService } from "../invoices/update-from-order";
+import { DRAFT_NOT_RESTATED_MESSAGE } from "../invoices/invoice-partition";
 import { CommissionEngineService } from "../sales-agents/commission-engine.service";
 import { EstimatesService } from "../estimates/estimates.service";
 import { NumberingService } from "../import/numbering.service";
@@ -485,9 +491,10 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
     tenantCtx.run(s.tenantId, () => routesService.reopenStop(s.run.id, s.runStop.id, OPERATOR));
   const mutationRows = (s: Seeded) =>
     prisma.deliveryMutation.count({ where: { routeRunStopId: s.runStop.id } });
-  // W-2757: an unlisted line and a typed charge on the draft; refused, delivered again, closed in full. All is billed.
-  it("W-2757: a typed charge and an unlisted line are billed after a refused visit and Deliver again", async () => {
-    const s = await seedStop("w2757", [{ key: "A", lines: [{ qty: 10, price: 10 }] }]);
+  // W-2757: goods 100, an unlisted "Acme Setup" 30 and a typed fee 15 on the draft, everything refused at the door.
+  // A refused visit leaves that draft as it was (145), so every later edit reads the whole order (R-4512).
+  async function refusedWithCharge(tag: string) {
+    const s = await seedStop(tag, [{ key: "A", lines: [{ qty: 10, price: 10 }] }]);
     const { id: orderId, lineIds } = s.orders.A;
     const invoice = await prisma.invoice.findFirstOrThrow({ where: { orderId } });
     const setup = await prisma.orderItem.create({
@@ -517,7 +524,6 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
       });
     await prisma.order.update({ where: { id: orderId }, data: { subtotal: 130, total: 130 } });
     await prisma.invoice.update({ where: { id: invoice.id }, data: { subtotal: 145, total: 145 } });
-
     await tenantCtx.run(s.tenantId, () =>
       routesService.completeWithPayment(
         s.run.id,
@@ -526,10 +532,123 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
         OPERATOR,
       ),
     );
-    expect(await liveInvoiceTotal(orderId)).toBe(15);
-    await deliverAgainAndCloseInFull(s, lineIds[0], [deliver(setup.id, 1)]);
     expect(await liveInvoiceTotal(orderId)).toBe(145);
+    return { s, orderId, lineId: lineIds[0], setupId: setup.id, invoiceId: invoice.id };
+  }
+
+  /** The real staff order edit, with the invoice-led switch as given. */
+  async function staffEdit(s: Seeded, orderId: string, dto: object, led: boolean) {
+    const featureConfig = { getEffectiveMode: async () => (led ? "on" : "off") };
+    const orders = Object.assign(Object.create(OrdersService.prototype), {
+      prisma,
+      featureConfig,
+      tenantCtx,
+      invoicesService,
+      gateway: mockGateway,
+      systemConfig: mockSystemConfig,
+      entitlements: mockEntitlements,
+      sellingRestrictions: {
+        getPolicy: async () => ({ enabled: false, addressPrecedence: "BILLING_FIRST" }),
+        assertLinesSellable: async () => undefined,
+      },
+      authGuard: { assertAuthorizedOrThrow: async () => undefined },
+      promotionsService: { activeForCatalog: async () => [] },
+      logger: new Logger("w2757-orders"),
+      inlineReturns: {},
+      creditNotes: {
+        ...mockCreditNotes,
+        previewOrderCreditRelease: async () => [],
+        releaseOrderCreditsInTx: async () => undefined,
+      },
+      notifications: { sendToCustomer: jest.fn(), sendToUser: jest.fn().mockResolvedValue(1) },
+      messaging: mockMessaging,
+      oversellReader: { read: async () => false },
+    }) as OrdersService;
+    if (led)
+      await prisma.tenantFeatureConfig.create({
+        data: {
+          tenantId: s.tenantId,
+          featureKey: INVOICE_EDIT_MOVES_STOCK_KEY,
+          mode: "on",
+          reason: "w2757 pin",
+        },
+      });
+    const invoicesLed = invoicesService as any;
+    const was = invoicesLed.featureConfig;
+    invoicesLed.featureConfig = featureConfig;
+    try {
+      await tenantCtx.run(s.tenantId, () =>
+        orders.updateOrderItems(orderId, dto as never, staffJwt(s)),
+      );
+    } finally {
+      invoicesLed.featureConfig = was;
+    }
+  }
+
+  describe.each([
+    ["switch off", false],
+    ["switch on", true],
+  ])("W-2757: everything refused, then a staff edit, %s", (_label, led) => {
+    it.each([
+      ["12 pieces", "qty", 165],
+      ["shipping 7", "ship", 152],
+      ["a new unlisted line", "line", 165],
+    ])("saves: %s", async (_l, kind, total) => {
+      const w = await refusedWithCharge(`w2757e${kind}${led ? "1" : "0"}`);
+      const dto = {
+        qty: { replaceAll: false, items: [{ id: w.lineId, qty: 12 }] },
+        ship: { replaceAll: false, items: [], shippingFee: 7 },
+        line: { replaceAll: false, items: [{ name: "Acme Extra", qty: 1, unitPrice: 20 }] },
+      }[kind as "qty" | "ship" | "line"];
+      await staffEdit(w.s, w.orderId, dto, led);
+      expect(await liveInvoiceTotal(w.orderId)).toBe(total);
+    });
   });
+
+  it("W-2757: everything refused, the fee raised to 20, then Deliver again and a full visit", async () => {
+    const w = await refusedWithCharge("w2757f");
+    const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: w.invoiceId } });
+    await tenantCtx.run(w.s.tenantId, () =>
+      invoicesService.update(w.invoiceId, {
+        items: rows.map((r) => ({
+          id: r.id,
+          productId: r.productId ?? undefined,
+          description: r.description,
+          qty: Number(r.qty),
+          unitPrice: r.description === "Delivery fee" ? 20 : Number(r.unitPrice),
+          taxRate: Number(r.taxRate),
+        })),
+      } as never),
+    );
+    const cancelled = await prisma.orderItem.count({
+      where: { orderId: w.orderId, status: "CANCELLED" },
+    });
+    expect(cancelled).toBe(0);
+    await deliverAgainAndCloseInFull(w.s, w.lineId, [deliver(w.setupId, 1)]);
+    expect(await liveInvoiceTotal(w.orderId)).toBe(150);
+  });
+
+  // W-2757: the same refused sale, delivered again and closed in full; and after Undo first.
+  it.each(["Deliver again", "Undo"])(
+    "W-2757: after a refused visit, %s then a full visit bills goods, unlisted line and fee",
+    async (way) => {
+      const w = await refusedWithCharge(`w2757a${way[0]}`);
+      if (way === "Undo") {
+        await undoTheStop(w.s);
+        await tenantCtx.run(w.s.tenantId, () =>
+          routesService.completeWithPayment(
+            w.s.run.id,
+            w.s.runStop.id,
+            { deliveries: [deliver(w.lineId, 10), deliver(w.setupId, 1)] } as never,
+            OPERATOR,
+          ),
+        );
+      } else {
+        await deliverAgainAndCloseInFull(w.s, w.lineId, [deliver(w.setupId, 1)]);
+      }
+      expect(await liveInvoiceTotal(w.orderId)).toBe(145);
+    },
+  );
 
   // W-2757: a boxed line a credit memo cites, plus a typed charge: the short visit closes and the draft is left alone.
   it("W-2757: a cited boxed line beside a typed charge: the stop closes, the draft stays", async () => {
@@ -585,6 +704,143 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
     expect(stop.status).toBe("COMPLETED");
     expect(await liveInvoiceTotal(orderId)).toBe(115);
   });
+
+  // W-2757: a deadlock inside the draft rebuild must reach the route's retry, not be taken for "leave the draft".
+  it("W-2757: a 40P01 once inside the rebuild is retried: the short visit bills 75", async () => {
+    const s = await seedStop("w2757d", [{ key: "A", lines: [{ qty: 10, price: 10 }] }]);
+    const { id: orderId, lineIds } = s.orders.A;
+    const invoice = await prisma.invoice.findFirstOrThrow({ where: { orderId } });
+    await prisma.invoiceItem.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: invoice.id,
+        description: "Delivery fee",
+        qty: 1,
+        unitPrice: 15,
+        subtotal: 15,
+        taxRate: 0,
+      },
+    });
+    await prisma.invoice.update({ where: { id: invoice.id }, data: { subtotal: 115, total: 115 } });
+    const target = invoicesService as any;
+    const real = target.rebuildSiblingDrafts.bind(target);
+    const spy = jest
+      .spyOn(target, "rebuildSiblingDrafts")
+      .mockImplementationOnce(async (...args: any[]) => {
+        await args[3].$executeRawUnsafe(
+          "DO $$ BEGIN RAISE EXCEPTION 'deadlock' USING ERRCODE = '40P01'; END $$",
+        );
+      })
+      .mockImplementation((...args: unknown[]) => real(...args));
+    try {
+      await tenantCtx.run(s.tenantId, () =>
+        routesService.completeWithPayment(
+          s.run.id,
+          s.runStop.id,
+          { deliveries: [deliver(lineIds[0], 6)] } as never,
+          OPERATOR,
+        ),
+      );
+      expect(spy.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(await liveInvoiceTotal(orderId)).toBe(75);
+  });
+
+  // W-2757: two hand-split drafts and a refused line: both drafts are left, the office is told what puts it right.
+  it.each(["Update from order", "Undo"])(
+    "W-2757: a draft left over-billed is flagged, and %s clears it",
+    async (way) => {
+      const s = await seedStop(`w2757h${way[1]}`, [
+        {
+          key: "A",
+          lines: [
+            { qty: 10, price: 10 },
+            { qty: 1, price: 30 },
+          ],
+        },
+      ]);
+      const { id: orderId, lineIds } = s.orders.A;
+      const first = await prisma.invoice.findFirstOrThrow({ where: { orderId } });
+      const second = await prisma.invoice.create({
+        data: {
+          tenantId: s.tenantId,
+          customerId: first.customerId,
+          orderId,
+          invoiceNumber: `INV-H-${s.tenantId.slice(0, 8)}`,
+          status: "DRAFT",
+          subtotal: 45,
+          total: 45,
+        },
+      });
+      await prisma.invoiceItem.updateMany({
+        where: { orderItemId: lineIds[1] },
+        data: { invoiceId: second.id },
+      });
+      await prisma.invoiceItem.create({
+        data: {
+          tenantId: s.tenantId,
+          invoiceId: second.id,
+          description: "Delivery fee",
+          qty: 1,
+          unitPrice: 15,
+          subtotal: 15,
+          taxRate: 0,
+        },
+      });
+      await prisma.invoice.update({
+        where: { id: first.id },
+        data: { subtotal: 100, total: 100 },
+      });
+      const flag = async () => {
+        const order: any = await orderRow(orderId);
+        await tenantCtx.run(s.tenantId, () =>
+          attachInvoicesNeedReview(prisma.forTenant() as any, order, { role: "OPERATOR" } as any),
+        );
+        return order.invoicesNeedReview;
+      };
+      await tenantCtx.run(s.tenantId, () =>
+        routesService.completeWithPayment(
+          s.run.id,
+          s.runStop.id,
+          { deliveries: [deliver(lineIds[0], 6), refuse(lineIds[1])] } as never,
+          OPERATOR,
+        ),
+      );
+      expect(await liveInvoiceTotal(orderId)).toBe(145);
+      expect((await flag())?.reason).toBe(DRAFT_NOT_RESTATED_MESSAGE);
+
+      if (way === "Undo") {
+        await undoTheStop(s);
+      } else {
+        const fromOrder = new UpdateFromOrderService(prisma, invoicesService);
+        for (const id of [first.id, second.id]) {
+          await tenantCtx.run(s.tenantId, async () => {
+            const asIs = await fromOrder.preview(id, {});
+            const choices = Object.fromEntries(
+              asIs.rows
+                .filter((r) => r.kind === "DIFFERS")
+                .map((r) => [r.key, "USE_ORDER" as const]),
+            );
+            const p = await fromOrder.preview(id, choices);
+            await fromOrder.apply(
+              id,
+              {
+                choices,
+                expectedUpdatedAt: p.updatedAt,
+                expectedNewTotal: p.newInvoiceTotal!,
+                expectedOrderTotal: p.orderTotalAfter!,
+              },
+              null,
+            );
+          });
+        }
+        expect(await liveInvoiceTotal(orderId)).toBe(75);
+      }
+      expect(await flag()).toEqual({ flagged: false });
+    },
+  );
 
   const UNDO_STOP_409 = {
     status: 409,

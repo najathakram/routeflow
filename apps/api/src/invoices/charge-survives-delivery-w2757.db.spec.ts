@@ -27,8 +27,9 @@ import { Test } from "@nestjs/testing";
 import { randomUUID } from "crypto";
 import { sumInvoiceTotals } from "@routeflow/pricing";
 import { InvoicesService } from "./invoices.service";
+import { UpdateFromOrderService } from "./update-from-order";
 import { overpaidByOf } from "./invoice-status";
-import { ORDER_INVOICES_NEED_REVIEW_MESSAGE } from "./invoice-partition";
+import { DRAFT_NOT_RESTATED_MESSAGE } from "./invoice-partition";
 import { attachInvoicesNeedReview } from "../orders/order-invoices-review";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { PrismaService } from "../prisma/prisma.service";
@@ -321,7 +322,7 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
 
   /** What the office sees on the order page. */
   const flagOf = async (s: W) => {
-    const order: any = { id: s.orderId, tenantId: s.tenantId };
+    const order: any = await prisma.order.findUniqueOrThrow({ where: { id: s.orderId } });
     await tenantCtx.run(s.tenantId, () =>
       attachInvoicesNeedReview(prisma.forTenant() as any, order, { role: "OPERATOR" } as any),
     );
@@ -413,16 +414,18 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
     });
   });
 
-  // The owner's open question, recommended "keep" (a person can take the charge off). Flip it here.
-  it("nothing delivered: the charge stays, 15", async () => {
+  // A refused visit leaves the draft as it was, never down to the charge alone (R-4512), and says it needs a look.
+  it("nothing delivered: the draft stays at 115 and is flagged", async () => {
     const s = await world();
     await plant(s);
     await deliver(s, 0);
     const r = await read(s);
-    expect(r.total).toBe(15);
+    expect(r.total).toBe(115);
     expect(r.fees).toHaveLength(1);
+    expect((await flagOf(s))?.reason).toBe(DRAFT_NOT_RESTATED_MESSAGE);
     await deliver(s, 10);
     expect((await read(s)).total).toBe(115);
+    expect(await flagOf(s)).toEqual({ flagged: false });
   });
 
   it.each([
@@ -575,8 +578,9 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
     } else {
       // A charge must not add that stop: the visit and its Undo go through, the draft stays, the office is told.
       await deliver(s, 6);
-      expect((await flagOf(s))?.reason).toBe(ORDER_INVOICES_NEED_REVIEW_MESSAGE);
+      expect((await flagOf(s))?.reason).toBe(DRAFT_NOT_RESTATED_MESSAGE);
       await undo(s);
+      expect(await flagOf(s)).toEqual({ flagged: false });
     }
     const r = await read(s);
     expect(r.total).toBe(total);
@@ -593,7 +597,9 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
     await deliver(s, 6, 0);
     expect((await read(s, 0)).total).toBe(100);
     expect((await read(s, 1)).total).toBe(45);
-    expect((await flagOf(s))?.flagged).toBe(true);
+    expect((await flagOf(s))?.reason).toBe(DRAFT_NOT_RESTATED_MESSAGE);
+    await undo(s);
+    expect(await flagOf(s)).toEqual({ flagged: false });
   });
 
   it("Undo of the stop: the goods come back, the charge is untouched", async () => {
@@ -615,6 +621,7 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
   /** Undo of the stop: nothing is delivered any more, and the drafts are rebuilt from the order. */
   const undo = async (s: W) => {
     await prisma.orderItem.updateMany({ where: { orderId: s.orderId }, data: { deliveredQty: 0 } });
+    await prisma.order.update({ where: { id: s.orderId }, data: { status: "CONFIRMED" } });
     await tenantCtx.run(s.tenantId, () =>
       invoices.reconcileOrderDeliveredInvoices(s.orderId, undefined, true),
     );
@@ -630,7 +637,8 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
       const s = await world({ ...shape, lines });
       const feeId = await plant(s);
       await deliver(s, ...full.map(() => 0));
-      expect((await read(s)).total).toBe(15);
+      // A draft stays as it was; a sent deposit invoice is restated to what came, the charge.
+      expect((await read(s)).total).toBe("invoices" in shape ? 15 : total);
       await deliver(s, ...full);
       const r = await read(s);
       expect(r.total).toBe(total);

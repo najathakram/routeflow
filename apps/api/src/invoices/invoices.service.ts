@@ -1724,9 +1724,7 @@ export class InvoicesService {
       return this.rebuildSiblingDrafts(order, pairs, onOrder ? "order" : "delivered", db);
     };
     if (!newlyReached) return rebuild();
-    const tenantId = this.prisma.getTenantId() as string;
-    const input = { tenantId, orderId, draftCount: drafts.length, quiet: onOrder };
-    return keepDraftsIfItWouldStop(db, input, rebuild);
+    return keepDraftsIfItWouldStop(db, { orderId, draftCount: drafts.length }, rebuild);
   }
 
   /**

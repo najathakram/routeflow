@@ -27,12 +27,14 @@
  * user primary-key read.
  */
 import { Logger } from "@nestjs/common";
-import { UserRole } from "@prisma/client";
+import { OrderStatus, UserRole } from "@prisma/client";
 import type { OrderInvoicesNeedReview } from "@routeflow/types";
+import { DELIVERED_STATUSES } from "./order-pd-quantities";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
   DRAFT_NOT_RESTATED_KIND,
+  DRAFT_NOT_RESTATED_MESSAGE,
   LINE_LEFT_OFF_KIND,
   ORDER_INVOICES_NEED_REVIEW_MESSAGE,
   invoicesNeedReview,
@@ -183,9 +185,12 @@ async function lineLeftOff(
  */
 async function draftNotRestated(
   db: AuditUserReader,
-  order: { id: string; tenantId?: string | null },
+  order: { id: string; tenantId?: string | null; status?: string | null },
 ): Promise<boolean> {
-  if (!order.tenantId) return false;
+  // Only while something is delivered: after Undo the draft bills the order again, and that is right.
+  const status = order.status as OrderStatus;
+  const closed = status === OrderStatus.REFUSED || DELIVERED_STATUSES.includes(status);
+  if (!order.tenantId || !closed) return false;
   const row = await db.auditLog.findFirst({
     where: {
       tenantId: order.tenantId,
@@ -243,19 +248,25 @@ async function outOfStepKind(
  */
 export async function attachInvoicesNeedReview(
   db: AuditUserReader,
-  order: { id: string; tenantId?: string | null },
+  order: { id: string; tenantId?: string | null; status?: string | null },
   user: Pick<JwtPayload, "role" | "type">,
 ): Promise<void> {
   if (!seesInvoicesNeedReview(user)) return;
   try {
     if (!(await invoicesNeedReview(db, order.id))) {
-      const kind: FlagKind | null = (await lineLeftOff(db, order))
+      const leftOff = await lineLeftOff(db, order);
+      const overBilled = !leftOff && (await draftNotRestated(db, order));
+      const kind: FlagKind | null = leftOff
         ? "LINE_SHORT"
-        : (await draftNotRestated(db, order))
+        : overBilled
           ? "REVIEW"
           : await outOfStepKind(db, order);
       (order as { invoicesNeedReview?: OrderInvoicesNeedReview }).invoicesNeedReview = kind
-        ? { flagged: true, reason: REASON_OF_KIND[kind], kind }
+        ? {
+            flagged: true,
+            reason: overBilled ? DRAFT_NOT_RESTATED_MESSAGE : REASON_OF_KIND[kind],
+            kind,
+          }
         : { flagged: false };
       return;
     }

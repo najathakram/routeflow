@@ -1,43 +1,39 @@
 import { Logger } from "@nestjs/common";
-import { judgeOrderForIssue } from "./out-of-step-finder";
-import {
-  DRAFT_NOT_RESTATED_KIND,
-  flagUnplacedLines,
-  invoicesNeedReview,
-} from "./invoice-partition";
+import { txConflictState } from "../common/tx-retry";
+import { DRAFT_NOT_RESTATED_KIND, flagUnplacedLines } from "./invoice-partition";
 
 const logger = new Logger("DeliveryRebuild");
 
 /**
  * W-2757: a rebuild that only a typed charge or returned-check fee newly reaches must never stop what worked before it
  * (no new restrictions, 2026-12-23). It is undone, leaving the drafts as they were and the order flagged, when it
- * throws, when it leaves the order refused for Send or further billing and it was not before, or when a line leaves one
- * of several drafts for none. `quiet`: an Undo, where nothing is delivered, so there is nothing to flag.
+ * throws, when it leaves no order line on any draft (a refused visit: later edits would read the charge-only draft as
+ * the whole order), or when a line leaves one of several drafts for none. A transaction conflict is not such a
+ * failure: it goes up, and the whole tx runs again.
  */
 export async function keepDraftsIfItWouldStop<T>(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the caller's tenant transaction
   db: any,
-  input: { tenantId: string; orderId: string; draftCount: number; quiet: boolean },
+  input: { orderId: string; draftCount: number },
   rebuild: () => Promise<T>,
 ): Promise<T | null> {
-  const { tenantId, orderId, draftCount, quiet } = input;
+  const { orderId, draftCount } = input;
   const state = async () => {
     const lines: Array<{ id: string }> = await db.orderItem.findMany({
       where: { orderId, status: { not: "CANCELLED" } },
       select: { id: true },
     });
-    const billed: Array<{ orderItemId: string }> = await db.invoiceItem.findMany({
-      where: {
-        orderItemId: { in: lines.map((l) => l.id) },
-        invoice: { status: { not: "VOID" } },
-      },
-      select: { orderItemId: true },
-    });
+    const billed: Array<{ orderItemId: string; invoice: { status: string } }> =
+      await db.invoiceItem.findMany({
+        where: {
+          orderItemId: { in: lines.map((l) => l.id) },
+          invoice: { status: { not: "VOID" } },
+        },
+        select: { orderItemId: true, invoice: { select: { status: true } } },
+      });
     return {
-      offInvoice: lines.length - new Set(billed.map((b) => b.orderItemId)).size,
-      refused:
-        !!(await judgeOrderForIssue(db, tenantId, orderId)) ||
-        (await invoicesNeedReview(db, orderId, { onlyWhenRemainder: true })),
+      onDraft: billed.some((x) => x.invoice.status === "DRAFT"),
+      offInvoice: lines.length - new Set(billed.map((x) => x.orderItemId)).size,
     };
   };
   const before = await state();
@@ -46,16 +42,17 @@ export async function keepDraftsIfItWouldStop<T>(
     const out = await rebuild();
     const after = await state();
     if (
-      (after.refused && !before.refused) ||
+      (before.onDraft && !after.onDraft) ||
       (draftCount > 1 && after.offInvoice > before.offInvoice)
     )
-      throw new Error("the restated drafts would block the next step");
+      throw new Error("the restated drafts would block or empty what follows");
     await db.$executeRaw`RELEASE SAVEPOINT delivery_rebuild`;
     return out;
   } catch (err) {
+    if (txConflictState(err)) throw err; // a deadlock or serialization failure: the whole tx is run again
     await db.$executeRaw`ROLLBACK TO SAVEPOINT delivery_rebuild`;
     logger.warn(`Order ${orderId}: drafts left as they were (${(err as Error)?.message})`);
-    if (!quiet) await flagUnplacedLines(db, orderId, DRAFT_NOT_RESTATED_KIND);
+    await flagUnplacedLines(db, orderId, DRAFT_NOT_RESTATED_KIND);
     return null;
   }
 }

@@ -317,14 +317,9 @@ export async function placeUnbilledLinesFor(
     ) => Promise<Array<{ trackedCategoryId: string | null; items: Array<{ li: { id: string } }> }>>;
   },
 ): Promise<Map<string, string[]>> {
-  // W-2757: a kept charge or returned-check row stands for no line, so it says nothing about where one goes back.
-  const drafts = input.drafts.map((d) => ({
-    ...d,
-    items: (d.items ?? []).filter((it) => it.orderItemId),
-  }));
   const { placed, needsReview } = await placeUnbilledLines({
     invoices: input.invoices,
-    drafts,
+    drafts: input.drafts,
     lineIds: input.lines.map((li) => li.id),
     groupsOf: async () =>
       (await input.groupLines(input.lines.map((li) => ({ li, remainingQty: 1 })))).map((g) => ({
@@ -351,6 +346,8 @@ export const LINE_LEFT_OFF_KIND = "line-left-off";
 
 /** W-2757: `meta.kind` when a delivery left the drafts as they were (delivery-rebuild-fallback.ts). */
 export const DRAFT_NOT_RESTATED_KIND = "draft-not-restated";
+export const DRAFT_NOT_RESTATED_MESSAGE =
+  "This draft bills more than was delivered. Update it from the order, or lower the counts.";
 
 /** The same audit row the stop completion writes when it cannot create an invoice (SA-687c), for a line left off. */
 export async function flagUnplacedLines(

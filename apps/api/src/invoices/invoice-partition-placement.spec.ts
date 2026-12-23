@@ -1,4 +1,4 @@
-import { placeUnbilledLines, placeUnbilledLinesFor } from "./invoice-partition";
+import { placeUnbilledLines } from "./invoice-partition";
 
 /** SA-1098 A-3: where a live order line that no non-void invoice bills goes back, and when it is left off. */
 describe("placeUnbilledLines", () => {
@@ -177,24 +177,5 @@ describe("placeUnbilledLines", () => {
     );
     expect(r.needsReview).toBe(true);
     expect(asObj(r.placed)).toEqual({});
-  });
-});
-
-describe("placeUnbilledLinesFor", () => {
-  // W-2757: a draft holding only a typed charge (its line was refused) counts as empty, as it did before the charge.
-  it("a split draft left with only a charge gets its line back by position", async () => {
-    const members = await placeUnbilledLinesFor({}, "o1", {
-      invoices: [],
-      drafts: [
-        { id: "base", items: [{ orderItemId: "std", trackedCategoryId: null }] },
-        { id: "r1", items: [{ orderItemId: null, trackedCategoryId: null }] },
-      ],
-      lines: [{ id: "std" }, { id: "reg" }],
-      groupLines: async () => [
-        { trackedCategoryId: null, items: [{ li: { id: "std" } }] },
-        { trackedCategoryId: "R", items: [{ li: { id: "reg" } }] },
-      ],
-    });
-    expect(Object.fromEntries(members)).toEqual({ base: ["std"], r1: ["reg"] });
   });
 });
