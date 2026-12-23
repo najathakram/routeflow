@@ -164,6 +164,7 @@ import {
   admitWaitingSignup,
   hasNeverSignedIn,
   mayUseVerificationLink,
+  wasLetInUnconfirmed,
 } from "../auth/verification-link-eligibility";
 import { assertSafeTextCell } from "../common/safe-text-cell";
 import { normalizeMailWallEntry, readMailWall, writeMailWall } from "../email/recipient-wall";
@@ -3120,7 +3121,7 @@ export class PlatformAdminService {
     // One transaction, the User row first (the lock order of a status change): lock and re-check the account is still
     // ACTIVE, then write the password and clear the lockout, burn live reset links, end the saved sessions and the
     // pending login-email change, and mint the set-password link (B461).
-    const { link, revoked, account, trial } = await this.prisma.$transaction(async (tx) => {
+    const { link, revoked, account, trial, quiet } = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${adminUser.id} FOR UPDATE`;
       const locked = await tx.user.findUnique({ where: { id: adminUser.id } });
       if (letIn && locked?.status === "ACTIVE" && !locked.deletedAt) {
@@ -3170,9 +3171,12 @@ export class PlatformAdminService {
       const revoked = await revokeUserSessions(tx, adminUser.id);
       await revokeUserEmailChanges(tx, adminUser.id);
       const hasEmail = !!now.email && !isInternalEmail(now.email);
+      // No mail: the password is handed over by the person who pressed.
+      const quiet = letIn || (await wasLetInUnconfirmed(tx, now));
       return {
+        quiet,
         link:
-          hasEmail && !letIn ? await issueSetPasswordLink(tx, adminUser.id, webBase) : undefined,
+          hasEmail && !quiet ? await issueSetPasswordLink(tx, adminUser.id, webBase) : undefined,
         revoked,
         trial: letIn ? await this.startUnusedTrialTx(tx, tenantId) : null,
         account: {
@@ -3185,7 +3189,7 @@ export class PlatformAdminService {
     });
 
     // After the commit: the mail never holds the transaction open, and a failed send never undoes the reset.
-    const sent = letIn
+    const sent = quiet
       ? { emailSent: false, skippedReason: null }
       : await sendSetPasswordLink(
           { prisma: this.prisma, email: this.emailService, webUrl: webBase, logger: this.logger },
@@ -3212,7 +3216,7 @@ export class PlatformAdminService {
       username: account.username,
       tempPassword,
       emailSent: sent.emailSent,
-      emailTo: account.hasEmail && !letIn ? maskEmail(account.email!) : null,
+      emailTo: account.hasEmail && !quiet ? maskEmail(account.email!) : null,
       emailSkippedReason: sent.skippedReason,
       ...(letIn ? { slug: tenant.slug } : {}),
     };

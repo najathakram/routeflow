@@ -538,6 +538,7 @@ export function AdminPasswordReset({
             </label>
             <select
               id={pickerId}
+              aria-label="Admin"
               value={chosen.id}
               onChange={(e) => {
                 setPickedId(e.target.value);

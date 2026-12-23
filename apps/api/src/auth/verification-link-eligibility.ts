@@ -138,8 +138,10 @@ export async function admitWaitingSignup(
   tx: VerificationDb & Pick<Prisma.TransactionClient, "$executeRaw" | "user" | "auditLog">,
   user: VerificationCandidate,
 ): Promise<boolean> {
-  if (!(await mayUseVerificationLink(tx, user))) return false;
+  const state = await verificationLinkState(tx, user);
+  if (state === "none") return false;
   await tx.user.update({ where: { id: user.id }, data: { status: "ACTIVE" } });
+  if (state === "legacy") await issueSignupLink(tx, user.id); // so it has a row too, burned with the rest just below
   await revokeUserLinkTokens(tx, user.id);
   await tx.auditLog.create({
     data: {
@@ -167,7 +169,16 @@ export async function hasProvenAddress(
   if (await db.userEmailVerificationToken.count({ where: { userId: user.id, usedAt: null } })) {
     return false;
   }
-  const letIn = await db.auditLog.count({
+  return !(await wasLetInUnconfirmed(db, user));
+}
+
+/** Let in by the back office, and no address confirmed since. */
+export async function wasLetInUnconfirmed(
+  db: Pick<Prisma.TransactionClient, "auditLog">,
+  user: { id: string; emailVerifiedAt: Date | null },
+): Promise<boolean> {
+  if (user.emailVerifiedAt) return false;
+  const letIns = await db.auditLog.count({
     where: {
       entityType: "User",
       entityId: user.id,
@@ -175,7 +186,7 @@ export async function hasProvenAddress(
       meta: { path: ["reason"], equals: LET_IN },
     },
   });
-  return letIn === 0;
+  return letIns > 0;
 }
 
 /**

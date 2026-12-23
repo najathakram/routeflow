@@ -22,6 +22,7 @@ import {
   claimSignupLink,
   hasProvenAddress,
   issueSignupLink,
+  mayUseVerificationLink,
 } from "../auth/verification-link-eligibility";
 import { revokeUserLinkTokens } from "../auth/link-token-revocation";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -296,6 +297,43 @@ describeDb("W-2918a: letting a waiting sign-up in, on a real database", () => {
       data: { emailVerifiedAt: new Date() },
     });
     expect(await proven(letInUser.id)).toBe(true);
+  }, 60_000);
+
+  it("a reset after a let-in shows the password and mails nothing until the address is confirmed", async () => {
+    const tenant = await mkTenant("t");
+    const reset = (id: string) => platform.resetTenantAdminPassword(tenant.id, null, id);
+    const resetLinks = (userId: string) => prisma.passwordResetToken.count({ where: { userId } });
+    const user = await mkWaiting(tenant.id);
+    // ACTIVE with an unused link row and no let-in: mailed as before.
+    const other = await mkWaiting(tenant.id, { status: UserStatus.ACTIVE });
+    await letIn(tenant.id, user.id);
+    mailed.length = 0;
+
+    const quiet = await reset(user.id);
+    expect(quiet).toMatchObject({ emailSent: false, emailTo: null, emailSkippedReason: null });
+    expect(await auth.validateUser(user.username, quiet.tempPassword, tenant.id)).toBeTruthy();
+    expect([mailed.length, await resetLinks(user.id)]).toEqual([0, 0]);
+
+    expect((await reset(other.id)).emailTo).not.toBeNull();
+    expect([mailed.length, await resetLinks(other.id)]).toEqual([1, 1]);
+
+    await prisma.user.update({ where: { id: user.id }, data: { emailVerifiedAt: new Date() } });
+    expect((await reset(user.id)).emailTo).not.toBeNull();
+    expect([mailed.length, await resetLinks(user.id)]).toEqual([2, 1]);
+  }, 60_000);
+
+  it("an older sign-up without a link row, let in and later turned off, stays off", async () => {
+    const tenant = await mkTenant("u");
+    const user = await mkAdmin(tenant.id);
+    expect(await mayUseVerificationLink(prisma, await read(user.id))).toBe(true);
+    await letIn(tenant.id, user.id);
+    expect(await liveLinks(user.id)).toBe(0);
+    await prisma.user.update({ where: { id: user.id }, data: { status: UserStatus.INACTIVE } });
+    expect(await mayUseVerificationLink(prisma, await read(user.id))).toBe(false);
+    expect(await refusal(letIn(tenant.id, user.id))).toEqual({
+      status: 409,
+      code: API_ERROR_CODES.ADMIN_NOT_ACTIVE,
+    });
   }, 60_000);
 
   describe("the link and the let-in at the same moment", () => {
