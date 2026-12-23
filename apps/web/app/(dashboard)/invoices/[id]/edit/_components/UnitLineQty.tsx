@@ -27,7 +27,7 @@ export function UnitLineQty({
           className="h-9 w-full min-w-0 rounded border border-surface-border bg-white px-2 text-right text-sm text-navy focus:border-transparent focus:outline-none focus:ring-1 focus:ring-brand-500"
         />
         <span className="shrink-0 text-xs text-navy/60">
-          {kept ? plural(item.unitLabel ?? "", item.qty) : item.unitLabel}
+          {plural(item.unitLabel ?? "", item.qty)}
         </span>
       </div>
       {kept && (

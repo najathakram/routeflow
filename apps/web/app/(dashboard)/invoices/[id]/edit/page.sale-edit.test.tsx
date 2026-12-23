@@ -129,7 +129,7 @@ describe("W-2583 sent sale edit", () => {
   it("Case line opens and sends its unit name and count", async () => {
     renderWithProviders(<EditInvoicePage />);
     expect(screen.getByLabelText("Qty")).toHaveValue("2");
-    expect(screen.getByText("Case")).toBeInTheDocument();
+    expect(screen.getByText("Cases")).toBeInTheDocument();
     const dto = await review();
     expect(dto.items[0]).toMatchObject({ qty: 2, unitLabel: "Case", unitPrice: 20 });
     expect(dto.items[0]).not.toHaveProperty("boxes");

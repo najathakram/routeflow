@@ -125,6 +125,16 @@ describe("invoice edit: 3 Cases + 8 pcs says its 44 pieces before Save (W-2801)"
     expect(shown()).toEqual(all("$120.00"));
   });
 
+  it("the unit's word follows the count, on a whole line as on a part one", () => {
+    const word = () => screen.getByLabelText("Qty").nextElementSibling!.textContent;
+    open(WHOLE);
+    expect(word()).toBe("Cases");
+    type("Qty", "4");
+    expect(word()).toBe("Cases");
+    type("Qty", "1");
+    expect(word()).toBe("Case");
+  });
+
   it.each([
     ["a sales tax of 10%", { taxRate: 0.1 }, {}, "$96.80", "$121.00"],
     ["an invoice discount", {}, { discount: 10 }, "$78.00", "$100.00"],
