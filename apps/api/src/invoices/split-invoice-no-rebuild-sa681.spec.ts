@@ -166,7 +166,7 @@ describe("SA-681: partial invoices are never rebuilt to the full order", () => {
   });
 
   describe("a delivered-basis mirror (a driver short delivery, then a manual Mark Delivered) — deliberate decision", () => {
-    it("bills the mirror (7 boxes) plus ONE remainder invoice (3 boxes): two invoices, the same 305.27 total", async () => {
+    it("puts the other 3 boxes on the open 7-box draft: one invoice of 305.27 (W-2846)", async () => {
       seedOrder();
       // The driver delivered 7 of 10 boxes (84 of 120 pieces): the mirror bills the delivered basis.
       prisma.deliveryMutation.findMany.mockResolvedValue([
@@ -177,10 +177,10 @@ describe("SA-681: partial invoices are never rebuilt to the full order", () => {
         [84],
       ]);
 
-      expect(await markDelivered()).toBeUndefined(); // pre-SA-681: ONE rebuilt invoice (305.27); now the mirror is "short"
+      expect(await markDelivered()).toBeUndefined(); // SA-681 made a second invoice of 3 boxes here
 
       const after = db.invoicesOf("ord-1");
-      expect(after.map((i) => i.items.map((it: any) => Number(it.qty)))).toEqual([[84], [36]]);
+      expect(after.map((i) => i.items.map((it: any) => Number(it.qty)))).toEqual([[120]]);
       expect(sum(after)).toBe(ORDER_TOTAL);
     });
   });
@@ -191,13 +191,13 @@ describe("SA-681: partial invoices are never rebuilt to the full order", () => {
       await splitSix();
     });
 
-    it("Mark Delivered keeps the 6-box partial and bills ONE remainder invoice for the other 4 boxes", async () => {
-      const [p1Before] = shape(db.invoicesOf("ord-1"));
+    it("Mark Delivered puts the other 4 boxes on the open 6-box draft, never a second invoice (W-2846)", async () => {
+      const [p1] = db.invoicesOf("ord-1");
       expect(await markDelivered()).toBeUndefined();
       const after = db.invoicesOf("ord-1");
-      expect(after).toHaveLength(2);
-      expect(shape([after[0]])[0]).toEqual(p1Before);
-      expect(after[1].items.map((it: any) => Number(it.qty))).toEqual([48]);
+      expect(after.map((i) => [i.id, i.items.map((it: any) => Number(it.qty))])).toEqual([
+        [p1.id, [120]],
+      ]);
       expect(sum(after)).toBe(ORDER_TOTAL);
       expect(db.line("oi-1").invoicedQty).toBe(120);
     });
@@ -271,12 +271,13 @@ describe("SA-681: partial invoices are never rebuilt to the full order", () => {
       expect(db.invoicesOf("ord-1")).toHaveLength(2);
     });
 
-    it("6 only + a freeform fee line: the remainder is still billed (the fee line is not an orphan)", async () => {
+    it("6 only + a freeform fee line: the draft takes the rest and keeps the fee (it is not an orphan)", async () => {
       seedOrder();
       await splitSix();
       addFeeLine();
       expect(await markDelivered()).toBeUndefined();
-      expect(db.invoicesOf("ord-1")).toHaveLength(2);
+      expect(sum(db.invoicesOf("ord-1"))).toBe(ORDER_TOTAL + 5);
+      expect(db.invoicesOf("ord-1")).toHaveLength(1);
     });
 
     it("createInvoiceFromOrder on an order with NO invoice is not refused (createSale / delivered-reconcile only create then)", async () => {

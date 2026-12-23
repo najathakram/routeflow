@@ -188,7 +188,7 @@ import {
   type DraftReconcileOpts,
   type SplitReconcileDeps,
 } from "./split-draft-reconcile";
-import { planOrderDraft, soleDraftTarget } from "./order-draft-plan";
+import { finishedCounts, planOrderDraft, soleDraftTarget } from "./order-draft-plan";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import type { SaleEditPort, SaleRevision } from "./correction/sale-revision";
 import * as invAudit from "./invoice-audit";
@@ -1479,11 +1479,13 @@ export class InvoicesService {
       },
     });
     if (!order) return null;
+    const tenantId = this.prisma.getTenantId();
+    let { held } = opts;
     if (opts.shortDraftIsPartial && draftBillsLessThanOrder(priorItems, order.lineItems)) {
-      return RECONCILE_PARTIALS; // SA-681: a lone partial (6 of 10), not a mirror of the order
+      held = opts.finish && (await finishedCounts(db, order, priorItems, opts.finish.handOver)); // W-2846
+      if (!held) return RECONCILE_PARTIALS; // SA-681: a lone partial (6 of 10), not a mirror of the order
     }
 
-    const tenantId = this.prisma.getTenantId();
     // SA-113a/B785: "delivered" bills the evidence-keyed basis (DeliveryMutation rows); a line
     // with no row of its own reads the legacy column (SA-345a, deliveredQtyFromBasis's doc).
     const evidenceBasis =
@@ -1491,9 +1493,7 @@ export class InvoicesService {
     const billable = order.lineItems
       .map((li: any) => ({
         li,
-        billQty: evidenceBasis
-          ? deliveredQtyFromBasis(li, evidenceBasis)
-          : billedCountOf(li, opts.held),
+        billQty: evidenceBasis ? deliveredQtyFromBasis(li, evidenceBasis) : billedCountOf(li, held),
       }))
       .filter((x: any) => x.billQty > 0.001);
 
@@ -1538,6 +1538,7 @@ export class InvoicesService {
       roundMoney(baseTax + nsf.keptTax);
     const invSubtotal = roundMoney(subtotal + nsf.keptSubtotal);
     const total = roundMoney(invSubtotal - Number(draft.discount ?? 0) + draftFee + taxAmount);
+    if (opts.finish && total < 0) return RECONCILE_PARTIALS; // W-2846: the discount is larger than the goods
 
     // WP-D1: a plain pending-mirror DRAFT keeps forcing DRAFT (byte-identical to
     // before). A deposit mirror already ISSUED (SENT/VIEWED/PARTIAL/OVERDUE) instead

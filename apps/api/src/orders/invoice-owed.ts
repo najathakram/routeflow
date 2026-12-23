@@ -70,6 +70,13 @@ function asked<T extends Line>(lines: ReadonlyArray<T>, owed: Owed | undefined):
   });
 }
 
+export const linesNow = (tx: OwedTx, orderId: string) =>
+  tx.orderItem.findMany({
+    where: { orderId, status: { not: "CANCELLED" } },
+    orderBy: { id: "asc" },
+    select: { id: true, qty: true, invoicedQty: true, deliveredQty: true },
+  });
+
 const standing = (owed: Owed | undefined, live: ReadonlyArray<string>) =>
   owed?.invoices.every((id) => live.includes(id)) ? owed : undefined;
 
@@ -96,14 +103,7 @@ export async function noteOwed(
 ): Promise<string | undefined> {
   const live = await liveInvoices(tx, by.orderId);
   const last = standing(await newestOwed(tx, by.orderId), live);
-  const rows =
-    live.length > 0 && !save.settled
-      ? await tx.orderItem.findMany({
-          where: { orderId: by.orderId, status: { not: "CANCELLED" } },
-          orderBy: { id: "asc" },
-          select: { id: true, qty: true, invoicedQty: true, deliveredQty: true },
-        })
-      : [];
+  const rows = live.length > 0 && !save.settled ? await linesNow(tx, by.orderId) : [];
   const lines = rows
     .map((l) => ({
       id: l.id,
@@ -123,6 +123,30 @@ export async function noteOwed(
     lines: [...lines, ...byHand.filter((o) => !lines.some((l) => l.id === o.id))],
   });
   return lines.length ? invoices[0] : undefined;
+}
+
+/** The invoice the last save left as it was, while the order's invoices are still those. */
+export async function keptOnRecord(tx: OwedTx, orderId: string): Promise<string | undefined> {
+  const owed = await newestOwed(tx, orderId);
+  return owed?.kept ? standing(owed, await liveInvoices(tx, orderId))?.invoices[0] : undefined;
+}
+
+/**
+ * Voiding an invoice doesn't leave its goods off on purpose: what it billed is owed to the order's other invoices, and
+ * the next save bills it. `before`: the lines as they stood before the void.
+ */
+export async function noteVoided(
+  tx: OwedTx,
+  by: OwedBy,
+  before: ReadonlyArray<Line>,
+): Promise<void> {
+  const live = await liveInvoices(tx, by.orderId);
+  if (live.length === 0) return;
+  const last = standing(await newestOwed(tx, by.orderId), live);
+  const held = new Map<string, number>();
+  for (const l of [...asked(before, last), ...asked(await linesNow(tx, by.orderId), last)])
+    held.set(l.id, Math.max(held.get(l.id) ?? 0, Number(l.invoicedQty)));
+  await noteOwed(tx, by, { held, kept: last?.kept });
 }
 
 async function write(tx: OwedTx, by: OwedBy, now: Omit<Owed, "n">): Promise<void> {
@@ -188,11 +212,7 @@ export async function rebuildOwed<R>(
   const live = await liveInvoices(tx, by.orderId);
   const owed = standing(await newestOwed(tx, by.orderId), live);
   if (owed?.kept) return RECONCILE_KEPT;
-  const rows = await tx.orderItem.findMany({
-    where: { orderId: by.orderId, status: { not: "CANCELLED" } },
-    select: { id: true, qty: true, invoicedQty: true, deliveredQty: true },
-  });
-  const now = asked(rows, owed);
+  const now = asked(await linesNow(tx, by.orderId), owed);
   const billsNow = now.some((l) => Number(l.qty) > 0 && Number(l.invoicedQty) > QTY_EPSILON);
   const out = await rebuild(billsNow ? heldShortCounts(now) : held);
   if (out && (out as unknown) !== RECONCILE_PARTIALS)

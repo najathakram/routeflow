@@ -66,6 +66,8 @@ describe("OrdersService.changeStatus — PICKUP order to DELIVERED", () => {
     expect(invoices.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
       basis: "order",
       shortDraftIsPartial: true,
+      owed: true, // W-2846: what the edits owe is billed now
+      finish: { handOver: false },
     });
     expect(invoices.createInvoiceFromOrderWithTenant).not.toHaveBeenCalled();
     expect(invoices.send).not.toHaveBeenCalled();

@@ -54,7 +54,7 @@ import { assertNoWrittenOffInvoice, invoiceUpdateOf, judgeEditTail } from "./edi
 import { assertAtStopKeepsCredit, recordAtStopMutation } from "./at-stop-mutation";
 import { UpdateFromOrderService } from "../invoices/update-from-order"; // B1659 C1b
 import { SYSTEM_RECORDER } from "../invoices/payment-row-writer";
-import { syncInvoicesAfterEdit, withEditNotices } from "./order-edit-invoice-sync";
+import { leftInvoice, syncInvoicesAfterEdit, withEditNotices } from "./order-edit-invoice-sync";
 import { assertMoneyInvariantsOrThrow } from "../common/money-invariants.util";
 import { assertNoDuplicateLineIds } from "../common/duplicate-line-ids";
 import {
@@ -3682,7 +3682,9 @@ export class OrdersService implements OnApplicationBootstrap {
     resolver: JwtPayload,
     reason?: string | null,
     ack?: rGate.Ack,
-  ): Promise<{ merged: true; subtotal: number; tax: number; total: number }> {
+  ): Promise<
+    { merged: true; subtotal: number; tax: number; total: number } & ReturnType<typeof leftInvoice>
+  > {
     const cr = await this.prisma.forTenant().changeRequest.findUnique({ where: { id: crId } });
     if (!cr) throw new NotFoundException("Change request not found");
     if (cr.status !== ChangeRequestStatus.PENDING) {
@@ -3798,7 +3800,7 @@ export class OrdersService implements OnApplicationBootstrap {
     const creditMode = await this.resolveCreditMode();
     const carrier = await carrierGuard.carrierEditGuard(this, order); // SA-696, read off the tx's connection
 
-    const { subtotal, tax, total, shippingFee, held } = await this.stockTx(
+    const { subtotal, tax, total, shippingFee, held, left } = await this.stockTx(
       "orders.approveChangeRequestAtStop",
       async (tx: any) => {
         // WP1/F2: same in-tx snapshot as updateOrderItems: lock the order row so a concurrent web PATCH of this order serializes behind (or ahead of)
@@ -3851,7 +3853,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // before any mutation. Throws if it carries payments (money never detaches).
         // `lockRows`: the un-send's payment count is read under the same Invoice row lock
         // recordPayment takes, so a payment can't land between that count and the DRAFT flip.
-        await assertDoorReachesInvoices(tx, this.prisma.getTenantId(), order.id); // B1659: before any write
+        const left = await assertDoorReachesInvoices(tx, this.prisma.getTenantId(), order.id); // B1659: before any write
         await this.invoicesService
           .revertLinkedInvoicesForOrderEdit(order.id, tx, { lockRows: true })
           .catch(paidOrderAtStop); // SA-1144 D6: the paid-order refusal, in the at-stop shape
@@ -4305,7 +4307,7 @@ export class OrdersService implements OnApplicationBootstrap {
         );
         const by = { orderId: order.id, tenantId: this.prisma.getTenantId(), userId: resolver.sub };
         const held = await noteLineWrites(tx, by, heldItems); // W-2846
-        return { subtotal, tax, total, shippingFee, held };
+        return { subtotal, tax, total, shippingFee, held, left };
       },
       { timeout: 15_000 },
     );
@@ -4329,7 +4331,7 @@ export class OrdersService implements OnApplicationBootstrap {
       );
     }
 
-    return { merged: true, subtotal, tax, total };
+    return { merged: true, subtotal, tax, total, ...leftInvoice(left) };
   }
 
   /**

@@ -2,9 +2,14 @@ import { InvoiceStatus } from "@prisma/client";
 import { isTerminalOrderStatus } from "../common/terminal-order-statuses";
 import type { HeldCounts } from "../orders/merge-idempotency";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
-import { isSoleBillingDraftIn } from "./invoice-partition";
+import { invoicesNeedReview, isSoleBillingDraftIn } from "./invoice-partition";
+import { readRouteHeldBasis, remainingToBill } from "./remaining-to-bill";
 import { handFeeIds } from "./resync-plan";
-import { splitDraftPairs, type SplitReconcileDeps } from "./split-draft-reconcile";
+import {
+  readOnlySplitDeps,
+  splitDraftPairs,
+  type SplitReconcileDeps,
+} from "./split-draft-reconcile";
 
 /**
  * Which one invoice the pre-delivery reconcile rebuilds when there is no split: the open draft, else a sole issued
@@ -44,6 +49,29 @@ export async function soleDraftTarget(db: any, orderId: string, openDraft: any) 
   if (!draft) return null;
   const partial = !isDepositMirror && !(await isSoleBillingDraftIn(db, orderId, draft.id)); // SA-681
   return { draft, isDepositMirror, partial };
+}
+
+/**
+ * W-2846: what a finished order's one open, short draft bills: its counts plus what the remainder invoice would have
+ * billed. Undefined, and the remainder gets that invoice as before: nothing is left, the draft needs a review, or a
+ * line it doesn't hold belongs on another invoice (a SEPARATE_INVOICE category).
+ */
+export async function finishedCounts(
+  db: any,
+  order: any,
+  items: ReadonlyArray<{ orderItemId?: string | null }>,
+  handOver: boolean,
+): Promise<HeldCounts | undefined> {
+  if (await invoicesNeedReview(db, order.id)) return undefined;
+  const lines: any[] = order.lineItems;
+  const { basis, routeLines } = await readRouteHeldBasis(db, order.id, order.tenantId, handOver);
+  const left = (li: any) => Math.max(0, remainingToBill(li, basis, "routeHeld", routeLines));
+  const rest = lines.filter((li) => left(li) > 0.001);
+  const elsewhere = rest.some((li) => !items.some((it) => it.orderItemId === li.id));
+  const all = lines.map((li) => ({ li, remainingQty: 1 }));
+  const groups = elsewhere ? await readOnlySplitDeps.groupOrderLinesForInvoicing(all, db) : [];
+  if (rest.length === 0 || groups.length > 1) return undefined;
+  return new Map(lines.map((li) => [li.id, Number(li.invoicedQty) + left(li)]));
 }
 
 /** W-2635: what the pre-delivery reconcile would write on each invoice it rebuilds, by its own branches. Reads only. */

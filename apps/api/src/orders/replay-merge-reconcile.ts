@@ -78,7 +78,7 @@ export async function replayMergeReconcile(
       // current lines: resync when the order is wholly invoiced, skip when partially.
       skipInPlaceResync = shouldSkipInPlaceResync(lines);
       // B1659: the fold's judge refuses an edit its invoices cannot follow; a replay asks the same rule (current rows).
-      const at = await orderInvoiceReach(deps.prisma.forTenant(), orderId, lines);
+      const at = await orderInvoiceReach(deps.prisma.forTenant(), orderId, lines, false);
       if (at.reach === "OUT_OF_STEP") {
         deps.logger.warn(
           `replay reconcile refused: invoices out of step order=${orderId} (${at.reason})`,

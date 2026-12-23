@@ -2907,6 +2907,8 @@ describe("OrdersService", () => {
       expect(invoices.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
         basis: "order",
         shortDraftIsPartial: true, // SA-681: Mark Delivered only
+        owed: true, // W-2846: what the edits owe is billed now
+        finish: { handOver: false },
       });
       expect(invoices.createInvoiceFromOrderWithTenant).not.toHaveBeenCalled();
     });
@@ -3147,6 +3149,8 @@ describe("OrdersService", () => {
       expect(invoices.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
         basis: "order",
         shortDraftIsPartial: true, // SA-681: Mark Delivered only
+        owed: true, // W-2846: what the edits owe is billed now
+        finish: { handOver: false },
       });
       expect(invoices.reconcileOrderDraftInvoice).not.toHaveBeenCalledWith(
         "ord-1",

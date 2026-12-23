@@ -598,9 +598,10 @@ describeDb(
       it("paid by a check still to clear: 3.67 can't become credit, so the invoice stays and the save says so", async () => {
         const s = await seed({ paid: 120 });
         await uncleared(s);
-        await expectKept(s, await save(s, cheaper(s, 29)), 120); // 48 pcs read 126.00 and passed
         // what 48 pcs doesn't cover either is refused as today, in the same words
         expect(await save(s, cheaper(s, 20))).toMatch(/^409 ORDER_EDIT_WOULD_OVERPAY .*cleared/);
+        await expectKept(s, await save(s, cheaper(s, 29)), 120); // 48 pcs read 126.00 and passed
+        await expectKept(s, await save(s, cheaper(s, 20)), 120); // left as it was already: it stays left
       }, 120_000);
 
       it("PAID 120.00, A at 29.00: judged and written at 116.33, so 3.67 becomes the customer's credit", async () => {
@@ -615,8 +616,9 @@ describeDb(
 
       it("a price cut under the invoice's discount: never a bill below 0", async () => {
         const s = await seed({ discount: 100 });
-        await expectKept(s, await save(s, cheaper(s, 24)), 20); // 88.00 + 10.00 - 100.00; 48 pcs read 6.00 and passed
         expect(await save(s, cheaper(s, 3))).toMatch(/^409 ORDER_EDIT_WOULD_OVERPAY/); // as today: 12.00 + 10.00 - 100.00
+        await expectKept(s, await save(s, cheaper(s, 24)), 20); // 88.00 + 10.00 - 100.00; 48 pcs read 6.00 and passed
+        await expectKept(s, await save(s, cheaper(s, 3)), 20);
       }, 90_000);
 
       it("a driver's edit", async () => {
@@ -1160,10 +1162,11 @@ describeDb(
             payload: { orderItemId: s.b.id, newQty },
           },
         });
-        await h.tenantCtx.run(tenantId, () =>
+        const answer = await h.tenantCtx.run(tenantId, () =>
           h.orders.approveChangeRequestAtStop(request.id, s.principal("TENANT_ADMIN")),
         );
         await prisma.order.update({ where: { id: orderId }, data: { status: "CONFIRMED" } });
+        return answer;
       };
 
       it("an approved change on a short draft: the next save bills it, and A stays at 44", async () => {
@@ -1373,6 +1376,81 @@ describeDb(
         }, 120_000);
       });
 
+      describe("a voided invoice, and a bill left as it was", () => {
+        const byHand = async (s: Seeded, items: Array<{ orderItemId: string; qty: number }>) => {
+          const made: any = await h.tenantCtx.run(s.tenantId, () =>
+            h.invoicesService.createPartialFromOrder(s.orderId, { items } as any, {}),
+          );
+          return (made.invoice ?? made).id as string;
+        };
+        const voided = (s: Seeded, id: string) =>
+          h.tenantCtx.run(s.tenantId, () =>
+            h.invoicesService.voidInvoice(id, s.principal("TENANT_ADMIN") as any),
+          );
+        const notes = async (s: Seeded, right: number[], says?: unknown) => {
+          for (const _ of [1, 2]) {
+            expect(await save(s, orderNote())).toBe("saved");
+            expect([await total(s), marker]).toEqual([right, says]);
+          }
+        };
+        const draft: Seed = { status: "CONFIRMED", on: false, invoice: "DRAFT" };
+        const says = (s: Seeded) => ({ invoiceId: s.first, reason: "RESYNC_BAILED" });
+
+        it("kept under a discount, A's rest billed by hand: every note is saved, the draft stays", async () => {
+          const s = await seed({ ...draft, discount: 100 });
+          await expectKept(s, await save(s, aAt(s, 24)), 20);
+          await byHand(s, [{ orderItemId: s.a.id, qty: 4 }]);
+          await notes(s, [20, 8], says(s)); // was 409 ORDER_EDIT_WOULD_OVERPAY
+          expect(await save(s, otherQty(s))).toBe("saved");
+          expect(await total(s)).toEqual([20, 8]);
+          expect(await save(s, aAt(s, 30))).toBe("saved");
+          expect([await total(s), marker]).toEqual([[20, 10], says(s)]); // the price; B's third needs one draft
+        }, 120_000);
+
+        it("kept under a discount, nothing short any more: a note never takes the draft below 0", async () => {
+          const s = await seed({ ...draft, discount: 100 });
+          await expectKept(s, await save(s, aAt(s, 22)), 20);
+          await expectKept(s, await save(s, aTo(s, 44)), 20);
+          await notes(s, [20], says(s)); // was -9.33
+        }, 120_000);
+
+        it("a failed step, C billed by hand, a note, then C's invoice voided: 155.00", async () => {
+          const s = await seed(full);
+          await failed(s, { items: [{ id: s.b.id, qty: 3 }, ...(await addC(s)).items] });
+          const c = await h.prisma.orderItem.findFirstOrThrow({
+            where: { orderId: s.orderId, productId: { notIn: [s.a.productId!, s.b.productId!] } },
+          });
+          const own = await byHand(s, [{ orderItemId: c.id, qty: 5 }]);
+          await notes(s, [135, 20]);
+          await voided(s, own);
+          await notes(s, [155]); // was 135
+        }, 120_000);
+
+        it.each([
+          ["the hand-made one", 1],
+          ["the first one", 0],
+        ])(
+          "A's rest billed by hand, then %s voided: a note bills its goods again",
+          async (_name, which) => {
+            const s = await seed(draft);
+            const own = await byHand(s, [{ orderItemId: s.a.id, qty: 4 }]);
+            await voided(s, which ? own : s.first);
+            await notes(s, [130]); // was 120 and 10
+          },
+          120_000,
+        );
+
+        it("voided first, then billed short by hand: the short count stays", async () => {
+          const s = await seed({ ...full, invoice: "DRAFT" });
+          await voided(s, s.first);
+          await byHand(s, [
+            { orderItemId: s.a.id, qty: 44 },
+            { orderItemId: s.b.id, qty: 2 },
+          ]);
+          await notes(s, [120]);
+        }, 120_000);
+      });
+
       it("raised while the switch was off, billed by the first save after it goes on: 145.00", async () => {
         const s = await seed({ on: false });
         const items = [...otherQty(s).items, ...(await addC(s)).items];
@@ -1404,8 +1482,8 @@ describeDb(
       );
 
       it.each([
-        ["bills all that was handed over", true, false, [120, 15]],
-        ["bills all that was handed over", false, false, [120, 15]],
+        ["bills all that was handed over", true, false, [135]],
+        ["bills all that was handed over", false, false, [135]],
         ["its invoice step fails, a later save bills B", true, true, [125]],
       ])(
         "an approved change, off the run, then the office marks it delivered: %s (switch on: %s)",
@@ -1435,6 +1513,171 @@ describeDb(
         },
         120_000,
       );
+
+      describe("the office marks a short order delivered", () => {
+        const short: Seed = { status: "CONFIRMED", on: false };
+        const status = (s: Seeded, to: string) =>
+          h.tenantCtx
+            .run(s.tenantId, () =>
+              h.orders.changeStatus(s.orderId, { status: to } as any, s.principal("TENANT_ADMIN")),
+            )
+            .then(
+              () => "ok",
+              (e: any) => e.getResponse().code,
+            );
+        /** Confirmed again when the edit asked for it, off any run, then the office's "Mark Delivered". */
+        const handedOver = async (s: Seeded) => {
+          const now = await h.prisma.order.update({
+            where: { id: s.orderId },
+            data: { routeRunId: null, routeRunStopId: null },
+          });
+          if (now.status === "PENDING") expect(await status(s, "CONFIRMED")).toBe("ok");
+          expect(await status(s, "DELIVERED")).toBe("ok");
+        };
+        /** Two more plain saves: saved, the same totals, and no word about the invoice. */
+        const settled = async (s: Seeded, right: number[]) => {
+          for (const _ of [1, 2]) {
+            expect(await save(s, orderNote())).toBe("saved");
+            expect([await total(s), marker]).toEqual([right, undefined]);
+          }
+        };
+
+        it.each<[string, (s: Seeded) => Promise<unknown>, number]>([
+          ["a note", (s) => save(s, orderNote()), 130],
+          ["B to 3", (s) => save(s, { items: [{ id: s.b.id, qty: 3 }] }), 135],
+          ["A at 36.00", (s) => save(s, aAt(s, 36)), 154],
+          ["A to 60", (s) => save(s, aTo(s, 60)), 160],
+          ["an approved driver change, B to 3", (s) => approve(s, 3), 135],
+          ["nothing", async () => undefined, 130],
+        ])(
+          "%s first: one invoice of the whole order, and later saves are saved",
+          async (_n, first, right) => {
+            for (const on of [false, true])
+              for (const invoice of ["DRAFT", "SENT"] as const) {
+                const s = await seed({ ...short, on, invoice });
+                if (invoice === "SENT" && _n === "nothing") continue; // a sent invoice keeps its second one, below
+                await first(s);
+                await handedOver(s);
+                expect(await total(s)).toEqual([right]);
+                expect(
+                  (await billed(s)).every((l) => l.split(" of ")[0] === l.split(" of ")[1]),
+                ).toBe(true);
+                await settled(s, [right]);
+              }
+          },
+          180_000,
+        );
+
+        it.each<[string, Seed, number, Record<string, unknown>?]>([
+          // 4 Cases less one free Case of pieces: 90.00 + 10.00
+          ["free units", { lines: [{ ...A, pack: undefined, price: 3, free: 4 }, B] }, 142],
+          ["plain units", { lines: [{ qty: 10, billed: 6, price: 3 }, B] }, 40],
+          ["a delivery charge, once", { fee: 7 }, 137],
+          ["tax", { tax: 0.1 }, 143],
+          ["a discount on the draft", { discount: 20 }, 110],
+          ["a charge per piece", { lines: [{ ...A, levy: 4.8 }, B] }, 134.8],
+        ])(
+          "%s: right after delivery and after two more saves",
+          async (_n, o, right) => {
+            const s = await seed({ ...short, ...o });
+            expect(await save(s, orderNote())).toBe("saved");
+            await handedOver(s);
+            expect(await total(s)).toEqual([right]);
+            await settled(s, [right]);
+          },
+          120_000,
+        );
+
+        it("a fee written on the draft by hand stays on it", async () => {
+          const s = await seed(short);
+          await h.prisma.invoiceItem.create({
+            data: {
+              tenantId: s.tenantId,
+              invoiceId: s.first,
+              description: "Fuel surcharge",
+              qty: 1,
+              unitPrice: 6,
+              subtotal: 6,
+              position: 9,
+            },
+          });
+          await h.prisma.invoice.update({
+            where: { id: s.first },
+            data: { subtotal: 126, total: 126 },
+          });
+          expect(await save(s, orderNote())).toBe("saved");
+          await handedOver(s);
+          expect(await total(s)).toEqual([136]);
+          await settled(s, [136]);
+        }, 120_000);
+
+        describe("the office bills the rest of A by hand first", () => {
+          const splitOff = (s: Seeded) =>
+            h.tenantCtx.run(s.tenantId, () =>
+              h.invoicesService.createPartialFromOrder(
+                s.orderId,
+                { items: [{ orderItemId: s.a.id, qty: 4 }] } as any,
+                {},
+              ),
+            );
+          const says = (s: Seeded, id: unknown = expect.any(String)) =>
+            expect(marker).toEqual({ invoiceId: id, reason: "RESYNC_BAILED" });
+          const bToThree = (s: Seeded) => ({
+            items: [{ id: s.b.id, qty: 3, correctDelivered: true }],
+          });
+
+          it.each([false, true])(
+            "after an edit, an approved change is saved and says so (switch on: %s)",
+            async (on) => {
+              const s = await seed({ ...short, on });
+              expect(await save(s, orderNote())).toBe("saved");
+              await splitOff(s);
+              const answer = await approve(s, 3);
+              expect(answer).toMatchObject({
+                total: 135,
+                invoiceOutOfStep: { invoiceId: expect.any(String), reason: "RESYNC_BAILED" },
+              });
+              expect(await total(s)).toEqual([120, 10]);
+              await handedOver(s);
+              expect(await total(s)).toEqual([120, 10, 5]);
+              expect(await save(s, orderNote())).toBe("saved");
+              expect(await total(s)).toEqual([120, 10, 5]);
+            },
+            120_000,
+          );
+
+          it.each([false, true])(
+            "after an edit and the delivery, later saves are saved and say so (switch on: %s)",
+            async (on) => {
+              const s = await seed({ ...short, on });
+              expect(await save(s, orderNote())).toBe("saved");
+              await splitOff(s);
+              await handedOver(s);
+              for (const dto of [orderNote(), bToThree(s), orderNote(), aAt(s, 36)]) {
+                expect(await save(s, dto)).toBe("saved");
+                says(s);
+                expect(await total(s)).toEqual([120, 10]);
+              }
+              expect(await billed(s)).toEqual(["48 of 48", "2 of 3"]);
+            },
+            120_000,
+          );
+
+          it("with no edit before it, an approved change is refused as before", async () => {
+            const s = await seed(short);
+            await splitOff(s);
+            await expect(approve(s, 3)).rejects.toMatchObject({
+              response: { code: "ORDER_INVOICES_NEED_REVIEW", reason: "SHARED_LINE" },
+            });
+          }, 120_000);
+        });
+
+        it("a sent invoice keeps its second one, as before", async () => {
+          const s = await seed({ ...short, invoice: "SENT" });
+          await handedOver(s);
+          expect(await total(s)).toEqual([120, 10]);
+        }, 120_000);
+      });
 
       it("a short stop ends it: B asked 3, 2 were handed over, 2 stay billed", async () => {
         const s = await seed(full);

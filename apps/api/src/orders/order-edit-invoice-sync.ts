@@ -12,6 +12,10 @@ export interface InvoiceOutOfStep {
   reason: OutOfStepReason;
 }
 
+/** W-2846: the marker for an invoice a door left as it is. */
+export const leftInvoice = (invoiceId?: string): { invoiceOutOfStep?: InvoiceOutOfStep } =>
+  invoiceId ? { invoiceOutOfStep: { invoiceId, reason: "RESYNC_BAILED" } } : {};
+
 export interface InvoiceSyncResult {
   issuedPartialsUnchanged: Array<{ invoiceId: string; invoiceNumber: string | null }>;
   invoiceOutOfStep?: InvoiceOutOfStep;

@@ -387,7 +387,7 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         if (i.correction)
           await endCorrection(db, i.correction, i.order.id, cutLine, restated || kept, saleBefore);
         await dryRunStop(db);
-        if (!(rebuilds || laterHeld) || isStampedAnswerOnly(i.dto)) return;
+        if (!(rebuilds || laterHeld || kept) || isStampedAnswerOnly(i.dto)) return;
         owedInvoiceId = await noteOwed(
           db,
           { orderId: i.order.id, tenantId, userId: i.user?.sub },
@@ -594,10 +594,10 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         markFullyBilled: () => {
           fullyBilledBefore = true;
         },
-        keepInvoices: async (tx, asked) => {
+        keepInvoices: async (tx, asked, leftId) => {
           kept = restatedByEdit = true; // nor does the post-commit tail touch them
           if (recreatedCounts) await carryBilledCounts(tx, i.order.id, recreatedCounts);
-          keptInvoiceId = await invoiceLeftBehind(tx, i.order.id, asked);
+          keptInvoiceId = leftId ?? (await invoiceLeftBehind(tx, i.order.id, asked));
         },
         checkParts: (tx) => assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role),
       };
