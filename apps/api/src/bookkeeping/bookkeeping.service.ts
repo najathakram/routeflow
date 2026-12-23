@@ -1552,9 +1552,12 @@ export class BookkeepingService implements OnModuleInit {
         // same money-received rule as monthlySales.totalReceipts
         money.total(settledDateFilter(receiptsPeriod)),
       ]);
-      // what is still owed on the invoices issued in this period: the same rows as the aging, issueDate >= the period start
+      // what is still owed on the invoices issued in this period: the same rows as the aging, from the
+      // period's start to the end of today, the window Sales uses (W-2737)
       const due = summarizeReceivables(
-        receivables.rows.filter((r) => r.kind === "OWED" && r.issueDate >= from),
+        receivables.rows.filter(
+          (r) => r.kind === "OWED" && r.issueDate >= from && r.issueDate <= todayEnd,
+        ),
       ).owed;
       return { sales: netSales.net, receipts, due };
     };
