@@ -4129,10 +4129,6 @@ describe("OrdersService", () => {
     });
 
     it("REG-MSCAN-M1-server: a reason-only UPDATE on a staff price persists the new text and leaves price and person untouched", async () => {
-      // F2 server half: overrideReason used to live inside the isManualOverride
-      // branch, so a reason-only edit (price unchanged, isManualOverride false)
-      // silently dropped the new reason. Mirrors the client-side fix in
-      // order-item-diff.ts (F3 mobile).
       prisma.order.findUnique.mockResolvedValue({
         ...draftOrder,
         lineItems: [{ ...draftOrder.lineItems[0], priceType: "MANUAL" }],
@@ -4159,17 +4155,7 @@ describe("OrdersService", () => {
     });
 
     it("REG-MSCAN-M1-server-noqty: a QTY-LESS reason-only UPDATE on a staff price persists the text and touches NOTHING else (N4)", async () => {
-      // F3 (independent review round 1, PR-2): the branch gate used to be
-      // `item.qty !== undefined || item.boxes != null || item.pieces != null` — a payload
-      // carrying ONLY overrideReason (mobile's "flag damaged, don't touch qty" edit) matched
-      // NONE of those and never reached the reason-write below at all, so
-      // prisma.orderItem.update was never even called. This is the exact payload shape the
-      // qty-inclusive REG-MSCAN-M1-server case above does not exercise.
-      //
-      // N4 (independent review round 2, PR-2): once reachable, this payload shape must take a
-      // fully separate, MINIMAL write — not fall through into the qty/box normalization logic
-      // and re-derive qty/unitPrice from the line's stored values. See the box-split case below
-      // for why "falls back to the stored value" is not actually safe.
+      // A payload carrying only overrideReason takes its own minimal write (F3 / N4).
       prisma.order.findUnique.mockResolvedValue({
         ...draftOrder,
         lineItems: [{ ...draftOrder.lineItems[0], priceType: "MANUAL" }],
@@ -4209,7 +4195,7 @@ describe("OrdersService", () => {
       await service.updateOrderItems(
         "ord-1",
         { items: [{ id: "li-1", action: "UPDATE", overrideReason: "damaged" }] },
-        operatorPayload,
+        operatorPayload as any,
       );
 
       for (const [arg] of prisma.orderItem.update.mock.calls) {
@@ -4219,13 +4205,7 @@ describe("OrdersService", () => {
     });
 
     it("N4 (independent review round 2, PR-2): a REASON-ONLY edit of a box-split line with NO unitsPerBox snapshot never re-derives qty/boxes/pieces from a live product lookup", async () => {
-      // The line's OWN unitsPerBox snapshot is missing — under the pre-N4 code this fell back to
-      // a LIVE product lookup + normalizeBoxesPieces re-derivation for EVERY edit reaching this
-      // branch, including a reason-only one. If the live product's box size has since changed
-      // (a real possibility — box size is a catalog setting, not sale-time-frozen), that
-      // re-derivation can silently produce different boxes/pieces/subtotal than what is stored.
-      // A reason-only edit must never reach that logic at all, so a live product handed back a
-      // DELIBERATELY different box size here would prove nothing changed if it fired.
+      // No unitsPerBox snapshot: a reason-only edit must never look the product up again.
       const boxSplitOrder = {
         ...draftOrder,
         lineItems: [
@@ -4923,10 +4903,6 @@ describe("OrdersService", () => {
     });
 
     it("(b466-2) W-2854: a substitute price off the SPECIAL tier price saves with no reason", async () => {
-      // Pre-fix, this branch had no tier awareness or reason gate at all — a
-      // bare 5 against list 10 silently stored priceType DISCOUNTED with no
-      // record anyone even tried to reprice a special line. Fails red pre-fix
-      // (the call resolves 200 instead of rejecting).
       prisma.order.findUnique.mockResolvedValue(orderWithItems);
       prisma.customer.findFirst.mockResolvedValue({ pricingTier: 3 });
       prisma.customerPrice.findMany.mockResolvedValue([]);
@@ -5086,11 +5062,6 @@ describe("OrdersService", () => {
     });
 
     it("(b466-5) a per-product CustomerPrice row on the SUBSTITUTE product wins over the customer's default tier", async () => {
-      // Pre-fix, operatorProductIds never collected substituteProductId at all
-      // (li-A's OWN pre-substitution product is "prod-A", not "prod-tob"), so
-      // operatorCpMap.get("prod-tob") was always undefined and this fell back
-      // to the customer's DEFAULT tier (1/STANDARD here) — no reason demanded,
-      // no throw. Fails red pre-fix (resolves 200 instead of rejecting).
       prisma.order.findUnique.mockResolvedValue(orderWithItems);
       prisma.customer.findFirst.mockResolvedValue({ pricingTier: 1 }); // customer DEFAULT is STANDARD
       prisma.customerPrice.findMany.mockResolvedValue([{ productId: "prod-tob", pricingTier: 3 }]);
@@ -5509,11 +5480,6 @@ describe("OrdersService", () => {
     });
 
     it("(e) W-2854: a bare price on a SPECIAL-tier ADD saves as typed, with no reason", async () => {
-      // Round-1 (bcdeedda) silently fell through to the tier price here —
-      // Opus BLOCK: that 200's caller has no idea their price change never
-      // took effect. Reverses the old WP1 "sell at list for one order"
-      // allowance for a SPECIAL-tier line (mobile hunt R2/R9, closed on the
-      // owner's ruling 2026-09-16) by refusing outright instead.
       prisma.order.findUnique.mockResolvedValue({
         ...MOCK_ORDER,
         status: "DRAFT" as const,
@@ -5608,12 +5574,6 @@ describe("OrdersService", () => {
     });
 
     it("(g) W-2854: a new price on an existing SPECIAL line saves with no reason", async () => {
-      // The UPDATE-path twin of (e) — R9's "edit path" finding. A line already
-      // priced at this tier-3 customer's SPECIAL rate ($8, catalog $10) gets a
-      // plain qty/price touch that happens to type the catalog price back in,
-      // with no reason anywhere (payload or stored). Round-1 (bcdeedda) left
-      // the line's price untouched and returned 200 — Opus BLOCK: refuse
-      // instead so the caller learns their price change never took effect.
       prisma.order.findUnique.mockResolvedValue({
         ...MOCK_ORDER,
         status: "DRAFT" as const,
@@ -5635,8 +5595,6 @@ describe("OrdersService", () => {
       });
       prisma.customer.findFirst.mockResolvedValue({ pricingTier: 3 });
       prisma.customerPrice.findMany.mockResolvedValue([]);
-      // Item 4 (LOW): the 400 names the product — fetched fresh in the throw
-      // path since this branch has no product row in scope otherwise.
       prisma.product.findFirst.mockResolvedValue({ name: "Tiered Widget" });
 
       await service.updateOrderItems(
@@ -5946,13 +5904,7 @@ describe("OrdersService", () => {
     });
 
     it("(r4-1) #2696(c) SA-558d (i): the staff create-merge treats a NEW line exactly as separate create: rule A, no reason needed, a sent one stored", async () => {
-      // B465 round 4 let this line through with no reason because separate create
-      // (POST /orders with no existing PENDING order to merge into) had no reason
-      // requirement then. #2696(c) gives create rule A (decideStaffOverride), and this
-      // arm follows it: a fresh order and a folded one price the same payload the same.
-      // orders.controller.ts's create-merge call site is the ONLY caller that ever sets
-      // opts.isCreateMerge; a plain replaceAll:true from the edit screen never does, per
-      // test (item3)/(item3b) above.
+      // orders.controller.ts's create-merge call site is the only caller that sets isCreateMerge.
       prisma.order.findUnique.mockResolvedValue({
         ...MOCK_ORDER,
         status: "DRAFT" as const,
@@ -5990,9 +5942,6 @@ describe("OrdersService", () => {
     });
 
     it("(r4-2) W-2854: a create-merge reprice of an EXISTING SPECIAL line saves with no reason", async () => {
-      // The flag must be scoped to replaceAllExisting == null, never a
-      // blanket bypass for the whole create-merge call — an existing SPECIAL
-      // line being folded back in at a DIFFERENT price still needs a reason.
       prisma.order.findUnique.mockResolvedValue({
         ...MOCK_ORDER,
         status: "DRAFT" as const,

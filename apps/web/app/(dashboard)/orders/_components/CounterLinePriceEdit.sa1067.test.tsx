@@ -53,6 +53,7 @@ describe("SA-1067 M2a: the price dialog's Enter arms, a second Enter applies", (
     const { onApply } = mount();
     const price = await openDialog(user);
     await user.type(price, "4011{Enter}");
+    await user.click(screen.getByRole("button", { name: /^Add a reason/ }));
     await user.type(screen.getByRole("textbox", { name: /Reason/ }), "ab{Enter}");
     expect(onApply).not.toHaveBeenCalled();
     expect(screen.getByText(new RegExp(HINT))).toBeInTheDocument();
@@ -63,24 +64,25 @@ describe("SA-1067 M2a: the price dialog's Enter arms, a second Enter applies", (
     const { onApply } = mount();
     const price = await openDialog(user);
     await user.type(price, "9");
+    await user.click(screen.getByRole("button", { name: /^Add a reason/ }));
     await user.type(screen.getByRole("textbox", { name: /Reason/ }), "ABC123{Enter}");
     expect(onApply).not.toHaveBeenCalled();
   });
 
-  it("D6: an `openWith` prefill that opens the dialog (SA-1071: a pick the rule refuses, or a mounted prefill) needs two Enters", async () => {
+  it("D6: an `openWith` prefill that opens the dialog (a pick the dialog cannot apply) needs two Enters", async () => {
     const onApply = jest.fn();
     const props = { canEditPrices: true, name: "Cola", line: special, onApply } as const;
     const { rerender } = render(<CounterLinePriceEdit {...props} openWith={null} />);
-    rerender(<CounterLinePriceEdit {...props} openWith={{ value: 9 }} />);
+    rerender(<CounterLinePriceEdit {...props} openWith={{ value: -1 }} />);
     const price = await screen.findByRole("textbox", { name: "Price per item" });
-    expect(price).toHaveValue("9.00");
+    expect(price).toHaveValue("-1.00");
     const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: /^Add a reason/ }));
-    await user.type(screen.getByRole("textbox", { name: /^Reason, optional/ }), "Matched{Enter}");
+    await user.clear(price);
+    await user.type(price, "9{Enter}");
     expect(onApply).not.toHaveBeenCalled();
     await user.keyboard("{Enter}");
     expect(onApply).toHaveBeenCalledTimes(1);
-    expect(onApply.mock.calls[0][0]).toMatchObject({ unitPrice: 9, reason: "Matched" });
+    expect(onApply.mock.calls[0][0]).toMatchObject({ unitPrice: 9 });
   });
 
   it("D7: `4011` then a click on Apply applies at once", async () => {
