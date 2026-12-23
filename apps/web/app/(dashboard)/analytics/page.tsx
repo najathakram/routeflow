@@ -518,7 +518,7 @@ function RevenueTab({ from, to }: { from: string; to: string }) {
                 ) : null}
                 {grossMargin.returnedCost ? (
                   <div className="flex items-center justify-between px-4 text-xs text-navy/60">
-                    <dt>Goods back on the shelf, from credit memos</dt>
+                    <dt>Goods back on the shelf, from returns</dt>
                     <dd>of which {usd(-grossMargin.returnedCost)}</dd>
                   </div>
                 ) : null}
