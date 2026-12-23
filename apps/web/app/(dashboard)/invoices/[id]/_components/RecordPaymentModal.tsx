@@ -45,6 +45,8 @@ export function RecordPaymentModal({
       ),
     { focusFirst: true },
   );
+  // W-2858: handing over to the customer form, which takes the focus and returns it itself
+  const handedOver = React.useRef(false);
   const [form, setForm] = React.useState<PaymentFormState>({
     method: "ACH",
     amount: "",
@@ -97,7 +99,11 @@ export function RecordPaymentModal({
       onClose={onClose}
       title="Record payment"
       onOpenAutoFocus={focusReturn.onOpenAutoFocus}
-      onCloseAutoFocus={focusReturn.onCloseAutoFocus}
+      onCloseAutoFocus={(e) => {
+        if (!handedOver.current) return focusReturn.onCloseAutoFocus(e);
+        handedOver.current = false;
+        e.preventDefault();
+      }}
       description="Log a payment received for this invoice."
       footer={
         <>
@@ -152,6 +158,7 @@ export function RecordPaymentModal({
                   variant="secondary"
                   disabled={isPending}
                   onClick={() => {
+                    handedOver.current = true;
                     onClose();
                     onKeepAsCredit(form, file);
                   }}

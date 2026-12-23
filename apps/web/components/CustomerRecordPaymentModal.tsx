@@ -7,7 +7,9 @@ import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
 import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
 import { Paperclip, Wallet } from "lucide-react";
-import { Button, useToast } from "@routeflow/ui/web";
+import { Button, Modal, useToast } from "@routeflow/ui/web";
+import { fmt } from "@/lib/formatting";
+import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
 import {
   useRecordPaymentStandalone,
   useUploadPaymentImage,
@@ -49,7 +51,10 @@ export interface CustomerRecordPaymentModalProps {
   customerId: string;
   customerName?: string;
   onClose: () => void;
-  onSuccess?: () => void;
+  /** `paid`: what a PAID save recorded (0 for a draft). */
+  onSuccess?: (paid: number) => void;
+  /** Where focus goes on close when the control that opened the form is gone. */
+  returnFocus?: () => HTMLElement | null;
   /**
    * Row 661: "Mark paid" from the New order Account strip. The amount starts at that invoice's balance and the invoice
    * is pinned there (W-1503: a focus is a pin, not a sort key); without SPLIT_PAYMENT_BY_HAND the form pays that one
@@ -84,12 +89,14 @@ export function CustomerRecordPaymentModal({
   customerName,
   onClose,
   onSuccess,
+  returnFocus,
   focusInvoiceId,
   invoiceIds,
   start,
 }: CustomerRecordPaymentModalProps) {
   const { toast } = useToast();
   const router = useRouter();
+  const focusReturn = useFocusReturn(returnFocus, { focusFirst: true });
   const { user } = useAuth();
   const record = useRecordPaymentStandalone();
   const keyScope = paymentKeyScope.standalone(customerId);
@@ -114,13 +121,13 @@ export function CustomerRecordPaymentModal({
         variant: "error",
       });
     }
-    onSuccess?.();
+    onSuccess?.(Number(totalAmount) || 0);
     onClose();
   });
   const [totalAmount, setTotalAmount] = React.useState(start?.amount ?? "");
   const [bankCharges, setBankCharges] = React.useState("");
   const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
-  const [paidAt, setPaidAt] = React.useState(() => start?.paidAt ?? tenantTodayIso(zone));
+  const [paidAt, setPaidAt] = React.useState(() => start?.paidAt || tenantTodayIso(zone));
   useResyncOnZone(zone, tenantTodayIso, paidAt, setPaidAt);
   const [settledAt, setSettledAt] = React.useState(start?.settledAt ?? "");
   const [method, setMethod] = React.useState<SelectablePaymentMethod>(start?.method ?? "CASH");
@@ -154,8 +161,14 @@ export function CustomerRecordPaymentModal({
     if (!focus) return;
     if (!start?.amount) setTotalAmount(String(focus.balanceBefore));
     if (mayHand) {
-      focusPin.current = { id: focus.invoiceId, value: String(focus.balanceBefore) };
-      setPins({ [focus.invoiceId]: String(focus.balanceBefore) });
+      // W-2858: a balance raised meanwhile never takes more than was received
+      const value = String(
+        start?.amount
+          ? Math.min(focus.balanceBefore, roundMoney(Number(start.amount)))
+          : focus.balanceBefore,
+      );
+      focusPin.current = { id: focus.invoiceId, value };
+      setPins({ [focus.invoiceId]: value });
     }
   }, [plan, focusInvoiceId, mayHand, setPins, start]);
 
@@ -232,7 +245,7 @@ export function CustomerRecordPaymentModal({
           });
         }
       }
-      onSuccess?.();
+      onSuccess?.(status === "PAID" ? total : 0);
       onClose();
     } catch (err: unknown) {
       // M1-09: balances or open invoices moved since the preview; a hand split refused (W-1503 A3).
@@ -249,180 +262,176 @@ export function CustomerRecordPaymentModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[200] flex items-center justify-center bg-black/40 p-4">
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl bg-white shadow-modal">
-        <div className="flex items-center justify-between border-b border-surface-border px-6 py-4">
-          <div className="flex items-center gap-2">
-            <Wallet className="h-5 w-5 text-brand-500" />
-            <div>
-              <h2 className="text-base font-semibold text-navy">
-                Record payment{customerName ? ` — ${customerName}` : ""}
-              </h2>
-              <p className="text-xs text-navy/70">
-                Money already received. This does not charge a card.
-              </p>
-            </div>
+    <Modal
+      open
+      onClose={onClose}
+      title={`Record payment${customerName ? ` — ${customerName}` : ""}`}
+      titleIcon={<Wallet className="h-5 w-5 text-brand-500" />}
+      description="Money already received. This does not charge a card."
+      className="max-h-[90vh] w-[calc(100%-2rem)] max-w-2xl rounded-2xl [&>div:first-child]:border-b [&>div:first-child]:border-surface-border [&>div:first-child]:pb-4 [&>div:last-child]:mt-2 [&_h2+p]:mt-0 [&_h2+p]:text-xs [&_h2]:text-base"
+      {...focusReturn}
+      onInteractOutside={(e) => e.preventDefault()} // a stray press never drops what was typed
+      onEscapeKeyDown={(e) => {
+        if (record.isPending) e.preventDefault(); // as Cancel: off while the save is pending
+      }}
+      footer={
+        <div className="flex w-full flex-col gap-2">
+          <PaymentStatusCheck status={statusCheck} />
+          <div className="flex items-center justify-end gap-3">
+            <Button variant="secondary" onClick={onClose} disabled={record.isPending}>
+              Cancel
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => void handleSave("DRAFT")}
+              loading={record.isPending}
+              // B1385: a draft cannot carry a leftover (it would become spendable credit)
+              disabled={blocked || excess > 0.001}
+              title={excess > 0.001 ? "Allocate the full amount to save as a draft" : undefined}
+            >
+              Save as draft
+            </Button>
+            <Button
+              onClick={() => void handleSave("PAID")}
+              loading={record.isPending}
+              disabled={blocked}
+            >
+              Save as paid
+            </Button>
           </div>
-          <button onClick={onClose} className="text-navy/70 hover:text-navy text-xl">
-            ×
-          </button>
         </div>
-        <div className="overflow-y-auto px-6 py-4 space-y-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-navy">
-                Amount Received *
-              </label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={totalAmount}
-                onChange={(e) => {
-                  setTotalAmount(e.target.value);
-                  // W-2134: the focus invoice only suggested the first amount; a new amount spreads oldest first again.
-                  const seeded = focusPin.current;
-                  focusPin.current = null;
-                  if (seeded)
-                    setPins((prev) => {
-                      const { [seeded.id]: kept, ...rest } = prev;
-                      return kept === seeded.value ? rest : prev;
-                    });
-                }}
-                placeholder="0.00"
-                className={fieldCls}
-              />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-navy">Bank Charges</label>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={bankCharges}
-                onChange={(e) => setBankCharges(e.target.value)}
-                placeholder="0.00"
-                className={fieldCls}
-              />
-            </div>
-            <div>
-              <label className="mb-1.5 block text-sm font-medium text-navy">Payment Date *</label>
-              <input
-                type="date"
-                value={paidAt}
-                onChange={(e) => setPaidAt(e.target.value)}
-                className={fieldCls}
-              />
-              <label className="mb-1.5 mt-3 block text-sm font-medium text-navy/60">
-                {BANK_DATE_LABEL}
-              </label>
-              <input
-                type="date"
-                value={settledAt}
-                onChange={(e) => setSettledAt(e.target.value)}
-                className={fieldCls}
-              />
-              <p className="mt-1 text-xs text-navy/50">{BANK_DATE_HELP}</p>
-            </div>
-            <PaymentMethodPicker
-              method={method}
-              onMethodChange={setMethod}
-              check={check}
-              onCheckChange={setCheck}
-              storedMethod={start?.method}
-              applyDefault={!start} // a carried method was already chosen
+      }
+    >
+      <div className="space-y-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-navy">Amount Received *</label>
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              value={totalAmount}
+              onChange={(e) => {
+                setTotalAmount(e.target.value);
+                // W-2134: the focus invoice only suggested the first amount; a new amount spreads oldest first again.
+                const seeded = focusPin.current;
+                focusPin.current = null;
+                if (seeded)
+                  setPins((prev) => {
+                    const { [seeded.id]: kept, ...rest } = prev;
+                    return kept === seeded.value ? rest : prev;
+                  });
+              }}
+              placeholder="0.00"
+              className={fieldCls}
             />
-            {method !== "CHECK" && (
-              <div>
-                <label className="mb-1.5 block text-sm font-medium text-navy">Reference #</label>
-                <input
-                  type="text"
-                  value={reference}
-                  onChange={(e) => setReference(e.target.value)}
-                  placeholder="Transaction ID…"
-                  className={fieldCls}
-                />
-              </div>
+            {start && form.ready && !form.refusal && excess > 0.001 && (
+              <p className="mt-1 text-xs text-navy/70">{fmt(excess)} will be kept as credit.</p>
             )}
-            <div className="sm:col-span-2">
-              <label className="mb-1.5 block text-sm font-medium text-navy">Notes (internal)</label>
-              <textarea
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                rows={2}
-                className={`${fieldCls} resize-none`}
-                placeholder="Internal notes…"
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-navy">Bank Charges</label>
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              value={bankCharges}
+              onChange={(e) => setBankCharges(e.target.value)}
+              placeholder="0.00"
+              className={fieldCls}
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-sm font-medium text-navy">Payment Date *</label>
+            <input
+              type="date"
+              value={paidAt}
+              onChange={(e) => setPaidAt(e.target.value)}
+              className={fieldCls}
+            />
+            <label className="mb-1.5 mt-3 block text-sm font-medium text-navy/60">
+              {BANK_DATE_LABEL}
+            </label>
+            <input
+              type="date"
+              value={settledAt}
+              onChange={(e) => setSettledAt(e.target.value)}
+              className={fieldCls}
+            />
+            <p className="mt-1 text-xs text-navy/50">{BANK_DATE_HELP}</p>
+          </div>
+          <PaymentMethodPicker
+            method={method}
+            onMethodChange={setMethod}
+            check={check}
+            onCheckChange={setCheck}
+            storedMethod={start?.method}
+            applyDefault={!start} // a carried method was already chosen
+          />
+          {method !== "CHECK" && (
+            <div>
+              <label className="mb-1.5 block text-sm font-medium text-navy">Reference #</label>
+              <input
+                type="text"
+                value={reference}
+                onChange={(e) => setReference(e.target.value)}
+                placeholder="Transaction ID…"
+                className={fieldCls}
               />
             </div>
-            <div className="sm:col-span-2">
-              <label className="mb-1.5 block text-sm font-medium text-navy">
-                Attach image (optional)
-              </label>
-              <input
-                ref={fileInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              />
-              {file ? (
-                <div className="flex items-center justify-between gap-2 rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-navy">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <Paperclip className="h-3.5 w-3.5 shrink-0 text-navy/70" />
-                    <span className="truncate">{file.name}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setFile(null)}
-                    className="shrink-0 text-navy/50 transition-colors hover:text-danger"
-                    title="Remove attachment"
-                  >
-                    ×
-                  </button>
-                </div>
-              ) : (
+          )}
+          <div className="sm:col-span-2">
+            <label className="mb-1.5 block text-sm font-medium text-navy">Notes (internal)</label>
+            <textarea
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={2}
+              className={`${fieldCls} resize-none`}
+              placeholder="Internal notes…"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1.5 block text-sm font-medium text-navy">
+              Attach image (optional)
+            </label>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+            />
+            {file ? (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-navy">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Paperclip className="h-3.5 w-3.5 shrink-0 text-navy/70" />
+                  <span className="truncate">{file.name}</span>
+                </span>
                 <button
                   type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-surface-border bg-white px-3 py-2 text-sm text-navy/70 transition-colors hover:bg-surface-raised"
+                  onClick={() => setFile(null)}
+                  className="shrink-0 text-navy/50 transition-colors hover:text-danger"
+                  title="Remove attachment"
                 >
-                  <Paperclip className="h-3.5 w-3.5" />
-                  Attach receipt / check photo
+                  ×
                 </button>
-              )}
-            </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-surface-border bg-white px-3 py-2 text-sm text-navy/70 transition-colors hover:bg-surface-raised"
+              >
+                <Paperclip className="h-3.5 w-3.5" />
+                Attach receipt / check photo
+              </button>
+            )}
           </div>
-
-          {/* Invoice allocation: the server's plan (W-1503 A5) */}
-          <PaymentPlanSection form={form} />
         </div>
 
-        <div className="px-6 pb-2">
-          <PaymentStatusCheck status={statusCheck} />
-        </div>
-        <div className="flex items-center justify-end gap-3 border-t border-surface-border px-6 py-4">
-          <Button variant="secondary" onClick={onClose} disabled={record.isPending}>
-            Cancel
-          </Button>
-          <Button
-            variant="secondary"
-            onClick={() => void handleSave("DRAFT")}
-            loading={record.isPending}
-            // B1385: a draft cannot carry a leftover (it would become spendable credit)
-            disabled={blocked || excess > 0.001}
-            title={excess > 0.001 ? "Allocate the full amount to save as a draft" : undefined}
-          >
-            Save as draft
-          </Button>
-          <Button
-            onClick={() => void handleSave("PAID")}
-            loading={record.isPending}
-            disabled={blocked}
-          >
-            Save as paid
-          </Button>
-        </div>
+        {/* Invoice allocation: the server's plan (W-1503 A5) */}
+        <PaymentPlanSection form={form} />
       </div>
-    </div>
+    </Modal>
   );
 }

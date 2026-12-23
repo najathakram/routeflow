@@ -114,10 +114,8 @@ import { UnvoidConfirmModal, VoidConfirmModal, voidedToast } from "./_components
 import { PaymentRowActions, isPaymentEditable } from "./_components/PaymentRowActions";
 import { type PaymentFormState } from "./_components/payment-form";
 import { RecordPaymentModal } from "./_components/RecordPaymentModal";
-import {
-  CustomerRecordPaymentModal,
-  type PaymentStart,
-} from "@/components/CustomerRecordPaymentModal";
+import { KeepAsCreditPayment } from "./_components/KeepAsCreditPayment";
+import { type PaymentStart } from "@/components/CustomerRecordPaymentModal";
 import { RestrictionOverrideNote } from "@/components/RestrictionOverrideNote";
 import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
 import { CategorySummary, UngroupedInvoiceNote } from "./CategorySummary";
@@ -628,8 +626,8 @@ export default function InvoiceDetailPage() {
         : isStoreOnly(fulfilmentCapability);
 
   const [isPaymentOpen, setIsPaymentOpen] = React.useState(false);
-  // W-1503 H-3w: "Record again" fills the form from a voided row; cleared whenever the form closes.
   const [creditStart, setCreditStart] = React.useState<PaymentStart | null>(null);
+  // W-1503 H-3w: "Record again" fills the form from a voided row; cleared whenever the form closes.
   const [paymentPrefill, setPaymentPrefill] = React.useState<Partial<PaymentFormState> | null>(
     null,
   );
@@ -2390,11 +2388,9 @@ export default function InvoiceDetailPage() {
         }
       />
       {creditStart && (
-        <CustomerRecordPaymentModal
-          customerId={invoice.customerId}
-          customerName={invoice.customer?.businessName}
-          focusInvoiceId={invoice.id}
-          invoiceIds={[invoice.id]} // this invoice only, so the rest is credit
+        <KeepAsCreditPayment
+          invoice={invoice}
+          balanceDue={balanceDue}
           start={creditStart}
           onClose={() => setCreditStart(null)}
         />
