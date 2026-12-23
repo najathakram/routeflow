@@ -364,12 +364,12 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
       ),
     );
   /** The driver app's return of a stop's leftovers (POST /returns, a STANDARD return). */
-  const driverReturn = (w: World, qty: number, role = "DRIVER") =>
+  const driverReturn = (w: World, qty: number, role = "DRIVER", reason = "CUSTOMER_REFUSED") =>
     w.as(() =>
       returns.create(
         {
           orderId: w.orderId,
-          reason: "CUSTOMER_REFUSED",
+          reason,
           items: [{ productId: w.productIds[0], qty }],
         } as never,
         w.driverUserId,
@@ -651,6 +651,94 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     const ret: any = await staffReturn(w, 10);
     expect(ret.items.map((i: any) => Number(i.qty))).toEqual([6]);
     expect(ret.alreadyBackInStock).toEqual([{ productId: w.productIds[0], qty: 4 }]);
+  });
+
+  const DAMAGED_MESSAGE = "Marked as damaged and taken out of stock.";
+  const writeOffs = (w: World) =>
+    prisma.stockMovement.findMany({
+      where: { tenantId: w.tenantId, type: "ADJUSTMENT" },
+      select: { quantity: true, reason: true, reference: true },
+    });
+
+  it("16: the driver returns the 4 as Damaged: 190, one DAMAGED row on the order, no credit", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    expect((await read(w)).stock).toBe(194);
+    const ret: any = await driverReturn(w, 4, "DRIVER", "DAMAGED");
+    expect((await read(w)).stock).toBe(190);
+    expect(ret).toMatchObject({ id: null, message: DAMAGED_MESSAGE });
+    expect((await writeOffs(w)).map((m) => ({ ...m, quantity: Number(m.quantity) }))).toEqual([
+      { quantity: -4, reason: "DAMAGED", reference: `ORDER:${w.orderId}` },
+    ]);
+    expect(await credits(w)).toBe(0);
+  });
+
+  it("17: the same damaged return again, from the driver and from the office's Record return: still 190", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    await driverReturn(w, 4, "DRIVER", "DAMAGED");
+    await driverReturn(w, 4, "DRIVER", "QUALITY_ISSUE");
+    expect((await read(w)).stock).toBe(190);
+    await issue(w);
+    await recordReturn(w, 10, w.staff, { reason: "DAMAGED" });
+    expect((await read(w)).stock).toBe(190);
+    expect(await writeOffs(w)).toHaveLength(1);
+  });
+
+  it("18: damaged, then Undo, then all 10 delivered: 186 (4 broken, 10 delivered)", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    await driverReturn(w, 4, "DRIVER", "DAMAGED");
+    await undo(w);
+    expect((await read(w)).stock).toBe(186);
+    await close(w, [10]);
+    expect(await read(w)).toMatchObject({ stock: 186, billed: 100, lines: ["10/10/-"] });
+  });
+
+  it("19: the office records all 10 as Damaged: 190 and 60.00", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    await issue(w);
+    const got: any = await recordReturn(w, 10, w.staff, { reason: "DAMAGED" });
+    expect((await read(w)).stock).toBe(190);
+    expect(await credits(w)).toBe(60);
+    expect(got.message).toBe(DAMAGED_MESSAGE);
+  });
+
+  it("20: the office's own form, 10 as Damaged: 6 real on the request, 4 taken out (190); a boxed line in pieces", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    const ret: any = await driverReturn(w, 10, "OPERATOR", "DAMAGED");
+    expect(ret.items.map((i: any) => Number(i.qty))).toEqual([6]);
+    expect(ret.message).toBe(DAMAGED_MESSAGE);
+    expect((await read(w)).stock).toBe(190);
+
+    const bare = await world([{ qty: 3, pack: 12, bare: true }]);
+    await close(bare, [2]);
+    expect((await read(bare)).stock).toBe(176);
+    await driverReturn(bare, 1, "DRIVER", "DAMAGED");
+    expect((await read(bare)).stock).toBe(164);
+  });
+
+  it("21: a buyer's own damaged claim takes nothing out of stock (194)", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    const { userId } = await prisma.customer.findUniqueOrThrow({ where: { id: w.customerId } });
+    const buyer = userId ?? w.driverUserId;
+    if (!userId)
+      await prisma.customer.update({ where: { id: w.customerId }, data: { userId: buyer } });
+    await w.as(() =>
+      returns.create(
+        {
+          orderId: w.orderId,
+          reason: "DAMAGED",
+          items: [{ productId: w.productIds[0], qty: 10 }],
+        } as never,
+        buyer,
+        "CUSTOMER",
+      ),
+    );
+    expect((await read(w)).stock).toBe(194);
   });
 
   it("9: the customer hands back 2 of the 6: 196 and 20.00, and never more than the 6", async () => {
