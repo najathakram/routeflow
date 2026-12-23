@@ -987,7 +987,7 @@ describeDb("SA-690 — trial add-ons are adopted at checkout completion (real Po
         const told = await notices(r);
         expect(told).toHaveLength(1);
         expect((told[0].meta as any).message).toBe(
-          `Duplicate checkout for ${r.tenantSlug} — first invoice in_qa on sub_qa was charged; refund it in Stripe.`,
+          `Checkout for ${r.tenantSlug} — first invoice in_qa on sub_qa. Activated by hand after this pay page was opened. The card subscription is cancelled. Refund the card payment, unless it is the payment you recorded.`,
         );
         expect((await r.rows()).map((x) => [x.stripeItemId, Number(x.priceSnapshot)])).toEqual(
           manualRows,

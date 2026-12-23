@@ -218,6 +218,10 @@ describeDb(
       prisma.auditLog.count({
         where: { entityType: STRIPE_CHECKOUT_ENTITY, entityId: sessionId, action },
       });
+    const notices = async (b: { id: string }, action: string) =>
+      (await prisma.auditLog.findMany({ where: { tenantId: b.id, action } })).map((r) =>
+        JSON.stringify(r.meta),
+      );
     /** What the monthly count gained: one `subscription.resumed` row of $249 for the crossing. */
     const crossings = async (b: { id: string }) =>
       (
@@ -407,6 +411,14 @@ describeDb(
       expect(await marks(s.id, STRIPE_CHECKOUT_DUPLICATE_ACTION)).toBe(1);
       expect(await marks(s.id)).toBe(0);
       expect((await subOf(b)).stripeSubId).toBeNull();
+      expect(w.subs.get(s.subscription).status).toBe("canceled");
+      const told = await notices(b, AdminAuditAction.STRIPE_DUPLICATE_CHECKOUT);
+      expect(told).toHaveLength(1);
+      expect(told[0]).toContain(
+        "Activated by hand after this pay page was opened. The card subscription is cancelled. " +
+          "Refund the card payment, unless it is the payment you recorded.",
+      );
+      expect(told[0]).toContain(s.subscription);
     });
 
     it("job: an unpaid bank debit links without activating, then applies once it is paid", async () => {
@@ -691,7 +703,35 @@ describeDb(
         await appliedOnce(b, s);
       });
 
-      it("another subscription took its place in between: this payment activates nothing", async () => {
+      it.each(["trial_expired", "subscription_cancelled"])(
+        "paid while read-only (%s), then staff extend the trial: activated, and no notice",
+        async (readOnlyReason) => {
+          const w = world();
+          const b = await w.business(
+            "extended",
+            { status: TenantStatus.READ_ONLY, readOnlyReason },
+            { planKey: "STARTER", basePriceSnapshot: 99 },
+          );
+          const s = w.paid(b);
+          w.subs.get(s.subscription).items.data[0].price.unit_amount = 9900;
+          w.activation().mockRejectedValueOnce(brokenOff);
+          await w.job();
+          await prisma.tenant.update({
+            where: { id: b.id },
+            data: { status: TenantStatus.TRIAL, readOnlyReason: null },
+          });
+
+          await w.job();
+          await w.job();
+          expect(await statusOf(b)).toBe(TenantStatus.ACTIVE);
+          expect(await crossings(b)).toEqual([99]);
+          expect(await monthly(b)).toBe(99);
+          expect(await marks(s.id, STRIPE_CHECKOUT_FINISHED_ACTION)).toBe(1);
+          expect(await notices(b, AdminAuditAction.PAID_WHILE_ADMIN_LOCKED)).toEqual([]);
+        },
+      );
+
+      it("another subscription took its place in between: activates nothing, and staff are told once", async () => {
         const w = world();
         const b = await w.business("replaced");
         const s = w.paid(b);
@@ -705,6 +745,10 @@ describeDb(
         await w.job();
         expect(await statusOf(b)).toBe(TenantStatus.TRIAL);
         expect(await crossings(b)).toEqual([]);
+        await w.job();
+        const told = await notices(b, AdminAuditAction.PAID_WHILE_ADMIN_LOCKED);
+        expect(told).toHaveLength(1);
+        expect(told[0]).toContain(s.subscription);
       });
 
       it("a marker from before this release is left alone, and its return is done", async () => {

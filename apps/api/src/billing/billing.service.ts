@@ -1570,16 +1570,22 @@ export class BillingService {
 
   /**
    * W-2917: a session applied by a run that broke off before the activation. Same step, same guard, and only from the
-   * state it was paid in (or that trial run out): a business cancelled or locked since stays so, and staff are told.
+   * state it was paid in, a trial (never a lock: staff may have extended it) or that trial run out: a business cancelled
+   * or locked since stays so, and staff are told; so too when another subscription is stored by now.
    */
   private async activateUnfinished(tenantId: string, session: any, subscriptionId: string) {
     const from = session.id ? await this.unfinishedFrom(tenantId, session.id) : null;
     if (!from) return;
     const sub = await this.prisma.tenantSubscription.findUnique({ where: { tenantId } });
-    if (sub?.stripeSubId !== subscriptionId) return;
+    if (sub?.stripeSubId !== subscriptionId)
+      return this.alertCheckoutPaidOnLockedTenant(tenantId, session, subscriptionId, true);
     await this.noticeNonProductionCheckout(tenantId, session, subscriptionId, undefined);
     const lapsed = { status: "READ_ONLY" as const, readOnlyReason: "trial_expired" };
-    const paidIn = { deletedAt: null, OR: from.status === "TRIAL" ? [from, lapsed] : [from] };
+    const trial = { status: "TRIAL" as const };
+    const paidIn = {
+      deletedAt: null,
+      OR: [from, trial, ...(from.status === "TRIAL" ? [lapsed] : [])],
+    };
     await this.activatePaid(tenantId, session, subscriptionId, sub, paidIn);
   }
 
@@ -2121,9 +2127,11 @@ export class BillingService {
         : typeof invoice?.total === "number"
           ? invoice.total
           : null;
-    const message = charged
-      ? `Duplicate checkout for ${label} — first invoice ${invoiceId ?? "(none)"} on ${subId} was charged; refund it in Stripe.`
-      : `Duplicate checkout for ${label} — first invoice ${invoiceId ?? "(none)"} on ${subId} was not paid and is voided; nothing to refund.`;
+    const message = !charged
+      ? `Duplicate checkout for ${label} — first invoice ${invoiceId ?? "(none)"} on ${subId} was not paid and is voided; nothing to refund.`
+      : verdict.reason === "stale_checkout_manual"
+        ? `Checkout for ${label} — first invoice ${invoiceId ?? "(none)"} on ${subId}. Activated by hand after this pay page was opened. The card subscription is cancelled. Refund the card payment, unless it is the payment you recorded.`
+        : `Duplicate checkout for ${label} — first invoice ${invoiceId ?? "(none)"} on ${subId} was charged; refund it in Stripe.`;
     this.logger.error(
       `checkout.session.completed ${session.id ?? "?"} is a DUPLICATE for tenant ${tenantId} (${verdict.reason}; ` +
         `stored subscription ${verdict.storedSubId ?? "(none)"}): cancelling ${subId}, no automatic refund — ${message}`,
