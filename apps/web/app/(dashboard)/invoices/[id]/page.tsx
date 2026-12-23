@@ -1956,7 +1956,7 @@ export default function InvoiceDetailPage() {
       {/* What's Next guidance banner */}
       {isStaff ? (
         <div data-testid="whats-next-banner" data-state={facts.state.toLowerCase()}>
-          <WhatsNextBanner {...facts} issue={saleUi.issuable} />
+          <WhatsNextBanner {...facts} balanceDue={balanceDue} issue={saleUi.issuable} />
         </div>
       ) : user?.role === "CUSTOMER" && customerDueLine ? (
         <p className="text-sm text-muted-foreground" data-testid="customer-due-line">
