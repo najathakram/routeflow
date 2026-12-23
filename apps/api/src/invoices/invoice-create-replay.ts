@@ -74,6 +74,7 @@ export function invoiceCreateReplay(
     if (hit.fingerprint !== fingerprint) {
       throw new ConflictException({
         code: API_ERROR_CODES.INVOICE_CREATE_KEY_CONFLICT,
+        savedInvoiceId: hit.invoiceId, // never `invoiceId`: the clients read that as "this request was saved"
         message: "That Idempotency-Key was already used for a different invoice.",
       });
     }

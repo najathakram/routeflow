@@ -100,7 +100,7 @@ it("W-2762: the key comes from the holder it is given, and a success renews the 
   expect(submitKey.renew.mock.calls).toEqual([["held-1"]]);
 });
 
-it("W-2762: the app-wide toast is silent for no answer and a 5xx only", async () => {
+it("W-2762: the app-wide toast is silent for no answer, a 5xx and an already saved invoice only", async () => {
   const client = createTestQueryClient();
   const { result } = renderHook(() => useCreateInvoice(), {
     wrapper: ({ children }) => (
@@ -114,9 +114,9 @@ it("W-2762: the app-wide toast is silent for no answer and a 5xx only", async ()
   };
   const quiet = meta?.localErrorToast;
   expect(quiet).toEqual(expect.any(Function));
-  expect([new Error("Network Error"), status(500), status(400)].map((e) => quiet!(e))).toEqual([
-    true,
-    true,
-    false,
-  ]);
+  const reused = {
+    response: { status: 409, data: { code: API_ERROR_CODES.INVOICE_CREATE_KEY_CONFLICT } },
+  };
+  const errors = [new Error("Network Error"), status(500), reused, status(400), status(409)];
+  expect(errors.map((e) => quiet!(e))).toEqual([true, true, true, false, false]);
 });

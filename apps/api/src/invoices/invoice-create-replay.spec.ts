@@ -145,7 +145,7 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
   });
 
   it("2. the same key with a different body is a 409 INVOICE_CREATE_KEY_CONFLICT; nothing new is written", async () => {
-    await service.create(body(10), undefined, keyed("k-2"));
+    const first: any = await service.create(body(10), undefined, keyed("k-2"));
     const err = await service.create(body(12), undefined, keyed("k-2")).then(
       (inv: any) => inv,
       (e) => e,
@@ -153,6 +153,7 @@ describe("IF-1a: POST /invoices replays on its Idempotency-Key", () => {
     expect(err).toBeInstanceOf(ConflictException);
     expect((err as ConflictException).getResponse()).toMatchObject({
       code: "INVOICE_CREATE_KEY_CONFLICT",
+      savedInvoiceId: first.id, // W-2762: the page links to it
     });
     expect(prisma.invoice.create).toHaveBeenCalledTimes(1);
     expect(numbering.reserveNext).toHaveBeenCalledTimes(1);

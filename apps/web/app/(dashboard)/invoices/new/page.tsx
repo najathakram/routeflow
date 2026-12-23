@@ -53,11 +53,7 @@ import { reasonRequiredMessage } from "@/lib/staff-price-override";
 import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
 import { apiClient } from "@/lib/api-client";
 import { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
-import {
-  invoiceCreateKeyCopy,
-  isInvoiceCreateKeyReused,
-  type UnknownSale,
-} from "@routeflow/types/sale-attempt";
+import { invoiceCreateKeyCopy, type UnknownSale } from "@routeflow/types/sale-attempt";
 import { SaleUnknownPanel } from "./_components/SaleUnknownPanel";
 import { removeBlockedLines, useInvoiceLicenseGuard } from "./_components/InvoiceLicenseGuard";
 import { keptDraftInvoiceId, keptDraftToast } from "@/lib/kept-draft-invoice";
@@ -1539,22 +1535,11 @@ export default function NewInvoicePage() {
           router.push(`/invoices/${keptId}`);
           return;
         }
-        // IF-1a R-633d2: the create key's outcome is fixed copy. The 409 means the key's first invoice WAS saved, so
-        // never "try again" (that creates a second one); the 410 means that invoice was voided or deleted.
-        const keyCopy = invoiceCreateKeyCopy(err);
-        if (keyCopy) {
-          const saved = isInvoiceCreateKeyReused(err);
-          toast({
-            title: saved ? "Invoice already saved" : "Failed to create invoice",
-            description: keyCopy,
-            variant: saved ? "warning" : "error",
-          });
-          return;
-        }
         if (answer.unconfirmed(err)) return;
         toast({
           title: "Failed to create invoice",
           description:
+            invoiceCreateKeyCopy(err) ?? // IF-1a R-633d2: the 410, that invoice was voided or deleted
             priceRightsRefusalCopy(err) ??
             unitRefusal(err, lines) ??
             codedToastCopy(err) ??

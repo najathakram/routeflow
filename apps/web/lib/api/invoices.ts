@@ -38,6 +38,7 @@ import { useState } from "react";
 import {
   createAttemptKeyHolder,
   invoiceCreateKeyCopy,
+  isInvoiceCreateKeyReused,
   withAttemptKey,
 } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
@@ -532,8 +533,10 @@ export function useCreateInvoice(submitKey?: SubmitKey) {
   const [own] = useState(() => createSubmitKey());
   const keys = submitKey ?? own;
   return useMutation<Invoice & { replayed?: boolean }, Error, CreateInvoiceDto>({
-    // No answer / 5xx: the form says what it knows; the app-wide toast would contradict it.
-    meta: { localErrorToast: serverDidNotJudge },
+    // No answer / 5xx / already saved: the form says what it knows; the app-wide toast would contradict it.
+    meta: {
+      localErrorToast: (err: unknown) => serverDidNotJudge(err) || isInvoiceCreateKeyReused(err),
+    },
     mutationFn: async (dto) => {
       const key = keys.current();
       try {
