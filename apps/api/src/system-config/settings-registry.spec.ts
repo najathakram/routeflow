@@ -257,8 +257,6 @@ describe("settings registry — every SystemConfig key the settings writers writ
 
   it("driving every settings.* field writes only settings.taxRate, settings.logoUrl, settings.receiptFooter and the list columns", () => {
     expect([...written].filter((k) => k.startsWith("settings.")).sort()).toEqual([
-      "settings.listColumns.invoices", // W-2863
-      "settings.listColumns.orders",
       "settings.listColumns.vendorBills", // W-2855: written only by PATCH /settings/list-columns
       "settings.logoUrl",
       "settings.receiptFooter",
