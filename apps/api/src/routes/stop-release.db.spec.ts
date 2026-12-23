@@ -24,6 +24,7 @@ import { Test } from "@nestjs/testing";
 import { Pool } from "pg";
 import { RoutesService } from "./routes.service";
 import { OrdersService } from "../orders/orders.service";
+import { PickupCompleteService } from "../orders/counter-sale/pickup-complete.service";
 import { orderStockReference } from "../orders/order-stock";
 import { productsUsedSinceReceipt } from "../inventory/po-use-since-receipt";
 import { attachUndeliveredBilled } from "../orders/stop-release";
@@ -331,6 +332,31 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
   const undo = (w: World) => w.as(() => routes.reopenStop(w.runId, w.stopId, w.staff));
   const setStatus = (w: World, status: string, reason?: string) =>
     w.as(() => orders.changeStatus(w.orderId, { status, reason } as never, w.staff));
+  const takeOffRun = (w: World) =>
+    prisma.order.update({
+      where: { id: w.orderId },
+      data: { routeRunId: null, routeRunStopId: null },
+    });
+  /** Staff "Complete at counter": the customer takes the goods away. */
+  const handOver = (w: World) => {
+    const storePickup = { get: async () => ({ methods: ["ROUTE", "PICKUP"], counter: "off" }) };
+    const gateway = { emitRouteProgress: () => undefined };
+    const counter = new (PickupCompleteService as any)(
+      orders,
+      invoices,
+      prisma,
+      storePickup,
+      gateway,
+    );
+    return w.as(() => counter.complete(w.orderId, {}, w.staff, randomUUID()));
+  };
+  /** Refused at the stop, then sent out again by the office: nothing of it is on a stop now. */
+  const refusedThenAgain = async (w: World) => {
+    await close(w, [0]);
+    expect((await read(w)).stock).toBe(200);
+    await setStatus(w, "CONFIRMED");
+    expect(await read(w)).toMatchObject({ stock: 190, lines: ["10/0/-"] });
+  };
   const editLine = (w: World, qty: number) =>
     w.as(() =>
       orders.updateOrderItems(
@@ -753,6 +779,71 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     expect(await writeOffs(w)).toEqual([]);
     expect((await read(w)).stock).toBe(200);
   });
+
+  it("23: refused, Deliver again, Mark as Delivered: the customer has the 10 (190)", async () => {
+    const w = await world([{ qty: 10 }]);
+    await refusedThenAgain(w);
+    await setStatus(w, "OUT_FOR_DELIVERY");
+    await setStatus(w, "DELIVERED");
+    expect(await read(w)).toMatchObject({ status: "DELIVERED", stock: 190, sale: -10 });
+  });
+
+  it("24: refused, Deliver again, handed over at the counter: 190 and 100.00, and no note to record a return", async () => {
+    const w = await world([{ qty: 10 }]);
+    await refusedThenAgain(w);
+    await handOver(w);
+    expect(await read(w)).toMatchObject({ status: "DELIVERED", stock: 190, billed: 100 });
+    expect(await billedNote(w)).toEqual([undefined]);
+  });
+
+  it("25: short, moved back, marked delivered on the same stop: 194 as after the close, and the answer says so", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    // The office can't move an order back while its stop is done (ORDER_ROUTE_STOP_COMPLETED), so the stop is opened by hand.
+    const stop = (status: "IN_PROGRESS" | "COMPLETED") =>
+      prisma.routeRunStop.update({ where: { id: w.stopId }, data: { status } });
+    await stop("IN_PROGRESS");
+    await setStatus(w, "CONFIRMED", "customer called");
+    expect(await read(w)).toMatchObject({ stock: 190, lines: ["10/6/-"] });
+    await setStatus(w, "OUT_FOR_DELIVERY");
+    await stop("COMPLETED");
+    const done: any = await setStatus(w, "DELIVERED");
+    expect(await read(w)).toMatchObject({ stock: 194, lines: ["10/6/4"] });
+    expect(done.routeHeldLines).toEqual([
+      { lineId: w.lineIds[0], delivered: 6, qty: 10, released: 4 },
+    ]);
+  });
+
+  it("26: short, taken off the run, moved back, marked delivered: nothing comes back twice", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    await takeOffRun(w);
+    await note(w);
+    expect(await read(w)).toMatchObject({ stock: 194, lines: ["10/6/4"] });
+    await setStatus(w, "CONFIRMED", "customer called");
+    expect(await read(w)).toMatchObject({ stock: 190, lines: ["10/6/-"] });
+    await setStatus(w, "OUT_FOR_DELIVERY");
+    await setStatus(w, "DELIVERED");
+    expect(await read(w)).toMatchObject({ stock: 190, sale: -10, lines: ["10/6/-"] });
+  });
+
+  it("27: a product held past one wait: the move back waits again and saves", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    await takeOffRun(w);
+    const holder = await pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query('SELECT id FROM "Product" WHERE id = $1 FOR UPDATE', [w.productIds[0]]);
+      const moved = setStatus(w, "CONFIRMED", "customer called");
+      await new Promise((r) => setTimeout(r, 6_500)); // past the one 5 s wait
+      await holder.query("ROLLBACK");
+      await moved;
+    } finally {
+      holder.release();
+    }
+    expect(await read(w)).toMatchObject({ status: "CONFIRMED", stock: 190 });
+  }, 60_000);
 
   it("9: the customer hands back 2 of the 6: 196 and 20.00, and never more than the 6", async () => {
     const w = await world([{ qty: 10 }]);
