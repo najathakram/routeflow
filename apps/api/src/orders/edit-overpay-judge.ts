@@ -375,6 +375,7 @@ export type EditTailInput = {
   markRestated?: (heldCounts?: HeldCounts) => void;
   /** W-2846: the lines billed short before the edit (`heldCountsAfter`). */
   heldCounts?: HeldCounts;
+  noPriceFollow?: boolean; // W-2846: `judgeOrKeepInvoices`' second look
   /** B1593 (R4): an invoice-led sale correction (PATCH /invoices/:id), restated in this tx delivered or not. */
   sale?: boolean;
   /** W-2846: this edit is saved with its invoices left as they are; `asked` are the totals they would have got. */
@@ -423,7 +424,8 @@ async function judgeOrKeepInvoices(
   edit: EditTailInput,
 ): Promise<boolean> {
   if (!edit.heldCounts || !edit.keepInvoices) return judgeTail(deps, tx, orderId, edit);
-  const unheld = { ...edit, heldCounts: undefined }; // the order's own counts
+  // the order's own counts; no price follow: it writes the billed counts, and nothing is written when the invoices stay
+  const unheld = { ...edit, heldCounts: undefined, noPriceFollow: true };
   let refused = false;
   let skip = await judgeTail(deps, tx, orderId, edit).catch((e) => {
     if (!isMoneyRefusal(e)) throw e;
@@ -483,7 +485,7 @@ async function judgeTail(
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the
     // re-sync bails on an unclean partition). Whether it does is decided by projectEditedInvoiceTotals with
     // the SAME predicate the writer uses (reconcileOrderAfterEdit's `rebuilt`), so the scope is a superset.
-    partials: staffEdit,
+    partials: staffEdit && !edit.noPriceFollow,
     held: edit.heldCounts,
     priorOrderTotal: edit.priorOrderTotal,
     // Only set when true, so an ordinary edit hands the judge exactly the scope it always did.

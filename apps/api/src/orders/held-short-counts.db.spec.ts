@@ -769,6 +769,22 @@ describeDb(
         Object.assign(items[0], { unitPrice: 24, overrideReason: "deal" });
         await expectKept(s, await save(s, { replaceAll: true, items }), 20); // 88.00 + 10.00 - 100.00; 48 pcs read 6.00
         expect(await billed(s)).toEqual(["44 of 48", "2 of 2"]);
+        await expectKept(s, await save(s, orderNote()), 20); // was 409 ORDER_EDIT_WOULD_OVERPAY
+        const now = await h.prisma.orderItem.findFirstOrThrow({
+          where: { orderId: s.orderId, productId: s.a.productId },
+        });
+        const up = { items: [{ id: now.id, unitPrice: 36, overrideReason: "deal" }] };
+        expect(await save(s, up)).toBe("saved");
+        expect((await bills(s)).map((i) => i.total)).toEqual([42]); // in step again: 132.00 + 10.00 - 100.00
+      }, 90_000);
+
+      it("switch off, a driver's cut under a discount: kept, and so is every later save by the office", async () => {
+        const lines = [{ ...A, billed: 0 }, B];
+        const s = await seed({ status: "CONFIRMED", on: false, lines, fee: 7, discount: 15 });
+        const cut = { items: [{ id: s.b.id, qty: 1 }] };
+        await expectKept(s, await save(s, cut, "DRIVER"), 2); // 5.00 + 7.00 - 15.00; 48 pcs read 117.00
+        await expectKept(s, await save(s, orderNote()), 2); // was 409 ORDER_EDIT_WOULD_OVERPAY
+        await expectKept(s, await save(s, price(s)), 2); // and so was this
       }, 90_000);
 
       it("a list that takes the delivery charge off under a bigger discount: kept, and A stays not billed on the next save", async () => {
