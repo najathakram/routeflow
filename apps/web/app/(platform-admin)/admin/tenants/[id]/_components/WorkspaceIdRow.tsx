@@ -6,7 +6,9 @@ import { superAdminClient } from "@/lib/admin-api";
 
 /** The words for each refusal, keyed by its code. */
 function refusalText(err: unknown, wanted: string, fallback: string): string {
-  const code = (err as { response?: { data?: { code?: string } } })?.response?.data?.code;
+  const body = (err as { response?: { data?: { code?: string; reason?: string } } })?.response
+    ?.data;
+  const code = body?.code;
   if (code === API_ERROR_CODES.WORKSPACE_ID_TAKEN) {
     return `Another business uses ${wanted}. Try another ID.`;
   }
@@ -14,7 +16,11 @@ function refusalText(err: unknown, wanted: string, fallback: string): string {
     return "This business already has customers or orders, so changing the ID would break their links. This isn't available yet.";
   }
   if (code === API_ERROR_CODES.WORKSPACE_ID_INVALID) {
-    return `${wanted} can't be used: it is reserved, kept for test businesses, or not 3 to 30 letters, numbers and hyphens. Try another ID.`;
+    if (body?.reason === "reserved") return `${wanted} is reserved. Try another ID.`;
+    if (body?.reason === "test") {
+      return "Test names are only for test businesses, and a test business keeps one. Try another ID.";
+    }
+    return "Use 3 to 30 letters, numbers and hyphens, starting with a letter or number.";
   }
   return fallback;
 }
@@ -65,13 +71,14 @@ export function WorkspaceIdRow({
     try {
       const { data } = await superAdminClient.patch(url, { slug: wanted });
       setEditing(false);
-      if (data.changed) {
+      // The server already holding another ID than the page shows also counts: an earlier answer was lost.
+      if (data.changed || data.slug !== slug) {
         const emailed: string[] = data.emailedTo ?? [];
         setDone(
           `Changed to ${data.slug}. ` +
             (emailed.length
-              ? `We emailed ${emailed.join(", ").replace(/\*\*\*/g, "•••")}.`
-              : `Tell them: they sign in with ${data.slug} from now on.`),
+              ? `We emailed ${emailed.join(", ").replace(/\*\*\*/g, "•••")}. Tell drivers and staff too.`
+              : `Tell them, drivers and staff too: they sign in with ${data.slug} from now on.`),
         );
         onChanged();
       }
@@ -129,7 +136,9 @@ export function WorkspaceIdRow({
               {check.text}
             </p>
           )}
-          <p className="text-xs text-slate-400">They&apos;ll sign in with the new ID.</p>
+          <p className="text-xs text-slate-400">
+            Anyone signed in will sign in again with the new ID.
+          </p>
           <div className="flex flex-col gap-2 sm:flex-row">
             <button
               type="submit"

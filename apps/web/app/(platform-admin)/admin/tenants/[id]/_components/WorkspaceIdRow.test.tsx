@@ -8,7 +8,7 @@ import { WorkspaceIdRow } from "./WorkspaceIdRow";
 jest.mock("@/lib/admin-api", () => ({ superAdminClient: { patch: jest.fn() } }));
 const patch = superAdminClient.patch as jest.Mock;
 
-const refusal = (code: string) => ({ response: { data: { code } } });
+const refusal = (code: string, reason?: string) => ({ response: { data: { code, reason } } });
 
 async function open() {
   const onChanged = jest.fn();
@@ -40,7 +40,9 @@ it("checks the typed ID without writing, then saves and names who was emailed", 
     slug: "acme",
   });
   expect(
-    await screen.findByText("Changed to acme. We emailed j•••@a•••.example."),
+    await screen.findByText(
+      "Changed to acme. We emailed j•••@a•••.example. Tell drivers and staff too.",
+    ),
   ).toBeInTheDocument();
   expect(onChanged).toHaveBeenCalled();
 });
@@ -50,7 +52,9 @@ it("says to read the ID out when no mail left", async () => {
   const { user } = await open();
   await user.click(screen.getByRole("button", { name: "Save" }));
   expect(
-    await screen.findByText("Changed to acme. Tell them: they sign in with acme from now on."),
+    await screen.findByText(
+      "Changed to acme. Tell them, drivers and staff too: they sign in with acme from now on.",
+    ),
   ).toBeInTheDocument();
 });
 
@@ -64,4 +68,30 @@ it("words a refusal by its code and keeps the field open", async () => {
   await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
   expect(screen.getByLabelText("New Workspace ID")).toBeInTheDocument();
   expect(onChanged).not.toHaveBeenCalled();
+});
+
+it("shows the new ID when the first answer was lost and the second says nothing changed", async () => {
+  let saves = 0;
+  patch.mockImplementation(async (_url, body) => {
+    if (body.dryRun) return { data: { slug: "acme", changed: false } };
+    if (!saves++) throw new Error("network");
+    return { data: { slug: "acme", changed: false, emailedTo: [] } };
+  });
+  const { user, onChanged } = await open();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Couldn't save. Try again.")).toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(await screen.findByText(/^Changed to acme\./)).toBeInTheDocument();
+  expect(onChanged).toHaveBeenCalled();
+});
+
+it.each([
+  ["shape", "Use 3 to 30 letters, numbers and hyphens, starting with a letter or number."],
+  ["reserved", "acme is reserved. Try another ID."],
+])("words an invalid ID by its reason: %s", async (reason, words) => {
+  patch.mockRejectedValue(refusal("WORKSPACE_ID_INVALID", reason));
+  await open();
+  expect(await screen.findByText(words)).toBeInTheDocument();
 });

@@ -152,7 +152,7 @@ describeDb("changing a Workspace ID, on a real database", () => {
     expect(res).toEqual({ slug: next, changed: true, emailedTo: [expect.stringContaining("***")] });
     expect(await slugOf(b.id)).toBe(next);
     expect(await signIn(next, b.admin.username, PASSWORD)).toMatchObject({ id: b.admin.id });
-    expect(await signIn(b.slug, b.admin.username, "Wrong-pass-1")).toBeNull();
+    expect(await signIn(b.slug, b.admin.username, PASSWORD)).toBeNull();
     expect(mails.map((m) => [m.to, m.subject])).toEqual([
       [b.admin.email, `Your Workspace ID is now ${next}`],
     ]);
@@ -171,6 +171,43 @@ describeDb("changing a Workspace ID, on a real database", () => {
     const stale = { tenantId: b.id, tenantSlug: b.slug } as never;
     const req = { protocol: "http", get: () => "localhost" } as never;
     expect(await tenants.getBranding(stale, req)).toMatchObject({ slug: next });
+  });
+
+  /** The real refresh path with stand-in signing: a stored token is `<userId>:<random>`, hashed as itself. */
+  const renew = (token: string) =>
+    AuthService.prototype.refresh.call(
+      Object.assign(Object.create(AuthService.prototype), {
+        prisma,
+        configService: { get: () => ({}) },
+        jwtService: { sign: () => randomUUID(), decode: () => ({ exp: Date.now() / 1000 + 600 }) },
+        entitlements: { claimsFor: async () => undefined },
+        verifyRefreshToken: (t: string) => ({ sub: t.split(":")[0] }),
+        hashToken: (t: string) => t,
+      }),
+      token,
+    );
+  const mkSession = async (userId: string) => {
+    const tokenHash = `${userId}:${randomUUID()}`;
+    await prisma.refreshToken.create({
+      data: { userId, tokenHash, expiresAt: new Date(Date.now() + 1e6) },
+    });
+    return tokenHash;
+  };
+
+  it("ends every saved session of the business, and none of another's", async () => {
+    const b = await mkBusiness("sessions");
+    const other = await mkBusiness("sessions-other");
+    const staff = await mkAdmin(b.id, UserStatus.INACTIVE);
+    const [mine, theirs] = [await mkSession(b.admin.id), await mkSession(other.admin.id)];
+    await mkSession(staff.id);
+
+    await svc.change(b.id, name("sessions-dry"), null, true);
+    expect(await prisma.refreshToken.count({ where: { user: { tenantId: b.id } } })).toBe(2);
+    await svc.change(b.id, name("sessions2"), null);
+
+    expect(await prisma.refreshToken.count({ where: { user: { tenantId: b.id } } })).toBe(0);
+    await expect(renew(mine)).rejects.toThrow();
+    await expect(renew(theirs)).resolves.toMatchObject({ user: { id: other.admin.id } });
   });
 
   it.each(["customer", "order", "invoice", "buyer link"])(
@@ -207,6 +244,9 @@ describeDb("changing a Workspace ID, on a real database", () => {
     for (const bad of ["support", "health", "ab", "-acme", "acme widgets", `acme-${RUN}`]) {
       expect(await codeOf(svc.change(b.id, bad, null))).toBe(API_ERROR_CODES.WORKSPACE_ID_INVALID);
     }
+    await expect(svc.change(b.id, "-acme", null)).rejects.toMatchObject({
+      response: { reason: "shape" },
+    });
     mails.length = 0;
     expect(await svc.change(b.id, name("free"), null, true)).toMatchObject({ changed: false });
     expect(await svc.change(b.id, b.slug, null)).toMatchObject({ changed: false });
@@ -237,7 +277,13 @@ describeDb("changing a Workspace ID, on a real database", () => {
     await svc.change(b.id, empty.slug, null);
 
     expect(await slugOf(b.id)).toBe(empty.slug);
-    expect(await slugOf(empty.id)).toBe(`retired-${empty.id.slice(0, 8)}`);
+    const retired = `qa-retired-${empty.id.slice(0, 8)}`;
+    expect(await slugOf(empty.id)).toBe(retired);
+    expect(assertTestTenant(retired, SPEC)).toBe(retired);
+    expect(audits.at(-1)).toMatchObject({
+      tenantId: empty.id,
+      meta: { from: empty.slug, to: retired, why: expect.stringContaining("freed") },
+    });
     expect(await slugOf(used.id)).toBe(used.slug);
   });
 

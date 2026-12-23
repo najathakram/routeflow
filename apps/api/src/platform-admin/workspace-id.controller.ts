@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { CurrentUser } from "../auth/decorators/current-user.decorator";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { SuperAdminGuard } from "../tenant/super-admin.guard";
-import { JwtPayload } from "../auth/jwt-payload.interface";
+import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { PlatformScoped } from "../tenant/platform-scoped.decorator";
 import { ChangeWorkspaceIdDto } from "./dto/change-workspace-id.dto";
 import { WorkspaceIdService } from "./workspace-id.service";

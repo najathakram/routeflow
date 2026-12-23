@@ -3,6 +3,7 @@
  * no customers (the walk-in customer aside), orders, invoices or buyer links. Customer links and printed codes
  * hold the ID, so a used business is refused. An ID held by a DELETED business that passes the same test is freed
  * in the same transaction. The slug is stored on Tenant only; the platform's mirror customer keys on tenant id.
+ * The rename ends the business's saved sessions, so everyone signs in once with the new ID.
  */
 import {
   BadRequestException,
@@ -12,8 +13,9 @@ import {
   NotFoundException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import type { Prisma } from "@prisma/client";
+import { TenantClass, type Prisma } from "@prisma/client";
 import { AuditService } from "../audit/audit.service";
+import { revokeUserSessions } from "../auth/link-token-revocation";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { isInternalEmail } from "../common/internal-email";
 import { ALL_RESERVED_IDS, WORKSPACE_ID_SHAPE } from "../common/workspace-id";
@@ -34,8 +36,14 @@ const taken = (slug: string) =>
     message: `Another business uses ${slug}. Try another ID.`,
   });
 
-const notAllowed = (message: string) =>
-  new BadRequestException({ statusCode: 400, code: API_ERROR_CODES.WORKSPACE_ID_INVALID, message });
+/** `reason` lets the web word the refusal without printing this message. */
+const notAllowed = (reason: "shape" | "reserved" | "test", message: string) =>
+  new BadRequestException({
+    statusCode: 400,
+    code: API_ERROR_CODES.WORKSPACE_ID_INVALID,
+    reason,
+    message,
+  });
 
 /** True when anything that carries the Workspace ID outside the business may exist. */
 async function businessWasUsed(tx: Prisma.TransactionClient, tenantId: string): Promise<boolean> {
@@ -61,7 +69,7 @@ export class WorkspaceIdService {
 
   async change(tenantId: string, wanted: string, adminId: string | null, dryRun = false) {
     const slug = wanted.trim().toLowerCase();
-    let done: { from: string; freedTenantId: string | null } | null = null;
+    let done: { from: string; freed: { id: string; slug: string } | null } | null = null;
     try {
       done = await this.prisma.$transaction(async (tx) => {
         // The row lock also holds back a first customer or order: their foreign key waits for it.
@@ -76,12 +84,17 @@ export class WorkspaceIdService {
         if (slug === tenant.slug) return null;
         if (!WORKSPACE_ID_SHAPE.test(slug)) {
           throw notAllowed(
+            "shape",
             "Use 3 to 30 lowercase letters, numbers or hyphens, starting with a letter or number.",
           );
         }
-        if (ALL_RESERVED_IDS.has(slug)) throw notAllowed(`${slug} is reserved. Try another ID.`);
-        if (classifyTenantSlug(slug) !== classifyTenantSlug(tenant.slug)) {
+        if (ALL_RESERVED_IDS.has(slug)) {
+          throw notAllowed("reserved", `${slug} is reserved. Try another ID.`);
+        }
+        const cls = classifyTenantSlug(tenant.slug);
+        if (classifyTenantSlug(slug) !== cls) {
           throw notAllowed(
+            "test",
             "Test names are only for test businesses, and a test business keeps one. Try another ID.",
           );
         }
@@ -101,14 +114,18 @@ export class WorkspaceIdService {
           throw taken(slug);
         }
         if (dryRun) return null;
-        if (holder) {
-          await tx.tenant.update({
-            where: { id: holder.id },
-            data: { slug: `retired-${holder.id.slice(0, 8)}` },
-          });
+        // A freed test business keeps a test name, so the test-only cleanup scripts still take it.
+        const freed = holder && {
+          id: holder.id,
+          slug: `${cls === TenantClass.TEST ? "qa-" : ""}retired-${holder.id.slice(0, 8)}`,
+        };
+        if (freed) {
+          await tx.tenant.update({ where: { id: freed.id }, data: { slug: freed.slug } });
         }
         await tx.tenant.update({ where: { id: tenantId }, data: { slug } });
-        return { from: tenant.slug, freedTenantId: holder?.id ?? null };
+        const users = await tx.user.findMany({ where: { tenantId }, select: { id: true } });
+        for (const { id } of users) await revokeUserSessions(tx, id);
+        return { from: tenant.slug, freed };
       });
     } catch (err) {
       // Two saves for one ID: the unique index picks the winner.
@@ -127,9 +144,25 @@ export class WorkspaceIdService {
         platformAdmin: true,
         from: done.from,
         to: slug,
-        ...(done.freedTenantId ? { freedTenantId: done.freedTenantId } : {}),
+        ...(done.freed ? { freedTenantId: done.freed.id } : {}),
       },
     });
+    if (done.freed) {
+      await this.audit.log({
+        tenantId: done.freed.id,
+        userId: adminId,
+        action: AdminAuditAction.TENANT_WORKSPACE_ID_CHANGED,
+        entityType: ADMIN_AUDIT_ENTITY,
+        entityId: done.freed.id,
+        meta: {
+          platformAdmin: true,
+          from: slug,
+          to: done.freed.slug,
+          why: "Deleted unused business: its ID was freed for another business",
+          freedFor: tenantId,
+        },
+      });
+    }
     return { slug, changed: true, emailedTo: await this.tellAdmins(tenantId, slug) };
   }
 

@@ -1038,4 +1038,5 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "VendorBillsController.scanInvoice": "FINANCE",
   "VendorBillsController.updateBill": "FINANCE",
   "VendorBillsController.voidBill": "FINANCE",
+  "WorkspaceIdController.change": "UNGUARDED",
 };
