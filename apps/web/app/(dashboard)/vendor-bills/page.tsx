@@ -6,7 +6,6 @@ import { useRouter, useSearchParams } from "next/navigation";
 import {
   SupplierFilterChip,
   SupplierFilterSelect,
-  SupplierNameLink,
   useSupplierBills,
   useSupplierFilter,
 } from "./_components/SupplierBillsFilter";
@@ -21,9 +20,6 @@ import {
   Trash2,
   Filter,
   Sparkles,
-  ChevronUp,
-  ChevronDown,
-  ChevronsUpDown,
   ArrowUp,
   ArrowDown,
   Paperclip,
@@ -34,7 +30,6 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { Button, cn, Modal, useToast, EmptyState, Badge, Select } from "@routeflow/ui/web";
-import { RecordCard, RecordCardList } from "@/components/RecordCard";
 import { FiltersDisclosure, activeFilterCount } from "@/components/FiltersDisclosure";
 import { SelectionBar, SelectionBarSpacer } from "@/components/SelectionBar";
 import { usePageTitle } from "@/lib/page-title-context";
@@ -67,6 +62,7 @@ import { ProductCombobox, type ProductOption } from "./_components/ProductCombob
 import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { DuplicateBillBanner } from "./_components/DuplicateBillBanner";
+import { BillsList } from "./_components/BillsList";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
 import { useProducts } from "@/lib/api/products";
@@ -97,7 +93,7 @@ import {
   useTenantTimeZone,
   useTenantToday,
 } from "@/lib/tenant-timezone";
-import { billBalance, dueThisWeek, isOverdue } from "./bill-due";
+import { billBalance, dueThisWeek } from "./bill-due";
 import { apiClient } from "@/lib/api-client";
 import { DidYouMeanPicker } from "@/components/scan/DidYouMeanPicker";
 import {
@@ -1015,16 +1011,6 @@ function InventoryPurchasesTab() {
       setSortDir("asc");
     }
   };
-  const SortIcon = ({ col }: { col: string }) => {
-    if (sortCol !== col)
-      return <ChevronsUpDown className="h-3 w-3 ml-0.5 text-current/40 inline" />;
-    return sortDir === "asc" ? (
-      <ChevronUp className="h-3 w-3 ml-0.5 inline" />
-    ) : (
-      <ChevronDown className="h-3 w-3 ml-0.5 inline" />
-    );
-  };
-
   const toggleSelect = (bill: VendorBill) => {
     setSelectedBills((prev) => {
       const next = new Map(prev);
@@ -1493,263 +1479,29 @@ function InventoryPurchasesTab() {
       </div>
 
       <SupplierFilterChip fallbackName={bills[0]?.supplier?.name} />
-      {/* Phone cards below md; the table takes over from md up. Loading, error and empty keep the
-          table's own state rows at every width. Same balance rule and selection as the table. */}
-      {!isLoading && !isError && bills.length > 0 && (
-        <>
-          {/* While bills are selected the fixed bar covers the bottom of the screen: pad the list. */}
-          <RecordCardList>
-            {sortedBills.map((bill: VendorBill) => {
-              const overdue = isOverdue(bill, today);
-              const balance = billBalance(bill);
-              return (
-                <RecordCard
-                  key={bill.id}
-                  href={`/vendor-bills/${bill.id}`}
-                  title={bill.billNumber}
-                  amountLabel="Balance"
-                  amount={fmt(balance)}
-                  amountTone={balance > 0 ? "danger" : "default"}
-                  subtitle={bill.supplier?.name ?? "—"}
-                  badges={
-                    <>
-                      <Badge status={bill.status} />
-                      {bill.status === "DRAFT" &&
-                        ((bill.items ?? []).length === 0 ||
-                          (bill.items ?? []).some((i) => !i.productId)) && (
-                          <span className="inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                            needs items
-                          </span>
-                        )}
-                    </>
-                  }
-                  meta={
-                    <span className="flex flex-wrap gap-x-2 gap-y-0.5">
-                      <span>{fmtCalendarDate(bill.billDate ?? bill.createdAt)}</span>
-                      <span className={cn(overdue && "font-medium text-red-600")}>
-                        Due {fmtCalendarDate(bill.dueDate)}
-                        {overdue && (
-                          <span className="ml-1 text-xs font-semibold text-red-500">Overdue</span>
-                        )}
-                      </span>
-                      <span>Total {fmt(Number(bill.totalOwed ?? 0))}</span>
-                      <span>Paid {fmt(Number(bill.totalPaid ?? 0))}</span>
-                      {bill.purchaseOrder?.poNumber && (
-                        <span>PO {bill.purchaseOrder.poNumber}</span>
-                      )}
-                    </span>
-                  }
-                  selected={selectedBills.has(bill.id)}
-                  onSelectedChange={() => toggleSelect(bill)}
-                />
-              );
-            })}
-          </RecordCardList>
-        </>
-      )}
-
-      {/* Table */}
-      <div
-        className={cn(
-          "overflow-hidden rounded-lg border border-surface-border",
-          !isLoading && !isError && bills.length > 0 && "hidden md:block",
-        )}
-      >
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead className="border-b border-surface-border bg-surface-raised">
-              <tr>
-                <th className="w-10 px-4 py-3">
-                  <input
-                    type="checkbox"
-                    checked={allOnPageSelected}
-                    onChange={toggleSelectAll}
-                    className="h-4 w-4 rounded border-surface-border text-brand-500 accent-brand-500"
-                  />
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">Bill #</th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("supplier")}
-                >
-                  Supplier <SortIcon col="supplier" />
-                </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">PO #</th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("billDate")}
-                >
-                  Bill date <SortIcon col="billDate" />
-                </th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("dueDate")}
-                >
-                  Due date <SortIcon col="dueDate" />
-                </th>
-                <th
-                  className="px-4 py-3 text-right text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("total")}
-                >
-                  Total <SortIcon col="total" />
-                </th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-navy/70">Paid</th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-navy/70">Balance</th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("status")}
-                >
-                  Status <SortIcon col="status" />
-                </th>
-                <th className="w-10 px-3 py-3" />
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-surface-border bg-white">
-              {isLoading ? (
-                <tr>
-                  <td colSpan={11} className="px-4 py-12 text-center">
-                    <Loader2 className="mx-auto h-6 w-6 animate-spin text-navy/70" />
-                  </td>
-                </tr>
-              ) : isError ? (
-                <tr>
-                  <td colSpan={11} className="px-4 py-12 text-center text-sm text-danger">
-                    Failed to load. Please try again.
-                  </td>
-                </tr>
-              ) : bills.length === 0 ? (
-                <tr>
-                  <td colSpan={11} className="p-0">
-                    {search || statusFilter || dateFrom || dateTo || supplierId ? (
-                      <EmptyState
-                        variant="data"
-                        title="No matching bills"
-                        description="No bills match your current search and filters."
-                        action={
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => {
-                              setSearch("");
-                              setStatusFilter("");
-                              setDateFrom("");
-                              setDateTo("");
-                              setSupplier("");
-                            }}
-                          >
-                            Clear filters
-                          </Button>
-                        }
-                      />
-                    ) : (
-                      <EmptyState
-                        variant="data"
-                        title="No supplier bills yet"
-                        description="Record a supplier bill to track inventory spend."
-                        action={
-                          <Button size="sm" onClick={() => setIsCreateOpen(true)}>
-                            New bill
-                          </Button>
-                        }
-                      />
-                    )}
-                  </td>
-                </tr>
-              ) : (
-                sortedBills.map((bill: VendorBill) => {
-                  const overdue = isOverdue(bill, today);
-                  return (
-                    <tr
-                      key={bill.id}
-                      onClick={() => router.push(`/vendor-bills/${bill.id}`)}
-                      className={cn(
-                        "cursor-pointer transition-colors hover:bg-surface-raised",
-                        overdue && "border-l-4 border-l-red-400",
-                        selectedBills.has(bill.id) && "bg-brand-50",
-                      )}
-                    >
-                      <td className="w-10 px-4 py-3" onClick={(e) => e.stopPropagation()}>
-                        <input
-                          type="checkbox"
-                          checked={selectedBills.has(bill.id)}
-                          onChange={() => toggleSelect(bill)}
-                          className="h-4 w-4 rounded border-surface-border text-brand-500 accent-brand-500"
-                        />
-                      </td>
-                      <td className="px-4 py-3 font-mono text-xs font-semibold text-navy">
-                        {bill.billNumber}
-                        {bill.status === "DRAFT" &&
-                          ((bill.items ?? []).length === 0 ||
-                            (bill.items ?? []).some((i) => !i.productId)) && (
-                            <span
-                              title="No items or unmapped lines — receiving won't update inventory costs"
-                              className="ml-2 inline-flex items-center rounded-full bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800"
-                            >
-                              needs items
-                            </span>
-                          )}
-                      </td>
-                      <td className="px-4 py-3 font-medium text-navy">
-                        <SupplierNameLink supplier={bill.supplier} />
-                      </td>
-                      <td className="px-4 py-3 text-navy font-mono text-xs">
-                        {(bill as any).purchaseOrder?.poNumber ?? "—"}
-                      </td>
-                      <td className="px-4 py-3 text-navy">
-                        {fmtCalendarDate(bill.billDate ?? bill.createdAt)}
-                      </td>
-                      <td
-                        className={cn(
-                          "px-4 py-3",
-                          overdue ? "text-red-600 font-medium" : "text-navy",
-                        )}
-                      >
-                        {fmtCalendarDate(bill.dueDate)}
-                        {overdue && (
-                          <span className="ml-1.5 text-xs font-semibold text-red-500">Overdue</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right font-medium text-navy">
-                        {fmt(Number(bill.totalOwed ?? 0))}
-                      </td>
-                      <td className="px-4 py-3 text-right text-navy">
-                        {fmt(Number(bill.totalPaid ?? 0))}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        {(() => {
-                          const bal = Math.max(
-                            0,
-                            Number(bill.totalOwed ?? 0) - Number(bill.totalPaid ?? 0),
-                          );
-                          return (
-                            <span
-                              className={cn("font-medium", bal > 0 ? "text-danger" : "text-navy")}
-                            >
-                              {fmt(bal)}
-                            </span>
-                          );
-                        })()}
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge status={bill.status} />
-                      </td>
-                      <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
-                        <button
-                          title="View bill"
-                          onClick={() => router.push(`/vendor-bills/${bill.id}`)}
-                          className="rounded p-1.5 text-navy/70 hover:bg-surface-raised hover:text-navy transition-colors"
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      <BillsList
+        bills={bills}
+        sortedBills={sortedBills}
+        isLoading={isLoading}
+        isError={isError}
+        today={today}
+        selectedBills={selectedBills}
+        allOnPageSelected={allOnPageSelected}
+        toggleSelect={toggleSelect}
+        toggleSelectAll={toggleSelectAll}
+        sortCol={sortCol}
+        sortDir={sortDir}
+        toggleSort={toggleSort}
+        hasFilters={!!(search || statusFilter || dateFrom || dateTo || supplierId)}
+        onClearFilters={() => {
+          setSearch("");
+          setStatusFilter("");
+          setDateFrom("");
+          setDateTo("");
+          setSupplier("");
+        }}
+        onNewBill={() => setIsCreateOpen(true)}
+      />
 
       {/* Pagination */}
       {meta && meta.totalPages > 1 && (
