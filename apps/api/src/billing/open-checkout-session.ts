@@ -165,24 +165,25 @@ async function tenantSessions(
 
 /**
  * W-2917: the subscriptions RouteFlow itself ended for a business (`end-card-billing.ts` writes the rows). `last` is the
- * one its row stored until then: a door that judged the stored id judges this one when none is stored.
+ * one its row stored until then: a door that judged the stored id judges this one when none is stored. `lastConfirmed`
+ * is false while that end is still to be finished at Stripe.
  */
 export async function endedSubscriptions(
   prisma: PrismaService,
   tenantId: string,
-): Promise<{ last: string | null; all: string[] }> {
+): Promise<{ last: string | null; lastConfirmed: boolean; all: string[] }> {
   const rows = await prisma.auditLog.findMany({
     where: { tenantId, entityType: CARD_BILLING_END_ENTITY },
     orderBy: { createdAt: "desc" },
-    select: { action: true, entityId: true, meta: true },
+    select: { id: true, action: true, entityId: true, meta: true },
   });
-  const stored = rows
-    .filter((r) => r.action === CARD_BILLING_STILL_TO_END_ACTION)
-    .flatMap((r) => r.entityId ?? []);
+  const released = rows.filter((r) => r.action === CARD_BILLING_STILL_TO_END_ACTION && r.entityId);
+  const stored = released.flatMap((r) => r.entityId ?? []);
   const confirmed = rows.flatMap(
     (r) => (r.meta as { endedSubscriptionIds?: string[] } | null)?.endedSubscriptionIds ?? [],
   );
-  return { last: stored[0] ?? null, all: [...stored, ...confirmed] };
+  const lastConfirmed = rows.some((r) => r.entityId === released[0]?.id);
+  return { last: stored[0] ?? null, lastConfirmed, all: [...stored, ...confirmed] };
 }
 
 /**

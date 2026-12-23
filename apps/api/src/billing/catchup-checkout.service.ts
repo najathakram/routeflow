@@ -32,6 +32,7 @@ import {
   type MarkerView,
 } from "./catchup-markers";
 import { planRefusalException, refusalCodesOf } from "./catchup-refusal";
+import { stripeSubscriptionIsOver } from "./end-card-billing";
 import { endedSubscriptions } from "./open-checkout-session";
 import { buildCatchupSessionParams, catchupRecurringCents } from "./catchup-session-params";
 import { PlatformPricingService } from "./platform-pricing.service";
@@ -177,7 +178,7 @@ export class CatchupCheckoutService {
     private readonly billing: BillingService,
   ) {}
 
-  /** READ-ONLY: what a catch-up would do for this tenant right now. Writes nothing, calls no Stripe. */
+  /** READ-ONLY: what a catch-up would do for this tenant right now. Writes nothing; asks Stripe only about a card still to be ended. */
   async plan(
     tenantId: string,
     now: Date = new Date(),
@@ -201,14 +202,10 @@ export class CatchupCheckoutService {
       },
     });
 
-    // W-2917: a card ended for a recorded payment counts as the stored one, so the page offers the ordinary link.
-    const cardSubId =
-      sub && (sub.stripeSubId ?? (await endedSubscriptions(this.prisma, tenantId)).last);
-
     const ineligible: string[] = [];
     if (!sub) ineligible.push("no_subscription_row");
     if (tenant.status !== "ACTIVE") ineligible.push("tenant_not_active");
-    if (cardSubId) ineligible.push("has_stripe_subscription");
+    if (sub?.stripeSubId) ineligible.push("has_stripe_subscription");
     if (sub && !sub.externalPayment) ineligible.push("not_manual_invoicing");
     // `ownClaim`: open() re-plans AFTER taking its own claim; that claim is not a reason to refuse itself
     if (sub?.catchupState && !opts.ownClaim) ineligible.push("claim_held");
@@ -296,6 +293,17 @@ export class CatchupCheckoutService {
     // Defensive: resolveTenantPricing falls back to STARTER, so this never fires today; it keeps a null key from
     // ever reaching the session (completion would otherwise transition the tenant to the wrong plan).
     if (!resolvedPlanKey && monthly != null) ineligible.push("no_plan_key");
+    // W-2917: a card ended for a recorded payment counts as the stored one only where no plan can be made from what
+    // was paid, or while Stripe still shows it live. Otherwise this plan is the link: it starts from the paid-through date.
+    let hasStripeSubscription = !!sub?.stripeSubId;
+    if (sub && !sub.stripeSubId && !sub.catchupState) {
+      const ended = await endedSubscriptions(this.prisma, tenantId);
+      hasStripeSubscription =
+        !!ended.last &&
+        (ineligible.length > 0 ||
+          (!ended.lastConfirmed && !(await stripeSubscriptionIsOver(this.stripe, ended.last))));
+      if (hasStripeSubscription) ineligible.push("has_stripe_subscription");
+    }
 
     return {
       tenantId,
@@ -305,7 +313,7 @@ export class CatchupCheckoutService {
       eligible: ineligible.length === 0,
       ineligible,
       claimState: sub?.catchupState ?? null,
-      hasStripeSubscription: !!cardSubId,
+      hasStripeSubscription,
       externalPayment: !!sub?.externalPayment,
       // the RESOLVED plan key (what the ordinary checkout puts in its metadata), never the raw row value
       planKey: resolvedPlanKey,

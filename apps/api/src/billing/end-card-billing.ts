@@ -47,11 +47,16 @@ export async function endStripeSubscriptionNow(
   } catch (err) {
     if (isStripeResourceMissing(err)) return true;
     // B408: cancelling an already-over subscription is a plain 400, so its status is re-read, never the message.
-    try {
-      return isTerminalStripeSubscriptionStatus((await stripe.getSubscription(args[0]))?.status);
-    } catch (readErr) {
-      return isStripeResourceMissing(readErr);
-    }
+    return stripeSubscriptionIsOver(stripe, args[0]);
+  }
+}
+
+/** Whether Stripe says a subscription is over or gone; false = live, or unknown. */
+export async function stripeSubscriptionIsOver(stripe: StripeService, subId: string) {
+  try {
+    return isTerminalStripeSubscriptionStatus((await stripe.getSubscription(subId))?.status);
+  } catch (readErr) {
+    return isStripeResourceMissing(readErr);
   }
 }
 
@@ -189,7 +194,13 @@ export async function finishCardBillingEnd(
             const paidSubId = s.status === "complete" ? stripeRefId(s.subscription) : null;
             if (!paidSubId || !paidPagesToo) continue;
             await end(paidSubId);
-            if (paidSubId !== row.entityId && ended.has(paidSubId)) paymentStarted = true;
+            // One that was the stored subscription was applied, so its payment was right, unless it was still clearing.
+            const stored = await d.prisma.auditLog.findFirst({
+              where: { tenantId, action: CARD_BILLING_STILL_TO_END_ACTION, entityId: paidSubId },
+              orderBy: { createdAt: "desc" },
+            });
+            const clearing = (stored?.meta as typeof meta)?.paymentStarted === true;
+            if (ended.has(paidSubId) && (!stored || clearing)) paymentStarted = true;
           }
         }
         await d.prisma.auditLog.create({

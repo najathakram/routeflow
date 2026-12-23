@@ -40,6 +40,7 @@ import { BillingEventService } from "./billing-event.service";
 import { emitAddonDelta, lockTenantForLedger } from "./addon-ledger";
 import { addonCodeOf, findAddonRow } from "./addon-row";
 import { assertLivePaymentsAllowed } from "./live-payments-wall";
+import { endedSubscriptions } from "./open-checkout-session";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../platform-admin/audit-actions.constant";
 import { roundMoney } from "@routeflow/pricing";
@@ -449,7 +450,10 @@ export class AddonService {
             ? await this.prisma.tenantSubscription.findUnique({ where: { tenantId } })
             : null;
           const byHand = !sub?.stripeSubId && sub?.externalPayment === true;
-          if (billed && !byHand) {
+          // Its card was ended when the trial was: the add-on goes on unbilled, like a trial's, until they pay again.
+          const cardEnded =
+            billed && !sub?.stripeSubId && !!(await endedSubscriptions(this.prisma, tenantId)).last;
+          if (billed && !byHand && !cardEnded) {
             if (!sub?.stripeSubId) {
               // A handled 4xx leaves no other trace — Sentry captures >= 500 only and there is no
               // access log — so the refusal is logged like addon.guard.ts's denials.
@@ -576,7 +580,7 @@ export class AddonService {
                 sku: skuToStore ?? undefined,
                 stripePriceId: comp ? null : (stripePriceId ?? undefined),
                 // SA-693: a comp never carries a Stripe item pointer, so a stale one is cleared.
-                stripeItemId: comp || byHand ? null : (stripeItemId ?? undefined),
+                stripeItemId: comp || byHand || cardEnded ? null : (stripeItemId ?? undefined),
                 // B865 / SA-277: the Stripe item carries `qty` — a stale quantity from an earlier
                 // grant must not survive a re-enable.
                 quantity: qty,

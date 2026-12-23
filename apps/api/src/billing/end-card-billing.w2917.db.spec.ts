@@ -445,6 +445,13 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
       },
     );
 
+    it("the same check again with its reference corrected says nothing about the card payment that was right", async () => {
+      const b = await business({ status: "ACTIVE", card: true });
+      page(b, "complete", { sub: b.subId }); // applied: it is the stored subscription
+      expect((await record(b.id, { paymentRef: "CHK-1" })).cardBillingEnded).toBe(true);
+      expect((await record(b.id, { paymentRef: "CHK-2" })).cardBillingEnded).toBe(true);
+    });
+
     it("no card and no Stripe customer: exactly as before, Stripe is not asked", async () => {
       const b = await business({ status: "TRIAL", customer: false });
       expect((await record(b.id)).cardBillingEnded).toBe(false);
@@ -537,6 +544,19 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
       await job.endCardBilling();
       expect(stripe.subs.get(b.subId).status).toBe("canceled");
     });
+  });
+
+  it("Enable add-on with a price just after End trial still saves, on and unbilled until they pay", async () => {
+    const b = await business({ status: "TRIAL", card: true });
+    await mutations.cancel(b.id);
+    await addons.enableAddon(b.id, "ACME_EXTRA", "price_acme");
+    const added = await prisma.tenantAddon.findFirstOrThrow({
+      where: { tenantId: b.id, sku: "ACME_EXTRA" },
+    });
+    expect(added).toMatchObject({ active: true, stripeItemId: null });
+    expect(Number(added.priceSnapshot)).toBe(0);
+    await addons.disableAddon(b.id, "ACME_EXTRA");
+    await addons.enableAddon(b.id, "ACME_EXTRA", "price_acme");
   });
 
   describe("extend the trial", () => {
@@ -639,20 +659,78 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
         harness.billing,
       ).plan(id);
 
-    it("is allowed, and the page offers that link and not the invoiced-by-hand one", async () => {
+    // On December 23: what the check paid is never charged again, so the invoiced-by-hand link is the one offered.
+    it.each([
+      [90, "2027-04-01", 7363],
+      [365, "2028-01-01", 7363],
+    ])(
+      "a check for %i days on a live card: the first full charge is %s",
+      async (days, firstFull, stubCents) => {
+        jest.useFakeTimers({
+          now: new Date("2026-12-23T08:00:00.000Z"),
+          doNotFake: ["nextTick", "setImmediate", "setTimeout", "setInterval"],
+        });
+        try {
+          const b = await business({ status: "ACTIVE", card: true });
+          await prisma.tenantAddon.deleteMany({ where: { tenantId: b.id } });
+          await record(b.id, { billingPeriodDays: days });
+          const r = await catchup(b.id);
+          expect(r).toMatchObject({ hasStripeSubscription: false, eligible: true, ineligible: [] });
+          const plan = r.plan as any;
+          expect(plan.trialEndAt.toISOString().slice(0, 10)).toBe(firstFull);
+          expect(plan.stub.totalCents).toBe(stubCents);
+        } finally {
+          jest.useRealTimers();
+        }
+      },
+    );
+
+    it("check, card, check: no invoiced-by-hand plan is possible, so the ordinary link is offered and opens", async () => {
       const b = await business({ status: "ACTIVE", card: true });
-      stripe.subs.get(b.subId).status = "canceled"; // over at Stripe, its id still stored
+      await prisma.tenantAddon.deleteMany({ where: { tenantId: b.id } });
       await record(b.id);
+      // that check was for October; since then they paid by card again, and that card is over at Stripe
+      for (const m of await prisma.auditLog.findMany({
+        where: {
+          tenantId: b.id,
+          action: { in: ["TENANT_MANUAL_ACTIVATION_MARKER", "TENANT_SUBSCRIPTION_ACTIVATED"] },
+        },
+      }))
+        await prisma.auditLog.update({
+          where: { id: m.id },
+          data: {
+            createdAt: new Date(Date.now() - 80 * DAY),
+            meta: {
+              ...(m.meta as object),
+              periodStart: new Date(Date.now() - 80 * DAY).toISOString(),
+              periodEnd: new Date(Date.now() - 50 * DAY).toISOString(),
+            },
+          },
+        });
+      await prisma.tenantSubscription.update({
+        where: { tenantId: b.id },
+        data: {
+          stripeSubId: b.subId,
+          externalPayment: false,
+          periodEnd: new Date(Date.now() + 5 * DAY),
+        },
+      });
+      await record(b.id, { paymentRef: "CHK-LATER", billingPeriodDays: 45 });
+      expect((await row(b.id)).stripeSubId).toBeNull();
+      const r = await catchup(b.id);
+      expect(r.plan).toEqual({ ok: false, reason: "paid_after_gap" });
+      expect(r.hasStripeSubscription).toBe(true);
       await expect(createLinkCheck(b.id)).resolves.toBeUndefined();
-      expect(await catchup(b.id)).toMatchObject({ hasStripeSubscription: true });
     });
 
     it("waits while Stripe has not confirmed the old card is over", async () => {
       const b = await business({ status: "ACTIVE", card: true });
+      await prisma.tenantAddon.deleteMany({ where: { tenantId: b.id } });
       stripe.cancelSubscription.mockRejectedValueOnce(new Error("unreachable"));
       await record(b.id);
       expect(await stillOpen(b.id)).toBe(1);
       await expect(createLinkCheck(b.id)).rejects.toThrow("already has a active");
+      expect(await catchup(b.id)).toMatchObject({ hasStripeSubscription: true, eligible: false });
     });
 
     it("a business that never had a card still uses the invoiced-by-hand link", async () => {
