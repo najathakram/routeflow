@@ -13,7 +13,8 @@ jest.mock("@/lib/auth-context", () => ({
   useAuth: () => ({ user: { id: "u1", role: "OPERATOR" } }),
 }));
 const mockPost = jest.fn();
-const mockPreview = jest.fn(previewRoute(() => []));
+let mockOpen: object[] = [];
+const mockPreview = jest.fn(previewRoute(() => mockOpen as never));
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn(async () => ({ data: { data: [], meta: {} } })),
@@ -136,5 +137,103 @@ describe("CustomerRecordPaymentModal: the old duplicate message after another sa
     fireEvent.click(inForm()!);
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
     expect(mockPost.mock.calls[1][1]).toMatchObject({ totalAmount: 160, recordAnyway: true });
+  });
+});
+
+function Reopenable() {
+  const [open, setOpen] = React.useState(true);
+  return open ? (
+    <CustomerRecordPaymentModal customerId="cust-1" onClose={() => setOpen(false)} />
+  ) : (
+    <button onClick={() => setOpen(true)}>Reopen</button>
+  );
+}
+
+const messageButtons = () => all().filter((b) => !b.closest("[role=dialog]"));
+const settle = () => new Promise((r) => setTimeout(r, 200));
+
+async function fillAndRefuse(button = "Save as paid") {
+  fireEvent.change(amount(), { target: { value: "150" } });
+  fireEvent.change(reference(), { target: { value: "R-1" } });
+  await planReady();
+  mockPost.mockRejectedValueOnce(dupError());
+  fireEvent.click(screen.getByRole("button", { name: button }));
+  await waitFor(() => expect(inForm()).not.toBeNull());
+}
+
+async function refusedTwice(button?: string) {
+  renderWithProviders(<Reopenable />);
+  await fillAndRefuse(button);
+  fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByText("Reopen"));
+  await fillAndRefuse(button);
+  mockPost.mockResolvedValue(saved);
+}
+
+const oneSaved = async () => {
+  await settle();
+  expect(mockPost).toHaveBeenCalledTimes(3); // two refused, one saved
+};
+
+describe("CustomerRecordPaymentModal: a reopened form and the message from before (W-2931)", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockPost.mockReset();
+    clearPaymentKeyRegistry();
+    // an open invoice takes the 150: with nothing owed a draft cannot be saved
+    mockOpen = [
+      {
+        id: "b",
+        invoiceNumber: "INV-b",
+        status: "SENT",
+        issueDate: "2026-09-01T00:00:00.000Z",
+        createdAt: "2026-09-01T00:00:00.000Z",
+        balanceDue: 200,
+      },
+    ];
+  });
+  afterEach(() => (mockOpen = []));
+
+  it.each(["Save as paid", "Save as draft"])(
+    "%s: newest message closed, the form's button, then any message left",
+    async (button) => {
+      await refusedTwice(button);
+      const x = screen.getAllByRole("button", { name: "Dismiss", hidden: true });
+      fireEvent.click(x[x.length - 1]!);
+      fireEvent.click(inForm()!);
+      await screen.findByText("Reopen");
+      messageButtons().forEach((b) => fireEvent.click(b));
+      await oneSaved();
+    },
+  );
+
+  it("the second refusal shows its own message, which records once after Cancel", async () => {
+    await refusedTwice();
+    expect(messageButtons()).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(messageButtons()[0]!);
+    await oneSaved();
+  });
+
+  it.each(["form first", "messages first"])("both pressed, %s", async (order) => {
+    await refusedTwice();
+    const inTheForm = inForm()!;
+    const messages = messageButtons();
+    if (order === "form first") fireEvent.click(inTheForm);
+    messages.forEach((b) => fireEvent.click(b));
+    if (order === "messages first") fireEvent.click(inTheForm);
+    await oneSaved();
+  });
+
+  it("opening the form for another customer leaves this message, and it records for its own", async () => {
+    const view = renderWithProviders(<Reopenable />);
+    await fillAndRefuse();
+    view.rerender(<CustomerRecordPaymentModal key="b" customerId="cust-2" onClose={onClose} />);
+    expect(messageButtons()).toHaveLength(1);
+    mockPost.mockResolvedValue(saved);
+    fireEvent.click(messageButtons()[0]!);
+    await settle();
+    expect(mockPost).toHaveBeenCalledTimes(2);
+    expect(mockPost.mock.calls[1]![1]).toMatchObject({ customerId: "cust-1" });
   });
 });
