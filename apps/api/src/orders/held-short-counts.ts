@@ -21,18 +21,32 @@ export interface LineBeforeEdit {
 
 /**
  * W-2846: `heldShortCounts` by the ids the lines have AFTER the edit wrote them, each in its line's own unit. A full-list
- * save re-creates the lines: they are matched by product (an unlisted line by its name), then in list order, and what is
- * left over on either side goes with the last pair. Lines matched to a short one bill together at most the pieces it
- * billed, so another pack or unit changes the count, never the goods. `billed` is that count for every matched line.
+ * save re-creates the lines: they are matched by product (an unlisted line by its name), first by the line id the list
+ * names, then by equal count, then in list order, and what is left over on either side goes with the last pair. Lines
+ * matched to a short one bill together at most the pieces it billed, so another pack or unit changes the count, never the
+ * goods. `asked` is `before` with what is owed counted as billed (invoice-owed.ts): it decides what is short, and how
+ * much. `billed` is the count each matched line has on the invoice as it stands.
+ *
+ * `joined`: the save folded other goods into this order (a cart, or other orders). What was billed or due on either side
+ * stays billed; only what was left out on purpose stays out. The lines given are those left short on the other orders.
  */
 export async function heldCountsAfter(
   tx: Pick<Prisma.TransactionClient, "orderItem">,
   orderId: string,
   before: ReadonlyArray<LineBeforeEdit>,
-  recreated: boolean,
+  {
+    asked = before,
+    recreated,
+    joined,
+  }: {
+    asked?: ReadonlyArray<LineBeforeEdit>;
+    /** A full-list save: its entries (`writtenOrder`). */
+    recreated?: ReadonlyArray<ListEntry>;
+    joined?: ReadonlyArray<LineBeforeEdit>;
+  } = {},
 ): Promise<{ held: HeldCounts; billed: HeldCounts } | undefined> {
-  const short = heldShortCounts(before);
-  if (!short) return undefined;
+  const short = heldShortCounts(asked);
+  if (!short && !joined?.length) return undefined;
   const now = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
     orderBy: ORDER_LINE_ORDER_BY,
@@ -50,32 +64,63 @@ export async function heldCountsAfter(
   type Line = (typeof now)[number];
   const held = new Map<string, number>();
   const billed = new Map<string, number>();
-  const share = (was: ReadonlyArray<LineBeforeEdit>, lines: ReadonlyArray<Line>) => {
-    const { product } = lines[0];
-    let left = was.reduce(
-      (n, l) => n + Number(l.invoicedQty ?? 0) * piecesPerQtyOf({ ...l, product }),
-      0,
-    );
-    for (const line of lines) {
+  const pieces = (l: LineBeforeEdit, { product }: Line, count: unknown = l.qty) =>
+    Number(count ?? 0) * piecesPerQtyOf({ ...l, product });
+  const counts = (was: ReadonlyArray<LineBeforeEdit>, lines: ReadonlyArray<Line>, more = 0) => {
+    let left = was.reduce((n, l) => n + pieces(l, lines[0], l.invoicedQty), more);
+    return lines.map((line) => {
       const per = piecesPerQtyOf(line);
       const places = line.boxes != null ? 1 : 1000; // a box split counts whole pieces
       const most = Math.floor(roundQty((left / per) * places)) / places; // down: never more than was billed
       const count = Math.min(Number(line.qty), most);
-      billed.set(line.id, count);
-      if (was.some((l) => short.has(l.id))) held.set(line.id, count);
       left -= count * per;
+      return [line.id, count] as const;
+    });
+  };
+  const share = (was: ReadonlyArray<LineBeforeEdit>, lines: ReadonlyArray<Line>) => {
+    for (const [id, count] of counts(was, lines)) billed.set(id, count);
+    const { grown, out } = joinedPieces(was, lines);
+    if (!out && !was.some((l) => short?.has(l.id))) return;
+    const due = asked
+      .filter((l) => was.some((w) => w.id === l.id))
+      .map((l) => (short?.has(l.id) ? l : { ...l, invoicedQty: l.qty })); // not left short: due in full
+    for (const [id, count] of counts(due, lines, grown - out)) held.set(id, count);
+  };
+  /** The pieces other orders added to these lines, and how many of those were left out on purpose there. */
+  const leftOut = new Map(joined?.map((l) => [l, Number(l.qty) - Number(l.invoicedQty ?? 0)]));
+  const joinedPieces = (was: ReadonlyArray<LineBeforeEdit>, lines: ReadonlyArray<Line>) => {
+    if (!joined) return { grown: 0, out: 0 };
+    const sum = (ls: ReadonlyArray<LineBeforeEdit>) =>
+      ls.reduce((n, l) => n + pieces(l, lines[0]), 0);
+    const grown = Math.max(0, sum(lines) - sum(was));
+    let out = 0;
+    for (const [l, count] of leftOut) {
+      if ((l.productId ?? l.name) !== (lines[0].productId ?? lines[0].name)) continue;
+      const take = Math.min(pieces(l, lines[0], count), grown - out);
+      out += take;
+      leftOut.set(l, count - take / piecesPerQtyOf({ ...l, product: lines[0].product }));
     }
+    return { grown, out };
   };
 
   const live = before.filter((l) => l.status !== "CANCELLED");
-  for (const own of live) {
-    const line = now.find((l) => l.id === own.id);
-    if (line) share([own], [line]);
+  for (const was of live) {
+    const line = now.find((l) => l.id === was.id);
+    if (line) share([was], [line]);
   }
-  if (!recreated) return { held, billed };
+  const own = new Set(live.map((l) => l.id));
+  if (!recreated) {
+    for (const line of joined?.length ? now.filter((l) => !own.has(l.id)) : []) share([], [line]);
+    return { held, billed };
+  }
 
   const gone = live.filter((l) => Number(l.qty) > 0 && !billed.has(l.id));
   const made = now.filter((l) => !billed.has(l.id));
+  // the new lines follow the list one to one, or its ids say nothing
+  const inStep =
+    recreated.length === made.length &&
+    made.every((l, n) => l.productId === (recreated[n].productId ?? null));
+  const named = new Map(inStep ? made.map((l, n) => [l.id, lineOf(recreated[n])]) : []);
   type Named = { productId?: string | null; name?: string | null };
   const keyOf = (l: Named, others: ReadonlyArray<Named>) =>
     l.productId ??
@@ -84,11 +129,52 @@ export async function heldCountsAfter(
   for (const key of new Set(gone.map((l) => keyOf(l, made)))) {
     const was = gone.filter((l) => keyOf(l, made) === key);
     const lines = made.filter((l) => keyOf(l, gone) === key);
+    const pair = (same: (old: LineBeforeEdit, line: Line) => boolean) => {
+      for (const old of [...was]) {
+        const at = lines.findIndex((line) => same(old, line));
+        if (at < 0) continue;
+        // the last one of a side is shared when the other has more: a line split in two, or two made one bigger line
+        if (was.length === 1 && lines.length > 1 && !joined) continue;
+        if (
+          lines.length === 1 &&
+          was.length > 1 &&
+          pieces(lines[at], lines[at]) > pieces(old, lines[at])
+        )
+          continue;
+        share([old], lines.splice(at, 1));
+        was.splice(was.indexOf(old), 1);
+      }
+    };
+    pair((old, line) => named.get(line.id) === old.id);
+    pair((old, line) => pieces(old, line) === pieces(line, line));
     const last = Math.min(was.length, lines.length) - 1;
     for (let i = 0; i < last; i++) share([was[i]], [lines[i]]);
-    if (last >= 0) share(was.slice(last), lines.slice(last));
+    // a merge splits no line: what is left over on its side is new
+    if (last >= 0) share(was.slice(last), joined ? [lines[last]] : lines.slice(last));
   }
   return { held, billed };
+}
+
+type ListEntry = {
+  id?: string;
+  orderItemId?: string;
+  sourceLineId?: string;
+  productId?: string | null;
+};
+const lineOf = (e: ListEntry) => e.id ?? e.orderItemId ?? e.sourceLineId;
+
+/** A full list in the order it is written: a buyer's goes in the slots of the lines it replaces, its new lines last. */
+export function writtenOrder(
+  list: ReadonlyArray<ListEntry>,
+  before: ReadonlyArray<{ id: string }>,
+  role: string | undefined,
+): ReadonlyArray<ListEntry> {
+  if (role !== "CUSTOMER") return list;
+  const slot = (e: ListEntry) => {
+    const at = before.findIndex((l) => l.id === lineOf(e));
+    return at < 0 ? before.length : at;
+  };
+  return [...list].sort((a, b) => slot(a) - slot(b));
 }
 
 /**

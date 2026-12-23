@@ -14,6 +14,8 @@ import { orderLineTest } from "@routeflow/pricing"; // B1659: the one order-line
 /** What reconcileOrderDraftInvoice returns when the order's invoices are partials it must not touch. */
 export const RECONCILE_PARTIALS = "partials" as const;
 export type ReconcilePartials = typeof RECONCILE_PARTIALS;
+/** W-2846: what it returns when a save left the invoice as it was: only the next judged save may rebuild it. */
+export const RECONCILE_KEPT = "kept" as const;
 
 export interface PartitionInvoice {
   id?: string;

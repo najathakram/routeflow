@@ -79,6 +79,7 @@ describe("approveChangeRequestAtStop: reconcile call after commit (B1659 R9)", (
     expect(invoices.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
       basis: "order",
       shortDraftIsPartial: undefined, // W-2667: hand-split drafts stay as they are
+      owed: true, // W-2846
     });
   });
 
@@ -87,6 +88,7 @@ describe("approveChangeRequestAtStop: reconcile call after commit (B1659 R9)", (
     expect(invoices.reconcileOrderDraftInvoice).toHaveBeenCalledWith("ord-1", {
       basis: "order",
       shortDraftIsPartial: true,
+      owed: true, // W-2846
     });
   });
 });

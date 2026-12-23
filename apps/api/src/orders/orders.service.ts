@@ -292,6 +292,7 @@ import {
 } from "./delivered-stamp";
 import * as carrierGuard from "./order-carrier-guard";
 import { replayMergeReconcile } from "./replay-merge-reconcile";
+import { noteLineWrites } from "./invoice-owed";
 import {
   throwIfWithCarrier,
   invoicesAtShipment,
@@ -2081,6 +2082,7 @@ export class OrdersService implements OnApplicationBootstrap {
       prisma: this.prisma,
       sale: opts?.sale, // IF-1S PR 3: the invoice translator's token and reason (no transaction is ever passed)
       correction: opts?.correction, // W-1726 PR1b
+      mergesCart: opts?.isCreateMerge || (user?.role === UserRole.CUSTOMER && !opts?.buyerLineIds),
     });
     await dl.assertPre(); // B1234: before any side effect (SA-1506: the decider's CORRECT / LOCKED)
     const { carrier, postDeliveryEdit } = await editGuards(this, order, user, dto, isDiffPayload); // B1083 D2, B215, W-861, W-871
@@ -3796,7 +3798,7 @@ export class OrdersService implements OnApplicationBootstrap {
     const creditMode = await this.resolveCreditMode();
     const carrier = await carrierGuard.carrierEditGuard(this, order); // SA-696, read off the tx's connection
 
-    const { subtotal, tax, total, shippingFee } = await this.stockTx(
+    const { subtotal, tax, total, shippingFee, held } = await this.stockTx(
       "orders.approveChangeRequestAtStop",
       async (tx: any) => {
         // WP1/F2: same in-tx snapshot as updateOrderItems: lock the order row so a concurrent web PATCH of this order serializes behind (or ahead of)
@@ -4301,7 +4303,9 @@ export class OrdersService implements OnApplicationBootstrap {
           "CHANGE_REQUEST",
           cr.note,
         );
-        return { subtotal, tax, total, shippingFee };
+        const by = { orderId: order.id, tenantId: this.prisma.getTenantId(), userId: resolver.sub };
+        const held = await noteLineWrites(tx, by, heldItems); // W-2846
+        return { subtotal, tax, total, shippingFee, held };
       },
       { timeout: 15_000 },
     );
@@ -4310,6 +4314,8 @@ export class OrdersService implements OnApplicationBootstrap {
     await this.invoicesService.reconcileOrderDraftInvoice(order.id, {
       basis: "order",
       shortDraftIsPartial: shortDraftOf(order.lineItems), // B1659 R9, W-2667
+      held,
+      owed: true,
     });
 
     // SA-1156 section 0: the door apply re-synced the DRAFT above, so run the same credit settle the office edit runs

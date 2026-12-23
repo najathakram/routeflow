@@ -182,6 +182,7 @@ import {
   inOrderBillingTxAfter,
   withOrderBillingLock,
 } from "./order-billing-lock";
+import { rebuildOwed } from "../orders/invoice-owed";
 import {
   reconcileSplitOrderDrafts,
   type DraftReconcileOpts,
@@ -1363,9 +1364,12 @@ export class InvoicesService {
    */
   async reconcileOrderDraftInvoice(orderId: string, opts: DraftReconcileOpts) {
     // SA-760 R-1: always in a tx, Order -> Invoices locked before the sole-draft check is re-read.
-    return inOrderBillingTxAfter(this.prisma, opts.tx, opts.after, orderId, (tx, after) =>
-      this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after }),
-    );
+    return inOrderBillingTxAfter(this.prisma, opts.tx, opts.after, orderId, (tx, after) => {
+      const by = { orderId, tenantId: this.prisma.getTenantId(), userId: opts.actor };
+      const run = (held: HeldCounts | undefined) =>
+        this.reconcileOrderDraftInvoiceLocked(orderId, { ...opts, tx, after, held });
+      return opts.owed ? rebuildOwed(tx, by, opts.held, run) : run(opts.held);
+    });
   }
 
   private followDeps(): FollowDeps {

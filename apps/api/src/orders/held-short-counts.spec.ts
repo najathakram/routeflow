@@ -1,3 +1,4 @@
+import { heldCountsAfter } from "./held-short-counts";
 import { billedCountOf, heldShortCounts } from "./merge-idempotency";
 
 /** W-2846: the pure half. The saves themselves are in held-short-counts.db.spec.ts. */
@@ -21,5 +22,20 @@ describe("W-2846 held counts", () => {
     expect([bills("a", 60), bills("a", 48), bills("a", 40)]).toEqual([44, 44, 40]);
     expect(bills("b", 3)).toBe(3);
     expect(billedCountOf({ id: "a", qty: 60 })).toBe(60);
+  });
+
+  it("a list that names no lines: two lines of one product pair by equal count, then in list order", async () => {
+    const at = (id: string, qty: number, invoicedQty?: number) => ({
+      ...{ id, productId: "p", qty, invoicedQty, name: null },
+      ...{ boxes: null, pieces: null, unitsPerBox: null, product: null },
+    });
+    const before = [at("a", 24, 20), at("b", 48, 48)];
+    const held = async (...now: Array<ReturnType<typeof at>>) => {
+      const tx = { orderItem: { findMany: async () => now } } as never;
+      const recreated = now.map(({ productId }) => ({ productId }));
+      return [...(await heldCountsAfter(tx, "o", before, { recreated }))!.held];
+    };
+    expect(await held(at("x", 48), at("y", 24))).toEqual([["y", 20]]);
+    expect(await held(at("x", 36), at("y", 12))).toEqual([["x", 20]]);
   });
 });

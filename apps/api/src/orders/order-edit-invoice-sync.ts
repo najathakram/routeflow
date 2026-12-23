@@ -1,6 +1,6 @@
 import { InvoiceStatus } from "@prisma/client";
 import type { InvoicesService } from "../invoices/invoices.service";
-import { RECONCILE_PARTIALS } from "../invoices/invoice-partition";
+import { RECONCILE_KEPT, RECONCILE_PARTIALS } from "../invoices/invoice-partition";
 import type { OutOfStepReason } from "../invoices/invoice-order-match";
 import type { InvoiceRestated } from "@routeflow/types";
 import { staleDraftOf } from "../invoices/split-draft-reconcile";
@@ -82,6 +82,8 @@ export async function syncInvoicesAfterEdit(
     heldCounts?: HeldCounts;
     /** W-2846: the edit was saved and this invoice left as it was; it no longer matches the order. */
     keptInvoiceId?: string;
+    /** W-2846: this edit asked more of the invoices than they bill; said when the part drafts below stay as they are. */
+    owedInvoiceId?: string;
   },
   actor: string | null,
   staffEdit: boolean,
@@ -123,10 +125,16 @@ export async function syncInvoicesAfterEdit(
       ...(actor ? { actor } : {}),
       ...(routing.fullyBilledBefore ? { shortDraftIsPartial: false } : {}), // W-2667: part drafts follow
       ...(routing.heldCounts ? { held: routing.heldCounts } : {}),
+      owed: true, // W-2846: with what an earlier save could not bill
     });
     rebuilt = res !== null && res !== RECONCILE_PARTIALS;
+    if (res === RECONCILE_KEPT) invoiceOutOfStep = await reportBail(orderId, report);
     if (res === RECONCILE_PARTIALS)
-      invoiceOutOfStep = await reportStale(orderId, !!routing.fullyBilledBefore, report);
+      invoiceOutOfStep =
+        (await reportStale(orderId, !!routing.fullyBilledBefore, report)) ??
+        (routing.owedInvoiceId
+          ? { invoiceId: routing.owedInvoiceId, reason: "RESYNC_BAILED" }
+          : undefined);
   }
   // SA-760 Q-760-1 (owner 10-10): where no rebuild restated the invoices, a staff edit's PRICE changes reach
   // the order's DRAFT partials (price only, under the R-1 lock order); issued partials never change.

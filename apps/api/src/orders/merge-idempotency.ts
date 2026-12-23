@@ -117,12 +117,11 @@ export function heldShortCounts(
   lines: ReadonlyArray<{ id: string; qty?: unknown; invoicedQty?: unknown }>,
 ): HeldCounts | undefined {
   if (!shouldSkipInPlaceResync(lines)) return undefined;
-  return new Map(
-    lines
-      .filter((li) => Number(li.invoicedQty ?? 0) < Number(li.qty ?? 0) - QTY_EPSILON)
-      .map((li) => [li.id, Number(li.invoicedQty ?? 0)]),
-  );
+  return new Map(lines.filter(isShort).map((li) => [li.id, Number(li.invoicedQty ?? 0)]));
 }
+
+export const isShort = (li: { qty?: unknown; invoicedQty?: unknown }): boolean =>
+  Number(li.invoicedQty ?? 0) < Number(li.qty ?? 0) - QTY_EPSILON;
 
 /** What a rebuild on the order's counts bills of a line: a held one no more than its count. Writer and projectors ask here. */
 export const billedCountOf = (li: { id: string; qty?: unknown }, held?: HeldCounts): number =>

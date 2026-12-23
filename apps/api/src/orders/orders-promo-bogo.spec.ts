@@ -648,6 +648,7 @@ describe("OrdersService — BUY_N_GET_M (BOGO)", () => {
         routeRun: { id: "run-1", status: "IN_PROGRESS", driverId: "drv-1" },
         routeRunStop: { id: "stop-1", status: "PENDING" },
       });
+      prisma.orderItem.findUnique.mockResolvedValue(line); // the locked re-read of the line
       prisma.changeRequest.updateMany.mockResolvedValue({ count: 1 });
       prisma.customer.findUnique.mockResolvedValue({ creditLimit: null, pricingTier: 1 });
       prisma.orderRevision.aggregate.mockResolvedValue({ _max: { revisionNumber: null } });

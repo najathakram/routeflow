@@ -37,6 +37,8 @@ export interface DraftReconcileOpts {
   actor?: string | null;
   /** W-2846: an order edit's lines that were billed short ("order" basis only). */
   held?: HeldCounts;
+  /** W-2846: this rebuild follows an order edit: it bills what the edits still owe the invoice (orders/invoice-owed.ts). */
+  owed?: true;
 }
 
 /**

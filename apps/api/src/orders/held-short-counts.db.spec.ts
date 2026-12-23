@@ -30,6 +30,7 @@ import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-l
 import { invoicesNeedReview } from "../invoices/invoice-partition";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
+import type { OrdersService } from "./orders.service";
 import { captureProductsReturn } from "./testing/capture-products-return";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -101,12 +102,17 @@ describeDb(
       await prisma.auditLog.deleteMany(w);
       await prisma.stockMovement.deleteMany(w);
       await prisma.deliveryMutation.deleteMany(w);
+      await prisma.changeRequest.deleteMany(w);
       await prisma.invoicePayment.deleteMany({ where: { invoice: { tenantId } } });
       await prisma.invoiceItem.deleteMany(w);
       await prisma.invoice.deleteMany(w);
       await prisma.orderRevision.deleteMany(w);
       await prisma.orderItem.deleteMany(w);
       await prisma.order.deleteMany(w);
+      await prisma.routeRunStop.deleteMany(w);
+      await prisma.routeRun.deleteMany(w);
+      await prisma.routeStop.deleteMany(w);
+      await prisma.route.deleteMany(w);
       await prisma.customer.deleteMany(w);
       await prisma.product.deleteMany(w);
       await prisma.trackedCategory.deleteMany(w);
@@ -304,14 +310,33 @@ describeDb(
 
     let marker: unknown; // the last save's `invoiceOutOfStep`: "Saved. The invoice was not updated."
 
+    /** What the customer's page sends: products, counts and the lines it names. */
+    const buyerList = (dto: Record<string, unknown>): any => ({
+      items: ((dto.items ?? []) as any[]).map(({ productId, qty, id, orderItemId = id }) => ({
+        productId,
+        qty,
+        ...(orderItemId ? { orderItemId } : {}),
+      })),
+    });
     /** A save on the order page; the refusal's code (and words) when it is refused. */
-    const save = (s: Seeded, dto: Record<string, unknown>, role: Role = "TENANT_ADMIN") =>
+    const save = (
+      s: Seeded,
+      dto: Record<string, unknown>,
+      role: Role = "TENANT_ADMIN",
+      // the customer's own list, as both of its routes send it; a new cart folded in goes without
+      opts: Parameters<OrdersService["updateOrderItems"]>[3] = role === "CUSTOMER"
+        ? { buyerLineIds: true }
+        : undefined,
+    ) =>
       h.tenantCtx
         .run(s.tenantId, () =>
           h.orders.updateOrderItems(
             s.orderId,
-            { replaceAll: false, items: [], ackSentRevert: true, ...dto },
+            opts?.buyerLineIds
+              ? buyerList(dto)
+              : { replaceAll: false, items: [], ackSentRevert: true, ...dto },
             s.principal(role),
+            opts,
           ),
         )
         .then(
@@ -647,7 +672,7 @@ describeDb(
     describe("a full-list save (every line sent, new ids) before delivery", () => {
       const list = (s: Seeded, role: Role = "CUSTOMER") =>
         s.rows.map((r) => ({
-          ...(role === "TENANT_ADMIN" ? { id: r.id } : {}), // the office names its lines
+          ...(role === "DRIVER" ? {} : { id: r.id }), // the office and the customer name their lines
           productId: r.productId,
           qty: Number(r.qty),
           ...(r.boxes != null ? { boxes: r.boxes, pieces: r.pieces } : {}),
@@ -735,6 +760,26 @@ describeDb(
           240, // was 250
           ["92 of 96", "2 of 2"],
         ],
+        [
+          "the full one of two lines of A taken off: the short one keeps its 44",
+          [A, B, again],
+          (s) => [
+            { id: s.a.id, productId: s.a.productId, qty: 48, boxes: 4, pieces: 0 },
+            { productId: s.b.productId, qty: 2 },
+          ],
+          120, // was 130
+          ["44 of 48", "2 of 2"],
+        ],
+        [
+          "the short one of two lines of A taken off: the full one stays full",
+          [A, B, again],
+          (s) => [
+            { productId: s.b.productId, qty: 2 },
+            { id: s.rows[2].id, productId: s.a.productId, qty: 48, boxes: 4, pieces: 0 },
+          ],
+          130,
+          ["2 of 2", "48 of 48"],
+        ],
       ])(
         "%s",
         async (_n, lines, items, total, counts) => {
@@ -804,6 +849,504 @@ describeDb(
         await expectKept(s, await save(s, orderNote()), 2); // was 115
         expect(await billed(s)).toEqual(["0 of 48", "2 of 2"]);
       }, 90_000);
+    });
+
+    describe("goods the last save could not put on the invoice are billed by the next one", () => {
+      const full: Seed = { status: "CONFIRMED", on: false, lines: [{ ...A, billed: 48 }, B] };
+      const total = async (s: Seeded) => (await bills(s)).map((i) => i.total);
+      const product = async (s: Seeded) =>
+        (
+          await h.prisma.product.create({
+            data: {
+              name: `New ${s.slug}`,
+              unit: "ea",
+              pricePerUnit: 4,
+              currentStock: 50,
+              tenantId: s.tenantId,
+            },
+          })
+        ).id;
+      const addC = async (s: Seeded) => ({ items: [{ productId: await product(s), qty: 5 }] });
+      const aTo = (s: Seeded, qty: number) => ({
+        items: [{ id: s.a.id, qty, boxes: Math.floor(qty / 12), pieces: qty % 12 }],
+      });
+      const aAt = (s: Seeded, unitPrice: number) => ({
+        items: [{ id: s.a.id, unitPrice, overrideReason: "deal" }],
+      });
+      /** The next rebuild after a commit runs `instead` first: another save that waited on the order, or a crash. */
+      const beforeStep = (instead: () => Promise<unknown>) => {
+        const step = h.invoicesService.reconcileOrderDraftInvoice.bind(h.invoicesService);
+        jest
+          .spyOn(h.invoicesService, "reconcileOrderDraftInvoice")
+          .mockImplementationOnce(async (...args) => {
+            await instead();
+            return step(...args);
+          });
+      };
+      /** Two saves at once: the second commits before the first's invoice step, and its own step comes last. */
+      const waiting = async (
+        s: Seeded,
+        first: Record<string, unknown>,
+        second: Record<string, unknown>,
+        role?: Role,
+      ) => {
+        let done!: () => void;
+        const firstStep = new Promise<void>((resolve) => (done = resolve));
+        let later: Promise<unknown> | undefined;
+        beforeStep(
+          () =>
+            new Promise<void>((committed) => {
+              beforeStep(async () => {
+                committed();
+                await firstStep;
+              });
+              later = save(s, second, role);
+            }),
+        );
+        const answer = await save(s, first).finally(() => done());
+        expect([answer, await later]).toEqual(["saved", "saved"]);
+      };
+      const failed = async (s: Seeded, dto: Record<string, unknown>) => {
+        beforeStep(() => Promise.reject(new Error("the invoice step died")));
+        await expect(save(s, dto)).rejects.toThrow("the invoice step died"); // saved, as today
+      };
+      afterEach(() => jest.restoreAllMocks());
+
+      it.each<[string, (s: Seeded) => Promise<Record<string, unknown>>, Role, number]>([
+        ["C added, a note waits", addC, "TENANT_ADMIN", 150], // was 130
+        ["A 48 to 60, a driver's note waits", async (s) => aTo(s, 60), "DRIVER", 160], // was 130
+      ])(
+        "%s, then one more note",
+        async (_n, first, role, right) => {
+          const s = await seed(full);
+          const dto = await first(s);
+          await waiting(s, dto, orderNote(), role);
+          expect(await total(s)).toEqual([right]);
+          expect(await save(s, orderNote())).toBe("saved");
+          expect([await total(s), marker]).toEqual([[right], undefined]);
+        },
+        120_000,
+      );
+
+      it("C added, a whole list waits: 155.00", async () => {
+        const s = await seed(full);
+        const { items } = await addC(s);
+        const list = [
+          { productId: s.a.productId, qty: 48, boxes: 4, pieces: 0 },
+          { productId: s.b.productId, qty: 3 },
+          ...items,
+        ];
+        await waiting(s, { items }, { replaceAll: true, items: list });
+        expect(await save(s, orderNote())).toBe("saved");
+        expect(await total(s)).toEqual([155]); // was 135
+      }, 120_000);
+
+      it.each<[string, (s: Seeded) => Record<string, unknown>, number]>([
+        ["a note", orderNote, 150], // was 130
+        ["a price", price, 174],
+        ["A to 60", (s) => aTo(s, 60), 180],
+        ["B taken off", (s) => ({ items: [{ id: s.b.id, action: "DELETE" }] }), 140],
+        ["another failure, then a note", orderNote, 150],
+      ])(
+        "C added, the invoice step fails, then %s",
+        async (name, next, right) => {
+          const s = await seed(full);
+          await failed(s, await addC(s));
+          expect(await total(s)).toEqual([130]);
+          if (name.startsWith("another")) await failed(s, orderNote());
+          expect(await save(s, next(s))).toBe("saved");
+          expect([await total(s), marker]).toEqual([[right], undefined]);
+        },
+        120_000,
+      );
+
+      it("A short on purpose, C pending: the next save bills C and holds A", async () => {
+        const s = await seed({ status: "CONFIRMED", on: false });
+        await failed(s, await addC(s));
+        expect(await save(s, orderNote())).toBe("saved");
+        expect(await total(s)).toEqual([140]); // was 120
+        expect(await billed(s)).toEqual(["44 of 48", "2 of 2", "5 of 5"]);
+      }, 120_000);
+
+      it("a whole list whose step fails keeps A short under its new line", async () => {
+        const s = await seed({ status: "CONFIRMED", on: false });
+        const items = [
+          { productId: s.a.productId, qty: 48, boxes: 4, pieces: 0 },
+          { productId: s.b.productId, qty: 3 },
+        ];
+        await failed(s, { replaceAll: true, items });
+        expect(await save(s, orderNote())).toBe("saved");
+        expect(await total(s)).toEqual([125]); // 135 when the new lines read as nothing billed
+      }, 120_000);
+
+      // A's price that keeps the invoice with B's cut and alone, the total once C is added, both totals with A back
+      it.each<
+        [string, Seed, (s: Seeded) => Promise<unknown>, number[], number | null, number, number]
+      >([
+        ["a credit memo of 102.00", {}, (s) => memo(s), [28, 28], null, 125, 140],
+        ["an uncleared check", { paid: 120 }, uncleared, [28, 28], 132.67, 125, 140],
+        ["a discount of 100.00", { discount: 100 }, async () => 0, [22, 24], 18, 25, 40],
+        [
+          "a discount, before delivery, switch off",
+          { status: "CONFIRMED", on: false, discount: 100 },
+          async () => 0,
+          [22, 24],
+          18,
+          25,
+          40,
+        ],
+      ])(
+        "%s kept the invoice: B's third unit and a new product are billed with A's price back",
+        async (_n, o, stand, [low, alone], added, withB, withC) => {
+          const b = await seed(o);
+          await stand(b);
+          const cut = [...aAt(b, low).items, ...otherQty(b).items];
+          expect(await save(b, { items: cut })).toBe("saved");
+          expect(marker).toBeDefined();
+          expect(await save(b, aAt(b, 30))).toBe("saved");
+          expect([await total(b), marker]).toEqual([[withB], undefined]); // was B at 2 of 3, and no word of it
+
+          const c = await seed(o);
+          await stand(c);
+          await expectKept(c, await save(c, aAt(c, alone)), o.discount ? 20 : 120);
+          expect(await save(c, await addC(c))).toBe("saved"); // C's 20.00 may bring the invoice in step by itself
+          expect([await total(c), !!marker]).toEqual([[added ?? 120], added === null]);
+          expect(await save(c, aAt(c, 30))).toBe("saved");
+          expect([await total(c), marker]).toEqual([[withC], undefined]);
+        },
+        180_000,
+      );
+
+      it("the same key sent again keeps a short draft: 120.00", async () => {
+        const s = await seed({ status: "CONFIRMED", on: false });
+        expect(await save(s, orderNote())).toBe("saved");
+        const again = () =>
+          h.tenantCtx.run(s.tenantId, () =>
+            h.orders.replayMergeReconcile(s.orderId, s.customer.id, undefined),
+          );
+        await again();
+        expect(await total(s)).toEqual([120]); // was 130
+        await failed(s, otherQty(s));
+        await again(); // the replay after a crash bills what the save asked
+        expect(await total(s)).toEqual([125]);
+      }, 120_000);
+
+      it.each([
+        ["1 more of B", 1, 1, 125], // was 135
+        ["12 pcs of A, all billed there: 56", 0, 12, 150], // was 160
+        ["12 pcs of A with 10 billed there: 54", 0, 12, 145, 10], // was 160
+        ["12 pcs of A and has no invoice yet: 56", 0, 12, 150, null], // was 160
+        ["2 of a new product with 1 billed there: 1", 2, 2, 125, 1], // was 140
+        ["12 pcs of A with 10 billed there, A due in full here: 58", 0, 12, 155, 10, true], // was 160
+      ] as Array<[string, number, number, number, (number | null)?, boolean?]>)(
+        "Force consolidate, the other order brings %s",
+        async (_n, line, qty, right, there = qty, full = false) => {
+          const lines = full ? [{ ...A, billed: 48 }, B] : undefined;
+          const s = await seed({ status: "CONFIRMED", on: false, ...(lines ? { lines } : {}) });
+          if (full)
+            // a draft made with the order counts nothing as billed yet
+            await h.prisma.orderItem.updateMany({
+              where: { orderId: s.orderId },
+              data: { invoicedQty: 0 },
+            });
+          const { tenantId, customer } = s;
+          const pending = { status: "PENDING" as const };
+          const productId = s.rows[line]?.productId ?? (await product(s));
+          const price = line ? 5 : 30;
+          const money = line ? qty * price : price;
+          const other = await h.prisma.order.create({
+            data: { ...pending, customerId: customer.id, subtotal: money, total: money, tenantId },
+          });
+          const added = await h.prisma.orderItem.create({
+            data: {
+              tenantId,
+              orderId: other.id,
+              productId,
+              qty,
+              ...(line ? {} : { boxes: 1, pieces: 0, unitsPerBox: 12 }),
+              unitPrice: price,
+              subtotal: money,
+            },
+          });
+          if (there)
+            await h.tenantCtx.run(tenantId, () =>
+              h.invoicesService.createPartialFromOrder(
+                other.id,
+                { items: [{ orderItemId: added.id, qty: there }] } as any,
+                {},
+              ),
+            );
+          // the order touched last is the one that stays
+          await h.prisma.order.update({ where: { id: s.orderId }, data: pending });
+          h.orders.ledger = { settleRegulatedLedger: async () => undefined };
+          await h.tenantCtx.run(tenantId, () => h.orders.forceConsolidateCustomer(customer.id));
+          expect(await total(s)).toEqual([right]);
+        },
+        120_000,
+      );
+
+      it.each<[string, Role, object, number]>([
+        ["staff's new cart of 12 pcs of A joins the order: 56", "TENANT_ADMIN", {}, 150], // was 160
+        ["the customer's new cart of 12 pcs of A joins the order: 56", "CUSTOMER", {}, 150], // was 160
+        ["staff raise A to 60 in a whole list: 44", "TENANT_ADMIN", { edit: true }, 120], // was 160
+        ["the customer raises A to 60 in a whole list: 44", "CUSTOMER", { edit: true }, 120], // was 160
+      ])(
+        "%s",
+        async (_n, role, { edit }: { edit?: boolean }, right) => {
+          for (const fails of [false, true]) {
+            const s = await seed({ status: "CONFIRMED", on: false });
+            const items = [
+              { sourceLineId: s.a.id, productId: s.a.productId, qty: 60, boxes: 5, pieces: 0 },
+              { sourceLineId: s.b.id, productId: s.b.productId, qty: 2 },
+            ].map(({ sourceLineId, ...it }) =>
+              !edit
+                ? { ...it, sourceLineId }
+                : role === "CUSTOMER"
+                  ? { ...it, orderItemId: sourceLineId }
+                  : it,
+            );
+            const idempotency = { key: `cart-${s.slug}`, responseHash: "w2846" };
+            const opts = edit
+              ? undefined
+              : { idempotency, ...(role === "CUSTOMER" ? {} : { isCreateMerge: true }) };
+            const send = () => save(s, { replaceAll: true, items }, role, opts);
+            if (fails) {
+              beforeStep(() => Promise.reject(new Error("the invoice step died")));
+              await expect(send()).rejects.toThrow("the invoice step died");
+            } else expect(await send()).toBe("saved");
+            // the same request again: its 12 pcs are not added twice
+            if (!edit) await expect(send()).resolves.not.toBe("saved");
+            await h.tenantCtx.run(s.tenantId, () =>
+              h.orders.replayMergeReconcile(s.orderId, s.customer.id, undefined),
+            );
+            expect(await total(s)).toEqual([right]);
+            expect(await save(s, orderNote())).toBe("saved");
+            expect(await total(s)).toEqual([right]);
+          }
+        },
+        180_000,
+      );
+
+      /** The office approves a driver's change of B while the truck is out. */
+      const approve = async (s: Seeded, newQty: number) => {
+        const { tenantId, orderId } = s;
+        const { prisma } = h;
+        const route = await prisma.route.create({ data: { name: `r ${s.slug}`, tenantId } });
+        const routeStop = await prisma.routeStop.create({
+          data: { tenantId, routeId: route.id, stopNumber: 1, customerId: s.customer.id },
+        });
+        const run = await prisma.routeRun.create({
+          data: {
+            tenantId,
+            routeId: route.id,
+            scheduledDate: new Date("2026-12-04"),
+            status: "IN_PROGRESS",
+          },
+        });
+        const stop = await prisma.routeRunStop.create({
+          data: { tenantId, routeRunId: run.id, routeStopId: routeStop.id, stopNumber: 1 },
+        });
+        await prisma.order.update({
+          where: { id: orderId },
+          data: { status: "OUT_FOR_DELIVERY", routeRunId: run.id, routeRunStopId: stop.id },
+        });
+        const request = await prisma.changeRequest.create({
+          data: {
+            tenantId,
+            orderId,
+            type: "CHANGE_QTY",
+            requestedByRole: "DRIVER",
+            orderItemId: s.b.id,
+            payload: { orderItemId: s.b.id, newQty },
+          },
+        });
+        await h.tenantCtx.run(tenantId, () =>
+          h.orders.approveChangeRequestAtStop(request.id, s.principal("TENANT_ADMIN")),
+        );
+        await prisma.order.update({ where: { id: orderId }, data: { status: "CONFIRMED" } });
+      };
+
+      it("an approved change on a short draft: the next save bills it, and A stays at 44", async () => {
+        const s = await seed({ status: "CONFIRMED", on: false });
+        await approve(s, 3);
+        expect(await total(s)).toEqual([120]); // left alone, as today
+        expect(await save(s, orderNote())).toBe("saved");
+        expect(await total(s)).toEqual([125]); // was 120, and 135 before W-2846
+      }, 120_000);
+
+      it("an approved change on drafts split by category: the short line stays short", async () => {
+        const levied: Line = { qty: 4, billed: 3, price: 5, levy: 8, separate: true };
+        const split = [
+          [44, 2, 0],
+          [0, 0, 3],
+        ];
+        const lines = [A, B, levied];
+        const s = await seed({ status: "CONFIRMED", on: false, lines, split });
+        expect(await total(s)).toEqual([120, 21]);
+        await approve(s, 3);
+        expect(await total(s)).toEqual([125, 21]); // was [135, 28]
+      }, 120_000);
+
+      it("an approved change leaves an invoice alone that the save before it had to leave", async () => {
+        const levied: Line = { qty: 4, billed: 3, price: 5, levy: 8, separate: true };
+        const split = [
+          [44, 2, 0],
+          [0, 0, 3],
+        ];
+        const lines = [A, B, levied];
+        const s = await seed({ status: "CONFIRMED", on: false, lines, split, discount: 100 });
+        expect(await save(s, aAt(s, 24))).toBe("saved");
+        expect(await total(s)).toEqual([20, 21]); // 88.00 + 10.00 - 100.00 is below 0
+        await approve(s, 1);
+        expect(await total(s)).toEqual([20, 21]); // was [-7, 21]
+        expect(await save(s, aAt(s, 30))).toBe("saved");
+        expect(await total(s)).toEqual([15, 21]);
+      }, 120_000);
+
+      it.each([
+        ["nothing short: both drafts follow", 48, [120, 15], undefined],
+        ["A short on purpose: left alone, and the save says so", 44, [110, 10], "RESYNC_BAILED"],
+      ])(
+        "two drafts split by hand, B 2 to 3 fails, then a note, %s",
+        async (_n, a, right, says) => {
+          const split = [
+            [a, 0],
+            [0, 2],
+          ];
+          const s = await seed({ status: "CONFIRMED", on: false, split });
+          await failed(s, { items: [{ id: s.b.id, qty: 3 }] });
+          expect(await save(s, orderNote())).toBe("saved");
+          expect([await total(s), (marker as { reason?: string })?.reason]).toEqual([right, says]);
+        },
+        120_000,
+      );
+
+      it("an invoice a save left as it was waits for the next save, whatever else runs before it", async () => {
+        const o: Seed = { status: "CONFIRMED", on: false, discount: 100 };
+        const s = await seed(o);
+        await expectKept(s, await save(s, aAt(s, 24)), 20);
+        await h.tenantCtx.run(s.tenantId, () =>
+          h.orders.replayMergeReconcile(s.orderId, s.customer.id, undefined),
+        );
+        expect(await total(s)).toEqual([20]); // 88.00 + 10.00 - 100.00 is below 0
+
+        const two = await seed(o);
+        beforeStep(async () => expect(await save(two, aAt(two, 24))).toBe("saved"));
+        const added = await save(two, orderNote()); // its own step comes after the save that kept the invoice
+        await expectKept(two, added, 20);
+        expect(await save(two, aAt(two, 30))).toBe("saved");
+        expect([await total(two), marker]).toEqual([[20], undefined]);
+      }, 120_000);
+
+      it("two lines of one product sent in the other order keep their own counts: 100.00", async () => {
+        const half: Line = { ...A, qty: 24, billed: 0 };
+        for (const role of ["TENANT_ADMIN", "CUSTOMER"] as const) {
+          const s = await seed({
+            status: "CONFIRMED",
+            on: false,
+            lines: [half, B, { ...A, billed: 48, again: true }],
+          });
+          const line = (row: OrderItem, qty: number) => ({
+            id: row.id,
+            productId: row.productId,
+            qty,
+            ...(qty > 3 ? { boxes: qty / 12, pieces: 0 } : {}),
+          });
+          // the counts changed too, so only the ids tell the two apart
+          const items = [line(s.rows[2], 36), line(s.b, 2), line(s.a, 12)];
+          expect(await save(s, { replaceAll: true, items }, role)).toBe("saved");
+          expect(await total(s)).toEqual([100]); // was 40
+        }
+      }, 120_000);
+
+      it("a person's own invoice ends it: what they left off stays off", async () => {
+        const part = async (s: Seeded, items: Array<{ orderItemId: string; qty: number }>) =>
+          h.tenantCtx.run(s.tenantId, () =>
+            h.invoicesService.createPartialFromOrder(s.orderId, { items } as any, {}),
+          );
+        const c = (s: Seeded) =>
+          h.prisma.orderItem.findFirstOrThrow({
+            where: { orderId: s.orderId, productId: { notIn: [s.a.productId!, s.b.productId!] } },
+          });
+        // C 2 of 5 billed by hand on a second draft
+        const first = await seed(full);
+        await failed(first, await addC(first));
+        await part(first, [{ orderItemId: (await c(first)).id, qty: 2 }]);
+        expect(await save(first, orderNote())).toBe("saved");
+        expect((await billed(first))[2]).toBe("2 of 5");
+
+        // the draft voided, a new one made without C
+        const again = await seed(full);
+        await failed(again, await addC(again));
+        await h.tenantCtx.run(again.tenantId, () =>
+          h.invoicesService.voidInvoice(again.first, again.principal("TENANT_ADMIN") as any),
+        );
+        await part(again, [
+          { orderItemId: again.a.id, qty: 48 },
+          { orderItemId: again.b.id, qty: 2 },
+        ]);
+        expect(await save(again, orderNote())).toBe("saved");
+        expect(await total(again)).toEqual([130]);
+      }, 180_000);
+
+      it("a short stop ends it: B asked 3, 2 were handed over, 2 stay billed", async () => {
+        const s = await seed(full);
+        await failed(s, { items: [{ id: s.b.id, qty: 3 }] });
+        // the stop close: 48 and 2 handed over, billed on that count
+        await h.prisma.order.update({ where: { id: s.orderId }, data: { status: "DELIVERED" } });
+        for (const [row, n] of [
+          [s.a, 48],
+          [s.b, 2],
+        ] as const)
+          await h.prisma.orderItem.update({
+            where: { id: row.id },
+            data: { deliveredQty: n, status: "DELIVERED" },
+          });
+        h.switchOn.add(s.tenantId);
+        expect(await save(s, orderNote())).toBe("saved");
+        expect(await total(s)).toEqual([130]);
+      }, 120_000);
+
+      it("a step that failed before this went live left no record: held, and the count down and up bills it", async () => {
+        const s = await seed({ status: "CONFIRMED", on: false });
+        await failed(s, { items: [{ id: s.b.id, qty: 3 }, ...(await addC(s)).items] });
+        await h.prisma.auditLog.deleteMany({ where: { tenantId: s.tenantId } });
+        expect(await save(s, orderNote())).toBe("saved");
+        expect([await total(s), await billed(s)]).toEqual([
+          [120],
+          ["44 of 48", "2 of 3", "0 of 5"],
+        ]);
+        for (const qty of [2, 3])
+          expect(await save(s, { items: [{ id: s.b.id, qty }] })).toBe("saved");
+        expect(await total(s)).toEqual([125]);
+        const c = await h.prisma.orderItem.findFirstOrThrow({
+          where: { orderId: s.orderId, qty: 5 },
+        });
+        expect(await save(s, { items: [{ id: c.id, action: "DELETE" }] })).toBe("saved");
+        expect(await save(s, { items: [{ productId: c.productId, qty: 5 }] })).toBe("saved");
+        expect([await total(s), await billed(s)]).toEqual([
+          [145],
+          ["44 of 48", "3 of 3", "5 of 5"],
+        ]);
+      }, 120_000);
+
+      it("the newest record counts, also when every row has the same time", async () => {
+        const s = await seed({ discount: 100 });
+        await expectKept(
+          s,
+          await save(s, { items: [...aAt(s, 22).items, ...otherQty(s).items] }),
+          20,
+        );
+        const items = [...aAt(s, 24).items, { id: s.b.id, qty: 2, correctDelivered: true }];
+        const back = { items };
+        await expectKept(s, await save(s, back), 20); // B is no longer owed
+        await h.prisma.auditLog.updateMany({
+          where: { tenantId: s.tenantId },
+          data: { createdAt: new Date("2026-01-01") },
+        });
+        expect(await save(s, aAt(s, 30))).toBe("saved");
+        expect([await total(s), await billed(s)]).toEqual([[20], ["44 of 48", "2 of 2"]]);
+      }, 120_000);
     });
 
     it.each([

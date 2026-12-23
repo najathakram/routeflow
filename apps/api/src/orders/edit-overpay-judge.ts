@@ -374,6 +374,8 @@ export type EditTailInput = {
   markRestated?: (heldCounts?: HeldCounts) => void;
   /** W-2846: the lines billed short before the edit (`heldCountsAfter`). */
   heldCounts?: HeldCounts;
+  /** W-2846: `heldItems` with what the last saves still owe the invoice counted as billed (invoice-owed.ts). */
+  asIfBilled?: ReadonlyArray<{ qty?: unknown; invoicedQty?: unknown }>;
   noPriceFollow?: boolean; // W-2846: `judgeOrKeepInvoices`' second look
   /** B1593 (R4): an invoice-led sale correction (PATCH /invoices/:id), restated in this tx delivered or not. */
   sale?: boolean;
@@ -432,12 +434,14 @@ async function judgeOrKeepInvoices(
     await withOrderBillingLock(tx, deps.tenantId, orderId);
     await relinkExactPairs(tx, orderId);
   }
+  const asked = await projectRebuild(deps, tx, orderId, edit);
   let refused = false;
-  await judgeTail(deps, tx, orderId, edit).catch((e) => {
+  // a rebuilt draft takes no price follow either (the writer's rule), so what the follow would bill says nothing
+  const look = { ...edit, noPriceFollow: asked.length > 0 };
+  await judgeTail(deps, tx, orderId, look).catch((e) => {
     if (!isMoneyRefusal(e)) throw e;
     refused = true;
   });
-  const asked = await projectRebuild(deps, tx, orderId, edit);
   const belowZero = asked.some((p) => p.projectedTotal < 0);
   if (
     refused ||
@@ -467,7 +471,8 @@ async function judgeTail(
       },
     );
   // W-2667: only tells the after-save sync; the judge itself refuses nothing it did not refuse before
-  if (!edit.postDeliveryEdit && isFullyBilled(edit.heldItems)) edit.markFullyBilled?.();
+  if (!edit.postDeliveryEdit && isFullyBilled(edit.asIfBilled ?? edit.heldItems))
+    edit.markFullyBilled?.();
   // B1593 (R4): the judge projects what the edit restates; a sale restates its invoice even when nothing was delivered
   const sale = edit.sale === true || (edit.invoiceLed === true && staffEdit && !edit.preEdit); // W-2628: so does an invoice-led office edit
   // W-1726 a1: a CORRECT edit restates in its own tx whatever its pre-edit lines read, so it is judged with resync scope
