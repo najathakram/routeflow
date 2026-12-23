@@ -24,6 +24,7 @@ export const SETTINGS_AUDIT_VALUE_KEYS: readonly string[] = [
   "settings.quickKeys",
   "settings.navLayout",
   "settings.receiptFooter",
+  "settings.listColumns.vendorBills", // W-2855
   "lists.defaultPageSize",
   "invoices.startMode",
   "invoice.ccRecipients",

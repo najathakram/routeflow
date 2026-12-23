@@ -62,7 +62,9 @@ import { ProductCombobox, type ProductOption } from "./_components/ProductCombob
 import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { DuplicateBillBanner } from "./_components/DuplicateBillBanner";
-import { BillsList } from "./_components/BillsList";
+import { BILL_COLUMNS, BillsList } from "./_components/BillsList";
+import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
+import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { poTotal, type PORow } from "./po-ledger-total";
 import { HiddenCost } from "@/components/HiddenCost";
 import { useProducts } from "@/lib/api/products";
@@ -957,6 +959,7 @@ function InventoryPurchasesTab() {
   const [dateFrom, setDateFrom] = React.useState("");
   const [dateTo, setDateTo] = React.useState("");
   const [needsMappingOnly, setNeedsMappingOnly] = React.useState(false);
+  const columns = useBusinessColumns("vendorBills", BILL_COLUMNS);
   const [page, setPage] = useUrlPage("page", debouncedSearch);
   const [sortCol, setSortCol] = React.useState("billDate");
   const [sortDir, setSortDir] = React.useState<"asc" | "desc">("desc");
@@ -1344,14 +1347,14 @@ function InventoryPurchasesTab() {
       <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:gap-3">
         <input
           type="search"
-          placeholder="Search by bill # or supplier…"
+          placeholder="Bill #, supplier or supplier's invoice no."
           aria-label="Search bills"
           value={search}
           onChange={(e) => {
             setSearch(e.target.value);
             setPage(1);
           }}
-          className="h-11 w-full rounded border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/70 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 md:h-10 md:w-64"
+          className="h-11 w-full rounded border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/70 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500 md:h-10 md:w-80"
         />
         <FiltersDisclosure
           layout="contents"
@@ -1476,13 +1479,21 @@ function InventoryPurchasesTab() {
             </div>
           </div>
         </FiltersDisclosure>
+        {columns.picker && (
+          <ColumnPicker
+            {...columns.picker}
+            onPhone
+            description="Choose what this list shows. Saved for everyone in your business."
+          />
+        )}
       </div>
 
       <SupplierFilterChip fallbackName={bills[0]?.supplier?.name} />
       <BillsList
+        show={columns.show}
         bills={bills}
         sortedBills={sortedBills}
-        isLoading={isLoading}
+        isLoading={isLoading || columns.loading}
         isError={isError}
         today={today}
         selectedBills={selectedBills}

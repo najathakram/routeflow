@@ -5,12 +5,32 @@ import { useRouter } from "next/navigation";
 import { ChevronDown, ChevronUp, ChevronsUpDown, Eye, Loader2 } from "lucide-react";
 import { Badge, Button, cn, EmptyState } from "@routeflow/ui/web";
 import { RecordCard, RecordCardList } from "@/components/RecordCard";
+import type { ListKitColumn } from "@/components/list-kit/useListKit";
 import type { VendorBill } from "@/lib/api/vendor-bills";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import { billBalance, isOverdue } from "../bill-due";
 import { SupplierNameLink } from "./SupplierBillsFilter";
 
+/**
+ * The bill table's columns, in order (W-2855). Every header is here: a new column goes in this list, so the business
+ * can hide it. Bill # and Supplier tell one row from the next and always show.
+ */
+export const BILL_COLUMNS: readonly ListKitColumn[] = [
+  { id: "billNumber", label: "Bill #", hideable: false },
+  { id: "supplier", label: "Supplier", hideable: false },
+  { id: "supplierInvoiceNumber", label: "Supplier's invoice no.", hideable: true },
+  { id: "poNumber", label: "PO #", hideable: true },
+  { id: "billDate", label: "Bill date", hideable: true },
+  { id: "dueDate", label: "Due date", hideable: true },
+  { id: "total", label: "Total", hideable: true },
+  { id: "paid", label: "Paid", hideable: true },
+  { id: "balance", label: "Balance", hideable: true },
+  { id: "status", label: "Status", hideable: true },
+];
+
 export interface BillsListProps {
+  /** Whether the business shows a column (display only). */
+  show: (id: string) => boolean;
   bills: VendorBill[];
   sortedBills: VendorBill[];
   isLoading: boolean;
@@ -30,6 +50,7 @@ export interface BillsListProps {
 
 /** The supplier bills list: phone cards below md, the table from md up (W-2855: moved out of page.tsx). */
 export function BillsList({
+  show,
   bills,
   sortedBills,
   isLoading,
@@ -47,6 +68,8 @@ export function BillsList({
   onNewBill,
 }: BillsListProps) {
   const router = useRouter();
+  // The tick box, Bill #, Supplier and the actions, plus the columns the business shows.
+  const span = 4 + BILL_COLUMNS.filter((c) => c.hideable && show(c.id)).length;
   const SortIcon = ({ col }: { col: string }) => {
     if (sortCol !== col)
       return <ChevronsUpDown className="h-3 w-3 ml-0.5 text-current/40 inline" />;
@@ -73,13 +96,13 @@ export function BillsList({
                   key={bill.id}
                   href={`/vendor-bills/${bill.id}`}
                   title={bill.billNumber}
-                  amountLabel="Balance"
-                  amount={fmt(balance)}
+                  amountLabel={show("balance") ? "Balance" : undefined}
+                  amount={show("balance") ? fmt(balance) : null}
                   amountTone={balance > 0 ? "danger" : "default"}
                   subtitle={bill.supplier?.name ?? "—"}
                   badges={
                     <>
-                      <Badge status={bill.status} />
+                      {show("status") && <Badge status={bill.status} />}
                       {bill.status === "DRAFT" &&
                         ((bill.items ?? []).length === 0 ||
                           (bill.items ?? []).some((i) => !i.productId)) && (
@@ -91,16 +114,26 @@ export function BillsList({
                   }
                   meta={
                     <span className="flex flex-wrap gap-x-2 gap-y-0.5">
-                      <span>{fmtCalendarDate(bill.billDate ?? bill.createdAt)}</span>
-                      <span className={cn(overdue && "font-medium text-red-600")}>
-                        Due {fmtCalendarDate(bill.dueDate)}
-                        {overdue && (
-                          <span className="ml-1 text-xs font-semibold text-red-500">Overdue</span>
-                        )}
-                      </span>
-                      <span>Total {fmt(Number(bill.totalOwed ?? 0))}</span>
-                      <span>Paid {fmt(Number(bill.totalPaid ?? 0))}</span>
-                      {bill.purchaseOrder?.poNumber && (
+                      {show("supplierInvoiceNumber") && bill.supplierInvoiceNumber && (
+                        <span>
+                          Supplier&apos;s invoice no.{" "}
+                          <span className="font-mono">{bill.supplierInvoiceNumber}</span>
+                        </span>
+                      )}
+                      {show("billDate") && (
+                        <span>{fmtCalendarDate(bill.billDate ?? bill.createdAt)}</span>
+                      )}
+                      {show("dueDate") && (
+                        <span className={cn(overdue && "font-medium text-red-600")}>
+                          Due {fmtCalendarDate(bill.dueDate)}
+                          {overdue && (
+                            <span className="ml-1 text-xs font-semibold text-red-500">Overdue</span>
+                          )}
+                        </span>
+                      )}
+                      {show("total") && <span>Total {fmt(Number(bill.totalOwed ?? 0))}</span>}
+                      {show("paid") && <span>Paid {fmt(Number(bill.totalPaid ?? 0))}</span>}
+                      {show("poNumber") && bill.purchaseOrder?.poNumber && (
                         <span>PO {bill.purchaseOrder.poNumber}</span>
                       )}
                     </span>
@@ -140,52 +173,71 @@ export function BillsList({
                 >
                   Supplier <SortIcon col="supplier" />
                 </th>
-                <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">PO #</th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("billDate")}
-                >
-                  Bill date <SortIcon col="billDate" />
-                </th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("dueDate")}
-                >
-                  Due date <SortIcon col="dueDate" />
-                </th>
-                <th
-                  className="px-4 py-3 text-right text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("total")}
-                >
-                  Total <SortIcon col="total" />
-                </th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-navy/70">Paid</th>
-                <th className="px-4 py-3 text-right text-xs font-medium text-navy/70">Balance</th>
-                <th
-                  className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
-                  onClick={() => toggleSort("status")}
-                >
-                  Status <SortIcon col="status" />
-                </th>
+                {show("supplierInvoiceNumber") && (
+                  <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">
+                    Supplier&apos;s invoice no.
+                  </th>
+                )}
+                {show("poNumber") && (
+                  <th className="px-4 py-3 text-left text-xs font-medium text-navy/70">PO #</th>
+                )}
+                {show("billDate") && (
+                  <th
+                    className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
+                    onClick={() => toggleSort("billDate")}
+                  >
+                    Bill date <SortIcon col="billDate" />
+                  </th>
+                )}
+                {show("dueDate") && (
+                  <th
+                    className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
+                    onClick={() => toggleSort("dueDate")}
+                  >
+                    Due date <SortIcon col="dueDate" />
+                  </th>
+                )}
+                {show("total") && (
+                  <th
+                    className="px-4 py-3 text-right text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
+                    onClick={() => toggleSort("total")}
+                  >
+                    Total <SortIcon col="total" />
+                  </th>
+                )}
+                {show("paid") && (
+                  <th className="px-4 py-3 text-right text-xs font-medium text-navy/70">Paid</th>
+                )}
+                {show("balance") && (
+                  <th className="px-4 py-3 text-right text-xs font-medium text-navy/70">Balance</th>
+                )}
+                {show("status") && (
+                  <th
+                    className="px-4 py-3 text-left text-xs font-medium text-navy/70 cursor-pointer select-none hover:text-navy"
+                    onClick={() => toggleSort("status")}
+                  >
+                    Status <SortIcon col="status" />
+                  </th>
+                )}
                 <th className="w-10 px-3 py-3" />
               </tr>
             </thead>
             <tbody className="divide-y divide-surface-border bg-white">
               {isLoading ? (
                 <tr>
-                  <td colSpan={11} className="px-4 py-12 text-center">
+                  <td colSpan={span} className="px-4 py-12 text-center">
                     <Loader2 className="mx-auto h-6 w-6 animate-spin text-navy/70" />
                   </td>
                 </tr>
               ) : isError ? (
                 <tr>
-                  <td colSpan={11} className="px-4 py-12 text-center text-sm text-danger">
+                  <td colSpan={span} className="px-4 py-12 text-center text-sm text-danger">
                     Failed to load. Please try again.
                   </td>
                 </tr>
               ) : bills.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="p-0">
+                  <td colSpan={span} className="p-0">
                     {hasFilters ? (
                       <EmptyState
                         variant="data"
@@ -248,47 +300,73 @@ export function BillsList({
                       <td className="px-4 py-3 font-medium text-navy">
                         <SupplierNameLink supplier={bill.supplier} />
                       </td>
-                      <td className="px-4 py-3 text-navy font-mono text-xs">
-                        {(bill as any).purchaseOrder?.poNumber ?? "—"}
-                      </td>
-                      <td className="px-4 py-3 text-navy">
-                        {fmtCalendarDate(bill.billDate ?? bill.createdAt)}
-                      </td>
-                      <td
-                        className={cn(
-                          "px-4 py-3",
-                          overdue ? "text-red-600 font-medium" : "text-navy",
-                        )}
-                      >
-                        {fmtCalendarDate(bill.dueDate)}
-                        {overdue && (
-                          <span className="ml-1.5 text-xs font-semibold text-red-500">Overdue</span>
-                        )}
-                      </td>
-                      <td className="px-4 py-3 text-right font-medium text-navy">
-                        {fmt(Number(bill.totalOwed ?? 0))}
-                      </td>
-                      <td className="px-4 py-3 text-right text-navy">
-                        {fmt(Number(bill.totalPaid ?? 0))}
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        {(() => {
-                          const bal = Math.max(
-                            0,
-                            Number(bill.totalOwed ?? 0) - Number(bill.totalPaid ?? 0),
-                          );
-                          return (
-                            <span
-                              className={cn("font-medium", bal > 0 ? "text-danger" : "text-navy")}
-                            >
-                              {fmt(bal)}
+                      {show("supplierInvoiceNumber") && (
+                        <td className="px-4 py-3 text-navy font-mono text-xs">
+                          {bill.supplierInvoiceNumber || (
+                            <>
+                              <span aria-hidden="true">—</span>
+                              <span className="sr-only">not recorded</span>
+                            </>
+                          )}
+                        </td>
+                      )}
+                      {show("poNumber") && (
+                        <td className="px-4 py-3 text-navy font-mono text-xs">
+                          {bill.purchaseOrder?.poNumber ?? "—"}
+                        </td>
+                      )}
+                      {show("billDate") && (
+                        <td className="px-4 py-3 text-navy">
+                          {fmtCalendarDate(bill.billDate ?? bill.createdAt)}
+                        </td>
+                      )}
+                      {show("dueDate") && (
+                        <td
+                          className={cn(
+                            "px-4 py-3",
+                            overdue ? "text-red-600 font-medium" : "text-navy",
+                          )}
+                        >
+                          {fmtCalendarDate(bill.dueDate)}
+                          {overdue && (
+                            <span className="ml-1.5 text-xs font-semibold text-red-500">
+                              Overdue
                             </span>
-                          );
-                        })()}
-                      </td>
-                      <td className="px-4 py-3">
-                        <Badge status={bill.status} />
-                      </td>
+                          )}
+                        </td>
+                      )}
+                      {show("total") && (
+                        <td className="px-4 py-3 text-right font-medium text-navy">
+                          {fmt(Number(bill.totalOwed ?? 0))}
+                        </td>
+                      )}
+                      {show("paid") && (
+                        <td className="px-4 py-3 text-right text-navy">
+                          {fmt(Number(bill.totalPaid ?? 0))}
+                        </td>
+                      )}
+                      {show("balance") && (
+                        <td className="px-4 py-3 text-right">
+                          {(() => {
+                            const bal = Math.max(
+                              0,
+                              Number(bill.totalOwed ?? 0) - Number(bill.totalPaid ?? 0),
+                            );
+                            return (
+                              <span
+                                className={cn("font-medium", bal > 0 ? "text-danger" : "text-navy")}
+                              >
+                                {fmt(bal)}
+                              </span>
+                            );
+                          })()}
+                        </td>
+                      )}
+                      {show("status") && (
+                        <td className="px-4 py-3">
+                          <Badge status={bill.status} />
+                        </td>
+                      )}
                       <td className="px-3 py-3" onClick={(e) => e.stopPropagation()}>
                         <button
                           title="View bill"
