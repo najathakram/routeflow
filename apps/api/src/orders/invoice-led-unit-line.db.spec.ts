@@ -1112,4 +1112,31 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     },
     90_000,
   );
+
+  it("W-2854 with W-2801: a price reason alone on 3 Cases + 8 pcs: the text changes, the 44 pieces stay", async () => {
+    const shape = {
+      ...{ ...PART, unitPrice: 30, subtotal: 110 },
+      ...{ priceType: "MANUAL", originalPrice: 24, overrideReason: "Agreed price" },
+    };
+    const overrideReason = "Regular customer";
+    const reasonOf = async (s: Seeded) =>
+      (await prisma.orderItem.findUniqueOrThrow({ where: { id: s.line.id } })).overrideReason;
+
+    const byInvoice = await seed({ shape });
+    const body = await sentBody(byInvoice, { overrideReason });
+    expect(await saveAsPromised(byInvoice, body)).toEqual({ after: held(44, 3, 8, 110), cuts: [] });
+    expect(await reasonOf(byInvoice)).toBe(overrideReason);
+
+    const byOrder = await seed({ shape });
+    await edit(byOrder, [{ id: byOrder.line.id, action: "UPDATE", overrideReason }]);
+    expect(await figuresOf(byOrder)).toEqual(held(44, 3, 8, 110));
+    expect(await reasonOf(byOrder)).toBe(overrideReason);
+
+    const open = await seedOpen(shape);
+    const { id, unitLabel } = open.line;
+    const entry = { id, action: "UPDATE", unitLabel, productId: open.product.id };
+    await edit(open, [{ ...entry, qty: 3, overrideReason }]);
+    expect((await figuresOf(open)).line).toEqual([44, 3, 8, 110]);
+    expect(await reasonOf(open)).toBe(overrideReason);
+  }, 90_000);
 });
