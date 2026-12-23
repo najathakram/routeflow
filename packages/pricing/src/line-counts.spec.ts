@@ -422,6 +422,14 @@ describe("summarizeByFamily", () => {
     ]);
   });
 
+  it("W-2703: lines with no product are counted as lines, never as pieces", () => {
+    const pods = [boxed(20, 2, 0), boxed(5, 0, 5)];
+    const charge = { qty: 1, fam: null } as L;
+    const typed = { qty: 3, unit: "kg", fam: null } as L;
+    expect(rows([...pods, charge])[1]).toEqual(["Other lines", "1 line", null]);
+    expect(rows([...pods, charge, typed])[1]).toEqual(["Other lines", "2 lines", null]);
+  });
+
   it("12 + 8 + 5 single scans on a pack of 10 is 25", () => {
     const lines = [boxed(12, 1, 2), boxed(8, 0, 8), boxed(5, 0, 5)];
     expect(rows(lines)).toEqual([["Acme Pod", "25 pcs", "1 box · 15 pcs"]]);
