@@ -1,11 +1,12 @@
 import { returnPickerOptions } from "./return-picker";
 
 /** W-2861: which invoice the goods are from. The value is always the order: the return hangs on it. */
+type Args = Parameters<typeof returnPickerOptions>;
 const orders = [
   { id: "o1", orderNumber: "1001", status: "DELIVERED" },
   { id: "o2", orderNumber: "1002", status: "DELIVERED" },
   { id: "o3", orderNumber: "1003", status: "CANCELLED" },
-];
+] as Args[0];
 const inv = (invoiceNumber: string, orderId: string | null, extra: object = {}) => ({
   invoiceNumber,
   orderId,
@@ -23,7 +24,7 @@ const invoices = [
   inv("INV-X", "o3"),
   inv("INV-C", "o4", { order: { status: "CANCELLED" } }),
   inv("INV-N", null),
-];
+] as unknown as Args[1];
 
 describe("returnPickerOptions (W-2861)", () => {
   it("invoice first: one row per order, number, date and total; void left out; no order lost", () => {
