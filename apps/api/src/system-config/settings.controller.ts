@@ -57,6 +57,7 @@ import {
   INVOICE_TEXT_KEYS,
   LINE_GROUPING_SEED_KEY,
   readInvoiceLayout,
+  PRODUCT_TOTALS_PLACES_KEY,
 } from "../invoices/invoice-layout";
 import { readLineGroupingSeed } from "../invoices/invoice-line-grouping";
 import { LIST_DEFAULT_PAGE_SIZE_CONFIG_KEY, parseListPageSize } from "./list-page-size";
@@ -152,6 +153,7 @@ export class SettingsController {
       }
     }
 
+    const layout = await readInvoiceLayout(this.svc);
     return {
       businessName,
       ownerName,
@@ -167,7 +169,8 @@ export class SettingsController {
       // SA-762r F6: the counter receipt's footer line ("" when the tenant has not set one).
       receiptFooter: all["settings.receiptFooter"] ?? "",
       // the invoices' own switch (Settings > Invoices): the live receipt and the reprint follow it like the emailed receipt
-      hideOriginalPrice: (await readInvoiceLayout(this.svc)).hideOriginalPrice,
+      hideOriginalPrice: layout.hideOriginalPrice,
+      productTotalsPlaces: layout.productTotalsPlaces, // W-2719: every staff screen reads it here
       invoiceNotes,
       invoiceTerms,
       timezone,
@@ -856,6 +859,7 @@ export class SettingsController {
       // SA-1197 / IF-4a: the account block, absent = ON (the same parse: only the stored "false" turns it off).
       showAccountBalance: layout.showAccountBalance,
       accountBalanceMode: layout.accountBalanceMode, // IF-4b
+      productTotalsPlaces: layout.productTotalsPlaces, // W-2719
       hideDueTerms: layout.hideDueTerms, // W-1486
       showPaymentInstructions: layout.showPaymentInstructions,
       footerText: layout.footerText,
@@ -891,6 +895,10 @@ export class SettingsController {
     }
     if (dto.accountBalanceMode !== undefined) {
       await this.svc.set(ACCOUNT_BALANCE_MODE_KEY, dto.accountBalanceMode, "customer"); // IF-4b
+    }
+    if (dto.productTotalsPlaces !== undefined) {
+      const places = JSON.stringify([...new Set(dto.productTotalsPlaces)]); // W-2719
+      await this.svc.set(PRODUCT_TOTALS_PLACES_KEY, places, "customer");
     }
     if (dto.depositDefaultPercent !== undefined) {
       await this.svc.set(

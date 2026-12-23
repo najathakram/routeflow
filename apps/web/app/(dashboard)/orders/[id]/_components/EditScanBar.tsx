@@ -44,6 +44,7 @@ export function EditScanBar({
         ref={inputRef}
         type="text"
         placeholder="Scan barcode or type name…"
+        aria-label="Scan barcode or type name…"
         value={value}
         disabled={!pricingReady}
         onChange={(e) => onChange(e.target.value)}
