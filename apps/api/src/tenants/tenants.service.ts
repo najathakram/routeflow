@@ -138,8 +138,7 @@ export class TenantsService {
   }
 
   async register(dto: RegisterTenantDto) {
-    const { slug, businessName, adminUsername, adminPassword } = dto;
-    const adminEmail = dto.adminEmail.trim().toLowerCase();
+    const { slug, businessName, adminEmail, adminUsername, adminPassword } = dto;
     assertSafeTextCell({ businessName }); // B956: the name is mirrored into a Customer row
     // SA-738: an explicit zone is ALWAYS written (never the column default): the client's, else UTC.
     const timezone = dto.timezone ? assertValidTenantTimeZone(dto.timezone) : FALLBACK_ZONE;

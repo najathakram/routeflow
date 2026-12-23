@@ -16,6 +16,9 @@ import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { UsersService } from "../users/users.service";
+import { DriversService } from "../drivers/drivers.service";
+import { CustomersService } from "../customers/customers.service";
+import { PlatformAdminService } from "../platform-admin/platform-admin.service";
 import { TenantsService } from "../tenants/tenants.service";
 import { SignupMailProcessor } from "../tenants/signup-mail.processor";
 import { AuthService } from "./auth.service";
@@ -35,11 +38,16 @@ const MINUTE = 60_000;
 type Mail = { to: string; subject: string; html: string; text: string };
 
 describeDb("W-2918b: account mails reach the person, on a real database", () => {
+  const ctx = new TenantContextService();
   let prisma: PrismaService;
+  let users: UsersService;
   let tenants: TenantsService;
   let auth: AuthService;
   let google: GoogleOAuthService;
   let processor: SignupMailProcessor;
+  let drivers: DriversService;
+  let customers: CustomersService;
+  let platform: PlatformAdminService;
   const tenantIds: string[] = [];
   const platformIds: string[] = [];
   let mails: Mail[] = [];
@@ -113,7 +121,7 @@ describeDb("W-2918b: account mails reach the person, on a real database", () => 
   beforeAll(async () => {
     requireLocalDatabaseUrl();
     ownHash = await bcrypt.hash(PASSWORD, 4);
-    prisma = new PrismaService(new TenantContextService());
+    prisma = new PrismaService(ctx);
     await prisma.$connect();
     const email = {
       send: async (m: Mail) => {
@@ -121,6 +129,7 @@ describeDb("W-2918b: account mails reach the person, on a real database", () => 
         mails.push(m);
         return { delivered: true, transport: "test" };
       },
+      sendSetPasswordEmail: async () => ({ delivered: true, transport: "test" }),
     };
     const jwtConfig = {
       secret: SECRET,
@@ -144,7 +153,7 @@ describeDb("W-2918b: account mails reach the person, on a real database", () => 
     const none = {} as never;
     const entitlements = { claimsFor: async () => null } as never;
     const jwt = new JwtService({ secret: SECRET });
-    const users = new UsersService(prisma, email as never, config);
+    users = new UsersService(prisma, email as never, config);
     tenants = new TenantsService(prisma, none, none, email as never, config, jwt);
     auth = new AuthService(
       prisma,
@@ -159,6 +168,39 @@ describeDb("W-2918b: account mails reach the person, on a real database", () => 
     );
     google = new GoogleOAuthService(prisma, jwt, config, email as never, entitlements);
     processor = new SignupMailProcessor(tenants);
+    drivers = new DriversService(prisma, config);
+    customers = new CustomersService(
+      prisma,
+      config,
+      none,
+      none, // no meter: the customer cap fails open
+      none,
+      none,
+      none,
+      none,
+      email as never,
+    );
+    const log = { log: async () => undefined } as never;
+    platform = new PlatformAdminService(
+      prisma,
+      none,
+      config,
+      email as never,
+      none,
+      none,
+      none,
+      none,
+      none,
+      none,
+      none,
+      none,
+      log,
+      none,
+      none,
+      none,
+      none,
+      none,
+    );
   }, 120_000);
 
   beforeEach(() => {
@@ -171,11 +213,59 @@ describeDb("W-2918b: account mails reach the person, on a real database", () => 
     const mine = { OR: [{ tenantId: { in: tenantIds } }, { id: { in: platformIds } }] };
     await prisma.refreshToken.deleteMany({ where: { user: mine } });
     await prisma.auditLog.deleteMany({ where: { tenantId: { in: tenantIds } } });
+    await prisma.customer.deleteMany({ where: { tenantId: { in: tenantIds } } });
+    await prisma.driver.deleteMany({ where: { tenantId: { in: tenantIds } } });
     await prisma.user.deleteMany({ where: mine }); // link rows cascade
     await prisma.buyerAccount.deleteMany({ where: { email: { contains: `@acme-${RUN}-` } } });
     await prisma.tenant.deleteMany({ where: { id: { in: tenantIds } } });
     await prisma?.$disconnect();
   }, 120_000);
+
+  describe("adding a person saves as before, whatever capitals the business already holds", () => {
+    const small = (e: string) => e.toLowerCase();
+    const stored = async (tenantId: string) =>
+      (await prisma.user.findMany({ where: { tenantId }, orderBy: { createdAt: "asc" } })).map(
+        (u) => u.email,
+      );
+    const named = (email: string) => ({ email, username: `added_${RUN}_${++seq}` });
+
+    it("an office user", async () => {
+      const t = await mkTenant();
+      const held = await mkUser(t.id, small(address("office")));
+      const typed = held.email.replace("office", "Office");
+      const add = () => ctx.run(t.id, () => users.createOperator(named(typed) as never));
+      await add();
+      expect(await stored(t.id)).toEqual([held.email, typed]);
+      await expect(add()).rejects.toThrow("Email already in use"); // the same spelling, as before
+    });
+
+    it("a driver", async () => {
+      const t = await mkTenant();
+      const held = await mkUser(t.id, small(address("dana")));
+      const typed = held.email.replace("dana", "Dana");
+      const dto = { ...named(typed), contactName: "Dana Example", phone: "5550100" };
+      await ctx.run(t.id, () => drivers.create(dto as never));
+      expect(await stored(t.id)).toEqual([held.email, typed]);
+    });
+
+    it("a second admin, after the first was turned off", async () => {
+      const t = await mkTenant();
+      const off = { status: UserStatus.INACTIVE };
+      const held = await mkUser(t.id, small(address("owner")), off);
+      const typed = held.email.replace("owner", "Owner");
+      await platform.createTenantAdmin(t.id, named(typed) as never);
+      expect(await stored(t.id)).toEqual([held.email, typed]);
+    });
+
+    it("a customer in small letters, after a colleague was added with a capital", async () => {
+      const t = await mkTenant();
+      const typed = address("Sam");
+      await ctx.run(t.id, () => users.createOperator(named(typed) as never));
+      const dto = { ...named(small(typed)), businessName: "Acme Shop", contactName: "Sam" };
+      await ctx.run(t.id, () => customers.create(dto as never));
+      expect(await stored(t.id)).toEqual([typed, small(typed)]);
+    });
+  });
 
   describe("the address", () => {
     it("stored with capitals, typed without: one reset mail, to the stored address", async () => {
@@ -370,16 +460,24 @@ describeDb("W-2918b: account mails reach the person, on a real database", () => 
       expect(new Set(mails.map(tokenOf)).size).toBe(2);
     });
 
-    it("business 1 active, business 2 waiting: the Workspace ID decides, without one both get theirs", async () => {
+    it("business 1 active, business 2 waiting: both get their mail, with its Workspace ID or without one", async () => {
       const [one, two] = [await mkTenant(), await mkTenant()];
       const active = await mkUser(one.id, address("owner"));
       const waiting = await mkWaiting(two.id, active.email);
 
       await forgot(active.email, two.id);
-      expect(mails).toHaveLength(1);
-      expect(isConfirm(mails[0]!)).toBe(true);
-      expect(mails[0]!.text).toContain(`Workspace ID: ${two.slug}`);
-      expect(mails[0]!.text).toContain("If you don't remember your password, choose Forgot");
+      expect(mails.map((m) => [isReset(m), isConfirm(m)])).toEqual([
+        [true, false],
+        [false, true],
+      ]);
+      expect(mails[0]!.text).toContain(`at ${one.name}.`);
+      expect(mails[1]!.text).toContain(`Workspace ID: ${two.slug}`);
+      expect(mails[1]!.text).toContain(`This only counts if you signed up for ${two.name}.`);
+      expect(mails[1]!.text).toContain("If you don't remember your password, choose Forgot");
+
+      mails = [];
+      await forgot(active.email, two.id); // the confirmation just went out; the reset still goes
+      expect(mails.map(isReset)).toEqual([true]);
 
       mails = [];
       await forgot(active.email, one.id);

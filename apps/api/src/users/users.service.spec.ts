@@ -254,15 +254,6 @@ describe("UsersService", () => {
       );
     });
 
-    it("W-2918b: stores the address in small letters, and checks that same spelling", async () => {
-      prisma.user.findFirst.mockResolvedValue(null);
-      prisma.user.create.mockResolvedValue({ id: "u-new", email: "op@acme.example" } as any);
-      await service.createOperator({ email: "Op@Acme.example", username: "acme_op" } as any);
-      expect(prisma.user.create.mock.calls[0][0].data.email).toBe("op@acme.example");
-      const checks = prisma.user.findFirst.mock.calls.map((c) => (c[0] as any).where);
-      expect(checks).toContainEqual({ email: "op@acme.example" });
-    });
-
     it("still returns the created user + tempPassword when the email fails to send", async () => {
       prisma.user.findFirst.mockResolvedValue(null);
       prisma.user.create.mockResolvedValue({

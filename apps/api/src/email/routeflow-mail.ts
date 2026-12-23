@@ -20,6 +20,9 @@ function signIn(webUrl: string, workspaceId: string) {
   };
 }
 
+/** The business name in an account mail, at most 60 characters. */
+const shortName = (name: string) => [...name].slice(0, 60).join("");
+
 const FORGOT_LINE =
   "This link confirms your email and signs you in. If you don't remember your password, choose Forgot password on the sign-in page afterwards.";
 
@@ -34,8 +37,7 @@ export function verifyEmailMessage(p: {
   /** Set when the person asked for a new password but never confirmed the address. */
   forgot?: boolean;
 }): BuiltEmail {
-  // Nobody has confirmed this address, so a stranger may have typed the name: it is cut, never a whole message.
-  const businessName = [...p.businessName].slice(0, 60).join("");
+  const businessName = shortName(p.businessName);
   const reminder = signIn(p.webUrl, p.workspaceId);
   const introHtml = p.resendFor
     ? `Hi ${escapeHtml(p.resendFor.username)}, here is a new verification link for your ${escapeHtml(BRAND.name)} account (<strong>${escapeHtml(businessName)}</strong>).`
@@ -47,8 +49,13 @@ export function verifyEmailMessage(p: {
     look: { kind: "routeflow" },
     heading: "Verify your email",
     preheader: `Verify your email to open your ${BRAND.name} account.`,
-    bodyHtml: `${emailParagraph(introHtml)}${emailParagraph("The link works for 24 hours.")}${p.forgot ? emailParagraph(FORGOT_LINE) : ""}${reminder.html}`,
+    bodyHtml: `${p.forgot ? emailParagraph(`This only counts if you signed up for <strong>${escapeHtml(businessName)}</strong>. If you didn't, ignore this email.`) : ""}${emailParagraph(introHtml)}${emailParagraph("The link works for 24 hours.")}${p.forgot ? emailParagraph(FORGOT_LINE) : ""}${reminder.html}`,
     bodyText: [
+      ...(p.forgot
+        ? [
+            `This only counts if you signed up for ${businessName}. If you didn't, ignore this email.`,
+          ]
+        : []),
       introText,
       "The link works for 24 hours.",
       ...(p.forgot ? [FORGOT_LINE] : []),
@@ -66,12 +73,13 @@ export function passwordResetMessage(p: {
   tenantName?: string | null;
 }): BuiltEmail {
   const account = `${BRAND.name} account`;
+  const tenantName = p.tenantName && shortName(p.tenantName);
   const generic = `We received a request to reset the password for your ${account}.`;
-  const introHtml = p.tenantName
-    ? `We received a request to reset the password for your ${escapeHtml(account)} at <strong>${escapeHtml(p.tenantName)}</strong>.`
+  const introHtml = tenantName
+    ? `We received a request to reset the password for your ${escapeHtml(account)} at <strong>${escapeHtml(tenantName)}</strong>.`
     : escapeHtml(generic);
-  const introText = p.tenantName
-    ? `We received a request to reset the password for your ${account} at ${p.tenantName}.`
+  const introText = tenantName
+    ? `We received a request to reset the password for your ${account} at ${tenantName}.`
     : generic;
   const { html, text } = renderEmailLayout({
     look: { kind: "routeflow" },

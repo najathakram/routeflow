@@ -312,15 +312,6 @@ describe("TenantsService", () => {
       expect(createCall.data.status).toBe("INACTIVE");
     });
 
-    it("W-2918b: stores the address in small letters, and checks and mails that same spelling", async () => {
-      email.send.mockResolvedValue({ delivered: true, transport: "resend" });
-      await service.register({ ...REGISTER_DTO, adminEmail: "Owner@Acme.example" });
-      const create = (prisma.user.create as jest.Mock).mock.calls[0][0];
-      expect(create.data.email).toBe("owner@acme.example");
-      const check = (prisma.user.findFirst as jest.Mock).mock.calls[0][0];
-      expect(check.where.OR[0]).toEqual({ email: "owner@acme.example" });
-    });
-
     it("W-2918b: a first mail that didn't go out doesn't hold back Send it again, and never fails the sign-up", async () => {
       email.send.mockResolvedValue({ delivered: false, transport: "none" });
       const sql = prisma.$executeRaw as jest.Mock;

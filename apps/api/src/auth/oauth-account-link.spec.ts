@@ -135,9 +135,7 @@ describe.each(COLUMNS)("oauth-account-link (%s)", (column, mismatchCode) => {
       const args = { baseWhere: BASE, column, sub: "sub-1", email: "a_b@example.com" };
       const stored = row({ email: "A_b@Example.com" });
       const answers = (...rows: unknown[]) =>
-        rows.reduce<jest.Mock>((fn, r) => fn.mockResolvedValueOnce(r), jest.fn()) as jest.Mock<
-          Promise<typeof stored | null>
-        >;
+        rows.reduce<jest.Mock>((fn, r) => fn.mockResolvedValueOnce(r), jest.fn());
 
       const found = answers(null, null, stored);
       expect(await resolveBySubThenEmail({ findFirst: found, ...args, anyCase: true })).toBe(

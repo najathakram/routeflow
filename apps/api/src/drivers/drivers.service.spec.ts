@@ -138,16 +138,6 @@ describe("DriversService", () => {
 
   // ─── changeStatus ─────────────────────────────────────────────────────────
 
-  it("W-2918b create: stores the address in small letters, and checks that same spelling", async () => {
-    prisma.user.findFirst.mockResolvedValue(null);
-    prisma.user.create.mockResolvedValue({ id: "u-1" } as any);
-    prisma.driver.upsert?.mockResolvedValue({ id: "d-1" } as any);
-    await service.create({ email: "Dana@Acme.example", username: "dana" } as any);
-    expect(prisma.user.create.mock.calls[0][0].data.email).toBe("dana@acme.example");
-    const checks = prisma.user.findFirst.mock.calls.map((c: any) => c[0].where);
-    expect(checks).toContainEqual({ email: "dana@acme.example" });
-  });
-
   describe("changeStatus", () => {
     it("should update driver status", async () => {
       prisma.driver.findUnique.mockResolvedValue(MOCK_DRIVER);

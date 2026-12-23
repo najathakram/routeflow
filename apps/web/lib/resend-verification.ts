@@ -3,7 +3,7 @@
 // delivery for a real account; a non-2xx (429 included) or a network failure is "failed".
 
 export const RESEND_SENT_COPY =
-  "If there's a business waiting for that email, a new link is on its way. Look in spam too.";
+  "If this address is waiting, a link is on its way. You can ask again in 2 minutes.";
 export const RESEND_FAILED_COPY = "We couldn't do that right now. Try again in a minute.";
 
 export async function requestVerificationResend(email: string): Promise<"sent" | "failed"> {

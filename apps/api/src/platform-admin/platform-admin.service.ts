@@ -112,7 +112,6 @@ import { formatInZone, SubscriptionBillingExtras } from "../billing/subscription
 import { SubscriptionMutationService } from "../billing/subscription-mutation.service";
 import { TenantStatusGuard } from "../tenant/tenant-status.guard";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { emailToStore } from "../common/any-case";
 import { billingIntervalOf, intervalOfCycle } from "../billing/subscribe-cycle-guard";
 import { AppConfig } from "../config/configuration";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
@@ -451,8 +450,7 @@ export class PlatformAdminService {
   // ─── Create / Delete Tenant ───────────────────────────────────────────────────
 
   async createTenant(dto: CreateTenantDto, adminId: string | null = null) {
-    const { slug, businessName, adminUsername, plan } = dto;
-    const adminEmail = dto.adminEmail.trim().toLowerCase();
+    const { slug, businessName, adminEmail, adminUsername, plan } = dto;
     assertSafeTextCell({ businessName }); // B956: the name is mirrored into a Customer row
     // SA-738 R16-4: the creation-time zone is REQUIRED (no silent New York default). The DTO refuses at
     // the pipe; this is the service backstop for non-HTTP callers (400 INVALID_TIME_ZONE, before any write).
@@ -3538,11 +3536,8 @@ export class PlatformAdminService {
     }
 
     // Check username/email uniqueness within the tenant
-    const email = await emailToStore(dto.email, (held) =>
-      this.prisma.user.findFirst({ where: { tenantId, email: held } }),
-    );
     const collision = await this.prisma.user.findFirst({
-      where: { tenantId, OR: [{ email }, { username: dto.username }] },
+      where: { tenantId, OR: [{ email: dto.email }, { username: dto.username }] },
     });
     if (collision)
       throw new BadRequestException("Username or email already in use for this tenant");
@@ -3555,7 +3550,7 @@ export class PlatformAdminService {
 
     const user = await this.prisma.user.create({
       data: {
-        email,
+        email: dto.email,
         username: dto.username,
         password: hashedPassword,
         role: "TENANT_ADMIN",

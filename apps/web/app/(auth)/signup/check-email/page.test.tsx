@@ -92,9 +92,11 @@ describe("CheckEmailPage — emailSent=false and resend-failed branches (PR #778
 
     expect(
       await screen.findByText(
-        "If there's a business waiting for that email, a new link is on its way. Look in spam too.",
+        "If this address is waiting, a link is on its way. You can ask again in 2 minutes.",
       ),
-    ).toBeInTheDocument();
+    ).toHaveAttribute("role", "status");
+    // they can ask again: the button stays
+    expect(screen.getByRole("button", { name: /resend verification email/i })).toBeEnabled();
     expect(
       screen.queryByText("We couldn't do that right now. Try again in a minute."),
     ).not.toBeInTheDocument();

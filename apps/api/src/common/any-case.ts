@@ -10,15 +10,3 @@ export const equalsAnyCase = (typed: string) => ({
 
 /** The one way to look up a staff account by a typed address. */
 export const emailIs = equalsAnyCase;
-
-/**
- * The spelling a new account's address is stored in: small letters. "Already in use" compares this value. When the
- * business still holds the typed spelling itself (an account from before), that one stays, so it is still found in use.
- */
-export async function emailToStore(
-  typed: string,
-  findHolder: (email: string) => Promise<unknown>,
-): Promise<string> {
-  const lower = typed.trim().toLowerCase();
-  return lower === typed || !(await findHolder(typed)) ? lower : typed;
-}

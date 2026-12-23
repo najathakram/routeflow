@@ -126,30 +126,31 @@ function CheckEmailInner() {
 
         {/* Resend */}
         <div className="mt-5">
-          {resendMsg && !resendFailed ? (
-            <p className="text-sm text-success">{resendMsg}</p>
-          ) : (
-            <>
-              {resendMsg && resendFailed && <p className="mb-2 text-sm text-danger">{resendMsg}</p>}
-              <button
-                onClick={handleResend}
-                disabled={resending || !email}
-                className="rf-btn secondary flex w-full items-center justify-center gap-2"
-              >
-                {resending ? (
-                  <>
-                    <RefreshCw className="h-4 w-4 animate-spin" />
-                    Sending…
-                  </>
-                ) : (
-                  <>
-                    <RefreshCw className="h-4 w-4" />
-                    Resend verification email
-                  </>
-                )}
-              </button>
-            </>
+          {resendMsg && (
+            <p
+              role={resendFailed ? "alert" : "status"}
+              className={`mb-2 text-sm ${resendFailed ? "text-danger" : "text-success"}`}
+            >
+              {resendMsg}
+            </p>
           )}
+          <button
+            onClick={handleResend}
+            disabled={resending || !email}
+            className="rf-btn secondary flex w-full items-center justify-center gap-2"
+          >
+            {resending ? (
+              <>
+                <RefreshCw className="h-4 w-4 animate-spin" />
+                Sending…
+              </>
+            ) : (
+              <>
+                <RefreshCw className="h-4 w-4" />
+                Resend verification email
+              </>
+            )}
+          </button>
         </div>
       </div>
     </AuthShell>

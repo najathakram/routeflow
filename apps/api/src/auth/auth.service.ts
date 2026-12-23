@@ -767,12 +767,17 @@ export class AuthService {
 
     // One address can belong to several businesses (unique per business, not globally). When the
     // request resolved a business, target the accounts there; otherwise (or when that business has
-    // no such account) every account with the address gets its own link, up to a cap.
+    // no active account) every account with the address gets its own link, up to a cap. A sign-up
+    // waiting in that business is the one that gets its confirmation.
     let scope = tenantId;
     let [matches, waiting] = await find(scope);
-    if (scope && matches.length === 0 && waiting.length === 0) {
-      scope = undefined;
-      [matches, waiting] = await find();
+    if (scope && matches.length === 0) {
+      const everywhere = await find();
+      matches = everywhere[0];
+      if (waiting.length === 0) {
+        scope = undefined;
+        waiting = everywhere[1];
+      }
     }
     if (waiting.length > 0 && matches.length < PASSWORD_RESET_MAX_ACCOUNTS) {
       const max = PASSWORD_RESET_MAX_ACCOUNTS - matches.length;

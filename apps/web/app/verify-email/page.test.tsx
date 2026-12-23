@@ -18,7 +18,7 @@ const EXPIRED_COPY =
 const INVALID_COPY = "This link didn't work. Enter your email and we'll send you a new one.";
 // check-email's current resend copy, verbatim.
 const RESEND_SENT_COPY =
-  "If there's a business waiting for that email, a new link is on its way. Look in spam too.";
+  "If this address is waiting, a link is on its way. You can ask again in 2 minutes.";
 const RESEND_FAILED_COPY = "We couldn't do that right now. Try again in a minute.";
 
 describe("VerifyEmailPage — expired link offers a new link (B2)", () => {

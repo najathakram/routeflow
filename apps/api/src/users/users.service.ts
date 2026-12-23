@@ -11,7 +11,7 @@ import { AuditService } from "../audit/audit.service";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { operatorEntryStamp } from "../auth/permissions/operator-default-denied";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { emailIs, emailToStore } from "../common/any-case";
+import { emailIs } from "../common/any-case";
 import { SUPPORT_SESSION_REFUSAL_MESSAGE } from "../auth/guards/no-impersonation.guard";
 import { assertNotWalkIn } from "../customers/walk-in-protected";
 import { assertMayChangeAccount } from "./admin-account-protection";
@@ -366,11 +366,8 @@ export class UsersService {
         message: "Add a driver from the Drivers page.",
       });
     }
-    const email = await emailToStore(dto.email, (held) =>
-      this.prisma.forTenant().user.findFirst({ where: { email: held } }),
-    );
     const [existingEmail, existingUsername] = await Promise.all([
-      this.prisma.forTenant().user.findFirst({ where: { email } }),
+      this.prisma.forTenant().user.findFirst({ where: { email: dto.email } }),
       this.prisma.forTenant().user.findFirst({ where: { username: dto.username } }),
     ]);
     if (existingEmail) throw new BadRequestException("Email already in use");
@@ -383,7 +380,7 @@ export class UsersService {
     const user = await this.prisma.tenantTransaction(async (tx) => {
       const row = await tx.user.create({
         data: {
-          email,
+          email: dto.email,
           username: dto.username,
           password: hashedPassword,
           role: UserRole.OPERATOR,
