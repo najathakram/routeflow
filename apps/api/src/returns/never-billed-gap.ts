@@ -103,6 +103,17 @@ export function invoicedQtyFromInvoices(
   return { byLine, unattributed, chargedByProduct };
 }
 
+/** An invoice line with the pack evidence `invoicedQtyFromInvoices` reads. */
+export const INVOICE_ITEM_PACK_SELECT = {
+  orderItemId: true,
+  productId: true,
+  qty: true,
+  boxes: true,
+  unitsPerBox: true,
+  pieces: true,
+  product: { select: { unitsPerBox: true } },
+} as const;
+
 /**
  * SA-1420: the gap's order view is the refund's own (`REFUND_RETURN_INCLUDE.order` in `ReturnsService`), narrowed to the columns
  * the gap reads: EVERY invoice of the order (creditable ones are picked IN CODE, never by a status filter here) with the pack
@@ -113,17 +124,7 @@ const GAP_ORDER_SELECT = {
   invoices: {
     select: {
       status: true,
-      items: {
-        select: {
-          orderItemId: true,
-          productId: true,
-          qty: true,
-          boxes: true,
-          unitsPerBox: true,
-          pieces: true,
-          product: { select: { unitsPerBox: true } },
-        },
-      },
+      items: { select: INVOICE_ITEM_PACK_SELECT },
     },
   },
   lineItems: { select: PACK_LINE_SELECT },

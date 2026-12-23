@@ -629,7 +629,9 @@ export class ReturnsService {
         const off = aside.get(i) ?? 0;
         const qty = r ? r.qty : off ? Math.round((Number(it.qty) - off) * 1000) / 1000 : it.qty;
         if (off && !(qty > 0)) return []; // W-2853: all of it is back in stock already
-        return [{ ...it, qty, sourceOrderItemId: r ? r.orderItemId : null }];
+        return r
+          ? [{ ...it, qty, sourceOrderItemId: r.orderItemId }]
+          : [{ ...it, qty, sourceOrderItemId: null }];
       });
       if (items.length === 0) {
         // Nothing beyond the goods that are back already: a success with no return row, no stock and no credit.

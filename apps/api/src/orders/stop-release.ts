@@ -22,7 +22,7 @@ import {
   saleMovementRow,
 } from "../inventory/sale-movement";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
-import { invoicedQtyFromInvoices } from "../returns/never-billed-gap";
+import { INVOICE_ITEM_PACK_SELECT, invoicedQtyFromInvoices } from "../returns/never-billed-gap";
 import {
   bookedOutByProduct,
   returnedPiecesByProduct,
@@ -158,17 +158,7 @@ async function undelivered(
         status: true,
         deliveryBatchId: true,
         depositPercent: true,
-        items: {
-          select: {
-            orderItemId: true,
-            productId: true,
-            qty: true,
-            boxes: true,
-            unitsPerBox: true,
-            pieces: true,
-            product: { select: { unitsPerBox: true } },
-          },
-        },
+        items: { select: INVOICE_ITEM_PACK_SELECT },
       },
     })) ?? [];
   // The one issued invoice the close itself restates (`rebuildIssuedDepositMirrorOnDelivery`) ends at what was delivered.
