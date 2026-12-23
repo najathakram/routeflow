@@ -67,7 +67,8 @@ function keepTypedGap(typed: Date, oldIssue: Date | null | undefined, issueDay: 
  * cannot read: "Due on receipt", "Net 0", "NET 7") was typed by the clerk and keeps its gap from the issue day, so an
  * unreadable label NEVER overrides a stored due date (R-2543; the unreadable label itself does not travel). Net 30 (like the
  * normal issue path, R-2513 minor 2) only when there is neither a readable label nor a stored due date. `keepTypedDue`
- * (W-2860, a sale saved to deliver later): the typed date itself stays, whatever day the invoice moves to.
+ * (W-2860, a sale saved to deliver later): the typed date itself stays, whatever day the invoice moves to, and a due date
+ * that is not the stored issue day + N was typed too, even beside a readable label.
  */
 function termsDue(
   row: { paymentTermsLabel?: string | null; dueDate?: Date | null; issueDate?: Date | null },
@@ -76,13 +77,21 @@ function termsDue(
 ): Pick<TermsOverrides, "paymentTermsLabel" | "dueDate"> {
   const label = row.paymentTermsLabel?.trim() || undefined;
   const days = label ? termDays(label) : null;
-  if (label && days != null)
+  const day = calendarDateFromIso;
+  const typed = // the label alone can't say: "Edit terms" sends a typed date and leaves the label
+    keepTypedDue &&
+    days != null &&
+    !!row.dueDate &&
+    !!row.issueDate &&
+    day(row.dueDate) !== day(addCalendarDays(row.issueDate, days));
+  if (label && days != null && !typed)
     return {
       paymentTermsLabel: label,
       dueDate: calendarDateFromIso(addCalendarDays(issueDay, days)),
     };
   if (row.dueDate)
     return {
+      ...(typed ? { paymentTermsLabel: label } : {}),
       dueDate: keepTypedDue
         ? calendarDateFromIso(row.dueDate)
         : keepTypedGap(row.dueDate, row.issueDate, issueDay),
