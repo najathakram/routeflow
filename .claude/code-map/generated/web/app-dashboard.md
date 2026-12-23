@@ -198,7 +198,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/RevisedSendPrompt.tsx`: `RevisedSendPrompt({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderAction.tsx`: `UpdateFromOrderAction(props)`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderSheet.tsx`: `interface UpdateFromOrderSheetProps`, `UpdateFromOrderSheet(props)`
-- `apps/web/app/(dashboard)/invoices/[id]/_components/VoidReasonModals.tsx`: `VoidConfirmModal({…})`, `UnvoidConfirmModal({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/VoidReasonModals.tsx`: `voidedToast(invoiceNumber, saleStays)`, `VoidConfirmModal({…})`, `UnvoidConfirmModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/WhatsNextBanner.tsx`: `WhatsNextBanner({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/invoice-bar-fold.tsx`: `SHOW_OTHER_ACTIONS`, `HIDE_OTHER_ACTIONS`, `interface FoldContext`, `useAdjustFromMenu(panelOpen)`, `foldedBarItems(c)`, `OtherAction({…})`, `BarButton({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/payment-form.ts`: `interface PaymentFormState`, `BANK_DATE_LABEL`, `BANK_DATE_HELP`
@@ -235,6 +235,7 @@
 - `apps/web/app/(dashboard)/invoices/follow-up-log-contact.tsx`: `FollowUpLogContact({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-promise.tsx`: `PromiseLine({…})`, `FollowUpPromise({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-view.tsx`: `FOLLOW_UP_BATCH_KEY`, `FOLLOW_UP_BATCHES`, `FollowUpView({…})`
+- `apps/web/app/(dashboard)/invoices/invoice-columns.ts`: `INVOICE_COLUMNS`
 - `apps/web/app/(dashboard)/invoices/invoice-list-balance.ts`: `resolveInvoiceListBalance(inv)`, `isInvoiceOverdue(inv)`, `resolveInvoiceListBalanceTone(inv)`
 - `apps/web/app/(dashboard)/invoices/invoice-scan-level.ts`: `{scanLevelForHit}`, `seedLineQty(upb, level?)`, `bumpInvoiceLine(it, level?)`, `scanRowQty(code, product)`
 - `apps/web/app/(dashboard)/invoices/new/InvoiceDraftBanner.tsx`: `DRAFT_BANNER_TITLE`, `DRAFT_BANNER_LABEL`, `DRAFT_KIND_LABEL`, `DRAFT_CANCELLED_COPY`, `DRAFT_RESTORED_COPY`, `DRAFT_BANNER_WARNING`, `draftNoticeCopy(droppedLines, customerCleared, pricesUpdated, unitsDropped, pricesUnchecked)`, `draftSummary(snapshot, savedAt)`, `InvoiceDraftBanner({…})`
@@ -407,6 +408,7 @@
 - `apps/web/app/(dashboard)/orders/_components/counter-scan-guard.ts`: `scanPauseHeld()`, `counterDialogOpen()`, `dialogOpenBesides(own)`, `cameraFrameBlocked(scanEl)`
 - `apps/web/app/(dashboard)/orders/_components/merge-return-change.ts`: `mergeReturnChange(box, merged)`
 - `apps/web/app/(dashboard)/orders/_components/order-again.ts`: `ORDER_AGAIN_COPY`, `unavailableMessage(n)`, `unclearMessage(n)`, `repackMessage(n)`, `interface OrderedQty`, `UNCLEAR_QTY`, `orderedQtyFields(line, product)`, `interface OrderedAdd`, `mergeOrderedIntoLine(line, ordered)`, `interface OrderAgainItem`, `interface OrderAgainPlan`, `planOrderAgain(order, products)`, `orderAgainSummary(order, products)`
+- `apps/web/app/(dashboard)/orders/_components/order-columns.ts`: `ORDER_COLUMNS`
 - `apps/web/app/(dashboard)/orders/_components/order-created-toast.ts`: `interface AddedLine`, `addedLineQty(li)`, `interface OrderCreatedToastInput`, `ACTION_TOAST_MS`, `orderCreatedToast({…})`, `showOrderCreatedToast(api, input)`, `dismissOrderCreatedToast(api)`
 - `apps/web/app/(dashboard)/orders/_components/paste-list/PasteListButton.tsx`: `PasteListButton({…})`
 - `apps/web/app/(dashboard)/orders/_components/paste-list/PasteListDialog.tsx`: `PasteListDialog({…})`
@@ -665,4 +667,3 @@
 - `apps/web/app/(dashboard)/settings/restrictions/rules/[id]/_components/RuleHistory.tsx`: `RuleHistory({…})`
 - `apps/web/app/(dashboard)/settings/restrictions/rules/[id]/page.tsx`: `RuleDetailPage()`
 - `apps/web/app/(dashboard)/settings/restrictions/rules/_components/EditRuleDialog.tsx`: `NOTE_MAX`, `EditRuleDialog({…})`
-- `apps/web/app/(dashboard)/settings/restrictions/rules/_components/LiftRuleDialog.tsx`: `LiftRuleDialog({…})`
