@@ -50,8 +50,9 @@ describe("TRIAL / tenant-status write sites (back-office P2)", () => {
   it('`status: "TRIAL"` / `status: TenantStatus.TRIAL` appears only in the known files', () => {
     expect(perFile(/status:\s*(?:"TRIAL"|TenantStatus\.TRIAL)/)).toEqual({
       // createTenant (a new tenant starts on a trial), extendTrial (guarded), and the read predicates
-      // of the at-risk / trial-count / expiring-trials stats.
-      "platform-admin/platform-admin.service.ts": 6,
+      // of the at-risk / trial-count / expiring-trials stats. W-2918: one more predicate (`startUnusedTrialTx`), and
+      // the write itself is still the one in `writeTrialTx` that extendTrial uses.
+      "platform-admin/platform-admin.service.ts": 7,
       // trial cancel: `where: { id, status: "TRIAL" }` (a predicate, not a write of TRIAL)
       "billing/subscription-mutation.service.ts": 1,
       "billing/mrr.service.ts": 1,

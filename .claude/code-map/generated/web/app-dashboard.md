@@ -62,6 +62,7 @@
 - `apps/web/app/(dashboard)/customers/_components/CustomersMoreMenu.tsx`: `CustomersMoreMenu({…})`
 - `apps/web/app/(dashboard)/customers/_components/authorizations-expiry.logic.ts`: `renderLicenceExpiry(expiresAt?)`
 - `apps/web/app/(dashboard)/customers/_components/walk-in-protection.tsx`: `WALK_IN_PROTECTED_COPY`, `STATUS_CYCLE`, `type CustomerStatus`, `AccountStatusControls({…})`
+- `apps/web/app/(dashboard)/customers/customer-columns.ts`: `CUSTOMER_COLUMNS`
 - `apps/web/app/(dashboard)/customers/page.tsx`: `CustomersPage()`
 - `apps/web/app/(dashboard)/dashboard/FirstRunCard.tsx`: `firstRunErrorLine(error)`, `FirstRunCard({…})`
 - `apps/web/app/(dashboard)/dashboard/GetTheAppStrip.tsx`: `GET_THE_APP_DISMISSED_KEY`, `GetTheAppStrip({…})`
@@ -213,6 +214,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/IssuedEditReview.tsx`: `IssuedEditReview({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/LastLineNotice.tsx`: `LastLineNotice({…})`, `EmptyDraftNotice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/RefusalNotice.tsx`: `DOOR_LINK`, `RefusalNotice({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/UnitLineQty.tsx`: `UnitLineQty({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/credit-memo-text.ts`: `reductionMemoText(invoiceNumber, lines)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-body.ts`: `interface LineItemState`, `priceMoved(it)`, `carryReason(was, next)`, `offersReason(it)`, `lineSplit(it)`, `lineFreeUnits(it)`, `type EditHeader`, `editBody({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-totals-lines.ts`: `editTotalsLines(items, stored)`
@@ -329,7 +331,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/order-line-edit.tsx`: `type ApiOrderStatus`, `interface EditItemState`, `addedLineStartPrice(hist, base, list, contractedTier, productUnitsPerBox?)`, `priceWrite(it, price)`, `offersReason(it)`, `buildEditItemFromLine(li)`, `buildItemUpdates(items, original)`, `editLineFreeUnits(it)`, `editLineSubtotal(it)`, `CommissionEditModal({…})`, `endRefusalOnPriceWrite(patch)`, `refusedAmountOffTitle(items)`, `EditableLineItems({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/own-replay.ts`: `type SentLine`, `interface ServerOrder`, `interface Baseline`, `serverHoldsWhatWasSent(sentLines, server, base, opts)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/phone-action-items.ts`: `interface PhoneActionContext`, `phoneActionItems(c)`
-- `apps/web/app/(dashboard)/orders/[id]/_components/unit-line-lock.tsx`: `{unitLineCount} from @routeflow/pricing`, `LockedUnitLineError`, `interface LockableEditLine`, `findLockedUnitLineEdit(items, original)`, `isEmptyUnitLineSplit(li)`, `interface LockedUnitLineDisplay`, `lockedUnitLineDisplay(li)`, `lockedUnitLineRefusal(name, display?)`, `LockedUnitLineBadge({…})`, `PACK_LOCKED_COPY`, `PackLockedBadge()`
+- `apps/web/app/(dashboard)/orders/[id]/_components/unit-line-lock.tsx`: `{unitLineCount} from @routeflow/pricing`, `LockedUnitLineError`, `interface LockableEditLine`, `findLockedUnitLineEdit(items, original)`, `isEmptyUnitLineSplit(li)`, `interface LockedUnitLineDisplay`, `lockedUnitLineDisplay(li)`, `lockedUnitLineRefusal(name, display?)`, `LockedUnitLineBadge({…})`, `interface CountedEditLine`, `deliveredQtyText(item)`, `QtyWords({…})`, `PACK_LOCKED_COPY`, `PackLockedBadge()`
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-invoice-draft-notice.ts`: `useInvoiceDraftNotice(invoices)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-ready-for-pickup.ts`: `useReadyForPickupAction(p)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/use-save-chord.ts`: `SAVE_CHORD_KEYS`, `saveChordHandler(save, blocked)`
@@ -536,6 +538,7 @@
 - `apps/web/app/(dashboard)/products/_components/ProductsExportButton.tsx`: `interface ProductsExportFilters`, `ProductsExportButton({…})`
 - `apps/web/app/(dashboard)/products/_components/QuickEditCell.tsx`: `interface EditRecord`, `type CellEdit`, `QuickEditCell`
 - `apps/web/app/(dashboard)/products/_components/SectionEditCell.tsx`: `SectionEditCell({…})`
+- `apps/web/app/(dashboard)/products/_components/product-columns.ts`: `PRODUCT_COLUMNS`
 - `apps/web/app/(dashboard)/products/_components/product-status.tsx`: `type ProductStatus`, `type ProductStockFilter`, `getProductStatus(p)`, `getDetailStockStatus(currentStock, isActive, kind?, reorderPoint?)`, `initialStockFilter(lowStockParam)`, `STATUS_CHIP_CLASS`, `STOCK_FILTER_CHIPS`, `stockFilterParams(filter)`, `stockCountLabel(currentStock)`, `ProductStatusBadge({…})`
 - `apps/web/app/(dashboard)/products/page.tsx`: `ProductsPage()`
 - `apps/web/app/(dashboard)/promotions/page.tsx`: `PromotionsPage()`
@@ -664,6 +667,3 @@
 - `apps/web/app/(dashboard)/settings/restrictions/_components/CustomersWithoutState.tsx`: `CustomersWithoutState({…})`
 - `apps/web/app/(dashboard)/settings/restrictions/page.tsx`: `RestrictionsSettingsPage()`
 - `apps/web/app/(dashboard)/settings/restrictions/rules/[id]/_components/AddTargetsDialog.tsx`: `UNDO_ADD_REASON`, `AddTargetsDialog({…})`
-- `apps/web/app/(dashboard)/settings/restrictions/rules/[id]/_components/RemoveTargetsDialog.tsx`: `RemoveTargetsDialog({…})`
-- `apps/web/app/(dashboard)/settings/restrictions/rules/[id]/_components/RuleHistory.tsx`: `RuleHistory({…})`
-- `apps/web/app/(dashboard)/settings/restrictions/rules/[id]/page.tsx`: `RuleDetailPage()`

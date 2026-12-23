@@ -26,6 +26,9 @@ const SODA = {
 const COLA = { ...SODA, id: "p2", name: "Acme Cola", sku: "ACME-2", priceTier2: "11" };
 let mockRows = [SODA];
 
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/products",

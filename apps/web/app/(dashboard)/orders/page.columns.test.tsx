@@ -39,7 +39,7 @@ jest.mock("@/lib/api/orders", () => ({
         {
           id: "o1",
           orderNumber: "ORD-1001",
-          status: "CONFIRMED",
+          status: mockStatus,
           fulfillPath: "SHIP",
           total: 25,
           createdAt: "2026-10-08T12:00:00.000Z",
@@ -58,11 +58,13 @@ jest.mock("@/lib/api/orders", () => ({
   useBulkDeleteOrders: () => ({ mutate: jest.fn(), isPending: false }),
 }));
 
+let mockStatus = "CONFIRMED";
 /** The server's stored choice. */
 let stored: string[] = [];
 beforeEach(() => {
   mockRole = "TENANT_ADMIN";
   mockFleet = true;
+  mockStatus = "CONFIRMED";
   stored = [];
   mockGet.mockReset();
   mockPatch.mockReset();
@@ -105,20 +107,28 @@ describe("orders list: the business's columns", () => {
     }
   });
 
-  it("with Status hidden, both chips stand beside the Order # on the row and the card", async () => {
-    stored = ["status"];
-    const { container } = renderWithProviders(<OrdersPage />);
-    await ready();
-    await waitFor(() => expect(headers()).not.toContain("Status"));
-    const row = container.querySelector("tr[data-order-row]") as HTMLElement;
-    for (const where of [row, card(container)]) {
-      expect(where).not.toHaveTextContent("Confirmed");
-      for (const chip of ["Shipped", "2 changes"]) {
-        const at = within(where).getByText(chip);
-        expect(at.closest("td, div")).toHaveTextContent("ORD-1001");
+  it.each([
+    ["CONFIRMED", "Shipped"],
+    ["CANCELLED", "Cancelled"],
+    ["DRAFT", "Draft"],
+  ])(
+    "with Status hidden, the marks of a %s order stand beside the Order #",
+    async (status, word) => {
+      mockStatus = status;
+      stored = ["status"];
+      const { container } = renderWithProviders(<OrdersPage />);
+      await ready();
+      await waitFor(() => expect(headers()).not.toContain("Status"));
+      const row = container.querySelector("tr[data-order-row]") as HTMLElement;
+      for (const where of [row, card(container)]) {
+        expect(where).not.toHaveTextContent("Confirmed");
+        for (const chip of ["Shipped", "2 changes", word]) {
+          const at = within(where).getByText(chip);
+          expect(at.closest("td, div")).toHaveTextContent("ORD-1001");
+        }
       }
-    }
-  });
+    },
+  );
 
   it("each chip has its own tick", async () => {
     stored = ["changes"];
