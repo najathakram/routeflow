@@ -37,7 +37,7 @@ import type {
 import { useState } from "react";
 import {
   createAttemptKeyHolder,
-  isInvoiceReplayTargetRemoved,
+  invoiceCreateKeyCopy,
   withAttemptKey,
 } from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
@@ -527,7 +527,7 @@ export interface CreateInvoiceDto extends RestrictionAck {
 
 export function useCreateInvoice(submitKey?: SubmitKey) {
   const qc = useQueryClient();
-  // IF-1a + W-2762: the Idempotency-Key stays until an invoice is known to be saved (or removed: 410). The server stores a
+  // IF-1a + W-2762: the Idempotency-Key stays until its invoice is known to be saved (or removed). The server stores a
   // key only with the invoice it saved, so a refused or changed request under the same key can never write a second one.
   const [own] = useState(() => createSubmitKey());
   const keys = submitKey ?? own;
@@ -543,7 +543,7 @@ export function useCreateInvoice(submitKey?: SubmitKey) {
         keys.renew(key);
         return res.data;
       } catch (err) {
-        if (isInvoiceReplayTargetRemoved(err)) keys.renew(key);
+        if (invoiceCreateKeyCopy(err)) keys.renew(key); // 409 / 410: the person was told, the next press saves
         throw err;
       }
     },

@@ -161,10 +161,10 @@ describe("W-2762: the create key survives a lost answer", () => {
     expect(keyOf(1)).toBe(keyOf(0));
   });
 
-  it("lost answer, edit, 409, Save again: three presses, one key", async () => {
+  it("lost answer, edit, told the earlier one was saved, Save again: a new invoice, never a dead end", async () => {
     mockPost
       .mockRejectedValueOnce(fail())
-      .mockRejectedValue(fail(409, { code: "INVOICE_CREATE_KEY_CONFLICT" }));
+      .mockRejectedValueOnce(fail(409, { code: "INVOICE_CREATE_KEY_CONFLICT" }));
     const { user } = await open();
     await press(user, SAVE);
     await waitFor(() => expect(said(UNCONFIRMED)).toHaveLength(1));
@@ -173,7 +173,9 @@ describe("W-2762: the create key survives a lost answer", () => {
     await waitFor(() => expect(said("Invoice already saved")).toHaveLength(1));
     await press(user, SAVE);
     await waitFor(() => expect(creates()).toHaveLength(3));
-    expect([keyOf(1), keyOf(2)]).toEqual([keyOf(0), keyOf(0)]);
+    expect(keyOf(1)).toBe(keyOf(0));
+    expect(keyOf(2)).not.toBe(keyOf(0));
+    await waitFor(() => expect(said("Draft saved")).toHaveLength(1));
   });
 
   it.each(
