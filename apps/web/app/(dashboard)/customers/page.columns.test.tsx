@@ -9,7 +9,11 @@ import CustomersPage from "./page";
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/customers",
-  useSearchParams: () => new URLSearchParams(""),
+  useSearchParams: () => new URLSearchParams(window.location.search),
+}));
+jest.mock("@/components/account-statement/AccountStatementSheet", () => ({
+  AccountStatementSheet: ({ open, customerId }: { open: boolean; customerId: string }) =>
+    open ? <div data-testid="statement-open">{customerId}</div> : null,
 }));
 let mockRole = "TENANT_ADMIN";
 jest.mock("@/lib/auth-context", () => ({
@@ -120,6 +124,14 @@ describe("customers list: the business's columns", () => {
     expect(headers()).not.toContain("Phone");
     expect(screen.queryByTestId("name-secondary-phone")).toBeNull();
     expect(screen.getAllByTestId("name-secondary-tag").length).toBeGreaterThan(0);
+  });
+
+  it("a ?statement= link still opens the statement with Open balance hidden", async () => {
+    stored = ["receivables"];
+    window.history.pushState({}, "", "/customers?statement=c1");
+    renderWithProviders(<CustomersPage />);
+    expect(await screen.findByTestId("statement-open")).toHaveTextContent("c1");
+    window.history.pushState({}, "", "/customers");
   });
 
   it("staff without the admin role get the choice and no button", async () => {

@@ -361,6 +361,8 @@ export default function CustomersPage() {
   const meta = result?.meta;
   const rowIds = React.useMemo(() => result?.data?.map((c: Customer) => c.id), [result?.data]);
   useDropStatementParamNotOnPage(rowIds);
+  // W-2863: a `?statement=<id>` link opens the statement with Open balance hidden too, so no cell is there to take it.
+  const [linkedStatement] = React.useState(() => searchParams.get("statement"));
   useClampPage(setPage, page, meta?.totalPages);
 
   const { data: assignments } = useCustomerRouteAssignments();
@@ -1281,6 +1283,14 @@ export default function CustomersPage() {
               onClear={clearAllFilters}
             />
           </div>
+
+          {!businessColumns.loading &&
+            !show("receivables") &&
+            customers.some((c) => c.id === linkedStatement && c.openBalance != null) && (
+              <OpenBalanceButton customerId={linkedStatement} className="hidden">
+                {null}
+              </OpenBalanceButton>
+            )}
 
           {businessColumns.picker && (
             <div className="order-5 md:order-4 md:ml-auto">

@@ -19,7 +19,10 @@ let mockRole = "TENANT_ADMIN";
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
   useAuth: () => ({ user: { id: "u1", role: mockRole } }),
+  useOptionalAuth: () => ({ user: { id: "u1", role: mockRole } }),
 }));
+/** The permission groups an operator holds. */
+let mockGroups: string[] = [];
 const mockGet = jest.fn();
 const mockPatch = jest.fn();
 jest.mock("@/lib/api-client", () => ({
@@ -79,11 +82,19 @@ let stored: string[] = [];
 beforeEach(() => {
   mockRole = "TENANT_ADMIN";
   mockExtras = true;
+  mockGroups = [];
   stored = [];
   mockGet.mockReset();
   mockPatch.mockReset();
   mockGet.mockImplementation((url: string) =>
-    Promise.resolve({ data: url === "/settings" ? { listColumns: { products: stored } } : {} }),
+    Promise.resolve({
+      data:
+        url === "/settings"
+          ? { listColumns: { products: stored } }
+          : url === "/users/me/permissions"
+            ? { groups: mockGroups }
+            : {},
+    }),
   );
   mockPatch.mockImplementation((_url: string, body: { hidden: string[] }) => {
     stored = body.hidden;
@@ -143,6 +154,31 @@ describe("products list: the business's columns", () => {
     const nameCell = within(bodyRow()).getAllByRole("cell")[0]!;
     // A real space: the chip is not glued to the name.
     expect(nameCell.textContent).toContain(" No cost set");
+  });
+
+  it('no "No cost set" beside the name for an operator who may not see cost', async () => {
+    mockRole = "OPERATOR";
+    stored = ["averageCost"];
+    await table();
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/users/me/permissions"));
+    expect(bodyRow()).not.toHaveTextContent("No cost set");
+  });
+
+  it('an operator who holds pricing keeps "No cost set" beside the name', async () => {
+    mockRole = "OPERATOR";
+    mockGroups = ["PRICING"];
+    stored = ["averageCost"];
+    await table();
+    await waitFor(() => expect(bodyRow()).toHaveTextContent("No cost set"));
+  });
+
+  it("the window says why nothing changes while Quick Edit is on", async () => {
+    const user = await table();
+    await user.click(screen.getByRole("button", { name: "Quick Edit" }));
+    await user.click(screen.getByRole("button", { name: "Columns" }));
+    expect(
+      screen.getAllByText(/Quick Edit shows every column\. Your choice applies when you finish\./),
+    ).not.toHaveLength(0);
   });
 
   it("Quick Edit shows every column, and the choice comes back after it", async () => {

@@ -100,6 +100,7 @@ import { ProductsExportButton } from "./_components/ProductsExportButton";
 import { ProductNameLink } from "./_components/ProductNameLink";
 import { PRODUCT_COLUMNS } from "./_components/product-columns";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
+import { useDeniedGroupsState, usePermissionsReadFailed } from "@/lib/api/my-permissions";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
 import { RestrictMenu } from "@/components/restrictions/RestrictMenu";
 import { SelectAllMatching } from "@/components/restrictions/SelectAllMatching";
@@ -393,6 +394,7 @@ function makeTableColumns(
   hasMsrpAddon: boolean,
   tierLabels: TierLabelsConfig | undefined,
   show: (id: string) => boolean,
+  seesCost: boolean,
 ): ColumnDef<ApiProduct, unknown>[] {
   const allSelected = allIds.length > 0 && allIds.every((id) => selected.has(id));
   const someSelected = !allSelected && allIds.some((id) => selected.has(id));
@@ -544,7 +546,7 @@ function makeTableColumns(
                     <MerchBadges product={p} />
                   </span>
                 )}
-                {!show("averageCost") && show("noCost") && p.averageCost == null && (
+                {seesCost && !show("averageCost") && show("noCost") && p.averageCost == null && (
                   <>
                     {" "}
                     <NoCostChip />
@@ -1246,6 +1248,10 @@ export default function ProductsPage() {
   // W-2863: the columns the business shows (display only). Quick Edit shows them all, so no cell goes missing.
   const businessColumns = useBusinessColumns("products", PRODUCT_COLUMNS);
   const show = quickEditMode ? () => true : businessColumns.show;
+  // A withheld cost reads as null, so "No cost set" beside a name is only true for someone who may see cost.
+  const deniedState = useDeniedGroupsState();
+  const permsFailed = usePermissionsReadFailed();
+  const seesCost = !deniedState.pending && !permsFailed && !deniedState.denied.includes("PRICING");
   const columnVisibility = Object.fromEntries(PRODUCT_COLUMNS.map((c) => [c.id, show(c.id)]));
   // Held until the page size is known; a held read is still loading, not an empty list.
   const isLoading = productsQuery.isLoading || (!sizeChoice.ready && !result);
@@ -1383,6 +1389,7 @@ export default function ProductsPage() {
         hasMsrpAddon,
         tierLabels,
         show,
+        seesCost,
       ),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [
@@ -1402,6 +1409,7 @@ export default function ProductsPage() {
       hasMsrpAddon,
       tierLabels,
       JSON.stringify(columnVisibility),
+      seesCost,
     ],
   );
 
@@ -1646,7 +1654,17 @@ export default function ProductsPage() {
         </div>
 
         {businessColumns.picker && (
-          <ColumnPicker {...businessColumns.picker} columns={pickerColumns} onPhone business />
+          <ColumnPicker
+            {...businessColumns.picker}
+            columns={pickerColumns}
+            onPhone
+            business
+            note={
+              quickEditMode
+                ? "Quick Edit shows every column. Your choice applies when you finish."
+                : undefined
+            }
+          />
         )}
       </div>
 

@@ -16,6 +16,8 @@ export interface ColumnPickerProps {
   onReset: () => void;
   /** The choice is the business's, not the person's own: the window says so, and which columns always show. */
   business?: boolean;
+  /** One more sentence for the business window (why the list is not following the choice right now). */
+  note?: string;
   /** Show the button on a phone too (the list's cards follow the choice). */
   onPhone?: boolean;
 }
@@ -26,6 +28,7 @@ export function ColumnPicker({
   onToggle,
   onReset,
   business,
+  note,
   onPhone,
 }: ColumnPickerProps) {
   const [open, setOpen] = React.useState(false);
@@ -34,7 +37,7 @@ export function ColumnPicker({
   if (hideable.length === 0) return null;
   const fixed = columns.filter((c) => !c.hideable).map((c) => c.label);
   const description = business
-    ? `Choose what this list shows. Saved for everyone in your business. ${fixed.join(" and ")} always show${fixed.length === 1 ? "s" : ""}.`
+    ? `Choose what this list shows. Saved for everyone in your business. ${fixed.join(" and ")} always show${fixed.length === 1 ? "s" : ""}.${note ? ` ${note}` : ""}`
     : undefined;
 
   return (
