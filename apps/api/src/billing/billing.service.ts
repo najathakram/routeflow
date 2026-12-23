@@ -22,6 +22,7 @@ import {
   openCheckoutSession,
   readOpenLink,
   type SlotOffer,
+  endedSubscriptions,
 } from "./open-checkout-session";
 import {
   PAY_NOW_META,
@@ -807,9 +808,13 @@ export class BillingService {
       tenantId,
       "checkout",
     );
+    // W-2917: a card ended for a recorded payment is judged as the stored one, so its link still opens once it is over.
+    const cardSubId =
+      existingSub &&
+      (existingSub.stripeSubId ?? (await endedSubscriptions(this.prisma, tenantId)).last);
     // Ruling (item 8): a manual-pay (externalPayment) tenant completes card setup ONLY through the catch-up flow,
     // which prices the unpaid periods and voids exactly what it bills. No ordinary checkout for them.
-    if (existingSub?.externalPayment === true && !existingSub.stripeSubId) {
+    if (existingSub?.externalPayment === true && !cardSubId) {
       throw new ConflictException({
         code: API_ERROR_CODES.EXTERNAL_PAYMENT_USE_CATCHUP,
         message:
@@ -817,16 +822,16 @@ export class BillingService {
           "they will send you a secure payment link.",
       });
     }
-    if (existingSub?.stripeSubId) {
+    if (cardSubId) {
       let liveStatus: string | undefined;
       try {
-        liveStatus = (await this.stripe.getSubscription(existingSub.stripeSubId))?.status;
+        liveStatus = (await this.stripe.getSubscription(cardSubId))?.status;
       } catch (err) {
         if (!isStripeResourceMissing(err)) {
           // Not "Stripe does not know it": nothing is known about the subscription, and a second checkout
           // would bill the tenant twice if it is live. Fail closed with fixed copy — never Stripe's text.
           this.logger.error(
-            `createCheckoutSession tenant ${tenantId}: could not read subscription ${existingSub.stripeSubId} at Stripe: ${(err as Error)?.message}`,
+            `createCheckoutSession tenant ${tenantId}: could not read subscription ${cardSubId} at Stripe: ${(err as Error)?.message}`,
           );
           throw new ServiceUnavailableException(
             "We couldn't check your current subscription with our payment provider. Nothing was created. Please try again.",
@@ -838,7 +843,7 @@ export class BillingService {
       }
       if (isLiveStripeSubscriptionStatus(liveStatus)) {
         throw new BadRequestException(
-          `Tenant already has a ${liveStatus} Stripe subscription (${existingSub.stripeSubId}). ` +
+          `Tenant already has a ${liveStatus} Stripe subscription (${cardSubId}). ` +
             `Change its price with the custom fee / plan price tools (applies at the next ` +
             `billing cycle) — creating another checkout would bill the tenant twice. Cancel ` +
             `the existing subscription first if you really need a new one.`,

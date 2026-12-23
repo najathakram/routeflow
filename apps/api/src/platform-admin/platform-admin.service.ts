@@ -1888,7 +1888,7 @@ export class PlatformAdminService {
         });
         // SA-1332 R1: staff took the payment by hand, so a bank-debit checkout still pending on the tenant's stored
         // subscription is over: its UNLINKED row commits with this activation (and only while that link is pending).
-        await writeUnlinkedMarker(tx, id, before.subscription?.stripeSubId, {
+        const paymentStarted = await writeUnlinkedMarker(tx, id, before.subscription?.stripeSubId, {
           reason: "manual_activation",
         });
 
@@ -1906,6 +1906,7 @@ export class PlatformAdminService {
           {
             tenantId: id,
             door: "manual_activation",
+            paymentStarted,
             actor: { kind: "PLATFORM_ADMIN", id: adminId, source: "lock.cancel_clear_item" },
           },
         );

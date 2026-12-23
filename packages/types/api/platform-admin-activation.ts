@@ -40,8 +40,9 @@ export interface ManualActivationResult {
   repeated?: boolean;
   /**
    * W-2917: what became of the card subscription this business had. true = ended, its card won't be charged;
-   * "pending" = Stripe did not confirm yet, the hourly job goes on; false = it had none. Absent on a repeat.
+   * "pending" = Stripe did not confirm yet, the hourly job goes on; "payment_started" = a payment made before this one
+   * can still arrive and is then refunded in Stripe; false = it had none. Absent on a repeat.
    */
-  cardBillingEnded?: boolean | "pending";
+  cardBillingEnded?: boolean | "pending" | "payment_started";
   addons: ManualActivationAddons;
 }

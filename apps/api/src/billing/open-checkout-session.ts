@@ -17,7 +17,10 @@ import {
   TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS,
   TENANT_PRICE_LOCK_WAIT_MS,
 } from "./price-lock";
-import { CARD_BILLING_END_ENTITY } from "./config-snapshot-audit.constants";
+import {
+  CARD_BILLING_END_ENTITY,
+  CARD_BILLING_STILL_TO_END_ACTION,
+} from "./config-snapshot-audit.constants";
 import { assertTenantLivePaymentsAllowed } from "./live-payments-wall";
 import { PICK_META, readPickSession } from "./self-checkout-plan-pick";
 import {
@@ -161,6 +164,28 @@ async function tenantSessions(
 }
 
 /**
+ * W-2917: the subscriptions RouteFlow itself ended for a business (`end-card-billing.ts` writes the rows). `last` is the
+ * one its row stored until then: a door that judged the stored id judges this one when none is stored.
+ */
+export async function endedSubscriptions(
+  prisma: PrismaService,
+  tenantId: string,
+): Promise<{ last: string | null; all: string[] }> {
+  const rows = await prisma.auditLog.findMany({
+    where: { tenantId, entityType: CARD_BILLING_END_ENTITY },
+    orderBy: { createdAt: "desc" },
+    select: { action: true, entityId: true, meta: true },
+  });
+  const stored = rows
+    .filter((r) => r.action === CARD_BILLING_STILL_TO_END_ACTION)
+    .flatMap((r) => r.entityId ?? []);
+  const confirmed = rows.flatMap(
+    (r) => (r.meta as { endedSubscriptionIds?: string[] } | null)?.endedSubscriptionIds ?? [],
+  );
+  return { last: stored[0] ?? null, all: [...stored, ...confirmed] };
+}
+
+/**
  * A complete session (inside Stripe's 24 h window) whose subscription the webhook has not yet stored. One RouteFlow
  * itself ended since (W-2917) is over, not in progress: it never refuses a new page or a plan change.
  */
@@ -175,19 +200,8 @@ async function hasUnapplied(
     .map((s) => subIdOf(s.subscription))
     .filter((id) => id !== (row?.stripeSubId ?? null));
   if (waiting.length === 0) return false;
-  const ends = await d.prisma.auditLog.findMany({
-    where: {
-      tenantId,
-      entityType: CARD_BILLING_END_ENTITY,
-      createdAt: { gte: new Date(Date.now() - LIST_WINDOW_S * 1000) },
-    },
-    select: { entityId: true, meta: true },
-  });
-  const ended = ends.flatMap((e) => [
-    e.entityId,
-    ...((e.meta as { endedSubscriptionIds?: string[] } | null)?.endedSubscriptionIds ?? []),
-  ]);
-  return waiting.some((id) => id === null || !ended.includes(id));
+  const { all } = await endedSubscriptions(d.prisma, tenantId);
+  return waiting.some((id) => id === null || !all.includes(id));
 }
 
 /** Expire every open session in `sessions`. A failure on a still-live one refuses (a stale session could revert a plan). */

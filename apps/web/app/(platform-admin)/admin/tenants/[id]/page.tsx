@@ -678,7 +678,9 @@ function BillingTab({
           ? "Payment recorded. Their card won't be charged. "
           : cardBillingEnded === "pending"
             ? "Payment recorded. We're still ending their card payments and will keep trying. "
-            : "";
+            : cardBillingEnded === "payment_started"
+              ? "Payment recorded. An online payment had already started. If it goes through, refund it in Stripe. "
+              : "";
       setMsg({
         type: "success",
         text: `${cardLine}Subscription activated — ${planLabel(res.data.plan)} plan, paid by ${EXTERNAL_PAYMENT_METHODS.find((m) => m.value === manualForm.paymentMethod)?.label ?? manualForm.paymentMethod}. Next renewal ${longDate(new Date(res.data.periodEnd))}.`,

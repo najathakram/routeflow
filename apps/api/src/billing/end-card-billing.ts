@@ -90,6 +90,8 @@ export async function openCardBillingEndTx(
     /** `trial_extended` closes pay pages only: a subscription, or a page already paid, is the person's own choice. */
     door: "manual_activation" | "trial_cancelled" | "trial_extended";
     actor: AddonActor;
+    /** The door itself already ended a link whose card or bank payment was still clearing. */
+    paymentStarted?: boolean;
   },
 ): Promise<CardBillingEnd | null> {
   if (!d.stripe?.isConfigured) return null;
@@ -99,8 +101,9 @@ export async function openCardBillingEndTx(
   });
   if (!sub || sub.catchupState || !(sub.stripeCustomerId || sub.stripeSubId)) return null;
   const subId = a.door === "trial_extended" ? null : sub.stripeSubId;
+  let paymentStarted = a.paymentStarted === true;
   if (subId) {
-    await writeUnlinkedMarker(tx, a.tenantId, subId, { reason: a.door });
+    if (await writeUnlinkedMarker(tx, a.tenantId, subId, { reason: a.door })) paymentStarted = true;
     await releaseStripeSubscriptionTx(tx, d.events, a.tenantId, subId);
     // The add-ons stay on. Only their Stripe item ids go: the items end with the subscription.
     await updateAddonRowsTx(tx, d.events, {
@@ -116,7 +119,7 @@ export async function openCardBillingEndTx(
       action: CARD_BILLING_STILL_TO_END_ACTION,
       entityType: CARD_BILLING_END_ENTITY,
       entityId: subId,
-      meta: { door: a.door },
+      meta: { door: a.door, paymentStarted },
     },
   });
 }
@@ -125,18 +128,27 @@ export async function openCardBillingEndTx(
  * Step 2, after the commit, and the job's retry. Ends the released subscription, closes the pay pages opened before
  * the action, and ends the subscription of one that was finished but not applied yet (its webhook then finds it
  * cancelled and applies nothing). Only what is OLDER than the action is touched: a page opened since is a new choice.
- * True = card payments were ended; false = there were none; "pending" = Stripe did not confirm, the job goes on.
+ * True = card payments were ended; false = there were none; "pending" = Stripe did not confirm, the job goes on;
+ * "payment_started" = as true or "pending", and a payment made before the action can still arrive (never applied here).
  */
 export async function finishCardBillingEnd(
   d: SlotDeps,
   row: CardBillingEnd | null,
-): Promise<boolean | "pending"> {
+): Promise<boolean | "pending" | "payment_started"> {
   if (!row?.tenantId) return false;
   const tenantId = row.tenantId;
-  const paidPagesToo = (row.meta as { door?: string } | null)?.door !== "trial_extended";
+  const meta = row.meta as { door?: string; paymentStarted?: boolean } | null;
+  const paidPagesToo = meta?.door !== "trial_extended";
+  let paymentStarted = meta?.paymentStarted === true;
   const ended = new Set<string>();
   const end = async (subId: string) => {
     if (ended.has(subId)) return;
+    // Its payment was applied while Stripe did not answer us: they pay by card again, so it stays.
+    const now = await d.prisma.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { stripeSubId: true },
+    });
+    if (now?.stripeSubId === subId) return;
     // The hour is in the key because Stripe replays a failed answer for the same key for a day.
     const idempotencyKey = `end-card-billing:${subId}:${Math.floor(Date.now() / HOUR_MS)}`;
     const params = { prorate: false, invoice_now: false };
@@ -156,7 +168,7 @@ export async function finishCardBillingEnd(
           },
           select: { id: true },
         });
-        if (resolved) return row.entityId !== null;
+        if (resolved) return paymentStarted ? "payment_started" : row.entityId !== null;
         if (row.entityId) await end(row.entityId);
         const sub = await d.prisma.tenantSubscription.findUnique({
           where: { tenantId },
@@ -176,12 +188,8 @@ export async function finishCardBillingEnd(
             if (s.status === "open") await sessions.expire(s.id);
             const paidSubId = s.status === "complete" ? stripeRefId(s.subscription) : null;
             if (!paidSubId || !paidPagesToo) continue;
-            // Its message was applied while Stripe did not answer us: they pay by card again, so it stays.
-            const now = await d.prisma.tenantSubscription.findUnique({
-              where: { tenantId },
-              select: { stripeSubId: true },
-            });
-            if (now?.stripeSubId !== paidSubId) await end(paidSubId);
+            await end(paidSubId);
+            if (paidSubId !== row.entityId && ended.has(paidSubId)) paymentStarted = true;
           }
         }
         await d.prisma.auditLog.create({
@@ -193,7 +201,7 @@ export async function finishCardBillingEnd(
             meta: { endedSubscriptionIds: [...ended] },
           },
         });
-        return ended.size > 0;
+        return paymentStarted ? "payment_started" : ended.size > 0;
       },
       TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS,
     );
@@ -201,7 +209,7 @@ export async function finishCardBillingEnd(
     logger.warn(
       `tenant ${tenantId}: card billing still to end (${(err as Error)?.message}), retried hourly`,
     );
-    return "pending";
+    return paymentStarted ? "payment_started" : "pending";
   }
 }
 

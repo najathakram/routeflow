@@ -16,7 +16,9 @@ import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PlatformAdminService } from "../platform-admin/platform-admin.service";
 import { buildCheckoutHarness } from "../testing/checkout-completed-harness";
 import { dropPublishedCatalog, ensurePublishedCatalog } from "../testing/ensure-published-catalog";
+import { AddonService } from "./addon.service";
 import { BillingEventService } from "./billing-event.service";
+import { CatchupCheckoutService } from "./catchup-checkout.service";
 import {
   CARD_BILLING_END_ENTITY,
   CARD_BILLING_ENDED_ACTION,
@@ -88,6 +90,7 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
   let admin: PlatformAdminService;
   let mutations: SubscriptionMutationService;
   let job: EndCardBillingJob;
+  let addons: AddonService;
   let harness: ReturnType<typeof buildCheckoutHarness>;
   let createdCatalogId: string | undefined;
   let locksPaused = false;
@@ -106,7 +109,7 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
           { planKey: "STARTER", name: "Starter", monthlyPrice: 99 },
           { planKey: "GROWTH", name: "Growth", monthlyPrice: 249 },
         ],
-        addons: [],
+        addons: [{ sku: "ACME_EXTRA", name: "Acme extra", monthlyPrice: 15 }],
       },
       SPEC,
     );
@@ -164,7 +167,17 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
       { isPaused: async () => locksPaused } as any,
     );
     job = new EndCardBillingJob(db, s);
-    harness = buildCheckoutHarness({ prisma, catalog: {}, stripe, events });
+    addons = new AddonService(
+      db,
+      s,
+      noop,
+      catalog,
+      noop,
+      { assertFeatureRequiresMet: async () => undefined } as any,
+      events,
+      { get: async () => null, getMany: async () => new Map() } as any,
+    );
+    harness = buildCheckoutHarness({ prisma, catalog, stripe, events });
   });
 
   afterAll(async () => {
@@ -373,7 +386,7 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
         items: { data: [] },
       });
       const paid = page(b, "complete", { sub });
-      expect((await record(b.id)).cardBillingEnded).toBe(true);
+      expect((await record(b.id)).cardBillingEnded).toBe("payment_started");
       expect(stripe.subs.get(sub).status).toBe("canceled");
       await harness.complete(paid);
       expect(await row(b.id)).toMatchObject({ stripeSubId: null, externalPayment: true });
@@ -383,11 +396,54 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
     it("the same day, a plan change still goes through (the page behind the ended card is not 'in progress')", async () => {
       const b = await business({ status: "ACTIVE", card: true });
       page(b, "complete", { sub: b.subId });
-      await record(b.id);
+      await record(b.id, { plan: "STARTER" });
+      stripe.list.mockClear();
       await expect(
-        admin.updatePlan(b.id, { plan: "STARTER", reason: "asked" } as any, null),
+        admin.updatePlan(b.id, { plan: "GROWTH", reason: "asked" } as any, null),
       ).resolves.toMatchObject({ id: b.id });
+      expect(stripe.list).toHaveBeenCalled(); // the pay pages were read
     });
+
+    it.each([false, true])(
+      "a bank payment still clearing is told to staff, also when Stripe is down (%p)",
+      async (down) => {
+        const b = await business({ status: "TRIAL", card: true });
+        await prisma.auditLog.create({
+          data: {
+            tenantId: b.id,
+            entityType: STRIPE_CHECKOUT_LINK_ENTITY,
+            entityId: b.subId,
+            action: STRIPE_CHECKOUT_LINKED_ACTION,
+            meta: { sessionId: `cs_clearing_${b.subId}` },
+          },
+        });
+        stripe.down = down;
+        expect((await record(b.id)).cardBillingEnded).toBe("payment_started");
+        expect(await stillOpen(b.id)).toBe(down ? 1 : 0);
+      },
+    );
+
+    it.each([true, false])(
+      "Enable add-on with a price still saves after a check, billed by hand (had a card: %p)",
+      async (card) => {
+        const b = await business({ status: "ACTIVE", card });
+        await record(b.id);
+        await addons.enableAddon(b.id, "ACME_EXTRA", "price_acme");
+        const added = await prisma.tenantAddon.findFirstOrThrow({
+          where: { tenantId: b.id, sku: "ACME_EXTRA" },
+        });
+        expect(added).toMatchObject({ active: true, stripeItemId: null });
+        expect(Number(added.priceSnapshot)).toBe(15);
+        expect((await mrrBooked(b.id)).at(-1)).toBe(15);
+        const due = await prisma.auditLog.findMany({
+          where: { tenantId: b.id, action: "ADDON_MANUAL_INVOICE_DUE" },
+        });
+        expect(due.map((n) => (n.meta as any).sku)).toContain("ACME_EXTRA");
+        // off and on again: a second plain save goes through too
+        await addons.disableAddon(b.id, "ACME_EXTRA");
+        await addons.enableAddon(b.id, "ACME_EXTRA", "price_acme");
+      },
+    );
 
     it("no card and no Stripe customer: exactly as before, Stripe is not asked", async () => {
       const b = await business({ status: "TRIAL", customer: false });
@@ -443,6 +499,23 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
       await job.endCardBilling();
       expect(stripe.subs.get(sub).status).toBe("active");
       expect((await row(b.id)).stripeSubId).toBe(sub);
+      expect(await stillOpen(b.id)).toBe(0);
+    });
+
+    it("a bank payment that settles before the job runs is a paying business: never ended", async () => {
+      const b = await business({ status: "TRIAL", card: true });
+      const paid = page(b, "complete", { sub: b.subId });
+      Object.assign(paid.metadata, { planKey: "GROWTH" }); // as every real pay page names its plan
+      stripe.down = true;
+      await mutations.cancel(b.id);
+      expect(await stillOpen(b.id)).toBe(1);
+      stripe.down = false;
+      await harness.complete(paid);
+      await job.endCardBilling();
+      expect(stripe.subs.get(b.subId).status).toBe("active");
+      expect(await row(b.id)).toMatchObject({ stripeSubId: b.subId });
+      expect(await statusOf(b.id)).toBe("ACTIVE");
+      expect(await mrrBooked(b.id)).toEqual([259]); // the plan and its $10 add-on, once
       expect(await stillOpen(b.id)).toBe(0);
     });
 
@@ -544,6 +617,51 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
         response: { code: API_ERROR_CODES.CHECKOUT_PAYMENT_IN_PROGRESS },
       });
       expect(stripe.create).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Create link after a check, for a business whose card was ended", () => {
+    const createLinkCheck = (id: string) => (harness.billing as any).assertCheckoutAllowed(id);
+    const catchup = (id: string) =>
+      new CatchupCheckoutService(
+        prisma as any,
+        stripe as any,
+        {
+          resolveTenantPricing: async () => ({
+            planKey: "GROWTH",
+            monthly: 249,
+            source: "catalog",
+          }),
+          checkoutPriceData: async () => ({ currency: "usd", unit_amount: 24900 }),
+        } as any,
+        { checkoutAddonLines: async () => ({ lineItems: [], skus: [], invalid: [] }) } as any,
+        {} as any,
+        harness.billing,
+      ).plan(id);
+
+    it("is allowed, and the page offers that link and not the invoiced-by-hand one", async () => {
+      const b = await business({ status: "ACTIVE", card: true });
+      stripe.subs.get(b.subId).status = "canceled"; // over at Stripe, its id still stored
+      await record(b.id);
+      await expect(createLinkCheck(b.id)).resolves.toBeUndefined();
+      expect(await catchup(b.id)).toMatchObject({ hasStripeSubscription: true });
+    });
+
+    it("waits while Stripe has not confirmed the old card is over", async () => {
+      const b = await business({ status: "ACTIVE", card: true });
+      stripe.cancelSubscription.mockRejectedValueOnce(new Error("unreachable"));
+      await record(b.id);
+      expect(await stillOpen(b.id)).toBe(1);
+      await expect(createLinkCheck(b.id)).rejects.toThrow("already has a active");
+    });
+
+    it("a business that never had a card still uses the invoiced-by-hand link", async () => {
+      const b = await business({ status: "TRIAL" });
+      await record(b.id);
+      await expect(createLinkCheck(b.id)).rejects.toMatchObject({
+        response: { code: API_ERROR_CODES.EXTERNAL_PAYMENT_USE_CATCHUP },
+      });
+      expect(await catchup(b.id)).toMatchObject({ hasStripeSubscription: false });
     });
   });
 

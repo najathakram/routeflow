@@ -32,6 +32,7 @@ import {
   type MarkerView,
 } from "./catchup-markers";
 import { planRefusalException, refusalCodesOf } from "./catchup-refusal";
+import { endedSubscriptions } from "./open-checkout-session";
 import { buildCatchupSessionParams, catchupRecurringCents } from "./catchup-session-params";
 import { PlatformPricingService } from "./platform-pricing.service";
 import {
@@ -200,10 +201,14 @@ export class CatchupCheckoutService {
       },
     });
 
+    // W-2917: a card ended for a recorded payment counts as the stored one, so the page offers the ordinary link.
+    const cardSubId =
+      sub && (sub.stripeSubId ?? (await endedSubscriptions(this.prisma, tenantId)).last);
+
     const ineligible: string[] = [];
     if (!sub) ineligible.push("no_subscription_row");
     if (tenant.status !== "ACTIVE") ineligible.push("tenant_not_active");
-    if (sub?.stripeSubId) ineligible.push("has_stripe_subscription");
+    if (cardSubId) ineligible.push("has_stripe_subscription");
     if (sub && !sub.externalPayment) ineligible.push("not_manual_invoicing");
     // `ownClaim`: open() re-plans AFTER taking its own claim; that claim is not a reason to refuse itself
     if (sub?.catchupState && !opts.ownClaim) ineligible.push("claim_held");
@@ -300,7 +305,7 @@ export class CatchupCheckoutService {
       eligible: ineligible.length === 0,
       ineligible,
       claimState: sub?.catchupState ?? null,
-      hasStripeSubscription: !!sub?.stripeSubId,
+      hasStripeSubscription: !!cardSubId,
       externalPayment: !!sub?.externalPayment,
       // the RESOLVED plan key (what the ordinary checkout puts in its metadata), never the raw row value
       planKey: resolvedPlanKey,

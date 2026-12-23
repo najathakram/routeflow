@@ -278,6 +278,10 @@ describe("REG-B857: tenant plan controls offer the published catalog, not a hard
   it.each([
     [true, "Payment recorded. Their card won't be charged."],
     ["pending", "Payment recorded. We're still ending their card payments and will keep trying."],
+    [
+      "payment_started",
+      "Payment recorded. An online payment had already started. If it goes through, refund it in Stripe.",
+    ],
     [false, null],
   ])("W-2917: recording a payment says what happened to the card (%p)", async (ended, line) => {
     tenantOverrides = {
