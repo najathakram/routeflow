@@ -13,6 +13,7 @@
 - `apps/web/app/(dashboard)/suppliers/page.tsx`: `SuppliersPage()`
 - `apps/web/app/(dashboard)/tobacco/page.tsx`: `TobaccoRedirect()`
 - `apps/web/app/(dashboard)/vendor-bills/[id]/page.tsx`: `VendorBillDetailPage()`
+- `apps/web/app/(dashboard)/vendor-bills/_components/BillsList.tsx`: `BILL_COLUMNS`, `interface BillsListProps`, `BillsList({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/CaseCostHint.tsx`: `caseCostHintProps(row, i)`, `CaseCostHint({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/DuplicateBillBanner.tsx`: `DuplicateBillBanner({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/ProductCombobox.tsx`: `interface ProductOption`, `interface ProductComboboxValue`, `ProductCombobox({…})`

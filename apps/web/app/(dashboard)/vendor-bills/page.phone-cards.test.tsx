@@ -20,6 +20,10 @@ jest.mock("next/navigation", () => ({
 jest.mock("@/lib/page-title-context", () => ({
   usePageTitle: () => ({ setTitle: jest.fn() }),
 }));
+// W-2855: the business's column choice has its own spec (page.columns.test.tsx); here every column shows at once.
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("@/lib/api-client", () => ({
   apiClient: { get: jest.fn().mockResolvedValue({ data: {} }), post: jest.fn() },
 }));
@@ -207,7 +211,7 @@ describe("Supplier bills list — phone cards", () => {
   it("keeps search outside the Filters panel; the count ignores it", async () => {
     const user = userEvent.setup();
     renderWithProviders(<ExpensesPage />);
-    const search = screen.getByPlaceholderText(/Search by bill #/) as HTMLElement;
+    const search = screen.getByPlaceholderText(/supplier.s invoice no/) as HTMLElement;
     const button = screen.getByRole("button", { name: "Filters" });
     const panel = document.getElementById(button.getAttribute("aria-controls")!) as HTMLElement;
     expect(panel).not.toContainElement(search);

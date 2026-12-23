@@ -31,7 +31,13 @@ import { renderOrderReceipt } from "./render-order-receipt";
 import type { SendReceiptDto } from "./send-receipt.dto";
 import { sellerDisplayName } from "../common/seller-display-name";
 import { ORDER_LINE_ORDER_BY } from "../orders/line-position";
-import { INVOICE_LAYOUT_KEYS, parseInvoiceLayout } from "../invoices/invoice-layout";
+import {
+  INVOICE_LAYOUT_KEYS,
+  PRODUCT_TOTALS_PLACES_KEY,
+  parseInvoiceLayout,
+} from "../invoices/invoice-layout";
+import { dropForeignParents } from "../invoices/invoice-line-name";
+import { RECEIPT_PRODUCT_SELECT } from "./receipt-product-totals";
 
 /** The EmailDelivery `kind` and `entityType` every receipt send is logged (and counted) under. */
 const RECEIPT_KIND = "RECEIPT" as const;
@@ -52,6 +58,7 @@ const SETTING_KEYS = [
   "settings.taxRate",
   // the invoices' own switch: no struck list price and no Discounts row
   INVOICE_LAYOUT_KEYS.hideOriginalPrice,
+  PRODUCT_TOTALS_PLACES_KEY,
 ];
 
 const tooMany = (code: string, message: string) =>
@@ -120,16 +127,10 @@ export class ReceiptService {
             boxes: true,
             pieces: true,
             unitLabel: true,
-            product: {
-              select: {
-                name: true,
-                variantName: true,
-                parentProductId: true,
-                parent: { select: { name: true } },
-                // row 317b: the unit word a plain line's detail prints
-                unit: true,
-              },
-            },
+            productId: true,
+            packLabel: true,
+            baseLabel: true,
+            product: { select: RECEIPT_PRODUCT_SELECT },
           },
         },
         invoices: {
@@ -167,6 +168,8 @@ export class ReceiptService {
       },
     });
     if (!order) throw new NotFoundException("Order not found");
+    // W-2719: another business's family name (a legacy cross-tenant link) never reaches the customer's copy
+    dropForeignParents(order.lineItems);
 
     const invoices = order.invoices.map(({ id, invoiceNumber, status, items }) => ({
       id,
@@ -277,6 +280,7 @@ export class ReceiptService {
     const counter = order.counterSale
       ? await readReturnData(tenantId, db, order.id, payments)
       : null;
+    const layout = parseInvoiceLayout(settings);
     const branding: ReceiptBranding = {
       businessName: sellerDisplayName(config, null, settings["settings.businessName"]),
       street: config?.addressLine1 ?? settings["settings.street"],
@@ -286,7 +290,8 @@ export class ReceiptService {
       phone: config?.phone ?? settings["settings.phone"],
       footer: settings["settings.receiptFooter"],
       configuredTaxPercent: taxRatePercentFrom(settings["settings.taxRate"]),
-      hideOriginalPrice: parseInvoiceLayout(settings).hideOriginalPrice,
+      hideOriginalPrice: layout.hideOriginalPrice,
+      productTotals: layout.productTotalsPlaces.includes("receipt"),
     };
     const { subject, html, text } = renderOrderReceipt(
       order,

@@ -105,7 +105,9 @@ export const REMINDER_INVOICE_INCLUDE = {
   // SA-1029 A-1: the product's base word for a legacy line that never froze one (no per-item query)
   items: {
     include: {
-      product: { select: { baseUnitLabel: true, unit: true, ...LINE_NAME_PRODUCT_SELECT } },
+      product: {
+        select: { baseUnitLabel: true, unit: true, unitsPerBox: true, ...LINE_NAME_PRODUCT_SELECT },
+      },
     },
   },
   // F03/R8: CONFIRMED (PAID) payments only — feeds totalPaid/balanceDue below.
