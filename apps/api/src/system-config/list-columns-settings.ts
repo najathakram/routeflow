@@ -5,7 +5,7 @@ import { ArrayMaxSize, ArrayUnique, IsArray, IsIn, Matches } from "class-validat
  * The API never value-imports `@routeflow/types` (L-261), so the ids and caps are literals here, pinned equal to
  * `packages/types/api/list-columns.ts` by `list-columns-settings.spec.ts`. Display only: never a permission.
  */
-export const LIST_COLUMNS_LISTS = ["vendorBills"] as const;
+export const LIST_COLUMNS_LISTS = ["vendorBills", "orders", "invoices"] as const;
 export type ListColumnsList = (typeof LIST_COLUMNS_LISTS)[number];
 export const LIST_COLUMNS_MAX = 40;
 export const LIST_COLUMN_ID = /^[A-Za-z0-9_-]{1,64}$/;
