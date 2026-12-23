@@ -280,7 +280,8 @@ describeDb("W-2918a: letting a waiting sign-up in, on a real database", () => {
 
   it("a let-in never makes the address look confirmed; opening the link or confirming a new address does", async () => {
     const tenant = await mkTenant("r");
-    const proven = async (id: string) => hasProvenAddress(prisma, await read(id));
+    const proven = async (id: string) =>
+      hasProvenAddress(prisma as unknown as Prisma.TransactionClient, await read(id));
     const [letInUser, opened] = [await mkWaiting(tenant.id), await mkWaiting(tenant.id)];
     expect(await proven(letInUser.id)).toBe(false); // still waiting
     const { tempPassword } = await letIn(tenant.id, letInUser.id);
@@ -351,7 +352,7 @@ describeDb("W-2918a: letting a waiting sign-up in, on a real database", () => {
 
   it("an older sign-up without a link row, let in and later turned off, stays off", async () => {
     const tenant = await mkTenant("u");
-    const user = await mkAdmin(tenant.id);
+    const user = await mkAdmin(tenant.id, { createdAt: new Date("2026-11-01T00:00:00Z") });
     expect(await mayUseVerificationLink(prisma, await read(user.id))).toBe(true);
     await letIn(tenant.id, user.id);
     expect(await liveLinks(user.id)).toBe(0);
