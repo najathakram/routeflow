@@ -145,21 +145,36 @@ export const readOnlySplitDeps: Pick<SplitReconcileDeps, "groupOrderLinesForInvo
 };
 
 /**
- * Two or more live invoices, every one an open draft that no live credit memo or return takes from (the floor's own
- * reader). One that is stays as it is, so the next save meets the same floor as before (R-4515; until W-2885).
+ * Two or more live invoices, every one an open draft: does a live credit memo or return take from one of them
+ * (the floor's own reader)? NULL: not that shape.
  */
-async function allOpenDrafts(db: any, orderId: string): Promise<boolean> {
+async function openDraftsCredit(db: any, orderId: string): Promise<boolean | null> {
   const invoices = await db.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     select: { id: true, status: true, deliveryBatchId: true, items: { select: { id: true } } },
   });
-  if (invoices.length < 2 || !invoices.every(isOpenOrderDraft)) return false;
+  if (invoices.length < 2 || !invoices.every(isOpenOrderDraft)) return null;
   for (const invoice of invoices) {
     const lineIds = invoice.items.map((line: { id: string }) => line.id);
     const credit = await creditByLineOf(db, invoice.id, lineIds);
-    if (credit.uncitedCredit || Object.keys(credit.creditByLine ?? {}).length) return false;
+    if (credit.uncitedCredit || Object.keys(credit.creditByLine ?? {}).length) return true;
   }
-  return true;
+  return false;
+}
+
+/**
+ * W-2667: hand-split drafts a live credit holds still. Nothing restates them, before or after they followed an edit,
+ * so the floor has nothing of theirs to guard (until W-2885). A category split is rebuilt and keeps the floor; it is
+ * read off the drafts' own rows, which this edit has not touched.
+ */
+export async function creditHoldsDrafts(db: any, orderId: string): Promise<boolean> {
+  if (!(await openDraftsCredit(db, orderId))) return false;
+  const rows = await db.invoiceItem.findMany({
+    where: { invoice: { orderId, status: { not: InvoiceStatus.VOID } } },
+    select: { trackedCategoryId: true },
+  });
+  const items = rows.map((li: any) => ({ li, remainingQty: 1 }));
+  return (await readOnlySplitDeps.groupOrderLinesForInvoicing(items, db)).length <= 1;
 }
 
 const isLinked = (row: { orderItemId?: string | null }) => !!row.orderItemId;
@@ -186,7 +201,7 @@ export async function followingPlan(
   orderId: string,
   db: any,
 ) {
-  return (await allOpenDrafts(db, orderId)) ? handSplitPlan(deps, orderId, db) : null;
+  return (await openDraftsCredit(db, orderId)) === false ? handSplitPlan(deps, orderId, db) : null;
 }
 
 /**
@@ -205,17 +220,26 @@ export async function staleDraftOf(
       id: true,
       status: true,
       deliveryBatchId: true,
-      items: { select: { orderItemId: true, productId: true, qty: true, description: true } },
+      items: {
+        select: {
+          orderItemId: true,
+          productId: true,
+          qty: true,
+          unitPrice: true,
+          description: true,
+        },
+      },
     },
   });
   if (invoices.length < 2 || !invoices.every(isOpenOrderDraft)) return null;
   const lines = await db.orderItem.findMany({
     where: { orderId },
-    select: { id: true, productId: true, name: true, status: true, qty: true },
+    select: { id: true, productId: true, name: true, status: true, qty: true, unitPrice: true },
   });
   const live = lines.filter((l: any) => l.status !== "CANCELLED");
   const byId = new Map<string, any>(live.map((l: any) => [l.id, l]));
   const isOrderLine = orderLineTest(live);
+  const held = await creditHoldsDrafts(db, orderId);
   const billed = new Map<string, number>();
   for (const it of invoices.flatMap((i: any) => i.items))
     billed.set(it.orderItemId, (billed.get(it.orderItemId) ?? 0) + Number(it.qty));
@@ -223,6 +247,7 @@ export async function staleDraftOf(
     if (!it.orderItemId) return isOrderLine(it);
     const line = byId.get(it.orderItemId);
     if (!line || line.productId !== it.productId) return true;
+    if (held && Number(it.unitPrice) > Number(line.unitPrice)) return true; // a price cut it didn't take
     const over = billed.get(it.orderItemId)! - Number(line.qty);
     return over > QTY_EPSILON || (billedBefore && over < -QTY_EPSILON);
   };

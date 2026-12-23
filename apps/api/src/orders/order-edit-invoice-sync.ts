@@ -85,6 +85,7 @@ export async function syncInvoicesAfterEdit(
   if (routing.skipInvoiceSync) return { issuedPartialsUnchanged: [] };
   let rebuilt = true; // did a rebuild path restate the invoices? (else the partials follow price edits)
   let invoiceOutOfStep: InvoiceOutOfStep | undefined;
+  let partDrafts = false; // the reconcile left part drafts
   let invoicesRestated: InvoiceRestated[] = [];
   // Keep the order's linked invoice(s) in lockstep with the edit.
   //  - Undelivered edit: re-sync the open pending-mirror draft at order basis
@@ -117,13 +118,15 @@ export async function syncInvoicesAfterEdit(
       ...(routing.fullyBilledBefore ? { shortDraftIsPartial: false } : {}), // W-2667: part drafts follow
     });
     rebuilt = res !== null && res !== RECONCILE_PARTIALS;
-    if (res === RECONCILE_PARTIALS)
-      invoiceOutOfStep = await reportStale(orderId, !!routing.fullyBilledBefore, report);
+    partDrafts = res === RECONCILE_PARTIALS;
   }
   // SA-760 Q-760-1 (owner 10-10): where no rebuild restated the invoices, a staff edit's PRICE changes reach
   // the order's DRAFT partials (price only, under the R-1 lock order); issued partials never change.
   const followed = staffEdit && !rebuilt ? await invoices.followPartialPrices(orderId) : null;
   const issuedPartialsUnchanged = followed?.issuedPartialsUnchanged ?? [];
+  // after the price follow, so a price it just wrote doesn't read as missed
+  if (partDrafts)
+    invoiceOutOfStep = await reportStale(orderId, !!routing.fullyBilledBefore, report);
   return {
     issuedPartialsUnchanged,
     ...(invoiceOutOfStep ? { invoiceOutOfStep } : {}),

@@ -23,6 +23,7 @@ import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
 import { isFullyBilled, shouldSkipInPlaceResync } from "./merge-idempotency";
+import { creditHoldsDrafts } from "../invoices/split-draft-reconcile";
 import { heldLinesOf } from "./order-edit-restrictions";
 import {
   CORRECT_OVERPAY_MESSAGE,
@@ -432,6 +433,14 @@ async function judgeTail(
             }),
     postDelivery: edit.postDeliveryEdit,
     locked: resync || staffEdit, // the overpay judge already holds the billing lock
+    // W-2667: this save restates no invoice in its own tx, so a credit-held draft stays as it is
+    mayHold: !(
+      edit.postDeliveryEdit ||
+      edit.invoiceLed || // the order door restates the drafts itself
+      edit.sale ||
+      edit.hasCorrectEntry ||
+      edit.feesBefore
+    ),
     // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)
     staffEdit: edit.role !== UserRole.DRIVER && edit.role !== UserRole.CUSTOMER,
   });
@@ -480,6 +489,7 @@ export async function assertNoCutBelowCredit(
     feesBefore?: ReadonlyMap<string, unknown>; // only when this save already rewrote an invoice
     restates?: boolean; // W-2635: every invoice is restated after this check
     plan?: () => Promise<Projected[]>; // W-2635: the writers' totals, for an invoice with no projection
+    mayHold?: boolean; // W-2667: see `creditHoldsDrafts`
   },
 ): Promise<void> {
   if (!at.locked) await withOrderBillingLock(tx, tenantId, orderId);
@@ -513,6 +523,7 @@ export async function assertNoCutBelowCredit(
   const orderFee = roundMoney(Number(order?.shippingFee ?? 0));
   // W-2635: a fee split over the order's invoices is compared as their sum, not invoice by invoice
   const billedFees = roundMoney(invoices.reduce((n, i) => n + Number(i.shippingFee ?? 0), 0));
+  if (at.mayHold && (await creditHoldsDrafts(tx, orderId))) return;
   for (const inv of invoices) {
     const items = inv.items ?? [];
     const projection = at.projected.find((p) => p.invoiceId === inv.id);

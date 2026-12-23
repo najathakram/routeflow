@@ -1764,14 +1764,12 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     90_000,
   );
 
-  it("W-2667 a credit memo on a draft's line: the cut is refused, nothing written", async () => {
+  it("W-2667 a credit memo on a draft's line: the cut is saved, the drafts stay, with the notice", async () => {
     const s = await seed({ ...PARTS, credited: 4 });
-    const before = await everything(s);
-    expect(await outcome(itemsBy(s, [{ id: s.items[0].id, qty: 3 }]))).toMatchObject({
-      status: 409,
-      code: "ORDER_EDIT_BELOW_CREDIT",
-    });
-    expect(await everything(s)).toEqual(before);
+    const before = await totals(s);
+    const saved: any = await itemsBy(s, [{ id: s.items[0].id, qty: 3 }]);
+    expect(await totals(s)).toEqual(before);
+    expect(saved.invoiceOutOfStep).toMatchObject({ reason: "RESYNC_BAILED" });
   }, 90_000);
 
   const notice = (s: Seeded) => ({ invoiceId: s.invoice.id, reason: "RESYNC_BAILED" });
@@ -1851,7 +1849,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
   it.each<[string, number, number, number[]]>([
     ["cut: approved, the draft follows", 0, 2, [10, 20]],
     ["raise: approved, the draft follows", 0, 12, [60, 20]],
-    ["a memo on the line: refused by W-2610's floor, nothing written", 5, 2, [50, 20]],
+    ["a memo on the line: approved, the drafts stay", 5, 2, [50, 20]],
   ])(
     "W-2667 an approved change request on hand-split drafts, %s",
     async (_name, credited, newQty, after) => {
@@ -1887,14 +1885,14 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
           () => "approved",
           (e: any) => e.response?.code,
         );
-      expect(got).toBe(credited ? "ORDER_EDIT_BELOW_CREDIT" : "approved");
+      expect(got).toBe("approved");
       expect(await totals(s)).toEqual(after);
     },
     90_000,
   );
 
-  /** A change request on line A, approved at the door of an active run. */
-  async function approveA(s: Seeded, newQty: number, role: Role = "DRIVER") {
+  /** The order on an active run with a driver. */
+  async function onRoute(s: Seeded) {
     const prisma: any = h.prisma;
     const own = { tenantId: s.tenantId };
     let order = await prisma.order.findUniqueOrThrow({ where: { id: s.order.id } });
@@ -1918,6 +1916,13 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
         data: { routeRunId: run.id, routeRunStopId: stop.id },
       });
     }
+    return order;
+  }
+  /** A change request on line A, approved at the door. */
+  async function approveA(s: Seeded, newQty: number, role: Role = "DRIVER") {
+    const prisma: any = h.prisma;
+    const own = { tenantId: s.tenantId };
+    const order = await onRoute(s);
     const cr = await prisma.changeRequest.create({
       data: {
         ...own,
@@ -1969,9 +1974,9 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     90_000,
   );
 
-  it("W-2667 a memo naming no line: the first cut at the door is refused, as before", async () => {
+  it("W-2667 a memo naming no line: the first cut at the door is saved, the drafts stay", async () => {
     const s = await memoSeed({ credited: 5 }, true, false);
-    expect(await outcome(approveA(s, 8))).toMatchObject({ code: "ORDER_EDIT_BELOW_CREDIT" });
+    expect(await outcome(approveA(s, 8))).toBe("saved");
     expect(await totals(s)).toEqual([50, 20]);
   }, 90_000);
 
@@ -1987,6 +1992,157 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       ];
       expect(await outcome(fullList(s, list))).toBe("saved");
       expect(await totals(s)).toEqual([50, 20]);
+    },
+    90_000,
+  );
+
+  // R-4514: the memo made after the drafts followed. A draft a live credit holds still is not written and not refused.
+  const memoAfter = async (s: Seeded, noLine: boolean) => {
+    const p: any = h.prisma;
+    const inv = await p.invoice.findUniqueOrThrow({
+      where: { id: s.invoice.id },
+      include: { items: true },
+    });
+    const line = inv.items.find((i: any) => i.productId === s.pA.id).id;
+    return p.creditNote.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: inv.customerId,
+        invoiceId: inv.id,
+        creditNoteNumber: `CN-W2667-${s.invoice.id.slice(0, 8)}`,
+        amount: 25,
+        status: "ISSUED",
+        ...(noLine
+          ? {}
+          : {
+              items: {
+                create: [{ tenantId: s.tenantId, invoiceItemId: line, qty: 5, amount: 25 }],
+              },
+            }),
+      },
+    });
+  };
+  const voidMemo = (note: { id: string }) =>
+    (h.prisma as any).creditNote.update({ where: { id: note.id }, data: { status: "VOID" } });
+  const officeSets = (s: Seeded, qty: number, more: object = {}): Promise<any> =>
+    itemsBy(s, [{ id: s.items[0].id, qty, ...more }]) as Promise<any>;
+  const AFTER: Array<[string, boolean, boolean]> = [
+    ["on the line, switch off", false, false],
+    ["naming no line, switch off", true, false],
+    ["on the line, switch on", false, true],
+    ["naming no line, switch on", true, true],
+  ];
+
+  it.each(AFTER)(
+    "W-2667 memo made after the approval, %s: A 12, memo, back to 10 saves",
+    async (_n, noLine, led) => {
+      const s = await seed({ partials: true, led });
+      await approveA(s, 12);
+      const before = await totals(s);
+      await memoAfter(s, noLine);
+      const saved = await officeSets(s, 10);
+      expect(await totals(s)).toEqual(before);
+      expect(before).toEqual(led ? [50, 20] : [60, 20]);
+      expect(!!saved.invoiceOutOfStep).toBe(!led); // the draft bills 12 of an order of 10
+    },
+    90_000,
+  );
+  it.each(AFTER)(
+    "W-2667 memo made after the approval, %s: A 8, memo, then 4 at the door",
+    async (_n, noLine, led) => {
+      const s = await seed({ partials: true, led });
+      await approveA(s, 8);
+      const before = await totals(s);
+      await memoAfter(s, noLine);
+      expect(await outcome(approveA(s, 4))).toBe("saved");
+      expect(await totals(s)).toEqual(before);
+    },
+    90_000,
+  );
+  const OFF = AFTER.filter(([, , led]) => !led);
+  const ON = AFTER.filter(([, , led]) => led);
+
+  it.each(OFF)(
+    "W-2667 memo made after the driver's own edit, %s: A 8, memo, then 4",
+    async (_n, noLine, led) => {
+      const s = await seed({ partials: true, led });
+      await onRoute(s);
+      const driverSets = (qty: number) => itemsBy(s, [{ id: s.items[0].id, qty }], "DRIVER");
+      await driverSets(8);
+      const before = await totals(s);
+      await memoAfter(s, noLine);
+      expect(await outcome(driverSets(4))).toBe("saved");
+      expect(await totals(s)).toEqual(before);
+    },
+    90_000,
+  );
+  it.each(AFTER)(
+    "W-2667 that memo voided before the last save, %s: the draft follows again",
+    async (_n, noLine, led) => {
+      const s = await seed({ partials: true, led });
+      await approveA(s, 12);
+      await voidMemo(await memoAfter(s, noLine));
+      const saved = await officeSets(s, 10);
+      expect(await totals(s)).toEqual([50, 20]);
+      expect(saved.invoiceOutOfStep).toBeUndefined();
+    },
+    90_000,
+  );
+  it.each(ON)(
+    "W-2667 memo %s: a price cut and a driver's cut restate the drafts, so the floor answers as before",
+    async (_n, noLine, led) => {
+      const s = await seed({ partials: true, led });
+      await memoAfter(s, noLine);
+      const refused = { code: "ORDER_EDIT_BELOW_CREDIT" };
+      expect(await outcome(officeSets(s, 10, { unitPrice: 1 }))).toMatchObject(refused);
+      await onRoute(s);
+      const driverCut = itemsBy(s, [{ id: s.items[0].id, qty: 4 }], "DRIVER");
+      expect(await outcome(driverCut)).toMatchObject(refused);
+      expect(await totals(s)).toEqual([50, 20]);
+    },
+    90_000,
+  );
+  // The full-list doors: approved, maybe a memo, then the whole list back to 10.
+  const listBack = (s: Seeded, door: string) =>
+    h.tenantCtx.run(s.tenantId, () =>
+      h.orders.updateOrderItems(
+        s.order.id,
+        {
+          replaceAll: true,
+          items: [
+            { productId: s.pA.id, qty: 10, unitPrice: 5 },
+            { productId: s.pB.id, qty: 5, unitPrice: 4 },
+          ],
+        },
+        s.principal(door === "buyer list" ? "CUSTOMER" : "TENANT_ADMIN"),
+        door === "order merged in" ? { isCreateMerge: true } : undefined,
+      ),
+    );
+  const BACK = ["staff list", "buyer list", "order merged in"].flatMap((door) =>
+    [12, 8].flatMap((qty) =>
+      ["no memo", "a memo on the line", "a memo naming no line"].flatMap((memo) =>
+        [false, true].map((led): [string, number, string, boolean] => [door, qty, memo, led]),
+      ),
+    ),
+  );
+  it.each(BACK)(
+    "W-2667 %s after A approved to %s, %s, switch %s: back to 10 saves",
+    async (door, qty, memo, led) => {
+      const s = await seed({ partials: true, led });
+      await approveA(s, qty, "TENANT_ADMIN");
+      if (memo !== "no memo") await memoAfter(s, memo === "a memo naming no line");
+      expect(await outcome(listBack(s, door))).toBe("saved");
+    },
+    90_000,
+  );
+  it.each(OFF)(
+    "W-2667 memo %s: a price cut is saved, the credited draft keeps its price, with the notice",
+    async (_n, noLine, led) => {
+      const s = await seed({ partials: true, led });
+      await memoAfter(s, noLine);
+      const saved = await officeSets(s, 10, { unitPrice: 1 });
+      expect(await totals(s)).toEqual([50, 20]);
+      expect(!!saved.invoiceOutOfStep).toBe(true);
     },
     90_000,
   );

@@ -4,7 +4,9 @@ import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
-import type { DiscountTaxBase } from "@routeflow/pricing";
+import { roundMoney, type DiscountTaxBase } from "@routeflow/pricing";
+import { creditByLineOf, creditRefusalOf, cutsOf } from "./invoice-edit-policy";
+import { creditHoldsDrafts } from "./split-draft-reconcile";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { UnitLineSplitError } from "../orders/unit-line-split";
@@ -242,7 +244,36 @@ export async function planPartialPriceFollow(
       if (it.orderItemId)
         billedBefore.set(it.orderItemId, priorOf(it.orderItemId) + Number(it.qty ?? 0));
   }
+  // W-2667: the floor doesn't judge credit-held drafts, so a price it would refuse isn't written on them either
+  if (plan.drafts.length && (await creditHoldsDrafts(db, orderId)))
+    plan.drafts = await keepingCredit(db, plan.drafts);
   return plan;
+}
+
+async function keepingCredit(db: any, drafts: FollowDraftPlan[]): Promise<FollowDraftPlan[]> {
+  const kept: FollowDraftPlan[] = [];
+  for (const d of drafts) {
+    const rows = d.storedRows;
+    const next = d.itemUpdates.map((u) => [
+      u.id,
+      {
+        qty: Number(rows.find((r) => r.id === u.id)?.qty),
+        subtotal: Number(u.data.subtotal),
+        productChanged: false,
+        unitChanged: false,
+      },
+    ]);
+    const lineChanges = cutsOf(rows, Object.fromEntries(next));
+    const totalFalls = d.subtotal < roundMoney(rows.reduce((n, r) => n + Number(r.subtotal), 0));
+    const credit = await creditByLineOf(
+      db,
+      d.invoiceId,
+      rows.map((r) => r.id),
+    );
+    const change = { money: true, lineChanges, totalFalls, newTotal: d.total };
+    if (!creditRefusalOf(credit, change, true)) kept.push(d);
+  }
+  return kept;
 }
 
 /** Write the DRAFT partials' plan (price fields and totals only) and report the issued ones left alone. */
