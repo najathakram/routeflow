@@ -6,7 +6,9 @@ import { PaidReturnNotice } from "./PaidReturnNotice";
 let mockQuery = "";
 let mockSub: Record<string, unknown> | undefined;
 let lastOpts: { refetchInterval?: (q: { state: { data?: unknown } }) => number | false } = {};
+const mockFinish = jest.fn();
 jest.mock("@/lib/api/billing", () => ({
+  useFinishCheckout: () => ({ mutate: mockFinish }),
   useSubscription: (opts: typeof lastOpts) => {
     lastOpts = opts;
     return { data: mockSub };
@@ -20,6 +22,20 @@ jest.mock("next/navigation", () => ({
 describe("PaidReturnNotice", () => {
   beforeEach(() => {
     mockSub = undefined;
+    mockFinish.mockClear();
+  });
+
+  // W-2917: the return itself applies the payment; it never waits for Stripe's message.
+  it.each([
+    ["checkout=success", 1],
+    ["paid=1", 1],
+    ["checkout=cancelled", 0],
+    ["", 0],
+  ])("return '%s' asks the server to finish the checkout %i time(s)", (query, times) => {
+    mockQuery = query;
+    const { rerender } = renderWithProviders(<PaidReturnNotice />);
+    rerender(<PaidReturnNotice />);
+    expect(mockFinish).toHaveBeenCalledTimes(times);
   });
 
   // SA-1139: the API returns /settings/billing?checkout=success; it reads exactly like ?paid=1.

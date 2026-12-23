@@ -55,6 +55,10 @@ export const ALLOWED: ReadonlyArray<{ file: string; reason: string }> = [
   },
   {
     file: "billing/billing.service.ts",
+    reason: "billing: apply finished checkouts across businesses",
+  },
+  {
+    file: "billing/billing.service.ts",
     reason: "billing: reconcile parked checkouts across businesses",
   },
   {
@@ -300,6 +304,12 @@ export const CONVERTED_JOBS: ReadonlyArray<{
     cls: "BillingCronService",
     method: "rollCycles",
     reason: "billing cron: roll billing cycles across businesses",
+  },
+  {
+    file: "billing/billing.service.ts",
+    cls: "BillingService",
+    method: "reconcileFinishedCheckouts",
+    reason: "billing: apply finished checkouts across businesses",
   },
   {
     file: "billing/billing.service.ts",

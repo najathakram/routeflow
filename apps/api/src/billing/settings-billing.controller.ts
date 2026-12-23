@@ -454,6 +454,16 @@ export class SettingsBillingController {
     });
   }
 
+  /** W-2917: the browser is back from the pay page. No input: the business is the signed-in one, its sessions are Stripe's. */
+  @Post("checkout/finish")
+  @HttpCode(HttpStatus.OK)
+  @Roles(UserRole.TENANT_ADMIN)
+  @NoImpersonation("billing")
+  @ApiOperation({ summary: "Apply the business's own finished checkout after the pay page" })
+  finishCheckout(@CurrentUser() user: AuthUser) {
+    return this.billing.finishCheckout(this.tenantIdOf(user));
+  }
+
   /**
    * AUTOPAY-1 W1 (item 9), fix 1 S4: a bodyless Pay now's shown terms against ONE fresh read under the checkout's hold:
    * the monthly and the lines the session bills (`checkoutPayNowLines`, read-only, no lock of its own, no Stripe call) and

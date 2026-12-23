@@ -19,8 +19,11 @@ import { BillingCycle, Prisma, TenantPlan } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import {
   cancelOpenLink,
+  listFinishedCheckouts,
   openCheckoutSession,
+  ownFinishedCheckouts,
   readOpenLink,
+  unhandledCheckouts,
   type SlotOffer,
 } from "./open-checkout-session";
 import {
@@ -1328,9 +1331,7 @@ export class BillingService {
 
     switch (event.type) {
       case "checkout.session.completed":
-        await this.onCheckoutCompleted(event.data.object);
-        // Catch-up claim: advances only a session this handler actually applied; idempotent on a redelivery.
-        await this.catchup?.onSessionCompleted(event.data.object);
+        await this.completeCheckout(event.data.object);
         break;
 
       case "checkout.session.async_payment_succeeded":
@@ -1834,6 +1835,62 @@ export class BillingService {
         }
       },
     );
+  }
+
+  /** What a finished checkout does, whoever brings it: Stripe's message, the job or the return from the pay page. */
+  private async completeCheckout(session: any): Promise<void> {
+    await this.onCheckoutCompleted(session);
+    // Catch-up claim: advances only a session this handler actually applied; idempotent on a redelivery.
+    await this.catchup?.onSessionCompleted(session);
+  }
+
+  /**
+   * W-2917: every 10 minutes, apply the finished checkouts whose message never arrived. One failing never stops the
+   * others; idempotent beside the message and across replicas, as `reconcileParkedCheckouts` is.
+   */
+  @LeaderCron("*/10 * * * *", "billing.reconcileFinishedCheckouts")
+  async reconcileFinishedCheckouts(): Promise<void> {
+    return this.prisma.forSystem(
+      "billing: apply finished checkouts across businesses",
+      async () => {
+        if (!this.stripe.isConfigured) return;
+        const deps = { prisma: this.prisma, stripe: this.stripe };
+        for (const s of await unhandledCheckouts(deps, await listFinishedCheckouts(deps))) {
+          const tenantId = s.metadata!.tenantId;
+          try {
+            await this.completeCheckout(s);
+            if (await this.hasAppliedMarker(tenantId, s.id)) {
+              this.logger.warn(
+                `billing.reconcileFinishedCheckouts: applied ${s.id} for tenant ${tenantId}: no message had done it`,
+              );
+            }
+          } catch (err) {
+            this.logger.error(
+              `billing.reconcileFinishedCheckouts: ${s.id} for tenant ${tenantId} not applied, tried again next run: ${(err as Error)?.message}`,
+            );
+          }
+        }
+      },
+    );
+  }
+
+  /**
+   * W-2917: the business came back from the pay page: apply its own finished checkout now, without waiting for the
+   * message. Never an error: whatever cannot be settled here is "processing", and the message or the job settles it.
+   */
+  async finishCheckout(tenantId: string): Promise<{ status: "done" | "processing" | "none" }> {
+    try {
+      const deps = { prisma: this.prisma, stripe: this.stripe };
+      const own = await ownFinishedCheckouts(deps, tenantId);
+      if (!own.length) return { status: "none" };
+      for (const s of (await unhandledCheckouts(deps, own)).reverse()) {
+        await this.completeCheckout(s);
+      }
+      return { status: (await this.hasAppliedMarker(tenantId, own[0].id)) ? "done" : "processing" };
+    } catch (err) {
+      this.logger.error(`finishCheckout tenant ${tenantId}: ${(err as Error)?.message}`);
+      return { status: "processing" };
+    }
   }
 
   private async reconcileParkedCheckout(sessionId: string, parkedAt: Date): Promise<void> {
