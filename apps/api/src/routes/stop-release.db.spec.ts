@@ -403,7 +403,8 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
       ),
     );
   const staffReturn = (w: World, qty: number) => driverReturn(w, qty, "OPERATOR");
-  const saveDraft = async (w: World) => {
+  /** The office opens the order's draft invoice and saves it, with another count when one is given. */
+  const saveDraft = async (w: World, qty?: number) => {
     const inv = await prisma.invoice.findFirstOrThrow({
       where: { orderId: w.orderId, status: "DRAFT" },
       include: { items: true },
@@ -416,7 +417,7 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
             id: i.id,
             productId: i.productId,
             description: i.description,
-            qty: Number(i.qty),
+            qty: qty ?? Number(i.qty),
             unitPrice: Number(i.unitPrice),
           })),
         } as never,
@@ -430,6 +431,27 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
       where: { orderId: w.orderId, status: "DRAFT" },
       data: { status: "SENT" },
     });
+  const voidAll = async (w: World) => {
+    const live = { orderId: w.orderId, status: { not: "VOID" as const } };
+    for (const { id } of await prisma.invoice.findMany({ where: live }))
+      await w.as(() => invoices.voidInvoice(id, { reason: "billed again" } as never, w.staff));
+  };
+  /** "Split into invoice…" on the order's page: one draft of `qty` of the first line. */
+  const split = (w: World, qty: number) =>
+    w.as(() =>
+      invoices.createPartialFromOrder(w.orderId, {
+        items: [{ orderItemId: w.lineIds[0], qty }],
+      } as never),
+    );
+  /** What the 4 undelivered pieces must read when an invoice the close leaves alone still charges them. */
+  const chargedThenReturned = async (w: World) => {
+    expect(await read(w)).toMatchObject({ stock: 190, billed: 100, lines: ["10/6/-"] });
+    expect(await billedNote(w)).toEqual([4]);
+    await recordReturn(w, 4);
+    expect((await read(w)).stock).toBe(194);
+    expect(await credits(w)).toBe(40);
+    expect(await billedNote(w)).toEqual([undefined]);
+  };
   /** A second, later sale of the same product to the same customer, delivered and billed. */
   async function secondSale(w: World) {
     const created: any = await w.as(() =>
@@ -943,38 +965,97 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     expect(await read(w)).toMatchObject({ stock: 194, billed: 60, lines: ["10/6/4"] });
   });
 
-  it("15: an order split over two draft invoices: the 4 go back once", async () => {
+  it("15: split over two drafts of one line (5 + 5): the close leaves both, so the 4 stay billed and out", async () => {
     const w = await world([{ qty: 10 }]);
-    const first = await prisma.invoice.findFirstOrThrow({
-      where: { orderId: w.orderId },
-      include: { items: true },
-    });
-    const item = first.items[0];
-    await prisma.invoiceItem.update({ where: { id: item.id }, data: { qty: 5, subtotal: 50 } });
-    await prisma.invoice.update({ where: { id: first.id }, data: { subtotal: 50, total: 50 } });
-    await prisma.invoice.create({
-      data: {
-        tenantId: w.tenantId,
-        customerId: w.customerId,
-        orderId: w.orderId,
-        invoiceNumber: `W2853-${RUN}-${seq}`,
-        status: "DRAFT",
-        subtotal: 50,
-        total: 50,
-        items: {
-          create: {
-            tenantId: w.tenantId,
-            productId: item.productId,
-            orderItemId: item.orderItemId,
-            description: item.description,
-            qty: 5,
-            unitPrice: item.unitPrice,
-            subtotal: 50,
-          },
-        },
-      },
+    await voidAll(w);
+    await split(w, 5);
+    await split(w, 5);
+    await close(w, [6]);
+    await chargedThenReturned(w);
+  });
+
+  it("28: sent for 4, a draft for the other 6: billed 100.00, so nothing goes back before the return", async () => {
+    const w = await world([{ qty: 10 }]);
+    await voidAll(w);
+    await split(w, 4);
+    await issue(w);
+    await split(w, 6);
+    await close(w, [6]);
+    await chargedThenReturned(w);
+  });
+
+  it("29: a draft whose line names no order line isn't restated either", async () => {
+    const w = await world([{ qty: 10 }]);
+    await prisma.invoiceItem.updateMany({
+      where: { invoice: { orderId: w.orderId } },
+      data: { orderItemId: null },
     });
     await close(w, [6]);
-    expect(await read(w)).toMatchObject({ stock: 194, sale: -6, lines: ["10/6/4"] });
+    await chargedThenReturned(w);
+  });
+
+  it("30: the bare close restates no invoice, so what its draft charges stays out", async () => {
+    const w = await world([{ qty: 10 }]);
+    const deliveries = [{ orderItemId: w.lineIds[0], type: "DELIVERED", quantityDelivered: 6 }];
+    await w.as(() => routes.completeStop(w.runId, w.stopId, { deliveries } as never, w.staff));
+    await chargedThenReturned(w);
+  });
+
+  it.each([
+    [10, 190, "10/6/-", 4],
+    [8, 192, "8/6/-", 2],
+    [12, 188, "12/6/-", 6],
+  ])(
+    "31: the draft raised from 6 to %i after the close: %i, and a return of everything ends at 200",
+    async (qty, stock, line, noted) => {
+      const w = await world([{ qty: 10 }]);
+      await close(w, [6]);
+      await saveDraft(w, qty);
+      expect(await read(w)).toMatchObject({ stock, billed: qty * PRICE, lines: [line] });
+      expect(await billedNote(w)).toEqual([noted]);
+      await saveDraft(w, qty); // the same save again moves nothing
+      expect((await read(w)).stock).toBe(stock);
+      await issue(w);
+      await recordReturn(w, qty);
+      expect((await read(w)).stock).toBe(200);
+      expect(await credits(w)).toBe(qty * PRICE);
+    },
+  );
+
+  it("32: raised to 10 by mistake and set back to 6: the 4 stay out until a return says they came back", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    await saveDraft(w, 10);
+    await saveDraft(w, 6);
+    expect(await read(w)).toMatchObject({ stock: 190, billed: 60 });
+  });
+
+  it("33: a voided invoice for all 10 brought back after the close: the 4 are billed again, so they come out", async () => {
+    const w = await world([{ qty: 10 }]);
+    const old = await prisma.invoice.findFirstOrThrow({ where: { orderId: w.orderId } });
+    await voidAll(w);
+    await close(w, [6]);
+    expect(await read(w)).toMatchObject({ stock: 194, billed: 60 });
+    await voidAll(w);
+    await w.as(() => invoices.unvoidInvoice(old.id, w.staff, { reason: "wrong one" } as never));
+    await chargedThenReturned(w);
+  });
+
+  it("34: billing the rest after a release never bills more than was delivered", async () => {
+    const w = await world([{ qty: 10 }]);
+    await voidAll(w);
+    await split(w, 4);
+    await issue(w);
+    await close(w, [6]);
+    await w.as(() => invoices.createInvoiceFromOrder(w.orderId));
+    expect(await read(w)).toMatchObject({ stock: 194, billed: 60, lines: ["10/6/4"] });
+    await expect(split(w, 1)).rejects.toThrow(/exceeds remaining 0/);
+  });
+
+  it("35: the order's own line raised after the close: its draft still bills the 6 delivered, so the 4 stay back", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    await editLine(w, 12);
+    expect(await read(w)).toMatchObject({ stock: 192, billed: 60, lines: ["12/6/4"] });
   });
 });
