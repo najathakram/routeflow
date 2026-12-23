@@ -37,6 +37,8 @@ const DECISIONS: Record<string, Decision> = {
     "not stored: worked out from the live line, in today's pieces",
   "orders/order-stock.ts | quantity: -delta,":
     "not stored: worked out from the live line, in today's pieces",
+  "returns/released-goods.ts | quantity: -Math.min(owed, restocked.get(productId) ?? 0),":
+    "not stored: worked out from the live line, in today's pieces",
   "returns/released-goods.ts | quantity: -take,":
     "not stored: worked out from the live line, in today's pieces",
   "products/pack-intro-undo.ts | { ...row, type: MovementType.ADJUSTMENT, quantity: remainder.negated() },":

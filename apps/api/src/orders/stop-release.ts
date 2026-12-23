@@ -7,7 +7,8 @@
  *    invoice, drafts too, except the ones this very close restates to what was delivered.
  *  - Any other status: 0.
  *  - Closed, but on no stop now (handed over after Deliver again, or taken off its run): what it has, neither more nor less.
- *  - Something billed more after the close (`lowerReleaseToBilled`): the same sum, but it only ever lowers what a line has.
+ *  - Something billed more after the close (`lowerReleaseToBilled`): the same sum, but it only ever lowers what a line has,
+ *    and pieces written off as damaged since don't leave stock a second time.
  *
  * A piece a live invoice charges stays out: Record return is the one way back for it, because it credits it too.
  * The count lives on the line (`OrderItem.releasedQty`, the line's own unit) and the stock on the order's own SALE rows, one
@@ -27,6 +28,7 @@ import {
   saleMovementRow,
 } from "../inventory/sale-movement";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
+import { damagedNotOut } from "../returns/released-goods";
 import { INVOICE_ITEM_PACK_SELECT, invoicedQtyFromInvoices } from "../returns/never-billed-gap";
 import {
   bookedOutByProduct,
@@ -85,9 +87,13 @@ export async function settleRelease(
     for (const l of await undelivered(tx, orderId, order, lines, short, opts))
       target.set(l.id, l.unbilled);
   const changed = lines.filter((l) => Math.abs(target.get(l.id)! - has(l)) > EPS);
-  if (changed.length === 0) return;
+  // Goods go out again in full (Undo, Deliver again): the damaged ones a later bill left out of the order's rows go with them.
+  const allOut = !opts.onlyLower && !!order && !CLOSED.includes(order.status);
+  const ids = (some: any[]) => [...new Set(some.map((l) => l.productId as string))];
+  const owing = allOut ? await damagedNotOut(tx, orderId, ids(lines)) : new Map();
+  const productIds = ids([...changed, ...lines.filter((l) => owing.get(l.productId)?.owed > 0)]);
+  if (productIds.length === 0) return;
 
-  const productIds = [...new Set(changed.map((l) => l.productId as string))];
   await applyStockMovements(
     tx,
     opts.tenantId as string,
@@ -95,13 +101,18 @@ export async function settleRelease(
       const packs = await loadLiveUnitsPerBoxByProduct(tx, productIds);
       const pieces = (l: any, qty: number) => toPieces(l, qty, packs.get(l.productId));
       const out = await bookedOutByProduct(tx, orderId);
+      const damaged =
+        allOut || opts.onlyLower ? await damagedNotOut(tx, orderId, productIds) : new Map();
       const rows: StockMovementRow[] = [];
       for (const productId of productIds) {
         const mine = changed.filter((l) => l.productId === productId);
         const back = () =>
           r3(mine.reduce((n, l) => n + pieces(l, target.get(l.id)!) - pieces(l, has(l)), 0));
         capAtBookedOut(mine, target, has, pieces, r3(back() - (out.get(productId) ?? 0)));
-        const quantity = back();
+        const { gone = 0, owed = 0 } = damaged.get(productId) ?? {};
+        // billed again: what was written off as damaged is out already
+        const outAlready = opts.onlyLower ? Math.min(-back(), gone - owed) : -owed;
+        const quantity = r3(back() + outAlready);
         const row = await saleMovementRow(tx, {
           productId,
           quantity,

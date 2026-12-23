@@ -12,7 +12,11 @@
 import { AdjustmentReason, MovementType } from "@prisma/client";
 import { toPieces } from "@routeflow/pricing";
 import { lockProductsForStock } from "../common/product-locks";
-import { NOT_DELIVERED_DAMAGED_NOTE } from "../inventory/sale-movement";
+import {
+  NOT_DELIVERED_DAMAGED_NOTE,
+  SALE_OUT_AGAIN_NOTE,
+  saleMovementRow,
+} from "../inventory/sale-movement";
 import { writeStockAdjusted } from "../inventory/stock-audit";
 import { applyStockMovements, type StockMovementRow } from "../inventory/stock-movements";
 import { loadLiveUnitsPerBoxByProduct } from "../orders/live-pack-map";
@@ -20,6 +24,7 @@ import { orderStockReference } from "../orders/order-stock";
 import type { ResolvedLineItem } from "./return-line-items";
 import {
   PACK_LINE_SELECT,
+  bookedOutByProduct,
   capBasis,
   shelfPiecesOf,
   shippedQtyOf,
@@ -167,6 +172,81 @@ export async function asidePieces(
   return out;
 }
 
+/** The pieces `writeOffDamaged` took out so far on this order, per product. */
+async function writtenOffPieces(
+  tx: any,
+  orderId: string,
+  productIds: readonly string[],
+): Promise<Map<string, number>> {
+  const rows: any[] =
+    (await tx.stockMovement.findMany({
+      where: {
+        reference: orderStockReference(orderId),
+        type: MovementType.ADJUSTMENT,
+        notes: NOT_DELIVERED_DAMAGED_NOTE,
+        productId: { in: [...productIds] },
+      },
+      select: { productId: true, quantity: true },
+    })) ?? [];
+  const out = new Map<string, number>();
+  for (const m of rows) out.set(m.productId, r3((out.get(m.productId) ?? 0) - Number(m.quantity)));
+  return out;
+}
+
+/**
+ * An order whose damaged goods are billed again takes them out once: the write-off did it already, so its SALE rows show
+ * that much less than its lines say left. Per product, in PIECES: `gone` is written off, `owed` the part of it the SALE
+ * rows leave out. Sound goods that go out or come back later settle `owed` on the SALE rows, so it counts once.
+ */
+export async function damagedNotOut(
+  tx: any,
+  orderId: string,
+  productIds: readonly string[],
+): Promise<Map<string, { gone: number; owed: number }>> {
+  const result = new Map<string, { gone: number; owed: number }>();
+  const written = await writtenOffPieces(tx, orderId, productIds);
+  if (written.size === 0) return result;
+  const lines: any[] = await tx.orderItem.findMany({
+    where: { orderId, productId: { in: [...written.keys()] }, status: { not: "CANCELLED" } },
+    select: PACK_LINE_SELECT,
+  });
+  const packs = await loadLiveUnitsPerBoxByProduct(tx, [...written.keys()]);
+  const out = await bookedOutByProduct(tx, orderId);
+  for (const [productId, gone] of written) {
+    const left = lines
+      .filter((l) => l.productId === productId)
+      .reduce((n, l) => n + toPieces(l, shippedQtyOf(l), packs.get(productId)), 0);
+    const owed = Math.min(gone, Math.max(0, r3(left - (out.get(productId) ?? 0))));
+    result.set(productId, { gone, owed });
+  }
+  return result;
+}
+
+/**
+ * Goods of an order come back sound and go on the shelf: the broken ones its stock rows still leave out (`damagedNotOut`)
+ * can't be among them, so they come off, never more than came back. The caller holds the product locks.
+ */
+export async function settleDamagedOnReturn(
+  tx: any,
+  tenantId: string,
+  orderId: string,
+  restocked: ReadonlyMap<string, number>,
+  performedById: string | null,
+): Promise<void> {
+  const rows: StockMovementRow[] = [];
+  for (const [productId, { owed }] of await damagedNotOut(tx, orderId, [...restocked.keys()])) {
+    const row = await saleMovementRow(tx, {
+      productId,
+      quantity: -Math.min(owed, restocked.get(productId) ?? 0),
+      reference: orderStockReference(orderId),
+      notes: SALE_OUT_AGAIN_NOTE,
+      performedById,
+    });
+    if (row) rows.push(row);
+  }
+  if (rows.length > 0) await applyStockMovements(tx, tenantId, rows);
+}
+
 /**
  * Takes goods that are back in stock and were sent back as damaged out again: one ordinary DAMAGED adjustment per order and
  * product, on the order's own reference, with the audit row every adjustment writes. Never more than the pieces released on
@@ -195,21 +275,9 @@ export async function writeOffDamaged(
   for (const orderId of new Set(args.orderIds)) {
     const released = await releasedPiecesByProduct(tx, args.customerId, [orderId], productIds);
     if (released.size === 0) continue;
-    const reference = orderStockReference(orderId);
-    const before: any[] = await tx.stockMovement.findMany({
-      where: {
-        reference,
-        type: MovementType.ADJUSTMENT,
-        notes: NOT_DELIVERED_DAMAGED_NOTE,
-        productId: { in: productIds },
-      },
-      select: { productId: true, quantity: true },
-    });
+    const gone = await writtenOffPieces(tx, orderId, productIds);
     for (const [productId, pieces] of released) {
-      const gone = before
-        .filter((m) => m.productId === productId)
-        .reduce((n, m) => n - Number(m.quantity), 0);
-      const take = r3(Math.min(left.get(productId) ?? 0, pieces - gone));
+      const take = r3(Math.min(left.get(productId) ?? 0, pieces - (gone.get(productId) ?? 0)));
       if (!(take > EPS)) continue;
       left.set(productId, r3(left.get(productId)! - take));
       rows.push({
@@ -217,7 +285,7 @@ export async function writeOffDamaged(
         type: MovementType.ADJUSTMENT,
         quantity: -take,
         average: "keep",
-        reference,
+        reference: orderStockReference(orderId),
         notes: NOT_DELIVERED_DAMAGED_NOTE,
         reason: AdjustmentReason.DAMAGED,
         performedById: args.performedById,

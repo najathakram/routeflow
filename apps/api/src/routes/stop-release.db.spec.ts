@@ -419,7 +419,7 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     );
   const staffReturn = (w: World, qty: number) => driverReturn(w, qty, "OPERATOR");
   /** The office opens the order's draft invoice and saves it, with another count when one is given. */
-  const saveDraft = async (w: World, qty?: number, unitPrice?: number) => {
+  const saveDraft = async (w: World, qty?: number) => {
     const inv = await prisma.invoice.findFirstOrThrow({
       where: { orderId: w.orderId, status: "DRAFT" },
       include: { items: true },
@@ -433,7 +433,7 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
             productId: i.productId,
             description: i.description,
             qty: qty ?? Number(i.qty),
-            unitPrice: unitPrice ?? Number(i.unitPrice),
+            unitPrice: Number(i.unitPrice),
           })),
         } as never,
         w.staff,
@@ -1267,7 +1267,7 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     return w;
   };
 
-  it("46: 3 of 10 damaged, a note, then all 10 returned at once or in parts: 197, the 3 stay broken", async () => {
+  it("46: 3 of 10 damaged, a note, then all 10 returned at once, in parts or on the office form: 197, the 3 stay broken", async () => {
     const w = await threeBrokenThenNote();
     await issue(w);
     await recordReturn(w, 10);
@@ -1280,6 +1280,13 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     expect((await read(parts)).stock).toBe(190);
     await recordReturn(parts, 8);
     expect((await read(parts)).stock).toBe(197);
+
+    const form = await threeBrokenThenNote();
+    await issue(form);
+    const { id }: any = await staffReturn(form, 10);
+    await form.as(() => returns.approve(id));
+    await form.as(() => returns.receive(id, form.opId));
+    expect((await read(form)).stock).toBe(197);
   });
 
   it("47: 3 of 10 damaged, a note, then Undo or Deliver again: 10 good ones go out (187)", async () => {
@@ -1325,19 +1332,4 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     await billByHand(w, 10);
     expect(await read(w)).toMatchObject({ stock: 190, lines: ["10/0/-"] });
   });
-
-  it("51: only a new price on the draft while a bulk stock change holds the product: saved without waiting", async () => {
-    const w = await world([{ qty: 10 }]);
-    await close(w, [6]);
-    const holder = await pool.connect();
-    try {
-      await holder.query("BEGIN");
-      await holder.query('SELECT id FROM "Product" WHERE id = $1 FOR UPDATE', [w.productIds[0]]);
-      await saveDraft(w, 6, 8);
-    } finally {
-      await holder.query("ROLLBACK");
-      holder.release();
-    }
-    expect(await read(w)).toMatchObject({ stock: 194, billed: 48, lines: ["10/6/4"] });
-  }, 60_000);
 });

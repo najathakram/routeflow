@@ -17,6 +17,7 @@ import { Logger } from "@nestjs/common";
 import { MovementType, Prisma } from "@prisma/client";
 import { lockProductsForStock } from "../common/product-locks";
 import { applyStockMovements } from "../inventory/stock-movements";
+import { settleDamagedOnReturn } from "./released-goods";
 
 const logger = new Logger("restockReturnItems");
 
@@ -25,6 +26,8 @@ export interface RestockableReturnItem {
   productId: string;
   qty: unknown;
   restock: boolean;
+  /** INLINE: the order the goods were sold on. */
+  sourceOrderId?: string | null;
 }
 
 /**
@@ -36,7 +39,7 @@ export type RestockPieces = { pieces: number } | { unknown: true; reason: string
 
 export async function restockReturnItems(
   tx: Prisma.TransactionClient,
-  ret: { id: string; items: RestockableReturnItem[] },
+  ret: { id: string; kind?: string; orderId?: string | null; items: RestockableReturnItem[] },
   userId: string | null,
   resolvePieces?: (item: RestockableReturnItem) => Promise<RestockPieces>,
 ): Promise<void> {
@@ -45,9 +48,10 @@ export async function restockReturnItems(
   // return and an order) over the same products cannot lock them in opposite orders, and a resolver
   // reads a product's Boxes answers only after any answer still open has committed (SA-1093 G5).
   const restockIds = [...new Set(ret.items.filter((i) => i.restock).map((i) => i.productId))];
-  if (restockIds.length > 0) {
-    await lockProductsForStock(tx, await currentTenantId(tx), restockIds);
-  }
+  if (restockIds.length === 0) return;
+  const tenantId = await currentTenantId(tx);
+  await lockProductsForStock(tx, tenantId, restockIds);
+  const ofOrder = new Map<string, Map<string, number>>(); // order -> product -> pieces back on the shelf
   for (const item of ret.items) {
     if (!item.restock) continue;
     const resolved = resolvePieces ? await resolvePieces(item) : null;
@@ -69,13 +73,18 @@ export async function restockReturnItems(
       );
       continue;
     }
-    await bookRestockMovement(tx, {
-      returnId: ret.id,
-      productId: item.productId,
-      pieces: new Prisma.Decimal((resolved ? resolved.pieces : item.qty) as any),
-      userId,
-    });
+    const pieces = new Prisma.Decimal((resolved ? resolved.pieces : item.qty) as any);
+    await bookRestockMovement(tx, { returnId: ret.id, productId: item.productId, pieces, userId });
+    const orderId = item.sourceOrderId ?? (ret.kind === "INLINE" ? null : ret.orderId);
+    if (!orderId) continue;
+    const back = ofOrder.get(orderId) ?? new Map<string, number>();
+    ofOrder.set(
+      orderId,
+      back.set(item.productId, (back.get(item.productId) ?? 0) + Number(pieces)),
+    );
   }
+  for (const [orderId, back] of ofOrder)
+    await settleDamagedOnReturn(tx, tenantId, orderId, back, userId);
 }
 
 /**
