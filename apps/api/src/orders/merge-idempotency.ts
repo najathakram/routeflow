@@ -105,6 +105,29 @@ export function shouldSkipInPlaceResync(
   return anyInvoiced && !allFullyInvoiced;
 }
 
+/** W-2846: the most a rebuild on the order's counts may bill of a line, by the order line's id. Undefined: nothing is held. */
+export type HeldCounts = ReadonlyMap<string, number>;
+
+/**
+ * W-2846: an order edit never raises the billed count of a line that was billed short before it. These are the lines that
+ * make `shouldSkipInPlaceResync` answer "partial", each at what it billed (0 for one refused at the door). `lines` are the
+ * order's lines BEFORE the edit wrote.
+ */
+export function heldShortCounts(
+  lines: ReadonlyArray<{ id: string; qty?: unknown; invoicedQty?: unknown }>,
+): HeldCounts | undefined {
+  if (!shouldSkipInPlaceResync(lines)) return undefined;
+  return new Map(
+    lines
+      .filter((li) => Number(li.invoicedQty ?? 0) < Number(li.qty ?? 0) - QTY_EPSILON)
+      .map((li) => [li.id, Number(li.invoicedQty ?? 0)]),
+  );
+}
+
+/** What a rebuild on the order's counts bills of a line: a held one no more than its count. Writer and projectors ask here. */
+export const billedCountOf = (li: { id: string; qty?: unknown }, held?: HeldCounts): number =>
+  Math.min(Number(li.qty), held?.get(li.id) ?? Infinity);
+
 /**
  * W-2667: something is billed AND nothing is short. `!shouldSkipInPlaceResync` alone also answers yes to "nothing
  * billed", which is how a partly billed order reads once a full-list save has re-created its lines.

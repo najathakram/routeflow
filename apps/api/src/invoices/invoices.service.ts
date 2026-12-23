@@ -91,6 +91,7 @@ import { PolicyService } from "../policy/policy.service";
 import { EntitlementAuthority } from "../billing/entitlement-authority.service";
 import { exportPayments, findPaymentById, listAllPayments } from "./payment-list-query";
 import { settledAtShipment } from "../orders/order-status-invoicing";
+import { billedCountOf, type HeldCounts } from "../orders/merge-idempotency";
 import { assertCarrierLinesUnchanged, invoiceOrderWithCarrier } from "./invoice-carrier-lock";
 import { assertOrderReviewed, hasOpenReviewBlock } from "../orders/offline/order-review-gate";
 import {
@@ -1870,6 +1871,7 @@ export class InvoicesService {
       actor?: string | null;
       planOnly?: boolean;
       sale?: SaleRevision;
+      held?: HeldCounts;
     },
   ): Promise<any[]> {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
@@ -1883,7 +1885,7 @@ export class InvoicesService {
     // derivation. Fetched once per order, not per draft/line.
     const evidenceBasis = basis === "delivered" ? await deliveredBasisByLine(db, order.id) : null;
     const billQtyOf = (li: any) =>
-      evidenceBasis ? deliveredQtyFromBasis(li, evidenceBasis) : Number(li.qty);
+      evidenceBasis ? deliveredQtyFromBasis(li, evidenceBasis) : billedCountOf(li, opts?.held);
 
     const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
     const perDraft = pairs.map(({ draft, lines, feeIds }) => {
