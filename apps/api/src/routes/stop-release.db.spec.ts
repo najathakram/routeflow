@@ -1022,6 +1022,23 @@ describeDb("W-2853: undelivered goods go back in stock at the stop's close (real
     },
   );
 
+  it("36: an order edit that restates the invoice at the ordered count: the 4 come out again", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    await w.as(() => invoices.resyncOrderInvoicesForEdit(w.orderId));
+    await chargedThenReturned(w);
+  });
+
+  it("37: the raised line next to one refused in full: only the billed pieces come out again", async () => {
+    const w = await world([{ qty: 10 }, { qty: 5 }]);
+    await close(w, [6, 0]);
+    expect(await read(w)).toMatchObject({ stock: 194, billed: 60, lines: ["10/6/4", "5/0/5"] });
+    await saveDraft(w, 10);
+    expect(await read(w)).toMatchObject({ stock: 190, billed: 100 });
+    const other = await prisma.product.findUniqueOrThrow({ where: { id: w.productIds[1] } });
+    expect(Number(other.currentStock)).toBe(200);
+  });
+
   it("32: raised to 10 by mistake and set back to 6: the 4 stay out until a return says they came back", async () => {
     const w = await world([{ qty: 10 }]);
     await close(w, [6]);

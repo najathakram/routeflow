@@ -61,6 +61,7 @@ import * as du from "./invoice-display-unit"; // SA-827 display units
 import { relinkExactPairs } from "./invoice-line-relink";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
 import { recomputeOrderFromInvoices } from "./order-backsync";
+import { lowerReleaseToBilled } from "../orders/stop-release";
 import {
   loadEditCatalog,
   orderSyncLines,
@@ -2108,6 +2109,11 @@ export class InvoicesService {
           await db.orderItem.update({ where: { id: ol.id }, data: { invoicedQty: 0 } });
         }
       }
+      if (order.lineItems.some((li: any) => Number(li.releasedQty) > 0))
+        await lowerReleaseToBilled(db, orderId, {
+          tenantId: this.prisma.getTenantId(),
+          performedById: actor,
+        }); // W-2853
       return updated;
     };
 
@@ -3405,6 +3411,7 @@ export class InvoicesService {
       ...gate.params,
       channel: "STAFF",
     });
+    const tenantId = this.prisma.getTenantId();
     // Voiding RELEASED this invoice's invoicedQty back to the order; bringing it
     // back to DRAFT re-claims that qty so a later invoice can't double-bill the
     // same lines, and re-books the regulated ledger (SA-839 / B706). Atomic with the status flip.
@@ -3437,6 +3444,8 @@ export class InvoicesService {
       const { amendedPeriod } = await this.resyncInvoiceLedger(id, inv.orderId, items, tx, {
         restoresVoid: true,
       });
+      if (inv.orderId)
+        await lowerReleaseToBilled(tx, inv.orderId, { tenantId, performedById: actor?.sub }); // W-2853
       return { ...restored, amendedPeriod };
     });
   }

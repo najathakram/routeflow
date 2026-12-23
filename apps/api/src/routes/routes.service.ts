@@ -2448,7 +2448,7 @@ export class RoutesService {
         outcomes = await applyStopOutcomes(tx, stop.orders, closedAt, {
           tenantId: this.prisma.getTenantId(),
           performedById: user.sub || null,
-          restatesDeposit: true, // step 4
+          restatesInvoices: true, // step 4
         });
 
         // 4. B663: reconcile every delivered order's invoice onto the DELIVERED

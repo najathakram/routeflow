@@ -2,9 +2,11 @@ import type { Logger } from "@nestjs/common"; // discount-source: exempt (order 
 import { InvoiceStatus } from "@prisma/client";
 import { copyCategoryTaxSnapshot, roundMoney } from "@routeflow/pricing";
 import type { FeatureConfigService } from "../billing/feature-config.service";
+import { lockProductsForStock } from "../common/product-locks";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
 import { linePositionAllocator } from "../orders/line-position";
 import { syncOrderLineCompositions } from "../orders/order-composition";
+import { lowerReleaseToBilled } from "../orders/stop-release";
 import type { PrismaService } from "../prisma/prisma.service";
 import { settleBackSyncStock } from "./backsync-stock-settle";
 import { deliveredBasisByLine } from "./delivered-basis-by-line";
@@ -94,7 +96,12 @@ export async function recomputeOrderFromInvoices(
   logSkippedMatches(host.logger, orderId, freeformSkipped, coverage);
   const touched = { lines: false }; // row 372 MF2: any order line sale field written below
   const backSyncSlots = linePositionAllocator(db, orderId); // W-1187: slots for lines this sync creates
+  // W-2853: goods a short close put back come out again when the invoices now bill them, also when no order line changes.
+  const released = (order.lineItems as any[]).some((l) => Number(l.releasedQty) > 0);
+  const lowerRelease = async () =>
+    released && (await lowerReleaseToBilled(db, orderId, { tenantId, performedById: actorId }));
   if (!coverage.fullyCovered) {
+    await lowerRelease();
     await relinkExactPairs(db, orderId); // B1659 B-5: only an exact pair with an existing line; never a create here
     await bumpRevisionIfSaleMoved(db, tenantId, order, coverage.totals, touched);
     return coverage.totals;
@@ -190,7 +197,14 @@ export async function recomputeOrderFromInvoices(
     touched,
   });
   const deps = { logger: host.logger, tenantId }; // B1530: the rewrite settles stock like an order edit
+  if (released && touched.lines) {
+    // the settle and the lowering may move different products: lock them all once, in the shared order
+    const sold = [...(order.lineItems as any[]), ...invoices.flatMap((i: any) => i.items)];
+    const ids = sold.map((l) => l.productId).filter(Boolean);
+    await lockProductsForStock(db, tenantId, ids);
+  }
   if (touched.lines) await settleBackSyncStock(db, deps, order, order.lineItems as any[], actorId);
+  await lowerRelease();
   // Row 372 MF2: an invoice edit that rewrote the order's lines moves its revision (an open editor is stale).
   await bumpRevisionIfSaleMoved(db, tenantId, order, totals, touched);
   return totals;

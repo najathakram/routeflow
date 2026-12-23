@@ -76,13 +76,10 @@ const UNAUDITED: Record<string, [number, string]> = {
   "src/invoices/kept-invoice-lines.ts": [1, "creditNoteItem.updateMany: kept-line relink"],
   // W-1900: orders.service.ts left this list (shrink-only): it now reaches an audit wrapper through deliveredLineEdit
   // W-1503 K3: order-delete-invoices.ts left it too: its payment-row release writes a payment.released row
+  // W-2853: returns.service.ts and inline-returns.service.ts left it: a damaged write-off (released-goods.ts) writes its audit row
   "src/payment-requests/connect-charge-review.service.ts": [
     1,
     "advancePayment.updateMany: connect charge review",
-  ],
-  "src/returns/inline-returns.service.ts": [
-    3,
-    "orderCreditNote.create/deleteMany: inline return link; applyStockMovements (~:2126) restocks the return",
   ],
   "src/returns/return-undo.ts": [1, "orderCreditNote.deleteMany: return undo link"],
   "src/inventory/stock-movements.ts": [
@@ -117,10 +114,6 @@ const UNAUDITED: Record<string, [number, string]> = {
   "src/returns/returns-restock.util.ts": [
     1,
     "return restock: stock movements via applyStockMovements",
-  ],
-  "src/returns/returns.service.ts": [
-    1,
-    "return restock (~:2312): stock movements via applyStockMovements",
   ],
   "src/inventory/b562-repair/d2-repair.ts": [
     1,

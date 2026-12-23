@@ -3,11 +3,13 @@
  * taken back. One function for both directions: it works out what each live line of an order SHOULD have released and
  * moves only the difference, so a repeat moves nothing.
  *
- *  - The order is DELIVERED or REFUSED by a stop: `qty - max(deliveredQty, billed on an issued invoice)`, never below 0.
+ *  - The order is DELIVERED or REFUSED by a stop: `qty - max(deliveredQty, billed)`, never below 0. Billed is every live
+ *    invoice, drafts too, except the ones this very close restates to what was delivered.
  *  - Any other status: 0.
  *  - Closed, but on no stop now (handed over after Deliver again, or taken off its run): what it has, neither more nor less.
+ *  - Something billed more after the close (`lowerReleaseToBilled`): the same sum, but it only ever lowers what a line has.
  *
- * A piece an issued invoice charges stays out: Record return is the one way back for it, because it credits it too.
+ * A piece a live invoice charges stays out: Record return is the one way back for it, because it credits it too.
  * The count lives on the line (`OrderItem.releasedQty`, the line's own unit) and the stock on the order's own SALE rows, one
  * row per product and call. Never more goes back than those rows show as out. Taking pieces out again never refuses for low
  * stock: the goods are on the van either way.
@@ -17,6 +19,7 @@
 import { OrderStatus } from "@prisma/client";
 import { lockProductsForStock } from "../common/product-locks";
 import { evidenceOrigin, isEvidenceRow } from "../invoices/delivered-basis-by-line";
+import { isCleanDraftPartition, isOpenOrderDraft } from "../invoices/invoice-partition";
 import { ISSUED_DEPOSIT_MIRROR_STATUSES } from "../invoices/invoice-status-sets";
 import {
   SALE_NOT_DELIVERED_NOTE,
@@ -40,9 +43,15 @@ const CLOSED: string[] = [OrderStatus.DELIVERED, OrderStatus.REFUSED];
 export interface StopReleaseOptions {
   tenantId: string | null | undefined;
   performedById?: string | null;
-  /** The caller restates an issued deposit invoice to what was delivered later in this transaction (`completeWithPayment`). */
-  restatesDeposit?: boolean;
+  /** The caller restates the order's invoices to what was delivered later in this transaction (`completeWithPayment`). */
+  restatesInvoices?: boolean;
+  /** Something changed what is billed after the close: a release shrinks to what is still not charged, and never grows. */
+  onlyLower?: boolean;
 }
+
+/** After a write that can bill more of an order (an invoice saved, or brought back from void), in its transaction. */
+export const lowerReleaseToBilled = (tx: any, orderId: string, opts: StopReleaseOptions) =>
+  settleRelease(tx, orderId, { ...opts, onlyLower: true });
 
 export async function settleRelease(
   tx: any,
@@ -58,15 +67,21 @@ export async function settleRelease(
   ).filter((l) => l.productId);
   const has = (l: any) => Number(l.releasedQty) || 0;
   const short = lines.filter((l) => Number(l.qty) - Number(l.deliveredQty ?? 0) > EPS);
-  if (short.length === 0 && !lines.some(has)) return;
+  if (!lines.some(has) && (short.length === 0 || opts.onlyLower)) return;
 
   const order = await tx.order.findUnique({
     where: { id: orderId },
     select: { status: true, fulfillPath: true, routeRunStopId: true },
   });
-  if (order && CLOSED.includes(order.status) && !order.routeRunStopId) return;
+  if (!opts.onlyLower && order && CLOSED.includes(order.status) && !order.routeRunStopId) return;
   const target = new Map<string, number>(lines.map((l) => [l.id, 0]));
-  if (order && CLOSED.includes(order.status) && short.length > 0)
+  if (opts.onlyLower) {
+    const live = await liveInvoices(tx, orderId);
+    const open = new Map(
+      (await uncharged(tx, orderId, lines, short, live)).map((l) => [l.id, l.unbilled]),
+    );
+    for (const l of lines) target.set(l.id, Math.min(has(l), open.get(l.id) ?? 0));
+  } else if (order && CLOSED.includes(order.status) && short.length > 0)
     for (const l of await undelivered(tx, orderId, order, lines, short, opts))
       target.set(l.id, l.unbilled);
   const changed = lines.filter((l) => Math.abs(target.get(l.id)! - has(l)) > EPS);
@@ -154,7 +169,18 @@ function capAtBookedOut(
   }
 }
 
-/** Per line, in its own unit: what a stop left undelivered, split by whether an issued invoice charges it. */
+const liveInvoices = async (tx: any, orderId: string): Promise<any[]> =>
+  (await tx.invoice.findMany({
+    where: { orderId, status: { not: "VOID" } },
+    select: {
+      status: true,
+      deliveryBatchId: true,
+      depositPercent: true,
+      items: { select: INVOICE_ITEM_PACK_SELECT },
+    },
+  })) ?? [];
+
+/** Per line, in its own unit: what a stop left undelivered, split by whether a live invoice charges it. */
 async function undelivered(
   tx: any,
   orderId: string,
@@ -162,7 +188,7 @@ async function undelivered(
   lines: any[],
   short: any[],
   opts: StopReleaseOptions,
-): Promise<Array<{ id: string; productId: string; unbilled: number; billed: number }>> {
+): Promise<UndeliveredLine[]> {
   // Only the stop the order is on now decides that a line stayed on the van. The rows of an earlier, refused stop say nothing
   // about goods that went out again.
   if (!order.routeRunStopId) return [];
@@ -185,30 +211,38 @@ async function undelivered(
   const candidates = short.filter((l) => onStop.has(l.id));
   if (candidates.length === 0) return [];
 
-  const live: any[] =
-    (await tx.invoice.findMany({
-      where: { orderId, status: { not: "VOID" } },
-      select: {
-        status: true,
-        deliveryBatchId: true,
-        depositPercent: true,
-        items: { select: INVOICE_ITEM_PACK_SELECT },
-      },
-    })) ?? [];
+  const live = await liveInvoices(tx, orderId);
   // The one issued invoice the close itself restates (`rebuildIssuedDepositMirrorOnDelivery`) ends at what was delivered.
-  const restated =
-    opts.restatesDeposit &&
+  const depositRestated =
+    opts.restatesInvoices &&
     order.status === OrderStatus.DELIVERED &&
     order.fulfillPath !== "SHIP" &&
     live.length === 1 &&
     live[0].deliveryBatchId == null &&
     live[0].depositPercent != null &&
     ISSUED_DEPOSIT_MIRROR_STATUSES.includes(live[0].status);
-  const issued = restated ? [] : live.filter((i) => i.status !== "DRAFT");
+  // Its open drafts end there too, when they divide the lines cleanly (`reconcileOrderDeliveredInvoices` leaves any others).
+  const draftsRestated = opts.restatesInvoices && isCleanDraftPartition(live);
+  const charging = depositRestated
+    ? []
+    : live.filter((i) => !(draftsRestated && isOpenOrderDraft(i)));
+  return uncharged(tx, orderId, lines, candidates, charging);
+}
+
+type UndeliveredLine = { id: string; productId: string; unbilled: number; billed: number };
+
+/** The undelivered part of each of `candidates`, split by whether one of `invoices` charges it. `lines`: all the order's. */
+async function uncharged(
+  tx: any,
+  orderId: string,
+  lines: any[],
+  candidates: any[],
+  invoices: any[],
+): Promise<UndeliveredLine[]> {
   const billed =
-    issued.length === 0
+    invoices.length === 0
       ? { byLine: new Map<string, number>(), unattributed: new Map<string, number>() }
-      : invoicedQtyFromInvoices(issued, await standardPackBases(tx, orderId, lines));
+      : invoicedQtyFromInvoices(invoices, await standardPackBases(tx, orderId, lines));
   // An invoice line that names no order line counts against its product: delivered units first, then these.
   const loose = new Map(billed.unattributed);
   for (const l of lines) {
@@ -227,7 +261,7 @@ async function undelivered(
 }
 
 /**
- * For the office's order page: stamps `undeliveredBilledQty` on each line whose undelivered goods an issued invoice charges and
+ * For the office's order page: stamps `undeliveredBilledQty` on each line whose undelivered goods a live invoice charges and
  * no return has taken back yet. Those did not go back by themselves; Record return credits them. Reads nothing on an order with
  * no line delivered short.
  */
