@@ -13,6 +13,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { ADMIN_AUDIT_ENTITY } from "../platform-admin/audit-actions.constant";
 import { PlatformAdminService } from "../platform-admin/platform-admin.service";
 import { buildCheckoutHarness } from "../testing/checkout-completed-harness";
 import { dropPublishedCatalog, ensurePublishedCatalog } from "../testing/ensure-published-catalog";
@@ -778,6 +779,38 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
           jest.useRealTimers();
         }
       };
+      /** The business finishes that page: the card is stored, nothing is due today, and Stripe says so twice. */
+      const finish = async (
+        b: { customer: string; subId: string },
+        params: any,
+        beforeWeHear?: () => Promise<unknown>,
+      ) => {
+        const sub = `${b.subId}_new`;
+        const { trial_end } = params.subscription_data;
+        const period = { current_period_start: nowS(), current_period_end: trial_end };
+        stripe.subs.set(sub, {
+          id: sub,
+          customer: b.customer,
+          status: "trialing",
+          trial_end,
+          items: { data: [{ id: `si_${sub}`, price: { unit_amount: 24900 }, ...period }] },
+        });
+        const session = {
+          id: `cs_${sub}`,
+          customer: b.customer,
+          subscription: sub,
+          status: "complete",
+          payment_status: "no_payment_required",
+          amount_total: 0,
+          created: nowS(),
+          metadata: params.metadata,
+        };
+        stripe.pages.push(session);
+        await beforeWeHear?.();
+        await harness.complete(session);
+        await harness.complete(session);
+        return sub;
+      };
       it("a 90-day check, an add-on only staff can grant still on", async () => {
         await onDate("2026-12-23T08:00:00.000Z", async () => {
           const b = await business({ status: "ACTIVE", card: true });
@@ -813,30 +846,7 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
           expectNothingBefore(params, "2027-04-01T12:00:00.000Z");
           expect(params.success_url).toContain("card=1"); // "Card added", never "Payment received"
 
-          const sub = `${b.subId}_new`;
-          const period = {
-            current_period_start: nowS(),
-            current_period_end: params.subscription_data.trial_end,
-          };
-          stripe.subs.set(sub, {
-            id: sub,
-            customer: b.customer,
-            status: "trialing",
-            trial_end: params.subscription_data.trial_end,
-            items: { data: [{ id: `si_${sub}`, price: { unit_amount: 24900 }, ...period }] },
-          });
-          const session = {
-            id: `cs_${sub}`,
-            customer: b.customer,
-            subscription: sub,
-            status: "complete",
-            payment_status: "no_payment_required",
-            amount_total: 0,
-            created: nowS(),
-            metadata: params.metadata,
-          };
-          await harness.complete(session);
-          await harness.complete(session); // Stripe may send it twice
+          const sub = await finish(b, params);
           await harness.billing.handleWebhookEvent({
             id: `evt_inv_${sub}`,
             type: "invoice.payment_succeeded",
@@ -859,6 +869,108 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
         });
       });
 
+      /** One recorded payment, its audit rows dated by the test's clock (the planner tells payments apart by time). */
+      const paid = async (id: string, billingPeriodDays: number, paymentRef: string) => {
+        const before = await activationRows(id);
+        await record(id, { billingPeriodDays, paymentRef });
+        const mine = (await activationRows(id)).filter((r) => !before.some((o) => o.id === r.id));
+        await prisma.auditLog.updateMany({
+          where: { id: { in: mine.map((r) => r.id) } },
+          data: { createdAt: new Date() },
+        });
+        return mine.find((r) => r.action === "TENANT_MANUAL_ACTIVATION_MARKER")!.id;
+      };
+      const activationRows = (tenantId: string) =>
+        prisma.auditLog.findMany({
+          where: {
+            tenantId,
+            action: { in: ["TENANT_MANUAL_ACTIVATION_MARKER", "TENANT_SUBSCRIPTION_ACTIVATED"] },
+          },
+          select: { id: true, action: true },
+        });
+      const nextDay = () => jest.setSystemTime(new Date("2026-12-24T08:00:00.000Z"));
+
+      it.each([
+        [90, "2027-04-01T12:00:00.000Z"],
+        [365, "2028-01-01T12:00:00.000Z"],
+      ])(
+        "a check for %i days, then one for 30 the next day: the longer one still counts, first charge %s",
+        async (days, firstCharge) => {
+          await onDate("2026-12-23T08:00:00.000Z", async () => {
+            const b = await business({ status: "ACTIVE", card: true });
+            await paid(b.id, days, "CHK-LONG");
+            nextDay();
+            await paid(b.id, 30, "CHK-SHORT");
+            expect((await row(b.id)).periodEnd!.toISOString().slice(0, 10)).toBe("2027-01-23");
+            const params = await pressCreateLink(b.id);
+            expectNothingBefore(params, firstCharge);
+
+            // finished seconds after that second check: the card is kept
+            const sub = await finish(b, params);
+            expect(await row(b.id)).toMatchObject({ stripeSubId: sub, externalPayment: false });
+            expect(stripe.subs.get(sub).status).toBe("trialing");
+          });
+        },
+      );
+
+      it("the longer check is voided: only the shorter one counts", async () => {
+        await onDate("2026-12-23T08:00:00.000Z", async () => {
+          const b = await business({ status: "ACTIVE", card: true });
+          const voidsMarkerId = await paid(b.id, 90, "CHK-LONG");
+          nextDay();
+          await paid(b.id, 30, "CHK-SHORT");
+          await prisma.auditLog.create({
+            data: {
+              tenantId: b.id,
+              action: "TENANT_MANUAL_ACTIVATION_COVERAGE_VOID",
+              entityType: ADMIN_AUDIT_ENTITY,
+              entityId: b.id,
+              meta: { voidsMarkerId, reason: "bounced" },
+            },
+          });
+          expectNothingBefore(await pressCreateLink(b.id), "2027-02-01T12:00:00.000Z");
+        });
+      });
+
+      it("a 90-day check, the link finished, then a 30-day check: the second link keeps April 1", async () => {
+        await onDate("2026-12-23T08:00:00.000Z", async () => {
+          const b = await business({ status: "ACTIVE", card: true });
+          await paid(b.id, 90, "CHK-LONG");
+          const first = await finish(b, await pressCreateLink(b.id));
+          expect((await row(b.id)).stripeSubId).toBe(first);
+          nextDay();
+          await paid(b.id, 30, "CHK-SHORT");
+          expect((await row(b.id)).stripeSubId).toBeNull();
+          expectNothingBefore(await pressCreateLink(b.id), "2027-04-01T12:00:00.000Z");
+        });
+      });
+
+      it("a 30-day check recorded after the page is finished, before we hear of it: the new card is ended", async () => {
+        await onDate("2026-12-23T08:00:00.000Z", async () => {
+          const b = await business({ status: "ACTIVE", card: true });
+          await paid(b.id, 90, "CHK-LONG");
+          const params = await pressCreateLink(b.id);
+          const sub = await finish(b, params, async () => {
+            nextDay();
+            await paid(b.id, 30, "CHK-SHORT");
+          });
+          expect(stripe.subs.get(sub).status).toBe("canceled");
+          expect(await row(b.id)).toMatchObject({ stripeSubId: null, externalPayment: true });
+        });
+      });
+
+      it("the invoiced-by-hand link already counts the longer check", async () => {
+        await onDate("2026-12-23T08:00:00.000Z", async () => {
+          const b = await business({ status: "ACTIVE", card: true });
+          await prisma.tenantAddon.deleteMany({ where: { tenantId: b.id } });
+          await paid(b.id, 90, "CHK-LONG");
+          nextDay();
+          await paid(b.id, 30, "CHK-SHORT");
+          const plan = (await catchup(b.id)).plan as any;
+          expect(plan.trialEndAt.toISOString()).toBe("2027-04-01T12:00:00.000Z");
+        });
+      });
+
       it("paid through tomorrow, too close for Stripe: the next possible 1st, never today", async () => {
         await onDate("2026-12-30T08:00:00.000Z", async () => {
           const b = await business({ status: "ACTIVE", card: true });
@@ -871,13 +983,10 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
         await onDate("2026-12-23T08:00:00.000Z", async () => {
           const b = await business({ status: "ACTIVE", card: true });
           await record(b.id);
-          await prisma.tenantSubscription.update({
-            where: { tenantId: b.id },
-            data: { periodEnd: new Date(Date.now() - DAY) },
-          });
+          jest.setSystemTime(new Date("2027-01-23T08:00:00.000Z")); // it ran out yesterday, before the nightly roll
           const { subscription_data } = await pressCreateLink(b.id);
           expect(subscription_data).not.toHaveProperty("trial_end");
-          expect(day(subscription_data.billing_cycle_anchor)).toBe("2027-01-01T12:00:00.000Z");
+          expect(day(subscription_data.billing_cycle_anchor)).toBe("2027-02-01T12:00:00.000Z");
         });
       });
     });

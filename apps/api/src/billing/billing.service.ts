@@ -97,6 +97,7 @@ import {
   checkoutAddonItems,
 } from "./stripe-addon-items";
 import { lockTenantForLedger } from "./addon-ledger";
+import { paidThroughOf } from "./catchup-markers";
 import { stubLines, trialEndFor } from "./catchup-plan";
 import { checkoutAnchorParams, planCheckoutAnchor } from "./checkout-anchor";
 import { snapToBoundary } from "./rf-invoice/calendar-windows";
@@ -890,10 +891,11 @@ export class BillingService {
       where: { tenantId },
       select: { externalPayment: true, stripeSubId: true, periodEnd: true },
     });
-    const paidThrough =
-      held?.externalPayment && !held.stripeSubId && held.periodEnd && held.periodEnd > now
-        ? held.periodEnd
+    const paidUntil =
+      held?.externalPayment && !held.stripeSubId
+        ? await paidThroughOf(this.prisma, tenantId, held.periodEnd)
         : null;
+    const paidThrough = paidUntil && paidUntil > now ? paidUntil : null;
     const startsAt = paidThrough && trialEndFor({ start: snapToBoundary(paidThrough), now });
     const pricing = await this.offerPlanPricing(pick, () =>
       this.pricing.resolveTenantPricing(tenantId),
@@ -1962,10 +1964,10 @@ export class BillingService {
     row: {
       stripeSubId?: string | null;
       externalPayment?: boolean | null;
-      periodEnd?: Date | null;
     } | null,
     storedLive: boolean,
     manualActivatedAt: Date | null,
+    paidThroughNow: Date | null,
   ): DuplicateVerdict | null {
     const stored = row?.stripeSubId ?? null;
     if (stored === subscriptionId) return null;
@@ -1973,7 +1975,7 @@ export class BillingService {
     const created = typeof session.created === "number" ? session.created : null;
     // W-2917: opened knowing this very payment (it charges nothing before it runs out), however soon after it was recorded
     const paidThrough = session.metadata?.[PAID_THROUGH_META];
-    if (paidThrough && paidThrough === row?.periodEnd?.toISOString()) return null;
+    if (paidThrough && paidThrough === paidThroughNow?.toISOString()) return null;
     if (
       row?.externalPayment === true &&
       created != null &&
@@ -2537,12 +2539,19 @@ export class BillingService {
       existingOverride?.externalPayment === true
         ? await this.latestManualActivationAt(this.prisma, tenantId)
         : null;
+    // W-2917: read only for a page opened over a recorded payment
+    const paidThroughNow = async (
+      db: Prisma.TransactionClient | PrismaService,
+      row: { periodEnd?: Date | null } | null,
+    ) =>
+      session.metadata?.[PAID_THROUGH_META] ? paidThroughOf(db, tenantId, row?.periodEnd) : null;
     const earlyVerdict = this.judgeDuplicate(
       session,
       subscriptionId,
       existingOverride,
       storedLive,
       earlyManualAt,
+      await paidThroughNow(this.prisma, existingOverride),
     );
     if (earlyVerdict) {
       await this.handleDuplicate(session, tenantId, stripeSub, earlyVerdict);
@@ -2583,7 +2592,14 @@ export class BillingService {
         current?.externalPayment === true
           ? await this.latestManualActivationAt(tx, tenantId)
           : null;
-      const verdict = this.judgeDuplicate(session, subscriptionId, current, storedLive, manualAt);
+      const verdict = this.judgeDuplicate(
+        session,
+        subscriptionId,
+        current,
+        storedLive,
+        manualAt,
+        await paidThroughNow(tx, current),
+      );
       if (verdict) throw new DuplicateCheckoutSignal(verdict);
       return current?.externalPayment === true;
     };
