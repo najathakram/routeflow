@@ -402,6 +402,22 @@ export function UpdateFromOrderSheet(props: UpdateFromOrderSheetProps) {
               />
             </div>
           )}
+          {ready && !!p.otherInvoices?.length && (
+            <div data-testid="ufo-other-invoices">
+              <p className="font-medium">This save also changes</p>
+              {/* The review sheet's own row (IssuedEditReview): what it is, then old total → new total. */}
+              <dl className="grid grid-cols-2 gap-2">
+                {p.otherInvoices.map((o) => (
+                  <React.Fragment key={o.invoiceId}>
+                    <dt className="break-words">Invoice {o.invoiceNumber}</dt>
+                    <dd>
+                      {fmt(o.totalNow)} → {fmt(o.newTotal)}
+                    </dd>
+                  </React.Fragment>
+                ))}
+              </dl>
+            </div>
+          )}
           {p.previouslySent && (
             <p className="text-navy/70">
               Your customer has an earlier copy. Send this one when you&apos;re ready.

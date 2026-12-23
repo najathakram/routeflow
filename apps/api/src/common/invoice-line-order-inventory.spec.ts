@@ -55,6 +55,8 @@ const NOT_SHOWN: Record<string, string> = {
   "invoices/resync-plan.ts":
     "reads line links and quantities to vouch for a hand-added fee line a restate keeps (B1659 PR-K); shows no list",
   "invoices/split-invoice-retry.ts": "a comment names the read",
+  "invoices/update-from-order-siblings.ts":
+    "sums each other invoice's lines per order line for its rebuild; shows no list (W-2783)",
   "invoices/update-from-order.ts":
     "pairs invoice lines to order lines by id and re-ranks them through stampFromOrder; shows no list",
   "orders/delivered-line-projection.ts":

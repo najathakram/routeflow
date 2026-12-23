@@ -778,6 +778,40 @@ describe("Update from order sheet in an order edit (B1659 C2b, amendments 3 and 
     expect(screen.queryByTestId("ufo-order-lowered")).not.toBeInTheDocument();
   });
 
+  it("W-2783: names each other invoice the save changes with its old and new total, for the current choices only", async () => {
+    dryRun.mockImplementationOnce(
+      (choices) =>
+        new Promise((res) => {
+          resolvers.push(() => {
+            const r = dryResult(choices);
+            r.invoicePreview.otherInvoices = [
+              { invoiceId: "inv-7", invoiceNumber: "INV-7", totalNow: 100, newTotal: 30 },
+              { invoiceId: "inv-8", invoiceNumber: "INV-8", totalNow: 50, newTotal: 0 },
+            ];
+            res(r);
+          });
+        }),
+    );
+    openEdit();
+    expect(screen.queryByTestId("ufo-other-invoices")).not.toBeInTheDocument();
+    keepAll();
+    act(() => {
+      jest.advanceTimersByTime(400);
+    });
+    await settle();
+    const others = within(screen.getByTestId("ufo-other-invoices"));
+    expect(others.getAllByRole("term").map((t) => t.textContent)).toEqual([
+      "Invoice INV-7",
+      "Invoice INV-8",
+    ]);
+    expect(others.getAllByRole("definition").map((d) => d.textContent)).toEqual([
+      "$100.00 → $30.00",
+      "$50.00 → $0.00",
+    ]);
+    fireEvent.click(within(line(COLA)).getByRole("radio", { name: "Use order" }));
+    expect(screen.queryByTestId("ufo-other-invoices")).not.toBeInTheDocument(); // those figures were for the old choices
+  });
+
   it("a stale confirm whose fresh preview has no totals is priced again by a dry run", async () => {
     const { rerender } = openEdit();
     keepAll();

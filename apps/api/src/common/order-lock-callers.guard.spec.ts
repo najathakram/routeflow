@@ -330,6 +330,8 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
         // the deps-injected extraction (split-draft-reconcile.ts): its interface member and its one call
         "invoices/split-draft-reconcile.ts#rebuildSiblingDrafts",
         "invoices/split-draft-reconcile.ts#reconcileSplitOrderDrafts",
+        // W-2783: inEdit and refusalPlan only, on the edit's own tx under withOrderBillingLock (SR-4 above)
+        "invoices/update-from-order-siblings.ts#restateSiblings",
         `${IS}#rebuildIssuedDepositMirrorOnDelivery`,
         `${IS}#resyncOrderInvoicesForEdit`,
       ].sort(),

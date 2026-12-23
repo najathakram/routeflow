@@ -1305,6 +1305,7 @@ const REVISIONS: Record<string, RevisionRow> = {
     statusOnly("invoicedQty bookkeeping"),
   "invoices/invoices.service.ts::InvoicesService.resyncOrderInvoicesForEdit":
     statusOnly("invoicedQty bookkeeping"),
+  "invoices/update-from-order-siblings.ts::restateSiblings": statusOnly("invoicedQty bookkeeping"), // W-2783
   "invoices/invoiced-qty-derive.ts::setInvoicedQty": statusOnly(
     "B1659 C1: invoicedQty bookkeeping (the live invoices' billed quantity per order line); the back-sync that follows moves the revision",
   ),
@@ -1547,6 +1548,7 @@ const INV1_WRITERS: Record<string, Inv1Entry> = {
   "invoices/invoice-order-match.ts::assertEditReachesInvoices": inv1("staff edit"),
   "orders/edit-overpay-judge.ts::judgeTail": inv1("switch-on credited edit"), // W-2667
   "invoices/update-from-order.ts::UpdateFromOrderService.write": inv1("W11 update from order"),
+  "invoices/update-from-order-siblings.ts::restateSiblings": inv1("W11 update from order"), // W-2783
   [`${S}.fromOrderDeps`]: inv1("W11 update from order"),
   "invoices/invoice-line-relink.ts::relinkFromNonLiveLines": inv1("W11 update from order"),
   "invoices/invoiced-qty-derive.ts::setInvoicedQty": inv1("W11 update from order"),
