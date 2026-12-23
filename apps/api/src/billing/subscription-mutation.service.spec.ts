@@ -3259,9 +3259,12 @@ describe("STRIPE-CANCEL-1 — self-serve cancel/resume propagate to Stripe", () 
   });
 
   it("W-2917: cancel() on a TRIAL tenant ends the trial and the stored Stripe subscription, never reschedules it", async () => {
-    const { svc, stripe } = make({
-      tenantStatus: "TRIAL",
-      sub: activeSub({ stripeSubId: "sub_x" }),
+    const sub = activeSub({ stripeSubId: "sub_x" });
+    const { svc, stripe, tx } = make({ tenantStatus: "TRIAL", sub });
+    // the release is seen by the read after it, as in the database
+    tx.tenantSubscription.updateMany.mockImplementation(async ({ data }: any) => {
+      Object.assign(sub, data);
+      return { count: 1 };
     });
     await expect(svc.cancel("t1", "admin")).resolves.toEqual({ cancelled: "trial" });
     expect(stripe.updateSubscription).not.toHaveBeenCalled();
