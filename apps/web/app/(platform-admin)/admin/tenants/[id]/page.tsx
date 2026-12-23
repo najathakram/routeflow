@@ -185,6 +185,9 @@ interface TenantAdminUser {
   pendingSignup?: boolean;
 }
 
+const isClosed = (tenant: TenantDetail): boolean =>
+  tenant.status === "SUSPENDED" || tenant.status === "CANCELLED";
+
 function TenantAdminSection({
   tenantId,
   admin,
@@ -407,9 +410,6 @@ function TenantAdminSection({
 // ─── Overview Tab ──────────────────────────────────────────────────────────────
 // A one-glance health check (list rows 2-5, 15): ready to take a sale, the numbers in one row, the basic facts,
 // the last few changes. Everything that acts or edits lives on another tab.
-
-const isClosed = (tenant: TenantDetail): boolean =>
-  tenant.status === "SUSPENDED" || tenant.status === "CANCELLED";
 
 function OverviewTab({ tenant, adminRead }: { tenant: TenantDetail; adminRead: AdminRead }) {
   const [recentLogs, setRecentLogs] = React.useState<AuditLogEntry[]>([]);
@@ -1507,10 +1507,7 @@ export default function AdminTenantDetailPage() {
     },
     [id],
   );
-  const quietReload = () => {
-    reloadAdmin();
-    fetchTenant(); // a let-in can start the trial (W-2918)
-  };
+  const quietReload = React.useCallback(() => reloadAdmin(), [reloadAdmin]);
   // The Reload admin account button: it shows Reloading… and, if the read fails again, says so.
   const [reloading, setReloading] = React.useState(false);
   const [reloadFailed, setReloadFailed] = React.useState(false);

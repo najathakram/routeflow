@@ -47,6 +47,15 @@ interface Notice {
 const TOUCH = "!min-h-[44px] min-w-[44px]";
 const WIDE = `${TOUCH} w-full sm:w-auto`;
 const TRY_AGAIN: Notice = { text: "That didn't work. Try again.", bad: true };
+/** They can sign in already, so nothing was changed. */
+const ALREADY_IN: Record<string, Notice> = {
+  [API_ERROR_CODES.ADMIN_ALREADY_CONFIRMED]: {
+    text: "They've just confirmed. They can sign in with their own password.",
+  },
+  [API_ERROR_CODES.ADMIN_ALREADY_LET_IN]: {
+    text: "They've already been let in. If nobody has the temporary password, reset it.",
+  },
+};
 const RESEND_SKIPPED: Record<string, Notice> = {
   "test-business": { text: "Not sent. Test businesses don't send email.", bad: true },
   confirmed: { text: "They've confirmed. They can sign in." },
@@ -67,10 +76,9 @@ function maskAddress(email: string): string {
 function usableAddress(admin: ResettableAdmin): string | null {
   return admin.email && !isInternalEmail(admin.email) ? admin.email : null;
 }
-function statusOf(err: unknown): { status?: number; code?: string; message?: string } {
-  const r = (err as { response?: { status?: number; data?: { code?: string; message?: string } } })
-    ?.response;
-  return { status: r?.status, code: r?.data?.code, message: r?.data?.message };
+function statusOf(err: unknown): { status?: number; code?: string } {
+  const r = (err as { response?: { status?: number; data?: { code?: string } } })?.response;
+  return { status: r?.status, code: r?.data?.code };
 }
 /** The API's masked address (`j***@acme.com`) with the dots this card uses. */
 const dots = (masked: string) => masked.replace(/\*\*\*/g, "•••");
@@ -154,12 +162,11 @@ export function AdminPasswordReset({
 
   /** Shared by both presses on a waiting sign-up: true when the refusal was one that changes what the card shows. */
   function waitingRefused(admin: ResettableAdmin, err: unknown): boolean {
-    const { status, code, message } = statusOf(err);
+    const { status, code } = statusOf(err);
     if (status === 409 && code === API_ERROR_CODES.ADMIN_NOT_ACTIVE) {
       setRefused((r) => ({ ...r, [admin.id]: "off" }));
-    } else if (status === 409 && code === API_ERROR_CODES.ADMIN_ALREADY_CONFIRMED) {
-      // The API's own sentence: it knows whether they confirmed or somebody else let them in.
-      setNotice({ text: message ?? RESEND_SKIPPED.confirmed!.text });
+    } else if (status === 409 && code && ALREADY_IN[code]) {
+      setNotice(ALREADY_IN[code]);
       onReread?.();
     } else return false;
     return true;

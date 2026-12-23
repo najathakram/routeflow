@@ -1085,6 +1085,7 @@ export const API_ERROR_CODES = {
   ADMIN_PENDING_SIGNUP: "ADMIN_PENDING_SIGNUP",
   ADMIN_NOT_ACTIVE: "ADMIN_NOT_ACTIVE",
   ADMIN_ALREADY_CONFIRMED: "ADMIN_ALREADY_CONFIRMED",
+  ADMIN_ALREADY_LET_IN: "ADMIN_ALREADY_LET_IN",
   /**
    * 409 from the tier-rules setting (any tier discount above 0%) and from every order-unit switch (product, tier,
    * customer, "Apply to existing products"): they stay off until every writer of the pack price columns uses the one

@@ -314,11 +314,17 @@ describe("AdminPasswordReset", () => {
       expect(window.getSelection()?.toString()).toContain("XXXXXX-XXXXXX");
     });
 
-    it("they confirmed first: the server's sentence shows, and stays when the page reads them as active", async () => {
-      const message = "They've just confirmed. They can sign in with their own password.";
-      post.mockRejectedValue({
-        response: { status: 409, data: { code: "ADMIN_ALREADY_CONFIRMED", message } },
-      });
+    it.each([
+      [
+        "ADMIN_ALREADY_CONFIRMED",
+        "They've just confirmed. They can sign in with their own password.",
+      ],
+      [
+        "ADMIN_ALREADY_LET_IN",
+        "They've already been let in. If nobody has the temporary password, reset it.",
+      ],
+    ])("%s: says so, and still does when the page reads them as active", async (code, message) => {
+      post.mockRejectedValue(apiError(409, code));
       const card = (admins: ResettableAdmin[]) => (
         <AdminPasswordReset
           tenantId="t-1"

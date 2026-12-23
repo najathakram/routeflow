@@ -851,22 +851,18 @@ describe("W-2918: a sign-up is waiting", () => {
 
   it("the card is at the top of Overview; the password survives the re-read and a tab change", async () => {
     mockAdmin = WAITING;
-    tenantOverrides = { status: "READ_ONLY" };
     render(<TenantDetailPage />);
     const card = await screen.findByRole("heading", { name: "Waiting to confirm" });
     const ready = await screen.findByRole("heading", { name: "Ready to take a sale?" });
     expect(card.compareDocumentPosition(ready) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getAllByText("Read-only").length).toBeGreaterThan(0);
     (superAdminClient.post as unknown as jest.Mock).mockImplementationOnce(() => {
       mockAdmin = { ...WAITING, status: "ACTIVE", pendingSignup: false, forcePasswordChange: true };
-      tenantOverrides = { status: "TRIAL" }; // the let-in started the trial
       return Promise.resolve({
         data: { userId: "u4", username: "new_admin", slug: "acme", tempPassword: "XXXXXX-XXXXXX" },
       });
     });
     fireEvent.click(screen.getByRole("button", { name: "Let them in" }));
     expect(await screen.findByLabelText("Temporary password")).toHaveTextContent("XXXXXX-XXXXXX");
-    await waitFor(() => expect(screen.queryAllByText("Read-only")).toHaveLength(0));
     fireEvent.click(screen.getByRole("button", { name: "History" }));
     expect(screen.getByLabelText("Temporary password")).not.toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Overview" }));
