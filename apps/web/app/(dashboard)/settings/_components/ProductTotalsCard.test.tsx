@@ -111,6 +111,17 @@ describe("ProductTotalsCard (W-2719)", () => {
     expect(await screen.findByRole("checkbox", { name: "Orders" })).toBeChecked();
   });
 
+  it("a read that fails after a save keeps the boxes, with the saved tick", async () => {
+    renderWithProviders(<ProductTotalsCard />);
+    await screen.findByRole("checkbox", { name: "Orders" });
+    mockReadFails = true;
+    await userEvent.click(box("Orders"));
+    await waitFor(() => expect(box("Orders")).toHaveAttribute("aria-disabled", "false"));
+    expect(mockPatch).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Couldn't load the Total by product setting.")).toBeNull();
+    expect(box("Orders")).toHaveFocus();
+  });
+
   it("everything unticked saves an empty list and stays unticked", async () => {
     mockSettings = { productTotalsPlaces: ["counter"] };
     renderWithProviders(<ProductTotalsCard />);

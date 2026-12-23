@@ -70,6 +70,13 @@ describe("SettingsController: productTotalsPlaces", () => {
     expect((await controller.getSettings()).productTotalsPlaces).toEqual(["counter", "receipt"]);
   });
 
+  it("a place that is already on stores the same text again, so no change is logged", async () => {
+    const { controller, svc } = await build({ [KEY]: '["orders","counter"]' });
+    await controller.updateInvoiceSettings({ productTotalsOn: "orders" });
+    const change = svc.set.mock.lastCall![1] as unknown as (before: string) => string;
+    expect(change('["orders","counter"]')).toBe('["orders","counter"]');
+  });
+
   it("one place off, never saved before, starts from the three screens", async () => {
     const { controller } = await build({});
     const saved = await controller.updateInvoiceSettings({ productTotalsOff: "orders" });

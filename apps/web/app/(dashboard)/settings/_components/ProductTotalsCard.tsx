@@ -52,7 +52,7 @@ export function ProductTotalsCard() {
         checked={ticked(place)}
         aria-disabled={update.isPending} // not `disabled`: that drops the keyboard focus
         onChange={(e) => tick(place, e.target.checked)}
-        className="h-4 w-4 rounded border-surface-border"
+        className="h-4 w-4 rounded border-surface-border aria-disabled:opacity-60"
       />
       {label}
     </label>
@@ -62,7 +62,8 @@ export function ProductTotalsCard() {
     <SettingsCardLoadState
       id="product-totals"
       title="Total by product"
-      query={settings}
+      // only a failed first read hides the boxes; a later one keeps what was read
+      query={{ ...settings, isError: settings.isLoadingError }}
       ready={!!settings.data}
       failedText="Couldn't load the Total by product setting."
     >

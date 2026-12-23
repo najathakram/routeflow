@@ -17,7 +17,11 @@ import {
   ValidationPipe,
 } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
-import { parseProductTotalsPlaces, taxPercentPrecisionError } from "@routeflow/pricing";
+import {
+  parseProductTotalsPlaces,
+  PRODUCT_TOTALS_PLACES,
+  taxPercentPrecisionError,
+} from "@routeflow/pricing";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
@@ -906,8 +910,9 @@ export class SettingsController {
     const { productTotalsOn: on, productTotalsOff: off } = dto;
     if (on !== undefined || off !== undefined) {
       const change = (before: string | null) => {
-        const rest = parseProductTotalsPlaces(before).filter((p) => p !== on && p !== off);
-        return JSON.stringify(on ? [...rest, on] : rest); // W-2799
+        const had = parseProductTotalsPlaces(before);
+        const now = PRODUCT_TOTALS_PLACES.filter((p) => p === on || (p !== off && had.includes(p)));
+        return JSON.stringify(now); // W-2799
       };
       await this.svc.set(PRODUCT_TOTALS_PLACES_KEY, change, "customer");
     }
