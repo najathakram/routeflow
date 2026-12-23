@@ -100,6 +100,7 @@ export async function syncInvoicesAfterEdit(
     // emits: neither the post-commit resync nor the price follow runs for it.
     rebuilt = true;
     invoicesRestated = restatedOf(routing.restatedRows);
+    partDrafts = !routing.restatedRows?.length; // W-2667: nothing was rewritten: name a draft left behind
   } else if (routing.postDeliveryEdit) {
     if (!routing.skipInPlaceResync) {
       const resynced = await (actor

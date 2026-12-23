@@ -4,9 +4,8 @@ import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
-import { roundMoney, type DiscountTaxBase } from "@routeflow/pricing";
-import { creditByLineOf, creditRefusalOf, cutsOf } from "./invoice-edit-policy";
-import { creditHoldsDrafts } from "./split-draft-reconcile";
+import type { DiscountTaxBase } from "@routeflow/pricing";
+import { creditedDraftsFollow, creditHoldsDrafts } from "./split-draft-reconcile";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { UnitLineSplitError } from "../orders/unit-line-split";
@@ -253,25 +252,14 @@ export async function planPartialPriceFollow(
 async function keepingCredit(db: any, drafts: FollowDraftPlan[]): Promise<FollowDraftPlan[]> {
   const kept: FollowDraftPlan[] = [];
   for (const d of drafts) {
-    const rows = d.storedRows;
-    const next = d.itemUpdates.map((u) => [
-      u.id,
-      {
-        qty: Number(rows.find((r) => r.id === u.id)?.qty),
-        subtotal: Number(u.data.subtotal),
-        productChanged: false,
-        unitChanged: false,
-      },
-    ]);
-    const lineChanges = cutsOf(rows, Object.fromEntries(next));
-    const totalFalls = d.subtotal < roundMoney(rows.reduce((n, r) => n + Number(r.subtotal), 0));
-    const credit = await creditByLineOf(
-      db,
-      d.invoiceId,
-      rows.map((r) => r.id),
-    );
-    const change = { money: true, lineChanges, totalFalls, newTotal: d.total };
-    if (!creditRefusalOf(credit, change, true)) kept.push(d);
+    const lines = d.itemUpdates.map((u) => ({
+      id: u.id,
+      qty: d.storedRows.find((r) => r.id === u.id)?.qty,
+      subtotal: u.data.subtotal,
+    }));
+    // rows are named by their own id here, so one the follow leaves alone keeps its figures
+    const next = { invoiceId: d.invoiceId, projectedTotal: d.total, lines };
+    if (await creditedDraftsFollow(db, [next])) kept.push(d);
   }
   return kept;
 }

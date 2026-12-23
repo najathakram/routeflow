@@ -1,9 +1,10 @@
 import { InvoiceStatus } from "@prisma/client";
-import { orderLineTest } from "@routeflow/pricing";
+import { orderLineTest, roundMoney } from "@routeflow/pricing";
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
-import { creditByLineOf } from "./invoice-edit-policy";
+import { sameAxis } from "./kept-invoice-lines";
+import { creditByLineOf, creditRefusalOf, cutsOf } from "./invoice-edit-policy";
 import { isOpenOrderDraft } from "./invoice-partition";
 import { handFeeIds, loadResyncInputs } from "./resync-plan";
 
@@ -163,21 +164,58 @@ async function openDraftsCredit(db: any, orderId: string): Promise<boolean | nul
 }
 
 /**
- * W-2667: hand-split drafts a live credit holds still. Nothing restates them, before or after they followed an edit,
- * so the floor has nothing of theirs to guard (until W-2885). A category split is rebuilt and keeps the floor; it is
- * read off the drafts' own rows, which this edit has not touched. `restates`: the invoice-first switch rewrites
- * linked drafts in the save itself, so only drafts a full-list save unlinked are still.
+ * W-2667: hand-split drafts under a live credit memo or return. The floor leaves them alone (until W-2885) and every
+ * writer asks `creditedDraftsFollow` first. A category split is rebuilt and keeps the floor; it is read off the
+ * drafts' own rows, which this edit has not touched.
  */
-export async function creditHoldsDrafts(db: any, orderId: string, restates?: boolean) {
+export async function creditHoldsDrafts(db: any, orderId: string): Promise<boolean> {
   if (!(await openDraftsCredit(db, orderId))) return false;
   const rows = await db.invoiceItem.findMany({
     where: { invoice: { orderId, status: { not: InvoiceStatus.VOID } } },
-    select: { invoiceId: true, orderItemId: true, trackedCategoryId: true },
+    select: { trackedCategoryId: true },
   });
-  const ids = (of: any[]) => new Set(of.map((r: any) => r.invoiceId)).size;
-  if (restates && ids(rows.filter(isLinked)) === ids(rows)) return false;
   const items = rows.map((li: any) => ({ li, remainingQty: 1 }));
   return (await readOnlySplitDeps.groupOrderLinesForInvoicing(items, db)).length <= 1;
+}
+
+/**
+ * The one answer to "may these credit-held drafts take the planned figures?": yes when no draft total falls and no
+ * line a credit covers is cut. `planned` is a writer's own plan; a row it names no figures for keeps its own.
+ */
+export async function creditedDraftsFollow(
+  db: any,
+  planned: Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }>,
+): Promise<boolean> {
+  for (const next of planned) {
+    const stored = await db.invoice.findUnique({
+      where: { id: next.invoiceId },
+      select: {
+        total: true,
+        items: { include: { product: { select: { unitsPerBox: true } } } },
+      },
+    });
+    const byKey = new Map<string, any>();
+    for (const l of next.lines ?? []) byKey.set(l.orderItemId ?? l.id, l);
+    const changes = stored.items.map((row: any) => {
+      const to = byKey.get(row.orderItemId) ?? byKey.get(row.id);
+      const gone = next.lines && row.orderItemId && !to;
+      return [
+        row.id,
+        {
+          qty: gone ? 0 : Number(to?.qty ?? row.qty),
+          subtotal: gone ? 0 : Number(to?.subtotal ?? row.subtotal),
+          productChanged: false,
+          unitChanged: !!to?.productId && !sameAxis(row, to), // the writer refuses a credited row's unit
+        },
+      ];
+    });
+    if (roundMoney(next.projectedTotal) < roundMoney(Number(stored.total))) return false;
+    const ids = stored.items.map((row: any) => row.id);
+    const lineChanges = cutsOf(stored.items, Object.fromEntries(changes));
+    const credit = await creditByLineOf(db, next.invoiceId, ids);
+    if (creditRefusalOf(credit, { money: true, lineChanges }, true)) return false;
+  }
+  return true;
 }
 
 const isLinked = (row: { orderItemId?: string | null }) => !!row.orderItemId;
@@ -198,13 +236,27 @@ async function handSplitPlan(
   return groups.length > 1 ? null : plan; // a category split keeps its own rule
 }
 
+/** W-2667: an edit that restates in its own transaction asks the same answer before it rewrites the drafts. */
+export async function creditHeld(invoices: any, db: any, orderId: string) {
+  if (!(await creditHoldsDrafts(db, orderId))) return false;
+  const scope = { resync: true, partials: false };
+  return !(await creditedDraftsFollow(
+    db,
+    await invoices.projectEditedInvoiceTotals(db, orderId, scope),
+  ));
+}
+
 /** W-2667: the hand-split drafts' rebuild, NULL: they stay as they are. */
-export async function followingPlan(
-  deps: Pick<SplitReconcileDeps, "groupOrderLinesForInvoicing">,
-  orderId: string,
-  db: any,
-) {
-  return (await openDraftsCredit(db, orderId)) === false ? handSplitPlan(deps, orderId, db) : null;
+export async function followingPlan(deps: SplitReconcileDeps, orderId: string, db: any) {
+  const credit = await openDraftsCredit(db, orderId);
+  const plan = credit === null ? null : await handSplitPlan(deps, orderId, db);
+  if (!plan || !credit) return plan;
+  const rows = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, "order", db, {
+    planOnly: true,
+    preserveStatus: true,
+  });
+  const planned = rows.map((p) => ({ invoiceId: p.id, projectedTotal: p.total, lines: p.lines }));
+  return (await creditedDraftsFollow(db, planned)) ? plan : null;
 }
 
 /**
@@ -228,7 +280,7 @@ export async function staleDraftOf(
           orderItemId: true,
           productId: true,
           qty: true,
-          unitPrice: true,
+          subtotal: true,
           description: true,
         },
       },
@@ -237,7 +289,14 @@ export async function staleDraftOf(
   if (invoices.length < 2 || !invoices.every(isOpenOrderDraft)) return null;
   const lines = await db.orderItem.findMany({
     where: { orderId },
-    select: { id: true, productId: true, name: true, status: true, qty: true, unitPrice: true },
+    select: {
+      id: true,
+      productId: true,
+      name: true,
+      status: true,
+      qty: true,
+      subtotal: true,
+    },
   });
   const live = lines.filter((l: any) => l.status !== "CANCELLED");
   const byId = new Map<string, any>(live.map((l: any) => [l.id, l]));
@@ -250,7 +309,9 @@ export async function staleDraftOf(
     if (!it.orderItemId) return isOrderLine(it);
     const line = byId.get(it.orderItemId);
     if (!line || line.productId !== it.productId) return true;
-    if (held && Number(it.unitPrice) > Number(line.unitPrice)) return true; // a price cut it didn't take
+    // a held draft: does the row bill what the order line bills for the same quantity, in whatever unit?
+    const due = (Number(line.subtotal) * Number(it.qty)) / Number(line.qty);
+    if (held && Number(it.subtotal) > due + 0.01) return true;
     const over = billed.get(it.orderItemId)! - Number(line.qty);
     return over > QTY_EPSILON || (billedBefore && over < -QTY_EPSILON);
   };

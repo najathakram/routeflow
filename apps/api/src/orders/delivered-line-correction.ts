@@ -77,6 +77,7 @@ import { heldWithCounts } from "./old-delivered-count";
 import { correctedDeliveredFor, heldDeliveredFor } from "./corrected-delivered";
 import { endCorrection, voidDraftInTx, type CorrectionInput } from "./correction-void-draft";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
+import { creditHeld } from "../invoices/split-draft-reconcile";
 
 /**
  * SA-1506 PR-1a (Amendment 1, C1-C2, B2-B5, B8): the edit-side glue of a delivered-line correction, kept out of
@@ -422,6 +423,9 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             tenantId,
           )
         : undefined;
+      // W-2667: an order-page edit leaves credit-held drafts as they are (the floor lets it through for the same answer)
+      const asIs =
+        !i.sale && !corrected?.size && (await creditHeld(i.deps.invoicesService, tx, i.order.id));
       const rebuilt = i.sale?.mirror // W-2592: an undelivered order's draft keeps its own writer
         ? await restateMirrorInTx({
             tx,
@@ -433,13 +437,15 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
             sale: sale!,
             actor: i.user?.sub ?? null,
           })
-        : await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
-            i.order.id,
-            tx,
-            after,
-            i.user?.sub ?? null,
-            sale,
-          ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
+        : asIs
+          ? []
+          : await i.deps.invoicesService!.resyncOrderInvoicesForEdit(
+              i.order.id,
+              tx,
+              after,
+              i.user?.sub ?? null,
+              sale,
+            ); // no catch: a lock or timeout error is the retry loop's, never "needs review"
       if (rebuilt === null) {
         await assertNoWrittenOffInvoice(tx, i.order.id); // B1652: a written-off invoice says so, in its own words
         throw needReview("the invoices cannot be restated"); // an unclean partition

@@ -517,7 +517,7 @@ export async function assertNoCutBelowCredit(
   const orderFee = roundMoney(Number(order?.shippingFee ?? 0));
   // W-2635: a fee split over the order's invoices is compared as their sum, not invoice by invoice
   const billedFees = roundMoney(invoices.reduce((n, i) => n + Number(i.shippingFee ?? 0), 0));
-  if (at.mayHold && (await creditHoldsDrafts(tx, orderId, at.restates))) return;
+  if (at.mayHold && (await creditHoldsDrafts(tx, orderId))) return;
   for (const inv of invoices) {
     const items = inv.items ?? [];
     const projection = at.projected.find((p) => p.invoiceId === inv.id);

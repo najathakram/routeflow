@@ -330,6 +330,7 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
         // the deps-injected extraction (split-draft-reconcile.ts): its interface member and its one call
         "invoices/split-draft-reconcile.ts#rebuildSiblingDrafts",
         "invoices/split-draft-reconcile.ts#reconcileSplitOrderDrafts",
+        "invoices/split-draft-reconcile.ts#followingPlan", // W-2667: planOnly, reached only from the line above
         `${IS}#rebuildIssuedDepositMirrorOnDelivery`,
         `${IS}#resyncOrderInvoicesForEdit`,
       ].sort(),

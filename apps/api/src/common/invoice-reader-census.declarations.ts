@@ -137,6 +137,10 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     v: "N/A",
     why: "order-bound: a marked invoice has no order",
   },
+  "invoices/split-draft-reconcile.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
   "invoices/payment-allocation.service.ts": {
     v: "I",
     why: "oldest-first allocation pays opening invoices too",

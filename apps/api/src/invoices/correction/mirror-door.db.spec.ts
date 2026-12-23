@@ -1748,9 +1748,15 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     90_000,
   );
 
+  it("W-2667 a raise beside a credit memo: no total falls, so the drafts follow", async () => {
+    const s = await seed({ ...PARTS, credited: 4 });
+    const saved: any = await itemsBy(s, [{ id: s.items[0].id, qty: 12 }]);
+    expect(await totals(s)).toEqual([66, 20]);
+    expect(saved.invoiceOutOfStep).toBeUndefined();
+  }, 90_000);
+
   // W-2667: beside a memo the drafts stay as master leaves them, and the save answer says so (R-4515).
   it.each<[string, (s: Seeded) => object]>([
-    ["a raise", (s) => ({ id: s.items[0].id, qty: 12 })],
     ["a line taken off", (s) => ({ id: s.items[2].id, action: "CANCEL" })],
   ])(
     "W-2667 %s beside a credit memo: saved, the drafts stay, with the notice",
@@ -1997,7 +2003,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
   );
 
   // R-4514: the memo made after the drafts followed. A draft a live credit holds still is not written and not refused.
-  const memoAfter = async (s: Seeded, noLine: boolean) => {
+  const memoAfter = async (s: Seeded, noLine: boolean, alone = false) => {
     const p: any = h.prisma;
     const inv = await p.invoice.findUniqueOrThrow({
       where: { id: s.invoice.id },
@@ -2008,7 +2014,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       data: {
         tenantId: s.tenantId,
         customerId: inv.customerId,
-        invoiceId: inv.id,
+        invoiceId: alone ? null : inv.id,
         creditNoteNumber: `CN-W2667-${s.invoice.id.slice(0, 8)}`,
         amount: 25,
         status: "ISSUED",
@@ -2089,15 +2095,14 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     90_000,
   );
   it.each(ON)(
-    "W-2667 memo %s: a price cut and a driver's cut restate the drafts, so the floor answers as before",
+    "W-2667 memo %s: a price cut and a driver's cut are saved, the drafts stay",
     async (_n, noLine, led) => {
       const s = await seed({ partials: true, led });
       await memoAfter(s, noLine);
-      const refused = { code: "ORDER_EDIT_BELOW_CREDIT" };
-      expect(await outcome(officeSets(s, 10, { unitPrice: 1 }))).toMatchObject(refused);
+      const cheap: any = await officeSets(s, 10, { unitPrice: 1 });
+      expect(cheap.invoiceOutOfStep).toBeDefined();
       await onRoute(s);
-      const driverCut = itemsBy(s, [{ id: s.items[0].id, qty: 4 }], "DRIVER");
-      expect(await outcome(driverCut)).toMatchObject(refused);
+      expect(await outcome(itemsBy(s, [{ id: s.items[0].id, qty: 4 }], "DRIVER"))).toBe("saved");
       expect(await totals(s)).toEqual([50, 20]);
     },
     90_000,
@@ -2145,6 +2150,96 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       const saved = await officeSets(s, 10, { unitPrice: 1 });
       expect(await totals(s)).toEqual([50, 20]);
       expect(!!saved.invoiceOutOfStep).toBe(true);
+    },
+    90_000,
+  );
+
+  // R-4514 round 2: one answer to "may a credit-held draft follow". A plain save and an amount change after each.
+  const note = (s: Seeded): Promise<any> => itemsBy(s, [{ id: s.items[1].id, qty: 5 }]) as any;
+  const bSix = (s: Seeded) => outcome(itemsBy(s, [{ id: s.items[1].id, qty: 6 }]));
+  it.each([false, true])(
+    "W-2667 switch on, 12, memo, then 4 (no line %s): later saves go through, the draft stays",
+    async (noLine) => {
+      const s = await seed({ partials: true, led: true });
+      await approveA(s, 12);
+      await memoAfter(s, noLine);
+      expect(await outcome(approveA(s, 4))).toBe("saved");
+      for (let n = 0; n < 2; n++) {
+        const saved = await note(s);
+        expect(saved.invoiceOutOfStep).toBeDefined();
+        expect(await totals(s)).toEqual([50, 20]);
+      }
+      expect(await bSix(s)).toBe("saved");
+      expect((await totals(s))[0]).toBe(50);
+    },
+    90_000,
+  );
+  it.each(AFTER.flatMap((a) => [4, 8].map((cut) => [...a, cut] as const)))(
+    "W-2667 a raise under a memo, %s: cut, memo, back to 10 bills 10 again (%s, %s: %s)",
+    async (_n, noLine, led, cut) => {
+      const s = await seed({ partials: true, led });
+      await approveA(s, cut);
+      await memoAfter(s, noLine);
+      expect(await outcome(approveA(s, 10))).toBe("saved");
+      await note(s);
+      expect(await totals(s)).toEqual([50, 20]);
+      expect(await bSix(s)).toBe("saved");
+      expect(await totals(s)).toEqual([50, 24]);
+    },
+    90_000,
+  );
+  it.each(MEMOS)(
+    "W-2667 switch on, a memo %s after the office raised A to 12: approved to 4, later saves go through",
+    async (_n, shape, noLine) => {
+      const s = await seed({ partials: true, led: true });
+      await officeSets(s, 12);
+      await memoAfter(s, noLine, !!shape.memoAlone);
+      expect(await outcome(approveA(s, 4))).toBe("saved");
+      const noted: any = await h.tenantCtx.run(s.tenantId, () =>
+        h.orders.updateOrderItems(
+          s.order.id,
+          { items: [], notes: "W-2667 note" },
+          s.principal("TENANT_ADMIN"),
+        ),
+      );
+      // a memo taken "from products" names no invoice, so no floor reads it: the drafts follow
+      const seen = !shape.memoAlone;
+      expect(!!noted.invoiceOutOfStep).toBe(seen);
+      expect(await outcome(itemsBy(s, [{ id: s.items[1].id, qty: 5, unitPrice: 3 }]))).toBe(
+        "saved",
+      );
+      expect(await totals(s)).toEqual(seen ? [60, 20] : [20, 15]);
+    },
+    90_000,
+  );
+  it.each([false, true].flatMap((noLine) => [20, 30].map((price) => [noLine, price] as const)))(
+    "W-2667 pieces changed to cases under a memo (no line %s, %s a case): the draft stays",
+    async (noLine, price) => {
+      const s = await seed({ partials: true });
+      const p: any = h.prisma;
+      await p.product.update({ where: { id: s.pA.id }, data: { unitsPerBox: 24 } });
+      const pieces = { qty: 72, unitPrice: 1, subtotal: 72, boxes: null, pieces: null };
+      await p.orderItem.update({
+        where: { id: s.items[0].id },
+        data: { ...pieces, invoicedQty: 72 },
+      });
+      await p.invoiceItem.updateMany({
+        where: { orderItemId: s.items[0].id },
+        data: { ...pieces, unitsPerBox: null },
+      });
+      await p.invoice.update({ where: { id: s.invoice.id }, data: { subtotal: 72, total: 72 } });
+      await memoAfter(s, noLine);
+      const saved: any = await itemsBy(s, [
+        { id: s.items[0].id, boxes: 3, pieces: 0, unitPrice: price },
+      ]);
+      // a dearer case price lowers no total, so the draft takes it (the price follow writes the money, as on master).
+      const follows = price === 30;
+      const noticed = price === 20;
+      expect(!!saved.invoiceOutOfStep).toBe(noticed);
+      expect((await totals(s))[0]).toBe(follows ? 90 : 72);
+      expect(!!(await note(s)).invoiceOutOfStep).toBe(noticed);
+      expect(await bSix(s)).toBe("saved");
+      expect((await totals(s))[0]).toBe(follows ? 90 : 72);
     },
     90_000,
   );
