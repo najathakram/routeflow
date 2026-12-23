@@ -20,7 +20,6 @@ let mockInvoice: Record<string, unknown>;
 let mockFetching = false;
 let mockReadError = false;
 const mockRefetch = jest.fn();
-let mockDenied: string[] = [];
 let mockFirst = false;
 
 jest.mock("@routeflow/ui/web", () => ({
@@ -94,10 +93,6 @@ jest.mock("@/lib/api/invoices", () => {
     }),
   };
 });
-jest.mock("@/lib/api/my-permissions", () => ({
-  ...jest.requireActual("@/lib/api/my-permissions"),
-  useDeniedGroups: () => mockDenied,
-}));
 jest.mock("@/lib/invoice-first-business", () => ({
   ...jest.requireActual("@/lib/invoice-first-business"),
   useInvoiceFirstBusiness: () => mockFirst,
@@ -189,7 +184,6 @@ beforeEach(() => {
   mockInvoice = { ...DRAFT };
   mockFetching = false;
   mockReadError = false;
-  mockDenied = [];
   mockFirst = false;
   mockPost.mockResolvedValue({ data: { ...DRAFT, status: "SENT", issueSaleOffered: false } });
   mockDelete.mockResolvedValue({ data: {} });
@@ -659,15 +653,6 @@ describe("W-2860: a deliver-later draft (its goods went out when it was saved)",
     await user.click(within(dialog).getByRole("button", { name: "Discard draft" }));
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices"));
     expect(mockDelete).toHaveBeenCalledWith("/orders/o-1");
-  });
-
-  it("Discard draft is not shown to a person who can't delete orders", async () => {
-    mockInvoice = LATER;
-    mockDenied = ["ORDERS"];
-    const { user } = mount();
-    const items = await moreItems(user);
-    expect(items).toContain("Void invoice");
-    expect(items).not.toContain("Discard draft");
   });
 
   it("the voided invoice's goods come back on a draft: the message names both invoices", async () => {

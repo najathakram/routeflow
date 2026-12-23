@@ -121,7 +121,7 @@ import { invoiceLineSections } from "@/lib/invoice-line-sections";
 import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
-import type { PaymentVoidClientReason } from "@routeflow/types";
+import type { PaymentVoidClientReason, VoidInvoiceResult } from "@routeflow/types";
 import { unvoidAmendedPeriodNote, type UnvoidInvoiceResult } from "@routeflow/types";
 import { InvoiceTotalsSummary } from "./InvoiceTotalsSummary";
 import { InvoiceLineAmount } from "./InvoiceLineAmount";
@@ -1220,11 +1220,21 @@ export default function InvoiceDetailPage() {
   };
 
   const handleVoid = (reason: string) => {
+    const promised = invoice.voidCancelsSale; // W-2860: what the box said, before the refetch
     voidInvoice.mutate(
       { id: invoice.id, reason },
       {
-        onSuccess: () => {
+        onSuccess: (saved: Invoice & VoidInvoiceResult) => {
           setIsVoidOpen(false);
+          if (promised && saved?.saleNotCancelled) {
+            toast({
+              title: "Invoice voided",
+              description:
+                "The sale was not cancelled and its goods are still out. To cancel it, open its order.",
+              variant: "warning",
+            });
+            return;
+          }
           toast({
             title: "Invoice voided",
             description: `Invoice ${invoice.invoiceNumber} has been voided.`,

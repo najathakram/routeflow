@@ -343,8 +343,9 @@ export function useVoidSaleMenu(
     invoice?.voidSaleOffered && mayVoid
       ? [{ label: "Void sale", onClick: () => setOpen(true), danger: true, disabled: readOnly }]
       : [];
-  // W-2588 rule 11: a delivered sale has no plain void (the server refuses it), but only where Void sale stands in its place.
-  const noPlainVoid = items.length > 0 && plainVoidGone(invoice);
+  // W-2588 rule 11: a delivered sale has no plain void (the server refuses it), but only where Void sale stands in its place;
+  // a business that starts with invoices never showed it there, to anyone.
+  const noPlainVoid = (invoiceFirst || items.length > 0) && plainVoidGone(invoice);
   const dialog = invoice ? (
     <VoidSaleDialog
       open={open}
