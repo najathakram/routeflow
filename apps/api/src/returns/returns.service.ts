@@ -109,6 +109,7 @@ import {
   alreadyBackByItem,
   alreadyBackSummary,
   asidePieces,
+  lessAside,
   writeOffDamaged,
   type AlreadyBack,
 } from "./released-goods";
@@ -634,12 +635,7 @@ export class ReturnsService {
         alreadyBackInStock: alreadyBackSummary(dto.items, aside),
         message: damaged.length > 0 ? DAMAGED_MESSAGE : ALREADY_BACK_MESSAGE,
       };
-      const lineItems = resolved.map((r) => {
-        const off = aside.get(r.index);
-        if (!off) return r;
-        const qty = Math.round((r.qty - off) * 1000) / 1000;
-        return { ...r, qty, pieces: r.pieces == null ? null : (r.pieces / r.qty) * qty };
-      });
+      const lineItems = lessAside(resolved, aside);
       const resolvedAt = new Map(lineItems.map((r) => [r.index, r]));
       if (lineItems.length) assertLineCaps(lineItems, order as any, priorByLine, packBases, shelf);
       // SA-1042 A-2: the row's line key is the resolver's, never the DTO's (a legacy single-unit item is pooled: null).

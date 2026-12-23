@@ -233,3 +233,15 @@ export async function writeOffDamaged(
     performedById: args.performedById,
   });
 }
+
+/** The resolved items of a return, each less the part that is back in stock already. */
+export const lessAside = <T extends { index: number; qty: number; pieces: number | null }>(
+  resolved: T[],
+  aside: ReadonlyMap<number, number>,
+): T[] =>
+  resolved.map((r) => {
+    const off = aside.get(r.index);
+    if (!off) return r;
+    const qty = Math.round((r.qty - off) * 1000) / 1000;
+    return { ...r, qty, pieces: r.pieces == null ? null : (r.pieces / r.qty) * qty };
+  });
