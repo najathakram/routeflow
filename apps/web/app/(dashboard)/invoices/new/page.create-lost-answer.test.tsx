@@ -169,6 +169,7 @@ describe("W-2762: the create key survives a lost answer", () => {
     await press(user, SAVE);
     await waitFor(() => expect(said(UNCONFIRMED)).toHaveLength(1));
     await user.type(screen.getByDisplayValue("Widget"), " two");
+    said(UNCONFIRMED)[0].onDismiss(); // the real toast says so when the next press closes it
     await press(user, SAVE);
     await waitFor(() => expect(said("Invoice already saved")).toHaveLength(1));
     expect(document.documentElement.style.getPropertyValue("--toast-bottom-inset")).not.toBe("");
