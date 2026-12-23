@@ -175,7 +175,13 @@ export async function finishCardBillingEnd(
             if (s.metadata?.tenantId !== tenantId) continue;
             if (s.status === "open") await sessions.expire(s.id);
             const paidSubId = s.status === "complete" ? stripeRefId(s.subscription) : null;
-            if (paidSubId && paidPagesToo) await end(paidSubId);
+            if (!paidSubId || !paidPagesToo) continue;
+            // Its message was applied while Stripe did not answer us: they pay by card again, so it stays.
+            const now = await d.prisma.tenantSubscription.findUnique({
+              where: { tenantId },
+              select: { stripeSubId: true },
+            });
+            if (now?.stripeSubId !== paidSubId) await end(paidSubId);
           }
         }
         await d.prisma.auditLog.create({

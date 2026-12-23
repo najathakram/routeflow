@@ -425,6 +425,24 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
       expect(stripe.expire.mock.calls).toEqual([[p.id]]);
     });
 
+    it("a page paid before, whose message was applied while Stripe did not answer us, is a paying business: never ended", async () => {
+      const b = await business({ status: "TRIAL" });
+      const sub = `${b.subId}_applied`;
+      stripe.subs.set(sub, { id: sub, customer: b.customer, status: "active" });
+      page(b, "complete", { sub });
+      stripe.down = true;
+      await mutations.cancel(b.id);
+      stripe.down = false;
+      await prisma.tenantSubscription.update({
+        where: { tenantId: b.id },
+        data: { stripeSubId: sub },
+      });
+      await job.endCardBilling();
+      expect(stripe.subs.get(sub).status).toBe("active");
+      expect((await row(b.id)).stripeSubId).toBe(sub);
+      expect(await stillOpen(b.id)).toBe(0);
+    });
+
     it("while automatic locks are paused the trial goes on, and the card is still ended", async () => {
       locksPaused = true;
       const b = await business({ status: "TRIAL", card: true });
