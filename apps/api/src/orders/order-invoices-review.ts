@@ -32,6 +32,7 @@ import type { OrderInvoicesNeedReview } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
+  DRAFT_NOT_RESTATED_KIND,
   LINE_LEFT_OFF_KIND,
   ORDER_INVOICES_NEED_REVIEW_MESSAGE,
   invoicesNeedReview,
@@ -82,9 +83,9 @@ interface AuditUserReader {
   };
   orderItem: {
     findMany(args: {
-      where: { orderId: string; status: { not: "CANCELLED" }; deliveredQty: { gt: 0 } };
-      select: { id: true };
-    }): Promise<Array<{ id: string }>>;
+      where: { orderId: string; status: { not: "CANCELLED" }; deliveredQty?: { gt: 0 } };
+      select: { id?: true; invoicedQty?: true; deliveredQty?: true };
+    }): Promise<Array<{ id: string; invoicedQty?: unknown; deliveredQty?: unknown }>>;
   };
   invoiceItem: {
     findMany(args: {
@@ -177,6 +178,35 @@ async function lineLeftOff(
 }
 
 /**
+ * W-2757: a delivery left the drafts as they were and a line still bills more than was delivered. Only a row of that
+ * kind counts; the line read runs only when one exists, and the flag clears once the invoice is put right.
+ */
+async function draftNotRestated(
+  db: AuditUserReader,
+  order: { id: string; tenantId?: string | null },
+): Promise<boolean> {
+  if (!order.tenantId) return false;
+  const row = await db.auditLog.findFirst({
+    where: {
+      tenantId: order.tenantId,
+      action: ORDER_INVOICES_NEED_REVIEW_AUDIT_ACTION,
+      entityType: "order",
+      entityId: order.id,
+      meta: { path: ["kind"], equals: DRAFT_NOT_RESTATED_KIND },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { userId: true, createdAt: true, meta: true },
+  });
+  if ((row?.meta as { kind?: unknown } | null | undefined)?.kind !== DRAFT_NOT_RESTATED_KIND)
+    return false;
+  const lines = await db.orderItem.findMany({
+    where: { orderId: order.id, status: { not: "CANCELLED" } },
+    select: { invoicedQty: true, deliveredQty: true },
+  });
+  return lines.some((l) => Number(l.invoicedQty ?? 0) - Number(l.deliveredQty ?? 0) > 0.001);
+}
+
+/**
  * B1659 PR-D (D-6, class sweep S-29): the shared out-of-step predicate, read live with NO stop audit-row gate. Returns the
  * kind of flag to show, or null when the order is in step. Advisory: a failed read says nothing.
  */
@@ -221,7 +251,9 @@ export async function attachInvoicesNeedReview(
     if (!(await invoicesNeedReview(db, order.id))) {
       const kind: FlagKind | null = (await lineLeftOff(db, order))
         ? "LINE_SHORT"
-        : await outOfStepKind(db, order);
+        : (await draftNotRestated(db, order))
+          ? "REVIEW"
+          : await outOfStepKind(db, order);
       (order as { invoicesNeedReview?: OrderInvoicesNeedReview }).invoicesNeedReview = kind
         ? { flagged: true, reason: REASON_OF_KIND[kind], kind }
         : { flagged: false };

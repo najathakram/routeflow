@@ -531,6 +531,61 @@ describeDb("SA-1101 refused order — stop close outcomes, real Postgres", () =>
     expect(await liveInvoiceTotal(orderId)).toBe(145);
   });
 
+  // W-2757: a boxed line a credit memo cites, plus a typed charge: the short visit closes and the draft is left alone.
+  it("W-2757: a cited boxed line beside a typed charge: the stop closes, the draft stays", async () => {
+    const s = await seedStop("w2757c", [{ key: "A", lines: [{ qty: 10, price: 10 }] }]);
+    const { id: orderId, lineIds } = s.orders.A;
+    const [line] = lineIds;
+    await prisma.orderItem.update({
+      where: { id: line },
+      data: { boxes: 0, pieces: 10, unitsPerBox: 12 },
+    });
+    const item = await prisma.invoiceItem.findFirstOrThrow({ where: { orderItemId: line } });
+    await prisma.invoiceItem.update({ where: { id: item.id }, data: { unitsPerBox: 12 } });
+    const invoice = await prisma.invoice.findFirstOrThrow({ where: { id: item.invoiceId } });
+    await prisma.invoiceItem.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: invoice.id,
+        description: "Delivery fee",
+        qty: 1,
+        unitPrice: 15,
+        subtotal: 15,
+        taxRate: 0,
+      },
+    });
+    await prisma.invoice.update({ where: { id: invoice.id }, data: { subtotal: 115, total: 115 } });
+    const memo = await prisma.creditNote.create({
+      data: {
+        tenantId: s.tenantId,
+        customerId: invoice.customerId,
+        invoiceId: invoice.id,
+        creditNoteNumber: `CM-w2757c-${s.tenantId.slice(0, 8)}`,
+        amount: 10,
+      },
+    });
+    await prisma.creditNoteItem.create({
+      data: {
+        tenantId: s.tenantId,
+        creditNoteId: memo.id,
+        invoiceItemId: item.id,
+        amount: 10,
+        qty: 1,
+      },
+    });
+    await tenantCtx.run(s.tenantId, () =>
+      routesService.completeWithPayment(
+        s.run.id,
+        s.runStop.id,
+        { deliveries: [deliver(line, 6)] } as never,
+        OPERATOR,
+      ),
+    );
+    const stop = await prisma.routeRunStop.findUniqueOrThrow({ where: { id: s.runStop.id } });
+    expect(stop.status).toBe("COMPLETED");
+    expect(await liveInvoiceTotal(orderId)).toBe(115);
+  });
+
   const UNDO_STOP_409 = {
     status: 409,
     response: {

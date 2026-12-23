@@ -215,6 +215,7 @@ import {
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
 import { deliveryKeptRows, handFeeIds, loadResyncInputs } from "./resync-plan";
+import { keepDraftsIfItWouldStop } from "./delivery-rebuild-fallback";
 import { assertNotWrittenOff, bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
@@ -1691,6 +1692,7 @@ export class InvoicesService {
     // line also billed by a finalized invoice, or a line shared by two open drafts (SA-681).
     const { feeIds, orderRows } = await deliveryKeptRows(db, orderId, invoices); // W-2757
     if (!isCleanDraftPartition(orderRows)) return null;
+    const newlyReached = !isCleanDraftPartition(invoices); // W-2757: see keepDraftsIfItWouldStop
 
     const order = await db.order.findUnique({
       where: { id: orderId },
@@ -1700,25 +1702,31 @@ export class InvoicesService {
     });
     if (!order) return null;
 
-    // Partition the order's lines by WHICH draft already bills them (the invoice item's
-    // orderItemId == the createSplitInvoices grouping — clean because the guard above
-    // proved no line is shared across drafts or with a finalized invoice), then rebuild
-    // each draft from its own lines on the delivered basis.
-    const lineById = new Map<string, any>(order.lineItems.map((li: any) => [li.id, li]));
-    // SA-1098 A-3: a live line on NO non-void invoice (delivered at 0, so it left its draft) goes back on one first.
-    const members = await placeUnbilledLinesFor(db, orderId, {
-      invoices,
-      drafts,
-      lines: order.lineItems,
-      quiet: onOrder, // Undo: nothing is delivered, so a line left off is not flagged as a delivered one
-      groupLines: (items) => this.groupOrderLinesForInvoicing(items, db),
-    });
-    const pairs = drafts.map((d: any) => ({
-      draft: d,
-      lines: (members.get(d.id) ?? []).map((id) => lineById.get(id)).filter(Boolean),
-      feeIds,
-    }));
-    return this.rebuildSiblingDrafts(order, pairs, onOrder ? "order" : "delivered", db);
+    const rebuild = async () => {
+      // Partition the order's lines by WHICH draft already bills them (the invoice item's
+      // orderItemId == the createSplitInvoices grouping — clean because the guard above
+      // proved no line is shared across drafts or with a finalized invoice), then rebuild
+      // each draft from its own lines on the delivered basis.
+      const lineById = new Map<string, any>(order.lineItems.map((li: any) => [li.id, li]));
+      // SA-1098 A-3: a live line on NO non-void invoice (delivered at 0, so it left its draft) goes back on one first.
+      const members = await placeUnbilledLinesFor(db, orderId, {
+        invoices,
+        drafts,
+        lines: order.lineItems,
+        quiet: onOrder, // Undo: nothing is delivered, so a line left off is not flagged as a delivered one
+        groupLines: (items) => this.groupOrderLinesForInvoicing(items, db),
+      });
+      const pairs = drafts.map((d: any) => ({
+        draft: d,
+        lines: (members.get(d.id) ?? []).map((id) => lineById.get(id)).filter(Boolean),
+        feeIds,
+      }));
+      return this.rebuildSiblingDrafts(order, pairs, onOrder ? "order" : "delivered", db);
+    };
+    if (!newlyReached) return rebuild();
+    const tenantId = this.prisma.getTenantId() as string;
+    const input = { tenantId, orderId, draftCount: drafts.length, quiet: onOrder };
+    return keepDraftsIfItWouldStop(db, input, rebuild);
   }
 
   /**

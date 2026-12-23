@@ -28,6 +28,8 @@ import { randomUUID } from "crypto";
 import { sumInvoiceTotals } from "@routeflow/pricing";
 import { InvoicesService } from "./invoices.service";
 import { overpaidByOf } from "./invoice-status";
+import { ORDER_INVOICES_NEED_REVIEW_MESSAGE } from "./invoice-partition";
+import { attachInvoicesNeedReview } from "../orders/order-invoices-review";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
@@ -317,6 +319,15 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
     return item.id;
   };
 
+  /** What the office sees on the order page. */
+  const flagOf = async (s: W) => {
+    const order: any = { id: s.orderId, tenantId: s.tenantId };
+    await tenantCtx.run(s.tenantId, () =>
+      attachInvoicesNeedReview(prisma.forTenant() as any, order, { role: "OPERATOR" } as any),
+    );
+    return order.invoicesNeedReview;
+  };
+
   /** One visit of the driver: `delivered` is the running total per order line. */
   const deliver = async (s: W, ...delivered: number[]) => {
     for (const [i, q] of delivered.entries()) {
@@ -329,7 +340,10 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
       data: { status: (short ? "PARTIALLY_DELIVERED" : "DELIVERED") as any },
     });
     await tenantCtx.run(s.tenantId, () =>
-      invoices.reconcileDeliveredOrdersInTx(prisma.forTenant(), [s.orderId]),
+      // A transaction, as both production callers pass.
+      prisma
+        .forTenant()
+        .$transaction((tx) => invoices.reconcileDeliveredOrdersInTx(tx, [s.orderId])),
     );
   };
 
@@ -522,12 +536,12 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
     expect(await prisma.advancePayment.count(where)).toBe(0);
   });
 
-  // The one credit refusal a delivery has: a cited row that would change its unit. With the charge it now reaches the
-  // rebuild, so it must refuse exactly as the same draft does without one, and write nothing.
+  // A cited row that would change its unit. A draft without a charge refuses the visit, as before; with the charge
+  // the draft was never rebuilt, so the visit must still go through and leave it alone.
   it.each([
     ["without a charge", false, 100],
     ["with the charge", true, 115],
-  ])("below a credit memo, %s: refused, nothing written", async (_l, fee, total) => {
+  ])("below a credit memo, %s: nothing written", async (_l, fee, total) => {
     const s = await world();
     if (fee) await plant(s);
     // The stored row counts in cases (a pack, no split); the rebuild writes pieces, so its unit would change.
@@ -554,12 +568,32 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
         qty: 1,
       },
     });
-    await expect(deliver(s, 6)).rejects.toMatchObject({
-      response: expect.objectContaining({ code: "ORDER_EDIT_BELOW_CREDIT", by: "unit" }),
-    });
+    if (!fee) {
+      await expect(deliver(s, 6)).rejects.toMatchObject({
+        response: expect.objectContaining({ code: "ORDER_EDIT_BELOW_CREDIT", by: "unit" }),
+      });
+    } else {
+      // A charge must not add that stop: the visit and its Undo go through, the draft stays, the office is told.
+      await deliver(s, 6);
+      expect((await flagOf(s))?.reason).toBe(ORDER_INVOICES_NEED_REVIEW_MESSAGE);
+      await undo(s);
+    }
     const r = await read(s);
     expect(r.total).toBe(total);
     expect(r.items.map((i) => i.id)).toContain(s.itemIds[0]);
+  });
+
+  // Lines split by hand over two drafts can't be put back once they leave: the drafts stay as they were.
+  it("two hand-split drafts, a line refused: nothing restated, the office is told", async () => {
+    const s = await world({
+      lines: [{}, { qty: 1, price: 30, draft: 1 }],
+      invoices: [{}, {}],
+    });
+    await plant(s, {}, 1);
+    await deliver(s, 6, 0);
+    expect((await read(s, 0)).total).toBe(100);
+    expect((await read(s, 1)).total).toBe(45);
+    expect((await flagOf(s))?.flagged).toBe(true);
   });
 
   it("Undo of the stop: the goods come back, the charge is untouched", async () => {
