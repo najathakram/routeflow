@@ -1,7 +1,6 @@
 import * as React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { superAdminClient } from "@/lib/admin-api";
-import { requestVerificationResend } from "@/lib/resend-verification";
 import {
   AdminPasswordReset,
   type AdminReadStatus,
@@ -9,13 +8,8 @@ import {
 } from "./AdminPasswordReset";
 
 jest.mock("@/lib/admin-api", () => ({ superAdminClient: { post: jest.fn() } }));
-jest.mock("@/lib/resend-verification", () => ({
-  ...jest.requireActual("@/lib/resend-verification"),
-  requestVerificationResend: jest.fn(),
-}));
 
 const post = superAdminClient.post as unknown as jest.Mock;
-const resend = requestVerificationResend as jest.Mock;
 const onReread = jest.fn();
 
 const jo: ResettableAdmin = {
@@ -41,6 +35,7 @@ const pending: ResettableAdmin = {
   username: "new_admin",
   email: "new@acme.com",
   status: "INACTIVE",
+  createdAt: "2026-12-20T15:00:00.000Z",
   pendingSignup: true,
 };
 const ok = (over: Record<string, unknown> = {}) => ({
@@ -246,30 +241,179 @@ describe("AdminPasswordReset", () => {
     expect(within(alert).queryByRole("button")).toBeNull();
   });
 
-  it("an admin who is pending sign-up has no Reset; Resend sign-up email posts to resend-verification", async () => {
-    resend.mockResolvedValue("sent");
-    renderCard([pending]);
-    expect(screen.queryByRole("button", { name: "Reset admin password" })).toBeNull();
-    expect(
-      screen.getByText(
-        "new_admin hasn't confirmed their email yet, so there's no password to reset.",
-      ),
-    ).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Resend sign-up email" }));
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "If that address has a pending account, a new link is on its way.",
-    );
-    expect(resend).toHaveBeenCalledWith("new@acme.com");
-    expect(post).not.toHaveBeenCalled();
-  });
+  describe("an admin who is waiting to confirm (W-2918)", () => {
+    const RESET = "/platform-admin/tenants/t-1/reset-admin-password";
+    const RESEND = "/platform-admin/tenants/t-1/resend-signup-email";
+    const letIn = () => fireEvent.click(screen.getByRole("button", { name: "Let them in" }));
+    const sendAgain = () =>
+      fireEvent.click(screen.getByRole("button", { name: "Send the email again" }));
+    const letInAnswer = () =>
+      ok({
+        userId: "u4",
+        username: "new_admin",
+        slug: "acme",
+        emailSent: false,
+        emailTo: null,
+      });
 
-  it("a failed resend shows the shared failure line", async () => {
-    resend.mockResolvedValue("failed");
-    renderCard([pending]);
-    fireEvent.click(screen.getByRole("button", { name: "Resend sign-up email" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Something went wrong. Please try again in a moment.",
-    );
+    it("says who waits and since when, with the address masked, and offers both ways on", () => {
+      const { container } = renderCard([pending]);
+      expect(screen.getByRole("heading", { name: "Waiting to confirm" })).toBeInTheDocument();
+      expect(
+        screen.getByText(
+          "new_admin (n•••@acme.com) signed up December 20, 2026 and hasn't confirmed their email.",
+        ),
+      ).toBeInTheDocument();
+      expect(
+        screen.getByText("You'll get a temporary password to read to them. No email needed."),
+      ).toBeInTheDocument();
+      expect(container).not.toHaveTextContent("new@acme.com");
+      expect(screen.queryByRole("button", { name: "Reset admin password" })).toBeNull();
+      for (const name of ["Let them in", "Send the email again"]) {
+        const button = screen.getByRole("button", { name });
+        expect(button).toHaveClass("!min-h-[44px]", "w-full", "sm:w-auto");
+      }
+    });
+
+    it("Let them in shows the three values, takes focus, copies all three and stays until Done", async () => {
+      post.mockResolvedValue(letInAnswer());
+      renderCard([pending]);
+      letIn();
+      const status = await screen.findByRole("status");
+      expect(post).toHaveBeenCalledWith(RESET, { userId: "u4", letIn: true });
+      expect(screen.getByRole("heading", { name: "They can sign in now" })).toBeInTheDocument();
+      expect(status).toHaveFocus();
+      expect(within(status).getByLabelText("Workspace ID")).toHaveTextContent("acme");
+      expect(within(status).getByLabelText("Username")).toHaveTextContent("new_admin");
+      expect(within(status).getByLabelText("Temporary password")).toHaveTextContent(
+        "XXXXXX-XXXXXX",
+      );
+      expect(status).toHaveTextContent(
+        "They'll choose their own password after they sign in. This stays here until you tap Done.",
+      );
+      expect(status).not.toHaveTextContent(/email/i);
+      expect(onReread).toHaveBeenCalledTimes(1);
+      fireEvent.click(within(status).getByRole("button", { name: "Copy all three" }));
+      expect(await within(status).findByRole("button", { name: "Copied" })).toBeInTheDocument();
+      expect(navigator.clipboard.writeText).toHaveBeenCalledWith(
+        "Workspace ID: acme\nUsername: new_admin\nTemporary password: XXXXXX-XXXXXX",
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Done" }));
+      expect(screen.queryByLabelText("Temporary password")).toBeNull();
+    });
+
+    it("a copy that fails selects the three values and says how to copy them", async () => {
+      (navigator.clipboard.writeText as jest.Mock).mockRejectedValue(new Error("denied"));
+      post.mockResolvedValue(letInAnswer());
+      renderCard([pending]);
+      letIn();
+      fireEvent.click(await screen.findByRole("button", { name: "Copy all three" }));
+      expect(
+        await screen.findByText("Couldn't copy. Press and hold the values to copy them."),
+      ).toBeInTheDocument();
+      expect(window.getSelection()?.toString()).toContain("XXXXXX-XXXXXX");
+    });
+
+    it("they confirmed first: the server's sentence shows, and stays when the page reads them as active", async () => {
+      const message = "They've just confirmed. They can sign in with their own password.";
+      post.mockRejectedValue({
+        response: { status: 409, data: { code: "ADMIN_ALREADY_CONFIRMED", message } },
+      });
+      const card = (admins: ResettableAdmin[]) => (
+        <AdminPasswordReset
+          tenantId="t-1"
+          admins={admins}
+          readState="loaded"
+          onReread={onReread}
+          waitingOnly
+        />
+      );
+      const { rerender } = render(card([pending]));
+      letIn();
+      expect(await screen.findByRole("status")).toHaveTextContent(message);
+      expect(onReread).toHaveBeenCalledTimes(1);
+      rerender(card([{ ...pending, status: "ACTIVE", pendingSignup: false }]));
+      expect(screen.getByRole("status")).toHaveTextContent(message);
+      expect(screen.queryByRole("button")).toBeNull();
+      expect(screen.queryByLabelText("Temporary password")).toBeNull();
+    });
+
+    it.each([
+      ["no answer", apiError()],
+      ["a server error", apiError(500)],
+    ])("a let-in that failed with %s says so and can be pressed again", async (_n, err) => {
+      post.mockRejectedValueOnce(err);
+      renderCard([pending]);
+      letIn();
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent("That didn't work. Try again.");
+      expect(alert).toHaveFocus();
+      post.mockResolvedValueOnce(letInAnswer());
+      letIn();
+      expect(await screen.findByLabelText("Temporary password")).toBeInTheDocument();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("a suspended business: says what to do first instead of a button that cannot work", () => {
+      render(<AdminPasswordReset tenantId="t-1" admins={[pending]} readState="loaded" closed />);
+      expect(
+        screen.getByText("Reactivate the business first, then let them in."),
+      ).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Let them in" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Send the email again" })).toBeInTheDocument();
+    });
+
+    it("the email went out: names the masked address and the time, by tenant and user id", async () => {
+      post.mockResolvedValue({ data: { sent: true, emailTo: "n***@acme.com" } });
+      renderCard([pending]);
+      sendAgain();
+      const status = await screen.findByRole("status");
+      expect(status.textContent).toMatch(
+        /^Sent to n•••@acme\.com at \d{1,2}:\d{2}\s[AP]M\. Ask them to look in spam\.$/,
+      );
+      expect(status).toHaveFocus();
+      expect(post).toHaveBeenCalledWith(RESEND, { userId: "u4" });
+      expect(onReread).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["not-delivered", "The email didn't go out. Let them in instead."],
+      ["test-business", "Not sent. Test businesses don't send email."],
+      ["confirmed", "They've confirmed. They can sign in."],
+    ])("the email was not sent (%s): says why", async (reason, words) => {
+      post.mockResolvedValue({ data: { sent: false, reason } });
+      renderCard([pending]);
+      sendAgain();
+      expect(await screen.findByText(words)).toBeInTheDocument();
+      expect(onReread).toHaveBeenCalledTimes(reason === "confirmed" ? 1 : 0);
+    });
+
+    it.each([
+      [429, "Give it a few minutes, or let them in."],
+      [500, "That didn't work. Try again."],
+    ])("a resend answered %s says what to do", async (status, words) => {
+      post.mockRejectedValue(apiError(status));
+      renderCard([pending]);
+      sendAgain();
+      expect(await screen.findByRole("alert")).toHaveTextContent(words);
+    });
+
+    it("an admin turned off since the page loaded is said to be off, for either button", async () => {
+      for (const press of [letIn, sendAgain]) {
+        post.mockRejectedValueOnce(apiError(409, "ADMIN_NOT_ACTIVE"));
+        renderCard([pending]);
+        press();
+        expect(await screen.findByText(/new_admin's account is turned off/)).toBeInTheDocument();
+        cleanup();
+      }
+    });
+
+    it("waitingOnly shows nothing when nobody waits", () => {
+      const { container } = render(
+        <AdminPasswordReset tenantId="t-1" admins={[jo, off]} readState="loaded" waitingOnly />,
+      );
+      expect(container).toBeEmptyDOMElement();
+    });
   });
 
   it("an admin who was turned off has no Reset and is told where to turn them back on", () => {
@@ -324,10 +468,11 @@ describe("AdminPasswordReset", () => {
       expect(screen.getByRole("group")).toHaveTextContent("jo_admin (j•••@acme.com)");
     });
 
-    it("picking the pending admin offers Resend sign-up email", () => {
+    it("picking the pending admin offers both ways on", () => {
       renderCard([pending, jo]);
       fireEvent.change(screen.getByLabelText("Admin"), { target: { value: "u4" } });
-      expect(screen.getByRole("button", { name: "Resend sign-up email" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Let them in" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Send the email again" })).toBeInTheDocument();
     });
 
     it("reports the admin picked, so the page can show that admin", () => {

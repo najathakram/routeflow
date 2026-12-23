@@ -838,6 +838,53 @@ describe("SA-1: only the server's matched preset is marked 'Current'", () => {
   });
 });
 
+describe("W-2918: a sign-up is waiting", () => {
+  const WAITING = {
+    id: "u4",
+    username: "new_admin",
+    email: "new@acme.com",
+    status: "INACTIVE",
+    createdAt: "2026-12-20T15:00:00.000Z",
+    forcePasswordChange: false,
+    pendingSignup: true,
+  };
+
+  it("the card is at the top of Overview; the password survives the re-read and a tab change", async () => {
+    mockAdmin = WAITING;
+    render(<TenantDetailPage />);
+    const card = await screen.findByRole("heading", { name: "Waiting to confirm" });
+    const ready = await screen.findByRole("heading", { name: "Ready to take a sale?" });
+    expect(card.compareDocumentPosition(ready) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    (superAdminClient.post as unknown as jest.Mock).mockImplementationOnce(() => {
+      mockAdmin = { ...WAITING, status: "ACTIVE", pendingSignup: false, forcePasswordChange: true };
+      return Promise.resolve({
+        data: { userId: "u4", username: "new_admin", slug: "acme", tempPassword: "XXXXXX-XXXXXX" },
+      });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Let them in" }));
+    expect(await screen.findByLabelText("Temporary password")).toHaveTextContent("XXXXXX-XXXXXX");
+    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    expect(screen.getByLabelText("Temporary password")).not.toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    expect(screen.getByLabelText("Temporary password")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("heading", { name: "They can sign in now" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Waiting to confirm" })).toBeNull();
+  });
+
+  it("Business details keeps its card, and nobody waiting means no card on Overview", async () => {
+    mockAdmin = WAITING;
+    const { unmount } = render(<TenantDetailPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Business details" }));
+    expect(await screen.findByRole("button", { name: "Let them in" })).toBeInTheDocument();
+    unmount();
+    mockAdmin = { ...WAITING, status: "ACTIVE", pendingSignup: false };
+    render(<TenantDetailPage />);
+    await screen.findByRole("heading", { name: "Ready to take a sale?" });
+    expect(screen.queryByRole("button", { name: "Let them in" })).toBeNull();
+  });
+});
+
 describe("SA-3: the Readiness card on Overview", () => {
   beforeEach(() => {
     capabilitiesValue = capabilitiesFixture({ counter: true, counterCapability: "always" });

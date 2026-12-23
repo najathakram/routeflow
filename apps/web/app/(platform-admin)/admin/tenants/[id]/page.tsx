@@ -408,6 +408,9 @@ function TenantAdminSection({
 // A one-glance health check (list rows 2-5, 15): ready to take a sale, the numbers in one row, the basic facts,
 // the last few changes. Everything that acts or edits lives on another tab.
 
+const isClosed = (tenant: TenantDetail): boolean =>
+  tenant.status === "SUSPENDED" || tenant.status === "CANCELLED";
+
 function OverviewTab({ tenant, adminRead }: { tenant: TenantDetail; adminRead: AdminRead }) {
   const [recentLogs, setRecentLogs] = React.useState<AuditLogEntry[]>([]);
   React.useEffect(() => {
@@ -1162,6 +1165,7 @@ function BusinessDetailsTab({
           readState={adminRead.state}
           onReread={onReloadAdmin}
           onPick={setPickedAdminId}
+          closed={isClosed(tenant)}
         />
       </div>
 
@@ -1628,6 +1632,18 @@ export default function AdminTenantDetailPage() {
       <AdminTabs tabs={TABS} active={activeTab} onChange={changeTab} />
 
       {/* Tab Content */}
+      {/* W-2918: hidden, not unmounted, on the other tabs: the temporary password stays until Done. */}
+      <div hidden={activeTab !== "overview"} className="mb-6 empty:hidden">
+        <AdminPasswordReset
+          key={tenant.id}
+          tenantId={tenant.id}
+          admins={adminRead.admins}
+          readState={adminRead.state}
+          onReread={quietReload}
+          waitingOnly
+          closed={isClosed(tenant)}
+        />
+      </div>
       {activeTab === "overview" && <OverviewTab tenant={tenant} adminRead={adminRead} />}
       {activeTab === "setup" && (
         <SetupTab
