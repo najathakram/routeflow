@@ -194,8 +194,10 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/CreditBackButton.tsx`: `AdvanceIds({…})`, `CreditBackButton({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/EditPaymentModal.tsx`: `EditPaymentModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/InvoiceRevisionHistory.tsx`: `revisionAuthor(e)`, `InvoiceRevisionHistory({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/KeepAsCreditPayment.tsx`: `KeepAsCreditPayment({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PaymentRowActions.tsx`: `isPaymentEditable(pmt, status, saleInvoice)`, `PaymentRowActions({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/PendingMirrorNote.tsx`: `PendingMirrorNote({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/RecordPaymentModal.tsx`: `RecordPaymentModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/RevisedSendPrompt.tsx`: `RevisedSendPrompt({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderAction.tsx`: `UpdateFromOrderAction(props)`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderSheet.tsx`: `interface UpdateFromOrderSheetProps`, `UpdateFromOrderSheet(props)`
@@ -567,7 +569,8 @@
 - `apps/web/app/(dashboard)/returns/_components/UndoReturnSheet.tsx`: `type UndoAccess`, `useUndoReturnAccess(kind)`, `UNDO_ACCESS_COPY`, `REFUSED_COPY`, `UndoReturnSheet({…})`
 - `apps/web/app/(dashboard)/returns/_components/quote-failure.ts`: `QUOTE_FAILED_COPY`, `isQuoteFailure(err)`
 - `apps/web/app/(dashboard)/returns/_components/quote-guards.ts`: `walkInStoreCreditRefused(quote)`, `confirmRefusal(state)`
-- `apps/web/app/(dashboard)/returns/_components/refund-copy.ts`: `type RefundErrorKind`, `TERMINAL_REFUND_ERRORS`, `REFUND_COPY`, `WALK_IN_REFUND_LINE`, `refundErrorKind(err)`, `tenderFromPaidMethods(methods)`, `handBackLine(tender, amount)`, `type CreditContext`, `creditOutcomeLine(amount, context, customerName?)`, `takeBackCreditLabel(amount)`, `takeBackRefundLabel(amount)`, `refundedLine(tender, amount)`, `storeCreditAddedLine(amount)`, `handOverLine(tender)`, `TENDER_OPTIONS`
+- `apps/web/app/(dashboard)/returns/_components/refund-copy.ts`: `type RefundErrorKind`, `TERMINAL_REFUND_ERRORS`, `REFUND_COPY`, `WALK_IN_REFUND_LINE`, `refundErrorKind(err)`, `tenderFromPaidMethods(methods)`, `handBackLine(tender, amount)`, `type CreditContext`, `creditOutcomeLine(amount, context, customerName?)`, `takeBackCreditLabel(amount)`, `takeBackRefundLabel(amount)`, `refundedLine(tender, amount)`, `storeCreditAddedLine(amount)`, `creditResultLine(amount, memo?)`, `handOverLine(tender)`, `TENDER_OPTIONS`
+- `apps/web/app/(dashboard)/returns/_components/return-picker.ts`: `returnPickerOptions(orders, invoices, invoiceFirst)`
 - `apps/web/app/(dashboard)/returns/_components/useLiveReturnQuote.ts`: `RETURN_QUOTE_DEBOUNCE_MS`, `type LiveQuoteStatus`, `interface LiveReturnQuote`, `useLiveReturnQuote({…})`
 - `apps/web/app/(dashboard)/returns/page.tsx`: `ReturnsPage()`
 - `apps/web/app/(dashboard)/routes/[id]/MovedFromLine.tsx`: `movedFromText(m)`, `MovedFromLine({…})`
@@ -663,7 +666,3 @@
 - `apps/web/app/(dashboard)/settings/migration/page.tsx`: `MigrationHubPage()`
 - `apps/web/app/(dashboard)/settings/page.tsx`: `SettingsPage()`
 - `apps/web/app/(dashboard)/settings/product-categories/page.tsx`: `ProductCategoriesPage()`
-- `apps/web/app/(dashboard)/settings/restrictions/_components/AddFullAddressSheet.tsx`: `AddFullAddressSheet({…})`
-- `apps/web/app/(dashboard)/settings/restrictions/_components/CustomersWithoutState.tsx`: `CustomersWithoutState({…})`
-- `apps/web/app/(dashboard)/settings/restrictions/page.tsx`: `RestrictionsSettingsPage()`
-- `apps/web/app/(dashboard)/settings/restrictions/rules/[id]/_components/AddTargetsDialog.tsx`: `UNDO_ADD_REASON`, `AddTargetsDialog({…})`
