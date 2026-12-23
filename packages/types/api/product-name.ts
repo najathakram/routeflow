@@ -40,17 +40,3 @@ export function displayProductName(
   if (variantPart.toLowerCase().startsWith(prefix.toLowerCase())) return variantPart;
   return `${prefix}${variantPart}`;
 }
-
-/**
- * W-2719: the family a product counts under: its parent, else itself (also when the server dropped the
- * parent). Undefined = not known (no product, or a parent that was never read).
- */
-export function productFamily(
-  product: (DisplayProductLike & { id: string }) | null | undefined,
-): { key: string; name: string } | undefined {
-  if (!product) return undefined;
-  const { id, name, parentProductId, parent } = product;
-  if (parentProductId && parent?.name) return { key: parentProductId, name: parent.name };
-  if (!parentProductId || parent === null) return { key: id, name };
-  return undefined;
-}
