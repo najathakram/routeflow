@@ -222,7 +222,7 @@ describe("the opening caption fits above the wheel on a short phone", () => {
   it("the short-phone block is there and its rules say so", () => {
     // the 540 px floor keeps a phone held sideways on the old layout, where the wheel is large
     expect(css).toContain(
-      "@media (max-width:899.98px) and (min-height:540px) and (max-height:799.98px){",
+      "@media (max-width:899.98px) and (min-height:540px) and (max-height:799.98px),(max-width:479.98px) and (min-height:540px){",
     );
     expect(bodies(".js-motion .stx-grid").join(";")).toContain(
       "grid-template-rows:auto minmax(0,1fr)",
@@ -231,5 +231,34 @@ describe("the opening caption fits above the wheel on a short phone", () => {
     expect(bodies(".js-motion .stx-cap").join(";")).toMatch(/position:static;grid-area:1\/1/);
     expect(bodies(".js-motion .stx-art").join(";")).toContain("align-self:stretch");
     expect(bodies(".js-motion .stx-cap[data-first] .hx-cta")).toHaveLength(1);
+  });
+});
+
+describe("W-2516: a phone held sideways shows the caption and the wheel side by side", () => {
+  // At 844x390 the 46/54 rows left the opening caption ~148 px for 313 px of words, and the wheel drew behind them.
+  // A short wide window now takes two columns, the captions share one cell, and the type steps down.
+  const css = read("css/home-scenes.css");
+  const block = (() => {
+    const at = css.indexOf("@media (max-height:539.98px) and (min-aspect-ratio:4/3){");
+    if (at < 0) throw new Error("no sideways block");
+    return css.slice(at, css.indexOf("\n}\n", at));
+  })();
+
+  it("puts the caption and the wheel in two columns", () => {
+    expect(block).toContain(
+      ".js-motion .stx-grid{grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(0,52fr) minmax(0,48fr)",
+    );
+    expect(block).toMatch(/\.js-motion \.stx-cap\{position:static;grid-area:1\/1/);
+    expect(block).toContain(".js-motion .stx-art{align-self:stretch;height:100%");
+  });
+
+  it("comes after the phone and desktop blocks, so it wins at every width", () => {
+    expect(css.indexOf("@media (max-height:539.98px) and (min-aspect-ratio:4/3){")).toBeGreaterThan(
+      css.lastIndexOf("@media (min-width:900px){"),
+    );
+  });
+
+  it("the opened wheel sits level with its caption, not high in its cell", () => {
+    expect(read("js/home-scenes.js")).toContain("OP = { x: 200, y: 196 }");
   });
 });

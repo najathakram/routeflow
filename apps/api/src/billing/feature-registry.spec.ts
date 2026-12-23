@@ -448,6 +448,14 @@ describe("FEATURE_REGISTRY (feature grants PR-1)", () => {
     expect(f!.defaultGranted).toBe(false);
   });
 
+  it("invoice_edit_before_delivery: the new mirror row is mode-only, platform-only, fallback off (W-2592)", () => {
+    const f = featureDefByKey("invoice_edit_before_delivery");
+    expect(f?.grant).toMatchObject({ override: false, plan: false, mode: true });
+    expect(f?.config).toMatchObject({ fallbackMode: "off", editableBy: "platform" });
+    expect(Object.keys(f?.config?.modes ?? {}).sort()).toEqual(["off", "on"]);
+    expect(f?.defaultGranted).toBe(false);
+  });
+
   it("requires/conflicts reference real keys and requires.allOf/anyOf never cycles back", () => {
     const keys = new Set(FEATURE_REGISTRY.map((f) => f.key));
     const badRefs: string[] = [];

@@ -78,6 +78,18 @@ describe("OperatorPermissionsDialog", () => {
     expect(screen.getAllByRole("switch")).toHaveLength(3);
   });
 
+  it("draws Counter right after Selling & orders", async () => {
+    await open(
+      view({
+        groups: ["ORDERS", "COUNTER"],
+        editable: ["ORDERS", "DISPATCH", "CUSTOMERS", "BAD_DEBT", "COUNTER"],
+        locked: [],
+      }),
+    );
+    const names = screen.getAllByRole("switch").map((el) => el.getAttribute("aria-label"));
+    expect(names.slice(0, 2)).toEqual(["Selling & orders", "Counter"]);
+  });
+
   it("Save is disabled until a switch changes", async () => {
     const user = userEvent.setup();
     await open();

@@ -31,6 +31,7 @@ import { useFirstRun } from "@/lib/api/first-run";
 import { PwaInstallPrompt } from "@/components/PwaInstallPrompt";
 import { BRAND_MARK_SRC } from "@/components/brand";
 import { GettingStartedBanner } from "./GettingStartedBanner";
+import { LoweredAfterPaymentLine } from "./LoweredAfterPaymentLine";
 import { useTenantOnboarding } from "@/lib/api/onboarding";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import type { DashboardGateCtx, DashboardWidgetCtx } from "./_widgets/ctx";
@@ -317,6 +318,9 @@ export default function DashboardPage() {
           <ReadOnlyHint />
         </div>
       )}
+
+      {/* ── Invoices lowered after payment (W-2590), below the greeting so its buttons stay still ── */}
+      <LoweredAfterPaymentLine />
 
       {/* ── The widgets: stat cards, pipeline, finance, urgent, routes, drivers, low stock, recent orders ── */}
       <EditChrome edit={edit} ctx={ctx} principal={principal} permsState={permsState} />

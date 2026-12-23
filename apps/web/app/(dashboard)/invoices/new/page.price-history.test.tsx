@@ -134,7 +134,7 @@ type User = ReturnType<typeof userEvent.setup>;
 async function openForm(name: RegExp, customer = "Acme Co") {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name }));
+  await user.click(await screen.findByRole("button", { name }));
   await pickCustomer(user, customer);
   return user;
 }
@@ -148,8 +148,8 @@ async function pickProduct(user: User, term: string, index = 0) {
   await user.type(input, term);
   await user.click(await screen.findByText(term === "Cola" ? "Cola Case" : "Chips Case"));
 }
-const NEW_SALE = /^new sale/i;
-const OTHER = /other charge \(a fee or correction with no order\)/i;
+const NEW_SALE = /^new invoice/i;
+const OTHER = /^fee or correction \(no products\)$/i;
 const summaryCalls = () => mockGet.mock.calls.filter(([u]) => /\/price-summary$/.test(u as string));
 
 beforeEach(() => {
@@ -202,7 +202,9 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
     await new Promise((r) => setTimeout(r, 50)); // let any effect that would write a price run
     expect(rate.value).toContain("15"); // the customer's special price, not the history price
     expect(rate.value).not.toContain("18.75");
-    expect(screen.queryByLabelText("Reason (required)")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ }),
+    ).not.toBeInTheDocument();
     await user.click(chip);
     // the chip only opens the popover: nothing reaches Rate until Use this price
     expect((screen.getByLabelText("Unit price") as HTMLInputElement).value).not.toContain("18.75");
@@ -210,7 +212,7 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
     await within(dialog).findByText("INV-1");
     await user.click(within(dialog).getByRole("button", { name: /Use this price/ }));
     expect((screen.getByLabelText("Unit price") as HTMLInputElement).value).toContain("18.75");
-    expect(screen.getByLabelText("Reason (required)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Add a reason/ })).toBeInTheDocument();
   });
 
   it("T4: changing the customer removes the first customer's chips while the second loads", async () => {
@@ -360,9 +362,9 @@ describe("I-214 RF-INV-01: last prices on the New sale form", () => {
 });
 
 describe("I-214 RF-INV-04: the three entry points are unchanged", () => {
-  it("the chooser still offers Bill an existing order, New sale and Other charge", async () => {
+  it("the chooser still offers Bill an order, New invoice and the fee link", async () => {
     renderWithProviders(<NewInvoicePage />);
-    expect(screen.getByRole("button", { name: /^bill an existing order/i })).toBeVisible();
+    expect(await screen.findByRole("button", { name: /^bill an order/i })).toBeVisible();
     expect(screen.getByRole("button", { name: NEW_SALE })).toBeVisible();
     expect(screen.getByRole("button", { name: OTHER })).toBeVisible();
     // choosing one shows no price-history control until a customer and a product exist

@@ -26,6 +26,7 @@ const NOT_SHOWN: Record<string, string> = {
   "analytics/analytics.service.ts": "sums",
   "bookkeeping/bookkeeping.service.ts": "posts journal lines",
   "common/invoiced-sales.ts": "sums",
+  "common/returned-cost.ts": "sums a returned product's charged cost; shows no list",
   "common/staff-only-fields.ts": "projects the array it receives, in order",
   "credit-notes/credit-notes.service.ts":
     "headroom spreads in [createdAt, id]: money, never re-sort",

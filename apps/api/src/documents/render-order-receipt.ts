@@ -97,6 +97,21 @@ function lineAmountHtml(l: ReceiptModel["lines"][number]): string {
   );
 }
 
+/** W-2719: "Total by product" under the lines, as the print view. */
+function productTotalsHtml(m: ReceiptModel): string {
+  if (!m.productTotals) return "";
+  const rows = m.productTotals
+    .map(
+      (r) => `<tr>
+    <td style="${CELL}">${escapeHtml(r.name)}</td>
+    <td style="${CELL}${RIGHT}">${escapeHtml(r.headline)}${r.detail ? `<br><span style="${SUB}">${escapeHtml(r.detail)}</span>` : ""}</td>
+  </tr>`,
+    )
+    .join("");
+  return `<p style="margin:12px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:14px;font-weight:700;color:#1D2A3D;">Total by product</p>
+          <table width="100%" cellpadding="0" cellspacing="0" role="presentation">${rows}</table>`;
+}
+
 function bodyHtmlOf(m: ReceiptModel): string {
   const lineRows = m.lines
     .map(
@@ -121,6 +136,7 @@ function bodyHtmlOf(m: ReceiptModel): string {
   return `${address ? `<p style="margin:0 0 16px;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#536579;">${address}</p>` : ""}
           <p style="margin:0 0 16px;font-family:Arial,Helvetica,sans-serif;font-size:13px;color:#536579;">Order ${escapeHtml(m.orderNumber)} · Invoice ${escapeHtml(m.invoiceNumber)}<br>${escapeHtml(m.dateLabel)}${customer}</p>
           <table width="100%" cellpadding="0" cellspacing="0" role="presentation">${lineRows}</table>
+          ${productTotalsHtml(m)}
           <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="margin-top:12px;">
             ${totalsOf(m)
               .map(([label, value, strong]) => totalRow(label, value, strong))
@@ -148,6 +164,16 @@ function bodyTextOf(m: ReceiptModel): string[] {
         return `${l.name}\n  ${l.detail}  ${amount}${l.note ? `\n  ${l.note}` : ""}`;
       })
       .join("\n"),
+    ...(m.productTotals
+      ? [
+          [
+            "Total by product",
+            ...m.productTotals.map(
+              (r) => `${r.name}: ${r.headline}${r.detail ? ` (${r.detail})` : ""}`,
+            ),
+          ].join("\n"),
+        ]
+      : []),
     totalsOf(m)
       .map(([label, value]) => (value === null ? label : `${label}: ${value}`))
       .join("\n"),

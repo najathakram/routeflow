@@ -196,7 +196,7 @@ describe("choice block visibility", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Refund $12.40" }));
     expect(screen.getByText("Hand $12.40 back to the customer.")).toBeInTheDocument();
     expect(confirmBtn(/^take back items and refund \$12\.40$/i)).toBeInTheDocument();
-    expect(screen.queryByText(/credit note/i)).toBeNull();
+    expect(screen.queryByText(/credit (note|memo)/i)).toBeNull();
   });
 
   it("W21b: with no choice block the credit line is today's", async () => {
@@ -207,7 +207,7 @@ describe("choice block visibility", () => {
   it("W21b: walk-in (Refund preselected) never shows a credit line", async () => {
     await toQuote(quote({ customerIsWalkIn: true }));
     expect(screen.queryByText(/store credit for/i)).toBeNull();
-    expect(screen.queryByText(/credit note/i)).toBeNull();
+    expect(screen.queryByText(/credit (note|memo)/i)).toBeNull();
   });
 
   it("W21b: closing hands focus to onCloseAutoFocus (the opener restores it)", async () => {
@@ -517,6 +517,7 @@ describe("refund flow", () => {
     await screen.findByText("The refund amount changed. Check it and confirm again.");
     // a fresh quote was requested; no automatic second refund
     await waitFor(() => expect(quoteMutate).toHaveBeenCalledTimes(2));
+    expect(lastCall(quoteMutate)[0]).toMatchObject({ preferOrderId: "order-1" }); // W-2663
     expect(refundReturn).toHaveBeenCalledTimes(1);
     act(() => lastCall(quoteMutate)[1].onSuccess(quote({ total: 10.0, paidMethods: ["CARD"] })));
     const btn = await screen.findByRole("button", {
@@ -1089,7 +1090,7 @@ describe("W-712 credit words per host (SA-929)", () => {
       await screen.findByText("This sale can't be refunded here. Ask office staff to refund it."),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /take back items/i })).toBeNull();
-    expect(screen.queryByText(/credit note|store credit/i)).toBeNull();
+    expect(screen.queryByText(/credit (note|memo)|store credit/i)).toBeNull();
     expect(screen.queryByRole("radio")).toBeNull();
     expect(captureMutate).not.toHaveBeenCalled();
   });
@@ -1328,9 +1329,61 @@ describe("SA-972: a walk-in's refund refusals never name store credit", () => {
       "paidWithCredit",
       "exceedsCash",
       "dayClosed",
+      "saleVoided",
       "failed",
     ];
     expect(Object.keys(WALK_IN_REFUND_LINE).sort()).toEqual([...kinds].sort());
     for (const k of kinds) expect(WALK_IN_REFUND_LINE[k]).not.toMatch(/store credit/i);
+  });
+});
+
+describe("a voided sale ends the refund (R-4275, R-4276)", () => {
+  const LINE =
+    "Return recorded. Nothing was paid out, because an invoice for these goods was voided or written off. Keep this return if the goods are back and all from that sale. Otherwise open it, choose Undo this return, and record goods from another sale on that sale's order.";
+  const expectEnded = async () => {
+    await findLine(LINE);
+    expect(REFUND_COPY.saleVoided).toBe(LINE);
+    expect(screen.queryByText("SERVER RAW TEXT")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry refund" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Give store credit instead" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Open the return" })).toHaveAttribute(
+      "href",
+      "/returns/ret-1",
+    );
+  };
+  const submit = async () => {
+    fireEvent.click(confirmBtn(/^take back items and refund/i));
+    await waitFor(() => expect(captureMutate).toHaveBeenCalledTimes(1));
+    captureOk();
+  };
+
+  it("refund call refused: the line, a link to the return, only Close", async () => {
+    refundReturn.mockRejectedValueOnce(apiErr(409, "RETURN_NOTHING_BILLED"));
+    const { onRecorded } = await refundFlow();
+    await submit();
+    await expectEnded();
+    fireEvent.click(
+      screen.getAllByRole("button", { name: "Close" }).find((b) => b.textContent === "Close")!,
+    );
+    expect(onRecorded).toHaveBeenCalledWith(
+      expect.objectContaining({ id: "ret-1" }),
+      expect.objectContaining({ resolution: "REFUND", pending: true, saleVoided: true }),
+    );
+  });
+
+  it("store credit call refused: same line, and store credit is not offered again", async () => {
+    refundReturn.mockRejectedValueOnce(apiErr(409, "REFUND_NEEDS_PAID_INVOICE"));
+    storeCreditInstead.mockRejectedValueOnce(apiErr(409, "RETURN_NOTHING_BILLED"));
+    await refundFlow();
+    await submit();
+    fireEvent.click(await screen.findByRole("button", { name: "Give store credit instead" }));
+    await expectEnded();
+  });
+
+  it("a walk-in reads the same line", async () => {
+    refundReturn.mockRejectedValueOnce(apiErr(409, "RETURN_NOTHING_BILLED"));
+    await toQuote(quote({ customerIsWalkIn: true, paidMethods: ["CASH"] }));
+    await submit();
+    await expectEnded();
   });
 });

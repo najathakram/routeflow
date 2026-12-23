@@ -28,6 +28,7 @@ import { assertQtyNotBelowDelivered, isLiveDeliveredLine } from "./delivered-lin
 import { OrderStatus, type Prisma } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { deliveredBasisByLine, type DeliveredBasis } from "../invoices/delivered-basis-by-line";
+import { assertRevisionCurrent } from "./locked-edit-guards";
 import { saleOrderChangedConflict } from "./sale-replay-guard";
 import type { PrismaService } from "../prisma/prisma.service";
 
@@ -83,6 +84,9 @@ const keyOf = (productId: string | null | undefined) => productId ?? UNLISTED;
  *    deleted rows' deliveredQty, captured by `captureRecreatedCarry` BEFORE the delete), then the entry rule.
  * "edit" and "recreated" act only while the order (read under the caller's lock) is DELIVERED.
  *
+ * `corrected` (edit only): the lines this same edit corrected (`applyLineCorrections` restated their delivered figure); the
+ * stamp leaves them as corrected, or a came-back cut would be raised again by the pre-edit held qty.
+ *
  * Returns how many lines were raised.
  */
 export async function stampDeliveredInFull(
@@ -95,6 +99,7 @@ export async function stampDeliveredInFull(
   orderId: string,
   mode: "edit",
   held: HeldLine[],
+  corrected?: ReadonlyMap<string, number>,
 ): Promise<number>;
 export async function stampDeliveredInFull(
   tx: Prisma.TransactionClient,
@@ -107,6 +112,7 @@ export async function stampDeliveredInFull(
   orderId: string,
   mode: "entry" | "edit" | "recreated",
   arg?: HeldLine[] | RecreatedCarry,
+  corrected?: ReadonlyMap<string, number>,
 ): Promise<number> {
   const head = await tx.order.findFirst({
     where: { id: orderId },
@@ -129,6 +135,7 @@ export async function stampDeliveredInFull(
   } else if (mode === "edit") {
     const heldQty = new Map((arg as HeldLine[]).map((h) => [h.id, Number(h.qty)]));
     for (const li of active) {
+      if (corrected?.has(li.id)) continue; // this edit's own correction (delivered already restated): never re-raised (W-2537)
       targets.set(
         li.id,
         Math.max(Number(li.deliveredQty), heldQty.get(li.id) ?? 0, Number(li.qty)),
@@ -303,10 +310,34 @@ export async function stampDeliveredAfterEdit(
   orderId: string,
   held: HeldLine[],
   lineIdentity: "stable" | "recreated",
+  corrected?: ReadonlyMap<string, number>,
 ): Promise<number> {
-  if (lineIdentity === "stable") return stampDeliveredInFull(tx, orderId, "edit", held);
+  if (lineIdentity === "stable") return stampDeliveredInFull(tx, orderId, "edit", held, corrected);
   const carry = carries.get(tx);
   return carry ? stampDeliveredInFull(tx, orderId, "recreated", carry) : 0;
+}
+
+/**
+ * W-2653: a charge added from a sent invoice has nothing to hand over, so on a DELIVERED order it counts as delivered.
+ * The stamp above leaves a route delivery's columns alone, which would leave the charge at 0.
+ */
+export async function stampAddedCharges(
+  tx: Prisma.TransactionClient,
+  orderId: string,
+  held: ReadonlyArray<{ id: string }>,
+): Promise<void> {
+  const added = await tx.orderItem.findMany({
+    where: {
+      orderId,
+      productId: null,
+      id: { notIn: held.map((l) => l.id) },
+      status: { not: "CANCELLED" },
+      order: { status: OrderStatus.DELIVERED },
+    },
+    select: { id: true, qty: true },
+  });
+  for (const li of added)
+    await tx.orderItem.update({ where: { id: li.id }, data: { deliveredQty: li.qty } });
 }
 
 /**
@@ -314,12 +345,14 @@ export async function stampDeliveredAfterEdit(
  * It bypasses changeStatus on purpose (that fires a second draft invoice), so it books the stamp itself.
  * `from` (IF-1S.7 7b, the invoice-first finalize): the status the caller expects. The write is then a compare-and-set on it,
  * so a cancel that landed since is never written over with DELIVERED: 409, and nothing (the stamp included) is written.
+ * `expectedRevision` (W-2706): the order revision the Issue page showed; an edit since is 409 ORDER_REVISION_STALE the same way.
  */
 export async function markSaleDelivered(
   prisma: Pick<PrismaService, "tenantTransaction">,
   orderId: string,
   deliveredAt: Date,
   from?: OrderStatus,
+  expectedRevision?: number,
 ): Promise<void> {
   await prisma.tenantTransaction(async (tx) => {
     // ONE status write (SA-1134 R-1): with `from` it is a compare-and-set, and no row matching is Prisma's P2025 (B1095).
@@ -332,6 +365,7 @@ export async function markSaleDelivered(
       if (!from || (e as { code?: string } | null)?.code !== "P2025") throw e;
       throw saleOrderChangedConflict();
     }
+    await assertRevisionCurrent(tx, orderId, expectedRevision); // W-2706: under the row lock the write took
     await stampDeliveredInFull(tx, orderId, "entry");
   });
 }

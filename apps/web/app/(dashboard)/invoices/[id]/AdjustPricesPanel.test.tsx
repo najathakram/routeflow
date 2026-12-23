@@ -202,7 +202,7 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("1 invoice was updated");
     expect(alert).toHaveTextContent("One invoice would now be overpaid");
-    expect(alert).toHaveTextContent("credit note");
+    expect(alert).toHaveTextContent("credit memo");
     expect(alert).not.toHaveTextContent("onerror");
   });
 
@@ -223,7 +223,7 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
     expect(alert).toHaveTextContent("would leave 2 invoices overpaid");
     expect(alert).toHaveTextContent("INV-2 would be overpaid by $20.00");
     expect(alert).toHaveTextContent("INV-4 would be overpaid by $5.00");
-    expect(alert).toHaveTextContent("credit note");
+    expect(alert).toHaveTextContent("credit memo");
     expect(document.body).not.toHaveTextContent(RAW);
     expect(document.body).not.toHaveTextContent("Failed to adjust prices");
     expect(toast).toHaveBeenCalledTimes(1);
@@ -246,7 +246,7 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Prices not changed");
     expect(alert).toHaveTextContent("Invoice INV-9 would be overpaid by $20.00");
-    expect(alert).toHaveTextContent("Issue a credit note instead");
+    expect(alert).toHaveTextContent("Issue a credit memo instead");
     expect(alert).not.toHaveTextContent(/0 invoices|1 invoices/);
     expect(document.body).not.toHaveTextContent(RAW);
     expect(toast).toHaveBeenCalledTimes(1);
@@ -264,7 +264,7 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("Prices not changed");
     expect(alert).toHaveTextContent("This change would leave an invoice overpaid");
-    expect(alert).toHaveTextContent("Issue a credit note instead");
+    expect(alert).toHaveTextContent("Issue a credit memo instead");
     expect(alert).not.toHaveTextContent(/\b0 invoices/);
     expect(document.body).not.toHaveTextContent(RAW);
     expect(toast).toHaveBeenCalledTimes(1);

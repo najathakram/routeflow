@@ -91,7 +91,7 @@ describe("W-1870 PR-0 B-skip: the skip link lands on the form", () => {
   it("on a New sale, activating Skip to content focuses the customer field", async () => {
     const user = userEvent.setup();
     renderWithProviders(<Shell />);
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     await user.click(screen.getByText("Skip to content"));
     expect(screen.getByPlaceholderText(/search customers/i)).toHaveFocus();
   });
@@ -100,7 +100,7 @@ describe("W-1870 PR-0 B-skip: the skip link lands on the form", () => {
     const user = userEvent.setup();
     renderWithProviders(<Shell />);
     await user.click(screen.getByText("Skip to content"));
-    const card = screen.getByRole("button", { name: /new sale/i });
+    const card = await screen.findByRole("button", { name: /^new invoice/i });
     expect(card).toHaveFocus();
     expect(document.getElementById("main-content")).not.toHaveFocus();
   });

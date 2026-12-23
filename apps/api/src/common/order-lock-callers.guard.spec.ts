@@ -103,6 +103,9 @@ const SETTLE_CALLERS: Record<string, string> = {
   // B1659 PR-C1: Update from order settles in its own apply tx, after withOrderBillingLock (Order, then the invoices).
   "invoices/invoices.service.ts#fromOrderDeps":
     "caller holds withOrderBillingLock (Order then Invoice, SA-760 R-1): UpdateFromOrderService.inLock or the order edit's tx",
+  // W-2591: the settle the edit ran only after its commit now also runs inside it, before the cut's excess is judged.
+  "invoices/restated-money.ts#settleRestatedMoneyInTx":
+    "caller holds withOrderBillingLock (Order then Invoice, SA-760 R-1): the order edit's restate, after its rebuild",
   "orders/orders.service.ts#syncAndSettleOrderCredits":
     "lockOrderRow, first statement (SA-706a); create() and reconcileOrderAfterEdit both go through it",
   "orders/orders.service.ts#changeStatus":
@@ -323,6 +326,7 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
         `${IS}#reconcileOrderDeliveredInvoicesLocked`,
         `${IS}#splitDeps`,
         `${IS}#projectEditedInvoiceTotals`, // planOnly: the overpay judge's read-only projection
+        "invoices/order-draft-plan.ts#planOrderDraft", // W-2635: planOnly too, reached only from the projection above
         // the deps-injected extraction (split-draft-reconcile.ts): its interface member and its one call
         "invoices/split-draft-reconcile.ts#rebuildSiblingDrafts",
         "invoices/split-draft-reconcile.ts#reconcileSplitOrderDrafts",
@@ -639,7 +643,8 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoices.service.ts#deleteInvoice": "Order > Invoice",
     "invoices/invoices.service.ts#markSent": "Order > Invoice > CreditNote",
     "invoices/invoices.service.ts#rebuildIssuedDepositMirrorOnDelivery": "Order > Invoice",
-    "invoices/correction/void-sale.ts#voidSale": "Order > Invoice", // IF-1S.5: the cancel's own lock, taken first to judge under it
+    "invoices/correction/sale-header-edit.ts#saveSaleHeader": "Order > Invoice", // W-2580: lockInvoiceRow first (the invoice row only)
+    "invoices/correction/void-sale.ts#voidSale": "Return > Order > Invoice", // IF-1S.5: the cancel's own lock, taken first to judge under it; W-2658: the sale's inline Return rows before it
     "invoices/invoice-customer-move.ts#writeMove": "Order > Invoice", // W-1850 PR-1 / W-1854: lockInvoiceRow(tx, id, orderId) first (Order, then Invoice); an order-less invoice has no Order; the order-merge advisories and both customers' returns locks are taken before the tx body
     "invoices/invoice-draft-return.ts#revertInvoiceToDraftFlow": "Order > Invoice", // SA-1508: lockInvoiceRow first
     "invoices/invoice-order-match.ts#assertDoorReachesInvoices": "Order > Invoice", // B1659: withOrderBillingLock, then reads
@@ -648,6 +653,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "invoices/invoices.service.ts#unvoidInvoice": "Order > Invoice",
     "invoices/invoices.service.ts#voidInvoice": "Order > Invoice",
     "invoices/invoice-void-tx.ts#voidInvoiceCoreInTx": "Invoice > CreditNote", // W-1504 PR-2: moved from invoices.service.ts
+    "invoices/restated-money.ts#settleRestatedMoneyInTx": "Order > Invoice > CreditNote", // W-2591: the settle's own locks, on rows the edit holds, before own credit (AdvancePayment) is drawn
     "invoices/standalone-payment-writer.ts#writeStandalonePayment": "Order > Invoice",
     "invoices/locked-invoice-edit.ts#loadLockedInvoiceForEdit": "Order > Invoice",
     "invoices/order-billing-lock.ts#inOrderBillingTx": "Order > Invoice",

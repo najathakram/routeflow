@@ -5,8 +5,8 @@ import { PriceEditRow } from "./price-edit-row";
 
 /**
  * Order edit: the price-history button sits beside the price input and "Use this price" goes
- * through the SAME path as typing (commitPrice -> onPriceChange), so a SPECIAL line still asks for
- * its reason and the margin-floor hint still keys off the resulting price.
+ * through the SAME path as typing (commitPrice -> onPriceChange), so a SPECIAL line still offers
+ * no box by itself and the margin-floor hint still keys off the resulting price.
  */
 
 const mockGet = jest.fn();
@@ -22,24 +22,17 @@ const history = {
   unitHint: "case",
 };
 
-function Harness({
-  isSpecial = true,
-  withHistory = true,
-}: {
-  isSpecial?: boolean;
-  withHistory?: boolean;
-}) {
+function Harness({ withHistory = true }: { withHistory?: boolean }) {
   const [price, setPrice] = React.useState(10);
   return (
     <PriceEditRow
       unitWord="case"
       basePrice={12}
       unitPrice={price}
-      originalUnitPrice={10}
+      showReason={price !== 10}
       onPriceChange={setPrice}
       onAmountOffRefused={() => {}}
       onReasonChange={() => {}}
-      isSpecial={isSpecial}
       history={withHistory ? history : undefined}
     />
   );
@@ -88,7 +81,7 @@ describe("PriceEditRow price history (order edit)", () => {
     expect(screen.queryByRole("button", { name: "Price history" })).not.toBeInTheDocument();
   });
 
-  it("opening and closing leaves the price alone; Use this price changes it through the normal path (reason now required)", async () => {
+  it("opening and closing leaves the price alone; Use this price changes it through the normal path (a reason is offered, never required)", async () => {
     const user = userEvent.setup();
     renderWithProviders(<Harness />);
     const input = screen.getAllByRole("textbox")[0] as HTMLInputElement;
@@ -101,13 +94,13 @@ describe("PriceEditRow price history (order edit)", () => {
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "Price history" })).toHaveFocus(),
     );
-    expect(screen.queryByPlaceholderText("reason (required)")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /reason/i })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Price history" }));
     const dialog = await screen.findByRole("dialog", { name: "Price history" });
     await user.click(within(dialog).getByRole("button", { name: "Use this price ($13.50)" }));
     expect((screen.getAllByRole("textbox")[0] as HTMLInputElement).value).toBe("13.50");
-    // the SPECIAL line's existing rule: a changed price needs a documented reason
-    expect(screen.getByPlaceholderText("reason (required)")).toBeRequired();
+    expect(screen.getByRole("button", { name: /^Add a reason/ })).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: /^Reason/ })).not.toBeInTheDocument();
   });
 });

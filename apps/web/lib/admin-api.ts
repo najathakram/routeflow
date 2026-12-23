@@ -1,5 +1,6 @@
 import axios from "axios";
 import { adminLoginUrl } from "@/lib/platform-admin/admin-return-path";
+import { serverDidNotJudge } from "@/lib/refresh-no-answer";
 
 const BASE_URL =
   typeof window !== "undefined"
@@ -83,6 +84,7 @@ superAdminClient.interceptors.response.use(
       return superAdminClient(original);
     } catch (refreshError) {
       processQueue(refreshError, null);
+      if (serverDidNotJudge(refreshError)) return Promise.reject(refreshError);
       if (typeof window !== "undefined") {
         localStorage.removeItem("superAdminToken");
         localStorage.removeItem("superAdminRefreshToken");

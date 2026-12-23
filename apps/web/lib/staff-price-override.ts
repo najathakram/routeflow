@@ -11,18 +11,13 @@ export interface OverridableLine {
   isUnlisted?: boolean;
 }
 
-/** The server's refusal text, word for word (orders/staff-override.ts). */
-export const reasonRequiredMessage = (productName: string) =>
-  `A reason is required to change ${productName || "this"} — it's this customer's special price`;
-
-const decide = (li: OverridableLine, price: number, hasReason: boolean) =>
+const decide = (li: OverridableLine, price: number) =>
   decideStaffOverride({
     overridePrice: price,
     // A new line's baseline is the customer's tier price: the special price, else list (tier 1).
     baselinePrice: li.specialPrice ?? li.listPrice,
     listPrice: li.listPrice,
     isSpecialTier: li.specialPrice != null,
-    hasReason,
   });
 
 /**
@@ -38,8 +33,7 @@ export function applyTypedPrice<T extends OverridableLine>(
   typed: number,
   opts?: { memoryMayBook?: boolean },
 ): T & { unitPrice: number; priceType: "STANDARD" | "SPECIAL" | "DISCOUNTED" | "MANUAL" } {
-  const d = decide(li, Math.max(0, typed), true);
-  if ("refused" in d) throw new Error("unreachable: a reason is assumed when classifying");
+  const d = decide(li, Math.max(0, typed));
   const overridden = d.priceType === "DISCOUNTED" || d.priceType === "MANUAL";
   if (!overridden && opts?.memoryMayBook && !li.isUnlisted) {
     const price = Math.max(0, typed);
@@ -56,10 +50,4 @@ export function applyTypedPrice<T extends OverridableLine>(
     unitPrice: d.unitPrice,
     priceType: d.priceType,
   };
-}
-
-/** True when saving this line would be refused by the server: an override with no reason. */
-export function lineNeedsReason(li: OverridableLine): boolean {
-  if (li.isUnlisted || li.discountedPrice == null) return false;
-  return "refused" in decide(li, li.discountedPrice, !!li.overrideReason?.trim());
 }

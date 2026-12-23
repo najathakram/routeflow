@@ -11,11 +11,16 @@ import { CREDIT_WORDS } from "@routeflow/types";
  * ALLOW with its exact count. A later PR that changes a site removes its row (the count must match exactly, so a stale
  * row fails too); a new use of an old word, or a count that grew, fails here. The api has the same pin
  * (apps/api/src/common/credit-words.census.spec.ts); the phone follows one train later with its own.
+ *
+ * W-2539 (owner): the document that gives a customer credit is a "credit memo"; "credit note" is retired the same way.
+ * Slugs ("/credit-notes"), codes and field names are not words, so the pattern asks for a space.
  */
-const OLD_WORDS = /store credit|in wallet|unallocated \(→ advance\)|advance balance/gi;
+const OLD_WORDS =
+  /store credit|in wallet|unallocated \(→ advance\)|advance balance|credit(?:\s+|-(?=notes?\s))notes?\b/gi;
 
 /** file (from apps/web, forward slashes) -> how many old words its renderer strings still hold */
 const ALLOW: Record<string, number> = {
+  "app/(dashboard)/_components/nav-index.ts": 1, // a hidden search word: the page's retired name (NAV_ALIASES)
   "app/(dashboard)/finance/payments/page.tsx": 1,
   "app/(dashboard)/invoices/[id]/page.tsx": 1,
   "app/(dashboard)/orders/_components/CounterTodaysSales.tsx": 2,
@@ -55,7 +60,7 @@ function walk(dir: string, out: string[] = []): string[] {
 }
 
 /** The old words in the string-like tokens of one source file (comments never reach a token). */
-function oldWordsIn(file: string): number {
+function oldWordsIn(file: string, words = OLD_WORDS): number {
   const src = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
   let n = 0;
   const visit = (node: ts.Node) => {
@@ -67,7 +72,7 @@ function oldWordsIn(file: string): number {
       ts.isTemplateTail(node) ||
       ts.isJsxText(node)
     ) {
-      n += (node.text.match(OLD_WORDS) ?? []).length;
+      n += (node.text.match(words) ?? []).length;
     }
     ts.forEachChild(node, visit);
   };
@@ -102,6 +107,16 @@ describe("the credit-word census (SA-1211 A1.4): web renderer strings", () => {
     ]) {
       expect(found[f]).toBeUndefined();
     }
+  });
+
+  it("W-2539: the shared packages' strings say credit memo, never credit note", () => {
+    const packages = path.join(ROOT, "..", "..", "packages");
+    const files = ["pricing", "returns", "scanning", "types", "ui"]
+      .flatMap((p) => walk(path.join(packages, p)))
+      .filter((f) => !f.split(path.sep).includes("dist"));
+    expect(files.length).toBeGreaterThan(50);
+    const uses = files.filter((f) => oldWordsIn(f, /credit(?:\s+|-(?=notes?\s))notes?\b/gi) > 0);
+    expect(uses.map((f) => path.relative(packages, f))).toEqual([]);
   });
 
   it("the counter method labels read the one noun (A1.4, A1.7: Advance reads Credit too)", () => {

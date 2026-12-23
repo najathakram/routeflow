@@ -129,13 +129,13 @@ describe("row 750 — the delivery date follows the tenant's day", () => {
   const openSale = async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     return user;
   };
   const openSaleWithRerender = async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     const view = renderWithProviders(<NewInvoicePage />);
-    await user.click(screen.getByRole("button", { name: /new sale/i }));
+    await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
     return view;
   };
   const allDates = () =>
@@ -170,7 +170,7 @@ describe("row 750 — the delivery date follows the tenant's day", () => {
     await user.click(await screen.findByText("Acme Co"));
     capturedOnScan!("012345678905");
     await screen.findByDisplayValue("Widget");
-    await user.click(screen.getByRole("button", { name: /create sale & invoice/i }));
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
     await waitFor(() => expect(mockCreateSale).toHaveBeenCalledTimes(1));
     expect(mockCreateSale.mock.calls[0][0]).not.toHaveProperty("deliveredOn");
   });

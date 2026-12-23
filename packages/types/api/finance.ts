@@ -2,6 +2,7 @@
 
 import type { CheckStatus } from "./enums";
 import type { API_ERROR_CODES } from "./error-codes";
+import { RECURRING_SALE_RUN_KEY_VALUES } from "./recurring-sale";
 
 /**
  * REG-B106: prefix of the recurring-invoice `lastError` recorded when the invoice WAS created but the run could not be
@@ -15,11 +16,16 @@ export const RUN_UNFINALIZED_PREFIX = "The invoice was created but the run could
  * DRAFT. Same rule: the cycle is ALREADY BILLED; the operator opens the invoice and sends it.
  */
 export const RUN_SEND_FAILED_PREFIX = "The invoice was created but could not be emailed";
-/** True when a recurring `lastError` means the cycle is already billed (a re-run would bill it twice). */
+/**
+ * True when a recurring `lastError` means the cycle is already billed (a re-run would bill it twice): one of the two
+ * prefixes above, or EXACTLY one of the sale-run keys (W-2573: the sale was saved, so the cycle is spent).
+ */
 export function isAlreadyBilledRunError(lastError?: string | null): boolean {
   return (
     !!lastError &&
-    (lastError.startsWith(RUN_UNFINALIZED_PREFIX) || lastError.startsWith(RUN_SEND_FAILED_PREFIX))
+    (lastError.startsWith(RUN_UNFINALIZED_PREFIX) ||
+      lastError.startsWith(RUN_SEND_FAILED_PREFIX) ||
+      (RECURRING_SALE_RUN_KEY_VALUES as readonly string[]).includes(lastError))
   );
 }
 

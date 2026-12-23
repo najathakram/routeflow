@@ -127,18 +127,25 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
     const snapshot = async () => {
       const where = { tenantId: tenant.id };
-      const [orders, invoices, pos, bills, payments] = await Promise.all([
+      const [orders, invoices, pos, bills, payments, returns] = await Promise.all([
         prisma.order.count({
           where: {
             ...where,
-            orderNumber: { in: ["E2E-FIX-ORD-DELIVERED", "E2E-FIX-ORD-SHIPPED"] },
+            orderNumber: {
+              in: ["E2E-FIX-ORD-DELIVERED", "E2E-FIX-ORD-SHIPPED", "E2E-FIX-ORD-RETURNED"],
+            },
           },
         }),
         prisma.invoice.count({
           where: {
             ...where,
             invoiceNumber: {
-              in: ["E2E-FIX-INV-PAID", "E2E-FIX-INV-SHIPPED", "E2E-FIX-INV-DELIVERED"],
+              in: [
+                "E2E-FIX-INV-PAID",
+                "E2E-FIX-INV-SHIPPED",
+                "E2E-FIX-INV-DELIVERED",
+                "E2E-FIX-INV-RETURNED",
+              ],
             },
           },
         }),
@@ -151,13 +158,56 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
           },
         }),
         prisma.invoicePayment.count({ where: { paymentNumber: "E2E-FIX-PAY-001" } }),
+        prisma.return.count({ where: { ...where, returnNumber: "E2E-FIX-RET-001" } }),
       ]);
-      return { orders, invoices, pos, bills, payments };
+      const returnsCustomers = await prisma.customer.count({
+        where: { ...where, user: { username: "e2e_fixture_returns" } },
+      });
+      return { orders, invoices, pos, bills, payments, returns, returnsCustomers };
     };
     runSeed(dbUrl);
-    expect(await snapshot()).toEqual({ orders: 2, invoices: 3, pos: 1, bills: 1, payments: 1 });
+    expect(await snapshot()).toEqual({
+      orders: 3,
+      invoices: 4,
+      pos: 1,
+      bills: 1,
+      payments: 1,
+      returns: 1,
+      returnsCustomers: 1,
+    });
     runSeed(dbUrl);
-    expect(await snapshot()).toEqual({ orders: 2, invoices: 3, pos: 1, bills: 1, payments: 1 });
+    expect(await snapshot()).toEqual({
+      orders: 3,
+      invoices: 4,
+      pos: 1,
+      bills: 1,
+      payments: 1,
+      returns: 1,
+      returnsCustomers: 1,
+    });
+
+    // The return, its order and its invoice sit on the returns customer, so no shared fixture customer moves.
+    const owner = await prisma.customer.findFirstOrThrow({
+      where: { tenantId: tenant.id, user: { username: "e2e_fixture_returns" } },
+    });
+    const owned = await Promise.all([
+      prisma.return.findFirstOrThrow({
+        where: { tenantId: tenant.id, returnNumber: "E2E-FIX-RET-001" },
+      }),
+      prisma.order.findFirstOrThrow({
+        where: { tenantId: tenant.id, orderNumber: "E2E-FIX-ORD-RETURNED" },
+      }),
+      prisma.invoice.findFirstOrThrow({
+        where: { tenantId: tenant.id, invoiceNumber: "E2E-FIX-INV-RETURNED" },
+      }),
+    ]);
+    expect(owned.map((r) => r.customerId)).toEqual([owner.id, owner.id, owner.id]);
+    const shared = await prisma.customer.findMany({
+      where: { tenantId: tenant.id, user: { username: { startsWith: "e2e_fixture_cust_" } } },
+      select: { id: true },
+    });
+    expect(shared.length).toBeGreaterThan(0);
+    for (const c of shared) expect(owned.map((r) => r.customerId)).not.toContain(c.id);
   }, 300_000);
 
   // W-2525: the estimate email dialog's beta row. Create-only: one DRAFT estimate with two lines, on its own customer.
@@ -189,6 +239,32 @@ describeDb("e2e-seed.js commerce fixtures (B566) — real Postgres", () => {
     expect(second.estimates[0].items.map((i) => i.id)).toEqual(
       first.estimates[0].items.map((i) => i.id),
     );
+  }, 300_000);
+
+  // W-2476: the Backorder report's beta row. Create-only: one product, one order, one backordered boxed line.
+  it("W-2476: seeds E2E-FIX-BACKORDER once (one boxed backordered line), and a re-run adds nothing", async () => {
+    const tenant = await prisma.tenant.findUniqueOrThrow({ where: { slug: TENANT_SLUG } });
+    const snapshot = async () => {
+      const where = { tenantId: tenant.id };
+      const [products, orders, lines] = await Promise.all([
+        prisma.product.count({ where: { ...where, sku: "E2E-FIX-BACKORDER" } }),
+        prisma.order.count({ where: { ...where, orderNumber: "E2E-FIX-ORD-BACKORDER" } }),
+        prisma.orderItem.findMany({
+          where: { ...where, order: { orderNumber: "E2E-FIX-ORD-BACKORDER" } },
+        }),
+      ]);
+      return { products, orders, lines };
+    };
+    runSeed(dbUrl);
+    const first = await snapshot();
+    expect([first.products, first.orders, first.lines.length]).toEqual([1, 1, 1]);
+    expect(first.lines[0]).toMatchObject({ boxes: 3, pieces: 5 });
+    expect(Number(first.lines[0].qty)).toBe(77);
+    expect(Number(first.lines[0].backorderedPieces)).toBe(12);
+    runSeed(dbUrl);
+    const second = await snapshot();
+    expect([second.products, second.orders, second.lines.length]).toEqual([1, 1, 1]);
+    expect(second.lines[0].id).toBe(first.lines[0].id);
   }, 300_000);
 
   // W-2473: the reorder-point product for the Forecasting tab's Create PO, created once and left alone by a reseed.

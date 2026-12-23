@@ -127,7 +127,7 @@ export async function assertRecordFreeInTx(tx: Db, customerId: string): Promise<
 }
 
 const MONEY_BLOCKED =
-  "Delete blocked — the following customers hold credit notes, payments or advance payments that cannot be destroyed";
+  "Delete blocked — the following customers hold credit memos, payments or advance payments that cannot be destroyed";
 
 /** Per-customer count of money records (#2587 / SA-516): credit notes of any status, transaction payments, advance payments, invoice payments. */
 export async function countMoneyRecords(

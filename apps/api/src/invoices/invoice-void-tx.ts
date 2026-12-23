@@ -16,6 +16,9 @@ import { invoiceAuditSnapshot } from "./invoice-audit";
 import { CONFIRMED_PAYMENT } from "./payment-predicates";
 import { assertNotWrittenOff, writtenOffLocked, type WrittenOffDoor } from "./written-off-rule";
 
+// W-2620: the operator's plain void asks this on its locked row; the order cancel's void never does.
+export { lockedVoidRefusal } from "./invoice-sale-void-guard";
+
 /**
  * W-1504 PR-2: the invoice void core, moved out of InvoicesService (F-18 size ratchet). The collaborators arrive as a
  * deps object the service binds with closures, so a spy on the service still lands (the `draftReturnDeps()` pattern).

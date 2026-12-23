@@ -108,6 +108,7 @@ const PENDING_ON_CLOSE: ReadonlySet<RefundErrorKind> = new Set([
   "paidWithCredit",
   "exceedsCash",
   "dayClosed",
+  "saleVoided",
 ]);
 /** Refusals where the saved return can still be given as store credit (not a 403). */
 const CREDIT_INSTEAD: ReadonlySet<RefundErrorKind> = new Set([
@@ -123,6 +124,8 @@ export interface RecordedInfo {
   amount?: number;
   /** SA-727b: the return is saved but its refund is still pending (nothing paid out). */
   pending?: boolean;
+  /** Pending because the sale's invoice was voided or written off: no refund is coming. */
+  saleVoided?: boolean;
 }
 
 /** SA-929: what the SERVER recorded for a capture/store-credit answer. A return the server already refunded
@@ -156,6 +159,9 @@ export function RecordInlineReturnDialog({
   onRecorded,
   onCloseAutoFocus,
 }: RecordInlineReturnDialogProps) {
+  // W-2663: opened on an order's page (`orderId`), that order's goods are taken first; the quote, the re-quote and the
+  // capture all send it. A walk-in's `sourceOrderId` already pins the sale.
+  const preferOrderId = sourceOrderId ? undefined : orderId;
   const role = useOptionalAuth()?.user?.role;
   const { toast } = useToast();
   const { data: customerOrders } = useOrders(
@@ -333,6 +339,7 @@ export function RecordInlineReturnDialog({
         tender: effTender,
         amount: savedAmountOf(saved),
         pending: true,
+        ...(refundError === "saleVoided" && { saleVoided: true }),
       });
     }
     onClose();
@@ -378,7 +385,10 @@ export function RecordInlineReturnDialog({
           setServerAmount(null);
           setRequoting(true);
           requoteMutation.mutate(
-            buildQuoteRequest(customerId, sectionState.lines, undefined, sourceOrderId),
+            {
+              ...buildQuoteRequest(customerId, sectionState.lines, undefined, sourceOrderId),
+              preferOrderId,
+            },
             {
               onSuccess: (fresh) => {
                 setRequoting(false);
@@ -420,6 +430,7 @@ export function RecordInlineReturnDialog({
           reason: sectionState.captureReason,
           sourceOrderId,
         }),
+        ...(preferOrderId ? { preferOrderId } : {}),
         ...(showChoice ? { resolution: effResolution } : {}),
       },
       {
@@ -506,6 +517,7 @@ export function RecordInlineReturnDialog({
         customerId={customerId}
         entryOrderId={orderId}
         sourceOrderId={sourceOrderId}
+        preferOrderId={preferOrderId}
         resetToken={openSeq}
         getQuoteEnabled={!!carryingOrderId}
         waitingFor="Choose which order this credit applies to."
@@ -793,7 +805,7 @@ function RefundChoice({
       <span className="text-danger">
         {startsSaved ? errorText.slice(SAVED.length).trim() : errorText}
       </span>
-      {error === "dayClosed" && returnHref && (
+      {(error === "dayClosed" || error === "saleVoided") && returnHref && (
         <>
           {" "}
           <Link href={returnHref} className="font-medium text-brand-600 underline">

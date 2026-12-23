@@ -106,18 +106,18 @@ const TIERED = { id: "prod-1", name: "Tiered Widget", pricePerUnit: "10", priceT
 async function openNewSale() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name: /new sale/i }));
+  await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
   const customerInput = screen.getByPlaceholderText(/search customers/i);
   await user.click(customerInput);
   await user.click(await screen.findByText("Acme Co"));
   return user;
 }
 const submitSale = (user: ReturnType<typeof userEvent.setup>) =>
-  user.click(screen.getByRole("button", { name: /create sale|save draft invoice/i }));
+  user.click(screen.getByRole("button", { name: /issue invoice|save draft invoice/i }));
 const sentItems = () =>
   (mockCreateSale.mock.calls[0][0] as { items: Array<Record<string, unknown>> }).items;
 
-describe("#2696(c) SA-558e — New sale: a special price moves only with a reason", () => {
+describe("#2696(c) SA-558e — New sale: a special price moves with or without a reason", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockCustomers = [{ id: "cust-1", businessName: "Acme Co", pricingTier: 3 }];
@@ -125,32 +125,32 @@ describe("#2696(c) SA-558e — New sale: a special price moves only with a reaso
     mockSearchProducts = [TIERED];
   });
 
-  it("the special price itself needs no reason; the sale sends it", async () => {
+  it("the price on screen is billed: the special price is sent, with no reason (W-2854 accepted case)", async () => {
     const user = await openNewSale();
     capturedOnScan!("111");
     await screen.findByDisplayValue("Tiered Widget");
-    expect(screen.queryByLabelText("Reason (required)")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^(Add a reason|Reason:)/ }),
+    ).not.toBeInTheDocument();
     await submitSale(user);
     await waitFor(() => expect(mockCreateSale).toHaveBeenCalled());
     expect(sentItems()[0]).toMatchObject({ productId: "prod-1", unitPrice: 8 });
     expect(sentItems()[0]).not.toHaveProperty("overrideReason");
   });
 
-  it("red-first: off the special price, a reason is required and the sale is BLOCKED, naming the product", async () => {
+  it("W-2854: off the special price the sale goes through with no reason, behind a quiet link", async () => {
     const user = await openNewSale();
     capturedOnScan!("111");
     await screen.findByDisplayValue("Tiered Widget");
     const price = screen.getByLabelText("Unit price");
     await user.clear(price);
     await user.type(price, "6");
-    expect(screen.getByLabelText("Reason (required)")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Add a reason/ })).toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Reason, optional/)).not.toBeInTheDocument();
     await submitSale(user);
-    expect(mockCreateSale).not.toHaveBeenCalled();
-    expect(mockToast).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: expect.stringMatching(/reason is required to change Tiered Widget/),
-      }),
-    );
+    await waitFor(() => expect(mockCreateSale).toHaveBeenCalled());
+    expect(sentItems()[0]).toMatchObject({ unitPrice: 6 });
+    expect(sentItems()[0]).not.toHaveProperty("overrideReason");
   });
 
   it("red-first: with a reason the sale carries unitPrice + overrideReason", async () => {
@@ -160,7 +160,8 @@ describe("#2696(c) SA-558e — New sale: a special price moves only with a reaso
     const price = screen.getByLabelText("Unit price");
     await user.clear(price);
     await user.type(price, "6");
-    await user.type(screen.getByLabelText("Reason (required)"), "dented");
+    await user.click(screen.getByRole("button", { name: /^Add a reason/ }));
+    await user.type(screen.getByLabelText(/^Reason, optional/), "dented");
     await submitSale(user);
     await waitFor(() => expect(mockCreateSale).toHaveBeenCalled());
     expect(sentItems()[0]).toMatchObject({ unitPrice: 6, overrideReason: "dented" });

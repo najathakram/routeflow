@@ -63,7 +63,7 @@ export class CreateInvoiceItemDto {
   /** Per-line note (buyer-visible; prints under the description on the PDF). */
   @IsOptional() @StripHtml() @IsString() @MaxLength(2000) notes?: string;
   /**
-   * H3b: why a staff price moves off this customer's tier price (required when it moves off a SPECIAL one).
+   * H3b: why a staff price moves off this customer's tier price (optional, W-2854).
    * Trimmed, then judged by `decideStaffOverride`; stored on the line with the acting user.
    */
   @IsOptional()

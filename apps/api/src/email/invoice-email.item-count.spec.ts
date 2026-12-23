@@ -140,3 +140,14 @@ describe("invoice e-mail item count (W-1185)", () => {
     expect(text).toContain("Items: 1 line · 1 box");
   });
 });
+
+describe("an unclear line (W-2776)", () => {
+  it("shows the lines only, as the web page does: a bare line of a boxed product", () => {
+    const { html, text } = build([
+      item("Sample Cola", { qty: 2, product: { unit: "each", unitsPerBox: 10 } }),
+      item("Sample Gum", { qty: 3, product: { unit: "each" } }),
+    ]);
+    expect(html).toContain("2 lines</td>");
+    expect(text).toContain("Items: 2 lines\n");
+  });
+});

@@ -16,8 +16,13 @@ const read = (rel: string) => fs.readFileSync(path.join(WEB, rel), "utf8");
 const PALETTE_JSON = path.resolve(WEB, "../../packages/types/brand/palette.json");
 const palette = JSON.parse(fs.readFileSync(PALETTE_JSON, "utf8")) as {
   color: Record<string, string>;
+  site?: Record<string, string>;
 };
 const COLORS = Object.entries(palette.color);
+/** What the site's pages are served: the `site` layer (owner 12-21, bluer blues) over the colours. */
+const SITE_COLORS = Object.entries({ ...palette.color, ...palette.site });
+/** Every palette value, the app's and the site's: none may be typed in a site stylesheet. */
+const ALL_COLORS = [...COLORS, ...Object.entries(palette.site ?? {})];
 
 /** The six digit colour (lower case, no alpha) of a 3, 4, 6 or 8 digit hex, else null. */
 function expandHex(digits: string): string | null {
@@ -53,7 +58,7 @@ describe("T14a: the injected palette", () => {
       const head = html.slice(html.indexOf("<head"), html.indexOf("</head>"));
       expect(head).toContain('<style id="brand-tokens">');
       const css = styleOf(html);
-      for (const [key, value] of COLORS) expect(css).toContain(`--brand-${key}:${value};`);
+      for (const [key, value] of SITE_COLORS) expect(css).toContain(`--brand-${key}:${value};`);
     },
   );
 });
@@ -78,12 +83,17 @@ describe("T14a: the contract block of rf-graphics.css", () => {
     "--rf-wh-work": "#E9E4DB",
     "--rf-wh-work-2": "#DCD6CB",
     "--rf-wh-work-wall": "#C2BBAE",
-    "--rf-wh-sell": "#1B2638",
-    "--rf-wh-sell-2": "#27364C",
+    // owner 12-21: the scene navies carry 15 points more saturation, like the site's ink and steel
+    "--rf-wh-sell": "#15243E",
+    "--rf-wh-sell-2": "#1E3455",
     "--rf-wh-sell-wall": "#04070D",
     // SA-1203 A5: box art is kraft, not a copper tint; only these two values, SA-1203 A6 4(b)
     "--rf-box-front": "#9A8260",
     "--rf-box-side": "#6E5A40",
+    // owner 12-22: the site's one blue for buttons, links and labels, its deep shade and its on-panel shade
+    "--rf-blue": "#14467F",
+    "--rf-blue-deep": "#0F2F5C",
+    "--rf-blue-light": "#A9C8F0",
   };
   /** The old names are gone (lane 2.1b-last): nothing typed in the block may be a legacy alias. */
   const LEGACY_TYPED = new Set<string>();
@@ -108,7 +118,7 @@ describe("T14a: the contract block of rf-graphics.css", () => {
   });
 
   it("no non-palette typed value equals a palette value (that would be a typed palette colour)", () => {
-    const palValues = new Set(COLORS.map(([, v]) => v.toLowerCase()));
+    const palValues = new Set(ALL_COLORS.map(([, v]) => v.toLowerCase()));
     for (const v of Object.values(NON_PALETTE)) expect(palValues.has(v.toLowerCase())).toBe(false);
   });
 
@@ -139,20 +149,22 @@ describe("T14a: the contract block of rf-graphics.css", () => {
     const jobs: Record<string, string> = {
       "--rf-text": "var(--rf-ink)",
       "--rf-text-2": "var(--rf-steel)",
-      "--rf-btn": "var(--rf-ink)",
-      "--rf-btn-press": "var(--rf-ink-press)",
+      "--rf-btn": "var(--rf-blue)",
+      "--rf-btn-press": "var(--rf-blue-deep)",
       "--rf-btn-fg": "var(--rf-white)",
-      "--rf-panel": "var(--rf-ink)",
+      "--rf-panel": "var(--rf-blue-deep)",
       "--rf-on-panel": "var(--rf-white)",
       "--rf-on-panel-2": "var(--rf-bone)",
       "--rf-soft": "var(--rf-bone)",
-      "--rf-link": "var(--rf-copper-dark)",
-      "--rf-link-on-panel": "var(--rf-copper-light)",
+      "--rf-link": "var(--rf-blue)",
+      "--rf-link-on-panel": "var(--rf-blue-light)",
       // SA-1203 A5: the ring is ink, not the accent.
       "--rf-focus": "var(--rf-text)",
-      "--rf-accent": "var(--rf-copper)",
-      "--rf-accent-on-panel": "var(--rf-copper-light)",
-      "--rf-ring": "0 0 0 1px var(--rf-line)",
+      "--rf-accent": "var(--rf-blue)",
+      "--rf-accent-on-panel": "var(--rf-blue-light)",
+      // owner 12-22: the line carries a faint shadow
+      "--rf-ring":
+        "0 0 0 1px var(--rf-line),0 1px 2px color-mix(in srgb,var(--rf-ink) 5%,transparent),0 10px 24px -14px color-mix(in srgb,var(--rf-ink) 22%,transparent)",
     };
     for (const [name, value] of Object.entries(jobs)) expect(decls.get(name)?.[0]).toBe(value);
     for (const name of ["--rf-wh-work", "--rf-wh-sell", "--rf-wh-focus", "--rf-wh-focus-wall"]) {
@@ -166,7 +178,7 @@ describe("T14a: the contract block of rf-graphics.css", () => {
     );
     expect(block).toContain("--rf-h1:clamp(44px,5vw,72px);--rf-h1-tr:-.04em;");
     expect(block).toContain(
-      "--rf-r-stage:32px;--rf-r-card:24px;--rf-r-inner:18px;--rf-r-tile:12px;",
+      "--rf-r-stage:18px;--rf-r-card:14px;--rf-r-inner:12px;--rf-r-tile:9px;--rf-r-btn:10px;",
     );
   });
 
@@ -195,7 +207,7 @@ describe("T35d: no palette value typed outside the injected style", () => {
   const FILES = [...cssFiles("public/site", true), "components/site-frame/site-frame.css"];
 
   const PALETTE_RGB = new Map(
-    COLORS.map(([, v]) => [v.slice(1, 7).toLowerCase(), v.toUpperCase()]),
+    ALL_COLORS.map(([, v]) => [v.slice(1, 7).toLowerCase(), v.toUpperCase()]),
   );
   /** Every palette colour a stylesheet types, in any spelling: #fff, #fffa (short, with alpha),
    *  #FFFFFF, #ffffff1a (long, with alpha) all count as the palette value they start with. */

@@ -1,5 +1,5 @@
 // The capture-row contract: a ```beta-captures JSON block in a PR body. No arbitrary code: six step verbs only.
-import { BETA_LOGINS, BETA_MAX_ROWS } from "./config.mjs";
+import { BETA_LOGINS, BETA_MAX_ROWS, BETA_WIDTHS } from "./config.mjs";
 
 /** One exhaustive map: verb -> shape check on its argument. A new verb is one entry here. */
 export const STEP_VERBS = {
@@ -21,6 +21,9 @@ export const STEP_VERBS = {
   press: (a) => typeof a === "string" && a.length > 0,
 };
 
+// The back office is apps/web/app/(platform-admin)/admin/**; resolved as a URL so `..` cannot slip past.
+const isBackOffice = (p) => /^\/admin(\/|$)/.test(new URL(p, "http://x").pathname);
+
 export function parseRows(body) {
   const m = /```beta-captures\s*\n([\s\S]*?)\n```/.exec(body ?? "");
   if (!m) return [];
@@ -34,7 +37,7 @@ export function parseRows(body) {
   return rows;
 }
 
-/** Throws naming the row on any refusal; returns rows with `{seed.*}` resolved and `surface` defaulted to web. */
+/** Throws naming the row on any refusal; returns rows with `{seed.*}` resolved, `surface` defaulted to web and `widths` to BETA_WIDTHS. */
 export function validateRows(rows, seedMap) {
   if (rows.length > BETA_MAX_ROWS) throw new Error(`${rows.length} rows: at most ${BETA_MAX_ROWS}`);
   return rows.map((row, i) => {
@@ -47,6 +50,14 @@ export function validateRows(rows, seedMap) {
       throw new Error(
         `row ${name}: unknown login ${JSON.stringify(row.login)} (${Object.keys(BETA_LOGINS).join(", ")})`,
       );
+    const { widths = BETA_WIDTHS } = row;
+    if (
+      !Array.isArray(widths) ||
+      !widths.length ||
+      !widths.every((w) => BETA_WIDTHS.includes(w)) ||
+      new Set(widths).size !== widths.length
+    )
+      throw new Error(`row ${name}: widths must be a non-empty list of ${BETA_WIDTHS.join("/")}`);
     const path = row.path.replace(/\{seed\.([^}]+)\}/g, (_, key) => {
       if (!(key in seedMap)) throw new Error(`row ${name}: unknown seed token {seed.${key}}`);
       // A string value is a literal; an object entry (scripts/beta/seed-map.json) is looked up after the seed, so the token stays.
@@ -75,8 +86,18 @@ export function validateRows(rows, seedMap) {
           `row ${name}: step ${JSON.stringify(step)} is not in the vocabulary (${Object.keys(STEP_VERBS).join(", ")})`,
         );
     }
-    return { ...row, path, surface: "web", steps: row.steps ?? [] };
+    const gotos = [path, ...(row.steps ?? []).flatMap((s) => s.goto ?? [])];
+    const admin = row.login !== "platformAdmin" && gotos.find(isBackOffice);
+    if (admin) throw new Error(`row ${name}: ${admin} needs "login": "platformAdmin"`);
+    return { ...row, path, surface: "web", steps: row.steps ?? [], widths };
   });
+}
+
+/** The BETA line claims every width, so validated rows must cover each one between them. */
+export function assertWidthCoverage(rows) {
+  const missing = BETA_WIDTHS.filter((w) => !rows.some((r) => r.widths.includes(w)));
+  if (missing.length)
+    throw new Error(`beta rows together must cover every width; missing ${missing.join("/")}`);
 }
 
 /** Fills `{seed.key}` from resolved ids; a key with no id throws naming it. */

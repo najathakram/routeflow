@@ -295,6 +295,76 @@ describe("InvoicesService.update() — B1043 the header-only PATCH on the one bu
     });
   });
 
+  describe("W-2537 PR-B1: a pending mirror, through the real pre-delivery lock", () => {
+    const mirrorRefusal = {
+      status: 400,
+      message: expect.stringContaining("can't be sent or edited until the order is delivered"),
+    };
+    const pendingMirror = () => {
+      arrange({ orderId: "ord-1" }, [row()]);
+      prisma.order.findFirst.mockResolvedValue({
+        status: "PENDING",
+        orderNumber: "1042",
+        fulfillPath: null,
+        lineItems: [],
+      });
+    };
+
+    it("case A: a notes-only save is stored", async () => {
+      pendingMirror();
+      await service.update("inv-1", { notes: "Gate code 12" });
+      expect(written()).toEqual({ notes: "Gate code 12" });
+    });
+
+    it("case B: notes plus a discount is still refused", async () => {
+      pendingMirror();
+      await expect(
+        service.update("inv-1", { notes: "Gate code 12", discount: 1 }),
+      ).rejects.toMatchObject(mirrorRefusal);
+      nothingWritten();
+    });
+
+    it("case C: a depositPercent alone is still refused", async () => {
+      pendingMirror();
+      await expect(service.update("inv-1", { depositPercent: 25 })).rejects.toMatchObject(
+        mirrorRefusal,
+      );
+      nothingWritten();
+    });
+  });
+
+  describe("W-2537 PR-B1: what else the real lock still refuses on a pending mirror", () => {
+    const pendingMirror = () => {
+      arrange({ orderId: "ord-1" }, [row()]);
+      prisma.order.findFirst.mockResolvedValue({
+        status: "PENDING",
+        orderNumber: "1042",
+        fulfillPath: null,
+        lineItems: [],
+      });
+    };
+    const refused = {
+      status: 400,
+      message: expect.stringContaining("can't be sent or edited until the order is delivered"),
+    };
+
+    it.each([
+      ["issueDate alone", { issueDate: "2026-11-20" }],
+      ["notes plus issueDate", { notes: "Gate code 12", issueDate: "2026-11-20" }],
+      ["depositDueDate alone", { depositDueDate: "2026-12-30" }],
+    ])("refuses %s", async (_n, dto) => {
+      pendingMirror();
+      await expect(service.update("inv-1", dto)).rejects.toMatchObject(refused);
+      nothingWritten();
+    });
+
+    it("send() itself still refuses", async () => {
+      pendingMirror();
+      await expect(service.send("inv-1")).rejects.toMatchObject(refused);
+      nothingWritten();
+    });
+  });
+
   describe("side effects (parity with the items branch)", () => {
     it("recomputes the linked order once, and never touches the regulated ledger for unchanged lines", async () => {
       arrange({ orderId: "ord-1", subtotal: 100, taxAmount: 0, total: 100 }, [row()]);
@@ -307,6 +377,29 @@ describe("InvoicesService.update() — B1043 the header-only PATCH on the one bu
       expect(recompute).toHaveBeenCalledTimes(1);
       expect(recompute).toHaveBeenCalledWith("ord-1");
       expect(resync).not.toHaveBeenCalled();
+    });
+
+    it("W-2537 PR-B1: a notes-only save asks the pre-delivery lock as header-only, writes no order sync", async () => {
+      arrange({ orderId: "ord-1", subtotal: 100, taxAmount: 0, total: 100 }, [row()]);
+      const guard = jest
+        .spyOn(service as any, "assertOrderInvoiceUnlocked")
+        .mockResolvedValue(undefined);
+      const recompute = jest
+        .spyOn(service as any, "recomputeOrderFromInvoices")
+        .mockResolvedValue(undefined);
+      await service.update("inv-1", { notes: "Gate code 12", terms: "Net 15" });
+      expect(guard).toHaveBeenCalledWith(expect.anything(), { headerOnly: true });
+      expect(recompute).not.toHaveBeenCalled(); // order, its revision and stock are untouched
+    });
+
+    it("W-2537 PR-B1: a save with a discount is not header-only (the lock still applies)", async () => {
+      arrange({ orderId: "ord-1", subtotal: 100, taxAmount: 0, total: 100 }, [row()]);
+      const guard = jest
+        .spyOn(service as any, "assertOrderInvoiceUnlocked")
+        .mockResolvedValue(undefined);
+      jest.spyOn(service as any, "recomputeOrderFromInvoices").mockResolvedValue(undefined);
+      await service.update("inv-1", { discount: 1 });
+      expect(guard).toHaveBeenCalledWith(expect.anything(), { headerOnly: false });
     });
 
     it("a refused PATCH recomputes nothing", async () => {

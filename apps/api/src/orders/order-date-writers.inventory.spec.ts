@@ -44,11 +44,16 @@ describe("W-1188: one order-date writer, one gate", () => {
     // dated/undated split `where`, the `orderBy` and the `select` (3 keys). All reads; it never writes Order.orderDate.
     // invoice-first-sale.ts (IF-1S.7 7b, reviewed 2026-12-07): the finalize SELECTS the order's day to count a built
     // invoice's Net N from the same issue day createInvoiceFromOrder uses (orderInvoiceIssueDate). A read; it never writes.
+    // backorder-report.ts (W-2476): the report filters orders by day (2 where keys), selects it, and maps it out as the row's
+    // day (orderDate ?? createdAt). All reads; it never writes Order.orderDate.
+    // customer-order-suggestions.service.ts (W-2605, reviewed 2026-12-22): Sell again SELECTS the named sale's day to
+    // answer its date (orderDate ?? createdAt). A read; it never writes Order.orderDate.
     // order-date.ts holds the gate (resolve/drift/audit meta). A hit outside this list, or one more in a listed file,
     // fails here so a second writer (or an update path) cannot slip in beside the one reviewed writer.
     const reviewed: Record<string, number> = {
       "analytics/analytics.service.ts": 2,
-      "customers/customer-order-suggestions.service.ts": 3,
+      "bookkeeping/backorder-report.ts": 4,
+      "customers/customer-order-suggestions.service.ts": 4,
       "documents/receipt-model.ts": 1,
       "documents/receipt.fixtures.ts": 1,
       "documents/receipt.service.ts": 1,

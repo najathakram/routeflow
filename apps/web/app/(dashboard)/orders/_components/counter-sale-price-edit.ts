@@ -1,10 +1,4 @@
-import {
-  decideStaffOverride,
-  isSpecialTier,
-  roundMoney,
-  showOriginalPrice,
-  unitWords,
-} from "@routeflow/pricing";
+import { roundMoney, showOriginalPrice, unitWords } from "@routeflow/pricing";
 import {
   isBoxedLine,
   lineTotalAt,
@@ -174,26 +168,3 @@ export function discountsTotal(lines: readonly SaleLine[], hideOriginalPrice = f
 /** How many lines carry an edited price. */
 export const editedCount = (lines: readonly SaleLine[]): number =>
   lines.filter((l) => !!l.override).length;
-
-/**
- * The first edited line the server would refuse for want of a reason (a special-tier customer, a real change, no
- * reason on file). The rule is the shared `decideStaffOverride`, never a copy of it.
- */
-export function lineNeedingReason(
-  lines: readonly SaleLine[],
-  tierFor: (productId: string) => number,
-): SaleLine | null {
-  for (const l of lines) {
-    if (!l.override) continue;
-    const tierPrice = lineTierPrice(l);
-    const decision = decideStaffOverride({
-      overridePrice: l.unitPrice,
-      baselinePrice: tierPrice,
-      listPrice: l.listPrice ?? tierPrice,
-      isSpecialTier: l.special ?? isSpecialTier(tierFor(l.productId)),
-      hasReason: !!l.override.reason?.trim(),
-    });
-    if ("refused" in decision) return l;
-  }
-  return null;
-}

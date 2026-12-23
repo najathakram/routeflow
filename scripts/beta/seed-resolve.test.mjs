@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveSeedIds, neededKeys } from "./seed-resolve.mjs";
+import { resolveSeedIds, neededKeys, resolveRows } from "./seed-resolve.mjs";
 import { substitutePath } from "./rows.mjs";
 
 const MAP = JSON.parse(
@@ -248,6 +248,12 @@ const W2423_KEYS = {
     search: "E2E-FIX-INV-ONLINECARD",
     field: "invoiceNumber",
   },
+  // W-2591: a $0.00 payment row beside the payment that still pays the invoice
+  "invoice.movedToCredit": {
+    path: "/invoices",
+    search: "E2E-FIX-INV-MOVED",
+    field: "invoiceNumber",
+  },
   "creditNote.used": {
     path: "/credit-notes",
     search: "E2E-FIX-CN-USED",
@@ -269,4 +275,27 @@ test("W-2423: the new keys are in the map, resolve through the API, and each val
   }
   const ids = await resolveSeedIds(MAP, Object.keys(W2423_KEYS), cfg, fakeFetch(rowsByPath));
   assert.deepEqual(ids, Object.fromEntries(Object.keys(W2423_KEYS).map((k) => [k, `id-${k}`])));
+});
+test("a key that names its own workspace signs in there", async () => {
+  const calls = [];
+  const f = fakeFetch({ "/invoices": [{ id: "led-1", invoiceNumber: "E2E-FIX-INV-LED" }] }, calls);
+  const ids = await resolveSeedIds(MAP, ["invoice.led"], cfg, f);
+  assert.deepEqual(ids, { "invoice.led": "led-1" });
+  assert.deepEqual(
+    calls.map((c) => c.init.headers["x-tenant-slug"]),
+    ["e2e-invoiceled", "e2e-invoiceled"],
+  );
+});
+test("a seed token in a goto step is looked up and filled like one in the path", async () => {
+  const rows = [
+    {
+      name: "a",
+      path: "/invoices",
+      steps: [{ goto: "/invoices/{seed.invoice.led}/edit" }, { click: "Save changes" }],
+    },
+  ];
+  assert.deepEqual(neededKeys(rows), ["invoice.led"]);
+  const f = fakeFetch({ "/invoices": [{ id: "led-1", invoiceNumber: "E2E-FIX-INV-LED" }] }, []);
+  const [row] = await resolveRows(rows, MAP, cfg, f);
+  assert.deepEqual(row.steps, [{ goto: "/invoices/led-1/edit" }, { click: "Save changes" }]);
 });

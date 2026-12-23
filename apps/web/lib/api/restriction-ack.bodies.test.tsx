@@ -168,6 +168,16 @@ describe("staff write hooks carry the ack as top-level body fields", () => {
     expect(post.mock.calls[0]).toEqual([url]);
   });
 
+  it("W-2594: recurring Run now posts the period seen, on the first press too", async () => {
+    const { result } = renderHook(() => useRunRecurringInvoice(), { wrapper });
+    act(() => result.current.mutate({ id: "r1", nextRunAt: "2026-11-01T00:00:00.000Z" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0]).toEqual([
+      "/recurring-invoices/r1/run",
+      { nextRunAt: "2026-11-01T00:00:00.000Z" },
+    ]);
+  });
+
   it("POS finish sends the ack on its status PATCHes", async () => {
     const { result } = renderHook(() => usePosFinish(), { wrapper });
     act(() =>

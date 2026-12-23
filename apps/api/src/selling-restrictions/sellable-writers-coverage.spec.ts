@@ -75,6 +75,9 @@ const TABLE: Record<string, Row> = {
   "orders/delivered-stamp.ts::stampDeliveredInFull": X(
     "deliveredQty raised on a DELIVERED order's lines (SA-763r): books goods that already left, adds no line or ordered quantity",
   ),
+  "orders/delivered-stamp.ts::stampAddedCharges": X(
+    "deliveredQty set on product-less charge lines a sale edit just added: no product, adds no quantity",
+  ),
   // Owner ruling 2026-09-25 (#2093): at-door delivery of an order placed before a ban delivers up to the
   // ordered quantity; any increase, added line or substitution is blocked. That ceiling is
   // `assertDeliveriesFitStop` (pinned in routes/delivery-lines.util.spec.ts), so the path cannot sell more.

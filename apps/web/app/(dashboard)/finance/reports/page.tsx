@@ -55,7 +55,7 @@ import {
   Download,
   Printer,
 } from "lucide-react";
-import { Badge, cn, useToast, type ToastVariant } from "@routeflow/ui/web";
+import { Badge, badgeStatusLabel, cn, useToast, type ToastVariant } from "@routeflow/ui/web";
 import { INVOICE_STATUS_VALUES, type ToCollectState } from "@routeflow/types";
 import { InvoiceStatusPill } from "@/lib/invoice-status-display";
 import {
@@ -84,6 +84,8 @@ import { useFleetAccess } from "@/lib/api/addons";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
 import { ReportPicker } from "./_components/ReportPicker";
 import { CustomerCreditHeldReport } from "./_components/CustomerCreditHeldReport";
+import { BackorderReport } from "./_components/BackorderReport";
+import { ErrorState } from "./_components/ErrorState";
 import { ApAgingReport } from "./_components/ApAgingReport";
 import { useDeniedGroupsState } from "@/lib/api/my-permissions";
 
@@ -132,6 +134,11 @@ const REPORT_GROUPS = [
         label: "Sales by Driver",
         description: "Total sales grouped by delivery driver",
       },
+      {
+        id: "backorder",
+        label: "Backorders",
+        description: "Order lines that were short on stock when ordered",
+      },
     ],
   },
   {
@@ -168,7 +175,7 @@ const REPORT_GROUPS = [
       {
         id: "customer-credit-held",
         label: "Customer credit held",
-        description: "Unused advances and credit notes per customer (a liability)",
+        description: "Unused advances and credit memos per customer (a liability)",
       },
       {
         id: "estimate-details",
@@ -201,7 +208,7 @@ const REPORT_GROUPS = [
       {
         id: "refund-history",
         label: "Refund History",
-        description: "Credit note refunds, with voided payments and returned checks listed apart",
+        description: "Credit memo refunds, with voided payments and returned checks listed apart",
       },
     ],
   },
@@ -1213,7 +1220,7 @@ function ReceivableSummaryReport({ from, to }: { from?: string; to?: string }) {
           )}
           <tr className="bg-surface-raised">
             <td colSpan={5} className="px-4 py-2 text-navy">
-              Unused credit notes
+              Unused credit memos
             </td>
             <td />
             <td className="px-4 py-2 text-right text-navy">{fmt(breakdown.unusedCredit)}</td>
@@ -1233,6 +1240,10 @@ function ReceivableSummaryReport({ from, to }: { from?: string; to?: string }) {
     </table>
   );
 }
+
+// W-2567: how money received reads now; shown on both reports that show it
+const MONEY_RECEIVED_NOTE =
+  "Since 22 December 2026, a payment counts in full on the day it came in, even if part of it later became customer credit. Past months follow the same rule. Overpayments saved before 23 October 2026, or taken by a driver before 11 December 2026, still count when they are used.";
 
 function PaymentsReceivedReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = usePaymentsReceivedReport(from, to);
@@ -1255,6 +1266,7 @@ function PaymentsReceivedReport({ from, to }: { from?: string; to?: string }) {
           Total Received: {fmt(dataTotal)}
         </div>
       )}
+      <p className="mb-4 px-4 pt-3 text-xs text-navy/70">{MONEY_RECEIVED_NOTE}</p>
       <table className="w-full text-sm">
         <thead>
           <tr className="border-b border-surface-border bg-gray-50 text-navy/70">
@@ -1698,6 +1710,10 @@ function ExpensesByCustomerReport({ from, to }: { from?: string; to?: string }) 
   );
 }
 
+// W-2565: how cost of goods reads now
+const RETURNED_COST_NOTE =
+  "Since 22 December 2026, goods that came back on a credit memo and went on the shelf no longer count as cost. Past months changed too.";
+
 function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = useProfitAndLoss(from, to);
   void isFetching;
@@ -1708,6 +1724,7 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
     revenue: number;
     cogs: number;
     landedCostTrueUp?: number;
+    returnedCost?: number;
     grossProfit: number;
     operatingExpenses: number;
     badDebtExpense?: number;
@@ -1776,6 +1793,16 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
                 </td>
               </tr>
             ) : null}
+            {d.returnedCost ? (
+              <tr>
+                <td className="px-4 py-2 pl-12 text-xs text-navy/60">
+                  Goods back on the shelf, from credit memos
+                </td>
+                <td className="px-4 py-2 text-right text-xs text-navy/60">
+                  of which {fmt(-d.returnedCost)}
+                </td>
+              </tr>
+            ) : null}
             <tr className="bg-surface-raised/50">
               <td className="px-4 py-2.5 font-semibold text-navy">Gross Profit</td>
               <td className="px-4 py-2.5 text-right font-semibold text-navy">
@@ -1817,6 +1844,7 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
             </tr>
           </tbody>
         </table>
+        <p className="px-4 py-3 text-xs text-navy/70">{RETURNED_COST_NOTE}</p>
       </div>
     </div>
   );
@@ -1857,6 +1885,7 @@ function CashFlowReport({ from, to }: { from?: string; to?: string }) {
           {fmt(d.netCashFlow)}
         </p>
       </div>
+      <p className="col-span-full px-4 pb-3 text-xs text-navy/70">{MONEY_RECEIVED_NOTE}</p>
     </div>
   );
 }
@@ -1865,21 +1894,6 @@ function Spinner() {
   return (
     <div className="flex h-32 items-center justify-center">
       <div className="h-6 w-6 animate-spin rounded-full border-4 border-brand-500 border-t-transparent" />
-    </div>
-  );
-}
-
-function ErrorState({ onRetry }: { onRetry: () => void }) {
-  return (
-    <div className="flex flex-col items-center gap-3 py-16 text-center">
-      <p className="text-sm font-medium text-navy">Failed to load report</p>
-      <p className="text-xs text-navy/70">Check your connection and try again.</p>
-      <button
-        onClick={onRetry}
-        className="mt-1 rounded-lg border border-surface-border px-4 py-2 text-sm font-medium text-navy hover:bg-surface-raised"
-      >
-        Retry
-      </button>
     </div>
   );
 }
@@ -1920,7 +1934,7 @@ function StatusBadge({ status }: { status: string }) {
   const cls = OTHER_STATUS_BADGE_CLASSES[status] ?? "bg-gray-100 text-gray-600";
   return (
     <span className={cn("rounded-full px-2 py-0.5 text-xs font-medium", cls)}>
-      {status.charAt(0) + status.slice(1).toLowerCase().replace(/_/g, " ")}
+      {badgeStatusLabel(status)}
     </span>
   );
 }
@@ -2238,6 +2252,8 @@ function ReportViewer({
       return <SalesByItemReport from={from} to={to} />;
     case "sales-by-driver":
       return <SalesByDriverReport from={from} to={to} />;
+    case "backorder":
+      return <BackorderReport from={from} to={to} />;
     case "invoice-details":
       return (
         <InvoiceDetailsReport

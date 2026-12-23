@@ -81,8 +81,7 @@ import { useSentInvoiceEditConfirm } from "./_components/SentInvoiceEditConfirm"
 import { orderHasFinalInvoice } from "@/lib/unmark-shipped";
 import { orderActionAccess } from "./order-action-access";
 import { ShippedOrderExits } from "./ShippedOrderExits";
-import { OrderLineItemsTable } from "./_components/OrderLineItemsTable";
-import { OrderLineItemCards } from "./_components/OrderLineItemCards";
+import { orderLines } from "./_components/OrderLines";
 import { createInvoiceVariant } from "./_components/create-invoice-variant";
 import { creditSelectionsFromOrder, formatDateOnly } from "./order-detail-helpers";
 import { OrderDateHeader, OrderDateRow } from "./_components/OrderDateLine";
@@ -150,7 +149,7 @@ import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gat
 import { useCustomerLinePricing } from "@/lib/useCustomerLinePricing";
 import { MoneyInput } from "@/components/MoneyInput";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { formatUnitCounts, summarizeLineCounts } from "@routeflow/pricing";
+import { boxesIfUnclear, formatUnitCounts, summarizeLineCounts } from "@routeflow/pricing";
 import { isEditDirty, useOrderEditLeaveGuard } from "./edit-leave-guard";
 import { AppliedCreditsPanel, appliedOnOrderRows } from "./AppliedCreditsPanel";
 import { SplitInvoiceModal } from "../_components/SplitInvoiceModal";
@@ -164,7 +163,6 @@ import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate
 import {
   type ApiOrderStatus,
   type EditItemState,
-  needsSpecialTierReason,
   buildEditItemFromLine,
   buildItemUpdates,
   editLineSubtotal,
@@ -183,7 +181,7 @@ export default function OrderDetailPage() {
   const { data: order, isLoading, isError } = useOrder(id);
   // `order_ui_v2` (dark): card-list lines instead of the table.
   const orderUiV2 = useOrderUiV2();
-  const OrderLines = orderUiV2.enabled ? OrderLineItemCards : OrderLineItemsTable;
+  const OrderLines = orderLines(orderUiV2.enabled);
   const staffFulfilment = useStaffFulfilment();
   const fulfilmentCaps = useFulfilmentCaps();
   // Keep the Fulfillment row rendered once it has been shown for this order: a PICKUP -> SHIP move on a
@@ -226,13 +224,15 @@ export default function OrderDetailPage() {
     (customerDetail as { pricingTier?: number } | undefined)?.pricingTier,
   );
   // units_v1: the EFFECTIVE numeric tier `OrderLineUnitPicker` needs (it resolves the ladder
-  // price at this tier, same source as isSpecialTierForProductId below).
+  // price at this tier, same source as `isSpecialTierFor` above).
   const tierForProductId = React.useCallback(
     (productId: string) => customerTierFor(cpMap.get(productId), customerTier),
     [cpMap, customerTier],
   );
-  const { priceLayer, tierPriceFor, isSpecialTierFor, isSpecialTierForProductId } =
-    useCustomerLinePricing(order?.customerId, tierForProductId);
+  const { priceLayer, tierPriceFor, isSpecialTierFor } = useCustomerLinePricing(
+    order?.customerId,
+    tierForProductId,
+  );
   // S19b: flag on, the customer's price layer must also have settled (a price is UNCONFIRMED while it reads or failed); flag
   // off it is ready at once, no request.
   const pricingGate = customerPricingGate({
@@ -614,23 +614,6 @@ export default function OrderDetailPage() {
     // holds until the write settles; a replayed second write would be judged against the revision the first just moved.
     if (saveLatchRef.current) return;
     if (refuseLockedUnitLineEdit()) return;
-    // B465: refuse client-side before the server has to — a SPECIAL-tier line
-    // whose price was overridden with no reason would otherwise round-trip a
-    // 400 "A reason is required to change a special-price line" with no
-    // indication of WHICH line to fix.
-    const missingReasonLine = editItems.find(
-      (it) =>
-        !it.cancelled &&
-        it.productId != null &&
-        needsSpecialTierReason(it, isSpecialTierForProductId(it.productId, it)),
-    );
-    if (missingReasonLine) {
-      toast({
-        title: `A reason is required to change ${missingReasonLine.productName || "this"} — it's this customer's special price`,
-        variant: "error",
-      });
-      return;
-    }
 
     // Hard-delete (or CANCEL fallback) for lines the user removed with the trash button.
     const updates: ItemUpdate[] = [
@@ -973,8 +956,8 @@ export default function OrderDetailPage() {
     order.status === "CANCELLED"
       ? order.lineItems
       : order.lineItems.filter((li) => li.status !== "CANCELLED");
-  // W-1185: the shared line/unit counts (boxes and pieces are never added together).
-  const counts = summarizeLineCounts(summaryLineItems);
+  // W-1185: the shared line/unit counts (boxes and pieces are never added together). W-2776: a bare boxed line is boxes.
+  const counts = summarizeLineCounts(summaryLineItems.map(boxesIfUnclear));
 
   const shipFirst = order.fulfillPath === "SHIP";
   const shipmentSection = (

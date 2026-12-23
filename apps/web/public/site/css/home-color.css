@@ -1,18 +1,16 @@
 /* Colour and life for the home page. Three backgrounds only: white, bone and ink. Edges are one-pixel lines,
-   fills are flat, copper appears only as the small dot in a label and on the tile a card turns to on hover.
+   fills are flat, one blue marks labels, links and buttons. A card's icon wears its kind of work's colours (data-job, rf-graphics.css).
    Text stays ink, grey text is the steel job colour, and a colour is never the only carrier of meaning.
    Motion is pointer and scroll, and runs for everyone. */
 
-/* ---------- kicker pills: the small label above each heading ---------- */
-.home .hx .kick,.home #sell .kick,.home #journey .kick,.home #stores .kick,.home #counter .kick,.home #use-cases .kick{
-  display:inline-flex;align-items:center;gap:9px;padding:6px 16px 6px 13px;border-radius:999px;font-size:15px;line-height:1.2;
-  background:var(--rf-soft);color:var(--rf-text);margin-bottom:18px;
+/* ---------- kicker labels: the small label above each heading, plain text and a blue dot (owner 12-22: no pill) ---------- */
+.home .hx .kick,.home #sell .kick,.home #journey .kick,.home #stores .kick,.home #counter .kick,.home #delivery .kick,.home #use-cases .kick,.home #pricing .eyebrow{
+  display:inline-flex;align-items:center;gap:9px;font-size:15px;line-height:1.2;
+  color:var(--rf-accent);margin-bottom:18px;
 }
-.home .hx .kick::before,.home #sell .kick::before,.home #journey .kick::before,.home #stores .kick::before,.home #counter .kick::before,.home #use-cases .kick::before{
+.home .hx .kick::before,.home #sell .kick::before,.home #journey .kick::before,.home #stores .kick::before,.home #counter .kick::before,.home #delivery .kick::before,.home #use-cases .kick::before,.home #pricing .eyebrow::before{
   content:"";flex:none;width:10px;height:10px;border-radius:50%;background:var(--rf-accent);
 }
-/* on a bone band the pill turns white and takes the line */
-.home #sell .kick,.home #journey .kick,.home #counter .kick{background:var(--rf-white);box-shadow:var(--rf-ring)}
 
 /* ---------- bands: white and bone, alternating ---------- */
 .home .jr{background:var(--rf-soft)}
@@ -29,22 +27,22 @@
 .home .inc>.w{position:relative;z-index:1}
 @media (min-width:900px){
   .home .inc-i,.home .inc-more .inc-i{
-    padding:24px 22px 26px;border-radius:var(--rf-r-card);
+    padding:24px 24px 28px;border-radius:var(--rf-r-card);
     background:var(--rf-white);box-shadow:var(--rf-ring);
   }
-  .home .inc-i .inc-ic{width:56px;height:56px;padding:13px;border-radius:18px;background:var(--rf-soft);color:var(--rf-text)}
-  .home .inc-i h3{margin-top:18px}
+  .home .inc-i .inc-ic{width:56px;height:56px;padding:12px;border-radius:var(--rf-r-tile);background:var(--rf-job-bg,var(--rf-soft));color:var(--rf-job,var(--rf-text))}
+  .home .inc-i h3{margin-top:20px}
   .home .inc-i p{color:var(--rf-text-2)}
 }
 @media (max-width:899.98px){
   /* phones: the rows keep the accordion, each a white row on a line */
   .home .inc-i,.home .inc-more .inc-i{
-    margin-bottom:10px;padding:2px 14px;border-radius:18px;
+    margin-bottom:10px;padding:2px 16px;border-radius:var(--rf-r-card);
     background:var(--rf-white);box-shadow:var(--rf-ring);
   }
   .home .inc summary{min-height:56px;padding:8px 0}
-  .home .inc-i .inc-ic,.home .inc-more .inc-ic{width:34px;height:34px;padding:7px;border-radius:11px;background:var(--rf-soft);color:var(--rf-text)}
-  .home .inc-i p{padding:0 8px 14px 44px}
+  .home .inc-i .inc-ic,.home .inc-more .inc-ic{width:34px;height:34px;padding:8px;border-radius:var(--rf-r-tile);background:var(--rf-job-bg,var(--rf-soft));color:var(--rf-job,var(--rf-text))}
+  .home .inc-i p{padding:0 8px 16px 44px}
   .home .inc-more .cap{margin-left:44px}
 }
 
@@ -60,14 +58,14 @@
 .home .sy{position:relative}
 
 /* ---------- FAQ: a friendly delivery van, so the page is not only words ---------- */
-.home .fq .fq-art{display:block;width:min(260px,64%);margin:0 auto 18px}
+.home .fq .fq-art{display:block;width:min(260px,64%);margin:0 auto 20px}
 /* the van drives in from the right; the band clips that run so it can never widen the page, and the settled van is not cut */
 .home .fq{overflow-x:clip}
 @media (min-width:1280px){
   .home .fq>.wrap{position:relative}
   .home .fq .fq-art{position:absolute;right:-8px;top:-8px;width:230px;margin:0}
 }
-.home .fq .faq details{background:var(--rf-white);border-radius:18px;box-shadow:var(--rf-ring);margin-bottom:10px;padding:0 22px}
+.home .fq .faq details{background:var(--rf-white);border-radius:var(--rf-r-card);box-shadow:var(--rf-ring);margin-bottom:10px;padding:0 24px}
 .home .fq .faq details[open]{outline:1px solid var(--rf-text);outline-offset:-1px}
 .home .fq .faq summary{min-height:60px}
 .home .fq .faq details p{padding-bottom:20px}
@@ -76,13 +74,13 @@
 /* ---------- life: press and scroll motion ---------- */
 .btn{transition:transform .18s var(--ease),background .2s}
 .btn-primary:hover{transform:translateY(-1px)}
-.btn:active{transform:scale(.965)}
+.btn:active{transform:scale(.975)}
 @media (min-width:900px) and (hover:hover){
-  .home .inc-i:hover{transform:translateY(-4px);outline:1px solid var(--rf-text);outline-offset:-1px}
-  .home .inc-i:hover .inc-ic{transform:rotate(-6deg) scale(1.06);background:var(--rf-text);color:var(--rf-white)}
+  .home .inc-i:hover{outline:1px solid var(--rf-text);outline-offset:-1px}
+  .home .inc-i:hover .inc-ic{background:var(--rf-text);color:var(--rf-white)}
 }
 .home .inc-i{transition:transform .35s var(--ease)}
-.home .inc-i .inc-ic{transition:transform .35s var(--ease),background .35s var(--ease),color .35s var(--ease)}
+.home .inc-i .inc-ic{transition:background .18s var(--ease),color .18s var(--ease)}
 .home .inc-i:active{transform:scale(.985)}
 @supports (animation-timeline:view()){
   .home .inc-i .inc-ic{animation:rf-tile-pop linear both;animation-timeline:view();animation-range:entry 0% entry 70%}

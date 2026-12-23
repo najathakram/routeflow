@@ -4,11 +4,13 @@ import * as React from "react";
 import {
   INVOICE_DRAFT_DEBOUNCE_MS,
   clearInvoiceDraft,
+  createSubmitKey,
   isPristineSnapshot,
   readInvoiceDraft,
   sanitizeSnapshot,
   writeInvoiceDraft,
   type StoredInvoiceDraft,
+  type SubmitKey,
 } from "@/lib/invoice-draft-storage";
 
 /**
@@ -18,6 +20,8 @@ import {
  * - While an offer is open nothing is written, so typing into a fresh form cannot overwrite the draft being offered.
  * - `clear()` (a save went through) removes the entry and stops writing for the rest of this page's life: the invoice
  *   now exists on the server, and a later write would offer a duplicate on the next visit.
+ * - W-2762: it holds the create's Idempotency-Key and writes every change of it at once: a lost
+ *   answer must not lose it, and a used one must not come back.
  * - A pending write is flushed on pagehide so a quick refresh does not lose the last keystrokes.
  */
 export function useInvoiceDraft(key: string | null, form: unknown | null) {
@@ -34,6 +38,28 @@ export function useInvoiceDraft(key: string | null, form: unknown | null) {
 
   const writable = !!key && loadedKey === key && !offer;
 
+  // Stable identity (callers capture it on the first render), so it reads through a ref.
+  const live = React.useRef({ key, writable, offer });
+  live.current = { key, writable, offer };
+  // An answer that comes after the person left told them nothing: the stored key must stay.
+  const mounted = React.useRef(false);
+  React.useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const [submitKey] = React.useState(() => {
+    const holder = createSubmitKey(() => {
+      if (mounted.current && live.current.writable && !closedRef.current) write(live.current.key);
+    });
+    function write(k: string | null) {
+      if (formRef.current)
+        writeInvoiceDraft(k, { ...(formRef.current as object), submitKey: holder.peek() });
+    }
+    return Object.assign(holder, { write });
+  });
+
   React.useEffect(() => {
     if (!writable || !form || closedRef.current) return;
     const t = setTimeout(() => {
@@ -41,25 +67,30 @@ export function useInvoiceDraft(key: string | null, form: unknown | null) {
       const snap = sanitizeSnapshot(form);
       // Everything emptied out again: the old entry would restore something the user removed.
       if (snap && isPristineSnapshot(snap)) clearInvoiceDraft(key);
-      else writeInvoiceDraft(key, form);
+      else submitKey.write(key);
     }, INVOICE_DRAFT_DEBOUNCE_MS);
     return () => clearTimeout(t);
-  }, [writable, form, key]);
+  }, [writable, form, key, submitKey]);
 
   React.useEffect(() => {
     if (!writable) return;
     const flush = () => {
-      if (!closedRef.current && formRef.current) writeInvoiceDraft(key, formRef.current);
+      if (!closedRef.current) submitKey.write(key);
     };
     window.addEventListener("pagehide", flush);
     return () => window.removeEventListener("pagehide", flush);
-  }, [writable, key]);
+  }, [writable, key, submitKey]);
 
   return {
+    /** W-2762: the create's Idempotency-Key, kept in the draft. */
+    submitKey: submitKey as SubmitKey,
     /** The stored draft being offered, or null. */
     offer,
     /** The offer was applied (or answered): writes resume. */
-    resolveOffer: React.useCallback(() => setOffer(null), []),
+    resolveOffer: React.useCallback(() => {
+      if (live.current.offer) submitKey.adopt(live.current.offer.snapshot.submitKey);
+      setOffer(null);
+    }, [submitKey]),
     /** Discard: remove the entry and close the offer. */
     discard: React.useCallback(() => {
       clearInvoiceDraft(key);
@@ -68,8 +99,9 @@ export function useInvoiceDraft(key: string | null, form: unknown | null) {
     /** A save succeeded: remove the entry and stop writing. */
     clear: React.useCallback(() => {
       closedRef.current = true;
+      submitKey.adopt(undefined);
       clearInvoiceDraft(key);
       setOffer(null);
-    }, [key]),
+    }, [key, submitKey]),
   };
 }

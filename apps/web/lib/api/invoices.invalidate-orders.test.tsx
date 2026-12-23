@@ -84,7 +84,7 @@ const CASES: Array<[string, () => { mutateAsync: (v: any) => Promise<unknown> },
     useSetCheckStatus,
     { invoiceId: "inv-1", paymentId: "p-1", checkStatus: "CLEARED" },
   ],
-  ["apply credit note", useApplyCreditNote, { creditNoteId: "cn-1", invoiceId: "inv-1" }],
+  ["apply credit memo", useApplyCreditNote, { creditNoteId: "cn-1", invoiceId: "inv-1" }],
   [
     "apply advance",
     useApplyAdvanceToInvoice,
@@ -127,6 +127,7 @@ describe("B76: invoice money mutations refresh the orders that show the invoice"
 
     expect(spy).toHaveBeenCalledWith({ queryKey: ["invoices"] });
     expect(spy).toHaveBeenCalledWith({ queryKey: ["orders"] });
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["finance-dashboard"] }); // W-2737: what is still owed
   });
 
   it.each(
@@ -145,7 +146,7 @@ describe("B76: invoice money mutations refresh the orders that show the invoice"
 });
 
 describe("invalidateInvoiceMoney", () => {
-  it("invalidates the invoices list, the one invoice and its History (W-1504 R16) when given, and the orders", () => {
+  it("invalidates the invoices list, the one invoice and its History (W-1504 R16) when given, the orders and the finance tiles", () => {
     const client = createTestQueryClient();
     const spy = jest.spyOn(client, "invalidateQueries");
 
@@ -157,6 +158,7 @@ describe("invalidateInvoiceMoney", () => {
       { queryKey: ["audit-history", "invoice", "inv-9"] },
       { queryKey: ["orders"] },
       { queryKey: ["collections"] },
+      { queryKey: ["finance-dashboard"] },
     ]);
   });
 
@@ -170,6 +172,7 @@ describe("invalidateInvoiceMoney", () => {
       { queryKey: ["invoices"] },
       { queryKey: ["orders"] },
       { queryKey: ["collections"] },
+      { queryKey: ["finance-dashboard"] },
     ]);
   });
 });

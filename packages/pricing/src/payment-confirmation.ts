@@ -45,13 +45,11 @@ export const CONFIRMED_PAYMENT = { status: CONFIRMED_STATUS } as const;
  * point of view it is also not new payment, which is why `statement.service.ts`
  * groups both together as "credits" for a per-customer statement.
  *
- * That symmetry does NOT extend to tenant-wide cash reporting: RouteFlow's
- * bookkeeping never reads the `AdvancePayment` model at all, so an ADVANCE
- * application's `InvoicePayment` row is the ONLY point in the entire system
- * where that already-real cash is ever recorded. Excluding it from cash-flow
- * the same way CREDIT_NOTE is excluded would make real, previously-received
- * cash disappear rather than just fix its timing — see `splitConfirmed`'s own
- * doc for which bucket each consumer should use.
+ * That symmetry does NOT extend to tenant-wide cash reporting. Money received (W-2567) has its one home in
+ * `apps/api/src/invoices/money-received.ts`: credit made from a payment counts on that payment's own day, so a
+ * use of such (linked) credit is not counted again. An ADVANCE application of an UNLINKED credit (a plain
+ * deposit, an old overpayment) is still the only row where that already-real cash is recorded, so it stays:
+ * see `splitConfirmed`'s own doc for which bucket each consumer should use.
  */
 export const CREDIT_NOTE_METHOD = "CREDIT_NOTE";
 export const ADVANCE_METHOD = "ADVANCE";
@@ -68,13 +66,11 @@ const CREDIT_METHODS = [CREDIT_NOTE_METHOD, ADVANCE_METHOD] as const;
 export const CASH_METHOD_FILTER = { notIn: [...CREDIT_METHODS] } as const;
 
 /** Prisma `method: { not: ... }` filter for a "money genuinely received (at
- *  SOME point)" aggregate — excludes ONLY CREDIT_NOTE, keeps ADVANCE. Use
- *  this (never `CASH_METHOD_FILTER`) for a tenant- or customer-wide
- *  lifetime/cash-flow figure: an ADVANCE application's `InvoicePayment` row
- *  is the only place that already-real cash is ever recorded (see this
- *  module's own doc above), so dropping it here would make real cash
- *  disappear rather than just reflect its true collection date. `as const`
- *  for the same narrow-literal reason as `CASH_METHOD_FILTER` above. */
+ *  SOME point)" aggregate: excludes ONLY CREDIT_NOTE, keeps ADVANCE. Use this
+ *  (never `CASH_METHOD_FILTER`) for a tenant- or customer-wide money-received
+ *  figure, and take the figure from `apps/api/src/invoices/money-received.ts`,
+ *  which also drops uses of linked credit (W-2567). `as const` for the same
+ *  narrow-literal reason as `CASH_METHOD_FILTER` above. */
 export const RECEIVED_METHOD_FILTER = { not: CREDIT_NOTE_METHOD } as const;
 
 export interface ConfirmablePaymentRow {

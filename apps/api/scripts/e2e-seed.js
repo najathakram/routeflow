@@ -113,6 +113,9 @@ const PASTDUE_DAYS_BACK = 3; // inside the grace window: no read-only, no "last 
 // W-2423: a carrier-only business (ships by carrier, owns no fleet add-on) so the shipping-only order screen has a workspace to open.
 // Local database only (ensureCarrierTenantIfLocal). `e2e-*` is an approved throwaway pattern; assertTestTenant runs here, before any write.
 const CARRIER_TENANT_SLUG = assertTestTenant("e2e-carrier", "e2e-seed");
+// W-2602: a business whose sent invoices move stock. Its own workspace, so the switch never touches e2e-routeflow. Local
+// database only (ensureInvoiceLedTenantIfLocal).
+const LED_TENANT_SLUG = assertTestTenant("e2e-invoiceled", "e2e-seed");
 const OPERATOR_USERNAME = "admin";
 const OPERATOR_PASSWORD = "Admin@123";
 const CUSTOMER_USERNAME = "harbor_cafe";
@@ -801,6 +804,7 @@ async function ensureCommerceFixtures(tenantId) {
   products.set(variant.sku, variant);
   await ensureBetaStateFixtures(tenantId, customers, products, supplier);
   await ensureDispatchRunFixture(tenantId, customers, products);
+  await ensureFlavorInvoiceFixture(tenantId, customers[0].id);
   await ensureVehicleRunFixtureIfLocal(tenantId);
 
   console.log(
@@ -812,21 +816,25 @@ async function ensureCommerceFixtures(tenantId) {
 // branch repairs the family's name and the variant's parent, name and label. The family row carries no stock, as the app's
 // createFamilyContainer writes it (kind FAMILY, unit each, no parent); the variant gets the same opening PURCHASE movement as the
 // other fixture products. Prices are left alone on update, like the other fixtures. Returns the variant.
-async function ensureVariantFixture(tenantId) {
+async function ensureVariantFixture(
+  tenantId,
+  familyFixture = VARIANT_FAMILY_PRODUCT,
+  variantFixture = VARIANT_PRODUCT,
+) {
   const family = await prisma.product.upsert({
-    where: { tenantId_sku: { tenantId, sku: VARIANT_FAMILY_PRODUCT.sku } },
-    create: { tenantId, kind: "FAMILY", isActive: true, ...VARIANT_FAMILY_PRODUCT },
-    update: { isActive: true, kind: "FAMILY", name: VARIANT_FAMILY_PRODUCT.name },
+    where: { tenantId_sku: { tenantId, sku: familyFixture.sku } },
+    create: { tenantId, kind: "FAMILY", isActive: true, ...familyFixture },
+    update: { isActive: true, kind: "FAMILY", name: familyFixture.name },
   });
   return prisma.product.upsert({
-    where: { tenantId_sku: { tenantId, sku: VARIANT_PRODUCT.sku } },
+    where: { tenantId_sku: { tenantId, sku: variantFixture.sku } },
     create: {
       tenantId,
       kind: "VARIANT",
       parentProductId: family.id,
       currentStock: 500,
       isActive: true,
-      ...VARIANT_PRODUCT,
+      ...variantFixture,
       stockMovements: {
         create: [
           {
@@ -843,9 +851,60 @@ async function ensureVariantFixture(tenantId) {
       isActive: true,
       kind: "VARIANT",
       parentProductId: family.id,
-      name: VARIANT_PRODUCT.name,
-      variantName: VARIANT_PRODUCT.variantName,
+      name: variantFixture.name,
+      variantName: variantFixture.variantName,
     },
+  });
+}
+
+// W-2719: a dedicated family with two flavors on one sent invoice, for "Total by product". Its own records, so no other
+// fixture moves. Pack of 10: 12 + 8 = 20 pcs ("1 box · 10 pcs"). Found by number, so a re-run creates nothing.
+const FLAVOR_INVOICE_NUMBER = "E2E-FIX-INV-FLAVORS";
+const FLAVOR_FAMILY = {
+  sku: "E2E-FIX-FLAVOR",
+  name: "Acme Pod",
+  unit: "each",
+  pricePerUnit: cents(1000),
+};
+async function ensureFlavorInvoiceFixture(tenantId, customerId) {
+  const lines = [];
+  for (const [position, [name, qty]] of [
+    ["Lime", 12],
+    ["Plum", 8],
+  ].entries()) {
+    const product = await ensureVariantFixture(tenantId, FLAVOR_FAMILY, {
+      sku: `${FLAVOR_FAMILY.sku}-${name.toUpperCase()}`,
+      name,
+      variantName: name,
+      unit: "each",
+      unitsPerBox: 10,
+      pricePerUnit: cents(1000),
+    });
+    const split = { qty, boxes: Math.floor(qty / 10), pieces: qty % 10, unitsPerBox: 10 };
+    lines.push({
+      tenantId,
+      position,
+      productId: product.id,
+      description: `${FLAVOR_FAMILY.name} - ${name}`,
+      ...split,
+      unitPrice: cents(1000),
+      subtotal: computeLineSubtotal({ unitPrice: 10, ...split }).toFixed(2),
+    });
+  }
+  const total = roundMoney(lines.reduce((sum, l) => sum + Number(l.subtotal), 0)).toFixed(2);
+  await prisma.invoice.upsert({
+    where: { tenantId_invoiceNumber: { tenantId, invoiceNumber: FLAVOR_INVOICE_NUMBER } },
+    create: {
+      tenantId,
+      customerId,
+      invoiceNumber: FLAVOR_INVOICE_NUMBER,
+      status: "SENT",
+      sentAt: new Date(),
+      subtotal: total,
+      total,
+      items: { create: lines },
+    },
+    update: {},
   });
 }
 
@@ -1077,6 +1136,9 @@ async function ensureDispatchRunFixture(tenantId, customers, products) {
 // (see FIXTURE_ORDER_KEY: a conforming number would skew the tenant's sequence).
 const BETA_DELIVERED_ORDER = { number: "E2E-FIX-ORD-DELIVERED", qty: 3, unitCents: WIDGET_A_CENTS };
 const BETA_SHIPPED_ORDER = { number: "E2E-FIX-ORD-SHIPPED", qty: 2, unitCents: WIDGET_A_CENTS };
+// W-2479: its own order for the fixture return, so the shipped-order betas keep their order untouched.
+const BETA_RETURNED_ORDER = { number: "E2E-FIX-ORD-RETURNED", qty: 2, unitCents: WIDGET_A_CENTS };
+const BETA_RETURNED_INVOICE_NUMBER = "E2E-FIX-INV-RETURNED";
 const BETA_VARIANT_ORDER = { number: "E2E-FIX-ORD-VARIANT", qty: 2, unitCents: WIDGET_A_CENTS };
 const BETA_VARIANT_INVOICE_NUMBER = "E2E-FIX-INV-VARIANT";
 const BETA_PAID_INVOICE_NUMBER = "E2E-FIX-INV-PAID";
@@ -1096,6 +1158,13 @@ const BETA_OVERDUE_ORDER = {
   dueDaysAgo: 30,
 };
 const BETA_OVERDUE_ORDER_INVOICE_NUMBER = "E2E-FIX-INV-ORD-OVERDUE";
+// W-2479: the one fixture return (hangs off BETA_RETURNED_ORDER); seeded by ensureBetaStateFixtures2. Its customer is its own,
+// outside the e2e_fixture_cust_ prefix: the order, unpaid invoice and return must not move a shared customer's balance.
+const RETURNS_CUSTOMER = {
+  username: "e2e_fixture_returns",
+  businessName: "E2E Fixture Returns Customer",
+};
+const FIXTURE_RETURN_NUMBER = "E2E-FIX-RET-001";
 
 // Midnight UTC, n days before today: the shape of every overdue due date the fixtures write.
 function utcDaysAgo(n) {
@@ -1515,6 +1584,95 @@ async function ensureVehicleRunFixtureIfLocal(tenantId) {
   console.log("  ✓ W-2480 vehicle run fixture: E2E-FIX driver with a vehicle + SCHEDULED run");
 }
 
+// W-2593: the draft invoice of an order not yet delivered, with editing before delivery switched on (seed key
+// invoice.pendingOrder). A re-run writes the one line back to qty 3, so a capture that saved 4 does not drift the next one.
+const PENDING_MIRROR_ORDER_NUMBER = "E2E-FIX-ORD-PENDINV";
+const PENDING_MIRROR_INVOICE_NUMBER = "E2E-FIX-INV-PENDMIRROR";
+
+async function ensurePendingMirrorFixture(tenantId) {
+  const featureKey = "invoice_edit_before_delivery";
+  const reason = "e2e-seed: W-2593 beta fixture on the approved test tenant";
+  await prisma.tenantFeatureConfig.upsert({
+    where: { tenantId_featureKey: { tenantId, featureKey } },
+    create: { tenantId, featureKey, mode: "on", reason },
+    update: { mode: "on", reason },
+  });
+  const customer = await prisma.customer.findFirstOrThrow({
+    where: { tenantId, businessName: FIXTURE_CUSTOMERS[0].businessName, deletedAt: null },
+  });
+  const product = await prisma.product.findFirstOrThrow({
+    where: { tenantId, sku: "E2E-FIX-001" },
+  });
+  const unitPrice = cents(WIDGET_A_CENTS);
+  const total = cents(3 * WIDGET_A_CENTS);
+  const line = { qty: 3, unitPrice, subtotal: total };
+  const money = { subtotal: total, total };
+  const idempotencyKey = `e2e-fixture-${PENDING_MIRROR_ORDER_NUMBER}`;
+  const order = await prisma.order.upsert({
+    where: { tenantId_idempotencyKey: { tenantId, idempotencyKey } },
+    create: {
+      tenantId,
+      customerId: customer.id,
+      orderNumber: PENDING_MIRROR_ORDER_NUMBER,
+      idempotencyKey,
+      skipAutoMerge: true,
+      source: "PHONE",
+      sourceRecorded: true,
+      status: "PENDING",
+      ...money,
+      lineItems: {
+        create: [
+          {
+            tenantId,
+            productId: product.id,
+            authorChannel: "STAFF",
+            invoicedQty: 3,
+            ...line,
+          },
+        ],
+      },
+    },
+    update: { status: "PENDING", ...money },
+    include: { lineItems: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
+  });
+  const invoice = await prisma.invoice.upsert({
+    where: {
+      tenantId_invoiceNumber: { tenantId, invoiceNumber: PENDING_MIRROR_INVOICE_NUMBER },
+    },
+    create: {
+      tenantId,
+      customerId: customer.id,
+      orderId: order.id,
+      invoiceNumber: PENDING_MIRROR_INVOICE_NUMBER,
+      status: "DRAFT",
+      ...money,
+      items: {
+        create: [
+          {
+            tenantId,
+            position: 0,
+            productId: product.id,
+            orderItemId: order.lineItems[0].id,
+            description: "E2E Fixture pending order line",
+            ...line,
+          },
+        ],
+      },
+    },
+    update: { status: "DRAFT", ...money },
+    include: { items: { orderBy: [{ position: "asc" }, { id: "asc" }] } },
+  });
+  if (!order.lineItems[0] || !invoice.items[0])
+    throw new Error("pending mirror fixture has no line");
+  await prisma.$transaction([
+    prisma.orderItem.update({
+      where: { id: order.lineItems[0].id },
+      data: { invoicedQty: 3, ...line },
+    }),
+    prisma.invoiceItem.update({ where: { id: invoice.items[0].id }, data: line }),
+  ]);
+}
+
 // W-2423: the second set of beta fixtures, local database only. The seed also runs against production, and these money and stock
 // rows are needed only by betas, which run on the local stack. Both gates print the same plan as `--print-target`.
 async function ensureBetaStateFixtures2IfLocal(tenantId) {
@@ -1523,6 +1681,7 @@ async function ensureBetaStateFixtures2IfLocal(tenantId) {
     return;
   }
   await ensureBetaStateFixtures2(tenantId);
+  await ensurePendingMirrorFixture(tenantId);
   console.log(
     "  ✓ W-2423 fixtures: used credit, online card payment, posted freight, discounted sale",
   );
@@ -1599,6 +1758,81 @@ async function ensureEstimateFixture(tenantId) {
   });
 }
 
+// W-2476: one backordered BOXED line, for the Backorder report's beta. Create-only (find, then create; a re-run and a
+// capture's edits are left alone). The product and the order carry their own E2E-FIX-BACKORDER names, so no other
+// fixture or spec counts them. 3 boxes + 5 pieces of a 24-piece case, 12 pieces sold past stock.
+const BACKORDER_FIXTURE = {
+  sku: "E2E-FIX-BACKORDER",
+  productName: "E2E Backorder Rice Carton",
+  orderNumber: "E2E-FIX-ORD-BACKORDER",
+  unitsPerBox: 24,
+  boxPriceCents: 2400,
+  boxes: 3,
+  pieces: 5,
+  backorderedPieces: 12,
+};
+
+async function ensureBackorderFixture(tenantId) {
+  const f = BACKORDER_FIXTURE;
+  const customer = await prisma.customer.findFirstOrThrow({
+    where: { tenantId, businessName: FIXTURE_CUSTOMERS[1].businessName, deletedAt: null },
+  });
+  const product =
+    (await prisma.product.findFirst({ where: { tenantId, sku: f.sku } })) ??
+    (await prisma.product.create({
+      data: {
+        tenantId,
+        sku: f.sku,
+        name: f.productName,
+        unit: "box",
+        pricePerUnit: cents(f.boxPriceCents),
+        unitsPerBox: f.unitsPerBox,
+        currentStock: 0,
+        isActive: true,
+      },
+    }));
+  if (await prisma.order.findFirst({ where: { tenantId, orderNumber: f.orderNumber } })) return;
+  const subtotal = roundMoney(
+    computeLineSubtotal({
+      unitPrice: f.boxPriceCents / 100,
+      qty: f.boxes * f.unitsPerBox + f.pieces,
+      boxes: f.boxes,
+      pieces: f.pieces,
+      unitsPerBox: f.unitsPerBox,
+    }),
+  ).toFixed(2);
+  await prisma.order.create({
+    data: {
+      tenantId,
+      customerId: customer.id,
+      orderNumber: f.orderNumber,
+      idempotencyKey: `e2e-fixture-${f.orderNumber}`,
+      skipAutoMerge: true,
+      source: "PHONE",
+      sourceRecorded: true,
+      status: "CONFIRMED",
+      subtotal,
+      total: subtotal,
+      lineItems: {
+        create: [
+          {
+            tenantId,
+            productId: product.id,
+            status: "PENDING",
+            authorChannel: "STAFF",
+            qty: f.boxes * f.unitsPerBox + f.pieces,
+            boxes: f.boxes,
+            pieces: f.pieces,
+            unitPrice: cents(f.boxPriceCents),
+            subtotal,
+            backorderedPieces: f.backorderedPieces,
+          },
+        ],
+      },
+    },
+  });
+}
+
 async function ensureEstimateFixtureIfLocal(tenantId) {
   if (!isLocalDbTarget(dbUrl)) {
     console.log(`  - W-2525 estimate fixture ${unitsFixturePlan(dbUrl)}`);
@@ -1606,6 +1840,15 @@ async function ensureEstimateFixtureIfLocal(tenantId) {
   }
   await ensureEstimateFixture(tenantId);
   console.log(`  ✓ W-2525 fixture: ${ESTIMATE_FIXTURE.number} (one DRAFT estimate, two lines)`);
+}
+
+async function ensureBackorderFixtureIfLocal(tenantId) {
+  if (!isLocalDbTarget(dbUrl)) {
+    console.log(`  - W-2476 backorder fixture ${unitsFixturePlan(dbUrl)}`);
+    return;
+  }
+  await ensureBackorderFixture(tenantId);
+  console.log(`  ✓ W-2476 fixture: ${BACKORDER_FIXTURE.orderNumber} (one backordered boxed line)`);
 }
 
 // W-1483 B2: two received purchase orders, each with ONE bill-backed ACTUAL freight charge that is NOT posted, so a BETA row can
@@ -1744,40 +1987,37 @@ async function ensureCarrierTenantIfLocal() {
   await ensureCarrierTenant();
 }
 
-// #5716: the business that ships by carrier and holds neither fleet add-on, so the order screen hides the delivery/shipping switch.
-// An explicit fulfilment mode is what hides it (mode unset still shows it). Nothing is granted: no add-on row, no override.
-// Same shape as seedPastDueTenant without its past-due parts. The mode is written back every run.
-async function ensureCarrierTenant() {
+// A small standing test business: tenant, config, the two operator logins and a manual subscription. Returns its id.
+// Called only with slugs assertTestTenant approved above.
+async function ensureSmallTenant(slug, name, plan = "LITE") {
   const version = await prisma.planVersion.findFirst({
     where: { status: "PUBLISHED" },
     orderBy: { version: "desc" },
   });
-  let tenant = await prisma.tenant.findUnique({ where: { slug: CARRIER_TENANT_SLUG } });
-  const want = { status: "ACTIVE", plan: "LITE", class: "TEST" };
+  let tenant = await prisma.tenant.findUnique({ where: { slug } });
+  const want = { status: "ACTIVE", plan, class: "TEST" };
   if (!tenant) {
-    console.log(`Creating tenant "${CARRIER_TENANT_SLUG}"...`);
-    tenant = await prisma.tenant.create({
-      data: { slug: CARRIER_TENANT_SLUG, name: "E2E Carrier", ...want },
-    });
+    console.log(`Creating tenant "${slug}"...`);
+    tenant = await prisma.tenant.create({ data: { slug, name, ...want } });
   } else if (Object.entries(want).some(([k, v]) => tenant[k] !== v)) {
     tenant = await prisma.tenant.update({ where: { id: tenant.id }, data: want });
   }
   const tenantId = tenant.id;
   await prisma.tenantConfig.upsert({
     where: { tenantId },
-    create: { tenantId, businessName: "E2E Carrier", timezone: "America/New_York" },
+    create: { tenantId, businessName: name, timezone: "America/New_York" },
     update: {},
   });
   for (const u of [
     {
       username: TENANT_ADMIN_USERNAME,
-      email: "e2e_admin@e2e-carrier.test",
+      email: `e2e_admin@${slug}.test`,
       password: TENANT_ADMIN_PASSWORD,
       role: "TENANT_ADMIN",
     },
     {
       username: OPERATOR_USERNAME,
-      email: "admin@e2e-carrier.test",
+      email: `admin@${slug}.test`,
       password: OPERATOR_PASSWORD,
       role: "OPERATOR",
     },
@@ -1797,8 +2037,9 @@ async function ensureCarrierTenant() {
     });
   }
   const sub = {
-    currentPlan: "LITE",
-    planKey: "LITE",
+    currentPlan: plan,
+    // Above LITE: no key of its own, so the plan resolves from the tenant's, as e2e-routeflow's does.
+    planKey: plan === "LITE" ? "LITE" : null,
     planVersionId: version?.id ?? null,
     cycle: "MONTHLY",
     externalPayment: true,
@@ -1814,6 +2055,14 @@ async function ensureCarrierTenant() {
     create: { tenantId, ...sub },
     update: sub,
   });
+  return tenantId;
+}
+
+// #5716: the business that ships by carrier and holds neither fleet add-on, so the order screen hides the delivery/shipping switch.
+// An explicit fulfilment mode is what hides it (mode unset still shows it). Nothing is granted: no add-on row, no override.
+// Same shape as seedPastDueTenant without its past-due parts. The mode is written back every run.
+async function ensureCarrierTenant() {
+  const tenantId = await ensureSmallTenant(CARRIER_TENANT_SLUG, "E2E Carrier");
   const mode = {
     mode: "ship",
     reason: "e2e-seed: a carrier-only fixture business on the approved test tenant (W-2423)",
@@ -1826,10 +2075,76 @@ async function ensureCarrierTenant() {
   console.log(`  ✓ ${CARRIER_TENANT_SLUG}: fulfilment_model ship, no fleet add-on`);
 }
 
+async function ensureInvoiceLedTenantIfLocal() {
+  if (!isLocalDbTarget(dbUrl)) {
+    console.log(`  - ${LED_TENANT_SLUG} ${unitsFixturePlan(dbUrl)}`);
+    return;
+  }
+  await ensureInvoiceLedTenant();
+}
+
+// W-2602: one delivered, order-linked, SENT and unpaid invoice (seed key invoice.led) with "invoice edits move stock" on.
+// ensureDeliveredOrder writes the order and invoice back to the seeded line every run.
+async function ensureInvoiceLedTenant() {
+  // The edit page reads customer prices (flag.pricing_tiers), so this one needs e2e-routeflow's plan.
+  const tenantId = await ensureSmallTenant(LED_TENANT_SLUG, "E2E Invoice Led", "PROFESSIONAL");
+  const featureKey = "invoice_edit_moves_stock";
+  const mode = { mode: "on", reason: "e2e-seed: W-2602 beta fixture on the approved test tenant" };
+  await prisma.tenantFeatureConfig.upsert({
+    where: { tenantId_featureKey: { tenantId, featureKey } },
+    create: { tenantId, featureKey, ...mode },
+    update: mode,
+  });
+  const user = await ensureFixtureUser(tenantId, { username: "e2e_led_cust" });
+  const customer = await prisma.customer.upsert({
+    where: { userId: user.id },
+    create: {
+      userId: user.id,
+      businessName: "E2E Led Customer",
+      contactName: "E2E Fixture",
+      tenantId,
+    },
+    update: { deletedAt: null },
+  });
+  const product = await prisma.product.upsert({
+    where: { tenantId_sku: { tenantId, sku: "E2E-FIX-LED" } },
+    create: {
+      tenantId,
+      sku: "E2E-FIX-LED",
+      name: "E2E Led Widget",
+      unit: "each",
+      pricePerUnit: cents(WIDGET_A_CENTS),
+      currentStock: 500,
+      isActive: true,
+      stockMovements: {
+        create: [
+          {
+            tenantId,
+            type: "PURCHASE",
+            quantity: 500,
+            stockAfter: 500,
+            notes: "Opening stock (e2e seed)",
+          },
+        ],
+      },
+    },
+    update: { isActive: true },
+  });
+  await ensureDeliveredOrder(
+    tenantId,
+    customer.id,
+    product,
+    { number: "E2E-FIX-ORD-LED", qty: 3, unitCents: WIDGET_A_CENTS },
+    "E2E-FIX-INV-LED",
+  );
+  console.log(`  ✓ ${LED_TENANT_SLUG}: invoice_edit_moves_stock on, E2E-FIX-INV-LED`);
+}
+
 const USED_ADVANCE_REFERENCE = "E2E-FIX-ADV-USED";
 const USED_CREDIT_NOTE_NUMBER = "E2E-FIX-CN-USED";
 const CREDIT_USED_INVOICE_NUMBER = "E2E-FIX-INV-CREDITUSED";
 const ONLINE_CARD_INVOICE_NUMBER = "E2E-FIX-INV-ONLINECARD";
+const MOVED_TO_CREDIT_INVOICE_NUMBER = "E2E-FIX-INV-MOVED";
 const ONLINE_CARD_GROUP_ID = "e2e-fix-group-onlinecard";
 const FREIGHT_PRODUCT = {
   sku: "E2E-FIX-FREIGHT",
@@ -1930,6 +2245,19 @@ async function ensureBetaStateFixtures2(tenantId) {
       data: { appliedToInvoiceId: usedInvoice.id },
     });
   }
+
+  // W-2591: an invoice cut to 30.00 after two payments: the check was moved whole to credit, so its row reads 0.00. Rows only:
+  // no credit is made here, so the customer's balance and every other fixture stay as they are.
+  await ensurePaidFixture(tenantId, customer.id, {
+    invoiceNumber: MOVED_TO_CREDIT_INVOICE_NUMBER,
+    status: "PAID",
+    description: "E2E Fixture Cut Line",
+    totalCents: 3000,
+    payments: [
+      { number: "E2E-FIX-PAY-006", cents: 3000, method: "CASH" },
+      { number: "E2E-FIX-PAY-007", cents: 0, method: "CHECK" },
+    ],
+  });
 
   // S3. A $24.00 invoice paid by one card payment; a SETTLED CARD request with the same payment group is what labels it online.
   // Rows only: no gateway is called or loaded. providerPaymentId is made up; stripeSessionId stays null.
@@ -2154,6 +2482,56 @@ async function ensureBetaStateFixtures2(tenantId) {
     DISCOUNT_ORDER,
     DISCOUNT_INVOICE_NUMBER,
   );
+
+  // S6. W-2479: one return on the dedicated returns customer's returned-order fixture (the customer page's Returns tab). The
+  // order is made by ensureDeliveredOrder like the shipped fixture (the helper always writes its invoice). The return is created
+  // once, found by its E2E-FIX-* number; a re-seed finds it and writes nothing. APPROVED, so it carries no refund figure (the
+  // app writes refundAmount only at refund or inline capture) and no finance report moves.
+  const returnsUser = await ensureFixtureUser(tenantId, RETURNS_CUSTOMER);
+  const returnsCustomer = await prisma.customer.upsert({
+    where: { userId: returnsUser.id },
+    create: {
+      userId: returnsUser.id,
+      businessName: RETURNS_CUSTOMER.businessName,
+      contactName: "E2E Fixture",
+      tenantId,
+    },
+    update: { deletedAt: null },
+  });
+  const returnOrder = await ensureDeliveredOrder(
+    tenantId,
+    returnsCustomer.id,
+    await prisma.product.findFirstOrThrow({ where: { tenantId, sku: "E2E-FIX-001" } }),
+    BETA_RETURNED_ORDER,
+    BETA_RETURNED_INVOICE_NUMBER,
+  );
+  const existingReturn = await prisma.return.findFirst({
+    where: { tenantId, returnNumber: FIXTURE_RETURN_NUMBER },
+  });
+  if (!existingReturn) {
+    await prisma.return.create({
+      data: {
+        tenantId,
+        returnNumber: FIXTURE_RETURN_NUMBER,
+        orderId: returnOrder.id,
+        customerId: returnsCustomer.id,
+        reason: "DAMAGED",
+        status: "APPROVED",
+        notes: "E2E fixture return (customer Returns tab)",
+        items: {
+          create: [
+            {
+              tenantId,
+              productId: returnOrder.lineItems[0].productId,
+              qty: BETA_RETURNED_ORDER.qty,
+              reason: "DAMAGED",
+              restock: false,
+            },
+          ],
+        },
+      },
+    });
+  }
 
   // W-1483 B2: the unposted freight charges, on the same product writer as the fixtures above.
   await ensureLandedPostFixtures(tenantId, fixtureProduct);
@@ -2463,7 +2841,9 @@ async function main() {
     await ensureLandedCostAddonIfLocal(existing.id);
     await ensureBetaStateFixtures2IfLocal(existing.id);
     await ensureEstimateFixtureIfLocal(existing.id);
+    await ensureBackorderFixtureIfLocal(existing.id);
     await ensureCarrierTenantIfLocal();
+    await ensureInvoiceLedTenantIfLocal();
 
     // ── Sweep stale parked drafts left by the web e2e suite ─────────────────────
     // 08-create-order-escape's ESC tests auto-park REAL drafts ("Order, <name>",
@@ -2631,7 +3011,9 @@ async function main() {
   await ensureLandedCostAddonIfLocal(tenant.id);
   await ensureBetaStateFixtures2IfLocal(tenant.id);
   await ensureEstimateFixtureIfLocal(tenant.id);
+  await ensureBackorderFixtureIfLocal(tenant.id);
   await ensureCarrierTenantIfLocal();
+  await ensureInvoiceLedTenantIfLocal();
 
   console.log("\n✅ E2E seed complete.\n");
 }

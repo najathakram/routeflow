@@ -4,8 +4,8 @@
  * ("came back": one SALE row returns the pieces), a DELIVERED line with no delivered figure is refused, and DELIVERED joins
  * the correction lock class when the decider can answer CORRECT there (R-681).
  *
- * The switch (`invoice_edit_moves_stock`) is on through the orders service's own `featureConfig` read (no registry row: the
- * owner's v1 hold), per tenant; the "switch off" cases read "unset", which is what every live tenant reads today.
+ * The switch (`invoice_edit_moves_stock`) is on through the orders service's own `featureConfig` read (a registered mode-only
+ * row, off for every tenant until the owner turns it on), per tenant; the "switch off" cases read "unset", which is what every live tenant reads today.
  *
  * Every case ends with the per-order parity the ledger script cannot see: Σ the order's SALE rows (`ORDER:<orderId>`) per
  * product = -Σ pieces of max(qty, deliveredQty) over its lines, and the replayed request moves nothing.
@@ -52,6 +52,7 @@ import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { applyStockMovements } from "../inventory/stock-movements";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { OrdersService } from "./orders.service";
+import { PickupCompleteService } from "./counter-sale/pickup-complete.service";
 import { orderStockReference } from "./order-stock";
 import { OFFICE_MARKED_NOTE } from "./office-evidence-completion";
 
@@ -218,6 +219,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await prisma.orderItem.deleteMany(w);
     await prisma.order.deleteMany(w);
     await prisma.customer.deleteMany(w);
+    await prisma.productUnit.deleteMany(w);
     await prisma.product.deleteMany(w);
     await prisma.policyValue.deleteMany(w);
     await prisma.user.deleteMany(w);
@@ -248,6 +250,12 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
       secondLineA?: { q: number; d: number; price: number };
       /** W-2146 O1e: the COUNTED figure of line A's office evidence row (default: the delivered figure). Below dA it is a stamped surplus, not extras. */
       counted?: number;
+      /**
+       * W-2537 gate 5: a store-pickup order in the shape the buyer left it: CONFIRMED, fulfillPath PICKUP, nothing delivered,
+       * its SALE rows taken at create, a DRAFT invoice. The hand-over is then the real `PickupCompleteService`, not a seeded
+       * DELIVERED row (`dA` is ignored).
+       */
+      pickup?: boolean;
     } = {},
   ) {
     tenantSeq += 1;
@@ -288,7 +296,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     const pA = await product("A", 5, 100);
     const pB = await product("B", 4, 50);
     const pC = await product("C", 5, 40);
-    const dA = opts.dA ?? 10;
+    const dA = opts.pickup ? 0 : (opts.dA ?? 10);
     const lines = [
       { product: pA, qty: opts.qA ?? 10, price: 5, d: dA, e: opts.counted ?? dA },
       ...(opts.secondLineA
@@ -307,7 +315,8 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     const order = await prisma.order.create({
       data: {
         customerId: customer.id,
-        status: opts.partial ? "PARTIALLY_DELIVERED" : "DELIVERED",
+        status: opts.pickup ? "CONFIRMED" : opts.partial ? "PARTIALLY_DELIVERED" : "DELIVERED",
+        ...(opts.pickup ? { fulfillPath: "PICKUP" as const } : {}),
         subtotal: total,
         total,
         tenantId,
@@ -320,7 +329,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
           tenantId,
           orderId: order.id,
           productId: l.product.id,
-          status: opts.partial && l.d < l.qty ? "PARTIAL" : "DELIVERED",
+          status: opts.pickup ? "PENDING" : opts.partial && l.d < l.qty ? "PARTIAL" : "DELIVERED",
           qty: l.qty,
           deliveredQty: l.d,
           invoicedQty: opts.noInvoice ? 0 : l.qty,
@@ -367,7 +376,7 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
             customerId: customer.id,
             orderId: order.id,
             invoiceNumber: `INV-IF1S2-${RUN}-${tenantSeq}`,
-            status: "SENT",
+            status: opts.pickup ? "DRAFT" : "SENT",
             subtotal: total,
             total,
             items: {
@@ -538,6 +547,15 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     await expectReplayMovesNothing(s, items);
   }, 90_000);
 
+  it("W-2581 guard: on the order door a quantity of 0 with came back still changes nothing", async () => {
+    const s = await seed({ withB: { d: 5 } });
+    await edit(s, [{ id: s.lineA.id, qty: 0, correctDelivered: true }]);
+    expect(await newRows(s)).toEqual([]);
+    const a = await lineOf(s.lineA.id);
+    expect({ qty: Number(a.qty), d: Number(a.deliveredQty) }).toEqual({ qty: 10, d: 10 });
+    expect(await onHand(s.pA.id)).toBe(90);
+  }, 90_000);
+
   it("REG-B1590 pin: kept to 8, then the line taken off with deliveredTo 0: one +10 row, delivered 0", async () => {
     const s = await seed({ withB: { d: 5 } });
     await edit(s, [{ id: s.lineA.id, qty: 8, billOnly: true }]);
@@ -700,23 +718,237 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
 
   // --- a DELIVERED line with no delivered figure (B1063 shape), beside the lock-class case (R-680 N3) -----------------
 
-  it("delivered-0 (a): no line has a delivered figure, cut 10 to 8: 409 ORDER_DELIVERY_QUANTITIES_MISSING, 0 rows", async () => {
+  it("delivered-0 (a): no line has a delivered figure, cut 10 to 8 is asked like a counted line: 409 LINE_ALREADY_DELIVERED, 0 rows", async () => {
     const s = await seed({ dA: 0 });
     await expect(edit(s, [{ id: s.lineA.id, qty: 8 }])).rejects.toEqual(
-      conflictCode("ORDER_DELIVERY_QUANTITIES_MISSING"),
+      conflictCode("LINE_ALREADY_DELIVERED"),
     ); // wrong value: 200 with a +2 row
     expect(await newRows(s)).toEqual([]);
     await expectParity(s);
   }, 90_000);
 
-  it("delivered-0 (b): A delivered, B has delivered 0, cut B 5 to 3: 409 ORDER_DELIVERY_QUANTITIES_MISSING, 0 rows", async () => {
+  it("delivered-0 (b): A delivered, B has delivered 0, cut B 5 to 3 is asked like a counted line: 409 LINE_ALREADY_DELIVERED, 0 rows", async () => {
     const s = await seed({ withB: { d: 0 } });
     await expect(edit(s, [{ id: s.lineB!.id, qty: 3 }])).rejects.toEqual(
-      conflictCode("ORDER_DELIVERY_QUANTITIES_MISSING"),
+      conflictCode("LINE_ALREADY_DELIVERED"),
     ); // wrong values: 200 with a +2 row (B1063), or 409 ORDER_CHANGED_DURING_EDIT
     expect(await newRows(s)).toEqual([]);
     await expectParity(s);
   }, 90_000);
+
+  // --- W-2537 gate 5: a PICKUP order handed over by the real pickup-complete, then edited from the invoice side ----------
+
+  /** The real hand-over of a store-pickup order: `PickupCompleteService` over the harness's real OrdersService (no payment: on account). */
+  const pickupComplete = (s: Seeded) =>
+    tenantCtx.run(s.tenantId, () =>
+      new PickupCompleteService(
+        orders,
+        invoicesService,
+        prisma,
+        { get: async () => ({ methods: ["ROUTE", "SHIP", "PICKUP"], counter: "off" }) } as never,
+        { emitRouteProgress: jest.fn() } as never,
+      ).complete(s.order.id, {} as never, s.principal("TENANT_ADMIN"), `key-${s.order.id}`),
+    );
+
+  it("PICKUP order through pickup-complete: a cut asks kept or came back; a legacy deliveredQty-0 line is asked the same way", async () => {
+    // Stamped hand-over (after 2026-10-09): delivered 10 from the hand-over itself, no stock row of its own.
+    const s = await seed({ pickup: true });
+    await pickupComplete(s);
+    expect((await prisma.order.findUniqueOrThrow({ where: { id: s.order.id } })).status).toBe(
+      "DELIVERED",
+    );
+    expect((await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice!.id } })).status).toBe(
+      "SENT",
+    ); // the hand-over sends the draft
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(10); // wrong value: 0 (B1063)
+    expect(await newRows(s)).toEqual([]); // the hand-over moves no stock; the create's -10 stays
+    expect(await onHand(s.pA.id)).toBe(90);
+    // neither mark: the engine asks which one (the old-client guard), nothing written
+    await expect(edit(s, [{ id: s.lineA.id, qty: 8 }])).rejects.toEqual(
+      conflictCode("LINE_ALREADY_DELIVERED"),
+    ); // wrong value: 200 with a +2 row restocking pieces that left the shop
+    expect(await newRows(s)).toEqual([]);
+    // kept: billed down, goods stay out
+    const kept = [{ id: s.lineA.id, qty: 8, billOnly: true }];
+    await edit(s, kept);
+    expect(await newRows(s)).toEqual([]);
+    expect(await onHand(s.pA.id)).toBe(90);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(8);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, kept); // the same edit twice moves stock once (here: not at all)
+    // came back (8 to 6): one +2 row, then raised back to 10 with the came-back mark: the pickup-only path (a stamped delivered figure, no
+    // DeliveryMutation row), so the stamp runs after the edit; the two rows net to zero
+    const back = [{ id: s.lineA.id, qty: 6, correctDelivered: true }];
+    await edit(s, back);
+    expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual([2]);
+    expect(await onHand(s.pA.id)).toBe(92);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(6);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, back);
+    // an unmarked raise of a delivered line is refused like an unmarked cut, nothing written
+    await expect(edit(s, [{ id: s.lineA.id, qty: 10 }])).rejects.toEqual(
+      conflictCode("LINE_ALREADY_DELIVERED"),
+    );
+    expect((await newRows(s)).length).toBe(1);
+    const raise = [{ id: s.lineA.id, qty: 10, correctDelivered: true }];
+    await edit(s, raise);
+    expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual([2, -2]);
+    expect(await onHand(s.pA.id)).toBe(90);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(10);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(10);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, raise);
+
+    // Legacy hand-over (before 2026-10-09): the same order with its delivered figure never stamped.
+    const old = await seed({ pickup: true });
+    await pickupComplete(old);
+    await prisma.orderItem.update({ where: { id: old.lineA.id }, data: { deliveredQty: 0 } });
+    await expect(edit(old, [{ id: old.lineA.id, qty: 8 }])).rejects.toEqual(
+      conflictCode("LINE_ALREADY_DELIVERED"),
+    ); // wrong value: 200 with a +2 row (the line reads as never delivered)
+    expect(await newRows(old)).toEqual([]);
+    // a price-only edit passes and moves nothing
+    await edit(old, [{ id: old.lineA.id, unitPrice: 6 }]);
+    expect(await newRows(old)).toEqual([]);
+    expect(await onHand(old.pA.id)).toBe(90);
+    await expectParity(old);
+  }, 180_000);
+
+  it("W-2537 R-4081: a pickup line's FIRST edit is a came-back cut 10 to 8: delivered follows to 8, a marked raise back moves -2", async () => {
+    const s = await seed({ pickup: true });
+    await pickupComplete(s);
+    const back = [{ id: s.lineA.id, qty: 8, correctDelivered: true }];
+    await edit(s, back);
+    expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual([2]);
+    expect(await onHand(s.pA.id)).toBe(92);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(8); // wrong value: 10 (the stamp re-raised it)
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(8);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, back);
+    await edit(s, [{ id: s.lineA.id, qty: 10, correctDelivered: true }]);
+    expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual([2, -2]); // wrong value: [2] (0 moved)
+    expect(await onHand(s.pA.id)).toBe(90);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(10);
+    await expectParity(s);
+  }, 120_000);
+
+  it("W-2537 R-4081 siblings: a counter sale or a manual DELIVERED (stamped 10, no evidence row) cut 10 to 8 first: delivered 8, a marked raise back moves -2", async () => {
+    // Same stored shape as the pickup hand-over above (qty 10, delivered 10, no DeliveryMutation row), reached by createSale's
+    // or changeStatus' entry stamp instead of pickup-complete; the edit path past the stamp is the same one.
+    const s = await seed({ counted: 0 });
+    expect(await prisma.deliveryMutation.count({ where: { orderId: s.order.id } })).toBe(0);
+    await edit(s, [{ id: s.lineA.id, qty: 8, correctDelivered: true }]);
+    expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual([2]);
+    expect(Number((await lineOf(s.lineA.id)).deliveredQty)).toBe(8); // wrong value: 10
+    await edit(s, [{ id: s.lineA.id, qty: 10, correctDelivered: true }]);
+    expect((await newRows(s)).map((r) => Number(r.quantity))).toEqual([2, -2]);
+    expect(await onHand(s.pA.id)).toBe(90);
+    await expectParity(s);
+  }, 120_000);
+
+  // W-2537 seat A: more corrected lines with no evidence row (stamped delivered figure only). The stamp must leave each one
+  // as the correction restated it, and must still stamp a line the same edit added.
+  const deliveredAndQty = async (id: string) => {
+    const l = await lineOf(id);
+    return { qty: Number(l.qty), d: Number(l.deliveredQty) };
+  };
+  const rowsBy = async (s: Seeded) =>
+    (await newRows(s)).map((r) => ({ p: r.productId, q: Number(r.quantity) }));
+
+  it("W-2537 box line, no evidence row: 2 boxes of 12 split to 1 box + 6 pieces (came back): +6, delivered 18; raised back to 2 boxes: -6", async () => {
+    const s = await seed({ qA: 24, dA: 24, counted: 0 });
+    // This test's own records, re-shaped from 24 loose pieces into 2 boxes of 12 at 5.00 a box.
+    const box = { boxes: 2, pieces: 0, unitsPerBox: 12, subtotal: 10 };
+    await prisma.product.update({ where: { id: s.pA.id }, data: { unitsPerBox: 12 } });
+    await prisma.orderItem.update({ where: { id: s.lineA.id }, data: box });
+    await prisma.invoiceItem.updateMany({ where: { invoiceId: s.invoice!.id }, data: box });
+    const money = { subtotal: 10, total: 10 };
+    await prisma.order.update({ where: { id: s.order.id }, data: money });
+    await prisma.invoice.update({ where: { id: s.invoice!.id }, data: money });
+    const split = [{ id: s.lineA.id, boxes: 1, pieces: 6, correctDelivered: true }];
+    await edit(s, split);
+    expect(await rowsBy(s)).toEqual([{ p: s.pA.id, q: 6 }]);
+    expect(await deliveredAndQty(s.lineA.id)).toEqual({ qty: 18, d: 18 }); // wrong value: d 24
+    expect(await onHand(s.pA.id)).toBe(82);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(18);
+    const billed = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice!.id } });
+    expect(Number((await lineOf(s.lineA.id)).subtotal)).toBe(7.5); // 1.5 boxes at 5.00
+    expect(Number(billed.total)).toBe(7.5);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, split);
+    await edit(s, [{ id: s.lineA.id, boxes: 2, pieces: 0, correctDelivered: true }]);
+    expect((await rowsBy(s)).map((r) => r.q)).toEqual([6, -6]); // wrong value: [6]
+    expect(await deliveredAndQty(s.lineA.id)).toEqual({ qty: 24, d: 24 });
+    expect(await onHand(s.pA.id)).toBe(76);
+    await expectParity(s);
+  }, 120_000);
+
+  it("W-2537 unit line, no evidence row: 3 cases of 24 cut to 2 (came back): +24, delivered 48; raised back to 3: -24", async () => {
+    const s = await seed({ qA: 72, dA: 72, counted: 0 });
+    // This test's own records, re-shaped from 72 loose pieces into 3 Cases of 24 at 24.00 a Case.
+    await prisma.productUnit.create({
+      data: {
+        tenantId: s.tenantId,
+        productId: s.pA.id,
+        label: "Case",
+        factorToBase: 24,
+        price: "24.00",
+      },
+    });
+    const cases = { unitLabel: "Case", boxes: 3, pieces: 0, unitsPerBox: 24 };
+    const priced = { ...cases, unitPrice: 24, subtotal: 72 };
+    await prisma.orderItem.update({ where: { id: s.lineA.id }, data: priced });
+    await prisma.invoiceItem.updateMany({ where: { invoiceId: s.invoice!.id }, data: priced });
+    const money = { subtotal: 72, total: 72 };
+    await prisma.order.update({ where: { id: s.order.id }, data: money });
+    await prisma.invoice.update({ where: { id: s.invoice!.id }, data: money });
+    const lineNow = async () => {
+      const l = await lineOf(s.lineA.id);
+      return { unit: l.unitLabel, boxes: l.boxes, qty: Number(l.qty), d: Number(l.deliveredQty) };
+    };
+    const cut = [{ id: s.lineA.id, unitLabel: "Case", qty: 2, correctDelivered: true }];
+    await edit(s, cut);
+    expect(await rowsBy(s)).toEqual([{ p: s.pA.id, q: 24 }]);
+    expect(await lineNow()).toEqual({ unit: "Case", boxes: 2, qty: 48, d: 48 }); // wrong value: d 72
+    expect(await onHand(s.pA.id)).toBe(52);
+    expect(await invoiceQtyOf(s, s.pA.id)).toBe(48);
+    await expectParity(s);
+    await expectReplayMovesNothing(s, cut);
+    await edit(s, [{ id: s.lineA.id, unitLabel: "Case", qty: 3, correctDelivered: true }]);
+    expect((await rowsBy(s)).map((r) => r.q)).toEqual([24, -24]); // wrong value: [24]
+    expect(await lineNow()).toEqual({ unit: "Case", boxes: 3, qty: 72, d: 72 });
+    expect(await onHand(s.pA.id)).toBe(28);
+    await expectParity(s);
+  }, 120_000);
+
+  it("W-2537 one save, no evidence rows: A corrected 10 to 8, B raised 5 to 7, C added 3: rows +2, -2, -3; delivered 8, 7, 3", async () => {
+    const s = await seed({ counted: 0, withB: { d: 5 } });
+    await prisma.deliveryMutation.deleteMany({ where: { orderId: s.order.id } }); // this order's only row is B's
+    await edit(s, [
+      { id: s.lineA.id, qty: 8, correctDelivered: true },
+      { id: s.lineB.id, qty: 7, correctDelivered: true },
+      { productId: s.pC.id, qty: 3 },
+    ]);
+    const rows = await rowsBy(s);
+    expect(rows).toHaveLength(3);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        { p: s.pA.id, q: 2 },
+        { p: s.pB.id, q: -2 },
+        { p: s.pC.id, q: -3 },
+      ]),
+    );
+    const added = await prisma.orderItem.findFirstOrThrow({
+      where: { orderId: s.order.id, productId: s.pC.id },
+    });
+    expect(await deliveredAndQty(s.lineA.id)).toEqual({ qty: 8, d: 8 }); // wrong value: d 10
+    expect(await deliveredAndQty(s.lineB.id)).toEqual({ qty: 7, d: 7 });
+    expect(await deliveredAndQty(added.id)).toEqual({ qty: 3, d: 3 }); // the added line is still stamped
+    expect(await onHand(s.pA.id)).toBe(92);
+    expect(await onHand(s.pB.id)).toBe(43);
+    expect(await onHand(s.pC.id)).toBe(37);
+    await expectParity(s);
+  }, 120_000);
 
   // --- R-681: the lock class follows the decider -----------------------------------------------------------------------
 
@@ -1148,5 +1380,71 @@ describeDb("IF-1S PR 2: invoice-led edits of shipped lines, real Postgres", () =
     expect({ status: a.status, qty: Number(a.qty) }).toEqual({ status: "DELIVERED", qty: 10 });
     expect(await invoiceQtyOf(s, s.pA.id)).toBe(10);
     await expectParity(s);
+  }, 90_000);
+
+  // --- W-2628: a deposit cut below what was paid ------------------------------------------------------------------------
+
+  /** A CONFIRMED order of 20 x A at $5, nothing delivered, its SENT 50% deposit invoice (100.00) with 60.00 paid on it. */
+  async function depositSale(opts: { on?: boolean; check?: boolean } = {}) {
+    const s = await seed({ on: opts.on, pickup: true, qA: 20, paid: 60 });
+    await prisma.invoice.update({
+      where: { id: s.invoice!.id },
+      data: { status: "SENT", depositPercent: 50 },
+    });
+    if (opts.check)
+      await prisma.invoicePayment.updateMany({
+        where: { invoiceId: s.invoice!.id },
+        data: { method: "CHECK", status: "PENDING" },
+      });
+    return s;
+  }
+  const depositMoney = async (s: Seeded) => {
+    const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice!.id } });
+    const paid = await prisma.invoicePayment.findMany({ where: { invoiceId: inv.id } });
+    const credit = await prisma.advancePayment.findMany({ where: { tenantId: s.tenantId } });
+    return {
+      total: Number(inv.total),
+      status: inv.status,
+      paid: paid.map((p) => Number(p.amount)),
+      credit: credit.map((a) => Number(a.amount)),
+    };
+  };
+
+  it("W-2628: an office cut of an invoice-led deposit sale below what was paid: Paid, the difference kept as credit", async () => {
+    const s = await depositSale();
+    await edit(s, [{ id: s.lineA.id, qty: 8 }], "OPERATOR");
+    // Before: SENT, payment 60.00 on a 40.00 invoice, no credit.
+    expect(await depositMoney(s)).toEqual({ total: 40, status: "PAID", paid: [40], credit: [20] });
+  }, 90_000);
+
+  it("W-2628: a delivery fee lowered on a delivered, paid sale: Paid, the difference kept as credit", async () => {
+    const s = await seed({ paid: 60 });
+    const fee = { shippingFee: 10, total: 60 };
+    await prisma.order.update({ where: { id: s.order.id }, data: fee });
+    await prisma.invoice.update({ where: { id: s.invoice!.id }, data: fee });
+    await tenantCtx.run(s.tenantId, () =>
+      orders.updateOrderItems(
+        s.order.id,
+        { replaceAll: false, items: [{ id: s.lineA.id, qty: 10 }], shippingFee: 0 },
+        s.principal("OPERATOR"),
+      ),
+    ); // Before: 409 ORDER_EDIT_WOULD_OVERPAY
+    expect(await depositMoney(s)).toEqual({ total: 50, status: "PAID", paid: [50], credit: [10] });
+  }, 90_000);
+
+  it("W-2628: an uncleared check holds that cut: 409 and nothing written", async () => {
+    const s = await depositSale({ check: true });
+    const before = await depositMoney(s);
+    await expect(edit(s, [{ id: s.lineA.id, qty: 8 }], "OPERATOR")).rejects.toEqual(
+      conflictCode("ORDER_EDIT_WOULD_OVERPAY"),
+    );
+    expect(await depositMoney(s)).toEqual(before);
+    expect(Number((await lineOf(s.lineA.id)).qty)).toBe(20);
+  }, 90_000);
+
+  it("W-2628 guard: with the switch off the deposit money stays as before", async () => {
+    const s = await depositSale({ on: false });
+    await edit(s, [{ id: s.lineA.id, qty: 8 }], "OPERATOR");
+    expect(await depositMoney(s)).toEqual({ total: 40, status: "SENT", paid: [60], credit: [] });
   }, 90_000);
 });

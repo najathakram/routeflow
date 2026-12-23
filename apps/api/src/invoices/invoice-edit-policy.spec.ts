@@ -5,6 +5,7 @@ import {
   EDITABLE_ISSUED_STATUSES,
   INVOICE_EDIT_REFUSAL_MESSAGES,
   creditRefusalOf,
+  creditByLineOf,
   cutsOf,
   invoiceEditDecision,
   wasReopenedAfterDelivery,
@@ -30,7 +31,6 @@ const base = (over: Partial<InvoiceEditInputs> = {}): InvoiceEditInputs => ({
   status: InvoiceStatus.SENT,
   orderId: null,
   payments: { live: 0, confirmed: 0 },
-  openRequests: { cash: false, online: false },
   creditAgainst: false,
   hasUnitLine: false,
   ...over,
@@ -74,7 +74,6 @@ describe("invoiceEditDecision: the state table (SA-1508 section 6)", () => {
       reasonOf({
         ...base({ admin: false }),
         payments: boom,
-        openRequests: boom,
         creditAgainst: undefined,
       }),
     ).toBe("NOT_ADMIN");
@@ -126,8 +125,6 @@ describe("invoiceEditDecision: the state table (SA-1508 section 6)", () => {
 describe("invoiceEditDecision: money gates and precedence (A2-6)", () => {
   it.each<[string, Partial<InvoiceEditInputs>, string]>([
     ["filed month", { filedBlocked: true }, "FILED"],
-    ["cash declaration waiting", { openRequests: { cash: true, online: false } }, "PAYING_CASH"],
-    ["card request open", { openRequests: { cash: false, online: true } }, "PAYING_ONLINE"],
     ["a payment row not yet confirmed", { payments: { live: 1, confirmed: 0 } }, "PENDING_PAYMENT"],
     ["a confirmed payment", { payments: { live: 1, confirmed: 1 } }, "PAID"],
     ["a credit note or return", { creditAgainst: true }, "CREDIT"],
@@ -141,7 +138,6 @@ describe("invoiceEditDecision: money gates and precedence (A2-6)", () => {
   it("a figure-free save passes every money gate", () => {
     const all = base({
       filedBlocked: true,
-      openRequests: { cash: true, online: true },
       payments: { live: 2, confirmed: 1 },
       creditAgainst: true,
       hasUnitLine: true,
@@ -150,10 +146,9 @@ describe("invoiceEditDecision: money gates and precedence (A2-6)", () => {
     expect(invoiceEditDecision(all, { money: false })).toEqual({ action: "EDIT", blocked: null });
   });
 
-  it("precedence, first hit wins: FILED, PAYING_CASH, PAYING_ONLINE, PENDING_PAYMENT, PAID, CREDIT, UNIT_LINE, TOTAL_NOT_FROM_LINES", () => {
+  it("precedence, first hit wins: FILED, PENDING_PAYMENT, PAID, CREDIT, UNIT_LINE, TOTAL_NOT_FROM_LINES", () => {
     let i = base({
       filedBlocked: true,
-      openRequests: { cash: true, online: true },
       payments: { live: 2, confirmed: 1 },
       creditAgainst: true,
       hasUnitLine: true,
@@ -162,10 +157,6 @@ describe("invoiceEditDecision: money gates and precedence (A2-6)", () => {
     const seen: string[] = [];
     seen.push(reasonOf(i)!);
     i = { ...i, filedBlocked: false };
-    seen.push(reasonOf(i)!);
-    i = { ...i, openRequests: { cash: false, online: true } };
-    seen.push(reasonOf(i)!);
-    i = { ...i, openRequests: { cash: false, online: false } };
     seen.push(reasonOf(i)!); // live 2 > confirmed 1: pending first
     i = { ...i, payments: { live: 1, confirmed: 1 } };
     seen.push(reasonOf(i)!);
@@ -177,8 +168,6 @@ describe("invoiceEditDecision: money gates and precedence (A2-6)", () => {
     seen.push(reasonOf(i)!);
     expect(seen).toEqual([
       "FILED",
-      "PAYING_CASH",
-      "PAYING_ONLINE",
       "PENDING_PAYMENT",
       "PAID",
       "CREDIT",
@@ -252,17 +241,11 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
           .fn()
           .mockResolvedValue([{ status: "PAID" }, { status: "VOID" }, { status: "DRAFT" }]),
       },
-      buyerPaymentRequest: { findMany: jest.fn().mockResolvedValue([{ kind: "CARD" }]) },
       creditNote: { count: jest.fn().mockResolvedValue(1) },
     });
     const r = await loadInvoiceEditInputs(db, inv());
     expect(r.payments).toEqual({ live: 2, confirmed: 1 }); // the VOID row carries no money and never blocks
-    expect(r.openRequests).toEqual({ cash: false, online: true });
     expect(r.creditAgainst).toBe(true);
-    expect(db.buyerPaymentRequest.findMany).toHaveBeenCalledWith({
-      where: { customerId: "cust-1", status: { in: ["PENDING", "SETTLING"] } },
-      select: { kind: true },
-    });
     expect(db.creditNote.count).toHaveBeenCalledWith({
       where: { invoiceId: "inv-1", status: { not: "VOID" } },
     });
@@ -490,7 +473,6 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
     });
     expect((await draft.run()).editAction).toBe("EDIT");
     expect(db.invoicePayment.findMany).not.toHaveBeenCalled();
-    expect(db.buyerPaymentRequest.findMany).not.toHaveBeenCalled();
   });
 
   it("REG-B1593 P2: the detail read of a sale invoice with the switch on answers what the PATCH answers (EDIT; PAID with correctIssued off)", async () => {
@@ -505,6 +487,10 @@ describe("loadInvoiceEditInputs and invoiceStaffDetailFields", () => {
         orderItem: { findMany: jest.fn().mockResolvedValue([]) },
         invoiceItem: { findMany: jest.fn().mockResolvedValue([]) },
         return: { findFirst: jest.fn().mockResolvedValue(null) },
+        returnItem: {
+          count: jest.fn().mockResolvedValue(0),
+          findFirst: jest.fn().mockResolvedValue(null),
+        },
         deliveryMutation: { findMany: jest.fn().mockResolvedValue([]) },
         systemConfig: {
           findFirst: jest
@@ -593,7 +579,7 @@ describe("REG-B1536: the DRAFT branch refuses a cut below credit, never an incre
   it("a unit change on a credited line is a cut even when the qty and money rise, refused by unit", () => {
     const next = { l1: { qty: 20, subtotal: 200, unitChanged: true } };
     expect(cutsOf(stored, next)).toEqual(next);
-    expect(creditRefusalOf(credited, { money: true, lineChanges: next })).toEqual({
+    expect(creditRefusalOf(credited, { money: true, lineChanges: next }, true)).toEqual({
       lineId: "l1",
       by: "unit",
     });
@@ -602,8 +588,66 @@ describe("REG-B1536: the DRAFT branch refuses a cut below credit, never an incre
       creditRefusalOf(
         { creditByLine: {}, uncitedCredit: false },
         { money: true, lineChanges: { l2: { qty: 20, subtotal: 200, unitChanged: true } } },
+        true,
       ),
     ).toBeNull();
+  });
+});
+
+describe("REG-B1626: a staff edit never lowers a credited line", () => {
+  const stored = [
+    { id: "l1", qty: 10, subtotal: 100 },
+    { id: "l2", qty: 5, subtotal: 50 },
+  ];
+  const credited = {
+    creditByLine: { l1: { qty: 2, amount: 20, items: 1 } },
+    uncitedCredit: false,
+  };
+  const draft = (next: Parameters<typeof cutsOf>[1]) =>
+    invoiceEditDecision(base({ status: InvoiceStatus.DRAFT, ...credited }), {
+      money: true,
+      lineChanges: cutsOf(stored, next),
+    }).blocked?.reason ?? null;
+
+  it("a line of 10 with 2 credited can't be cut to 8", () => {
+    expect(draft({ l1: { qty: 8, subtotal: 80 } })).toBe("CREDIT");
+  });
+
+  it("an amount-only cut of the credited line refuses; a raise and a cut of another line pass", () => {
+    expect(draft({ l1: { qty: 10, subtotal: 90 } })).toBe("CREDIT");
+    expect(draft({ l1: { qty: 12, subtotal: 120 } })).toBeNull();
+    expect(draft({ l2: { qty: 1, subtotal: 10 } })).toBeNull();
+  });
+
+  it("an issued invoice's staff cut of a credited line refuses (the verdict hands in the cuts)", () => {
+    const lineChanges = { l1: { qty: 8, subtotal: 80 }, l2: { qty: 5, subtotal: 50 } };
+    const d = invoiceEditDecision(
+      base({ status: InvoiceStatus.PARTIAL, correctIssued: true, ...credited }),
+      { money: true, lineChanges: cutsOf(stored, lineChanges) },
+    );
+    expect(d.blocked).toMatchObject({ reason: "CREDIT" });
+  });
+
+  it("a boxed line is compared in pieces: 2 x 12 with 6 pieces back can't drop to 23", async () => {
+    const line = { id: "l1", qty: 24, boxes: 2, pieces: 0, unitsPerBox: 12, subtotal: 240 };
+    const db = {
+      creditNote: { findMany: async () => [] },
+      returnItem: { findMany: async () => [{ sourceInvoiceItemId: "l1", qty: 6 }] },
+      invoiceItem: { findMany: async () => [line] },
+    };
+    const held = await creditByLineOf(db, "inv-1", ["l1"]);
+    expect(held.creditByLine?.l1.qty).toBe(6);
+    const cut = cutsOf([line], { l1: { qty: 23, subtotal: 230 } });
+    expect(creditRefusalOf(held, { money: true, lineChanges: cut }, true)).toEqual({
+      lineId: "l1",
+      by: "lowered",
+    });
+  });
+
+  it("the judge's two floors: a staff cut refuses, a delivery keeps the credited quantity", () => {
+    const change = { money: true, lineChanges: { l1: { qty: 8, subtotal: 80 } } };
+    expect(creditRefusalOf(credited, change, true)).toEqual({ lineId: "l1", by: "lowered" });
+    expect(creditRefusalOf(credited, change, false)).toBeNull();
   });
 });
 
@@ -613,7 +657,7 @@ describe("REG-B1593: the sale profile (R3)", () => {
   const seam = (newTotal = 60) => ({ money: true, newTotal });
   const paid = { status: InvoiceStatus.PARTIAL, payments: { live: 1, confirmed: 1 } };
 
-  it("REG-B1593 P1: the sale profile judges status with correctIssued and ZERO_TOTAL, and leaves PAYING_*, PENDING_PAYMENT, CREDIT, UNIT_LINE and TOTAL_NOT_FROM_LINES to the engine", () => {
+  it("REG-B1593 P1: the sale profile judges status with correctIssued and ZERO_TOTAL, and leaves PENDING_PAYMENT, CREDIT, UNIT_LINE and TOTAL_NOT_FROM_LINES to the engine", () => {
     const credit = {
       creditAgainst: true,
       creditByLine: { l1: { qty: 4, amount: 20, items: 1 } },
@@ -626,14 +670,6 @@ describe("REG-B1593: the sale profile (R3)", () => {
       ["PARTIAL + off", paid, seam(), "PAID", "PAID"], // red today: EDIT (the sale returned EDIT before any check)
       ["PARTIAL + on", { ...paid, correctIssued: true }, seam(), null, null],
       ["newTotal 0", {}, seam(0), "ZERO_TOTAL", "ZERO_TOTAL"], // red today: EDIT
-      ["open cash", { openRequests: { cash: true, online: false } }, seam(), null, "PAYING_CASH"],
-      [
-        "open online",
-        { openRequests: { cash: false, online: true } },
-        seam(),
-        null,
-        "PAYING_ONLINE",
-      ],
       [
         "live 2 / confirmed 1 + on",
         { ...paid, payments: { live: 2, confirmed: 1 }, correctIssued: true },
@@ -643,7 +679,7 @@ describe("REG-B1593: the sale profile (R3)", () => {
       ],
       ["per-line credit cut + on", { ...credit, correctIssued: true }, cut, null, "CREDIT"],
       ["any credit + off", credit, seam(), null, "CREDIT"],
-      ["uncited credit + on", { uncitedCredit: true, correctIssued: true }, seam(), null, "CREDIT"],
+      ["uncited credit + on", { uncitedCredit: true, correctIssued: true }, cut, null, "CREDIT"],
       ["unit line", { hasUnitLine: true }, seam(), null, "UNIT_LINE"],
       ["total not from lines", { totalNotFromLines: true }, seam(), null, "TOTAL_NOT_FROM_LINES"],
       ["filed month", { filedBlocked: true }, seam(), "FILED", "FILED"],

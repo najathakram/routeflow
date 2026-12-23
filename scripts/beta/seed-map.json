@@ -4,6 +4,17 @@
     "search": "E2E-FIX-INV-001",
     "field": "invoiceNumber"
   },
+  "invoice.flavors": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-FLAVORS",
+    "field": "invoiceNumber"
+  },
+  "invoice.led": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-LED",
+    "field": "invoiceNumber",
+    "tenant": "e2e-invoiceled"
+  },
   "invoice.grouped": {
     "path": "/invoices",
     "search": "E2E-FIX-INV-GROUPED",
@@ -22,6 +33,11 @@
   "customer.fixture": {
     "path": "/customers",
     "search": "E2E Fixture Cafe One",
+    "field": "businessName"
+  },
+  "customer.returns": {
+    "path": "/customers",
+    "search": "E2E Fixture Returns Customer",
     "field": "businessName"
   },
   "product.fixture": {
@@ -67,6 +83,16 @@
     "search": "E2E-FIX-ORD-OVERDUE",
     "field": "orderNumber"
   },
+  "order.pending": {
+    "path": "/orders",
+    "search": "E2E-FIX-ORD-PENDINV",
+    "field": "orderNumber"
+  },
+  "invoice.pendingOrder": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-PENDMIRROR",
+    "field": "invoiceNumber"
+  },
   "invoice.paid": {
     "path": "/invoices",
     "search": "E2E-FIX-INV-PAID",
@@ -100,6 +126,11 @@
   "invoice.onlineCard": {
     "path": "/invoices",
     "search": "E2E-FIX-INV-ONLINECARD",
+    "field": "invoiceNumber"
+  },
+  "invoice.movedToCredit": {
+    "path": "/invoices",
+    "search": "E2E-FIX-INV-MOVED",
     "field": "invoiceNumber"
   },
   "creditNote.used": {

@@ -5,7 +5,7 @@
  *
  *  Q1 a qty-only edit keeps unitPrice, priceType, originalPrice, overrideReason and overriddenBy; the
  *     subtotal is the new count x the KEPT price (never the $20 tier price)
- *  Q2 an explicit price change without a reason is the 400 and the row is untouched
+ *  Q2 an explicit price change without a reason saves (W-2854)
  *  Q3 a STANDARD (tier-priced) stored line keeps its stored price on a qty-only edit, as a pack line does
  *  Q4 the BUYER's count diff re-prices that tier line at the current tier (SA-507b: 19 -> 20)
  *  Q5 the BUYER's count diff keeps an override: price, type, reason and stamp
@@ -14,7 +14,6 @@
  * (`qa-*`, enforced by assertTestTenant).
  */
 import { randomUUID } from "crypto";
-import { BadRequestException } from "@nestjs/common";
 import { PrismaClient } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
@@ -163,14 +162,11 @@ describeDb("H3 qty-only unit edit keeps the stored price — real Postgres", () 
     expect(Number(row.qty)).toBe(1440);
   });
 
-  it("Q2: an explicit price change without a reason is the 400 and the row is untouched", async () => {
+  it("Q2 (W-2854): an explicit price change without a reason saves and drops the old text", async () => {
     const line = await seedLine({});
-    await expect(qtyEdit(line.id, { id: line.id, qty: 3, unitPrice: 22 })).rejects.toBeInstanceOf(
-      BadRequestException,
-    );
-    const row = await raw.orderItem.findUniqueOrThrow({ where: { id: line.id } });
-    expect(Number(row.unitPrice)).toBe(24);
-    expect(row.overrideReason).toBe("agreed at list");
+    const row = await qtyEdit(line.id, { id: line.id, qty: 3, unitPrice: 22 });
+    expect(Number(row.unitPrice)).toBe(22);
+    expect(row.overrideReason).toBeNull();
   });
 
   it("Q3: a STANDARD stored line keeps its stored price on a qty-only edit (the tier price has moved on)", async () => {

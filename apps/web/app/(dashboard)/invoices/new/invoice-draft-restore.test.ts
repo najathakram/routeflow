@@ -108,6 +108,16 @@ describe("checkDraftReferences: what counts as gone (ROW 447)", () => {
     expect(r.snapshot.customer?.id).toBe("c-1");
   });
 
+  it("a tax-exempt customer comes back tax-exempt", async () => {
+    const r = await checkDraftReferences(
+      snap([]),
+      getter({
+        "/customers/c-1": { data: { id: "c-1", businessName: "Acme Co", isTaxExempt: true } },
+      }),
+    );
+    expect(r.snapshot.customer).toMatchObject({ id: "c-1", isTaxExempt: true });
+  });
+
   it("a live product and customer are kept", async () => {
     const r = await checkDraftReferences(
       snap([line("p-1")]),

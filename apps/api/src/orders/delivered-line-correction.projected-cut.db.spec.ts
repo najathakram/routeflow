@@ -499,7 +499,7 @@ describeDb("W-1726 PR1: the projected cut of a delivered line", () => {
       expect(Number((await invoiceOf(w.invs[0].id)).total)).toBe(200);
     }, 60_000);
 
-    it("R2 credit-funded: a cut on an order whose PAID invoice carries a CREDIT_NOTE application keeps 409 SPLIT_BILL", async () => {
+    it("R2 credit-funded (W-2591): applied credit no longer blocks the cut; the invoice stays 200.00 and no money moves", async () => {
       const w = await shapeA({
         invoices: [
           { status: "PAID", qty: 20, paid: 150, creditApplied: 50 },
@@ -507,11 +507,13 @@ describeDb("W-1726 PR1: the projected cut of a delivered line", () => {
         ],
       });
       const before = await snapshot(w.o.id, w.productId);
-      await expect(edit(w.o.id, cutDto(w.li.id, 20))).rejects.toMatchObject({
-        status: 409,
-        response: { code: "LINE_ALREADY_DELIVERED", message: lockedCopy("SPLIT_BILL") },
-      });
-      expect(await snapshot(w.o.id, w.productId)).toEqual(before);
+      await edit(w.o.id, cutDto(w.li.id, 20)); // before W-2591: 409 LINE_ALREADY_DELIVERED (SPLIT_BILL)
+      expect(Number((await lineOf(w.li.id)).qty)).toBe(20);
+      const inv = await invoiceOf(w.invs[0].id);
+      expect([Number(inv.total), inv.status]).toEqual([200, "PAID"]);
+      const after = await snapshot(w.o.id, w.productId);
+      expect(after.payments).toEqual(before.payments);
+      expect(await raw.advancePayment.count({ where: { customerId: w.customerId } })).toBe(0);
     }, 60_000);
 
     it("cut before void: cut 40 to 20 while a PAID 20 and a DRAFT 20 share the line; both invoices, the line and stock unchanged", async () => {

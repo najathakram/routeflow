@@ -127,15 +127,11 @@ import { CounterCameraStrip, useCameraScanEngine } from "./CounterCameraStrip";
 import { scrollPageToTop } from "@/lib/scroll-top";
 import { useCounterLiveCart } from "./useCounterLiveCart";
 import { liveCartKey } from "@/lib/counter-live-cart-keys";
+import { PlaceTotals } from "@/components/ProductTotals";
 import { addScannedProduct, stepLine, type SaleLine, type StepUnit } from "./counter-sale-scan";
 import { COUNTER_LICENSE_NOTE, CounterLineRow } from "./CounterLineRow";
 import type { CounterPriceEdit } from "./CounterLinePriceEdit";
-import {
-  applyPriceEdit,
-  discountsTotal,
-  lineNeedingReason,
-  resetPriceEdit,
-} from "./counter-sale-price-edit";
+import { applyPriceEdit, discountsTotal, resetPriceEdit } from "./counter-sale-price-edit";
 import {
   isBoxedLine,
   lineQtyLabel,
@@ -1374,14 +1370,6 @@ export function CounterSaleScreen() {
       setError("Still loading the regulated charges. Try again in a moment.");
       return null;
     }
-    // POS-5: the shared rule (decideStaffOverride) says a special-price customer's edited line needs a reason: no POST.
-    const unreasoned = lineNeedingReason(lines, reprice.tierFor);
-    if (unreasoned) {
-      setError(
-        `Add a reason for ${unreasoned.name}. ${customer?.businessName ?? "This customer"} has a special price on it.`,
-      );
-      return null;
-    }
     // W-863: the return is quoted BEFORE Complete (a blocked one says why); the key pair is minted here, once per attempt.
     const inlineReturn = customer ? ret.prepare(customer.id) : undefined;
     if (inlineReturn === null) return null;
@@ -2171,6 +2159,8 @@ export function CounterSaleScreen() {
               </>
             ) : null}
           </div>
+
+          <PlaceTotals place="counter" lines={lines} />
 
           <CounterReturnsMount
             customerId={namedCustomer ? customer.id : null}

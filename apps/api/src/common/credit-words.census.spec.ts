@@ -8,11 +8,25 @@ import * as ts from "typescript";
  * tokens). Every site still unchanged is in ALLOW with its exact count. A later PR that changes a site removes its row (the
  * count must match exactly, so a stale row fails too); a new use of an old word, or a count that grew, fails here. The web
  * has the same pin (apps/web/lib/credit-words.census.test.ts); the phone follows one train later with its own.
+ *
+ * W-2539 (owner): the document that gives a customer credit is a "credit memo"; "credit note" is retired the same way.
+ * Slugs ("/credit-notes"), codes and field names are not words, so the pattern asks for a space.
  */
-const OLD_WORDS = /store credit|in wallet|unallocated \(→ advance\)|advance balance/gi;
+const OLD_WORDS =
+  /store credit|in wallet|unallocated \(→ advance\)|advance balance|credit(?:\s+|-(?=notes?\s))notes?\b/gi;
 
 /** file (from apps/api/src, forward slashes) -> how many old words its renderer strings still hold */
 const ALLOW: Record<string, number> = {
+  // "credit note" that no customer or staff screen shows (W-2539): search keywords, api docs, logs, internal checks
+  "billing/feature-registry.ts": 2,
+  "common/invoice-reader-census.declarations.ts": 1,
+  "credit-notes/credit-audit.ts": 2,
+  "credit-notes/credit-note-errors.ts": 1,
+  "credit-notes/credit-notes.controller.ts": 1,
+  "credit-notes/credit-notes.service.ts": 2,
+  "order-corrections/order-corrections.runner.ts": 1,
+  "orders/counter-sale/counter-sale-today.ts": 1,
+  // the retired credit names
   "buyer/statement-pdf-template.tsx": 1,
   "credit-notes/line-credit-headroom.ts": 1,
   "credit-notes/walk-in-credit-guard.ts": 1,
@@ -21,7 +35,7 @@ const ALLOW: Record<string, number> = {
   "returns/cash-refund-cap.ts": 1,
   "returns/inline-return-refund.ts": 4,
   "returns/inline-returns.service.ts": 2,
-  "returns/returns.service.ts": 4,
+  "returns/returns.service.ts": 5, // one is a log line
   "returns/standard-refund-claim.ts": 1,
 };
 

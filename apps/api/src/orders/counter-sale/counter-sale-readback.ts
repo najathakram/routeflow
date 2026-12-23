@@ -191,6 +191,8 @@ export function buildCounterSaleResponse(input: {
    * one), spread as it is. Nothing is worked out here; absent when the read failed, and the receipt then keeps its earlier words.
    */
   split?: CounterReturnSplit & Pick<CounterTenderSplitFields, "returnItems">;
+  /** W-2719: `readReceiptProductTotals`' answer, spread as it is: empty unless the business picked the receipt. */
+  totals?: Pick<CounterSaleResponse, "productTotals">;
 }): CounterSaleResponse {
   const { payment, order, invoices, replayed, planError, duplicate } = input;
   const first = invoices[0];
@@ -275,6 +277,7 @@ export function buildCounterSaleResponse(input: {
       priceType: l.priceType ?? "STANDARD",
     })),
     ...(input.split ? input.split : {}),
+    ...input.totals,
     ...(replayed ? { replayed: true } : {}),
   };
 }

@@ -114,6 +114,15 @@ export class QuoteInlineReturnDto {
   sourceOrderId?: string;
 
   /**
+   * W-2663: the order whose page the return was started on. All of its goods are taken first, then the other sales as usual.
+   * A preference, never a limit: an id that carries none of this customer's matched sales changes nothing.
+   */
+  @IsOptional()
+  @IsString()
+  @IsNotEmpty()
+  preferOrderId?: string;
+
+  /**
    * SA-1060 A-4/A-5: the order the return lands on: one being edited (the order edit's Returns section), or the merge target
    * (the New order merge prompt asks once more, for the line it shows). The counter's sale screen and the Returns dialog send
    * nothing. Either way an undelivered order's own SENT invoice is reverted to a DRAFT of an undelivered order before the

@@ -116,7 +116,7 @@ async function pickCustomer(user: User, name: string) {
 async function openSale(customer = "Beta Co") {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
-  await user.click(screen.getByRole("button", { name: /^new sale/i }));
+  await user.click(await screen.findByRole("button", { name: /^new invoice/i }));
   await pickCustomer(user, customer);
   // the memory answer is in hand before the pick (the start decides only from an answer already there)
   await waitFor(() =>

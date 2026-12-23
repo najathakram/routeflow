@@ -90,8 +90,8 @@ async function open(mode: "sale" | "charge") {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
   await user.click(
-    screen.getByRole("button", {
-      name: mode === "sale" ? /new sale/i : /other charge \(a fee or correction with no order\)/i,
+    await screen.findByRole("button", {
+      name: mode === "sale" ? /^new invoice/i : /^fee or correction \(no products\)$/i,
     }),
   );
   await user.click(screen.getByPlaceholderText(/search customers/i));
@@ -125,7 +125,7 @@ describe("B1579: a cleared prefilled note or terms stays cleared on a new invoic
     const user = await open("sale");
     await user.clear(notesBox());
     await user.clear(termsBox());
-    await user.click(screen.getByRole("button", { name: /create sale & invoice/i }));
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
     await waitFor(() => expect(mockSaleBodies).toHaveLength(1));
     expect(mockSaleBodies[0].notes).toBe("");
     expect(mockSaleBodies[0].terms).toBe("");
@@ -143,7 +143,7 @@ describe("B1579: a cleared prefilled note or terms stays cleared on a new invoic
   it("N5: no default and never touched sends no note or terms (the server's default applies)", async () => {
     mockSettings = {};
     const user = await open("sale");
-    await user.click(screen.getByRole("button", { name: /create sale & invoice/i }));
+    await user.click(screen.getByRole("button", { name: /issue invoice/i }));
     await waitFor(() => expect(mockSaleBodies).toHaveLength(1));
     expect(mockSaleBodies[0].notes).toBeUndefined();
     expect(mockSaleBodies[0].terms).toBeUndefined();

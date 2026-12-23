@@ -483,8 +483,9 @@ export function unslottedReason(cmd, args = []) {
     `heavy-slot: "${what}" runs WITHOUT a slot: it takes a verify seat and then its own slot inside, and a slot ` +
     "held around it sat idle while it waited for a seat (A6, 12-01). Running it now.";
   const whyApi = (what) =>
-    `heavy-slot: "${what}" runs WITHOUT a slot: the API ratchet waits for free RAM first and then takes its own slot, ` +
-    "and a slot held around it starved every queued job while it waited for RAM (Mac 12-02). Running it now.";
+    `heavy-slot: "${what}" runs WITHOUT a slot: the API ratchet waits for free RAM first and then takes its own slot ` +
+    "(it also waits for another type check outside any slot), and a slot held around it starved every queued job " +
+    "while it waited for RAM (Mac 12-02). Running it now.";
   if (base === "git") {
     for (let i = 0; i < list.length; i++) {
       if (!list[i].startsWith("-")) return list[i] === "push" ? why("git push") : null;

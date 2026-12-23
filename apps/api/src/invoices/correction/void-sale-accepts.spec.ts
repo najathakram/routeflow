@@ -1,7 +1,7 @@
 import { UserRole } from "@prisma/client";
 import type { JwtPayload } from "../../auth/jwt-payload.interface";
 import { invoiceStaffDetailFields } from "../invoice-edit-policy";
-import { assertVoidSaleAcceptable } from "./void-sale";
+import { assertVoidSaleAcceptable, judgeVoidSale } from "./void-sale";
 
 /**
  * IF-1S.5 PR 5b (F1): the Void sale menu flag and the route's pre-lock acceptance are ONE predicate. On each case the flag
@@ -43,8 +43,8 @@ const CASES: Case[] = [
     lines: [{ id: "l1", qty: 5, deliveredQty: 5 }],
   },
   {
-    name: "a delivered sale paid in cash (refused before the line questions)",
-    accepts: false,
+    name: "a delivered sale paid in cash (accepted: the take-back turns it into credit)",
+    accepts: true,
     order: { status: "DELIVERED" },
     lines: [{ id: "l1", qty: 5, deliveredQty: 5 }],
     payments: [{ method: "CASH", amount: 20, status: "CONFIRMED" }],
@@ -57,10 +57,16 @@ const CASES: Case[] = [
     cashRefund: true,
   },
   {
-    name: "PARTIAL with a cash payment",
-    accepts: false,
+    name: "PARTIAL with a cash payment (accepted: the take-back turns it into credit)",
+    accepts: true,
     invoice: { status: "PARTIAL" },
     payments: [{ method: "CASH", amount: 20, status: "CONFIRMED" }],
+  },
+  {
+    name: "a paid sale is accepted with the take-back",
+    accepts: true,
+    invoice: { status: "PAID" },
+    payments: [{ method: "CASH", amount: 100, status: "PAID" }],
   },
   {
     name: "an order part-way through delivery",
@@ -102,7 +108,10 @@ const readerOf = (c: Case) =>
     invoicePayment: { findMany: jest.fn().mockResolvedValue([]) },
     buyerPaymentRequest: { findMany: jest.fn().mockResolvedValue([]) },
     creditNote: { count: jest.fn().mockResolvedValue(0) },
-    returnItem: { count: jest.fn().mockResolvedValue(0) },
+    returnItem: {
+      count: jest.fn().mockResolvedValue(0),
+      findFirst: jest.fn().mockResolvedValue(null), // W-2588: a return recorded on the order counts too
+    },
     customer: { findFirst: jest.fn().mockResolvedValue({ isTaxExempt: false }) },
     systemConfig: { findFirst: jest.fn().mockResolvedValue(null) },
     __basis: c.delivered,
@@ -159,11 +168,65 @@ describe("void sale: the menu flag is the route's own acceptance", () => {
       "inv-1",
       inv,
       answers,
+      true,
     ).then(
       () => true,
       () => false,
     );
     expect(routeTakes).toBe(c.accepts);
     expect(flag).toBe(c.accepts);
+  });
+});
+
+describe("W-2606: a charge (a line with no product) is never a shipped line", () => {
+  const goods = { id: "l1", productId: "pA", qty: 2, deliveredQty: 2 };
+  const fee = { id: "l2", productId: null, qty: 1, deliveredQty: 1 };
+  const judge = (lines: Array<Record<string, unknown>>, answers = new Map<string, "KEPT">()) =>
+    judgeVoidSale(
+      "inv-1",
+      "o1",
+      [{ id: "inv-1" }],
+      { status: "DELIVERED" } as never,
+      lines as never,
+      answers,
+    );
+  const refusal = (run: () => unknown): any => {
+    try {
+      run();
+    } catch (e) {
+      return (e as { getResponse: () => unknown }).getResponse();
+    }
+    return null;
+  };
+
+  it("asks about the product only", () => {
+    expect(refusal(() => judge([goods, fee])).orderItemIds).toEqual(["l1"]);
+  });
+  it("a sale whose only delivered line is a charge voids with no question", () => {
+    expect(judge([{ ...goods, deliveredQty: 0 }, fee]).shipped).toEqual([]);
+  });
+  it("an answer naming the charge is refused as not a shipped line", () => {
+    const answers = new Map([
+      ["l1", "KEPT" as const],
+      ["l2", "KEPT" as const],
+    ]);
+    expect(refusal(() => judge([goods, fee], answers)).message).toBe(
+      "An answer names a line that is not a shipped line of this sale.",
+    );
+  });
+  it("a line whose productId was never read still asks", () => {
+    const unread = { id: "l2", qty: 1, deliveredQty: 1 };
+    expect(refusal(() => judge([unread])).orderItemIds).toEqual(["l2"]);
+  });
+  it("the sale read selects productId, so the judgment can tell them apart", async () => {
+    const reader = readerOf({ name: "charge", accepts: true, lines: [fee] });
+    await assertVoidSaleAcceptable(
+      { getEffectiveMode: async () => "on" } as never,
+      "t1",
+      reader,
+      "inv-1",
+      { orderId: "o1", status: "SENT" },
+    ).catch(() => undefined);
+    expect(reader.orderItem.findMany.mock.calls[0]?.[0]?.select).toMatchObject({ productId: true });
   });
 });

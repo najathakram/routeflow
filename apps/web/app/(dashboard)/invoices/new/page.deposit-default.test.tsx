@@ -86,7 +86,7 @@ async function pickCustomerWithALine() {
   const user = userEvent.setup();
   renderWithProviders(<NewInvoicePage />);
   await user.click(
-    screen.getByRole("button", { name: /other charge \(a fee or correction with no order\)/i }),
+    await screen.findByRole("button", { name: /^fee or correction \(no products\)$/i }),
   );
   await user.click(screen.getByPlaceholderText(/search customers/i));
   await user.click(await screen.findByText("Acme Co"));
@@ -137,5 +137,43 @@ describe("C-3 web composer: default deposit prefill", () => {
     const user = await pickCustomerWithALine();
     expect(screen.getByRole("button", { name: /add deposit/i })).toBeInTheDocument();
     expect(await saveDraft(user)).not.toHaveProperty("depositPercent");
+  });
+});
+
+// W-2721: 0% means no deposit; it never becomes 0.01%.
+describe("a deposit typed as 0%", () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    capturedOnScan = undefined;
+    mockTenantDeposit = null;
+    mockCustomer = { id: "cust-1", businessName: "Acme Co", defaultDepositPercent: "50.00" };
+  });
+
+  it("stays 0 on leaving and saves with no deposit", async () => {
+    const user = await pickCustomerWithALine();
+    const percent = screen.getByDisplayValue("50.00");
+    await user.clear(percent);
+    await user.type(percent, "0");
+    await user.tab();
+    expect(percent).toHaveValue("0.00");
+    const dto = await saveDraft(user);
+    expect(dto).toHaveProperty("depositPercent", null);
+    expect(dto.depositDueDate).toBeUndefined();
+  });
+
+  it("says the date isn't saved at 0%, until the percent goes above 0", async () => {
+    const user = await pickCustomerWithALine();
+    const note = "No deposit, so this date isn't saved.";
+    const percent = screen.getByDisplayValue("50.00");
+    expect(screen.queryByText(note)).toBeNull();
+    await user.clear(percent);
+    expect(screen.queryByText(note)).toBeNull(); // blank is not a typed 0
+    await user.type(percent, "0");
+    expect(screen.getByText(note)).toBeInTheDocument();
+    const date = screen.getByText(note).parentElement!.querySelector("input");
+    expect(date).toHaveAccessibleDescription(note);
+    await user.clear(percent);
+    await user.type(percent, "25");
+    expect(screen.queryByText(note)).toBeNull();
   });
 });

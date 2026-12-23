@@ -67,6 +67,10 @@ import { useAuth } from "@/lib/auth-context";
 import { useApprovePortalRequest, useDeclinePortalRequest } from "@/lib/api/portal-approvals";
 import { CustomerFormModal } from "../_components/CustomerFormModal";
 import { AuthorizationsTab } from "../_components/AuthorizationsTab";
+import {
+  CustomerReturnsTabContent,
+  CustomerReturnsTabTrigger,
+} from "./_components/CustomerReturnsTab";
 import { fmt, fmtCalendarDate, fmtDate, displayEmail } from "@/lib/formatting";
 import { orderDateColumn, orderStatusColumn } from "@/lib/order-list-columns";
 import { statementMoney } from "@/lib/customer-statement-display";
@@ -2358,6 +2362,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
             {(invoiceCount?.meta?.total ?? 0) > 0 ? ` (${invoiceCount?.meta?.total})` : ""}
           </TabTrigger>
           <TabTrigger value="billing">Billing</TabTrigger>
+          <CustomerReturnsTabTrigger customerId={id} />
           <TabTrigger value="special-prices">Special prices</TabTrigger>
           <UnitPricesTabTrigger />
           <TabTrigger value="comments">
@@ -3721,6 +3726,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
 
         {/* ── Special Prices tab ─────────────────────────────────── */}
         <SpecialPricesTab customerId={id} />
+        <CustomerReturnsTabContent customerId={id} businessName={customer.businessName} />
         <UnitPricesTabContent customerId={id} />
 
         {/* ── Comments tab ───────────────────────────────────────── */}

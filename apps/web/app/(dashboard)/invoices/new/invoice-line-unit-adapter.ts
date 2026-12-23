@@ -59,6 +59,8 @@ export interface InvoiceUnitFields {
   packBase?: PackBase;
   /** Set ONLY on a level line; never "Piece". */
   unitLabel?: string;
+  /** Pieces in one `unitLabel` unit (W-2719 counts a piece-named unit only when this is 1). */
+  unitFactor?: number;
   /** What the pack line showed before a level replaced it: restored with the pack. */
   packDisplay?: { regularPrice?: number; isSpecialPrice?: boolean; pricing?: SaleLinePricing };
   /** Piece mode (a pack line): the ladder's Piece option value + its per-piece price, for display only. */
@@ -97,6 +99,7 @@ export function toUnitLine<T extends InvoiceUnitFields>(
 
 const UNIT_KEYS = [
   "unitLabel",
+  "unitFactor",
   "packBase",
   "qty",
   "boxes",

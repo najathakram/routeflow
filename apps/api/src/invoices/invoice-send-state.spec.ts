@@ -18,11 +18,14 @@ import {
   guardedEmail,
   invoiceFingerprint,
   invoiceFingerprintOf,
+  isHeaderOnlyEdit,
   recordInvoiceEmailed,
   recheckEmailedFingerprint,
   sendLockedByOrder,
   type FingerprintSource,
 } from "./invoice-send-state";
+import { getMetadataStorage } from "class-validator";
+import { UpdateInvoiceDto } from "./dto/update-invoice.dto";
 
 /**
  * #2088 - the send state, as pure decisions: the fingerprint is exactly what renders on the customer's PDF /
@@ -391,6 +394,104 @@ describe("the refusal and the read share ONE predicate (sendLocked == what the s
       expect(fields.sendState.state).toBe("never");
     },
   );
+
+  it("W-2549: the refusal carries INVOICE_SENDS_AFTER_DELIVERY and keeps its sentence", async () => {
+    (resolvePendingMirror as jest.Mock).mockResolvedValue(true);
+    await expect(assertOrderInvoiceUnlockedFor(prismaWith(order), {}, draft)).rejects.toMatchObject(
+      {
+        response: {
+          code: "INVOICE_SENDS_AFTER_DELIVERY",
+          message: expect.stringContaining("This invoice mirrors order #ORD-9"),
+        },
+      },
+    );
+  });
+
+  // W-2537 PR-B1 (rows 1-3): notes, terms, dates and reference save on a pending mirror; lines still do not.
+  const mirrorPrisma = (findFirst: jest.Mock) =>
+    ({
+      getTenantId: () => "t-1",
+      forTenant: () => ({ order: { findFirst } }),
+    }) as never;
+
+  it("pending mirror: a header-only save (no items, discount or shippingFee) saves notes, terms and reference", async () => {
+    (resolvePendingMirror as jest.Mock).mockResolvedValue(true);
+    const findFirst = jest.fn().mockResolvedValue(order);
+    const dto = {
+      notes: "Gate code 12",
+      terms: "Net 15",
+      referenceNumber: "PO-7",
+      dueDate: "2026-12-30",
+    };
+    expect(isHeaderOnlyEdit(dto)).toBe(true);
+    await expect(
+      assertOrderInvoiceUnlockedFor(mirrorPrisma(findFirst), {}, draft, {
+        headerOnly: isHeaderOnlyEdit(dto),
+      }),
+    ).resolves.toBeUndefined();
+    expect(findFirst).not.toHaveBeenCalled(); // the order is not even read: nothing on it can change
+  });
+
+  it.each([
+    ["items", { items: [{ productId: "p-1", qty: 1 }] }],
+    ["an empty items list (removes every line)", { items: [] }],
+    ["discount", { discount: 0 }],
+    ["a null discount", { discount: null }],
+    ["shippingFee", { shippingFee: 0 }],
+    ["depositPercent", { depositPercent: 10 }],
+    ["depositDueDate", { depositDueDate: "2026-12-30" }],
+    ["issueDate", { issueDate: "2026-11-20" }],
+  ])(
+    "pending mirror: a save carrying %s, even unchanged, is not header-only",
+    async (_n, extra) => {
+      (resolvePendingMirror as jest.Mock).mockResolvedValue(true);
+      const dto = { notes: "x", ...extra };
+      expect(isHeaderOnlyEdit(dto)).toBe(false);
+      await expect(
+        assertOrderInvoiceUnlockedFor(mirrorPrisma(jest.fn().mockResolvedValue(order)), {}, draft, {
+          headerOnly: isHeaderOnlyEdit(dto),
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+    },
+  );
+
+  it("every key the PATCH body allows is decided here: header-only, or the lock stays", () => {
+    const header = [
+      "dueDate",
+      "expectedOrderRevisionNumber",
+      "expectedUpdatedAt",
+      "notes",
+      "paymentTermsLabel",
+      "referenceNumber",
+      "subject",
+      "terms",
+    ];
+    const locked = [
+      "acceptLineTotal",
+      "customerId",
+      "depositDueDate",
+      "depositPercent",
+      "discount",
+      "issueDate",
+      "items",
+      "restrictionOverrides",
+      "revisionReason",
+      "shippedLines",
+      "shippingCarrier",
+      "shippingFee",
+      "shippingTrackingNumber",
+      "warningHash",
+    ];
+    const allowed = getMetadataStorage()
+      .getTargetValidationMetadatas(UpdateInvoiceDto, "", false, false)
+      .map((m) => m.propertyName);
+    // A new DTO field fails here until it is put in one of the two lists.
+    expect([...new Set(allowed)].sort()).toEqual([...header, ...locked].sort());
+    for (const k of header) expect([k, isHeaderOnlyEdit({ [k]: "v" })]).toEqual([k, true]);
+    for (const k of locked) expect([k, isHeaderOnlyEdit({ [k]: "v" })]).toEqual([k, false]);
+    expect(isHeaderOnlyEdit({ notes: "x", someNewField: 1 })).toBe(false);
+    expect(isHeaderOnlyEdit({ notes: "x", items: undefined })).toBe(true); // absent, not present
+  });
 
   it("allowPreDelivery (the deposit-at-order issuance) bypasses only the refusal", async () => {
     (resolvePendingMirror as jest.Mock).mockResolvedValue(true);

@@ -1,5 +1,6 @@
 import React from "react";
 import { Document, Page, Text, View, StyleSheet } from "@react-pdf/renderer";
+import { PdfProductTotals } from "../invoices/pdf-product-totals";
 import type { PackingSlipPage } from "./packing-slip-data";
 
 /**
@@ -69,6 +70,7 @@ export function PackingSlipPdfTemplate({ pages }: { pages: PackingSlipPage[] }) 
               <Text style={styles.colQty}>{l.qtyText}</Text>
             </View>
           ))}
+          <PdfProductTotals rows={p.productTotals} />
         </Page>
       ))}
     </Document>

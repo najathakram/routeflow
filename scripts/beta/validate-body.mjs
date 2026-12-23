@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseRows, validateRows } from "./rows.mjs";
+import { assertWidthCoverage, parseRows, validateRows } from "./rows.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const WRONG_FENCE_RE = /```(?:json|js|javascript)\s*\n([\s\S]*?)\n```/g;
@@ -37,7 +37,9 @@ export function validateBody(body, seedMap) {
       JSON.parse(
         readFileSync(process.env.BETA_SEED_MAP ?? path.join(HERE, "seed-map.json"), "utf8"),
       );
-    return { ok: true, rows: validateRows(rows, map).length };
+    const valid = validateRows(rows, map);
+    assertWidthCoverage(valid);
+    return { ok: true, rows: valid.length };
   } catch (e) {
     return { ok: false, message: e.message };
   }

@@ -6,6 +6,7 @@ import { Button, cn } from "@routeflow/ui/web";
 import { computeLineSubtotal, perUnitPrice, pillLabel, unitWords } from "@routeflow/pricing";
 import { MarginHint } from "@/components/MarginHint";
 import { MoneyInput } from "@/components/MoneyInput";
+import { PriceReason } from "@/components/PriceReason";
 import { PendingUnitStatus, type LineItemRowProps } from "@/components/LineItemRow";
 import {
   caseWord,
@@ -33,10 +34,7 @@ export interface PriceEditorProps {
   onAckFloor: () => void;
   onToggleCostRevealed: () => void;
   onClose: () => void;
-  /** #2696(c): `decideStaffOverride(...).refused === "REASON_REQUIRED"` for this line, decided by
-   *  the caller with @routeflow/pricing — the server's own rule. */
-  reasonRequired?: boolean;
-  /** Given ⇒ an overridden price shows a Reason field (required when `reasonRequired`). */
+  /** Given ⇒ a staff price offers an optional reason (W-2854). */
   onSetOverrideReason?: (reason: string) => void;
 }
 
@@ -70,7 +68,6 @@ export function PriceEditor({
   onAckFloor,
   onToggleCostRevealed,
   onClose,
-  reasonRequired = false,
   onSetOverrideReason,
 }: PriceEditorProps) {
   // #2696 (d): the loose-units field is opt-in ("+ units"); shown whenever pieces > 0 regardless.
@@ -283,8 +280,7 @@ export function PriceEditor({
         </fieldset>
         {pendingUnit && <PendingUnitStatus pending={pendingUnit} />}
 
-        {/* Price — #2696(c): a special (customer) price is the default here, never locked; moving
-            off it needs a reason (below), as the server requires. */}
+        {/* Price — #2696(c): a special (customer) price is the default here, never locked. */}
         <section className="space-y-1">
           <label className="block text-xs font-medium text-navy/70">
             {packed ? `${w.pack.one} price` : "Price"}
@@ -314,31 +310,12 @@ export function PriceEditor({
             </p>
           )}
           {onSetOverrideReason && li.discountedPrice != null && (
-            <div className="space-y-1 pt-1">
-              <label className="block space-y-1">
-                <span className="block text-xs font-medium text-navy/70">
-                  {reasonRequired ? "Reason (required)" : "Reason (optional)"}
-                </span>
-                <input
-                  type="text"
-                  maxLength={200}
-                  value={li.overrideReason ?? ""}
-                  onChange={(e) => onSetOverrideReason(e.target.value)}
-                  aria-invalid={reasonRequired}
-                  aria-describedby={reasonRequired ? "price-reason-hint" : undefined}
-                  placeholder="e.g. dented cans, manager approved"
-                  className={cn(
-                    "w-full rounded border bg-white px-2 py-1.5 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500",
-                    reasonRequired ? "border-danger" : "border-surface-border",
-                  )}
-                />
-              </label>
-              {reasonRequired && (
-                <span id="price-reason-hint" className="block text-xs text-danger">
-                  This changes the customer&apos;s special price — say why.
-                </span>
-              )}
-            </div>
+            <PriceReason
+              key={li.tempId}
+              value={li.overrideReason}
+              onChange={onSetOverrideReason}
+              productName={li.productName}
+            />
           )}
           {packed && li.sellBy === "unit" && perPiece != null ? (
             <p className="text-[11px] text-navy/60" data-testid="sell-mode-hint">

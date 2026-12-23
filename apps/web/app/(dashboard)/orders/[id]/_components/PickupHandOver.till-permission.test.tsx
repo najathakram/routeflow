@@ -15,7 +15,7 @@ jest.mock("@/lib/auth-context", () => ({
 jest.mock("@/lib/tenant-features", () => ({
   useTenantFeatures: () => ({ isLoading: false, data: { capabilities: {} } }),
 }));
-let mockGroups = ["PRICING", "ORDERS", "FINANCE"];
+let mockGroups = ["PRICING", "ORDERS", "COUNTER", "FINANCE"];
 const mockGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),
@@ -24,7 +24,7 @@ jest.mock("@/lib/api-client", () => ({
 
 beforeEach(() => {
   mockRole = "OPERATOR";
-  mockGroups = ["PRICING", "ORDERS", "FINANCE"];
+  mockGroups = ["PRICING", "ORDERS", "COUNTER", "FINANCE"];
   mockGet.mockReset();
   mockGet.mockImplementation((url: string) =>
     Promise.resolve({
@@ -45,6 +45,14 @@ beforeEach(() => {
 describe("PickupHandOverButton and the operator's till permission", () => {
   it("an operator without ORDERS: no Picked up entry", async () => {
     mockGroups = ["PRICING", "FINANCE"];
+    renderWithProviders(<PickupHandOverButton onOpen={jest.fn()} />);
+    await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/users/me/permissions"));
+    await act(async () => {});
+    expect(screen.queryByRole("button", { name: "Picked up" })).toBeNull();
+  });
+
+  it("an operator with ORDERS but without COUNTER: no Picked up entry", async () => {
+    mockGroups = ["PRICING", "ORDERS", "FINANCE"];
     renderWithProviders(<PickupHandOverButton onOpen={jest.fn()} />);
     await waitFor(() => expect(mockGet).toHaveBeenCalledWith("/users/me/permissions"));
     await act(async () => {});
