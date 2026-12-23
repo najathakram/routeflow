@@ -105,8 +105,7 @@ export interface ReviewRefusal {
   named?: boolean;
 }
 
-const PROFIT = "Profit will still count the cost of these goods.";
-const LAST_LINE_PAID = `This is the invoice's last line. Give a credit memo instead. ${PROFIT}`;
+const LAST_LINE_PAID = "This is the invoice's last line. Give a credit memo instead.";
 
 /** One entry per hold: a new `ExcessHold` breaks the build here. Where it says nothing of its own, the shared sentence. */
 export const HOLD_REFUSALS: Record<ExcessHold, ReviewRefusal> = {
@@ -120,7 +119,7 @@ export const HOLD_REFUSALS: Record<ExcessHold, ReviewRefusal> = {
     door: "invoice",
   },
   PAYMENT_ON_RUN_OR_TILL: {
-    sentence: `This money is on a till or a driver's run, so it can't become credit here. Give a credit memo instead. ${PROFIT}`,
+    sentence: `This money is on a till or a driver's run, so it can't become credit here. Give a credit memo instead.`,
     door: "memo",
   },
   UNCONFIRMED: { sentence: EXCESS_HOLD_SENTENCES.UNCONFIRMED, door: "invoice" },
@@ -153,11 +152,11 @@ export const CODE_REFUSALS: Record<string, ReviewRefusal> = {
     door: "back",
   },
   [API_ERROR_CODES.ORDER_DELIVERY_QUANTITIES_MISSING]: {
-    sentence: `This line has no delivered quantity on record. Give a credit memo instead. ${PROFIT}`,
+    sentence: `This line has no delivered quantity on record. Give a credit memo instead.`,
     door: "memo",
   },
   [API_ERROR_CODES.LINE_ALREADY_DELIVERED]: {
-    sentence: `These goods were already delivered, so this line can't be changed here. Give a credit memo instead. ${PROFIT}`,
+    sentence: `These goods were already delivered, so this line can't be changed here. Give a credit memo instead.`,
     door: "memo",
   },
   [API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW]: {

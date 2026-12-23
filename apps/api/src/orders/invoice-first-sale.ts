@@ -89,7 +89,7 @@ export interface FinalizeInternal {
   oversellSource?: OversellSource;
   /** W-2627: the issue door's page-token check, run first under the sale lock. */
   check?: () => Promise<void>;
-  /** W-2627: the order revision the issue page showed, asserted again under the promote's claim. */
+  /** W-2627: the order revision the issue page showed, asserted again under the order lock by the promote, the delivery and the send. */
   expectedRevision?: number;
 }
 
@@ -166,6 +166,7 @@ export async function finalizeInvoiceFirstSale(
 ) {
   requireTenantContext(orders.prisma);
   const tenantId = tenantOf(orders, user);
+  const { expectedRevision } = internal; // W-2706: compared under the order lock at the promote, the delivery and the send
   // W-1805: no switch test here. A saved draft is finished whatever the switch says now; the marker below refuses the rest.
   return underKey(tenantId, key, async () => {
     await internal.check?.();
@@ -185,10 +186,11 @@ export async function finalizeInvoiceFirstSale(
       await orders.changeStatus(order.id, { status: OrderStatus.PENDING, ...ack }, user, {
         silent: true, // the draft's customer is told by the invoice, not by an order-confirmed push
         oversellSource: internal.oversellSource,
-        expectedRevision: internal.expectedRevision,
+        expectedRevision,
       });
     if (order.status !== OrderStatus.DELIVERED)
-      await markSaleDelivered(orders.prisma, order.id, now, OrderStatus.PENDING); // a cancel since the promote wins
+      // a cancel, or an edit of what the page showed, since the promote wins
+      await markSaleDelivered(orders.prisma, order.id, now, OrderStatus.PENDING, expectedRevision);
     // The draft's own LIVE invoices (a VOID / WRITTEN_OFF one neither gives terms nor is restamped): an invoice built here
     // takes the oldest one's terms, and a still-DRAFT one is restamped, both counted from the day createInvoiceFromOrder
     // issues on (the order date of a backdated draft, else the tenant's today): fix 3 and W-1806, R-2413/R-2414.
@@ -239,7 +241,7 @@ export async function finalizeInvoiceFirstSale(
     )) {
       const sent = internal.email
         ? await orders.invoicesService.sendEmail(inv.id) // R5: one send, never both
-        : await sendSale(orders.invoicesService, inv, order.id, true);
+        : await sendSale(orders.invoicesService, inv, order.id, true, { expectedRevision });
       if (primary === null) primary = sent;
     }
     return primary;

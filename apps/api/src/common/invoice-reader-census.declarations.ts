@@ -17,6 +17,7 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     why: "paid count and open balance of the buyer's own account; spend goes through buyer-spend (X)",
   },
   "buyer/statement.service.ts": { v: "I", why: "buyer statement lists what is owed" },
+  "common/returned-cost.ts": { v: "X", why: "cost of returned goods, from sale lines (W-2565)" },
   "common/invoiced-sales.ts": {
     v: "per-site",
     why: "sales fetchers (X) and the bad-debt read (I); each site is marked",

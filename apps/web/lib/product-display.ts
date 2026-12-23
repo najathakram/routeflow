@@ -1,13 +1,9 @@
-import {
-  displayProductName,
-  productFamily,
-  PRODUCT_NAME_SEPARATOR,
-} from "@routeflow/types/api/product-name";
+import { displayProductName, PRODUCT_NAME_SEPARATOR } from "@routeflow/types/api/product-name";
 import type { DisplayProductLike } from "@routeflow/types/api/product-name";
 
 // SA-1216: the rule lives in `@routeflow/types` (one copy for web and mobile); re-exported so every
 // existing call site keeps its import.
-export { displayProductName, productFamily, PRODUCT_NAME_SEPARATOR };
+export { displayProductName, PRODUCT_NAME_SEPARATOR };
 export type { DisplayProductLike };
 
 /**

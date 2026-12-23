@@ -213,6 +213,27 @@ describe("InvoicesService — send()/sendEmail() settle-before-sweep (TP-INV)", 
     );
   });
 
+  it("W-2706: an order edited since the page was read is 409 after the order lock, nothing written; the current revision sends", async () => {
+    const fixture = buildInvoiceFixture();
+    prisma.invoice.findUnique.mockResolvedValue(fixture);
+    prisma.invoice.update.mockResolvedValue(fixture);
+    prisma.orderCreditNote.findMany.mockResolvedValue([]);
+    prisma.orderRevision.aggregate.mockResolvedValue({ _max: { revisionNumber: 4 } });
+
+    await expect(service.send(INVOICE_ID, { expectedRevision: 3 })).rejects.toMatchObject({
+      status: 409,
+      response: { code: "ORDER_REVISION_STALE" },
+    });
+    expect(prisma.txExecuteRaw.mock.invocationCallOrder[0]).toBeLessThan(
+      prisma.orderRevision.aggregate.mock.invocationCallOrder[0],
+    );
+    expect(prisma.invoice.update).not.toHaveBeenCalled();
+    expect(callLog).toEqual([]);
+
+    await service.send(INVOICE_ID, { expectedRevision: 4 });
+    expect(prisma.invoice.update).toHaveBeenCalled();
+  });
+
   // ─── T18 (REG-B108): sendEmail() ─────────────────────────────────────────
 
   it("REG-B108 (T18): sendEmail() settles order credits before the oldest-first sweep, and the sweep still excludes the explicit-amount credit note", async () => {

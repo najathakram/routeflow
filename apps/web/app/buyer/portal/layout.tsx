@@ -43,6 +43,7 @@ import {
   MobileSidebarDrawer,
   MobileDrawerCloseButton,
 } from "@/components/ResponsiveSidebar";
+import { ConnectingNote } from "@/components/ConnectingNote";
 
 function buyerExpiryLabel(a: ExpiringAuthorization): string {
   if (a.expired) return "Expired";
@@ -173,7 +174,7 @@ export default function BuyerPortalLayout({ children }: { children: React.ReactN
     !pathname.includes("/cart") &&
     !/\/shop\/?$/.test(pathname);
   const { notifications, unreadCount, markAllRead, clearAll, sessionExpired } =
-    useBuyerNotifications(activeSeller?.tenant.id ?? null);
+    useBuyerNotifications(activeSeller?.tenant.id ?? null, isAuthenticated);
   const { data: expiring = [] } = useBuyerExpiringAuthorizations(!!activeSeller);
   const bellCount = unreadCount + expiring.length;
   const [sellersOpen, setSellersOpen] = React.useState(false);
@@ -198,8 +199,9 @@ export default function BuyerPortalLayout({ children }: { children: React.ReactN
 
   if (isLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-surface-raised">
+      <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-surface-raised">
         <Loader2 className="h-8 w-8 animate-spin text-buyer-500" />
+        <ConnectingNote />
       </div>
     );
   }
@@ -509,7 +511,7 @@ export default function BuyerPortalLayout({ children }: { children: React.ReactN
         />
         <button
           type="button"
-          onClick={logout}
+          onClick={() => logout()}
           title={collapsed ? "Sign out" : undefined}
           className={cn(
             "flex w-full items-center rounded-lg py-2 text-sm text-buyer-300/70 hover:bg-red-900/30 hover:text-red-400 transition-colors",
@@ -589,7 +591,7 @@ export default function BuyerPortalLayout({ children }: { children: React.ReactN
                   const redirect = encodeURIComponent(
                     window.location.pathname + window.location.search,
                   );
-                  await logout();
+                  await logout("session-expired");
                   router.push(`/buyer/login?redirect=${redirect}`);
                 }}
                 className="rounded-lg bg-white px-3 py-1.5 font-medium text-navy shadow-sm hover:bg-surface-raised"

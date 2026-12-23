@@ -7,7 +7,9 @@ import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 
 const DASHBOARD = join(__dirname, "..");
-const page = readFileSync(join(__dirname, "page.tsx"), "utf8");
+const page = ["page.tsx", "_components/BillsList.tsx"]
+  .map((f) => readFileSync(join(__dirname, f), "utf8"))
+  .join("\n");
 
 describe("linked supplier-bill hrefs", () => {
   it("the real bill route exists and the finance-prefixed one does not", () => {

@@ -7,6 +7,7 @@ import { getImpersonation, clearImpersonation } from "./impersonation";
 import { clearAllLiveCarts, liveCartKey } from "./counter-live-cart-keys";
 import { parkStoredLiveCarts } from "./counter-live-cart-park";
 import { clearAllInvoiceDrafts, resumeInvoiceDraftWrites } from "./invoice-draft-storage";
+import { requireToken, serverDidNotJudge } from "./refresh-no-answer";
 
 export { OP_PRESENCE_COOKIE, clearOpPresenceCookie } from "./presence-cookies";
 
@@ -153,14 +154,22 @@ export async function logout(): Promise<void> {
   window.location.href = "/login";
 }
 
+/** null: no session to restore. Throws when the server didn't answer (W-2741): the session may still be good. */
 export async function refreshTokens(): Promise<AuthResponse | null> {
   const refreshToken =
     typeof window !== "undefined" ? localStorage.getItem(OP_KEYS.refreshToken) : null;
   if (!refreshToken) return null;
+  // Signed in, signed out or renewed meanwhile (here or in another tab): this answer is about a session that is gone.
+  const accessToken = localStorage.getItem(OP_KEYS.accessToken);
+  const replaced = () =>
+    localStorage.getItem(OP_KEYS.refreshToken) !== refreshToken ||
+    localStorage.getItem(OP_KEYS.accessToken) !== accessToken;
   try {
     const { data } = await apiClient.post<AuthResponse>("/auth/refresh", {
       refreshToken,
     });
+    requireToken(data);
+    if (replaced()) return null;
     localStorage.setItem(OP_KEYS.accessToken, data.accessToken);
     localStorage.setItem(OP_KEYS.refreshToken, data.refreshToken);
     // Sliding window: keep the middleware-visible presence signal alive only
@@ -171,9 +180,10 @@ export async function refreshTokens(): Promise<AuthResponse | null> {
     if (data.user?.tenantSlug) setTenantCookie(data.user.tenantSlug);
     return data;
   } catch (err) {
+    if (serverDidNotJudge(err)) throw err;
+    if (replaced()) return null;
     // The session is dead (token rejected) → drop the presence signal so the
-    // landing page stops auto-redirecting. Network blips keep the cookie —
-    // failing toward "no redirect" is the safe direction.
+    // landing page stops auto-redirecting.
     const status = (err as { response?: { status?: number } })?.response?.status;
     if (status === 401 || status === 403) clearOpPresenceCookie();
     return null;

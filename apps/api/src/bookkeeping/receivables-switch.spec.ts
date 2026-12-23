@@ -178,6 +178,24 @@ describe("SA-1551 R2: bookkeeping reads receivables through readReceivables", ()
     expect(thisYear.due).toBe(140);
   });
 
+  it("W-2737: a sent invoice dated after today is in no period's due yet, as it is in no period's sales", async () => {
+    seed([
+      sent("today", 50, "2026-12-30", { issueDate: day("2026-11-30") }),
+      sent("tomorrow", 7, "2027-01-30", { issueDate: day("2026-12-01") }),
+      sent("next-year", 500, "2027-02-05", { issueDate: day("2027-01-05") }),
+    ]);
+    const { arAging, summaryTable } = (await service.getFinanceDashboard()) as any;
+    const due = Object.entries<any>(summaryTable).map(([period, row]) => [period, row.due]);
+    expect(Object.fromEntries(due)).toEqual({
+      today: 50,
+      thisWeek: 50,
+      thisMonth: 50,
+      thisQuarter: 50,
+      thisYear: 50,
+    });
+    expect(arAging.total).toBe(557); // still owed, so still in the aging
+  });
+
   it("R-609: a customer's invoiceCount counts invoices that still owe (owed + delivered), never a draft on an open order", async () => {
     seed([
       sent("owed", 100, "2026-12-15", { issueDate: day("2026-11-01") }),

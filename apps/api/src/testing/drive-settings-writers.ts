@@ -84,6 +84,7 @@ export async function driveSettingsWriters(): Promise<Set<string>> {
     hideDueTerms: true,
     showPaymentInstructions: true,
     footerText: "Thank you",
+    productTotalsPlaces: ["counter"],
     depositDefaultPercent: 10,
     depositCollectAtOrder: true,
   } as any);
@@ -92,6 +93,7 @@ export async function driveSettingsWriters(): Promise<Set<string>> {
     defaultMarginFloor: 10,
     categoryFloors: { SNACKS: 20 },
   });
+  await controller.updateListColumns({ list: "vendorBills", hidden: ["paid"] });
   await controller.updateRemittanceConfig({ payToName: "x" } as any);
   await controller.updatePricingTierLabels({ tier1: "Retail" } as any);
   return written;
