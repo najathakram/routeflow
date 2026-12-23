@@ -489,6 +489,98 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
   });
 
   // Only a DRAFT can be put right from the order page: goods over-billed on a SENT sibling never ask for it (R-4513).
+  // R-4512 r2: with more than one invoice, a delivery never bills less of a line than before (until W-2834).
+  describe("two invoices, a short visit", () => {
+    /** A visit as the driver leaves it: the evidence rows the Send gate reads, then the rebuild. */
+    const visit = async (s: W, ...delivered: number[]) => {
+      for (const [i, q] of delivered.entries()) {
+        const li = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.lineIds[i] } });
+        const came = q - Number(li.deliveredQty ?? 0);
+        await prisma.deliveryMutation.create({
+          data: {
+            tenantId: s.tenantId,
+            orderId: s.orderId,
+            orderItemId: li.id,
+            type: "PARTIAL",
+            qty: came,
+            quantityDelivered: came,
+          },
+        });
+      }
+      await deliver(s, ...delivered);
+    };
+    const send = (s: W, at: number) =>
+      tenantCtx.run(s.tenantId, () => invoices.send(s.invoiceIds[at]));
+    /** A save with nothing changed. */
+    const save = async (s: W, at: number) => {
+      const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoiceIds[at] } });
+      await tenantCtx.run(s.tenantId, () =>
+        invoices.update(s.invoiceIds[at], {
+          items: rows.map((r) => ({
+            id: r.id,
+            productId: r.productId ?? undefined,
+            description: r.description,
+            qty: Number(r.qty),
+            unitPrice: Number(r.unitPrice),
+            taxRate: Number(r.taxRate),
+          })),
+        } as any),
+      );
+    };
+    const totals = async (s: W) => [(await read(s, 0)).total, (await read(s, 1)).total];
+    const two = async () => {
+      const s = await world({ lines: [{}, { qty: 5, draft: 1 }], invoices: [{}, {}] });
+      await plant(s);
+      return s;
+    };
+
+    it("the first is sent, the rest arrives: the second still sends, amounts as before", async () => {
+      const s = await two();
+      await visit(s, 6, 5);
+      expect(await totals(s)).toEqual([115, 50]);
+      expect((await flagOf(s))?.reason).toBe(DRAFT_NOT_RESTATED_MESSAGE);
+      await send(s, 0);
+      await visit(s, 10, 5);
+      await send(s, 1);
+      expect(await totals(s)).toEqual([115, 50]);
+      await send(s, 0); // and the first can be sent again
+    });
+
+    it("Undo, then Deliver again, with a plain save after each", async () => {
+      const s = await two();
+      await visit(s, 6, 5);
+      await save(s, 0);
+      await prisma.deliveryMutation.deleteMany({ where: { orderId: s.orderId } });
+      await undo(s);
+      expect(await flagOf(s)).toEqual({ flagged: false }); // no save here: not delivered, not editable
+      expect(await totals(s)).toEqual([115, 50]);
+      await visit(s, 10, 5);
+      await save(s, 1);
+      expect(await totals(s)).toEqual([115, 50]);
+      await send(s, 0);
+      await send(s, 1);
+    });
+  });
+
+  it("one invoice sent short, the rest arrives: it can be sent again", async () => {
+    const s = await world();
+    await plant(s);
+    await deliver(s, 6);
+    await tenantCtx.run(s.tenantId, () => invoices.send(s.invoiceIds[0]));
+    await prisma.deliveryMutation.create({
+      data: {
+        tenantId: s.tenantId,
+        orderId: s.orderId,
+        orderItemId: s.lineIds[0],
+        type: "PARTIAL",
+        qty: 10,
+        quantityDelivered: 10,
+      },
+    });
+    await deliver(s, 10);
+    await tenantCtx.run(s.tenantId, () => invoices.send(s.invoiceIds[0]));
+  });
+
   it("the draft sentence counts draft rows only", async () => {
     const s = await world({ lines: [{}, { draft: 1 }], invoices: [{ status: "SENT" }, {}] });
     await flagUnplacedLines(prisma.forTenant() as any, s.orderId, DRAFT_NOT_RESTATED_KIND);
@@ -558,21 +650,23 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
     expect((await read(s)).total).toBe(65);
   });
 
-  it("split drafts with the charge on the second: goods per draft, the charge once", async () => {
+  it("split drafts, one line short: both stay as they were, the charge once", async () => {
     const s = await world({ lines: [{}, { draft: 1 }], invoices: [{}, {}] });
     await plant(s, {}, 1);
     await deliver(s, 6, 10);
-    expect((await read(s, 0)).total).toBe(60);
+    expect((await read(s, 0)).total).toBe(100);
     expect((await read(s, 1)).total).toBe(115);
     expect((await read(s, 0)).fees).toHaveLength(0);
+    expect((await flagOf(s))?.reason).toBe(DRAFT_NOT_RESTATED_MESSAGE);
   });
 
-  it("one finalized sibling: it is untouched, the draft bills goods and the charge once", async () => {
+  it("one finalized sibling, a short line: both stay as they were", async () => {
     const s = await world({ lines: [{}, { draft: 1 }], invoices: [{ status: "SENT" }, {}] });
     await plant(s, {}, 1);
     await deliver(s, 10, 6);
     expect((await read(s, 0)).total).toBe(100);
-    expect((await read(s, 1)).total).toBe(75);
+    expect((await read(s, 1)).total).toBe(115);
+    expect((await flagOf(s))?.reason).toBe(DRAFT_NOT_RESTATED_MESSAGE);
   });
 
   it.each([
@@ -760,14 +854,15 @@ describeDb("W-2757: a typed charge survives a delivery", () => {
   it.each([
     ["a typed charge", { description: "Delivery fee" }],
     ["a returned-check fee", { description: "Returned check fee", systemKind: "NSF_FEE" }],
-  ])("%s on a SENT sibling: the draft still bills what came", async (_l, row) => {
+  ])("%s on a SENT sibling: a short draft stays as it was", async (_l, row) => {
     const s = await world({
       lines: [{}, { draft: 1 }],
       invoices: [{}, { status: "SENT" }],
     });
     const feeId = await plant(s, row, 1);
     await deliver(s, 6, 10);
-    expect((await read(s, 0)).total).toBe(60);
+    expect((await read(s, 0)).total).toBe(100);
+    expect((await flagOf(s))?.reason).toBe(DRAFT_NOT_RESTATED_MESSAGE);
     const sibling = await read(s, 1);
     expect(sibling.total).toBe(115);
     expect(sibling.items.map((i) => i.id)).toContain(feeId);

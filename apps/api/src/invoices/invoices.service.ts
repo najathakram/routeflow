@@ -1721,7 +1721,7 @@ export class InvoicesService {
       live.map((li: any) => ({ li, remainingQty: 1 })),
       db,
     );
-    const parts = Math.max(drafts.length, groups.length);
+    const parts = Math.max(invoices.length, groups.length);
     return keepDraftsIfItWouldStop(db, { orderId, parts }, rebuild);
   }
 
