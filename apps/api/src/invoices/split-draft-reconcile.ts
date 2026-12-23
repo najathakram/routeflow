@@ -165,14 +165,17 @@ async function openDraftsCredit(db: any, orderId: string): Promise<boolean | nul
 /**
  * W-2667: hand-split drafts a live credit holds still. Nothing restates them, before or after they followed an edit,
  * so the floor has nothing of theirs to guard (until W-2885). A category split is rebuilt and keeps the floor; it is
- * read off the drafts' own rows, which this edit has not touched.
+ * read off the drafts' own rows, which this edit has not touched. `restates`: the invoice-first switch rewrites
+ * linked drafts in the save itself, so only drafts a full-list save unlinked are still.
  */
-export async function creditHoldsDrafts(db: any, orderId: string): Promise<boolean> {
+export async function creditHoldsDrafts(db: any, orderId: string, restates?: boolean) {
   if (!(await openDraftsCredit(db, orderId))) return false;
   const rows = await db.invoiceItem.findMany({
     where: { invoice: { orderId, status: { not: InvoiceStatus.VOID } } },
-    select: { trackedCategoryId: true },
+    select: { invoiceId: true, orderItemId: true, trackedCategoryId: true },
   });
+  const ids = (of: any[]) => new Set(of.map((r: any) => r.invoiceId)).size;
+  if (restates && ids(rows.filter(isLinked)) === ids(rows)) return false;
   const items = rows.map((li: any) => ({ li, remainingQty: 1 }));
   return (await readOnlySplitDeps.groupOrderLinesForInvoicing(items, db)).length <= 1;
 }

@@ -434,13 +434,7 @@ async function judgeTail(
     postDelivery: edit.postDeliveryEdit,
     locked: resync || staffEdit, // the overpay judge already holds the billing lock
     // W-2667: this save restates no invoice in its own tx, so a credit-held draft stays as it is
-    mayHold: !(
-      edit.postDeliveryEdit ||
-      edit.invoiceLed || // the order door restates the drafts itself
-      edit.sale ||
-      edit.hasCorrectEntry ||
-      edit.feesBefore
-    ),
+    mayHold: !(edit.postDeliveryEdit || edit.sale || edit.hasCorrectEntry || edit.feesBefore),
     // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)
     staffEdit: edit.role !== UserRole.DRIVER && edit.role !== UserRole.CUSTOMER,
   });
@@ -523,7 +517,7 @@ export async function assertNoCutBelowCredit(
   const orderFee = roundMoney(Number(order?.shippingFee ?? 0));
   // W-2635: a fee split over the order's invoices is compared as their sum, not invoice by invoice
   const billedFees = roundMoney(invoices.reduce((n, i) => n + Number(i.shippingFee ?? 0), 0));
-  if (at.mayHold && (await creditHoldsDrafts(tx, orderId))) return;
+  if (at.mayHold && (await creditHoldsDrafts(tx, orderId, at.restates))) return;
   for (const inv of invoices) {
     const items = inv.items ?? [];
     const projection = at.projected.find((p) => p.invoiceId === inv.id);

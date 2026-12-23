@@ -2131,7 +2131,9 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       const s = await seed({ partials: true, led });
       await approveA(s, qty, "TENANT_ADMIN");
       if (memo !== "no memo") await memoAfter(s, memo === "a memo naming no line");
+      const before = await totals(s);
       expect(await outcome(listBack(s, door))).toBe("saved");
+      if (memo !== "no memo") expect(await totals(s)).toEqual(before);
     },
     90_000,
   );
