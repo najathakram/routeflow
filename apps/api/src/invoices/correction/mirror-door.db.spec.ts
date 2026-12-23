@@ -1695,7 +1695,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
 
   it.each<[string, Shape, string]>([
     ["names the invoice", { split: true, credited: 4 }, "VOID"],
-    ["was made from products", { split: true, credited: 4, memoAlone: true }, "ISSUED"],
+    ["names no invoice", { split: true, credited: 4, memoAlone: true }, "ISSUED"],
   ])(
     "W-2646 a credit memo that %s: 409 here, then void and remove",
     async (_n, shape, note) => {
@@ -1940,7 +1940,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
   const MEMOS: Array<[string, Shape, boolean]> = [
     ["on the line", { credited: 5 }, false],
     ["naming no line", { credited: 5 }, true],
-    ["from products", { credited: 5, memoAlone: true }, false],
+    ["naming no invoice", { credited: 5, memoAlone: true }, false],
   ];
   const memoSeed = async (shape: Shape, noLine: boolean, led: boolean) => {
     const s = await seed({ partials: true, ...shape, led });
@@ -2196,7 +2196,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
           s.principal("TENANT_ADMIN"),
         ),
       );
-      // a memo taken "from products" names no invoice, so no floor reads it: the drafts follow
+      // a memo row that names no invoice is read by no floor: the drafts follow
       const seen = !shape.memoAlone;
       expect(!!noted.invoiceOutOfStep).toBe(seen);
       expect(await outcome(itemsBy(s, [{ id: s.items[1].id, qty: 5, unitPrice: 3 }]))).toBe(
