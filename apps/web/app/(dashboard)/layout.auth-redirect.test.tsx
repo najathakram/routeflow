@@ -1,5 +1,5 @@
 import * as React from "react";
-import { render } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { I18nProvider } from "@/lib/i18n";
 import { createTestQueryClient } from "@/test-utils/render";
@@ -8,6 +8,7 @@ import DashboardLayout from "./layout";
 /** W-1812: a signed-out visitor on a dashboard page is sent to sign-in with that page kept as ?redirect=. */
 
 const mockPush = jest.fn();
+let mockLoading = false;
 jest.mock("next/navigation", () => ({
   usePathname: () => "/settings/billing",
   useSearchParams: () => new URLSearchParams(),
@@ -18,7 +19,7 @@ jest.mock("@/lib/auth-context", () => ({
   useOptionalAuth: () => null,
   useAuth: () => ({
     isAuthenticated: false,
-    isLoading: false,
+    isLoading: mockLoading,
     user: null,
     logout: jest.fn(),
   }),
@@ -84,5 +85,27 @@ describe("DashboardLayout AuthGuard (W-1812)", () => {
     expect(mockPush).toHaveBeenCalledWith(
       "/login?redirect=%2Fsettings%2Fbilling%3Ffrom%3Dpayment-notice",
     );
+  });
+
+  it("W-2741: while the session is being checked it says so after 3 s, and nobody is sent to sign-in", () => {
+    jest.useFakeTimers();
+    mockLoading = true;
+    mockPush.mockClear();
+    render(
+      <QueryClientProvider client={createTestQueryClient()}>
+        <I18nProvider>
+          <DashboardLayout>
+            <div>page body</div>
+          </DashboardLayout>
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    act(() => void jest.advanceTimersByTime(2_999));
+    expect(screen.getByRole("status")).toBeEmptyDOMElement();
+    act(() => void jest.advanceTimersByTime(1));
+    expect(screen.getByRole("status")).toHaveTextContent("Connecting to RouteFlow…");
+    expect(mockPush).not.toHaveBeenCalled();
+    jest.useRealTimers();
+    mockLoading = false;
   });
 });

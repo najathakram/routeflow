@@ -8,6 +8,9 @@ import OrdersPage from "./page";
  * host-run capture's job. Cells never wrap; a long customer name truncates; the low-value Items column steps out
  * below lg so the rest fit; the full name stays available as a title.
  */
+jest.mock("@/lib/hooks/useBusinessColumns", () => ({
+  useBusinessColumns: () => ({ show: () => true, loading: false, picker: null }),
+}));
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/orders",
