@@ -79,11 +79,11 @@ export async function issueSaleOffered(
   const sale = await readIssuableSale(db, invoice);
   if (!sale || sale.done) return false;
   const where = { id: invoice.orderId! };
-  const order = (await savedToDeliverLater(db, where))
-    ? await db.order.findUnique({ where, select: STOP_ORDER_SELECT })
-    : null; // a saved draft is offered whatever its stop
+  const order = await db.order.findUnique({ where, select: STOP_ORDER_SELECT });
+  // a saved draft is offered whatever its stop
+  const byStop = !!order?.routeRunStopId && (await savedToDeliverLater(db, where));
   const permissions = new OperatorPermissionsService(prisma);
-  return assertNotWaitingForStop(prisma, order)
+  return assertNotWaitingForStop(prisma, byStop ? order : null)
     .then(() =>
       assertInvoiceFirstSaleDoor(
         { permissions, featureConfig: deps.featureConfig, prisma },
