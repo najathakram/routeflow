@@ -181,7 +181,7 @@ import {
   inOrderBillingTxAfter,
   withOrderBillingLock,
 } from "./order-billing-lock";
-import { reconcileSplitOrderDrafts, type SplitReconcileDeps } from "./split-draft-reconcile";
+import * as drafts from "./split-draft-reconcile";
 import { planOrderDraft, soleDraftTarget } from "./order-draft-plan";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import type { SaleEditPort, SaleRevision } from "./correction/sale-revision";
@@ -1433,7 +1433,7 @@ export class InvoicesService {
     return out;
   }
 
-  private splitDeps(): SplitReconcileDeps {
+  private splitDeps(): drafts.SplitReconcileDeps {
     return {
       groupOrderLinesForInvoicing: (items, db) => this.groupOrderLinesForInvoicing(items, db),
       rebuildSiblingDrafts: (order, pairs, basis, db, opts) =>
@@ -1453,7 +1453,7 @@ export class InvoicesService {
   ) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const db = opts.tx;
-    const split = await reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts, db);
+    const split = await drafts.reconcileSplitOrderDrafts(this.splitDeps(), orderId, opts, db);
     if (split) return split;
 
     const target = await soleDraftTarget(db, orderId, await this.findOpenOrderDraft(orderId, db));
@@ -1972,7 +1972,7 @@ export class InvoicesService {
     if (opts?.planOnly)
       return perDraft.map((pd) => ({ id: pd.draft.id, total: pd.total, lines: pd.itemsData }));
     const updated: any[] = [];
-    for (const pd of perDraft) {
+    for (const pd of await drafts.writableOf(db, order.id, perDraft, opts?.actor)) {
       // Status: the sibling-draft callers force DRAFT (open pending mirrors). R1's
       // post-delivery edit resync passes preserveStatus so a finalized/paid invoice
       // KEEPS its lifecycle — recompute it from its retained payments against the new

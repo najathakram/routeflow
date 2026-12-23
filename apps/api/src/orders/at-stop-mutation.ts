@@ -30,7 +30,6 @@ export function assertAtStopKeepsCredit(
     held,
     postDelivery: false,
     locked: true,
-    mayHold: true, // W-2667
     staffEdit: role !== UserRole.DRIVER && role !== UserRole.CUSTOMER,
   });
 }

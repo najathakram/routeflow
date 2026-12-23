@@ -23,7 +23,7 @@ export interface SplitReconcileDeps {
     pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }>,
     basis: "order" | "delivered",
     db: any,
-    opts?: { preserveStatus?: boolean; planOnly?: boolean },
+    opts?: { preserveStatus?: boolean; actor?: string | null; planOnly?: boolean },
   ): Promise<any[]>;
 }
 
@@ -44,7 +44,7 @@ export interface SplitReconcileDeps {
 export async function reconcileSplitOrderDrafts(
   deps: SplitReconcileDeps,
   orderId: string,
-  opts: { basis: "order" | "delivered"; shortDraftIsPartial?: boolean },
+  opts: { basis: "order" | "delivered"; shortDraftIsPartial?: boolean; actor?: string | null },
   db: any,
 ): Promise<any[] | null> {
   const { basis } = opts;
@@ -59,13 +59,17 @@ export async function reconcileSplitOrderDrafts(
     plan = await followingPlan(deps, orderId, db);
   }
   if (!plan) return null;
-  const rebuilt = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, basis, db);
+  const rebuilt = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, basis, db, {
+    actor: opts.actor,
+  });
   // a line taken off is billed by no draft now: left as it was, its count would read as unclean on the next rebuild
   await db.orderItem.updateMany({
     where: { orderId, status: "CANCELLED", invoicedQty: { not: 0 } },
     data: { invoicedQty: 0 },
   });
-  return rebuilt;
+  // a held draft: not a full rebuild, so the price follow still runs
+  const short = rebuilt.length < plan.pairs.length && (await handSplitDrafts(db, orderId));
+  return short ? null : rebuilt;
 }
 
 /** The split's drafts, each with the current order lines it bills; NULL as above. Reads only (the mirror door asks it too). */
@@ -164,12 +168,11 @@ async function openDraftsCredit(db: any, orderId: string): Promise<boolean | nul
 }
 
 /**
- * W-2667: hand-split drafts under a live credit memo or return. The floor leaves them alone (until W-2885) and every
- * writer asks `creditedDraftsFollow` first. A category split is rebuilt and keeps the floor; it is read off the
- * drafts' own rows, which this edit has not touched.
+ * W-2667: two or more open drafts split by hand (a category split keeps its own rule). No save and no delivery is
+ * refused over them; read off the drafts' own rows, which this edit has not touched.
  */
-export async function creditHoldsDrafts(db: any, orderId: string): Promise<boolean> {
-  if (!(await openDraftsCredit(db, orderId))) return false;
+export async function handSplitDrafts(db: any, orderId: string) {
+  if ((await openDraftsCredit(db, orderId)) === null) return false;
   const rows = await db.invoiceItem.findMany({
     where: { invoice: { orderId, status: { not: InvoiceStatus.VOID } } },
     select: { trackedCategoryId: true },
@@ -179,26 +182,29 @@ export async function creditHoldsDrafts(db: any, orderId: string): Promise<boole
 }
 
 /**
- * The one answer to "may these credit-held drafts take the planned figures?": yes when no draft total falls and no
- * line a credit covers is cut. `planned` is a writer's own plan; a row it names no figures for keeps its own.
+ * The planned hand-split drafts a writer may write: a draft with a credit on it takes the floor's own test, for the
+ * editor's role; any other follows. `lines` is the writer's own plan; a row it names no figures for keeps its own.
  */
-export async function creditedDraftsFollow(
+export async function draftsThatFollow<T>(
   db: any,
-  planned: Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }>,
-): Promise<boolean> {
-  for (const next of planned) {
+  orderId: string,
+  planned: T[],
+  staffEdit: boolean,
+  of: (p: T) => { invoiceId: string; total: number; lines: any[] },
+): Promise<T[]> {
+  if (!planned.length || !(await handSplitDrafts(db, orderId))) return planned;
+  const follow: T[] = [];
+  for (const one of planned) {
+    const next = of(one);
     const stored = await db.invoice.findUnique({
       where: { id: next.invoiceId },
-      select: {
-        total: true,
-        items: { include: { product: { select: { unitsPerBox: true } } } },
-      },
+      select: { total: true, items: { include: { product: { select: { unitsPerBox: true } } } } },
     });
     const byKey = new Map<string, any>();
-    for (const l of next.lines ?? []) byKey.set(l.orderItemId ?? l.id, l);
+    for (const l of next.lines) byKey.set(l.orderItemId ?? l.id, l);
     const changes = stored.items.map((row: any) => {
       const to = byKey.get(row.orderItemId) ?? byKey.get(row.id);
-      const gone = next.lines && row.orderItemId && !to;
+      const gone = !to && !!row.orderItemId;
       return [
         row.id,
         {
@@ -209,13 +215,18 @@ export async function creditedDraftsFollow(
         },
       ];
     });
-    if (roundMoney(next.projectedTotal) < roundMoney(Number(stored.total))) return false;
+    const falls = roundMoney(next.total) < roundMoney(Number(stored.total));
+    const change = {
+      money: true,
+      lineChanges: cutsOf(stored.items, Object.fromEntries(changes)),
+      totalFalls: falls,
+      newTotal: next.total,
+    };
     const ids = stored.items.map((row: any) => row.id);
-    const lineChanges = cutsOf(stored.items, Object.fromEntries(changes));
     const credit = await creditByLineOf(db, next.invoiceId, ids);
-    if (creditRefusalOf(credit, { money: true, lineChanges }, true)) return false;
+    if (!creditRefusalOf(credit, change, staffEdit)) follow.push(one);
   }
-  return true;
+  return follow;
 }
 
 const isLinked = (row: { orderItemId?: string | null }) => !!row.orderItemId;
@@ -236,27 +247,22 @@ async function handSplitPlan(
   return groups.length > 1 ? null : plan; // a category split keeps its own rule
 }
 
-/** W-2667: an edit that restates in its own transaction asks the same answer before it rewrites the drafts. */
-export async function creditHeld(invoices: any, db: any, orderId: string) {
-  if (!(await creditHoldsDrafts(db, orderId))) return false;
-  const scope = { resync: true, partials: false };
-  return !(await creditedDraftsFollow(
-    db,
-    await invoices.projectEditedInvoiceTotals(db, orderId, scope),
-  ));
+/** The writer's own planned drafts, minus those a credit holds; `actor`'s role judges (none: the office). */
+export async function writableOf(db: any, orderId: string, perDraft: any[], actor?: string | null) {
+  const by = actor
+    ? await db.user.findUnique({ where: { id: actor }, select: { role: true } })
+    : null;
+  const staff = by?.role !== "DRIVER" && by?.role !== "CUSTOMER";
+  return draftsThatFollow(db, orderId, perDraft, staff, (pd) => ({
+    invoiceId: pd.draft.id,
+    total: pd.total,
+    lines: pd.itemsData,
+  }));
 }
 
 /** W-2667: the hand-split drafts' rebuild, NULL: they stay as they are. */
 export async function followingPlan(deps: SplitReconcileDeps, orderId: string, db: any) {
-  const credit = await openDraftsCredit(db, orderId);
-  const plan = credit === null ? null : await handSplitPlan(deps, orderId, db);
-  if (!plan || !credit) return plan;
-  const rows = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, "order", db, {
-    planOnly: true,
-    preserveStatus: true,
-  });
-  const planned = rows.map((p) => ({ invoiceId: p.id, projectedTotal: p.total, lines: p.lines }));
-  return (await creditedDraftsFollow(db, planned)) ? plan : null;
+  return (await openDraftsCredit(db, orderId)) === null ? null : handSplitPlan(deps, orderId, db);
 }
 
 /**
@@ -301,7 +307,7 @@ export async function staleDraftOf(
   const live = lines.filter((l: any) => l.status !== "CANCELLED");
   const byId = new Map<string, any>(live.map((l: any) => [l.id, l]));
   const isOrderLine = orderLineTest(live);
-  const held = await creditHoldsDrafts(db, orderId);
+  const held = await openDraftsCredit(db, orderId); // a draft under a credit may have been left behind
   const billed = new Map<string, number>();
   for (const it of invoices.flatMap((i: any) => i.items))
     billed.set(it.orderItemId, (billed.get(it.orderItemId) ?? 0) + Number(it.qty));

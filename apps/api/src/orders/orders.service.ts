@@ -4306,10 +4306,10 @@ export class OrdersService implements OnApplicationBootstrap {
       { timeout: 15_000 },
     );
 
-    // Post-commit: mirror the draft invoice in lockstep. Never a new money formula.
     await this.invoicesService.reconcileOrderDraftInvoice(order.id, {
-      basis: "order",
+      basis: "order", // post-commit: the draft follows in lockstep, never by a new money formula
       shortDraftIsPartial: await atStopShortDraft(order.lineItems, this, this.prisma), // B1659 R9, W-2667
+      actor: resolver.sub, // W-2667: a driver's cut is judged as a driver's
     });
 
     // SA-1156 section 0: the door apply re-synced the DRAFT above, so run the same credit settle the office edit runs

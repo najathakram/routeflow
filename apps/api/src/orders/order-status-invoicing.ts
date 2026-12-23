@@ -14,6 +14,7 @@
  * status write for OUT_FOR_DELIVERY, so nothing here bypasses it. Whole order only: nothing is
  * invented for a partial shipment.
  */
+import { handSplitDrafts } from "../invoices/split-draft-reconcile";
 import { ConflictException, Logger } from "@nestjs/common";
 import type { OrderCancelBlockedReason } from "@routeflow/types";
 import { FulfillPath, OrderStatus } from "@prisma/client";
@@ -128,7 +129,9 @@ export async function settleOrderInvoice(
   // shipment-time settle). Beside open partials the review also applies when nothing remains.
   try {
     if (await invoicesNeedReview(self.prisma.forTenant(), id, { onlyWhenRemainder: !partials })) {
-      return orderInvoicesNeedReviewError();
+      // W-2667: a delivery is never refused over hand-split drafts; the order keeps its review notice
+      const stays = await handSplitDrafts(self.prisma.forTenant(), id);
+      return stays ? undefined : orderInvoicesNeedReviewError();
     }
   } catch (err: any) {
     logger.error(`Failed to check invoices for order ${id}: ${err?.message ?? err}`);
