@@ -1,0 +1,729 @@
+/**
+ * W-2853: goods a driver didn't deliver go back in stock when the stop closes, end to end on real Postgres.
+ *
+ * The REAL route, order, invoice, return and inline-capture services run over one database; what they only notify
+ * (mail, sockets, storage, commission) is a no-op. Every order is made by `OrdersService.create`, so its SALE row is the
+ * one a live order writes. A case reads four figures: on hand, the net of the order's SALE rows, the live invoice total,
+ * and the line as qty / delivered / released.
+ *
+ * SAFETY: throwaway `qa-w2853-<run>-<n>` tenants approved by assertTestTenant; afterAll deletes exactly those.
+ */
+jest.mock("../invoices/invoice-pdf.service", () => ({
+  InvoicePdfService: jest.fn().mockImplementation(() => ({ getOrGenerate: jest.fn() })),
+}));
+jest.mock("../storage/compress.util", () => ({
+  compressDocument: jest.fn(),
+  compressImage: jest.fn(),
+}));
+jest.mock("../notifications/notifications.service", () => ({
+  NotificationsService: jest.fn().mockImplementation(() => ({})),
+}));
+
+import { randomUUID } from "crypto";
+import { Test } from "@nestjs/testing";
+import { Pool } from "pg";
+import { RoutesService } from "./routes.service";
+import { OrdersService } from "../orders/orders.service";
+import { orderStockReference } from "../orders/order-stock";
+import { oversellReaderOffProvider } from "../orders/testing/policy-reader-provider";
+import { InvoicesService } from "../invoices/invoices.service";
+import { ReturnsService } from "../returns/returns.service";
+import { InlineReturnsService } from "../returns/inline-returns.service";
+import { InlineReturnsQuoteService } from "../returns/inline-returns-quote.service";
+import { CreditNotesService } from "../credit-notes/credit-notes.service";
+import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
+import { NumberingService } from "../import/numbering.service";
+import { IdempotencyService } from "../common/idempotency.service";
+import { PrismaService } from "../prisma/prisma.service";
+import { TenantContextService } from "../tenant/tenant-context.service";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+const RUN = randomUUID().slice(0, 8);
+const START = 200;
+const PRICE = 10;
+
+type LineSpec = {
+  qty?: number;
+  boxes?: number;
+  pieces?: number;
+  /** The product's pack. */
+  pack?: number;
+  /** Sell the product of an earlier line again (its index). */
+  sameAs?: number;
+  /** A box-unaware line: no split, no pack snapshot, no unit name (its qty is boxes). */
+  bare?: boolean;
+  tracked?: boolean;
+};
+
+describeDb("W-2853: undelivered goods go back in stock at the stop's close (real Postgres)", () => {
+  let prisma: PrismaService;
+  let tenantCtx: TenantContextService;
+  let routes: RoutesService;
+  let orders: OrdersService;
+  let invoices: InvoicesService;
+  let returns: ReturnsService;
+  let inline: InlineReturnsService;
+  let pool: Pool;
+  const tenantIds: string[] = [];
+  let seq = 0;
+
+  /** A collaborator that only notifies or answers "no". */
+  const quiet = () => {
+    const answers: Record<string, unknown> = {
+      hasFlag: false,
+      can: false,
+      isEnabled: false,
+      getEffectiveMode: "unset",
+      hasAddon: true,
+      getAll: {},
+      activeForCatalog: [],
+      notify: [],
+      checkAuthorized: { blocked: [] },
+      checkLinesSellable: { outcome: "OFF", reasons: [] },
+      getPolicy: { enabled: false },
+    };
+    const calls = new Map<string, jest.Mock>();
+    return new Proxy(
+      {},
+      {
+        get: (_t, prop) => {
+          if (typeof prop === "symbol" || prop === "then" || prop.startsWith("on"))
+            return undefined;
+          if (!calls.has(prop))
+            calls.set(prop, jest.fn().mockResolvedValue(prop in answers ? answers[prop] : null));
+          return calls.get(prop);
+        },
+      },
+    );
+  };
+
+  beforeAll(async () => {
+    pool = new Pool({ connectionString: requireLocalDatabaseUrl() });
+    tenantCtx = new TenantContextService();
+    prisma = new PrismaService(tenantCtx);
+    await prisma.$connect();
+    const module = await Test.createTestingModule({
+      providers: [
+        RoutesService,
+        OrdersService,
+        InvoicesService,
+        ReturnsService,
+        InlineReturnsService,
+        InlineReturnsQuoteService,
+        CreditNotesService,
+        RegulatedLedgerService,
+        NumberingService,
+        IdempotencyService,
+        oversellReaderOffProvider,
+        { provide: PrismaService, useValue: prisma },
+        { provide: TenantContextService, useValue: tenantCtx },
+      ],
+    })
+      .useMocker(quiet)
+      .compile();
+    routes = module.get(RoutesService);
+    orders = module.get(OrdersService);
+    invoices = module.get(InvoicesService);
+    returns = module.get(ReturnsService);
+    inline = module.get(InlineReturnsService);
+  }, 120_000);
+
+  afterAll(async () => {
+    const swallow = () => undefined; // best-effort: a failed cleanup never masks a result
+    for (const tenantId of tenantIds) {
+      const w = { where: { tenantId } };
+      const db = prisma as any;
+      for (const model of [
+        "auditLog",
+        "regulatedLedgerParkedReversal",
+        "regulatedSalesLedger",
+        "returnItem",
+        "return",
+        "orderCreditNote",
+        "invoicePayment",
+        "creditNoteItem",
+        "creditNote",
+        "deliveryMutation",
+        "stockMovement",
+        "invoiceItem",
+        "invoice",
+        "orderRevision",
+        "orderItem",
+        "order",
+        "routeRunStop",
+        "routeStop",
+        "routeRun",
+        "route",
+        "driver",
+        "product",
+        "trackedCategory",
+        "customer",
+        "tenantConfig",
+        "user",
+      ]) {
+        // eslint-disable-next-line no-await-in-loop
+        await db[model].deleteMany(w).catch(swallow);
+      }
+      // eslint-disable-next-line no-await-in-loop
+      await prisma.tenant.delete({ where: { id: tenantId } }).catch(swallow);
+    }
+    await prisma?.$disconnect();
+    await pool?.end();
+  }, 120_000);
+
+  /** One customer, one run on its way with one stop, and one order on it made by the real `create` (stock taken). */
+  async function world(specs: LineSpec[]) {
+    seq += 1;
+    const slug = assertTestTenant(`qa-w2853-${RUN}-${seq}`, "stop-release.db.spec.ts");
+    const tenantId = (await prisma.tenant.create({ data: { slug, name: `acme ${slug}` } })).id;
+    tenantIds.push(tenantId);
+    const user = (role: string) =>
+      prisma.user.create({
+        data: {
+          email: `${role}-${slug}@example.invalid`,
+          username: `${role}-${slug}`,
+          role: role as any,
+          tenantId,
+        },
+      });
+    const [op, driverUser, custUser] = [
+      await user("OPERATOR"),
+      await user("DRIVER"),
+      await user("CUSTOMER"),
+    ];
+    const driver = await prisma.driver.create({
+      data: { userId: driverUser.id, tenantId } as any,
+    });
+    const customer = await prisma.customer.create({
+      data: { userId: custUser.id, businessName: "acme store", contactName: "acme", tenantId },
+    });
+    const category = specs.some((s) => s.tracked)
+      ? await prisma.trackedCategory.create({
+          data: { name: "Tobacco", taxType: "NONE", tenantId },
+        })
+      : null;
+    const productIds: string[] = [];
+    for (const [i, s] of specs.entries()) {
+      if (s.sameAs != null) {
+        productIds.push(productIds[s.sameAs]);
+        continue;
+      }
+      const p = await prisma.product.create({
+        data: {
+          name: `Olive Oil ${i}`,
+          unit: "each",
+          pricePerUnit: PRICE,
+          currentStock: START,
+          unitsPerBox: s.pack ?? null,
+          trackedCategoryId: s.tracked ? category!.id : null,
+          tenantId,
+        },
+      });
+      productIds.push(p.id);
+    }
+    const staff = { sub: op.id, username: "op", role: "OPERATOR", tenantId } as never;
+    const driverJwt = { sub: driverUser.id, username: "dr", role: "DRIVER", tenantId } as never;
+    const as = <T>(fn: () => Promise<T>) => tenantCtx.run(tenantId, fn);
+
+    const route = await prisma.route.create({ data: { name: slug, tenantId } });
+    const routeStop = await prisma.routeStop.create({
+      data: { routeId: route.id, customerId: customer.id, stopNumber: 1, tenantId },
+    });
+    const run = await prisma.routeRun.create({
+      data: {
+        routeId: route.id,
+        driverId: driver.id,
+        status: "IN_PROGRESS",
+        startedAt: new Date(),
+        scheduledDate: new Date(),
+        tenantId,
+      },
+    });
+    const newStop = (n: number) =>
+      prisma.routeRunStop.create({
+        data: {
+          routeRunId: run.id,
+          routeStopId: routeStop.id,
+          customerId: customer.id,
+          stopNumber: n,
+          status: "IN_PROGRESS",
+          tenantId,
+        },
+      });
+    const stop = await newStop(1);
+    await newStop(2); // a second open stop, so closing the first never finishes the run
+
+    const created: any = await as(() =>
+      orders.create(
+        {
+          customerId: customer.id,
+          items: specs.map((s, i) => ({
+            productId: productIds[i],
+            ...(s.boxes != null || s.pieces != null
+              ? { boxes: s.boxes ?? 0, pieces: s.pieces ?? 0 }
+              : { qty: s.qty }),
+          })),
+        } as never,
+        staff,
+      ),
+    );
+    const orderId: string = created.id;
+    const lineRows = await prisma.orderItem.findMany({
+      where: { orderId },
+      orderBy: [{ position: "asc" }, { id: "asc" }],
+    });
+    for (const [i, s] of specs.entries())
+      if (s.bare)
+        await prisma.orderItem.update({
+          where: { id: lineRows[i].id },
+          data: { qty: s.qty, boxes: null, pieces: null, unitsPerBox: null, unitLabel: null },
+        });
+    const putOnStop = (stopId: string) =>
+      prisma.order.update({
+        where: { id: orderId },
+        data: { status: "OUT_FOR_DELIVERY", routeRunId: run.id, routeRunStopId: stopId },
+      });
+    await putOnStop(stop.id);
+    if ((await prisma.invoice.count({ where: { orderId } })) === 0)
+      await as(() => invoices.createInvoiceFromOrder(orderId));
+
+    const w = {
+      tenantId,
+      customerId: customer.id,
+      orderId,
+      lineIds: lineRows.map((l) => l.id),
+      productIds,
+      runId: run.id,
+      stopId: stop.id,
+      staff,
+      driverJwt,
+      driverUserId: driverUser.id,
+      opId: op.id,
+      as,
+      newStop,
+      putOnStop,
+    };
+    return w;
+  }
+  type World = Awaited<ReturnType<typeof world>>;
+
+  const close = (w: World, delivered: number[], stopId = w.stopId, key?: string) =>
+    w.as(() =>
+      routes.completeWithPayment(
+        w.runId,
+        stopId,
+        {
+          deliveries: w.lineIds.map((id, i) => ({
+            orderItemId: id,
+            type: delivered[i] > 0 ? "DELIVERED" : "REFUSED",
+            quantityDelivered: delivered[i],
+          })),
+          ...(key ? { idempotencyKey: key } : {}),
+        } as never,
+        w.staff,
+      ),
+    );
+  const undo = (w: World) => w.as(() => routes.reopenStop(w.runId, w.stopId, w.staff));
+  const setStatus = (w: World, status: string, reason?: string) =>
+    w.as(() => orders.changeStatus(w.orderId, { status, reason } as never, w.staff));
+  const editLine = (w: World, qty: number) =>
+    w.as(() =>
+      orders.updateOrderItems(
+        w.orderId,
+        { replaceAll: false, items: [{ id: w.lineIds[0], qty }] } as never,
+        w.staff,
+      ),
+    );
+  const note = (w: World) =>
+    w.as(() =>
+      orders.updateOrderItems(
+        w.orderId,
+        { replaceAll: false, items: [{ id: w.lineIds[0], notes: "leave at the back" }] } as never,
+        w.staff,
+      ),
+    );
+  /** Staff "Record return" from the order's page: this order's goods first, credited to it. */
+  const recordReturn = (w: World, pieces: number, by = w.staff, extra: object = {}) =>
+    w.as(() =>
+      inline.capture(
+        {
+          customerId: w.customerId,
+          orderId: w.orderId,
+          preferOrderId: w.orderId,
+          returnKey: randomUUID(),
+          reason: "CUSTOMER_REFUSED",
+          items: [{ productId: w.productIds[0], boxes: 0, pieces }],
+          ...extra,
+        } as never,
+        by,
+      ),
+    );
+  /** The driver app's return of a stop's leftovers (POST /returns, a STANDARD return). */
+  const driverReturn = (w: World, qty: number) =>
+    w.as(() =>
+      returns.create(
+        {
+          orderId: w.orderId,
+          reason: "CUSTOMER_REFUSED",
+          items: [{ productId: w.productIds[0], qty }],
+        } as never,
+        w.driverUserId,
+        "DRIVER",
+      ),
+    );
+  const saveDraft = async (w: World) => {
+    const inv = await prisma.invoice.findFirstOrThrow({
+      where: { orderId: w.orderId, status: "DRAFT" },
+      include: { items: true },
+    });
+    await w.as(() =>
+      invoices.update(
+        inv.id,
+        {
+          items: inv.items.map((i) => ({
+            id: i.id,
+            productId: i.productId,
+            description: i.description,
+            qty: Number(i.qty),
+            unitPrice: Number(i.unitPrice),
+          })),
+        } as never,
+        w.staff,
+      ),
+    );
+  };
+  /** The invoice leaves the office. */
+  const issue = (w: World) =>
+    prisma.invoice.updateMany({
+      where: { orderId: w.orderId, status: "DRAFT" },
+      data: { status: "SENT" },
+    });
+  /** A second, later sale of the same product to the same customer, delivered and billed. */
+  async function secondSale(w: World) {
+    const created: any = await w.as(() =>
+      orders.create(
+        {
+          customerId: w.customerId,
+          items: [{ productId: w.productIds[0], qty: 5 }],
+          separate: true,
+        } as never,
+        w.staff,
+      ),
+    );
+    // Its goods are not what a case measures: put the shelf back to what it was.
+    const id = created.id as string;
+    await prisma.order.update({ where: { id }, data: { status: "DELIVERED" } });
+    await prisma.orderItem.updateMany({ where: { orderId: id }, data: { deliveredQty: 5 } });
+    if ((await prisma.invoice.count({ where: { orderId: id } })) === 0)
+      await w.as(() => invoices.createInvoiceFromOrder(id));
+    await prisma.invoice.updateMany({ where: { orderId: id }, data: { status: "SENT" } });
+    await prisma.product.update({
+      where: { id: w.productIds[0] },
+      data: { currentStock: { increment: 5 } },
+    });
+    return id;
+  }
+
+  const n = (v: unknown) => (v == null ? null : Number(v));
+  async function read(w: World) {
+    const order = await prisma.order.findUniqueOrThrow({ where: { id: w.orderId } });
+    const rows = await prisma.stockMovement.findMany({
+      where: { reference: orderStockReference(w.orderId), type: "SALE" },
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    });
+    const invs = await prisma.invoice.findMany({
+      where: { orderId: w.orderId, status: { not: "VOID" } },
+    });
+    const lines = await prisma.orderItem.findMany({
+      where: { orderId: w.orderId },
+      orderBy: [{ position: "asc" }, { id: "asc" }],
+    });
+    const product = await prisma.product.findUniqueOrThrow({ where: { id: w.productIds[0] } });
+    return {
+      status: order.status as string,
+      stock: Number(product.currentStock),
+      sale: rows
+        .filter((r) => r.productId === w.productIds[0])
+        .reduce((s, r) => s + Number(r.quantity), 0),
+      rows: rows.length,
+      billed: invs.reduce((s, i) => s + Number(i.total), 0),
+      lines: lines.map(
+        (l) => `${n(l.qty)}/${n(l.deliveredQty)}/${n((l as any).releasedQty) ?? "-"}`,
+      ),
+    };
+  }
+  const credits = async (w: World) =>
+    (await prisma.creditNote.findMany({ where: { tenantId: w.tenantId } })).reduce(
+      (s, c) => s + Number((c as any).amount),
+      0,
+    );
+  /** An order closed short before the column existed: today's close, the release taken back to null and its row undone. */
+  async function closedBefore(w: World, delivered: number) {
+    await close(w, [delivered]);
+    const back = await prisma.stockMovement.findMany({
+      where: { reference: orderStockReference(w.orderId), type: "SALE", quantity: { gt: 0 } },
+    });
+    await prisma.stockMovement.deleteMany({ where: { id: { in: back.map((r) => r.id) } } });
+    await prisma.product.update({
+      where: { id: w.productIds[0] },
+      data: { currentStock: { decrement: back.reduce((s, r) => s + Number(r.quantity), 0) } },
+    });
+    if (back.length)
+      await prisma.orderItem.updateMany({
+        where: { orderId: w.orderId },
+        data: { releasedQty: null } as never,
+      });
+  }
+
+  it("1: 10 ordered, 6 delivered: the 4 go back (194), the draft bills 60.00", async () => {
+    const w = await world([{ qty: 10 }]);
+    expect(await read(w)).toMatchObject({ stock: 190, sale: -10, lines: ["10/0/-"] });
+    await close(w, [6]);
+    expect(await read(w)).toEqual({
+      status: "DELIVERED",
+      stock: 194,
+      sale: -6,
+      rows: 2,
+      billed: 60,
+      lines: ["10/6/4"],
+    });
+  });
+
+  it("2: Undo takes the 4 out again (190, nothing released); closing with 10 stays 190 and bills 100.00", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    expect((await read(w)).stock).toBe(194);
+    await undo(w);
+    expect(await read(w)).toMatchObject({
+      status: "CONFIRMED",
+      stock: 190,
+      sale: -10,
+      lines: ["10/0/-"],
+    });
+    await prisma.routeRunStop.update({ where: { id: w.stopId }, data: { status: "IN_PROGRESS" } });
+    await close(w, [10]);
+    expect(await read(w)).toMatchObject({
+      status: "DELIVERED",
+      stock: 190,
+      sale: -10,
+      billed: 100,
+      lines: ["10/10/-"],
+    });
+  });
+
+  it("3: refused in full: 200; Deliver again: 190; delivered in full on the next stop: 190", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [0]);
+    expect(await read(w)).toMatchObject({
+      status: "REFUSED",
+      stock: 200,
+      sale: 0,
+      lines: ["10/0/10"],
+    });
+    await setStatus(w, "CONFIRMED");
+    expect(await read(w)).toMatchObject({ status: "CONFIRMED", stock: 190, lines: ["10/0/-"] });
+    const next = await w.newStop(3);
+    await w.putOnStop(next.id);
+    await close(w, [10], next.id);
+    expect(await read(w)).toMatchObject({ status: "DELIVERED", stock: 190, lines: ["10/10/-"] });
+  });
+
+  it("4: the same close sent twice puts the 4 back once", async () => {
+    const w = await world([{ qty: 10 }]);
+    const key = randomUUID();
+    await close(w, [6], w.stopId, key);
+    await close(w, [6], w.stopId, key);
+    expect(await read(w)).toMatchObject({ stock: 194, sale: -6, rows: 2 });
+  });
+
+  it("5: billed on a SENT invoice: nothing goes back at the close; Record return of the 4 gives the stock and 40.00", async () => {
+    const w = await world([{ qty: 10 }]);
+    await secondSale(w);
+    await issue(w);
+    await close(w, [6]);
+    expect(await read(w)).toMatchObject({ stock: 190, billed: 100, lines: ["10/6/-"] });
+    await recordReturn(w, 4);
+    expect((await read(w)).stock).toBe(194);
+    expect(await credits(w)).toBe(40);
+  });
+
+  it("6: the draft saved after the close, then Undo, then a cancel: everything is back (200)", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    await saveDraft(w);
+    expect(await read(w)).toMatchObject({ stock: 194, lines: ["6/6/-"] });
+    await undo(w);
+    expect(await read(w)).toMatchObject({ stock: 194, lines: ["6/0/-"] });
+    await setStatus(w, "CANCELLED");
+    expect(await read(w)).toMatchObject({ status: "CANCELLED", stock: 200, sale: 0 });
+  });
+
+  it("7: after the close a note moves nothing (194), 10 to 12 takes 2 (192), 10 to 8 to 10 ends at 192", async () => {
+    const a = await world([{ qty: 10 }]);
+    await close(a, [6]);
+    await note(a);
+    expect((await read(a)).stock).toBe(194);
+    await editLine(a, 12);
+    expect(await read(a)).toMatchObject({ stock: 192, lines: ["12/6/4"] });
+    const b = await world([{ qty: 10 }]);
+    await close(b, [6]);
+    await editLine(b, 8);
+    expect(await read(b)).toMatchObject({ stock: 194, lines: ["8/6/2"] });
+    await editLine(b, 10);
+    expect(await read(b)).toMatchObject({ stock: 192, lines: ["10/6/2"] });
+  });
+
+  it("8: the driver app's return of the 4 is refused in words: 194, no credit, no return row", async () => {
+    const w = await world([{ qty: 10 }]);
+    await close(w, [6]);
+    const err: any = await driverReturn(w, 4).catch((e: unknown) => e);
+    expect(err?.response).toMatchObject({
+      code: "RETURN_GOODS_ALREADY_BACK",
+      message:
+        "These goods weren't delivered and are already back in stock. Ask the office to record anything the customer gave back.",
+    });
+    const door: any = await recordReturn(w, 4, w.driverJwt, { routeRunStopId: w.stopId }).catch(
+      (e: unknown) => e,
+    );
+    expect(door?.response?.code).toBe("RETURN_GOODS_ALREADY_BACK");
+    expect((await read(w)).stock).toBe(194);
+    expect(await credits(w)).toBe(0);
+    expect(await prisma.return.count({ where: { tenantId: w.tenantId } })).toBe(0);
+  });
+
+  it("9: the customer hands back 2 of the 6: 196 and 20.00, and never more than the 6", async () => {
+    const w = await world([{ qty: 10 }]);
+    await secondSale(w);
+    await close(w, [6]);
+    await issue(w);
+    await recordReturn(w, 2);
+    expect((await read(w)).stock).toBe(196);
+    expect(await credits(w)).toBe(20);
+  });
+
+  it("10: a boxed line with loose pieces, and a bare boxed line, go back in pieces of their own pack", async () => {
+    const boxed = await world([{ boxes: 2, pieces: 6, pack: 12 }]);
+    expect(await read(boxed)).toMatchObject({ stock: 170, lines: ["30/0/-"] });
+    await close(boxed, [20]);
+    expect(await read(boxed)).toMatchObject({ stock: 180, sale: -20, lines: ["30/20/10"] });
+    await undo(boxed);
+    expect(await read(boxed)).toMatchObject({ stock: 170, lines: ["30/0/-"] });
+
+    const bare = await world([{ qty: 3, pack: 12, bare: true }]);
+    const taken = await read(bare);
+    expect(taken).toMatchObject({ stock: 164, sale: -36, lines: ["3/0/-"] });
+    await close(bare, [2]);
+    expect(await read(bare)).toMatchObject({ stock: 176, sale: -24, lines: ["3/2/1"] });
+    await undo(bare);
+    expect(await read(bare)).toMatchObject({ stock: 164, lines: ["3/0/-"] });
+  });
+
+  it("11: one product on two lines: each line keeps its own count, one row for the product", async () => {
+    const w = await world([{ qty: 10 }, { qty: 5, sameAs: 0 }]);
+    expect(await read(w)).toMatchObject({ stock: 185, sale: -15 });
+    const before = (await read(w)).rows;
+    await close(w, [6, 0]);
+    expect(await read(w)).toMatchObject({
+      stock: 194,
+      sale: -6,
+      rows: before + 1,
+      lines: ["10/6/4", "5/0/5"],
+    });
+  });
+
+  it("12: the product held longer than the wait: the coded 503, and nothing is written", async () => {
+    const w = await world([{ qty: 10 }]);
+    const holder = await pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query('SELECT id FROM "Product" WHERE id = $1 FOR UPDATE', [w.productIds[0]]);
+      const err: any = await close(w, [6]).catch((e: unknown) => e);
+      expect(err?.status).toBe(503);
+      expect(err?.response?.code).toBe("LOCK_UNAVAILABLE");
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+    expect(await read(w)).toMatchObject({
+      status: "OUT_FOR_DELIVERY",
+      stock: 190,
+      rows: 1,
+      lines: ["10/0/-"],
+    });
+    expect(await prisma.deliveryMutation.count({ where: { tenantId: w.tenantId } })).toBe(0);
+    expect((await prisma.routeRunStop.findUniqueOrThrow({ where: { id: w.stopId } })).status).toBe(
+      "IN_PROGRESS",
+    );
+  }, 60_000);
+
+  it("13: an order closed short before this shipped keeps master's figures: note, Undo and cancel, return", async () => {
+    const a = await world([{ qty: 10 }]);
+    await closedBefore(a, 6);
+    expect(await read(a)).toMatchObject({ stock: 190, lines: ["10/6/-"] });
+    await note(a);
+    expect(await read(a)).toMatchObject({ stock: 190, lines: ["10/6/-"] });
+    await undo(a);
+    expect(await read(a)).toMatchObject({ stock: 190, lines: ["10/0/-"] });
+    await setStatus(a, "CANCELLED");
+    expect((await read(a)).stock).toBe(200);
+
+    const b = await world([{ qty: 10 }]);
+    await closedBefore(b, 6);
+    await driverReturn(b, 4); // today's way back for the 4: taken, still pending
+    expect(await read(b)).toMatchObject({ stock: 190, lines: ["10/6/-"] });
+  });
+
+  it("14: a tracked product: the tax ledger reads as it does today, and the 4 go back", async () => {
+    const w = await world([{ qty: 10, tracked: true }]);
+    await close(w, [6]);
+    const ledger = await prisma.regulatedSalesLedger.findMany({
+      where: { tenantId: w.tenantId },
+      orderBy: { createdAt: "asc" },
+    });
+    // The stop's invoice restates the sale it booked: 10 sold, 10 reversed, 6 sold. The release books nothing here.
+    expect(ledger.map((r) => [r.entryType, Number(r.unitBasisQty)])).toEqual([
+      ["SALE", 10],
+      ["REVERSAL", -10],
+      ["SALE", 6],
+    ]);
+    expect(await read(w)).toMatchObject({ stock: 194, billed: 60, lines: ["10/6/4"] });
+  });
+
+  it("15: an order split over two draft invoices: the 4 go back once", async () => {
+    const w = await world([{ qty: 10 }]);
+    const first = await prisma.invoice.findFirstOrThrow({
+      where: { orderId: w.orderId },
+      include: { items: true },
+    });
+    const item = first.items[0];
+    await prisma.invoiceItem.update({ where: { id: item.id }, data: { qty: 5, subtotal: 50 } });
+    await prisma.invoice.update({ where: { id: first.id }, data: { subtotal: 50, total: 50 } });
+    await prisma.invoice.create({
+      data: {
+        tenantId: w.tenantId,
+        customerId: w.customerId,
+        orderId: w.orderId,
+        invoiceNumber: `W2853-${RUN}-${seq}`,
+        status: "DRAFT",
+        subtotal: 50,
+        total: 50,
+        items: {
+          create: {
+            tenantId: w.tenantId,
+            productId: item.productId,
+            orderItemId: item.orderItemId,
+            description: item.description,
+            qty: 5,
+            unitPrice: item.unitPrice,
+            subtotal: 50,
+          },
+        },
+      },
+    });
+    await close(w, [6]);
+    expect(await read(w)).toMatchObject({ stock: 194, sale: -6, lines: ["10/6/4"] });
+  });
+});
