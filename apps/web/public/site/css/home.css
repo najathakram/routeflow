@@ -257,7 +257,7 @@
 .home .site-header .brand,.home .site-header .nav-links a,.home .site-header .nav-signin,.home .site-header .menu-btn{transition:color .25s,background .2s}
 .home .site-header.on-dark .brand{color:var(--rf-white)}
 .home .site-header.on-dark .brand img{filter:brightness(0) invert(1)}
-.home .site-header.on-dark .nav-links a,.home .site-header.on-dark .nav-signin{color:var(--rf-on-panel-2)}
+.home .site-header.on-dark .nav-links a,.home .site-header.on-dark .nav-signin,.home .site-header.on-dark .nav-price{color:var(--rf-on-panel-2)}
 .home .site-header.on-dark .nav-links a:hover{color:var(--rf-white);background:rgba(255,255,255,.1)}
 .home .site-header.on-dark .btn-primary{background:var(--rf-white);color:var(--rf-text)}
 .home .site-header.on-dark .menu-btn{color:var(--rf-white)}

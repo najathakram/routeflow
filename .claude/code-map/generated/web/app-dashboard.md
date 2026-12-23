@@ -198,7 +198,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/_components/RevisedSendPrompt.tsx`: `RevisedSendPrompt({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderAction.tsx`: `UpdateFromOrderAction(props)`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/UpdateFromOrderSheet.tsx`: `interface UpdateFromOrderSheetProps`, `UpdateFromOrderSheet(props)`
-- `apps/web/app/(dashboard)/invoices/[id]/_components/VoidReasonModals.tsx`: `VoidConfirmModal({…})`, `UnvoidConfirmModal({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/_components/VoidReasonModals.tsx`: `voidedToast(invoiceNumber, saleStays)`, `VoidConfirmModal({…})`, `UnvoidConfirmModal({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/WhatsNextBanner.tsx`: `WhatsNextBanner({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/invoice-bar-fold.tsx`: `SHOW_OTHER_ACTIONS`, `HIDE_OTHER_ACTIONS`, `interface FoldContext`, `useAdjustFromMenu(panelOpen)`, `foldedBarItems(c)`, `OtherAction({…})`, `BarButton({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/_components/payment-form.ts`: `interface PaymentFormState`, `BANK_DATE_LABEL`, `BANK_DATE_HELP`
@@ -214,7 +214,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/LastLineNotice.tsx`: `LastLineNotice({…})`, `EmptyDraftNotice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/RefusalNotice.tsx`: `DOOR_LINK`, `RefusalNotice({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/credit-memo-text.ts`: `reductionMemoText(invoiceNumber, lines)`
-- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-body.ts`: `interface LineItemState`, `priceMoved(it)`, `lineSplit(it)`, `lineFreeUnits(it)`, `type EditHeader`, `editBody({…})`
+- `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-body.ts`: `interface LineItemState`, `priceMoved(it)`, `carryReason(was, next)`, `offersReason(it)`, `lineSplit(it)`, `lineFreeUnits(it)`, `type EditHeader`, `editBody({…})`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/edit-totals-lines.ts`: `editTotalsLines(items, stored)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/line-changes.ts`: `type LineChange`, `lineWords(l, amount)`, `lineChangesOf(stored, typed)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/mirror-edit.ts`: `mirrorLines(i)`, `savedDraftLines(i)`, `mirrorState(i)`, `headerOnlyBody(dto)`, `type MirrorStop`, `OWN_INVOICE_WORDS`, `mirrorStopOfAnswer(p)`, `mirrorStopOfError(err)`, `isBare400(err)`, `mirrorRefusalWords(err, mirror)`, `isEditStale(err)`
@@ -224,7 +224,7 @@
 - `apps/web/app/(dashboard)/invoices/[id]/edit/_components/useStartCarry.ts`: `useStartCarry(o)`
 - `apps/web/app/(dashboard)/invoices/[id]/edit/page.tsx`: `EditInvoicePage()`
 - `apps/web/app/(dashboard)/invoices/[id]/page.tsx`: `InvoiceDetailPage()`
-- `apps/web/app/(dashboard)/invoices/_components/InvoiceLineAids.tsx`: `useInvoiceLineSummary(customerId, items)`, `interface InvoiceHistoryLine`, `formatLastDay`, `interface InvoiceSummaryState`, `interface InvoiceStartedLine`, `InvoiceLineAids({…})`, `InvoiceLineCost({…})`, `StruckRegularPrice({…})`, `SaleReasonInput({…})`
+- `apps/web/app/(dashboard)/invoices/_components/InvoiceLineAids.tsx`: `useInvoiceLineSummary(customerId, items)`, `interface InvoiceHistoryLine`, `formatLastDay`, `interface InvoiceSummaryState`, `interface InvoiceStartedLine`, `InvoiceLineAids({…})`, `InvoiceLineCost({…})`, `StruckRegularPrice({…})`
 - `apps/web/app/(dashboard)/invoices/_components/invoice-line-start.tsx`: `interface StartedFrom`, `pickStart(startFor, customerId, i)`, `startedView(item)`, `useInvoiceLineStock(items, customerId)`, `useInvoiceLineStart(items, customerId)`
 - `apps/web/app/(dashboard)/invoices/_components/useLastGivenStart.ts`: `interface InvoiceStartInput`, `interface InvoiceStart`, `useLastGivenStart(o)`
 - `apps/web/app/(dashboard)/invoices/follow-up-answer.tsx`: `MAX_MATCH_CANDIDATES`, `interface AnswerTarget`, `FollowUpAnswer({…})`
@@ -235,6 +235,7 @@
 - `apps/web/app/(dashboard)/invoices/follow-up-log-contact.tsx`: `FollowUpLogContact({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-promise.tsx`: `PromiseLine({…})`, `FollowUpPromise({…})`
 - `apps/web/app/(dashboard)/invoices/follow-up-view.tsx`: `FOLLOW_UP_BATCH_KEY`, `FOLLOW_UP_BATCHES`, `FollowUpView({…})`
+- `apps/web/app/(dashboard)/invoices/invoice-columns.ts`: `INVOICE_COLUMNS`
 - `apps/web/app/(dashboard)/invoices/invoice-list-balance.ts`: `resolveInvoiceListBalance(inv)`, `isInvoiceOverdue(inv)`, `resolveInvoiceListBalanceTone(inv)`
 - `apps/web/app/(dashboard)/invoices/invoice-scan-level.ts`: `{scanLevelForHit}`, `seedLineQty(upb, level?)`, `bumpInvoiceLine(it, level?)`, `scanRowQty(code, product)`
 - `apps/web/app/(dashboard)/invoices/new/InvoiceDraftBanner.tsx`: `DRAFT_BANNER_TITLE`, `DRAFT_BANNER_LABEL`, `DRAFT_KIND_LABEL`, `DRAFT_CANCELLED_COPY`, `DRAFT_RESTORED_COPY`, `DRAFT_BANNER_WARNING`, `draftNoticeCopy(droppedLines, customerCleared, pricesUpdated, unitsDropped, pricesUnchecked)`, `draftSummary(snapshot, savedAt)`, `InvoiceDraftBanner({…})`
@@ -324,7 +325,7 @@
 - `apps/web/app/(dashboard)/orders/[id]/_components/line-far-from-list.ts`: `lineFarFromListReference(it)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/line-status.ts`: `displayLineStatus(li, orderStatus, fulfillPath?)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/order-edit-rebase.ts`: `interface RebaseDeps`, `rebaseEditItems(items, base, fresh, deps)`, `rebasePendingDeletes(ids, fresh)`, `interface ReloadSnapshot`, `rebaseOnReload(s, fresh, base)`
-- `apps/web/app/(dashboard)/orders/[id]/_components/order-line-edit.tsx`: `type ApiOrderStatus`, `interface EditItemState`, `addedLineStartPrice(hist, base, list, contractedTier, productUnitsPerBox?)`, `needsSpecialTierReason(it, isSpecial)`, `buildEditItemFromLine(li)`, `buildItemUpdates(items, original)`, `editLineFreeUnits(it)`, `editLineSubtotal(it)`, `CommissionEditModal({…})`, `endRefusalOnPriceWrite(patch)`, `refusedAmountOffTitle(items)`, `EditableLineItems({…})`
+- `apps/web/app/(dashboard)/orders/[id]/_components/order-line-edit.tsx`: `type ApiOrderStatus`, `interface EditItemState`, `addedLineStartPrice(hist, base, list, contractedTier, productUnitsPerBox?)`, `priceWrite(it, price)`, `offersReason(it)`, `buildEditItemFromLine(li)`, `buildItemUpdates(items, original)`, `editLineFreeUnits(it)`, `editLineSubtotal(it)`, `CommissionEditModal({…})`, `endRefusalOnPriceWrite(patch)`, `refusedAmountOffTitle(items)`, `EditableLineItems({…})`
 - `apps/web/app/(dashboard)/orders/[id]/_components/own-replay.ts`: `type SentLine`, `interface ServerOrder`, `interface Baseline`, `serverHoldsWhatWasSent(sentLines, server, base, opts)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/phone-action-items.ts`: `interface PhoneActionContext`, `phoneActionItems(c)`
 - `apps/web/app/(dashboard)/orders/[id]/_components/unit-line-lock.tsx`: `{unitLineCount} from @routeflow/pricing`, `LockedUnitLineError`, `interface LockableEditLine`, `findLockedUnitLineEdit(items, original)`, `isEmptyUnitLineSplit(li)`, `interface LockedUnitLineDisplay`, `lockedUnitLineDisplay(li)`, `lockedUnitLineRefusal(name, display?)`, `LockedUnitLineBadge({…})`, `PACK_LOCKED_COPY`, `PackLockedBadge()`
@@ -400,13 +401,14 @@
 - `apps/web/app/(dashboard)/orders/_components/counter-qty-keys.ts`: `QTY_BOX_SELECTOR`, `isQtyBox(el)`, `handsBackToScan(e, typed)`
 - `apps/web/app/(dashboard)/orders/_components/counter-qty-refusal.ts`: `type QtyFieldKind`, `QTY_NOT_A_NUMBER_COPY`, `QTY_NEGATIVE_COPY`, `QTY_NOT_WHOLE_COPY`, `QTY_ZERO_COPY`, `QTY_ZERO_BOXED_COPY`, `QTY_TOO_LARGE_COPY`, `QTY_AT_CAP_HINT`, `QTY_FORMAT_COPY`, `qtyRefusalMessage(text, kind)`
 - `apps/web/app/(dashboard)/orders/_components/counter-sale-line-edit.ts`: `isBoxedLine(l)`, `lineQtyLabel(l)`, `registerQtyLabel(l, words)`, `sellingUnitLabel(l, words)`, `registerPriceLabel(l, words, money, unitWord)`, `toSaleItem(l)`, `NOTE_MAX`, `setLineNote(lines, tempId, note)`, `interface RemovedLine`, `takeLine(lines, tempId)`, `restoreLine(lines, {…})`, `interface TypedQty`, `COUNTER_MAX_LINE_QTY`, `typedQtyOverCap(l, typed)`, `setLineQty(l, typed)`
-- `apps/web/app/(dashboard)/orders/_components/counter-sale-price-edit.ts`: `lineTierPrice(l)`, `priceEditUnitWord(l)`, `priceEditLineOf(l, tier)`, `applyPriceEdit(lines, tempId, edit)`, `resetPriceEdit(lines, tempId)`, `interface EditedLineFigures`, `cartStrikesList(l, hideOriginalPrice)`, `editedLineFigures(l, hideOriginalPrice)`, `discountsTotal(lines, hideOriginalPrice)`, `editedCount(lines)`, `lineNeedingReason(lines, tierFor)`
+- `apps/web/app/(dashboard)/orders/_components/counter-sale-price-edit.ts`: `lineTierPrice(l)`, `priceEditUnitWord(l)`, `priceEditLineOf(l, tier)`, `applyPriceEdit(lines, tempId, edit)`, `resetPriceEdit(lines, tempId)`, `interface EditedLineFigures`, `cartStrikesList(l, hideOriginalPrice)`, `editedLineFigures(l, hideOriginalPrice)`, `discountsTotal(lines, hideOriginalPrice)`, `editedCount(lines)`
 - `apps/web/app/(dashboard)/orders/_components/counter-sale-reprice.ts`: `interface RepriceResult`, `repriceLines(lines, tierFor, layerOf?, rememberedOf?)`, `repriceNote(name, changed, kept, tierName?, dropped)`
 - `apps/web/app/(dashboard)/orders/_components/counter-sale-scan.ts`: `interface SaleLine`, `addScannedProduct(prev, product, level, n, tier, layer?, remembered?)`, `type StepUnit`, `stepLine(l, unit, dir)`
 - `apps/web/app/(dashboard)/orders/_components/counter-scan-feedback.ts`: `SCAN_ECHO_MAX`, `noProductCopy(text)`, `addedCopy(productName)`, `ADDED_CONFIRMATION_MS`
 - `apps/web/app/(dashboard)/orders/_components/counter-scan-guard.ts`: `scanPauseHeld()`, `counterDialogOpen()`, `dialogOpenBesides(own)`, `cameraFrameBlocked(scanEl)`
 - `apps/web/app/(dashboard)/orders/_components/merge-return-change.ts`: `mergeReturnChange(box, merged)`
 - `apps/web/app/(dashboard)/orders/_components/order-again.ts`: `ORDER_AGAIN_COPY`, `unavailableMessage(n)`, `unclearMessage(n)`, `repackMessage(n)`, `interface OrderedQty`, `UNCLEAR_QTY`, `orderedQtyFields(line, product)`, `interface OrderedAdd`, `mergeOrderedIntoLine(line, ordered)`, `interface OrderAgainItem`, `interface OrderAgainPlan`, `planOrderAgain(order, products)`, `orderAgainSummary(order, products)`
+- `apps/web/app/(dashboard)/orders/_components/order-columns.ts`: `ORDER_COLUMNS`
 - `apps/web/app/(dashboard)/orders/_components/order-created-toast.ts`: `interface AddedLine`, `addedLineQty(li)`, `interface OrderCreatedToastInput`, `ACTION_TOAST_MS`, `orderCreatedToast({…})`, `showOrderCreatedToast(api, input)`, `dismissOrderCreatedToast(api)`
 - `apps/web/app/(dashboard)/orders/_components/paste-list/PasteListButton.tsx`: `PasteListButton({…})`
 - `apps/web/app/(dashboard)/orders/_components/paste-list/PasteListDialog.tsx`: `PasteListDialog({…})`
@@ -665,4 +667,3 @@
 - `apps/web/app/(dashboard)/settings/restrictions/rules/[id]/_components/RuleHistory.tsx`: `RuleHistory({…})`
 - `apps/web/app/(dashboard)/settings/restrictions/rules/[id]/page.tsx`: `RuleDetailPage()`
 - `apps/web/app/(dashboard)/settings/restrictions/rules/_components/EditRuleDialog.tsx`: `NOTE_MAX`, `EditRuleDialog({…})`
-- `apps/web/app/(dashboard)/settings/restrictions/rules/_components/LiftRuleDialog.tsx`: `LiftRuleDialog({…})`

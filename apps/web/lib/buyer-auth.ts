@@ -2,6 +2,7 @@ import axios from "axios";
 import { BUYER_KEYS } from "./auth-keys";
 import { setBuyerPresenceCookie, clearBuyerPresenceCookie } from "./presence-cookies";
 import { clearAllBuyerSubmitKeys } from "./api/buyer-submit-key";
+import { requireToken, serverDidNotJudge } from "./refresh-no-answer";
 
 const BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000/api/v1").replace(
   /\/$/,
@@ -181,14 +182,23 @@ export async function buyerLogout(reason?: "session-expired"): Promise<void> {
   clearBuyerPresenceCookie();
 }
 
+/** As `refreshTokens` (lib/auth.ts): null = no session to restore; throws when the server didn't answer. */
 export async function buyerRefreshTokens(): Promise<BuyerAuthResponse | null> {
   const refreshToken =
     typeof window !== "undefined" ? localStorage.getItem(BUYER_KEYS.refreshToken) : null;
   if (!refreshToken) return null;
+  // Signed in, signed out or renewed meanwhile (here or in another tab): this answer is about a session that is gone.
+  const accessToken = localStorage.getItem(BUYER_KEYS.accessToken);
+  const replaced = () =>
+    localStorage.getItem(BUYER_KEYS.refreshToken) !== refreshToken ||
+    localStorage.getItem(BUYER_KEYS.accessToken) !== accessToken;
   try {
     const { data } = await axios.post<BuyerAuthResponse>(`${BASE_URL}/buyer/auth/refresh`, {
       refreshToken,
     });
+    requireToken(data);
+    // The portal's own requests renew the session too: the same buyer still signed in is a success, not an expiry.
+    if (replaced()) return getStoredBuyerId() === data.buyer.id ? data : null;
     localStorage.setItem(BUYER_KEYS.accessToken, data.accessToken);
     localStorage.setItem(BUYER_KEYS.refreshToken, data.refreshToken);
     // Sliding window — see presence-cookies.ts.
@@ -196,6 +206,8 @@ export async function buyerRefreshTokens(): Promise<BuyerAuthResponse | null> {
     return data;
   } catch (err) {
     const status = (err as { response?: { status?: number } })?.response?.status;
+    if (serverDidNotJudge(err)) throw err;
+    if (replaced()) return null;
     if (status === 401 || status === 403) clearBuyerPresenceCookie();
     return null;
   }

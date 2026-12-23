@@ -39,6 +39,7 @@ import {
   isTender,
   type InvoiceRow,
 } from "./counter-sale-readback";
+import { readReceiptProductTotals } from "../../documents/receipt-product-totals";
 import {
   FULFILMENT_CAPABILITY_READER,
   type FulfilmentCapabilityReader,
@@ -336,6 +337,7 @@ export class CounterSaleService {
       planError,
       duplicate,
       split: await this.tenderSplit(orderId, invoices, replayed),
+      totals: await readReceiptProductTotals(this.prisma.forTenant(), orderId), // W-2719
     });
     return creditOverLimit ? { ...response, creditOverLimit } : response;
   }
@@ -649,6 +651,7 @@ export class CounterSaleService {
       replayed: true,
       configuredTaxPercent: await configuredTaxRatePercent(this.prisma),
       split: await this.tenderSplit(order.id, invoices, true),
+      totals: await readReceiptProductTotals(this.prisma.forTenant(), order.id), // W-2719
     });
     // W-736 (SA-876 LOW 2): the same credit line the POST answered, READ-ONLY (no log line, no audit row). Only with the
     // till's method: without it the tender, and so what the gate netted, is unknown.

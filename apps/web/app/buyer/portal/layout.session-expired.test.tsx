@@ -6,7 +6,7 @@
  */
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
+import { act, renderWithProviders, screen, waitFor } from "@/test-utils/render";
 
 const mockPush = jest.fn();
 jest.mock("next/navigation", () => ({
@@ -14,13 +14,14 @@ jest.mock("next/navigation", () => ({
   usePathname: () => "/buyer/portal/acme/orders/o-1",
 }));
 
+let mockLoading = false;
 const mockLogout = jest.fn(async () => {});
 jest.mock("@/lib/buyer-auth-context", () => ({
   // renderWithProviders mounts the provider; the layout reads the mocked hook.
   BuyerAuthProvider: ({ children }: { children: React.ReactNode }) => children,
   useBuyerAuth: () => ({
     buyer: { id: "buyer-1", name: "Sample Buyer", email: "buyer@example.com" },
-    isLoading: false,
+    isLoading: mockLoading,
     isAuthenticated: true,
     activeSeller: {
       linkId: "l-1",
@@ -59,6 +60,23 @@ import BuyerPortalLayout from "./layout";
 beforeEach(() => {
   jest.clearAllMocks();
   mockSessionExpired = false;
+  mockLoading = false;
+});
+afterEach(() => jest.useRealTimers());
+
+it("W-2741: while the session is being checked it says so after 3 s, and nobody is sent to sign-in", () => {
+  jest.useFakeTimers();
+  mockLoading = true;
+  renderWithProviders(
+    <BuyerPortalLayout>
+      <p>portal page</p>
+    </BuyerPortalLayout>,
+  );
+  act(() => void jest.advanceTimersByTime(2_999));
+  expect(screen.getByRole("status")).toBeEmptyDOMElement();
+  act(() => void jest.advanceTimersByTime(1));
+  expect(screen.getByRole("status")).toHaveTextContent("Connecting to RouteFlow…");
+  expect(mockPush).not.toHaveBeenCalled();
 });
 
 it("no banner while the realtime session is live", () => {

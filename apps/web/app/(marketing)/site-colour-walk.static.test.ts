@@ -112,10 +112,13 @@ const blockAfter = (s: string, from: number): string => {
   return "";
 };
 
-describe("W13 (SA-1203 A12 K4): the T16_SIZE_ONLY exemption list starts empty and its length is pinned", () => {
-  it("is empty", () => {
-    expect(T16_SIZE_ONLY).toHaveLength(0);
-    expect(T16_SIZE_ONLY_LENGTH).toBe(0);
+describe("W13 (SA-1203 A12 K4): the T16_SIZE_ONLY exemption list is short and its length is pinned", () => {
+  it("holds only controls one window size leaves out", () => {
+    expect(T16_SIZE_ONLY.map((e) => [e.size, e.selector, e.state])).toEqual([
+      ["1440x900", ".fd-more", "not-rendered"],
+      ["390x844", ".fq-x > summary", "not-rendered"],
+    ]);
+    expect(T16_SIZE_ONLY_LENGTH).toBe(2);
     expect(sizeOnlyLengthOk(T16_SIZE_ONLY)).toBe(true);
     expect(sizeOnlyEntryProblems(T16_SIZE_ONLY)).toEqual([]);
   });
