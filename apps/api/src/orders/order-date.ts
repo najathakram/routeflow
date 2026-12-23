@@ -173,7 +173,7 @@ export async function recordOrderDatedAndOrigin(
   dated: {
     orderDate: Date | undefined;
     zone: string | null;
-    options?: { counterSale?: boolean; invoiceFirstDraft?: boolean };
+    options?: { counterSale?: boolean; invoiceFirstDraft?: boolean; deliverLater?: boolean };
   },
 ): Promise<void> {
   await recordInvoiceFirstDraft(tx, user, created, dated.options);

@@ -231,7 +231,7 @@ export interface InvoicePayment {
 
 export interface Invoice extends Pick<
   InvoiceEditFields,
-  "issueSaleOffered" | "orderRevisionNumber"
+  "issueSaleOffered" | "orderRevisionNumber" | "deliverLater" | "voidCancelsSale"
 > {
   id: string;
   invoiceNumber: string;
