@@ -136,6 +136,16 @@ export interface InvoiceEditFields {
   orderRevisionNumber?: number;
 }
 
+/** W-2860, on the answer of a void: the invoice is void, its deliver-later sale was not cancelled and its goods are still out. */
+export interface VoidInvoiceResult {
+  saleNotCancelled?: boolean;
+}
+
+/** W-2860, on the answer of "Mark delivered": what a voided invoice of the sale had billed, now on a draft to check. */
+export interface IssueSaleResult {
+  leftAsDraft?: Array<{ id: string; invoiceNumber: string; total: number }>;
+}
+
 /** Why a money edit asks for consent: the tax was worked out the old way, or the stored total is not what the lines add up to. */
 export const INVOICE_EDIT_CONSENT_CAUSES = ["OLDER_TAX", "TOTAL_NOT_FROM_LINES"] as const;
 export type InvoiceEditConsentCause = (typeof INVOICE_EDIT_CONSENT_CAUSES)[number];

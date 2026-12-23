@@ -6,7 +6,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { useQueryClient } from "@tanstack/react-query";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
-import { API_ERROR_CODES } from "@routeflow/types";
+import { API_ERROR_CODES, type IssueSaleResult } from "@routeflow/types";
 import { formatLineWord, summarizeLineCounts } from "@routeflow/pricing";
 import { invalidateInvoiceMoney, useInvoice, useIssueSale, type Invoice } from "@/lib/api/invoices";
 import { useDeleteOrder } from "@/lib/api/orders";
@@ -70,8 +70,8 @@ export function useIssueDraftSale(
   const issuable = isIssuable(invoice);
   // The goods can be gone already: a repeating run that could not email leaves a delivered sale's draft.
   const delivered = invoice?.order?.status === "DELIVERED";
-  const deliver = invoice?.deliverLater === true && !delivered;
-  const confirmDelivers = confirm?.deliverLater === true && confirm.order?.status !== "DELIVERED";
+  const deliver = invoice?.deliverLater === true;
+  const confirmDelivers = confirm?.deliverLater === true;
 
   const open = async () => {
     setNotice("");
@@ -106,7 +106,7 @@ export function useIssueDraftSale(
     setError("");
     setConfirm(read); // also re-opens it for a "Sell anyway" or "license added" re-send
     try {
-      await issueSale.mutateAsync(
+      const saved: Invoice & IssueSaleResult = await issueSale.mutateAsync(
         rw.attach({
           id: read.id,
           expectedUpdatedAt: read.updatedAt,
@@ -117,6 +117,17 @@ export function useIssueDraftSale(
       setConfirm(null);
       toast({
         title: confirmDelivers ? "Marked delivered and invoice issued" : "Invoice issued",
+        // goods an invoice voided earlier had billed: back on a draft nobody has checked yet
+        ...(saved?.leftAsDraft?.length
+          ? {
+              description: `${read.invoiceNumber} was issued. ${saved.leftAsDraft
+                .map(
+                  (d) =>
+                    `${fmt(d.total)} on this sale isn't billed yet, see draft ${d.invoiceNumber}.`,
+                )
+                .join(" ")}`,
+            }
+          : {}),
         variant: "success",
       });
     } catch (err) {

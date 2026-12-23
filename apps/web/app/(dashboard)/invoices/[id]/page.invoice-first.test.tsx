@@ -20,6 +20,7 @@ let mockInvoice: Record<string, unknown>;
 let mockFetching = false;
 let mockReadError = false;
 const mockRefetch = jest.fn();
+let mockFirst = false;
 
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
@@ -82,6 +83,7 @@ jest.mock("@/lib/api/invoices", () => {
     ...actual,
     ...hooks,
     useIssueSale: actual.useIssueSale,
+    useVoidInvoice: actual.useVoidInvoice,
     useInvoice: () => ({
       data: mockInvoice,
       isLoading: false,
@@ -91,6 +93,10 @@ jest.mock("@/lib/api/invoices", () => {
     }),
   };
 });
+jest.mock("@/lib/invoice-first-business", () => ({
+  ...jest.requireActual("@/lib/invoice-first-business"),
+  useInvoiceFirstBusiness: () => mockFirst,
+}));
 jest.mock("@/lib/api/tracked-categories", () => ({ useTrackedCategories: () => ({ data: [] }) }));
 jest.mock("@/lib/api/credit-notes", () => ({
   ...jest.requireActual("@/lib/api/credit-notes"),
@@ -178,6 +184,7 @@ beforeEach(() => {
   mockInvoice = { ...DRAFT };
   mockFetching = false;
   mockReadError = false;
+  mockFirst = false;
   mockPost.mockResolvedValue({ data: { ...DRAFT, status: "SENT", issueSaleOffered: false } });
   mockDelete.mockResolvedValue({ data: {} });
   mockRefetch.mockResolvedValue({ data: DRAFT, isError: false });
@@ -647,6 +654,110 @@ describe("W-2860: a deliver-later draft (its goods went out when it was saved)",
     await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/invoices"));
     expect(mockDelete).toHaveBeenCalledWith("/orders/o-1");
   });
+
+  it("the voided invoice's goods come back on a draft: the message names both invoices", async () => {
+    mockInvoice = LATER;
+    mockPost.mockResolvedValue({
+      data: {
+        ...LATER,
+        status: "SENT",
+        leftAsDraft: [{ id: "inv-2", invoiceNumber: "INV-0015", total: 22 }],
+      },
+    });
+    const { user } = mount();
+    await user.click(markDelivered());
+    await user.click(within(await box()).getByRole("button", { name: "Mark delivered" }));
+    await waitFor(() => expect(toasts()).toBe(1));
+    expect(mockToast).toHaveBeenCalledWith({
+      title: "Marked delivered and invoice issued",
+      description: "INV-0014 was issued. $22.00 on this sale isn't billed yet, see draft INV-0015.",
+      variant: "success",
+    });
+  });
+
+  it.each([
+    [true, true, true],
+    [true, undefined, false],
+    [false, true, false],
+  ])(
+    "Void: the box promised a cancel %s, the server answers not cancelled %s: the message says so %s",
+    async (promised, saleNotCancelled, says) => {
+      mockInvoice = { ...LATER, voidCancelsSale: promised };
+      mockPost.mockResolvedValue({ data: { ...LATER, status: "VOID", saleNotCancelled } });
+      const { user } = mount();
+      await moreItems(user);
+      await user.click(screen.getByRole("menuitem", { name: "Void invoice" }));
+      const dialog = await screen.findByRole("dialog", { name: "Void invoice?" });
+      await user.type(within(dialog).getByRole("textbox"), "Wrong customer");
+      await user.click(within(dialog).getByRole("button", { name: "Void invoice" }));
+      await waitFor(() => expect(toasts()).toBe(1));
+      expect(mockToast).toHaveBeenCalledWith(
+        says
+          ? {
+              title: "Invoice voided",
+              description:
+                "The sale was not cancelled and its goods are still out. To cancel it, open its order.",
+              variant: "warning",
+            }
+          : {
+              title: "Invoice voided",
+              description: "Invoice INV-0014 has been voided.",
+              variant: "info",
+            },
+      );
+    },
+  );
+
+  // The server offers it while the order is PENDING only, so everywhere else this is the page any order's draft has.
+  const controls = async () => {
+    const { user, unmount } = mount();
+    const all = [
+      ...within(bar())
+        .getAllByRole("button")
+        .map((b) => b.textContent),
+      ...(await moreItems(user)),
+      screen.queryByText("Linked Order") ? "Linked Order" : "",
+      screen.getByTestId("whats-next-banner").textContent,
+      screen.queryByText(/this invoice follows/i)?.textContent,
+    ];
+    unmount();
+    return all;
+  };
+  it.each(
+    [
+      "DRAFT",
+      "CONFIRMED",
+      "OUT_FOR_DELIVERY",
+      "PARTIALLY_DELIVERED",
+      "DELIVERED",
+      "REFUSED",
+      "CANCELLED",
+    ].flatMap((s) => [
+      [s, true],
+      [s, false],
+    ]),
+  )(
+    "order %s, starts with invoices %s: every control of an ordinary draft",
+    async (status, first) => {
+      mockFirst = first as boolean;
+      const waits = !["DELIVERED", "PARTIALLY_DELIVERED"].includes(status as string);
+      const plain = {
+        ...DRAFT,
+        order: { ...DRAFT.order, status },
+        issueSaleOffered: false,
+        pendingMirror: waits,
+        sendLocked: waits ? DRAFT.sendLocked : null,
+      };
+      mockInvoice = plain;
+      const ordinary = await controls();
+      mockInvoice = { ...plain, deliverLater: true, voidCancelsSale: status === "CONFIRMED" };
+      expect(await controls()).toEqual(ordinary);
+      if (!first && status === "DELIVERED")
+        expect(ordinary).toEqual(
+          expect.arrayContaining(["Linked Order", expect.stringMatching(/send|email/i)]),
+        );
+    },
+  );
 });
 
 it("W-2860: a deliver-later sale cancelled by Void has no Unvoid; Sell again opens it as a new sale", async () => {

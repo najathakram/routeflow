@@ -29,12 +29,13 @@ export function draftTermsOverrides(
     createdAt?: Date | null;
   }>,
   issueDay: Date,
+  keepTypedDue = false,
 ): TermsOverrides | undefined {
   const own = oldestFirst(rows)[0];
   if (!own) return undefined;
   return {
     ...(own.terms?.trim() ? { terms: own.terms.trim() } : {}),
-    ...termsDue(own, issueDay),
+    ...termsDue(own, issueDay, keepTypedDue),
   };
 }
 
@@ -65,11 +66,13 @@ function keepTypedGap(typed: Date, oldIssue: Date | null | undefined, issueDay: 
  * "Net N" / "Due on Receipt" label is due `issueDay` + N days; a due date with no readable label (none, or one termDays
  * cannot read: "Due on receipt", "Net 0", "NET 7") was typed by the clerk and keeps its gap from the issue day, so an
  * unreadable label NEVER overrides a stored due date (R-2543; the unreadable label itself does not travel). Net 30 (like the
- * normal issue path, R-2513 minor 2) only when there is neither a readable label nor a stored due date.
+ * normal issue path, R-2513 minor 2) only when there is neither a readable label nor a stored due date. `keepTypedDue`
+ * (W-2860, a sale saved to deliver later): the typed date itself stays, whatever day the invoice moves to.
  */
 function termsDue(
   row: { paymentTermsLabel?: string | null; dueDate?: Date | null; issueDate?: Date | null },
   issueDay: Date,
+  keepTypedDue: boolean,
 ): Pick<TermsOverrides, "paymentTermsLabel" | "dueDate"> {
   const label = row.paymentTermsLabel?.trim() || undefined;
   const days = label ? termDays(label) : null;
@@ -78,7 +81,12 @@ function termsDue(
       paymentTermsLabel: label,
       dueDate: calendarDateFromIso(addCalendarDays(issueDay, days)),
     };
-  if (row.dueDate) return { dueDate: keepTypedGap(row.dueDate, row.issueDate, issueDay) };
+  if (row.dueDate)
+    return {
+      dueDate: keepTypedDue
+        ? calendarDateFromIso(row.dueDate)
+        : keepTypedGap(row.dueDate, row.issueDate, issueDay),
+    };
   return label
     ? { dueDate: calendarDateFromIso(addCalendarDays(issueDay, FALLBACK_TERM_DAYS)) }
     : {};
@@ -108,11 +116,12 @@ export function restampPatch(
     updatedAt?: Date | null;
   },
   issueDay: Date,
+  keepTypedDue = false,
 ): RestampPatch | null {
   if (row.status !== InvoiceStatus.DRAFT) return null;
   const issueDate = calendarDateFromIso(issueDay);
   const oldIssue = calendarDateFromIso(row.issueDate);
-  const { dueDate } = termsDue(row, issueDay);
+  const { dueDate } = termsDue(row, issueDay, keepTypedDue);
   const depositDueDate = row.depositDueDate
     ? keepTypedGap(row.depositDueDate, row.issueDate, issueDay)
     : undefined; // a deposit date is always typed (or the issue day): it keeps its gap

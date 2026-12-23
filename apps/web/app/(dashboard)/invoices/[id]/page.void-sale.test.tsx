@@ -212,6 +212,16 @@ describe("invoices/[id]: Void sale (IF-1S.5 PR 5b)", () => {
     },
   );
 
+  it("a business that starts with invoices: a person without the right for Void sale sees neither, both are refused", async () => {
+    mockInvoiceFirst = true;
+    mockOrderStatus = "DELIVERED";
+    mockDenied = ["FINANCE"];
+    renderWithProviders(<InvoiceDetailPage />);
+    await openMenu();
+    expect(screen.queryByText("Void invoice")).not.toBeInTheDocument();
+    expect(screen.queryByText("Void sale")).not.toBeInTheDocument();
+  });
+
   it("W-2588: a paid sale the server offers has Void sale, what the Change customer notice points at", async () => {
     mockStatus = "PAID";
     mockPaid = "107.00";

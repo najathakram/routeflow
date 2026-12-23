@@ -5,6 +5,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { OrderStatus } from "@prisma/client";
+import type { IssueSaleResult } from "@routeflow/types";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
@@ -96,6 +97,8 @@ export interface FinalizeInternal {
   check?: () => Promise<void>;
   /** W-2627: the order revision the issue page showed, asserted again under the order lock by the promote, the delivery and the send. */
   expectedRevision?: number;
+  /** W-2860: told which new drafts this finalize built and did not send. */
+  onLeftAsDraft?: (drafts: NonNullable<IssueSaleResult["leftAsDraft"]>) => void;
 }
 
 /** POST /orders/sell with `asDraft`: the draft sale of an invoice-led business; any other business rings as before. `internal`: the recurring run's. */
@@ -138,9 +141,10 @@ async function restampDrafts(
   user: JwtPayload,
   own: ReadonlyArray<Parameters<typeof restampPatch>[0] & { id: string }>,
   issueDay: Date,
+  keepTypedDue: boolean,
 ): Promise<void> {
   const patches = own.flatMap((row) => {
-    const patch = restampPatch(row, issueDay);
+    const patch = restampPatch(row, issueDay, keepTypedDue);
     return patch ? [{ id: row.id, patch }] : [];
   });
   if (patches.length === 0) return;
@@ -196,7 +200,9 @@ export async function finalizeInvoiceFirstSale(
     if (!(await beganAsInvoiceFirstDraft(db, order))) throw notAnInvoiceFirstDraft();
     // W-2860: a sale saved to deliver later meets what changeStatus asks before a delivery. A saved draft never did: a retry
     // that stopped after its promote must still finish.
-    if (order.status === OrderStatus.PENDING && (await savedToDeliverLater(db, order))) {
+    const deliverLater =
+      order.status === OrderStatus.PENDING && (await savedToDeliverLater(db, order));
+    if (deliverLater) {
       await assertNotWaitingForStop(orders.prisma, order);
       await orders.assertDeliveryCreditGate(order, user, {}, "order.dispatch");
     }
@@ -243,19 +249,27 @@ export async function finalizeInvoiceFirstSale(
         const stale = before
           ? own.filter((r) => !r.issueDate || calendarDateFromIso(r.issueDate)! < day)
           : own;
-        await restampDrafts(orders, db, user, stale, issueDay);
+        await restampDrafts(orders, db, user, stale, issueDay, deliverLater);
         // returns the existing ones; builds one a crash left out
         return orders.invoicesService.createInvoiceFromOrder(
           order.id,
           undefined,
-          { ...draftTermsOverrides(own, issueDay), invoiceNotes: null }, // W-1855: never "Order #N"
+          { ...draftTermsOverrides(own, issueDay, deliverLater), invoiceNotes: null }, // W-1855: never "Order #N"
           now,
         );
       })(),
     );
+    // W-2860: goods a voided invoice billed come back here on a new draft. A person checks that one; what was there is issued.
+    const issuing = deliverLater && own.length > 0 ? own : invoices;
+    if (issuing === own)
+      internal.onLeftAsDraft?.(
+        (invoices as Array<{ id: string; invoiceNumber: string; status: string; total: unknown }>)
+          .filter((i) => i.status === "DRAFT" && !own.some((o) => o.id === i.id))
+          .map(({ id, invoiceNumber, total }) => ({ id, invoiceNumber, total: Number(total) })),
+      );
     let primary: unknown = null;
     for (const inv of oldestFirst(
-      invoices as Array<{ id: string; status?: string; createdAt?: Date }>,
+      issuing as Array<{ id: string; status?: string; createdAt?: Date }>,
     )) {
       const sent = internal.email
         ? await orders.invoicesService.sendEmail(inv.id) // R5: one send, never both

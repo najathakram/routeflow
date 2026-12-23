@@ -47,6 +47,9 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
     const w = { where: { tenantId } };
     await h.prisma.tenantFeatureConfig.deleteMany(w);
     await h.prisma.tenantConfig.deleteMany(w);
+    await h.prisma.returnItem.deleteMany(w);
+    await h.prisma.return.deleteMany(w);
+    await h.prisma.regulatedSalesLedger.deleteMany(w);
     await h.prisma.invoicePayment.deleteMany(w);
     await h.prisma.orderCreditNote.deleteMany({ where: { order: { tenantId } } });
     await h.prisma.creditNoteItem.deleteMany(w);
@@ -65,6 +68,7 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
     await h.prisma.route.deleteMany(w);
     await h.prisma.customer.deleteMany(w);
     await h.prisma.product.deleteMany(w);
+    await h.prisma.trackedCategory.deleteMany(w);
     await h.prisma.user.deleteMany(w);
     await h.prisma.tenant.delete({ where: { id: tenantId } });
   }
@@ -112,7 +116,7 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
     await h?.prisma.$disconnect();
   }, 120_000);
 
-  async function seed({ led = true } = {}) {
+  async function seed({ led = true, regulated = false } = {}) {
     const { prisma } = h;
     tenantSeq += 1;
     const slug = assertTestTenant(`qa-w2860-${RUN}-${tenantSeq}`, "deliver-later-sale.db.spec.ts");
@@ -166,6 +170,15 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
       });
     const boxed = await product("Boxed", 12, 6);
     const single = await product("Single", 5);
+    if (regulated) {
+      const category = await prisma.trackedCategory.create({
+        data: { tenantId, name: `cat-${slug}`, invoiceTreatment: "SEPARATE_INVOICE" } as never,
+      });
+      await prisma.product.update({
+        where: { id: single.id },
+        data: { trackedCategoryId: category.id },
+      });
+    }
     const memo = await prisma.creditNote.create({
       data: {
         tenantId,
@@ -255,7 +268,50 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
         data: { routeRunId: run.id, routeRunStopId: stop.id },
       });
     };
-    return { tenantId, user, inTenant, save, token, markDelivered, page, voidIt, book, putOnRun };
+    /** "Record return" on the order: one piece, for store credit. */
+    const recordReturn = (orderId: string) =>
+      prisma.return.create({
+        data: {
+          tenantId,
+          orderId,
+          customerId: customer.id,
+          reason: "QUALITY_ISSUE",
+          kind: "INLINE",
+          status: "REFUNDED",
+          creditNoteId: memo.id,
+          items: { create: { tenantId, productId: single.id, qty: 1, sourceOrderId: orderId } },
+        },
+      });
+    const addDraft = async (d: Doc) => {
+      const first = await prisma.invoice.findUniqueOrThrow({ where: { id: d.id } });
+      await prisma.invoice.create({
+        data: {
+          tenantId,
+          customerId: customer.id,
+          orderId: d.orderId,
+          invoiceNumber: `${first.invoiceNumber}-B`,
+          subtotal: 0,
+          total: 0,
+        } as never,
+      });
+    };
+    const invoices = (d: Doc) =>
+      prisma.invoice.findMany({ where: { orderId: d.orderId }, orderBy: { createdAt: "asc" } });
+    return {
+      tenantId,
+      user,
+      inTenant,
+      save,
+      token,
+      markDelivered,
+      page,
+      voidIt,
+      book,
+      putOnRun,
+      recordReturn,
+      addDraft,
+      invoices,
+    };
   }
   const refusal = (p: Promise<unknown>): Promise<any> =>
     p.then(
@@ -457,26 +513,20 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
     expect(await t.book(next)).toMatchObject(SAVED_AGAIN);
   }, 60_000);
 
-  it("Void that can't cancel the sale voids the draft alone, as today: out with a driver, or billed on two drafts", async () => {
+  it("Void that can't cancel the sale voids the draft alone, as today: out with a driver, billed on two drafts, or a return already credited", async () => {
     const out = await seed();
     const gone = await out.save();
     await setOrder(gone.orderId, "OUT_FOR_DELIVERY");
     const split = await seed();
     const half = await split.save();
-    const first = await h.prisma.invoice.findUniqueOrThrow({ where: { id: half.id } });
-    await h.prisma.invoice.create({
-      data: {
-        tenantId: split.tenantId,
-        customerId: first.customerId,
-        orderId: half.orderId,
-        invoiceNumber: `${first.invoiceNumber}-B`,
-        subtotal: 0,
-        total: 0,
-      } as never,
-    });
+    await split.addDraft(half);
+    const returned = await seed();
+    const credited = await returned.save();
+    await returned.recordReturn(credited.orderId);
     for (const [t, d, order] of [
       [out, gone, "OUT_FOR_DELIVERY"],
       [split, half, "PENDING"],
+      [returned, credited, "PENDING"],
     ] as const) {
       expect((await t.page(d.id)).voidCancelsSale).toBe(false);
       expect(await refusal(t.voidIt(d.id))).toBe("done");
@@ -537,5 +587,162 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
     const d = await t.save({ deliveredOn: inDays(-1) });
     expect(await t.book(d)).toMatchObject({ order: "DELIVERED" });
     expect(await events(t.tenantId, MARK)).toBe(0);
+  }, 60_000);
+
+  // What master's page reads for the same sale: there a deliver-later sale has no origin row at all.
+  it("offered while PENDING only: in every other status the page reads what it reads without the origin row", async () => {
+    const t = await seed();
+    const d = await t.save();
+    const sales = [
+      "DRAFT",
+      "PENDING",
+      "CONFIRMED",
+      "OUT_FOR_DELIVERY",
+      "PARTIALLY_DELIVERED",
+      "DELIVERED",
+      "REFUSED",
+      "CANCELLED",
+    ];
+    const read = async () => {
+      const seen: Record<string, any> = {};
+      for (const status of sales) {
+        // eslint-disable-next-line no-await-in-loop
+        await setOrder(d.orderId, status);
+        // eslint-disable-next-line no-await-in-loop
+        const { deliverLater, voidCancelsSale, order, ...rest } = await t.page(d.id);
+        const { updatedAt, ...shown } = order;
+        seen[status] = { ...rest, order: shown };
+      }
+      return seen;
+    };
+    const ours = await read();
+    await h.prisma.auditLog.deleteMany({ where: { tenantId: t.tenantId, action: MARK } });
+    const { PENDING: plain, ...master } = await read();
+    const { PENDING: pending, ...others } = ours;
+    expect(others).toEqual(master);
+    expect([plain.issueSaleOffered, pending.issueSaleOffered]).toEqual([false, true]);
+  }, 60_000);
+
+  it("delivered, then the send fails: finished with the page's own Send, once, on the dates it had", async () => {
+    const synced: string[] = [];
+    const engine = (h.invoicesService as any).commissionEngine;
+    jest
+      .spyOn(engine, "syncInvoiceCommissionSafe")
+      .mockImplementation(async (...a: unknown[]) => void synced.push(String(a[0])));
+    const t = await seed();
+    const d = await t.save();
+    jest.spyOn(h.invoicesService, "send").mockRejectedValueOnce(new Error("send stopped"));
+    await expect(t.markDelivered(d)).rejects.toThrow();
+    const [stopped] = await t.invoices(d);
+    expect(await t.book(d)).toMatchObject({ order: "DELIVERED", invoice: "DRAFT", moves: 2 });
+    expect((await t.page(d.id)).issueSaleOffered).toBe(false);
+    synced.length = 0;
+    await t.inTenant(() => h.invoicesService.send(d.id));
+    const after = {
+      ...SAVED,
+      order: "DELIVERED",
+      invoice: "PARTIAL",
+      creditUsed: 10,
+      creditRows: 1,
+    };
+    expect(await t.book(d)).toMatchObject(after);
+    expect(synced).toEqual([d.id]);
+    const [sent, ...more] = await t.invoices(d);
+    expect(more).toEqual([]);
+    expect([sent.issueDate, sent.dueDate]).toEqual([stopped.issueDate, stopped.dueDate]);
+  }, 60_000);
+
+  it.each([
+    ["a deliver-later sale", {}],
+    ["a promoted saved draft", { asDraft: true, deliveredOn: undefined }],
+  ])(
+    "Void pressed between the delivery and the send of %s waits, then answers as for a delivered sale",
+    async (_name, more) => {
+      const t = await seed();
+      const d = await t.save(more);
+      const send = h.invoicesService.send.bind(h.invoicesService);
+      let voided: Promise<any> | undefined;
+      jest.spyOn(h.invoicesService, "send").mockImplementationOnce(async (...args: any) => {
+        voided = refusal(t.voidIt(d.id));
+        await Promise.race([voided, new Promise((done) => setTimeout(done, 1_500))]);
+        return (send as any)(...args);
+      });
+      await refusal(t.markDelivered(d));
+      expect(await voided).toMatchObject({ code: "INVOICE_VOID_DELIVERED_SALE" });
+      expect(await t.book(d)).toMatchObject({
+        order: "DELIVERED",
+        invoice: "PARTIAL",
+        total: 60,
+        shelf: [85, 96],
+        creditUsed: 10,
+      });
+    },
+    60_000,
+  );
+
+  it.each<[string, (t: any, d: Doc) => Promise<unknown>]>([
+    ["a return was credited", (t, d) => t.recordReturn(d.orderId)],
+    ["the driver left with it", (_t, d) => setOrder(d.orderId, "OUT_FOR_DELIVERY")],
+    ["it was billed on a second draft", (t, d) => t.addDraft(d)],
+    ["it was delivered on the order page", (_t, d) => setOrder(d.orderId, "DELIVERED")],
+  ])(
+    "the page promised a cancel, but %s: Void still works and says the sale stays",
+    async (_n, change) => {
+      const t = await seed();
+      const d = await t.save();
+      expect((await t.page(d.id)).voidCancelsSale).toBe(true);
+      await change(t, d);
+      expect(await t.voidIt(d.id)).toMatchObject({ saleNotCancelled: true });
+      const after = await t.book(d);
+      expect(after).toMatchObject({ invoice: "VOID", shelf: [85, 96] });
+      expect(after.order).not.toBe("CANCELLED");
+    },
+    60_000,
+  );
+
+  it("two invoices, one voided: the pressed one is issued, what the voided one billed comes back as a draft", async () => {
+    const t = await seed({ regulated: true });
+    const d = await t.save();
+    const [a, b] = await t.invoices(d);
+    const [other, pressed] = Number(a.total) === 22 ? [a, b] : [b, a];
+    expect([Number(pressed.total), Number(other.total)]).toEqual([38, 22]);
+    await t.voidIt(other.id);
+    const answer = await t.markDelivered({ ...d, id: pressed.id });
+    const rows = (await t.invoices(d)).map((i) => [i.id, i.status, Number(i.total)]);
+    const left = answer.leftAsDraft;
+    expect(left).toEqual([
+      { id: expect.any(String), invoiceNumber: expect.any(String), total: 22 },
+    ]);
+    expect(rows).toHaveLength(3);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        [other.id, "VOID", 22],
+        [pressed.id, "PARTIAL", 38],
+        [left[0].id, "DRAFT", 22],
+      ]),
+    );
+    expect(answer).toMatchObject({ id: pressed.id, status: "PARTIAL" });
+    expect((await t.book(d)).shelf).toEqual([85, 96]);
+  }, 60_000);
+
+  it("a typed due date stays when the invoice moves to the delivery day; one from the terms follows it", async () => {
+    const t = await seed();
+    const due = async (more: object, dueIn: number) => {
+      const d = await t.save({ appliedCreditNotes: undefined, ...more });
+      const saved = new Date(Date.now() - 4 * DAY_MS).toISOString().slice(0, 10);
+      const at = (n: number) => new Date(Date.parse(saved) + n * DAY_MS);
+      await h.prisma.invoice.update({
+        where: { id: d.id },
+        data: { issueDate: at(0), dueDate: at(dueIn) },
+      });
+      await t.markDelivered(d);
+      const [row] = await t.invoices(d);
+      const gap = (x: Date | null) => Math.round((x!.getTime() - at(0).getTime()) / DAY_MS);
+      return [gap(row.issueDate), gap(row.dueDate)];
+    };
+    expect(await due({ dueDate: inDays(28) }, 28)).toEqual([4, 28]);
+    expect(await due({ dueDate: inDays(30), paymentTermsLabel: "Net 30" }, 30)).toEqual([4, 34]);
+    // a due date already behind the delivery day is still the one the person typed
+    expect(await due({ dueDate: inDays(1) }, 1)).toEqual([4, 1]);
   }, 60_000);
 });
