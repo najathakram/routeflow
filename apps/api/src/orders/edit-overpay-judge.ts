@@ -402,7 +402,7 @@ async function judgeTail(
     (edit.postDeliveryEdit && !skip) ||
     sale ||
     edit.hasCorrectEntry === true ||
-    (billedBefore && (await partDraftsFollow(tx, orderId))); // W-2667: the floors see the drafts' rebuild
+    (!edit.preEdit && billedBefore && (await partDraftsFollow(tx, orderId))); // W-2667: the floors see the drafts' rebuild
   // W-2667: a resync asks the floor for no plan, so relink here, before both judges, as the restate will.
   if (resync && edit.invoiceLed && !edit.postDeliveryEdit) {
     await withOrderBillingLock(tx, deps.tenantId, orderId);
@@ -574,7 +574,7 @@ export async function assertNoCutBelowCredit(
       changes[s.id] = {
         qty: roundQty(Math.max(0, Number(s.qty) - Math.max(0, was.qty - now.qty))),
         subtotal: roundMoney(Number(s.subtotal) - Math.max(0, was.subtotal - now.subtotal)),
-        productChanged: !!s.orderItemId && now.productId !== was.productId,
+        productChanged: !!s.orderItemId && !!wasRows[0] && now.productId !== was.productId,
         unitChanged: !!wasRows[0] && !!nowRows[0] && !sameAxis(wasRows[0], nowRows[0]),
       };
     }
