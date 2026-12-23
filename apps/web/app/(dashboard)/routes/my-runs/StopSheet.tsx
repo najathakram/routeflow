@@ -538,9 +538,10 @@ export function StopSheet({
             onChange={(e) => setReason(e.target.value)}
             rows={3}
           />
-          {orders.every((o) => !o._count?.invoices) && (
-            <p className="mt-2 text-sm text-navy/70">{REFUSED_STOP_NOTE}</p>
-          )}
+          {orders.every((o) => !o._count?.invoices) &&
+            orders.some((o) => (o.lineItems ?? []).some((li) => li.productId)) && (
+              <p className="mt-2 text-sm text-navy/70">{REFUSED_STOP_NOTE}</p>
+            )}
         </div>
       )}
       {open && runStatus === "SCHEDULED" && (

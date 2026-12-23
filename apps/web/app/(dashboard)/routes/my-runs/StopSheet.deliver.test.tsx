@@ -686,6 +686,23 @@ describe("StopSheet: undelivered goods go back in stock (W-2853)", () => {
     ]);
   });
 
+  it("one piece reads as one", async () => {
+    renderWithProviders(<StopSheet stop={STOP()} runId="run-1" onClose={jest.fn()} />);
+    await typeNapkins("9");
+    expect(
+      screen.getByText("1 not delivered. It goes back in stock when you tap Delivered."),
+    ).toBeInTheDocument();
+  });
+
+  it("lines without a product promise no stock", async () => {
+    const stop = withOrders({}, { productId: null });
+    renderWithProviders(<StopSheet stop={stop} runId="run-1" onClose={jest.fn()} />);
+    const user = await typeNapkins("6");
+    expect(screen.getByText("4 not delivered.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refused" }));
+    expect(screen.queryByText(/goes back in stock/)).toBeNull();
+  });
+
   it("an order already billed: only the count, and a refusal makes no stock promise", async () => {
     const stop = withOrders({ _count: { invoices: 1 } });
     renderWithProviders(<StopSheet stop={stop} runId="run-1" onClose={jest.fn()} />);

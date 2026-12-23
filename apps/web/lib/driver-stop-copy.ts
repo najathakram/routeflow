@@ -108,7 +108,8 @@ export function leftToDeliverText(
   return unit ? `${left} ${unit}` : String(left);
 }
 
-/** W-2853: under a short line on the stop sheet; null when the line is delivered in full. `billed`: an issued invoice charges the order. */
+/** W-2853: under a short line on the stop sheet; null when the line is delivered in full. `billed`: an issued invoice
+ * charges the order. A line with no product has no stock, so it gets the count alone. */
 export function notDeliveredText(
   line: ShortPickLine,
   delivered: number | undefined,
@@ -119,7 +120,7 @@ export function notDeliveredText(
   const missing = Math.round((line.orderedQty - delivered) * 1000) / 1000;
   if (!(missing > 0)) return null;
   const count = leftToDeliverText({ ...line, orderedQty: missing }, productUnit);
-  return billed
-    ? `${count} not delivered.`
-    : `${count} not delivered. They go back in stock when you tap Delivered.`;
+  if (billed || !line.productId) return `${count} not delivered.`;
+  const one = /^1(?![\d.])[^+]*$/.test(count); // "1", "1 lb", "1 Case"; not "1 Case + 5 pcs"
+  return `${count} not delivered. ${one ? "It goes" : "They go"} back in stock when you tap Delivered.`;
 }
