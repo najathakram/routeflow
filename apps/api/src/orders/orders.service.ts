@@ -1487,7 +1487,7 @@ export class OrdersService implements OnApplicationBootstrap {
         ...(dto.inlineReturn ? { inlineReturn: dto.inlineReturn } : {}),
       },
       user,
-      saleCreateOptions(sale, dto.idempotencyKey, () => (replay = true)),
+      saleCreateOptions(sale, dto.idempotencyKey, () => (replay = true), deliveredNow),
     );
     // A replayed sale that was voided or cancelled must never be resumed (no invoice, send, charge or status write).
     if (replay) await assertSaleReplayable(this.prisma.forTenant(), order);

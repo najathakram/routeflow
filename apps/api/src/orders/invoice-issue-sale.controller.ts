@@ -23,7 +23,11 @@ import { clearIssuedRunError } from "../recurring-invoices/recurring-run-issued"
 import { IssueSaleDto } from "./dto/issue-sale.dto";
 import { finalizeInvoiceFirstSale } from "./invoice-first-sale";
 import { assertInvoiceFirstSaleDoor } from "./invoice-first-sale-gate";
-import { readIssuableSale } from "./invoice-issue-offer";
+import {
+  assertNotWaitingForStop,
+  readIssuableSale,
+  STOP_ORDER_SELECT,
+} from "./invoice-issue-offer";
 import { assertRevisionCurrent } from "./locked-edit-guards";
 import { OrdersService } from "./orders.service";
 
@@ -65,7 +69,12 @@ export class InvoiceIssueSaleController {
     const invoice = await read();
     if (!invoice) throw new NotFoundException("Invoice not found");
     const sale = await readIssuableSale(db, invoice);
-    if (!sale) throw notAvailable();
+    if (!sale) {
+      const where = { id: invoice.orderId ?? "" };
+      const order = await db.order.findUnique({ where, select: STOP_ORDER_SELECT });
+      await assertNotWaitingForStop(prisma, order); // W-2860: out with a driver: the answer is the stop
+      throw notAvailable();
+    }
     await assertInvoiceFirstSaleDoor(
       { permissions: this.permissions, featureConfig, prisma },
       user,

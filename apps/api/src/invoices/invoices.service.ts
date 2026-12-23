@@ -184,7 +184,7 @@ import {
 import { reconcileSplitOrderDrafts, type SplitReconcileDeps } from "./split-draft-reconcile";
 import { planOrderDraft, soleDraftTarget } from "./order-draft-plan";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
-import type { SaleEditPort, SaleRevision } from "./correction/sale-revision";
+import type { SaleEditPort, SaleRevision, UnissuedSaleVoider } from "./correction/sale-revision";
 import * as invAudit from "./invoice-audit";
 import { auditRestatement, countLinesChanged, REVISION_SELECT } from "./invoice-audit";
 import { rebuildKeptItems } from "./kept-invoice-lines";
@@ -350,6 +350,8 @@ export class InvoicesService {
   }
   private saleEditor?: SaleEditPort; // IF-1S PR 3: OrdersModule's InvoiceSaleEditor attaches itself (no module cycle)
   attachSaleEditor = (editor: SaleEditPort) => void (this.saleEditor = editor);
+  private saleVoider?: UnissuedSaleVoider;
+  attachSaleVoider = (voider: UnissuedSaleVoider) => void (this.saleVoider = voider);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -3297,6 +3299,8 @@ export class InvoicesService {
     // #2255 / SA-404: fast pre-tx refusal; the tx re-checks it on the locked row.
     const refusal = voidRefusal(externalPaidOn(inv.payments ?? []));
     if (refusal) throw new BadRequestException(refusal);
+    const cancelled = await this.saleVoider?.voidUnissued(inv, dto?.reason, user); // W-2860: goods and credit go back
+    if (cancelled) return cancelled;
     // One transaction: the void + invoicedQty decrements are atomic. We free the qty on the source order so the operator can
     // re-split into multiple invoices after void — the user's "after delivering
     // an order, it should be possible to split it into multiple invoices"

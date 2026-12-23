@@ -18,7 +18,12 @@ import { markSaleDelivered } from "./delivered-stamp";
 import type { CreateSaleDto } from "./dto/create-sale.dto";
 import type { OrdersService } from "./orders.service";
 import { DEAD_INVOICE_STATUSES } from "./counter-sale/counter-sale-today";
-import { beganAsInvoiceFirstDraft, notAnInvoiceFirstDraft } from "./invoice-first-origin";
+import {
+  beganAsInvoiceFirstDraft,
+  notAnInvoiceFirstDraft,
+  savedToDeliverLater,
+} from "./invoice-first-origin";
+import { assertNotWaitingForStop, STOP_ORDER_SELECT } from "./invoice-issue-offer";
 import { draftTermsOverrides, restampPatch } from "./invoice-first-terms";
 import type { OversellSource } from "./oversell-policy";
 import { oldestFirst, type SaleOptions } from "./sale-options";
@@ -173,15 +178,28 @@ export async function finalizeInvoiceFirstSale(
     const db = orders.prisma.forTenant();
     const order = await db.order.findFirst({
       where: { idempotencyKey: key },
-      select: { id: true, status: true, orderDate: true, deliveredAt: true },
+      select: {
+        ...STOP_ORDER_SELECT,
+        id: true,
+        orderDate: true,
+        deliveredAt: true,
+        customerId: true,
+        total: true,
+      },
     });
     if (!order) throw new NotFoundException("No sale was saved under this key");
     // W-2627: a sale delivered before (reverted to draft, or a crash before the send) keeps counting from that day
     const before = order.status === OrderStatus.DELIVERED ? order.deliveredAt : null;
     const now = before ?? new Date(); // W-1806: the ONE clock of this finalize: the delivery stamp, the issue day and the invoice build read it
     await assertSaleReplayable(db, order); // voided / moved on: the coded conflicts; a DRAFT is unfinished, not changed
-    // Only a sale that began as an invoice-first draft (create() wrote its marker): an ordinary keyed sale would skip the delivery credit gate and the stop check.
+    // Only a sale that began as an invoice-first draft (create() wrote its marker): an ordinary keyed sale is finished on its order.
     if (!(await beganAsInvoiceFirstDraft(db, order))) throw notAnInvoiceFirstDraft();
+    // W-2860: a sale saved to deliver later meets what changeStatus asks before a delivery. A saved draft never did: a retry
+    // that stopped after its promote must still finish.
+    if (order.status === OrderStatus.PENDING && (await savedToDeliverLater(db, order))) {
+      await assertNotWaitingForStop(orders.prisma, order);
+      await orders.assertDeliveryCreditGate(order, user, {}, "order.dispatch");
+    }
     if (order.status === OrderStatus.DRAFT)
       await orders.changeStatus(order.id, { status: OrderStatus.PENDING, ...ack }, user, {
         silent: true, // the draft's customer is told by the invoice, not by an order-confirmed push

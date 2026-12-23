@@ -142,30 +142,6 @@ describe("ChangeCustomerDialog", () => {
     expect(screen.queryByRole("button", { name: "Void this invoice" })).toBeNull();
   });
 
-  it("W-2860: a deliver-later draft is sent to Discard draft, whatever page opened the dialog", async () => {
-    mutate.mockImplementation((_dto: unknown, h: { onError: (e: unknown) => void }) =>
-      h.onError({
-        response: {
-          data: { code: "INVOICE_CUSTOMER_MOVE_REFUSED", reason: "PAYMENT_RECORDED" },
-        },
-      }),
-    );
-    renderWithProviders(
-      <ChangeCustomerDialog
-        open
-        onClose={jest.fn()}
-        invoice={{ ...(invoice as object), plainVoidClosed: true } as any}
-        onNextStep={jest.fn()}
-      />,
-    );
-    await pickNew();
-    fireEvent.click(screen.getByRole("button", { name: "Move to Acme New" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Use Discard draft, then make a new invoice for the right customer.",
-    );
-    expect(screen.queryByRole("button", { name: "Void this invoice" })).toBeNull();
-  });
-
   it.each([
     ["part paid", "PARTIAL", "CASH"],
     ["part paid by credit only", "PARTIAL", "ADVANCE"],
