@@ -885,6 +885,28 @@ describe("W-2918: a sign-up is waiting", () => {
     expect(screen.queryByRole("heading", { name: "Waiting to confirm" })).toBeNull();
   });
 
+  it("the let-in card shows and copies the Workspace ID the business has now (W-2916)", async () => {
+    mockAdmin = WAITING;
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(<TenantDetailPage />);
+    (superAdminClient.post as unknown as jest.Mock).mockImplementationOnce(() => {
+      tenantOverrides = { slug: "acme-new" }; // renamed after the let-in answer was saved
+      return Promise.resolve({
+        data: { userId: "u4", username: "new_admin", slug: "acme", tempPassword: "XXXXXX-XXXXXX" },
+      });
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "Let them in" }));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Workspace ID")).toHaveTextContent("acme-new"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Copy all three" }));
+    await screen.findByRole("button", { name: "Copied" });
+    expect(writeText).toHaveBeenCalledWith(
+      "Workspace ID: acme-new\nUsername: new_admin\nTemporary password: XXXXXX-XXXXXX",
+    );
+  });
+
   it.each([
     ["Let them in", WAITING, ["Let them in"], "They can sign in now"],
     [

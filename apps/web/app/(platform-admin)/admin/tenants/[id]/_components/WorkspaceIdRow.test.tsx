@@ -41,7 +41,7 @@ it("checks the typed ID without writing, then saves and names who was emailed", 
   });
   expect(
     await screen.findByText(
-      "Changed to acme. We emailed j•••@a•••.example. Tell drivers and staff too.",
+      "Changed to acme. We emailed j•••@a•••.example. Tell everyone else too.",
     ),
   ).toBeInTheDocument();
   expect(onChanged).toHaveBeenCalled();

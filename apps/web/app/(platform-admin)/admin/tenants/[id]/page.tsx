@@ -191,11 +191,13 @@ const businessState = ({
   id,
   status,
   trialEndsAt,
+  slug,
 }: TenantDetail): Pick<
   React.ComponentProps<typeof AdminPasswordReset>,
-  "tenantId" | "closed" | "trialEndsAt"
+  "tenantId" | "closed" | "trialEndsAt" | "slug"
 > => ({
   tenantId: id,
+  slug,
   closed: status === "SUSPENDED" || status === "CANCELLED" ? status : null,
   trialEndsAt: status === "ACTIVE" ? null : trialEndsAt,
 });

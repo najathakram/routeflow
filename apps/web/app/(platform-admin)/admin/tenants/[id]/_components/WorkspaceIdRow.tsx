@@ -80,7 +80,7 @@ export function WorkspaceIdRow({
         setDone(
           `Changed to ${data.slug}. ` +
             (emailed.length
-              ? `We emailed ${emailed.join(", ").replace(/\*\*\*/g, "•••")}. Tell drivers and staff too.`
+              ? `We emailed ${emailed.join(", ").replace(/\*\*\*/g, "•••")}. Tell everyone else too.`
               : `Tell them, drivers and staff too: they sign in with ${data.slug} from now on.`),
         );
         onChanged();
