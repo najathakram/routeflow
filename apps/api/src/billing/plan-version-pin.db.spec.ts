@@ -523,6 +523,12 @@ describeDb(
         expect((await subOf(t)).planKey).toBe("SCALE");
         expect(await pinsOf(t)).toEqual(oldPins());
         expect((await priceOf(t)).monthly).toBe(449);
+        // it starts paying: booked once, at its own list's price
+        expect(Number((await subOf(t)).basePriceSnapshot)).toBe(449);
+        const moves = await prisma.billingEvent.findMany({
+          where: { tenantId: t, type: BILLING_EVENTS.PLAN_CHANGED },
+        });
+        expect(moves.map((e) => Number(e.amountDelta))).toEqual([449]);
         // its own list includes the add-on at SCALE, so a trial's row is not priced
         expect(Number((await row(t, "FORECASTING")).priceSnapshot)).toBe(0);
       },

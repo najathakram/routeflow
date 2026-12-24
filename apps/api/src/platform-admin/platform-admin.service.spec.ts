@@ -8228,6 +8228,15 @@ describe("PlatformAdminService — audit provenance", () => {
       expect(billingEventService.emit).not.toHaveBeenCalled();
     });
 
+    it("a suspended business that starts paying is booked at its own list's price; the subscription's pin decides", async () => {
+      business({ status: "SUSPENDED", planVersionId: "v-new" });
+
+      await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+
+      expect(written().basePriceSnapshot).toBe(249);
+      expect(pinned()).toBe("v-old");
+    });
+
     it("the package read under the row lock wins over anything read earlier", async () => {
       prisma.tenant.findUnique.mockResolvedValue({
         id: TENANT_ID,
