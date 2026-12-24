@@ -1,9 +1,13 @@
 /**
- * POST /vendor-bills sent twice because the first answer was lost, against real Postgres.
- * Collected only by `jest.db.config.js`; run with `npm run local:test:db`.
+ * W-3004: POST /vendor-bills and POST /bookkeeping/expenses sent twice with one Idempotency-Key, against real
+ * Postgres. Collected only by `jest.db.config.js`; run with `npm run local:test:db`.
  */
+import { BookkeepingController } from "../bookkeeping/bookkeeping.controller";
+import { BookkeepingService } from "../bookkeeping/bookkeeping.service";
+import { IdempotencyService } from "../common/idempotency.service";
 import { describeDb } from "../common/testing/db-spec";
 import { DuplicateMatchService } from "../import/duplicate-match.service";
+import { VendorBillsController } from "./vendor-bills.controller";
 import {
   setupBillUnitRig,
   type BillUnitWorld,
@@ -15,25 +19,51 @@ const WIDGET: CreateWidget = (prisma, name, tenantId) =>
     data: { name, tenantId, unit: "ea", pricePerUnit: 10, currentStock: 0 },
   });
 
-describeDb("a lost answer on POST /vendor-bills — real Postgres", () => {
+const code = (p: Promise<unknown>) =>
+  p.then(
+    () => "saved",
+    (e: any) => e.getResponse?.().code ?? e.message,
+  );
+
+describeDb("W-3004 a lost answer on a bill or expense create — real Postgres", () => {
   let rig: Awaited<ReturnType<typeof setupBillUnitRig>>;
+  let matcher: DuplicateMatchService;
+  let bills: VendorBillsController;
+  let books: BookkeepingService;
+  let expenses: BookkeepingController;
   const tenants: string[] = [];
+  let n = 0;
+
   beforeAll(async () => {
     rig = await setupBillUnitRig(WIDGET);
-    // the rig mocks the matcher; today's duplicate check is what (c) measures
-    (rig.bills as any).duplicateMatch = new DuplicateMatchService(rig.prisma);
+    // The rig mocks the matcher and has no key store; both are real here.
+    matcher = new DuplicateMatchService(rig.prisma);
+    const idempotency = new IdempotencyService();
+    Object.assign(rig.bills as any, { duplicateMatch: matcher, idempotency });
+    bills = new VendorBillsController(rig.bills);
+    const none = {} as any;
+    books = new BookkeepingService(rig.prisma, none, none, rig.bills, none, none, idempotency);
+    expenses = new BookkeepingController(books);
   });
   afterAll(async () => {
     const where = { tenantId: { in: tenants } };
+    await rig.prisma.invoiceScan.deleteMany({ where });
+    await rig.prisma.expense.deleteMany({ where });
+    await rig.prisma.expenseCategory.deleteMany({ where });
     const pos = await rig.prisma.purchaseOrder.findMany({ where, select: { id: true } });
-    const poId = { in: pos.map((p) => p.id) };
-    await rig.prisma.purchaseOrderItem.deleteMany({ where: { poId } });
-    // bills point at the POs, so they go first
+    await rig.prisma.purchaseOrderItem.deleteMany({
+      where: { poId: { in: pos.map((p) => p.id) } },
+    });
     await rig.prisma.vendorBill.updateMany({ where, data: { purchaseOrderId: null } });
     await rig.prisma.purchaseOrder.deleteMany({ where });
     await rig.cleanup();
   });
 
+  const world = async (label: string) => {
+    const w = await rig.seedWorld(`r${(n += 1)}-${label}`);
+    tenants.push(w.tenantId);
+    return w;
+  };
   const counts = async ({ tenantId }: BillUnitWorld) => {
     const where = { tenantId };
     return {
@@ -43,44 +73,236 @@ describeDb("a lost answer on POST /vendor-bills — real Postgres", () => {
       expenses: await rig.prisma.expense.count({ where }),
     };
   };
+  const ONE_BILL = { bills: 1, purchaseOrders: 0, stockMovements: 0, expenses: 0 };
 
-  /** The first POST (answer thrown away), then the same body and key again. */
-  const sendTwice = async (label: string, extra: Record<string, unknown>, key?: string) => {
-    const w = await rig.seedWorld(label);
-    tenants.push(w.tenantId);
-    const body = {
-      supplierId: w.supplierId,
-      billDate: "2026-01-15",
-      items: [rig.line(w)],
-      ...extra,
-    };
-    const post = () =>
-      rig.inTenant(w, () => (rig.bills as any).create(body, w.userId, key) as Promise<any>);
-    await post();
-    const first = await counts(w);
-    const second = await post().then(
-      () => "saved",
-      (e: any) => e.getResponse?.().code ?? e.message,
-    );
-    const after = await counts(w);
-    console.log(label, JSON.stringify({ first, second, after }));
-    return { w, after };
-  };
+  const billBody = (w: BillUnitWorld, extra: Record<string, unknown> = {}) => ({
+    supplierId: w.supplierId,
+    billDate: "2026-01-15",
+    items: [rig.line(w)],
+    ...extra,
+  });
+  const post = (w: BillUnitWorld, body: object, key?: string) =>
+    rig.inTenant(w, () => bills.create(body as any, { id: w.userId }, key) as Promise<any>);
 
-  const ONE = { bills: 1, stockMovements: 0, expenses: 0 };
-
-  it("(a) no supplier invoice number: one bill", async () => {
-    const { after } = await sendTwice("a", {}, "bill-key-a");
-    expect(after).toEqual({ ...ONE, purchaseOrders: 0 });
+  it("(a) no supplier invoice number: the second send returns the first bill", async () => {
+    const w = await world("a");
+    const first = await post(w, billBody(w), "a");
+    const second = await post(w, billBody(w), "a");
+    expect(await counts(w)).toEqual(ONE_BILL);
+    expect(second).toMatchObject({ id: first.id, billNumber: first.billNumber, replayed: true });
+    expect(second.items).toHaveLength(1);
+    expect(first.replayed).toBeUndefined();
   });
 
   it("(b) with createPurchaseOrder: one bill, one PO", async () => {
-    const { after } = await sendTwice("b", { createPurchaseOrder: true }, "bill-key-b");
-    expect(after).toEqual({ ...ONE, purchaseOrders: 1 });
+    const w = await world("b");
+    const body = billBody(w, { createPurchaseOrder: true });
+    const first = await post(w, body, "b");
+    const second = await post(w, body, "b");
+    expect(await counts(w)).toEqual({ ...ONE_BILL, purchaseOrders: 1 });
+    expect(second.purchaseOrder.id).toBe(first.purchaseOrder.id);
   });
 
-  it("(c) with a supplier invoice number and no key: today's duplicate check holds", async () => {
-    const { after } = await sendTwice("c", { supplierInvoiceNumber: "INV-1" });
-    expect(after).toEqual({ ...ONE, purchaseOrders: 0 });
+  it("(c) without a key, today's duplicate check still answers", async () => {
+    const w = await world("c");
+    const body = billBody(w, { supplierInvoiceNumber: "INV-1" });
+    await post(w, body);
+    expect(await code(post(w, body))).toBe("DUPLICATE_VENDOR_BILL");
+    expect(await counts(w)).toEqual(ONE_BILL);
+  });
+
+  it("without a key and without a number, two sends save two bills as before", async () => {
+    const w = await world("nokey");
+    await post(w, billBody(w));
+    await post(w, billBody(w));
+    expect((await counts(w)).bills).toBe(2);
+  });
+
+  it("with a number or a scan, the replay answers before the duplicate check and scan claim", async () => {
+    const w = await world("scan");
+    const scan = await rig.prisma.invoiceScan.create({
+      data: { tenantId: w.tenantId, fileHash: `h-${w.tenantId}`, extractedPayload: {} },
+    });
+    const body = billBody(w, { supplierInvoiceNumber: "INV-2", scanId: scan.id });
+    const first = await post(w, body, "scan");
+    expect((await post(w, body, "scan")).id).toBe(first.id);
+    expect(await counts(w)).toEqual(ONE_BILL);
+  });
+
+  it.each([
+    ["plain", {}],
+    ["po", { createPurchaseOrder: true }],
+    ["number", { supplierInvoiceNumber: "INV-3" }],
+  ])("two at the same time with one key (%s): one bill, both get it", async (label, extra) => {
+    const w = await world(`race-${label}`);
+    const body = billBody(w, extra);
+    const [x, y] = await Promise.all([post(w, body, label), post(w, body, label)]);
+    expect(x.id).toBe(y.id);
+    expect([x, y].filter((r) => r.replayed)).toHaveLength(1);
+    expect(await counts(w)).toEqual({ ...ONE_BILL, purchaseOrders: label === "po" ? 1 : 0 });
+  });
+
+  /** Runs `between` after the second send has passed the replay check, just before its duplicate check. */
+  const duringDuplicateCheck = (between: () => Promise<unknown>) => {
+    const real = matcher.findVendorBillDuplicate.bind(matcher);
+    jest.spyOn(matcher, "findVendorBillDuplicate").mockImplementationOnce(async (p) => {
+      await between();
+      return real(p);
+    });
+  };
+
+  it("a twin saved during the duplicate check is returned, not refused", async () => {
+    const w = await world("twin");
+    const body = billBody(w, { supplierInvoiceNumber: "INV-4" });
+    let first: any;
+    duringDuplicateCheck(async () => (first = await post(w, body, "twin")));
+    const second = await post(w, body, "twin");
+    expect(second).toMatchObject({ id: first.id, replayed: true });
+    expect(await counts(w)).toEqual(ONE_BILL);
+  });
+
+  it("another bill with the same supplier number is still DUPLICATE_VENDOR_BILL", async () => {
+    const w = await world("other");
+    const body = billBody(w, { supplierInvoiceNumber: "INV-5" });
+    duringDuplicateCheck(() => post(w, body, "someone-else"));
+    expect(await code(post(w, body, "mine"))).toBe("DUPLICATE_VENDOR_BILL");
+    expect(await code(post(w, body, "mine-again"))).toBe("DUPLICATE_VENDOR_BILL");
+    expect(await counts(w)).toEqual(ONE_BILL);
+  });
+
+  it("the same key with changed lines is 409 naming the saved bill; nothing is written", async () => {
+    const w = await world("changed");
+    const first = await post(w, billBody(w), "c1");
+    const err: any = await post(w, billBody(w, { items: [rig.line(w, { qty: 3 })] }), "c1").catch(
+      (e) => e,
+    );
+    expect(err.getStatus()).toBe(409);
+    expect(err.getResponse()).toMatchObject({
+      code: "VENDOR_BILL_KEY_CONFLICT",
+      savedBillId: first.id,
+    });
+    expect(await counts(w)).toEqual(ONE_BILL);
+  });
+
+  it.each(["voided", "deleted"])("a replay of a %s bill is 410", async (how) => {
+    const w = await world(how);
+    const first = await post(w, billBody(w), how);
+    await rig.inTenant(w, async () => {
+      if (how === "voided") await rig.bills.voidBill(first.id, w.userId);
+      else await rig.bills.delete(first.id, w.userId);
+    });
+    const err: any = await post(w, billBody(w), how).catch((e) => e);
+    expect(err.getStatus()).toBe(410);
+    expect(err.getResponse().code).toBe("VENDOR_BILL_REPLAY_TARGET_REMOVED");
+    expect((await counts(w)).bills).toBe(how === "voided" ? 1 : 0);
+  });
+
+  it("the key belongs to one business", async () => {
+    const one = await world("one");
+    const two = await world("two");
+    const a = await post(one, billBody(one), "shared");
+    const b = await post(two, billBody(two), "shared");
+    expect(b.id).not.toBe(a.id);
+    expect(b.replayed).toBeUndefined();
+    expect([(await counts(one)).bills, (await counts(two)).bills]).toEqual([1, 1]);
+  });
+
+  // ── Expenses ──────────────────────────────────────────────────────────────
+
+  /** An Inventory Purchase expense: saving it also makes a supplier bill. */
+  const expenseBody = async (w: BillUnitWorld) => {
+    const category = await rig.prisma.expenseCategory.create({
+      data: { tenantId: w.tenantId, name: "Inventory Purchase", code: "INVENTORY_PURCHASE" },
+    });
+    return {
+      categoryId: category.id,
+      supplierId: w.supplierId,
+      amount: 120.5,
+      date: "2026-01-15",
+      description: "Stock run",
+    };
+  };
+  const spend = (w: BillUnitWorld, body: object, key?: string) =>
+    rig.inTenant(
+      w,
+      () => expenses.createExpense(body as any, { sub: w.userId } as any, key) as Promise<any>,
+    );
+  const rows = async ({ tenantId }: BillUnitWorld) => ({
+    expenses: (await rig.prisma.expense.findMany({ where: { tenantId } })).map((e) => ({
+      amount: Number(e.amount),
+      description: e.description,
+      status: e.status,
+      linked: !!e.vendorBillId,
+    })),
+    bills: (
+      await rig.prisma.vendorBill.findMany({ where: { tenantId }, include: { items: true } })
+    ).map((b) => ({
+      owed: Number(b.totalOwed),
+      status: b.status,
+      notes: b.notes,
+      items: b.items.length,
+    })),
+  });
+  const ONE_EACH = {
+    expenses: [{ amount: 120.5, description: "Stock run", status: "PENDING", linked: true }],
+    bills: [{ owed: 120.5, status: "DRAFT", notes: "Stock run", items: 0 }],
+  };
+
+  it("an expense without a key: one expense and its bill, and a second send doubles both", async () => {
+    const w = await world("e-nokey");
+    const body = await expenseBody(w);
+    await spend(w, body);
+    expect(await rows(w)).toEqual(ONE_EACH);
+    await spend(w, body);
+    expect(await rows(w)).toEqual({
+      expenses: [...ONE_EACH.expenses, ...ONE_EACH.expenses],
+      bills: [...ONE_EACH.bills, ...ONE_EACH.bills],
+    });
+  });
+
+  it("an expense sent twice with one key saves once", async () => {
+    const w = await world("e-twice");
+    const body = await expenseBody(w);
+    const first = await spend(w, body, "e");
+    const second = await spend(w, body, "e");
+    expect(second).toMatchObject({ id: first.id, replayed: true });
+    expect(await rows(w)).toEqual(ONE_EACH);
+  });
+
+  it("a first try that died before its bill is finished by the replay, once", async () => {
+    const w = await world("e-died");
+    const body = await expenseBody(w);
+    jest.spyOn(rig.bills, "create").mockRejectedValueOnce(new Error("died"));
+    expect(await code(spend(w, body, "d"))).toBe("died");
+    expect((await rows(w)).bills).toEqual([]);
+    await spend(w, body, "d");
+    expect(await rows(w)).toEqual(ONE_EACH);
+    await spend(w, body, "d");
+    expect(await rows(w)).toEqual(ONE_EACH);
+  });
+
+  it("two expenses at the same time with one key: one expense, one bill", async () => {
+    const w = await world("e-race");
+    const body = await expenseBody(w);
+    const [x, y] = await Promise.all([spend(w, body, "r"), spend(w, body, "r")]);
+    expect(x.id).toBe(y.id);
+    expect(await rows(w)).toEqual(ONE_EACH);
+  });
+
+  it("a changed expense is 409, a deleted one 410, and another business keeps its own", async () => {
+    const w = await world("e-answers");
+    const other = await world("e-other");
+    const body = await expenseBody(w);
+    const first = await spend(w, body, "x");
+    const err: any = await spend(w, { ...body, amount: 9 }, "x").catch((e) => e);
+    expect(err.getResponse()).toMatchObject({
+      code: "EXPENSE_KEY_CONFLICT",
+      savedExpenseId: first.id,
+    });
+    const theirs = await spend(other, await expenseBody(other), "x");
+    expect(theirs.id).not.toBe(first.id);
+    await rig.inTenant(w, () => books.deleteExpense(first.id));
+    expect(await code(spend(w, body, "x"))).toBe("EXPENSE_REPLAY_TARGET_REMOVED");
+    expect((await counts(w)).expenses).toBe(1);
   });
 });
