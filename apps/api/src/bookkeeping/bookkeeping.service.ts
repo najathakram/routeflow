@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
+import { invoiceListOrderBy } from "../invoices/invoice-list-query";
 import { assertStaffPaymentMethod } from "../invoices/payment-method-rules";
 import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-row-writer";
 import { toCollectByCustomer, toCollectState } from "../invoices/to-collect";
@@ -196,7 +197,8 @@ export class BookkeepingService implements OnModuleInit {
         },
         skip,
         take: limit,
-        orderBy: { issueDate: "desc" },
+        // W-2946: a day of invoices ties on issueDate; a page needs a total order.
+        orderBy: invoiceListOrderBy(),
       }),
       // census: I invoice list count
       this.prisma.forTenant().invoice.count({ where }),
@@ -578,7 +580,7 @@ export class BookkeepingService implements OnModuleInit {
         include: this.expenseInclude,
         skip,
         take: limit,
-        orderBy: { date: "desc" },
+        orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       }),
       this.prisma.forTenant().expense.count({ where }),
     ]);
