@@ -135,6 +135,17 @@ describe("CustomersPage: bulk delete blocked by invoices (W-2984)", () => {
     expect(await screen.findByText("Try later.")).toBeInTheDocument();
   });
 
+  it.each(["Customer not found", "Customer not found."])(
+    "none deleted, reason %j: one full stop before Nothing was deleted",
+    async (reason) => {
+      mockBatchDelete.mockResolvedValue({ deleted: 0, failed: [{ id: id(1), reason }] });
+      await deleteAll();
+      expect(
+        await screen.findByText("Customer not found. Nothing was deleted."),
+      ).toBeInTheDocument();
+    },
+  );
+
   it("some deleted, some not: the ones that were not deleted stay selected", async () => {
     mockBatchDelete.mockResolvedValue({
       deleted: 49,

@@ -118,6 +118,41 @@ describe("OB-3 supplier actions", () => {
     }
   });
 
+  it.each([
+    [
+      "a lost connection",
+      new Error("Network Error"),
+      "Failed to delete supplier. Refresh to check.",
+    ],
+    ["a 5xx", refusal(500, { message: "Server error." }), "Server error. Refresh to check."],
+    ["a plain refusal", refusal(400, { message: "has bills" }), "has bills"],
+  ])("single delete after %s (W-2984)", async (_case, error, message) => {
+    del.mockRejectedValueOnce(error);
+    renderWithProviders(<SuppliersPage />);
+    fireEvent.click(screen.getByTitle("Grid view"));
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]); // ask
+    fireEvent.click(screen.getAllByRole("button", { name: "Delete" })[0]); // confirm
+    expect(await screen.findByText(message)).toBeInTheDocument();
+  });
+
+  it.each([
+    ["a lost connection", new Error("Network Error")],
+    ["a 5xx", refusal(502, {})],
+  ])("bulk delete with one %s says to refresh (W-2984)", async (_case, error) => {
+    del.mockImplementation((id: string) =>
+      id === "s2" ? Promise.reject(error) : Promise.resolve({}),
+    );
+    renderWithProviders(<SuppliersPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    fireEvent.click(screen.getByLabelText("Select all"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete 2" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: /^delete/i }));
+    expect(
+      await screen.findByText("1 couldn't be deleted: Bolt Supply. Refresh to check."),
+    ).toBeInTheDocument();
+  });
+
   it("bulk delete with many failures: names three, counts the rest, and keeps them all selected (W-2984)", async () => {
     del.mockRejectedValue(new Error("has bills"));
     data.data = Array.from({ length: 50 }, (_, i) => ({
@@ -133,7 +168,9 @@ describe("OB-3 supplier actions", () => {
       const dialog = await screen.findByRole("dialog");
       fireEvent.click(within(dialog).getByRole("button", { name: /^delete/i }));
       expect(
-        await screen.findByText("50 couldn't be deleted: Ann, Ben, Cy and 47 more"),
+        await screen.findByText(
+          "50 couldn't be deleted: Ann, Ben, Cy and 47 more. Refresh to check.",
+        ),
       ).toBeInTheDocument();
       expect(screen.getByText("50 suppliers selected")).toBeInTheDocument();
     } finally {
@@ -142,8 +179,8 @@ describe("OB-3 supplier actions", () => {
   });
 
   it.each([
-    [1, "2 couldn't be deleted: Shop 2 and 1 more"],
-    [2, "2 couldn't be deleted"],
+    [1, "2 couldn't be deleted: Shop 2 and 1 more. Refresh to check."],
+    [2, "2 couldn't be deleted. Refresh to check."],
   ])("%i failed supplier(s) no longer listed: no id is shown (W-2984)", async (gone, message) => {
     del.mockRejectedValue(new Error("has bills"));
     const two = [1, 2].map((i) => ({ ...rows[0], id: `m${i}`, name: `Shop ${i}` }));

@@ -795,12 +795,13 @@ export default function SuppliersPage() {
         const known = failed.flatMap((id) => suppliers.find((s) => s.id === id)?.name || []);
         const names = known.length ? `: ${shortNameList(known, failed.length - known.length)}` : "";
         // Said only when the server refused every one; a lost connection or a 5xx may have deleted.
+        const lost = results.some((r: any) => r.reason && !(r.reason.response?.status < 500));
         const none = results.every(
           (r) => r.status === "rejected" && r.reason?.response?.status < 500,
         );
         toast({
           title: `Deleted ${ids.length - failed.length} of ${ids.length}`,
-          description: `${failed.length} couldn't be deleted${names}${none ? ". Nothing was deleted." : ""}`,
+          description: `${failed.length} couldn't be deleted${names}${lost ? ". Refresh to check." : none ? ". Nothing was deleted." : ""}`,
           variant: "error",
         });
         setSelected(new Set(failed)); // a retry confirms the right count
@@ -871,7 +872,8 @@ export default function SuppliersPage() {
       toast({ title: "Supplier deleted", variant: "success" });
     } catch (err: any) {
       const msg = err?.response?.data?.message ?? "Failed to delete supplier";
-      toast({ title: "Cannot delete supplier", description: msg, variant: "error" });
+      const text = err?.response?.status < 500 ? msg : msg.replace(/\.?$/, ". Refresh to check.");
+      toast({ title: "Cannot delete supplier", description: text, variant: "error" });
     }
   };
 

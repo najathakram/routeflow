@@ -432,9 +432,10 @@ export default function CustomersPage() {
         // blocking relation (PAID/SENT invoices, etc).
         toast({
           title: `Deleted ${res.deleted}, ${res.failed.length} failed`,
-          description:
-            res.failed.map((f) => f.reason).join("; ") +
-            (res.deleted === 0 ? " Nothing was deleted." : ""),
+          description: res.failed
+            .map((f) => f.reason)
+            .join("; ")
+            .replace(/\.?$/, res.deleted === 0 ? ". Nothing was deleted." : "$&"),
           variant: res.deleted > 0 ? "success" : "error",
         });
       }
