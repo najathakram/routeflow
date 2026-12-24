@@ -30,8 +30,8 @@ async function releaseStoreCredit(
   tenantId: string | null,
 ): Promise<void> {
   const rows = await tx.invoicePayment.findMany({ where: { invoiceId } });
-  if (rows.length === 0) return;
-  if (!rows.every((p: any) => p.method === "CREDIT_NOTE" && p.status !== "VOID")) return;
+  const other = (p: any) => p.method !== "CREDIT_NOTE" || p.status === "VOID";
+  if (rows.length === 0 || rows.some(other)) return;
   await invoices.releaseWalletPaymentsInTx(tx, invoiceId);
   for (const p of await tx.invoicePayment.findMany({ where: { invoiceId } }))
     await releasePaymentRowInTx(tx, p.tenantId ?? tenantId, requestAuditActor(), p);
@@ -83,7 +83,7 @@ export class InvoiceSaleDeleter implements OnModuleInit, SaleDeletePort {
         gateway,
         invoices: { findOne: () => (shown ??= invoices.findOne(id, user)) },
         orders: Object.assign(Object.create(orders) as typeof orders, {
-          cancelOrderInTx: async (...args: Parameters<OrdersService["cancelOrderInTx"]>) => {
+          async cancelOrderInTx(...args: Parameters<OrdersService["cancelOrderInTx"]>) {
             await releaseStoreCredit(invoices, args[0], id, prisma.getTenantId());
             deleted = await body(args[0]);
             return orders.cancelOrderInTx(...args);
