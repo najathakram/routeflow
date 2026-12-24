@@ -782,7 +782,12 @@ export default function SuppliersPage() {
     setIsDeleting(true);
     try {
       const ids = Array.from(selected);
-      const results = await Promise.allSettled(ids.map((id) => deleteSupplier.mutateAsync(id)));
+      // 404 means already gone (an earlier try got through), which is what was asked.
+      const remove = (id: string) =>
+        deleteSupplier.mutateAsync(id).catch((e) => {
+          if (e?.response?.status !== 404) throw e;
+        });
+      const results = await Promise.allSettled(ids.map(remove));
       const failed = ids.filter((_, i) => results[i].status === "rejected");
       if (failed.length === 0) {
         toast({

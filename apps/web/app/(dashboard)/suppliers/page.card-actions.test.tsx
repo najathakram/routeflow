@@ -198,4 +198,40 @@ describe("OB-3 supplier actions", () => {
       data.data = rows;
     }
   });
+
+  it.each([
+    ["every one already gone", [404, 404], ["2 suppliers deleted"]],
+    [
+      "one gone and one refused",
+      [404, 409],
+      ["Deleted 1 of 2", "1 couldn't be deleted: Bolt Supply"],
+    ],
+    [
+      "one gone and one 5xx",
+      [404, 500],
+      ["Deleted 1 of 2", "1 couldn't be deleted: Bolt Supply. Refresh to check."],
+    ],
+  ])("bulk delete, %s: gone counts as deleted (W-2984)", async (_case, statuses, texts) => {
+    mockRealDelete = true;
+    const remove = jest
+      .spyOn(apiClient, "delete")
+      .mockImplementation((url: string) =>
+        Promise.reject(refusal(statuses[url.endsWith("s1") ? 0 : 1], {})),
+      );
+    const client = queryClientWithGlobalErrorToast(jest.fn());
+    const reread = jest.spyOn(client, "invalidateQueries");
+    try {
+      renderWithProviders(<SuppliersPage />, { queryClient: client });
+      fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      fireEvent.click(screen.getByLabelText("Select all"));
+      fireEvent.click(screen.getByRole("button", { name: "Delete 2" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: /^delete/i }));
+      for (const text of texts) expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(reread).toHaveBeenCalled();
+      expect(screen.queryByText("2 suppliers selected")).not.toBeInTheDocument();
+    } finally {
+      remove.mockRestore();
+    }
+  });
 });
