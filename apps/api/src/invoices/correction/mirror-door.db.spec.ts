@@ -2427,6 +2427,17 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     expect(saved.invoiceOutOfStep).toEqual(notice(s));
     expect(await flagged(s)).toBe(true);
   }, 90_000);
+  it("W-2667 r11 p1: a list with A in another unit leaves its draft as it is, with the notice", async () => {
+    const s = await seed({ partials: true });
+    await (h.prisma as any).product.update({ where: { id: s.pA.id }, data: { unitsPerBox: 24 } });
+    const saved: any = await fullList(s, [
+      { productId: s.pA.id, boxes: 3, pieces: 0, unitPrice: 20 },
+      { productId: s.pB.id, qty: 5, unitPrice: 4 },
+    ]);
+    expect(await totals(s)).toEqual([50, 20]);
+    expect(saved.invoiceOutOfStep).toEqual(notice(s));
+    expect(Number((await lineOf(s, s.pA.id)).invoicedQty)).toBe(0);
+  }, 90_000);
   it("W-2667 r11 p4: the same with the switch on: a price change on B after delivery saves", async () => {
     const s = await seed({ partials: true, led: true });
     await fullList(s, [

@@ -356,7 +356,7 @@ describe("pickOutOfStepInvoice (chair ruling 07:3xZ, widened by lens-0710: which
     invoice: {
       findMany: jest
         .fn()
-        .mockImplementation(({ where }: { where: { id?: { in: string[] } } }) =>
+        .mockImplementation(({ where }: { where: { id: { in: string[] } } }) =>
           Promise.resolve(rows.filter((r) => where.id.in.includes(r.id))),
         ),
     },
