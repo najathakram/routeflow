@@ -44,6 +44,8 @@ export function derivedYearlyClause(monthlyInput: string): string {
 
 /** W-2917: the Get Paid card sends staff here to set or change the price. */
 export const PRICE_INPUT_ID = "tenant-price-monthly";
+/** W-2917: and here, for a link to copy by hand, when the mail could not go out. */
+export const PAYMENT_LINK_ID = "tenant-payment-link";
 
 /** Whole cents from the plan JSON, printed through the one money formatter. No arithmetic on the figure. */
 const usdCents = (cents: number) => formatMoney(fromCents(cents));
@@ -718,8 +720,19 @@ export function TenantPricingCard({
           {/* One "Payment link" section for both kinds (SA-1267 rule 4). An open link wins; otherwise a business
               invoiced by hand creates the catch-up link, and any other business with a price creates the ordinary
               one (the ordinary checkout refuses an invoiced-by-hand business: EXTERNAL_PAYMENT_USE_CATCHUP). */}
+          {askInstead && !openLink && payReport?.plan?.ok && isInvoicedByHand(payReport) && (
+            <p className="border-t border-slate-700 pt-4 text-sm text-slate-300">
+              {previewLines(payReport)[0]}. {PAID_THROUGH_CHECK_COPY}
+            </p>
+          )}
+
           {(openLink || (!askInstead && (payReport || linkExpired))) && (
-            <div className="border-t border-slate-700 pt-4" data-testid="payment-link">
+            <div
+              id={PAYMENT_LINK_ID}
+              tabIndex={-1}
+              className="border-t border-slate-700 pt-4"
+              data-testid="payment-link"
+            >
               <p className="mb-3 text-xs font-medium uppercase tracking-wider text-slate-400">
                 Payment link
               </p>

@@ -21,6 +21,7 @@ function build(
     refused?: string[];
     openInvoice?: string;
     total?: number;
+    offer?: object;
     settled?: Date;
   } = {},
 ) {
@@ -81,6 +82,8 @@ function build(
         monthly: 149,
         total: o.total ?? 149,
         lines: [{ name: "Growth", quantity: 1, monthly: 149 }],
+        firstChargeAt: new Date("2027-02-01T12:00:00Z"),
+        ...o.offer,
       }),
     } as any,
     { resolveTenantPricing: async () => ({ source: "override" }) } as any,
@@ -95,11 +98,18 @@ const TWO = [
 
 describe("Ask to Pay", () => {
   const env = { ...process.env };
+  const at = (iso: string) =>
+    jest.useFakeTimers({
+      now: new Date(iso),
+      doNotFake: ["nextTick", "setImmediate", "setTimeout"],
+    });
   beforeEach(() => {
+    at("2026-12-26T15:00:00Z");
     process.env.WEB_URL = "https://app.example.test";
     delete process.env.PLATFORM_BILLING_REPLY_TO;
   });
   afterEach(() => {
+    jest.useRealTimers();
     process.env = { ...env };
   });
 
@@ -146,6 +156,20 @@ describe("Ask to Pay", () => {
     expect(h.audits).toHaveLength(1);
   });
 
+  it("a new price goes out at once; the same price again does not", async () => {
+    const o = { total: 149 };
+    const h = build(o);
+    await h.svc.ask("t1", "staff-1");
+    o.total = 100;
+    expect(await h.svc.ask("t1", "staff-1")).toMatchObject({ alreadySentAt: null });
+    expect(h.mails().map((m) => m.subject)).toEqual([
+      "$149.00 for your RouteFlow plan",
+      "$100.00 for your RouteFlow plan",
+    ]);
+    expect((await h.svc.ask("t1", "staff-1")).alreadySentAt).not.toBeNull();
+    expect(h.sendPlatform).toHaveBeenCalledTimes(2);
+  });
+
   it("a mail nobody accepted is not shown as asked, and can be tried again at once", async () => {
     const h = build({ refused: ["owner@acme.test"] });
     expect(await h.svc.ask("t1", "staff-1")).toMatchObject({
@@ -169,19 +193,19 @@ describe("Ask to Pay", () => {
   const DAYS_LEFT = { status: "TRIAL", readOnlyReason: null };
   it.each([
     [
-      "trial with days left, a card can be added now",
+      "trial with days left, over long before its first charge",
       { sub: DAYS_LEFT, selfPay: { reason: "trial_active" } },
-      "They can add a card now. Nothing is charged today. First charge February 1, 2027.",
-      "Add your card now. Nothing is charged today. First charge February 1, 2027.",
+      "The email says: “Add your card by January 4 and nothing is charged that day. Your first charge is $149.00 on February 1.",
+      "Add your card by January 4 and nothing is charged that day. Your first charge is $149.00 on February 1. After that, your card is charged on the day you add it, for the days until the next 1st.",
     ],
     [
-      "trial with days left, the first month is taken when the card is added",
+      "that trial's last day",
       {
-        sub: DAYS_LEFT,
-        selfPay: { reason: "trial_active", chargesToday: 100, chargesTodayFor: "January 2027" },
+        sub: { ...DAYS_LEFT, trialEndsAt: "2026-12-26T21:00:00Z" },
+        selfPay: { reason: "trial_active" },
       },
-      "They can add a card now. $100.00 for January 2027 is charged today. Next charge February 1, 2027.",
-      "Add your card now. $100.00 for January 2027 is charged the day you add it. Next charge February 1, 2027.",
+      "The email says: “Add your card while your trial runs and nothing is charged that day.",
+      "Your first charge is $149.00 on February 1. After your trial, your card is charged on the day you add it",
     ],
     [
       "trial ended",
@@ -201,21 +225,36 @@ describe("Ask to Pay", () => {
         selfPay: { eligible: false, reason: "external_payment" },
         facts: { view: { due: false, cardNeeded: true, chargeStartsOn: "2027-04-01T12:00:00Z" } },
       },
-      "Nothing is charged today. First charge April 1, 2027.",
-      "First charge April 1, 2027.",
+      "The email says: “Add your card by March 28 and nothing is charged that day.",
+      "Your first charge is $149.00 on April 1. After that, April is charged on the day you add your card.",
+    ],
+    [
+      "paid by hand for a year: the date carries its year",
+      {
+        selfPay: { eligible: false, reason: "external_payment" },
+        facts: { view: { due: false, cardNeeded: true, chargeStartsOn: "2028-01-01T12:00:00Z" } },
+      },
+      "Add your card by December 28, 2027",
+      "Your first charge is $149.00 on January 1, 2028.",
     ],
     [
       "paid by hand, an amount is due",
       {
         selfPay: { eligible: false, reason: "external_payment" },
-        facts: { view: { due: true, amountCents: 14900, periodLabel: "January 2027" } },
+        facts: {
+          view: { due: true, amountCents: 14900, periodLabel: "January 2027" },
+          termsHoldUntil: new Date("2027-01-29T12:00:00Z"),
+        },
       },
       "The card is charged today: $149.00 for January 2027.",
-      "$149.00 for January 2027 is charged the day you pay.",
+      "$149.00 for January 2027 is charged the day you pay. After January 28, the next month is added.",
     ],
   ])("says when the card is charged, sheet and mail alike: %s", async (_name, o, sheet, mail) => {
     const h = build(o);
-    expect(await h.svc.view("t1")).toMatchObject({ charge: sheet, blocked: null });
+    expect(await h.svc.view("t1")).toMatchObject({
+      charge: expect.stringContaining(sheet),
+      blocked: null,
+    });
     await h.svc.ask("t1", "staff-1");
     expect(h.mails()[0].text).toContain(mail);
   });
@@ -232,6 +271,19 @@ describe("Ask to Pay", () => {
       "trial with days left while no card can be added yet",
       { sub: DAYS_LEFT, selfPay: { eligible: false, reason: "trial_active" } },
       "Not ready yet. They can't add a card during the trial. Ask from January 5, 2027.",
+    ],
+    [
+      "a trial with no end date",
+      {
+        sub: { ...DAYS_LEFT, trialEndsAt: null },
+        selfPay: { eligible: false, reason: "trial_active" },
+      },
+      "Set the end date first, with Extend Trial.",
+    ],
+    [
+      "paid by hand, and what was paid can't be measured",
+      { selfPay: { eligible: false, reason: "external_payment" }, facts: null },
+      "Record their last payment with its dates.",
     ],
     [
       "that trial with no price: the price can be set ahead",
@@ -256,12 +308,19 @@ describe("Ask to Pay", () => {
     ],
   ])("%s: says why and sends nothing", async (_name, o, why) => {
     const h = build(o);
-    expect((await h.svc.view("t1")).blocked).toContain(why);
+    const { blocked, status } = await h.svc.view("t1");
+    expect(blocked).toContain(why);
+    expect(status).not.toMatch(/null|Nothing is due/);
     await expect(h.svc.ask("t1", "staff-1")).rejects.toMatchObject({
       response: { code: "PAY_REQUEST_NOT_POSSIBLE", message: expect.stringContaining(why) },
     });
     expect(h.sendPlatform).not.toHaveBeenCalled();
     expect(h.logs).toHaveLength(0);
+  });
+
+  it("a trial that ended with no date on record never reads null", async () => {
+    const h = build({ sub: { trialEndsAt: null } });
+    expect((await h.svc.view("t1")).status).toBe("Trial ended. Not paid yet.");
   });
 
   it("a business that canceled its own trial is asked only on a second look", async () => {

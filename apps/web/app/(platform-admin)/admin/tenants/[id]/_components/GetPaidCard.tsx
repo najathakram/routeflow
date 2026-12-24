@@ -7,7 +7,7 @@ import { platformPricingErrorMessage } from "@/lib/api/platform-pricing";
 import { formatMoney } from "@/lib/format";
 import { AdminCard } from "../../../../_components/AdminCard";
 import { AdminModal } from "../../../../_components/AdminModal";
-import { PRICE_INPUT_ID } from "./TenantPricingCard";
+import { PAYMENT_LINK_ID, PRICE_INPUT_ID } from "./TenantPricingCard";
 
 const PRIMARY =
   "min-h-11 w-full rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-indigo-600 disabled:opacity-50 sm:w-auto";
@@ -93,10 +93,17 @@ export function GetPaidCard({
     setOpen(true);
   };
 
-  /** To the price form further down the page, once the sheet has given the focus back. */
-  const toPriceForm = () => {
+  /** To the price form or the payment link further down the page, once the sheet has given the focus back. */
+  const leaveTo = (id: string) => () => {
     setOpen(false);
-    requestAnimationFrame(() => document.getElementById(PRICE_INPUT_ID)?.focus());
+    requestAnimationFrame(() => document.getElementById(id)?.focus());
+  };
+  const toPriceForm = leaveTo(PRICE_INPUT_ID);
+
+  /** Mail doesn't work right now: the payment link to copy by hand is offered again. */
+  const notSentAtAll = (why: string) => {
+    setError(why);
+    onCanAsk(false);
   };
 
   const send = async () => {
@@ -108,7 +115,7 @@ export function GetPaidCard({
         ...(view?.canceled ? { anyway: true as const } : {}),
       });
       if (!alreadySentAt && sent.length === 0) {
-        setError(`Couldn't email ${notSent.join(", ")}. Nothing was sent.`);
+        notSentAtAll(`Couldn't email ${notSent.join(", ")}. Nothing was sent.`);
         return;
       }
       setDone(
@@ -120,7 +127,7 @@ export function GetPaidCard({
       setOpen(false);
       setReads((n) => n + 1);
     } catch (err) {
-      setError(platformPricingErrorMessage(err, "Couldn't send the request. Try again."));
+      notSentAtAll(platformPricingErrorMessage(err, "Couldn't send the request. Try again."));
     } finally {
       setSending(false);
     }
@@ -242,9 +249,18 @@ export function GetPaidCard({
               />
             </label>
             {error && (
-              <p role="alert" className="text-red-300 [overflow-wrap:anywhere]">
-                {error}
-              </p>
+              <div>
+                <p role="alert" className="text-red-300 [overflow-wrap:anywhere]">
+                  {error}
+                </p>
+                <button
+                  type="button"
+                  onClick={leaveTo(PAYMENT_LINK_ID)}
+                  className={`-ml-3 ${QUIET}`}
+                >
+                  Use a Payment Link Instead
+                </button>
+              </div>
             )}
           </div>
         </AdminModal>

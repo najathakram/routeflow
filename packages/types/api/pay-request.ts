@@ -29,7 +29,7 @@ export interface PayRequestView<TDate = string> {
 }
 
 export interface PayRequestResult<TDate = string> {
-  /** Set when a request went out in the last 10 minutes: nothing was sent now. */
+  /** Set when this same request (plan and price) went out in the last 10 minutes: nothing was sent now. */
   alreadySentAt: TDate | null;
   sent: string[];
   notSent: string[];

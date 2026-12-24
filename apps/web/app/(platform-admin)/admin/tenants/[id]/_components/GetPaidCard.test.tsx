@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { PayRequestView } from "@routeflow/types";
 import { GetPaidCard } from "./GetPaidCard";
@@ -37,9 +38,20 @@ const PRICING = {
 };
 let view: PayRequestView;
 let openLink: unknown;
+let payReport: unknown;
 const onCanAsk = jest.fn();
 const none = [null, null] as const;
 const get = <GetPaidCard tenantId="t1" readAgainOn={none} onCanAsk={onCanAsk} />;
+/** The two cards as the page joins them. */
+function Page() {
+  const [canAsk, setCanAsk] = useState(true);
+  return (
+    <>
+      <GetPaidCard tenantId="t1" readAgainOn={none} onCanAsk={setCanAsk} />
+      <TenantPricingCard tenantId="t1" askInstead={canAsk} />
+    </>
+  );
+}
 const openSheet = async () => {
   fireEvent.click(await screen.findByRole("button", { name: /^Ask/ }));
   return within(screen.getByRole("dialog", { name: "Ask Acme Foods to Pay" }));
@@ -49,11 +61,12 @@ beforeEach(() => {
   jest.clearAllMocks();
   view = VIEW;
   openLink = null;
+  payReport = { externalPayment: false, hasStripeSubscription: false };
   mockGet.mockImplementation(async (url: string) => {
     if (url.endsWith("/pay-request")) return { data: view };
     if (url.endsWith("/billing/pricing")) return { data: PRICING };
     if (url.endsWith("/open-link")) return { data: openLink };
-    return { data: { externalPayment: false, hasStripeSubscription: false } };
+    return { data: payReport };
   });
 });
 
@@ -85,14 +98,19 @@ describe("Get Paid card", () => {
     mockPost.mockResolvedValue({
       data: { alreadySentAt: null, sent: [], notSent: ["owner@acme.test"] },
     });
-    render(get);
+    render(<Page />);
     const sheet = await openSheet();
+    expect(screen.queryByTestId("payment-link")).not.toBeInTheDocument();
     fireEvent.click(sheet.getByRole("button", { name: "Send" }));
     expect(await sheet.findByRole("alert")).toHaveTextContent(
       "Couldn't email owner@acme.test. Nothing was sent.",
     );
     expect(sheet.getByRole("button", { name: "Try Again" })).toBeInTheDocument();
     expect(screen.queryByText(/^Asked/)).not.toBeInTheDocument();
+
+    // nobody is stuck while mail is down: the link to copy by hand is offered again
+    fireEvent.click(sheet.getByRole("button", { name: "Use a Payment Link Instead" }));
+    await waitFor(() => expect(screen.getByTestId("payment-link")).toHaveFocus());
   });
 
   it("no price yet: says so, offers no Ask, and Set Price lands in the price form", async () => {
@@ -161,6 +179,24 @@ describe("the hand-copied payment link beside Ask to Pay", () => {
     expect(screen.queryByText("Payment link")).not.toBeInTheDocument();
     rerender(<TenantPricingCard tenantId="t1" askInstead={false} />);
     expect(await screen.findByText("Payment link")).toBeInTheDocument();
+  });
+
+  it("a business paid by hand: what it has paid through, and the check before asking", async () => {
+    payReport = {
+      externalPayment: true,
+      hasStripeSubscription: false,
+      plan: {
+        ok: true,
+        paidThrough: "2027-01-01T12:00:00.000Z",
+        shape: "trial",
+        voidInvoiceIds: [],
+      },
+    };
+    render(<TenantPricingCard tenantId="t1" askInstead />);
+    expect(await screen.findByText(/^Paid through Jan/)).toHaveTextContent(
+      "If they paid by bank and it isn't shown, record it first",
+    );
+    expect(screen.queryByText("Payment link")).not.toBeInTheDocument();
   });
 
   it("a link already open stays, so it can be canceled", async () => {

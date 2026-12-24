@@ -1,5 +1,5 @@
 import { ConflictException, HttpException, Injectable, NotFoundException } from "@nestjs/common";
-import type { PayRequestResult, PayRequestView, SelfPayView } from "@routeflow/types";
+import type { PayRequestResult, PayRequestView } from "@routeflow/types";
 import { hasProvenAddress } from "../auth/verification-link-eligibility";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { resolveZone } from "../common/tenant-time-zone";
@@ -13,10 +13,17 @@ import {
   payRequestUrl,
 } from "./billing-notification.templates";
 import { BillingNotificationService } from "./billing-notification.service";
-import { BillingService } from "./billing.service";
+import { BillingService, type OfferConfirm } from "./billing.service";
+import { CATCHUP_TRIAL_MIN_LEAD_MS } from "./catchup-plan";
 import { livePaymentsAllowed } from "./live-payments-wall";
 import { writeAdminNotice } from "./manual-invoice-notice";
-import { lastPayRequest, money, PAY_REQUEST_MILESTONE } from "./pay-request";
+import {
+  cardLaterMail,
+  lastPayRequest,
+  lastWholeDay,
+  money,
+  PAY_REQUEST_MILESTONE,
+} from "./pay-request";
 import { noticeDeadlineDay, usd } from "./payment-due-notice";
 import { PaymentDueService } from "./payment-due.service";
 import { BILLING_EVENTS } from "./plan-catalog.constants";
@@ -69,6 +76,9 @@ export class PayRequestService {
       url: payRequestUrl(slug),
     };
     const now = new Date();
+    // the plan and the price are part of the record: a new price may go out at once, the same request may not
+    const terms = ` ${mail.planName} ${mail.price}`;
+    const key = now.toISOString() + terms;
     let alreadySentAt: Date | null = null;
     // the record and who asked, in one step under the business's row lock: two presses at once send one set
     const claim = () =>
@@ -81,14 +91,14 @@ export class PayRequestService {
             sentAt: { gt: new Date(now.getTime() - RF_INVOICE_SEND_COOLDOWN_MS) },
           },
           orderBy: { sentAt: "desc" },
-          select: { sentAt: true },
+          select: { sentAt: true, key: true },
         });
-        if (recent) {
+        if (recent?.key.endsWith(terms)) {
           alreadySentAt = recent.sentAt;
           return false;
         }
         await tx.billingNotificationLog.create({
-          data: { tenantId, milestone: PAY_REQUEST_MILESTONE, key: now.toISOString(), sentAt: now },
+          data: { tenantId, milestone: PAY_REQUEST_MILESTONE, key, sentAt: now },
         });
         await writeAdminNotice(tx, {
           tenantId,
@@ -99,11 +109,8 @@ export class PayRequestService {
         });
         return true;
       });
-    const sent = await this.notifications.notifyPayRequest(
-      tenantId,
-      now.toISOString(),
-      claim,
-      (businessName) => payRequestEmail({ businessName, ...mail }),
+    const sent = await this.notifications.notifyPayRequest(tenantId, key, claim, (businessName) =>
+      payRequestEmail({ businessName, ...mail }),
     );
     const notSent = view.to.map((a) => a.email).filter((email) => !sent.includes(email));
     return { alreadySentAt, sent, notSent: alreadySentAt ? [] : notSent };
@@ -116,16 +123,17 @@ export class PayRequestService {
     });
     if (!tenant || tenant.deletedAt) throw new NotFoundException("Business not found");
     const businessName = tenant.name ?? tenant.slug;
-    const [sub, price, to, zone, asked, selfCancels] = await Promise.all([
+    const [sub, offer, to, zone, asked, selfCancels] = await Promise.all([
       this.subscriptions.getSubscription(tenantId),
-      this.price(tenantId),
+      this.offer(tenantId),
       this.admins(tenantId),
       resolveZone(this.prisma, { tenantId }),
       lastPayRequest(this.prisma, tenantId),
       this.notifications.pauseSkippedSelfCancels([tenantId]),
     ]);
     const day = (d: Date | string) => noticeDeadlineDay(new Date(d), zone.zone);
-    const standing = await this.standing(tenantId, sub, price?.monthly ?? null, day);
+    const price = offer && { monthly: offer.total, source: offer.source, lines: offer.lines };
+    const standing = await this.standing(tenantId, sub, offer, zone.zone, day);
     const pausedCancel =
       !!sub.trialEndsAt &&
       selfCancels.has(`${tenantId}|${new Date(sub.trialEndsAt).toISOString()}`);
@@ -191,12 +199,12 @@ export class PayRequestService {
     );
   }
 
-  /** The checkout's own lines and total. Null for a plan nobody has priced. */
-  private async price(tenantId: string): Promise<PayRequestView["price"]> {
+  /** The checkout's own lines, total and first charge, as the business's page confirms them. Null for a plan nobody has priced. */
+  private async offer(tenantId: string) {
     try {
       const { source } = await this.pricing.resolveTenantPricing(tenantId);
-      const { lines, total } = await this.billing.checkoutPayNowLines(tenantId);
-      return total > 0 ? { monthly: total, source, lines } : null;
+      const offer = await this.billing.checkoutPayNowLines(tenantId);
+      return offer.total > 0 ? { ...offer, source } : null;
     } catch (err) {
       if (err instanceof HttpException) return null;
       throw err;
@@ -206,13 +214,13 @@ export class PayRequestService {
   private async standing(
     tenantId: string,
     sub: Awaited<ReturnType<SubscriptionService["getSubscription"]>>,
-    monthly: number | null,
+    offer: OfferConfirm | null,
+    zone: string,
     day: (d: Date | string) => string,
   ): Promise<Standing> {
-    const pay: typeof sub.selfPay & Pick<SelfPayView, "chargesToday" | "chargesTodayFor"> =
-      sub.selfPay;
+    const pay = sub.selfPay;
     const first = pay.firstFullChargeAt ? day(pay.firstFullChargeAt) : null;
-    const month = monthly == null ? "" : `, then ${money(monthly)} on the 1st of each month`;
+    const month = !offer ? "" : `, then ${money(offer.total)} on the 1st of each month`;
     const today: PayRequestAsk = {
       charge: `The card is charged today for the days until ${first}${month}.`,
       mail: `Your card is charged the day you pay, for the days until the next 1st${month}.`,
@@ -221,32 +229,38 @@ export class PayRequestService {
     const trialEnd = sub.trialEndsAt ? day(sub.trialEndsAt) : null;
     switch (pay.reason) {
       case "trial_active": {
+        if (!sub.trialEndsAt) {
+          return {
+            status: "On a trial with no end date. No card saved.",
+            blocked: "Set the end date first, with Extend Trial.",
+          };
+        }
         const status = `Trial ends ${trialEnd}. No card saved.`;
         // the server's own answer, never a switch: a mail must not promise a card step that isn't open
-        if (!pay.eligible) {
+        if (!pay.eligible || !offer) {
           return {
             status,
             blocked: `Not ready yet. They can't add a card during the trial. Ask from ${trialEnd}.`,
           };
         }
-        const forMonth = pay.chargesTodayFor ? ` for ${pay.chargesTodayFor}` : "";
-        const [charge, mail] = pay.chargesToday
-          ? [
-              `${money(pay.chargesToday)}${forMonth} is charged today. Next charge ${first}.`,
-              `${money(pay.chargesToday)}${forMonth} is charged the day you add it. Next charge ${first}.`,
-            ]
-          : Array(2).fill(`Nothing is charged today. First charge ${first}.`);
         return {
           status,
-          ask: {
-            charge: `They can add a card now. ${charge}`,
-            mail: `Add your card now. ${mail}`,
-            button: "Add Card",
-          },
+          ask: this.cardLater({
+            amount: money(offer.total),
+            first: offer.firstChargeAt,
+            today: offer.chargesToday
+              ? `${money(offer.chargesToday)} for ${offer.chargesTodayFor}`
+              : null,
+            trialEndsAt: new Date(sub.trialEndsAt),
+            zone,
+          }),
         };
       }
       case "trial_expired":
-        return { status: `Trial ended ${trialEnd}. Not paid yet.`, ask: today };
+        return {
+          status: `Trial ended${trialEnd ? ` ${trialEnd}` : ""}. Not paid yet.`,
+          ask: today,
+        };
       case "lite_payment_due":
         return { status: "Not paid yet.", ask: today };
       case "active_no_card":
@@ -266,7 +280,7 @@ export class PayRequestService {
             };
       }
       case "external_payment":
-        return this.byHand(tenantId, day);
+        return this.byHand(tenantId, offer, zone);
       case "live_subscription": {
         if (sub.pastDueInvoiceId) {
           const owed = sub.openInvoiceAmount ? `${money(sub.openInvoiceAmount)} is` : "It is";
@@ -315,34 +329,54 @@ export class PayRequestService {
   }
 
   /** Paid by hand: the figures and dates of the payment-due banner that business pays from. */
-  private async byHand(tenantId: string, day: (d: Date | string) => string): Promise<Standing> {
+  private async byHand(
+    tenantId: string,
+    offer: OfferConfirm | null,
+    zone: string,
+  ): Promise<Standing> {
     const facts = await this.paymentDue.noticeFacts(tenantId);
-    if (!facts) {
+    // null is always a refused plan here, never "all paid": a paid-up business has a first charge ahead
+    if (!facts || !offer) {
       return {
-        status: "Pays another way. Nothing is due now.",
-        blocked: "Nothing is due by card right now. Record a payment when one arrives.",
+        status: "Pays another way. We can't work out what they owe.",
+        blocked:
+          "Record their last payment with its dates. If this message stays, check their older payments and add-ons.",
       };
     }
     const { view } = facts;
     if (view.due) {
       const due = `${usd(view.amountCents)} for ${view.periodLabel}`;
+      const until = lastWholeDay(facts.termsHoldUntil, zone, new Date());
       return {
         status: `Pays another way. ${due} is not paid yet.`,
         ask: {
           charge: `The card is charged today: ${due}.`,
-          mail: `${due} is charged the day you pay.`,
+          mail: `${due} is charged the day you pay. ${
+            until
+              ? `After ${until}, the next month is added.`
+              : "The next month is added within a day."
+          }`,
           button: "Pay Now",
         },
       };
     }
-    const first = `First charge ${day(view.chargeStartsOn!)}.`;
     return {
       status: "Pays another way. No card saved.",
-      ask: {
-        charge: `Nothing is charged today. ${first}`,
-        mail: `Add your card now. Nothing is charged that day. ${first}`,
-        button: "Add Card",
-      },
+      ask: this.cardLater({
+        amount: money(offer.total),
+        first: new Date(view.chargeStartsOn!),
+        today: null,
+        zone,
+      }),
     };
+  }
+
+  /** A card that is charged later. The sheet quotes the mail, so staff read the very promise the business gets. */
+  private cardLater(
+    p: Omit<Parameters<typeof cardLaterMail>[0], "holdsUntil" | "now">,
+  ): PayRequestAsk {
+    const holdsUntil = new Date(p.first.getTime() - CATCHUP_TRIAL_MIN_LEAD_MS);
+    const mail = cardLaterMail({ ...p, holdsUntil, now: new Date() });
+    return { charge: `The email says: “${mail}”`, mail, button: "Add Card" };
   }
 }
