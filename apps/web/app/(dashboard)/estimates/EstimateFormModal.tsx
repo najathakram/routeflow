@@ -4,6 +4,7 @@ import * as React from "react";
 import { X, Trash2, Search, ChevronRight } from "lucide-react";
 import { Button, Modal, useToast } from "@routeflow/ui/web";
 import { WriteButton } from "@/lib/read-only-gate";
+import { keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import { usePriceEditAllowed } from "@/lib/api/my-permissions";
 import { PRICE_RIGHTS_COPY } from "@/lib/price-rights-copy";
 import { countNoun } from "@/lib/plural";
@@ -562,6 +563,7 @@ export function CreateEstimateModal({
     <Modal
       open={isOpen}
       onClose={onClose}
+      onInteractOutside={keepScreenFillingWindow}
       title={estimate ? `Edit ${estimate.estimateNumber}` : "New estimate"}
       description={
         estimate ? "Change this draft, then save." : "Create an estimate for a customer."
