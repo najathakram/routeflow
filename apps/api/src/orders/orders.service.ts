@@ -149,6 +149,7 @@ import {
 } from "./merge-idempotency";
 import { buyerEditClosed } from "./edit-window";
 import { linePositionAllocator, replaceSlotPlanner, settleReplaceSlots } from "./line-position";
+import { takeBuyerUnitLines, writeBuyerUnitLines } from "./buyer-unit-replace";
 import { reorderOrderLines } from "./order-line-order";
 import type { ReorderLinesDto } from "./dto/reorder-lines.dto";
 import {
@@ -2336,8 +2337,13 @@ export class OrdersService implements OnApplicationBootstrap {
           // buyerPromos + buyerPriceHistory (sticky upsell) are hoisted above the
           // transaction (pool-starvation fix) and closed over here.
 
+          // W-2968: the buyer's Case entries leave the list here; the pack machinery never sees those lines.
+          const unit = isBuyerEdit
+            ? takeBuyerUnitLines(order.lineItems ?? [], heldItems, dto)
+            : null;
+          const packLines = (order.lineItems ?? []).filter((l: any) => !unit?.unitIds.has(l.id));
           // Pack or pieces per entry, built once per save: `denominationGate` (buyer-edit-lines.ts).
-          const denom = denominationGate(order.lineItems, isBuyerEdit, !!dto.namesLines);
+          const denom = denominationGate(packLines, isBuyerEdit, !!dto.namesLines);
           // B51 (REG-B51): buyers can neither author, reprice, nor drop unlisted
           // (catalog-free) lines — create()'s staff-only rule, mirrored. Stored
           // unlisted rows are preserved IN PLACE (same row ids — invoice/delivery
@@ -2345,7 +2351,7 @@ export class OrdersService implements OnApplicationBootstrap {
           // buyer path. Drivers keep today's authoring behavior.
           // SA-422 (1): a buyer save never deletes the seller's CANCELLED rows (F07 reopen marks).
           // rows 352 / 373b: the ONE pairing helper (buyer names lines by orderItemId, staff / driver by id)
-          pairEditLines(dto, order, productMap, buyerCategoryMap, user, opts);
+          pairEditLines(dto, { lineItems: packLines }, productMap, buyerCategoryMap, user, opts);
           // W-1187: a list edit never rearranges; slots are planned BEFORE the delete recreates the lines.
           const slotPlan = replaceSlotPlanner(order.lineItems ?? []);
           const carry = await captureCompositionCarry(tx, order.lineItems ?? [], dto.items); // #2717 SA-591(b)
@@ -2354,13 +2360,14 @@ export class OrdersService implements OnApplicationBootstrap {
             where: {
               orderId,
               ...(isBuyerEdit ? { productId: { not: null }, status: { not: "CANCELLED" } } : {}),
+              ...(unit ? { id: { notIn: unit.keptIds } } : {}),
             },
           });
           const splitPromos = isBuyerEdit
             ? keep.planPromos(
                 dto.items,
                 heldById,
-                order.lineItems,
+                packLines,
                 productMap,
                 denom.products,
                 denom.namesLines, // the same flag the write reads (SA-1118)
@@ -2485,7 +2492,33 @@ export class OrdersService implements OnApplicationBootstrap {
             });
             await carry.restore(tx, made.id, item);
           }
-          await settleReplaceSlots(tx, orderId, order.lineItems ?? [], slotPlan, isBuyerEdit); // B51
+          if (unit?.changed.length) {
+            const uctx: unitEdit.UnitWriteContext = {
+              tx,
+              orderId,
+              ladders: unitCtx.ladders,
+              tenantId: this.prisma.getTenantId(),
+              tier: (pid) => buyerCpMap.get(pid) ?? buyerDefaultTier,
+              layerOf: buyerPc.layer,
+              overriddenBy: user.sub,
+              priceEditAllowed,
+              held: heldById,
+              flooredDelivered,
+              repriceTierOnQtyOnly: true,
+              lineModes: modes,
+              categoryMap: await loadCategoryMapForProducts(tx, unitCtx.products),
+              authorOf,
+            };
+            await writeBuyerUnitLines(uctx, unitCtx, unit);
+          }
+          await settleReplaceSlots(
+            tx,
+            orderId,
+            order.lineItems ?? [],
+            slotPlan,
+            isBuyerEdit,
+            unit?.keptIds,
+          ); // B51
         } else {
           // Operator/admin path.
           await unitEdit.assertBuyerOwnsOrder(tx, user, order.customerId); // SA-407: buyer diff

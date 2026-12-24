@@ -102,11 +102,37 @@ interface BuyerEditLine {
   /** BUY_N_GET_M snapshot on the loaded line + the whole-unit count it was earned at. */
   promoFreeUnits?: number | null;
   promoBaseUnits?: number | null;
+  /** W-2968: a stored Case line: its own pack, the loose pieces the count carries, and the two saved prices. */
+  unitLine?: { label: string; pack: number; loose: number; qty: number; changedPrice?: number };
 }
 
 /** B1395: the row as the one pricing helper reads it (step, typed count and limit all go through it). */
 function editRowOf(i: BuyerEditLine): EditRow {
   return { orderItemId: i.orderItemId, qty: i.qty, unitsPerBox: i.unitsPerBox, unit: i.editUnit };
+}
+
+/** W-2968: a Case line counts in Cases at its OWN stored pack, never the product's. */
+function unitLineRow(li: {
+  qty: number | string;
+  boxes: number | null;
+  pieces: number | null;
+  unitsPerBox?: number | string | null;
+  unitLabel: string | null;
+  changedUnitPrice?: number;
+}): Pick<BuyerEditLine, "unitsPerBox" | "editUnit" | "unitLine"> {
+  const pack = li.boxes == null ? 1 : Number(li.unitsPerBox);
+  const loose = li.boxes == null ? 0 : Number(li.pieces ?? 0);
+  return {
+    unitsPerBox: pack,
+    editUnit: "CASE",
+    unitLine: {
+      label: li.unitLabel!,
+      pack,
+      loose,
+      qty: Number(li.qty),
+      changedPrice: li.changedUnitPrice,
+    },
+  };
 }
 
 /** A row's identity: its stored line, else (a row added in this session) its product. */
@@ -177,6 +203,12 @@ function buyerLineAmountFreeUnits(item: BuyerEditLine): number {
   return buyerLineFreeUnits(item, buyerLineSplit(item).boxes);
 }
 
+/** W-2968: the price the save will use: the stored one until a Case count changes. */
+function buyerLinePrice(item: BuyerEditLine): number {
+  const u = item.unitLine;
+  return u && item.qty !== u.qty ? (u.changedPrice ?? item.unitPrice) : item.unitPrice;
+}
+
 /**
  * Boxed-aware line amount for the edit preview: a boxed line prices by the BOX
  * (unitPrice is the box price, qty is the piece count), so it prorates as
@@ -184,6 +216,17 @@ function buyerLineAmountFreeUnits(item: BuyerEditLine): number {
  * plain unitPrice*qty over-shows boxed lines by unitsPerBox.
  */
 function buyerLineAmount(item: BuyerEditLine): number {
+  if (item.unitLine) {
+    const { pack, loose } = item.unitLine;
+    const boxes = pack > 1 ? (item.qty - loose) / pack : null;
+    return computeLineSubtotal({
+      unitPrice: buyerLinePrice(item),
+      qty: item.qty,
+      boxes,
+      pieces: boxes == null ? null : loose,
+      unitsPerBox: pack,
+    });
+  }
   const upb = Number(item.unitsPerBox ?? 0);
   const split = buyerLineSplit(item);
   return computeLineSubtotal({
@@ -749,6 +792,7 @@ export default function BuyerOrderDetailPage() {
           pieces: li.pieces,
           unitsPerBox: li.product!.unitsPerBox ?? null,
         }),
+        ...(li.unitLabel ? unitLineRow(li) : {}),
         // BUY_N_GET_M snapshot + the whole-unit count it was earned at, so the
         // preview keeps the reduced subtotal the read-only row already shows.
         promoFreeUnits: li.promoFreeUnits ?? null,
@@ -766,7 +810,9 @@ export default function BuyerOrderDetailPage() {
     setLimitKey(n > editRowMax(editRowOf(item)) ? editRowKey(item) : null);
     setEditItems((prev) =>
       prev.map((i) =>
-        editRowKey(i) === editRowKey(item) ? { ...i, qty: setEditRowCount(editRowOf(i), n) } : i,
+        editRowKey(i) === editRowKey(item)
+          ? { ...i, qty: setEditRowCount(editRowOf(i), n) + (i.unitLine?.loose ?? 0) }
+          : i,
       ),
     );
   };
@@ -1173,14 +1219,23 @@ export default function BuyerOrderDetailPage() {
                               <Plus className="h-3.5 w-3.5" />
                             </button>
                           </div>
+                          {item.unitLine && (
+                            <p className="mt-1 text-right text-xs text-navy/70">
+                              {item.unitLine.label}
+                              {item.unitLine.loose > 0 && ` + ${item.unitLine.loose} pcs`}
+                            </p>
+                          )}
                           {limitKey === editRowKey(item) && (
                             <p role="status" className="mt-1 text-right text-xs text-navy/70">
-                              {editRowLimitLine(editRowOf(item), { unit: item.unit })}
+                              {editRowLimitLine(editRowOf(item), {
+                                unit: item.unit,
+                                packLabel: item.unitLine?.label,
+                              })}
                             </p>
                           )}
                         </td>
                         <td className="px-4 py-3 text-right text-sm text-navy/70 max-sm:hidden">
-                          {item.unitPrice ? fmt(item.unitPrice) : "—"}
+                          {item.unitPrice ? fmt(buyerLinePrice(item)) : "—"}
                         </td>
                         <td className="px-4 py-3 text-right text-sm font-medium text-navy">
                           {item.unitPrice ? fmt(buyerLineAmount(item)) : "—"}
