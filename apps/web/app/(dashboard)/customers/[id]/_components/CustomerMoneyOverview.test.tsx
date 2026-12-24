@@ -282,3 +282,17 @@ describe("CustomerMoneyOverview", () => {
     expect(screen.queryByRole("list", { name: "Recent transactions" })).toBeNull();
   });
 });
+
+describe("CustomerMoneyOverview: a void row is not money owed (W-2862)", () => {
+  it("says Void and strikes the amount", () => {
+    renderIt({
+      ...statement,
+      transactions: [{ ...statement.transactions[0], amount: 99, status: "VOID" }],
+    });
+    const item = within(screen.getByRole("list", { name: "Recent transactions" })).getByRole(
+      "listitem",
+    );
+    expect(item).toHaveTextContent("Void");
+    expect(within(item).getByText("$99.00")).toHaveClass("line-through");
+  });
+});

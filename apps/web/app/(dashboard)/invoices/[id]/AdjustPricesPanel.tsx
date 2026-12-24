@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { AlertTriangle, SlidersHorizontal } from "lucide-react";
-import { isWholeCents, roundMoney } from "@routeflow/pricing";
+import { invoiceLineQtyText, isWholeCents, roundMoney } from "@routeflow/pricing";
 import { Button, Card, useToast } from "@routeflow/ui/web";
 import { useAdjustInvoicePrices, type Invoice } from "@/lib/api/invoices";
 import { fmt } from "@/lib/formatting";
@@ -185,7 +185,7 @@ export function AdjustPricesPanel({
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-navy">{item.description}</p>
                 <p className="text-xs text-navy/70">
-                  Qty: {item.qty} · Current:{" "}
+                  Qty: {invoiceLineQtyText(item)} · Current:{" "}
                   <span className="money">{fmt(Number(item.unitPrice))}</span>
                 </p>
               </div>

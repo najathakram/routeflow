@@ -7,6 +7,7 @@ import { useAuditHistory } from "@/lib/api/audit";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { invoiceMoveHistoryLine } from "@/components/invoices/invoice-move-copy";
+import { PAYMENT_VOID_REASON_COPY } from "@routeflow/types/payment-void-reason-copy";
 
 /**
  * W-1504 R16 / T37: one record's History (invoice, credit note; more placements in PR-8b). Rows come from
@@ -24,6 +25,23 @@ const VALUE_FIELDS: { key: string; label: string; money: boolean }[] = [
   { key: "remaining", label: "Remaining", money: true },
   { key: "amountUsed", label: "Amount used", money: true },
 ];
+
+/** The stored void-reason codes, in words; anything else is a reason a person typed. */
+const REASON_WORDS: Record<string, string> = {
+  STAFF_VOID: "Voided by staff",
+  BOUNCED: "Check bounced",
+  SALE_VOIDED: "Sale voided",
+  SOURCE_BOUNCED: "The check behind this credit bounced",
+  SOURCE_VOIDED: "The payment behind this credit was voided",
+  MISAPPLIED: PAYMENT_VOID_REASON_COPY.MISAPPLIED.label,
+  REPAIR: "Corrected by RouteFlow",
+};
+
+/** A price adjustment writes no audit row, only this dated line in the invoice's notes; newest first. */
+const priceAdjustedOn = (notes: string | null | undefined) =>
+  [...(notes ?? "").matchAll(/\[([^\]\n]+) — Price adjusted by operator\]/g)]
+    .map((m) => m[1])
+    .reverse();
 
 const isForbidden = (err: unknown) =>
   (err as { response?: { status?: number } } | null)?.response?.status === 403;
@@ -61,7 +79,9 @@ export function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
           })}
         </p>
       ) : (
-        entry.reason != null && <p className="text-xs text-navy/80">{entry.reason}</p>
+        entry.reason != null && (
+          <p className="text-xs text-navy/80">{REASON_WORDS[entry.reason] ?? entry.reason}</p>
+        )
       )}
       {valueLines(entry).map((line) => (
         <p key={line} className="money text-xs text-navy/70">
@@ -77,6 +97,8 @@ export function AuditHistoryPanel(props: {
   entityId: string;
   /** A short first page for a crowded screen; "Show more" still pages by the same size. */
   pageSize?: number;
+  /** Invoice only: its notes record price adjustments. */
+  doc?: { internalNotes?: string | null };
 }) {
   const q = useAuditHistory(props.entityType, props.entityId, props.pageSize);
   if (q.isError && isForbidden(q.error)) return null;
@@ -99,8 +121,9 @@ export function AuditHistoryPanel(props: {
     );
   } else {
     const entries = q.data?.pages.flatMap((p) => p.entries ?? []) ?? [];
+    const adjusted = priceAdjustedOn(props.doc?.internalNotes);
     body =
-      entries.length === 0 ? (
+      entries.length === 0 && adjusted.length === 0 ? (
         <p className="text-sm text-navy/60">
           No changes recorded since {fmtCalendarDate(AUDIT_HISTORY_SINCE)}
         </p>
@@ -109,6 +132,12 @@ export function AuditHistoryPanel(props: {
           <ul>
             {entries.map((e) => (
               <HistoryRow key={e.id} entry={e} />
+            ))}
+            {adjusted.map((on, i) => (
+              <li key={`adjusted-${i}`} className="border-b border-navy/10 py-2 text-sm">
+                <p className="font-medium text-navy">Prices adjusted</p>
+                <p className="text-xs text-navy/60">{on}</p>
+              </li>
             ))}
           </ul>
           {q.hasNextPage && (

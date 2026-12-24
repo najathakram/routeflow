@@ -165,3 +165,29 @@ describe("AuditHistoryPanel (W-1504 T37)", () => {
     ).toBeInTheDocument();
   });
 });
+
+describe("AuditHistoryPanel plain words and price adjustments (W-2862)", () => {
+  it("shows a void reason code in words and leaves typed reasons alone", async () => {
+    mockGet.mockResolvedValue(
+      page([entry({ reason: "STAFF_VOID" }), entry({ id: "e2", reason: "Entered twice" })]),
+    );
+    renderPanel();
+    expect(await screen.findByText("Voided by staff")).toBeInTheDocument();
+    expect(screen.queryByText("STAFF_VOID")).toBeNull();
+    expect(screen.getByText("Entered twice")).toBeInTheDocument();
+  });
+
+  it("lists the price adjustments the invoice's notes record, also with no other history", async () => {
+    mockGet.mockResolvedValue(page([]));
+    renderWithProviders(
+      <AuditHistoryPanel
+        entityType={INVOICE}
+        entityId="inv-1"
+        doc={{ internalNotes: "call first\n[12/3/2026 — Price adjusted by operator]" }}
+      />,
+    );
+    expect(await screen.findByText("Prices adjusted")).toBeInTheDocument();
+    expect(screen.getByText("12/3/2026")).toBeInTheDocument();
+    expect(screen.queryByText(/No changes recorded/)).toBeNull();
+  });
+});
