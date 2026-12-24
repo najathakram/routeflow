@@ -895,6 +895,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "SettingsBillingController.downgrade": "ADMIN",
   "SettingsBillingController.enableAddon": "ADMIN",
   "SettingsBillingController.export": "ADMIN",
+  "SettingsBillingController.finishCheckout": "ADMIN",
   "SettingsBillingController.getRecommendation": "BASE",
   "SettingsBillingController.getSubscription": "BASE",
   "SettingsBillingController.getUsage": "BASE",

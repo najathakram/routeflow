@@ -340,6 +340,14 @@ export function useResumeSubscription() {
   );
 }
 
+/** W-2917: back from the pay page: the server applies the business's own finished payment now. Silent on failure. */
+export function useFinishCheckout() {
+  return useBillingMutation<void>(
+    () => apiClient.post("/billing/checkout/finish").then((r) => r.data),
+    true,
+  );
+}
+
 /** R2.5/R2.8 (lite-L2): a Stripe Checkout session for the tenant's OWN pinned plan/price —
  *  e.g. an invited LITE tenant completing its first payment (SubscriptionView.paymentRequired).
  *  Takes no body (server pins the plan); on success, navigates the browser straight to the
