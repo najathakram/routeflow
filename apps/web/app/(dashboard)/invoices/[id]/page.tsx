@@ -2370,9 +2370,7 @@ export default function InvoiceDetailPage() {
               </div>
             </dl>
           </Card>
-          {isStaff && (
-            <AuditHistoryPanel entityType="invoice" entityId={invoice.id} doc={invoice} />
-          )}
+          {isStaff && <AuditHistoryPanel entityType="invoice" entityId={invoice.id} />}
         </div>
       </div>
 

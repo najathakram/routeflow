@@ -2,7 +2,7 @@
 import type * as React from "react";
 import type { AuditEntityType, AuditHistoryEntry, AuditSnapshot } from "@routeflow/types";
 import { AUDIT_HISTORY_SINCE } from "@routeflow/types";
-import { Button, Card } from "@routeflow/ui/web";
+import { Button, Card, badgeStatusLabel } from "@routeflow/ui/web";
 import { useAuditHistory } from "@/lib/api/audit";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
@@ -37,19 +37,13 @@ const REASON_WORDS: Record<string, string> = {
   REPAIR: "Corrected by RouteFlow",
 };
 
-/** A price adjustment writes no audit row, only this dated line in the invoice's notes; newest first. */
-const priceAdjustedOn = (notes: string | null | undefined) =>
-  [...(notes ?? "").matchAll(/\[([^\]\n]+) — Price adjusted by operator\]/g)]
-    .map((m) => m[1])
-    .reverse();
-
 const isForbidden = (err: unknown) =>
   (err as { response?: { status?: number } } | null)?.response?.status === 403;
 
-function valueText(v: unknown, money: boolean): string {
+function valueText(v: unknown, key: string, money: boolean): string {
   if (v === undefined || v === null || v === "") return "—";
   if (money && (typeof v === "number" || typeof v === "string")) return formatMoney(v);
-  return String(v);
+  return key === "status" ? badgeStatusLabel(String(v)) : String(v);
 }
 
 function valueLines(entry: AuditHistoryEntry): string[] {
@@ -57,7 +51,8 @@ function valueLines(entry: AuditHistoryEntry): string[] {
   const before: AuditSnapshot = entry.before ?? {};
   const after: AuditSnapshot = entry.after ?? {};
   return VALUE_FIELDS.filter((f) => f.key in before || f.key in after).map(
-    (f) => `${f.label}: ${valueText(before[f.key], f.money)} → ${valueText(after[f.key], f.money)}`,
+    (f) =>
+      `${f.label}: ${valueText(before[f.key], f.key, f.money)} → ${valueText(after[f.key], f.key, f.money)}`,
   );
 }
 
@@ -97,8 +92,6 @@ export function AuditHistoryPanel(props: {
   entityId: string;
   /** A short first page for a crowded screen; "Show more" still pages by the same size. */
   pageSize?: number;
-  /** Invoice only: its notes record price adjustments. */
-  doc?: { internalNotes?: string | null };
 }) {
   const q = useAuditHistory(props.entityType, props.entityId, props.pageSize);
   if (q.isError && isForbidden(q.error)) return null;
@@ -121,9 +114,8 @@ export function AuditHistoryPanel(props: {
     );
   } else {
     const entries = q.data?.pages.flatMap((p) => p.entries ?? []) ?? [];
-    const adjusted = priceAdjustedOn(props.doc?.internalNotes);
     body =
-      entries.length === 0 && adjusted.length === 0 ? (
+      entries.length === 0 ? (
         <p className="text-sm text-navy/60">
           No changes recorded since {fmtCalendarDate(AUDIT_HISTORY_SINCE)}
         </p>
@@ -132,12 +124,6 @@ export function AuditHistoryPanel(props: {
           <ul>
             {entries.map((e) => (
               <HistoryRow key={e.id} entry={e} />
-            ))}
-            {adjusted.map((on, i) => (
-              <li key={`adjusted-${i}`} className="border-b border-navy/10 py-2 text-sm">
-                <p className="font-medium text-navy">Prices adjusted</p>
-                <p className="text-xs text-navy/60">{on}</p>
-              </li>
             ))}
           </ul>
           {q.hasNextPage && (

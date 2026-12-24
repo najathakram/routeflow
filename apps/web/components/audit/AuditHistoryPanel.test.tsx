@@ -142,7 +142,7 @@ describe("AuditHistoryPanel (W-1504 T37)", () => {
     );
     renderPanel();
     expect(await screen.findByText("Total: $100.00 → $0.00")).toBeInTheDocument();
-    expect(screen.getByText("Status: SENT → VOID")).toBeInTheDocument();
+    expect(screen.getByText("Status: Sent → Void")).toBeInTheDocument();
     expect(screen.queryByText(/passwordHash/i)).toBeNull();
     expect(screen.getByText("Payment recorded")).toBeInTheDocument();
     expect(screen.queryByText(/Amount:/)).toBeNull();
@@ -166,7 +166,7 @@ describe("AuditHistoryPanel (W-1504 T37)", () => {
   });
 });
 
-describe("AuditHistoryPanel plain words and price adjustments (W-2862)", () => {
+describe("AuditHistoryPanel plain words (W-2862)", () => {
   it("shows a void reason code in words and leaves typed reasons alone", async () => {
     mockGet.mockResolvedValue(
       page([entry({ reason: "STAFF_VOID" }), entry({ id: "e2", reason: "Entered twice" })]),
@@ -177,17 +177,15 @@ describe("AuditHistoryPanel plain words and price adjustments (W-2862)", () => {
     expect(screen.getByText("Entered twice")).toBeInTheDocument();
   });
 
-  it("lists the price adjustments the invoice's notes record, also with no other history", async () => {
-    mockGet.mockResolvedValue(page([]));
-    renderWithProviders(
-      <AuditHistoryPanel
-        entityType={INVOICE}
-        entityId="inv-1"
-        doc={{ internalNotes: "call first\n[12/3/2026 — Price adjusted by operator]" }}
-      />,
+  it("shows status codes as words, an unknown one too", async () => {
+    mockGet.mockResolvedValue(
+      page([
+        entry({ before: { status: "SENT" }, after: { status: "VOID" } }),
+        entry({ id: "e2", before: { status: "ISSUED" }, after: { status: "SOMETHING_NEW" } }),
+      ]),
     );
-    expect(await screen.findByText("Prices adjusted")).toBeInTheDocument();
-    expect(screen.getByText("12/3/2026")).toBeInTheDocument();
-    expect(screen.queryByText(/No changes recorded/)).toBeNull();
+    renderPanel();
+    expect(await screen.findByText("Status: Issued → Something new")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/SENT|VOID|ISSUED|SOMETHING_NEW/);
   });
 });
