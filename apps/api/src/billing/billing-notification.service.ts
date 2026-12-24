@@ -35,6 +35,7 @@ import {
 } from "./payment-due-notice";
 import { feeChangeEmail } from "./fee-change-notice";
 import { PAY_REQUEST_MILESTONE } from "./pay-request";
+import { type FirstChargeFacts, firstChargeClaim, firstChargeEmail } from "./first-charge-notice";
 import { toCents } from "@routeflow/pricing";
 import type { PaymentNoticeFacts } from "./payment-due.service";
 
@@ -300,6 +301,18 @@ export class BillingNotificationService {
     );
   }
 
+  /** W-2917 P3: a card that is charged later: saved, 7 days before, 1 day before (first-charge-notice.service.ts picks which). */
+  async notifyFirstCharge(
+    tenantId: string,
+    zone: string,
+    facts: FirstChargeFacts,
+  ): Promise<RfInvoiceDeliveryResult> {
+    const { milestone, key } = firstChargeClaim(facts);
+    return this.sendIfClaimed(tenantId, milestone, key, (_admin, businessName) =>
+      firstChargeEmail({ ...facts, businessName, zone }),
+    );
+  }
+
   /** Whether a claim row exists; a read error reads as no (the plain wording, never a false "Reminder"). */
   private async claimed(tenantId: string, c: { milestone: string; key: string }): Promise<boolean> {
     try {
@@ -381,6 +394,7 @@ export class BillingNotificationService {
     tenantId: string,
     milestone: TrialEndingMilestone,
     trialEndsAt: Date,
+    canAddCard = false,
   ): Promise<void> {
     // Fix round (finding 7): key = trialEndsAt, not a bare "" — an EXTENDED trial gets a new
     // trialEndsAt value and must re-warn, not read as "already sent" forever.
@@ -394,6 +408,7 @@ export class BillingNotificationService {
           adminName: admin.name,
           milestone,
           trialEndsAt: dateFor(trialEndsAt),
+          canAddCard,
         }),
     );
   }

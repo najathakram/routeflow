@@ -85,27 +85,35 @@ export function trialEndingTemplate(params: {
   adminName: string;
   milestone: TrialEndingMilestone;
   trialEndsAt: string; // pre-formatted date string
+  /** W-2917 P3: the Billing page offers the card step now; else (no price, say) the mail asks for a plan. */
+  canAddCard?: boolean;
 }): BillingEmailTemplate {
-  const upgradeUrl = billingSettingsUrl();
+  const ended = params.milestone === "TRIAL_ENDING_EXPIRY";
+  const card = params.canAddCard && !ended;
+  const upgradeUrl = card ? `${billingSettingsUrl()}?card=add` : billingSettingsUrl();
+  const button = card ? "Add Your Card" : "Choose a plan";
+  // true whether or not an unpaid business is stopped after its trial: it names no stop and promises none
+  const next = card
+    ? "Add your card to go on after your trial. You see the amount and the date of your first charge before you confirm."
+    : "Choose a plan to go on after your trial.";
   const headline =
     params.milestone === "TRIAL_ENDING_7D"
       ? "Your trial ends in 7 days"
       : params.milestone === "TRIAL_ENDING_1D"
         ? "Your trial ends tomorrow"
         : "Your trial has ended";
-  const bodyLine =
-    params.milestone === "TRIAL_ENDING_EXPIRY"
-      ? `Your ${escapeHtml(BRAND.name)} trial for <strong>${escapeHtml(params.businessName)}</strong> ended on ${escapeHtml(params.trialEndsAt)}. Your account is now read-only until you choose a plan.`
-      : `Your ${escapeHtml(BRAND.name)} trial for <strong>${escapeHtml(params.businessName)}</strong> ends on ${escapeHtml(params.trialEndsAt)}. Choose a plan by then to keep using ${escapeHtml(BRAND.name)}.`;
+  const bodyLine = ended
+    ? `Your ${escapeHtml(BRAND.name)} trial for <strong>${escapeHtml(params.businessName)}</strong> ended on ${escapeHtml(params.trialEndsAt)}. Your account is now read-only until you choose a plan.`
+    : `Your ${escapeHtml(BRAND.name)} trial for <strong>${escapeHtml(params.businessName)}</strong> ends on ${escapeHtml(params.trialEndsAt)}. ${next}`;
   const html = baseLayout({
     tagline: "Trial",
     bodyHtml: `
       <p style="margin:0 0 8px;font-size:15px;color:#6b7280;">Hi ${escapeHtml(params.adminName)},</p>
       <p style="margin:0 0 16px;font-size:15px;color:#374151;">${bodyLine}</p>
-      ${ctaButtonHtml(upgradeUrl, "Choose a plan")}
+      ${ctaButtonHtml(upgradeUrl, button)}
     `,
   });
-  const text = `Hi ${params.adminName},\n\n${headline}.\n${htmlToPlainText(bodyLine)}\n\nChoose a plan: ${upgradeUrl}`;
+  const text = `Hi ${params.adminName},\n\n${headline}.\n${htmlToPlainText(bodyLine)}\n\n${button}: ${upgradeUrl}`;
   return { subject: `${headline} — ${params.businessName}`, html, text };
 }
 
