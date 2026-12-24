@@ -153,7 +153,7 @@ export type UnitReplaceLine = LineLike & {
   qty?: unknown;
   boxes?: number | null;
   pieces?: number | null;
-  unitsPerBox?: unknown;
+  unitsPerBox?: number | null;
 };
 export type UnitReplacePlan<T> = {
   rest: T[];

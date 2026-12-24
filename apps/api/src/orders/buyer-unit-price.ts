@@ -45,7 +45,6 @@ export async function addChangedUnitPrices<T extends object>(
           taxFor: (qty, sub) => categoryTaxForLine(null, qty, sub),
           position: 0,
           tenantId: null,
-          priceEditAllowed: false,
           stored: held,
           existing: held,
           repriceTierOnQtyOnly: true,

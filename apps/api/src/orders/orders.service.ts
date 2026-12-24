@@ -149,7 +149,7 @@ import {
 } from "./merge-idempotency";
 import { buyerEditClosed } from "./edit-window";
 import { linePositionAllocator, replaceSlotPlanner, settleReplaceSlots } from "./line-position";
-import { takeBuyerUnitLines, writeBuyerUnitLines } from "./buyer-unit-replace";
+import { buyerUnitWrites, takeBuyerUnitLines } from "./buyer-unit-replace";
 import { reorderOrderLines } from "./order-line-order";
 import type { ReorderLinesDto } from "./dto/reorder-lines.dto";
 import {
@@ -2351,7 +2351,7 @@ export class OrdersService implements OnApplicationBootstrap {
           // buyer path. Drivers keep today's authoring behavior.
           // SA-422 (1): a buyer save never deletes the seller's CANCELLED rows (F07 reopen marks).
           // rows 352 / 373b: the ONE pairing helper (buyer names lines by orderItemId, staff / driver by id)
-          pairEditLines(dto, { lineItems: packLines }, productMap, buyerCategoryMap, user, opts);
+          pairEditLines(dto, order, productMap, buyerCategoryMap, user, opts);
           // W-1187: a list edit never rearranges; slots are planned BEFORE the delete recreates the lines.
           const slotPlan = replaceSlotPlanner(order.lineItems ?? []);
           const carry = await captureCompositionCarry(tx, order.lineItems ?? [], dto.items); // #2717 SA-591(b)
@@ -2509,7 +2509,8 @@ export class OrdersService implements OnApplicationBootstrap {
               categoryMap: await loadCategoryMapForProducts(tx, unitCtx.products),
               authorOf,
             };
-            await writeBuyerUnitLines(uctx, unitCtx, unit);
+            for (const args of buyerUnitWrites(unitCtx, unit))
+              await unitEdit.updateUnitLine(uctx, ...args);
           }
           await settleReplaceSlots(
             tx,

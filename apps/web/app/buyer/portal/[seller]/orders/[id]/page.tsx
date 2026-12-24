@@ -55,6 +55,7 @@ import {
   API_ERROR_CODES,
   BUYER_EDIT_DELIVERED_LINES_COPY,
   SHIPPED_ORDER_MESSAGE,
+  type BuyerOrderLine,
 } from "@routeflow/types";
 import { describeChangeRequest, describeResolution } from "@/lib/change-requests";
 import { fmtCalendarDate } from "@/lib/formatting";

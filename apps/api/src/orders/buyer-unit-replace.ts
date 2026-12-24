@@ -13,7 +13,7 @@ import {
   type UnitReplaceLine as Line,
   type UnitReplacePlan as Plan,
 } from "./unit-aware-guard";
-import { updateUnitLine, type UnitEditContext, type UnitWriteContext } from "./unit-line-edit";
+import type { UnitEditContext } from "./unit-line-edit";
 
 /** The plan again, on the LOCKED lines. A Case line the office touched meanwhile gets today's 409. */
 export function takeBuyerUnitLines<T extends Entry>(
@@ -30,13 +30,12 @@ export function takeBuyerUnitLines<T extends Entry>(
   return plan;
 }
 
-/** Writes each changed count with the writer the per-line diff uses (today's Case price rule). */
-export async function writeBuyerUnitLines(
-  ctx: UnitWriteContext,
-  unit: UnitEditContext,
-  plan: Plan<unknown>,
-): Promise<void> {
-  for (const { line, count, loose, factor } of plan.changed) {
+/**
+ * Each changed count as arguments for the writer the per-line diff uses (today's Case price rule). The caller is
+ * `updateOrderItems` itself, so the line writer keeps its one guarded caller.
+ */
+export function buyerUnitWrites(unit: UnitEditContext, plan: Plan<unknown>) {
+  return plan.changed.map(({ line, count, loose, factor }) => {
     const product = unit.products.get(line.productId!)!;
     const sent = { id: line.id, unitLabel: line.unitLabel, qty: count };
     const resolved = resolveLineUnits(product, unit.ladders.get(product.id) ?? [], sent, line);
@@ -44,6 +43,6 @@ export async function writeBuyerUnitLines(
       ? { qty: count * factor + loose, boxes: count, pieces: loose }
       : undefined;
     const item = split ? { ...sent, qty: undefined } : sent;
-    await updateUnitLine(ctx, line.id, product, resolved, item, false, line.qty, split);
-  }
+    return [line.id, product, resolved, item, false, line.qty, split] as const;
+  });
 }
