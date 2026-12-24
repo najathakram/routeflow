@@ -7,13 +7,13 @@
 - `apps/web/lib/admin-api.ts`: `superAdminClient`
 - `apps/web/lib/after-menu-closes.ts`: `afterMenuCloses(fn)`
 - `apps/web/lib/ai-paused.ts`: `aiResetDay(iso?)`
-- `apps/web/lib/api-client.ts`: `apiClient`, `isOperatorSurface()`, `registerPlanGateListener(fn)`
+- `apps/web/lib/api-client.ts`: `apiClient`, `tokenClaims(token)`, `isOperatorSurface()`, `registerPlanGateListener(fn)`
 - `apps/web/lib/app-route-paths.mjs`: `NEXT_HELPERS`, `assertNextHelpers(mods)`, `APP_DIR`, `listAppRoutes(appDir, readdir, readSource)`, `placeStays(routes)`
 - `apps/web/lib/ar-aging-rows.ts`: `interface ArAgingCustomerRow`, `agingCustomerRows(list?)`, `agingColumnLabel(c)`, `agingCaption(intervalDays)`, `deliveredLine(amount, count, fmt)`, `toCollectLookup(list?)`, `depositOverdueLine(summary, fmt)`
 - `apps/web/lib/armed-enter.ts`: `useArmedEnter(key)`
 - `apps/web/lib/auth-context.tsx`: `{AuthUser}`, `AuthProvider({…})`, `useOptionalAuth()`, `useAuth()`
-- `apps/web/lib/auth-keys.ts`: `OP_KEYS`, `BUYER_KEYS`, `DRIVER_KEYS`
-- `apps/web/lib/auth.ts`: `{OP_PRESENCE_COOKIE, clearOpPresenceCookie} from ./presence-cookies`, `interface AuthUser`, `interface AuthResponse`, `getStoredUser()`, `isAccountAdmin(user)`, `getSessionTenantSlug()`, `adoptTokenPair(data)`, `login(username, password)`, `endStaffSession()`, `logout()`, `refreshTokens()`, `changePassword(currentPassword, newPassword)`, `setPassword(newPassword)`, `onCrossTabTokenChange(cb)`
+- `apps/web/lib/auth-keys.ts`: `OP_KEYS`, `SESSION_REFRESHED`, `announceSessionRefresh()`, `BUYER_KEYS`, `DRIVER_KEYS`
+- `apps/web/lib/auth.ts`: `{OP_PRESENCE_COOKIE, clearOpPresenceCookie} from ./presence-cookies`, `interface AuthUser`, `interface AuthResponse`, `getStoredUser()`, `isAccountAdmin(user)`, `getSessionTenantSlug()`, `adoptTokenPair(data)`, `login(username, password, tenantId?)`, `endStaffSession()`, `logout()`, `refreshTokens()`, `changePassword(currentPassword, newPassword)`, `setPassword(newPassword)`, `onCrossTabTokenChange(cb)`
 - `apps/web/lib/backorder-tag-text.ts`: `BACKORDER_HINT`, `interface BackorderUnit`, `backorderQtyText(pieces, unit?)`, `backorderTagText(pieces, unit?, soldPieces?)`
 - `apps/web/lib/banner-dismiss.ts`: `isBannerDismissed(d, now)`, `dismissBanner(d, now)`
 - `apps/web/lib/barcode-resolve.ts`: `type BarcodeResolveSource`, `interface BarcodeResolveHit`, `interface BarcodeResolveArchived`, `interface BarcodeResolveMiss`, `type BarcodeResolveResult`, `archivedMessage(product)`, `SCAN_LOOKUP_TIMEOUT_MS`, `resolveProductByCode(rawCode, opts?)`
@@ -21,7 +21,7 @@
 - `apps/web/lib/bill-case-prefill.ts`: `caseCostPrefill(p)`, `linePrefillFor(p, row)`, `pickLineUpdate(p, row)`, `scanTarget(p, rows)`
 - `apps/web/lib/billing-card-model.ts`: `type CardState`, `interface BillingCardModel`, `billingCardModel(view, role, now)`
 - `apps/web/lib/billing-meter-label.ts`: `meterLabel(key)`
-- `apps/web/lib/billing-paid-notice.ts`: `usePaidTransition(view, scope)`, `usePaidNotice(scope)`
+- `apps/web/lib/billing-paid-notice.ts`: `billingScope(user)`, `usePaidTransition(view, scope)`, `usePaidNotice(scope)`
 - `apps/web/lib/brand-domain.ts`: `BRAND_DOMAIN`
 - `apps/web/lib/bulk-cancel-summary.ts`: `BULK_CANCEL_GENERIC_FAILURE`, `bulkCancelFailureTitle(failures)`
 - `apps/web/lib/buyer-api-client.ts`: `buyerApiClient`
