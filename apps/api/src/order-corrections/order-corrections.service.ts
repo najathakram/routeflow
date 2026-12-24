@@ -99,8 +99,8 @@ const notCut = (why: string) => `not cut: ${why}; nothing was voided`;
 
 /** The service's own plain reason: a 4xx body's `why`, else its message. */
 const reasonOf = (e: HttpException): string => {
-  const body = e.getResponse() as { why?: string; message?: unknown };
-  return body?.why ?? String(body?.message ?? e.message);
+  const body = e.getResponse() as { why?: string; message?: string | string[] };
+  return [body?.why ?? body?.message ?? e.message].flat().join("; ");
 };
 
 @Injectable()
