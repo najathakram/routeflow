@@ -601,6 +601,31 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
       expect((await row(id)).status).toBe("ACTIVE");
     });
 
+    it("a bank debit whose invoice message comes before the settled page: active, dated, and mailed", async () => {
+      at("2026-12-30T15:00:00.000Z");
+      const id = await trial(DEC_31);
+      const page = await addCard(id);
+      await finish(id, page, "unpaid");
+      await billing.handleWebhookEvent({
+        id: `evt_${page.id}_invoice`,
+        type: "invoice.payment_succeeded",
+        data: {
+          object: { id: `in_${page.id}`, customer: page.customer, subscription: page.subscription },
+        },
+      } as any);
+      expect((await row(id)).status).toBe("ACTIVE");
+      page.payment_status = "paid";
+      await billing.handleWebhookEvent({
+        id: `evt_${page.id}_paid`,
+        type: "checkout.session.async_payment_succeeded",
+        data: { object: page },
+      } as any);
+      const after = await row(id);
+      expect(after.status).toBe("ACTIVE");
+      expect(after.subscription!.nextChargeAt).toEqual(new Date("2027-02-01T12:00:00.000Z"));
+      expect(mails.map((m) => m.subject)).toEqual([expect.stringMatching(/^Card added/)]);
+    });
+
     it("cancelled in the free days: Stripe is told, and nothing is charged", async () => {
       at("2026-12-27T15:00:00.000Z");
       const id = await trial(DEC_31);
@@ -669,6 +694,9 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
         await sweepAt("2026-12-25T13:00:00.000Z");
         await sweepAt("2026-12-31T13:00:00.000Z");
         expect(mails).toHaveLength(more);
+        for (const m of mails) {
+          expect(m.text).toContain("To stop it, contact RouteFlow support before that day.");
+        }
       },
     );
 
