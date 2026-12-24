@@ -30,6 +30,7 @@ import { ClearFiltersButton } from "@/components/list-kit/ClearFiltersButton";
 import { useSavedView } from "@/components/list-kit/useSavedView";
 import { PREF } from "@routeflow/types";
 import { formatMoney } from "@/lib/format";
+import { shortNameList } from "@/lib/short-name-list";
 import {
   useSuppliers,
   useCreateSupplier,
@@ -790,7 +791,9 @@ export default function SuppliersPage() {
         });
         exitSelectMode();
       } else {
-        const names = failed.map((id) => suppliers.find((s) => s.id === id)?.name ?? id).join(", ");
+        const names = shortNameList(
+          failed.map((id) => suppliers.find((s) => s.id === id)?.name ?? id),
+        );
         toast({
           title: `Deleted ${ids.length - failed.length} of ${ids.length}`,
           description: `${failed.length} couldn't be deleted: ${names}`,

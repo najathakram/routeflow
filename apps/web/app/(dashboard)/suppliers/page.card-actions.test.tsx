@@ -74,4 +74,27 @@ describe("OB-3 supplier actions", () => {
     // only the failed supplier stays selected
     expect(screen.getByText("1 supplier selected")).toBeInTheDocument();
   });
+
+  it("bulk delete with many failures: names three, counts the rest, and keeps them all selected (W-2984)", async () => {
+    del.mockRejectedValue(new Error("has bills"));
+    data.data = Array.from({ length: 50 }, (_, i) => ({
+      ...rows[0],
+      id: `m${i}`,
+      name: ["Ann", "Ben", "Cy"][i] ?? `Shop ${i + 1}`,
+    }));
+    try {
+      renderWithProviders(<SuppliersPage />);
+      fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      fireEvent.click(screen.getByLabelText("Select all"));
+      fireEvent.click(screen.getByRole("button", { name: "Delete 50" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: /^delete/i }));
+      expect(
+        await screen.findByText("50 couldn't be deleted: Ann, Ben, Cy and 47 more"),
+      ).toBeInTheDocument();
+      expect(screen.getByText("50 suppliers selected")).toBeInTheDocument();
+    } finally {
+      data.data = rows;
+    }
+  });
 });
