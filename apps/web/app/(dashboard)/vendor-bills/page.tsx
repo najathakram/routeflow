@@ -85,6 +85,7 @@ import {
 import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
+import { InnerWindow } from "@/components/InnerWindow";
 import { ScanInvoiceModal } from "@/components/ScanInvoiceModal";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import Link from "next/link";
@@ -825,6 +826,7 @@ function CreateBillModal({
                         Qty {qtyUnitWord(row) ? `(${qtyUnitWord(row)})` : ""}
                       </label>
                       <input
+                        id={`vb-qty-${i}`}
                         type="number"
                         placeholder="1"
                         min="0.001"
@@ -931,21 +933,28 @@ function CreateBillModal({
             />
           </div>
         </form>
+        {/* Outside the form: a submit in this window must not create the bill (#5315). */}
+        <InnerWindow
+          open={createProductOpen}
+          label="New product"
+          onClosed={() => document.getElementById(`vb-qty-${createProductForIndex}`)?.focus()}
+        >
+          <InlineCreateProductModal
+            isOpen={createProductOpen}
+            onClose={() => setCreateProductOpen(false)}
+            initialName={createProductSearch}
+            onCreated={(product) => {
+              if (createProductForIndex >= 0) {
+                updateLineItem(
+                  createProductForIndex,
+                  pickLineUpdate(product, lineItemsRef.current[createProductForIndex] ?? {}),
+                );
+              }
+              setCreateProductOpen(false);
+            }}
+          />
+        </InnerWindow>
       </Modal>
-      <InlineCreateProductModal
-        isOpen={createProductOpen}
-        onClose={() => setCreateProductOpen(false)}
-        initialName={createProductSearch}
-        onCreated={(product) => {
-          if (createProductForIndex >= 0) {
-            updateLineItem(
-              createProductForIndex,
-              pickLineUpdate(product, lineItemsRef.current[createProductForIndex] ?? {}),
-            );
-          }
-          setCreateProductOpen(false);
-        }}
-      />
     </>
   );
 }

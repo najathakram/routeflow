@@ -365,6 +365,7 @@ export function InlineCreateProductModal({
               <input
                 ref={nameRef}
                 autoFocus
+                data-autofocus
                 type="text"
                 value={form.variantName}
                 onChange={(e) => {
@@ -401,6 +402,7 @@ export function InlineCreateProductModal({
               <input
                 ref={nameRef}
                 autoFocus
+                data-autofocus
                 type="text"
                 value={form.name}
                 onChange={(e) => {
