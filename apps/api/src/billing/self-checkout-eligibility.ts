@@ -15,15 +15,13 @@ import { seesBillingMoney } from "./subscription-billing-extras";
  * Live: an invited LITE business that is not ACTIVE (today's behaviour), a trial-expired READ_ONLY business
  * (`trial_expired`, `trial_cancelled`), a TRIAL past its end whose expiry the rollout pause holds (AUTOPAY-1 PR-E,
  * the caller's `trialEnded` fact), and ACTIVE with no card while billing.activeNoCardPayNow is on and no RouteFlow
- * invoice is open (AUTOPAY-1 PR-A1). Not live: a TRIAL with days left (B1, owner-final 2026-11-24), a dunning READ_ONLY (keeps the Pay invoice strip), externalPayment (keeps the catch-up banner),
+ * invoice is open (AUTOPAY-1 PR-A1), and a TRIAL with days left (W-2917 P3: its card is charged after the trial, trial-first-charge.ts).
+ * Not live: a dunning READ_ONLY (keeps the Pay invoice strip), externalPayment (keeps the catch-up banner),
  * a full coupon, a $0 or unpriceable plan.
  *
  * Built from `paymentReinstatable`, `externalPayment`, "no Stripe subscription", `linkPending`, `isPayingRow` and a server
  * price above 0. No I/O and no clock: the caller reads the facts.
  */
-
-/** B1 (owner-final 2026-11-24, not re-asked): no self-pay while a trial has days left. Removed when the owner rules again. */
-export const SELF_PAY_DURING_TRIAL: boolean = false;
 
 /** Every reason, as a runtime list: the `Record` makes a reason added to the shared union fail to compile until it is named here. */
 const REASON_SET: Record<SelfPayReason, true> = {
@@ -66,8 +64,8 @@ export interface SelfCheckoutFacts {
   linkPending: boolean;
   /** The server price (the quoted fee, else the catalog): null when it cannot be priced. */
   monthly: number | null;
-  /** AUTOPAY-1 PR-E: `trialEndsAt <= now` on the caller's one captured `now`, billing-status's rule (no clock here). */
-  trialEnded: boolean;
+  /** AUTOPAY-1 PR-E: `trialEndsAt <= now` on the caller's one captured `now`, billing-status's rule (no clock here). null: no end date. */
+  trialEnded: boolean | null;
   /** AUTOPAY-1 PR-A1: billing.activeNoCardPayNow as the caller read it (unknown = false). */
   activeNoCardPayNow: boolean;
   /** AUTOPAY-1 PR-A1: the tenant has an OPEN RouteFlow invoice (the caller's one findFirst). */
@@ -134,9 +132,10 @@ export function selfCheckoutEligibility(f: SelfCheckoutFacts): SelfCheckoutVerdi
       ? yes("lite_payment_due")
       : no("not_self_pay_state");
   }
-  // A TRIAL past its end (the expiry held by the rollout pause) pays like a trial-expired lock; days left is B1.
+  // A TRIAL past its end (the expiry held by the rollout pause) pays like a trial-expired lock.
   if (f.status === "TRIAL" && f.trialEnded) return yes("trial_expired");
-  if (f.status === "TRIAL") return { eligible: SELF_PAY_DURING_TRIAL, reason: "trial_active" };
+  // W-2917 P3: with days left the card is added now and charged after the trial; no end date, no first charge to name.
+  if (f.status === "TRIAL") return f.trialEnded === null ? no("trial_active") : yes("trial_active");
   if (isTrialLock(f.status, f.readOnlyReason)) return yes("trial_expired");
   // AUTOPAY-1 PR-A1: ACTIVE with no card pays the plan it holds, behind its dark switch; an open RouteFlow invoice is
   // paid as that invoice, never by a second charge here. Every reason above keeps its order (B1517).

@@ -37,6 +37,7 @@ import { MrrService } from "./mrr.service";
 import { FeatureOverrideReviewJob } from "./feature-override-review.job";
 import { FeatureOverrideExpiryJob } from "./feature-override-expiry.job";
 import { BillingNotificationService } from "./billing-notification.service";
+import { FirstChargeNoticeService } from "./first-charge-notice.service";
 import { EmailModule } from "../email/email.module";
 import { EntitlementsModule } from "./entitlements.module";
 import { ScheduledPriceChangeService } from "./scheduled-price-change";
@@ -105,6 +106,8 @@ import { PlanFlagBootAlert } from "./plan-flag-boot-alert";
     RfInvoiceMailerService,
     MrrService,
     BillingNotificationService,
+    // W-2917 P3: when a card added in the trial is charged (at once, 7 days and 1 day before).
+    FirstChargeNoticeService,
     // Feature grants v2 PR-3 (brief B): nightly review sweep for expired-unrevoked overrides.
     // PrismaService/AuditService are both @Global() modules -- no new import needed here.
     FeatureOverrideReviewJob,

@@ -42,13 +42,14 @@ export function shownTermsOf(view: PaymentDueView): PaymentDueShown {
  * never charged.
  */
 export function checkoutShownOf(
-  selfPay: Pick<SelfPayView, "monthly" | "firstFullChargeAt" | "checkoutLines">,
+  selfPay: Pick<SelfPayView, "monthly" | "firstFullChargeAt" | "checkoutLines" | "chargesToday">,
 ): CheckoutShown {
   // fix 1 S3: the lines the confirm printed, copied verbatim (never rebuilt), so the server compares them too
   return {
     monthly: selfPay.monthly,
     firstFullChargeAt: selfPay.firstFullChargeAt,
     checkoutLines: (selfPay.checkoutLines ?? []).map((l) => ({ ...l })),
+    ...(selfPay.chargesToday != null ? { chargesToday: selfPay.chargesToday } : {}),
   };
 }
 
