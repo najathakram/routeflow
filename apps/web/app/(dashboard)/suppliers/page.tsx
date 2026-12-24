@@ -782,18 +782,23 @@ export default function SuppliersPage() {
     setIsDeleting(true);
     try {
       const ids = Array.from(selected);
-      // 404 means already gone (an earlier try got through), which is what was asked.
+      // A 404 is gone from this list: deleted earlier, or another business's. The words fit both.
+      let gone = 0;
       const remove = (id: string) =>
         deleteSupplier.mutateAsync(id).catch((e) => {
           if (e?.response?.status !== 404) throw e;
+          gone++;
         });
       const results = await Promise.allSettled(ids.map(remove));
       const failed = ids.filter((_, i) => results[i].status === "rejected");
+      const deleted = ids.length - failed.length - gone;
+      const note = gone ? `${gone} ${gone === 1 ? "is" : "are"} no longer in your list.` : "";
       if (failed.length === 0) {
-        toast({
-          title: `${ids.length} supplier${ids.length !== 1 ? "s" : ""} deleted`,
-          variant: "success",
-        });
+        const all = `${ids.length} supplier${ids.length !== 1 ? "s" : ""}`;
+        if (!gone) toast({ title: `${all} deleted`, variant: "success" });
+        else if (deleted)
+          toast({ title: `Deleted ${deleted} of ${ids.length}`, description: note });
+        else toast({ title: `${all} ${gone === 1 ? "is" : "are"} no longer in your list` });
         exitSelectMode();
       } else {
         // A supplier no longer listed (a search after selecting) is counted, never shown by id.
@@ -804,9 +809,10 @@ export default function SuppliersPage() {
         const none = results.every(
           (r) => r.status === "rejected" && r.reason?.response?.status < 500,
         );
+        const why = `${failed.length} couldn't be deleted${names}${lost ? ". Refresh to check." : none ? ". Nothing was deleted." : ""}`;
         toast({
-          title: `Deleted ${ids.length - failed.length} of ${ids.length}`,
-          description: `${failed.length} couldn't be deleted${names}${lost ? ". Refresh to check." : none ? ". Nothing was deleted." : ""}`,
+          title: `Deleted ${deleted} of ${ids.length}`,
+          description: note ? `${why.replace(/\.?$/, ".")} ${note}` : why,
           variant: "error",
         });
         setSelected(new Set(failed)); // a retry confirms the right count

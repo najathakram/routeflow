@@ -200,24 +200,29 @@ describe("OB-3 supplier actions", () => {
   });
 
   it.each([
-    ["every one already gone", [404, 404], ["2 suppliers deleted"]],
+    ["every one a 404", [404, 404], ["2 suppliers are no longer in your list"], 0],
+    ["one deleted and one 404", [200, 404], ["Deleted 1 of 2", "1 is no longer in your list."], 0],
     [
-      "one gone and one refused",
+      "one 404 and one refused",
       [404, 409],
-      ["Deleted 1 of 2", "1 couldn't be deleted: Bolt Supply"],
+      ["Deleted 0 of 2", "1 couldn't be deleted: Bolt Supply. 1 is no longer in your list."],
+      1,
     ],
     [
-      "one gone and one 5xx",
+      "one 404 and one 5xx",
       [404, 500],
-      ["Deleted 1 of 2", "1 couldn't be deleted: Bolt Supply. Refresh to check."],
+      [
+        "Deleted 0 of 2",
+        "1 couldn't be deleted: Bolt Supply. Refresh to check. 1 is no longer in your list.",
+      ],
+      1,
     ],
-  ])("bulk delete, %s: gone counts as deleted (W-2984)", async (_case, statuses, texts) => {
+  ])("bulk delete, %s: a 404 is its own count (W-2984)", async (_case, statuses, texts, ticked) => {
     mockRealDelete = true;
-    const remove = jest
-      .spyOn(apiClient, "delete")
-      .mockImplementation((url: string) =>
-        Promise.reject(refusal(statuses[url.endsWith("s1") ? 0 : 1], {})),
-      );
+    const remove = jest.spyOn(apiClient, "delete").mockImplementation((url: string) => {
+      const status = statuses[url.endsWith("s1") ? 0 : 1];
+      return status === 200 ? Promise.resolve({ data: {} }) : Promise.reject(refusal(status, {}));
+    });
     const client = queryClientWithGlobalErrorToast(jest.fn());
     const reread = jest.spyOn(client, "invalidateQueries");
     try {
@@ -228,8 +233,10 @@ describe("OB-3 supplier actions", () => {
       const dialog = await screen.findByRole("dialog");
       fireEvent.click(within(dialog).getByRole("button", { name: /^delete/i }));
       for (const text of texts) expect(await screen.findByText(text)).toBeInTheDocument();
+      expect(screen.queryByText(/suppliers? deleted|Nothing was deleted/)).not.toBeInTheDocument();
       expect(reread).toHaveBeenCalled();
-      expect(screen.queryByText("2 suppliers selected")).not.toBeInTheDocument();
+      expect(screen.queryAllByText(/suppliers? selected/)).toHaveLength(ticked);
+      if (ticked) expect(screen.getByText("1 supplier selected")).toBeInTheDocument();
     } finally {
       remove.mockRestore();
     }
