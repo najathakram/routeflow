@@ -38,6 +38,8 @@ import {
 } from "../invoices/invoice-partition";
 import { MISMATCH_SEVERITY } from "@routeflow/pricing";
 import { findOutOfStepOrders, type OutOfStepReader } from "../invoices/out-of-step-finder";
+import { heldDrafts } from "../invoices/split-draft-reconcile";
+import type { OrderInvoiceHeldField } from "@routeflow/types";
 
 /**
  * Why the office is asked to look when delivered quantity isn't (fully) on an invoice: a line left off by a stop, or a
@@ -239,5 +241,22 @@ export async function attachInvoicesNeedReview(
     logger.warn(
       `invoicesNeedReview for order ${order.id} skipped: ${(err as Error)?.message ?? err}`,
     );
+  }
+}
+
+/** W-2667 (staff only): marks the drafts a hand-over leaves behind, from the pickup's own read. */
+export async function attachHeldDrafts(
+  db: unknown,
+  order: { id: string; invoices?: Array<{ id: string; status: string } & OrderInvoiceHeldField> },
+  user: Pick<JwtPayload, "role" | "type">,
+): Promise<void> {
+  const invoices = order.invoices ?? [];
+  if (!seesInvoicesNeedReview(user) || invoices.length < 2) return;
+  if (!invoices.some((i) => i.status === "DRAFT")) return;
+  try {
+    const held = await heldDrafts(db, order.id);
+    for (const inv of invoices) if (held.includes(inv.id)) inv.held = true;
+  } catch (err) {
+    logger.warn(`held drafts for order ${order.id} skipped: ${(err as Error)?.message ?? err}`);
   }
 }

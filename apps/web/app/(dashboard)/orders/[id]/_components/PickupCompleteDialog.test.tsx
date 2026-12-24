@@ -107,6 +107,39 @@ describe("PickupCompleteDialog — nothing to collect", () => {
   });
 });
 
+describe("PickupCompleteDialog — a held draft (W-2667)", () => {
+  const sent = { id: "i1", status: "SENT", total: 20 };
+  const held = { id: "i2", status: "DRAFT", total: 50, held: true as const };
+  const read = () =>
+    get.mockImplementation((url: string) =>
+      Promise.resolve({
+        data: url.endsWith("/i2")
+          ? { id: "i2", status: "DRAFT", total: 50, balanceDue: 50 }
+          : { id: "i1", status: "SENT", total: 20, balanceDue: 20 },
+      }),
+    );
+
+  it("asks for the invoice that goes out, never for the held draft", async () => {
+    read();
+    mount({ total: 40, invoices: [held, sent] });
+    expect(await screen.findByLabelText("Amount tendered")).toHaveValue("20");
+    expect(get).not.toHaveBeenCalledWith("/invoices/i2");
+  });
+
+  it("asks for the same amount when the balance read fails", async () => {
+    get.mockRejectedValue(new Error("offline"));
+    mount({ total: 40, invoices: [held, sent] });
+    expect(await screen.findByLabelText("Amount tendered")).toHaveValue("20");
+  });
+
+  it("asks for nothing when every invoice is held", async () => {
+    read();
+    mount({ total: 40, invoices: [held] });
+    expect(await screen.findByText("Paid — nothing to collect")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Cash" })).toBeNull();
+  });
+});
+
 describe("PickupCompleteDialog — hand-over copy (row 345)", () => {
   it("the hand-over title drops the dash: 'Hand over ORD-00008'", async () => {
     balance(0, "PAID");

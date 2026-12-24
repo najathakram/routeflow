@@ -7,7 +7,7 @@
 
 import { ForbiddenException, Logger, NotFoundException } from "@nestjs/common";
 import { attachPaymentCreditNotes, ORDER_INVOICES_SELECT } from "./order-payment-credit-notes";
-import { attachInvoicesNeedReview } from "./order-invoices-review";
+import { attachHeldDrafts, attachInvoicesNeedReview } from "./order-invoices-review";
 import { attachOrderInvoiceOverdue } from "./order-invoice-overdue";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { attachOrderToCollect } from "./order-to-collect";
@@ -174,6 +174,7 @@ export async function findOneImpl(self: OrdersService, id: string, user: JwtPayl
 
   await attachPaymentCreditNotes(self.prisma.forTenant(), order); // #2404
   await attachInvoicesNeedReview(self.prisma.forTenant(), order, user); // B1116 (staff only)
+  await attachHeldDrafts(self.prisma.forTenant(), order, user); // W-2667 (staff only)
   await attachOrderToCollect(self.prisma.forTenant(), order, user); // SA-1026 (staff only)
   await attachOrderInvoiceOverdue(self.prisma, order, user, () =>
     tenantTimeZone(self.prisma, { tenantId: order.tenantId }),

@@ -2479,6 +2479,15 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
             include: { payments: true },
           })
         ).map((i: any) => [i.status, i.payments.length]);
+      // the pickup dialog leaves out what the order answer marks; a buyer's answer has no mark
+      const marks = (who: object) =>
+        h.tenantCtx.run(s.tenantId, async () =>
+          (((await h.orders.findOne(s.order.id, who as any)) as any).invoices as any[])
+            .filter((i) => i.held)
+            .map((i) => i.id),
+        );
+      expect(await marks(s.principal())).toEqual([s.invoice.id]);
+      expect(await marks({ ...s.principal(), type: "BUYER" })).toEqual([]);
       for (let n = 0; n < 2; n++) {
         const done = await pickup(s, 20);
         expect(done).toMatchObject({ total: 20, paid: 20, balanceDue: 0, paymentRecorded: true });

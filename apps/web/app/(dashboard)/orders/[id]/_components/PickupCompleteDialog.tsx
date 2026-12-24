@@ -15,6 +15,7 @@ import {
 } from "@routeflow/types";
 import type {
   CounterSalePaymentMethod,
+  OrderInvoiceHeldField,
   PickupCompleteResponse,
   ToCollectMethod,
 } from "@routeflow/types";
@@ -107,7 +108,7 @@ export function PickupCompleteDialog({
   orderId: string;
   orderNumber?: string;
   total: number;
-  invoices: ReadonlyArray<{ id: string; status: string }>;
+  invoices: ReadonlyArray<{ id: string; status: string; total: number } & OrderInvoiceHeldField>;
   isWalkIn: boolean;
   /** SA-933: the order's customer; their terms set the default tender (Net N is On account). Null/walk-in: Cash. */
   customerId?: string | null;
@@ -125,15 +126,23 @@ export function PickupCompleteDialog({
   const held = heldKey ?? ownHeld;
   const complete = usePickupComplete(orderId);
   const rw = useRestrictionWarningRetry(); // W-775: the staff warning + override dialog (the switch is judged at the store's state)
-  const liveIds = invoices.filter((i) => !PICKUP_DEAD_INVOICE.has(i.status)).map((i) => i.id);
+  const live = invoices.filter((i) => !PICKUP_DEAD_INVOICE.has(i.status) && !i.held);
+  const liveIds = live.map((i) => i.id);
+  // W-2667: a held draft stays behind at the hand-over, so the order total would ask for money nobody records.
+  const someHeld = invoices.some((i) => i.held);
   const balances = usePickupInvoiceBalances(liveIds, open);
   const loading = liveIds.length > 0 && balances.isLoading;
   // A failed balance read falls back to the order total: the server never over-collects.
   const balanceDue = loading
     ? null
     : pickupBalanceDue(
-        total,
-        balances.data ?? (liveIds.length > 0 ? [{ status: "SENT", total }] : []),
+        someHeld ? 0 : total,
+        balances.data ??
+          (someHeld
+            ? live.map((i) => ({ status: i.status, total: Number(i.total) }))
+            : liveIds.length > 0
+              ? [{ status: "SENT", total }]
+              : []),
       );
   // A balance that appeared at hand-over (server said so) forces the tender step even if the read said paid.
   const [owed, setOwed] = React.useState<number | null>(null);
