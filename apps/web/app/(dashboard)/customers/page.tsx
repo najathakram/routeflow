@@ -432,7 +432,9 @@ export default function CustomersPage() {
         // blocking relation (PAID/SENT invoices, etc).
         toast({
           title: `Deleted ${res.deleted}, ${res.failed.length} failed`,
-          description: res.failed.map((f) => f.reason).join("; "),
+          description:
+            res.failed.map((f) => f.reason).join("; ") +
+            (res.deleted === 0 ? " Nothing was deleted." : ""),
           variant: res.deleted > 0 ? "success" : "error",
         });
       }
@@ -447,7 +449,7 @@ export default function CustomersPage() {
       const text = err?.response?.data?.message;
       const blocked =
         typeof text === "string" ? Array.from(selected).filter((id) => text.includes(id)) : [];
-      // A selection outlives a search or a page change: a customer no longer listed is counted, never shown by id.
+      // The list can refresh and drop a ticked customer: that one is counted, never shown by id.
       const names = blocked.flatMap((id) => {
         const c = customers.find((x) => x.id === id);
         return c?.businessName?.trim() || c?.contactName || [];
@@ -458,7 +460,7 @@ export default function CustomersPage() {
       toast({
         title: "Failed to delete customers",
         description: blocked.length
-          ? `${text.slice(0, Math.min(...blocked.map((id) => text.indexOf(id))))}${who}.`
+          ? `${text.slice(0, Math.min(...blocked.map((id) => text.indexOf(id))))}${who}. Nothing was deleted.`
           : text,
         variant: "error",
       });

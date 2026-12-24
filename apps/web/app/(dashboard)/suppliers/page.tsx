@@ -794,9 +794,13 @@ export default function SuppliersPage() {
         // A supplier no longer listed (a search after selecting) is counted, never shown by id.
         const known = failed.flatMap((id) => suppliers.find((s) => s.id === id)?.name || []);
         const names = known.length ? `: ${shortNameList(known, failed.length - known.length)}` : "";
+        // Said only when the server refused every one; a lost connection or a 5xx may have deleted.
+        const none = results.every(
+          (r) => r.status === "rejected" && r.reason?.response?.status < 500,
+        );
         toast({
           title: `Deleted ${ids.length - failed.length} of ${ids.length}`,
-          description: `${failed.length} couldn't be deleted${names}`,
+          description: `${failed.length} couldn't be deleted${names}${none ? ". Nothing was deleted." : ""}`,
           variant: "error",
         });
         setSelected(new Set(failed)); // a retry confirms the right count

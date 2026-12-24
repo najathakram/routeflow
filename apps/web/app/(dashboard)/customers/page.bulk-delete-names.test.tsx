@@ -1,5 +1,8 @@
 import * as React from "react";
 import { screen, within, renderWithProviders, fireEvent, waitFor } from "@/test-utils/render";
+import type { QueryClient } from "@tanstack/react-query";
+import { apiClient } from "@/lib/api-client";
+import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import CustomersPage from "./page";
 
 /**
@@ -27,6 +30,7 @@ const mockRows = Array.from({ length: 51 }, (_, i) => ({
 }));
 const mockData = { data: mockRows, meta: { total: 51, page: 1, limit: 100, totalPages: 1 } };
 const mockBatchDelete = jest.fn();
+let mockRealBatch = false;
 
 jest.mock("@/lib/api/customers", () => ({
   ...jest.requireActual("@/lib/api/customers"),
@@ -34,7 +38,11 @@ jest.mock("@/lib/api/customers", () => ({
   useCustomerTags: () => ({ data: [], isLoading: false, isError: false }),
   useUpdateCustomerStatus: () => ({ mutate: jest.fn(), isPending: false }),
   useDeleteCustomer: () => ({ mutate: jest.fn(), isPending: false }),
-  useBatchDeleteCustomers: () => ({ mutateAsync: mockBatchDelete, isPending: false }),
+  // The message-count test below runs the real hook.
+  useBatchDeleteCustomers: () =>
+    mockRealBatch
+      ? jest.requireActual("@/lib/api/customers").useBatchDeleteCustomers()
+      : { mutateAsync: mockBatchDelete, isPending: false },
   useExportCustomers: () => ({ mutate: jest.fn(), isPending: false }),
   useMergeCustomers: () => ({ mutate: jest.fn(), isPending: false }),
   useRestoreCustomer: () => ({ mutate: jest.fn(), isPending: false }),
@@ -61,21 +69,37 @@ const refuse = (message: string) =>
   mockBatchDelete.mockRejectedValue({ response: { status: 409, data: { message } } });
 
 /** Select everyone, press Delete, confirm. */
-async function deleteAll(beforeDelete?: () => void) {
-  renderWithProviders(<CustomersPage />);
+async function deleteAll(beforeDelete?: () => void, queryClient?: QueryClient) {
+  renderWithProviders(<CustomersPage />, { queryClient });
   fireEvent.click(screen.getByRole("button", { name: /^select$/i }));
   fireEvent.click(within(screen.getByRole("table")).getAllByRole("checkbox")[0]);
   beforeDelete?.();
   fireEvent.click(screen.getByRole("button", { name: "Delete 51" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
-  await waitFor(() => expect(mockBatchDelete).toHaveBeenCalledWith(mockRows.map((c) => c.id)));
+  if (!mockRealBatch)
+    await waitFor(() => expect(mockBatchDelete).toHaveBeenCalledWith(mockRows.map((c) => c.id)));
 }
 
 describe("CustomersPage: bulk delete blocked by invoices (W-2984)", () => {
   beforeEach(() => {
     jest.clearAllMocks();
     mockData.data = mockRows;
+    mockRealBatch = false;
+  });
+
+  it("with the app's real error handler a refused bulk delete shows one message", async () => {
+    mockRealBatch = true;
+    const post = jest
+      .spyOn(apiClient, "post")
+      .mockRejectedValue(refusal(409, { message: serverText(50) }));
+    const appToast = jest.fn();
+    await deleteAll(undefined, queryClientWithGlobalErrorToast(appToast));
+    expect(
+      await screen.findByText(`${HEAD}Ann, Ben, Cy and 47 more. Nothing was deleted.`),
+    ).toBeInTheDocument();
+    expect(appToast).not.toHaveBeenCalled();
+    post.mockRestore();
   });
 
   it.each([
@@ -88,7 +112,7 @@ describe("CustomersPage: bulk delete blocked by invoices (W-2984)", () => {
     await deleteAll(() => {
       mockData.data = mockRows.slice(gone);
     });
-    expect(await screen.findByText(`${HEAD}${ending}`)).toBeInTheDocument();
+    expect(await screen.findByText(`${HEAD}${ending} Nothing was deleted.`)).toBeInTheDocument();
   });
 
   it.each([
@@ -100,7 +124,7 @@ describe("CustomersPage: bulk delete blocked by invoices (W-2984)", () => {
   ])("%i blocked: the message ends in %j and everyone stays selected", async (n, names) => {
     refuse(serverText(n));
     await deleteAll();
-    expect(await screen.findByText(`${HEAD}${names}`)).toBeInTheDocument();
+    expect(await screen.findByText(`${HEAD}${names} Nothing was deleted.`)).toBeInTheDocument();
     expect(screen.getByText("Failed to delete customers")).toBeInTheDocument();
     expect(screen.getByText("51 customers selected")).toBeInTheDocument();
   });

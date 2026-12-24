@@ -99,6 +99,8 @@ export function useDeleteSupplier() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => apiClient.delete(`/suppliers/${id}`).then((r) => r.data),
+    // W-2984: both delete buttons show their own message, so a bulk delete is one message, not one per supplier.
+    meta: { localErrorToast: true },
     onSuccess: () => invalidateSupplierLists(qc),
   });
 }

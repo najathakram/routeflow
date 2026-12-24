@@ -1,5 +1,7 @@
 import * as React from "react";
 import { screen, within, renderWithProviders, fireEvent, waitFor } from "@/test-utils/render";
+import { apiClient } from "@/lib/api-client";
+import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
 import SuppliersPage from "./page";
 
 /** OB-3 (F140, F150): card actions act in place; bulk delete asks first. */
@@ -7,6 +9,7 @@ import SuppliersPage from "./page";
 const push = jest.fn();
 const deactivate = jest.fn().mockResolvedValue({});
 const del = jest.fn().mockResolvedValue({});
+let mockRealDelete = false;
 jest.mock("next/navigation", () => ({
   useRouter: () => ({ push, replace: jest.fn() }),
   usePathname: () => "/suppliers",
@@ -23,10 +26,17 @@ jest.mock("@/lib/api/suppliers", () => ({
   useCreateSupplier: () => ({ mutateAsync: jest.fn(), isPending: false }),
   useUpdateSupplier: () => ({ mutateAsync: jest.fn(), isPending: false }),
   useDeactivateSupplier: () => ({ mutateAsync: deactivate, isPending: false }),
-  useDeleteSupplier: () => ({ mutateAsync: del, isPending: false }),
+  // The message-count test below runs the real hook.
+  useDeleteSupplier: () =>
+    mockRealDelete
+      ? jest.requireActual("@/lib/api/suppliers").useDeleteSupplier()
+      : { mutateAsync: del, isPending: false },
 }));
 
-beforeEach(() => jest.clearAllMocks());
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockRealDelete = false;
+});
 
 describe("OB-3 supplier actions", () => {
   it("grid view: Deactivate (and its confirm) never opens the supplier", async () => {
@@ -73,6 +83,39 @@ describe("OB-3 supplier actions", () => {
     expect(screen.getByText(/1 couldn.t be deleted: Bolt Supply/)).toBeInTheDocument();
     // only the failed supplier stays selected
     expect(screen.getByText("1 supplier selected")).toBeInTheDocument();
+  });
+
+  it("with the app's real error handler 50 refusals show one message (W-2984)", async () => {
+    mockRealDelete = true;
+    const remove = jest
+      .spyOn(apiClient, "delete")
+      .mockRejectedValue(refusal(400, { message: "has bills" }));
+    const appToast = jest.fn();
+    data.data = Array.from({ length: 50 }, (_, i) => ({
+      ...rows[0],
+      id: `m${i}`,
+      name: ["Ann", "Ben", "Cy"][i] ?? `Shop ${i + 1}`,
+    }));
+    try {
+      renderWithProviders(<SuppliersPage />, {
+        queryClient: queryClientWithGlobalErrorToast(appToast),
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      fireEvent.click(screen.getByLabelText("Select all"));
+      fireEvent.click(screen.getByRole("button", { name: "Delete 50" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: /^delete/i }));
+      expect(
+        await screen.findByText(
+          "50 couldn't be deleted: Ann, Ben, Cy and 47 more. Nothing was deleted.",
+        ),
+      ).toBeInTheDocument();
+      expect(remove).toHaveBeenCalledTimes(50);
+      expect(appToast).not.toHaveBeenCalled();
+    } finally {
+      data.data = rows;
+      remove.mockRestore();
+    }
   });
 
   it("bulk delete with many failures: names three, counts the rest, and keeps them all selected (W-2984)", async () => {
