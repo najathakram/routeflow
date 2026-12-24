@@ -204,8 +204,8 @@ const PAYMENT_HEADS = [PAYMENT_LINE, "payment.recorded-by-support"];
 /** A later invoice of a split payment: its invoice's History shows it, the feed leaves it out. */
 const PAYMENT_PARTS = ["payment.recorded-part", "payment.recorded-by-support-part"];
 /** A split's rows are written in one request, so within minutes of its first. */
-const PAYMENT_SPLIT_MS = 10 * 60_000;
-const splitEnd = (at: string) => new Date(Date.parse(at) + PAYMENT_SPLIT_MS).toISOString();
+const SPLIT_WINDOW_MS = 10 * 60_000;
+const splitEnd = (at: string) => new Date(Date.parse(at) + SPLIT_WINDOW_MS).toISOString();
 const groupOf = (refs: AuditHistoryEntry["refs"]) =>
   refs.find((r) => r.type === "PaymentGroup")?.id;
 
