@@ -3440,6 +3440,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
     id: string,
     dto: { amount: number; method: string; reference?: string; notes?: string },
     performedById?: string,
+    idempotencyKey?: string,
   ) {
     // F10-004: reject non-positive amounts. A negative/zero payment would reduce
     // totalPaid and could flip the bill's status, corrupting AP balances. The
@@ -3450,7 +3451,29 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
         message: "Payment amount must be greater than zero.",
       });
     }
-    return this.prisma.tenantTransaction(async (tx) => {
+    const billInclude = {
+      supplier: { select: { id: true, name: true } },
+      payments: { orderBy: { createdAt: "desc" as const } },
+      items: {
+        include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
+      },
+    };
+    // W-3005: the saved id is the payment's, so a payment since moved off the bill answers 410.
+    const replay = createReplay({
+      ...this.paymentReplay(idempotencyKey),
+      scope: "vendorBillPayment",
+      body: { billId: id, ...dto },
+      load: async (paymentId) => {
+        const bill = await this.prisma.forTenant().vendorBill.findFirst({
+          where: { payments: { some: { id: paymentId } } },
+          include: billInclude,
+        });
+        return bill;
+      },
+    });
+    const saved = await replay.before();
+    if (saved) return saved;
+    const write = async (tx: any) => {
       // B285: lock the bill BEFORE reading its payments — two concurrent payments both read the
       // same alreadyPaid, both passed the remaining-balance check, and one overwrote totalPaid;
       // a void racing a payment un-voided the bill. Everything below reads fresh under the lock.
@@ -3497,13 +3520,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       const updated = await tx.vendorBill.update({
         where: { id },
         data: { totalPaid: newPaid, status: newStatus as any },
-        include: {
-          supplier: { select: { id: true, name: true } },
-          payments: { orderBy: { createdAt: "desc" } },
-          items: {
-            include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
-          },
-        },
+        include: billInclude,
       });
       // W-1504 R8: `bill` was read under the row lock above.
       await auditBillEvent(tx, {
@@ -3515,8 +3532,30 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
         after: updated,
         refs: [{ type: "BillPayment", id: payment.id }],
       });
-      return updated;
-    });
+      return { id: payment.id, updated };
+    };
+    const done = await this.prisma.tenantTransaction((tx) => replay.inTx(tx, () => write(tx)));
+    return "twinId" in done ? replay.replay(done.twinId) : done.updated;
+  }
+
+  /** W-3005: what both supplier-payment routes answer to a repeated Idempotency-Key. */
+  private paymentReplay(key?: string) {
+    return {
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key,
+      conflict: {
+        code: API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT,
+        idField: "savedPaymentId",
+        message:
+          "Your first try was saved as a supplier payment, so these changes were not saved. Check the saved payment first.",
+      },
+      gone: {
+        code: API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED,
+        message:
+          "The payment saved from your first try has since been removed from its bill. Start a new payment to enter it again.",
+      },
+    };
   }
 
   /**
@@ -3666,7 +3705,11 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
    * allocations summing past `totalAmount`, throws and rolls back the whole
    * group — nothing is half-written.
    */
-  async recordSupplierPayment(dto: RecordSupplierPaymentDto, performedById?: string) {
+  async recordSupplierPayment(
+    dto: RecordSupplierPaymentDto,
+    performedById?: string,
+    idempotencyKey?: string,
+  ) {
     // Resolve the supplier through the tenant-scoped client first, exactly as
     // getSupplierStatement does. Without it an unknown id surfaces as a raw
     // Prisma FK error (500) from the SupplierCredit write below, and another
@@ -3688,10 +3731,19 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       });
     }
 
+    const replay = createReplay({
+      ...this.paymentReplay(idempotencyKey),
+      scope: "supplierPayment",
+      body: dto,
+      load: (groupId) => this.loadSupplierPayment(groupId, dto),
+    });
+    const saved = await replay.before();
+    if (saved) return saved;
+
     const paymentGroupId = randomUUID();
     const paidAt = paidInstantOf(dto.paidAt, await tenantTimeZone(this.prisma)); // SA-943: tenant-local day, today = now
 
-    return this.prisma.tenantTransaction(async (tx) => {
+    const write = async (tx: any) => {
       // B285: lock EVERY allocated bill (sorted) before reading any payments, so a recordPayment /
       // voidBill racing this apply can't leave a stale alreadyPaid or a payment on a void bill.
       await lockBillRows(
@@ -3817,8 +3869,36 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
         extra: { paymentGroupId },
       });
 
-      return { paymentGroupId, payments, excess: Math.max(0, excess), bills };
+      return { id: paymentGroupId, payments, excess: Math.max(0, excess), bills };
+    };
+    const done = await this.prisma.tenantTransaction((tx) => replay.inTx(tx, () => write(tx)));
+    if ("twinId" in done) return replay.replay(done.twinId);
+    const { id: _id, ...result } = done;
+    return { paymentGroupId, ...result };
+  }
+
+  /**
+   * The answer of a saved lump-sum payment, read back by its group. An amount kept wholly as credit has no
+   * payment rows (supplier credits are never deleted); otherwise no rows left means they were removed.
+   */
+  private async loadSupplierPayment(paymentGroupId: string, dto: RecordSupplierPaymentDto) {
+    const applied = dto.allocations
+      .map((a) => roundMoney(Number(a.amount)))
+      .filter((amount) => amount > 0.001);
+    // The group id came from this business's own key.
+    const payments = await this.prisma.billPayment.findMany({ where: { paymentGroupId } });
+    if (applied.length && !payments.length) return null;
+    const bills = await this.prisma.forTenant().vendorBill.findMany({
+      where: { id: { in: payments.map((p) => p.vendorBillId) } },
+      select: { id: true, status: true, totalPaid: true },
     });
+    const excess = roundMoney(dto.totalAmount - applied.reduce((s, a) => roundMoney(s + a), 0));
+    return {
+      paymentGroupId,
+      payments,
+      excess: excess > 0.001 ? excess : 0,
+      bills: bills.map((b) => ({ ...b, totalPaid: Number(b.totalPaid) })),
+    };
   }
 
   /**
