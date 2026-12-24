@@ -1,4 +1,4 @@
-import { Injectable, Logger } from "@nestjs/common";
+import { Injectable, Logger, Optional } from "@nestjs/common";
 import { fromCents } from "@routeflow/pricing";
 import {
   deriveBillingState,
@@ -14,6 +14,7 @@ import { isOwed } from "./dunning-core";
 import { DUNNING_PAUSE_HOURS, DUNNING_FALLBACK_ZONE, HOUR_MS } from "./dunning-config";
 import { dunningZone } from "./dunning-zone";
 import { StripeService } from "./stripe.service";
+import { EntitlementAuthority } from "./entitlement-authority.service";
 
 /**
  * SA-733r6 (B4): the facts the subscription view adds so the web banner and the Billing card render from ONE read.
@@ -167,6 +168,7 @@ export class SubscriptionBillingExtras {
   constructor(
     private readonly prisma: PrismaService,
     private readonly stripe: StripeService,
+    @Optional() private readonly authority?: EntitlementAuthority,
   ) {}
 
   async read(
@@ -196,9 +198,36 @@ export class SubscriptionBillingExtras {
     };
   }
 
-  /** AUTOPAY-1 PR-S: a price override changes what the next renewal charges; drop the cached preview (and card). */
-  forgetNextCharge(tenantId: string): void {
+  /**
+   * Something changed for this business (our own write, a Stripe message, the return from Stripe): drop every stored
+   * answer about it, so the next read asks again. Per server process: another replica keeps its own until it expires.
+   */
+  forget(tenantId: string): void {
     this.cache.delete(`card:${tenantId}`);
+    for (const key of this.cache.keys()) {
+      if (key.startsWith(`open:${tenantId}:`)) this.cache.delete(key);
+    }
+    this.authority?.invalidate(tenantId); // the trial end and status too (30 s answer)
+  }
+
+  /** {@link forget} for the business a Stripe event is about. Never throws: clearing must not fail a webhook. */
+  async forgetForStripeEvent(event: any): Promise<void> {
+    try {
+      const object = event?.data?.object;
+      let tenantId: string | undefined = object?.metadata?.tenantId;
+      const customer = object?.object === "customer" ? object.id : object?.customer;
+      const customerId = typeof customer === "string" ? customer : customer?.id;
+      if (!tenantId && customerId) {
+        const sub = await this.prisma.tenantSubscription.findFirst({
+          where: { stripeCustomerId: customerId },
+          select: { tenantId: true },
+        });
+        tenantId = sub?.tenantId;
+      }
+      if (tenantId) this.forget(tenantId);
+    } catch (err) {
+      this.logger.warn(`could not clear billing answers: ${(err as Error).message}`);
+    }
   }
 
   /**

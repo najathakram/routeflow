@@ -264,6 +264,8 @@ export interface PaymentDueView {
   periodLabel: string | null;
   /** ISO start of the period the payment covers; null when nothing is due. */
   periodStart: string | null;
+  /** What follows on the 1st of each month, whole cents; only while a payment is due. */
+  thenMonthlyCents?: number;
   /**
    * SA-801 / SA-806: nothing is charged now but the card must be added by `cardBy`. `due` stays false. The banner
    * reads "Add your card before {cardBy} to keep RouteFlow running." / "You won't be charged until {chargeStartsOn}."

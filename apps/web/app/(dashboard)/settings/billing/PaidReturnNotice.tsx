@@ -79,7 +79,9 @@ function PaidReturnNoticeBody() {
   const firstCharge = data?.firstChargeAt && formatChargeDate(data.firstChargeAt, tz.zone ?? "UTC");
   const cardCopy = firstCharge
     ? `Card added. First charge ${firstCharge}.`
-    : "Card added. It can take a few minutes to confirm.";
+    : data?.status === "TRIAL"
+      ? "Saving your card..."
+      : "Card added. It can take a few minutes to confirm.";
   if (!paid) {
     // `?checkout=cancelled`: nothing was charged. One neutral line; the Pay control stays ready.
     return (

@@ -204,6 +204,7 @@ describe("SA-806 R1/R2: the quoted terms hold until D = A - 72 h", () => {
       amountCents: 31000,
       periodLabel: "November 2026",
       periodStart: NOV_1,
+      thenMonthlyCents: 31000,
       cardNeeded: false,
       chargeStartsOn: null,
       cardBy: null,

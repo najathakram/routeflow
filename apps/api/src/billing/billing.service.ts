@@ -92,6 +92,8 @@ import {
 } from "./plan-catalog.constants";
 import { BillingNotificationService } from "./billing-notification.service";
 import { FirstChargeNoticeService } from "./first-charge-notice.service";
+import { SubscriptionBillingExtras } from "./subscription-billing-extras";
+import { paymentServiceUnreachable } from "./payment-service-unreachable";
 import { PlanTransitionConfigService } from "./plan-transition-config.service";
 import { SubscriptionMutationService } from "./subscription-mutation.service";
 import { ScheduledPriceChangeService } from "./scheduled-price-change";
@@ -373,6 +375,7 @@ export class BillingService {
     private readonly catalog?: PlanCatalogService,
     // W-2917 P3: the "Card added" mail, on the day; its own hourly pass is the backstop.
     @Optional() private readonly firstCharge?: FirstChargeNoticeService,
+    @Optional() private readonly extras?: SubscriptionBillingExtras,
   ) {
     // MRR has ONE writer: dunning's pause and resume book their delta through this class's transitionAndEmit.
     this.dunning?.bindTransition((...args) => this.transitionAndEmit(...args));
@@ -678,11 +681,7 @@ export class BillingService {
       throw adminLockedRefusal();
     }
 
-    if (!this.stripe.isConfigured) {
-      throw new BadRequestException(
-        "Stripe is not configured. Set STRIPE_SECRET_KEY to enable billing.",
-      );
-    }
+    if (!this.stripe.isConfigured) throw paymentServiceUnreachable();
 
     const interval: "month" | "year" = opts?.interval === "year" ? "year" : "month";
 
@@ -881,9 +880,7 @@ export class BillingService {
           this.logger.error(
             `createCheckoutSession tenant ${tenantId}: could not read subscription ${cardSubId} at Stripe: ${(err as Error)?.message}`,
           );
-          throw new ServiceUnavailableException(
-            "We couldn't check your current subscription with our payment provider. Nothing was created. Please try again.",
-          );
+          throw paymentServiceUnreachable();
         }
         // Stripe no longer knows this subscription (deleted / wrong account) — the
         // stored id is stale, so a fresh checkout is the correct recovery.
@@ -1437,6 +1434,9 @@ export class BillingService {
           what: `${event?.type ?? "unknown"} event`,
         },
       );
+    } finally {
+      // every event, handled or not: after the handlers wrote, the stored answers are old
+      await this.extras?.forgetForStripeEvent(event);
     }
   }
 

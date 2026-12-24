@@ -468,6 +468,8 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.CHECKOUT_PAYMENT_PROCESSING]:
     "Your card payment is still being confirmed. This change is available once it clears.",
   // AUTOPAY-1 W2.12 (SA-C 7307573633): the card-first switch couldn't be read; a plan pick changed nothing.
+  [API_ERROR_CODES.PAYMENT_SERVICE_UNREACHABLE]:
+    "We can't reach the payment service. Try again in a few minutes.",
   [API_ERROR_CODES.CARD_FIRST_UNAVAILABLE]:
     "Couldn't change your plan right now. Nothing was changed. Try again in a moment.",
   [API_ERROR_CODES.CHOOSE_PLAN_AT_CHECKOUT]:

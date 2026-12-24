@@ -252,6 +252,8 @@ export class PaymentDueService {
         amountCents: plan.stub.totalCents,
         periodLabel: describeStubPeriod(plan.stub.from, plan.stub.to),
         periodStart: plan.stub.from.toISOString(),
+        // the planner's monthly, the figure the card session bills after this payment
+        ...(report.recurringCents != null && { thenMonthlyCents: report.recurringCents }),
         cardNeeded: false,
         chargeStartsOn: null,
         cardBy: null,

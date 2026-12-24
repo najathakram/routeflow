@@ -161,7 +161,8 @@ export class SubscriptionService {
   }
 
   /** The tenant's current plan + add-ons + renewal state (settings-billing header). */
-  async getSubscription(tenantId: string) {
+  async getSubscription(tenantId: string, opts?: { fresh?: boolean }) {
+    if (opts?.fresh) this.billingExtras?.forget(tenantId);
     const ent = await this.entitlements.resolve(tenantId);
     const version = await this.catalog.getVersionForTenant(ent.planVersionId);
     const def = version.definitions.find((d) => d.planKey === ent.planKey);
