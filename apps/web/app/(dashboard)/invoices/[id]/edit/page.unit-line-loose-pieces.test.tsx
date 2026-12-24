@@ -171,9 +171,65 @@ describe("invoice edit: 3 Cases + 8 pcs says its 44 pieces before Save (W-2801)"
     ["5 Each", EACH, "$25.00"],
     ["3 boxes + 8 pcs", { ...PART, unitLabel: null }, "$88.00"],
     ["a single line of 5", { ...EACH, unitLabel: null, unitsPerBox: null }, "$25.00"],
-    ["0 Cases + 8 pcs (W-2841)", { ...PART, qty: 8, boxes: 0, subtotal: 16 }, "$0.00"],
   ])("control: %s is as today", (_what, line, amount) => {
     open(line);
     expect(shown()).toEqual(all(amount));
+  });
+});
+
+describe("invoice edit: 0 Cases + 8 pcs shows its amount and saves (W-2871)", () => {
+  const ZERO = { ...PART, qty: 8, boxes: 0, subtotal: 16 };
+  const save = async () => {
+    const calls = previewMutate.mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    await waitFor(() => expect(previewMutate).toHaveBeenCalledTimes(calls + 1));
+    return previewMutate.mock.calls[calls][0];
+  };
+  const sentAsStored = { id: "li-1", qty: 0, unitLabel: "Case" };
+
+  it("opens on its real amount: 0 Cases + 8 pcs, 16.00", () => {
+    open(ZERO);
+    expect(shown()).toEqual(all("$16.00", LOOSE));
+    expect(screen.getByLabelText("Qty")).toHaveValue("0");
+  });
+
+  it.each([
+    ["30", "$20.00"],
+    ["20", "$13.33"],
+  ])("a new price of %s is on the 8 pieces, and it saves twice", async (p, sum) => {
+    open(ZERO);
+    type("Unit price", p);
+    expect(shown()).toEqual(all(sum, LOOSE));
+    for (let i = 0; i < 2; i++) {
+      const sent = await save();
+      expect(sent.items[0]).toMatchObject({ ...sentAsStored, unitPrice: Number(p) });
+    }
+  });
+
+  it.each([
+    ["a note", "Notes", "Leave at the back"],
+    ["a due date", "Due date", "2026-10-30"],
+  ])("%s alone saves, twice", async (_what, label, value) => {
+    open(ZERO);
+    type(label, value);
+    for (let i = 0; i < 2; i++) {
+      expect((await save()).items[0]).toMatchObject(sentAsStored);
+    }
+  });
+
+  it("another count is whole Cases, and 0 is its 8 pieces again", () => {
+    open(ZERO);
+    type("Qty", "1");
+    expect(shown()).toEqual(all("$24.00"));
+    type("Qty", "0");
+    expect(shown()).toEqual(all("$16.00", LOOSE));
+  });
+
+  it("a line that is truly 0 is still refused, in today's words", () => {
+    open(WHOLE);
+    type("Qty", "0");
+    fireEvent.click(screen.getByRole("button", { name: /save changes/i }));
+    expect(screen.getByText("All quantities must be greater than 0.")).toBeInTheDocument();
+    expect(previewMutate).not.toHaveBeenCalled();
   });
 });

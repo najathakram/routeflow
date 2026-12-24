@@ -283,6 +283,13 @@ describe("order edit: 3 Cases + 8 pcs says its 44 pieces before Save (W-2801)", 
       for (const key of ["qty", "boxes", "pieces"]) expect(entry).not.toHaveProperty(key);
     });
 
+    it("W-2871: there is no count to type 0 into; the line's Remove button takes it off", async () => {
+      await open(EIGHT);
+      expect(within(row()).queryByRole("spinbutton", { name: /^Qty/ })).toBeNull();
+      fireEvent.click(within(row()).getByRole("button", { name: /^Remove / }));
+      expect(row()).toBeNull();
+    });
+
     it("a note goes with no quantity and no price", async () => {
       await open(EIGHT);
       const note = within(row()).getByPlaceholderText(/Note for this line/);

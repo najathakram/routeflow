@@ -40,6 +40,22 @@ describe("unitLineCount (SA-388, #2276)", () => {
   });
 });
 
+describe("storedUnitSplit at a count of 0 (W-2871)", () => {
+  const ZERO = { unitLabel: "Case", qty: 8, boxes: 0, pieces: 8, unitsPerBox: 12 };
+
+  it("0 Cases + 8 pcs keeps its pieces at its count of 0, and at no other count", () => {
+    const at = (qty: unknown) => storedUnitSplit({ unitLabel: "Case", qty }, ZERO);
+    expect(at(0)).toEqual({ qty: 8, boxes: 0, pieces: 8 });
+    expect(at(1)).toBeNull();
+    expect(at(undefined)).toBeNull();
+  });
+
+  it("a line that is truly 0 has nothing to keep", () => {
+    const line = { unitLabel: "Case", qty: 0 };
+    expect(storedUnitSplit(line, { ...ZERO, qty: 0, pieces: 0 })).toBeNull();
+  });
+});
+
 describe("storedUnitSplit (W-2801)", () => {
   const PART = { unitLabel: "Case", qty: 44, boxes: 3, pieces: 8, unitsPerBox: 12 };
   const KEPT = { qty: 44, boxes: 3, pieces: 8 };
@@ -72,7 +88,7 @@ describe("storedUnitSplit (W-2801)", () => {
       "loose pieces and no whole Case",
       { unitLabel: "Case", qty: 0 },
       { ...PART, qty: 8, boxes: 0 },
-      null,
+      { qty: 8, boxes: 0, pieces: 8 },
     ],
     ["a split that isn't its quantity", { unitLabel: "Case", qty: 3 }, { ...PART, qty: 40 }, null],
     ["no pack size", { unitLabel: "Case", qty: 3 }, { ...PART, unitsPerBox: null }, null],

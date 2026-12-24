@@ -959,6 +959,56 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     expect(await figuresOf(s)).toEqual(held(44, 3, 8, 110));
   }, 90_000);
 
+  // --- W-2871: 0 Cases + 8 pcs has no count to send but 0, and it saves as it is held ----------------------------------
+
+  const ZERO = { unitsPerBox: 12, boxes: 0, pieces: 8, qty: 8, subtotal: 16 };
+
+  it.each([
+    ["a new price of 30.00", { unitPrice: 30 }, 20],
+    ["a new price of 20.00", { unitPrice: 20 }, 13.33],
+    ["the stored price", {}, 16],
+  ])(
+    "W-2871: invoice screen, 0 Cases + 8 pcs, %s: the 8 pieces stay, no stock row, saved twice",
+    async (_what, change, total) => {
+      const s = await seed({ shape: ZERO });
+      for (let i = 0; i < 2; i++) {
+        await save(s, await sentBody(s, change));
+        expect(await figuresOf(s)).toEqual(held(8, 0, 8, total));
+      }
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  it.each([
+    ["the due date", { dueDate: "2027-01-15T00:00:00.000Z" }, {}],
+    ["the invoice's note", { notes: "Leave at the back door" }, {}],
+    ["the line's own note", {}, { notes: "Top shelf" }],
+  ])(
+    "W-2871: 0 Cases + 8 pcs, only %s changed: saves twice, 8 pieces stay and nothing is asked",
+    async (_what, header, line) => {
+      const s = await seed({ shape: ZERO });
+      for (let i = 0; i < 2; i++) {
+        const body = { ...(await sentBody(s, line)), ...header };
+        expect(await saveAsPromised(s, body)).toEqual({ after: held(8, 0, 8, 16), cuts: [] });
+      }
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  it("W-2871: order screen, a new price alone on 0 Cases + 8 pcs: the 8 pieces stay", async () => {
+    const s = await seed({ shape: ZERO });
+    await edit(s, priceOnly(s, 30));
+    expect(await figuresOf(s)).toEqual(held(8, 0, 8, 20));
+  }, 90_000);
+
+  it("W-2841: order screen, a new price alone on an Each line that stored its own count: it saves", async () => {
+    const s = await seed({ shape: { ...EACH, boxes: 5, pieces: 0 } });
+    await edit(s, priceOnly(s, 6));
+    expect(await figuresOf(s)).toEqual(held(5, null, null, 30)); // a factor-1 line stores no split
+  }, 90_000);
+
   it("guard: an operator may not reprice a delivered 3 Cases + 8 pcs on either screen, and nothing moves", async () => {
     const s = await seed({ shape: PART, role: "OPERATOR" });
     await expect(edit(s, priceOnly(s, 30))).rejects.toMatchObject({ status: 400 });
