@@ -202,6 +202,9 @@ export const TENANT_JOBS: Readonly<Record<string, TenantJobSpec>> = {
   "billing.dunningDiscovery": PLATFORM("dunning"),
   "billing.pauseReconcile": PLATFORM("dunning pause"),
   "billing.pauseReconcileFirst": PLATFORM("dunning pause"),
+  "billing.firstChargeNotice": PLATFORM(
+    "RouteFlow billing notice to tenant admins before a saved card is first charged (W-2917): read-only and suspended included, Stripe charges them too",
+  ),
   "billing.paymentDueNotice": PLATFORM(
     "RouteFlow billing notice to tenant admins (AUTOPAY-1 PR-N1): reads ACTIVE PRODUCTION only; writes a claim + audit row per send",
   ),

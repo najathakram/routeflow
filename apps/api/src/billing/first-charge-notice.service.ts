@@ -45,7 +45,8 @@ export class FirstChargeNoticeService {
       const chargeAt = sub?.nextChargeAt;
       if (!sub?.stripeSubId || !chargeAt || chargeAt.getTime() <= now || sub.cancelAtPeriodEnd)
         return;
-      if (sub.tenant.status !== "ACTIVE" || sub.tenant.deletedAt) return;
+      // TRIAL = a bank debit still clearing; paused = Stripe voids the charge. Read-only or suspended is still charged.
+      if (sub.tenant.status === "TRIAL" || sub.tenant.deletedAt || sub.pausedAt) return;
       const saved = await this.prisma.billingNotificationLog.findUnique({
         where: {
           tenantId_milestone_key: {

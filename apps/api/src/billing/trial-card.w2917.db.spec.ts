@@ -535,6 +535,25 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
       ]);
     });
 
+    it.each([
+      ["READ_ONLY", null, 2],
+      ["SUSPENDED", null, 2],
+      ["READ_ONLY", new Date("2026-12-22T00:00:00.000Z"), 0],
+    ] as const)(
+      "%s after the card was saved, payments paused %s: %s more mails",
+      async (status, pausedAt, more) => {
+        at("2026-12-20T15:00:00.000Z");
+        const id = await trial(DEC_31);
+        await finish(id, await addCard(id));
+        mails = [];
+        await prisma.tenant.update({ where: { id }, data: { status } });
+        await prisma.tenantSubscription.update({ where: { tenantId: id }, data: { pausedAt } });
+        await sweepAt("2026-12-25T13:00:00.000Z");
+        await sweepAt("2026-12-31T13:00:00.000Z");
+        expect(mails).toHaveLength(more);
+      },
+    );
+
     it("fewer than 7 days left: the first mail and the 1-day mail only", async () => {
       at("2026-12-25T18:00:00.000Z");
       const id = await trial(DEC_31);
