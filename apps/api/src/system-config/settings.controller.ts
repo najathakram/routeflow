@@ -17,7 +17,11 @@ import {
   ValidationPipe,
 } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
-import { taxPercentPrecisionError } from "@routeflow/pricing";
+import {
+  parseProductTotalsPlaces,
+  PRODUCT_TOTALS_PLACES,
+  taxPercentPrecisionError,
+} from "@routeflow/pricing";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
@@ -902,6 +906,15 @@ export class SettingsController {
     if (dto.productTotalsPlaces !== undefined) {
       const places = JSON.stringify([...new Set(dto.productTotalsPlaces)]); // W-2719
       await this.svc.set(PRODUCT_TOTALS_PLACES_KEY, places, "customer");
+    }
+    const { productTotalsOn: on, productTotalsOff: off } = dto;
+    if (on !== undefined || off !== undefined) {
+      const change = (before: string | null) => {
+        const had = parseProductTotalsPlaces(before);
+        const now = PRODUCT_TOTALS_PLACES.filter((p) => p === on || (p !== off && had.includes(p)));
+        return JSON.stringify(now); // W-2799
+      };
+      await this.svc.set(PRODUCT_TOTALS_PLACES_KEY, change, "customer");
     }
     if (dto.depositDefaultPercent !== undefined) {
       await this.svc.set(
