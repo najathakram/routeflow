@@ -12,6 +12,8 @@ export interface PayRequestView<TDate = string> {
   to: { email: string; name: string; confirmed: boolean }[];
   /** When the card is charged. Null when `blocked`. */
   charge: string | null;
+  /** What the business is told when a card is charged later, also when `blocked`: a link sent by hand has the same terms. */
+  cardLater: string | null;
   /** Why asking isn't possible, and what to do. Null: it is. */
   blocked: string | null;
   /** `blocked` only because the plan has no price: the way out is the price form. */

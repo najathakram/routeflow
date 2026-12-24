@@ -1,3 +1,4 @@
+import type { SelfPayReason } from "@routeflow/types";
 import { BillingNotificationService } from "./billing-notification.service";
 import { PayRequestService } from "./pay-request.service";
 
@@ -88,6 +89,7 @@ function build(
     } as any,
     { resolveTenantPricing: async () => ({ source: "override" }) } as any,
     new BillingNotificationService(prisma, { sendPlatform } as any),
+    { invalidate: () => undefined } as any,
   );
   return { svc, sendPlatform, logs, audits, mails: () => sendPlatform.mock.calls.map(([m]) => m) };
 }
@@ -209,14 +211,18 @@ describe("Ask to Pay", () => {
     ],
     [
       "trial ended",
-      {},
-      "The card is charged today for the days until February 1, 2027, then $149.00 on the 1st of each month.",
+      { offer: { firstChargeAt: new Date("2027-01-01T12:00:00Z") } },
+      "The card is charged about $28.24 today for the days until January 1, 2027, then $149.00 on the 1st of each month.",
       "Your card is charged the day you pay, for the days until the next 1st, then $149.00 on the 1st of each month.",
     ],
     [
       "active, no card, no payment",
-      { sub: { status: "ACTIVE" }, selfPay: { eligible: false, reason: "active_no_card" } },
-      "No recorded payment found. The card is charged today for the days until February 1, 2027, then $149.00 on the 1st of each month.",
+      {
+        sub: { status: "ACTIVE" },
+        selfPay: { eligible: false, reason: "active_no_card" },
+        offer: { firstChargeAt: new Date("2027-01-01T12:00:00Z") },
+      },
+      "No recorded payment found. The card is charged about $28.24 today for the days until January 1, 2027, then $149.00 on the 1st of each month.",
       "Your card is charged the day you pay",
     ],
     [
@@ -246,8 +252,8 @@ describe("Ask to Pay", () => {
           termsHoldUntil: new Date("2027-01-29T12:00:00Z"),
         },
       },
-      "The card is charged today: $149.00 for January 2027.",
-      "$149.00 for January 2027 is charged the day you pay. After January 28, the next month is added.",
+      "The card is charged today: $149.00 for January 2027, then $149.00 on the 1st of each month.",
+      "$149.00 for January 2027 is charged the day you pay, then $149.00 on the 1st of each month. If you pay after January 28, the next month is added.",
     ],
   ])("says when the card is charged, sheet and mail alike: %s", async (_name, o, sheet, mail) => {
     const h = build(o);
@@ -260,7 +266,7 @@ describe("Ask to Pay", () => {
   });
 
   it.each([
-    ["a test business", { tenant: { class: "TEST" } }, "isn't a live business"],
+    ["a test business", { tenant: { class: "TEST" } }, "This is a test business"],
     [
       "locked by an admin",
       { selfPay: { eligible: false, reason: "not_reinstatable" } },
@@ -308,7 +314,8 @@ describe("Ask to Pay", () => {
     ],
   ])("%s: says why and sends nothing", async (_name, o, why) => {
     const h = build(o);
-    const { blocked, status } = await h.svc.view("t1");
+    const { blocked, status, charge } = await h.svc.view("t1");
+    expect(charge).toBeNull();
     expect(blocked).toContain(why);
     expect(status).not.toMatch(/null|Nothing is due/);
     await expect(h.svc.ask("t1", "staff-1")).rejects.toMatchObject({
@@ -316,6 +323,44 @@ describe("Ask to Pay", () => {
     });
     expect(h.sendPlatform).not.toHaveBeenCalled();
     expect(h.logs).toHaveLength(0);
+  });
+
+  /** Every reason there is: a new one doesn't compile until it is here. */
+  const REASONS: Record<SelfPayReason, true> = {
+    trial_expired: true,
+    lite_payment_due: true,
+    trial_active: true,
+    active_no_card: true,
+    invoiced: true,
+    not_self_pay_state: true,
+    not_reinstatable: true,
+    external_payment: true,
+    live_subscription: true,
+    link_pending: true,
+    not_paying_row: true,
+    live_payments_off: true,
+    coupon_full: true,
+    no_price: true,
+    not_admin: true,
+    support_session: true,
+    unavailable: true,
+  };
+  it.each(Object.keys(REASONS))("the card and Send agree, word for word: %s", async (reason) => {
+    const h = build({ selfPay: { eligible: false, reason } });
+    const { blocked, charge } = await h.svc.view("t1");
+    expect(charge === null).toBe(blocked !== null);
+    if (blocked) {
+      await expect(h.svc.ask("t1", "staff-1")).rejects.toMatchObject({
+        response: { code: "PAY_REQUEST_NOT_POSSIBLE", message: blocked },
+      });
+    } else await h.svc.ask("t1", "staff-1");
+    expect(h.sendPlatform).toHaveBeenCalledTimes(blocked ? 0 : 1);
+  });
+
+  it("nobody to mail during a trial: a link sent by hand still says when the card is charged", async () => {
+    const h = build({ admins: [], sub: DAYS_LEFT, selfPay: { reason: "trial_active" } });
+    expect((await h.svc.view("t1")).cardLater).toContain("Add your card by January 4 and nothing");
+    expect((await build().svc.view("t1")).cardLater).toBeNull();
   });
 
   it("a trial that ended with no date on record never reads null", async () => {

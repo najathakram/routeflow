@@ -14,7 +14,8 @@ import {
 } from "./billing-notification.templates";
 import { BillingNotificationService } from "./billing-notification.service";
 import { BillingService, type OfferConfirm } from "./billing.service";
-import { CATCHUP_TRIAL_MIN_LEAD_MS } from "./catchup-plan";
+import { CATCHUP_TRIAL_MIN_LEAD_MS, stubLines } from "./catchup-plan";
+import { EntitlementsService } from "./entitlements.service";
 import { livePaymentsAllowed } from "./live-payments-wall";
 import { writeAdminNotice } from "./manual-invoice-notice";
 import {
@@ -31,6 +32,9 @@ import { PlatformPricingService } from "./platform-pricing.service";
 import { RF_INVOICE_SEND_COOLDOWN_MS } from "./rf-invoice/rf-invoice.constants";
 import { isSelfCancelledTrial } from "./self-checkout-eligibility";
 import { SubscriptionService } from "./subscription.service";
+
+const thenMonthly = (offer: OfferConfirm | null) =>
+  offer ? `, then ${money(offer.total)} on the 1st of each month` : "";
 
 /** Where a business stands: its sentence, and either how to ask it or why not. */
 type Standing = { status: string } & ({ ask: PayRequestAsk } | { blocked: string });
@@ -49,6 +53,7 @@ export class PayRequestService {
     private readonly billing: BillingService,
     private readonly pricing: PlatformPricingService,
     private readonly notifications: BillingNotificationService,
+    private readonly entitlements: EntitlementsService,
   ) {}
 
   async view(tenantId: string): Promise<PayRequestView<Date>> {
@@ -123,6 +128,8 @@ export class PayRequestService {
     });
     if (!tenant || tenant.deletedAt) throw new NotFoundException("Business not found");
     const businessName = tenant.name ?? tenant.slug;
+    // a business suspended a moment ago reads as suspended here too, not after the 30-second cache
+    this.entitlements.invalidate(tenantId);
     const [sub, offer, to, zone, asked, selfCancels] = await Promise.all([
       this.subscriptions.getSubscription(tenantId),
       this.offer(tenantId),
@@ -154,7 +161,7 @@ export class PayRequestService {
       ("ask" in standing ||
         ["no_price", "external_payment", "trial_active"].includes(sub.selfPay.reason));
     const blocked = !live
-      ? "This isn't a live business, so no real payment is possible. Change its class first."
+      ? "This is a test business, so no real payment is possible."
       : needsPrice
         ? "This plan has no price yet. Set a price first."
         : "blocked" in standing
@@ -170,6 +177,7 @@ export class PayRequestService {
       price,
       to,
       charge: ask?.charge ?? null,
+      cardLater: "ask" in standing && standing.ask.button === "Add Card" ? standing.ask.mail : null,
       blocked,
       needsPrice,
       canceled,
@@ -219,10 +227,14 @@ export class PayRequestService {
     day: (d: Date | string) => string,
   ): Promise<Standing> {
     const pay = sub.selfPay;
-    const first = pay.firstFullChargeAt ? day(pay.firstFullChargeAt) : null;
-    const month = !offer ? "" : `, then ${money(offer.total)} on the 1st of each month`;
+    const first = offer && day(offer.firstChargeAt);
+    const month = thenMonthly(offer);
+    // Stripe counts to the second they pay, so today's figure is "about"
+    const part = offer
+      ? stubLines(offer.total, [], new Date(), offer.firstChargeAt).reduce((n, l) => n + l.cents, 0)
+      : 0;
     const today: PayRequestAsk = {
-      charge: `The card is charged today for the days until ${first}${month}.`,
+      charge: `The card is charged about ${usd(part)} today for the days until ${first}${month}.`,
       mail: `Your card is charged the day you pay, for the days until the next 1st${month}.`,
       button: "Pay Now",
     };
@@ -350,10 +362,10 @@ export class PayRequestService {
       return {
         status: `Pays another way. ${due} is not paid yet.`,
         ask: {
-          charge: `The card is charged today: ${due}.`,
-          mail: `${due} is charged the day you pay. ${
+          charge: `The card is charged today: ${due}${thenMonthly(offer)}.`,
+          mail: `${due} is charged the day you pay${thenMonthly(offer)}. ${
             until
-              ? `After ${until}, the next month is added.`
+              ? `If you pay after ${until}, the next month is added.`
               : "The next month is added within a day."
           }`,
           button: "Pay Now",

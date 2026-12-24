@@ -20,6 +20,7 @@ const VIEW: PayRequestView = {
   price: { monthly: 100, source: "override", lines: [] },
   to: [{ email: "owner@acme.test", name: "Jamie", confirmed: false }],
   charge: "They can add a card now. Nothing is charged today. First charge January 1, 2027.",
+  cardLater: "Add your card by December 28 and nothing is charged that day.",
   blocked: null,
   needsPrice: false,
   canceled: null,
@@ -92,6 +93,22 @@ describe("Get Paid card", () => {
     expect(mockPost).toHaveBeenCalledWith("/platform-admin/tenants/t1/pay-request", { note: "Hi" });
     expect(await screen.findByText(/^Asked today at .*, not paid yet\.$/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ask Again" })).toBeInTheDocument();
+  });
+
+  it("suspended while the sheet was open: no Send and no Try Again, the card says why", async () => {
+    const blocked = "This business is locked, so a payment can't open it. Change its status first.";
+    mockPost.mockImplementation(async () => {
+      view = { ...VIEW, charge: null, blocked };
+      throw {
+        response: { status: 409, data: { code: "PAY_REQUEST_NOT_POSSIBLE", message: blocked } },
+      };
+    });
+    render(get);
+    fireEvent.click((await openSheet()).getByRole("button", { name: "Send" }));
+    expect(await screen.findByText(blocked)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(onCanAsk).toHaveBeenLastCalledWith(false);
   });
 
   it("a mail nobody accepted says so in the sheet and shows no request", async () => {
@@ -197,6 +214,21 @@ describe("the hand-copied payment link beside Ask to Pay", () => {
       "If they paid by bank and it isn't shown, record it first",
     );
     expect(screen.queryByText("Payment link")).not.toBeInTheDocument();
+  });
+
+  it("says before the link is made what a business with free days left is charged", async () => {
+    mockGet.mockImplementation(async (url: string) => {
+      if (url.endsWith("/pay-request")) return { data: view };
+      if (url.endsWith("/billing/pricing"))
+        return {
+          data: { ...PRICING, resolvable: true, monthly: 100, annual: 1200, source: "override" },
+        };
+      return { data: url.endsWith("/open-link") ? null : payReport };
+    });
+    render(<TenantPricingCard tenantId="t1" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Create link" }));
+    expect(await screen.findByText(`Tell them: “${VIEW.cardLater}”`)).toBeInTheDocument();
+    expect(mockPost).not.toHaveBeenCalled();
   });
 
   it("a link already open stays, so it can be canceled", async () => {

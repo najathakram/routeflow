@@ -23,6 +23,7 @@ import {
   isCatchupAmountChanged,
   type CatchupReportView,
 } from "@/lib/api/platform-catchup";
+import { fetchPayRequest } from "@/lib/api/pay-request";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { annualFromMonthly, fromCents } from "@routeflow/pricing";
 import { formatMoney } from "@/lib/format";
@@ -329,6 +330,7 @@ export function TenantPricingCard({
   const [msg, setMsg] = React.useState<{ type: "success" | "error"; text: string } | null>(null);
 
   const [confirmingLink, setConfirmingLink] = React.useState(false);
+  const [linkTerms, setLinkTerms] = React.useState<string | null>(null);
   const [checkoutLoading, setCheckoutLoading] = React.useState(false);
 
   // W-1338 PR-2: the one open link of this business (either kind), read from the API; null when none is open.
@@ -373,6 +375,15 @@ export function TenantPricingCard({
   React.useEffect(() => {
     loadPayReport();
   }, [loadPayReport, readAgainOn]);
+
+  /** W-2917: a card added in the free days is charged later, or a whole month at once: read now, said before the link. */
+  const askForLink = () => {
+    setLinkTerms(null);
+    setConfirmingLink(true);
+    fetchPayRequest(tenantId)
+      .then((v) => setLinkTerms(v.cardLater))
+      .catch(() => undefined); // the payment page itself still shows the amount
+  };
 
   // The link expires at its own `expiresAt`: a timer, plus a re-check when the tab wakes or regains focus (timers
   // are delayed across sleep), plus the check below for a link already past its expiry when read. An expired link is
@@ -773,7 +784,7 @@ export function TenantPricingCard({
                       <button
                         type="button"
                         disabled={checkoutLoading}
-                        onClick={() => setConfirmingLink(true)}
+                        onClick={askForLink}
                         className="rounded-lg bg-slate-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-500 disabled:opacity-50"
                       >
                         {checkoutLoading ? "Creating…" : "Create link"}
@@ -814,6 +825,7 @@ export function TenantPricingCard({
         <p className="text-sm text-slate-300">
           It opens Stripe&apos;s payment page. The link stops working within 24 hours.
         </p>
+        {linkTerms && <p className="mt-3 text-sm text-slate-200">Tell them: “{linkTerms}”</p>}
       </AdminModal>
 
       <AdminModal

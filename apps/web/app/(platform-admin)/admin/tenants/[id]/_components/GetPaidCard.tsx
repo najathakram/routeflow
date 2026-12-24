@@ -1,7 +1,8 @@
 "use client";
 
 import * as React from "react";
-import type { PayRequestView } from "@routeflow/types";
+import { API_ERROR_CODES, type PayRequestView } from "@routeflow/types";
+import { apiErrorCodeOf } from "@/lib/api/billing";
 import { fetchPayRequest, sendPayRequest } from "@/lib/api/pay-request";
 import { platformPricingErrorMessage } from "@/lib/api/platform-pricing";
 import { formatMoney } from "@/lib/format";
@@ -127,6 +128,12 @@ export function GetPaidCard({
       setOpen(false);
       setReads((n) => n + 1);
     } catch (err) {
+      // it changed since this was read: the card reads it again and says why, where Send can't be pressed
+      if (apiErrorCodeOf(err) === API_ERROR_CODES.PAY_REQUEST_NOT_POSSIBLE) {
+        setOpen(false);
+        setReads((n) => n + 1);
+        return;
+      }
       notSentAtAll(platformPricingErrorMessage(err, "Couldn't send the request. Try again."));
     } finally {
       setSending(false);
@@ -159,7 +166,11 @@ export function GetPaidCard({
               {done}
             </p>
           )}
-          {view.blocked && <p className="text-sm text-slate-200">{view.blocked}</p>}
+          {view.blocked && (
+            <p role="status" className="text-sm text-slate-200">
+              {view.blocked}
+            </p>
+          )}
           {view.needsPrice ? (
             <div>
               <button type="button" onClick={toPriceForm} className={PRIMARY}>

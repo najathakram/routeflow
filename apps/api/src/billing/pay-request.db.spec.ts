@@ -53,9 +53,16 @@ describeDb("W-2917 Ask to Pay (real Postgres)", () => {
       prisma as any,
       subs,
       {} as any,
-      { checkoutPayNowLines: async () => ({ lines: [], total: 149 }) } as any,
+      {
+        checkoutPayNowLines: async () => ({
+          lines: [],
+          total: 149,
+          firstChargeAt: new Date(Date.now() + 86_400_000),
+        }),
+      } as any,
       { resolveTenantPricing: async () => ({ source: "catalog" }) } as any,
       new BillingNotificationService(prisma as any, { sendPlatform } as any),
+      { invalidate: () => undefined } as any,
     );
   });
   beforeEach(() => sendPlatform.mockClear());
@@ -210,6 +217,7 @@ describeDb("W-2917 Ask to Pay (real Postgres)", () => {
       billing,
       pricing,
       new BillingNotificationService(db, { sendPlatform } as any),
+      { invalidate: () => undefined } as any,
     );
 
     expect(await real.view(id)).toMatchObject({ price: null, needsPrice: true });
