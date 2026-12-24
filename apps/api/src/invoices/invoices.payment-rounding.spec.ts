@@ -333,10 +333,22 @@ describe("InvoicesService — every payment write rounds (#2293)", () => {
         paymentGroupId: "g1",
         laterPart: true,
       });
+      // a counter sale: tied by its line only, the row carries no group
+      seedInvoice(100, []);
+      await service.recordPayment("inv-1", { amount: 10, method: "CASH" } as any, {
+        by: TEST_RECORDER,
+        lineGroupId: "ord-1",
+        laterPart: true,
+      });
       const audit = (prisma.forTenant() as any).auditLog.create as jest.Mock;
       expect(
         audit.mock.calls.map((c) => c[0].data.action).filter((a) => a.startsWith("payment.rec")),
-      ).toEqual(["payment.recorded", "payment.recorded-part", "payment.recorded-part"]);
+      ).toEqual([
+        "payment.recorded",
+        "payment.recorded-part",
+        "payment.recorded-part",
+        "payment.recorded-part",
+      ]);
     });
   });
 });

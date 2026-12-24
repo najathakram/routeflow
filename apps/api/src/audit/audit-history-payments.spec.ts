@@ -326,7 +326,7 @@ describe("Activity reader", () => {
     ]);
   });
 
-  it("paid again a minute later on the same group: two lines, two totals", async () => {
+  it("paid again five minutes later on the same group: two lines, two totals", async () => {
     const b = book();
     await b.pay(10, group);
     await b.pay(5, group, { later: true });
