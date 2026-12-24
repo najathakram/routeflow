@@ -10,6 +10,7 @@ import {
 } from "@routeflow/types";
 import { useCreateCounterSale } from "@/lib/api/counter-sale";
 import { useOptionalAuth } from "@/lib/auth-context";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
 import { counterSaleToResend } from "@/lib/counter-last-sale";
 import { duplicatePaymentRefMessage } from "@/lib/duplicate-payment-ref";
 
@@ -62,8 +63,12 @@ export function CounterPaymentNotRecorded({
         idempotencyKey: sale.key,
       });
       onReceipt({ ...next, method: next.method ?? sale.dto.payment.method });
-    } catch {
-      setError("The payment could not be recorded. Try again, or record it on the invoice.");
+    } catch (err) {
+      setError(
+        outcomeUnknown(err) // the same sale key: a second press records it once
+          ? "We couldn't confirm the payment. Press Record anyway again, it won't be recorded twice."
+          : "The payment could not be recorded. Try again, or record it on the invoice.",
+      );
     } finally {
       setBusy(false);
     }

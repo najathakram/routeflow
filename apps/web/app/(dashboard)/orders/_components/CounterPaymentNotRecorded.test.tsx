@@ -110,3 +110,20 @@ describe("CounterPaymentNotRecorded", () => {
     expect(container).toBeEmptyDOMElement();
   });
 });
+
+describe("W-2977: Record anyway, answer not received", () => {
+  const http = (status: number) => Object.assign(new Error("x"), { response: { status } });
+  const UNSURE =
+    "We couldn't confirm the payment. Press Record anyway again, it won't be recorded twice.";
+  const REFUSED = "The payment could not be recorded. Try again, or record it on the invoice.";
+  it.each([
+    ["no answer", new Error("Network Error"), UNSURE],
+    ["a 500", http(500), UNSURE],
+    ["a refusal", http(400), REFUSED],
+  ])("%s", async (_n, error, sentence) => {
+    mutateAsync.mockRejectedValueOnce(error);
+    render(<CounterPaymentNotRecorded receipt={dup()} onReceipt={jest.fn()} />);
+    fireEvent.click(screen.getByRole("button", { name: "Record anyway" }));
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+  });
+});

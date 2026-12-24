@@ -594,6 +594,7 @@ function statusCopy(status: number, refusal?: string): string {
   // Most uncoded 409s are "already exists / in use": say that, not "stale data".
   if (status === 409) return CONFLICT_COPY;
   if (status === 429) return "Too many requests. Wait a moment and try again.";
+  if (status === 405 || status === 413 || status === 415) return "Not saved. Try again.";
   if (status >= 500) return GENERIC_COPY;
   return GENERIC_COPY;
 }

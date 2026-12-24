@@ -1385,3 +1385,9 @@ describe("genericToastCopy: W-2474 the other estimate email refusals", () => {
     );
   });
 });
+
+describe("genericToastCopy: a refusal with no words of its own (W-2977)", () => {
+  it.each([405, 413, 415])("%i says it was not saved", (status) => {
+    expect(genericToastCopy({ response: { status, data: {} } })).toBe("Not saved. Try again.");
+  });
+});

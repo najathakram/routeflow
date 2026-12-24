@@ -53,23 +53,29 @@ jest.mock("@/lib/api/products", () => ({
 }));
 
 const mockPost = jest.fn();
+const mockPatch = jest.fn();
 const mockGet = jest.fn();
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: (url: string) => mockGet(url),
     post: (...a: unknown[]) => mockPost(...a),
-    patch: jest.fn().mockResolvedValue({ data: {} }),
+    patch: (...a: unknown[]) => mockPatch(...a),
     delete: jest.fn(),
   },
 }));
 
+let mockRealUpdate = false;
+const mockUpdateStub = () => ({
+  mutate: jest.fn((_v: unknown, o: { onSuccess?: () => unknown }) => o.onSuccess?.()),
+  mutateAsync: jest.fn().mockResolvedValue({}),
+  isPending: false,
+});
 jest.mock("@/lib/api/invoices", () => ({
   ...jest.requireActual("@/lib/api/invoices"),
-  useUpdateInvoice: () => ({
-    mutate: jest.fn((_v: unknown, o: { onSuccess?: () => unknown }) => o.onSuccess?.()),
-    mutateAsync: jest.fn().mockResolvedValue({}),
-    isPending: false,
-  }),
+  useUpdateInvoice: (...a: unknown[]) =>
+    mockRealUpdate
+      ? jest.requireActual("@/lib/api/invoices").useUpdateInvoice(...a)
+      : mockUpdateStub(),
   useCreateInvoiceFromOrder: () => ({ mutate: jest.fn(), isPending: false }),
   useInvoiceSettings: () => ({ data: undefined }),
 }));
@@ -422,5 +428,51 @@ describe("W-2762: the create key survives a lost answer", () => {
     const [first, second] = mockCreateSale.mock.calls.map((c) => c[0].idempotencyKey);
     expect(second).toEqual(expect.any(String));
     expect(second).not.toBe(first);
+  });
+});
+
+describe("W-2977: a draft's save answer is lost", () => {
+  const LOST = "Your earlier changes may already be saved. Open the invoice to check.";
+  const stale = () => fail(409, { code: "INVOICE_STALE" });
+  beforeEach(() => {
+    mockRealUpdate = true;
+  });
+  afterEach(() => {
+    mockRealUpdate = false;
+  });
+  /** A draft on screen: Preview made it, its PDF failed. */
+  async function draftOpen() {
+    const { user } = await open();
+    mockGet.mockRejectedValue(fail(500));
+    await press(user, /^preview$/i);
+    await waitFor(() => expect(said("Couldn't build preview")).toHaveLength(1));
+    mockToast.mockClear();
+    return user;
+  }
+
+  it.each([
+    ["no answer", undefined],
+    ["a 500", 500],
+  ])("%s, then our own save reads as stale: never 'someone else'", async (_n, code) => {
+    const user = await draftOpen();
+    mockPatch.mockRejectedValueOnce(fail(code)).mockRejectedValueOnce(stale());
+    await press(user, SAVE);
+    await waitFor(() => expect(said(LOST)).toHaveLength(1));
+    await press(user, SAVE);
+    await waitFor(() => expect(said(LOST)).toHaveLength(2));
+    expect(JSON.stringify(toasts())).not.toContain("Someone else");
+    expect(screen.getByDisplayValue("Widget")).toBeInTheDocument();
+    const opened = jest.spyOn(window, "open").mockReturnValue(null);
+    said(LOST)[0].action.onClick();
+    expect(opened).toHaveBeenCalledWith("/invoices/inv-1", "_blank", "noopener");
+    opened.mockRestore();
+  });
+
+  it("stale with no lost save before it still says someone else", async () => {
+    const user = await draftOpen();
+    mockPatch.mockRejectedValueOnce(stale());
+    await press(user, SAVE);
+    await waitFor(() => expect(said("Failed to save invoice")).toHaveLength(1));
+    expect(said("Failed to save invoice")[0].description).toMatch(/^Someone else saved/);
   });
 });

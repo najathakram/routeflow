@@ -105,6 +105,12 @@ export function noResponse(err: unknown): boolean {
   return e.request !== undefined || e.code === "ECONNABORTED" || e.message === "Network Error";
 }
 
+/** No answer, or a server failure: a write may or may not have been stored (W-2977). */
+export function outcomeUnknown(err: unknown): boolean {
+  const status = (err as { response?: { status?: number } } | null)?.response?.status;
+  return noResponse(err) || (status ?? 0) >= 500;
+}
+
 /**
  * The fixed copy for an error's `response.data.code`; a timeout / network error (no response, the write
  * may have gone through) is the "couldn't confirm" line; anything else is `fallback`. Never the server message.
