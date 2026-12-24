@@ -98,23 +98,18 @@ function common(i: CatchupSessionInput) {
   };
 }
 
+/** The one line a checkout charges ONCE, today: Stripe makes its product inline, as no recurring price needs it later. */
+export const oneTimeLine = (name: string, stubCents: number) => ({
+  price_data: { currency: "usd", unit_amount: stubCents, product_data: { name } },
+  quantity: 1,
+});
+
 /** trial_one_time: the common case (an unpaid period). */
 function buildTrialOneTime(i: CatchupSessionInput): Record<string, any> {
   const { plan } = i;
   const c = common(i);
   const stubCents = chargeNowCents(plan);
-  const oneTime = stubCents
-    ? [
-        {
-          price_data: {
-            currency: "usd",
-            unit_amount: stubCents,
-            product_data: { name: plan.stub.label },
-          },
-          quantity: 1,
-        },
-      ]
-    : [];
+  const oneTime = stubCents ? [oneTimeLine(plan.stub.label, stubCents)] : [];
   const span = {
     [CATCHUP_META.from]: plan.stub.from.toISOString(),
     [CATCHUP_META.to]: plan.stub.to.toISOString(),

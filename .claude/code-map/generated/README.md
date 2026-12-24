@@ -4,7 +4,7 @@
 > One file per module: every source file with its exports, public methods and routes. Use it to find
 > the file before opening anything; the hand-written area files explain WHY. Source sha: `_meta.json` `generated.sha`.
 
-4492 files in 139 modules.
+4496 files in 139 modules.
 
 - api `apps/api/src/`: 6 files, [_root](api/_root.md)
 - api `apps/api/src/analytics/`: 4 files, [analytics](api/analytics.md)
@@ -12,7 +12,7 @@
 - api `apps/api/src/audit/`: 14 files, [audit](api/audit.md)
 - api `apps/api/src/auth/`: 58 files, [auth](api/auth.md)
 - api `apps/api/src/authorizations/`: 13 files, [authorizations](api/authorizations.md)
-- api `apps/api/src/billing/`: 176 files, [billing](api/billing.md)
+- api `apps/api/src/billing/`: 179 files, [billing](api/billing.md)
 - api `apps/api/src/bookkeeping/`: 12 files, [bookkeeping](api/bookkeeping.md)
 - api `apps/api/src/buyer/`: 53 files, [buyer](api/buyer.md)
 - api `apps/api/src/catalog-copy/`: 5 files, [catalog-copy](api/catalog-copy.md)
@@ -117,7 +117,7 @@
 - web `apps/web/components/scan/`: 1 files, [components-scan](web/components-scan.md)
 - web `apps/web/components/site-frame/`: 3 files, [components-site-frame](web/components-site-frame.md)
 - web `apps/web/hooks/`: 2 files, [hooks](web/hooks.md)
-- web `apps/web/lib/`: 354 files, [lib](web/lib.md)
+- web `apps/web/lib/`: 355 files, [lib](web/lib.md)
 - web `apps/web/lib/api/`: 123 files, [lib-api](web/lib-api.md)
 - web `apps/web/lib/hooks/`: 15 files, [lib-hooks](web/lib-hooks.md)
 - web `apps/web/lib/i18n/`: 2 files, [lib-i18n](web/lib-i18n.md)

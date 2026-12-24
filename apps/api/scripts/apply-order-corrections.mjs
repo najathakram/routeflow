@@ -1,5 +1,5 @@
 // B1659 owner-decided corrections: restate an order's existing fee line onto its issued invoice, through the app's own
-// writers. One tenant per run, from a LOCAL plan file (gitignored; ids and 2-dp money strings, no name).
+// writers; and W-1726 `cut`: a delivered line cut to what its paid invoice bills, the units back to stock. One tenant per run, from a LOCAL plan file (gitignored; ids and 2-dp money strings, no name).
 //
 //   node apps/api/scripts/apply-order-corrections.mjs --tenant=<uuid> --plan <file>                       DRY RUN (the default)
 //   node apps/api/scripts/apply-order-corrections.mjs --tenant=<uuid> --plan <file> --apply \
@@ -10,6 +10,8 @@
 // preview (the app's own resync run inside a transaction that is rolled back), then the plan sha256 and the exact apply
 // command. An op is applied, already applied (skipped) or REFUSED; any REFUSED op stops the whole run before a write.
 // After each write the script re-reads and compares to expectAfter; a mismatch stops at once (no automatic undo).
+// A `cut` op is { lineId, toQty, billOnly: false, voidDraftId? }, the only op on its order. Its dry run is the real edit,
+// draft void included, rolled back; apply writes only if those figures equal expectAfter. Run away from :05 and :30.
 // Every write is `InvoicesService.resyncOrderInvoicesForEdit` or `OrdersService.updateOrderItems` (the staff call), booted
 // as a script-only Nest module (`dist/order-corrections`): never AppModule, never ScheduleModule. Nothing is sent: no mail,
 // no push, no websocket.

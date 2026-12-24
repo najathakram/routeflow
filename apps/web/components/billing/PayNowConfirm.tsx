@@ -14,12 +14,8 @@ import { ASK_ADMIN_TO_PAY, billingMoney } from "@/lib/subscription-banner-state"
 import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
 
 /** The labels W2's confirm uses (fix 1 S1: one confirm copy for both checkout entries). */
-const SHARED = checkoutPickConfirmCopy({
-  planName: "",
-  checkoutLines: [],
-  total: "",
-  firstChargeDay: "",
-});
+const BLANK = { planName: "", checkoutLines: [], total: "", firstChargeDay: "" };
+const SHARED = checkoutPickConfirmCopy(BLANK);
 
 /** AUTOPAY-1 W1 (owner-revisable copy). Every figure on this sheet is a server field, printed as sent. */
 export const PAY_NOW_COPY = {
@@ -58,7 +54,15 @@ export function PayNowConfirm({
 
   // S2: W2's ready rule; until the server's lines arrive a placeholder shows and Continue stays off
   const lines = selfPay.checkoutLines?.length ? selfPay.checkoutLines : null;
-  const ready = lines != null && selfPay.checkoutTotal != null && firstDay != null;
+  // W-2917 P3: a card added in the trial, whatever the reason names (an invited Lite business says `lite_payment_due`).
+  // `chargesToday` is the server's; a `trial_active` offer without it keeps Continue off.
+  const inTrial = selfPay.reason === "trial_active" || selfPay.chargesToday != null;
+  const today = selfPay.chargesToday;
+  const ready =
+    (!inTrial || today != null) &&
+    lines != null &&
+    selfPay.checkoutTotal != null &&
+    firstDay != null;
   const copy = checkoutPickConfirmCopy({
     planName: selfPay.planName ?? "",
     checkoutLines: (lines ?? [{ name: selfPay.planName ?? "", quantity: 1, monthly: null }]).map(
@@ -70,7 +74,15 @@ export function PayNowConfirm({
     ),
     total: selfPay.checkoutTotal != null ? billingMoney(selfPay.checkoutTotal) : "…",
     firstChargeDay: firstDay ?? "…",
+    ...(inTrial && {
+      trial: {
+        today: today
+          ? { amount: billingMoney(today), month: selfPay.chargesTodayFor ?? "this month" }
+          : null,
+      },
+    }),
   });
+  const words = inTrial ? copy : { ...PAY_NOW_COPY, dismiss: PAY_NOW_COPY.cancel };
 
   // A refusal the hook keeps out of the global toast (isMappedCheckoutError) is said here, or the click fails in silence.
   const [refusal, setRefusal] = React.useState<string | null>(null);
@@ -100,7 +112,7 @@ export function PayNowConfirm({
     <Modal
       open={open}
       onClose={onClose}
-      title={PAY_NOW_COPY.title}
+      title={words.title}
       className={DIALOG_FIT}
       footer={
         isAdmin ? (
@@ -111,7 +123,7 @@ export function PayNowConfirm({
               onClick={onClose}
               disabled={checkout.isPending}
             >
-              {PAY_NOW_COPY.cancel}
+              {words.dismiss}
             </Button>
             <Button
               className={DIALOG_FOOTER_BUTTON}
@@ -119,7 +131,7 @@ export function PayNowConfirm({
               loading={checkout.isPending}
               disabled={!ready}
             >
-              {PAY_NOW_COPY.confirm}
+              {words.confirm}
             </Button>
           </>
         ) : undefined

@@ -149,6 +149,8 @@ jest.mock("@/lib/admin-api", () => ({
         return mockTenantReadFails
           ? Promise.reject(new Error("Network Error"))
           : Promise.resolve({ data: tenantFixture() });
+      // W-2917: a business Ask to Pay can't be used for, so the page is as it was
+      if (/\/pay-request$/.test(url)) return Promise.reject(new Error("Network Error"));
       return Promise.resolve({ data: [] });
     }),
     post: jest.fn((url: string, body: unknown) => {

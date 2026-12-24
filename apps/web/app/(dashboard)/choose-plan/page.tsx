@@ -9,6 +9,7 @@ import { checkoutPickConfirmCopy } from "@routeflow/types/plan-pick-copy";
 import { fmt, fmtDate } from "@/lib/formatting";
 import { checkoutAnchorWindowCopy } from "@/lib/checkout-anchor-window";
 import { formatChargeDate } from "@/lib/payment-due";
+import { addsCardInTrial } from "@/lib/subscription-banner-state";
 import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
 import { usePageTitle } from "@/lib/page-title-context";
 import {
@@ -33,6 +34,8 @@ const money = (n: number | null | undefined) =>
 /** The sales hand-off already used elsewhere in the app — a CONTACT_SALES quote (a custom
  *  plan on either side) links here instead of posting a plan change. */
 const SALES_CONTACT_HREF = "mailto:hello@routeflow.info?subject=Enterprise%20plan%20enquiry";
+
+const ADD_CARD_HREF = "/settings/billing?card=add";
 
 function planLine(p: PlanDef): string[] {
   // Only what is enforced: no plan limits seats, and routes and scans are not capped.
@@ -129,6 +132,9 @@ export default function ChoosePlanPage() {
   }, [cycle]);
 
   const changeAction = preview?.change?.action ?? "SUBSCRIBE";
+  // W-2917 P3: with days left in the trial a pick keeps the trial; the card comes next, on the Billing page
+  const keepsTrial = preview?.change?.keepsTrial === true;
+  const addCard = addsCardInTrial(subscription.data);
   const isCommitting =
     subscribe.isPending ||
     upgrade.isPending ||
@@ -180,7 +186,9 @@ export default function ChoosePlanPage() {
                 title: "Plan kept",
                 description: `Your scheduled change is cancelled — you stay on the ${planName} plan.`,
               }
-            : { title: "Subscribed", description: `You're now on the ${planName} plan.` };
+            : keepsTrial
+              ? { title: `${planName} chosen`, description: "Your free trial goes on." }
+              : { title: "Subscribed", description: `You're now on the ${planName} plan.` };
     const errorCopy =
       changeAction === "UPGRADE"
         ? "Could not upgrade"
@@ -220,7 +228,7 @@ export default function ChoosePlanPage() {
     const handlers = {
       onSuccess: () => {
         toast(successCopy);
-        window.location.href = "/settings/billing";
+        window.location.href = keepsTrial ? ADD_CARD_HREF : "/settings/billing";
       },
       // Surface the server's own message (e.g. the B58 guard's "use upgrade or downgrade to
       // change plan") — a fixed "try again" reads as a transient glitch and the tenant retries
@@ -339,11 +347,15 @@ export default function ChoosePlanPage() {
                 </ul>
                 <Button
                   variant={isSel ? "primary" : "secondary"}
+                  // a custom plan is not picked here, but the business on it can still add its card
+                  href={p.isCustom && isCurrent && addCard ? ADD_CARD_HREF : undefined}
                   onClick={() => pick(p.planKey, p.isCustom)}
                   disabled={(quote.isPending && isSel) || (isCurrent && ownPlanIsNoChange)}
                 >
                   {p.isCustom
-                    ? "Contact sales"
+                    ? isCurrent && addCard
+                      ? "Add Your Card"
+                      : "Contact sales"
                     : isCurrent && ownPlanIsNoChange
                       ? "Current plan"
                       : isSel
@@ -403,7 +415,7 @@ export default function ChoosePlanPage() {
               <span>Due today</span>
               <span className="tabular-nums">
                 {money(
-                  changeAction === "DOWNGRADE" || changeAction === "KEEP_CURRENT"
+                  changeAction === "DOWNGRADE" || changeAction === "KEEP_CURRENT" || keepsTrial
                     ? 0
                     : changeAction === "CONTACT_SALES"
                       ? null
@@ -418,7 +430,11 @@ export default function ChoosePlanPage() {
                 Takes effect {fmtDate(preview.change.effectiveAt)}.
               </p>
             ) : (
-              <p className="text-xs text-slate-400">Renews {fmtDate(preview.renewalAt)}.</p>
+              <p className="text-xs text-slate-400">
+                {keepsTrial
+                  ? "Your free trial goes on. Next, you can add your card."
+                  : `Renews ${fmtDate(preview.renewalAt)}.`}
+              </p>
             )}
             {preview.change?.warning && (
               <p className="text-xs text-amber-600">{preview.change.warning}</p>
@@ -451,7 +467,7 @@ export default function ChoosePlanPage() {
             ) : changeAction === "NOOP" ? (
               "Current plan"
             ) : (
-              `Subscribe to ${preview.planName}`
+              `${keepsTrial ? "Choose" : "Subscribe to"} ${preview.planName}`
             )}
           </Button>
         </Card>

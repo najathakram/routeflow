@@ -82,6 +82,7 @@ import { assertTenantNotPaymentOverdue, type OverdueEntryPoint } from "./payment
 import { billingPauseMode, paymentReinstatable } from "./dunning-config";
 import { adminLockedRefusal } from "./admin-lock-refusal";
 import { transitionToActiveTx, type PauseExit } from "./transition-to-active";
+import { liveTrialEnd } from "./trial-first-charge";
 import { CUSTOM_FEE_UNCHANGED, priceOverrideOf, prorationAllowedFor } from "./price-override";
 import type { AddonBillingMode, PlanChangeAction } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
@@ -193,6 +194,8 @@ export interface PlanChangePreview {
    *  stored key (BUSINESS) never matches a listed catalog key (SCALE). Null when there is
    *  nothing to change from. */
   fromPlanKey: string | null;
+  /** W-2917 P3: SUBSCRIBE with days left in the trial: the pick keeps the trial, and the card comes after it. */
+  keepsTrial?: boolean;
   /** Set for an edge case worth surfacing (e.g. a cycle switch, or a pending
    *  schedule KEEP_CURRENT would cancel), never a hard block. */
   warning?: string;
@@ -478,7 +481,7 @@ export class SubscriptionMutationService {
     const [tenant, sub] = await Promise.all([
       this.prisma.tenant.findUnique({
         where: { id: tenantId },
-        select: { status: true, readOnlyReason: true },
+        select: { status: true, readOnlyReason: true, trialEndsAt: true },
       }),
       this.prisma.tenantSubscription.findUnique({
         where: { tenantId },
@@ -491,7 +494,8 @@ export class SubscriptionMutationService {
       externalPayment: sub?.externalPayment ?? false,
     };
     const linkPending = await isLinkPending(this.prisma, tenantId, facts.stripeSubId);
-    return selfServePlanGate(tenant, facts, linkPending, op);
+    const trialLive = liveTrialEnd(tenant, new Date()) != null;
+    return selfServePlanGate({ ...tenant, trialLive }, facts, linkPending, op);
   }
 
   /** SA-733r M1: a tenant that owes an overdue invoice gets 409 PAYMENT_OVERDUE on every plan-mutation entry point. */
@@ -714,6 +718,7 @@ export class SubscriptionMutationService {
             slug: true,
             readOnlyReason: true,
             planVersionId: true,
+            trialEndsAt: true,
           },
         }),
         tx.tenantSubscription.findUnique({
@@ -768,6 +773,9 @@ export class SubscriptionMutationService {
       if (lockedRefusal) this.refuseB58(tenantId, lockedFromKey, input, lockedRefusal);
       // #2189 / SA-389 (3): one source — a trial converted concurrently is not converted again.
       const wasTrial = lockedTenant.status === "TRIAL";
+      // W-2917 P3: with days left, a pick changes the plan and nothing else: the trial and its end stay until a card or a
+      // recorded payment arrives. No period, no conversion, nothing booked, add-ons free as they are in any trial.
+      const keepsTrial = liveTrialEnd(lockedTenant, now) != null;
       // Same paying-set basis as before (isPayingRow — class/deletedAt gate it too), now read
       // from the LOCKED row instead of the pre-tx one.
       const lockedCouponFull = lockedSub?.couponFull ?? false;
@@ -786,7 +794,7 @@ export class SubscriptionMutationService {
       // was never counted (before = 0) and never will be after (after = 0), whatever its status.
       const oldPlanMonthly = wasPaying ? Number(lockedSub?.basePriceSnapshot ?? 0) : 0;
       const isPaying = isPayingRow(
-        { ...lockedTenant, status: "ACTIVE" },
+        { ...lockedTenant, status: keepsTrial ? lockedTenant.status : "ACTIVE" },
         input.planKey,
         lockedCouponFull,
       );
@@ -902,23 +910,20 @@ export class SubscriptionMutationService {
       // moves the plan/cycle, never the price. Both upsert branches write override ?? catalog.
       const override = priceOverrideOf(lockedSub);
       const newBase = override ?? def.monthlyPrice;
+      const period = keepsTrial ? {} : { cycle: input.cycle, periodStart: now, periodEnd };
       await tx.tenantSubscription.upsert({
         where: { tenantId },
         create: {
           tenantId,
           planKey: input.planKey,
           currentPlan: planKeyToEnum(input.planKey),
-          cycle: input.cycle,
-          periodStart: now,
-          periodEnd,
+          ...period,
           basePriceSnapshot: newBase,
         },
         update: {
           planKey: input.planKey,
           currentPlan: planKeyToEnum(input.planKey),
-          cycle: input.cycle,
-          periodStart: now,
-          periodEnd,
+          ...period,
           basePriceSnapshot: newBase,
           cancelAtPeriodEnd: false,
           downgradeToPlanKey: null,
@@ -928,7 +933,7 @@ export class SubscriptionMutationService {
       // SA-1547 round 3 (same shape as the checkout completion's stamp): the conversion is a CONDITIONAL write, so a
       // webhook that stamped first leaves this one matching no row, and only the winner emits TRIAL_CONVERTED.
       let converted = false;
-      if (wasTrial) {
+      if (wasTrial && !keepsTrial) {
         const stamped = await tx.tenantSubscription.updateMany({
           where: { tenantId, trialConvertedAt: null },
           data: { trialConvertedAt: now },
@@ -937,18 +942,17 @@ export class SubscriptionMutationService {
       }
       // The ONE path to ACTIVE (SA-733r2 N5): it nulls the stale "trial_cancelled"/"trial_expired" reason (RO-1 ships
       // it to the client) and clears the dunning clock + pause in this tx.
-      const toActive = await transitionToActiveTx(tx, tenantId, {
-        data: { plan: planKeyToEnum(input.planKey) },
-      });
-      exitBox.exit = toActive.exit;
+      const plan = planKeyToEnum(input.planKey);
+      if (keepsTrial) await tx.tenant.update({ where: { id: tenantId }, data: { plan } });
+      else exitBox.exit = (await transitionToActiveTx(tx, tenantId, { data: { plan } })).exit;
       // SA-815a (G1c-1): both pins through the ONE writer, once the subscription row exists.
       await pinPlanVersionTx(tx, tenantId, version.id, {
         kind: "TENANT_USER",
         id: actorId ?? null,
         source: "subscribe",
       });
+      const pickedPrice = (code: string) => (keepsTrial ? 0 : skuByCode.get(code)!.monthlyPrice);
       for (const [code, qty] of desiredNow) {
-        const meta = skuByCode.get(code)!;
         // #2188 / SA-385: re-activate the tenant's row for this SKU IN PLACE — including one
         // the admin path keyed on a legacy addonKey, active or not — else create it.
         const row = await findAddonRow(tx, tenantId, code);
@@ -961,14 +965,14 @@ export class SubscriptionMutationService {
             sku: code,
             quantity: qty,
             active: true,
-            priceSnapshot: meta.monthlyPrice,
+            priceSnapshot: pickedPrice(code),
             isComp: false,
           },
           update: {
             sku: code,
             quantity: qty,
             active: true,
-            priceSnapshot: meta.monthlyPrice,
+            priceSnapshot: pickedPrice(code),
             // SA-693: self-serve is billable; an INACTIVE comp row re-activated here stops being one.
             isComp: false,
           },
@@ -1010,7 +1014,6 @@ export class SubscriptionMutationService {
       // tenant's add-on never booked anything to begin with, so the crossing books its FULL
       // current contribution instead of the (unbooked) prior→new delta.
       for (const [code, qty] of desiredNow) {
-        const meta = skuByCode.get(code)!;
         const prior = priorByCode.get(code);
         const before =
           wasPaying && prior
@@ -1020,7 +1023,7 @@ export class SubscriptionMutationService {
           tenantId,
           sku: code,
           before,
-          after: { priceSnapshot: meta.monthlyPrice, quantity: qty },
+          after: { priceSnapshot: pickedPrice(code), quantity: qty },
           actorId,
           payload: { quantity: qty },
         });
@@ -1094,7 +1097,7 @@ export class SubscriptionMutationService {
             priceSnapshot: adjustedPrice.get(row.id) ?? row.priceSnapshot,
             quantity: row.quantity,
           })),
-          wasPaying,
+          wasPaying || keepsTrial, // a trial that goes on crosses nothing: the card's completion books them
           actorId,
         );
       }
@@ -1138,7 +1141,7 @@ export class SubscriptionMutationService {
     const [tenant, priorSub] = await Promise.all([
       this.prisma.tenant.findUnique({
         where: { id: tenantId },
-        select: { status: true, plan: true, planVersionId: true },
+        select: { status: true, plan: true, planVersionId: true, trialEndsAt: true },
       }),
       this.prisma.tenantSubscription.findUnique({
         where: { tenantId },
@@ -1185,6 +1188,7 @@ export class SubscriptionMutationService {
         keepsRenewalAt: null,
         fromPlanKey: fromKey,
         seatAckRequired: false,
+        ...(liveTrialEnd(tenant, new Date()) && { keepsTrial: true }),
       };
     }
 

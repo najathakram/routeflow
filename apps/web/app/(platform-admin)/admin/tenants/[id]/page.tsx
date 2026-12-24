@@ -35,6 +35,7 @@ import {
   tenantLabel,
 } from "../../../_components/TenantActionDialogs";
 import { TenantPricingCard } from "./_components/TenantPricingCard";
+import { GetPaidCard } from "./_components/GetPaidCard";
 import { StaffRefundSection } from "./_components/StaffRefundDialog";
 import { BillingEventsList } from "./_components/BillingEventsList";
 import { AdminPasswordReset, type AdminPasswordResult } from "./_components/AdminPasswordReset";
@@ -652,6 +653,8 @@ function BillingTab({
 
   // The line above the button: a choice of figure from the reads on this page, never money math.
   const [pricing, setPricing] = React.useState<TenantPricingResponse | null>(null);
+  // W-2917: while Ask to Pay works, the hand-copied payment link isn't offered beside it.
+  const [canAsk, setCanAsk] = React.useState(true);
   const afterPlan = manualForm.plan ?? currentPlan;
   const kept = afterPlan === currentPlan;
   const afterPrice = kept
@@ -758,6 +761,8 @@ function BillingTab({
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <GetPaidCard tenantId={tenant.id} readAgainOn={[tenant, pricing]} onCanAsk={setCanAsk} />
+
       {/* Current Plan */}
       <AdminCard title="Current plan" className="min-w-0">
         <div className="flex items-center gap-4 mb-4">
@@ -1063,7 +1068,12 @@ function BillingTab({
       </AdminCard>
 
       {/* Pricing — resolved catalog/custom price + the sole checkout entry point */}
-      <TenantPricingCard tenantId={tenant.id} readAgainOn={tenant} onPricing={setPricing} />
+      <TenantPricingCard
+        tenantId={tenant.id}
+        readAgainOn={tenant}
+        onPricing={setPricing}
+        askInstead={canAsk}
+      />
     </div>
   );
 }

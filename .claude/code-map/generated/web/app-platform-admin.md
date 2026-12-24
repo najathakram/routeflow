@@ -13,7 +13,7 @@
 - `apps/web/app/(platform-admin)/_components/PlanMoveReason.tsx`: `PLAN_MOVE_REASON_MIN`, `PLAN_MOVE_REASON_MAX`, `PLAN_MOVE_REASON_LABEL`, `PLAN_MOVE_REASON_ERROR`, `checkPlanMoveReason(text)`, `usePlanMoveReason()`, `PlanMoveReasonField({…})`, `PlanMoveReasonDialog({…})`
 - `apps/web/app/(platform-admin)/_components/TenantActionDialogs.tsx`: `interface TenantNameRef`, `tenantLabel(t)`, `tenantTitle(t)`, `TENANT_ACTION_COPY`, `statusFailureCopy(err)`, `deleteFailureCopy(err)`, `extendFailureCopy(err)`, `isValidTrialDays(days)`, `extendedTrialEnd(days, trialEndsAt, now)`, `longDate(d)`, `ImpersonateDialog({…})`, `ExtendTrialDialog({…})`, `SuspendDialog({…})`, `DeleteTenantDialog({…})`
 - `apps/web/app/(platform-admin)/_components/useConfirmFocus.ts`: `useConfirmFocus(confirming)`
-- `apps/web/app/(platform-admin)/_components/usePlanOptions.ts`: `selectablePlanKeys(plans)`, `fallbackPlanKeys({…})`, `withCurrentPlan(planKeys, current)`, `interface PlanOptions`, `usePlanOptions()`
+- `apps/web/app/(platform-admin)/_components/usePlanOptions.ts`: `selectablePlanKeys(plans)`, `fallbackPlanKeys({…})`, `withCurrentPlan(planKeys, current)`, `interface PlanOptions`, `usePlanOptions(readAgainOn?)`
 - `apps/web/app/(platform-admin)/admin/audit-logs/page.tsx`: `AuditLogsPage()`
 - `apps/web/app/(platform-admin)/admin/billing/page.tsx`: `BillingPage()`
 - `apps/web/app/(platform-admin)/admin/buyers/[id]/page.tsx`: `BuyerDetailPage()`
