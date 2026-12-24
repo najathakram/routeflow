@@ -46,19 +46,18 @@ export function PaymentRowActions({
         onClick={() => onEdit(payment)}
         className={cn(
           TAP_TARGET,
-          "touch-reveal rounded p-1 text-navy/30 opacity-0 transition-all group-hover:opacity-100 hover:text-brand-500",
+          "rounded p-1 text-navy/70 transition-colors hover:text-brand-500",
         )}
         title="Edit payment"
+        aria-label="Edit payment"
       >
         <Pencil className="h-3.5 w-3.5" />
       </button>
       <button
         onClick={() => onVoid(payment)}
-        className={cn(
-          TAP_TARGET,
-          "touch-reveal rounded p-1 text-navy/30 opacity-0 transition-all group-hover:opacity-100 hover:text-danger",
-        )}
+        className={cn(TAP_TARGET, "rounded p-1 text-navy/70 transition-colors hover:text-danger")}
         title="Void payment"
+        aria-label="Void payment"
       >
         <XCircle className="h-3.5 w-3.5" />
       </button>

@@ -142,7 +142,7 @@ describe("AuditHistoryPanel (W-1504 T37)", () => {
     );
     renderPanel();
     expect(await screen.findByText("Total: $100.00 → $0.00")).toBeInTheDocument();
-    expect(screen.getByText("Status: SENT → VOID")).toBeInTheDocument();
+    expect(screen.getByText("Status: Sent → Void")).toBeInTheDocument();
     expect(screen.queryByText(/passwordHash/i)).toBeNull();
     expect(screen.getByText("Payment recorded")).toBeInTheDocument();
     expect(screen.queryByText(/Amount:/)).toBeNull();
@@ -163,5 +163,29 @@ describe("AuditHistoryPanel (W-1504 T37)", () => {
     expect(
       await screen.findByText(`No changes recorded since ${fmtCalendarDate(AUDIT_HISTORY_SINCE)}`),
     ).toBeInTheDocument();
+  });
+});
+
+describe("AuditHistoryPanel plain words (W-2862)", () => {
+  it("shows a void reason code in words and leaves typed reasons alone", async () => {
+    mockGet.mockResolvedValue(
+      page([entry({ reason: "STAFF_VOID" }), entry({ id: "e2", reason: "Entered twice" })]),
+    );
+    renderPanel();
+    expect(await screen.findByText("Voided by staff")).toBeInTheDocument();
+    expect(screen.queryByText("STAFF_VOID")).toBeNull();
+    expect(screen.getByText("Entered twice")).toBeInTheDocument();
+  });
+
+  it("shows status codes as words, an unknown one too", async () => {
+    mockGet.mockResolvedValue(
+      page([
+        entry({ before: { status: "SENT" }, after: { status: "VOID" } }),
+        entry({ id: "e2", before: { status: "ISSUED" }, after: { status: "SOMETHING_NEW" } }),
+      ]),
+    );
+    renderPanel();
+    expect(await screen.findByText("Status: Issued → Something new")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/SENT|VOID|ISSUED|SOMETHING_NEW/);
   });
 });

@@ -168,7 +168,17 @@ export function CustomerMoneyOverview({
                     tx.description
                   )}
                 </span>
-                <span className="font-medium text-navy">{fmt(Math.abs(tx.amount))}</span>
+                {tx.status === "VOID" && (
+                  <span className="shrink-0 text-xs text-navy/70">Void</span>
+                )}
+                <span
+                  className={cn(
+                    "font-medium",
+                    tx.status === "VOID" ? "text-navy/70 line-through" : "text-navy",
+                  )}
+                >
+                  {fmt(Math.abs(tx.amount))}
+                </span>
               </li>
             ))}
           </ul>

@@ -2178,6 +2178,7 @@ export default function InvoiceDetailPage() {
                                   "rounded p-1 text-navy/30 transition-all hover:text-danger disabled:pointer-events-none disabled:opacity-50",
                                 )}
                                 title="Void payment"
+                                aria-label="Void payment"
                               >
                                 <XCircle className="h-3.5 w-3.5" />
                               </button>
