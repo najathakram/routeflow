@@ -8,6 +8,7 @@
 - `apps/api/src/common/after-commit.ts`: `type Deferred`, `AfterCommit{push(fn), defer(target), reset(), flush()}`, `withAfterCommit(prisma, body, options?)`, `gatewayFor(tx, after, gateway, site)`
 - `apps/api/src/common/ai-key-failure.ts`: `AI_BUSINESS_KEY_REFUSED_MESSAGE`, `AI_NOT_AVAILABLE_MESSAGE`, `aiKeyRefusedException(source)`, `aiNotAvailableException()`
 - `apps/api/src/common/ambient-tenant.ts`: `assertAmbientTenant(prisma, tenantId, caller)`
+- `apps/api/src/common/any-case.ts`: `equalsAnyCase(typed)`, `emailIs`
 - `apps/api/src/common/api-error-codes.ts`: `API_ERROR_CODES`, `PLAN_GATE_FLAG_KEYS`, `IDEMPOTENCY_KEY_CONFLICT`
 - `apps/api/src/common/assert-refs-in-tenant.ts`: `interface TenantRefs`, `assertRefsInTenant(prisma, refs)`
 - `apps/api/src/common/barcode-bcid.ts`: `type BwipBcid`, `hasValidGs1CheckDigit(code)`, `bcidFor(symbology, code)`

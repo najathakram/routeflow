@@ -35,7 +35,7 @@ import type {
   InvoiceEditFields,
   FulfillPath,
 } from "@routeflow/types";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   createAttemptKeyHolder,
   invoiceCreateKeyCopy,
@@ -963,6 +963,14 @@ export interface RecordInvoicePaymentDto {
 
 export function useRecordInvoicePayment() {
   const qc = useQueryClient();
+  // W-2858: the page's own toast only runs while it is open; once left, the global one says the refusal
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   return useMutation<Invoice & { createdPaymentId?: string }, Error, RecordInvoicePaymentDto>({
     mutationFn: ({ id, submitKey, ...data }) =>
       sendWithPaymentKey(submitKey, data, (config) =>
@@ -970,7 +978,13 @@ export function useRecordInvoicePayment() {
       ),
     // SA-750r3: the invoice page answers a closed-day refusal with its own fixed copy (dayClosedCopy): no second toast.
     // Row 498: and a duplicate-reference refusal with its own "Record anyway" toast.
-    meta: { localErrorToast: isRecordPaymentLocalRefusal },
+    // W-2858: the page also says a 400's own sentence (paying more than is owed), so one toast.
+    meta: {
+      localErrorToast: (err: unknown) =>
+        open.current &&
+        (isRecordPaymentLocalRefusal(err) ||
+          (err as { response?: { status?: number } }).response?.status === 400),
+    },
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
     },
@@ -1111,9 +1125,12 @@ export function useRecordPaymentStandalone() {
     // Rows 348 / 353: every caller (finance Payments, the customer Record Payment modal) renders EVERY failure in its own
     // toast ("Failed to record payment" + the fixed reason), so the global one stays quiet for all of them: ONCE.
     meta: { localErrorToast: true },
-    onSuccess: () => {
+    onSuccess: (_, { customerId, allocations }) => {
       invalidateInvoiceMoney(qc);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });
+      qc.invalidateQueries({ queryKey: ["customers", customerId] }); // W-2858: the credit kept
+      for (const { invoiceId } of allocations ?? [])
+        qc.invalidateQueries({ queryKey: auditHistoryKey("invoice", invoiceId) });
     },
   });
 }

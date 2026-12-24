@@ -1,7 +1,9 @@
 import { ConflictException, ForbiddenException } from "@nestjs/common";
 import {
+  computeLineSubtotal,
   namesBase,
   type CustomerLayerPrice,
+  type HeldSplitLine,
   type LadderUnit,
   type TrackedCategoryRow,
 } from "@routeflow/pricing";
@@ -11,6 +13,7 @@ import {
   type StoredUnitLine,
   type UnitSnapshotLine,
   categoryTaxForLine,
+  keptLooseSplit,
   loadUnitLadders,
   requestsUnit,
   type UnitLineProduct,
@@ -36,6 +39,9 @@ import {
   type LineEditDecision,
 } from "./delivered-line-edit-mode";
 import { linesPriceAtCustomerTier } from "./driver-line-price";
+import { orderTotalsOf } from "./order-totals";
+import { recomputeLineCategoryTaxes } from "./recompute-line-category-taxes";
+import { discountModeOf, type DiscountModeDoc } from "../common/discount-tax-mode";
 
 /**
  * units_v1 (A1) — everything `updateOrderItems` needs to touch a unit-aware line, kept out of
@@ -502,6 +508,12 @@ export async function updateUnitLine(
     repriceTierOnQtyOnly: ctx.repriceTierOnQtyOnly,
     // units P0b: a SUBSTITUTE is a different product: the old line's snapshot says nothing about it
     existing: isSubstitute ? undefined : (ctx.held?.get(lineId) as UnitSnapshotLine | undefined),
+    keptSplit: isSubstitute
+      ? null
+      : keptLooseSplit(item, {
+          ...(ctx.held?.get(lineId) as HeldSplitLine | undefined),
+          unitsPerBox: resolved.unitsPerBox, // the line's own, or the ladder's when the line has none
+        }),
   });
   if (!isSubstitute) {
     const held = ctx.held?.get(lineId) as any;
@@ -542,6 +554,43 @@ export async function updateUnitLine(
       ? raisedBy(ctx.authorOf.editor, beforeQty, rest.qty)
       : {};
   await writeLineUpdate(ctx.tx, ctx.orderId, lineId, { ...data, ...stamp }); // #2577: { id, orderId }, never bare
+}
+
+/**
+ * W-2801, the credit limit: the edited order's total with each unit line at its whole units, where its loose pieces were
+ * already on it before the save (`held`) and its count stays. A credit refusal is judged on it (`CreditFacts.refusalTotal`),
+ * so pieces the save only keeps never cause one; the order stores its full total. Same formula, tax and discount included.
+ */
+export async function totalWithoutKeptPieces(
+  tx: unknown,
+  lines: readonly any[],
+  held: readonly any[],
+  order: { discountAmount?: unknown } & DiscountModeDoc,
+  o: { taxRate: number; isTaxExempt: boolean; shipping: number },
+): Promise<number> {
+  const before = new Map(held.map((l) => [l.id, l]));
+  const keeps = (li: any, was: any) =>
+    li.unitLabel != null &&
+    Number(li.pieces) > 0 &&
+    (["productId", "unitLabel"] as const).every((k) => li[k] === was?.[k]) &&
+    (["qty", "boxes", "pieces"] as const).every((k) => Number(li[k]) === Number(was?.[k]));
+  const whole = lines.map((li) => {
+    if (!keeps(li, before.get(li.id))) return { ...li };
+    const boxes = Number(li.boxes ?? 0);
+    const unitsPerBox = Number(li.unitsPerBox);
+    const split = { qty: boxes * unitsPerBox, boxes, pieces: 0 };
+    const freeUnits = Number(li.promoFreeUnits ?? 0);
+    const unitPrice = Number(li.unitPrice);
+    return {
+      ...li,
+      ...split,
+      subtotal: computeLineSubtotal({ ...split, unitPrice, unitsPerBox, freeUnits }),
+    };
+  });
+  await recomputeLineCategoryTaxes(tx, whole, undefined, o.isTaxExempt, true);
+  const discountBase = discountModeOf(order);
+  const discount = Number(order.discountAmount ?? 0);
+  return Math.max(0, orderTotalsOf(whole, { ...o, discount, discountBase }).total);
 }
 
 /**

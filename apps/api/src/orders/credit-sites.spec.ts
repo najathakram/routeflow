@@ -1,6 +1,7 @@
 import { ConflictException } from "@nestjs/common";
 import { readdirSync, readFileSync, statSync } from "fs";
 import { join, relative } from "path";
+import { from, lastValueFrom } from "rxjs";
 import * as ts from "typescript";
 import { runWithImpersonation } from "../tenant/impersonation-context";
 import { PolicyService } from "../policy/policy.service";
@@ -10,6 +11,7 @@ import {
   issuedEditCreditCheck,
 } from "../invoices/invoice-credit-gate";
 import { assertBulkRaiseCredit } from "../invoices/price-adjustment-ledger";
+import { CreditWatchInterceptor } from "./credit-watch-response";
 import { OrdersService } from "./orders.service";
 import {
   CREDIT_REFUSED_EDIT_COPY,
@@ -200,6 +202,94 @@ describe("credit sites (W-1963 C1b)", () => {
       }),
     ).resolves.toBe("allow");
     expect(dispatch.db.customer.findFirst).not.toHaveBeenCalled();
+  });
+
+  describe("W-2801: a refusal is judged on `refusalTotal`", () => {
+    // 60 is counted already, the limit is 100: the edit's 50 doesn't fit, 40 does.
+    const edit = (d: Built, lower: number, onWatch?: jest.Mock) => {
+      const refusalTotal = jest.fn(async () => lower);
+      const run = async () => {
+        const check = await resolveCreditMode(d as never, TENANT);
+        const ctx = { db: d.db, check, logger: d.logger, onWatch };
+        return judgeCreditAt(
+          "order.edit",
+          ctx as never,
+          { ...facts({ projectedTotal: 50 }), refusalTotal } as never,
+        );
+      };
+      return { refusalTotal, run };
+    };
+
+    it.each([undefined, "block"] as const)(
+      "mode %s: a lower total that fits is saved, the hit says the full one; one that doesn't is refused at its own",
+      async (mode) => {
+        const onWatch = jest.fn();
+        await expect(edit(build(mode), 40, onWatch).run()).resolves.toBe("watch");
+        expect(onWatch).toHaveBeenCalledWith(
+          expect.objectContaining({ site: "order.edit", limit: 100, counted: 110 }),
+        );
+        const over = await refusalOf(edit(build(mode), 40.01, onWatch).run());
+        expect(over).toMatchObject({ code: "CREDIT_LIMIT_EXCEEDED", exposure: 100.01 });
+        expect(onWatch).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it.each(["watch", "off"] as const)(
+      "mode %s acts as before and never reads it",
+      async (mode) => {
+        const { run, refusalTotal } = edit(build(mode), 0);
+        await expect(run()).resolves.toBe(mode === "off" ? "allow" : "watch");
+        expect(refusalTotal).not.toHaveBeenCalled();
+      },
+    );
+
+    it("saved past the limit answers with no `credit` block: no new message", async () => {
+      const seen = async (mode?: "watch") => {
+        const next = {
+          handle: () =>
+            from(
+              edit(build(mode), 0, jest.fn())
+                .run()
+                .then(() => ({})),
+            ),
+        };
+        return lastValueFrom(new CreditWatchInterceptor().intercept({} as never, next));
+      };
+      expect(await seen()).toEqual({});
+      expect(await seen("watch")).toHaveProperty("credit"); // control: watch still answers
+    });
+  });
+
+  describe("W-2907: an edit that doesn't raise the order's stored total is never refused", () => {
+    // 60 is counted already, the limit is 100: an edited total of 50 doesn't fit.
+    const edit = async (d: Built, site: string, storedTotal: number | undefined) => {
+      const check = await resolveCreditMode(d as never, TENANT);
+      const onWatch = jest.fn();
+      const ctx = { db: d.db, check, logger: d.logger, onWatch };
+      const verdict = judgeCreditAt(
+        site as never,
+        ctx as never,
+        { ...facts({ projectedTotal: 50 }), storedTotal } as never,
+      );
+      return { verdict, onWatch };
+    };
+
+    describe.each(["order.edit", "order.atDoorChange"])("%s", (site) => {
+      it.each([undefined, "block"] as const)(
+        "mode %s: the same or a lower total is saved and handed on; a cent more, or none read, is refused",
+        async (mode) => {
+          for (const stored of [50, 80]) {
+            const { verdict, onWatch } = await edit(build(mode), site, stored);
+            await expect(verdict).resolves.toBe("watch");
+            expect(onWatch).toHaveBeenCalledWith(expect.objectContaining({ site, counted: 110 }));
+          }
+          for (const stored of [49.99, undefined, Number.NaN]) {
+            const { verdict } = await edit(build(mode), site, stored);
+            expect(await refusalOf(verdict)).toMatchObject({ exposure: 110 });
+          }
+        },
+      );
+    });
   });
 
   it("a stored mode on a business whose check does not apply is not judged", async () => {

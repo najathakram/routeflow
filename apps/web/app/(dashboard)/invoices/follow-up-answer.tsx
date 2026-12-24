@@ -244,6 +244,7 @@ export function FollowUpAnswer({
           customerId={target.customerId}
           customerName={target.customerName}
           focusInvoiceId={target.invoiceId}
+          returnFocus={() => buttonRef.current}
           onClose={() => setMode(null)}
         />
       )}

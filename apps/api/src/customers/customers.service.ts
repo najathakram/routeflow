@@ -27,6 +27,7 @@ import { BuyerMergeRequestStatus, MergeInitiator, type PaymentMethod } from "@pr
 import type { PaymentRefOpts } from "../invoices/payment-ref-dedupe";
 import { ConfigService } from "@nestjs/config";
 import * as bcrypt from "bcrypt";
+import { equalsAnyCase } from "../common/any-case";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import { PrismaService } from "../prisma/prisma.service";
 import { isInternalEmail } from "../common/internal-email";
@@ -254,9 +255,7 @@ export class CustomersService {
     }
     // W-1934: an exact business-name lookup (trim, case-fold), so "is this name taken" never depends on the page size.
     if (query.exactName?.trim()) {
-      // Prisma runs an insensitive `equals` as ILIKE, so `_`, `%` and `\` in a name are escaped: they are not wildcards.
-      const literal = query.exactName.trim().replace(/[\\%_]/g, "\\$&");
-      where.businessName = { equals: literal, mode: "insensitive" };
+      where.businessName = equalsAnyCase(query.exactName);
     }
     if (query.status) {
       where.user = { status: query.status };

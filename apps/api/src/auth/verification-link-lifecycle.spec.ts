@@ -71,8 +71,10 @@ describe("verification link lifecycle", () => {
     (prisma.tenant.findUnique as jest.Mock).mockResolvedValue({ slug: "acme" });
     (prisma.refreshToken.count as jest.Mock).mockResolvedValue(0);
     (prisma.refreshToken.upsert as jest.Mock).mockResolvedValue({});
-    // B448: by default the account holds one live sign-up link row and the claim of it wins.
-    (prisma.userEmailVerificationToken.count as jest.Mock).mockResolvedValue(1);
+    // B448: by default the account holds one live sign-up link row, not a recent one, and the claim of it wins.
+    (prisma.userEmailVerificationToken.count as jest.Mock).mockImplementation(async ({ where }) =>
+      where.createdAt ? 0 : 1,
+    );
     prisma.txExecuteRaw.mockResolvedValue(1);
     const mod = await Test.createTestingModule({
       providers: [
@@ -193,7 +195,7 @@ describe("verification link lifecycle", () => {
   describe.each(REFUSED)("%s", (_name, patch, sessions) => {
     beforeEach(() => {
       (prisma.user.findUnique as jest.Mock).mockResolvedValue({ ...base, ...patch });
-      (prisma.user.findFirst as jest.Mock).mockResolvedValue({ ...base, ...patch });
+      (prisma.user.findMany as jest.Mock).mockResolvedValue([{ ...base, ...patch }]);
       (prisma.refreshToken.count as jest.Mock).mockResolvedValue(sessions);
     });
 
@@ -220,7 +222,7 @@ describe("verification link lifecycle", () => {
   });
 
   it("resend still sends for a signup admin who never signed in", async () => {
-    (prisma.user.findFirst as jest.Mock).mockResolvedValue(base);
+    (prisma.user.findMany as jest.Mock).mockResolvedValue([base]);
     (prisma.user.findUnique as jest.Mock).mockResolvedValue(base);
     expect(await tenants.sendVerificationAgain("owner@acme.example")).toBe(true);
     expect(email.send).toHaveBeenCalledTimes(1);
@@ -238,7 +240,7 @@ describe("verification link lifecycle", () => {
 
     beforeEach(() => {
       (prisma.user.findUnique as jest.Mock).mockResolvedValue(base);
-      (prisma.user.findFirst as jest.Mock).mockResolvedValue(base);
+      (prisma.user.findMany as jest.Mock).mockResolvedValue([base]);
       linkRows(0, 1);
     });
 
@@ -273,20 +275,20 @@ describe("verification link lifecycle", () => {
     const rawSql = () =>
       prisma.txExecuteRaw.mock.calls.map((c: [TemplateStringsArray]) => c[0].join("?"));
 
-    it("resend locks the account, then rotates the link: burns the live row, writes a new one, the JWT carries its id", async () => {
-      (prisma.user.findFirst as jest.Mock).mockResolvedValue(base);
+    it("resend locks the account, then writes one more link and burns none, the JWT carries its id", async () => {
+      (prisma.user.findMany as jest.Mock).mockResolvedValue([base]);
       (prisma.user.findUnique as jest.Mock).mockResolvedValue(base);
       expect(await tenants.sendVerificationAgain("owner@acme.example")).toBe(true);
       const sql = rawSql();
       expect(sql[0]).toBe(`SELECT 1 FROM "User" WHERE id = ? FOR UPDATE`);
-      expect(sql[1]).toMatch(/^UPDATE "UserEmailVerificationToken" SET "usedAt"/);
-      expect(sql[2]).toMatch(/^INSERT INTO "UserEmailVerificationToken"/);
+      expect(sql).toHaveLength(2);
+      expect(sql[1]).toMatch(/^INSERT INTO "UserEmailVerificationToken"/);
       const claims = jwt.sign.mock.calls[0][0];
       expect(claims).toEqual(
         expect.objectContaining({ sub: "user-1", type: "email_verify", jti: expect.any(String) }),
       );
       // only the hash of the link id is stored
-      expect(prisma.txExecuteRaw.mock.calls[2]).not.toContain(claims.jti);
+      expect(prisma.txExecuteRaw.mock.calls[1]).not.toContain(claims.jti);
     });
 
     it("a link whose row is spent or expired is refused, nothing activated", async () => {
@@ -311,13 +313,17 @@ describe("verification link lifecycle", () => {
       expect(rawSql()[0]).toBe(`SELECT 1 FROM "User" WHERE id = ? FOR UPDATE`);
       expect(rawSql()[1]).toMatch(/^UPDATE "UserEmailVerificationToken" SET "usedAt"/);
       expect(rawSql()[1]).toContain(`"tokenHash" = ? AND "usedAt" IS NULL AND "expiresAt" > ?`);
+      // opening one link ends the account's others, in the same transaction
+      expect(rawSql()[2]).toBe(
+        `UPDATE "UserEmailVerificationToken" SET "usedAt" = ? WHERE "userId" = ? AND "usedAt" IS NULL`,
+      );
       expect(statusWrites()).toHaveLength(1);
     });
 
     it("legacy: a pre-row sign-up alone in its business can resend and use a JWT with no link id", async () => {
       (prisma.userEmailVerificationToken.count as jest.Mock).mockResolvedValue(0);
       (prisma.user.count as jest.Mock).mockResolvedValue(1);
-      (prisma.user.findFirst as jest.Mock).mockResolvedValue(base);
+      (prisma.user.findMany as jest.Mock).mockResolvedValue([base]);
       (prisma.user.findUnique as jest.Mock).mockResolvedValue(base);
       expect(await tenants.sendVerificationAgain("owner@acme.example")).toBe(true);
       jwt.verify.mockReturnValue({ sub: "user-1", type: "email_verify", tenantId: "t" });
