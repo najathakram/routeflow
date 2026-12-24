@@ -1,6 +1,8 @@
 import "reflect-metadata";
 import { plainToInstance } from "class-transformer";
 import { validateSync } from "class-validator";
+import { UpdateOrderItemsDto } from "../orders/dto/update-order-items.dto";
+import { toOrderEdit } from "./correction/invoice-line-to-order-edit";
 import { UpdateInvoiceItemDto } from "./dto/update-invoice.dto";
 import { assertNoUnitLineOnIssuedEdit } from "./invoice-edit-figures";
 
@@ -24,5 +26,32 @@ describe("an invoice edit's count of 0 (W-2871)", () => {
       "qty must not be less than 0.001",
     );
     expect(() => assertNoUnitLineOnIssuedEdit([{ qty: 1 }], draft)).not.toThrow();
+  });
+});
+
+describe("typing 0 to take a line off (W-2871)", () => {
+  it("the order body refuses a count of 0, as before", () => {
+    const body = plainToInstance(UpdateOrderItemsDto, { items: [{ id: "li-1", qty: 0 }] });
+    expect(JSON.stringify(validateSync(body))).toContain("qty must not be less than 1");
+  });
+
+  it("the sale edit refuses a 0 on a unit line with no loose pieces", () => {
+    const row = {
+      id: "ii-1",
+      orderItemId: "li-1",
+      productId: "p-1",
+      description: "Widget",
+      unitLabel: "Case",
+      unitsPerBox: 12,
+      qty: 36,
+      boxes: 3,
+      pieces: 0,
+      unitPrice: 24,
+    };
+    const sent = { id: "ii-1", description: "Widget", unitPrice: 24, unitLabel: "Case", qty: 0 };
+    const line = { id: "li-1", qty: 36, deliveredQty: 0 };
+    expect(() => toOrderEdit([row] as never, [line] as never, [sent] as never, new Map())).toThrow(
+      "takes a whole number of Case units",
+    );
   });
 });

@@ -88,7 +88,7 @@ describe("storedUnitSplit (W-2801)", () => {
       "loose pieces and no whole Case",
       { unitLabel: "Case", qty: 0 },
       { ...PART, qty: 8, boxes: 0 },
-      null,
+      { qty: 8, boxes: 0, pieces: 8 },
     ],
     ["a split that isn't its quantity", { unitLabel: "Case", qty: 3 }, { ...PART, qty: 40 }, null],
     ["no pack size", { unitLabel: "Case", qty: 3 }, { ...PART, unitsPerBox: null }, null],

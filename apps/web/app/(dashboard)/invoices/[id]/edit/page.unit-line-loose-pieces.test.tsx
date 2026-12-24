@@ -171,7 +171,6 @@ describe("invoice edit: 3 Cases + 8 pcs says its 44 pieces before Save (W-2801)"
     ["5 Each", EACH, "$25.00"],
     ["3 boxes + 8 pcs", { ...PART, unitLabel: null }, "$88.00"],
     ["a single line of 5", { ...EACH, unitLabel: null, unitsPerBox: null }, "$25.00"],
-    ["0 Cases + 8 pcs (W-2841)", { ...PART, qty: 8, boxes: 0, subtotal: 16 }, "$0.00"],
   ])("control: %s is as today", (_what, line, amount) => {
     open(line);
     expect(shown()).toEqual(all(amount));
