@@ -137,11 +137,13 @@ export async function stampBacksyncLink(
  * line for the one live order line, with quantity, rounded stored subtotal and pack all agreeing
  * (`exactLinkPairs` in @routeflow/pricing), gets its link back. Links only: no amount, no order line, no "create"
  * branch; a pair that disagrees stays unlinked for staff ("Update from order"). Returns how many lines were linked.
+ * W-2667 `recreated` (a full list on hand-split drafts): a pair of the same pack links whatever its figures.
  */
 export async function relinkExactPairs(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant (transaction) client
   tx: any,
   orderId: string,
+  recreated = false,
 ): Promise<number> {
   const lines = await tx.orderItem.findMany({
     where: { orderId },
@@ -178,11 +180,12 @@ export async function relinkExactPairs(
     invoices.flatMap((inv) => inv.items as LinkInvoiceLine[]),
     lines,
   );
+  const linkable = recreated ? ["PAIR", "QTY_DIFF", "LINE_MONEY_DIFF"] : ["PAIR"];
   let linked = 0;
   for (const inv of invoices) {
     const mine = new Set(inv.items.map((i) => i.id));
     const links = verdicts.flatMap((v) =>
-      v.verdict === "PAIR" && v.orderItemId && mine.has(v.invoiceItemId)
+      linkable.includes(v.verdict) && v.orderItemId && mine.has(v.invoiceItemId)
         ? [{ invoiceItemId: v.invoiceItemId, orderItemId: v.orderItemId }]
         : [],
     );

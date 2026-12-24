@@ -245,7 +245,7 @@ export async function planPartialPriceFollow(
   }
   // W-2667: the floor doesn't judge credit-held drafts, so a price it would refuse isn't written on them either
   // W-2667: rows are named by their own id here, so one the follow leaves alone keeps its figures
-  plan.drafts = await draftsThatFollow(db, orderId, plan.drafts, true, (d) => ({
+  plan.drafts = await draftsThatFollow(db, orderId, plan.drafts, (d) => ({
     invoiceId: d.invoiceId,
     total: d.total,
     lines: d.itemUpdates.map((u) => ({

@@ -23,7 +23,10 @@ import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
 import { isFullyBilled, shouldSkipInPlaceResync } from "./merge-idempotency";
-import { handSplitDrafts } from "../invoices/split-draft-reconcile";
+import { relinkExactPairs } from "../invoices/invoice-line-relink";
+import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
+import { CLAIM_LINE_QUERY } from "../invoices/unvoid-billing-claim";
+import { handSplitDrafts, heldDrafts } from "../invoices/split-draft-reconcile";
 import { heldLinesOf } from "./order-edit-restrictions";
 import {
   CORRECT_OVERPAY_MESSAGE,
@@ -200,7 +203,8 @@ async function assertOrderTotalCoversUnprojected(
   });
   const covered = new Set(projected.map((p) => p.invoiceId));
   if (live.every((i) => covered.has(i.id))) return;
-  if (scope.requireFullProjection) {
+  // W-2667: hand-split drafts that can't be projected stay as they are, with the notice
+  if (scope.requireFullProjection && !(await handSplitDrafts(tx, orderId))) {
     // SA-1415 table: the sentence follows the direction of the edit (adding vs cutting what is billed).
     const now = await tx.order.findUnique({ where: { id: orderId }, select: { total: true } });
     const adding =
@@ -398,6 +402,7 @@ async function judgeTail(
   const sale = edit.sale === true || (edit.invoiceLed === true && staffEdit && !edit.preEdit); // W-2628: so does an invoice-led office edit
   // W-1726 a1: a CORRECT edit restates in its own tx whatever its pre-edit lines read, so it is judged with resync scope
   const resync = (edit.postDeliveryEdit && !skip) || sale || edit.hasCorrectEntry === true;
+  if (resync) await relinkFullList(tx, deps.tenantId, orderId, [...edit.heldItems]);
   const projected = await assertEditCannotOverpay(deps, tx, orderId, {
     resync, // the in-place re-sync will restate the invoices
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the
@@ -415,6 +420,8 @@ async function judgeTail(
       ? { excessToCredit: edit.excessToCredit }
       : {}),
   });
+  // after the judge: before delivery it never projected a full list, so it must not start to refuse one
+  if (!resync) await relinkFullList(tx, deps.tenantId, orderId, [...edit.heldItems]);
   // B1595: every order-door edit (office, operator, driver, buyer) meets the credit floor, whatever the overpay scope.
   await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {
     projected,
@@ -437,6 +444,25 @@ async function judgeTail(
     staffEdit: edit.role !== UserRole.DRIVER && edit.role !== UserRole.CUSTOMER,
   });
   return skip;
+}
+
+/** W-2667: a full list replaced the held lines: the rows of hand-split drafts take the new ones, under the R-1 locks. */
+async function relinkFullList(
+  tx: any,
+  tenantId: string | null,
+  orderId: string,
+  held: OrderLine[],
+) {
+  if (!(await handSplitDrafts(tx, orderId))) return;
+  const left = await tx.orderItem.count({ where: { id: { in: held.map((l) => l.id) } } });
+  if (left === held.length) return;
+  await withOrderBillingLock(tx, tenantId, orderId);
+  await relinkExactPairs(tx, orderId, true);
+  const lineItems = await tx.orderItem.findMany({
+    where: { orderId, status: { not: "CANCELLED" }, invoiceItems: { some: {} } },
+    ...CLAIM_LINE_QUERY,
+  });
+  await setInvoicedQty(tx, { id: orderId, lineItems }); // a row left unlinked counts nowhere, as before
 }
 
 type OrderLine = {
@@ -516,7 +542,9 @@ export async function assertNoCutBelowCredit(
   const billedFees = roundMoney(invoices.reduce((n, i) => n + Number(i.shippingFee ?? 0), 0));
   // W-2667: unless this save already rewrote an invoice itself, each writer asks what may follow
   if (!at.feesBefore && (await handSplitDrafts(tx, orderId))) return;
+  const left = at.feesBefore ? [] : await heldDrafts(tx, orderId); // a pickup sent the others
   for (const inv of invoices) {
+    if (left.includes(inv.id)) continue;
     const items = inv.items ?? [];
     const projection = at.projected.find((p) => p.invoiceId === inv.id);
     const plan = projection?.lines;

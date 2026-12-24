@@ -267,9 +267,12 @@ describe("assertInvoicesInStep, rule issue (hand-over and Send gate)", () => {
     ],
   });
   const db = (broken: boolean) => ({
-    order: { findMany: jest.fn().mockResolvedValue([row(broken)]) },
+    order: {
+      findMany: jest.fn().mockResolvedValue([row(broken)]),
+      findUnique: jest.fn().mockResolvedValue(row(broken)), // W-2667: not delivered, a sent sibling: no held draft
+    },
     invoice: {
-      findMany: jest.fn().mockImplementation(({ where }: { where: { id: { in: string[] } } }) =>
+      findMany: jest.fn().mockImplementation(({ where }: { where: { id?: { in: string[] } } }) =>
         Promise.resolve(
           [
             {
@@ -284,7 +287,7 @@ describe("assertInvoicesInStep, rule issue (hand-over and Send gate)", () => {
               createdAt: new Date("2026-12-02"),
               invoiceNumber: "INV-2",
             },
-          ].filter((i) => where.id.in.includes(i.id)),
+          ].filter((i) => !where.id || where.id.in.includes(i.id)),
         ),
       ),
     },
@@ -353,7 +356,7 @@ describe("pickOutOfStepInvoice (chair ruling 07:3xZ, widened by lens-0710: which
     invoice: {
       findMany: jest
         .fn()
-        .mockImplementation(({ where }: { where: { id: { in: string[] } } }) =>
+        .mockImplementation(({ where }: { where: { id?: { in: string[] } } }) =>
           Promise.resolve(rows.filter((r) => where.id.in.includes(r.id))),
         ),
     },

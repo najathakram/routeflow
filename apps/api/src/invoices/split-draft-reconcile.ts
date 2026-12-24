@@ -23,7 +23,7 @@ export interface SplitReconcileDeps {
     pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }>,
     basis: "order" | "delivered",
     db: any,
-    opts?: { preserveStatus?: boolean; actor?: string | null; planOnly?: boolean },
+    opts?: { preserveStatus?: boolean; planOnly?: boolean },
   ): Promise<any[]>;
 }
 
@@ -44,7 +44,7 @@ export interface SplitReconcileDeps {
 export async function reconcileSplitOrderDrafts(
   deps: SplitReconcileDeps,
   orderId: string,
-  opts: { basis: "order" | "delivered"; shortDraftIsPartial?: boolean; actor?: string | null },
+  opts: { basis: "order" | "delivered"; shortDraftIsPartial?: boolean },
   db: any,
 ): Promise<any[] | null> {
   const { basis } = opts;
@@ -55,13 +55,10 @@ export async function reconcileSplitOrderDrafts(
     const feeIds = await handFeeIds(db, split.order, ...split.pairs.map((p) => p.draft)); // a hand-added fee stays on its draft (the writer takes each draft's own)
     plan = { order: split.order, pairs: split.pairs.map((p) => ({ ...p, feeIds })) };
   } else if (basis === "order" && opts.shortDraftIsPartial === false) {
-    // no relink: a full-list save dropped the links, so it gets the notice
     plan = await followingPlan(deps, orderId, db);
   }
   if (!plan) return null;
-  const rebuilt = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, basis, db, {
-    actor: opts.actor,
-  });
+  const rebuilt = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, basis, db);
   // a line taken off is billed by no draft now: left as it was, its count would read as unclean on the next rebuild
   await db.orderItem.updateMany({
     where: { orderId, status: "CANCELLED", invoicedQty: { not: 0 } },
@@ -149,8 +146,8 @@ export const readOnlySplitDeps: Pick<SplitReconcileDeps, "groupOrderLinesForInvo
     groupOrderLinesForInvoicing(items, db, () => undefined),
 };
 
-/** Two or more live invoices, every one an open draft, with their rows; NULL: not that shape. */
-async function openDrafts(db: any, orderId: string): Promise<any[] | null> {
+/** Two or more live invoices, all open drafts (`sentToo`: after delivery some may be sent), with rows; NULL: not that. */
+async function openDrafts(db: any, orderId: string, sentToo = false): Promise<any[] | null> {
   const invoices = await db.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     select: {
@@ -162,7 +159,11 @@ async function openDrafts(db: any, orderId: string): Promise<any[] | null> {
       },
     },
   });
-  return invoices.length < 2 || !invoices.every(isOpenOrderDraft) ? null : invoices;
+  if (invoices.length < 2) return null;
+  if (invoices.every(isOpenOrderDraft)) return invoices;
+  if (!sentToo || invoices.some((i: any) => i.deliveryBatchId != null)) return null;
+  const order = await db.order.findUnique({ where: { id: orderId }, select: { status: true } });
+  return order?.status === "DELIVERED" ? invoices : null;
 }
 
 /** Does a live credit memo or return take from one of these (the floor's own reader)? */
@@ -179,8 +180,8 @@ async function anyCredit(db: any, invoices: any[]) {
  * W-2667: open drafts split by hand: no line or product on two of them (that is part billing), and no category split
  * (its own rule). No save and no delivery is refused over them.
  */
-export async function handSplitDrafts(db: any, orderId: string) {
-  const invoices = await openDrafts(db, orderId);
+export async function handSplitDrafts(db: any, orderId: string, sentToo = false) {
+  const invoices = await openDrafts(db, orderId, sentToo);
   if (!invoices) return false;
   const holder = new Map<string, string>();
   for (const invoice of invoices)
@@ -194,19 +195,19 @@ export async function handSplitDrafts(db: any, orderId: string) {
 }
 
 /**
- * The planned hand-split drafts a writer may write: a draft with a credit on it takes the floor's own test, for the
- * editor's role; any other follows. `lines` is the writer's own plan; a row it names no figures for keeps its own.
+ * The planned hand-split drafts a writer may write: a draft with a credit on it takes the floor's own test, a cut at or
+ * above what was credited passes for every role, and a memo naming no line counts on the total alone; any other follows.
+ * `lines` is the writer's own plan; a row it names no figures for keeps its own.
  */
 export async function draftsThatFollow<T>(
   db: any,
   orderId: string,
   planned: T[],
-  staffEdit: boolean,
   of: (p: T) => { invoiceId: string; total: number; lines: any[] },
 ): Promise<T[]> {
-  const drafts = planned.length ? await openDrafts(db, orderId) : null;
+  const drafts = planned.length ? await openDrafts(db, orderId, true) : null;
   // only a draft with a credit can stay
-  if (!drafts || !(await anyCredit(db, drafts)) || !(await handSplitDrafts(db, orderId)))
+  if (!drafts || !(await anyCredit(db, drafts)) || !(await handSplitDrafts(db, orderId, true)))
     return planned;
   const follow: T[] = [];
   for (const one of planned) {
@@ -239,7 +240,9 @@ export async function draftsThatFollow<T>(
     };
     const ids = stored.items.map((row: any) => row.id);
     const credit = await creditByLineOf(db, next.invoiceId, ids);
-    if (!creditRefusalOf(credit, change, staffEdit)) follow.push(one);
+    const open = drafts.some((d) => d.id === next.invoiceId && isOpenOrderDraft(d));
+    if (!open || !creditRefusalOf({ ...credit, uncitedCredit: false }, change, false))
+      follow.push(one);
   }
   return follow;
 }
@@ -262,13 +265,9 @@ async function handSplitPlan(
   return groups.length > 1 ? null : plan; // a category split keeps its own rule
 }
 
-/** The writer's own planned drafts, minus those a credit holds; `actor`'s role judges (none: the office). */
-export async function writableOf(db: any, orderId: string, perDraft: any[], actor?: string | null) {
-  const by = actor
-    ? await db.user?.findUnique({ where: { id: actor }, select: { role: true } })
-    : null;
-  const staff = by?.role !== "DRIVER" && by?.role !== "CUSTOMER";
-  return draftsThatFollow(db, orderId, perDraft, staff, (pd) => ({
+/** The writer's own planned drafts, minus those a credit holds. */
+export async function writableOf(db: any, orderId: string, perDraft: any[]) {
+  return draftsThatFollow(db, orderId, perDraft, (pd) => ({
     invoiceId: pd.draft.id,
     total: pd.total,
     lines: pd.itemsData,
@@ -281,14 +280,16 @@ export async function followingPlan(deps: SplitReconcileDeps, orderId: string, d
 }
 
 /**
- * W-2667: nothing rebuilt the part drafts. The first one holding a row the saved order no longer matches, or NULL.
+ * W-2667: nothing rebuilt the part drafts. The ones holding a row the saved order no longer matches, oldest first.
  * `billedBefore`: the order was fully billed before the edit, so a draft that now bills less is out of step too.
+ * `handOver`: a draft of hand-added fees alone goes out, and a sibling may be sent already.
  */
-export async function staleDraftOf(
+export async function staleDraftsOf(
   db: any,
   orderId: string,
   billedBefore: boolean,
-): Promise<string | null> {
+  handOver = false,
+): Promise<string[]> {
   const invoices = await db.invoice.findMany({
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     orderBy: { createdAt: "asc" },
@@ -308,7 +309,7 @@ export async function staleDraftOf(
       },
     },
   });
-  if (invoices.length < 2 || !invoices.every(isOpenOrderDraft)) return null;
+  if (invoices.length < 2 || !(handOver || invoices.every(isOpenOrderDraft))) return [];
   const lines = await db.orderItem.findMany({
     where: { orderId },
     select: {
@@ -337,5 +338,11 @@ export async function staleDraftOf(
     const over = billed.get(it.orderItemId)! - Number(line.qty);
     return over > QTY_EPSILON || (billedBefore && over < -QTY_EPSILON);
   };
-  return invoices.find((i: any) => !i.items.some(isLinked) || i.items.some(stale))?.id ?? null;
+  const left = (i: any) => (!handOver && !i.items.some(isLinked)) || i.items.some(stale);
+  return invoices.filter((i: any) => isOpenOrderDraft(i) && left(i)).map((i: any) => i.id);
+}
+
+/** W-2667: the hand-split drafts a hand-over or a Send leaves behind; the others go out. None: the caller's own rule. */
+export async function heldDrafts(db: any, orderId: string): Promise<string[]> {
+  return (await handSplitDrafts(db, orderId, true)) ? staleDraftsOf(db, orderId, false, true) : [];
 }

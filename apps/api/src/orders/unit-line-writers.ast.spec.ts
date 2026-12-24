@@ -1544,6 +1544,7 @@ const INV1_WRITERS: Record<string, Inv1Entry> = {
   [`${S}.followDeps`]: inv1("W10 resync after edit"),
   "invoices/invoice-line-relink.ts::relinkExactPairs": inv1("W10 resync after edit"),
   "invoices/invoice-line-relink.ts::stampOrderItemLinks": inv1("W10 resync after edit"),
+  "orders/edit-overpay-judge.ts::relinkFullList": inv1("staff edit"), // W-2667
   "invoices/invoice-order-match.ts::assertEditReachesInvoices": inv1("staff edit"),
   "invoices/update-from-order.ts::UpdateFromOrderService.write": inv1("W11 update from order"),
   [`${S}.fromOrderDeps`]: inv1("W11 update from order"),

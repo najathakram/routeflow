@@ -10,6 +10,7 @@ import type { MismatchCode } from "@routeflow/pricing";
 import { auditIssuedOutOfStep } from "./invoice-audit";
 import { judgeOrderForIssue } from "./out-of-step-finder";
 import { invoicesNeedReview, orderInvoicesNeedReviewError } from "./invoice-partition";
+import { heldDrafts } from "./split-draft-reconcile";
 import { partitionInvoiceLines, type KeepFacts } from "./resync-plan";
 
 /**
@@ -311,6 +312,8 @@ export type InStepRule =
       lock?: boolean;
       /** The status the caller writes FROM: an order that moved on while it waited is the write's own CAS to settle, not this gate's. */
       whileStatus?: string;
+      /** W-2667: the draft being sent; of hand-split drafts only one left behind is refused. A hand-over names none. */
+      sending?: string;
     };
 
 /**
@@ -336,6 +339,8 @@ export async function assertInvoicesInStep(
   const verdict = await judgeOrderForIssue(db, opts.tenantId as string, orderId);
   if (!verdict) return;
   if (opts.whileStatus && verdict.orderStatus !== opts.whileStatus) return;
+  const held = await heldDrafts(db, orderId);
+  if (held.length && !(opts.sending && held.includes(opts.sending))) return;
   throw outOfStepError(opts.message, {
     invoiceId: await pickOutOfStepInvoice(
       db,
@@ -387,7 +392,7 @@ export const isOutOfStepRefusal = (err: unknown): boolean =>
 export async function assertSendInStep(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant client
   db: any,
-  inv: { orderId?: string | null; status: string; tenantId?: string | null },
+  inv: { id: string; orderId?: string | null; status: string; tenantId?: string | null },
   emailSent = false,
 ): Promise<void> {
   if (inv.orderId && inv.status === InvoiceStatus.DRAFT)
@@ -395,6 +400,7 @@ export async function assertSendInStep(
       rule: "issue",
       tenantId: inv.tenantId ?? null,
       message: emailSent ? OUT_OF_STEP_SEND_AFTER_EMAIL_MESSAGE : OUT_OF_STEP_SEND_MESSAGE,
+      sending: inv.id,
     });
 }
 

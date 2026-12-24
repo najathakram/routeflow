@@ -1972,7 +1972,7 @@ export class InvoicesService {
     if (opts?.planOnly)
       return perDraft.map((pd) => ({ id: pd.draft.id, total: pd.total, lines: pd.itemsData }));
     const updated: any[] = [];
-    for (const pd of await drafts.writableOf(db, order.id, perDraft, opts?.actor)) {
+    for (const pd of await drafts.writableOf(db, order.id, perDraft)) {
       // Status: the sibling-draft callers force DRAFT (open pending mirrors). R1's
       // post-delivery edit resync passes preserveStatus so a finalized/paid invoice
       // KEEPS its lifecycle — recompute it from its retained payments against the new

@@ -3,7 +3,7 @@ import type { InvoicesService } from "../invoices/invoices.service";
 import { RECONCILE_PARTIALS } from "../invoices/invoice-partition";
 import type { OutOfStepReason } from "../invoices/invoice-order-match";
 import type { InvoiceRestated } from "@routeflow/types";
-import { staleDraftOf } from "../invoices/split-draft-reconcile";
+import { staleDraftsOf } from "../invoices/split-draft-reconcile";
 
 /** B1659: a post-commit invoice update that did not happen. Never a plain success: the response carries it. */
 export interface InvoiceOutOfStep {
@@ -129,7 +129,7 @@ export async function syncInvoicesAfterEdit(
   // advisory and after the commit: a failed read never fails a saved order
   if (partDrafts)
     invoiceOutOfStep ??= await reportStale(orderId, !!routing.fullyBilledBefore, report).catch(
-      () => undefined,
+      (e) => void report?.logger.error(`W-2667: order ${orderId}: drafts not checked: ${e}`),
     );
   return {
     issuedPartialsUnchanged,
@@ -163,7 +163,7 @@ async function reportStale(
   report: InvoiceSyncReport | undefined,
 ): Promise<InvoiceOutOfStep | undefined> {
   if (!report) return undefined;
-  const invoiceId = await staleDraftOf(report.db, orderId, billedBefore);
+  const [invoiceId] = await staleDraftsOf(report.db, orderId, billedBefore);
   if (!invoiceId) return undefined;
   report.logger.error(
     `W-2667: order ${orderId} was saved but its draft ${invoiceId} was not updated`,

@@ -29,6 +29,7 @@ import {
   assertInvoicesInStep,
   isOutOfStepRefusal,
 } from "../../invoices/invoice-order-match";
+import { heldDrafts } from "../../invoices/split-draft-reconcile";
 import { releaseStaleRunLink } from "../order-lifecycle";
 import { assertStopDoneForOfficeDelivered } from "../office-delivered-route-stop";
 import {
@@ -191,7 +192,10 @@ export class PickupCompleteService {
       preRows,
       alreadyPickedUp ? isHandOverTender(id, await this.claimCompletionAt(id)) : undefined,
     );
-    const excused = !sent && preRows.length > 0 && preOwed <= 0;
+    // W-2667: every draft held: nothing goes out and nothing is asked for
+    const [heldId] = preRows.length ? [] : await heldDrafts(this.prisma.forTenant(), id);
+    const nothingOwed = (preRows.length > 0 || !!heldId) && preOwed <= 0;
+    const excused = !sent && nothingOwed;
     if (sent) {
       assertPaymentShape(sent, walkIn);
       // Interim till guard: a check dated after the TENANT's day is never tendered, before any write (as the counter sale).
@@ -237,7 +241,6 @@ export class PickupCompleteService {
     // window check the tender runs under its lock, read-only, on the same register and the database clock), so a closed day
     // leaves the order as it was. The in-lock check stays the authority (the day closing in between: today's 409 after).
     // #3678 Opus NIT: nothing owed (the same excuse rule as above) records no tender, so a closed day does not refuse it
-    const nothingOwed = preRows.length > 0 && preOwed <= 0;
     if (!alreadyPickedUp && sent && sent.method !== "ON_ACCOUNT" && !nothingOwed) {
       // W-776 (SA-925): nothing is written yet, so this refusal has its OWN code; COUNTER_SALE_DAY_CLOSED from here on
       // (the in-lock tender, a replay) means the hand-over stands.
@@ -341,7 +344,7 @@ export class PickupCompleteService {
 
     // 3. Issue every draft invoice.
     let invoices = await this.readInvoices(id);
-    if (invoices.length === 0) {
+    if (invoices.length === 0 && !heldId) {
       // Delivered with no invoice (the settle failed at the hand-over): create it through the SAME settle
       // changeStatus(DELIVERED) uses, so a retry never strands the order.
       const failure = await settleOrderInvoice(
@@ -456,8 +459,9 @@ export class PickupCompleteService {
       this.logger.warn(`pickup complete ${id}: email step failed (${(e as Error)?.message ?? e})`);
       return "NOT_SENT";
     });
+    const done = { ...order, heldId };
     return {
-      ...this.respond(order, invoices, shown, handedOverAt, planError, alreadyPickedUp, duplicate),
+      ...this.respond(done, invoices, shown, handedOverAt, planError, alreadyPickedUp, duplicate),
       ...(emailOutcome === "EMAILED" ? { emailed: true } : {}),
       ...(emailOutcome ? { emailOutcome } : {}),
       ...(creditOverLimit ? { creditOverLimit } : {}),
@@ -900,17 +904,22 @@ export class PickupCompleteService {
   }
 
   private async readInvoices(orderId: string): Promise<InvoiceRow[]> {
-    return this.prisma.forTenant().invoice.findMany({
+    const db = this.prisma.forTenant();
+    const rows: InvoiceRow[] = await db.invoice.findMany({
       // A VOID / WRITTEN_OFF invoice is not part of the sale (recordPayment refuses both): reading it back
       // would put its id, total and balance into the response and the tender plan.
       where: { orderId, status: { notIn: ["VOID", "WRITTEN_OFF"] } },
       include: { payments: true },
       orderBy: { createdAt: "asc" },
     });
+    // W-2667: a draft left behind stays a draft: not sent, not in what the till asks for
+    if (rows.length < 2 || !rows.some((i) => i.status === "DRAFT")) return rows;
+    const held = await heldDrafts(db, orderId);
+    return rows.filter((i) => !held.includes(i.id));
   }
 
   private respond(
-    order: { id: string; orderNumber: string | null },
+    order: { id: string; orderNumber: string | null; heldId?: string },
     invoices: InvoiceRow[],
     payment: { method: string; amount?: number },
     handedOverAt: Date | null,
@@ -918,8 +927,8 @@ export class PickupCompleteService {
     alreadyPickedUp: boolean,
     duplicate?: DuplicatePaymentRefExisting,
   ): PickupCompleteResponse {
-    const first = invoices[0];
-    if (!first) {
+    const first: InvoiceRow | undefined = invoices[0];
+    if (!first && !order.heldId) {
       throw new ConflictException({
         code: API_ERROR_CODES.PICKUP_INVOICE_MISSING,
         message:
@@ -929,9 +938,9 @@ export class PickupCompleteService {
     return {
       orderId: order.id,
       orderNumber: order.orderNumber ?? "",
-      invoiceId: first.id,
+      invoiceId: first?.id ?? order.heldId!,
       invoiceIds: invoices.map((i) => i.id), // SA-1026 B: the list tenderFigures totals, so Print invoice matches the screen
-      invoiceNumber: first.invoiceNumber ?? "",
+      invoiceNumber: first?.invoiceNumber ?? "",
       ...tenderFigures(
         invoices,
         payment,
