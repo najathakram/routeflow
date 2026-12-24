@@ -107,6 +107,15 @@ export class UpdateInvoiceSettingsDto {
   @IsIn(PRODUCT_TOTALS_PLACES, { each: true })
   productTotalsPlaces?: ProductTotalsPlace[];
 
+  // W-2799: one place turned on or off in the stored list, so two people saving never undo each other.
+  @IsOptionalNotNull()
+  @IsIn(PRODUCT_TOTALS_PLACES)
+  productTotalsOn?: ProductTotalsPlace;
+
+  @IsOptionalNotNull()
+  @IsIn(PRODUCT_TOTALS_PLACES)
+  productTotalsOff?: ProductTotalsPlace;
+
   // WP-D1: tenant-wide deposit policy. Absent/0 = no tenant deposit default (a
   // customer's own defaultDepositPercent, or no deposit at all, still applies via
   // InvoicesService.resolveDefaultTerms's effectiveDepositPercent resolution). Send 0 to clear: null is refused (652).

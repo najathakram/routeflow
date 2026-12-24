@@ -519,7 +519,9 @@ describe("settings registry — structural source scan of every SystemConfig wri
     expect(email.src).toMatch(/SENDING_DOMAIN_KEY = "email\.sendingDomain"/);
     // system-config.service: the generic set(key, value) — every caller is scanned above.
     const sc = writers.find((w) => w.rel === "system-config/system-config.service.ts")!;
-    expect(sc.src).toMatch(/async set\(key: string, value: string, actorKind: SettingActorKind\)/);
+    expect(sc.src).toMatch(
+      /async set\(key: string, value: SettingWrite, actorKind: SettingActorKind\)/,
+    );
   });
 
   it("finds email.sendingDomain (defined as a constant in email.service.ts)", () => {
