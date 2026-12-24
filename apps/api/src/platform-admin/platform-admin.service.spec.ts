@@ -8159,4 +8159,189 @@ describe("PlatformAdminService — audit provenance", () => {
       expect(dunning.clearPauseAfterCommit).toHaveBeenCalledWith(null);
     });
   });
+
+  // W-2967: a payment that names no plan must not move the business's package or its price list.
+  describe("W-2967: activateManualSubscription with no plan keeps the business's own package", () => {
+    const noPlan = { billingPeriodDays: 30, paymentMethod: "BANK_TRANSFER" } as any;
+    const sku = (code: string, monthlyPrice = 25) => ({ sku: code, name: code, monthlyPrice });
+    const def = (planKey: string, monthlyPrice: number) => ({ planKey, monthlyPrice });
+    const newest = {
+      id: "v-new",
+      definitions: [def("STARTER", 99), def("GROWTH", 299), def("SCALE", 599)],
+      addonSkus: [sku("CUSTOMER_PACK_100", 50), sku("FORECASTING")],
+    };
+    // the older list spells GROWTH the legacy way and predates FORECASTING
+    const older = {
+      id: "v-old",
+      definitions: [def("STARTER", 79), def("TEAM", 249)],
+      addonSkus: [sku("CUSTOMER_PACK_100", 10)],
+    };
+    let versionFor: jest.Mock;
+
+    const business = (over: Record<string, unknown> = {}) =>
+      prisma.tenant.findUniqueOrThrow.mockResolvedValue({
+        name: "Acme Foods",
+        slug: "acme",
+        status: "ACTIVE",
+        class: "PRODUCTION",
+        deletedAt: null,
+        plan: "GROWTH",
+        planVersionId: "v-old",
+        subscription: {
+          planKey: "GROWTH",
+          planVersionId: "v-old",
+          basePriceSnapshot: 249,
+          discount: 0,
+        },
+        ...over,
+      } as any);
+    const written = () => (prisma as any).tenantSubscription.upsert.mock.calls[0][0].update;
+    const pinned = () =>
+      (prisma as any).tenantSubscription.updateMany.mock.calls[0][0].data.planVersionId;
+    const marker = () => (prisma as any).auditLog.create.mock.calls[0][0].data.meta;
+
+    beforeEach(() => {
+      planCatalogService.getPublishedVersion.mockResolvedValue(newest);
+      versionFor = jest.fn(async (id: string | null) => (id === "v-old" ? older : newest));
+      (planCatalogService as any).getVersionForTenant = versionFor;
+      prisma.tenant.findUnique.mockResolvedValue({
+        id: TENANT_ID,
+        slug: "acme",
+        class: "PRODUCTION",
+      } as any);
+    });
+
+    it("keeps the package and the price list, and moves no plan", async () => {
+      business();
+      const res: any = await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+
+      expect(written()).toMatchObject({ planKey: "GROWTH", currentPlan: "GROWTH" });
+      expect(written()).not.toHaveProperty("basePriceSnapshot");
+      expect(prisma.tenant.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ plan: "GROWTH" }) }),
+      );
+      expect(pinned()).toBe("v-old");
+      expect(marker().plan).toBe("GROWTH");
+      expect(res.plan).toBe("GROWTH");
+      expect(planTransition.prepare).not.toHaveBeenCalled();
+      expect(planTransition.onPlanChange).not.toHaveBeenCalled();
+      expect(billingEventService.emit).not.toHaveBeenCalled();
+    });
+
+    it("the package read under the row lock wins over anything read earlier", async () => {
+      prisma.tenant.findUnique.mockResolvedValue({
+        id: TENANT_ID,
+        slug: "acme",
+        class: "PRODUCTION",
+        plan: "STARTER",
+        subscription: { planKey: "STARTER" },
+      } as any);
+      business();
+
+      await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+
+      expect(written().planKey).toBe("GROWTH");
+      const locked = prisma.tenant.findUniqueOrThrow.mock.invocationCallOrder[0];
+      expect((prisma.$queryRaw as jest.Mock).mock.invocationCallOrder[0]).toBeLessThan(locked);
+      expect((prisma.tenant.findUniqueOrThrow.mock.calls[0][0] as any).select).toMatchObject({
+        plan: true,
+        planVersionId: true,
+      });
+    });
+
+    it("an old row with no planKey keeps its legacy plan's package (TEAM is GROWTH) on the newest list", async () => {
+      business({ plan: "TEAM", planVersionId: null, subscription: null });
+
+      await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+
+      expect(written()).toMatchObject({ planKey: "GROWTH", currentPlan: "GROWTH" });
+      expect(versionFor).toHaveBeenCalledWith(null);
+      expect(pinned()).toBe("v-new");
+    });
+
+    it("a package the newest list no longer has is not refused: it stays on its own list", async () => {
+      planCatalogService.getPublishedVersion.mockResolvedValue({
+        ...newest,
+        definitions: [def("SCALE", 599)],
+      });
+      business();
+
+      await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+
+      expect(written().planKey).toBe("GROWTH");
+      expect(pinned()).toBe("v-old");
+    });
+
+    it("a package its own list does not define falls back to the newest list", async () => {
+      business({
+        plan: "SCALE",
+        subscription: { planKey: "SCALE", planVersionId: "v-old", discount: 0 },
+      });
+
+      await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+
+      expect(written().planKey).toBe("SCALE");
+      expect(pinned()).toBe("v-new");
+    });
+
+    it("add-ons are its own list's, plus the newer ones its list does not have", async () => {
+      const priceSpy = jest
+        .spyOn(manualActivationAddons, "priceUnbilledAddonsOnActivation")
+        .mockResolvedValue([]);
+      const lockSpy = jest
+        .spyOn(manualActivationAddons, "withAddonLocks")
+        .mockImplementation(async (_t: string, _s: readonly string[], fn: () => any) => fn());
+      (prisma as any).tenantAddon.findMany.mockResolvedValue([
+        {
+          sku: "FORECASTING",
+          addonKey: "FORECASTING",
+          quantity: 1,
+          active: true,
+          priceSnapshot: 0,
+          stripeItemId: null,
+          isComp: false,
+        },
+      ]);
+      business();
+
+      await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+
+      expect(
+        (priceSpy.mock.calls[0][2] as any).catalogAddons.map((a: any) => [a.sku, a.monthlyPrice]),
+      ).toEqual([
+        ["CUSTOMER_PACK_100", 10],
+        ["FORECASTING", 25],
+      ]);
+      priceSpy.mockRestore();
+      lockSpy.mockRestore();
+    });
+
+    it("a sent plan is unchanged: the newest list, and the business moves to it", async () => {
+      business();
+
+      await service.activateManualSubscription(TENANT_ID, { ...noPlan, plan: "SCALE" }, ADMIN_ID);
+
+      expect(written()).toMatchObject({ planKey: "SCALE", currentPlan: "SCALE" });
+      expect(pinned()).toBe("v-new");
+      expect(written().basePriceSnapshot).toBe(599);
+      expect(planTransition.onPlanChange).toHaveBeenCalled();
+    });
+
+    it("the same payment twice without a plan is one payment", async () => {
+      business();
+      const rows: any[] = [];
+      (prisma as any).auditLog.create.mockImplementation(async ({ data }: any) => rows.push(data));
+      (prisma as any).auditLog.findFirst.mockImplementation(
+        async ({ where }: any) => rows.find((r) => r.action === where.action) ?? null,
+      );
+
+      await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+      const second: any = await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+
+      expect(second).toMatchObject({ repeated: true, plan: "GROWTH" });
+      expect(rows[0].meta.plan).toBe("GROWTH");
+      expect((prisma as any).tenantSubscription.upsert).toHaveBeenCalledTimes(1);
+      expect(rows.filter((r) => r.action === "TENANT_MANUAL_ACTIVATION_MARKER")).toHaveLength(1);
+    });
+  });
 });

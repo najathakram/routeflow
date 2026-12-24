@@ -299,8 +299,11 @@ function savedMessage(sync: PriceSyncResult, asked: PriceOverrideEffective): str
 export function TenantPricingCard({
   tenantId,
   readAgainOn,
+  onPricing,
 }: {
   tenantId: string;
+  /** Each pricing read, for a caller that shows a figure from it. Pass a stable function. */
+  onPricing?: (p: TenantPricingResponse) => void;
   /** The business as the page last read it: a new read (a payment recorded) reads the pricing, link and pay plan again. */
   readAgainOn?: unknown;
 }) {
@@ -400,6 +403,7 @@ export function TenantPricingCard({
       fetchTenantPricing(tenantId)
         .then((data) => {
           setPricing(data);
+          onPricing?.(data);
           setLoadError(null);
           const keepTyped = again && loaded.current;
           loaded.current = true;
@@ -417,7 +421,7 @@ export function TenantPricingCard({
         })
         .finally(() => setLoading(false));
     },
-    [tenantId],
+    [tenantId, onPricing],
   );
 
   React.useEffect(() => {
@@ -573,7 +577,7 @@ export function TenantPricingCard({
 
           {msg && (
             <div
-              className={`rounded-lg px-4 py-3 text-sm ring-1 break-all ${
+              className={`rounded-lg px-4 py-3 text-sm ring-1 [overflow-wrap:anywhere] ${
                 msg.type === "success"
                   ? "bg-green-900/30 text-green-300 ring-green-700/50"
                   : "bg-red-900/30 text-red-300 ring-red-700/50"

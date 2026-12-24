@@ -48,6 +48,8 @@ import { TierChangeControl } from "./_features/TierChangeControl";
 import { adminCreatedNote } from "@/lib/platform-admin/admin-created-note";
 import { tenantDisplayName } from "@/lib/tenant-display-name";
 import { displayEmail, NO_EMAIL_COPY } from "@/lib/formatting";
+import { formatMoney } from "@/lib/format";
+import type { TenantPricingResponse } from "@/lib/api/platform-pricing";
 
 const usd = (n: number) =>
   new Intl.NumberFormat("en-US", {
@@ -631,12 +633,38 @@ function BillingTab({
   const [activating, setActivating] = React.useState(false);
   const planOptions = usePlanOptions();
   const [manualForm, setManualForm] = React.useState({
-    plan: (tenant.planKey ?? tenant.plan) as string,
+    // W-2967: null = untouched, and an untouched package is never posted (the server keeps the current one).
+    plan: null as string | null,
     paymentMethod: "ZELLE" as string,
     paymentRef: "",
     billingPeriodDays: 30,
     notes: "",
   });
+  // A move of the business drops the picked package; the other typed fields stay.
+  const [seenPlan, setSeenPlan] = React.useState(currentPlan);
+  if (seenPlan !== currentPlan) {
+    setSeenPlan(currentPlan);
+    setManualForm((f) => ({ ...f, plan: null }));
+  }
+
+  // The line above the button: a choice of figure from the reads on this page, never money math.
+  const [pricing, setPricing] = React.useState<TenantPricingResponse | null>(null);
+  const afterPlan = manualForm.plan ?? currentPlan;
+  const afterPrice =
+    manualForm.plan === null && pricing?.resolvable
+      ? pricing.monthly
+      : (pricing?.override.monthly ?? planOptions.monthlyPrices[afterPlan]);
+  const priceNotRead =
+    !pricing ||
+    (pricing.planKey !== null && pricing.planKey !== currentPlan) ||
+    (afterPrice == null && (planOptions.loading || planOptions.unavailable));
+  const afterPayment = `After this payment: ${planLabel(afterPlan)}${
+    priceNotRead
+      ? "."
+      : afterPrice == null
+        ? ". No monthly price is set."
+        : `, ${formatMoney(afterPrice)} a month.`
+  }`;
 
   const sub = tenant.subscription;
   const paymentMethodLabel = sub?.externalPayment
@@ -679,7 +707,7 @@ function BillingTab({
       const res = await superAdminClient.post(
         `/platform-admin/tenants/${tenant.id}/activate-subscription`,
         {
-          plan: manualForm.plan,
+          plan: manualForm.plan ?? undefined,
           paymentMethod: manualForm.paymentMethod,
           paymentRef: manualForm.paymentRef || undefined,
           billingPeriodDays: manualForm.billingPeriodDays,
@@ -859,7 +887,7 @@ function BillingTab({
         <StaffRefundSection tenantId={tenant.id} onMessage={setMsg} />
       </AdminCard>
 
-      <BillingEventsList tenantId={tenant.id} />
+      <BillingEventsList tenantId={tenant.id} readAgainOn={tenant} />
 
       {/* Manual Activation */}
       <AdminCard title="Manual activation" className="min-w-0 lg:col-span-2">
@@ -892,11 +920,14 @@ function BillingTab({
             <label className="mb-1 block text-xs font-medium text-slate-400">Plan</label>
             <select
               aria-label="Plan"
-              value={manualForm.plan}
-              onChange={(e) => setManualForm((f) => ({ ...f, plan: e.target.value }))}
+              value={manualForm.plan ?? currentPlan}
+              onChange={(e) => {
+                const picked = e.target.value === currentPlan ? null : e.target.value;
+                setManualForm((f) => ({ ...f, plan: picked }));
+              }}
               className="h-9 w-full rounded-lg border border-slate-600 bg-slate-700 px-3 text-sm text-white focus:border-indigo-500 focus:outline-none"
             >
-              {withCurrentPlan(planOptions.planKeys, manualForm.plan).map((p) => (
+              {withCurrentPlan(planOptions.planKeys, currentPlan).map((p) => (
                 <option key={p} value={p}>
                   {planLabel(p)}
                 </option>
@@ -976,10 +1007,15 @@ function BillingTab({
             />
           </div>
 
+          <p id="after-payment" className="text-sm text-slate-300 sm:col-span-full">
+            {afterPayment}
+          </p>
+
           {/* Submit */}
           <div className="sm:col-span-full flex items-center gap-4 border-t border-slate-700 pt-4">
             <button
               type="submit"
+              aria-describedby="after-payment"
               disabled={activating}
               className="rounded-lg bg-emerald-700 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-600 disabled:opacity-50"
             >
@@ -1008,7 +1044,7 @@ function BillingTab({
       </AdminCard>
 
       {/* Pricing — resolved catalog/custom price + the sole checkout entry point */}
-      <TenantPricingCard tenantId={tenant.id} readAgainOn={tenant} />
+      <TenantPricingCard tenantId={tenant.id} readAgainOn={tenant} onPricing={setPricing} />
     </div>
   );
 }
@@ -1343,6 +1379,12 @@ function AuditLogTab({ tenantId }: { tenantId: string }) {
 
 export default function AdminTenantDetailPage() {
   const { id } = useParams<{ id: string }>();
+  // Keyed: nothing of one business (a late answer, a message, a typed field) carries to the next.
+  return <TenantPage key={id} />;
+}
+
+function TenantPage() {
+  const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlTab = resolveTab(searchParams?.get("tab"), searchParams?.get("focus"));
@@ -1515,16 +1557,12 @@ export default function AdminTenantDetailPage() {
     [],
   );
   // A quiet re-read: it never sets "loading", so the card keeps its one-time password on screen. A failed
-  // re-read keeps what is already shown. An answer for another business (the route id changed) is dropped.
-  const currentId = React.useRef(id);
-  currentId.current = id;
+  // re-read keeps what is already shown.
   const reloadAdmin = React.useCallback(
     (onDone?: (ok: boolean) => void) => {
-      const asked = id;
       superAdminClient
-        .get(`/platform-admin/tenants/${asked}/admin`)
+        .get(`/platform-admin/tenants/${id}/admin`)
         .then((res) => {
-          if (currentId.current !== asked) return;
           setAdminRead({
             admin: res.data.admin ?? null,
             admins: res.data.admins ?? (res.data.admin ? [res.data.admin] : []),
@@ -1533,22 +1571,28 @@ export default function AdminTenantDetailPage() {
           onDone?.(true);
         })
         .catch(() => {
-          if (currentId.current !== asked) return;
           onDone?.(false);
         });
     },
     [id],
   );
-  const quietReload = () => {
-    reloadAdmin();
-    // A let-in can start the trial (W-2918). A failed read keeps the page, and the password on it.
+  // A failed read keeps the page, the one-time password on it and whatever is typed.
+  const rereadTenant = React.useCallback(() => {
     superAdminClient
       .get<TenantDetail>(`/platform-admin/tenants/${id}`)
-      .then((res) => {
-        if (currentId.current === id) setTenant(res.data);
-      })
+      .then((res) => setTenant(res.data))
       .catch(() => {});
+  }, [id]);
+  const quietReload = () => {
+    reloadAdmin();
+    rereadTenant(); // A let-in can start the trial (W-2918).
   };
+  // W-2967: a move made in another window shows here on the way back.
+  React.useEffect(() => {
+    if (activeTab !== "billing") return;
+    window.addEventListener("focus", rereadTenant);
+    return () => window.removeEventListener("focus", rereadTenant);
+  }, [activeTab, rereadTenant]);
   // Held here because a tab change unmounts Business details: a password shown there stays until Done.
   const keptPassword = React.useState<AdminPasswordResult | null>(null);
   // The Reload admin account button: it shows Reloading… and, if the read fails again, says so.

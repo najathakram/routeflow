@@ -62,6 +62,23 @@ beforeEach(() => {
   });
 });
 
+describe("TenantPricingCard — the message box (W-2967)", () => {
+  it("keeps whole words whole and still wraps a long link", async () => {
+    await renderCard();
+    await saveWith("80");
+    const box = (await screen.findByText(/at the next billing date/)).closest("div")!;
+    expect(box).toHaveClass("[overflow-wrap:anywhere]");
+    expect(box).not.toHaveClass("break-all");
+  });
+
+  it("hands each pricing read to the page", async () => {
+    const onPricing = jest.fn();
+    mockFetchPricing.mockResolvedValue(pricing());
+    render(<TenantPricingCard tenantId={TENANT_ID} onPricing={onPricing} />);
+    await waitFor(() => expect(onPricing).toHaveBeenCalledWith(pricing()));
+  });
+});
+
 describe("TenantPricingCard — when the new price takes effect (SA-733 D8)", () => {
   it("defaults to the next billing date and sends effective=next_cycle", async () => {
     await renderCard();
