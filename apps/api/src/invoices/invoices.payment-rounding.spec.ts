@@ -307,5 +307,36 @@ describe("InvoicesService — every payment write rounds (#2293)", () => {
       );
       expect(createdAt(0).bankCharges).toBeNull();
     });
+
+    it("W-2963: the split says which rows are later parts; a single payment can too", async () => {
+      seedStandalone();
+      prisma.invoicePayment.create.mockImplementation((async ({ data }: any) => ({
+        id: "pay-new",
+        tenantId: "test-tenant",
+        ...data,
+      })) as any);
+      await service.recordStandalonePayment(
+        {
+          customerId: "cust-1",
+          totalAmount: 20,
+          method: "CASH",
+          allocations: [
+            { invoiceId: "inv-1", amount: 10 },
+            { invoiceId: "inv-1", amount: 10 },
+          ],
+        } as any,
+        { by: TEST_RECORDER, source: "STAFF_ALLOCATION", allocationCheck: "SEEN_MATCHES" },
+      );
+      seedInvoice(100, []);
+      await service.recordPayment("inv-1", { amount: 10, method: "CASH" } as any, {
+        by: TEST_RECORDER,
+        paymentGroupId: "g1",
+        laterPart: true,
+      });
+      const audit = (prisma.forTenant() as any).auditLog.create as jest.Mock;
+      expect(
+        audit.mock.calls.map((c) => c[0].data.action).filter((a) => a.startsWith("payment.rec")),
+      ).toEqual(["payment.recorded", "payment.recorded-part", "payment.recorded-part"]);
+    });
   });
 });

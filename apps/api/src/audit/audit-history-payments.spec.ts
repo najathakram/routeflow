@@ -1,4 +1,5 @@
 import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-row-writer";
+import { pickupTenderGroupId } from "../orders/counter-sale/pickup-tender-group";
 import { auditInvoiceMarkedSent } from "../invoices/invoice-audit";
 import { recordInvoiceEmailed } from "../invoices/invoice-send-state";
 import { paymentRequestHash, withPaymentKey } from "../invoices/payment-idempotency";
@@ -12,12 +13,9 @@ import { readAuditHistory } from "./audit-history-query";
  * fake tx; the real-Postgres half (paging, the savepoint) is in `audit-history-query.db.spec.ts`.
  */
 const stored = (data: Record<string, unknown>) => ({ id: "pay-1", tenantId: "t1", ...data });
-function fakeTx(earlierInGroup = 0) {
+function fakeTx() {
   return {
-    invoicePayment: {
-      create: jest.fn(async ({ data }: any) => stored(data)),
-      count: jest.fn().mockResolvedValue(earlierInGroup),
-    },
+    invoicePayment: { create: jest.fn(async ({ data }: any) => stored(data)) },
     auditLog: { create: jest.fn().mockResolvedValue({}) },
     $executeRaw: jest.fn().mockResolvedValue(0),
   };
@@ -73,16 +71,16 @@ describe("payment recorded line", () => {
     expect(written(tx).map((d) => d.action)).toEqual(["payment.recorded-by-support"]);
   });
 
-  it("a group's first row is the Activity line, later rows are invoice-only", async () => {
-    const first = fakeTx(0);
-    await createPaymentRowInTx(first, { ...DATA, paymentGroupId: "g1" }, staff);
-    expect(written(first)[0].action).toBe("payment.recorded");
-    expect(first.invoicePayment.count).toHaveBeenCalledWith({
-      where: { paymentGroupId: "g1", id: { not: "pay-1" }, status: { not: "VOID" } },
-    });
-    const second = fakeTx(1);
-    await createPaymentRowInTx(second, { ...DATA, paymentGroupId: "g1" }, staff);
-    expect(written(second)[0].action).toBe("payment.recorded-part");
+  it("only a row its writer calls a later part, of a group, is left out of Activity", async () => {
+    const tx = fakeTx();
+    await createPaymentRowInTx(tx, { ...DATA, paymentGroupId: "g1" }, staff);
+    await createPaymentRowInTx(tx, { ...DATA, paymentGroupId: "g1" }, staff, true);
+    await createPaymentRowInTx(tx, DATA, staff, true); // no group: no total to join
+    expect(written(tx).map((d) => d.action)).toEqual([
+      "payment.recorded",
+      "payment.recorded-part",
+      "payment.recorded",
+    ]);
   });
 
   it("a failed line rolls back to its savepoint and the payment stands", async () => {
@@ -96,6 +94,16 @@ describe("payment recorded line", () => {
     const tx = fakeTx();
     tx.auditLog.create.mockRejectedValue(Object.assign(new Error("conflict"), { code: "P2034" }));
     await expect(createPaymentRowInTx(tx, DATA, staff)).rejects.toThrow("conflict");
+  });
+});
+
+describe("a write conflict outside a transaction", () => {
+  it("is swallowed: nothing there retries it", async () => {
+    const db = { ...fakeTx(), $connect: jest.fn() };
+    db.auditLog.create.mockRejectedValue(Object.assign(new Error("conflict"), { code: "P2034" }));
+    await expect(
+      auditInvoiceMarkedSent(db, { id: "inv-1", tenantId: "t1" }),
+    ).resolves.toBeUndefined();
   });
 });
 
@@ -218,81 +226,194 @@ describe("support email send", () => {
   });
 });
 
-/** An auditLog fake that answers the page query and the group query. */
-function readDb(page: any[], group: any[] = []) {
-  return {
-    auditLog: {
-      findMany: jest.fn().mockResolvedValueOnce(page).mockResolvedValueOnce(group),
+/** An in-memory book: the real writer fills it, the real reader reads it. */
+function book() {
+  const payments: any[] = [];
+  const rows: any[] = [];
+  const clock = { at: new Date("2026-12-14T10:00:00Z") };
+  const matches = (row: any, where: any): boolean =>
+    Object.entries(where).every(([key, c]: [string, any]) => {
+      if (key === "AND") return c.every((w: any) => matches(row, w));
+      if (key === "OR") return c.some((w: any) => matches(row, w));
+      if (key === "meta")
+        return c.array_contains.every((want: any) =>
+          row.meta.refs.some((r: any) => r.type === want.type && r.id === want.id),
+        );
+      const v = row[key];
+      if (typeof c !== "object" || c instanceof Date) return v === c;
+      if (c.in) return c.in.includes(v);
+      if (c.notIn) return !c.notIn.includes(v);
+      return (!c.gte || v >= c.gte) && (!c.lte || v <= c.lte);
+    });
+  const db = {
+    invoicePayment: {
+      create: async ({ data }: any) => {
+        const row = { id: `pay-${payments.length + 1}`, tenantId: "t1", ...data };
+        payments.push(row);
+        return row;
+      },
     },
-    user: { findMany: jest.fn().mockResolvedValue([{ id: "u1", username: "acme-staff" }]) },
+    auditLog: {
+      create: async ({ data }: any) =>
+        rows.push({
+          impersonatedBy: null,
+          ...data,
+          id: `a${String(rows.length).padStart(3, "0")}`,
+          createdAt: clock.at,
+        }),
+      findMany: jest.fn(async ({ where, orderBy }: any) =>
+        rows
+          .filter((r) => matches(r, where))
+          .sort(
+            (a, b) =>
+              (a.createdAt - b.createdAt || a.id.localeCompare(b.id)) *
+              (orderBy[0].createdAt === "asc" ? 1 : -1),
+          ),
+      ),
+    },
+    user: {
+      findMany: async () => ["ann", "bob", "u1"].map((id) => ({ id, username: id })),
+    },
+    $executeRaw: async () => 0,
   } as any;
+  const at = (iso: string) => (clock.at = new Date(iso));
+  const pay = (
+    amount: number,
+    paymentGroupId: string | undefined,
+    over: {
+      method?: string;
+      userId?: string;
+      via?: "STAFF" | "BUYER_ONLINE";
+      impersonatedBy?: string;
+      later?: boolean;
+    } = {},
+  ) => {
+    const { method = "CASH", userId = "ann", via = "STAFF", impersonatedBy, later } = over;
+    const data = { invoiceId: "inv-1", amount, method, status: "PAID", paymentGroupId };
+    return createPaymentRowInTx(db, data, { via, userId, impersonatedBy }, later);
+  };
+  return { db, rows, payments, at, pay };
 }
-const paymentRow = (
-  id: string,
-  action: string,
-  amount: number,
-  via = "STAFF",
-  at = "2026-12-20",
-) => ({
-  id,
-  createdAt: new Date(`${at}T00:00:00Z`),
-  userId: "u1",
-  impersonatedBy: null,
-  action,
-  entityType: "payment",
-  entityId: id,
-  meta: {
-    v: 1,
-    via,
-    before: null,
-    after: { amount, method: "CASH" },
-    reason: null,
-    refs: [{ type: "PaymentGroup", id: "g1" }],
-  },
-});
-const feed = (db: any) =>
+
+const feed = (db: any, over: Record<string, unknown> = {}) =>
   readAuditHistory(db, {
     tenantId: "t1",
     tenantContext: null,
     costVisible: true,
     now: new Date("2026-12-24T00:00:00Z"),
+    ...over,
   });
+const lines = async (db: any, over?: Record<string, unknown>) =>
+  (await feed(db, over)).entries.map((e) => [
+    e.actor?.name,
+    e.at.slice(0, 10),
+    e.after?.method,
+    e.after?.amount,
+  ]);
 
 describe("Activity reader", () => {
-  it("leaves the group's later rows out and totals the group on its one line", async () => {
-    const db = readDb(
-      [paymentRow("a", "payment.recorded", 40)],
-      [
-        paymentRow("a", "payment.recorded", 40),
-        paymentRow("b", "payment.recorded-part", 60.1),
-        // a later re-take of the same group has its own line and total
-        paymentRow("c", "payment.recorded", 5, "STAFF", "2026-12-21"),
-      ],
+  const group = pickupTenderGroupId("ord-1");
+
+  it("a reopened order's second tender is its own line (one order, one hand-over group id)", async () => {
+    const b = book();
+    await b.pay(50, group);
+    b.at("2026-12-20T10:00:00Z");
+    await b.pay(30, group, { method: "CARD", userId: "bob" });
+    expect(await lines(b.db)).toEqual([
+      ["bob", "2026-12-20", "CARD", 30],
+      ["ann", "2026-12-14", "CASH", 50],
+    ]);
+  });
+
+  it("a first tender from before this release has no line, and the second still shows", async () => {
+    const b = book();
+    b.payments.push({ id: "old", paymentGroupId: group, status: "PAID" });
+    await b.pay(30, group, { userId: "bob" });
+    expect(await lines(b.db)).toEqual([["bob", "2026-12-14", "CASH", 30]]);
+  });
+
+  it("a split is one line with its own rounded total: other groups, other businesses and later strays stay out", async () => {
+    const b = book();
+    await b.pay(0.1, "g1");
+    await b.pay(0.2, "g1", { later: true });
+    await b.pay(7, "g2");
+    await b.pay(1, "g2", { later: true });
+    b.rows.push({ ...b.rows[1], id: "z-other", tenantId: "t2" });
+    b.at("2026-12-20T10:00:00Z");
+    await b.pay(5, "g1", { later: true }); // its own first row was never written
+    b.at("2026-12-21T10:00:00Z");
+    await b.pay(9, "g3");
+    const { entries } = await feed(b.db);
+    expect(entries.map((e) => e.after?.amount)).toEqual([9, 8, 0.3]);
+    const lineWindow = { gte: new Date("2026-12-14T10:00:00Z") };
+    expect(b.db.auditLog.findMany.mock.calls[1][0].where).toEqual({
+      tenantId: "t1",
+      entityType: "payment",
+      action: {
+        in: [
+          "payment.recorded",
+          "payment.recorded-by-support",
+          "payment.recorded-part",
+          "payment.recorded-by-support-part",
+        ],
+      },
+      createdAt: { ...lineWindow, lte: new Date("2026-12-21T10:10:00Z") },
+      OR: ["g3", "g2", "g1"].map((id) => ({
+        meta: { path: ["refs"], array_contains: [{ type: "PaymentGroup", id }] },
+      })),
+    });
+  });
+
+  it("a split recorded by support is one line with the total, still by RouteFlow support", async () => {
+    const b = book();
+    await b.pay(60, "g1", { impersonatedBy: "admin-1" });
+    await b.pay(40, "g1", { impersonatedBy: "admin-1", later: true });
+    expect(b.rows.map((r) => r.action)).toEqual([
+      "payment.recorded-by-support",
+      "payment.recorded-by-support-part",
+    ]);
+    const { entries } = await feed(b.db);
+    expect(entries.map((e) => [e.label, e.actor?.name, e.after?.amount])).toEqual([
+      ["Payment recorded by RouteFlow support", "RouteFlow support", 100],
+    ]);
+  });
+
+  it("only a payment line by the buyer is named Customer; support's stays support's", async () => {
+    const b = book();
+    await b.pay(1, undefined, { via: "BUYER_ONLINE" });
+    b.at("2026-12-15T10:00:00Z");
+    await b.pay(2, undefined, { via: "BUYER_ONLINE", impersonatedBy: "admin-1" });
+    b.at("2026-12-16T10:00:00Z");
+    await auditInvoiceMarkedSent(
+      b.db,
+      { id: "inv-1", tenantId: "t1" },
+      {
+        userId: "u1",
+        impersonatedBy: null,
+        via: "BUYER_ONLINE",
+      },
     );
-    const { entries } = await feed(db);
-    expect(entries).toHaveLength(1);
-    expect(entries[0].after).toMatchObject({ amount: 100.1, method: "CASH" });
-    const where = JSON.stringify(db.auditLog.findMany.mock.calls[0][0].where);
-    expect(where).not.toContain("payment.recorded-part");
-    expect(where).toContain("payment.recorded");
+    const { entries } = await feed(b.db);
+    expect(entries.map((e) => e.actor?.name)).toEqual(["u1", "RouteFlow support", "Customer"]);
+  });
+
+  it("the area filter holds", async () => {
+    const b = book();
+    await b.pay(1, undefined);
+    await auditInvoiceMarkedSent(b.db, { id: "inv-1", tenantId: "t1" });
+    const { entries } = await feed(b.db, { area: "PAYMENTS" });
+    expect(entries.map((e) => e.action)).toEqual(["payment.recorded"]);
   });
 
   it("a record's History keeps its own part", async () => {
-    const db = readDb([paymentRow("b", "payment.recorded-part", 60)]);
-    const { entries } = await readAuditHistory(db, {
-      tenantId: "t1",
-      tenantContext: null,
-      costVisible: true,
-      entity: { type: "payment", id: "b" },
+    const b = book();
+    await b.pay(40, "g1");
+    await b.pay(60, "g1", { later: true });
+    const { entries } = await feed(b.db, {
+      now: undefined,
+      entity: { type: "payment", id: "pay-2" },
     });
     expect(entries[0]).toMatchObject({ label: "Payment recorded", after: { amount: 60 } });
-    expect(db.auditLog.findMany).toHaveBeenCalledTimes(1);
-  });
-
-  it("a customer's online payment names the customer, not a staff member", async () => {
-    const { entries } = await feed(
-      readDb([paymentRow("a", "payment.recorded", 40, "BUYER_ONLINE")]),
-    );
-    expect(entries[0].actor).toEqual({ id: null, name: "Customer" });
+    expect(b.db.auditLog.findMany).toHaveBeenCalledTimes(1);
   });
 });

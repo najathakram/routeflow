@@ -199,25 +199,33 @@ function movementLine(m: MovementRow, actor?: MovementActor): Line {
 }
 
 const PAYMENT_LINE = "payment.recorded";
-/** A later invoice of a split payment: its invoice's History shows it, the feed's one line is the group's first row. */
-const PAYMENT_PART = "payment.recorded-part";
+/** The first row of a payment: a split's one feed line, carrying its total. */
+const PAYMENT_HEADS = [PAYMENT_LINE, "payment.recorded-by-support"];
+/** A later invoice of a split payment: its invoice's History shows it, the feed leaves it out. */
+const PAYMENT_PARTS = ["payment.recorded-part", "payment.recorded-by-support-part"];
+/** A split's rows are written in one request, so within minutes of its first. */
+const PAYMENT_SPLIT_MS = 10 * 60_000;
+const splitEnd = (at: string) => new Date(Date.parse(at) + PAYMENT_SPLIT_MS).toISOString();
 const groupOf = (refs: AuditHistoryEntry["refs"]) =>
   refs.find((r) => r.type === "PaymentGroup")?.id;
 
-/** Each split payment line's total: its own row plus its group's later rows, read once for the page. */
+/** Each split payment line's total: its own row plus its own later rows, read once for the page (newest first). */
 async function groupTotals(
   db: AuditReadDb,
   tenantId: string,
   page: Line[],
 ): Promise<Map<string, number>> {
-  const heads = page.filter((l) => l.entry.action === PAYMENT_LINE && groupOf(l.entry.refs));
+  const heads = page.filter((l) => PAYMENT_HEADS.includes(l.entry.action) && groupOf(l.entry.refs));
   if (!heads.length) return new Map();
   const rows = (await db.auditLog.findMany({
     where: {
       tenantId,
       entityType: "payment",
-      action: { in: [PAYMENT_LINE, PAYMENT_PART] },
-      createdAt: { gte: new Date(heads[heads.length - 1].entry.at) },
+      action: { in: [...PAYMENT_HEADS, ...PAYMENT_PARTS] },
+      createdAt: {
+        gte: new Date(heads[heads.length - 1].entry.at),
+        lte: new Date(splitEnd(heads[0].entry.at)),
+      },
       OR: heads.map((l) => ({
         meta: {
           path: ["refs"],
@@ -231,12 +239,16 @@ async function groupTotals(
   const all = rows.map(auditLine);
   return new Map(
     heads.map(({ entry }) => {
+      const end = splitEnd(entry.at);
       const mine = all.filter(
-        (l) => groupOf(l.entry.refs) === groupOf(entry.refs) && l.entry.at >= entry.at,
+        (l) =>
+          groupOf(l.entry.refs) === groupOf(entry.refs) &&
+          l.entry.at >= entry.at &&
+          l.entry.at <= end,
       );
-      // the group taken again later (every earlier row voided) has its own line and total
-      const next = mine.find((l) => l.entry.action === PAYMENT_LINE && l.entry.at > entry.at)?.entry
-        .at;
+      // the same group paid again at once (one order's hand-over group) has its own line and total
+      const next = mine.find((l) => PAYMENT_HEADS.includes(l.entry.action) && l.entry.at > entry.at)
+        ?.entry.at;
       const parts = next ? mine.filter((l) => l.entry.at < next) : mine;
       return [
         entry.id,
@@ -456,7 +468,7 @@ export async function readAuditHistory(
     }
   } else {
     await audit({
-      action: { in: auditReadableActions(scope.area).filter((a) => a !== PAYMENT_PART) },
+      action: { in: auditReadableActions(scope.area).filter((a) => !PAYMENT_PARTS.includes(a)) },
       createdAt: window!,
       ...(scope.actorId ? { userId: scope.actorId } : {}),
     });

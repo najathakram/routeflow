@@ -19,7 +19,7 @@ export async function bestEffortLine(
     await write();
     if (inTx) await db.$executeRaw`RELEASE SAVEPOINT history_line`;
   } catch (err) {
-    if (txConflictState(err)) throw err;
+    if (inTx && txConflictState(err)) throw err;
     if (inTx) await db.$executeRaw`ROLLBACK TO SAVEPOINT history_line`;
     logger.error(`${label}: history line not written: ${(err as Error)?.message}`);
   }

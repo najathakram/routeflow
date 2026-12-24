@@ -239,6 +239,8 @@ export const AUDIT_EVENT_REGISTRY = {
     ["payment.voided", "none", "Payment voided"],
     ["payment.bounced", "none", "Payment bounced"],
     ["payment.recorded-by-support", "none", "Payment recorded by RouteFlow support"],
+    // a later invoice of a split support recorded: History only, as payment.recorded-part
+    ["payment.recorded-by-support-part", "none", "Payment recorded by RouteFlow support"],
     ["payment.released", "none", "Payment released"],
     // W-1491 P2: the payment review writer (payment-review/payment-review-writer.ts). Marks and flags change no money.
     ["payment.review-kept", "none", "Payment checked, kept"],

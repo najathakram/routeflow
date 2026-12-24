@@ -35,6 +35,7 @@ export type PaymentAuditKind =
   | "voided"
   | "bounced"
   | "recorded-by-support"
+  | "recorded-by-support-part"
   | "released";
 
 /** The audited columns. No image key, no customer field: what moved money or its state. */
@@ -83,6 +84,7 @@ const ACTION: Record<PaymentAuditKind, `payment.${PaymentAuditKind}`> = {
   voided: "payment.voided",
   bounced: "payment.bounced",
   "recorded-by-support": "payment.recorded-by-support", // W-1503 K2a: the payment row door, under a support actor
+  "recorded-by-support-part": "payment.recorded-by-support-part",
   released: "payment.released", // W-1503 K3: the row is about to be deleted (releasePaymentRowInTx)
 };
 

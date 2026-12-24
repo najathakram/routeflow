@@ -197,10 +197,12 @@ describeDb("readAuditHistory (real Postgres)", () => {
     const staff = { via: "STAFF" as const, userId: "staff-1" };
     const group = `grp-${a}`;
     await prisma.$transaction(async (tx) => {
-      for (const [invoiceId, amount] of [
-        [a, 40],
-        [b, 60.1],
-      ] as const)
+      for (const [i, [invoiceId, amount]] of (
+        [
+          [a, 40],
+          [b, 60.1],
+        ] as const
+      ).entries())
         await createPaymentRowInTx(
           tx,
           {
@@ -213,6 +215,7 @@ describeDb("readAuditHistory (real Postgres)", () => {
             paymentNumber: `PAY-SPL-${invoiceId.slice(0, 8)}`,
           },
           staff,
+          i > 0,
         );
     });
     const feed = await read(t, { area: "PAYMENTS", limit: 1 });

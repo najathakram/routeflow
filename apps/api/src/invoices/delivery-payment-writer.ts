@@ -178,6 +178,7 @@ export async function recordDeliveryPayment(
         ...(paymentGroupId ? { paymentGroupId } : {}),
       },
       by,
+      paymentIds.length > 0,
     );
     // W-769 (W-707 folded): the confirmed basis and the spill stay; the displaced unconfirmed rows are flagged
     const at = { id: inv.id, tenantId: deps.prisma.getTenantId(), total };

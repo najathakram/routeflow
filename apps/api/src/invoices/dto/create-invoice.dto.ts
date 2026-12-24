@@ -127,6 +127,8 @@ export interface RecordPaymentOpts extends KeyedWriterOpts<any> {
   by: PaymentRecorder;
   /** The split counter tender's leg group (uuidv5 of orderId:legIndex), written IN the payment's create. */
   paymentGroupId?: string;
+  /** W-2963: not the first row of one split tender, so it gets no Activity line of its own. */
+  laterPart?: boolean;
 }
 
 /** What `recordStandalonePayment` returns, and hands its `opts.inTx` hook (SA-818). */
