@@ -99,6 +99,17 @@ describe("callers of releasePaymentRowInTx (W-1503 K3)", () => {
       })),
       why: "both restore methods, through releaseOrShrinkPaymentInTx",
     },
+    "src/invoices/delete-cancels-sale.ts": {
+      uses: 2,
+      paths: [
+        {
+          fn: "releaseStoreCredit",
+          guard: "if (rows.length === 0 || rows.some(other)) return;",
+          release: "await releasePaymentRowInTx(",
+        },
+      ],
+      why: "store-credit rows only, on a draft being deleted; any money or voided row returns first",
+    },
     "src/invoices/invoice-void-tx.ts": {
       uses: 2,
       paths: [

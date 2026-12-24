@@ -26,6 +26,7 @@ const TX_FILES = [
   "apps/api/src/invoices/correction/testing/invoice-led-db-harness.ts",
   "apps/api/src/invoices/correction/take-back-payments.ts", // W-2588: the take-back's money step, on void-sale's tx
   "apps/api/src/invoices/correction/void-sale.ts", // IF-1S.5: the void sale joins the cancel and invoice void in one tenantTransaction
+  "apps/api/src/invoices/delete-cancels-sale.ts",
   "apps/api/src/invoices/delivered-reconcile.ts",
   "apps/api/src/invoices/delivery-payment-writer.ts",
   "apps/api/src/invoices/excess-to-credit.ts", // W-1900: the cut's move runs in the caller's tx

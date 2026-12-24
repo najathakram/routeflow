@@ -23,6 +23,10 @@ type Entry =
   | { kind: "exempt"; reason: string };
 
 const CLASSIFIED: Record<string, Entry> = {
+  "invoices/delete-cancels-sale.ts": {
+    kind: "exempt",
+    reason: "wraps cancelOrderInTx inside voidSale, which asks voidScope",
+  },
   "invoices/correction/void-sale.ts": {
     kind: "gated",
     gate: "voidScope",
