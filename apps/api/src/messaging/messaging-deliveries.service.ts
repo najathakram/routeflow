@@ -77,7 +77,7 @@ export class MessagingDeliveriesService {
     const [rows, total] = await Promise.all([
       db.emailDelivery.findMany({
         where,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (page - 1) * pageSize,
         take: pageSize,
       }),

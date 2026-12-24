@@ -11,6 +11,13 @@ import { randomUUID } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { BuyerController } from "../buyer/buyer.controller";
+import { DriversService } from "../drivers/drivers.service";
+import { InventoryService } from "../inventory/inventory.service";
+import { MessagingDeliveriesService } from "../messaging/messaging-deliveries.service";
+import { SupplierStatementsService } from "../supplier-statements/supplier-statements.service";
+import { SuppliersService } from "../suppliers/suppliers.service";
+import { TripsService } from "../trips/trips.service";
+import { UsersService } from "../users/users.service";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import { EstimatesService } from "../estimates/estimates.service";
 import { ReturnsService } from "../returns/returns.service";
@@ -38,6 +45,8 @@ interface List {
     customerId: string,
   ) => Promise<{
     ids: string[];
+    /** The tie-breaker runs oldest-id first (an ascending list). */
+    asc?: boolean;
     read: (page: number) => Promise<Page>;
     touch: (ids: string[]) => Promise<unknown>;
   }>;
@@ -67,6 +76,19 @@ describeDb("W-2952 tied rows are each on exactly one page", () => {
     for (let i = 0; i < ROWS; i += 1) ids.push((await make(i)).id);
     return ids;
   }
+  const member = (tenantId: string, i: number) => {
+    const handle = `w2952-${randomUUID().slice(0, 8)}-${i}`;
+    return prisma.user.create({
+      data: {
+        id: randomUUID(),
+        tenantId,
+        email: `${handle}@example.invalid`,
+        username: handle,
+        role: "DRIVER",
+        createdAt: DAY,
+      },
+    });
+  };
   const paged = (r: { data: { id: string }[]; meta: { total: number } }): Page => ({
     ids: r.data.map((d) => d.id),
     total: r.meta.total,
@@ -262,12 +284,230 @@ describeDb("W-2952 tied rows are each on exactly one page", () => {
         };
       },
     },
+    {
+      name: "suppliers",
+      setup: async (tenantId) => {
+        const ids = await rows(() =>
+          prisma.supplier.create({ data: { id: randomUUID(), tenantId, name: "acme supply" } }),
+        );
+        const service = new SuppliersService(prisma, none);
+        return {
+          ids,
+          asc: true,
+          read: async (page) => paged(await service.findAll({ page, limit: LIMIT })),
+          touch: rewrite("supplier", { notes: "x" }),
+        };
+      },
+    },
+    {
+      name: "routes",
+      setup: async (tenantId) => {
+        const ids = await rows(() =>
+          prisma.route.create({ data: { tenantId, name: "acme route", ...tied() } }),
+        );
+        const service = new RoutesService(prisma, none, none, none, none, none, none, none);
+        return {
+          ids,
+          read: async (page) => paged(await service.findAllRoutes({ page, limit: LIMIT })),
+          touch: rewrite("route", { name: "acme route 2" }),
+        };
+      },
+    },
+    {
+      name: "drivers",
+      setup: async (tenantId) => {
+        const ids = await rows(async (i) => {
+          const user = await member(tenantId, i);
+          return prisma.driver.create({
+            data: { tenantId, userId: user.id, contactName: "acme", ...tied() },
+          });
+        });
+        const service = new DriversService(prisma, none);
+        return {
+          ids,
+          read: async (page) => paged(await service.findAll({ page, limit: LIMIT })),
+          touch: rewrite("driver", { phone: "x" }),
+        };
+      },
+    },
+    {
+      name: "driver run history",
+      setup: async (tenantId) => {
+        const user = await member(tenantId, 0);
+        const driver = await prisma.driver.create({
+          data: { tenantId, userId: user.id, contactName: "acme" },
+        });
+        const route = await prisma.route.create({ data: { tenantId, name: "acme route" } });
+        const ids = await rows(() =>
+          prisma.routeRun.create({
+            data: {
+              tenantId,
+              routeId: route.id,
+              driverId: driver.id,
+              scheduledDate: DAY,
+              ...tied(),
+            },
+          }),
+        );
+        const service = new DriversService(prisma, none);
+        return {
+          ids,
+          read: async (page) => paged(await service.findHistory(driver.id, page, LIMIT)),
+          touch: rewrite("routeRun", { notes: "x" }),
+        };
+      },
+    },
+    {
+      name: "users",
+      setup: async (tenantId) => {
+        const ids = await rows((i) => member(tenantId, i));
+        const service = new UsersService(prisma, none, none);
+        return {
+          ids,
+          // the seeded customer's login is not on this list
+          read: async (page) => paged(await service.findAll({ page, limit: LIMIT })),
+          touch: rewrite("user", { updatedAt: DAY }),
+        };
+      },
+    },
+    {
+      name: "purchase orders",
+      setup: async (tenantId) => {
+        const supplier = await prisma.supplier.create({ data: { tenantId, name: "acme supply" } });
+        const ids = await rows((i) =>
+          prisma.purchaseOrder.create({
+            data: {
+              tenantId,
+              supplierId: supplier.id,
+              poNumber: `PO-${i}`,
+              totalAmount: 1,
+              ...tied(),
+            },
+          }),
+        );
+        const service = new InventoryService(prisma, none);
+        return {
+          ids,
+          read: async (page) => paged(await service.listPurchaseOrders({ page, limit: LIMIT })),
+          touch: rewrite("purchaseOrder", { status: "SENT" }),
+        };
+      },
+    },
+    {
+      name: "stock counts",
+      setup: async (tenantId) => {
+        const user = await member(tenantId, 0);
+        const ids = await rows(() =>
+          prisma.stockCountSession.create({
+            data: {
+              id: randomUUID(),
+              tenantId,
+              startedById: user.id,
+              startedAt: DAY,
+              status: "DISCARDED",
+            },
+          }),
+        );
+        const service = new InventoryService(prisma, none);
+        return {
+          ids,
+          read: async (page) => paged(await service.listStockCountSessions({ page, limit: LIMIT })),
+          touch: rewrite("stockCountSession", { notes: "x" }),
+        };
+      },
+    },
+    {
+      name: "invoice scans",
+      setup: async (tenantId) => {
+        const ids = await rows((i) =>
+          prisma.invoiceScan.create({
+            data: { tenantId, fileHash: `h-${i}`, extractedPayload: {}, ...tied() },
+          }),
+        );
+        const service = new VendorBillsService(prisma, none, none, none, none, none, none);
+        return {
+          ids,
+          read: async (page) => paged(await service.listScans(undefined, page, LIMIT)),
+          touch: rewrite("invoiceScan", { status: "DISCARDED" }),
+        };
+      },
+    },
+    {
+      name: "supplier statement scans",
+      setup: async (tenantId) => {
+        const ids = await rows((i) =>
+          prisma.supplierStatementScan.create({
+            data: { tenantId, fileHash: `h-${i}`, extractedPayload: {}, ...tied() },
+          }),
+        );
+        const service = new SupplierStatementsService(prisma, none, none, none);
+        return {
+          ids,
+          read: async (page) => paged(await service.listScans(undefined, page, LIMIT)),
+          touch: rewrite("supplierStatementScan", { status: "DISCARDED" }),
+        };
+      },
+    },
+    {
+      name: "email deliveries",
+      setup: async (tenantId) => {
+        const sentAt = new Date(); // the list shows a recent window only
+        const ids = await rows(() =>
+          prisma.emailDelivery.create({
+            data: {
+              id: randomUUID(),
+              tenantId,
+              kind: "INVOICE",
+              toAddress: "a@example.invalid",
+              createdAt: sentAt,
+            },
+          }),
+        );
+        const service = new MessagingDeliveriesService(prisma);
+        return {
+          ids,
+          read: async (page) => {
+            const r = await service.list("TENANT_ADMIN", { page, pageSize: LIMIT });
+            return { ids: r.items.map((d: { id: string }) => d.id), total: r.total };
+          },
+          touch: rewrite("emailDelivery", { status: "SENT" }),
+        };
+      },
+    },
+    {
+      name: "trip eligible orders",
+      setup: async (tenantId, customerId) => {
+        await prisma.customerAddress.create({
+          data: {
+            tenantId,
+            customerId,
+            line1: "1 acme st",
+            city: "acme",
+            state: "NY",
+            zip: "10001",
+          },
+        });
+        const ids = await rows(async () => {
+          const id = await seed.order(tenantId, customerId, "PENDING", 10);
+          return prisma.order.update({ where: { id }, data: { createdAt: DAY } });
+        });
+        const service = new TripsService(prisma, none, none);
+        return {
+          ids,
+          read: async (page) => {
+            const r = await service.getEligibleOrders(tenantId, { page, limit: LIMIT });
+            return { ids: r.data.map((d) => d.orderId), total: r.meta.total };
+          },
+          touch: rewrite("order", { notes: "x" }),
+        };
+      },
+    },
   ];
 
   it.each(LISTS)("$name", async ({ name, setup }) => {
     const tenantId = await seed.tenant(name.replace(/\W+/g, "-"));
     const customerId = await seed.customer(tenantId);
-    const { ids, read, touch } = await setup(tenantId, customerId);
+    const { ids, asc, read, touch } = await setup(tenantId, customerId);
 
     const shown: string[] = [];
     for (let page = 1; page <= ROWS / LIMIT; page += 1) {
@@ -277,7 +517,8 @@ describeDb("W-2952 tied rows are each on exactly one page", () => {
       await touch(res.ids);
     }
 
-    // every row once, newest id first among the tied
-    expect(shown).toEqual([...ids].sort().reverse());
+    // every row once, in id order (the list's own direction) among the tied
+    const byId = [...ids].sort();
+    expect(shown).toEqual(asc ? byId : byId.reverse());
   });
 });
