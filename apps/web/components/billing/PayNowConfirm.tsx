@@ -54,8 +54,9 @@ export function PayNowConfirm({
 
   // S2: W2's ready rule; until the server's lines arrive a placeholder shows and Continue stays off
   const lines = selfPay.checkoutLines?.length ? selfPay.checkoutLines : null;
-  // W-2917 P3: a card added in the trial. `chargesToday` is the server's; without it Continue stays off.
-  const inTrial = selfPay.reason === "trial_active";
+  // W-2917 P3: a card added in the trial, whatever the reason names (an invited Lite business says `lite_payment_due`).
+  // `chargesToday` is the server's; a `trial_active` offer without it keeps Continue off.
+  const inTrial = selfPay.reason === "trial_active" || selfPay.chargesToday != null;
   const today = selfPay.chargesToday;
   const ready =
     (!inTrial || today != null) &&

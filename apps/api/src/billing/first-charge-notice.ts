@@ -17,6 +17,8 @@ export interface FirstChargeFacts {
   last4: string | null;
   /** false when a month was already paid (with the card, or by hand): then it is the next charge, not the first. */
   first: boolean;
+  /** The business's status: it decides who can stop the charge, and whether the Billing page opens at all. */
+  status: string;
 }
 
 /** The saved mail goes once per card subscription, the two reminders once per charge date (a moved date warns again). */
@@ -31,6 +33,9 @@ export function firstChargeEmail(
   const day = noticeDeadlineDay(f.chargeAt, f.zone);
   const which = f.first ? "first" : "next";
   const heading = f.stage === "SAVED" ? "Card added" : `Your ${which} charge is on ${day}`;
+  // the Billing page has no Cancel for a read-only business, and never opens for a suspended or cancelled one
+  const refused = f.status === "SUSPENDED" || f.status === "CANCELLED";
+  const support = refused || f.status === "READ_ONLY";
   return routeflowNotice({
     subject: `${heading} — ${f.businessName}`,
     heading,
@@ -43,9 +48,11 @@ export function firstChargeEmail(
         f.last4 ? `, to the card ending in ${f.last4}.` : ", to the payment method you saved.",
         " After that, you pay every month on the 1st.",
       ],
-      "To stop it, open Billing and cancel your plan before that day.",
+      support
+        ? `To stop it, contact ${BRAND.name} support before that day.`
+        : "To stop it, open Billing and cancel your plan before that day.",
     ],
-    cta: { label: "Open Billing", url: billingSettingsUrl() },
+    ...(!refused && { cta: { label: "Open Billing", url: billingSettingsUrl() } }),
     why: `You are getting this because you manage this ${BRAND.name} account's billing.`,
   });
 }

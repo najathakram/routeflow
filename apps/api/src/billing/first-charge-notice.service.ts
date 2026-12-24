@@ -79,6 +79,7 @@ export class FirstChargeNoticeService {
         amount: nextCharge.amount,
         last4: paymentMethodSummary?.last4 ?? null,
         first: isFirstCharge(chargeAt, sub.tenant.trialEndsAt, zone),
+        status: sub.tenant.status,
       });
     } catch (e) {
       this.logger.error(`first charge notice failed for ${tenantId}`, e as Error);

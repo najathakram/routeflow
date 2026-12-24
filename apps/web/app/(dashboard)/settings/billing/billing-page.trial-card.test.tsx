@@ -133,6 +133,38 @@ it("?card=add opens the confirm; a month due today is named with its amount and 
   expect(screen.queryByText(/Nothing is charged today/)).toBeNull();
 });
 
+it.each([
+  [
+    0,
+    null,
+    "2027-01-01T12:00:00.000Z",
+    "Nothing is charged today. First charge: $100.00 on January 1, 2027, then every month on the 1st.",
+  ],
+  [
+    100,
+    "January 2027",
+    "2027-02-01T12:00:00.000Z",
+    "Today: $100.00 for January 2027. Next charge: $100.00 on February 1, 2027, then every month on the 1st.",
+  ],
+])(
+  "an invited Lite business on a trial, %s due today: Pay now says what Stripe takes",
+  async (chargesToday, chargesTodayFor, firstFullChargeAt, line) => {
+    mockView = view({
+      selfPay: selfPay({
+        reason: "lite_payment_due",
+        chargesToday,
+        chargesTodayFor,
+        firstFullChargeAt,
+      }),
+    });
+    renderWithProviders(<BillingSettingsPage />);
+    await userEvent.click(screen.getByRole("button", { name: "Pay now" }));
+    expect(screen.getByText(line)).toBeInTheDocument();
+    expect(screen.queryByText(/Today you pay only for the days/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
+  },
+);
+
 it("without the server's figure for today, Continue stays off", () => {
   mockSearch = "card=add";
   mockView = view({ selfPay: selfPay({ chargesToday: undefined }) });
