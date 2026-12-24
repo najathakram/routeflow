@@ -16,7 +16,7 @@ import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { EmailService } from "../email/email.service";
-import { BillingService } from "../billing/billing.service";
+import { BillingService, scheduleLeftArmed } from "../billing/billing.service";
 import {
   BillingNotificationService,
   type FeeChangeFacts,
@@ -1579,6 +1579,8 @@ export class PlatformAdminService {
                 couponFull: true,
                 catchupState: true,
                 stripeSubId: true,
+                downgradeToPlanKey: true,
+                downgradeEffectiveAt: true,
               },
             },
           },
@@ -1699,13 +1701,11 @@ export class PlatformAdminService {
               periodEnd,
               cycle,
               billingInterval,
-              // Rolling the period forward disarms every pending transition. A downgrade left
-              // armed now points at the OLD (already past) period end, so the very next 02:00
-              // sweep would fire it against the subscription this admin just activated.
               cancelAtPeriodEnd: false,
-              downgradeToPlanKey: null,
-              downgradeEffectiveAt: null,
-              retainedUserIds: [],
+              // B216: a payment is not a choice of package, so a scheduled move stays; picking one cancels it.
+              ...(dto.plan
+                ? { downgradeToPlanKey: null, downgradeEffectiveAt: null, retainedUserIds: [] }
+                : {}),
               externalPayment: true,
               externalPaymentMethod: dto.paymentMethod,
               externalPaymentRef: dto.paymentRef ?? null,
@@ -1927,6 +1927,7 @@ export class PlatformAdminService {
               billingPeriodDays: dto.billingPeriodDays,
               voidedInvoiceIds: voidResult.voided,
               flaggedInvoiceIds: voidResult.flagged,
+              ...(!dto.plan && before.subscription ? scheduleLeftArmed(before.subscription) : {}),
             },
           },
         });
@@ -2482,11 +2483,12 @@ export class PlatformAdminService {
    * need the admin UI's custom-fee form, so the read must never fail them out of it.
    */
   async getTenantPricing(id: string) {
+    const unpriced = (e: unknown) => {
+      if (e instanceof BadRequestException) return null;
+      throw e;
+    };
     const [pricing, sub] = await Promise.all([
-      this.platformPricingService.resolveTenantPricing(id).catch((e) => {
-        if (e instanceof BadRequestException) return null;
-        throw e;
-      }),
+      this.platformPricingService.resolveTenantPricing(id).catch(unpriced),
       this.prisma.tenantSubscription.findUnique({
         where: { tenantId: id },
         select: {
@@ -2496,9 +2498,24 @@ export class PlatformAdminService {
           billingInterval: true,
           priceOverrideMonthly: true,
           priceOverrideAnnual: true,
+          downgradeToPlanKey: true,
+          downgradeEffectiveAt: true,
         },
       }),
     ]);
+
+    const target = sub?.downgradeToPlanKey;
+    const effectiveAt = sub?.downgradeEffectiveAt;
+    const scheduled =
+      target && effectiveAt
+        ? {
+            planKey: normalizePlanKey(target) ?? target,
+            monthly:
+              (await this.platformPricingService.resolveScheduledMove(id).catch(unpriced))
+                ?.monthly ?? null,
+            effectiveAt,
+          }
+        : null;
 
     const hasLiveSubscription = !!sub?.stripeSubId;
     return {
@@ -2509,6 +2526,7 @@ export class PlatformAdminService {
       annual: pricing?.annual ?? null,
       source: pricing?.source ?? null,
       currency: "usd" as const,
+      scheduled,
       // The RAW override columns, not just the resolved figures: the admin UI prefills
       // its inputs from these, so re-saving a custom fee can't silently wipe a
       // negotiated annual price the resolver had already folded away.

@@ -281,7 +281,7 @@ function disarmedDowngrade(): {
  * Returns the meta keys the SUBSCRIPTION_RESUMED ledger event carries — same key names the admin
  * audit uses — or `{}` when nothing is armed.
  */
-function scheduleLeftArmed(sub: {
+export function scheduleLeftArmed(sub: {
   downgradeToPlanKey: string | null;
   downgradeEffectiveAt: Date | null;
 }): { downgradeLeftArmed?: string; downgradeEffectiveAt?: string | null } {

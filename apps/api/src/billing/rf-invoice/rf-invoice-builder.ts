@@ -47,7 +47,10 @@ export class RfInvoiceBuilder {
   ): Promise<RfInvoiceDraft> {
     let resolved;
     try {
-      resolved = await this.pricing.resolveTenantPricing(tenantId);
+      // W-2978: a window starting after a scheduled move bills what the business will be on.
+      resolved =
+        (window && (await this.pricing.resolveScheduledMove(tenantId, window.periodStart))) ??
+        (await this.pricing.resolveTenantPricing(tenantId));
     } catch (e) {
       // Only "no resolvable price" (BadRequest) is a tenant data problem; anything else is infrastructure.
       if (e instanceof BadRequestException) {

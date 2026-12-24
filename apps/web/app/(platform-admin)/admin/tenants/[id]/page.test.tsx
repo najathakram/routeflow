@@ -1876,6 +1876,44 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
       expect(line()).toHaveTextContent(/^After this payment: Starter\.$/);
     });
 
+    // W-2978: noon UTC, so the calendar day is the same in every US zone.
+    const moving = (effectiveAt: string, monthly: number | null = 99) =>
+      pricing({ scheduled: { planKey: "GROWTH", monthly, effectiveAt } });
+
+    it.each([
+      [
+        "a move still to come",
+        "2099-01-23T12:00:00.000Z",
+        99,
+        "After this payment: Starter until January 23, then Growth, $99.00 a month.",
+      ],
+      [
+        "a date already passed",
+        "2020-01-23T12:00:00.000Z",
+        99,
+        "After this payment: Growth, $99.00 a month.",
+      ],
+      [
+        "no price for the move",
+        "2099-01-23T12:00:00.000Z",
+        null,
+        "After this payment: Starter until January 23, then Growth.",
+      ],
+      ["passed, no price", "2020-01-23T12:00:00.000Z", null, "After this payment: Growth."],
+    ])("%s", async (_n, at, monthly, text) => {
+      reads(moving(at, monthly));
+      await open();
+      await waitFor(() => expect(line().textContent).toBe(text));
+    });
+
+    it("a package picked by hand cancels the move, so the line names only it", async () => {
+      reads(moving("2099-01-23T12:00:00.000Z"));
+      await open();
+      await waitFor(() => expect(line()).toHaveTextContent("until January 23"));
+      fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+      expect(line().textContent).toBe("After this payment: Scale, $599.00 a month.");
+    });
+
     it("the newest list is read again with the business: a picked package shows its new price", async () => {
       reads(pricing());
       await open();

@@ -8160,6 +8160,42 @@ describe("PlatformAdminService — audit provenance", () => {
     });
   });
 
+  describe("W-2978: getTenantPricing names a scheduled move", () => {
+    const at = new Date("2027-01-23T12:00:00.000Z");
+    const read = async (sub: Record<string, unknown> | null, move?: jest.Mock) => {
+      (platformPricingService as any).resolveScheduledMove = move ?? jest.fn();
+      (prisma as any).tenantSubscription.findUnique.mockResolvedValue(sub);
+      return ((await service.getTenantPricing(TENANT_ID)) as any).scheduled;
+    };
+    const armed = { downgradeToPlanKey: "STARTER", downgradeEffectiveAt: at };
+
+    it("package, price and date", async () => {
+      const move = jest.fn().mockResolvedValue({ planKey: "STARTER", monthly: 99 });
+      expect(await read(armed, move)).toEqual({
+        planKey: "STARTER",
+        monthly: 99,
+        effectiveAt: at,
+      });
+    });
+
+    it("a price that can't be resolved is null, never an error", async () => {
+      const move = jest.fn().mockRejectedValue(new BadRequestException("no price"));
+      expect(await read(armed, move)).toEqual({
+        planKey: "STARTER",
+        monthly: null,
+        effectiveAt: at,
+      });
+    });
+
+    it.each([
+      ["no subscription row", null],
+      ["nothing scheduled", { downgradeToPlanKey: null, downgradeEffectiveAt: null }],
+      ["a target with no date", { downgradeToPlanKey: "STARTER", downgradeEffectiveAt: null }],
+    ])("%s: null", async (_n, sub) => {
+      expect(await read(sub)).toBeNull();
+    });
+  });
+
   // W-2967: a payment that names no plan must not move the business's package or its price list.
   describe("W-2967: activateManualSubscription with no plan keeps the business's own package", () => {
     const noPlan = { billingPeriodDays: 30, paymentMethod: "BANK_TRANSFER" } as any;
@@ -8351,6 +8387,58 @@ describe("PlatformAdminService — audit provenance", () => {
       expect(rows[0].meta.plan).toBe("GROWTH");
       expect((prisma as any).tenantSubscription.upsert).toHaveBeenCalledTimes(1);
       expect(rows.filter((r) => r.action === "TENANT_MANUAL_ACTIVATION_MARKER")).toHaveLength(1);
+    });
+
+    const moving = (effectiveAt: Date) =>
+      business({
+        subscription: {
+          planKey: "GROWTH",
+          planVersionId: "v-old",
+          discount: 0,
+          downgradeToPlanKey: "STARTER",
+          downgradeEffectiveAt: effectiveAt,
+          retainedUserIds: ["u-1"],
+        },
+      });
+    const clearedFields = {
+      downgradeToPlanKey: null,
+      downgradeEffectiveAt: null,
+      retainedUserIds: [],
+    };
+
+    it.each([
+      ["a future date", new Date("2027-01-23T12:00:00.000Z")],
+      ["a past date", new Date("2026-01-23T12:00:00.000Z")],
+    ])("W-2978: no package sent keeps a scheduled move (%s) and names it", async (_n, at) => {
+      moving(at);
+
+      await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+
+      for (const k of Object.keys(clearedFields)) expect(written()).not.toHaveProperty(k);
+      expect(written().cancelAtPeriodEnd).toBe(false);
+      expect(marker()).toMatchObject({
+        downgradeLeftArmed: "STARTER",
+        downgradeEffectiveAt: at.toISOString(),
+      });
+    });
+
+    it("W-2978: a package sent cancels the scheduled move", async () => {
+      moving(new Date("2027-01-23T12:00:00.000Z"));
+
+      await service.activateManualSubscription(TENANT_ID, { ...noPlan, plan: "SCALE" }, ADMIN_ID);
+
+      expect(written()).toMatchObject(clearedFields);
+      expect(marker()).not.toHaveProperty("downgradeLeftArmed");
+      expect(marker()).not.toHaveProperty("downgradeEffectiveAt");
+    });
+
+    it("W-2978: no move scheduled, so the marker names none", async () => {
+      business();
+
+      await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+
+      expect(marker()).not.toHaveProperty("downgradeLeftArmed");
+      expect(marker()).not.toHaveProperty("downgradeEffectiveAt");
     });
 
     describe("W-2978: paid, moved to another package, then the same payment again", () => {

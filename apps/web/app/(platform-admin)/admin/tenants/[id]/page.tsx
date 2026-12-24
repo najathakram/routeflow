@@ -660,13 +660,23 @@ function BillingTab({
     (untouched
       ? !pricing.resolvable
       : afterPrice == null && (planOptions.loading || planOptions.unavailable));
-  const afterPayment = `After this payment: ${planLabel(afterPlan)}${
+  // W-2978: a payment with no package picked keeps a scheduled move; picking one cancels it.
+  const move =
+    untouched && (pricing?.planKey ?? currentPlan) === currentPlan ? pricing?.scheduled : null;
+  let afterPayment = `After this payment: ${planLabel(afterPlan)}${
     priceNotRead
       ? "."
       : afterPrice == null
         ? ". No monthly price is set."
         : `, ${formatMoney(afterPrice)} a month.`
   }`;
+  if (move) {
+    const at = new Date(move.effectiveAt);
+    const day = at.toLocaleDateString("en-US", { month: "long", day: "numeric" });
+    const until = at > new Date() ? `${planLabel(currentPlan)} until ${day}, then ` : "";
+    const price = move.monthly == null ? "" : `, ${formatMoney(move.monthly)} a month`;
+    afterPayment = `After this payment: ${until}${planLabel(move.planKey)}${price}.`;
+  }
 
   const sub = tenant.subscription;
   const paymentMethodLabel = sub?.externalPayment
