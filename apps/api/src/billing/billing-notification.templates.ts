@@ -79,11 +79,17 @@ export function trialEndingTemplate(params: {
   adminName: string;
   milestone: TrialEndingMilestone;
   trialEndsAt: string; // pre-formatted date string
+  /** W-2917 P3: the Billing page offers the card step now; else (no price, say) the mail asks for a plan. */
+  canAddCard?: boolean;
 }): BillingEmailTemplate {
-  // W-2917 P3: before the end the button opens the card step on the Billing page; after it, the plans.
   const ended = params.milestone === "TRIAL_ENDING_EXPIRY";
-  const upgradeUrl = ended ? billingSettingsUrl() : `${billingSettingsUrl()}?card=add`;
-  const button = ended ? "Choose a plan" : "Add Your Card";
+  const card = params.canAddCard && !ended;
+  const upgradeUrl = card ? `${billingSettingsUrl()}?card=add` : billingSettingsUrl();
+  const button = card ? "Add Your Card" : "Choose a plan";
+  // true whether or not an unpaid business is stopped after its trial: it names no stop and promises none
+  const next = card
+    ? "Add your card to go on after your trial. You see the amount and the date of your first charge before you confirm."
+    : "Choose a plan to go on after your trial.";
   const headline =
     params.milestone === "TRIAL_ENDING_7D"
       ? "Your trial ends in 7 days"
@@ -92,7 +98,7 @@ export function trialEndingTemplate(params: {
         : "Your trial has ended";
   const bodyLine = ended
     ? `Your ${escapeHtml(BRAND.name)} trial for <strong>${escapeHtml(params.businessName)}</strong> ended on ${escapeHtml(params.trialEndsAt)}. Your account is now read-only until you choose a plan.`
-    : `Your ${escapeHtml(BRAND.name)} trial for <strong>${escapeHtml(params.businessName)}</strong> ends on ${escapeHtml(params.trialEndsAt)}. Add your card by then to keep using ${escapeHtml(BRAND.name)}.`;
+    : `Your ${escapeHtml(BRAND.name)} trial for <strong>${escapeHtml(params.businessName)}</strong> ends on ${escapeHtml(params.trialEndsAt)}. ${next}`;
   const html = baseLayout({
     tagline: "Trial",
     bodyHtml: `

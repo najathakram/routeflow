@@ -3048,15 +3048,9 @@ export class BillingService {
         ? (existingOverride?.planKey ?? null)
         : (planKeyForCheckout ?? resolvedPlanKey);
 
-    // W-2917 P3: a card added in the trial: when it is first charged, for the page and the mails (first-charge-notice.ts).
-    // Nothing else writes this date, so the hourly job knows no other business.
-    const nextChargeAt =
-      stripeSub?.trial_end &&
-      !isCatchupSession(session) &&
-      existingOverride?.tenant &&
-      isTrialState(existingOverride.tenant)
-        ? new Date(stripeSub.trial_end * 1000)
-        : null;
+    // W-2917 P3: a card saved now and charged later (a trial, or paid ahead by hand): when, for the page and the mails
+    // (first-charge-notice.ts). Only this write starts them, so a card saved before it was added gets none.
+    const nextChargeAt = stripeSub?.trial_end ? new Date(stripeSub.trial_end * 1000) : null;
 
     const upsertArgs = {
       where: { tenantId },

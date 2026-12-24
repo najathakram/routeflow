@@ -13,6 +13,7 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
 import { strictFake } from "../testing/strict-fake";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { dropPublishedCatalog, ensurePublishedCatalog } from "../testing/ensure-published-catalog";
+import { BillingCronService } from "./billing-cron.service";
 import { BillingEventService } from "./billing-event.service";
 import { BillingNotificationService } from "./billing-notification.service";
 import { BillingService } from "./billing.service";
@@ -50,6 +51,7 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
   let api: SettingsBillingController;
   let cardFirst: boolean;
   let notices: FirstChargeNoticeService;
+  let trialMails: BillingCronService;
   let mails: Array<{ to: string; subject: string; text: string }>;
   const pages = new Map<string, any>();
   const subs = new Map<string, any>();
@@ -179,6 +181,22 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
       db,
       notifications,
       new SubscriptionBillingExtras(db, stripe),
+    );
+    const none = undefined as any;
+    trialMails = new BillingCronService(
+      db,
+      events,
+      none,
+      none,
+      catalog,
+      none,
+      notifications,
+      planTransition,
+      stripe,
+      none,
+      none,
+      mutations,
+      view,
     );
     billing = new BillingService(
       db,
@@ -581,14 +599,55 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
       ).toBe(0);
     });
 
-    it("a business that is not on a trial and saves a card gets none of these mails", async () => {
-      at("2026-12-20T15:00:00.000Z");
-      const id = await trial(DEC_31);
-      const page = await addCard(id);
-      await prisma.tenant.update({ where: { id }, data: { status: "ACTIVE" } });
-      await finish(id, page);
-      await sweepAt("2026-12-25T13:00:00.000Z");
-      expect(mails).toHaveLength(0);
+    it.each([
+      ["the ordinary link", { paidThrough: "2027-03-01T12:00:00.000Z" }],
+      ["the invoiced-by-hand link", { catchup: "prepaid" }],
+    ])(
+      "paid ahead by hand, then a card saved (%s): the same three mails",
+      async (_link, metadata) => {
+        at("2026-12-20T15:00:00.000Z");
+        const id = await trial("2026-11-30T12:00:00.000Z", { status: "ACTIVE" });
+        await prisma.tenantSubscription.update({
+          where: { tenantId: id },
+          data: { externalPayment: true },
+        });
+        // how each link starts on the paid-through date has its own specs: here the page is finished
+        const page = {
+          id: `cs_hand_${run}_${seq}`,
+          customer: (await row(id)).subscription!.stripeCustomerId,
+          created: seconds("2026-12-20T14:59:00Z"),
+          line_items: [{ quantity: 1, price_data: { unit_amount: 9900, recurring: {} } }],
+          subscription_data: { trial_end: seconds("2027-03-01T12:00:00Z") },
+          metadata: { tenantId: id, planKey: "STARTER", interval: "month", ...metadata },
+        };
+        pages.set(page.id, page);
+        await finish(id, page);
+        expect(mails[0].text).toContain("Your next charge is $99.00 on March 1, 2027");
+        await sweepAt("2027-02-22T13:00:00.000Z");
+        await sweepAt("2027-02-28T13:00:00.000Z");
+        await sweepAt("2027-02-28T14:00:00.000Z");
+        expect(said()).toEqual([
+          "Card added",
+          "Your next charge is on March 1, 2027",
+          "Your next charge is on March 1, 2027",
+        ]);
+      },
+    );
+
+    it.each([
+      [100, "Add Your Card: https://www.routeflow.info/settings/billing?card=add"],
+      [undefined, "Choose a plan: https://www.routeflow.info/settings/billing"],
+    ])("Your trial ends, a custom plan with special price %s: %s", async (fee, button) => {
+      at("2026-12-25T10:00:00.000Z");
+      await trial(DEC_31, { planKey: "ENTERPRISE", fee });
+      await trialMails.warnTrialsEnding();
+      at("2026-12-31T10:00:00.000Z");
+      await trialMails.warnTrialsEnding();
+      expect(said()).toEqual(["Your trial ends in 7 days", "Your trial ends tomorrow"]);
+      for (const m of mails) {
+        expect(m.text.trimEnd().endsWith(button)).toBe(true);
+        expect(/card/i.test(m.text)).toBe(fee != null);
+      }
     });
 
     it("no amount from Stripe: no mail yet, and the next pass sends it", async () => {

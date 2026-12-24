@@ -374,6 +374,7 @@ export class BillingNotificationService {
     tenantId: string,
     milestone: TrialEndingMilestone,
     trialEndsAt: Date,
+    canAddCard = false,
   ): Promise<void> {
     // Fix round (finding 7): key = trialEndsAt, not a bare "" — an EXTENDED trial gets a new
     // trialEndsAt value and must re-warn, not read as "already sent" forever.
@@ -387,6 +388,7 @@ export class BillingNotificationService {
           adminName: admin.name,
           milestone,
           trialEndsAt: dateFor(trialEndsAt),
+          canAddCard,
         }),
     );
   }
