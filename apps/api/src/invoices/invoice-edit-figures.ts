@@ -26,9 +26,12 @@ import { zeroExemptCategoryTax } from "./manual-invoice-context";
  * order-linked one stays refused (the back-sync would write the unit onto the order line). The save and the preview ask it.
  */
 export function assertNoUnitLineOnIssuedEdit(
-  items: ReadonlyArray<{ unitLabel?: string | null }> | null | undefined,
+  items: ReadonlyArray<{ unitLabel?: string | null; qty?: unknown }> | null | undefined,
   inv: { status: unknown; orderId?: string | null },
 ): void {
+  // W-2871: only the sale edit takes a count of 0 ("0 Cases + 8 pcs"); every other save refuses it, as before
+  if (items?.some((i) => i.qty === 0))
+    throw new BadRequestException("qty must not be less than 0.001");
   if (items?.some(requestsUnit) && (inv.status !== "DRAFT" || inv.orderId))
     throw new BadRequestException("Selling by a unit can't be set on an invoice edit yet.");
 }

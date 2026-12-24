@@ -11,6 +11,7 @@ import {
   IsUUID,
   MaxLength,
   Min,
+  ValidateBy,
   ValidateNested,
 } from "class-validator";
 import { Type } from "class-transformer";
@@ -36,8 +37,19 @@ export type ShippedLineAnswer = ShippedLineAnswerValue;
  * `unitsPerBox` is the operator's explicit pack for a CHANGED legacy line whose pack cannot be
  * recovered from its own snapshot or split (SA-189): written as the snapshot of THAT row only, ignored
  * on an unchanged line, refused when it disagrees with a recoverable pack or a unit line's own factor.
+ * W-2871: a unit line's count may be 0 ("0 Cases + 8 pcs"); the service decides whether the row holds that.
  */
 export class UpdateInvoiceItemDto extends CreateInvoiceItemDto {
+  @ValidateBy({
+    name: "min",
+    validator: {
+      validate: (v, args) =>
+        typeof v === "number" &&
+        (v >= 0.001 || (v === 0 && !!(args!.object as { unitLabel?: string }).unitLabel)),
+      defaultMessage: () => "qty must not be less than 0.001",
+    },
+  })
+  declare qty: number;
   @IsOptional() @IsUUID() id?: string;
   @IsOptional() @IsInt() @Min(2) unitsPerBox?: number;
 }
