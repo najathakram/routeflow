@@ -2628,8 +2628,10 @@ export class BillingService {
       if (!wasManual || !settled || isCatchupSession(session)) return;
       const paidThrough = session.metadata?.[PAID_THROUGH_META];
       const starts = (stripeSub?.trial_end ?? 0) * 1000;
+      // the card's own first day, however late we hear of it
+      const started = (stripeSub?.start_date ?? 0) * 1000 || Date.now();
       const { windows } = await coveredFromNow(tx, tenantId);
-      const gaps = uncoveredSpans(new Date(), new Date(starts), windows);
+      const gaps = uncoveredSpans(new Date(started), new Date(starts), windows);
       // the figure is for the days after the paid-through date the page was opened with, and for those only
       const same =
         gaps[0]?.periodStart.toISOString() === paidThrough &&
@@ -2647,19 +2649,21 @@ export class BillingService {
         paidThrough && starts
           ? `A card was added for this business, so its manual (bank transfer) invoicing was turned off. Nothing was charged. The card is first charged on ${day(starts, { dateStyle: "long" })}.` +
             (days
-              ? ` ${days} ${gaps.length > 1 ? "aren't" : "isn't"} billed${unbilled > 0 ? ` (about $${fromCents(unbilled).toFixed(2)})` : ""}.`
+              ? ` ${days} ${gaps.length > 1 ? "aren't" : "isn't"} billed${unbilled > 0 ? ` (about $${roundMoney(fromCents(unbilled)).toFixed(2)})` : ""}.`
               : "")
           : "A card payment now bills this business, so its manual (bank transfer) invoicing was turned off.";
-      const cardFrom = paidThrough && starts ? starts : Date.now();
+      const cardFrom = paidThrough && starts ? starts : started;
       const invoices = windows.flatMap(({ status, periodStart, periodEnd }) => {
         const end = snapToBoundary(periodEnd);
         const period = describeStubPeriod(periodStart, end);
+        // days, not hours: an invoice that starts on the card's first day is covered by the card
         if (
           end.getTime() > cardFrom &&
-          status === "OPEN" &&
-          snapToBoundary(periodStart).getTime() < cardFrom
+          snapToBoundary(periodStart).getTime() < new Date(cardFrom).setUTCHours(0, 0, 0, 0)
         )
-          return `Their invoice for ${period} is also open. The card covers it only from ${day(cardFrom)}.`;
+          return status === "OPEN"
+            ? `Their invoice for ${period} is also open. The card covers it only from ${day(cardFrom)}.`
+            : `They already paid for ${period}, and the card charges it too, from ${day(cardFrom)}. Refund the card payment, not the invoice.`;
         if (end.getTime() > cardFrom)
           return status === "OPEN"
             ? `Their invoice for ${period} is also open. Void it, the card covers it.`

@@ -797,6 +797,7 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
           customer: b.customer,
           status: trial_end ? "trialing" : "active",
           trial_end,
+          start_date: nowS(),
           items: { data: [{ id: `si_${sub}`, price: { unit_amount: 24900 }, ...period }] },
         });
         const session = {
@@ -1100,6 +1101,18 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
           notice: `${FIRST("April 1, 2027")} February 24 to February 28 isn't billed.`,
         },
         {
+          name: "the unbilled days, with Stripe's message heard two days late",
+          before: async (id) => {
+            await ranOut(id);
+            february24();
+            await march(id, "PAID");
+          },
+          then: async () => void jest.setSystemTime(new Date("2027-02-26T08:00:00.000Z")),
+          firstCharge: "2027-04-01",
+          unbilled: "0",
+          notice: `${FIRST("April 1, 2027")} February 24 to February 28 isn't billed.`,
+        },
+        {
           name: "the last days before the card invoiced after the link was made",
           before: (id) => paid(id, 90, "CHK-LONG"),
           then: (id) => invoiced(id, "OPEN", "2027-03-26", "2027-04-01"),
@@ -1118,6 +1131,73 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
           firstCharge: null,
           anchor: "2027-01-01",
           notice: `${BILLS_NOW} Their invoice for December 2026 is also open. The card covers it only from December 22.`,
+        },
+        {
+          name: "this month marked paid only after the link was made",
+          before: async (id) => {
+            jest.setSystemTime(new Date("2026-10-23T08:00:00.000Z"));
+            await paid(id, 30, "CHK-ONLY");
+            jest.setSystemTime(new Date("2026-12-22T09:00:00.000Z"));
+          },
+          then: (id) => invoiced(id, "PAID", "2026-12-01", "2027-01-01"),
+          firstCharge: null,
+          anchor: "2027-01-01",
+          notice: `${BILLS_NOW} They already paid for December 2026, and the card charges it too, from December 22. Refund the card payment, not the invoice.`,
+        },
+        {
+          name: "an open invoice that starts on the card's first day",
+          before: async (id) => {
+            jest.setSystemTime(new Date("2026-10-23T08:00:00.000Z"));
+            await paid(id, 30, "CHK-ONLY");
+            jest.setSystemTime(new Date("2026-12-22T14:00:00.000Z"));
+          },
+          then: (id) => invoiced(id, "OPEN", "2026-12-22", "2027-01-01"),
+          firstCharge: null,
+          anchor: "2027-01-01",
+          notice: `${BILLS_NOW} Their invoice for Dec 22 to Dec 31, 2026 is also open. Void it, the card covers it.`,
+        },
+        {
+          name: "a paid invoice that starts on the card's first day",
+          before: async (id) => {
+            jest.setSystemTime(new Date("2026-10-23T08:00:00.000Z"));
+            await paid(id, 30, "CHK-ONLY");
+            jest.setSystemTime(new Date("2026-12-22T14:00:00.000Z"));
+          },
+          then: (id) => invoiced(id, "PAID", "2026-12-22", "2027-01-01"),
+          firstCharge: null,
+          anchor: "2027-01-01",
+          notice: `${BILLS_NOW} They already paid for Dec 22 to Dec 31, 2026, and the card charges it too. Refund one of the two.`,
+        },
+        {
+          name: "Stripe's message heard two days late",
+          before: async (id) => {
+            jest.setSystemTime(new Date("2026-10-23T08:00:00.000Z"));
+            await paid(id, 30, "CHK-ONLY");
+            jest.setSystemTime(new Date("2026-12-22T09:00:00.000Z"));
+          },
+          then: async (id) => {
+            jest.setSystemTime(new Date("2026-12-24T08:00:00.000Z"));
+            await invoiced(id, "OPEN", "2026-12-01", "2027-01-01");
+          },
+          firstCharge: null,
+          anchor: "2027-01-01",
+          notice: `${BILLS_NOW} Their invoice for December 2026 is also open. The card covers it only from December 22.`,
+        },
+        {
+          name: "the same with no start date on the subscription",
+          before: async (id) => {
+            jest.setSystemTime(new Date("2026-10-23T08:00:00.000Z"));
+            await paid(id, 30, "CHK-ONLY");
+            jest.setSystemTime(new Date("2026-12-22T09:00:00.000Z"));
+          },
+          then: async (id) => {
+            stripe.subs.forEach((sub) => delete sub.start_date);
+            jest.setSystemTime(new Date("2026-12-24T08:00:00.000Z"));
+            await invoiced(id, "OPEN", "2026-12-01", "2027-01-01");
+          },
+          firstCharge: null,
+          anchor: "2027-01-01",
+          notice: `${BILLS_NOW} Their invoice for December 2026 is also open. The card covers it only from December 24.`,
         },
         {
           name: "an open invoice covers today",
