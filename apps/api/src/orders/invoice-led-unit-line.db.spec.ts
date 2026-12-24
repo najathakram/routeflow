@@ -1493,11 +1493,16 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
   }, 90_000);
 
   // --- W-2956: taking off a shipped line that holds only loose pieces (its count is already 0 Cases) --------------------
-  const ONLY_LOOSE = { boxes: 0, pieces: 8, qty: 8, unitsPerBox: 12, subtotal: 16 };
-  /** 0 Cases + 8 pcs of a Case of 12 at $24 ($16.00) beside the $20.00 line; `delivered` above 8 is pieces kept earlier. */
-  async function seedLoose(delivered = 8) {
-    const s = await seed({ plain: true, shape: ONLY_LOOSE });
-    if (delivered > 8) {
+  const SHAPES = {
+    "0 Cases + 8 pcs": { boxes: 0, pieces: 8, qty: 8, unitsPerBox: 12, subtotal: 16 },
+    "3 Cases + 8 pcs": { boxes: 3, pieces: 8, qty: 44, unitsPerBox: 12, subtotal: 88 },
+  };
+  /** A Case of 12 at $24 beside the $20.00 line; `kept` pieces above what is billed were kept by an earlier edit. */
+  async function seedLoose(shape: keyof typeof SHAPES = "0 Cases + 8 pcs", kept = 0) {
+    const s = await seed({ plain: true, shape: SHAPES[shape] });
+    const billed = SHAPES[shape].qty;
+    const delivered = billed + kept;
+    if (kept > 0) {
       await prisma.orderItem.update({
         where: { id: s.line.id },
         data: { deliveredQty: delivered },
@@ -1506,7 +1511,7 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
         where: { orderItemId: s.line.id },
         data: { quantityDelivered: delivered },
       });
-      await bookSale(s.tenantId, s.order.id, [{ productId: s.product.id, qty: delivered - 8 }]);
+      await bookSale(s.tenantId, s.order.id, [{ productId: s.product.id, qty: kept }]);
     }
     return {
       ...s,
@@ -1535,31 +1540,62 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     totals: [20, 20, 0],
   });
 
-  it.each([
-    ["kept", "KEPT", 8, [], 8],
-    ["kept, more delivered than billed", "KEPT", 20, [], 20],
-    ["came back", "CAME_BACK", 8, [{ type: "SALE", q: 8 }], 0],
-    ["came back, more delivered than billed", "CAME_BACK", 20, [{ type: "SALE", q: 8 }], 12],
-  ] as const)(
-    "W-2956: invoice screen, 0 Cases + 8 pcs taken off, %s: billed 0, the pieces move once, saved twice",
-    async (_what, answer, before, rows, after) => {
-      const s = await seedLoose(before);
-      const start = await onHand(s);
-      const body = await bodyOf(s, null, { answer });
-      await save(s, body);
-      expect(await takenOff(s)).toMatchObject({
-        ...gone(after),
-        ...(after ? {} : { delivered: 0 }),
-      });
-      expect(await rowsOf(s)).toEqual(rows);
-      expect(await onHand(s)).toBe(start + rows.reduce((n, r) => n + r.q, 0));
-      await save(s, body).catch(() => undefined); // the same press again
-      await save(s, await bodyOf(s, null, { answer })); // and from the reloaded page
-      expect(await takenOff(s)).toMatchObject(gone(after));
-      expect(await rowsOf(s)).toEqual(rows);
-    },
-    90_000,
-  );
+  describe.each(Object.keys(SHAPES) as (keyof typeof SHAPES)[])("W-2956: %s", (shape) => {
+    const billed = SHAPES[shape].qty;
+    const back = [{ type: "SALE", q: billed }];
+
+    it.each([
+      ["kept", "KEPT", 0, [], billed],
+      ["kept, more delivered than billed", "KEPT", 12, [], billed + 12],
+      ["came back", "CAME_BACK", 0, back, 0],
+      ["came back, more delivered than billed", "CAME_BACK", 12, back, 12],
+    ] as const)(
+      "invoice screen, taken off, %s: billed 0, the pieces move once, saved twice",
+      async (_what, answer, kept, rows, after) => {
+        const s = await seedLoose(shape, kept);
+        const start = await onHand(s);
+        const body = await bodyOf(s, null, { answer });
+        await save(s, body);
+        expect(await takenOff(s)).toMatchObject(gone(after));
+        expect(await rowsOf(s)).toEqual(rows);
+        expect(await onHand(s)).toBe(start + rows.reduce((n, r) => n + r.q, 0));
+        await expectParity(s);
+        await save(s, body).catch(() => undefined); // the same press again
+        await save(s, await bodyOf(s, null, { answer })); // and from the reloaded page
+        expect(await takenOff(s)).toMatchObject(gone(after));
+        expect(await rowsOf(s)).toEqual(rows);
+      },
+      90_000,
+    );
+
+    // Edit order's two bodies: the server's "kept" mark, and the order page's own take-off (stock goes back).
+    it.each([
+      ["kept", { billOnly: true, unitLabel: "Case" }, 0, [], billed],
+      [
+        "kept, more delivered than billed",
+        { billOnly: true, unitLabel: "Case" },
+        12,
+        [],
+        billed + 12,
+      ],
+      ["came back", { deliveredTo: 0 }, 0, back, 0],
+      ["came back, the trash button", { action: "DELETE", deliveredTo: 0 }, 0, back, 0],
+    ] as const)(
+      "order edit, taken off, %s: billed 0, the pieces move once, sent twice",
+      async (_what, mark, kept, rows, after) => {
+        const s = await seedLoose(shape, kept);
+        const items = [{ id: s.line.id, action: "CANCEL", ...mark }];
+        await edit(s, items);
+        expect(await takenOff(s)).toMatchObject({ billed: [0, 0], delivered: after });
+        expect((await takenOff(s)).totals).toEqual([20, 20, 0]);
+        await edit(s, items).catch(() => undefined);
+        expect(await takenOff(s)).toMatchObject({ billed: [0, 0], delivered: after });
+        expect(await rowsOf(s)).toEqual(rows);
+        await expectParity(s);
+      },
+      90_000,
+    );
+  });
 
   it("W-2956: two people take 0 Cases + 8 pcs off at once: it is taken off once", async () => {
     const s = await seedLoose();
@@ -1568,18 +1604,4 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     expect(await takenOff(s)).toMatchObject(gone(0));
     expect(await rowsOf(s)).toEqual([{ type: "SALE", q: 8 }]);
   }, 90_000);
-
-  it.each([8, 20])(
-    "W-2956: order edit, 0 Cases + 8 pcs taken off and kept (%s delivered): billed 0, no stock row, sent twice",
-    async (before) => {
-      const s = await seedLoose(before);
-      const items = [{ id: s.line.id, action: "CANCEL", billOnly: true, unitLabel: "Case" }];
-      await edit(s, items);
-      expect(await takenOff(s)).toMatchObject(gone(before));
-      await edit(s, items);
-      expect(await takenOff(s)).toMatchObject(gone(before));
-      expect(await rowsOf(s)).toEqual([]);
-    },
-    90_000,
-  );
 });
