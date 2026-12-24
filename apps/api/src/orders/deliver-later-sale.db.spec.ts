@@ -582,6 +582,7 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
     ["a draft check", { method: "CHECK", status: "DRAFT" }],
     ["a deposit", { method: "ADVANCE", status: "PAID" }],
     ["a voided row", { method: "CREDIT_NOTE", status: "VOID" }],
+    ["a credit row naming no note", { method: "CREDIT_NOTE", status: "PAID" }],
   ])(
     "W-2883 Delete with used credit and %s: refused as before, nothing written",
     async (_n, row) => {
@@ -636,6 +637,95 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
       return read;
     });
   };
+
+  /** One 80.00 charge, no goods: it is never a shipped line, so Void sale's rule alone takes it after delivery too. */
+  const CHARGE = {
+    appliedCreditNotes: [],
+    shippingFee: 0,
+    items: [{ name: "Installation", qty: 1, unitPrice: 80 }],
+  };
+  const move = (t: Awaited<ReturnType<typeof seed>>, orderId: string, status: string) =>
+    t.inTenant(() => h.orders.changeStatus(orderId, { status } as never, t.user));
+  const deliver = async (t: Awaited<ReturnType<typeof seed>>, orderId: string) => {
+    await move(t, orderId, "CONFIRMED");
+    await move(t, orderId, "DELIVERED");
+  };
+  const lines = async (orderId: string) =>
+    (await h.prisma.orderItem.findMany({ where: { orderId } })).map((l) => [
+      l.productId ? "goods" : "charge",
+      l.status === "CANCELLED",
+      Number(l.deliveredQty),
+    ]);
+
+  it.each([
+    "the order page",
+    "a Mark delivered whose send failed",
+    "a change between the first read and the lock",
+  ])(
+    "W-2883 Delete of a delivered sale with only a charge (%s): the order stays and can be billed again",
+    async (how) => {
+      const t = await seed();
+      const d = await t.save(CHARGE);
+      const total = (await t.book(d)).total;
+      if (how === "the order page") await deliver(t, d.orderId);
+      else if (how === "a change between the first read and the lock")
+        meanwhile(() => deliver(t, d.orderId));
+      else {
+        jest.spyOn(h.invoicesService, "send").mockRejectedValueOnce(new Error("send stopped"));
+        await expect(t.markDelivered(d)).rejects.toThrow();
+      }
+      await remove(t, d.id);
+      expect(await t.book(d)).toMatchObject({ order: "DELIVERED", invoice: "gone" });
+      expect(await lines(d.orderId)).toEqual([["charge", false, 1]]);
+      expect(await events(t.tenantId, "order.cancelled")).toBe(0);
+      await t.inTenant(() => h.invoicesService.createInvoiceFromOrder(d.orderId));
+      const [again, ...more] = await t.invoices(d);
+      expect([again.status, Number(again.total), more.length]).toEqual(["DRAFT", total, 0]);
+    },
+    60_000,
+  );
+
+  it("W-2883 Delete after the goods were refused at the door and the charge kept: the order stays, the shelf does not move", async () => {
+    const t = await seed();
+    const single = await h.prisma.product.findFirstOrThrow({
+      where: { tenantId: t.tenantId, unitsPerBox: null },
+    });
+    const d = await t.save({
+      appliedCreditNotes: [],
+      items: [...CHARGE.items, { productId: single.id, qty: 4 }],
+    });
+    for (const l of await h.prisma.orderItem.findMany({ where: { orderId: d.orderId } })) {
+      const kept = l.productId ? 0 : 1;
+      await h.prisma.deliveryMutation.create({
+        data: {
+          tenantId: t.tenantId,
+          orderId: d.orderId,
+          orderItemId: l.id,
+          productId: l.productId,
+          type: kept ? "DELIVERED" : "REFUSED",
+          quantityDelivered: kept,
+        } as never,
+      });
+      await h.prisma.orderItem.update({ where: { id: l.id }, data: { deliveredQty: kept } });
+    }
+    await setOrder(d.orderId, "DELIVERED");
+    const before = await t.book(d);
+    await remove(t, d.id);
+    expect(await t.book(d)).toMatchObject({ order: "DELIVERED", shelf: before.shelf });
+    expect(await events(t.tenantId, "order.cancelled")).toBe(0);
+  }, 60_000);
+
+  it.each(["OUT_FOR_DELIVERY", "PARTIALLY_DELIVERED", "REFUSED"])(
+    "W-2883 Delete of a charge-only sale that is %s: the order stays as it is",
+    async (status) => {
+      const t = await seed();
+      const d = await t.save(CHARGE);
+      await setOrder(d.orderId, status);
+      await remove(t, d.id);
+      expect(await t.book(d)).toMatchObject({ order: status, invoice: "gone" });
+    },
+    60_000,
+  );
 
   it("W-2883 Delete while the sale changes: it falls back to the old delete, or refuses with nothing done", async () => {
     const out = await seed();

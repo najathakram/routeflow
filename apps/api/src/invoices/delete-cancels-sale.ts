@@ -1,7 +1,9 @@
 import { HttpException, Injectable, OnModuleInit } from "@nestjs/common";
+import { OrderStatus } from "@prisma/client";
 import { requestAuditActor } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { savedToDeliverLater } from "../orders/invoice-first-origin";
+import { lockedOrderStatus } from "../orders/order-cancel-impact";
 import { underKey } from "../orders/invoice-first-sale";
 import type { OrdersService } from "../orders/orders.service";
 import { InvoiceSaleVoider, voidCancelsSale, voidSale } from "./correction/void-sale";
@@ -19,6 +21,10 @@ export interface SaleDeletePort {
   ): { tenantTransaction<T>(body: DeleteBody<T>): Promise<T> };
 }
 
+/** Nothing handed over yet. Void sale's rule alone also takes a delivered sale of charges only, which a delete must not. */
+const OPEN: OrderStatus[] = [OrderStatus.PENDING, OrderStatus.CONFIRMED];
+const HANDED_OVER = new Error("handed over");
+
 /**
  * A draft whose payment rows are ALL live store credit: the credit goes back and each row is released, as Discard draft
  * does. With any other row (money, deposit, voided) nothing is touched and the delete refuses as ever.
@@ -30,7 +36,7 @@ async function releaseStoreCredit(
   tenantId: string | null,
 ): Promise<void> {
   const rows = await tx.invoicePayment.findMany({ where: { invoiceId } });
-  const other = (p: any) => p.method !== "CREDIT_NOTE" || p.status === "VOID";
+  const other = (p: any) => p.method !== "CREDIT_NOTE" || p.status === "VOID" || !p.creditNoteId;
   if (rows.length === 0 || rows.some(other)) return;
   await invoices.releaseWalletPaymentsInTx(tx, invoiceId);
   for (const p of await tx.invoicePayment.findMany({ where: { invoiceId } }))
@@ -84,8 +90,11 @@ export class InvoiceSaleDeleter implements OnModuleInit, SaleDeletePort {
         invoices: { findOne: () => (shown ??= invoices.findOne(id, user)) },
         orders: Object.assign(Object.create(orders) as typeof orders, {
           async cancelOrderInTx(...args: Parameters<OrdersService["cancelOrderInTx"]>) {
-            await releaseStoreCredit(invoices, args[0], id, prisma.getTenantId());
-            deleted = await body(args[0]);
+            const [tx, { id: orderId }] = args;
+            // Under the Order lock: the order page marks Delivered without the sale's key. Nothing is written yet.
+            if (!OPEN.includes(await lockedOrderStatus(tx, orderId))) throw HANDED_OVER;
+            await releaseStoreCredit(invoices, tx, id, prisma.getTenantId());
+            deleted = await body(tx);
             return orders.cancelOrderInTx(...args);
           },
         }),
@@ -93,6 +102,7 @@ export class InvoiceSaleDeleter implements OnModuleInit, SaleDeletePort {
       try {
         await voidSale(deps, id, {}, user, undefined, true);
       } catch (e) {
+        if (e === HANDED_OVER) return null;
         if (!(e instanceof HttpException) || e.getStatus() >= 500) throw e;
         // A till (pickup) sale asks VOID_SALE: without it the delete is still theirs, as before (never a new refusal).
         if (e.getStatus() === 403) return null;

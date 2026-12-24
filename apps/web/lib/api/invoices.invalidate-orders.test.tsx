@@ -177,6 +177,21 @@ describe("invalidateInvoiceMoney", () => {
   });
 });
 
+it.each(["customers", "credit-notes", "products"])(
+  "W-2883: deleting an invoice also refreshes [%s], which a cancelled sale changed",
+  async (key) => {
+    const client = createTestQueryClient();
+    const spy = jest.spyOn(client, "invalidateQueries");
+    const { result } = renderHook(() => useDeleteInvoice(), { wrapper: wrapperFor(client) });
+
+    await act(async () => {
+      await result.current.mutateAsync("inv-1");
+    });
+
+    expect(spy).toHaveBeenCalledWith({ queryKey: [key] });
+  },
+);
+
 /**
  * Inventory: every mutation hook in invoices.ts that invalidates an invoice key must call the helper, unless it is
  * listed here with the reason it cannot change an invoice's status or balance. A new money mutation fails this

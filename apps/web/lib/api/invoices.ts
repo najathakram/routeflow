@@ -95,6 +95,13 @@ export function invalidateInvoiceMoney(qc: QueryClient, invoiceId?: string) {
   qc.invalidateQueries({ queryKey: ["finance-dashboard"] }); // W-2737: the Finance overview tiles
 }
 
+/** What a cancelled sale changes: the money, the customer's credit (take-back, wallet release) and the stock. */
+function invalidateCancelledSale(qc: QueryClient, invoiceId?: string) {
+  invalidateInvoiceMoney(qc, invoiceId);
+  for (const key of ["customers", "credit-notes", "products"])
+    qc.invalidateQueries({ queryKey: [key] });
+}
+
 /** W-2740: a payment voided or bounced takes the credit it made with it; the invoice's "Give back" reads this list. */
 const staleAdvances = (qc: QueryClient) =>
   qc.invalidateQueries({
@@ -799,10 +806,7 @@ export function useVoidSale() {
       );
     },
     onSuccess: (_, v) => {
-      invalidateInvoiceMoney(qc, v.id);
-      // the take-back and the wallet release change the customer's credit
-      qc.invalidateQueries({ queryKey: ["customers"] });
-      qc.invalidateQueries({ queryKey: ["credit-notes"] });
+      invalidateCancelledSale(qc, v.id);
     },
   });
 }
@@ -894,8 +898,8 @@ export function useDeleteInvoice() {
     mutationFn: (id) => apiClient.delete(`/invoices/${id}`).then((r) => r.data),
     onSuccess: () => {
       // Same reason as void: releases OrderItem.invoicedQty so the order can
-      // be re-split.
-      invalidateInvoiceMoney(qc);
+      // be re-split. W-2883: the delete may also have cancelled the sale.
+      invalidateCancelledSale(qc);
     },
   });
 }
