@@ -52,7 +52,7 @@ and cap out on the same bug in a loop; only a human clears the label (directly, 
 to `harness:full`) before it is worth offering to a worker again. See
 [GUARDRAILS.md](GUARDRAILS.md)'s attack table.
 
-**Model: Sonnet 5 (`claude-sonnet-5`) at `medium` effort**, for the whole loop, every iteration.
+**Model: Sonnet (`sonnet`) at `medium` effort**, for the whole loop, every iteration.
 There is no Fable or Opus turn in this tier at all — that is what makes it cheap enough to run every
 30 minutes on a developer's own seat.
 
@@ -120,7 +120,7 @@ every field on `result` beyond that is optional. A Ralph run is acceptable with 
       "tokens": 0,
       "estUsd": 0,
       "effort": "medium",
-      "model": "claude-sonnet-5",
+      "model": "sonnet",
       "note": "<iterations>/8, capped=<bool>"
     }
   ],

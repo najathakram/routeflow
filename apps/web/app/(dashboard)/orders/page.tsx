@@ -151,13 +151,17 @@ function OrderDateCell({ order }: { order: Order }) {
 
 /**
  * A row's two marks, each with its own tick (W-2863). They stand with the status, and beside the Order # when the
- * business hides Status.
+ * business hides Status, where "Cancelled" or "Draft" joins them: nothing else would say it (W-2906).
  */
 function OrderChips({ order, show }: { order: Order; show: (id: string) => boolean }) {
   // P5-11: pending post-dispatch change requests (filtered _count from the list endpoint).
   const changes = order._count?.changeRequests ?? 0;
+  const ended = { CANCELLED: "Cancelled", DRAFT: "Draft" }[order.status as string];
   return (
     <>
+      {!show("status") && ended && (
+        <span className="text-xs font-semibold text-navy/70">{ended}</span>
+      )}
       {show("shipped") && order.fulfillPath === "SHIP" && (
         <Badge variant="neutral" title="Shipped by supplier/carrier">
           Shipped
@@ -1271,7 +1275,7 @@ export default function OrdersPage() {
               showDelivery ? ORDER_COLUMNS : ORDER_COLUMNS.filter((c) => c.id !== "deliveryDate")
             }
             onPhone
-            description="Choose what this list shows. Saved for everyone in your business. Order # and Customer always show."
+            business
           />
         )}
       </div>

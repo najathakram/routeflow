@@ -6,7 +6,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import type Stripe from "stripe";
-import type { TenantSubscription } from "@prisma/client";
+import type { Tenant, TenantSubscription } from "@prisma/client";
 import type { CheckoutStart } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { LockTimeoutError, LockUnavailableError, withAdvisoryLock } from "../common/db-locks";
@@ -22,6 +22,18 @@ import {
   CARD_BILLING_STILL_TO_END_ACTION,
 } from "./config-snapshot-audit.constants";
 import { assertTenantLivePaymentsAllowed } from "./live-payments-wall";
+import {
+  LOST_CHECKOUTS_SINCE_S,
+  STRIPE_CHECKOUT_APPLIED_ACTION,
+  STRIPE_CHECKOUT_ASYNC_FAILED_ACTION,
+  STRIPE_CHECKOUT_DUPLICATE_ACTION,
+  STRIPE_CHECKOUT_ENTITY,
+  STRIPE_CHECKOUT_FINISHED_ACTION,
+  STRIPE_CHECKOUT_LINK_ENTITY,
+  STRIPE_CHECKOUT_LINKED_ACTION,
+  STRIPE_CHECKOUT_PAYMENT_PROCESSING_ACTION,
+  STRIPE_CHECKOUT_REFUSED_ACTION,
+} from "./config-snapshot-audit.constants";
 import { PICK_META, readPickSession } from "./self-checkout-plan-pick";
 import {
   checkoutStartFromSession,
@@ -47,6 +59,17 @@ const LIST_PAGE = 100;
 const LIST_WINDOW_S = 2 * DAY_S;
 /** Pages read per customer (500 sessions). A customer with more fails closed (503): a blind spot is never a green light. */
 const LIST_MAX_PAGES = 5;
+/** W-2917: how far back the finished-checkout job looks, and the pages it reads (1,000 sessions). */
+const FINISHED_WINDOW_S = 7 * DAY_S;
+const FINISHED_MAX_PAGES = 10;
+/** The markers that mean the webhook's handler (or the hourly parked-checkout job) already owns the session. */
+const DECIDED_ACTIONS = [
+  STRIPE_CHECKOUT_APPLIED_ACTION,
+  STRIPE_CHECKOUT_FINISHED_ACTION,
+  STRIPE_CHECKOUT_REFUSED_ACTION,
+  STRIPE_CHECKOUT_PAYMENT_PROCESSING_ACTION,
+  STRIPE_CHECKOUT_ASYNC_FAILED_ACTION,
+];
 
 export interface SlotDeps {
   prisma: PrismaService;
@@ -138,33 +161,142 @@ const readRow = (d: SlotDeps, tenantId: string) =>
     },
   }) as Promise<SubRow | null>;
 
+/** Stripe's sessions created since `gte`, newest first, every page up to `maxPages`; `more` = the cap cut the list. */
+async function listSessions(
+  d: SlotDeps,
+  gte: number,
+  maxPages: number,
+  params: Stripe.Checkout.SessionListParams,
+): Promise<{ all: Sess[]; more: boolean }> {
+  const all: Sess[] = [];
+  let after: string | undefined;
+  for (let n = 0; n < maxPages; n++) {
+    const page = await d.stripe.client.checkout.sessions.list({
+      ...params,
+      created: { gte },
+      limit: LIST_PAGE,
+      ...(after ? { starting_after: after } : {}),
+    });
+    all.push(...(page.data as Sess[]));
+    if (!page.has_more) return { all, more: false };
+    after = page.data[page.data.length - 1].id;
+  }
+  return { all, more: true };
+}
+
 /** The business's own sessions, newest first, every page up to the cap. Fails closed: a list error or overflow is the coded 503. */
 async function tenantSessions(
   d: SlotDeps,
   tenantId: string,
   customerId: string,
-  status?: "open",
+  status?: "open" | "complete",
 ): Promise<Sess[]> {
   try {
-    const all: Sess[] = [];
-    let after: string | undefined;
-    for (let n = 0; n < LIST_MAX_PAGES; n++) {
-      const page = await d.stripe.client.checkout.sessions.list({
-        customer: customerId,
-        created: { gte: Math.floor(Date.now() / 1000) - LIST_WINDOW_S },
-        limit: LIST_PAGE,
-        ...(status ? { status } : {}),
-        ...(after ? { starting_after: after } : {}),
-      });
-      all.push(...(page.data as Sess[]));
-      if (!page.has_more) return all.filter((s) => s.metadata?.tenantId === tenantId);
-      after = page.data[page.data.length - 1].id;
-    }
-    throw new Error(`more than ${LIST_MAX_PAGES * LIST_PAGE} sessions on one customer`);
+    const { all, more } = await listSessions(
+      d,
+      Math.floor(Date.now() / 1000) - LIST_WINDOW_S,
+      LIST_MAX_PAGES,
+      { customer: customerId, ...(status ? { status } : {}) },
+    );
+    if (more) throw new Error(`more than ${LIST_MAX_PAGES * LIST_PAGE} sessions on one customer`);
+    return all.filter((s) => s.metadata?.tenantId === tenantId);
   } catch (err) {
     logger.error(`tenant ${tenantId}: session list failed: ${(err as Error)?.message}`);
     throw unavailable();
   }
+}
+
+/** Finished on our own subscription pay page: what `checkout.session.completed` would carry. */
+const isFinished = (s: Sess) =>
+  s.status === "complete" && !!s.metadata?.tenantId && !!subIdOf(s.subscription);
+
+/** W-2917: the signed-in business's own finished sessions, newest first. The tenant id is the caller's, never a browser's. */
+export async function ownFinishedCheckouts(d: SlotDeps, tenantId: string): Promise<Sess[]> {
+  const customerId = (await readRow(d, tenantId))?.stripeCustomerId;
+  if (!customerId) return [];
+  return (await tenantSessions(d, tenantId, customerId, "complete")).filter(isFinished);
+}
+
+/**
+ * W-2917: every business's finished sessions of the last 7 days, OLDEST first (paid twice keeps the first, as the
+ * messages would). Over the cap: an error in the log, and the caller handles what was read.
+ */
+export async function listFinishedCheckouts(d: SlotDeps): Promise<Sess[]> {
+  const { all, more } = await listSessions(
+    d,
+    Math.floor(Date.now() / 1000) - FINISHED_WINDOW_S,
+    FINISHED_MAX_PAGES,
+    { status: "complete", expand: ["data.subscription"] },
+  );
+  if (more)
+    logger.error(
+      `more finished checkouts than the ${all.length} read: the oldest were not looked at`,
+    );
+  return all.filter(isFinished).reverse();
+}
+
+/** The business's state when this APPLIED row was written; null on a row from before W-2917, which counts as finished. */
+export const appliedFrom = (row: { action: string; meta: unknown } | null) =>
+  row?.action === STRIPE_CHECKOUT_APPLIED_ACTION
+    ? ((row.meta as { from?: Pick<Tenant, "status" | "readOnlyReason"> } | null)?.from ?? null)
+    : null;
+
+/**
+ * W-2917: the sessions the webhook's handler has not finished with, read in ONE marker query. Skipped: a business this
+ * database does not know, a finished, refused, failed or parked session (the hourly job owns parks), an applied one from
+ * before the FINISHED marker (its row holds no `from`), an unpaid one already linked, and a duplicate, unless its
+ * subscription is known to be still alive (its cancel failed and must run again).
+ * `forStaff`: the paid ones from before the release that nothing has applied. They are never acted on, only reported.
+ */
+export async function unhandledCheckouts(
+  d: SlotDeps,
+  sessions: Sess[],
+): Promise<{ open: Sess[]; forStaff: Sess[] }> {
+  if (!sessions.length) return { open: [], forStaff: [] };
+  const [rows, tenants] = await Promise.all([
+    d.prisma.auditLog.findMany({
+      where: {
+        OR: [
+          {
+            entityType: STRIPE_CHECKOUT_ENTITY,
+            entityId: { in: sessions.map((s) => s.id) },
+            action: { in: [...DECIDED_ACTIONS, STRIPE_CHECKOUT_DUPLICATE_ACTION] },
+          },
+          {
+            entityType: STRIPE_CHECKOUT_LINK_ENTITY,
+            entityId: { in: sessions.map((s) => subIdOf(s.subscription)!) },
+            action: STRIPE_CHECKOUT_LINKED_ACTION,
+          },
+        ],
+      },
+      select: { entityId: true, action: true, meta: true },
+    }),
+    d.prisma.tenant.findMany({
+      where: { id: { in: sessions.map((s) => s.metadata!.tenantId) } },
+      select: { id: true },
+    }),
+  ]);
+  // an APPLIED row that names its `from` decides nothing by itself: its FINISHED row does
+  const marks = new Set(
+    rows.filter((r) => !appliedFrom(r)).map((r) => `${r.action}:${r.entityId}`),
+  );
+  const begun = new Set(rows.filter(appliedFrom).map((r) => r.entityId));
+  const known = new Set(tenants.map((t) => t.id));
+  const unhandled = sessions.filter((s) => {
+    if (!known.has(s.metadata!.tenantId)) return false;
+    if (DECIDED_ACTIONS.some((a) => marks.has(`${a}:${s.id}`))) return false;
+    if (marks.has(`${STRIPE_CHECKOUT_DUPLICATE_ACTION}:${s.id}`)) {
+      const sub = s.subscription;
+      return typeof sub === "object" && sub?.status !== "canceled";
+    }
+    const linked = marks.has(`${STRIPE_CHECKOUT_LINKED_ACTION}:${subIdOf(s.subscription)}`);
+    return !(linked && s.payment_status === "unpaid");
+  });
+  const before = (s: Sess) => s.created < LOST_CHECKOUTS_SINCE_S && !begun.has(s.id);
+  return {
+    open: unhandled.filter((s) => !before(s)),
+    forStaff: unhandled.filter((s) => before(s) && s.payment_status === "paid"),
+  };
 }
 
 /**

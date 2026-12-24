@@ -165,7 +165,12 @@ import { API_BILLING_PORTAL_RETURN_PATH } from "../billing/billing-return-paths"
 import { issueSetPasswordLink, sendSetPasswordLink } from "../users/set-password-token";
 import { maskEmail } from "../messaging/messaging-deliveries.service";
 import { isInternalEmail } from "../common/internal-email";
-import { mayUseVerificationLink } from "../auth/verification-link-eligibility";
+import {
+  admitWaitingSignup,
+  hasNeverSignedIn,
+  mayUseVerificationLink,
+  wasLetInUnconfirmed,
+} from "../auth/verification-link-eligibility";
 import { assertSafeTextCell } from "../common/safe-text-cell";
 import { normalizeMailWallEntry, readMailWall, writeMailWall } from "../email/recipient-wall";
 import { assertValidTenantTimeZone } from "../system-config/tenant-timezone.writer";
@@ -2994,30 +2999,12 @@ export class PlatformAdminService {
       });
     }
     // An ACTIVE tenant is a paying tenant: extending a "trial" would silently demote it. The status
-    // predicate is part of the write itself (no read-then-write gap): count 0 = it is ACTIVE.
-    // SA-733r4 F4 #7: TRIAL is written outside transitionToActiveTx, so a tenant leaving a dunning pause this way
-    // clears the clock + pause itself (same tx, Tenant lock first) and queues the Stripe unpause for after commit.
-    const exitBox: { exit: PauseExit | null } = { exit: null };
+    // predicate is part of the write itself (no read-then-write gap): null = it is ACTIVE.
     const cardBox: { end: CardBillingEnd | null } = { end: null };
-    const count = await this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${id} FOR UPDATE`;
-      // W-2917: the days are added to what is left of the trial, never cut from it.
-      const current = await tx.tenant.findUniqueOrThrow({
-        where: { id },
-        select: { trialEndsAt: true },
-      });
-      const from = Math.max(Date.now(), current.trialEndsAt?.getTime() ?? 0);
-      const { count } = await tx.tenant.updateMany({
-        where: { id, status: { not: "ACTIVE" } },
-        data: {
-          trialEndsAt: new Date(from + days * 24 * 60 * 60 * 1000),
-          status: "TRIAL",
-          // leaving a dunning pause: a TRIAL tenant must not keep reading as payment_overdue
-          readOnlyReason: null,
-        },
-      });
-      if (count === 1) {
-        exitBox.exit = await clearDunningTx(tx, id);
+    const trial = await this.prisma.$transaction(async (tx) => {
+      await lockTenantForLedger(tx, id); // #2551: Tenant before the subscription
+      const written = await this.writeTrialTx(tx, id, days, { status: { not: "ACTIVE" } }, true);
+      if (written) {
         // W-2917: an open pay page carries the old end date.
         cardBox.end = await openCardBillingEndTx(
           tx,
@@ -3029,22 +3016,80 @@ export class PlatformAdminService {
           },
         );
       }
-      return count;
+      return written;
     });
-    if (count === 0) throw activeTenantTrialRefusal();
-    await this.dunning?.clearPauseAfterCommit(exitBox.exit);
+    if (!trial) throw activeTenantTrialRefusal();
+    await this.afterTrialWrite(id, days, trial, adminId);
     await finishCardBillingEnd({ prisma: this.prisma, stripe: this.stripe }, cardBox.end);
-    const updated = await this.prisma.tenant.findUniqueOrThrow({
+    return this.prisma.tenant.findUniqueOrThrow({
       where: { id },
       select: { id: true, slug: true, trialEndsAt: true, status: true },
     });
+  }
+
+  /** The one write of a trial of `days` from now, for a business that still matches `where` under its lock. Null: it does not. */
+  private async writeTrialTx(
+    tx: Prisma.TransactionClient,
+    id: string,
+    days: number,
+    where: Prisma.TenantWhereInput,
+    /** W-2917: count from the later of now and the current end: the days are added to what is left, never cut from it. */
+    addToWhatIsLeft = false,
+  ): Promise<{ trialEndsAt: Date; exit: PauseExit | null } | null> {
+    // SA-733r4 F4 #7: TRIAL is written outside transitionToActiveTx, so a tenant leaving a dunning pause this way
+    // clears the clock + pause itself (same tx, Tenant lock first) and queues the Stripe unpause for after commit.
+    await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${id} FOR UPDATE`;
+    const current = addToWhatIsLeft
+      ? await tx.tenant.findUniqueOrThrow({ where: { id }, select: { trialEndsAt: true } })
+      : null;
+    const from = Math.max(Date.now(), current?.trialEndsAt?.getTime() ?? 0);
+    const trialEndsAt = new Date(from + days * 24 * 60 * 60 * 1000);
+    const { count } = await tx.tenant.updateMany({
+      where: { ...where, id },
+      data: {
+        trialEndsAt,
+        status: "TRIAL",
+        // leaving a dunning pause: a TRIAL tenant must not keep reading as payment_overdue
+        readOnlyReason: null,
+      },
+    });
+    return count === 1 ? { trialEndsAt, exit: await clearDunningTx(tx, id) } : null;
+  }
+
+  /** After that write has committed: unpause Stripe, let the status guard see it at once, one audit row. */
+  private async afterTrialWrite(
+    id: string,
+    days: number,
+    trial: { trialEndsAt: Date; exit: PauseExit | null },
+    adminId: string | null,
+  ) {
+    await this.dunning?.clearPauseAfterCommit(trial.exit);
     // Evict cached status so the guard picks up the reactivation immediately
     this.tenantStatusGuard.invalidate(id);
     await this.recordAdminAction(id, adminId, AdminAuditAction.TENANT_TRIAL_EXTENDED, {
       days,
-      trialEndsAt: updated.trialEndsAt,
+      trialEndsAt: trial.trialEndsAt,
     });
-    return updated;
+  }
+
+  /**
+   * W-2918: a business nobody could ever sign in to has not had its trial yet, so letting its admin in starts one now.
+   * Only a trial that runs or ran out, and never a shorter one; a card subscription in progress is left alone.
+   */
+  private async startUnusedTrialTx(tx: Prisma.TransactionClient, id: string) {
+    const users = await tx.user.findMany({
+      where: { tenantId: id },
+      select: { id: true, lastLoginAt: true, createdAt: true },
+    });
+    for (const user of users) if (!(await hasNeverSignedIn(tx, user))) return null;
+    return this.writeTrialTx(tx, id, TRIAL_LENGTH_DAYS, {
+      trialEndsAt: { lt: new Date(Date.now() + TRIAL_LENGTH_DAYS * 24 * 60 * 60 * 1000) },
+      OR: [
+        { status: "TRIAL" },
+        { status: TenantStatus.READ_ONLY, readOnlyReason: "trial_expired" },
+      ],
+      NOT: { subscription: { catchupState: { not: null } } },
+    });
   }
 
   // ─── Reset tenant admin password ─────────────────────────────────────────────
@@ -3085,7 +3130,18 @@ export class PlatformAdminService {
     });
   }
 
-  async resetTenantAdminPassword(tenantId: string, adminId: string | null = null, userId?: string) {
+  /**
+   * `letIn` (W-2918): the admin is a sign-up still waiting on its email. The same transaction makes the account ACTIVE
+   * and burns its sign-up links, and no mail goes out (the address may be mistyped). It never resets an account that
+   * can sign in already, and a suspended or cancelled business keeps the answer it gives without `letIn`.
+   * A trial nobody could use starts again (`startUnusedTrialTx`).
+   */
+  async resetTenantAdminPassword(
+    tenantId: string,
+    adminId: string | null = null,
+    userId?: string,
+    letIn = false,
+  ) {
     const tenant = await this._findOrThrow(tenantId);
     const adminUser = await this.prisma.user.findFirst(this.tenantAdminArgs(tenantId, userId));
     if (!adminUser) {
@@ -3096,7 +3152,10 @@ export class PlatformAdminService {
           : "This business has no admin.",
       });
     }
-    if (adminUser.status !== "ACTIVE") await this.refuseNonActiveAdmin(this.prisma, adminUser);
+    const mayLetIn = letIn && tenant.status !== "SUSPENDED" && tenant.status !== "CANCELLED";
+    if (adminUser.status !== "ACTIVE" && !mayLetIn) {
+      await this.refuseNonActiveAdmin(this.prisma, adminUser);
+    }
 
     const tempPassword = `${crypto.randomBytes(3).toString("hex").toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
     // Hashed before the transaction opens: the row lock below is held for the writes only.
@@ -3106,10 +3165,29 @@ export class PlatformAdminService {
     // One transaction, the User row first (the lock order of a status change): lock and re-check the account is still
     // ACTIVE, then write the password and clear the lockout, burn live reset links, end the saved sessions and the
     // pending login-email change, and mint the set-password link (B461).
-    const { link, refreshTokensRevoked, account } = await this.prisma.$transaction(async (tx) => {
+    const { link, revoked, account, trial, quiet } = await this.prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT 1 FROM "User" WHERE id = ${adminUser.id} FOR UPDATE`;
       const locked = await tx.user.findUnique({ where: { id: adminUser.id } });
-      if (!locked || locked.deletedAt || locked.status !== "ACTIVE") {
+      if (letIn && locked?.status === "ACTIVE" && !locked.deletedAt) {
+        // A temporary password still waits to be used: they were let in, they did not confirm.
+        throw new ConflictException(
+          locked.forcePasswordChange
+            ? {
+                code: API_ERROR_CODES.ADMIN_ALREADY_LET_IN,
+                message:
+                  "They've already been let in. If nobody has the temporary password, reset it.",
+              }
+            : {
+                code: API_ERROR_CODES.ADMIN_ALREADY_CONFIRMED,
+                message: "They've just confirmed. They can sign in with their own password.",
+              },
+        );
+      }
+      if (
+        !locked ||
+        locked.deletedAt ||
+        (locked.status !== "ACTIVE" && !(mayLetIn && (await admitWaitingSignup(tx, locked))))
+      ) {
         await this.refuseNonActiveAdmin(tx, locked ?? adminUser);
       }
       // The row as it stands under the lock decides everything below (a login-email change may have committed
@@ -3137,9 +3215,14 @@ export class PlatformAdminService {
       const revoked = await revokeUserSessions(tx, adminUser.id);
       await revokeUserEmailChanges(tx, adminUser.id);
       const hasEmail = !!now.email && !isInternalEmail(now.email);
+      // No mail: the password is handed over by the person who pressed.
+      const quiet = letIn || (hasEmail && (await wasLetInUnconfirmed(tx, now)));
       return {
-        link: hasEmail ? await issueSetPasswordLink(tx, adminUser.id, webBase) : undefined,
-        refreshTokensRevoked: revoked,
+        quiet,
+        link:
+          hasEmail && !quiet ? await issueSetPasswordLink(tx, adminUser.id, webBase) : undefined,
+        revoked,
+        trial: letIn ? await this.startUnusedTrialTx(tx, tenantId) : null,
         account: {
           email: now.email ?? null,
           username: now.username,
@@ -3150,31 +3233,36 @@ export class PlatformAdminService {
     });
 
     // After the commit: the mail never holds the transaction open, and a failed send never undoes the reset.
-    const sent = await sendSetPasswordLink(
-      { prisma: this.prisma, email: this.emailService, webUrl: webBase, logger: this.logger },
-      {
-        id: adminUser.id,
-        email: account.email,
-        username: account.username,
-        tenantId: account.tenantId,
-        status: "ACTIVE",
-      },
-      { kind: "reset", businessName: tenant.name ?? tenant.slug, link },
-    );
+    const sent = quiet
+      ? { emailSent: false, skippedReason: letIn ? null : ("unconfirmed" as const) }
+      : await sendSetPasswordLink(
+          { prisma: this.prisma, email: this.emailService, webUrl: webBase, logger: this.logger },
+          {
+            id: adminUser.id,
+            email: account.email,
+            username: account.username,
+            tenantId: account.tenantId,
+            status: "ACTIVE",
+          },
+          { kind: "reset", businessName: tenant.name ?? tenant.slug, link },
+        );
     // Never the password, the link or the address.
     await this.recordAdminAction(tenantId, adminId, AdminAuditAction.TENANT_ADMIN_PASSWORD_RESET, {
       username: account.username,
       userId: adminUser.id,
       emailSent: sent.emailSent,
-      refreshTokensRevoked,
+      refreshTokensRevoked: revoked,
+      ...(letIn ? { letIn } : {}),
     });
+    if (trial) await this.afterTrialWrite(tenantId, TRIAL_LENGTH_DAYS, trial, adminId);
     return {
       userId: adminUser.id,
       username: account.username,
       tempPassword,
       emailSent: sent.emailSent,
-      emailTo: account.hasEmail ? maskEmail(account.email!) : null,
+      emailTo: account.hasEmail && !quiet ? maskEmail(account.email!) : null,
       emailSkippedReason: sent.skippedReason,
+      ...(letIn ? { slug: tenant.slug } : {}),
     };
   }
 
@@ -3301,7 +3389,7 @@ export class PlatformAdminService {
   private async _findOrThrow(id: string) {
     const tenant = await this.prisma.tenant.findUnique({
       where: { id },
-      select: { id: true, slug: true, name: true },
+      select: { id: true, slug: true, name: true, status: true },
     });
     if (!tenant) throw new NotFoundException(`Tenant ${id} not found`);
     return tenant;

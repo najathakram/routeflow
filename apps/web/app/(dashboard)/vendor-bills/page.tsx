@@ -1479,13 +1479,7 @@ function InventoryPurchasesTab() {
             </div>
           </div>
         </FiltersDisclosure>
-        {columns.picker && (
-          <ColumnPicker
-            {...columns.picker}
-            onPhone
-            description="Choose what this list shows. Saved for everyone in your business. Bill # and Supplier always show."
-          />
-        )}
+        {columns.picker && <ColumnPicker {...columns.picker} onPhone business />}
       </div>
 
       <SupplierFilterChip fallbackName={bills[0]?.supplier?.name} />

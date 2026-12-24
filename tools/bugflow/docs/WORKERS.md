@@ -161,7 +161,7 @@ it missed, then resumes its normal schedule. Two consequences worth planning for
   `## Files` list, `bugflow.config.json` itself.
 - The privacy rule, stated plainly: no live-client identifier — slug, business name, product,
   invoice/order number, tenant UUID — in anything this run writes (issue, PR, commit, comment).
-- The model and effort to run at (Sonnet 5, `medium`, for the Ralph tier — see
+- The model and effort to run at (Sonnet, `medium`, for the Ralph tier — see
   [HARNESS.md](HARNESS.md); the full tier sets its own per-stage models).
 - Where "done" is defined (HARNESS.md's Definition of Done) so the loop knows when to stop
   iterating rather than polishing past a green gate.

@@ -1175,8 +1175,8 @@ export class BookkeepingService implements OnModuleInit {
    * is costed at qty × the product's point-in-time average cost at the
    * invoice's issueDate (invoice lines carry no cost of their own;
    * `StockMovement type:"SALE"` rows are a stock-ledger record, not a COGS source — see common/invoiced-sales.ts).
-   * W-2565: goods back on the shelf on a credit memo come out of COGS in the
-   * memo's month (`returnedCost`). No tobacco exclusion here: accounting records
+   * W-2565: goods back on the shelf on a credit memo or a refund come out of
+   * COGS in the memo's or refund's month (`returnedCost`). No tobacco exclusion here: accounting records
    * always reflect real financials. B456: `netProfit` also subtracts `badDebtExpense` — the
    * unpaid balance of any invoice WRITTEN_OFF in this window — a cost
    * `revenue` (WRITTEN_OFF *is* revenue at issue) makes necessary the

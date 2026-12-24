@@ -214,7 +214,8 @@ import {
   placeUnbilledLinesFor,
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
-import { handFeeIds, loadResyncInputs } from "./resync-plan";
+import { deliveryKeptRows, handFeeIds, loadResyncInputs, shippingLeft } from "./resync-plan";
+import { keepDraftsIfItWouldStop } from "./delivery-rebuild-fallback";
 import { assertNotWrittenOff, bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
@@ -1525,16 +1526,7 @@ export class InvoicesService {
     // Order-driven reconcile: the ORDER owns the fee. Subtract fee dollars already
     // carried by OTHER non-void invoices of this order (split/partial siblings) so
     // Σ(invoice fees) == order.shippingFee stays exact.
-    const otherFeeAgg = await db.invoice.aggregate({
-      where: { orderId, status: { not: InvoiceStatus.VOID }, id: { not: draft.id } },
-      _sum: { shippingFee: true },
-    });
-    const draftFee = Math.max(
-      0,
-      roundMoney(
-        Number((order as any).shippingFee ?? 0) - Number(otherFeeAgg._sum.shippingFee ?? 0),
-      ),
-    );
+    const draftFee = await shippingLeft(db, order, [draft.id]);
     const feeIds = await handFeeIds(db, order, draft); // B1659 PR-K: a hand-added fee on a DRAFT survives
     const nsf = await keptLines(db, draft.id, feeIds, isTaxExempt, discountBase); // #2242: NSF fees survive
     const taxAmount =
@@ -1693,7 +1685,9 @@ export class InvoicesService {
     // Provenance is a clean per-line partition only for createSplitInvoices siblings / a lone mirror.
     // BAIL (leave the invoices as created, never a double) when it is not: an untracked line, a
     // line also billed by a finalized invoice, or a line shared by two open drafts (SA-681).
-    if (!isCleanDraftPartition(invoices)) return null;
+    const { feeIds, orderRows } = await deliveryKeptRows(db, orderId, invoices); // W-2757
+    if (!isCleanDraftPartition(orderRows)) return null;
+    const newlyReached = !isCleanDraftPartition(invoices); // W-2757: see keepDraftsIfItWouldStop
 
     const order = await db.order.findUnique({
       where: { id: orderId },
@@ -1703,24 +1697,36 @@ export class InvoicesService {
     });
     if (!order) return null;
 
-    // Partition the order's lines by WHICH draft already bills them (the invoice item's
-    // orderItemId == the createSplitInvoices grouping — clean because the guard above
-    // proved no line is shared across drafts or with a finalized invoice), then rebuild
-    // each draft from its own lines on the delivered basis.
-    const lineById = new Map<string, any>(order.lineItems.map((li: any) => [li.id, li]));
-    // SA-1098 A-3: a live line on NO non-void invoice (delivered at 0, so it left its draft) goes back on one first.
-    const members = await placeUnbilledLinesFor(db, orderId, {
-      invoices,
-      drafts,
-      lines: order.lineItems,
-      quiet: onOrder, // Undo: nothing is delivered, so a line left off is not flagged as a delivered one
-      groupLines: (items) => this.groupOrderLinesForInvoicing(items, db),
-    });
-    const pairs = drafts.map((d: any) => ({
-      draft: d,
-      lines: (members.get(d.id) ?? []).map((id) => lineById.get(id)).filter(Boolean),
-    }));
-    return this.rebuildSiblingDrafts(order, pairs, onOrder ? "order" : "delivered", db);
+    const rebuild = async () => {
+      // Partition the order's lines by WHICH draft already bills them (the invoice item's
+      // orderItemId == the createSplitInvoices grouping — clean because the guard above
+      // proved no line is shared across drafts or with a finalized invoice), then rebuild
+      // each draft from its own lines on the delivered basis.
+      const lineById = new Map<string, any>(order.lineItems.map((li: any) => [li.id, li]));
+      // SA-1098 A-3: a live line on NO non-void invoice (delivered at 0, so it left its draft) goes back on one first.
+      const members = await placeUnbilledLinesFor(db, orderId, {
+        invoices,
+        drafts,
+        lines: order.lineItems,
+        quiet: onOrder, // Undo: nothing is delivered, so a line left off is not flagged as a delivered one
+        groupLines: (items) => this.groupOrderLinesForInvoicing(items, db),
+      });
+      const pairs = drafts.map((d: any) => ({
+        draft: d,
+        lines: (members.get(d.id) ?? []).map((id) => lineById.get(id)).filter(Boolean),
+        feeIds,
+      }));
+      return this.rebuildSiblingDrafts(order, pairs, onOrder ? "order" : "delivered", db);
+    };
+    if (!newlyReached) return rebuild();
+    // One draft can hold two invoice groups (a regulated line landed on it): a line can be left off then too.
+    const live = order.lineItems.filter((li: any) => li.status !== "CANCELLED");
+    const groups = await this.groupOrderLinesForInvoicing(
+      live.map((li: any) => ({ li, remainingQty: 1 })),
+      db,
+    );
+    const parts = Math.max(invoices.length, groups.length);
+    return keepDraftsIfItWouldStop(db, { orderId, parts }, rebuild);
   }
 
   /**
@@ -1939,7 +1945,8 @@ export class InvoicesService {
     // so the sums agree). On mismatch (the fee changed on the order side) re-seed
     // the whole fee onto the largest-subtotal sibling and zero the rest — mirrors
     // createSplitInvoices.
-    const orderFee = roundMoney(Number(order.shippingFee ?? 0));
+    const ids = perDraft.map((pd) => pd.draft.id);
+    const orderFee = await shippingLeft(db, order, ids); // a sent invoice keeps the shipping it carries
     const currentFeeSum = roundMoney(
       perDraft.reduce((s, pd) => s + Number(pd.draft.shippingFee ?? 0), 0),
     );

@@ -104,7 +104,7 @@ describe("useResyncOnZone (SA-943)", () => {
 
 /** The payment-date forms SA-943 moved onto the tenant's day. */
 const PAYMENT_FORMS = [
-  "app/(dashboard)/invoices/[id]/page.tsx",
+  "app/(dashboard)/invoices/[id]/_components/RecordPaymentModal.tsx",
   "app/(dashboard)/finance/payments/page.tsx",
   "app/(dashboard)/finance/commissions/_components/RecordPayoutModal.tsx",
   "app/(dashboard)/vendor-bills/page.tsx",

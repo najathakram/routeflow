@@ -26,6 +26,7 @@ let mockSubscriptionView: SubscriptionView;
 let mockPlansAddons: Array<Record<string, unknown>> = [];
 
 jest.mock("@/lib/api/billing", () => ({
+  useFinishCheckout: () => ({ mutate: jest.fn() }),
   useBillingStatus: () => ({ data: undefined }),
   useSubscription: () => ({
     data: mockSubscriptionView,

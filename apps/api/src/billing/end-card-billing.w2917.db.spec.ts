@@ -73,7 +73,7 @@ class FakeStripe {
     has_more: false,
     data: this.pages.filter(
       (p) =>
-        p.customer === customer &&
+        (!customer || p.customer === customer) &&
         p.created >= (created?.gte ?? 0) &&
         p.created <= (created?.lte ?? Infinity),
     ),
@@ -401,6 +401,49 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
       expect(await row(b.id)).toMatchObject({ stripeSubId: null, externalPayment: true });
       expect(await mrrBooked(b.id)).toEqual([249]);
     });
+
+    it.each([false, true])(
+      "a paid page whose message never came, found by the recovery job after a check: nothing is applied (Stripe down at the check: %s)",
+      async (down) => {
+        jest.useFakeTimers({
+          now: new Date("2027-01-10T08:00:00.000Z"), // a page from after the job's release
+          doNotFake: ["nextTick", "setImmediate", "setTimeout", "setInterval"],
+        });
+        try {
+          const b = await business({ status: "TRIAL" });
+          const sub = `${b.subId}_paid`;
+          stripe.subs.set(sub, {
+            id: sub,
+            customer: b.customer,
+            status: "active",
+            items: { data: [] },
+          });
+          page(b, "complete", { sub });
+          stripe.down = down;
+          await record(b.id);
+          stripe.down = false;
+          await harness.billing.reconcileFinishedCheckouts();
+          await job.endCardBilling();
+          await harness.billing.reconcileFinishedCheckouts();
+          expect(stripe.subs.get(sub).status).toBe("canceled");
+          expect(await statusOf(b.id)).toBe("ACTIVE");
+          expect(await row(b.id)).toMatchObject({ stripeSubId: null, externalPayment: true });
+          expect(await mrrBooked(b.id)).toEqual([249]);
+          const told = await prisma.auditLog.findMany({
+            where: { tenantId: b.id, action: { startsWith: "STRIPE_" } },
+          });
+          // one staff notice, however often the job runs: already cancelled, or judged a second payment and cancelled
+          const notices = told.flatMap((n) => (n.meta as any)?.message ?? []);
+          expect(notices).toEqual([
+            expect.stringContaining(
+              down ? "Activated by hand after this pay page was opened." : "was NOT applied",
+            ),
+          ]);
+        } finally {
+          jest.useRealTimers();
+        }
+      },
+    );
 
     it("the same day, a plan change still goes through (the page behind the ended card is not 'in progress')", async () => {
       const b = await business({ status: "ACTIVE", card: true });

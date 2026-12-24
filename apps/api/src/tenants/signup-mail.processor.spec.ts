@@ -18,7 +18,14 @@ describe("SignupMailProcessor", () => {
     await processor.resendVerification(job({ email: ADDRESS }));
 
     expect(tenants.sendVerificationAgain).toHaveBeenCalledTimes(1);
-    expect(tenants.sendVerificationAgain).toHaveBeenCalledWith(ADDRESS);
+    expect(tenants.sendVerificationAgain).toHaveBeenCalledWith(ADDRESS, {});
+  });
+
+  it("hands on what Forgot password asked for", async () => {
+    const asked = { tenantId: "t-1", forgot: true, max: 3 };
+    await processor.resendVerification(job({ email: ADDRESS, ...asked }));
+
+    expect(tenants.sendVerificationAgain).toHaveBeenCalledWith(ADDRESS, asked);
   });
 
   it("logs one line with the job name, id and error class, then rejects with the same error", async () => {
