@@ -9,6 +9,7 @@ import { Pool } from "pg";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { AdminAuditAction } from "../platform-admin/audit-actions.constant";
 import { fakeStripeProducts } from "../testing/fake-stripe-products";
+import { strictFake, strictMisses } from "../testing/strict-fake";
 import { PlatformAdminService } from "../platform-admin/platform-admin.service";
 import { BillingEventService } from "./billing-event.service";
 import { BillingNotificationService } from "./billing-notification.service";
@@ -29,6 +30,7 @@ describeDb("W-2917 Ask to Pay (real Postgres)", () => {
   let subs: SubscriptionService;
   let requests: PayRequestService;
   const ids: string[] = [];
+  const misses = strictMisses();
   const sendPlatform = jest.fn(async (_m: any) => ({ delivered: true }));
 
   beforeAll(() => {
@@ -146,10 +148,11 @@ describeDb("W-2917 Ask to Pay (real Postgres)", () => {
   it("a trial on a plan with no list price: no price yet, then the price staff save is the one asked for", async () => {
     const db = prisma as any;
     const noop: any = { invalidate: jest.fn() };
-    const stripe: any = {
-      isConfigured: true,
-      client: { products: fakeStripeProducts().products },
-    };
+    const stripe: any = strictFake(
+      { isConfigured: true, client: { products: fakeStripeProducts().products } },
+      "stripe",
+      misses,
+    );
     const catalog = new PlanCatalogService(db);
     const priceless = {
       planKey: "ENTERPRISE",
