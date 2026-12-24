@@ -645,6 +645,11 @@ export function useBatchDeleteCustomers() {
       apiClient
         .post("/customers/batch-delete", { ids })
         .then((r) => r.data as { deleted: number; failed: { id: string; reason: string }[] }),
+    // W-2984: the page explains a 409 itself. Anything else keeps the app-wide message and its advice.
+    meta: {
+      localErrorToast: (e: unknown) =>
+        (e as { response?: { status?: number } })?.response?.status === 409,
+    },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["customers"] });
     },
