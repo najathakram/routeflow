@@ -2651,6 +2651,8 @@ export class SubscriptionMutationService {
     );
     const billableRows = await this.prisma.tenantAddon.findMany({
       where: billableAddonWhere({ tenantId }),
+      // oldest first: which row gets the item, and which the notice, must not depend on storage order
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
     const active = billableRows.filter((r) => r.active);
     const unbilledOnThisSub = (r: { stripeItemId?: string | null }) =>
