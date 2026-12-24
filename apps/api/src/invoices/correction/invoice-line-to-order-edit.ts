@@ -538,7 +538,7 @@ function withoutCredited(e: unknown, items: Entry[], stored: StoredRow[], said: 
   if (no?.code !== API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT || stays.length === 0) throw e;
   for (const r of stays)
     said.push(
-      `“${text(r.description)}” stayed on the invoice: a credit memo or return already covers it. To take it off, void that credit memo or cancel that return first.`,
+      `“${text(r.description)}” stayed on the invoice: a credit memo or return already covers it. If that credit memo can still be voided or that return cancelled, do that first, then take the line off.`,
     );
   return items.filter((i) => !stays.some((r) => r.orderItemId === i.id));
 }

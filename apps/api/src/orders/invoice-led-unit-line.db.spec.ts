@@ -1642,7 +1642,7 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     });
   }
   const stayed = (s: Seeded) =>
-    `“Widget ${s.principal.tenantSlug}” stayed on the invoice: a credit memo or return already covers it. To take it off, void that credit memo or cancel that return first.`;
+    `“Widget ${s.principal.tenantSlug}” stayed on the invoice: a credit memo or return already covers it. If that credit memo can still be voided or that return cancelled, do that first, then take the line off.`;
 
   /** [what, the other line's change, the invoice's own change, total after, what the save wrote] */
   const REST = [
@@ -1750,6 +1750,47 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
       const freed: any = await save(s, await bodyOf(s, null));
       expect(freed.notice).toBeUndefined();
       expect(await takenOff(s)).toMatchObject(gone(8)); // "Not back": the goods stay delivered
+    },
+    90_000,
+  );
+
+  // The same sentence where the undo is refused (refunded return, spent memo) and where it works (received return).
+  it.each(["refunded return", "received return", "used memo"] as const)(
+    "W-2956: a %s on the line: the line stays, the rest saves, and the sentence holds",
+    async (source) => {
+      const s = await seedLoose();
+      const quiet: any = new Proxy({}, { get: () => jest.fn() });
+      await tenantCtx.run(s.tenantId, async () => {
+        const numbering = new NumberingService(prisma);
+        const memos = new CreditNotesService(prisma, quiet, quiet, quiet, numbering);
+        const returns = new ReturnsService(prisma, quiet, quiet, memos, numbering);
+        const made: any = await cover(s, source === "used memo" ? "memo" : "return");
+        if (source === "refunded return")
+          await prisma.return.update({ where: { id: made.id }, data: { status: "REFUNDED" } });
+        if (source === "received return") {
+          await returns.approve(made.id);
+          await returns.receive(made.id, s.principal.sub, { restock: true });
+        }
+        if (source === "used memo")
+          await prisma.creditNote.update({ where: { id: made.id }, data: { amountUsed: 4 } });
+        const plain = { unitPrice: 4, overrideReason: "Agreed price" };
+        const held: any = await save(s, await bodyOf(s, null, { plain }));
+        expect(held.notice).toBe(stayed(s));
+        expect(await takenOff(s)).toMatchObject({ billed: [8, 16], totals: [32, 32, 0] });
+        if (source === "refunded return")
+          await expect(returns.cancel(made.id, s.principal as any)).rejects.toThrow(
+            "Refunded returns cannot be cancelled",
+          );
+        else if (source === "used memo")
+          await expect(memos.voidWithReversal(made.id, s.principal.sub)).rejects.toThrow(
+            "Nothing was changed",
+          );
+        else await returns.cancel(made.id, s.principal as any);
+      });
+      if (source !== "received return") return;
+      const freed: any = await save(s, await bodyOf(s, null));
+      expect(freed.notice).toBeUndefined();
+      expect(await takenOff(s)).toMatchObject({ billed: [0, 0], invoiceLines: 0 });
     },
     90_000,
   );
