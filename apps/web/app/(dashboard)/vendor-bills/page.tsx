@@ -576,6 +576,7 @@ function CreateBillModal({
           if (productPopupEscRef.current?.()) e.preventDefault();
         }}
         onInteractOutside={keepScreenFillingWindow}
+        className="max-h-[92dvh]" // W-2971: clear of a phone browser's bars
         title="New supplier bill"
         description="Record a supplier bill for inventory received."
         footer={

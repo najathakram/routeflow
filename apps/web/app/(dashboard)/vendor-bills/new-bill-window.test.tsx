@@ -35,7 +35,9 @@ describe("New supplier bill window (W-2971)", () => {
     renderWithProviders(<ExpensesPage />);
     fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
     const dialog = await screen.findByRole("dialog", { name: /New supplier bill/ });
-    expect(dialog.className).toMatch(/max-h-\[92vh\]/);
+    // dvh, not the shared window's vh: an iPhone's browser bars are not part of the screen.
+    expect(dialog.className).toContain("max-h-[92dvh]");
+    expect(dialog.className).not.toContain("max-h-[92vh]");
     const product = within(dialog).getByPlaceholderText(/Search product/);
     const scroller = product.closest(".overflow-y-auto") as HTMLElement;
     expect(scroller).not.toBeNull();
