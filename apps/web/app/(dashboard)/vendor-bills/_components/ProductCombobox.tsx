@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Plus } from "lucide-react";
+import { AnchoredList, isInsideAnchoredList } from "@/components/AnchoredList";
 import { useProducts } from "@/lib/api/products";
 import { displayProductName } from "@/lib/product-display";
 import { sellableFlat } from "@/lib/product-search-groups";
@@ -119,7 +120,11 @@ export function ProductCombobox({
 
   React.useEffect(() => {
     function handleClick(e: MouseEvent) {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(e.target as Node) &&
+        !isInsideAnchoredList(e.target)
+      ) {
         setOpen(false);
       }
     }
@@ -166,11 +171,9 @@ export function ProductCombobox({
         onScan={handleBarcodeScanned}
         title="Scan product barcode"
       />
-      {open && (
-        <div
-          {...leave.listProps}
-          className="absolute left-0 top-10 z-50 w-full rounded-lg border border-surface-border bg-white shadow-dropdown"
-        >
+      {/* W-2971: portalled, so the bill window's scroll body cannot clip it */}
+      <AnchoredList anchorRef={containerRef} open={open} maxHeight={280}>
+        <div {...leave.listProps}>
           <ul
             id={nav.listId}
             role="listbox"
@@ -213,7 +216,7 @@ export function ProductCombobox({
             </button>
           </div>
         </div>
-      )}
+      </AnchoredList>
     </div>
   );
 }

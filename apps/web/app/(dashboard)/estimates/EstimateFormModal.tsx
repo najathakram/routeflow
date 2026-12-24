@@ -560,7 +560,6 @@ export function CreateEstimateModal({
 
   return (
     <Modal
-      scroll={false} // B1444: CLIP
       open={isOpen}
       onClose={onClose}
       title={estimate ? `Edit ${estimate.estimateNumber}` : "New estimate"}
@@ -622,7 +621,7 @@ export function CreateEstimateModal({
             </div>
           ) : (
             <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy/30" />
+              <Search className="pointer-events-none absolute left-3 top-5 h-4 w-4 -translate-y-1/2 text-navy/30" />
               <input
                 type="text"
                 placeholder="Search customers…"
@@ -643,7 +642,7 @@ export function CreateEstimateModal({
                   </p>
                 ))}
               {filteredCustomers.length > 0 && customerSearch && (
-                <ul className="absolute left-0 right-0 top-full z-10 mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown">
+                <ul className="mt-1 overflow-hidden rounded-lg border border-surface-border bg-white shadow-dropdown">
                   {heldMatches?.exactName && customersAnswered ? (
                     <li role="presentation">
                       <HeldCustomerRow held={heldMatches} />
@@ -716,7 +715,7 @@ export function CreateEstimateModal({
           {/* Product search input */}
           {selectedCustomer && (
             <div className="relative mb-3">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-navy/30" />
+              <Search className="pointer-events-none absolute left-3 top-5 h-4 w-4 -translate-y-1/2 text-navy/30" />
               <input
                 ref={productSearchRef}
                 type="text"
@@ -753,7 +752,7 @@ export function CreateEstimateModal({
                 className="h-10 w-full rounded-lg border border-surface-border bg-white pl-9 pr-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
               />
               {filteredProducts.length > 0 && productSearch && (
-                <ul className="absolute left-0 right-0 top-full z-10 mt-1 max-h-48 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-dropdown">
+                <ul className="mt-1 max-h-48 overflow-y-auto rounded-lg border border-surface-border bg-white shadow-dropdown">
                   {filteredProducts.map((p: any) => {
                     const hasVariants = p.variants?.length > 0;
                     const isExpanded = isGroupExpanded(
