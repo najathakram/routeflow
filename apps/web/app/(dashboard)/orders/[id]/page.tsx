@@ -779,7 +779,8 @@ export default function OrderDetailPage() {
               onSuccess: (invoices: any) => {
                 // W4: a mixed regulated order returns sibling invoices; prompt to send
                 // the primary (standard/first) one — the rest show on the order detail.
-                const invoice = Array.isArray(invoices) ? invoices[0] : invoices;
+                const held = order.invoices?.filter((i) => i.held).map((i) => i.id); // W-2667: can't be sent
+                const invoice = [invoices].flat().find((i) => i && !held?.includes(i.id));
                 // #2089: same shared decision — a DRAFT invoice still gets the prompt
                 // (sendEmail issues DRAFT → SENT atomically on send, so "issue and
                 // send" is one action, not two), only VOID/no-invoice skips silently.

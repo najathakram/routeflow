@@ -23,11 +23,12 @@ import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
 import { isFullyBilled, shouldSkipInPlaceResync } from "./merge-idempotency";
-import { relinkExactPairs } from "../invoices/invoice-line-relink";
+import { relinkExactPairs, stampOrderItemLinks } from "../invoices/invoice-line-relink";
 import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
 import { CLAIM_LINE_QUERY } from "../invoices/unvoid-billing-claim";
 import { handSplitDrafts, heldDrafts } from "../invoices/split-draft-reconcile";
 import { heldLinesOf } from "./order-edit-restrictions";
+import { STRUCK_OFF } from "./order-line-removal";
 import {
   CORRECT_OVERPAY_MESSAGE,
   UNPROJECTED_ADDING_MESSAGE,
@@ -458,6 +459,22 @@ async function relinkFullList(
   if (left === held.length) return;
   await withOrderBillingLock(tx, tenantId, orderId);
   await relinkExactPairs(tx, orderId, true);
+  // a billed line the list left out stays as a struck-off one, linked, so its draft follows as after a line cancel
+  const now: OrderLine[] = await tx.orderItem.findMany({
+    where: { orderId },
+    select: { id: true, productId: true, name: true },
+  });
+  const goodsOf = (l: OrderLine) => l.productId ?? l.name;
+  for (const l of held) {
+    if (!l.invoiceItems?.length) continue;
+    if (now.some((n) => n.id === l.id || goodsOf(n) === goodsOf(l))) continue;
+    const { productId, name, unitPrice, position } = l;
+    const { id: orderItemId } = await tx.orderItem.create({
+      data: { orderId, tenantId, productId, name, unitPrice, position, ...STRUCK_OFF },
+    });
+    for (const row of l.invoiceItems)
+      await stampOrderItemLinks(tx, row.invoiceId, [{ invoiceItemId: row.id, orderItemId }]);
+  }
   const lineItems = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" }, invoiceItems: { some: {} } },
     ...CLAIM_LINE_QUERY,
@@ -478,6 +495,10 @@ type OrderLine = {
   pieces?: number | null;
   unitsPerBox?: number | null;
   promoFreeUnits?: number | null;
+  // W-2667: what striking the line off again needs
+  name?: string | null;
+  position?: number | null;
+  invoiceItems?: ReadonlyArray<{ id: string; invoiceId: string }>;
 };
 type Stored = OrderLine & { id: string; description: string };
 const freeUnitsOf = (lines: ReadonlyArray<OrderLine>) =>

@@ -63,6 +63,9 @@ import {
 const money = (n: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n);
 
+/** W-2667: every invoice left is a draft a credit holds. */
+const ON_HOLD_COPY = "Nothing to collect now. The invoice is on hold because of a credit.";
+
 /** The key of an attempt whose outcome is UNKNOWN, held by the parent across close/reopen, per order. */
 export type HeldPickupKey = { orderId: string; key: string } | null;
 
@@ -131,7 +134,24 @@ export function PickupCompleteDialog({
   // W-2667: a held draft stays behind at the hand-over, so the order total would ask for money nobody records.
   const someHeld = invoices.some((i) => i.held);
   const balances = usePickupInvoiceBalances(liveIds, open);
-  const loading = liveIds.length > 0 && balances.isLoading;
+  const qc = useQueryClient();
+  // The page may be older than the last order change: read the order and its balances again on every open.
+  const [readAgain, setReadAgain] = React.useState(false);
+  React.useEffect(() => {
+    if (!open) return;
+    let current = true;
+    const mine = ({ queryKey: [area, id, more] }: { queryKey: readonly unknown[] }) =>
+      (area === "orders" && id === orderId && !more) || id === "pickup-balance";
+    void qc
+      .refetchQueries({ predicate: mine, type: "active" }, { cancelRefetch: false })
+      .finally(() => current && setReadAgain(true));
+    return () => {
+      current = false;
+      setReadAgain(false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, orderId]);
+  const loading = !readAgain || (liveIds.length > 0 && balances.isLoading);
   // A failed balance read falls back to the order total: the server never over-collects.
   const balanceDue = loading
     ? null
@@ -148,7 +168,6 @@ export function PickupCompleteDialog({
   const [owed, setOwed] = React.useState<number | null>(null);
   const due = owed ?? balanceDue;
   const nothingToCollect = due !== null && due <= 0;
-  const qc = useQueryClient();
 
   const keyRef = React.useRef<string>("");
   const [method, setMethod] = React.useState<CounterSalePaymentMethod>("CASH");
@@ -333,6 +352,7 @@ export function PickupCompleteDialog({
   const unrecorded = outcome !== null && !outcome.paymentRecorded;
   // SA-1026 B: after the hand-over the invoices are issued and numbered, so Print invoice prints the final copies (every non-void invoice of the order, from the response)
   const printInvoice = usePrintInvoice();
+  const printIds = outcome?.invoiceIds ?? (outcome ? [outcome.invoiceId] : []); // none: every draft stayed on hold
   // SA-837b item 3: the payment was refused as a duplicate reference. The shared sentence names the existing payment, and a
   // staff role may resend THIS hand-over (same key, same body) with the generic `payment.recordAnyway` flag.
   const role = (useOptionalAuth()?.user as { role?: string } | null | undefined)?.role;
@@ -400,16 +420,12 @@ export function PickupCompleteDialog({
                 {RECORD_ANYWAY_LABEL}
               </Button>
             )}
-            {outcome && !unrecorded && (
+            {!unrecorded && printIds.length > 0 && (
               <Button
                 variant="secondary"
                 type="button"
                 disabled={printInvoice.printing}
-                onClick={() =>
-                  void printInvoice.print(
-                    outcome.invoiceIds?.length ? outcome.invoiceIds : [outcome.invoiceId],
-                  )
-                }
+                onClick={() => void printInvoice.print(printIds)}
               >
                 Print invoice
               </Button>
@@ -504,7 +520,9 @@ export function PickupCompleteDialog({
                     ? `Picked up. To collect: ${money(outcome.balanceDue)}.`
                     : outcome.balanceDue > 0
                       ? `Picked up. ${money(outcome.balanceDue)} still due.`
-                      : "Picked up and paid."}
+                      : printIds.length > 0
+                        ? "Picked up and paid."
+                        : `Picked up. ${ON_HOLD_COPY}`}
                 {completeMode && outcome.balanceDue > 0
                   ? ` ${money(outcome.balanceDue)} still due.`
                   : ""}
@@ -549,7 +567,9 @@ export function PickupCompleteDialog({
         ) : due === null ? (
           <p className="text-sm text-navy/70">Checking the balance…</p>
         ) : nothingToCollect ? (
-          <p className="text-sm font-medium text-navy">Paid — nothing to collect</p>
+          <p className="text-sm font-medium text-navy">
+            {someHeld && live.length === 0 ? ON_HOLD_COPY : "Paid — nothing to collect"}
+          </p>
         ) : (
           <section aria-label="Payment" className="space-y-3">
             <p className="text-sm text-navy">

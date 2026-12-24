@@ -19,7 +19,7 @@ import {
   type DeliveredLockLine,
 } from "./delivered-line-lock";
 import { heldWithCounts } from "./old-delivered-count";
-import { shortDraftOf, shouldSkipInPlaceResync } from "./merge-idempotency";
+import { shouldSkipInPlaceResync } from "./merge-idempotency";
 import * as carrierGuard from "./order-carrier-guard";
 
 /**
@@ -274,19 +274,4 @@ export async function attachLineEditModes(
       `lineEditModes for order ${order.id} skipped: ${(err as Error)?.message ?? err}`,
     );
   }
-}
-
-/**
- * W-2667: what an approved change request tells the sync. With the invoice-first switch on (or unreadable) hand-split
- * drafts stay as before: a follow would make the next full-list save meet the one-draft rule (R-4515 note 3).
- */
-export async function atStopShortDraft(
-  lines: Parameters<typeof shortDraftOf>[0],
-  deps: Parameters<typeof readInvoiceLed>[0],
-  prisma: Parameters<typeof readInvoiceLed>[1] & { getTenantId(): string | null },
-) {
-  const short = shortDraftOf(lines);
-  if (short !== false) return short;
-  const led = await readInvoiceLed(deps, prisma, prisma.getTenantId()).catch(() => true); // after the commit
-  return led ? undefined : false;
 }

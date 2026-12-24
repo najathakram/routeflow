@@ -342,7 +342,39 @@ export async function staleDraftsOf(
   return invoices.filter((i: any) => isOpenOrderDraft(i) && left(i)).map((i: any) => i.id);
 }
 
-/** W-2667: the hand-split drafts a hand-over or a Send leaves behind; the others go out. None: the caller's own rule. */
-export async function heldDrafts(db: any, orderId: string): Promise<string[]> {
-  return (await handSplitDrafts(db, orderId, true)) ? staleDraftsOf(db, orderId, false, true) : [];
+/**
+ * W-2667: the hand-split drafts the order has moved away from. `held`: a credit covers more than the order still bills on
+ * it (the writers' own test), so a hand-over or a Send leaves it out. `behind`: nothing holds it, a rebuild is due.
+ */
+export async function leftDrafts(db: any, orderId: string) {
+  const stale = (await handSplitDrafts(db, orderId, true))
+    ? await staleDraftsOf(db, orderId, false, true)
+    : [];
+  if (!stale.length) return { held: stale, behind: stale };
+  const lines = await db.orderItem.findMany({ where: { orderId, status: { not: "CANCELLED" } } });
+  const drafts = await db.invoice.findMany({
+    where: { id: { in: stale } },
+    include: { items: { include: { product: { select: { unitsPerBox: true } } } } },
+  });
+  // what the order still bills of each row; in another unit the money alone is compared
+  const due = (row: any) => {
+    const line = lines.find((l: any) => l.id === row.orderItemId && l.productId === row.productId);
+    if (!line) return row.orderItemId ? { id: row.id, qty: 0, subtotal: 0 } : row;
+    const same = sameAxis(row, line);
+    const share = same ? Math.min(1, Number(row.qty) / Number(line.qty)) : 1;
+    const qty = same ? Number(line.qty) * share : row.qty;
+    return { id: row.id, qty, subtotal: Number(line.subtotal) * share };
+  };
+  const sum = (rows: any[]) => rows.reduce((n, r) => n + Number(r.subtotal), 0);
+  const free = await draftsThatFollow(db, orderId, drafts, (d: any) => {
+    const rows = d.items.map(due);
+    const fee = Number(d.shippingFee ?? 0);
+    const total = fee + ((Number(d.total) - fee) * sum(rows)) / (sum(d.items) || 1); // tax and discount go with the goods
+    return { invoiceId: d.id, total, lines: rows };
+  });
+  const behind = free.map((d: any): string => d.id);
+  return { held: stale.filter((id) => !behind.includes(id)), behind };
 }
+
+/** W-2667: the drafts a credit holds; the others go out. */
+export const heldDrafts = async (db: any, orderId: string) => (await leftDrafts(db, orderId)).held;

@@ -10,7 +10,7 @@ import type { MismatchCode } from "@routeflow/pricing";
 import { auditIssuedOutOfStep } from "./invoice-audit";
 import { judgeOrderForIssue } from "./out-of-step-finder";
 import { invoicesNeedReview, orderInvoicesNeedReviewError } from "./invoice-partition";
-import { heldDrafts } from "./split-draft-reconcile";
+import { leftDrafts } from "./split-draft-reconcile";
 import { partitionInvoiceLines, type KeepFacts } from "./resync-plan";
 
 /**
@@ -339,8 +339,8 @@ export async function assertInvoicesInStep(
   const verdict = await judgeOrderForIssue(db, opts.tenantId as string, orderId);
   if (!verdict) return;
   if (opts.whileStatus && verdict.orderStatus !== opts.whileStatus) return;
-  const held = await heldDrafts(db, orderId);
-  if (held.length && !(opts.sending && held.includes(opts.sending))) return;
+  const { held, behind } = await leftDrafts(db, orderId);
+  if (held.length && !behind.length && !(opts.sending && held.includes(opts.sending))) return;
   throw outOfStepError(opts.message, {
     invoiceId: await pickOutOfStepInvoice(
       db,

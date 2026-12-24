@@ -1,5 +1,5 @@
 import * as React from "react";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { Providers } from "@/app/providers";
 import { seedSession } from "@/test-utils/session";
 import OrderDetailPage from "./page";
@@ -53,16 +53,20 @@ const order = {
   lineItems: [],
 };
 
-const deliver = async (invoiceStatus: string) => {
+const one = (status: string) => [{ id: "inv-1", invoiceNumber: "INV-1", total: 10, status }];
+const deliver = async (
+  invoiceStatus: string,
+  made: object[] = one(invoiceStatus),
+  held?: string,
+) => {
+  const invoices = held ? made.map((i: any) => ({ ...i, held: i.id === held || undefined })) : [];
   get.mockImplementation((url: string) =>
-    Promise.resolve({ data: url === "/orders/o1" ? order : [] }),
+    Promise.resolve({ data: url === "/orders/o1" ? { ...order, invoices } : [] }),
   );
   patch.mockResolvedValueOnce({ data: { ...order, status: "DELIVERED" } });
   post.mockImplementation((url: string) =>
     url === "/invoices/from-order/o1"
-      ? Promise.resolve({
-          data: [{ id: "inv-1", invoiceNumber: "INV-1", total: 10, status: invoiceStatus }],
-        })
+      ? Promise.resolve({ data: made })
       : Promise.resolve({ data: {} }),
   );
   render(
@@ -84,6 +88,23 @@ describe("order detail — post-delivery invoice prompt (#2089)", () => {
     await deliver("DRAFT");
     expect(await screen.findByText("Issue & Send Invoice")).toBeInTheDocument();
     expect(screen.getByText("Issue & Mark as Sent")).toBeInTheDocument();
+  });
+
+  it("skips a held draft (W-2667): prompts for the next invoice", async () => {
+    const two = [
+      ...one("DRAFT"),
+      { id: "inv-2", invoiceNumber: "INV-2", total: 20, status: "DRAFT" },
+    ];
+    await deliver("DRAFT", two, "inv-1");
+    expect(await screen.findByText("Issue & Send Invoice")).toBeInTheDocument();
+    expect(screen.getByText(/^INV-2 · /)).toBeInTheDocument();
+  });
+
+  it("does not prompt when the only invoice is a held draft (W-2667)", async () => {
+    await deliver("DRAFT", one("DRAFT"), "inv-1");
+    await waitFor(() => expect(post).toHaveBeenCalledWith("/invoices/from-order/o1"));
+    await act(async () => undefined);
+    expect(screen.queryByText("Issue & Send Invoice")).toBeNull();
   });
 
   it("words the same prompt as a plain 'Invoice Ready'/'Mark as Sent' when the invoice is already issued", async () => {

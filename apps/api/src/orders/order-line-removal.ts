@@ -1,7 +1,7 @@
 import { BadRequestException, NotFoundException } from "@nestjs/common";
 
 /** What a struck-off (CANCELLED) line is zeroed to. A zeroed line has no free units left to show. */
-const STRUCK_OFF = {
+export const STRUCK_OFF = {
   status: "CANCELLED",
   qty: 0,
   subtotal: 0,

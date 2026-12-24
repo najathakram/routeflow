@@ -505,6 +505,8 @@ export const NOT_A_COPIER: Record<string, string> = {
   "orders/orders.service.ts::updateOrderItems": "order edit from the request",
   "orders/unit-line-edit.ts::createUnitLine":
     "units_v1 line create inside updateOrderItems' order edit, from the request (not a copy)",
+  "orders/edit-overpay-judge.ts::relinkFullList":
+    "W-2667: a struck-off marker of zero pieces for a billed line the list left out; it sells nothing",
   "orders/orders.service.ts::approveChangeRequestAtStop":
     "at-door line from the change-request payload",
   "recurring-invoices/recurring-invoices.service.ts::create": "template lines from the request",
