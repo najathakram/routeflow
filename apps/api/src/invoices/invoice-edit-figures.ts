@@ -1,5 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 import { roundMoney } from "@routeflow/pricing";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { resolveLineUnits } from "../products/line-units";
@@ -31,7 +32,10 @@ export function assertNoUnitLineOnIssuedEdit(
 ): void {
   // W-2871: only the sale edit takes a count of 0 ("0 Cases + 8 pcs"); every other save refuses it, as before
   if (items?.some((i) => i.qty === 0))
-    throw new BadRequestException("qty must not be less than 0.001");
+    throw new BadRequestException({
+      code: API_ERROR_CODES.INVOICE_SALE_LINE_REFUSED,
+      message: "qty must not be less than 0.001",
+    });
   if (items?.some(requestsUnit) && (inv.status !== "DRAFT" || inv.orderId))
     throw new BadRequestException("Selling by a unit can't be set on an invoice edit yet.");
 }

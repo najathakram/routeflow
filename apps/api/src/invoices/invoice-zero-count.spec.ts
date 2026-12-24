@@ -1,6 +1,8 @@
 import "reflect-metadata";
+import type { BadRequestException } from "@nestjs/common";
 import { plainToInstance } from "class-transformer";
 import { validateSync } from "class-validator";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { UpdateOrderItemsDto } from "../orders/dto/update-order-items.dto";
 import { toOrderEdit } from "./correction/invoice-line-to-order-edit";
 import { UpdateInvoiceItemDto } from "./dto/update-invoice.dto";
@@ -28,6 +30,16 @@ describe("an invoice edit's count of 0 (W-2871)", () => {
     expect(() => assertNoUnitLineOnIssuedEdit([{ unitLabel: "Case", qty: 0 }], draft)).toThrow(
       "qty must not be less than 0.001",
     );
+    let refusal: unknown;
+    try {
+      assertNoUnitLineOnIssuedEdit([{ unitLabel: "Case", qty: 0 }], draft);
+    } catch (e) {
+      refusal = (e as BadRequestException).getResponse();
+    }
+    expect(refusal).toEqual({
+      code: API_ERROR_CODES.INVOICE_SALE_LINE_REFUSED,
+      message: "qty must not be less than 0.001",
+    });
     expect(() => assertNoUnitLineOnIssuedEdit([{ qty: 1 }], draft)).not.toThrow();
   });
 });
