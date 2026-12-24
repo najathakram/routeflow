@@ -112,14 +112,9 @@ function editRowOf(i: BuyerEditLine): EditRow {
 }
 
 /** W-2968: a Case line counts in Cases at its OWN stored pack, never the product's. */
-function unitLineRow(li: {
-  qty: number | string;
-  boxes: number | null;
-  pieces: number | null;
-  unitsPerBox?: number | string | null;
-  unitLabel: string | null;
-  changedUnitPrice?: number;
-}): Pick<BuyerEditLine, "unitsPerBox" | "editUnit" | "unitLine"> {
+function unitLineRow(
+  li: BuyerOrderLine,
+): Pick<BuyerEditLine, "unitsPerBox" | "editUnit" | "unitLine"> {
   const pack = li.boxes == null ? 1 : Number(li.unitsPerBox);
   const loose = li.boxes == null ? 0 : Number(li.pieces ?? 0);
   return {
@@ -806,7 +801,9 @@ export default function BuyerOrderDetailPage() {
 
   /** B1395: set a row's count in its OWN unit (a box on a box line); the qty sent stays pieces. Never below 1. */
   const setRowCount = (item: BuyerEditLine & { productId: string }, count: number) => {
-    const n = Math.max(1, Math.trunc(Number(count)) || 1);
+    // W-2968: a "0 Cases + 8 pcs" line may stay at 0, so "-" never adds a Case to it.
+    const floor = item.unitLine?.qty === item.unitLine?.loose && item.unitLine ? 0 : 1;
+    const n = Math.max(floor, Math.trunc(Number(count)) || floor);
     setLimitKey(n > editRowMax(editRowOf(item)) ? editRowKey(item) : null);
     setEditItems((prev) =>
       prev.map((i) =>
@@ -1205,7 +1202,9 @@ export default function BuyerOrderDetailPage() {
                             </button>
                             <input
                               type="number"
-                              min={1}
+                              min={
+                                item.unitLine?.qty === item.unitLine?.loose && item.unitLine ? 0 : 1
+                              }
                               value={editRowCount(editRowOf(item))}
                               onChange={(e) => setRowCount(item, Number(e.target.value))}
                               disabled={stale}

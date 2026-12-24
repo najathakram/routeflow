@@ -164,4 +164,26 @@ describe("buyer edit preview of a Case line (W-2968)", () => {
     fireEvent.click(c.minus);
     expect(subtotal(c.row)).toBe("$72.00");
   });
+
+  it('"-" on "1 Case + 8 pcs" stays at 1: the Remove button takes the line off', async () => {
+    open([caseLine(1, 8, 6, { changedUnitPrice: 30 })]);
+    const c = controls();
+    fireEvent.click(c.minus);
+    expect(c.box.value).toBe("1");
+    expect(subtotal(c.row)).toBe("$40.00");
+    expect(await saved()).toEqual([{ productId: "p-1", qty: 20, orderItemId: "li-1" }]);
+  });
+
+  it('"-" on "0 Cases + 8 pcs" stays at 0 and never adds a Case', async () => {
+    open([caseLine(0, 8, 6, { changedUnitPrice: 30 })]);
+    const c = controls();
+    fireEvent.click(c.minus);
+    expect(c.box.value).toBe("0");
+    expect(subtotal(c.row)).toBe("$16.00");
+    fireEvent.click(c.plus);
+    expect(subtotal(c.row)).toBe("$50.00");
+    fireEvent.click(c.minus);
+    expect(subtotal(c.row)).toBe("$16.00");
+    expect(await saved()).toEqual([{ productId: "p-1", qty: 8, orderItemId: "li-1" }]);
+  });
 });

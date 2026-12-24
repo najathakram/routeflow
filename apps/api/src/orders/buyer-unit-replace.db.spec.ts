@@ -392,6 +392,46 @@ describeDb("W-2968: buyer full-list edit of an order with a Case line, real Post
     60_000,
   );
 
+  it("shown before Save = saved: a Case line under a product promotion (neither applies it)", async () => {
+    const s = await seed();
+    const promo = h.orders.promotionsService;
+    h.orders.promotionsService = {
+      activeForCatalog: async () => [
+        {
+          id: "p",
+          type: "PERCENT",
+          value: 10,
+          isActive: true,
+          scope: "PRODUCTS",
+          productIds: [s.cola.id, s.tray.id],
+        },
+      ],
+    };
+    try {
+      expect((await detail(s)).changedUnitPrice).toBe(100);
+      await save(s, [{ ...s.keep, qty: 48 }, s.other]);
+    } finally {
+      h.orders.promotionsService = promo;
+    }
+    const after = await read(s);
+    expect(after.cases).toMatchObject({ price: 100, subtotal: 400 });
+    expect(Number(after.lines[1].unitPrice)).toBe(4.5); // the promotion is live: the plain line got it
+  }, 60_000);
+
+  it("shown before Save = saved: a price that rounds, with loose pieces", async () => {
+    const s = await seed({ loose: 8 });
+    await h.prisma.customer.update({ where: { id: s.customerId }, data: { pricingTier: 3 } });
+    await h.prisma.productUnit.updateMany({
+      where: { tenantId: s.tenantId },
+      data: { priceTier3: "33.33" },
+    });
+    const shown = (await detail(s)).changedUnitPrice;
+    expect(shown).toBe(33.33);
+    await save(s, [{ ...s.keep, qty: 56 }, s.other]);
+    // 33.33 x (4 + 8/12) = 155.54: the page's formula (computeLineSubtotal) on the shown price
+    expect((await read(s)).cases).toMatchObject({ price: shown, subtotal: 155.54 });
+  }, 60_000);
+
   it("the answer adds that one number and nothing else about the price", async () => {
     const s = await seed({ price: 90 });
     const plainDetail = await h.tenantCtx.run(s.tenantId, async () =>
