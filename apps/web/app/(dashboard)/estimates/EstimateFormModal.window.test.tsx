@@ -29,7 +29,11 @@ describe("estimate window (W-2971)", () => {
     // Held by its top edge: the lists in the flow must not move the window while a person types.
     expect(dialog.className).toContain("translate-y-0");
     expect(dialog.className).not.toContain("-translate-y-1/2");
-    expect(dialog.className).toMatch(/max-h-\[calc\(96dvh-/);
+    expect(dialog.className).toContain("supports-[height:100dvh]:max-h-[calc(96dvh-");
+    expect(dialog.className).toContain("supports-[height:100dvh]:top-[max(4dvh,");
+    // the shared window's vh stays for a browser without dvh
+    expect(dialog.className).toContain(" max-h-[92vh]");
+    expect(dialog.className).toContain(" top-[4vh]");
     const user = userEvent.setup();
     const box = within(dialog).getByPlaceholderText(/search customers/i);
     await user.type(box, "Acme");
