@@ -468,6 +468,17 @@ describe("W-2977: a draft's save answer is lost", () => {
     opened.mockRestore();
   });
 
+  it.each([
+    [/^preview$/i, "Couldn't build preview"],
+    [/^download$/i, "Couldn't generate PDF"],
+  ])("%s: the draft save inside it loses its answer", async (button, title) => {
+    const user = await draftOpen();
+    mockPatch.mockRejectedValueOnce(fail());
+    await press(user, button);
+    await waitFor(() => expect(said(title)).toHaveLength(1));
+    expect(said(title)[0].description).toBe(LOST);
+  });
+
   it("stale with no lost save before it still says someone else", async () => {
     const user = await draftOpen();
     mockPatch.mockRejectedValueOnce(stale());

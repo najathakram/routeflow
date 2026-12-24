@@ -386,7 +386,7 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     await failed();
     pressToo();
     await calls(2);
-    await screen.findByText(/failed to create order/i);
+    await screen.findByText(/couldn't confirm your order/i);
     pressToo(); // the box is still there
     await calls(3);
     expect(keyOf(2)).toBe(keyOf(1));
@@ -760,7 +760,7 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     await failed();
     pressToo();
     await calls(2);
-    await screen.findByText(/failed to create order/i);
+    await screen.findByText(/couldn't confirm your order/i);
     fireEvent.click(emptyButton());
     cleanup();
     seedCart();
@@ -832,5 +832,20 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
     fireEvent.click(screen.getAllByRole("button", { name: "Remove Widget" })[0]!);
     later.mockRestore();
     expect(held()).toEqual({ ...before, emptied: true });
+  });
+});
+
+describe("W-2977: the answer is lost", () => {
+  it("says where to look and that pressing again is safe, keeps the cart, sends the same key", async () => {
+    lost();
+    lost();
+    mount();
+    await press(1);
+    expect((await failed()).textContent).toBe(
+      "We couldn't confirm your order. Check Orders, or press the button again: it won't be placed twice.",
+    );
+    expect(stored()).toHaveLength(1);
+    await press(2);
+    expect(keyOf(1)).toBe(keyOf(0));
   });
 });

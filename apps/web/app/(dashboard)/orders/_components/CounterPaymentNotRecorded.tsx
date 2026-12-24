@@ -66,7 +66,7 @@ export function CounterPaymentNotRecorded({
     } catch (err) {
       setError(
         outcomeUnknown(err) // the same sale key: a second press records it once
-          ? "We couldn't confirm the payment. Press Record anyway again, it won't be recorded twice."
+          ? "We couldn't confirm the payment. Check the invoice, or press Record anyway again: it won't be recorded twice."
           : "The payment could not be recorded. Try again, or record it on the invoice.",
       );
     } finally {

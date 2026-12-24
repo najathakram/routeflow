@@ -37,6 +37,7 @@ import {
   buyerRefusalForOrder,
   type BuyerKeyRefusal,
 } from "@/lib/buyer-order-conflict";
+import { noResponse } from "@/lib/credit-note-error-copy";
 import {
   useBuyerProducts,
   useBuyerCreateOrder,
@@ -403,6 +404,13 @@ export default function BuyerCartPage() {
       }
       if (isFulfilMethodNotOffered(err)) {
         setOrderError(FULFIL_METHOD_NOT_OFFERED_COPY);
+        return;
+      }
+      // W-2977: the order may be stored; the kept key makes pressing again safe.
+      if (noResponse(err)) {
+        setOrderError(
+          "We couldn't confirm your order. Check Orders, or press the button again: it won't be placed twice.",
+        );
         return;
       }
       setOrderError(data?.message ?? "Failed to create order. Please try again.");

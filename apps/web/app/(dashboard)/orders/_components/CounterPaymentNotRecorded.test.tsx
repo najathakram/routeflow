@@ -114,7 +114,7 @@ describe("CounterPaymentNotRecorded", () => {
 describe("W-2977: Record anyway, answer not received", () => {
   const http = (status: number) => Object.assign(new Error("x"), { response: { status } });
   const UNSURE =
-    "We couldn't confirm the payment. Press Record anyway again, it won't be recorded twice.";
+    "We couldn't confirm the payment. Check the invoice, or press Record anyway again: it won't be recorded twice.";
   const REFUSED = "The payment could not be recorded. Try again, or record it on the invoice.";
   it.each([
     ["no answer", new Error("Network Error"), UNSURE],

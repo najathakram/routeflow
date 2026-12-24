@@ -287,7 +287,8 @@ export default function NewInvoicePage() {
   /** H4: someone else changed this draft since the composer last saw it: fixed copy, never the server's. */
   const staleCopy = (err: unknown) => {
     const copy = isInvoiceStale(err) ? INVOICE_STALE_COPY : undefined;
-    return copy && lostSave.current ? LOST_SAVE_COPY : copy;
+    // A preview or download saves first, so its lost answer lands here too.
+    return (copy || outcomeUnknown(err)) && lostSave.current ? LOST_SAVE_COPY : copy;
   };
   /** The first PDF render writes the draft's pdfUrl (a new updatedAt): re-read the token after it. */
   async function refreshDraftToken(id: string) {
