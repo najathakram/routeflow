@@ -626,8 +626,8 @@ describeDb(
         expect(told).toHaveLength(1);
         expect(told[0]).toContain(
           inUse
-            ? "A payment from before this update was not finished. Its subscription is the one in use: " +
-                "check the plan, do not cancel it."
+            ? "A payment from before this update was not finished. Its subscription is the stored one: " +
+                "check the business's status and plan before you cancel it."
             : "A card payment is not applied yet. Its pay page was opened before this update. " +
                 "Stripe may still apply it: check the business in RouteFlow first.",
         );

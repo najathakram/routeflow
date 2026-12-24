@@ -17,6 +17,10 @@ import {
   TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS,
   TENANT_PRICE_LOCK_WAIT_MS,
 } from "./price-lock";
+import {
+  CARD_BILLING_END_ENTITY,
+  CARD_BILLING_STILL_TO_END_ACTION,
+} from "./config-snapshot-audit.constants";
 import { assertTenantLivePaymentsAllowed } from "./live-payments-wall";
 import {
   LOST_CHECKOUTS_SINCE_S,
@@ -82,6 +86,10 @@ export interface SessionTerms {
   planVersionId?: string;
   /** AUTOPAY-1 PR-A1 fix 1: a Pay now marker. In the hash, so a marked and an unmarked session are never each other's. */
   payNow?: "active_no_card";
+  /** W-2917: paid by hand up to here, so nothing is charged before `anchorAt`. In the hash: never a page that charges today. */
+  paidThrough?: Date;
+  /** The payment recorded last (its marker id): a later one is new terms, though the dates may not move. */
+  lastPayment?: string;
 }
 export interface OpenLink {
   kind: "card" | "catch_up";
@@ -291,14 +299,47 @@ export async function unhandledCheckouts(
   };
 }
 
-/** A complete session (inside Stripe's 24 h window) whose subscription the webhook has not yet stored. */
-const hasUnapplied = (sessions: Sess[], row: SubRow | null) =>
-  sessions.some(
-    (s) =>
-      s.status === "complete" &&
-      Date.now() / 1000 - s.created < DAY_S &&
-      subIdOf(s.subscription) !== (row?.stripeSubId ?? null),
+/**
+ * W-2917: the subscriptions RouteFlow itself ended for a business (`end-card-billing.ts` writes the rows). `last` is the
+ * one its row stored until then: a door that judged the stored id judges this one when none is stored. `lastConfirmed`
+ * is false while that end is still to be finished at Stripe.
+ */
+export async function endedSubscriptions(
+  prisma: PrismaService,
+  tenantId: string,
+): Promise<{ last: string | null; lastConfirmed: boolean; all: string[] }> {
+  const rows = await prisma.auditLog.findMany({
+    where: { tenantId, entityType: CARD_BILLING_END_ENTITY },
+    orderBy: { createdAt: "desc" },
+    select: { id: true, action: true, entityId: true, meta: true },
+  });
+  const released = rows.filter((r) => r.action === CARD_BILLING_STILL_TO_END_ACTION && r.entityId);
+  const stored = released.flatMap((r) => r.entityId ?? []);
+  const confirmed = rows.flatMap(
+    (r) => (r.meta as { endedSubscriptionIds?: string[] } | null)?.endedSubscriptionIds ?? [],
   );
+  const lastConfirmed = rows.some((r) => r.entityId === released[0]?.id);
+  return { last: stored[0] ?? null, lastConfirmed, all: [...stored, ...confirmed] };
+}
+
+/**
+ * A complete session (inside Stripe's 24 h window) whose subscription the webhook has not yet stored. One RouteFlow
+ * itself ended since (W-2917) is over, not in progress: it never refuses a new page or a plan change.
+ */
+async function hasUnapplied(
+  d: SlotDeps,
+  tenantId: string,
+  sessions: Sess[],
+  row: SubRow | null,
+): Promise<boolean> {
+  const waiting = sessions
+    .filter((s) => s.status === "complete" && Date.now() / 1000 - s.created < DAY_S)
+    .map((s) => subIdOf(s.subscription))
+    .filter((id) => id !== (row?.stripeSubId ?? null));
+  if (waiting.length === 0) return false;
+  const { all } = await endedSubscriptions(d.prisma, tenantId);
+  return waiting.some((id) => id === null || !all.includes(id));
+}
 
 /** Expire every open session in `sessions`. A failure on a still-live one refuses (a stale session could revert a plan). */
 async function closeOpen(d: SlotDeps, tenantId: string, sessions: Sess[]): Promise<void> {
@@ -334,6 +375,9 @@ const termsHash = (terms: SessionTerms, surface: CheckoutSurface) =>
       checkoutUiMode(surface),
       ...(terms.planVersionId ? [terms.planVersionId] : []),
       ...(terms.payNow ? [`payNow:${terms.payNow}`] : []),
+      ...(terms.paidThrough
+        ? [`paidThrough:${terms.paidThrough.getTime()}:${terms.lastPayment}`]
+        : []),
     ]),
   ).slice(0, 32);
 
@@ -367,7 +411,8 @@ export async function openCheckoutSession(
       await a.beforeOffer?.();
       const customerId = typeof a.customerId === "function" ? await a.customerId() : a.customerId;
       const sessions = await tenantSessions(d, a.tenantId, customerId);
-      if (hasUnapplied(sessions, await readRow(d, a.tenantId))) throw inProgress();
+      if (await hasUnapplied(d, a.tenantId, sessions, await readRow(d, a.tenantId)))
+        throw inProgress();
       const { terms, params } = await a.readOffer(); // the ONLY term read, under the lock
       // SA-1547 PR-5: a pick session must carry the terms completion applies (ONE validator, shared with completion);
       // refused BEFORE anything is expired or created.
@@ -426,7 +471,7 @@ export async function expireOpenCheckoutSessions(
   const row = known === undefined ? await readRow(d, tenantId) : (known as SubRow | null);
   if (!row?.stripeCustomerId) return;
   const sessions = await tenantSessions(d, tenantId, row.stripeCustomerId);
-  if (hasUnapplied(sessions, row)) throw inProgress();
+  if (await hasUnapplied(d, tenantId, sessions, row)) throw inProgress();
   await closeOpen(d, tenantId, sessions);
 }
 

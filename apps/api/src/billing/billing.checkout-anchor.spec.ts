@@ -58,6 +58,7 @@ function make(
         config: { businessName: "Acme" },
       })),
     },
+    auditLog: { findMany: jest.fn(async () => []) }, // W-2917: no card end was recorded
     tenantSubscription: {
       findUnique: jest.fn(async () => ({
         stripeSubId: null,

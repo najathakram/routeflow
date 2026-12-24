@@ -62,6 +62,10 @@ export const ALLOWED: ReadonlyArray<{ file: string; reason: string }> = [
     reason: "billing: reconcile parked checkouts across businesses",
   },
   {
+    file: "billing/end-card-billing.ts",
+    reason: "billing: finish ending card payments",
+  },
+  {
     file: "billing/billing.service.ts",
     reason: "billing: reconcile canceled subscriptions across businesses",
   },
@@ -316,6 +320,12 @@ export const CONVERTED_JOBS: ReadonlyArray<{
     cls: "BillingService",
     method: "reconcileParkedCheckouts",
     reason: "billing: reconcile parked checkouts across businesses",
+  },
+  {
+    file: "billing/end-card-billing.ts",
+    cls: "EndCardBillingJob",
+    method: "endCardBilling",
+    reason: "billing: finish ending card payments",
   },
   {
     file: "billing/billing.service.ts",

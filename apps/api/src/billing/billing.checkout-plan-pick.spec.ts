@@ -144,6 +144,7 @@ function make(
       }),
     },
     user: { findMany: jest.fn(async () => []) },
+    auditLog: { findMany: jest.fn(async () => []) }, // W-2917: no card end was recorded
     tenantSubscription: {
       upsert: jest.fn(async () => ({})), // ensureStripeCustomer's only write
       findUnique: jest.fn(async () => ({

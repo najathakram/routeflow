@@ -29,6 +29,8 @@ import {
   deleteFailureCopy,
   extendFailureCopy,
   statusFailureCopy,
+  extendedTrialEnd,
+  isValidTrialDays,
   longDate,
   tenantLabel,
 } from "../../../_components/TenantActionDialogs";
@@ -83,6 +85,8 @@ interface TenantDetail {
     periodEnd: string | null;
     cancelAtPeriodEnd: boolean;
     stripeCustomerId?: string | null;
+    /** Set while a card subscription is stored: recording a payment ends it. */
+    stripeSubId?: string | null;
     externalPayment: boolean;
     externalPaymentMethod: string | null;
     externalPaymentRef: string | null;
@@ -682,9 +686,18 @@ function BillingTab({
           notes: manualForm.notes || undefined,
         },
       );
+      const { cardBillingEnded } = res.data as ManualActivationResult;
+      const cardLine =
+        cardBillingEnded === true
+          ? "Payment recorded. Their card won't be charged. "
+          : cardBillingEnded === "pending"
+            ? "Payment recorded. We're still ending their card payments and will keep trying. "
+            : cardBillingEnded === "payment_started"
+              ? "Payment recorded. An online payment had already started. If it goes through, refund it in Stripe, unless it is the payment you just recorded. "
+              : "";
       setMsg({
         type: "success",
-        text: `Subscription activated — ${planLabel(res.data.plan)} plan, paid by ${EXTERNAL_PAYMENT_METHODS.find((m) => m.value === manualForm.paymentMethod)?.label ?? manualForm.paymentMethod}. Next renewal ${longDate(new Date(res.data.periodEnd))}.`,
+        text: `${cardLine}Subscription activated — ${planLabel(res.data.plan)} plan, paid by ${EXTERNAL_PAYMENT_METHODS.find((m) => m.value === manualForm.paymentMethod)?.label ?? manualForm.paymentMethod}. Next renewal ${longDate(new Date(res.data.periodEnd))}.`,
       });
       setActivationAddons((res.data as ManualActivationResult).addons ?? null);
       onRefreshTenant();
@@ -754,6 +767,11 @@ function BillingTab({
               {actionLoading === "extend-trial" ? "Extending…" : "Extend trial"}
             </button>
           </div>
+          {canExtendTrial && isValidTrialDays(trialDays) && (
+            <p className="mt-2 text-sm text-slate-300">
+              New end date: {longDate(extendedTrialEnd(trialDays, tenant.trialEndsAt))}
+            </p>
+          )}
           <DisabledHint
             id="extend-trial-hint"
             show={!canExtendTrial}
@@ -852,7 +870,7 @@ function BillingTab({
 
         {msg && (
           <div
-            className={`mb-4 rounded-lg px-4 py-3 text-sm ring-1 break-all ${
+            className={`mb-4 rounded-lg px-4 py-3 text-sm ring-1 [overflow-wrap:anywhere] ${
               msg.type === "success"
                 ? "bg-green-900/30 text-green-300 ring-green-700/50"
                 : msg.type === "error"
@@ -970,6 +988,7 @@ function BillingTab({
             <p className="text-xs text-slate-400">
               This will set the tenant status to <strong className="text-slate-300">ACTIVE</strong>{" "}
               and record the selected payment method.
+              {sub?.stripeSubId && " This ends their card payments."}
             </p>
           </div>
         </form>
@@ -989,7 +1008,7 @@ function BillingTab({
       </AdminCard>
 
       {/* Pricing — resolved catalog/custom price + the sole checkout entry point */}
-      <TenantPricingCard tenantId={tenant.id} />
+      <TenantPricingCard tenantId={tenant.id} readAgainOn={tenant} />
     </div>
   );
 }

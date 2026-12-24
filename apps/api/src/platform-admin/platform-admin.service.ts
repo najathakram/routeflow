@@ -30,6 +30,11 @@ import {
   type RecentActivation,
 } from "../billing/rf-invoice/rf-invoice-activation-void";
 import { PlatformPricingService } from "../billing/platform-pricing.service";
+import {
+  finishCardBillingEnd,
+  openCardBillingEndTx,
+  type CardBillingEnd,
+} from "../billing/end-card-billing";
 import { expireOpenCheckoutSessions } from "../billing/open-checkout-session";
 import { PlanCatalogService } from "../billing/plan-catalog.service";
 import { inclusionCatalogFor, pinPlanVersionTx } from "../billing/plan-version-pin";
@@ -1508,6 +1513,7 @@ export class PlatformAdminService {
 
     const exitBox: { exit: PauseExit | null } = { exit: null };
     const duplicateBox: { hit: RecentActivation | null } = { hit: null };
+    const cardBox: { end: CardBillingEnd | null } = { end: null };
     // SA-788 (c): the tenant's add-ons before and after, read under the tenant lock (also on the repeat path).
     const addonsBox: { value: ManualActivationAddons | null } = { value: null };
     const tenant = await withAddonLocks(id, addonSkusToPrice, () =>
@@ -1887,7 +1893,7 @@ export class PlatformAdminService {
         });
         // SA-1332 R1: staff took the payment by hand, so a bank-debit checkout still pending on the tenant's stored
         // subscription is over: its UNLINKED row commits with this activation (and only while that link is pending).
-        await writeUnlinkedMarker(tx, id, before.subscription?.stripeSubId, {
+        const paymentStarted = await writeUnlinkedMarker(tx, id, before.subscription?.stripeSubId, {
           reason: "manual_activation",
         });
 
@@ -1898,6 +1904,17 @@ export class PlatformAdminService {
           after: addonsAfter,
           changed: diffActivationAddons(addonsBefore, addonsAfter),
         };
+        // W-2917: the business pays by hand from now on, so what it had at Stripe ends (after the commit, below).
+        cardBox.end = await openCardBillingEndTx(
+          tx,
+          { stripe: this.stripe, events: this.billingEventService },
+          {
+            tenantId: id,
+            door: "manual_activation",
+            paymentStarted,
+            actor: { kind: "PLATFORM_ADMIN", id: adminId, source: "lock.cancel_clear_item" },
+          },
+        );
         return updated;
       }, this.planTransition.transactionOptions(preparedTransition)),
     );
@@ -1923,6 +1940,10 @@ export class PlatformAdminService {
     // Invalidate cached tenant status so the guard picks up ACTIVE immediately
     this.tenantStatusGuard.invalidate(id);
     await this.dunning?.clearPauseAfterCommit(exitBox.exit); // an exit from payment_overdue clears pause_collection
+    const cardBillingEnded = await finishCardBillingEnd(
+      { prisma: this.prisma, stripe: this.stripe },
+      cardBox.end,
+    );
 
     await this.recordAdminAction(id, adminId, AdminAuditAction.TENANT_SUBSCRIPTION_ACTIVATED, {
       plan: tenant.plan,
@@ -1941,6 +1962,7 @@ export class PlatformAdminService {
       paymentMethod: dto.paymentMethod,
       paymentRef: dto.paymentRef ?? null,
       addons,
+      cardBillingEnded,
     };
   }
 
@@ -2978,11 +3000,27 @@ export class PlatformAdminService {
     }
     // An ACTIVE tenant is a paying tenant: extending a "trial" would silently demote it. The status
     // predicate is part of the write itself (no read-then-write gap): null = it is ACTIVE.
-    const trial = await this.prisma.$transaction((tx) =>
-      this.writeTrialTx(tx, id, days, { status: { not: "ACTIVE" } }),
-    );
+    const cardBox: { end: CardBillingEnd | null } = { end: null };
+    const trial = await this.prisma.$transaction(async (tx) => {
+      await lockTenantForLedger(tx, id); // #2551: Tenant before the subscription
+      const written = await this.writeTrialTx(tx, id, days, { status: { not: "ACTIVE" } }, true);
+      if (written) {
+        // W-2917: an open pay page carries the old end date.
+        cardBox.end = await openCardBillingEndTx(
+          tx,
+          { stripe: this.stripe, events: this.billingEventService },
+          {
+            tenantId: id,
+            door: "trial_extended",
+            actor: { kind: "PLATFORM_ADMIN", id: adminId, source: "lock.cancel_clear_item" },
+          },
+        );
+      }
+      return written;
+    });
     if (!trial) throw activeTenantTrialRefusal();
     await this.afterTrialWrite(id, days, trial, adminId);
+    await finishCardBillingEnd({ prisma: this.prisma, stripe: this.stripe }, cardBox.end);
     return this.prisma.tenant.findUniqueOrThrow({
       where: { id },
       select: { id: true, slug: true, trialEndsAt: true, status: true },
@@ -2995,11 +3033,17 @@ export class PlatformAdminService {
     id: string,
     days: number,
     where: Prisma.TenantWhereInput,
+    /** W-2917: count from the later of now and the current end: the days are added to what is left, never cut from it. */
+    addToWhatIsLeft = false,
   ): Promise<{ trialEndsAt: Date; exit: PauseExit | null } | null> {
-    const trialEndsAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
     // SA-733r4 F4 #7: TRIAL is written outside transitionToActiveTx, so a tenant leaving a dunning pause this way
     // clears the clock + pause itself (same tx, Tenant lock first) and queues the Stripe unpause for after commit.
     await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${id} FOR UPDATE`;
+    const current = addToWhatIsLeft
+      ? await tx.tenant.findUniqueOrThrow({ where: { id }, select: { trialEndsAt: true } })
+      : null;
+    const from = Math.max(Date.now(), current?.trialEndsAt?.getTime() ?? 0);
+    const trialEndsAt = new Date(from + days * 24 * 60 * 60 * 1000);
     const { count } = await tx.tenant.updateMany({
       where: { ...where, id },
       data: {
