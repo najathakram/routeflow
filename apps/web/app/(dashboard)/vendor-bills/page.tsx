@@ -33,6 +33,7 @@ import { Button, cn, Modal, useToast, EmptyState, Badge, Select } from "@routefl
 import { FiltersDisclosure, activeFilterCount } from "@/components/FiltersDisclosure";
 import { SelectionBar, SelectionBarSpacer } from "@/components/SelectionBar";
 import { usePageTitle } from "@/lib/page-title-context";
+import { keepScreenFillingWindow } from "@/lib/keep-screen-filling-window";
 import { scheduleScannerRefocus } from "@/lib/refocus-scanner";
 import { useUrlSearch } from "@/lib/hooks/useUrlSearch";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
@@ -570,12 +571,13 @@ function CreateBillModal({
   return (
     <>
       <Modal
-        scroll={false} // B1444: CLIP
         open={isOpen}
         onClose={onClose}
         onEscapeKeyDown={(e) => {
           if (productPopupEscRef.current?.()) e.preventDefault();
         }}
+        onInteractOutside={keepScreenFillingWindow}
+        className="supports-[height:100dvh]:max-h-[92dvh]" // W-2971: clear of a phone browser's bars
         title="New supplier bill"
         description="Record a supplier bill for inventory received."
         footer={
