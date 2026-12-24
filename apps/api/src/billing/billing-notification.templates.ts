@@ -64,6 +64,11 @@ export function paymentNoticeUrl(): string {
   return `${billingSettingsUrl()}?from=payment-notice`;
 }
 
+/** W-2917: the Ask to Pay link. Signed out, sign-in opens first with this Workspace ID filled in. */
+export function payRequestUrl(slug: string): string {
+  return `${billingSettingsUrl()}?workspace=${encodeURIComponent(slug)}`;
+}
+
 export interface BillingEmailTemplate {
   subject: string;
   html: string;

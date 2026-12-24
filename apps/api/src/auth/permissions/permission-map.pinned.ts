@@ -598,6 +598,8 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "PayablesController.getApAging": "FINANCE|PRICING",
   "PaymentDueController.get": "BASE",
   "PaymentDueController.pay": "ADMIN",
+  "PayRequestController.ask": "UNGUARDED",
+  "PayRequestController.view": "UNGUARDED",
   "PaymentReviewController.clearFlag": "FINANCE",
   "PaymentReviewController.flag": "FINANCE",
   "PaymentReviewController.keep": "FINANCE",

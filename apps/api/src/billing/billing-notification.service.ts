@@ -34,6 +34,7 @@ import {
   planNoticeEmail,
 } from "./payment-due-notice";
 import { feeChangeEmail } from "./fee-change-notice";
+import { PAY_REQUEST_MILESTONE } from "./pay-request";
 import { toCents } from "@routeflow/pricing";
 import type { PaymentNoticeFacts } from "./payment-due.service";
 
@@ -175,7 +176,7 @@ export class BillingNotificationService {
       businessName: string,
       dateFor: (d: Date) => string,
     ) => BillingEmailTemplate,
-    progress: { delivered: number } = { delivered: 0 },
+    progress: { delivered: number; accepted?: string[] } = { delivered: 0 },
   ): Promise<{ admins: number; delivered: number }> {
     const admins = await this.adminsOf(tenantId);
     if (!admins.length) return { admins: 0, delivered: 0 };
@@ -198,6 +199,7 @@ export class BillingNotificationService {
       if (result.delivered) {
         delivered++;
         progress.delivered++;
+        progress.accepted?.push(admin.email);
       }
     }
     return { admins: admins.length, delivered };
@@ -259,6 +261,22 @@ export class BillingNotificationService {
   }
 
   /**
+   * W-2917: the Ask to Pay email to every account admin. `claim` writes the record of `key` itself (with the audit row,
+   * under the business's lock); a send nobody accepted takes that record away again. Returns who accepted the mail.
+   */
+  async notifyPayRequest(
+    tenantId: string,
+    key: string,
+    claim: () => Promise<boolean>,
+    mail: (businessName: string) => BillingEmailTemplate,
+  ): Promise<string[]> {
+    const accepted: string[] = [];
+    const build = (_admin: AdminContact, businessName: string) => mail(businessName);
+    await this.sendIfClaimed(tenantId, PAY_REQUEST_MILESTONE, key, build, claim, accepted);
+    return accepted;
+  }
+
+  /**
    * AUTOPAY-1 PR-A4: the fee-change email to every account admin of a card payer, once per change: the claim is keyed
    * on the override row's `updatedAt` BEFORE the change and the new amount in cents, so a double submit sends once and a
    * new amount is a new email. The next-cycle day prints in the business's zone. Never throws (`sendIfClaimed`).
@@ -304,11 +322,13 @@ export class BillingNotificationService {
       businessName: string,
       dateFor: (d: Date) => string,
     ) => BillingEmailTemplate,
+    claim = () => this.claim(tenantId, milestone, key),
+    accepted?: string[],
   ): Promise<RfInvoiceDeliveryResult> {
     let won = false;
-    const progress = { delivered: 0 };
+    const progress = { delivered: 0, accepted };
     try {
-      won = await this.claim(tenantId, milestone, key);
+      won = await claim();
       if (!won) return { status: "skipped", recipients: 0 };
       const { admins, delivered } = await this.deliverToAdmins(tenantId, build, progress);
       if (!admins) {

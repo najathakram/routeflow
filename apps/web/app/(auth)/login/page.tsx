@@ -89,7 +89,11 @@ export default function LoginPage() {
   // prerenders without storage) and never overwrites what the person has already typed.
   React.useEffect(() => {
     if (!showWorkspaceField || getValues("workspace")) return;
-    const linked = new URLSearchParams(window.location.search).get("workspace");
+    const query = new URLSearchParams(window.location.search);
+    // W-2917: the Ask to Pay mail opens a page behind sign-in, so its Workspace ID arrives inside `redirect`
+    const linked =
+      query.get("workspace") ??
+      new URLSearchParams(query.get("redirect")?.split("?")[1]).get("workspace");
     const last = linked && /^[a-z0-9-]{1,63}$/.test(linked) ? linked : readLastWorkspace();
     if (last) setValue("workspace", last);
   }, [showWorkspaceField, getValues, setValue]);

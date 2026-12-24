@@ -27,6 +27,7 @@ const FILES: Record<string, Role> = {
   "billing/billing-notification.templates.ts": "layout",
   "billing/billing.service.ts": "layout",
   "billing/fee-change-notice.ts": "layout",
+  "billing/pay-request.ts": "layout",
   "billing/payment-due-notice.ts": "layout",
   "buyer/buyer-auth.service.ts": "layout",
   "crm/gohighlevel/gohighlevel-poll.service.ts": "layout",

@@ -104,6 +104,12 @@ export interface SelfPayView<TDate = string> {
   checkoutLines?: CheckoutPickLine[] | null;
   /** The month's total of `checkoutLines`. */
   checkoutTotal?: number | null;
+  /**
+   * W-2917 P3: only while a card is added during the free trial (reason `trial_active`): the dollars taken today. 0 =
+   * nothing; else the whole month named by `chargesTodayFor` ("January 2027"), and `firstFullChargeAt` is the 1st after it.
+   */
+  chargesToday?: number;
+  chargesTodayFor?: string | null;
 }
 
 export interface SubscriptionView<TDate = string> {
