@@ -1819,7 +1819,7 @@ describe("SA-690 completion — the customer must be the tenant's, flag on or of
           sessionCustomer: "cus_1",
         });
         expect(told[0].meta.message).toBe(
-          "Paid checkout for Acme was NOT applied: no Stripe customer is on file for this tenant, so the session's customer cus_1 could not be verified. Subscription sub_1 is active and was charged — attach the customer and replay the event, or refund it in Stripe, unless it is the payment you recorded.",
+          "Paid checkout for Acme was NOT applied: no Stripe customer is on file for this tenant, so the session's customer cus_1 could not be verified. Subscription sub_1 is active and was charged — attach the customer and replay the event, or cancel the subscription in Stripe. If you cancel it, refund the payment too, unless it is the payment you recorded.",
         );
       });
 

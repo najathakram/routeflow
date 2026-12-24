@@ -917,7 +917,9 @@ describeDb(
               ? "no subscription is stored"
               : "its subscription is not the stored one",
           );
-          expect(told[0]).toContain("refund the payment, unless it is the payment you recorded.");
+          expect(told[0]).toContain(
+            "or cancel the subscription. If you cancel it, refund the payment too, unless it is the payment you recorded.",
+          );
           expect(told[0]).toContain(s.subscription);
         },
       );
