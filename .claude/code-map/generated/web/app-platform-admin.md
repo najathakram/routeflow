@@ -31,6 +31,7 @@
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/ReadinessCard.tsx`: `interface ReadinessTenant`, `type ReadinessAdmin`, `type AdminReadState`, `ReadinessCard({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/StaffRefundDialog.tsx`: `STAFF_REFUND_COPY`, `paymentAmountText(p)`, `type RefundBanner`, `StaffRefundDialog({…})`, `StaffRefundSection({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/TenantPricingCard.tsx`: `derivedYearlyClause(monthlyInput)`, `TenantPricingCard({…})`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/WorkspaceIdRow.tsx`: `WorkspaceIdRow({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/CapabilitiesCard.tsx`: `CapabilitiesCard({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/CapabilityBillingDialog.tsx`: `CapabilityBillingDialog({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/CapabilityChoices.tsx`: `interface CapabilityChoicesProps`, `CapabilityChoices({…})`

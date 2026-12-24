@@ -115,4 +115,5 @@
 - `apps/api/src/common/uuidv5.ts`: `uuidv5(name, namespace)`
 - `apps/api/src/common/validators/optional-not-null.ts`: `IsOptionalNotNull(validationOptions?)`
 - `apps/api/src/common/webhook-ledger-claim.ts`: `WEBHOOK_CLAIM_LEASE_MS`, `type WebhookLedgerTable`, `type WebhookClaim`, `DB_NOW_UTC`, `isCompletedOutcome(outcome)`, `insertLedgerRow(db, table, row)`, `claimRedelivery(db, table, eventId)`
+- `apps/api/src/common/workspace-id.ts`: `WORKSPACE_ID_SHAPE`, `SIGNUP_RESERVED_IDS`, `BACKOFFICE_RESERVED_IDS`, `ALL_RESERVED_IDS`
 - `apps/api/src/common/zip-state.ts`: `ZIP3_STATE_SUGGESTIONS`, `suggestStateFromZip(zip)`
