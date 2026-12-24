@@ -885,6 +885,12 @@ describe("CounterSaleService.ring", () => {
         ["inv-1", 30],
         ["inv-2", 7.25],
       ]);
+      // W-2963: one payment, one Activity line; the rows themselves stay ungrouped
+      const opts = recordPayment.mock.calls.map((c) => c[2]);
+      expect(opts.map((o) => o.laterPart)).toEqual([false, true]);
+      expect(opts[0].lineGroupId).toBeTruthy();
+      expect(opts[1].lineGroupId).toBe(opts[0].lineGroupId);
+      expect(opts[0].paymentGroupId).toBeUndefined();
       expect(r).toMatchObject({ total: 37.25, paid: 37.25, balanceDue: 0, change: 2.75 });
     });
   });

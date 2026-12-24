@@ -119,14 +119,20 @@ export function recorderActor(by: PaymentRecorder): AuditActor {
 const NO_RECORDED_LINE: ReadonlySet<unknown> = new Set(["CREDIT_NOTE", "ADVANCE"]);
 
 /** The "Payment recorded" line. A later part of a split stays out of Activity (the reader totals on the first). */
-function recordedLine(tx: any, row: any, by: PaymentRecorder, part: boolean): Promise<void> {
+function recordedLine(
+  tx: any,
+  row: any,
+  by: PaymentRecorder,
+  part: boolean,
+  groupId?: string,
+): Promise<void> {
   return bestEffortLine(tx, `payment ${row.id}`, () =>
     auditPaymentEvent(tx as AuditTx, {
       tenantId: row.tenantId,
       kind: part ? "recorded-part" : "recorded",
       paymentId: row.id,
       invoiceId: row.invoiceId,
-      groupId: row.paymentGroupId,
+      groupId,
       actor: recorderActor(by),
       before: {},
       after: row,
@@ -144,23 +150,25 @@ export async function createPaymentRowInTx(
   data: any,
   by: PaymentRecorder,
   laterPart = false,
+  lineGroupId?: string,
 ): Promise<any> {
   assertRecorder(by);
   const row = await tx.invoicePayment.create({ data: { ...data, ...recorderData(by) } });
-  const part = laterPart && !!row.paymentGroupId; // with no group there is no total to join
+  const groupId = row.paymentGroupId ?? lineGroupId;
+  const part = laterPart && !!groupId; // with no group there is no total to join
   if (by.impersonatedBy) {
     await auditPaymentEvent(tx as AuditTx, {
       tenantId: row.tenantId ?? data.tenantId,
       kind: part ? "recorded-by-support-part" : "recorded-by-support",
       paymentId: row.id,
       invoiceId: row.invoiceId,
-      groupId: row.paymentGroupId,
+      groupId,
       actor: recorderActor(by),
       before: {},
       after: row,
     });
   } else if (by.via !== "IMPORT" && !NO_RECORDED_LINE.has(data.method)) {
-    await recordedLine(tx, row, by, part);
+    await recordedLine(tx, row, by, part, groupId);
   }
   return row;
 }

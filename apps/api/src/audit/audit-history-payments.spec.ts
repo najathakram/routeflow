@@ -286,11 +286,12 @@ function book() {
       via?: "STAFF" | "BUYER_ONLINE";
       impersonatedBy?: string;
       later?: boolean;
+      line?: string;
     } = {},
   ) => {
-    const { method = "CASH", userId = "ann", via = "STAFF", impersonatedBy, later } = over;
+    const { method = "CASH", userId = "ann", via = "STAFF", impersonatedBy, later, line } = over;
     const data = { invoiceId: "inv-1", amount, method, status: "PAID", paymentGroupId };
-    return createPaymentRowInTx(db, data, { via, userId, impersonatedBy }, later);
+    return createPaymentRowInTx(db, data, { via, userId, impersonatedBy }, later, line);
   };
   return { db, rows, payments, at, pay };
 }
@@ -323,6 +324,26 @@ describe("Activity reader", () => {
       ["bob", "2026-12-20", "CARD", 30],
       ["ann", "2026-12-14", "CASH", 50],
     ]);
+  });
+
+  it("paid again a minute later on the same group: two lines, two totals", async () => {
+    const b = book();
+    await b.pay(10, group);
+    await b.pay(5, group, { later: true });
+    b.at("2026-12-14T10:05:00Z");
+    await b.pay(7, group, { userId: "bob" });
+    expect((await lines(b.db)).map((l) => [l[0], l[3]])).toEqual([
+      ["bob", 7],
+      ["ann", 15],
+    ]);
+  });
+
+  it("a counter sale over two invoices is one line with the total, and its rows stay ungrouped", async () => {
+    const b = book();
+    await b.pay(30, undefined, { line: "ord-9", later: false });
+    await b.pay(7.25, undefined, { line: "ord-9", later: true });
+    expect(await lines(b.db)).toEqual([["ann", "2026-12-14", "CASH", 37.25]]);
+    expect(b.payments.map((p) => p.paymentGroupId)).toEqual([undefined, undefined]);
   });
 
   it("a first tender from before this release has no line, and the second still shows", async () => {

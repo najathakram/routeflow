@@ -129,6 +129,8 @@ export interface RecordPaymentOpts extends KeyedWriterOpts<any> {
   paymentGroupId?: string;
   /** W-2963: not the first row of one split tender, so it gets no Activity line of its own. */
   laterPart?: boolean;
+  /** W-2963: ties a split's Activity lines when its rows must carry no `paymentGroupId` (a counter sale's). */
+  lineGroupId?: string;
 }
 
 /** What `recordStandalonePayment` returns, and hands its `opts.inTx` hook (SA-818). */
