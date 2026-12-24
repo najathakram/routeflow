@@ -1491,4 +1491,95 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     expect((await figuresOf(open)).line).toEqual([44, 3, 8, 110]);
     expect(await reasonOf(open)).toBe(overrideReason);
   }, 90_000);
+
+  // --- W-2956: taking off a shipped line that holds only loose pieces (its count is already 0 Cases) --------------------
+  const ONLY_LOOSE = { boxes: 0, pieces: 8, qty: 8, unitsPerBox: 12, subtotal: 16 };
+  /** 0 Cases + 8 pcs of a Case of 12 at $24 ($16.00) beside the $20.00 line; `delivered` above 8 is pieces kept earlier. */
+  async function seedLoose(delivered = 8) {
+    const s = await seed({ plain: true, shape: ONLY_LOOSE });
+    if (delivered > 8) {
+      await prisma.orderItem.update({
+        where: { id: s.line.id },
+        data: { deliveredQty: delivered },
+      });
+      await prisma.deliveryMutation.updateMany({
+        where: { orderItemId: s.line.id },
+        data: { quantityDelivered: delivered },
+      });
+      await bookSale(s.tenantId, s.order.id, [{ productId: s.product.id, qty: delivered - 8 }]);
+    }
+    return {
+      ...s,
+      baseline: await prisma.stockMovement.count({ where: { tenantId: s.tenantId } }),
+    };
+  }
+  /** What is billed for the taken-off line and in all, on the order and the invoice. */
+  async function takenOff(s: Seeded) {
+    const l = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.line.id } });
+    const order = await prisma.order.findUniqueOrThrow({ where: { id: s.order.id } });
+    const inv = await prisma.invoice.findUniqueOrThrow({
+      where: { id: s.invoice.id },
+      include: { items: true },
+    });
+    return {
+      billed: [Number(l.qty), l.status === "CANCELLED" ? 0 : Number(l.subtotal)],
+      delivered: Number(l.deliveredQty),
+      invoiceLines: inv.items.filter((i) => i.orderItemId === s.line.id).length,
+      totals: [Number(order.total), Number(inv.total), Number(inv.taxAmount ?? 0)],
+    };
+  }
+  const gone = (delivered: number) => ({
+    billed: [0, 0],
+    delivered,
+    invoiceLines: 0,
+    totals: [20, 20, 0],
+  });
+
+  it.each([
+    ["kept", "KEPT", 8, [], 8],
+    ["kept, more delivered than billed", "KEPT", 20, [], 20],
+    ["came back", "CAME_BACK", 8, [{ type: "SALE", q: 8 }], 0],
+    ["came back, more delivered than billed", "CAME_BACK", 20, [{ type: "SALE", q: 8 }], 12],
+  ] as const)(
+    "W-2956: invoice screen, 0 Cases + 8 pcs taken off, %s: billed 0, the pieces move once, saved twice",
+    async (_what, answer, before, rows, after) => {
+      const s = await seedLoose(before);
+      const start = await onHand(s);
+      const body = await bodyOf(s, null, { answer });
+      await save(s, body);
+      expect(await takenOff(s)).toMatchObject({
+        ...gone(after),
+        ...(after ? {} : { delivered: 0 }),
+      });
+      expect(await rowsOf(s)).toEqual(rows);
+      expect(await onHand(s)).toBe(start + rows.reduce((n, r) => n + r.q, 0));
+      await save(s, body).catch(() => undefined); // the same press again
+      await save(s, await bodyOf(s, null, { answer })); // and from the reloaded page
+      expect(await takenOff(s)).toMatchObject(gone(after));
+      expect(await rowsOf(s)).toEqual(rows);
+    },
+    90_000,
+  );
+
+  it("W-2956: two people take 0 Cases + 8 pcs off at once: it is taken off once", async () => {
+    const s = await seedLoose();
+    const body = await bodyOf(s, null, { answer: "CAME_BACK" });
+    await Promise.allSettled([save(s, body), save(s, body)]);
+    expect(await takenOff(s)).toMatchObject(gone(0));
+    expect(await rowsOf(s)).toEqual([{ type: "SALE", q: 8 }]);
+  }, 90_000);
+
+  it.each([8, 20])(
+    "W-2956: order edit, 0 Cases + 8 pcs taken off and kept (%s delivered): billed 0, no stock row, sent twice",
+    async (before) => {
+      const s = await seedLoose(before);
+      const items = [{ id: s.line.id, action: "CANCEL", billOnly: true, unitLabel: "Case" }];
+      await edit(s, items);
+      expect(await takenOff(s)).toMatchObject(gone(before));
+      await edit(s, items);
+      expect(await takenOff(s)).toMatchObject(gone(before));
+      expect(await rowsOf(s)).toEqual([]);
+    },
+    90_000,
+  );
 });
