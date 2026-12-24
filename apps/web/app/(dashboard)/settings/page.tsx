@@ -924,7 +924,9 @@ function EditUserModal({
           {tempPassword ? (
             <div className="space-y-2">
               <p className="text-xs font-medium text-navy">
-                New temporary password — share with user:
+                {resetPassword.data?.emailSkippedReason === "unconfirmed"
+                  ? `Password reset. We didn't email it, because ${user?.username} hasn't confirmed their email. Give them this temporary password.`
+                  : "New temporary password — share with user:"}
               </p>
               <div className="flex items-center gap-2">
                 <code className="flex-1 rounded border border-surface-border bg-surface-raised px-3 py-1.5 font-mono text-sm font-bold tracking-widest text-navy">

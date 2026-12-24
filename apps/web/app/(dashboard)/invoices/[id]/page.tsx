@@ -26,7 +26,6 @@ import {
   Package,
   SlidersHorizontal,
   Paperclip,
-  X,
   Wallet,
 } from "lucide-react";
 import { Button, Card, Modal, cn, TAP_TARGET, useToast } from "@routeflow/ui/web";
@@ -111,9 +110,12 @@ import {
 import { useInvoiceTaxSplit } from "@/lib/use-invoice-tax-split";
 import { useDuplicateInvoiceAction } from "@/lib/use-duplicate-invoice-action";
 import { EditPaymentModal } from "./_components/EditPaymentModal";
-import { UnvoidConfirmModal, VoidConfirmModal } from "./_components/VoidReasonModals";
+import { UnvoidConfirmModal, VoidConfirmModal, voidedToast } from "./_components/VoidReasonModals";
 import { PaymentRowActions, isPaymentEditable } from "./_components/PaymentRowActions";
-import { BANK_DATE_HELP, BANK_DATE_LABEL, type PaymentFormState } from "./_components/payment-form";
+import { type PaymentFormState } from "./_components/payment-form";
+import { RecordPaymentModal } from "./_components/RecordPaymentModal";
+import { KeepAsCreditPayment } from "./_components/KeepAsCreditPayment";
+import { type PaymentStart } from "@/components/CustomerRecordPaymentModal";
 import { RestrictionOverrideNote } from "@/components/RestrictionOverrideNote";
 import { invoiceLineQtyText } from "@/lib/invoice-line-unit";
 import { CategorySummary, UngroupedInvoiceNote } from "./CategorySummary";
@@ -121,7 +123,7 @@ import { invoiceLineSections } from "@/lib/invoice-line-sections";
 import { ComponentSubLines } from "@/components/ComponentSubLines";
 import { InvoiceDisplayRows, displayQtyText } from "@/components/InvoiceDisplayRows";
 import { CHECK_TRANSITIONS, PAYMENT_NO_LONGER_FITS_COPY, withRecordAnyway } from "@routeflow/types";
-import type { PaymentVoidClientReason } from "@routeflow/types";
+import type { PaymentVoidClientReason, VoidInvoiceResult } from "@routeflow/types";
 import { unvoidAmendedPeriodNote, type UnvoidInvoiceResult } from "@routeflow/types";
 import { InvoiceTotalsSummary } from "./InvoiceTotalsSummary";
 import { InvoiceLineAmount } from "./InvoiceLineAmount";
@@ -138,7 +140,7 @@ import {
   type SelectablePaymentMethod,
 } from "@/lib/payment-methods";
 import { TenantLogo } from "@/components/TenantLogo";
-import { PaymentMethodPicker, checkFieldsOf } from "@/components/PaymentMethodPicker";
+import { checkFieldsOf } from "@/components/PaymentMethodPicker";
 import { ShipmentCard } from "@/components/ShipmentCard";
 import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -155,12 +157,7 @@ import {
   termsAndConditionsToShow,
 } from "@/lib/invoice-sale-terms";
 import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
-import {
-  tenantTodayIso,
-  useResyncOnZone,
-  useTenantTimeZone,
-  useTenantToday,
-} from "@/lib/tenant-timezone";
+import { useTenantTimeZone, useTenantToday } from "@/lib/tenant-timezone";
 import { LinkedOrderLine, OrderPreviewModal } from "../../_components/LinkedDocPreviewModal";
 import { UpdateFromOrderAction } from "./_components/UpdateFromOrderAction";
 import { PendingMirrorNote } from "./_components/PendingMirrorNote";
@@ -178,7 +175,7 @@ import {
   writtenOffLockedCopy,
 } from "@/lib/written-off-locked";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
-import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
+import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
 import { unvoidToastFields } from "@/lib/unvoid-refusal-copy";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
 import { voidFailureToast } from "@/lib/invoice-void-copy";
@@ -196,11 +193,7 @@ import {
   paymentKeyScope,
   usePaymentSubmitKey,
 } from "@/lib/payment-submit-key";
-import {
-  usePaymentStatusCheck,
-  type PaymentStatusCheck as PaymentStatusCheckState,
-} from "@/lib/use-payment-status-check";
-import { PaymentStatusCheck } from "@/components/PaymentStatusCheck";
+import { usePaymentStatusCheck } from "@/lib/use-payment-status-check";
 import { PAYMENT_STATUS_COPY } from "@routeflow/types/payment-submit-key";
 import { LineNote } from "@/components/LineNote";
 import { withCcNote, withCopyNote } from "@/lib/invoice-email-copy";
@@ -268,225 +261,6 @@ function CheckStatusBadge({ status }: { status: CheckStatus }) {
       {status === "CLEARED" && <CheckCircle2 className="h-3 w-3" />}
       {meta.label}
     </span>
-  );
-}
-
-// ─── Record payment modal ─────────────────────────────────────────────────────
-
-function RecordPaymentModal({
-  isOpen,
-  onClose,
-  onRecord,
-  balanceDue,
-  isPending,
-  statusCheck,
-  prefill,
-}: {
-  isOpen: boolean;
-  onClose: () => void;
-  onRecord: (data: PaymentFormState, file: File | null) => void;
-  balanceDue: number;
-  isPending: boolean;
-  /** SA-824: the unknown-outcome "Check payment status" state (Record is off while it is unknown). */
-  statusCheck: PaymentStatusCheckState;
-  /** W-1503 H-3w: "Record again" on a voided row opens the form filled from that row. */
-  prefill?: Partial<PaymentFormState> | null;
-}) {
-  const zone = useTenantTimeZone(); // SA-943: the business's today, not the UTC day
-  // W-1870 r2: Escape / Cancel / X hand focus back to the opener (More actions when it is gone)
-  const focusReturn = useFocusReturn(
-    () =>
-      document.querySelector<HTMLElement>(
-        '[data-testid="invoice-action-bar"] [aria-label="More actions"]',
-      ),
-    { focusFirst: true },
-  );
-  const [form, setForm] = React.useState<PaymentFormState>({
-    method: "ACH",
-    amount: "",
-    paidAt: tenantTodayIso(zone),
-    settledAt: "",
-    reference: "",
-    notes: "",
-  });
-  useResyncOnZone(zone, tenantTodayIso, form.paidAt, (paidAt) =>
-    setForm((f) => ({ ...f, paidAt })),
-  );
-  const [amountError, setAmountError] = React.useState("");
-  const [file, setFile] = React.useState<File | null>(null);
-  const fileInputRef = React.useRef<HTMLInputElement>(null);
-
-  React.useEffect(() => {
-    if (isOpen) {
-      setForm({
-        method: "ACH",
-        amount: balanceDue > 0 ? balanceDue.toFixed(2) : "",
-        paidAt: tenantTodayIso(zone),
-        settledAt: "",
-        reference: "",
-        notes: "",
-        ...prefill,
-      });
-      setAmountError("");
-      setFile(null);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- SA-943: the zone arriving mid-open must not wipe what was typed
-  }, [isOpen, balanceDue, prefill]);
-
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (statusCheck.unknown) return; // SA-824: the status check comes before any new attempt
-    const amt = parseFloat(form.amount);
-    if (!form.amount || isNaN(amt) || amt <= 0) {
-      setAmountError("Enter an amount greater than 0.");
-      return;
-    }
-    setAmountError("");
-    onRecord(form, file);
-  }
-
-  return (
-    <Modal
-      open={isOpen}
-      onClose={onClose}
-      title="Record payment"
-      onOpenAutoFocus={focusReturn.onOpenAutoFocus}
-      onCloseAutoFocus={focusReturn.onCloseAutoFocus}
-      description="Log a payment received for this invoice."
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={isPending}>
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            form="invoice-payment-form"
-            loading={isPending}
-            disabled={statusCheck.unknown}
-          >
-            Record payment
-          </Button>
-        </>
-      }
-    >
-      <form id="invoice-payment-form" onSubmit={handleSubmit} noValidate className="space-y-4">
-        <PaymentStatusCheck status={statusCheck} />
-        <PaymentMethodPicker
-          method={form.method}
-          onMethodChange={(method) => setForm((f) => ({ ...f, method }))}
-          check={form.check ?? {}}
-          onCheckChange={(check) => setForm((f) => ({ ...f, check }))}
-          storedMethod={prefill?.method}
-          applyDefault={!prefill?.method}
-        />
-
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">
-            Amount Received ($)
-          </label>
-          <input
-            type="number"
-            step="0.01"
-            min="0.01"
-            placeholder="0.00"
-            value={form.amount}
-            onChange={(e) => setForm((f) => ({ ...f, amount: e.target.value }))}
-            className={cn(
-              "h-10 w-full rounded-lg border bg-white px-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
-              amountError ? "border-danger" : "border-surface-border",
-            )}
-          />
-          {amountError && <p className="mt-1 text-xs text-danger">{amountError}</p>}
-        </div>
-
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">Payment date</label>
-          <input
-            type="date"
-            value={form.paidAt}
-            onChange={(e) => setForm((f) => ({ ...f, paidAt: e.target.value }))}
-            className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-          <label className="mb-1.5 mt-3 block text-sm font-medium text-navy/60">
-            {BANK_DATE_LABEL} (optional)
-          </label>
-          <input
-            type="date"
-            value={form.settledAt}
-            onChange={(e) => setForm((f) => ({ ...f, settledAt: e.target.value }))}
-            className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-          <p className="mt-1 text-xs text-navy/50">{BANK_DATE_HELP}</p>
-        </div>
-
-        {form.method !== "CHECK" && (
-          <div>
-            <label className="mb-1.5 block text-sm font-medium text-navy/80">
-              Reference # (optional)
-            </label>
-            <input
-              type="text"
-              placeholder="ACH ID, transaction ID…"
-              value={form.reference}
-              onChange={(e) => setForm((f) => ({ ...f, reference: e.target.value }))}
-              className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-            />
-          </div>
-        )}
-
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">Notes (optional)</label>
-          <textarea
-            rows={2}
-            placeholder="Additional payment notes…"
-            value={form.notes}
-            onChange={(e) => setForm((f) => ({ ...f, notes: e.target.value }))}
-            className="w-full resize-none rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-          />
-        </div>
-
-        <div>
-          <label className="mb-1.5 block text-sm font-medium text-navy/80">
-            Attach image (optional)
-          </label>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="image/*"
-            className="hidden"
-            onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-          />
-          {file ? (
-            <div className="flex items-center justify-between gap-2 rounded-lg border border-surface-border bg-surface-raised px-3 py-2 text-sm text-navy">
-              <span className="flex min-w-0 items-center gap-1.5">
-                <Paperclip className="h-3.5 w-3.5 shrink-0 text-navy/70" />
-                <span className="truncate">{file.name}</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setFile(null)}
-                className={cn(
-                  TAP_TARGET,
-                  "shrink-0 text-navy/50 transition-colors hover:text-danger",
-                )}
-                title="Remove attachment"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-dashed border-surface-border bg-white px-3 py-2 text-sm text-navy/70 transition-colors hover:bg-surface-raised"
-            >
-              <Paperclip className="h-3.5 w-3.5" />
-              Attach receipt / check photo
-            </button>
-          )}
-        </div>
-      </form>
-    </Modal>
   );
 }
 
@@ -852,6 +626,7 @@ export default function InvoiceDetailPage() {
         : isStoreOnly(fulfilmentCapability);
 
   const [isPaymentOpen, setIsPaymentOpen] = React.useState(false);
+  const [creditStart, setCreditStart] = React.useState<PaymentStart | null>(null);
   // W-1503 H-3w: "Record again" fills the form from a voided row; cleared whenever the form closes.
   const [paymentPrefill, setPaymentPrefill] = React.useState<Partial<PaymentFormState> | null>(
     null,
@@ -862,6 +637,7 @@ export default function InvoiceDetailPage() {
   // SA-824: one Idempotency-Key per open, kept across a Cancel -> reopen while the outcome is unknown
   const keyScope = paymentKeyScope.invoice(id);
   const paymentKey = usePaymentSubmitKey(isPaymentOpen, keyScope);
+  const dupRecord = useDuplicatePaymentWarning(isPaymentOpen ? invoice?.customerId : undefined);
   const [isAdvanceOpen, setIsAdvanceOpen] = React.useState(false);
   // SA-824: an unknown outcome offers "Check payment status"; found closes like a 2xx, and attaches the
   // selected proof photo to the found payment (the same upload the 2xx path runs).
@@ -913,6 +689,7 @@ export default function InvoiceDetailPage() {
     null | { kind: "no-email" } | ReturnType<typeof sendFailedCopy>
   >(null);
   const [editingPayment, setEditingPayment] = React.useState<InvoicePayment | null>(null);
+  const dupEdit = useDuplicatePaymentWarning(editingPayment?.id);
   const [deletingPayment, setDeletingPayment] = React.useState<InvoicePayment | null>(null);
   const [bouncingPayment, setBouncingPayment] = React.useState<InvoicePayment | null>(null);
   // Explicit Draft/Final PDF-stage override; null = follow the smart default.
@@ -1052,6 +829,12 @@ export default function InvoiceDetailPage() {
 
   const canRecordPayment = isOpenInvoiceStatus(status);
   const canWriteOff = isOpenInvoiceStatus(status);
+  // W-2860: a deliver-later sale is still an order to pack and route, so its link stays beside Mark delivered.
+  const showLinkedOrder =
+    (!invoiceFirst || isPendingMirror) &&
+    (!saleUi.issuable || saleUi.deliver) &&
+    !!(invoice as any).orderId;
+  const canUnvoid = status === "VOID" && invoice.order?.status !== "CANCELLED"; // W-2857: the server refuses it
   const canVoid = status !== "PAID" && status !== "VOID" && status !== "WRITTEN_OFF";
 
   // REG-B1: what a non-staff (customer) session reads instead of the staff "What's next" banner.
@@ -1214,16 +997,13 @@ export default function InvoiceDetailPage() {
   };
 
   const handleVoid = (reason: string) => {
+    const promised = invoice.voidCancelsSale; // W-2860: what the box said, before the refetch
     voidInvoice.mutate(
       { id: invoice.id, reason },
       {
-        onSuccess: () => {
+        onSuccess: (saved: Invoice & VoidInvoiceResult) => {
           setIsVoidOpen(false);
-          toast({
-            title: "Invoice voided",
-            description: `Invoice ${invoice.invoiceNumber} has been voided.`,
-            variant: "info",
-          });
+          toast(voidedToast(invoice.invoiceNumber, promised && saved?.saleNotCancelled));
         },
         onError: (err: any) => {
           // The server explains exactly what's in the way (e.g. "$80.00 in
@@ -1280,6 +1060,7 @@ export default function InvoiceDetailPage() {
 
   const handleRecordPayment = (data: PaymentFormState, file: File | null, recordAnyway = false) => {
     if (paymentKey.hasUnknown()) return; // SA-824: the status check comes before any new attempt
+    dupRecord.drop(); // W-2937: a new save takes the old message away (below, the edit's)
     rememberPaymentProof(keyScope, file); // so a status check that finds the payment can attach it
     recordPayment.mutate(
       {
@@ -1322,12 +1103,7 @@ export default function InvoiceDetailPage() {
         },
         onError: (err: any) => {
           // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
-          if (
-            toastDuplicatePaymentRef(err, toast, user?.role, () =>
-              handleRecordPayment(data, file, true),
-            )
-          )
-            return;
+          if (dupRecord.warn(err, user?.role, () => handleRecordPayment(data, file, true))) return;
           toast({
             title: "Failed to record payment",
             description:
@@ -1363,6 +1139,7 @@ export default function InvoiceDetailPage() {
       reference: data.reference.trim() || null,
       notes: data.notes.trim() || null,
     };
+    dupEdit.drop();
     updatePayment.mutate(
       recordAnyway ? withRecordAnyway(body) : body, // W-718: the resend is the SAME body plus the flag
       {
@@ -1372,8 +1149,7 @@ export default function InvoiceDetailPage() {
         },
         onError: (err: any) => {
           // W-718: an edit onto a used reference names the existing payment; staff may "Record anyway".
-          if (toastDuplicatePaymentRef(err, toast, user?.role, () => handleSavePayment(data, true)))
-            return;
+          if (dupEdit.warn(err, user?.role, () => handleSavePayment(data, true))) return;
           ownedErrorToast(toast, err, () => ({
             title: "Failed to update payment",
             description: payEditCopy(err) ?? genericToastCopy(err),
@@ -1689,7 +1465,7 @@ export default function InvoiceDetailPage() {
                 invoice={invoice}
                 status={status}
                 sale={hideReopen}
-                hidden={saleUi.issuable}
+                hidden={saleUi.issuable && !saleUi.deliver}
               />
             </OtherAction>
             {/* #2088: Send / Email again; a locked draft says why, a draft sale (W-2627) has Issue instead. */}
@@ -1780,7 +1556,7 @@ export default function InvoiceDetailPage() {
             )}
 
             {/* Unvoid — VOID invoices */}
-            {!folded && status === "VOID" && (
+            {!folded && canUnvoid && (
               <Button
                 size="sm"
                 variant="secondary"
@@ -1823,7 +1599,7 @@ export default function InvoiceDetailPage() {
                       edit: barEdit,
                       canReminder: canSendReminder({ status, balanceDue }),
                       showRevert,
-                      showUnvoid: status === "VOID",
+                      showUnvoid: canUnvoid,
                       showAdjust,
                       busy: {
                         reminder: sendInvoiceReminder.isPending,
@@ -1953,10 +1729,15 @@ export default function InvoiceDetailPage() {
       {/* Row 616: a Stripe refund/dispute flag written to the staff-only internal notes. */}
       <ReviewFlagNotice notes={invoice.internalNotes} role={user?.role} />
 
-      {/* What's Next guidance banner */}
       {isStaff ? (
         <div data-testid="whats-next-banner" data-state={facts.state.toLowerCase()}>
-          <WhatsNextBanner {...facts} issue={saleUi.issuable} />
+          <WhatsNextBanner
+            {...facts}
+            balanceDue={balanceDue}
+            issue={saleUi.issuable}
+            deliver={saleUi.deliver}
+            creditOnly={creditApplied > 0 && amountPaid <= 0 && advanceApplied <= 0}
+          />
         </div>
       ) : user?.role === "CUSTOMER" && customerDueLine ? (
         <p className="text-sm text-muted-foreground" data-testid="customer-due-line">
@@ -2026,11 +1807,14 @@ export default function InvoiceDetailPage() {
                     onVoid={saleUi.noPlainVoid ? undefined : () => setIsVoidOpen(true)}
                     onReopen={hideReopen ? undefined : () => setIsReopenOpen(true)}
                     // W-1909: Unvoid now, after a void invoice moved; the move was the reason's occasion (W-1504 Flip)
-                    onUnvoid={(v) =>
-                      unvoid.mutateAsync({
-                        ...(typeof v === "string" ? { id: v } : v),
-                        reason: "Unvoided after the customer change",
-                      })
+                    onUnvoid={
+                      canUnvoid
+                        ? (v) =>
+                            unvoid.mutateAsync({
+                              ...(typeof v === "string" ? { id: v } : v),
+                              reason: "Unvoided after the customer change",
+                            })
+                        : undefined
                     }
                   />
                 </p>
@@ -2282,7 +2066,7 @@ export default function InvoiceDetailPage() {
         {/* ── Sidebar (1/3) ── */}
         <div className="space-y-4">
           {/* Linked order */}
-          {(!invoiceFirst || isPendingMirror) && !saleUi.issuable && (invoice as any).orderId && (
+          {showLinkedOrder && (
             <Card title="Linked Order">
               <div className="flex items-center gap-3">
                 <Package className="h-4 w-4 text-navy/70" />
@@ -2329,7 +2113,7 @@ export default function InvoiceDetailPage() {
                   <p className="max-w-[240px] text-xs text-navy/70">
                     {/* W-2079: a draft takes no payment (no Record payment button): point at the step that opens it */}
                     {status === "DRAFT"
-                      ? "A draft cannot take a payment yet. Send the invoice first, then record the payment here."
+                      ? saleUi.paymentHint
                       : "Record a payment to apply it against this balance."}
                   </p>
                 )}
@@ -2394,6 +2178,7 @@ export default function InvoiceDetailPage() {
                                   "rounded p-1 text-navy/30 transition-all hover:text-danger disabled:pointer-events-none disabled:opacity-50",
                                 )}
                                 title="Void payment"
+                                aria-label="Void payment"
                               >
                                 <XCircle className="h-3.5 w-3.5" />
                               </button>
@@ -2596,7 +2381,19 @@ export default function InvoiceDetailPage() {
         isPending={recordPayment.isPending}
         statusCheck={paymentStatus}
         prefill={paymentPrefill}
+        onKeepAsCredit={
+          // W-2858: the shared walk-in row keeps no credit
+          invoice.customer?.isWalkIn ? undefined : (f, file) => setCreditStart({ ...f, file })
+        }
       />
+      {creditStart && (
+        <KeepAsCreditPayment
+          invoice={invoice}
+          balanceDue={balanceDue}
+          start={creditStart}
+          onClose={() => setCreditStart(null)}
+        />
+      )}
 
       {isAdvanceOpen && invoice.customerId && (
         <ApplyAdvanceModal
@@ -2656,6 +2453,7 @@ export default function InvoiceDetailPage() {
         onConfirm={handleVoid}
         invoiceNumber={invoice.invoiceNumber}
         isPending={voidInvoice.isPending}
+        cancelsSale={invoice.voidCancelsSale}
       />
 
       <Modal
@@ -2810,7 +2608,7 @@ export default function InvoiceDetailPage() {
         isPending={sendInvoice.isPending}
       />
 
-      {(!invoiceFirst || isPendingMirror) && !saleUi.issuable && (invoice as any).orderId && (
+      {showLinkedOrder && (
         <OrderPreviewModal
           open={orderPreviewOpen}
           onClose={() => setOrderPreviewOpen(false)}

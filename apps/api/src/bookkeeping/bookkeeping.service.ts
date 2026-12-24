@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
+import { invoiceListOrderBy } from "../invoices/invoice-list-query";
 import { assertStaffPaymentMethod } from "../invoices/payment-method-rules";
 import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-row-writer";
 import { toCollectByCustomer, toCollectState } from "../invoices/to-collect";
@@ -191,12 +192,14 @@ export class BookkeepingService implements OnModuleInit {
         where,
         include: {
           customer: { select: { id: true, businessName: true } },
-          payments: { orderBy: { createdAt: "desc" }, take: 1 },
+          // W-2951: every row, as findOne reads them: `splitConfirmed` sums this array.
+          payments: { orderBy: { createdAt: "desc" } },
           order: { select: { id: true, orderNumber: true, status: true } },
         },
         skip,
         take: limit,
-        orderBy: { issueDate: "desc" },
+        // W-2946: a day of invoices ties on issueDate; a page needs a total order.
+        orderBy: invoiceListOrderBy(),
       }),
       // census: I invoice list count
       this.prisma.forTenant().invoice.count({ where }),
@@ -572,17 +575,21 @@ export class BookkeepingService implements OnModuleInit {
     if (type === "mileage") where.isMileage = true;
     if (type === "itemized") where.isItemized = true;
     if (from || to) where.date = calendarDayRange(from, to);
-    const [data, total] = await Promise.all([
+    const [data, sums] = await Promise.all([
       this.prisma.forTenant().expense.findMany({
         where,
         include: this.expenseInclude,
         skip,
         take: limit,
-        orderBy: { date: "desc" },
+        orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       }),
-      this.prisma.forTenant().expense.count({ where }),
+      // Count and money for the whole filter, not the page, from one read so they agree.
+      this.prisma.forTenant().expense.aggregate({ where, _count: true, _sum: { amount: true } }),
     ]);
-    return { data, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
+    const total = sums._count;
+    const totalAmount = roundMoney(Number(sums._sum.amount ?? 0));
+    const totalPages = Math.ceil(total / limit);
+    return { data, meta: { total, page, limit, totalPages, totalAmount } };
   }
 
   async createExpense(dto: any, userId: string) {
@@ -1175,8 +1182,8 @@ export class BookkeepingService implements OnModuleInit {
    * is costed at qty × the product's point-in-time average cost at the
    * invoice's issueDate (invoice lines carry no cost of their own;
    * `StockMovement type:"SALE"` rows are a stock-ledger record, not a COGS source — see common/invoiced-sales.ts).
-   * W-2565: goods back on the shelf on a credit memo come out of COGS in the
-   * memo's month (`returnedCost`). No tobacco exclusion here: accounting records
+   * W-2565: goods back on the shelf on a credit memo or a refund come out of
+   * COGS in the memo's or refund's month (`returnedCost`). No tobacco exclusion here: accounting records
    * always reflect real financials. B456: `netProfit` also subtracts `badDebtExpense` — the
    * unpaid balance of any invoice WRITTEN_OFF in this window — a cost
    * `revenue` (WRITTEN_OFF *is* revenue at issue) makes necessary the

@@ -29,6 +29,7 @@ import { SubscriptionMutationService } from "./subscription-mutation.service";
 import { BillingEventService } from "./billing-event.service";
 import { BillingCronService } from "./billing-cron.service";
 import { AddonInvariantJob } from "./addon-invariant.job";
+import { EndCardBillingJob } from "./end-card-billing";
 import { RfInvoiceBuilder } from "./rf-invoice/rf-invoice-builder";
 import { RfInvoiceIssuerService } from "./rf-invoice/rf-invoice-issuer.service";
 import { RfInvoiceMailerService } from "./rf-invoice/rf-invoice-mailer.service";
@@ -76,6 +77,8 @@ import { PlanFlagBootAlert } from "./plan-flag-boot-alert";
     BillingCronService,
     // SA-788 (b): the daily add-on invariant (07:00 UTC; the email is dark until ADDON_INVARIANT_EMAIL=email).
     AddonInvariantJob,
+    // W-2917: hourly, finishes ending a card subscription Stripe did not confirm when a person left card billing.
+    EndCardBillingJob,
     // R1 option B: a scheduled downgrade's price reaches Stripe before the renewal (invoice.upcoming + a backup sweep).
     ScheduledPriceChangeService,
     // SA-733r3 N2: the October catch-up claim lifecycle (webhook entry points + the hourly sweep).

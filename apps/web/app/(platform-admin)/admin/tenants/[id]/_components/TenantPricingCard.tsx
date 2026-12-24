@@ -296,7 +296,14 @@ function savedMessage(sync: PriceSyncResult, asked: PriceOverrideEffective): str
  * point for a tenant — it absorbs the page's former plain "Create Checkout Session"
  * button, which had no interval and used the retired env-price path.
  */
-export function TenantPricingCard({ tenantId }: { tenantId: string }) {
+export function TenantPricingCard({
+  tenantId,
+  readAgainOn,
+}: {
+  tenantId: string;
+  /** The business as the page last read it: a new read (a payment recorded) reads the pricing, link and pay plan again. */
+  readAgainOn?: unknown;
+}) {
   const [pricing, setPricing] = React.useState<TenantPricingResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState<string | null>(null);
@@ -338,7 +345,7 @@ export function TenantPricingCard({ tenantId }: { tenantId: string }) {
 
   React.useEffect(() => {
     loadOpenLink();
-  }, [loadOpenLink]);
+  }, [loadOpenLink, readAgainOn]);
 
   const loadPayReport = React.useCallback(() => {
     setPayReadFailed(false);
@@ -354,7 +361,7 @@ export function TenantPricingCard({ tenantId }: { tenantId: string }) {
 
   React.useEffect(() => {
     loadPayReport();
-  }, [loadPayReport]);
+  }, [loadPayReport, readAgainOn]);
 
   // The link expires at its own `expiresAt`: a timer, plus a re-check when the tab wakes or regains focus (timers
   // are delayed across sleep), plus the check below for a link already past its expiry when read. An expired link is
@@ -382,26 +389,40 @@ export function TenantPricingCard({ tenantId }: { tenantId: string }) {
     return () => clearTimeout(id);
   }, [openLink, clockTick, loadPayReport]);
 
-  const load = React.useCallback(() => {
-    setLoading(true);
-    setLoadError(null);
-    fetchTenantPricing(tenantId)
-      .then((data) => {
-        setPricing(data);
-        // Prefill from the RAW override columns the endpoint returns — never from the
-        // resolved figures. Blanking the annual input here would make the next save
-        // send `annual: null` and silently destroy a negotiated annual price (the
-        // resolver would then re-derive it as 10× monthly and push that to Stripe).
-        setMonthlyInput(data.override.monthly == null ? "" : String(data.override.monthly));
-        setAnnualInput(data.override.annual == null ? "" : String(data.override.annual));
-      })
-      .catch((err) => setLoadError(platformPricingErrorMessage(err, "Failed to load pricing")))
-      .finally(() => setLoading(false));
-  }, [tenantId]);
+  // True once pricing was read: only then may a read-again leave the fee boxes and a failure alone.
+  const loaded = React.useRef(false);
+  const load = React.useCallback(
+    (again = false) => {
+      if (!again) {
+        setLoading(true);
+        setLoadError(null);
+      }
+      fetchTenantPricing(tenantId)
+        .then((data) => {
+          setPricing(data);
+          setLoadError(null);
+          const keepTyped = again && loaded.current;
+          loaded.current = true;
+          if (keepTyped) return;
+          // Prefill from the RAW override columns the endpoint returns — never from the
+          // resolved figures. Blanking the annual input here would make the next save
+          // send `annual: null` and silently destroy a negotiated annual price (the
+          // resolver would then re-derive it as 10× monthly and push that to Stripe).
+          setMonthlyInput(data.override.monthly == null ? "" : String(data.override.monthly));
+          setAnnualInput(data.override.annual == null ? "" : String(data.override.annual));
+        })
+        .catch((err) => {
+          if (again && loaded.current) return; // keep what is shown
+          setLoadError(platformPricingErrorMessage(err, "Failed to load pricing"));
+        })
+        .finally(() => setLoading(false));
+    },
+    [tenantId],
+  );
 
   React.useEffect(() => {
-    load();
-  }, [load]);
+    load(true); // the first read starts from the loading state above
+  }, [load, readAgainOn]);
 
   const applyOverride = async (clear: boolean) => {
     setSaving(true);

@@ -1479,13 +1479,7 @@ function InventoryPurchasesTab() {
             </div>
           </div>
         </FiltersDisclosure>
-        {columns.picker && (
-          <ColumnPicker
-            {...columns.picker}
-            onPhone
-            description="Choose what this list shows. Saved for everyone in your business. Bill # and Supplier always show."
-          />
-        )}
+        {columns.picker && <ColumnPicker {...columns.picker} onPhone business />}
       </div>
 
       <SupplierFilterChip fallbackName={bills[0]?.supplier?.name} />
@@ -1722,7 +1716,6 @@ function OtherExpensesTab() {
   const expenses = (data?.data ?? []) as Expense[];
   const meta = data?.meta;
   useClampPage(setPage, page, meta?.totalPages);
-  const total = expenses.reduce((s, e) => s + Number(e.amount), 0);
 
   const toggleSelect = (id: string) =>
     setSelected((prev) => {
@@ -1926,7 +1919,8 @@ function OtherExpensesTab() {
         )}
         {!isLoading && meta && (
           <span className="ml-auto text-sm text-navy/70">
-            {meta.total} expenses · {fmt(total)} total
+            {meta.total} expenses
+            {meta.totalAmount != null && ` · ${fmt(meta.totalAmount)} total`}
           </span>
         )}
       </div>

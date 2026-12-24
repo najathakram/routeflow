@@ -29,7 +29,7 @@
 - `apps/web/components/CreditLimitGuardDialog.tsx`: `CreditLimitGuardDialog({…})`, `useCreditLimitGuard(customerId?)`
 - `apps/web/components/CreditRefusalRecordPayment.tsx`: `CreditRefusalRecordPayment({…})`
 - `apps/web/components/CustomerAccountStrip.tsx`: `ACCOUNT_STRIP_FAILED_COPY`, `CustomerAccountStrip({…})`
-- `apps/web/components/CustomerRecordPaymentModal.tsx`: `interface CustomerRecordPaymentModalProps`, `CustomerRecordPaymentModal({…})`
+- `apps/web/components/CustomerRecordPaymentModal.tsx`: `interface CustomerRecordPaymentModalProps`, `interface PaymentStart`, `CustomerRecordPaymentModal({…})`
 - `apps/web/components/DateRangePicker.tsx`: `interface DateRangeValue`, `interface DateRangePickerProps`, `DateRangePicker({…})`
 - `apps/web/components/DocumentLetterhead.tsx`: `DocumentLetterhead({…})`
 - `apps/web/components/DraftDock.tsx`: `DraftDock()`
@@ -74,6 +74,7 @@
 - `apps/web/components/PortalSwitchLink.tsx`: `interface PortalSwitchLinkProps`, `PortalSwitchLink`
 - `apps/web/components/PriceHistory.tsx`: `sameUnit(a, b)`, `canUseHistoryPrice(row, unitHint, packHint, unitCount)`, `lineHistoryHints(line)`, `PriceHistoryButton({…})`, `usableChipRows(entry, unitHint, packHint, fmtDate)`, `PriceChips({…})`
 - `apps/web/components/PriceLayerNotice.tsx`: `PRICE_LAYER_PENDING_COPY`, `PRICE_LAYER_FAILED_COPY`, `PRICE_LAYER_TOO_MANY_COPY`, `{pricesUnconfirmed} from @routeflow/pricing`, `PriceLayerNotice({…})`
+- `apps/web/components/PriceReason.tsx`: `PriceReason({…})`
 - `apps/web/components/ProductCreateModal.tsx`: `ProductCreateModal({…})`
 - `apps/web/components/ProductSearchList.tsx`: `type ProductNavRow`, `interface ProductSearchNav`, `productSearchNavRows(products, expandedParentId, autoExpandedIds, withCreate)`, `interface ProductSearchListProps`, `ProductSearchList({…})`
 - `apps/web/components/ProductTotals.tsx`: `type ProductTotalsLine`, `ProductTotals({…})`, `useProductTotalsPlace(place)`, `PlaceTotals({…})`, `interface EditedLine`, `interface StoredLine`, `EditedTotals({…})`

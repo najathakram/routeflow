@@ -27,11 +27,14 @@
  * user primary-key read.
  */
 import { Logger } from "@nestjs/common";
-import { UserRole } from "@prisma/client";
+import { OrderStatus, UserRole } from "@prisma/client";
 import type { OrderInvoicesNeedReview } from "@routeflow/types";
+import { DELIVERED_STATUSES } from "./order-pd-quantities";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
+  DRAFT_NOT_RESTATED_KIND,
+  DRAFT_NOT_RESTATED_MESSAGE,
   LINE_LEFT_OFF_KIND,
   ORDER_INVOICES_NEED_REVIEW_MESSAGE,
   invoicesNeedReview,
@@ -87,15 +90,15 @@ interface AuditUserReader {
   };
   orderItem: {
     findMany(args: {
-      where: { orderId: string; status: { not: "CANCELLED" }; deliveredQty: { gt: 0 } };
-      select: { id: true };
-    }): Promise<Array<{ id: string }>>;
+      where: { orderId: string; status: { not: "CANCELLED" }; deliveredQty?: { gt: 0 } };
+      select: { id: true; deliveredQty?: true };
+    }): Promise<Array<{ id: string; deliveredQty?: unknown }>>;
   };
   invoiceItem: {
     findMany(args: {
-      where: { orderItemId: { in: string[] }; invoice: { status: { not: "VOID" } } };
-      select: { orderItemId: true };
-    }): Promise<Array<{ orderItemId: string | null }>>;
+      where: { orderItemId: { in: string[] }; invoice: { status: { not: "VOID" } | "DRAFT" } };
+      select: { orderItemId: true; qty?: true };
+    }): Promise<Array<{ orderItemId: string | null; qty?: unknown }>>;
   };
   user: {
     findFirst(args: {
@@ -182,6 +185,44 @@ async function lineLeftOff(
 }
 
 /**
+ * W-2757: a delivery left the drafts as they were and a DRAFT still bills more of a line than was delivered. Only a row
+ * of that kind counts; the line reads run only when one exists, and the flag clears once the draft is put right. A
+ * refused order says "Refused at delivery" already, and "Deliver again" is its way on.
+ */
+async function draftNotRestated(
+  db: AuditUserReader,
+  order: { id: string; tenantId?: string | null; status?: string | null },
+): Promise<boolean> {
+  // Only while something is delivered: after Undo the draft bills the order again, and that is right.
+  if (!order.tenantId || !DELIVERED_STATUSES.includes(order.status as OrderStatus)) return false;
+  const row = await db.auditLog.findFirst({
+    where: {
+      tenantId: order.tenantId,
+      action: ORDER_INVOICES_NEED_REVIEW_AUDIT_ACTION,
+      entityType: "order",
+      entityId: order.id,
+      meta: { path: ["kind"], equals: DRAFT_NOT_RESTATED_KIND },
+    },
+    orderBy: { createdAt: "desc" },
+    select: { userId: true, createdAt: true, meta: true },
+  });
+  if ((row?.meta as { kind?: unknown } | null | undefined)?.kind !== DRAFT_NOT_RESTATED_KIND)
+    return false;
+  const lines = await db.orderItem.findMany({
+    where: { orderId: order.id, status: { not: "CANCELLED" } },
+    select: { id: true, deliveredQty: true },
+  });
+  const drafted = await db.invoiceItem.findMany({
+    where: { orderItemId: { in: lines.map((l) => l.id) }, invoice: { status: "DRAFT" } },
+    select: { orderItemId: true, qty: true },
+  });
+  return lines.some((l) => {
+    const billed = drafted.reduce((n, d) => (d.orderItemId === l.id ? n + Number(d.qty) : n), 0);
+    return billed - Number(l.deliveredQty ?? 0) > 0.001;
+  });
+}
+
+/**
  * B1659 PR-D (D-6, class sweep S-29): the shared out-of-step predicate, read live with NO stop audit-row gate. Returns the
  * kind of flag to show, or null when the order is in step. Advisory: a failed read says nothing.
  */
@@ -218,17 +259,25 @@ async function outOfStepKind(
  */
 export async function attachInvoicesNeedReview(
   db: AuditUserReader,
-  order: { id: string; tenantId?: string | null },
+  order: { id: string; tenantId?: string | null; status?: string | null },
   user: Pick<JwtPayload, "role" | "type">,
 ): Promise<void> {
   if (!seesInvoicesNeedReview(user)) return;
   try {
     if (!(await invoicesNeedReview(db, order.id))) {
-      const kind: FlagKind | null = (await lineLeftOff(db, order))
+      const leftOff = await lineLeftOff(db, order);
+      const overBilled = !leftOff && (await draftNotRestated(db, order));
+      const kind: FlagKind | null = leftOff
         ? "LINE_SHORT"
-        : await outOfStepKind(db, order);
+        : overBilled
+          ? "REVIEW"
+          : await outOfStepKind(db, order);
       (order as { invoicesNeedReview?: OrderInvoicesNeedReview }).invoicesNeedReview = kind
-        ? { flagged: true, reason: REASON_OF_KIND[kind], kind }
+        ? {
+            flagged: true,
+            reason: overBilled ? DRAFT_NOT_RESTATED_MESSAGE : REASON_OF_KIND[kind],
+            kind,
+          }
         : { flagged: false };
       return;
     }

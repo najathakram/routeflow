@@ -4,7 +4,7 @@ import * as React from "react";
 import { CheckCircle2, Clock } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { Button } from "@routeflow/ui/web";
-import { useSubscription } from "@/lib/api/billing";
+import { useFinishCheckout, useSubscription } from "@/lib/api/billing";
 import { isCheckoutCancelled, isStripeReturn } from "@/lib/checkout-return";
 
 type Outcome = "processing" | "received" | "failed" | "checking";
@@ -56,6 +56,11 @@ function PaidReturnNoticeBody() {
   const cancelled = isCheckoutCancelled(params);
   const cardAdded = params?.get("card") === "1";
   const startedAt = React.useRef(Date.now());
+  const { mutate: finishCheckout } = useFinishCheckout();
+  // W-2917: once per return (the body is keyed on the return query). The server finds the payment; nothing is sent.
+  React.useEffect(() => {
+    if (paid) finishCheckout();
+  }, [paid, finishCheckout]);
   // 706: poll only on the Stripe return (`?paid=1`, not a card add) and give up after POLL_CAP_MS, so an unknown
   // state cannot refetch the subscription forever; past the cap the neutral "checking" wording stays.
   const { data } = useSubscription({

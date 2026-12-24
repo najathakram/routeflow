@@ -1482,7 +1482,7 @@ export class OrdersService implements OnApplicationBootstrap {
         ...(dto.inlineReturn ? { inlineReturn: dto.inlineReturn } : {}),
       },
       user,
-      saleCreateOptions(sale, dto.idempotencyKey, () => (replay = true)),
+      saleCreateOptions(sale, dto.idempotencyKey, () => (replay = true), deliveredNow),
     );
     // A replayed sale that was voided or cancelled must never be resumed (no invoice, send, charge or status write).
     if (replay) await assertSaleReplayable(this.prisma.forTenant(), order);
@@ -3308,6 +3308,13 @@ export class OrdersService implements OnApplicationBootstrap {
                 // computeLineSubtotal results + regular tax + category tax, cents-
                 // rounded, less the order's discount (W-762).
                 projectedTotal: total,
+                storedTotal: priorOrderTotal,
+                refusalTotal: () =>
+                  unitEdit.totalWithoutKeptPieces(tx, activeItems, heldItems, order, {
+                    taxRate,
+                    isTaxExempt,
+                    shipping: shippingFee,
+                  }),
                 // B577: do the issued invoices survive this edit? Only a delivered, partially invoiced
                 // order (re-sync skipped) is SURE to; pre-delivery a deposit mirror is rewritten.
                 invoicesSurviveEdit:
@@ -3825,6 +3832,7 @@ export class OrdersService implements OnApplicationBootstrap {
             // shipping-fee edit that landed after the pre-tx snapshot is not billed away.
             shippingFee: true,
             discountAmount: true, // W-762: the edit re-total carries it
+            total: true, // W-2907: the credit judge's "before"
             routeRun: { select: { status: true } },
             routeRunStop: { select: { status: true } },
           },
@@ -4262,6 +4270,13 @@ export class OrdersService implements OnApplicationBootstrap {
             customerId: order.customerId,
             excludeOrderId: order.id,
             projectedTotal: total,
+            storedTotal: Number(live.total),
+            refusalTotal: () =>
+              unitEdit.totalWithoutKeptPieces(tx, activeItems, heldItems, live, {
+                taxRate,
+                isTaxExempt,
+                shipping: shippingFee,
+              }),
             principal: resolver,
           },
         );

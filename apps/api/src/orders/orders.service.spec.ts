@@ -7658,6 +7658,7 @@ describe("OrdersService", () => {
     // subtotal 15; tax rate is 0 in tests → projected total = 15.
     const editableOrder = () => ({
       ...MOCK_ORDER,
+      total: 10, // its line: 2 at 5.00
       status: "PENDING" as const,
       routeRun: null,
       lineItems: [
@@ -7881,6 +7882,7 @@ describe("OrdersService", () => {
     // OVER a $100 limit: exposure = 120 (open invoice balance) + 15 (projected) = 135.
     const editableOrder = () => ({
       ...MOCK_ORDER,
+      total: 10, // its line: 2 at 5.00
       status: "PENDING" as const,
       routeRun: null,
       lineItems: [

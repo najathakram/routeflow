@@ -184,7 +184,7 @@ import {
 import * as drafts from "./split-draft-reconcile";
 import { planOrderDraft, soleDraftTarget } from "./order-draft-plan";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
-import type { SaleEditPort, SaleRevision } from "./correction/sale-revision";
+import type { SaleEditPort, SaleRevision, UnissuedSaleVoider } from "./correction/sale-revision";
 import * as invAudit from "./invoice-audit";
 import { auditRestatement, countLinesChanged, REVISION_SELECT } from "./invoice-audit";
 import { rebuildKeptItems } from "./kept-invoice-lines";
@@ -214,8 +214,9 @@ import {
   placeUnbilledLinesFor,
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
-import { handFeeIds } from "./resync-plan";
+import { deliveryKeptRows, handFeeIds, shippingLeft } from "./resync-plan";
 import { pickupDueOf } from "./pickup-due";
+import { keepDraftsIfItWouldStop } from "./delivery-rebuild-fallback";
 import { assertNotWrittenOff, bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
@@ -351,6 +352,8 @@ export class InvoicesService {
   }
   private saleEditor?: SaleEditPort; // IF-1S PR 3: OrdersModule's InvoiceSaleEditor attaches itself (no module cycle)
   attachSaleEditor = (editor: SaleEditPort) => void (this.saleEditor = editor);
+  private saleVoider?: UnissuedSaleVoider;
+  attachSaleVoider = (voider: UnissuedSaleVoider) => void (this.saleVoider = voider);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -991,12 +994,11 @@ export class InvoicesService {
     planOnly?: boolean; // W-2667: the invoices it would create, nothing judged or written
   }): Promise<any[]> {
     const { order, remainingItems, isTaxExempt, db, tenantId, extraInvoiceData, include } = params;
-    const { planOnly } = params;
 
     // F2: billing a DRAFT order SELLS its lines. Refuse a banned one (the standard 409) BEFORE the
     // license guard, the split flag + its audit, the number reservation and the deposit-mirror send.
     const productIds = remainingItems.map(({ li }: any) => li.productId);
-    const judged = planOnly
+    const judged = params.planOnly
       ? undefined!
       : await judgeDraftOrderSale(this, tenantId, order, productIds);
 
@@ -1010,13 +1012,14 @@ export class InvoicesService {
       trackedCategoryId: li.trackedCategoryId ?? li.product?.trackedCategoryId ?? null,
     }));
     const { id: orderId, customerId } = order;
-    if (!planOnly) await this.authGuard.assertAuthorizedOrThrow({ customerId, lines, orderId });
+    if (!params.planOnly)
+      await this.authGuard.assertAuthorizedOrThrow({ customerId, lines, orderId });
 
     const groups = await this.groupOrderLinesForInvoicing(remainingItems, db);
 
     // F-05 #2093: flag (never block) + ONE audit row outside any tx; children inherit the flags.
     const sold = { tenantId, order, remainingItems };
-    const flagged = planOnly
+    const flagged = params.planOnly
       ? []
       : await flagSplitRestrictedLines(this.sellingRestrictions, this.prisma, this.logger, sold);
     const orderSubtotal = Number(order.subtotal) || 1;
@@ -1130,7 +1133,7 @@ export class InvoicesService {
       // and reconcileOrderDraftInvoice totals.
       gd.total = roundMoney(gd.subtotal + gd.taxAmount + gd.shippingFee - gd.discount);
     });
-    if (planOnly) return groupData;
+    if (params.planOnly) return groupData;
 
     const multi = groupData.length > 1;
     const invoiceGroupId = multi ? randomUUID() : null;
@@ -1390,10 +1393,8 @@ export class InvoicesService {
   async followPartialPrices(orderId: string, tx?: any, drop?: string[]) {
     if (!tx && !(await hasLiveOrderInvoice(this.prisma.forTenant(), orderId))) return noFollow();
     return inOrderBillingTx(this.prisma, tx, orderId, (db) =>
-      applyPartialPriceFollow(
-        ...([this.followDeps(), db, orderId] as const),
-        (id, items) => this.resyncInvoiceLedger(id, orderId, items, db),
-        drop,
+      applyPartialPriceFollow({ ...this.followDeps(), drop }, db, orderId, (id, items) =>
+        this.resyncInvoiceLedger(id, orderId, items, db),
       ),
     );
   }
@@ -1437,9 +1438,8 @@ export class InvoicesService {
 
   /** W-2667: what the counter hand-over will bill and ask for, planned by the writers it runs. */
   async pickupDue(orderId: string, left: Awaited<ReturnType<typeof drafts.leftDrafts>>) {
-    const tenantId = this.prisma.getTenantId();
     return pickupDueOf(this.splitDeps(), this.prisma.forTenant(), orderId, left, (opts) =>
-      this.createInvoiceFromOrderWithTenant(orderId, tenantId, undefined, opts),
+      this.createInvoiceFromOrderWithTenant(orderId, this.prisma.getTenantId(), undefined, opts),
     );
   }
 
@@ -1533,16 +1533,7 @@ export class InvoicesService {
     // Order-driven reconcile: the ORDER owns the fee. Subtract fee dollars already
     // carried by OTHER non-void invoices of this order (split/partial siblings) so
     // Σ(invoice fees) == order.shippingFee stays exact.
-    const otherFeeAgg = await db.invoice.aggregate({
-      where: { orderId, status: { not: InvoiceStatus.VOID }, id: { not: draft.id } },
-      _sum: { shippingFee: true },
-    });
-    const draftFee = Math.max(
-      0,
-      roundMoney(
-        Number((order as any).shippingFee ?? 0) - Number(otherFeeAgg._sum.shippingFee ?? 0),
-      ),
-    );
+    const draftFee = await shippingLeft(db, order, [draft.id]);
     const feeIds = await handFeeIds(db, order, draft); // B1659 PR-K: a hand-added fee on a DRAFT survives
     const nsf = await keptLines(db, draft.id, feeIds, isTaxExempt, discountBase); // #2242: NSF fees survive
     const taxAmount =
@@ -1701,7 +1692,9 @@ export class InvoicesService {
     // Provenance is a clean per-line partition only for createSplitInvoices siblings / a lone mirror.
     // BAIL (leave the invoices as created, never a double) when it is not: an untracked line, a
     // line also billed by a finalized invoice, or a line shared by two open drafts (SA-681).
-    if (!isCleanDraftPartition(invoices)) return null;
+    const { feeIds, orderRows } = await deliveryKeptRows(db, orderId, invoices); // W-2757
+    if (!isCleanDraftPartition(orderRows)) return null;
+    const newlyReached = !isCleanDraftPartition(invoices); // W-2757: see keepDraftsIfItWouldStop
 
     const order = await db.order.findUnique({
       where: { id: orderId },
@@ -1711,24 +1704,36 @@ export class InvoicesService {
     });
     if (!order) return null;
 
-    // Partition the order's lines by WHICH draft already bills them (the invoice item's
-    // orderItemId == the createSplitInvoices grouping — clean because the guard above
-    // proved no line is shared across drafts or with a finalized invoice), then rebuild
-    // each draft from its own lines on the delivered basis.
-    const lineById = new Map<string, any>(order.lineItems.map((li: any) => [li.id, li]));
-    // SA-1098 A-3: a live line on NO non-void invoice (delivered at 0, so it left its draft) goes back on one first.
-    const members = await placeUnbilledLinesFor(db, orderId, {
-      invoices,
-      drafts,
-      lines: order.lineItems,
-      quiet: onOrder, // Undo: nothing is delivered, so a line left off is not flagged as a delivered one
-      groupLines: (items) => this.groupOrderLinesForInvoicing(items, db),
-    });
-    const pairs = drafts.map((d: any) => ({
-      draft: d,
-      lines: (members.get(d.id) ?? []).map((id) => lineById.get(id)).filter(Boolean),
-    }));
-    return this.rebuildSiblingDrafts(order, pairs, onOrder ? "order" : "delivered", db);
+    const rebuild = async () => {
+      // Partition the order's lines by WHICH draft already bills them (the invoice item's
+      // orderItemId == the createSplitInvoices grouping — clean because the guard above
+      // proved no line is shared across drafts or with a finalized invoice), then rebuild
+      // each draft from its own lines on the delivered basis.
+      const lineById = new Map<string, any>(order.lineItems.map((li: any) => [li.id, li]));
+      // SA-1098 A-3: a live line on NO non-void invoice (delivered at 0, so it left its draft) goes back on one first.
+      const members = await placeUnbilledLinesFor(db, orderId, {
+        invoices,
+        drafts,
+        lines: order.lineItems,
+        quiet: onOrder, // Undo: nothing is delivered, so a line left off is not flagged as a delivered one
+        groupLines: (items) => this.groupOrderLinesForInvoicing(items, db),
+      });
+      const pairs = drafts.map((d: any) => ({
+        draft: d,
+        lines: (members.get(d.id) ?? []).map((id) => lineById.get(id)).filter(Boolean),
+        feeIds,
+      }));
+      return this.rebuildSiblingDrafts(order, pairs, onOrder ? "order" : "delivered", db);
+    };
+    if (!newlyReached) return rebuild();
+    // One draft can hold two invoice groups (a regulated line landed on it): a line can be left off then too.
+    const live = order.lineItems.filter((li: any) => li.status !== "CANCELLED");
+    const groups = await this.groupOrderLinesForInvoicing(
+      live.map((li: any) => ({ li, remainingQty: 1 })),
+      db,
+    );
+    const parts = Math.max(invoices.length, groups.length);
+    return keepDraftsIfItWouldStop(db, { orderId, parts }, rebuild);
   }
 
   /**
@@ -1947,7 +1952,8 @@ export class InvoicesService {
     // so the sums agree). On mismatch (the fee changed on the order side) re-seed
     // the whole fee onto the largest-subtotal sibling and zero the rest — mirrors
     // createSplitInvoices.
-    const orderFee = roundMoney(Number(order.shippingFee ?? 0));
+    const ids = perDraft.map((pd) => pd.draft.id);
+    const orderFee = await shippingLeft(db, order, ids); // a sent invoice keeps the shipping it carries
     const currentFeeSum = roundMoney(
       perDraft.reduce((s, pd) => s + Number(pd.draft.shippingFee ?? 0), 0),
     );
@@ -3300,7 +3306,7 @@ export class InvoicesService {
     };
   }
 
-  async voidInvoice(id: string, user: TillUser, dto?: VoidInvoiceDto) {
+  async voidInvoice(id: string, user: TillUser, dto?: VoidInvoiceDto, inTurn = false) {
     await counterPay.voidScope(this.prisma, id, user); // W-870: VOID_SALE on a till invoice
     const inv = await this.prisma.forTenant().invoice.findUnique({
       where: { id },
@@ -3311,6 +3317,9 @@ export class InvoicesService {
     // #2255 / SA-404: fast pre-tx refusal; the tx re-checks it on the locked row.
     const refusal = voidRefusal(externalPaidOn(inv.payments ?? []));
     if (refusal) throw new BadRequestException(refusal);
+    const again = (): Promise<unknown> => this.voidInvoice(id, user, dto, true); // W-2860: read again once it is this sale's turn
+    const voided = !inTurn && (await this.saleVoider?.voidUnissued(inv, dto?.reason, user, again));
+    if (voided) return voided;
     // One transaction: the void + invoicedQty decrements are atomic. We free the qty on the source order so the operator can
     // re-split into multiple invoices after void — the user's "after delivering
     // an order, it should be possible to split it into multiple invoices"

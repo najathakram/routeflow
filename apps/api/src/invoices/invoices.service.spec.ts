@@ -1458,7 +1458,7 @@ describe("InvoicesService", () => {
       await service.reconcileOrderDraftInvoice("o-dep", { basis: "order" });
 
       const data = prisma.invoice.update.mock.calls[0][0].data;
-      expect(data.status).not.toBe(InvoiceStatus.PAID); // SENT, or OVERDUE past the due day
+      expect(data.status).toBe(InvoiceStatus.SENT); // whatever the due day (W-2890)
     });
 
     it("excludes a VOID payment from the recomputed status, same as findAll/findOne", async () => {
@@ -8464,6 +8464,24 @@ describe("InvoicesService", () => {
 
         const data = (prisma.invoice.update.mock.calls[0][0] as any).data;
         expect(data.status).toBe(InvoiceStatus.OVERDUE);
+      });
+
+      it("W-2890: a stored OVERDUE that is overpaid turns SENT on a plain save and stays SENT on the next one", async () => {
+        const inv = {
+          id: "inv-overpaid",
+          status: InvoiceStatus.OVERDUE as InvoiceStatus,
+          total: 100,
+          dueDate: new Date("2026-01-01"), // long past
+          internalNotes: null,
+          payments: [{ status: "PAID", amount: 130 }],
+        };
+        prisma.invoice.findUnique.mockImplementation(async () => ({ ...inv }));
+        prisma.invoice.update.mockImplementation(async ({ data }: any) => Object.assign(inv, data));
+
+        for (const referenceNumber of ["PO-1", "PO-2"]) {
+          await service.updateTerms("inv-overpaid", { referenceNumber }, ADMIN);
+          expect(inv).toMatchObject({ status: InvoiceStatus.SENT, referenceNumber });
+        }
       });
 
       it("appends an internalNotes breadcrumb noting the dueDate change", async () => {

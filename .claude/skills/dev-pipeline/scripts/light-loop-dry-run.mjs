@@ -87,11 +87,11 @@ function check(name, cond, extra) {
   else { failures++; console.log(`  FAIL ${name}${extra ? ` — ${extra}` : ''}`) }
 }
 const byLabel = (calls, p) => calls.filter((c) => c.label.startsWith(p))
-const FULL_IDS = ['claude-fable-5-1', 'claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-4-5']
+const ALIASES = ['opus', 'sonnet', 'haiku']
 
 // The house rules every scenario re-checks (mirrors dry-run.mjs's houseRules).
 function houseRules(calls) {
-  check('every agent call carries a full model id', calls.every((c) => FULL_IDS.includes(c.model)), JSON.stringify([...new Set(calls.map((c) => c.model))]))
+  check('every agent call carries a generic model alias', calls.every((c) => ALIASES.includes(c.model)), JSON.stringify([...new Set(calls.map((c) => c.model))]))
   check('every agent call carries an effort', calls.every((c) => !!c.effort), JSON.stringify(calls.filter((c) => !c.effort).map((c) => c.label)))
   check('every prompt opens with the byte-identical RUN_PREFIX (repo note first)', calls.every((c) => c.prompt.startsWith('You are working in the current directory') || c.prompt.startsWith('ALL work happens')), JSON.stringify(calls.filter((c) => !(c.prompt.startsWith('You are working in the current directory') || c.prompt.startsWith('ALL work happens'))).map((c) => c.label)))
   check('every prompt carries a PHASE: <alias> · LABEL: <slug> tag', calls.every((c) => /PHASE: .+ · LABEL: .+/.test(c.prompt)), JSON.stringify(calls.filter((c) => !/PHASE: .+ · LABEL: .+/.test(c.prompt)).map((c) => c.label)))
@@ -181,7 +181,7 @@ const scenarios = [
       // fix's confirmed credit goes there -- never a blanket 'Final pass'.
       check('confirmedByPhase["Gate & Review"] is 1 (the finding originated in Review; F4 credits the originating phase)', r.confirmedByPhase['Gate & Review'] === 1, JSON.stringify(r.confirmedByPhase))
       check('confirmedByPhase["Final pass"] stays 0 (F4 -- crediting no longer defaults there)', r.confirmedByPhase['Final pass'] === 0, JSON.stringify(r.confirmedByPhase))
-      check('the executor ran on the mechanical tier: Sonnet 5.5 at medium effort (never low for code, ruling 2026-09-29)', byLabel(calls, 'execute:').every((c) => c.model === 'claude-sonnet-5-5' && c.effort === 'medium'))
+      check('the executor ran on the mechanical tier: Sonnet 5.5 at medium effort (never low for code, ruling 2026-09-29)', byLabel(calls, 'execute:').every((c) => c.model === 'sonnet' && c.effort === 'medium'))
       check('phase() marked Baseline, Implement, Gate & Review, Fix, Final pass — one fix round entered Fix', JSON.stringify(phaseCalls) === JSON.stringify(['Baseline', 'Implement', 'Gate & Review', 'Fix', 'Final pass']), JSON.stringify(phaseCalls))
       houseRules(calls)
     },
@@ -227,7 +227,7 @@ const scenarios = [
     assert({ result: r, calls }) {
       const reviews = byLabel(calls, 'review:')
       check('exactly two review lenses ran', reviews.length === 2, reviews.map((c) => c.label))
-      check('both lenses ran on Opus at medium effort (routine packages; high only when a package is HIGH-risk, ruling 2026-09-29)', reviews.every((c) => c.model === 'claude-opus-5-5' && c.effort === 'medium'))
+      check('both lenses ran on Opus at medium effort (routine packages; high only when a package is HIGH-risk, ruling 2026-09-29)', reviews.every((c) => c.model === 'opus' && c.effort === 'medium'))
       check('both lenses tagged PHASE: Gate & Review', reviews.every((c) => c.phase === 'Gate & Review'))
       check('a warm-up preceded the two-lens wave', byLabel(calls, 'warmup').length >= 1)
     },
@@ -240,8 +240,8 @@ const scenarios = [
     assert({ result: r, calls }) {
       const plans = calls.filter((c) => c.label === 'fix-plan' || c.label === 'fix-plan:fallback')
       check('fix-plan (Opus high) then fix-plan:fallback (Opus xhigh) both ran', plans.length === 2 && plans[0].label === 'fix-plan' && plans[1].label === 'fix-plan:fallback', JSON.stringify(plans.map((c) => c.label)))
-      check('the primary fix plan ran on Opus at high effort (ruling 2026-09-29; was Fable)', plans[0].model === 'claude-opus-5-5' && plans[0].effort === 'high')
-      check('the fallback ran on Opus at xhigh effort', plans[1].model === 'claude-opus-5-5' && plans[1].effort === 'xhigh')
+      check('the primary fix plan ran on Opus at high effort (ruling 2026-09-29)', plans[0].model === 'opus' && plans[0].effort === 'high')
+      check('the fallback ran on Opus at xhigh effort', plans[1].model === 'opus' && plans[1].effort === 'xhigh')
       check('the fallback\'s decision was actually used to execute a fix', byLabel(calls, 'execute:').length === 1)
       check('the Opus FALLBACK fix-planner is EXEMPT from the F8 tool-call cap — it decides from brief text alone, zero repo access', !plans[1].prompt.includes('tool calls'), plans[1].prompt)
     },
@@ -297,8 +297,8 @@ const scenarios = [
       check('result.rounds is 1 (== maxFixRounds — the cap still applies under BLOCK)', r.rounds === 1, r.rounds)
       check('result.clean is false (recheck still reports BLOCK/findings)', r.clean === false)
       const exec = calls.find((c) => c.label === 'execute:0')
-      check('the opus-tier executor ran on Sonnet 5.5 at high effort -- no Opus executor writes code', !!exec && exec.model === 'claude-sonnet-5-5' && exec.effort === 'high', JSON.stringify(exec && [exec.model, exec.effort]))
-      check('no execute: call anywhere ran on Opus', byLabel(calls, 'execute:').every((c) => c.model !== 'claude-opus-5-5'))
+      check('the opus-tier executor ran on Sonnet 5.5 at high effort -- no Opus executor writes code', !!exec && exec.model === 'sonnet' && exec.effort === 'high', JSON.stringify(exec && [exec.model, exec.effort]))
+      check('no execute: call anywhere ran on Opus', byLabel(calls, 'execute:').every((c) => c.model !== 'opus'))
       const recheckCall = calls.find((c) => c.label === 'recheck')
       check('the recheck prompt carries the 12-tool-call cap (F8)', !!recheckCall && recheckCall.prompt.includes('Hard cap: 12 tool calls'))
     },
@@ -313,16 +313,16 @@ const scenarios = [
     assert({ calls }) {
       const VERIFY = 'run a real check that exercises the change before reporting it done'
       const review = calls.find((c) => c.label === 'review:correctness')
-      check('HIGH-risk review ran on Opus at high effort', !!review && review.model === 'claude-opus-5-5' && review.effort === 'high', JSON.stringify(review && [review.model, review.effort]))
+      check('HIGH-risk review ran on Opus at high effort', !!review && review.model === 'opus' && review.effort === 'high', JSON.stringify(review && [review.model, review.effort]))
       const recheck = calls.find((c) => c.label === 'recheck')
-      check('HIGH-risk recheck ran on Opus at high effort', !!recheck && recheck.model === 'claude-opus-5-5' && recheck.effort === 'high', JSON.stringify(recheck && [recheck.model, recheck.effort]))
+      check('HIGH-risk recheck ran on Opus at high effort', !!recheck && recheck.model === 'opus' && recheck.effort === 'high', JSON.stringify(recheck && [recheck.model, recheck.effort]))
       const plan = calls.find((c) => c.label === 'fix-plan')
-      check('the primary fix plan ran on Opus at high effort', !!plan && plan.model === 'claude-opus-5-5' && plan.effort === 'high', JSON.stringify(plan && [plan.model, plan.effort]))
+      check('the primary fix plan ran on Opus at high effort', !!plan && plan.model === 'opus' && plan.effort === 'high', JSON.stringify(plan && [plan.model, plan.effort]))
       const build = calls.find((c) => c.label === 'build:WP1')
       check('the build prompt carries the verification paragraph', !!build && build.prompt.includes(VERIFY))
       const exec = calls.find((c) => c.label === 'execute:0')
       check('the execute prompt carries the verification paragraph', !!exec && exec.prompt.includes(VERIFY))
-      check('no agent that writes code (build/execute) ran on Opus', calls.filter((c) => c.label.startsWith('build:') || c.label.startsWith('execute:')).every((c) => c.model === 'claude-sonnet-5-5'))
+      check('no agent that writes code (build/execute) ran on Opus', calls.filter((c) => c.label.startsWith('build:') || c.label.startsWith('execute:')).every((c) => c.model === 'sonnet'))
     },
   },
 ]
@@ -341,13 +341,13 @@ for (const s of scenarios) {
 }
 // F5 static check: the fix-plan brief must be capped exactly like pipeline.js's
 // capFableBrief() (same byte cap, same truncation marker, applied before BOTH
-// the Fable call and its Opus fallback). None of the canned scenarios above
+// the Opus planner call and its xhigh retry). None of the canned scenarios above
 // produce an 8 KB+ brief, so this greps the source directly rather than
 // forcing an artificial giant-findings scenario onto the shared harness.
-console.log('\nF5. Fable brief cap (static check on the source)')
+console.log('\nF5. Planner brief cap (legacy FABLE_BRIEF_CAP_BYTES name) (static check on the source)')
 check('an 8192-byte cap constant is defined, mirroring CFG.caps.fableBriefBytes', /FABLE_BRIEF_CAP_BYTES\s*=\s*8192/.test(src))
 check('the truncation marker matches pipeline.js\'s capFableBrief() verbatim', /\[truncated at 8 KB — packager must tighten\]/.test(src))
-check('runFixPlan caps the brief once and reuses it for both the Fable call and its Opus fallback', /const capped = capFableBrief\(fixPlanPrompt\(brief\)\)/.test(src) && (src.match(/askAgent\(capped\.text/g) || []).length === 2)
+check('runFixPlan caps the brief once and reuses it for both the Opus planner call and its xhigh retry', /const capped = capFableBrief\(fixPlanPrompt\(brief\)\)/.test(src) && (src.match(/askAgent\(capped\.text/g) || []).length === 2)
 
 // SOURCE SCAN (owner ruling — light-loop.js runs in a sandbox with NO host
 // globals; capFableBrief's `Buffer.from`/`Buffer.byteLength` crashed it with

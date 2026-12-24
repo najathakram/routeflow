@@ -5,7 +5,7 @@ import { useShellInsets } from "@/lib/use-shell-left";
 import { PriceReason } from "@/components/PriceReason";
 import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { avgCostText } from "@/components/CostPerBox";
-import { useBarHeightWithInset } from "./use-bar-height";
+import { useBarHeightWithInset, useToastInset } from "./use-bar-height";
 import { useRouter } from "next/navigation";
 import { ArrowLeft, Plus, Pencil, Trash2, Search, Eye, Download } from "lucide-react";
 import { Button, Card, useToast, cn } from "@routeflow/ui/web";
@@ -49,11 +49,7 @@ import { saleLineStaffPriced, saleLinePricing } from "@/lib/sale-line-pricing";
 import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
 import { apiClient } from "@/lib/api-client";
 import { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
-import {
-  invoiceCreateKeyCopy,
-  isInvoiceCreateKeyReused,
-  type UnknownSale,
-} from "@routeflow/types/sale-attempt";
+import { invoiceCreateKeyCopy, type UnknownSale } from "@routeflow/types/sale-attempt";
 import { SaleUnknownPanel } from "./_components/SaleUnknownPanel";
 import { removeBlockedLines, useInvoiceLicenseGuard } from "./_components/InvoiceLicenseGuard";
 import { keptDraftInvoiceId, keptDraftToast } from "@/lib/kept-draft-invoice";
@@ -145,6 +141,7 @@ import { DeliveryQuestion } from "./_components/DeliveryQuestion";
 import { invoiceDraftKey, isPristineForm } from "@/lib/invoice-draft-storage";
 import { catalogPricing } from "./invoice-catalog-price";
 import { useInvoiceDraft } from "./use-invoice-draft";
+import { useInvoiceCreateAnswer } from "./invoice-create-answer";
 import { useDefaultDeposit } from "./use-default-deposit";
 import { DepositSchedule } from "./_components/DepositSchedule";
 import { useSellAgain } from "./use-sell-again";
@@ -193,8 +190,8 @@ export default function NewInvoicePage() {
   const w = unitWords();
   const router = useRouter();
   const { setTitle } = usePageTitle();
-  const { toast } = useToast();
-  const createInvoice = useCreateInvoice();
+  const toaster = useToast();
+  const { toast } = toaster;
   const updateInvoice = useUpdateInvoice();
   const createSale = useCreateSale();
   const revertToDraft = useRevertInvoiceToDraft({ localErrorToast: true }); // F13: the success toast's Undo
@@ -213,8 +210,15 @@ export default function NewInvoicePage() {
   const [basis, setBasis] = React.useState<InvoiceBasis | null>(null);
   const shell = useShellInsets(); // the bar spans the page: not under the sidebar rail, not under the scrollbar
   const [actionBarH, actionBarCb] = useBarHeightWithInset(basis !== null && basis !== "existing");
+  const answer = useInvoiceCreateAnswer(toaster);
   const barOn = basis !== null && basis !== "existing" && actionBarH > 0;
   useMainScrollPadding(barOn ? actionBarH + 16 : 0); // F02
+  const [moreMenuH, setMoreMenuH] = React.useState(0);
+  const moreMenuRef = React.useCallback(
+    (el: HTMLElement | null) => setMoreMenuH(el?.offsetHeight ?? 0),
+    [],
+  );
+  useToastInset(barOn ? actionBarH + moreMenuH : 0); // W-2762: no message over the bar or its open menu
   const { saleStart, startLoading } = useInvoiceStartBasis(setBasis); // IF-1b: `sale` opens on the sale form
   // Unknown (loading or a failed read) is never "on". While it loads, the sale buttons are held (W-2627).
   const { invoiceFirst, loading: settingsLoading } = useInvoiceFirstRead();
@@ -257,8 +261,10 @@ export default function NewInvoicePage() {
       draftToken.current = saved?.updatedAt;
       return liveId;
     }
-    const created: any = await createInvoice.mutateAsync(
-      rw.attach(dto as object) as Parameters<typeof createInvoice.mutate>[0],
+    const created: any = await answer.create(
+      createInvoice.mutateAsync(
+        rw.attach(dto as object) as Parameters<typeof createInvoice.mutate>[0],
+      ),
     );
     draftToken.current = created?.updatedAt;
     draftCustomer.current = (dto as { customerId?: string }).customerId;
@@ -287,7 +293,7 @@ export default function NewInvoicePage() {
     pickedId: customer?.id,
     token: draftToken,
     api: { post: (u, b) => apiClient.post(u, rw.attach(b as object)) }, // row 510: the move carries the ack
-    fresh: (dto) => createInvoice.mutateAsync(rw.attach(dto as object) as any),
+    fresh: (dto) => answer.create(createInvoice.mutateAsync(rw.attach(dto as object) as any)),
     setDraftId: setCurrentDraftId,
   }); // F5: the draft follows the customer picked last
   const [reference, setReference] = React.useState("");
@@ -641,6 +647,9 @@ export default function NewInvoicePage() {
   // Inputs only (never a total): the footer totals below are recomputed from the lines on every render, including
   // right after a restore. Offered, never applied silently; this page has no URL prefill to collide with.
   const draftKey = invoiceDraftKey(authUser?.tenantSlug ?? getTenantCookie(), authUser?.id);
+  const depositCleared = depositPayload().depositPercent === null;
+  const notesCleared = notesWire() === "";
+  const termsCleared = termsWire() === "";
   const draftForm = React.useMemo(
     () =>
       basis === "newSale" || basis === "standalone"
@@ -665,6 +674,9 @@ export default function NewInvoicePage() {
             depositOpen,
             depositPercent,
             depositDueDate,
+            depositCleared,
+            notesCleared,
+            termsCleared,
             adjustment,
             lines: items,
           }
@@ -684,11 +696,15 @@ export default function NewInvoicePage() {
       depositOpen,
       depositPercent,
       depositDueDate,
+      depositCleared,
+      notesCleared,
+      termsCleared,
       adjustment,
       items,
     ],
   );
   const draft = useInvoiceDraft(draftKey, draftForm);
+  const createInvoice = useCreateInvoice(draft.submitKey);
   const [draftBusy, setDraftBusy] = React.useState(false);
   const [draftNotice, setDraftNotice] = React.useState<string | null>(null);
   const [draftRestored, setDraftRestored] = React.useState(false);
@@ -734,12 +750,12 @@ export default function NewInvoicePage() {
       const restoredIssue = s.issueDate || saleToday || "";
       setIssueDate(restoredIssue);
       setDueDate(s.dueDate || (restoredIssue ? addDaysIso(restoredIssue, 30) : ""));
-      setTermsText(s.termsText);
-      setNotes(s.notes);
+      setTermsText(s.termsText, !!s.submitKey && s.termsCleared);
+      setNotes(s.notes, !!s.submitKey && s.notesCleared);
       setDeliveredNow(s.deliveredNow);
       if (s.deliveredOn) deliveredOnPicked.current = true; // a restored draft keeps its own date
       setDeliveredOn(s.deliveredOn || saleToday || "");
-      restoreDeposit(s, !!s.customer);
+      restoreDeposit(s, s.customer?.id);
       setAdjustment(s.adjustment);
       seenProducts.current = r.products;
       const lines = s.lines.map((l) => ({ ...createEmptyItem(), ...l }) as LineItemState);
@@ -1312,6 +1328,7 @@ export default function NewInvoicePage() {
   }
 
   async function handlePreview(lines: LineItemState[] = items) {
+    answer.close();
     if (priceBlocked) return;
     // Lenient check — only customer + dates required. Empty rows are dropped.
     if (!validateForPreview()) return;
@@ -1342,6 +1359,7 @@ export default function NewInvoicePage() {
     } catch (err) {
       if (rw.handle(err, () => handlePreview(lines))) return; // row 510
       if (licenseGuard.handle(err, () => handlePreview(lines))) return; // C-1: the draft save
+      if (answer.unconfirmedCreate(err)) return;
       toast({
         title: "Couldn't build preview",
         description:
@@ -1366,6 +1384,7 @@ export default function NewInvoicePage() {
    */
   const [downloadLoading, setDownloadLoading] = React.useState(false);
   async function handleDownload(lines: LineItemState[] = items) {
+    answer.close();
     if (priceBlocked) return;
     if (!validateForPreview()) return;
     setDownloadLoading(true);
@@ -1391,6 +1410,7 @@ export default function NewInvoicePage() {
     } catch (err) {
       if (rw.handle(err, () => handleDownload(lines))) return; // row 510
       if (licenseGuard.handle(err, () => handleDownload(lines))) return; // C-1
+      if (answer.unconfirmedCreate(err)) return;
       toast({
         title: "Couldn't generate PDF",
         description:
@@ -1427,6 +1447,7 @@ export default function NewInvoicePage() {
   }
 
   function handleSubmit(sendNow: boolean, lines: LineItemState[] = items, live = currentDraftId) {
+    answer.close();
     if (saveBlocked) return;
     if (!validate()) return;
 
@@ -1437,7 +1458,11 @@ export default function NewInvoicePage() {
         // F5: the draft was made for another customer: move it (or start a fresh one), then save on it.
         alignDraft(dto, live).then(
           (id) => handleSubmit(sendNow, lines, id),
-          alignFailed(toast, (e) => rw.handle(e, () => handleSubmit(sendNow, lines, live))),
+          alignFailed(
+            toast,
+            (e) =>
+              rw.handle(e, () => handleSubmit(sendNow, lines, live)) || answer.unconfirmedCreate(e),
+          ),
         );
         return;
       }
@@ -1487,13 +1512,14 @@ export default function NewInvoicePage() {
     createInvoice.mutate(rw.attach(dto) as Parameters<typeof createInvoice.mutate>[0], {
       onSuccess: (invoice) => {
         draft.clear();
-        toast({
-          title: sendNow ? "Invoice sent" : "Draft saved",
-          description: sendNow
-            ? `Invoice ${invoice.invoiceNumber} has been sent.`
-            : `Invoice ${invoice.invoiceNumber} saved as draft.`,
-          variant: "success",
-        });
+        if (!answer.replayed(invoice))
+          toast({
+            title: sendNow ? "Invoice sent" : "Draft saved",
+            description: sendNow
+              ? `Invoice ${invoice.invoiceNumber} has been sent.`
+              : `Invoice ${invoice.invoiceNumber} saved as draft.`,
+            variant: "success",
+          });
         router.push(`/invoices/${invoice.id}`);
       },
       onError: (err: unknown) => {
@@ -1509,21 +1535,11 @@ export default function NewInvoicePage() {
           router.push(`/invoices/${keptId}`);
           return;
         }
-        // IF-1a R-633d2: the create key's outcome is fixed copy. The 409 means the key's first invoice WAS saved, so
-        // never "try again" (that creates a second one); the 410 means that invoice was voided or deleted.
-        const keyCopy = invoiceCreateKeyCopy(err);
-        if (keyCopy) {
-          const saved = isInvoiceCreateKeyReused(err);
-          toast({
-            title: saved ? "Invoice already saved" : "Failed to create invoice",
-            description: keyCopy,
-            variant: saved ? "warning" : "error",
-          });
-          return;
-        }
+        if (answer.unconfirmed(err)) return;
         toast({
           title: "Failed to create invoice",
           description:
+            invoiceCreateKeyCopy(err) ?? // IF-1a R-633d2: the 410, that invoice was voided or deleted
             priceRightsRefusalCopy(err) ??
             unitRefusal(err, lines) ??
             codedToastCopy(err) ??
@@ -2721,7 +2737,7 @@ export default function NewInvoicePage() {
             >
               Cancel
             </button>
-            <NewSaleBarMore actions={barActions} />
+            <NewSaleBarMore actions={barActions} menuRef={moreMenuRef} />
             {/* DraftDock portals the parked-drafts button here, so it never floats over a line. */}
             <DraftDockSlot className="max-md:[&_.dd-icon]:inline max-md:[&_.dd-word]:sr-only" />
           </div>

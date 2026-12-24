@@ -421,7 +421,10 @@ function make(opts: Opts = {}) {
       // the X1 re-check re-reads the stored subscription under the tenant lock
       findUnique: jest.fn(async () => ({ ...sub })),
     },
+    // W-2917: the notice reads what covers the business (nothing here)
+    rfInvoice: { findMany: jest.fn().mockResolvedValue([]) },
     auditLog: {
+      findMany: jest.fn().mockResolvedValue([]),
       create: jest.fn(async ({ data }: any) => {
         audits.push({ ...data, createdAt: new Date() });
         return {};
@@ -2106,7 +2109,7 @@ describe("X1: a STALE checkout never completes over a newer billing state", () =
           checkoutSessionId: "cs_1",
         });
         expect(told[0].meta.message).toBe(
-          "Paid checkout for Acme was NOT applied: its subscription sub_1 was already cancelled when the completion arrived, so nothing was attached to the tenant. Check Stripe: refund the first invoice if the cancellation did not.",
+          "Paid checkout for Acme was NOT applied: its subscription sub_1 was already cancelled when the completion arrived, so nothing was attached to the tenant. Check Stripe: refund the first invoice if the cancellation did not, unless it is the payment you recorded.",
         );
         expect(h.sub.stripeSubId).toBeNull();
         expect(h.prisma.tenantSubscription.upsert).not.toHaveBeenCalled();

@@ -2,11 +2,12 @@
 import type * as React from "react";
 import type { AuditEntityType, AuditHistoryEntry, AuditSnapshot } from "@routeflow/types";
 import { AUDIT_HISTORY_SINCE } from "@routeflow/types";
-import { Button, Card } from "@routeflow/ui/web";
+import { Button, Card, badgeStatusLabel } from "@routeflow/ui/web";
 import { useAuditHistory } from "@/lib/api/audit";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { invoiceMoveHistoryLine } from "@/components/invoices/invoice-move-copy";
+import { PAYMENT_VOID_REASON_COPY } from "@routeflow/types/payment-void-reason-copy";
 
 /**
  * W-1504 R16 / T37: one record's History (invoice, credit note; more placements in PR-8b). Rows come from
@@ -25,13 +26,24 @@ const VALUE_FIELDS: { key: string; label: string; money: boolean }[] = [
   { key: "amountUsed", label: "Amount used", money: true },
 ];
 
+/** The stored void-reason codes, in words; anything else is a reason a person typed. */
+const REASON_WORDS: Record<string, string> = {
+  STAFF_VOID: "Voided by staff",
+  BOUNCED: "Check bounced",
+  SALE_VOIDED: "Sale voided",
+  SOURCE_BOUNCED: "The check behind this credit bounced",
+  SOURCE_VOIDED: "The payment behind this credit was voided",
+  MISAPPLIED: PAYMENT_VOID_REASON_COPY.MISAPPLIED.label,
+  REPAIR: "Corrected by RouteFlow",
+};
+
 const isForbidden = (err: unknown) =>
   (err as { response?: { status?: number } } | null)?.response?.status === 403;
 
-function valueText(v: unknown, money: boolean): string {
+function valueText(v: unknown, key: string, money: boolean): string {
   if (v === undefined || v === null || v === "") return "—";
   if (money && (typeof v === "number" || typeof v === "string")) return formatMoney(v);
-  return String(v);
+  return key === "status" ? badgeStatusLabel(String(v)) : String(v);
 }
 
 function valueLines(entry: AuditHistoryEntry): string[] {
@@ -39,7 +51,8 @@ function valueLines(entry: AuditHistoryEntry): string[] {
   const before: AuditSnapshot = entry.before ?? {};
   const after: AuditSnapshot = entry.after ?? {};
   return VALUE_FIELDS.filter((f) => f.key in before || f.key in after).map(
-    (f) => `${f.label}: ${valueText(before[f.key], f.money)} → ${valueText(after[f.key], f.money)}`,
+    (f) =>
+      `${f.label}: ${valueText(before[f.key], f.key, f.money)} → ${valueText(after[f.key], f.key, f.money)}`,
   );
 }
 
@@ -61,7 +74,9 @@ export function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
           })}
         </p>
       ) : (
-        entry.reason != null && <p className="text-xs text-navy/80">{entry.reason}</p>
+        entry.reason != null && (
+          <p className="text-xs text-navy/80">{REASON_WORDS[entry.reason] ?? entry.reason}</p>
+        )
       )}
       {valueLines(entry).map((line) => (
         <p key={line} className="money text-xs text-navy/70">

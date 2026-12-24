@@ -47,6 +47,8 @@ export interface FollowDeps {
   /** InvoicesService.applyMsrpSnapshots, bound (stamps each rebuilt line's MSRP like every other builder). */
   applyMsrp(db: any, customerId: string, items: any[]): Promise<void>;
   tenantId: string | null;
+  /** W-2667: rows of goods a full list left out: they come off, and nothing is re-priced. */
+  drop?: string[];
 }
 
 /** B1461: the ONE regulated-ledger funnel's own signature (INVOICE_BILLED -> syncInvoiceEntries). */
@@ -98,7 +100,6 @@ export async function planPartialPriceFollow(
   deps: FollowDeps,
   db: any,
   orderId: string,
-  drop: string[] = [], // W-2667: rows of goods a full list left out: they come off, and nothing is re-priced
 ): Promise<FollowPlan> {
   const none: FollowPlan = { drafts: [], issuedPartialsUnchanged: [] };
   const invoices: any[] = await db.invoice.findMany({
@@ -161,7 +162,7 @@ export async function planPartialPriceFollow(
     const fresh = new Map<string, any>();
     for (const it of inv.items) {
       const li = it.orderItemId ? lineById.get(it.orderItemId) : undefined;
-      if (drop.length || !li || isNsfLine(it)) continue;
+      if (deps.drop || !li || isNsfLine(it)) continue;
       let f: any;
       try {
         f = deps.buildItem(li, Number(it.qty), deps.tenantId, {
@@ -186,7 +187,7 @@ export async function planPartialPriceFollow(
         Math.abs(Number(f.subtotal) - Number(it.subtotal)) > MONEY_EPS;
       if (stale) fresh.set(it.id, f);
     }
-    const rows = inv.items.filter((it: any) => !drop.includes(it.id));
+    const rows = inv.items.filter((it: any) => !deps.drop?.includes(it.id));
     if (fresh.size > 0 || rows.length < inv.items.length) {
       if (inv.status !== InvoiceStatus.DRAFT) {
         plan.issuedPartialsUnchanged.push({ invoiceId: inv.id, invoiceNumber: inv.invoiceNumber });
@@ -266,12 +267,13 @@ export async function applyPartialPriceFollow(
   db: any,
   orderId: string,
   resyncLedger: FollowLedgerResync,
-  drop?: string[],
 ): Promise<{ issuedPartialsUnchanged: FollowPlan["issuedPartialsUnchanged"]; followed: string[] }> {
-  const plan = await planPartialPriceFollow(deps, db, orderId, drop);
+  const plan = await planPartialPriceFollow(deps, db, orderId);
   for (const d of plan.drafts) {
-    if (drop)
-      await db.invoiceItem.deleteMany({ where: { invoiceId: d.invoiceId, id: { in: drop } } });
+    if (deps.drop)
+      await db.invoiceItem.deleteMany({
+        where: { invoiceId: d.invoiceId, id: { in: deps.drop } },
+      });
     for (const u of d.itemUpdates)
       await db.invoiceItem.update({ where: { id: u.id }, data: u.data });
     // A FIXED composed line keeps its component rows' display price on the line's new net: the SAME step a

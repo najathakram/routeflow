@@ -73,11 +73,11 @@ import {
 } from "@/lib/receivable-summary-total";
 import { OpenBalanceButton } from "@/components/account-statement/OpenBalanceButton";
 import Link from "next/link";
-import { useTransactions, useRecordPayment, type Transaction } from "@/lib/api/bookkeeping";
+import { useTransactions, useRecordPayment, owedOn, type Transaction } from "@/lib/api/bookkeeping";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
-import { toastDuplicatePaymentRef } from "@/lib/duplicate-payment-ref";
+import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import { useFleetAccess } from "@/lib/api/addons";
@@ -1712,7 +1712,7 @@ function ExpensesByCustomerReport({ from, to }: { from?: string; to?: string }) 
 
 // W-2565: how cost of goods reads now
 const RETURNED_COST_NOTE =
-  "Since 22 December 2026, goods that came back on a credit memo and went on the shelf no longer count as cost. Past months changed too.";
+  "Since 22 December 2026, goods that came back on a credit memo and went on the shelf no longer count as cost. Since 23 December 2026, this covers refunds too. Past months changed too.";
 
 function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = useProfitAndLoss(from, to);
@@ -1796,7 +1796,7 @@ function ProfitLossReport({ from, to }: { from?: string; to?: string }) {
             {d.returnedCost ? (
               <tr>
                 <td className="px-4 py-2 pl-12 text-xs text-navy/60">
-                  Goods back on the shelf, from credit memos
+                  Goods back on the shelf, from returns
                 </td>
                 <td className="px-4 py-2 text-right text-xs text-navy/60">
                   of which {fmt(-d.returnedCost)}
@@ -1968,9 +1968,10 @@ function LedgerReport() {
   const meta = data?.meta;
   useClampPage(setPage, page, meta?.totalPages);
 
+  const duplicate = useDuplicatePaymentWarning(paymentModal?.customerId); // W-2937
   const openPayment = (tx: Transaction) => {
     setPaymentModal(tx);
-    setPayAmount(String(Math.max(0, tx.totalOwed - tx.totalPaid).toFixed(2)));
+    setPayAmount(owedOn(tx).toFixed(2));
     setPayMethod("CASH");
     setPayRef("");
   };
@@ -1983,6 +1984,7 @@ function LedgerReport() {
       toast({ title: "Please enter a valid amount greater than 0", variant: "error" });
       return;
     }
+    duplicate.drop(); // W-2937: a new save takes the old message away
     try {
       await recordPayment.mutateAsync({
         id: paymentModal.id,
@@ -1995,10 +1997,7 @@ function LedgerReport() {
       setPaymentModal(null);
     } catch (err: unknown) {
       // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
-      if (
-        toastDuplicatePaymentRef(err, toast, user?.role, () => void handleRecordPayment(null, true))
-      )
-        return;
+      if (duplicate.warn(err, user?.role, () => void handleRecordPayment(null, true))) return;
       // The global toast is quiet for a closed-day refusal (the hook's option): this one says why, once.
       const closedDay = dayClosedCopy(err);
       // The page's toast has no description line, and the global one is quiet: the fixed reason rides the title.
@@ -2070,7 +2069,7 @@ function LedgerReport() {
               </tr>
             )}
             {transactions.map((tx) => {
-              const balance = Math.max(0, tx.totalOwed - tx.totalPaid);
+              const balance = owedOn(tx);
               return (
                 <tr key={tx.id} className="hover:bg-surface-raised/50">
                   <td className="px-4 py-2.5">
@@ -2151,8 +2150,7 @@ function LedgerReport() {
           <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
             <h3 className="text-base font-semibold text-navy mb-1">Record payment</h3>
             <p className="text-sm text-navy/70 mb-4">
-              {paymentModal.customer?.businessName} &middot; Balance:{" "}
-              {fmt(Math.max(0, paymentModal.totalOwed - paymentModal.totalPaid))}
+              {paymentModal.customer?.businessName} &middot; Balance: {fmt(owedOn(paymentModal))}
             </p>
             <form onSubmit={handleRecordPayment} className="space-y-3">
               <div>

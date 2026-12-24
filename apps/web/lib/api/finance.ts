@@ -370,7 +370,13 @@ export function useExpenses(params?: {
 }) {
   return useQuery<{
     data: Expense[];
-    meta: { total: number; page: number; limit: number; totalPages: number };
+    meta: {
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+      totalAmount?: number;
+    };
   }>({
     queryKey: ["expenses", params],
     queryFn: () => apiClient.get("/bookkeeping/expenses", { params }).then((r) => r.data),

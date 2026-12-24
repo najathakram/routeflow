@@ -29,13 +29,15 @@ import {
   deleteFailureCopy,
   extendFailureCopy,
   statusFailureCopy,
+  extendedTrialEnd,
+  isValidTrialDays,
   longDate,
   tenantLabel,
 } from "../../../_components/TenantActionDialogs";
 import { TenantPricingCard } from "./_components/TenantPricingCard";
 import { StaffRefundSection } from "./_components/StaffRefundDialog";
 import { BillingEventsList } from "./_components/BillingEventsList";
-import { AdminPasswordReset } from "./_components/AdminPasswordReset";
+import { AdminPasswordReset, type AdminPasswordResult } from "./_components/AdminPasswordReset";
 import { ReadinessCard, type AdminReadState } from "./_components/ReadinessCard";
 import { useFocusTarget } from "./_features/useFocusTarget";
 import { LayoutDashboard, CreditCard, Puzzle, Building2, History } from "lucide-react";
@@ -83,6 +85,8 @@ interface TenantDetail {
     periodEnd: string | null;
     cancelAtPeriodEnd: boolean;
     stripeCustomerId?: string | null;
+    /** Set while a card subscription is stored: recording a payment ends it. */
+    stripeSubId?: string | null;
     externalPayment: boolean;
     externalPaymentMethod: string | null;
     externalPaymentRef: string | null;
@@ -184,6 +188,20 @@ interface TenantAdminUser {
   /** An admin who has not confirmed their email (not one a person turned off). */
   pendingSignup?: boolean;
 }
+
+/** What the reset card needs to know about the business itself. */
+const businessState = ({
+  id,
+  status,
+  trialEndsAt,
+}: TenantDetail): Pick<
+  React.ComponentProps<typeof AdminPasswordReset>,
+  "tenantId" | "closed" | "trialEndsAt"
+> => ({
+  tenantId: id,
+  closed: status === "SUSPENDED" || status === "CANCELLED" ? status : null,
+  trialEndsAt: status === "ACTIVE" ? null : trialEndsAt,
+});
 
 function TenantAdminSection({
   tenantId,
@@ -668,9 +686,18 @@ function BillingTab({
           notes: manualForm.notes || undefined,
         },
       );
+      const { cardBillingEnded } = res.data as ManualActivationResult;
+      const cardLine =
+        cardBillingEnded === true
+          ? "Payment recorded. Their card won't be charged. "
+          : cardBillingEnded === "pending"
+            ? "Payment recorded. We're still ending their card payments and will keep trying. "
+            : cardBillingEnded === "payment_started"
+              ? "Payment recorded. An online payment had already started. If it goes through, refund it in Stripe, unless it is the payment you just recorded. "
+              : "";
       setMsg({
         type: "success",
-        text: `Subscription activated — ${planLabel(res.data.plan)} plan, paid by ${EXTERNAL_PAYMENT_METHODS.find((m) => m.value === manualForm.paymentMethod)?.label ?? manualForm.paymentMethod}. Next renewal ${longDate(new Date(res.data.periodEnd))}.`,
+        text: `${cardLine}Subscription activated — ${planLabel(res.data.plan)} plan, paid by ${EXTERNAL_PAYMENT_METHODS.find((m) => m.value === manualForm.paymentMethod)?.label ?? manualForm.paymentMethod}. Next renewal ${longDate(new Date(res.data.periodEnd))}.`,
       });
       setActivationAddons((res.data as ManualActivationResult).addons ?? null);
       onRefreshTenant();
@@ -740,6 +767,11 @@ function BillingTab({
               {actionLoading === "extend-trial" ? "Extending…" : "Extend trial"}
             </button>
           </div>
+          {canExtendTrial && isValidTrialDays(trialDays) && (
+            <p className="mt-2 text-sm text-slate-300">
+              New end date: {longDate(extendedTrialEnd(trialDays, tenant.trialEndsAt))}
+            </p>
+          )}
           <DisabledHint
             id="extend-trial-hint"
             show={!canExtendTrial}
@@ -838,7 +870,7 @@ function BillingTab({
 
         {msg && (
           <div
-            className={`mb-4 rounded-lg px-4 py-3 text-sm ring-1 break-all ${
+            className={`mb-4 rounded-lg px-4 py-3 text-sm ring-1 [overflow-wrap:anywhere] ${
               msg.type === "success"
                 ? "bg-green-900/30 text-green-300 ring-green-700/50"
                 : msg.type === "error"
@@ -956,6 +988,7 @@ function BillingTab({
             <p className="text-xs text-slate-400">
               This will set the tenant status to <strong className="text-slate-300">ACTIVE</strong>{" "}
               and record the selected payment method.
+              {sub?.stripeSubId && " This ends their card payments."}
             </p>
           </div>
         </form>
@@ -975,7 +1008,7 @@ function BillingTab({
       </AdminCard>
 
       {/* Pricing — resolved catalog/custom price + the sole checkout entry point */}
-      <TenantPricingCard tenantId={tenant.id} />
+      <TenantPricingCard tenantId={tenant.id} readAgainOn={tenant} />
     </div>
   );
 }
@@ -992,6 +1025,7 @@ function BusinessDetailsTab({
   adminRead,
   onAdminChange,
   onReloadAdmin,
+  keptPassword,
   onPressReload,
   reloading,
   reloadFailed,
@@ -1003,6 +1037,7 @@ function BusinessDetailsTab({
   onAdminChange: (admin: TenantAdminUser | null, state: AdminReadState) => void;
   /** A quiet re-read of the Admin Account (no loading state): after a reset, and from "Reload admin account". */
   onReloadAdmin: () => void;
+  keptPassword: React.ComponentProps<typeof AdminPasswordReset>["keep"];
   /** The Reload admin account button: shows Reloading… and a failure line. */
   onPressReload: () => void;
   reloading: boolean;
@@ -1157,11 +1192,12 @@ function BusinessDetailsTab({
           />
         </div>
         <AdminPasswordReset
-          tenantId={tenant.id}
+          {...businessState(tenant)}
           admins={adminRead.admins}
           readState={adminRead.state}
           onReread={onReloadAdmin}
           onPick={setPickedAdminId}
+          keep={keptPassword}
         />
       </div>
 
@@ -1503,7 +1539,18 @@ export default function AdminTenantDetailPage() {
     },
     [id],
   );
-  const quietReload = React.useCallback(() => reloadAdmin(), [reloadAdmin]);
+  const quietReload = () => {
+    reloadAdmin();
+    // A let-in can start the trial (W-2918). A failed read keeps the page, and the password on it.
+    superAdminClient
+      .get<TenantDetail>(`/platform-admin/tenants/${id}`)
+      .then((res) => {
+        if (currentId.current === id) setTenant(res.data);
+      })
+      .catch(() => {});
+  };
+  // Held here because a tab change unmounts Business details: a password shown there stays until Done.
+  const keptPassword = React.useState<AdminPasswordResult | null>(null);
   // The Reload admin account button: it shows Reloading… and, if the read fails again, says so.
   const [reloading, setReloading] = React.useState(false);
   const [reloadFailed, setReloadFailed] = React.useState(false);
@@ -1628,6 +1675,17 @@ export default function AdminTenantDetailPage() {
       <AdminTabs tabs={TABS} active={activeTab} onChange={changeTab} />
 
       {/* Tab Content */}
+      {/* W-2918: hidden, not unmounted, on the other tabs: the temporary password stays until Done. */}
+      <div hidden={activeTab !== "overview"} className="mb-6 empty:hidden">
+        <AdminPasswordReset
+          key={tenant.id}
+          {...businessState(tenant)}
+          admins={adminRead.admins}
+          readState={adminRead.state}
+          onReread={quietReload}
+          waitingOnly
+        />
+      </div>
       {activeTab === "overview" && <OverviewTab tenant={tenant} adminRead={adminRead} />}
       {activeTab === "setup" && (
         <SetupTab
@@ -1657,6 +1715,7 @@ export default function AdminTenantDetailPage() {
           adminRead={adminRead}
           onAdminChange={handleAdminChange}
           onReloadAdmin={quietReload}
+          keptPassword={keptPassword}
           onPressReload={pressReload}
           reloading={reloading}
           reloadFailed={reloadFailed}

@@ -17,6 +17,7 @@ import type {
   ToCollectState,
 } from "@routeflow/types";
 import { API_ERROR_CODES } from "@routeflow/types";
+import type { ProductTotalsPlace } from "@routeflow/pricing";
 import type { InvoiceSendLock, InvoiceSendState } from "@/lib/invoice-send-state";
 import {
   isAlreadyBilledRunError,
@@ -34,8 +35,13 @@ import type {
   InvoiceEditFields,
   FulfillPath,
 } from "@routeflow/types";
-import { useState } from "react";
-import { createAttemptKeyHolder, withAttemptKey } from "@routeflow/types/sale-attempt";
+import { useEffect, useRef, useState } from "react";
+import {
+  createAttemptKeyHolder,
+  invoiceCreateKeyCopy,
+  isInvoiceCreateKeyReused,
+  withAttemptKey,
+} from "@routeflow/types/sale-attempt";
 import { apiClient } from "../api-client";
 import { isRecordPaymentLocalRefusal } from "@/lib/duplicate-payment-ref";
 import { isDayClosedRefusal } from "../day-closed-copy";
@@ -64,6 +70,8 @@ import type {
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import { isIssuedEditLocalRefusal } from "@/lib/issued-edit-local-refusal";
 import { keptDraftInvoiceId } from "@/lib/kept-draft-invoice";
+import { createSubmitKey, type SubmitKey } from "@/lib/invoice-draft-storage";
+import { serverDidNotJudge } from "@/lib/refresh-no-answer";
 import { sendWithPaymentKey, type PaymentKeyHolder } from "@/lib/payment-submit-key";
 import type { HandOverSoldBy } from "@/lib/handover-stamp";
 import { splitIdAck, type IdWithAck } from "@/lib/api/restriction-warning";
@@ -231,7 +239,7 @@ export interface InvoicePayment {
 
 export interface Invoice extends Pick<
   InvoiceEditFields,
-  "issueSaleOffered" | "orderRevisionNumber"
+  "issueSaleOffered" | "orderRevisionNumber" | "deliverLater" | "voidCancelsSale"
 > {
   id: string;
   invoiceNumber: string;
@@ -519,18 +527,33 @@ export interface CreateInvoiceDto extends RestrictionAck {
   depositDueDate?: string;
 }
 
-export function useCreateInvoice() {
+export function useCreateInvoice(submitKey?: SubmitKey) {
   const qc = useQueryClient();
-  // IF-1a: one Idempotency-Key per create attempt (reused while the body is unchanged or the outcome unknown), so a
-  // retry replays the first invoice instead of writing a second. One holder per mounted form; mobile mirrors this.
-  const [keys] = useState(createAttemptKeyHolder);
-  return useMutation<Invoice, Error, CreateInvoiceDto>({
-    mutationFn: (dto) =>
-      withAttemptKey(keys, dto, (key) =>
-        apiClient
-          .post("/invoices", dto, { headers: { "Idempotency-Key": key } })
-          .then((r) => r.data),
-      ),
+  // IF-1a + W-2762: the Idempotency-Key stays until its invoice is known to be saved (or removed). The server stores a
+  // key only with the invoice it saved, so a refused or changed request under the same key can never write a second one.
+  const [own] = useState(() => createSubmitKey());
+  const keys = submitKey ?? own;
+  return useMutation<Invoice & { replayed?: boolean }, Error, CreateInvoiceDto>({
+    // No answer / 5xx / already saved: the form says what it knows; the app-wide toast would contradict it.
+    meta: {
+      localErrorToast: (err: unknown) => serverDidNotJudge(err) || isInvoiceCreateKeyReused(err),
+    },
+    mutationFn: async function send(dto, _ctx, again = false): Promise<Invoice> {
+      const key = keys.current();
+      try {
+        const res = await apiClient.post("/invoices", dto, {
+          headers: { "Idempotency-Key": key },
+        });
+        keys.renew(key);
+        return res.data;
+      } catch (err) {
+        if (!invoiceCreateKeyCopy(err)) throw err;
+        keys.renew(key); // 409: the person is told, and the next press saves
+        // 410: the earlier invoice is gone, so nothing can be made twice; post once more instead of asking for a press
+        if (again || isInvoiceCreateKeyReused(err)) throw err;
+        return send(dto, _ctx, true);
+      }
+    },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["invoices"] }),
     // Row 466: a send that failed after the draft committed still created an invoice.
     onError: (err) => {
@@ -940,6 +963,14 @@ export interface RecordInvoicePaymentDto {
 
 export function useRecordInvoicePayment() {
   const qc = useQueryClient();
+  // W-2858: the page's own toast only runs while it is open; once left, the global one says the refusal
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
   return useMutation<Invoice & { createdPaymentId?: string }, Error, RecordInvoicePaymentDto>({
     mutationFn: ({ id, submitKey, ...data }) =>
       sendWithPaymentKey(submitKey, data, (config) =>
@@ -947,7 +978,13 @@ export function useRecordInvoicePayment() {
       ),
     // SA-750r3: the invoice page answers a closed-day refusal with its own fixed copy (dayClosedCopy): no second toast.
     // Row 498: and a duplicate-reference refusal with its own "Record anyway" toast.
-    meta: { localErrorToast: isRecordPaymentLocalRefusal },
+    // W-2858: the page also says a 400's own sentence (paying more than is owed), so one toast.
+    meta: {
+      localErrorToast: (err: unknown) =>
+        open.current &&
+        (isRecordPaymentLocalRefusal(err) ||
+          (err as { response?: { status?: number } }).response?.status === 400),
+    },
     onSuccess: (_, { id }) => {
       invalidateInvoiceMoney(qc, id);
     },
@@ -1088,9 +1125,12 @@ export function useRecordPaymentStandalone() {
     // Rows 348 / 353: every caller (finance Payments, the customer Record Payment modal) renders EVERY failure in its own
     // toast ("Failed to record payment" + the fixed reason), so the global one stays quiet for all of them: ONCE.
     meta: { localErrorToast: true },
-    onSuccess: () => {
+    onSuccess: (_, { customerId, allocations }) => {
       invalidateInvoiceMoney(qc);
       qc.invalidateQueries({ queryKey: ["invoices", "payments"] });
+      qc.invalidateQueries({ queryKey: ["customers", customerId] }); // W-2858: the credit kept
+      for (const { invoiceId } of allocations ?? [])
+        qc.invalidateQueries({ queryKey: auditHistoryKey("invoice", invoiceId) });
     },
   });
 }
@@ -1397,6 +1437,12 @@ export interface PriceAdjustmentDto {
 /** W-1486: the DTO lives in @routeflow/types (packages/types/api/invoice-template.ts) beside the template list. */
 export type InvoiceSettings = InvoiceSettingsDto;
 
+/** W-2799: PATCH also takes one "Total by product" place to turn on or off. */
+export type InvoiceSettingsUpdate = Partial<InvoiceSettings> & {
+  productTotalsOn?: ProductTotalsPlace;
+  productTotalsOff?: ProductTotalsPlace;
+};
+
 export function useInvoiceSettings() {
   return useQuery<InvoiceSettings>({
     queryKey: ["invoice-settings"],
@@ -1406,9 +1452,10 @@ export function useInvoiceSettings() {
 
 export function useUpdateInvoiceSettings() {
   const qc = useQueryClient();
-  return useMutation<InvoiceSettings, Error, Partial<InvoiceSettings>>({
+  return useMutation<InvoiceSettings, Error, InvoiceSettingsUpdate>({
     mutationFn: (dto) => apiClient.patch("/settings/invoice", dto).then((r) => r.data),
-    onSuccess: () => {
+    onSuccess: (saved) => {
+      qc.setQueryData(["invoice-settings"], saved); // the saved values show even if the re-read below fails
       // W-2719: GET /settings folds in invoice settings too, and the screens read it there
       void qc.invalidateQueries({ queryKey: ["settings"] });
       return qc.invalidateQueries({ queryKey: ["invoice-settings"] });

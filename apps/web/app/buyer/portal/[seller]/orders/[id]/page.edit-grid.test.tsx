@@ -283,3 +283,25 @@ describe("REG-B1395 greens: rows that are NOT a whole-box line keep stepping the
     expect(await saved()).toEqual([{ productId: "p-1", qty: 36, orderItemId: "li-1" }]);
   });
 });
+
+describe("W-2871: typing 0 does not take a 0 Cases + 8 pcs line off", () => {
+  const loose = () =>
+    boxLine({
+      id: "li-2",
+      productId: "p-2",
+      qty: 8,
+      boxes: 0,
+      pieces: 8,
+      subtotal: 12,
+      product: { id: "p-2", name: "Sample Tea", unit: "each", unitsPerBox: 12 },
+    });
+
+  it("the box floors at 1; the line's Remove button takes it off", async () => {
+    open([boxLine(), loose()]);
+    const c = controls(1);
+    fireEvent.change(c.box, { target: { value: "0" } });
+    expect(c.box.value).toBe("1");
+    fireEvent.click(screen.getByRole("button", { name: "Remove Sample Tea" }));
+    expect(await saved()).toEqual([{ productId: "p-1", qty: 36, orderItemId: "li-1" }]);
+  });
+});

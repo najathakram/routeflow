@@ -123,6 +123,16 @@ export function extendFailureCopy(err: unknown): string {
 export const isValidTrialDays = (days: number): boolean =>
   Number.isInteger(days) && days >= 1 && days <= 365;
 
+/** Where a trial ends after `days` more, as the server counts it: from the later of now and the current end. */
+export function extendedTrialEnd(
+  days: number,
+  trialEndsAt: string | null | undefined,
+  now = new Date(),
+): Date {
+  const current = trialEndsAt ? new Date(trialEndsAt).getTime() : 0;
+  return new Date(Math.max(now.getTime(), current || 0) + days * 24 * 60 * 60 * 1000);
+}
+
 /** "October 21, 2026" — the same long date in every dialog and success line. */
 export const longDate = (d: Date): string =>
   d.toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
@@ -209,9 +219,9 @@ export function ExtendTrialDialog({
   tenant: TenantNameRef;
   status: string;
   days: number;
-  /** The tenant's current trial end, when it has one (to warn when the new date is EARLIER). */
+  /** The tenant's current trial end, when it has one: the days are added to it while it is still ahead. */
   trialEndsAt?: string | null;
-  /** Injected by tests; the date is today + `days`. */
+  /** Injected by tests. */
   now?: Date;
 }) {
   const cancelRef = useCancelFocus(open);
@@ -219,14 +229,11 @@ export function ExtendTrialDialog({
   // A paying (ACTIVE) tenant is never moved to a trial: the server refuses it (409), so the dialog does too.
   const blocked = status === "ACTIVE";
   const valid = isValidTrialDays(days);
-  const newEnd = new Date((now ?? new Date()).getTime() + (valid ? days : 0) * 24 * 60 * 60 * 1000);
-  const ends = longDate(newEnd);
+  const today = now ?? new Date();
+  const ends = longDate(extendedTrialEnd(valid ? days : 0, trialEndsAt, today));
+  const addsToCurrent = !!trialEndsAt && new Date(trialEndsAt) > today;
   // The server sets the status to TRIAL unconditionally, so on any other status the dialog says so.
   const onTrial = status === "TRIAL";
-  // The server RESETS the end to today + days: a later current end would be cut short.
-  const current = trialEndsAt ? new Date(trialEndsAt) : null;
-  const shortens =
-    valid && onTrial && current !== null && !Number.isNaN(current.getTime()) && current > newEnd;
   return (
     <AdminModal
       open={open}
@@ -260,13 +267,9 @@ export function ExtendTrialDialog({
               : `${label} is ${statusWord(status)}. Extending the trial changes its status to Trial until ${ends}.`}
           </p>
           <p className="mt-2 text-xs text-slate-400">
-            {days} {days === 1 ? "day" : "days"} from today.
+            {days} {days === 1 ? "day" : "days"} from{" "}
+            {addsToCurrent ? longDate(new Date(trialEndsAt)) : "today"}.
           </p>
-          {shortens && current && (
-            <p role="alert" className="mt-2 text-sm font-medium text-yellow-400">
-              This shortens the trial from {longDate(current)} to {ends}.
-            </p>
-          )}
         </>
       ) : (
         <p role="alert" className="text-sm font-medium text-red-400">
