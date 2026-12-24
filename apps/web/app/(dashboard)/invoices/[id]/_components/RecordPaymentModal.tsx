@@ -17,6 +17,7 @@ import { BANK_DATE_HELP, BANK_DATE_LABEL, type PaymentFormState } from "./paymen
 export function RecordPaymentModal({
   isOpen,
   onClose,
+  customerId,
   onRecord,
   balanceDue,
   isPending,
@@ -26,6 +27,8 @@ export function RecordPaymentModal({
 }: {
   isOpen: boolean;
   onClose: () => void;
+  /** W-2957: the form opens on how this customer last paid. */
+  customerId?: string;
   onRecord: (data: PaymentFormState, file: File | null) => void;
   balanceDue: number;
   isPending: boolean;
@@ -130,6 +133,8 @@ export function RecordPaymentModal({
           onCheckChange={(check) => setForm((f) => ({ ...f, check }))}
           storedMethod={prefill?.method}
           applyDefault={!prefill?.method}
+          customerId={customerId}
+          settled={!!form.reference}
         />
 
         <div>
