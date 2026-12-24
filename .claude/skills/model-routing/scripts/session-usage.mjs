@@ -247,6 +247,8 @@ const NAME_TO_PREFIX = [
   { test: (name) => /\bFable\b/.test(name), prefix: "claude-fable-5" },
   { test: (name) => name === "Claude Opus 5", prefix: "claude-opus-5" },
   { test: (name) => name === "Claude Opus 5.5", prefix: "claude-opus-5-5" },
+  { test: (name) => name === "Claude Opus 5.6", prefix: "claude-opus-5-6" },
+  { test: (name) => name === "Claude Sonnet 5.6", prefix: "claude-sonnet-5-6" },
   { test: (name) => name === "Claude Sonnet 5", prefix: "claude-sonnet-5" },
   { test: (name) => name === "Claude Sonnet 5.5", prefix: "claude-sonnet-5-5" },
   { test: (name) => name === "Claude Sonnet 4.6", prefix: "claude-sonnet-4-6" },
@@ -976,6 +978,11 @@ function runSelftest() {
       assert(r55 && r55 === parsed.table["claude-sonnet-5-5"], "claude-sonnet-5-5 did not resolve to its own row");
       // Sonnet 5.5 cache read is 0.10 per platform.claude.com pricing (re-read 2026-11-09).
       assert(r55.in === 2 && r55.out === 10 && r55.cacheRead === 0.1, `Sonnet 5.5 rates wrong: ${JSON.stringify(r55)}`);
+      // W-2933: the newest ids real transcripts carry each resolve to their own row.
+      for (const [id, inRate, outRate, read] of [["claude-opus-5-6", 4, 20, 0.2], ["claude-sonnet-5-6", 2, 10, 0.1]]) {
+        const r = ratesForModel(id, parsed.table);
+        assert(r && r === parsed.table[id] && r.in === inRate && r.out === outRate && r.cacheRead === read, `${id} rates wrong: ${JSON.stringify(r)}`);
+      }
       // Haiku 5.5 must price: it used to make whole agent costs null as "unpriced model".
       const h55 = ratesForModel("claude-haiku-5-5", parsed.table);
       assert(h55 && h55 === parsed.table["claude-haiku-5-5"] && h55.in === 0.1 && h55.out === 0.5 && h55.cacheRead === 0.01, `Haiku 5.5 rates wrong: ${JSON.stringify(h55)}`);

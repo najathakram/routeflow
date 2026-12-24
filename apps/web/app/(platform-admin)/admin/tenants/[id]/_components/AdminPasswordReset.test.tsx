@@ -187,6 +187,16 @@ describe("AdminPasswordReset", () => {
     expect(await screen.findByRole("status")).toHaveTextContent("Held: this is a test business.");
   });
 
+  it("no email because the address isn't confirmed: says why", async () => {
+    post.mockResolvedValue(ok({ emailSent: false, emailSkippedReason: "unconfirmed" }));
+    renderCard([jo]);
+    start();
+    confirm();
+    expect(await screen.findByRole("status")).toHaveTextContent(
+      "Password reset. We didn't email it, because jo_admin hasn't confirmed their email. Give them this temporary password.",
+    );
+  });
+
   it("a failed copy selects the password and shows the hint", async () => {
     (navigator.clipboard.writeText as jest.Mock).mockRejectedValue(new Error("denied"));
     post.mockResolvedValue(ok());

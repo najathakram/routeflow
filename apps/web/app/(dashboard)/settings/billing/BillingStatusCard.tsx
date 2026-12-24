@@ -24,7 +24,7 @@ export function BillingStatusCard({
 }: {
   sub: SubscriptionView;
   userRole: string | undefined;
-  /** The workspace (tenant slug): scopes the one-time "all set" notice. */
+  /** `billingScope(user)`: scopes the one-time "all set" notice. */
   scope: string | null;
 }) {
   const role = bannerRoleOf(userRole);

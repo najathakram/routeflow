@@ -959,7 +959,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "SuppliersController.findOne": "CATALOG",
   "SuppliersController.remove": "CATALOG",
   "SuppliersController.update": "CATALOG",
-  "TenantsController.getBranding": "ADMIN",
+  "TenantsController.getBranding": "BASE",
   "TenantsController.getEmailConfig": "ADMIN",
   "TenantsController.getGoogleOAuthConfig": "ADMIN",
   "TenantsController.getMyAddons": "BASE",

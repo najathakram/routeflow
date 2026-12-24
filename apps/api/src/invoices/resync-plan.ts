@@ -311,3 +311,66 @@ export async function handFeeIds(
     inv.items.filter((it: any) => kept(it, inv)).map((it: any) => it.id),
   );
 }
+
+/**
+ * W-2757: what a DELIVERY rebuild keeps on the invoices it rebuilds. `feeIds`: the returned-check rows, and the
+ * hand-added fees `keptFeeLines` vouches for over ALL the order's live invoices (never the drafts alone: a finalized
+ * sibling's billed lines count too). `orderRows`: the same invoices without those rows, for the partition check. The
+ * rule reads every invoice as DRAFT here, a SENT sibling too (W-2836).
+ * Nothing is read unless an invoice holds an unlinked row. A row named almost like an unlisted line is never kept
+ * (R-4511).
+ */
+export async function deliveryKeptRows<
+  T extends {
+    id: string;
+    status: InvoiceStatus;
+    items?: Array<{ orderItemId?: string | null }>;
+  },
+>(db: any, orderId: string, invoices: T[]) {
+  // Any live invoice, the rebuilt ones or not (W-2836): a kept row on a SENT sibling must not stop the rebuild.
+  const loose = (i: T) => (i.items ?? []).some((it) => !it.orderItemId);
+  if (!invoices.some(loose)) return { feeIds: [] as string[], orderRows: invoices };
+  const rows: Array<ResyncItem & { id: string; invoiceId: string }> = await db.invoiceItem.findMany(
+    {
+      where: { invoiceId: { in: invoices.map((i) => i.id) } },
+      select: { ...RESYNC_ITEM_SELECT, id: true, invoiceId: true, productId: true },
+    },
+  );
+  const lines = await db.orderItem.findMany({ where: { orderId } }); // ALL lines, cancelled ones too (`KeepFacts`)
+  const full = invoices.map((i) => ({
+    id: i.id,
+    status: InvoiceStatus.DRAFT, // the fee rule reads typed rows on any invoice here
+    items: rows.filter((r) => r.invoiceId === i.id),
+  }));
+  const vouched = keptFeeLines(full, { lines });
+  // R-4511: a row named almost like an unlisted line may be that line's own; keeping it freezes the draft later.
+  const unlisted = lines.filter((l: any) => l.status !== "CANCELLED" && !l.productId && l.name);
+  const twins = new Set(unlisted.map((l: any) => unitNameKey(l.name)));
+  const charge = (it: ResyncItem, inv: ResyncInvoice) =>
+    vouched(it, inv) && !twins.has(unitNameKey(it.description ?? ""));
+  const feeIds: string[] = [];
+  const orderRows = full.map((inv, n) => ({
+    ...invoices[n],
+    items: inv.items.filter((it) => {
+      const kept = isNsfLine(it) || charge(it, inv);
+      if (kept) feeIds.push(it.id);
+      return !kept;
+    }),
+  }));
+  return { feeIds, orderRows };
+}
+
+/** The order's shipping no other invoice of it carries (void ones carry nothing), never below 0 (R-4512). */
+export async function shippingLeft(
+  db: any,
+  order: { id: string; shippingFee?: unknown },
+  rebuiltIds: string[],
+): Promise<number> {
+  const fee = roundMoney(Number(order.shippingFee ?? 0));
+  if (fee <= 0) return 0;
+  const elsewhere = await db.invoice.aggregate({
+    where: { orderId: order.id, status: { not: InvoiceStatus.VOID }, id: { notIn: rebuiltIds } },
+    _sum: { shippingFee: true },
+  });
+  return Math.max(0, roundMoney(fee - Number(elsewhere._sum.shippingFee ?? 0)));
+}

@@ -309,6 +309,7 @@ export class AppleOAuthService {
       sub: appleId,
       email,
       allowSubOnly: true,
+      anyCase: true,
     });
 
     // SA-418 §3: no auto-create on the staff flow — a relay or otherwise-unmatched

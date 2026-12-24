@@ -62,3 +62,18 @@ it("takes a new ID another tab's refresh stored", () => {
 
   expect(screen.getByText("acme")).toBeInTheDocument();
 });
+
+it("leaves a dead session alone when only the branding read hit it", async () => {
+  localStorage.setItem(OP_KEYS.accessToken, token("acme"));
+  localStorage.setItem(OP_KEYS.refreshToken, "r1");
+  jest.spyOn(axios, "post").mockRejectedValue({ response: { status: 401 } });
+  apiClient.defaults.adapter = async (config) => {
+    throw Object.assign(new Error("401"), { config, response: { status: 401 } });
+  };
+
+  await expect(
+    apiClient.get("/tenants/me/config/branding", { quietAuth: true }),
+  ).rejects.toBeDefined();
+
+  expect(localStorage.getItem(OP_KEYS.refreshToken)).toBe("r1");
+});

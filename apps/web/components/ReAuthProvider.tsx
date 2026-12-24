@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Check, Eye, EyeOff, Lock } from "lucide-react";
 import { Button } from "@routeflow/ui/web";
+import { tokenClaims } from "@/lib/api-client";
 import { login as apiLogin } from "@/lib/auth";
 import { OP_KEYS } from "@/lib/auth-keys";
 import { getTenantCookie } from "@/lib/tenant-cookie";
@@ -26,21 +27,6 @@ import { isInShell } from "@/lib/in-shell";
  * Copy mirrors unified/ux-standards.html.
  */
 
-/** Read the tenant slug from the (possibly expired) operator access token.
- *  getStoredUser() rejects expired tokens, so parse the payload directly. */
-function tenantSlugFromOpToken(): string | null {
-  if (typeof window === "undefined") return null;
-  const token = localStorage.getItem(OP_KEYS.accessToken);
-  if (!token) return null;
-  try {
-    const part = token.split(".")[1]!;
-    const payload = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
-    return (payload?.tenantSlug as string) ?? null;
-  } catch {
-    return null;
-  }
-}
-
 export function ReAuthProvider({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
   const [req, setReq] = React.useState<ReauthRequest | null>(null);
@@ -53,11 +39,14 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
   const [googleLoading, setGoogleLoading] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
 
-  // Resolved once per sheet-opening; the tenant context outlives the session.
-  const tenantSlug = React.useMemo(
-    () => (req ? (getTenantCookie() ?? tenantSlugFromOpToken()) : null),
-    [req],
-  );
+  // Resolved once per sheet-opening, from the expired session: its business id outlives a change of Workspace ID.
+  const { tenantSlug, tenantId } = React.useMemo(() => {
+    const claims = req ? tokenClaims(localStorage.getItem(OP_KEYS.accessToken)) : null;
+    return {
+      tenantSlug: req ? (getTenantCookie() ?? claims?.tenantSlug ?? null) : null,
+      tenantId: claims?.tenantId ?? undefined,
+    };
+  }, [req]);
 
   const onGoogle = async () => {
     // #2653 / SA-542 Q3: never start Google inside the app shell (the CSS hides it; this guards it).
@@ -114,7 +103,7 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
     setSubmitting(true);
     setError(null);
     try {
-      await apiLogin(req.username, password);
+      await apiLogin(req.username, password, tenantId);
       finish(true);
     } catch {
       setError(t("reauth.badPassword"));

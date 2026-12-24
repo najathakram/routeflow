@@ -366,6 +366,8 @@ export function AdminPasswordReset({
       emailLine = `Password reset. We emailed a link to ${result.emailTo}. If it doesn't arrive, give ${who} this temporary password. They'll choose a new one when they sign in.`;
     } else if (result.emailSkippedReason === "no-email") {
       emailLine = `Password reset. ${who} has no email on file, so give them this temporary password. They'll choose a new one when they sign in.`;
+    } else if (result.emailSkippedReason === "unconfirmed") {
+      emailLine = `Password reset. We didn't email it, because ${who} hasn't confirmed their email. Give them this temporary password.`;
     } else {
       emailLine = `Password reset, but the email didn't go out. Give ${who} this temporary password instead.${result.emailSkippedReason === "held" ? " Held: this is a test business." : ""}`;
     }

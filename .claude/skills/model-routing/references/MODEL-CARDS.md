@@ -3,7 +3,7 @@
 > **Owner ruling 2026-10-15: the Fable model is not used.** Every Fable role below is held by Opus (generic alias `opus`, always the latest). Rows, prices and measurements of the retired Fable are kept only as history.
 
 Prices are Anthropic first-party API list prices per million tokens, from the `claude-api` skill's
-"Current Models" table (**cached 2026-06-24**; Sonnet 5.5 cache read and Haiku 5.5 re-read from platform.claude.com pricing 2026-11-09). Refresh: invoke `/claude-api`, read that table, update
+"Current Models" table (**cached 2026-12-23**, read from platform.claude.com pricing). Refresh: invoke `/claude-api`, read that table, update
 here and in `dev-pipeline/pipeline.js → CFG.prices`, and bump both dates. Capability statements come from
 Anthropic's model-migration guidance and published cost-optimization runs; "measured" means a number
 from this owner's own runs.
@@ -13,6 +13,8 @@ from this owner's own runs.
 | Claude Fable 5.1 (retired) | `claude-fable-5-1`  | 1M / 128K         | 10 / 50             | 0.25          |
 | Claude Opus 5     | `claude-opus-5`     | 1M / 128K         | 5 / 25              | ~10% of input |
 | Claude Opus 5.5   | `claude-opus-5-5`   | 1M / 128K         | 4 / 20              | 0.20          |
+| Claude Opus 5.6   | `claude-opus-5-6`   | 1M / 128K         | 4 / 20              | 0.20          |
+| Claude Sonnet 5.6 | `claude-sonnet-5-6` | 1M / 128K         | 2 / 10              | 0.10          |
 | Claude Sonnet 5   | `claude-sonnet-5`   | 1M / 128K         | 2 / 10              | ~10% of input |
 | Claude Sonnet 5.5 | `claude-sonnet-5-5` | 1M / 128K         | 2 / 10              | 0.10          |
 | Claude Sonnet 4.6 | `claude-sonnet-4-6` | 1M                | 3 / 15              | ~10% of input |
@@ -23,6 +25,12 @@ Haiku 5.5 is tiered by prompt length: its row is the ≤100k-token rate. Request
 
 Ratios that matter: retired Fable = 2× Opus = 5× Sonnet 5 = 10× Haiku per token. Output (thinking included)
 dominates agent cost, so effort — which sets thinking depth — moves the bill more than input hygiene.
+
+## Opus 5.6, Sonnet 5.6, Haiku 5.5 (the newest)
+
+The aliases `opus`, `sonnet` and `haiku` resolve to these today, and the pipelines name only the aliases. Price
+read 2026-12-23, not yet measured here. Haiku 5.5 costs 0.50 / 2.50 above 100k prompt tokens; the table and the
+telemetry carry the lower tier. The cards below describe the earlier models.
 
 ## Claude Fable 5.1 — HISTORICAL (retired 2026-10-15)
 
@@ -76,7 +84,7 @@ parts, mechanical fixes, migrations, per-class sweeps, reading fan-outs.
 **Cons and traps.** Fills gaps in an under-specified plan with its own guesses — which is why "Sonnet never
 plans" is a house rule and a Sonnet agent that finds a plan ambiguous must stop and report. Weaker on
 cross-file invariants and judgment; needs a stronger verifier behind it. No mid-conversation system
-messages. A bare `sonnet` alias may resolve to Sonnet 4.6 ($3/$15) — pin the id.
+messages. A bare `sonnet` alias may resolve to Sonnet 4.6 ($3/$15); the pipelines name the alias on purpose (owner 2026-12-23).
 
 **Use for.** Everything tedious that a plan has already decided; readers and finders in a fan-out; the
 LOW-risk partition of a cascade review only once the cascade audit has proven it safe.

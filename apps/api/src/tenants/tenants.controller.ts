@@ -243,13 +243,18 @@ export class TenantsController {
 
   // ─── Me/Config: Branding ───────────────────────────────────────────────────
 
+  @PermissionBase("the header reads its own business on every signed-in screen")
   @Get("me/config/branding")
   @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles(UserRole.TENANT_ADMIN)
+  // Every signed-in role: the header reads its own business here, by the session's business id.
+  @Roles(UserRole.TENANT_ADMIN, UserRole.OPERATOR, UserRole.DRIVER, UserRole.CUSTOMER)
   @ApiBearerAuth()
   @ApiOperation({ summary: "Get current tenant branding settings" })
   async getBranding(@CurrentUser() user: JwtPayload, @Req() req: Request) {
-    const tenant = await this.tenantsService.getBranding({ id: user.tenantId! });
+    // A platform admin's session has no business of its own.
+    const tenant = user.tenantId
+      ? await this.tenantsService.getBranding({ id: user.tenantId })
+      : null;
     if (!tenant) return { businessName: null, primaryColor: null, logoKey: null, logoUrl: null };
     // Use the public /public/tenants/:slug/logo endpoint (no auth, inline
     // disposition) so an `<img src>` can render the logo. The raw uploads

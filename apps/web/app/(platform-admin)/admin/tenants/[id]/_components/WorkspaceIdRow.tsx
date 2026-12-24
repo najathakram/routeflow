@@ -28,7 +28,7 @@ function refusalText(err: unknown, wanted: string, fallback: string): string {
   return fallback;
 }
 
-const BUTTON = "min-h-[44px] w-full rounded-lg px-4 text-sm font-semibold sm:w-auto";
+const BUTTON = "!min-h-[44px] w-full rounded-lg px-4 text-sm font-semibold sm:w-auto";
 
 /** W-2916: the Workspace ID on Business details, with Change for a business nobody has used yet. */
 export function WorkspaceIdRow({
@@ -107,7 +107,7 @@ export function WorkspaceIdRow({
                 setDone(null);
                 setEditing(true);
               }}
-              className="min-h-[44px] min-w-[44px] font-semibold text-indigo-400 hover:text-indigo-300"
+              className="!min-h-[44px] min-w-[44px] font-semibold text-indigo-400 hover:text-indigo-300"
             >
               Change
             </button>

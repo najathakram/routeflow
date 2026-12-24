@@ -179,7 +179,7 @@ function BusinessProfileTab() {
   // Only a tenant admin may change the time zone; everyone else sees it read-only.
   const profileAuth = useAuth();
   const canEditTimeZone = profileAuth.user?.role === "TENANT_ADMIN";
-  const workspaceId = profileAuth.user?.tenantSlug ?? null;
+  const workspaceId = branding?.slug ?? profileAuth.user?.tenantSlug ?? null;
   const saveBusinessName = useSaveBusinessName(); // B1231: the name saves via branding, not PATCH /settings
   const [logoPreview, setLogoPreview] = React.useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);
@@ -924,7 +924,9 @@ function EditUserModal({
           {tempPassword ? (
             <div className="space-y-2">
               <p className="text-xs font-medium text-navy">
-                New temporary password — share with user:
+                {resetPassword.data?.emailSkippedReason === "unconfirmed"
+                  ? `Password reset. We didn't email it, because ${user?.username} hasn't confirmed their email. Give them this temporary password.`
+                  : "New temporary password — share with user:"}
               </p>
               <div className="flex items-center gap-2">
                 <code className="flex-1 rounded border border-surface-border bg-surface-raised px-3 py-1.5 font-mono text-sm font-bold tracking-widest text-navy">
