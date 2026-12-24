@@ -30,15 +30,16 @@ export function assertNoUnitLineOnIssuedEdit(
   items: ReadonlyArray<{ unitLabel?: string | null; qty?: unknown }> | null | undefined,
   inv: { status: unknown; orderId?: string | null },
 ): void {
-  // W-2871: the body check lets a 0 through only with a unit name, for the sale edit, so here it is refused. A plain 0
+  if (items?.some(requestsUnit) && (inv.status !== "DRAFT" || inv.orderId))
+    throw new BadRequestException("Selling by a unit can't be set on an invoice edit yet.");
+  // W-2871: after the unit refusal, which has no code: the edit page then reads the invoice again (delivered meanwhile).
+  // The body check lets a 0 through only with a unit name, for the sale edit, so here it is refused. A plain 0
   // is not: the body check refuses a request's, and a save made inside the server takes it, as before.
   if (items?.some((i) => i.qty === 0 && requestsUnit(i)))
     throw new BadRequestException({
       code: API_ERROR_CODES.INVOICE_SALE_LINE_REFUSED,
       message: "qty must not be less than 0.001",
     });
-  if (items?.some(requestsUnit) && (inv.status !== "DRAFT" || inv.orderId))
-    throw new BadRequestException("Selling by a unit can't be set on an invoice edit yet.");
 }
 
 /** The two header money fields rounded to cents at intake (B1047): 10.005 must not store as 10.00 while the total counts 10.01. */

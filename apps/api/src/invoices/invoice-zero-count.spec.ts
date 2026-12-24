@@ -25,24 +25,35 @@ describe("an invoice edit's count of 0 (W-2871)", () => {
     expect(qtyRefused({ qty: 0.001 })).toBe(false);
   });
 
-  it("past the sale edit, a named unit's 0 is refused even on a draft with no order", () => {
-    const draft = { status: "DRAFT", orderId: null };
-    expect(() => assertNoUnitLineOnIssuedEdit([{ unitLabel: "Case", qty: 0 }], draft)).toThrow(
-      "qty must not be less than 0.001",
-    );
-    let refusal: unknown;
+  const refusalOf = (items: object[], inv: { status: string; orderId: string | null }) => {
     try {
-      assertNoUnitLineOnIssuedEdit([{ unitLabel: "Case", qty: 0 }], draft);
+      assertNoUnitLineOnIssuedEdit(items as never, inv);
     } catch (e) {
-      refusal = (e as BadRequestException).getResponse();
+      return (e as BadRequestException).getResponse();
     }
-    expect(refusal).toEqual({
+    return null;
+  };
+
+  // W-2871: with no code the edit page reads the invoice again, so an order's invoice keeps that answer
+  it.each([
+    ["a delivered order's draft", { status: "DRAFT", orderId: "o1" }],
+    ["a sent invoice", { status: "SENT", orderId: null }],
+  ])("past the sale edit, a named unit's 0 on %s gets the uncoded unit refusal", (_what, inv) => {
+    expect(refusalOf([{ unitLabel: "Case", qty: 0 }], inv)).toMatchObject({
+      message: "Selling by a unit can't be set on an invoice edit yet.",
+    });
+    expect(refusalOf([{ unitLabel: "Case", qty: 0 }], inv)).not.toHaveProperty("code");
+  });
+
+  it("past the sale edit, a named unit's 0 on a draft with no order gets the coded refusal", () => {
+    const draft = { status: "DRAFT", orderId: null };
+    expect(refusalOf([{ unitLabel: "Case", qty: 0 }], draft)).toEqual({
       code: API_ERROR_CODES.INVOICE_SALE_LINE_REFUSED,
       message: "qty must not be less than 0.001",
     });
-    expect(() => assertNoUnitLineOnIssuedEdit([{ qty: 1 }], draft)).not.toThrow();
+    expect(refusalOf([{ qty: 1 }], draft)).toBeNull();
     // the body check refuses a request's plain 0; a save made inside the server takes one, as before
-    expect(() => assertNoUnitLineOnIssuedEdit([{ qty: 0 }], draft)).not.toThrow();
+    expect(refusalOf([{ qty: 0 }], draft)).toBeNull();
   });
 });
 
