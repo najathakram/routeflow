@@ -144,6 +144,15 @@ describeDb("W-2957: the customer's last payment method (db)", () => {
     expect(await b.last(acme.customerId)).toBe("ACH");
   });
 
+  it("a draft or pending payment newer than the last real one never decides", async () => {
+    const b = await business();
+    const acme = await b.customer();
+    await acme.pay("CHECK", 3);
+    await acme.pay("CASH", 5, { status: "DRAFT" });
+    await acme.pay("ZELLE", 6, { status: "PENDING" });
+    expect(await b.last(acme.customerId)).toBe("CHECK");
+  });
+
   it("reads an imported payment on its own date, and never the import's stand-in", async () => {
     const b = await business();
     const [acme, placeholder] = [await b.customer(), await b.customer()];

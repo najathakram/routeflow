@@ -3,13 +3,14 @@ import { NOT_REVERSED_ADVANCE_WHERE } from "../customers/advance-balance-write";
 import { settledCardMarksOf } from "../payment-requests/online-payment-kind";
 import { STAFF_PAYMENT_METHODS } from "../policy/policy-registry";
 import type { PrismaService } from "../prisma/prisma.service";
+import { CONFIRMED_PAYMENT } from "./payment-predicates";
 
 /** The newest rows are enough: a payment entered before the last 200 is not the customer's last one. */
 const NEWEST = { orderBy: [{ createdAt: "desc" as const }, { id: "desc" as const }], take: 200 };
 
 /**
- * W-2957: how this customer last paid, for the first choice of a new payment form. The newest payment that is not
- * voided, not store credit and not an online card payment; an advance payment is a payment too (a credit made from a
+ * W-2957: how this customer last paid, for the first choice of a new payment form. The newest confirmed payment
+ * (never a draft, pending or voided one) that is not store credit and not an online card payment; an advance payment is a payment too (a credit made from a
  * payment has that payment's row, so only an advance with no source counts, and an imported opening credit never does).
  */
 export async function lastPaymentMethod(
@@ -21,7 +22,7 @@ export async function lastPaymentMethod(
     db.invoicePayment.findMany({
       where: {
         invoice: { customerId },
-        status: { not: "VOID" },
+        ...CONFIRMED_PAYMENT,
         method: { in: [...STAFF_PAYMENT_METHODS] },
         // SQL: NULL NOT IN (...) is not true, so a payment with no group or reference is asked for by name
         AND: [

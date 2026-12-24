@@ -42,12 +42,17 @@ function Form({
   const [method, setMethod] = React.useState<SelectablePaymentMethod>(start);
   const [check, setCheck] = React.useState({});
   const same = { method, onMethodChange: setMethod, customerId, settled: !!reference };
-  return kind === "picker" ? (
-    <PaymentMethodPicker {...same} applyDefault check={check} onCheckChange={setCheck} />
-  ) : (
+  return (
     <>
-      <label htmlFor="m">Payment method *</label>
-      <LastMethodSelect {...same} id="m" />
+      <button onClick={() => setMethod(start)}>reset</button>
+      {kind === "picker" ? (
+        <PaymentMethodPicker {...same} applyDefault check={check} onCheckChange={setCheck} />
+      ) : (
+        <>
+          <label htmlFor="m">Payment method *</label>
+          <LastMethodSelect {...same} id="m" />
+        </>
+      )}
     </>
   );
 }
@@ -111,6 +116,16 @@ describe.each(["picker", "plain"] as const)("the first method of a new payment (
     answer.answer("CHECK");
     await settle();
     expect(select().value).toBe("CASH");
+  });
+
+  it("the form's own reset while open starts over, also after a typed reference", async () => {
+    last.c1 = "CHECK";
+    const { rerender } = renderWithProviders(<Form kind={kind} />);
+    await waitFor(() => expect(select().value).toBe("CHECK"));
+    rerender(<Form kind={kind} reference="R-1" />);
+    fireEvent.click(screen.getByText("reset")); // the invoice's balance changed: back to the form's start
+    rerender(<Form kind={kind} />);
+    await waitFor(() => expect(select().value).toBe("CHECK"));
   });
 
   it("a reference left from the last open does not count as typed", async () => {

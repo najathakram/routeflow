@@ -30,21 +30,26 @@ export function useStartingPaymentMethod({
   const picked = React.useRef(false);
   const stale = React.useRef(settled); // a reopened form still holds the last one's reference until its reset runs
   const start = React.useRef(method); // the form's own starting method
-  const movedTo = React.useRef<SelectablePaymentMethod | null>(null);
+  const kept = React.useRef(false); // kept by a typed reference or a save, not picked by hand
+  const seen = React.useRef(method);
   // a business that switched the shown method off: the select cannot show it, so it moves even when settled
   const shown = !businessDefault || business.methods.includes(method);
   React.useEffect(() => {
     if (off) return;
     // Not a one-shot: a parent that resets the form on open runs after this mounts. What it sets is the new start.
-    if (method !== movedTo.current) start.current = method;
+    if (method !== seen.current) {
+      seen.current = start.current = method;
+      kept.current = false;
+      stale.current = settled;
+    }
     if (!settled) stale.current = false;
-    else if (!stale.current) picked.current = true;
-    if (picked.current && shown) return;
+    else if (!stale.current) kept.current = true;
+    if ((picked.current || kept.current) && shown) return;
     const today =
       businessDefault && business.ready ? newPaymentMethod(business, start.current) : start.current;
     const target = last ?? today;
     if (method === target) return;
-    movedTo.current = target;
+    seen.current = target;
     onMethodChange(target);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- onMethodChange is the parent's setter; `business` is new each render, its parts are listed
   }, [off, last, method, settled, shown, businessDefault, business.ready, business.defaultMethod]);
