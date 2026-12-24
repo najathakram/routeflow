@@ -162,6 +162,7 @@
 - `apps/web/lib/invoice-void-copy.ts`: `VOID_FALLBACK_COPY`, `voidFailureDescription(err)`, `voidFailureToast(err, open)`
 - `apps/web/lib/issued-edit-local-refusal.ts`: `isServerWordedEditRefusal(err)`, `isIssuedEditLocalRefusal(err)`
 - `apps/web/lib/json-export.ts`: `downloadJsonFile(filename, data)`, `jsonExportFilename(prefix, disposition)`
+- `apps/web/lib/keep-screen-filling-window.ts`: `keepScreenFillingWindow(event)`
 - `apps/web/lib/kept-draft-invoice.ts`: `keptDraftInvoiceId(err)`, `KEPT_DRAFT_TOAST`, `keptDraftToast(err)`, `keptOrderId(err)`, `keptSaleHref(err)`
 - `apps/web/lib/kept-labels-copy.ts`: `keptLabelsNote(labels)`, `keptLabelsNoteForBulk(kept)`
 - `apps/web/lib/kpi-tile.ts`: `KPI_TILE`
@@ -302,7 +303,7 @@
 - `apps/web/lib/stock-label.ts`: `{unitsLabel} from @routeflow/pricing`
 - `apps/web/lib/stock-status.ts`: `type StockState`, `stockState(item)`, `STOCK_BADGE`
 - `apps/web/lib/stop-completion-key.ts`: `stopKey(stopId)`, `releaseStopKey(stopId)`
-- `apps/web/lib/subscription-banner-state.ts`: `type BannerRole`, `type PaymentDueSlot`, `hasCardReminder(due)`, `lockThreatOf(view)`, `paymentDueSlot(strip, due)`, `bannerRoleOf(userRole)`, `interface BannerAction`, `interface BannerDismiss`, `interface BannerState`, `billingMoney(n)`, `readOnlyLine(view, isAdmin)`, `type PayNowOffer`, `payNowOffer(view, isAdmin)`, `isTrialEndedView(view)`, `ASK_ADMIN_TO_PAY`, `ownsBillingBanner(view)`, `subscriptionPollInterval(view)`, `owedAmount(view)`, `payAmountOf(view)`, `isReadOnlyView(view)`, `isSettling(view)`, `subscriptionBannerState(view, role, now)`
+- `apps/web/lib/subscription-banner-state.ts`: `type BannerRole`, `type PaymentDueSlot`, `hasCardReminder(due)`, `lockThreatOf(view)`, `paymentDueSlot(strip, due)`, `bannerRoleOf(userRole)`, `interface BannerAction`, `interface BannerDismiss`, `interface BannerState`, `billingMoney(n)`, `readOnlyLine(view, isAdmin)`, `type PayNowOffer`, `payNowOffer(view, isAdmin)`, `isTrialEndedView(view)`, `addsCardInTrial(view)`, `ASK_ADMIN_TO_PAY`, `ownsBillingBanner(view)`, `subscriptionPollInterval(view)`, `owedAmount(view)`, `payAmountOf(view)`, `isReadOnlyView(view)`, `isSettling(view)`, `subscriptionBannerState(view, role, now)`
 - `apps/web/lib/tenant-cookie.ts`: `setTenantCookie(slug)`, `getTenantCookie()`, `clearTenantCookie()`
 - `apps/web/lib/tenant-display-name.ts`: `tenantDisplayName(tenant)`
 - `apps/web/lib/tenant-features.ts`: `useTenantFeatures(options?)`
