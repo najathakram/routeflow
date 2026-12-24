@@ -101,3 +101,79 @@ describe("formatReport", () => {
     expect(out).not.toContain("Card processing fee"); // no name is ever printed
   });
 });
+
+describe("formatReport, kind cut (W-1726)", () => {
+  const cutFigs = (qty: number, stock: number): Figures => ({
+    order: { total: (qty * 10).toFixed(2) },
+    line: { id: "l1", qty, invoicedQty: qty, deliveredQty: qty },
+    stock,
+    commissionRows: 0,
+    ledgerRows: 0,
+    invoices: [],
+  });
+  const op = {
+    id: "C1",
+    kind: "cut",
+    orderId: "o1",
+    lineId: "l1",
+    toQty: 20,
+    voidDraftId: "i2",
+    expectBefore: cutFigs(40, -40),
+    expectAfter: cutFigs(20, -20),
+  };
+  const plan = { ...planObj, ops: [op] } as unknown as Plan;
+  const reading = {
+    figures: cutFigs(40, -40),
+    lineName: "Acme cola",
+    facts: {
+      liveInvoices: 2,
+      feeTaxed: false,
+      feeIsCatalog: true,
+      feeLineLive: true,
+      unlinkedInvoiceLines: 0,
+      creditPaid: [],
+    },
+    side: {
+      customerBalance: "0.00",
+      customerCredit: "0.00",
+      creditNotes: 0,
+      commissionRows: 0,
+      ledgerRows: 0,
+      outbound: 0,
+    },
+  };
+  const print = (over: Partial<OpReport>) =>
+    formatReport(
+      plan,
+      [
+        {
+          id: "C1",
+          kind: "cut",
+          state: "apply",
+          reading,
+          preview: cutFigs(20, -20),
+          invoiceLed: false,
+          ...over,
+        },
+      ],
+      "SHA",
+      { tenant: "t-1", plan: "p.json" },
+    ).join("\n");
+
+  it("names the line, qty from and to, billed, delivered and stock figures, the edit's answer and the setting", () => {
+    const out = print({});
+    expect(out).toContain("op C1 cut order o1 line l1 qty 40 -> 20, voids draft i2: APPLY");
+    expect(out).toContain("line qty 40 invoicedQty 40 deliveredQty 40 | stock -40");
+    expect(out).toContain("line qty 20 invoicedQty 20 deliveredQty 20 | stock -20");
+    expect(out).toContain("the order edit accepts the cut; invoice-led off");
+    expect(out).toContain("nothing is sent; the paid invoice is unchanged");
+    expect(out).not.toContain("Acme cola");
+    expect(out.trim().split("\n").pop()).toContain("to apply:");
+  });
+  it("a refusal prints its one line", () => {
+    const why = "not cut: the invoice is not a draft; nothing was voided";
+    const out = print({ state: "refuse", why, preview: null });
+    expect(out).toContain(`voids draft i2: REFUSE (${why})`);
+    expect(out).toContain("the order edit does not cut");
+  });
+});

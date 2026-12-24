@@ -32,7 +32,10 @@ const fig = (f: Figures) =>
         `inv ${i.id} ${i.status} total ${i.total} paid ${i.paid} bal ${i.balance} lines ${i.lines}`,
     )
     .join(" ; ") +
-  ` | fee invoicedQty ${f.feeInvoicedQty}`;
+  (f.line
+    ? ` | line qty ${f.line.qty} invoicedQty ${f.line.invoicedQty} deliveredQty ${f.line.deliveredQty}` +
+      ` | stock ${f.stock} | commission adjustments ${f.commissionRows} | ledger rows ${f.ledgerRows}`
+    : ` | fee invoicedQty ${f.feeInvoicedQty}`);
 
 /** The dry-run text: ids and figures only, never a name. Pure, so it is testable. */
 export function formatReport(
@@ -47,14 +50,23 @@ export function formatReport(
   ];
   for (const r of reports) {
     const op = plan.ops.find((o) => o.id === r.id)!;
+    const what =
+      op.kind === "cut"
+        ? `line ${op.lineId} qty ${r.reading.figures.line?.qty} -> ${op.toQty}` +
+          (op.voidDraftId ? `, voids draft ${op.voidDraftId}` : "")
+        : `fee line ${op.feeLineId}`;
     lines.push(
-      `  op ${r.id} ${r.kind} order ${op.orderId} fee line ${op.feeLineId}: ${r.state.toUpperCase()}${r.why ? ` (${r.why})` : ""}`,
+      `  op ${r.id} ${r.kind} order ${op.orderId} ${what}: ${r.state.toUpperCase()}${r.why ? ` (${r.why})` : ""}`,
       `    now           ${fig(r.reading.figures)}`,
       `    expectBefore  ${fig(op.expectBefore)}`,
       `    expectAfter   ${fig(op.expectAfter)}`,
     );
     if (r.preview !== undefined)
-      lines.push(`    preview       ${r.preview ? fig(r.preview) : "the resync returned nothing"}`);
+      lines.push(`    preview       ${r.preview ? fig(r.preview) : "none"}`);
+    if (op.kind === "cut")
+      lines.push(
+        `    the order edit ${r.state === "apply" ? "accepts the cut" : r.state === "applied" ? "already cut" : "does not cut"}; invoice-led ${r.invoiceLed ? "on" : "off"}; nothing is sent; the paid invoice is unchanged`,
+      );
     const s = r.reading.side;
     lines.push(
       `    customer balance ${s.customerBalance}, credit ${s.customerCredit}; credit notes ${s.creditNotes}; commission rows ${s.commissionRows}; ledger rows ${s.ledgerRows}`,
