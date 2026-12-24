@@ -17,6 +17,9 @@ describe("an invoice edit's count of 0 (W-2871)", () => {
     expect(qtyRefused({ qty: 0, unitLabel: "Case" })).toBe(false);
     for (const qty of [0, -1, 0.0001, "1"]) expect(qtyRefused({ qty })).toBe(true);
     expect(qtyRefused({ qty: -1, unitLabel: "Case" })).toBe(true);
+    // a blank unit is no unit (`requestsUnit` trims it): both bodies of R-4568
+    expect(qtyRefused({ qty: 0, unitLabel: " " })).toBe(true);
+    expect(qtyRefused({ id: "ii-1", qty: 0, unitLabel: " ", shippedAnswer: "KEPT" })).toBe(true);
     expect(qtyRefused({ qty: 0.001 })).toBe(false);
   });
 

@@ -43,9 +43,11 @@ export class UpdateInvoiceItemDto extends CreateInvoiceItemDto {
   @ValidateBy({
     name: "min",
     validator: {
-      validate: (v, args) =>
-        typeof v === "number" &&
-        (v >= 0.001 || (v === 0 && !!(args!.object as { unitLabel?: string }).unitLabel)),
+      validate: (v, args) => {
+        const unit = (args!.object as { unitLabel?: unknown }).unitLabel;
+        const named = typeof unit === "string" && unit.trim() !== ""; // blank is no unit
+        return typeof v === "number" && (v >= 0.001 || (v === 0 && named));
+      },
       defaultMessage: () => "qty must not be less than 0.001",
     },
   })
