@@ -388,6 +388,8 @@ export function CustomerRecordPaymentModal({
             onCheckChange={setCheck}
             storedMethod={start?.method}
             applyDefault={!start} // a carried method was already chosen
+            customerId={customerId}
+            settled={!!reference || record.isPending}
           />
           {method !== "CHECK" && (
             <div>
