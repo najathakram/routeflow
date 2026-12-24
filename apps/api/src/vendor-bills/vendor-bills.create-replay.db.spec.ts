@@ -281,6 +281,39 @@ describeDb("W-3004 a lost answer on a bill or expense create — real Postgres",
     expect(await rows(w)).toEqual(ONE_EACH);
   });
 
+  it.each(["voided", "deleted"])(
+    "died between its bill and the link, bill then %s: the retry returns the expense and makes no bill",
+    async (how) => {
+      const w = await world(`e-${how}`);
+      const body = await expenseBody(w);
+      const real = rig.bills.create.bind(rig.bills);
+      const spy = jest.spyOn(rig.bills, "create").mockImplementationOnce(async (...args) => {
+        await real(...args);
+        throw new Error("died");
+      });
+      expect(await code(spend(w, body, "g"))).toBe("died");
+      const bill = await rig.prisma.vendorBill.findFirstOrThrow({
+        where: { tenantId: w.tenantId },
+      });
+      await rig.inTenant(w, async () => {
+        if (how === "voided") await rig.bills.voidBill(bill.id, w.userId);
+        else await rig.bills.delete(bill.id, w.userId);
+      });
+      // Any other failure on the replay still comes through.
+      spy.mockRejectedValueOnce(new Error("other"));
+      expect(await code(spend(w, body, "g"))).toBe("other");
+      expect(await spend(w, body, "g")).toMatchObject({
+        replayed: true,
+        amount: expect.anything(),
+      });
+      expect(await counts(w)).toEqual({
+        ...ONE_BILL,
+        bills: how === "voided" ? 1 : 0,
+        expenses: 1,
+      });
+    },
+  );
+
   it("two expenses at the same time with one key: one expense, one bill", async () => {
     const w = await world("e-race");
     const body = await expenseBody(w);
