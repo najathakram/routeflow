@@ -188,6 +188,8 @@ export function readCatchupMarkers(rows: readonly MarkerAuditRow[]): CatchupMark
 export async function coveredFromNow(
   db: Record<"auditLog" | "rfInvoice", { findMany: (args: any) => Promise<any[]> }>,
   tenantId: string,
+  /** Invoices that ended after this count; the walk itself starts now. */
+  from = new Date(),
 ) {
   const rows: MarkerAuditRow[] = await db.auditLog.findMany({
     where: {
@@ -203,7 +205,7 @@ export async function coveredFromNow(
       tenantId,
       status: { in: ["OPEN", "PAID"] },
       periodStart: { not: null },
-      periodEnd: { gt: new Date() },
+      periodEnd: { gt: from },
     },
     orderBy: { periodStart: "asc" },
     select: { status: true, periodStart: true, periodEnd: true },

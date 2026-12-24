@@ -1113,6 +1113,34 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
           notice: `${FIRST("April 1, 2027")} February 24 to February 28 isn't billed.`,
         },
         {
+          name: "a January invoice that ended before we hear of the page still covers its days",
+          before: async (id) => {
+            await paid(id, 30, "CHK-ONLY");
+            jest.setSystemTime(new Date("2027-01-30T09:00:00.000Z"));
+            await invoiced(id, "OPEN", "2027-01-01", "2027-02-01");
+            await february(id, "PAID");
+          },
+          then: async () => void jest.setSystemTime(new Date("2027-02-02T08:00:00.000Z")),
+          firstCharge: "2027-03-01",
+          unbilled: "0",
+          notice: `${FIRST("March 1, 2027")} Their open invoice covers the time until February 1, 2027. Keep it.`,
+        },
+        {
+          name: "December invoiced while the link is open, the page settled in January",
+          before: async (id) => {
+            jest.setSystemTime(new Date("2026-10-23T08:00:00.000Z"));
+            await paid(id, 30, "CHK-ONLY");
+            jest.setSystemTime(new Date("2026-12-29T09:00:00.000Z"));
+          },
+          then: async (id) => {
+            await invoiced(id, "OPEN", "2026-12-01", "2027-01-01");
+            jest.setSystemTime(new Date("2027-01-04T08:00:00.000Z"));
+          },
+          firstCharge: null,
+          anchor: "2027-01-01",
+          notice: `${BILLS_NOW} Their invoice for December 2026 is also open. The card covers it only from December 29.`,
+        },
+        {
           name: "the last days before the card invoiced after the link was made",
           before: (id) => paid(id, 90, "CHK-LONG"),
           then: (id) => invoiced(id, "OPEN", "2027-03-26", "2027-04-01"),

@@ -2630,7 +2630,7 @@ export class BillingService {
       const starts = (stripeSub?.trial_end ?? 0) * 1000;
       // the card's own first day, however late we hear of it
       const started = (stripeSub?.start_date ?? 0) * 1000 || Date.now();
-      const { windows } = await coveredFromNow(tx, tenantId);
+      const { windows } = await coveredFromNow(tx, tenantId, new Date(started));
       const gaps = uncoveredSpans(new Date(started), new Date(starts), windows);
       // the figure is for the days after the paid-through date the page was opened with, and for those only
       const same =
