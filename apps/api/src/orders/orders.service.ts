@@ -313,7 +313,6 @@ import {
   teardownOrderInvoicesInTx,
 } from "./order-delete-invoices";
 import { sumInlineReturnCredit } from "../returns/inline-return-credit.util";
-import { lockLineProducts } from "../common/line-product-locks";
 
 @Injectable()
 export class OrdersService implements OnApplicationBootstrap {
@@ -1276,7 +1275,6 @@ export class OrdersService implements OnApplicationBootstrap {
                 Object.assign(li, { backorderedPieces: markers?.get(li) ?? 0 });
             }
 
-            if (isDraft) await lockLineProducts(tx, this.prisma.getTenantId(), lineItemsData); // W-2949
             const lineAuthor = authorship.authorOf(options, user); // SA ruling #3418: the requester on a CR rollover
             const created = await tx.order.create({
               data: {
@@ -2287,12 +2285,6 @@ export class OrdersService implements OnApplicationBootstrap {
               ? Promise.resolve()
               : this.invoicesService.revertLinkedInvoicesForOrderEdit(orderId, tx, revertOpts),
         );
-
-        // W-2949: before any line write; a substitute is a product too.
-        const named = (dto.items ?? []).map((i) => ({ productId: i.substituteProductId }));
-        const wanted = [...heldItems, ...(dto.items ?? []), ...named];
-        const moves = order.status !== "DRAFT";
-        await lockLineProducts(tx, this.prisma.getTenantId(), wanted, moves);
 
         // Customer/Driver path: replace items by productId. A4: a DRIVER diff payload skips this branch
         // entirely (merges below, prices stripped). Only the DRIVER half recreates unlisted rows' ids.

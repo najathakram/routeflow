@@ -72,7 +72,6 @@ import { priceEditAllowedFor } from "../auth/permissions/price-edit";
 import { stampInvoicePositions } from "../invoices/invoice-line-position";
 import { assertCustomPricesAllowed, assertPriceEditAllowed } from "../orders/staff-override";
 import { describeUniqueViolation, uniqueViolationOn } from "../common/prisma-unique";
-import { lockLineProducts } from "../common/line-product-locks";
 
 /** A line as a create or draft-edit request sends it; `id` names the held line an edit re-sends. */
 type EstimateLineInput = CreateEstimateItemDto & { id?: string };
@@ -836,7 +835,6 @@ export class EstimatesService {
       };
 
       try {
-        await lockLineProducts(tx, tenantId, itemsData); // W-2949
         const inv = await tx.invoice.create({
           data: {
             invoiceNumber,

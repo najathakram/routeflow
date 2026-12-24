@@ -18,7 +18,6 @@ import { relinkExactPairs, stampBacksyncLink } from "./invoice-line-relink";
 import { aggregateInvoiceLines, isWholeSaleRestatement } from "./order-backsync-aggregate";
 import { orderLineShape, orderLineUnchanged, SALE_NEUTRAL_COLUMNS } from "./order-backsync-lines";
 import { logSkippedMatches } from "./order-item-provenance";
-import { lockLineProducts } from "../common/line-product-locks";
 
 /**
  * R-1711 PR-1: the invoice -> order back-sync, moved here verbatim from InvoicesService (no behaviour change).
@@ -78,10 +77,6 @@ export async function recomputeOrderFromInvoices(
     invoices as any[],
   );
 
-  // W-2949: the settle below moves stock, so take its lock before the order lines are written.
-  const moves = order.status !== "DRAFT" && order.status !== "CANCELLED";
-  const billed = [...order.lineItems, ...invoices.flatMap((i: any) => i.items)];
-  await lockLineProducts(db, tenantId, billed, moves);
   const deliveredBasis = await deliveredBasisByLine(db, orderId); // SA-093a rd6
   // B667: coverage decided BEFORE any line is rewritten — see checkOrderCoverage's doc.
   // B1659 R1: the sale's one live invoice, billed whole, restated: the order follows it (decided before any counter moves).

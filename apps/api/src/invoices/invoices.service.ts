@@ -323,7 +323,6 @@ import {
   type InvoicePaymentsDeps,
   type StaffVoidBody,
 } from "./invoice-payments";
-import { lockLineProducts } from "../common/line-product-locks";
 
 export { addCalendarDays } from "../common/calendar-date";
 
@@ -553,7 +552,6 @@ export class InvoicesService {
     let invoice: any;
     try {
       invoice = await replay.run(async (tx: any) => {
-        await lockLineProducts(tx, this.prisma.getTenantId(), itemsData);
         const created = await tx.invoice.create({
           data: {
             invoiceNumber,
@@ -1180,8 +1178,6 @@ export class InvoicesService {
         (await nextSplitNumber(tx, tenantId, order.id)) ??
         hoistedBaseNumber ??
         (await this.generateInvoiceNumber(tenantId ?? undefined, tx));
-      const billed = groupData.flatMap((gd) => gd.itemsData);
-      await lockLineProducts(tx, tenantId, billed);
       const out: any[] = [];
       for (let i = 0; i < groupData.length; i++) {
         const gd = groupData[i];
@@ -1563,7 +1559,6 @@ export class InvoicesService {
     // B1600: the sibling path's kept-line step, so an unchanged line keeps its id and a changed one hands its citations over.
     const createLines = await rebuildKeptItems(db, draft.id, nsf.keepIds, itemsData);
     await restampKeptTail(db, nsf.keptRows, itemsData.length); // W-1187: the kept NSF fee follows the rebuilt lines
-    await lockLineProducts(db, this.prisma.getTenantId(), createLines);
     const updated = await db.invoice.update({
       where: { id: draft.id },
       data: {
@@ -2011,7 +2006,6 @@ export class InvoicesService {
       // B297 PR4: a line whose rebuilt data equals the stored row is KEPT as the same row (kept-invoice-lines.ts).
       const createLines = await rebuildKeptItems(db, pd.draft.id, pd.nsf.keepIds, pd.itemsData);
       await restampKeptTail(db, pd.nsf.keptRows, pd.itemsData.length); // W-1187: the kept NSF fee follows
-      await lockLineProducts(db, this.prisma.getTenantId(), pd.itemsData);
       const inv = await db.invoice.update({
         where: { id: pd.draft.id },
         data: {
@@ -2530,7 +2524,6 @@ export class InvoicesService {
         (await this.generateInvoiceNumber(tenantId ?? undefined, tx));
       const ids = dto.items.map((r) => r.orderItemId); // F2b: edited since the pre-check?
       await rejudgeDraftOrderInTx(tx, tenantId, order, ids, judged);
-      await lockLineProducts(tx, tenantId, itemsData);
       let created: any;
       try {
         created = await tx.invoice.create({
@@ -2830,8 +2823,6 @@ export class InvoicesService {
         // items (a no-op when neither the old nor new invoice carries a regulated line).
         // Matched rows stay IN PLACE (ledger, credit notes and returns reference their ids); only
         // rows the payload dropped are deleted and only changed rows are written.
-        const named = editLines.map((l) => l.data);
-        await lockLineProducts(tx, this.prisma.getTenantId(), named);
         const keptIds = editLines.flatMap((l) => (l.rowId ? [l.rowId] : []));
         await tx.invoiceItem.deleteMany({ where: { invoiceId: id, id: { notIn: keptIds } } });
         for (const l of editLines) {
@@ -3605,7 +3596,6 @@ export class InvoicesService {
       const invoiceNumber = await this.nextInvoiceNumber();
       const seededGrouping = await grouping.seedLineGrouping(this.systemConfig); // W-1485: the CURRENT setting, never the source's
       return await this.prisma.tenantTransaction(async (tx: any) => {
-        await lockLineProducts(tx, this.prisma.getTenantId(), itemsData);
         const copy = await tx.invoice.create({
           data: {
             invoiceNumber,
