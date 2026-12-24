@@ -104,6 +104,12 @@ export interface SelfPayView<TDate = string> {
   checkoutLines?: CheckoutPickLine[] | null;
   /** The month's total of `checkoutLines`. */
   checkoutTotal?: number | null;
+  /**
+   * W-2917 P3: only while a card is added during the free trial (reason `trial_active`): the dollars taken today. 0 =
+   * nothing; else the whole month named by `chargesTodayFor` ("January 2027"), and `firstFullChargeAt` is the 1st after it.
+   */
+  chargesToday?: number;
+  chargesTodayFor?: string | null;
 }
 
 export interface SubscriptionView<TDate = string> {
@@ -157,6 +163,8 @@ export interface SubscriptionView<TDate = string> {
   paymentMethodSummary?: PaymentMethodSummary | null;
   /** What the next renewal charges and when (dollars, ISO date). */
   nextCharge?: { amount: number; date: TDate; dateLabel?: string } | null;
+  /** W-2917 P3: a card added in the trial that nothing has been charged to yet: when it first is. null once that day comes. */
+  firstChargeAt?: TDate | null;
   /** The month the failed charge was for ("November") and the grace deadline ("Nov 8"), formatted by the SERVER in
    *  the tenant's zone - render verbatim, never re-derive a date in the browser's zone. */
   pastDueMonthLabel?: string | null;
@@ -301,6 +309,8 @@ export interface CheckoutShown {
   monthly: number | null;
   firstFullChargeAt: string | null;
   checkoutLines: CheckoutPickLine[];
+  /** W-2917 P3: `selfPay.chargesToday`, when the confirm showed it. */
+  chargesToday?: number;
 }
 
 /**
