@@ -575,7 +575,7 @@ export class BookkeepingService implements OnModuleInit {
     if (type === "mileage") where.isMileage = true;
     if (type === "itemized") where.isItemized = true;
     if (from || to) where.date = calendarDayRange(from, to);
-    const [data, total] = await Promise.all([
+    const [data, sums] = await Promise.all([
       this.prisma.forTenant().expense.findMany({
         where,
         include: this.expenseInclude,
@@ -583,9 +583,13 @@ export class BookkeepingService implements OnModuleInit {
         take: limit,
         orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       }),
-      this.prisma.forTenant().expense.count({ where }),
+      // Count and money for the whole filter, not the page, from one read so they agree.
+      this.prisma.forTenant().expense.aggregate({ where, _count: true, _sum: { amount: true } }),
     ]);
-    return { data, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
+    const total = sums._count;
+    const totalAmount = roundMoney(Number(sums._sum.amount ?? 0));
+    const totalPages = Math.ceil(total / limit);
+    return { data, meta: { total, page, limit, totalPages, totalAmount } };
   }
 
   async createExpense(dto: any, userId: string) {
