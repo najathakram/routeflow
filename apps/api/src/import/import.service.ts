@@ -59,7 +59,7 @@ import {
   importPaymentRefusal,
   importPaymentStatus,
 } from "./import-payment-status";
-import { parseImportMoney, parseImportNumber } from "./parse-import-number";
+import { parseImportMoney, parseImportNumber, unreadableCell } from "./parse-import-number";
 import { parse } from "csv-parse/sync";
 import { ImportEntityType, InvoiceStatus, Prisma, UserRole } from "@prisma/client";
 import { pairExpenseDuplicates, type PlannedExpense } from "./expense-duplicate-pairing";
@@ -1868,7 +1868,7 @@ export class ImportService {
     // file still both import while a re-upload of the same file creates nothing.
     const preRunPayments = new Map<string, { amount: number; method: string; createdAt: Date }[]>();
 
-    for (const row of rows) {
+    for (const [rowIdx, row] of rows.entries()) {
       const invoiceNumber = row["Invoice Number"];
       if (!invoiceNumber) {
         skipped++;
@@ -1922,11 +1922,12 @@ export class ImportService {
 
       const method = this.mapPaymentMethod(row["Mode"]) as any;
       const reference = row["Reference Number"] || null;
-      let createdAt = new Date();
-      try {
-        if (row["Date"]) createdAt = new Date(row["Date"]);
-      } catch (_e) {
-        /* ignore */
+      const createdAt = row["Date"] ? new Date(row["Date"]) : new Date();
+      const bad = unreadableCell(row, "payment", amount, createdAt);
+      if (bad) {
+        errors.push(`Row ${rowIdx + 1} (payment for ${invoiceNumber}): ${bad}`);
+        skipped++;
+        continue;
       }
 
       // Zoho's InvoicePayment ID used as zohoId for deduplication
@@ -2229,11 +2230,12 @@ export class ImportService {
         continue;
       }
 
-      let date = new Date();
-      try {
-        if (row["Expense Date"]) date = new Date(row["Expense Date"]);
-      } catch (_e) {
-        /* ignore */
+      const date = row["Expense Date"] ? new Date(row["Expense Date"]) : new Date();
+      const bad = unreadableCell(row, "expense", amount, date);
+      if (bad) {
+        errors.push(`Row ${rowIdx + 1}: ${bad}`);
+        skipped++;
+        continue;
       }
 
       const referenceNumber = (row["Reference#"] || row["Reference Number"] || "").trim() || null;

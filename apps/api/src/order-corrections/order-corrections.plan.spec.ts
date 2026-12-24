@@ -48,7 +48,7 @@ describe("parsePlan", () => {
     expect(() => parsePlan("{")).toThrow(PlanRefusal);
     expect(() => parsePlan(file([]))).toThrow(/no ops/);
     expect(() => parsePlan(file([restate(), restate()]))).toThrow(/used twice/);
-    expect(() => parsePlan(file([{ ...restate(), kind: "cut" }]))).toThrow(/kind must be one of/);
+    expect(() => parsePlan(file([{ ...restate(), kind: "trim" }]))).toThrow(/kind must be one of/);
     expect(() => parsePlan(file([{ ...restate(), feeLineId: undefined }]))).toThrow(
       /feeLineId is required/,
     );
@@ -64,6 +64,86 @@ describe("parsePlan", () => {
     expect(() => parsePlan(file([restate({ expectAfter: BEFORE })]))).toThrow(
       /would change nothing/,
     );
+  });
+});
+
+describe("kind cut (W-1726)", () => {
+  const inv = (id: string, status: string, total = "200.00", paid = "200.00") => ({
+    id,
+    status,
+    total,
+    paid,
+    balance: (Number(total) - Number(paid)).toFixed(2),
+    lines: 1,
+  });
+  const line = (qty: number, invoicedQty: number) => ({
+    id: "l1",
+    qty,
+    invoicedQty,
+    deliveredQty: qty,
+  });
+  const before = {
+    order: { total: "400.00" },
+    line: line(40, 40),
+    stock: -40,
+    commissionRows: 0,
+    ledgerRows: 0,
+    invoices: [inv("i1", "PAID"), inv("i2", "DRAFT", "200.00", "0.00")],
+  };
+  const after = {
+    ...before,
+    order: { total: "200.00" },
+    line: line(20, 20),
+    stock: -20,
+    invoices: [inv("i1", "PAID"), inv("i2", "VOID", "200.00", "0.00")],
+  };
+  const cut = (over: Record<string, unknown> = {}) => ({
+    id: "C1",
+    kind: "cut",
+    orderId: "o1",
+    lineId: "l1",
+    toQty: 20,
+    billOnly: false,
+    voidDraftId: "i2",
+    expectBefore: before,
+    expectAfter: after,
+    ...over,
+  });
+
+  it("parses lineId, toQty and voidDraftId; feeLineId is not asked for", () => {
+    const op = parsePlan(file([cut()])).ops[0];
+    expect(op).toMatchObject({ kind: "cut", lineId: "l1", toQty: 20, voidDraftId: "i2" });
+    expect(op.feeLineId).toBeUndefined();
+    expect(op.expectAfter).toEqual(after);
+  });
+  it.each([
+    ["no billOnly", { billOnly: undefined }, /billOnly must be false/],
+    ["billOnly true", { billOnly: true }, /billOnly must be false/],
+    ["toQty 0", { toQty: 0 }, /toQty must be above 0/],
+    ["expectAfter qty is not toQty", { toQty: 19 }, /line\.qty must equal toQty/],
+    ["another line's figures", { lineId: "l2" }, /figures of line lineId/],
+    [
+      "no stock figure",
+      { expectBefore: { ...before, stock: undefined } },
+      /stock must be a number/,
+    ],
+    ["the draft not listed as DRAFT", { voidDraftId: "i9" }, /a cut changes no invoice/],
+    [
+      "an invoice that changes",
+      { expectAfter: { ...after, invoices: [inv("i1", "PARTIAL"), after.invoices[1]] } },
+      /a cut changes no invoice/,
+    ],
+    [
+      "equal expects",
+      { voidDraftId: undefined, toQty: 40, expectAfter: before },
+      /would change nothing/,
+    ],
+  ])("refuses %s", (_name, over, re) => {
+    expect(() => parsePlan(file([cut(over)]))).toThrow(re);
+  });
+  it("a cut is the only op on its order", () => {
+    expect(() => parsePlan(file([cut(), restate()]))).toThrow(/only op on its order/);
+    expect(parsePlan(file([cut(), restate({ orderId: "o2" })])).ops).toHaveLength(2);
   });
 });
 
