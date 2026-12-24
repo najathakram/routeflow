@@ -4,6 +4,7 @@ import { CreditWatchInterceptor } from "./credit-watch-response";
 import { OrdersService } from "./orders.service";
 import { InvoiceSaleEditor } from "../invoices/correction/invoice-line-to-order-edit";
 import { InvoiceSaleVoider } from "../invoices/correction/void-sale";
+import { InvoiceSaleDeleter } from "../invoices/delete-cancels-sale";
 import { InvoiceVoidSaleController } from "../invoices/correction/void-sale.controller";
 import { InvoiceIssueSaleController } from "./invoice-issue-sale.controller";
 import { ChangeRequestsService } from "./change-requests.service";
@@ -118,6 +119,7 @@ import { StorageModule } from "../storage/storage.module";
     // IF-1S PR 3: an invoice-led sale's line edit from PATCH /invoices/:id becomes one order edit (attaches to InvoicesService).
     InvoiceSaleEditor,
     InvoiceSaleVoider, // IF-1S.5: void sale (its controller is InvoiceVoidSaleController)
+    InvoiceSaleDeleter, // W-2883: deleting a deliver-later draft cancels its sale (attaches to InvoicesService)
     ChangeRequestsService,
     PolicyOversellReader,
     StockAvailabilityService,

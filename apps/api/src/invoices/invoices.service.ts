@@ -185,6 +185,7 @@ import { reconcileSplitOrderDrafts, type SplitReconcileDeps } from "./split-draf
 import { planOrderDraft, soleDraftTarget } from "./order-draft-plan";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import type { SaleEditPort, SaleRevision, UnissuedSaleVoider } from "./correction/sale-revision";
+import type { SaleDeletePort } from "./delete-cancels-sale";
 import * as invAudit from "./invoice-audit";
 import { auditRestatement, countLinesChanged, REVISION_SELECT } from "./invoice-audit";
 import { rebuildKeptItems } from "./kept-invoice-lines";
@@ -353,6 +354,8 @@ export class InvoicesService {
   attachSaleEditor = (editor: SaleEditPort) => void (this.saleEditor = editor);
   private saleVoider?: UnissuedSaleVoider;
   attachSaleVoider = (voider: UnissuedSaleVoider) => void (this.saleVoider = voider);
+  private saleDeleter?: SaleDeletePort;
+  attachSaleDeleter = (deleter: SaleDeletePort) => void (this.saleDeleter = deleter);
 
   constructor(
     private readonly prisma: PrismaService,
@@ -3867,7 +3870,7 @@ export class InvoicesService {
   // ─── Delete ───────────────────────────────────────────────────────────────
 
   async deleteInvoice(id: string, user?: JwtPayload) {
-    return withAfterCommit(this.prisma, async (tx, after) => {
+    const run = async (tx: any, after: AfterCommit) => {
       // SA-608g (SA-214: Order -> Invoice -> CreditNote): read the invoice UNLOCKED only for its order,
       // lock the order, then the invoice (never the invoice first: rederiveInvoicedQty writes the
       // order's items below, so Invoice -> Order would invert SA-214 against an order-edit sync), and
@@ -3941,7 +3944,10 @@ export class InvoicesService {
       );
 
       return { id, message: "Invoice deleted successfully" };
-    });
+    };
+    // W-2883: a deliver-later draft's delete cancels its sale in the same transaction
+    const cancelled = user && (await this.saleDeleter?.deleteCancellingSale(id, user, run));
+    return cancelled || withAfterCommit(this.prisma, run);
   }
 
   // ─── Standalone (bulk-allocation) payment ────────────────────────────────

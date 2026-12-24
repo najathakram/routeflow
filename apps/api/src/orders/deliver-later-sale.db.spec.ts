@@ -15,6 +15,7 @@ jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 
+import { BadRequestException } from "@nestjs/common";
 import { randomUUID } from "crypto";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
@@ -22,6 +23,7 @@ import { calendarDateFromIso, startOfCalendarDay } from "../common/calendar-date
 import { describeDb } from "../common/testing/db-spec";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
 import { CustomerOrderSuggestionsService } from "../customers/customer-order-suggestions.service";
+import { InvoiceSaleDeleter } from "../invoices/delete-cancels-sale";
 import { InvoiceSaleVoider } from "../invoices/correction/void-sale";
 import { InvoiceIssueSaleController } from "./invoice-issue-sale.controller";
 import { latestEditRevisionNumber } from "./order-revisions";
@@ -94,12 +96,14 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
     });
     Object.assign(h.invoicesService, { creditNotes, featureConfig: h.orders.featureConfig });
     // as OrdersModule does at boot
-    new InvoiceSaleVoider(
+    const voider = new InvoiceSaleVoider(
       h.prisma,
       h.invoicesService,
       h.orders,
       h.orders.featureConfig as never,
-    ).onModuleInit();
+    );
+    voider.onModuleInit();
+    new InvoiceSaleDeleter(voider).onModuleInit();
   }, 120_000);
 
   afterEach(() => {
@@ -464,6 +468,72 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
       creditUsed: 0,
       creditHeld: 0,
     });
+  }, 60_000);
+
+  const NO_CREDIT = { appliedCreditNotes: [] };
+  const remove = (t: Awaited<ReturnType<typeof seed>>, id: string) =>
+    t.inTenant(() => h.invoicesService.deleteInvoice(id, t.user));
+  const CANCELLED = {
+    order: "CANCELLED",
+    invoice: "gone",
+    shelf: [100, 100],
+    moves: 4,
+    creditUsed: 0,
+    creditHeld: 0,
+  };
+
+  it("W-2883 Delete: the invoice is gone, the sale cancelled, goods and credit back, once when pressed twice at once", async () => {
+    const t = await seed();
+    const d = await t.save(NO_CREDIT);
+    const presses = await Promise.allSettled([remove(t, d.id), remove(t, d.id)]);
+    expect(presses.map((p) => p.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(await t.book(d)).toMatchObject(CANCELLED);
+    expect(await events(t.tenantId, "invoice.deleted")).toBe(1);
+    expect(await events(t.tenantId, "order.cancelled")).toBe(1);
+  }, 60_000);
+
+  it("W-2883 Delete is all or nothing: a cancel that fails keeps the draft, and a second press works", async () => {
+    const t = await seed();
+    const d = await t.save(NO_CREDIT);
+    const before = await t.book(d);
+    jest
+      .spyOn(h.orders, "settleStockForEdit" as never)
+      .mockRejectedValueOnce(new BadRequestException("stock") as never);
+    expect(await refusal(remove(t, d.id))).toMatchObject({ message: "stock" });
+    expect(await t.book(d)).toEqual(before);
+    await remove(t, d.id);
+    expect(await t.book(d)).toMatchObject(CANCELLED);
+  }, 60_000);
+
+  it("W-2883 Delete of any other draft is as before: the order stays and nothing is restocked", async () => {
+    const plain = await seed();
+    const unmarked = await plain.save(NO_CREDIT);
+    await h.prisma.auditLog.deleteMany({ where: { tenantId: plain.tenantId, action: MARK } });
+    const out = await seed();
+    const gone = await out.save(NO_CREDIT);
+    await setOrder(gone.orderId, "OUT_FOR_DELIVERY");
+    for (const [t, d, order] of [
+      [plain, unmarked, "PENDING"],
+      [out, gone, "OUT_FOR_DELIVERY"],
+    ] as const) {
+      await remove(t, d.id);
+      expect(await t.book(d)).toMatchObject({
+        order,
+        invoice: "gone",
+        shelf: [85, 96],
+        creditHeld: 0,
+      });
+    }
+  }, 60_000);
+
+  // The draft carries the credit as a payment row, which this delete has never erased (Discard draft does).
+  it("W-2883 Delete of a draft holding used credit: refused as before, nothing written", async () => {
+    const t = await seed();
+    const d = await t.save();
+    const before = await t.book(d);
+    expect(before).toMatchObject({ creditRows: 1, creditUsed: 10 });
+    expect((await refusal(remove(t, d.id))).message).toContain("payment history");
+    expect(await t.book(d)).toEqual(before);
   }, 60_000);
 
   it.each(["PENDING", "CONFIRMED"])(
