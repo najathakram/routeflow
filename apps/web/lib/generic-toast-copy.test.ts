@@ -412,7 +412,10 @@ describe("genericToastCopy: codes users rely on", () => {
     ["STOCK_COUNT_COMMITTING", /^This count is being saved. Try again in a moment.$/],
     ["STOCK_COUNT_SEEDING", /^This count is still being prepared. Try again in a moment.$/],
     // SA-767 r-note 5 SA-3: the fallback toast (the count screens show the session name themselves).
-    ["PRODUCT_IN_OPEN_COUNT", /already in another open count.*Remove it from that count/],
+    [
+      "PRODUCT_IN_OPEN_COUNT",
+      /^This product is already in another open count. Remove it from that count or finish that count, then try again.$/,
+    ],
     ["BARCODE_TAKEN", /barcode/],
     ["ADDON_GATE", /isn't included in your current plan/],
     // M11: the stackable add-on quantity refusals

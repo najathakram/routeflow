@@ -246,7 +246,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.STOCK_COUNT_SEEDING]: STOCK_COUNT_SEEDING_COPY,
   // SA-767 r-note 5 SA-3: the count screens name the other count themselves; this is the fallback.
   [API_ERROR_CODES.PRODUCT_IN_OPEN_COUNT]:
-    "This product is already in another open count, so nothing was saved. Remove it from that count or finish that count, then try again.",
+    "This product is already in another open count. Remove it from that count or finish that count, then try again.",
   [API_ERROR_CODES.ORDER_SAVED_CREDITS_PENDING]: CREDITS_PENDING_COPY,
   [API_ERROR_CODES.BARCODE_TAKEN]:
     "Another product already uses that barcode, so nothing was saved. Enter a different barcode, or remove it from the other product first.",
@@ -344,11 +344,11 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.SPLIT_LINE_LOCKED]:
     "A split line can change its price only. Edit this bill on the web.",
   [API_ERROR_CODES.RECEIVE_PARTIAL_UNIT]:
-    "A lot is received whole, so nothing was received. Enter a whole number of lots, or 0 to leave that line for later.",
+    "This line comes in whole packs, so nothing was received. Enter a whole number of packs.",
   [API_ERROR_CODES.LOT_QTY_NOT_WHOLE]:
     "This line comes in whole packs, so nothing was saved. Change its quantity to a whole number of packs.",
   [API_ERROR_CODES.BILL_LINE_LOT_ON_EDIT]:
-    "This line can't be changed into a lot, so nothing was saved. Remove the line, then add it again as a lot.",
+    "This line can't be changed into a lot, so nothing was saved. Remove the line, then add it again.",
   [API_ERROR_CODES.BILL_LINE_UNIT_RECEIVED]:
     "This line was already received, so its unit can't change. Revert the bill to draft first.",
   // Row 648: vendor bill refusals the page used to explain by rendering the server message.
@@ -386,7 +386,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.PRODUCT_PACK_STALE]:
     "This product's unit or pack size changed since you opened it, so nothing was saved. Refresh the page, then make your change again.",
   [API_ERROR_CODES.PRODUCT_PACK_PRECONDITION_REQUIRED]:
-    "This page is out of date, so the pack size wasn't changed. Refresh the page, then try again.",
+    "This page is out of date, so nothing was saved. Refresh the page, then try again.",
   [API_ERROR_CODES.STOCK_REFERENCE_RESERVED]:
     "That reference is kept for stock counts, so nothing was saved. Enter a different reference.",
   [API_ERROR_CODES.INVOICE_ISSUED_USE_VOID]:

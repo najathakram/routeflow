@@ -84,7 +84,7 @@ const NEVER_SHOWN: Record<string, string> = {
 };
 
 /** The ledgers only shrink: each sweep PR lowers these caps with its rows, and no row can be added. */
-const KNOWN_OPEN_MAX = 199;
+const KNOWN_OPEN_MAX = 198;
 const KNOWN_OPEN_WORDING_MAX = 41;
 
 /** Codes with no home yet: the sweep PRs (W-2410) remove rows from here. Sorted, exact. */
