@@ -149,6 +149,8 @@ export const AdminAuditAction = {
   // R-2 (SA-1297): a super admin recorded a staff refund of a tenant's yearly payment (a record only; nothing moved). Written in
   // the same transaction as the refund.staff BillingEvent; meta = { invoiceId, providerRef, refundDate, message }.
   TENANT_STAFF_REFUND_RECORDED: "TENANT_STAFF_REFUND_RECORDED",
+  /** W-2917: someone pressed Ask to Pay. Who got the mail is the BillingNotificationLog row beside it. */
+  TENANT_PAY_REQUESTED: "TENANT_PAY_REQUESTED",
   // B1659 link guard P1 (R-1649): the daily order/invoice check ran; ONE platform row per run (tenantId null), the job's memory
   // for "new / still open / fixed". meta = ids and counts only, never a name or an amount.
   OUT_OF_STEP_REPORT_RUN: "OUT_OF_STEP_REPORT_RUN",
@@ -240,6 +242,7 @@ export const ADMIN_AUDIT_ACTION_LABELS: Record<AdminAuditActionCode, string> = {
   MAIL_WALL_CHANGED: "Allowed mail addresses changed",
   REGULATED_REVERSAL_UNBOOKED: "Regulated reversal not booked (support to resolve)",
   TENANT_STAFF_REFUND_RECORDED: "Staff refund recorded",
+  TENANT_PAY_REQUESTED: "Ask to Pay pressed",
 };
 
 /** Facet list for the audit-log filter dropdown (code + label), ordered as declared. */
