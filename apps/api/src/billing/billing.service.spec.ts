@@ -4460,6 +4460,9 @@ describe("onCheckoutCompleted: a PAID pick session applies its own terms, settle
     expectNothingApplied(h);
     expect(notApplied(h)).toHaveLength(1);
     expect(notApplied(h)[0].meta).toMatchObject({ reason: "pick_price_mismatch" });
+    expect(notApplied(h)[0].meta.message).toContain(
+      "or refund it, unless it is the payment you recorded)",
+    );
     // never re-applied with either figure
     await (h.svc as any).onCheckoutCompleted(pickSession());
     expectNothingApplied(h);
