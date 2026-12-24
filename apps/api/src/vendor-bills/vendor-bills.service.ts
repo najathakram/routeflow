@@ -2720,7 +2720,7 @@ export class VendorBillsService {
             include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
           },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip,
         take: limit,
       }),
