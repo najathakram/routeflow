@@ -217,7 +217,7 @@ export function planResyncPairs(
 export async function loadResyncInputs(
   db: any,
   orderId: string,
-  held: readonly string[] = [], // W-2667: drafts a credit holds, never written: a product row with no order line may stay
+  held: readonly string[] = [], // W-2667: drafts a credit holds or held: a product row with no order line doesn't count
 ): Promise<{ order: any; pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }> } | null> {
   const invoices = await db.invoice.findMany({
     // discount-source: exempt (the mode comes from the ORDER (orderMode), never an invoice row)

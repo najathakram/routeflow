@@ -80,7 +80,6 @@ import {
   reserveCompletionEmail,
 } from "./pickup-complete-claim";
 
-/** I-120 (SA-861 rule 3): the statuses "Complete at counter" finishes; DELIVERED is the replay. */
 type OrderRow = {
   id: string;
   orderNumber: string | null;

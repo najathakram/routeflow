@@ -1,5 +1,6 @@
 import { InvoiceStatus } from "@prisma/client";
 import { orderLineTest, roundMoney } from "@routeflow/pricing";
+import { isPostDeliveryOrderStatus } from "../common/terminal-order-statuses";
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
@@ -270,11 +271,26 @@ async function handSplitPlan(
   return groups.length > 1 ? null : plan; // a category split keeps its own rule
 }
 
-/** `loadResyncInputs`, and once more without the rows a full list left on a held draft when those are what stops it. */
+/**
+ * `loadResyncInputs`, and once more without the rows a full list left on a draft under a credit memo, when those stop it:
+ * the memo holds it still, or did (its goods were ordered again, the memo was voided). A draft no longer held loses them
+ * only while the invoice page is shut (`resolvePendingMirror`): once it opens, staff may have typed such a row.
+ */
 export async function resyncInputs(db: any, orderId: string) {
   const loaded = await loadResyncInputs(db, orderId);
-  const held = loaded ? [] : await heldDrafts(db, orderId);
-  return held.length ? loadResyncInputs(db, orderId, held) : loaded;
+  if (loaded) return loaded;
+  const { held, behind } = await leftDrafts(db, orderId);
+  const order = behind.length ? await db.order.findUnique({ where: { id: orderId } }) : null;
+  const pageShut =
+    order &&
+    !isPostDeliveryOrderStatus(order.status) &&
+    order.status !== "PARTIALLY_DELIVERED" &&
+    !(order.status === "OUT_FOR_DELIVERY" && order.fulfillPath === "SHIP");
+  const memos = pageShut // voided ones too
+    ? await db.creditNote.findMany({ where: { invoiceId: { in: behind } } })
+    : [];
+  const left = [...held, ...memos.map((m: any): string => m.invoiceId)];
+  return left.length ? loadResyncInputs(db, orderId, left) : null;
 }
 
 /** The writer's own planned drafts, minus those a credit holds. */

@@ -2,7 +2,7 @@ import { confirmedRemaining, roundMoney } from "@routeflow/pricing";
 import { invoicesNeedReview } from "./invoice-partition";
 import { reconcileSplitOrderDrafts, type SplitReconcileDeps } from "./split-draft-reconcile";
 
-/** The order statuses the counter can hand over. */
+/** I-120 (SA-861 rule 3): the statuses "Complete at counter" finishes; DELIVERED is the replay. */
 export const COMPLETABLE = new Set(["PENDING", "CONFIRMED", "OUT_FOR_DELIVERY"]);
 
 /** W-2667: the order lines and products on these drafts: a hand-over writes no further invoice for them. */
