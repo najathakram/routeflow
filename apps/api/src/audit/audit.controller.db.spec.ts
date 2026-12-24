@@ -153,6 +153,25 @@ describeDb("audit routes (real Postgres, real RolesGuard)", () => {
     expect(res.body).toMatchObject({ code: "PERMISSION_DENIED", groups: ["FINANCE"] });
   });
 
+  it("W-2963: an operator with FINANCE off reads no payment or email line", async () => {
+    await prisma.auditLog.create({
+      data: {
+        tenantId,
+        userId: staff.admin,
+        action: "invoice.emailed",
+        entityType: "invoice",
+        entityId: invoiceId,
+        meta: { to: "buyer@acme.invalid", fp: null },
+        createdAt: new Date(Date.now() - 60_000),
+      },
+    });
+    for (const path of [history(), "/audit/history?entityType=payment&entityId=any"]) {
+      const res = await get(path, "opFinanceOff", "OPERATOR");
+      expect(res.status).toBe(403);
+      expect(JSON.stringify(res.body)).not.toContain("buyer@acme.invalid");
+    }
+  });
+
   it("T32: an operator asking for /audit/activity gets 403; the tenant admin gets 200", async () => {
     expect((await get("/audit/activity", "opFinanceOn", "OPERATOR")).status).toBe(403);
     const res = await get("/audit/activity", "admin", "TENANT_ADMIN");

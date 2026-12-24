@@ -2,6 +2,7 @@ import { PaymentRecordedVia as PaymentRecordedViaEnum } from "@prisma/client";
 import type { PaymentRecordedVia } from "@routeflow/types";
 import { roundMoney } from "@routeflow/pricing";
 import type { AuditTx } from "../audit/audit-event";
+import { bestEffortLine } from "../audit/best-effort-line";
 import type { AuditActor } from "../audit/request-actor";
 import { auditPaymentEdit, auditPaymentEvent, paymentAuditActor } from "./payment-audit";
 
@@ -114,8 +115,34 @@ export function recorderActor(by: PaymentRecorder): AuditActor {
   };
 }
 
+/** Applied credit memos and customer credit have their own lines; an import would flood Activity. */
+const NO_RECORDED_LINE: ReadonlySet<unknown> = new Set(["CREDIT_NOTE", "ADVANCE"]);
+
+/** The "Payment recorded" line. Only a group's first live row shows in Activity (the reader totals the group there). */
+function recordedLine(tx: any, row: any, by: PaymentRecorder): Promise<void> {
+  return bestEffortLine(tx, `payment ${row.id}`, async () => {
+    const group = row.paymentGroupId;
+    const earlier = group
+      ? // scan-ok: draft-payment-not-void (picks which row carries the group's line, no money)
+        await tx.invoicePayment.count({
+          where: { paymentGroupId: group, id: { not: row.id }, status: { not: "VOID" } },
+        })
+      : 0;
+    await auditPaymentEvent(tx as AuditTx, {
+      tenantId: row.tenantId,
+      kind: earlier ? "recorded-part" : "recorded",
+      paymentId: row.id,
+      invoiceId: row.invoiceId,
+      groupId: group,
+      actor: recorderActor(by),
+      before: {},
+      after: row,
+    });
+  });
+}
+
 /**
- * Creates the row, stamped. Under a support actor (`by.impersonatedBy`) it also writes one `payment.recorded-by-support`
+ * Creates the row, stamped, with its "Payment recorded" line. Under a support actor (`by.impersonatedBy`) it also writes one `payment.recorded-by-support`
  * audit row in the same transaction, so the platform admin is findable without a column.
  */
 export async function createPaymentRowInTx(tx: any, data: any, by: PaymentRecorder): Promise<any> {
@@ -132,6 +159,8 @@ export async function createPaymentRowInTx(tx: any, data: any, by: PaymentRecord
       before: {},
       after: row,
     });
+  } else if (by.via !== "IMPORT" && !NO_RECORDED_LINE.has(data.method)) {
+    await recordedLine(tx, row, by);
   }
   return row;
 }

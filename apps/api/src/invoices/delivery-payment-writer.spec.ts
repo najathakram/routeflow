@@ -169,8 +169,10 @@ describe("W-1899 W1899-2: the door collection's group and link", () => {
       { id: "a", customerId: "c-1", total: 100 },
     ]);
     await run(tx, 200);
-    expect(tx.$executeRaw).toHaveBeenCalledTimes(1);
-    const [, ...values] = tx.$executeRaw.mock.calls[0];
+    // the history lines' SAVEPOINT statements are not locks
+    const locks = tx.$executeRaw.mock.calls.filter((c: any) => !String(c[0]).includes("SAVEPOINT"));
+    expect(locks).toHaveLength(1);
+    const [, ...values] = locks[0];
     expect(values[0]).toEqual(Prisma.join(["a", "b"]));
   });
 });

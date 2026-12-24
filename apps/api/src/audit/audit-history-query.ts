@@ -20,6 +20,7 @@ import {
   toHistoryFields,
   type StoredAuditRow,
 } from "./audit-history-fields";
+import { roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { stockLedgerFields } from "./stock-ledger-fields";
 import {
@@ -39,6 +40,7 @@ import type { PrismaService } from "../prisma/prisma.service";
  *   and a request tenant that differs from `tenantId` throws. Every query also filters on `tenantId`.
  * - Keyset `(createdAt desc, id desc)`, page 25, max 50. Each source reads `limit + 1` rows after the cursor; the
  *   sources are merged here by the same key, so ties on `createdAt` never duplicate or skip a row.
+ * - A split payment's one feed line is totalled by one more read, only when the page holds one (`groupTotals`).
  * - Queries per page, at most five, and two more (W-1949) when the page holds a customer move: one tenant-scoped read of that
  *   invoice's moves (ids only, so a return is read from the whole chain, never the page) and one of the customers' names for
  *   its line. The five are: the record's rows; for an invoice, its payment and credit-note ids (capped) and the
@@ -194,6 +196,54 @@ function movementLine(m: MovementRow, actor?: MovementActor): Line {
       legacy: false,
     },
   };
+}
+
+const PAYMENT_LINE = "payment.recorded";
+/** A later invoice of a split payment: its invoice's History shows it, the feed's one line is the group's first row. */
+const PAYMENT_PART = "payment.recorded-part";
+const groupOf = (refs: AuditHistoryEntry["refs"]) =>
+  refs.find((r) => r.type === "PaymentGroup")?.id;
+
+/** Each split payment line's total: its own row plus its group's later rows, read once for the page. */
+async function groupTotals(
+  db: AuditReadDb,
+  tenantId: string,
+  page: Line[],
+): Promise<Map<string, number>> {
+  const heads = page.filter((l) => l.entry.action === PAYMENT_LINE && groupOf(l.entry.refs));
+  if (!heads.length) return new Map();
+  const rows = (await db.auditLog.findMany({
+    where: {
+      tenantId,
+      entityType: "payment",
+      action: { in: [PAYMENT_LINE, PAYMENT_PART] },
+      createdAt: { gte: new Date(heads[heads.length - 1].entry.at) },
+      OR: heads.map((l) => ({
+        meta: {
+          path: ["refs"],
+          array_contains: [{ type: "PaymentGroup", id: groupOf(l.entry.refs)! }],
+        },
+      })),
+    },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+    select: AUDIT_SELECT,
+  })) as StoredAuditRow[];
+  const all = rows.map(auditLine);
+  return new Map(
+    heads.map(({ entry }) => {
+      const mine = all.filter(
+        (l) => groupOf(l.entry.refs) === groupOf(entry.refs) && l.entry.at >= entry.at,
+      );
+      // the group taken again later (every earlier row voided) has its own line and total
+      const next = mine.find((l) => l.entry.action === PAYMENT_LINE && l.entry.at > entry.at)?.entry
+        .at;
+      const parts = next ? mine.filter((l) => l.entry.at < next) : mine;
+      return [
+        entry.id,
+        roundMoney(parts.reduce((sum, l) => sum + Number(l.entry.after?.amount ?? 0), 0)),
+      ];
+    }),
+  );
 }
 
 const FEED_MAX_MS = AUDIT_ACTIVITY_DEFAULT_DAYS * 86_400_000;
@@ -406,7 +456,7 @@ export async function readAuditHistory(
     }
   } else {
     await audit({
-      action: { in: auditReadableActions(scope.area) },
+      action: { in: auditReadableActions(scope.area).filter((a) => a !== PAYMENT_PART) },
       createdAt: window!,
       ...(scope.actorId ? { userId: scope.actorId } : {}),
     });
@@ -436,14 +486,20 @@ export async function readAuditHistory(
       : [],
   );
   const moves = await customerMoves(db, tenantId, page);
+  const totals = scope.entity ? new Map() : await groupTotals(db, tenantId, page);
   const entries: AuditHistoryEntry[] = page.map((l) => ({
     ...l.entry,
+    ...(totals.has(l.entry.id)
+      ? { after: { ...l.entry.after, amount: totals.get(l.entry.id) } }
+      : {}),
     ...(moves.has(l.entry.id) ? { customerMove: moves.get(l.entry.id) } : {}),
     actor: l.support
       ? { id: null, name: AUDIT_SUPPORT_ACTOR_NAME }
-      : l.userId && names.has(l.userId)
-        ? { id: l.userId, name: names.get(l.userId)! }
-        : null,
+      : l.entry.via === "BUYER_ONLINE" && l.entry.action.startsWith(PAYMENT_LINE)
+        ? { id: null, name: "Customer" } // they paid; a staff approval does not make it staff's
+        : l.userId && names.has(l.userId)
+          ? { id: l.userId, name: names.get(l.userId)! }
+          : null,
   }));
   const last = page[page.length - 1];
   return {

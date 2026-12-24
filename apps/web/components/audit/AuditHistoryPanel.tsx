@@ -6,6 +6,7 @@ import { Button, Card, badgeStatusLabel } from "@routeflow/ui/web";
 import { useAuditHistory } from "@/lib/api/audit";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
+import { paymentMethodLabel } from "@/lib/payment-methods";
 import { invoiceMoveHistoryLine } from "@/components/invoices/invoice-move-copy";
 import { PAYMENT_VOID_REASON_COPY } from "@routeflow/types/payment-void-reason-copy";
 
@@ -46,7 +47,28 @@ function valueText(v: unknown, key: string, money: boolean): string {
   return key === "status" ? badgeStatusLabel(String(v)) : String(v);
 }
 
+/** An emailed invoice and a recorded payment read as plain facts, not as a before and after. */
+function factLines(entry: AuditHistoryEntry): string[] | null {
+  const after = entry.after ?? {};
+  if (entry.action === "invoice.emailed") return after.sentTo ? [`Sent to ${after.sentTo}`] : [];
+  if (!entry.action.startsWith("payment.recorded")) return null;
+  const reference = after.checkNumber ?? after.reference;
+  return [
+    `Amount: ${valueText(after.amount, "amount", true)}`,
+    ...(after.method ? [`Method: ${paymentMethodLabel(String(after.method))}`] : []),
+    ...(reference
+      ? [`${after.method === "CHECK" ? "Check number" : "Reference"}: ${reference}`]
+      : []),
+    // an unconfirmed payment must not read as money received
+    ...(after.status && after.status !== "PAID"
+      ? [`Status: ${badgeStatusLabel(String(after.status))}`]
+      : []),
+  ];
+}
+
 function valueLines(entry: AuditHistoryEntry): string[] {
+  const facts = factLines(entry);
+  if (facts) return facts;
   if (entry.legacy) return [];
   const before: AuditSnapshot = entry.before ?? {};
   const after: AuditSnapshot = entry.after ?? {};
