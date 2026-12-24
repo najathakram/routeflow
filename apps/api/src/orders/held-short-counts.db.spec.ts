@@ -1451,6 +1451,87 @@ describeDb(
         }, 120_000);
       });
 
+      describe("edited while the only invoice is void: the edit is owed after the un-void", () => {
+        const aroundVoid = async (s: Seeded, dto?: Record<string, unknown>) => {
+          const admin = s.principal("TENANT_ADMIN") as any;
+          await h.tenantCtx.run(s.tenantId, () => h.invoicesService.voidInvoice(s.first, admin));
+          if (dto) expect(await save(s, dto)).toBe("saved");
+          await h.tenantCtx.run(s.tenantId, () => h.invoicesService.unvoidInvoice(s.first, admin));
+          expect(await save(s, orderNote())).toBe("saved");
+          return total(s);
+        };
+        const before: Seed = { status: "CONFIRMED", invoice: "DRAFT" };
+        it.each<[string, Seed, (s: Seeded) => any, number]>([
+          ["a new line of 20.00", {}, addC, 140],
+          ["B 2 to 3", {}, otherQty, 125],
+          [
+            "A raised by 12 pcs: 56 billed, the 4 stay off",
+            {},
+            (s) => ({ items: [{ ...aTo(s, 60).items[0], correctDelivered: true }] }),
+            150,
+          ],
+          ["nothing", {}, () => undefined, 120],
+          ["a new line, before delivery", before, addC, 140],
+          ["a new line, before delivery, setting off", { ...before, on: false }, addC, 140],
+        ])(
+          "%s",
+          async (_n, o, dto, right) => {
+            const s = await seed(o);
+            expect(await aroundVoid(s, await dto(s))).toEqual([right]);
+            expect(await save(s, orderNote())).toBe("saved");
+            expect(await total(s)).toEqual([right]);
+          },
+          120_000,
+        );
+
+        it.each([
+          [2, 120],
+          [3, 125],
+        ])(
+          "the whole list re-sent while void with B at %s: the 4 pcs stay off, %s",
+          async (b, right) => {
+            const s = await seed({ ...before, on: false });
+            const items = s.rows.map((r) => ({
+              id: r.id,
+              productId: r.productId,
+              qty: r.id === s.b.id ? b : Number(r.qty),
+              ...(r.boxes != null ? { boxes: r.boxes, pieces: r.pieces } : {}),
+            }));
+            expect(await aroundVoid(s, { replaceAll: true, items })).toEqual([right]);
+          },
+          120_000,
+        );
+
+        it("the whole list re-sent while void with 12 more pcs of A: 56 billed", async () => {
+          const s = await seed({ ...before, on: false });
+          const items = s.rows.map((r) => ({
+            id: r.id,
+            productId: r.productId,
+            qty: r.id === s.a.id ? 60 : Number(r.qty),
+            ...(r.boxes != null ? { boxes: r.id === s.a.id ? 5 : r.boxes, pieces: r.pieces } : {}),
+          }));
+          expect(await aroundVoid(s, { replaceAll: true, items })).toEqual([150]);
+        }, 120_000);
+
+        it("two lines of A, a cart of 12 more while void: 104 pcs billed, the 4 stay off", async () => {
+          const lines = [A, B, { ...A, again: true, billed: 48 }];
+          const s = await seed({ ...before, on: false, lines });
+          const items = s.rows.map(({ id, ...r }) => ({
+            sourceLineId: id,
+            productId: r.productId,
+            qty: id === s.a.id ? 60 : Number(r.qty),
+            ...(r.boxes != null ? { boxes: id === s.a.id ? 5 : r.boxes, pieces: r.pieces } : {}),
+          }));
+          const admin = s.principal("TENANT_ADMIN") as any;
+          await h.tenantCtx.run(s.tenantId, () => h.invoicesService.voidInvoice(s.first, admin));
+          const cart = { replaceAll: true, items };
+          expect(await save(s, cart, "TENANT_ADMIN", { isCreateMerge: true })).toBe("saved");
+          await h.tenantCtx.run(s.tenantId, () => h.invoicesService.unvoidInvoice(s.first, admin));
+          expect(await save(s, orderNote())).toBe("saved");
+          expect(await total(s)).toEqual([270]);
+        }, 120_000);
+      });
+
       it("raised while the switch was off, billed by the first save after it goes on: 145.00", async () => {
         const s = await seed({ on: false });
         const items = [...otherQty(s).items, ...(await addC(s)).items];

@@ -132,6 +132,7 @@ export async function voidInvoiceAndAuditInTx(
       tx,
       { orderId, tenantId: before?.tenantId ?? null, userId: why.actor.userId },
       lines,
+      id,
     ); // W-2846
   if (before)
     await writeAuditEvent(tx, {

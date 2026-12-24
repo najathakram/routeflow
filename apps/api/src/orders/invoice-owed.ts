@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { RECONCILE_KEPT, RECONCILE_PARTIALS } from "../invoices/invoice-partition";
-import { heldLinesOf } from "./order-edit-restrictions";
+import { HELD_LINE_SELECT, heldLinesOf } from "./order-edit-restrictions";
 import { heldCountsAfter, type LineBeforeEdit } from "./held-short-counts";
 import {
   billedCountOf,
@@ -26,9 +26,10 @@ interface Owed {
   /** The live invoices it was written with. It stands while all of them live; an invoice made later doesn't end it. */
   invoices: string[];
   lines: Array<{ id: string; asked: number; billed: number; delivered: number }>;
+  left?: Array<{ id: string; of?: string | null; billed: number; short: number }>;
 }
 type OwedTx = Pick<Prisma.TransactionClient, "auditLog" | "invoice" | "orderItem">;
-type Line = { id: string; qty?: unknown; invoicedQty?: unknown; deliveredQty?: unknown };
+type Line = LineBeforeEdit & { deliveredQty?: unknown };
 
 export interface OwedBy {
   orderId: string;
@@ -62,6 +63,22 @@ const liveInvoices = async (tx: OwedTx, orderId: string): Promise<string[]> =>
  */
 function asked<T extends Line>(lines: ReadonlyArray<T>, owed: Owed | undefined): T[] {
   return lines.map((l) => {
+    if (owed?.left) {
+      // by product (or name), as a list sent again re-creates the lines; counts someone set since the void stay
+      const of = l.productId ?? l.name;
+      const mine = lines.filter((x) => (x.productId ?? x.name) === of && x.status !== "CANCELLED");
+      const was = owed.left.filter((x) => x.of === of);
+      const billed = mine.reduce((n, x) => n + Number(x.invoicedQty ?? 0), 0);
+      if (Math.abs(billed - was.reduce((n, x) => n + x.billed, 0)) > QTY_EPSILON) return l;
+      // what stood short goes where the invoice has room for it, the line it stood on first
+      let short = was.reduce((n, x) => n + x.short, 0);
+      const own = (x: Line) => Number(was.some((w) => w.id === x.id && w.short > 0));
+      for (const m of mine.sort((x, y) => own(y) - own(x))) {
+        const take = Math.max(0, Math.min(short, Number(m.qty) - Number(m.invoicedQty ?? 0)));
+        if (m.id === l.id) return { ...l, invoicedQty: Number(l.qty) - take };
+        short -= take;
+      }
+    }
     const o = owed?.lines.find((x) => x.id === l.id);
     if (!o || o.billed !== Number(l.invoicedQty ?? 0)) return l;
     const delivered = Number(l.deliveredQty ?? 0);
@@ -74,7 +91,7 @@ export const linesNow = (tx: OwedTx, orderId: string) =>
   tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
     orderBy: { id: "asc" },
-    select: { id: true, qty: true, invoicedQty: true, deliveredQty: true },
+    select: HELD_LINE_SELECT,
   });
 
 const standing = (owed: Owed | undefined, live: ReadonlyArray<string>) =>
@@ -88,7 +105,7 @@ export async function asIfBilled<T extends Line>(
 ): Promise<ReadonlyArray<T>> {
   if (!lines.some(isShort)) return lines;
   const owed = await newestOwed(tx, orderId);
-  if (!owed?.lines.length) return lines;
+  if (!owed?.lines.length && !owed?.left) return lines;
   return asked(lines, standing(owed, await liveInvoices(tx, orderId)));
 }
 
@@ -102,6 +119,7 @@ export async function noteOwed(
   save: { held?: HeldCounts; kept?: boolean; settled?: boolean },
 ): Promise<string | undefined> {
   const live = await liveInvoices(tx, by.orderId);
+  if (live.length === 0) return undefined; // the void's record stays for the un-void
   const last = standing(await newestOwed(tx, by.orderId), live);
   const rows = live.length > 0 && !save.settled ? await linesNow(tx, by.orderId) : [];
   const lines = rows
@@ -133,15 +151,25 @@ export async function keptOnRecord(tx: OwedTx, orderId: string): Promise<string 
 
 /**
  * Voiding an invoice doesn't leave its goods off on purpose: what it billed is owed to the order's other invoices, and
- * the next save bills it. `before`: the lines as they stood before the void.
+ * the next save bills it. `before`: the lines before the void. With no other invoice, only what was short stays held.
  */
 export async function noteVoided(
   tx: OwedTx,
   by: OwedBy,
   before: ReadonlyArray<Line>,
+  voidedId: string,
 ): Promise<void> {
   const live = await liveInvoices(tx, by.orderId);
-  if (live.length === 0) return;
+  if (live.length === 0) {
+    const due = asked(before, standing(await newestOwed(tx, by.orderId), [voidedId]));
+    const left = before.map((l, i) => ({
+      id: l.id,
+      of: l.productId ?? l.name,
+      billed: Number(l.invoicedQty ?? 0),
+      short: Math.max(0, Number(l.qty) - Number(due[i].invoicedQty ?? 0)),
+    }));
+    return write(tx, by, { kept: false, invoices: [voidedId], lines: [], left });
+  }
   const last = standing(await newestOwed(tx, by.orderId), live);
   const held = new Map<string, number>();
   for (const l of [...asked(before, last), ...asked(await linesNow(tx, by.orderId), last)])
@@ -152,11 +180,12 @@ export async function noteVoided(
 async function write(tx: OwedTx, by: OwedBy, now: Omit<Owed, "n">): Promise<void> {
   const last = await newestOwed(tx, by.orderId);
   const says = (o?: Omit<Owed, "n">) =>
-    o?.kept || o?.lines.length
+    o?.kept || o?.lines.length || o?.left
       ? JSON.stringify([
           o.kept,
           o.invoices,
           o.lines.map((l) => [l.id, l.asked, l.billed, l.delivered]),
+          o.left,
         ])
       : "nothing";
   if (says(last) === says(now)) return;
