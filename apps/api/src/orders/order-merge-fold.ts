@@ -37,6 +37,7 @@ import { collectUnlistedLoserItems, createUnlistedLoserLine } from "./merge-unli
 import { clearLoserDraftForDelete } from "./merge-loser-draft";
 import { deleteOrderInvoice } from "./order-invoice-delete";
 import type { OrdersService } from "./orders.service";
+import { lockLineProducts } from "../common/line-product-locks";
 
 /**
  * Consolidate every unassigned PENDING order for a customer into a single
@@ -201,6 +202,9 @@ export async function mergeAllPendingForCustomerImpl(
             }
           }
           // W-1187 (D4): catalog creates and unlisted lines append TOGETHER in the losers' cart order, each in the next slot.
+          const adds = orderMergeAppends(mergeWrites, unlistedNewItems);
+          const added = adds.flatMap((a) => (a.kind === "catalog" ? [a.data] : []));
+          await lockLineProducts(tx, self.prisma.getTenantId(), added); // W-2949
           const slots = linePositionAllocator(tx, winner.id);
           for (const append of orderMergeAppends(mergeWrites, unlistedNewItems)) {
             if (append.kind === "catalog") {
@@ -443,6 +447,9 @@ export async function forceConsolidateCustomerImpl(
             }
           }
           // W-1187 (D4): catalog creates and unlisted lines append TOGETHER in the losers' cart order, each in the next slot.
+          const adds = orderMergeAppends(mergeWrites, unlistedNewItems);
+          const added = adds.flatMap((a) => (a.kind === "catalog" ? [a.data] : []));
+          await lockLineProducts(tx, self.prisma.getTenantId(), added); // W-2949
           const slots = linePositionAllocator(tx, winner.id);
           for (const append of orderMergeAppends(mergeWrites, unlistedNewItems)) {
             if (append.kind === "catalog") {

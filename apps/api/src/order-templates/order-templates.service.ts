@@ -72,6 +72,7 @@ import {
   lockTemplateThenFindReplay,
   replayCutoff,
 } from "./generate-replay";
+import { lockLineProducts } from "../common/line-product-locks";
 
 /** A due template as the 06:00 cron loads it (its items and the customer's name for operator notices). */
 interface DueTemplate {
@@ -1335,6 +1336,7 @@ export class OrderTemplatesService {
         }
         const authorChannel = authorMarkerOf(channel); // SA ruling (#3418): the run's judged channel
         await credit.inTx(tx); // C4: customer-credit lock (Block + a limit), judged after the replay check
+        await lockLineProducts(tx, this.prisma.getTenantId(), lineItemsData, !credit.held); // W-2949
         const order = await tx.order.create({
           data: {
             ...(credit.held ? { status: OrderStatus.DRAFT } : {}), // C4: the cron's over-limit order is held

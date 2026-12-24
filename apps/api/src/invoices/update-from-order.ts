@@ -33,6 +33,7 @@ import {
 import { planUpdateFromOrder, type UpdateFromOrderPlan } from "./update-from-order.plan";
 import { attributeSiblings, setInvoicedQty } from "./invoiced-qty-derive";
 import { choiceMissing, notAllowed, refusalBody, staleUpdate } from "./update-from-order-refusal";
+import { lockLineProducts } from "../common/line-product-locks";
 
 /** The writers Update from order reuses from InvoicesService: one copier, one MSRP stamp, one ledger funnel. */
 export interface UpdateFromOrderDeps {
@@ -395,6 +396,7 @@ export class UpdateFromOrderService {
       if (creditRefusalOf(credit, { money: true, lowersTotal: true }, true))
         return "CREDITED_TOTAL";
     }
+    await lockLineProducts(tx, this.prisma.getTenantId(), [...keptData, ...create]); // W-2949
     await tx.invoiceItem.deleteMany({ where: { invoiceId: invoice.id, id: { in: del } } });
     await stampOrderItemLinks(tx, invoice.id, links);
     await relinkFromNonLiveLines(tx, invoice.id, order.id, relink); // invoice-line-relink.ts stays the one writer

@@ -162,6 +162,7 @@ import { hasOpenReviewBlock } from "../orders/offline/order-review-gate";
 import { skipDeniedGatedColumns } from "./import-gated-columns";
 import { stampInvoicePositions } from "../invoices/invoice-line-position";
 import { maskedIdentity } from "../customers/customer-identity-fields";
+import { lockLineProducts } from "../common/line-product-locks";
 
 /**
  * F9-008: hard row-count cap on any CSV import. The byte-size caps on the upload
@@ -1722,6 +1723,7 @@ export class ImportService {
         // implies). The number was reserved above, outside (NumberingService is standalone).
         const customerId = customer.id; // narrowed here; the tx callback below cannot see that
         const newInvoice = await this.prisma.tenantTransaction(async (tx) => {
+          await lockLineProducts(tx, this.prisma.getTenantId(), itemsData); // W-2949
           const created = await tx.invoice.create({
             data: {
               invoiceNumber,
