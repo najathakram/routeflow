@@ -17,6 +17,7 @@ import {
   subscribeImpersonation,
 } from "./impersonation";
 import { isOperatorSurface } from "./api-client";
+import { SESSION_REFRESHED } from "./auth-keys";
 import { clearAllLiveCarts } from "./counter-live-cart-keys";
 import { clearAllInvoiceDrafts } from "./invoice-draft-storage";
 import { MARKETING_PAGE_PATHS } from "./marketing-routes";
@@ -82,6 +83,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const next = getStoredUser();
       if (next) setUser(next);
     });
+  }, []);
+
+  // W-2916: the back office can change the Workspace ID under a signed-in person. A refresh here or in another tab
+  // brings the new one; only a changed ID on the same account is applied.
+  React.useEffect(() => {
+    const reread = () => {
+      const next = getStoredUser();
+      if (!next) return;
+      setUser((prev) =>
+        prev?.id === next.id && prev.tenantSlug !== next.tenantSlug ? next : prev,
+      );
+    };
+    window.addEventListener(SESSION_REFRESHED, reread);
+    window.addEventListener("storage", reread);
+    return () => {
+      window.removeEventListener(SESSION_REFRESHED, reread);
+      window.removeEventListener("storage", reread);
+    };
   }, []);
 
   React.useEffect(() => {

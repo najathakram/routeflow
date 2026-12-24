@@ -16,6 +16,7 @@ export const ADMIN_AUDIT_ENTITY = "tenant" as const;
 
 export const AdminAuditAction = {
   TENANT_CREATED: "TENANT_CREATED",
+  TENANT_WORKSPACE_ID_CHANGED: "TENANT_WORKSPACE_ID_CHANGED",
   TENANT_SUSPENDED: "TENANT_SUSPENDED",
   TENANT_REACTIVATED: "TENANT_REACTIVATED",
   TENANT_STATUS_CHANGED: "TENANT_STATUS_CHANGED",
@@ -158,6 +159,7 @@ export type AdminAuditActionCode = (typeof AdminAuditAction)[keyof typeof AdminA
 /** Human-readable label per action code — the single source shown in every admin UI. */
 export const ADMIN_AUDIT_ACTION_LABELS: Record<AdminAuditActionCode, string> = {
   TENANT_CREATED: "Tenant created",
+  TENANT_WORKSPACE_ID_CHANGED: "Workspace ID changed",
   TENANT_SUSPENDED: "Tenant suspended",
   TENANT_REACTIVATED: "Tenant reactivated",
   TENANT_STATUS_CHANGED: "Status changed",

@@ -179,7 +179,7 @@ function BusinessProfileTab() {
   // Only a tenant admin may change the time zone; everyone else sees it read-only.
   const profileAuth = useAuth();
   const canEditTimeZone = profileAuth.user?.role === "TENANT_ADMIN";
-  const workspaceId = profileAuth.user?.tenantSlug ?? null;
+  const workspaceId = branding?.slug ?? profileAuth.user?.tenantSlug ?? null;
   const saveBusinessName = useSaveBusinessName(); // B1231: the name saves via branding, not PATCH /settings
   const [logoPreview, setLogoPreview] = React.useState<string | null>(null);
   const fileInputRef = React.useRef<HTMLInputElement>(null);

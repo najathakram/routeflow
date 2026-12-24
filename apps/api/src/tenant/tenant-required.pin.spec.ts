@@ -43,6 +43,7 @@ const EXPECTED_PLATFORM_WRITES: string[] = [
   "PATCH /api/v1/platform-admin/tenants/:id/config PlatformAdminController#updateTenantConfig",
   "PATCH /api/v1/platform-admin/tenants/:id/plan PlatformAdminController#updatePlan",
   "PATCH /api/v1/platform-admin/tenants/:id/status PlatformAdminController#updateStatus",
+  "PATCH /api/v1/platform-admin/tenants/:id/workspace-id WorkspaceIdController#change",
   "POST /api/v1/billing/admin/plans/versions PlanAdminController#createDraft",
   "POST /api/v1/billing/admin/plans/versions/:versionId/publish PlanAdminController#publish",
   "POST /api/v1/billing/checkout BillingController#createCheckout",

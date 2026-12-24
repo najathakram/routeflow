@@ -1001,6 +1001,12 @@ export const API_ERROR_CODES = {
   ACCOUNT_IDENTIFIER_IN_USE: "ACCOUNT_IDENTIFIER_IN_USE",
   /** Create Tenant (platform-admin): startMode "trial" was sent without trialLengthDays (400). Nothing was written. */
   TENANT_TRIAL_DAYS_REQUIRED: "TENANT_TRIAL_DAYS_REQUIRED",
+  /** W-2916: the new Workspace ID has the wrong shape, is reserved, or would change the business's test class (400). */
+  WORKSPACE_ID_INVALID: "WORKSPACE_ID_INVALID",
+  /** W-2916: another business holds the Workspace ID (409). Nothing was written. */
+  WORKSPACE_ID_TAKEN: "WORKSPACE_ID_TAKEN",
+  /** W-2916: the business has customers, orders, invoices or buyer links, so its Workspace ID stays (409). */
+  WORKSPACE_ID_BUSINESS_IN_USE: "WORKSPACE_ID_BUSINESS_IN_USE",
   TENANT_BUCKET_SCAN_CAP_EXCEEDED: "TENANT_BUCKET_SCAN_CAP_EXCEEDED",
   RF_INVOICE_PAID_AT_TOO_OLD: "RF_INVOICE_PAID_AT_TOO_OLD",
   RF_INVOICE_PAID_AT_IN_FUTURE: "RF_INVOICE_PAID_AT_IN_FUTURE",

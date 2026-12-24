@@ -85,11 +85,12 @@ export default function LoginPage() {
 
   const workspaceValue = watch("workspace");
 
-  // W2 B3: fill in the Workspace ID this device last signed in with. It runs after mount (the page
+  // W2 B3: fill in the Workspace ID the link names (W-2916: the "your ID changed" mail), else the one this device last signed in with. It runs after mount (the page
   // prerenders without storage) and never overwrites what the person has already typed.
   React.useEffect(() => {
     if (!showWorkspaceField || getValues("workspace")) return;
-    const last = readLastWorkspace();
+    const linked = new URLSearchParams(window.location.search).get("workspace");
+    const last = linked && /^[a-z0-9-]{1,63}$/.test(linked) ? linked : readLastWorkspace();
     if (last) setValue("workspace", last);
   }, [showWorkspaceField, getValues, setValue]);
 
@@ -261,7 +262,7 @@ export default function LoginPage() {
             />
             {!errors.workspace && (
               <p id="workspace-hint" className="text-xs text-navy/70">
-                It&rsquo;s in your sign-up email.
+                It&rsquo;s in the email we sent you.
               </p>
             )}
           </div>

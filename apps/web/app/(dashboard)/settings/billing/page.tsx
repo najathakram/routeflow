@@ -21,6 +21,7 @@ import { PaidReturnNotice } from "./PaidReturnNotice";
 import { StalePaymentLinkNotice } from "./StalePaymentLinkNotice";
 import { ADDON_QTY_MAX, AddonQuantityStepper } from "./AddonQuantityStepper";
 import { meterLabel } from "@/lib/billing-meter-label";
+import { billingScope } from "@/lib/billing-paid-notice";
 import { ASK_ADMIN_TO_PAY, ownsBillingBanner, payNowOffer } from "@/lib/subscription-banner-state";
 import { PayNowConfirm } from "@/components/billing/PayNowConfirm";
 import { checkoutErrorCopy } from "@/lib/checkout-error-copy";
@@ -574,11 +575,7 @@ export default function BillingSettingsPage() {
         <PaidReturnNotice />
         <StalePaymentLinkNotice />
       </React.Suspense>
-      <BillingStatusCard
-        sub={s}
-        userRole={user?.role}
-        scope={user?.tenantSlug ?? user?.id ?? null}
-      />
+      <BillingStatusCard sub={s} userRole={user?.role} scope={billingScope(user)} />
       <TrialBanner sub={s} />
       {!ownsBillingBanner(s) && (
         <ReadOnlyBanner
