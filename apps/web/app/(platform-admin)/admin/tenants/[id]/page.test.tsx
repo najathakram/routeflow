@@ -935,6 +935,38 @@ describe("W-2918: a sign-up is waiting", () => {
     expect(screen.queryByRole("heading", { name: "Waiting to confirm" })).toBeNull();
   });
 
+  it("let in, rename, a failed re-read: the card stays and gives out the new Workspace ID (W-2916)", async () => {
+    mockAdmin = WAITING;
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(<TenantDetailPage />);
+    (superAdminClient.post as unknown as jest.Mock).mockImplementationOnce(() =>
+      Promise.resolve({
+        data: { userId: "u4", username: "new_admin", slug: "acme", tempPassword: "XXXXXX-XXXXXX" },
+      }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Let them in" }));
+    await screen.findByLabelText("Temporary password");
+    await gotoTab("Business details");
+    fireEvent.click(await screen.findByRole("button", { name: "Change" }));
+    fireEvent.change(screen.getByLabelText("New Workspace ID"), { target: { value: "acme-new" } });
+    (superAdminClient.patch as unknown as jest.Mock).mockImplementationOnce(() => {
+      mockTenantReadFails = true; // the signal drops right after the save
+      return Promise.resolve({ data: { changed: true, slug: "acme-new", emailedTo: [] } });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/^Changed to acme-new\./);
+    await act(async () => {});
+    expect(screen.queryByText("Failed to load tenant")).toBeNull();
+    await gotoTab("Overview");
+    expect(screen.getByLabelText("Workspace ID")).toHaveTextContent("acme-new");
+    fireEvent.click(screen.getByRole("button", { name: "Copy all three" }));
+    await screen.findByRole("button", { name: "Copied" });
+    expect(writeText).toHaveBeenCalledWith(
+      "Workspace ID: acme-new\nUsername: new_admin\nTemporary password: XXXXXX-XXXXXX",
+    );
+  });
+
   it.each([
     ["Let them in", WAITING, ["Let them in"], "They can sign in now"],
     [

@@ -144,7 +144,7 @@ describe("MessagingDeliveriesService", () => {
       const arg = emailDelivery.findMany.mock.calls[0][0];
       const gte: Date = arg.where.createdAt.gte;
       expect(gte.getTime()).toBe(NOW.getTime() - 30 * DAY);
-      expect(arg.orderBy).toEqual(expect.objectContaining({ createdAt: "desc" }));
+      expect(arg.orderBy).toEqual([{ createdAt: "desc" }, { id: "desc" }]);
     });
 
     it("status filter is applied to where", async () => {

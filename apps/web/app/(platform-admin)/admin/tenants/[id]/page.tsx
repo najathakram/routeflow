@@ -38,6 +38,7 @@ import { TenantPricingCard } from "./_components/TenantPricingCard";
 import { StaffRefundSection } from "./_components/StaffRefundDialog";
 import { BillingEventsList } from "./_components/BillingEventsList";
 import { AdminPasswordReset, type AdminPasswordResult } from "./_components/AdminPasswordReset";
+import { WorkspaceIdRow } from "./_components/WorkspaceIdRow";
 import { ReadinessCard, type AdminReadState } from "./_components/ReadinessCard";
 import { useFocusTarget } from "./_features/useFocusTarget";
 import { LayoutDashboard, CreditCard, Puzzle, Building2, History } from "lucide-react";
@@ -196,11 +197,13 @@ const businessState = ({
   id,
   status,
   trialEndsAt,
+  slug,
 }: TenantDetail): Pick<
   React.ComponentProps<typeof AdminPasswordReset>,
-  "tenantId" | "closed" | "trialEndsAt"
+  "tenantId" | "closed" | "trialEndsAt" | "slug"
 > => ({
   tenantId: id,
+  slug,
   closed: status === "SUSPENDED" || status === "CANCELLED" ? status : null,
   trialEndsAt: status === "ACTIVE" ? null : trialEndsAt,
 });
@@ -1078,6 +1081,7 @@ function BusinessDetailsTab({
   reloading,
   reloadFailed,
   onRefreshTenant,
+  onRenamed,
   onAskDelete,
 }: {
   tenant: TenantDetail;
@@ -1091,6 +1095,7 @@ function BusinessDetailsTab({
   reloading: boolean;
   reloadFailed: boolean;
   onRefreshTenant: () => void;
+  onRenamed: (slug: string) => void;
   onAskDelete: () => void;
 }) {
   // A missing storage object (or a cancelled business) makes the logo route 404: fall back to the placeholder.
@@ -1164,6 +1169,7 @@ function BusinessDetailsTab({
             </p>
           )}
         </div>
+        <WorkspaceIdRow tenantId={tenant.id} slug={tenant.slug} onChanged={onRenamed} />
         <dl className="mb-6 flex flex-col gap-3 text-sm">
           <div className="flex items-center justify-between">
             <dt className="text-slate-400">Business Name</dt>
@@ -1776,6 +1782,11 @@ function TenantPage() {
           reloading={reloading}
           reloadFailed={reloadFailed}
           onRefreshTenant={fetchTenant}
+          onRenamed={(slug) => {
+            // The new ID shows even when the re-read fails; a shown temporary password stays.
+            setTenant((t) => t && { ...t, slug });
+            quietReload();
+          }}
           onAskDelete={() => {
             setDeleteError(null);
             setConfirming("delete");

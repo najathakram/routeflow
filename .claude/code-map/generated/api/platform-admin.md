@@ -17,6 +17,7 @@
 - `apps/api/src/platform-admin/dto/apply-business-profile.dto.ts`: `ApplyBusinessProfileDto`, `ConfirmBusinessProfileDto`
 - `apps/api/src/platform-admin/dto/business-capabilities.dto.ts`: `BusinessCapabilitiesDto`, `ConfirmBusinessCapabilitiesDto`
 - `apps/api/src/platform-admin/dto/catchup-checkout.dto.ts`: `CatchupCheckoutDto`
+- `apps/api/src/platform-admin/dto/change-workspace-id.dto.ts`: `ChangeWorkspaceIdDto`
 - `apps/api/src/platform-admin/dto/create-tenant-admin.dto.ts`: `CreateTenantAdminDto`
 - `apps/api/src/platform-admin/dto/create-tenant.dto.ts`: `CreateTenantDto`
 - `apps/api/src/platform-admin/dto/explain-feature-diff.dto.ts`: `ExplainFeatureDiffDto`
@@ -64,3 +65,6 @@
 - `apps/api/src/platform-admin/stripe-termination-gate.ts`: `cancelSubscriptionFirstRefusal()`, `stripeAccountMismatchRefusal()`, `NO_STORED_CUSTOMER_REASON`, `stripeSubscriptionOwnerMismatchRefusal(noStoredCustomer)`, `stripeNotConfiguredRefusal()`, `STRIPE_UNCONFIRMED_REASON`, `stripeUnconfirmedRefusal()`, `tenantChangedRefusal()`, `interface StripeGateDeps`, `stripeGateBeforeTermination(deps, id, adminId)`
 - `apps/api/src/platform-admin/tenant-bucket-list.ts`: `TENANT_BUCKET_SCAN_CAP`, `TENANT_LIST_MAX_LIMIT`, `classifyRows(mrr, rows, now)`, `parseBucketParam(raw)`, `assertListLimit(limit)`, `tenantBucketWire(t, verdict)`, `interface TenantListQuery`, `listTenantsByBucket(prisma, mrr, q)`
 - `apps/api/src/platform-admin/tenant-mirror.service.ts`: `MIRROR_CLASSES`, `mirrorUserIdentity(tenantId)`, `TenantMirrorService{upsert(tenantId), mirrorSync()}`
+- `apps/api/src/platform-admin/workspace-id.controller.ts`: `WorkspaceIdController{change(id, dto, admin)}`
+  - routes: `PATCH /platform-admin/tenants/:id/workspace-id change`
+- `apps/api/src/platform-admin/workspace-id.service.ts`: `WorkspaceIdService{change(tenantId, wanted, adminId, dryRun)}`

@@ -2720,7 +2720,7 @@ export class VendorBillsService {
             include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
           },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip,
         take: limit,
       }),
@@ -3375,7 +3375,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       this.prisma.forTenant().invoiceScan.findMany({
         where,
         select: INVOICE_SCAN_LIST_SELECT,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (page - 1) * limit,
         take: limit,
       }),

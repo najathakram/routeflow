@@ -413,7 +413,7 @@ export class BuyerController {
       db.invoicePayment.findMany({
         where,
         include: { invoice: { select: { invoiceNumber: true } } },
-        orderBy: { paidAt: "desc" },
+        orderBy: [{ paidAt: "desc" }, { id: "desc" }], // the staff payments list order
         skip: (pageNum - 1) * limitNum,
         take: limitNum,
       }),

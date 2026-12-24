@@ -8,7 +8,9 @@
 import axios from "axios";
 import { clearAllLiveCarts } from "./counter-live-cart-keys";
 import { clearAllInvoiceDrafts } from "./invoice-draft-storage";
-import { OP_KEYS, BUYER_KEYS } from "./auth-keys";
+import { OP_KEYS, BUYER_KEYS, announceSessionRefresh } from "./auth-keys";
+import { setTenantCookie } from "./tenant-cookie";
+import { rememberLastWorkspace } from "./last-workspace";
 import { setOpPresenceCookie, clearOpPresenceCookie } from "./presence-cookies";
 import { hasReauthHandler, requestReauth } from "./session-expiry";
 import { parsePlanGate, type PlanGateBody } from "./plan-gate";
@@ -28,16 +30,13 @@ export const apiClient = axios.create({
   paramsSerializer: { indexes: null },
 });
 
-/** Read the username from the operator access token payload, even if expired
- *  (used to label the re-auth sheet). Returns null if unreadable. */
-function usernameFromOpToken(): string | null {
-  if (typeof window === "undefined") return null;
-  const token = localStorage.getItem(OP_KEYS.accessToken);
-  if (!token) return null;
+/** An operator token's payload, even if expired; null if unreadable. */
+export function tokenClaims(
+  token: string | null,
+): { sub?: string; username?: string; tenantId?: string | null; tenantSlug?: string } | null {
   try {
-    const part = token.split(".")[1];
-    const payload = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
-    return (payload?.username as string) ?? null;
+    const part = token!.split(".")[1]!;
+    return JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")));
   } catch {
     return null;
   }
@@ -140,6 +139,12 @@ export function registerPlanGateListener(fn: (gate: PlanGateBody) => void): () =
   };
 }
 
+declare module "axios" {
+  interface AxiosRequestConfig {
+    quietAuth?: boolean;
+  }
+}
+
 // ─── Response interceptor: refresh on 401 ────────────────────────────────────
 
 let isRefreshing = false;
@@ -205,6 +210,20 @@ apiClient.interceptors.response.use(
     original._retry = true;
     isRefreshing = true;
 
+    const sent = String(original.headers.Authorization ?? "").replace(/^Bearer\s+/, "");
+    // A paused request is only ever sent again for the person who made it.
+    const resend = (token: string) => {
+      const [was, now] = [tokenClaims(sent)?.sub, tokenClaims(token)?.sub];
+      if (was && now && was !== now) {
+        processQueue(error, null);
+        window.location.href = "/dashboard";
+        return Promise.reject(error);
+      }
+      original.headers.Authorization = `Bearer ${token}`;
+      processQueue(null, token);
+      return apiClient(original);
+    };
+
     try {
       const refreshToken =
         typeof window !== "undefined" ? localStorage.getItem(OP_KEYS.refreshToken) : null;
@@ -218,10 +237,14 @@ apiClient.interceptors.response.use(
       // Sliding presence window — the middleware's landing-page redirect keys
       // on this cookie, so it must track the live session (presence-cookies.ts).
       setOpPresenceCookie();
+      // W-2916: the refresh re-reads the Workspace ID; send and show the current one.
+      if (data.user?.tenantSlug) {
+        setTenantCookie(data.user.tenantSlug);
+        rememberLastWorkspace(data.user.tenantSlug); // /login fills it in after sign-out
+      }
+      announceSessionRefresh();
 
-      original.headers.Authorization = `Bearer ${data.accessToken}`;
-      processQueue(null, data.accessToken);
-      return apiClient(original);
+      return resend(data.accessToken);
     } catch (refreshError) {
       // Concurrent-refresh race: another request/tab may have already rotated
       // the pair. If a fresh access token exists that differs from the one
@@ -230,32 +253,26 @@ apiClient.interceptors.response.use(
       // other exit path through this catch.
       const raced =
         typeof window !== "undefined" ? localStorage.getItem(OP_KEYS.accessToken) : null;
-      const sent = String(original.headers.Authorization ?? "").replace(/^Bearer\s+/, "");
-      if (raced && raced !== sent) {
-        original.headers.Authorization = `Bearer ${raced}`;
-        processQueue(null, raced);
-        return apiClient(original);
-      }
+      if (raced && raced !== sent) return resend(raced);
 
       if (serverDidNotJudge(refreshError)) {
         processQueue(refreshError, null);
         return Promise.reject(refreshError);
       }
 
+      // A background read never ends the session by itself: the next real call decides.
+      if (original.quietAuth && !failedQueue.length) return Promise.reject(refreshError);
+
       // Refresh failed. Before bouncing to /login (which discards drafts),
       // offer an in-place re-auth sheet when one is mounted (operator surfaces).
       // The failed request stays queued until the user unlocks or declines.
-      const username = usernameFromOpToken();
+      const username = tokenClaims(localStorage.getItem(OP_KEYS.accessToken))?.username;
       if (isOperatorSurface() && username && hasReauthHandler()) {
         try {
           const unlocked = await requestReauth({ username });
           if (unlocked) {
             const fresh = localStorage.getItem(OP_KEYS.accessToken);
-            if (fresh) {
-              original.headers.Authorization = `Bearer ${fresh}`;
-              processQueue(null, fresh);
-              return apiClient(original);
-            }
+            if (fresh) return resend(fresh);
           }
         } catch {
           // fall through to the redirect below

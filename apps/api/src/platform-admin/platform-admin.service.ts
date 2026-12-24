@@ -130,6 +130,7 @@ import { UpdateTenantPlanDto } from "./dto/update-tenant-plan.dto";
 import { CreateTenantDto } from "./dto/create-tenant.dto";
 import { classifyTenantSlug } from "../tenant/tenant-class";
 import { isApprovedTestTenantSlug } from "../common/tenant-class.util";
+import { BACKOFFICE_RESERVED_IDS } from "../common/workspace-id";
 import { FALLBACK_ZONE } from "../common/tenant-time-zone";
 import { CreateTenantAdminDto } from "./dto/create-tenant-admin.dto";
 import { IRS_SYSTEM_CATEGORIES } from "../bookkeeping/irs-categories.constant";
@@ -497,8 +498,7 @@ export class PlatformAdminService {
     // the pipe; this is the service backstop for non-HTTP callers (400 INVALID_TIME_ZONE, before any write).
     const timezone = assertValidTenantTimeZone(dto.timezone);
 
-    const RESERVED_SLUGS = ["admin", "api", "app", "www", "platform", "auth", "health", "static"];
-    if (RESERVED_SLUGS.includes(slug.toLowerCase()))
+    if (BACKOFFICE_RESERVED_IDS.has(slug.toLowerCase()))
       throw new ConflictException(`Slug "${slug}" is reserved and cannot be used`);
 
     const slugTaken = await this.prisma.tenant.findUnique({ where: { slug } });
@@ -3365,7 +3365,7 @@ export class PlatformAdminService {
     const [logs, total] = await Promise.all([
       this.prisma.auditLog.findMany({
         where,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip,
         take: limit,
       }),
