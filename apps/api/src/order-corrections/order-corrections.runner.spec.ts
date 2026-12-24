@@ -78,6 +78,7 @@ describe("formatReport", () => {
         feeIsCatalog: false,
         feeLineLive: true,
         unlinkedInvoiceLines: 0,
+        creditPaid: [],
       },
       side: {
         customerBalance: "60.00",
