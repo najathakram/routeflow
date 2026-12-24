@@ -192,7 +192,8 @@ export class BookkeepingService implements OnModuleInit {
         where,
         include: {
           customer: { select: { id: true, businessName: true } },
-          payments: { orderBy: { createdAt: "desc" }, take: 1 },
+          // W-2951: every row, as findOne reads them: `splitConfirmed` sums this array.
+          payments: { orderBy: { createdAt: "desc" } },
           order: { select: { id: true, orderNumber: true, status: true } },
         },
         skip,
