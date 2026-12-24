@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { createPortal } from "react-dom";
+import { InnerWindow } from "@/components/InnerWindow";
 import { useToast } from "@routeflow/ui/web";
 import type { SellLevel } from "@routeflow/pricing";
 import {
@@ -26,6 +27,7 @@ export function PurchaseOrderScanBar({
   hint,
   onRetry,
   canCreateProduct = false,
+  inWindow = false,
 }: {
   /** `level` is what the scanned code carries (absent for a name pick). */
   onAdd: (
@@ -38,6 +40,8 @@ export function PurchaseOrderScanBar({
   onRetry?: () => void;
   /** Create and Edit offer "Create product" on an unknown code; Receive refuses off-order products, so it stays off. */
   canCreateProduct?: boolean;
+  /** The bar sits in a shared `Modal`, so New product opens as a layer above it (W-3013). */
+  inWindow?: boolean;
   hasLine: (productId: string) => boolean;
   addedIds: ReadonlySet<string>;
 }) {
@@ -200,6 +204,7 @@ export function PurchaseOrderScanBar({
       {creating && (
         <PoCreateProduct
           key="po-create"
+          inWindow={inWindow}
           request={creating}
           add={(p, level) => add(p, level, true)}
           refocus={() => inputRef.current?.focus()}
@@ -219,7 +224,9 @@ function PoCreateProduct({
   add,
   refocus,
   onAdded,
+  inWindow,
 }: {
+  inWindow: boolean;
   request: { code: string; n: number };
   add: (product: any, level: SellLevel) => void;
   refocus: () => void;
@@ -243,11 +250,18 @@ function PoCreateProduct({
   // Outside the order's form element in the DOM, and its submit stops here: React bubbles a portal's events to the
   // React parent, so the window's Save would otherwise reach the order form's onSubmit (creating or saving the PO); keydown
   // stops too, or the order form's Enter guard would block Enter in the window's fields.
-  if (typeof document === "undefined" || !item.modal) return null;
-  return createPortal(
+  const win = item.modal && (
     <div onSubmit={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
       {item.modal}
-    </div>,
-    document.body,
+    </div>
   );
+  // "Checking categories…" is a status, not a window: a layer around it would hold the person with nothing to close.
+  if (inWindow && !item.waiting)
+    return (
+      <InnerWindow open={!!win} label="New product" onClosed={stableRefocus}>
+        {win}
+      </InnerWindow>
+    );
+  if (typeof document === "undefined" || !win) return null;
+  return createPortal(win, document.body);
 }
