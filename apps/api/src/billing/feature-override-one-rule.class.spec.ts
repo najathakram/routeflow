@@ -293,14 +293,14 @@ const ALLOWED: Record<string, { live: number; set: number; why: string }> = {
     why: "a SAVED snapshot entry's own expiry while the restore plans (is the stored entry already past), not which stored row applies",
   },
   "platform-admin/feature-change.service.ts": {
-    live: 1,
+    live: 2,
     set: 0,
     why: "WP11: the save's hash `live:` flag (hash-only, like the sweep)",
   },
   "platform-admin/feature-change.override.ts": {
-    live: 2,
+    live: 1,
     set: 0,
-    why: "a NEW change's own end date (not in the past), and the no-op check against the live row it is about to replace",
+    why: "a NEW change's own end date (not in the past)",
   },
   "billing/feature-preview.service.ts": {
     live: 0,
