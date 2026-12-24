@@ -103,7 +103,7 @@
 - `apps/web/lib/drafts.ts`: `interface DraftLineItem`, `interface DraftCustomer`, `interface OrderDraftPayload`, `draftDeviceLabel()`, `parkedAgo(iso)`, `orderSideDrafts(drafts)`, `draftSummary(draft)`
 - `apps/web/lib/drive-mode.tsx`: `interface UseDriveMode`, `useDriveMode()`
 - `apps/web/lib/driver-stop-copy.ts`: `interface StopErrorCopy`, `STOP_KEY_CONFLICT_COPY`, `STOP_GENERIC_COPY`, `STOP_MOVED_COPY`, `STOP_REOPENED_COPY`, `STOP_BUSY_COPY`, `STOP_NOT_ACCEPTED_COPY`, `STOP_UNDO_REFUSED_COPY`, `STOP_UNDO_HAS_RETURN_COPY`, `RUN_CANNOT_FINISH_COPY`, `stopErrorCopy(err)`, `stopUndoErrorCopy(err)`, `runActionErrorCopy(err)`, `leftToDeliverText(line, productUnit?)`
-- `apps/web/lib/duplicate-payment-ref.ts`: `isDuplicatePaymentRef(err)`, `isRecordPaymentLocalRefusal(err)`, `duplicatePaymentRefMessage(err)`, `retryCanHelp(outcome)`, `toastDuplicatePaymentRef(err, toast, role, resend)`
+- `apps/web/lib/duplicate-payment-ref.ts`: `isDuplicatePaymentRef(err)`, `isRecordPaymentLocalRefusal(err)`, `duplicatePaymentRefMessage(err)`, `retryCanHelp(outcome)`, `toastDuplicatePaymentRef(err, toast, role, resend)`, `useDuplicatePaymentWarning(key)`
 - `apps/web/lib/e2e-auth-dir.ts`: `e2eAuthDir(env)`
 - `apps/web/lib/e2e-operator-state.ts`: `OPERATOR_ACCESS_KEY`, `OPERATOR_REFRESH_KEY`, `DEFAULT_REFRESH_INTERVAL_MS`, `interface RefreshOperatorStateInput`, `refreshOperatorState(input)`, `interface StartRefresherInput`, `startOperatorStateRefresher(input)`
 - `apps/web/lib/e2e-run-options.ts`: `QUARANTINE_TAG`, `interface E2eRunOptions`, `e2eRunOptions(env)`
