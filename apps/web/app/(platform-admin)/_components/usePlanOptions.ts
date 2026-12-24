@@ -57,7 +57,8 @@ export interface PlanOptions {
   unavailable: boolean;
 }
 
-export function usePlanOptions(): PlanOptions {
+/** `readAgainOn`: a new value reads the catalog again, for a caller that shows its prices. */
+export function usePlanOptions(readAgainOn?: unknown): PlanOptions {
   const [state, setState] = React.useState<PlanOptions>({
     planKeys: [],
     monthlyPrices: {},
@@ -94,7 +95,7 @@ export function usePlanOptions(): PlanOptions {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [readAgainOn]);
 
   return state;
 }

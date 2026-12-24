@@ -302,8 +302,8 @@ export function TenantPricingCard({
   onPricing,
 }: {
   tenantId: string;
-  /** Each pricing read, for a caller that shows a figure from it. Pass a stable function. */
-  onPricing?: (p: TenantPricingResponse) => void;
+  /** Each pricing read, or null while the price is not known (just saved, or a failed read). Pass a stable function. */
+  onPricing?: (p: TenantPricingResponse | null) => void;
   /** The business as the page last read it: a new read (a payment recorded) reads the pricing, link and pay plan again. */
   readAgainOn?: unknown;
 }) {
@@ -399,6 +399,7 @@ export function TenantPricingCard({
       if (!again) {
         setLoading(true);
         setLoadError(null);
+        onPricing?.(null);
       }
       fetchTenantPricing(tenantId)
         .then((data) => {
@@ -416,6 +417,7 @@ export function TenantPricingCard({
           setAnnualInput(data.override.annual == null ? "" : String(data.override.annual));
         })
         .catch((err) => {
+          onPricing?.(null);
           if (again && loaded.current) return; // keep what is shown
           setLoadError(platformPricingErrorMessage(err, "Failed to load pricing"));
         })

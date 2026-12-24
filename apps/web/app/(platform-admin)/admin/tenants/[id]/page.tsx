@@ -631,7 +631,7 @@ function BillingTab({
 
   // Manual activation form state
   const [activating, setActivating] = React.useState(false);
-  const planOptions = usePlanOptions();
+  const planOptions = usePlanOptions(tenant);
   const [manualForm, setManualForm] = React.useState({
     // W-2967: null = untouched, and an untouched package is never posted (the server keeps the current one).
     plan: null as string | null,
@@ -650,14 +650,16 @@ function BillingTab({
   // The line above the button: a choice of figure from the reads on this page, never money math.
   const [pricing, setPricing] = React.useState<TenantPricingResponse | null>(null);
   const afterPlan = manualForm.plan ?? currentPlan;
-  const afterPrice =
-    manualForm.plan === null && pricing?.resolvable
-      ? pricing.monthly
-      : (pricing?.override.monthly ?? planOptions.monthlyPrices[afterPlan]);
+  const untouched = manualForm.plan === null;
+  const afterPrice = untouched
+    ? pricing?.monthly
+    : (pricing?.override.monthly ?? planOptions.monthlyPrices[afterPlan]);
   const priceNotRead =
     !pricing ||
     (pricing.planKey !== null && pricing.planKey !== currentPlan) ||
-    (afterPrice == null && (planOptions.loading || planOptions.unavailable));
+    (untouched
+      ? !pricing.resolvable
+      : afterPrice == null && (planOptions.loading || planOptions.unavailable));
   const afterPayment = `After this payment: ${planLabel(afterPlan)}${
     priceNotRead
       ? "."
@@ -927,11 +929,13 @@ function BillingTab({
               }}
               className="h-9 w-full rounded-lg border border-slate-600 bg-slate-700 px-3 text-sm text-white focus:border-indigo-500 focus:outline-none"
             >
-              {withCurrentPlan(planOptions.planKeys, currentPlan).map((p) => (
-                <option key={p} value={p}>
-                  {planLabel(p)}
-                </option>
-              ))}
+              {withCurrentPlan(withCurrentPlan(planOptions.planKeys, currentPlan), afterPlan).map(
+                (p) => (
+                  <option key={p} value={p}>
+                    {planLabel(p)}
+                  </option>
+                ),
+              )}
             </select>
             {planOptions.unavailable && (
               <p className="mt-1 text-xs text-amber-400">

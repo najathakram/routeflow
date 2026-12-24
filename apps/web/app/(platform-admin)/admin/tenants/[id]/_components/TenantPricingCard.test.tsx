@@ -77,6 +77,17 @@ describe("TenantPricingCard — the message box (W-2967)", () => {
     render(<TenantPricingCard tenantId={TENANT_ID} onPricing={onPricing} />);
     await waitFor(() => expect(onPricing).toHaveBeenCalledWith(pricing()));
   });
+
+  it("after a saved price whose read fails, the page is told the price is not known", async () => {
+    const onPricing = jest.fn();
+    mockFetchPricing.mockResolvedValueOnce(pricing());
+    render(<TenantPricingCard tenantId={TENANT_ID} onPricing={onPricing} />);
+    await waitFor(() => expect(onPricing).toHaveBeenCalledWith(pricing()));
+    mockFetchPricing.mockRejectedValueOnce(new Error("Network Error"));
+    await saveWith("80");
+    await screen.findByText(/at the next billing date/);
+    expect(onPricing).toHaveBeenLastCalledWith(null);
+  });
 });
 
 describe("TenantPricingCard — when the new price takes effect (SA-733 D8)", () => {

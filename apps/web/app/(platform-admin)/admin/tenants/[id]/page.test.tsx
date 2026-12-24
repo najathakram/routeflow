@@ -1867,12 +1867,31 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
       expect(line()).toHaveTextContent("After this payment: Enterprise. No monthly price is set.");
     });
 
-    it("an unresolvable price falls back to the package's published one", async () => {
+    it("a price that can't be resolved: no amount, never the newest list's price", async () => {
       reads(pricing({ resolvable: false, planKey: null, monthly: null }));
       await open();
-      await waitFor(() =>
-        expect(line()).toHaveTextContent("After this payment: Starter, $99.00 a month."),
-      );
+      fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+      await waitFor(() => expect(line()).toHaveTextContent("$599.00")); // both reads are in
+      fireEvent.change(planSelect(), { target: { value: "STARTER" } });
+      expect(line()).toHaveTextContent(/^After this payment: Starter\.$/);
+    });
+
+    it("the newest list is read again with the business: a picked package shows its new price", async () => {
+      reads(pricing());
+      await open();
+      await waitFor(() => expect(line()).toHaveTextContent("$79.00"));
+      fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+      expect(line()).toHaveTextContent("$599.00");
+      const catalog = v11Catalog();
+      mockFetchPlanCatalog.mockResolvedValue({
+        ...catalog,
+        plans: catalog.plans.map((p) => ({ ...p, monthlyPrice: "649" })),
+      });
+      reads(pricing());
+      await act(async () => {
+        fireEvent.focus(window);
+      });
+      await waitFor(() => expect(line()).toHaveTextContent("Scale, $649.00 a month."));
     });
   });
 });
