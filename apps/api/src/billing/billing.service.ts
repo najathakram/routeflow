@@ -1550,7 +1550,7 @@ export class BillingService {
         });
         const stored = tenant?.subscription?.stripeSubId;
         const why = replaced
-          ? `A card payment was not used: ${stored ? "its subscription is not the stored one" : "no subscription is stored"}. Open Stripe and decide: use it, or cancel and refund it.`
+          ? `A card payment was not used: ${stored ? "its subscription is not the stored one" : "no subscription is stored"}. Open Stripe and decide: use it, or cancel the subscription. If you cancel it, refund the payment too, unless it is the payment you recorded.`
           : stored === subscriptionId
             ? "A payment from before this update was not finished. Its subscription is the stored one: check the business's status and plan before you cancel it."
             : "A card payment is not applied yet. Its pay page was opened before this update. Stripe may still apply it: check the business in RouteFlow first.";
@@ -2379,7 +2379,7 @@ export class BillingService {
           `session's customer ${trail.sessionCustomer ?? "(none)"} could not be verified. Subscription ` +
           `${trail.subscriptionId ?? "(unknown)"} is ${trail.subscriptionStatus ?? "in an unknown state"} and ` +
           `${trail.chargedButNotRecorded ? "was charged" : "may have been charged"} — attach the customer and ` +
-          `replay the event, or refund it in Stripe.`;
+          `replay the event, or cancel the subscription in Stripe. If you cancel it, refund the payment too, unless it is the payment you recorded.`;
         notice = (tx) =>
           writeAdminNotice(tx, {
             tenantId,
@@ -2688,7 +2688,8 @@ export class BillingService {
         (priceMismatch
           ? "the plan price in the session does not match what Stripe charges for its base item."
           : "the session is marked as a plan pick but its terms are missing or invalid.") +
-        " The customer paid: reconcile it in Stripe (apply the plan by hand, or refund).";
+        ` The customer paid, and subscription ${subscriptionId} keeps charging until it is cancelled in Stripe. ` +
+        "Apply the plan by hand, or refund the payment, unless it is the payment you recorded.";
       this.logger.error(`Tenant ${tenantId}: ${message}`);
       await this.recordCheckoutRefusal(
         session,

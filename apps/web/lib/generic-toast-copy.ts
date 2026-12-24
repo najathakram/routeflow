@@ -6,7 +6,6 @@ import {
   INVOICE_TAX_STATE_STALE_COPY,
   SHIPPED_ORDER_MESSAGE,
   STOCK_COUNT_SEEDING_COPY,
-  productInOpenCountCopy,
   type OrderEditNextStep,
 } from "@routeflow/types";
 import { BUYER_QTY_SPLIT_MISMATCH_COPY } from "./buyer-cart-line";
@@ -246,9 +245,11 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.STOCK_COUNT_COMMITTING]: "This count is being saved. Try again in a moment.",
   [API_ERROR_CODES.STOCK_COUNT_SEEDING]: STOCK_COUNT_SEEDING_COPY,
   // SA-767 r-note 5 SA-3: the count screens name the other count themselves; this is the fallback.
-  [API_ERROR_CODES.PRODUCT_IN_OPEN_COUNT]: productInOpenCountCopy(),
+  [API_ERROR_CODES.PRODUCT_IN_OPEN_COUNT]:
+    "This product is already in another open count. Remove it from that count or finish that count, then try again.",
   [API_ERROR_CODES.ORDER_SAVED_CREDITS_PENDING]: CREDITS_PENDING_COPY,
-  [API_ERROR_CODES.BARCODE_TAKEN]: "Another product already uses that barcode.",
+  [API_ERROR_CODES.BARCODE_TAKEN]:
+    "Another product already uses that barcode, so nothing was saved. Enter a different barcode, or remove it from the other product first.",
   [API_ERROR_CODES.FAMILY_NOT_PRICEABLE]:
     "A product family can't be priced or promoted. Use its variants instead.",
   [API_ERROR_CODES.PACK_CONVERSION_TOO_LARGE]:
@@ -259,13 +260,13 @@ const CODE_COPY: Record<string, string> = {
   // computed keys from API_ERROR_CODES (B987-A registered them); EMAIL_NOT_CONFIGURED / EMAIL_SEND_FAILED stay bare keys until
   // B987-B (#3053) registers them, then switch to the constants.
   [API_ERROR_CODES.BILL_PAYMENT_NOT_CASH]:
-    "That payment is a draw of supplier credit. Voiding or deleting the bill hands it back.",
+    "That payment was made with supplier credit, so there is nothing to move. Voiding the bill hands the credit back. Refresh the page to see its payments.",
   [API_ERROR_CODES.BILL_PAYMENT_NO_SUPPLIER]:
     "This bill has no supplier, so there is no account to hold the credit.",
   [API_ERROR_CODES.UNIT_NOT_OFFERED]:
     "That unit isn't offered for this product any more. Choose another unit, or ask an admin to add it back.",
   [API_ERROR_CODES.UNIT_ARCHIVED]:
-    "That unit is archived. Restore it in Settings > Units, or choose another unit.",
+    "That unit is archived, so nothing was saved. Choose another unit, or restore this one in Settings > Units.",
   [API_ERROR_CODES.UNIT_SIZE_IN_USE]:
     "Orders or invoices already use that unit at a different size, so its size can't change. Add a new unit instead.",
   // SA-770: the overdue list refuses past its id cap. The server's text is never shown.
@@ -333,28 +334,61 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.INVOICE_TAX_STATE_STALE]: INVOICE_TAX_STATE_STALE_COPY.ISSUED,
   [API_ERROR_CODES.INVOICE_TOTAL_BELOW_PAID]:
     "That change would take the invoice total below what is already paid or credited. Remove the credit first, or change the lines or discount.",
-  PO_ALREADY_BILLED: "That purchase order already has a bill.",
-  BILL_EXCEEDS_PO: "That bill is more than the purchase order allows.",
+  PO_ALREADY_BILLED:
+    "That purchase order already has a bill, so this one wasn't saved. Open Supplier bills to find it.",
+  BILL_EXCEEDS_PO:
+    "This bill is more than its purchase order allows, so it wasn't saved. Check each line's product, quantity and price against the purchase order.",
   // B292: an edit that would clear every line is refused; the bill is voided or deleted instead.
   [API_ERROR_CODES.BILL_NEEDS_A_LINE]: "A bill needs at least one line. Void or delete it instead.",
   // SA-1207 S2b: a lot or split line changes its price only; a lot is received whole.
   [API_ERROR_CODES.SPLIT_LINE_LOCKED]:
     "A split line can change its price only. Edit this bill on the web.",
-  [API_ERROR_CODES.RECEIVE_PARTIAL_UNIT]: "A lot is received whole, not in part.",
-  [API_ERROR_CODES.LOT_QTY_NOT_WHOLE]: "A pack line needs a whole number of packs.",
+  [API_ERROR_CODES.RECEIVE_PARTIAL_UNIT]:
+    "This line comes in whole packs, so nothing was received. Enter a whole number of packs.",
+  [API_ERROR_CODES.LOT_QTY_NOT_WHOLE]:
+    "This line comes in whole packs, so nothing was saved. Change its quantity to a whole number of packs.",
   [API_ERROR_CODES.BILL_LINE_LOT_ON_EDIT]:
-    "To change this line into a lot, remove it and add it again.",
+    "This line can't be changed into a lot, so nothing was saved. Remove the line, then add it again.",
   [API_ERROR_CODES.BILL_LINE_UNIT_RECEIVED]:
     "This line was already received, so its unit can't change. Revert the bill to draft first.",
   // Row 648: vendor bill refusals the page used to explain by rendering the server message.
   [API_ERROR_CODES.BILL_NOT_EDITABLE]:
     "Only draft bills can be edited. Revert the bill to draft first.",
   [API_ERROR_CODES.BILL_PO_SUPPLIER_LOCKED]:
-    "This bill is linked to a purchase order, so its supplier can't be changed.",
+    "This bill is linked to a purchase order, so its supplier can't be changed. Nothing was saved. Choose the original supplier, then save again.",
   [API_ERROR_CODES.BILL_TAX_UNKNOWN]:
     "This bill's tax wasn't recorded separately, so it can't be changed on its own. Edit the lines and the tax together.",
   [API_ERROR_CODES.BILL_NEVER_RECEIVED]:
     "This bill was never received, so there is no stock or cost to revert. Its payments keep it out of draft.",
+  // W-2947: supplier bill, supplier payment, purchase order and stock refusals that had no words of their own.
+  [API_ERROR_CODES.BILL_STATE_CHANGED]:
+    "Someone else just changed this bill, so nothing was saved. Refresh the page, then try again.",
+  [API_ERROR_CODES.BILL_VOID]:
+    "This bill is void, so it can't be received or paid. Refresh the page to see it.",
+  [API_ERROR_CODES.SUPPLIER_PAYMENT_NOT_POSITIVE]:
+    "A payment must be more than zero, so nothing was recorded. Enter a larger amount.",
+  [API_ERROR_CODES.SUPPLIER_PAYMENT_FULLY_PAID]:
+    "This bill is already paid in full, so nothing was recorded. Refresh the page to see its payments.",
+  [API_ERROR_CODES.SUPPLIER_PAYMENT_OVER_BALANCE]:
+    "That's more than is left to pay on this bill, so nothing was recorded. Enter the balance or less.",
+  [API_ERROR_CODES.SUPPLIER_ALLOCATIONS_EXCEED_PAYMENT]:
+    "The amounts on the bills add up to more than the payment, so nothing was recorded. Lower a bill's amount, or raise the amount paid.",
+  [API_ERROR_CODES.SUPPLIER_ALLOCATION_WRONG_SUPPLIER]:
+    "One of these bills belongs to another supplier, so nothing was recorded. Refresh the page, then record the payment again.",
+  [API_ERROR_CODES.SUPPLIER_ALLOCATION_BILL_VOID]:
+    "One of these bills is now void, so nothing was recorded. Refresh the page, then record the payment again.",
+  [API_ERROR_CODES.SUPPLIER_ALLOCATION_OVER_BALANCE]:
+    "One of these bills has less left to pay than you entered, so nothing was recorded. Refresh the page, then record the payment again.",
+  [API_ERROR_CODES.PO_LINK_CONFLICT]:
+    "Another bill or purchase order was saved at the same moment, so this one wasn't. Try saving it again.",
+  [API_ERROR_CODES.PO_SUPPLIER_EMAIL_MISSING]:
+    "This supplier has no email address we can use, so the purchase order wasn't emailed. Enter one under Email to, then choose Send.",
+  [API_ERROR_CODES.PRODUCT_PACK_STALE]:
+    "This product's unit or pack size changed since you opened it, so nothing was saved. Refresh the page, then make your change again.",
+  [API_ERROR_CODES.PRODUCT_PACK_PRECONDITION_REQUIRED]:
+    "This page is out of date, so nothing was saved. Refresh the page, then try again.",
+  [API_ERROR_CODES.STOCK_REFERENCE_RESERVED]:
+    "That reference is kept for stock counts, so nothing was saved. Enter a different reference.",
   [API_ERROR_CODES.INVOICE_ISSUED_USE_VOID]:
     "An issued invoice can't be deleted. Void it if it is still open; a void invoice is kept for the record.",
   [API_ERROR_CODES.BILL_POSTED_USE_VOID]:
