@@ -26,7 +26,7 @@ import {
 } from "../invoices/invoice-partition";
 import { makePseudoUser } from "../buyer/buyer.controller";
 import { OrdersService } from "./orders.service";
-import { ORDER_LINE_LEFT_OFF_MESSAGE } from "./order-invoices-review";
+import { attachHeldDrafts, ORDER_LINE_LEFT_OFF_MESSAGE } from "./order-invoices-review";
 
 const predicate = invoicesNeedReview as jest.Mock;
 
@@ -604,5 +604,40 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
     const { service } = harness();
     const out = (await service.findOne("o-1", user("OPERATOR"))) as unknown as Detail;
     expect(out).not.toHaveProperty("invoicesNeedReview");
+  });
+});
+
+describe("attachHeldDrafts: what the counter will ask for is planned only when it can differ (W-2667)", () => {
+  const db = { invoice: { findMany: async () => [] } };
+  const line = (qty: number, invoicedQty: number, status = "PENDING") => ({
+    qty,
+    invoicedQty,
+    status,
+  });
+  const drafts = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ id: `i${i}`, status: "DRAFT" }));
+  const read = async (over: object, role = "OPERATOR") => {
+    const pickupDue = jest.fn().mockResolvedValue(78);
+    const order: any = { id: "o", status: "PENDING", lineItems: [line(5, 5)], ...over };
+    await attachHeldDrafts(db, order, { role } as any, { pickupDue });
+    return [order.pickupDue, pickupDue.mock.calls.length];
+  };
+  it.each<[string, object, string | undefined, unknown[]]>([
+    ["two open drafts", { invoices: drafts(2) }, undefined, [78, 1]],
+    ["goods not billed yet", { invoices: drafts(1), lineItems: [line(7, 5)] }, undefined, [78, 1]],
+    ["one draft that bills it all", { invoices: drafts(1) }, undefined, [undefined, 0]],
+    ["no invoice yet", { invoices: [], lineItems: [line(7, 0)] }, undefined, [undefined, 0]],
+    ["a voided draft only", { invoices: [{ id: "v", status: "VOID" }] }, undefined, [undefined, 0]],
+    [
+      "a cancelled line",
+      { invoices: drafts(1), lineItems: [line(7, 0, "CANCELLED")] },
+      undefined,
+      [undefined, 0],
+    ],
+    ["a delivered order", { invoices: drafts(2), status: "DELIVERED" }, undefined, [undefined, 0]],
+    ["a buyer", { invoices: drafts(2) }, "CUSTOMER", [undefined, 0]],
+    ["a driver", { invoices: drafts(2) }, "DRIVER", [undefined, 0]],
+  ])("%s", async (_name, order, role, expected) => {
+    expect(await read(order, role)).toEqual(expected);
   });
 });

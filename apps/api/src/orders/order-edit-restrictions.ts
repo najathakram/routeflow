@@ -79,9 +79,8 @@ export const HELD_LINE_SELECT = {
   promoFreeUnits: true,
   overrideReason: true,
   authorChannel: true, // SA ruling #3418: carried onto a re-created line (editedLineAuthors)
-  // W-2667: what a full list that leaves this line out strikes off (relinkFullList)
+  // W-2667: the invoice rows a full list that leaves this line out takes off (relinkFullList)
   name: true,
-  position: true,
   invoiceItems: { select: { id: true, invoiceId: true } },
 } as const;
 

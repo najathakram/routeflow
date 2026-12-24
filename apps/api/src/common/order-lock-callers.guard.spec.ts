@@ -336,6 +336,7 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
     );
     expect(callPrefixes("reconcileSplitOrderDrafts").map((c) => c.site)).toEqual([
       `${IS}#reconcileOrderDraftInvoiceLocked`,
+      "invoices/pickup-due.ts#pickupDueOf", // planOnly: W-2667, what the hand-over will ask for; writes nothing
     ]);
     expect(callSites("reconcileOrderDraftInvoiceLocked")).toEqual([
       `${IS}#reconcileOrderDraftInvoice`,

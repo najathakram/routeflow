@@ -98,6 +98,7 @@ export async function planPartialPriceFollow(
   deps: FollowDeps,
   db: any,
   orderId: string,
+  drop: string[] = [], // W-2667: rows of goods a full list left out: they come off, and nothing is re-priced
 ): Promise<FollowPlan> {
   const none: FollowPlan = { drafts: [], issuedPartialsUnchanged: [] };
   const invoices: any[] = await db.invoice.findMany({
@@ -160,7 +161,7 @@ export async function planPartialPriceFollow(
     const fresh = new Map<string, any>();
     for (const it of inv.items) {
       const li = it.orderItemId ? lineById.get(it.orderItemId) : undefined;
-      if (!li || isNsfLine(it)) continue;
+      if (drop.length || !li || isNsfLine(it)) continue;
       let f: any;
       try {
         f = deps.buildItem(li, Number(it.qty), deps.tenantId, {
@@ -185,7 +186,8 @@ export async function planPartialPriceFollow(
         Math.abs(Number(f.subtotal) - Number(it.subtotal)) > MONEY_EPS;
       if (stale) fresh.set(it.id, f);
     }
-    if (fresh.size > 0) {
+    const rows = inv.items.filter((it: any) => !drop.includes(it.id));
+    if (fresh.size > 0 || rows.length < inv.items.length) {
       if (inv.status !== InvoiceStatus.DRAFT) {
         plan.issuedPartialsUnchanged.push({ invoiceId: inv.id, invoiceNumber: inv.invoiceNumber });
       } else {
@@ -213,7 +215,7 @@ export async function planPartialPriceFollow(
         }));
         // The draft's money after the follow, by the ONE totals formula (sumInvoiceTotals, B1043): stale lines at
         // their fresh figures, the rest as stored; the NSF fee line is untaxed (rate 0).
-        const priced = inv.items.map((it: any) => {
+        const priced = rows.map((it: any) => {
           const f = fresh.get(it.id);
           return {
             subtotal: f ? f.subtotal : it.subtotal,
@@ -232,7 +234,7 @@ export async function planPartialPriceFollow(
           invoiceNumber: inv.invoiceNumber,
           status: inv.status,
           itemUpdates,
-          storedRows: inv.items,
+          storedRows: rows,
           subtotal: sums.subtotal,
           taxAmount: sums.tax,
           total: sums.total,
@@ -244,16 +246,15 @@ export async function planPartialPriceFollow(
         billedBefore.set(it.orderItemId, priorOf(it.orderItemId) + Number(it.qty ?? 0));
   }
   // W-2667: the floor doesn't judge credit-held drafts, so a price it would refuse isn't written on them either
-  // W-2667: rows are named by their own id here, so one the follow leaves alone keeps its figures
   const held = plan.drafts.length ? await heldDrafts(db, orderId) : []; // keeps its rows whole: quantity, price and money
   const open = plan.drafts.filter((d) => !held.includes(d.invoiceId));
   plan.drafts = await draftsThatFollow(db, orderId, open, (d) => ({
     invoiceId: d.invoiceId,
     total: d.total,
-    lines: d.itemUpdates.map((u) => ({
-      id: u.id,
-      qty: d.storedRows.find((r) => r.id === u.id)?.qty,
-      subtotal: u.data.subtotal,
+    lines: d.storedRows.map((r) => ({
+      id: r.id,
+      qty: r.qty,
+      subtotal: d.itemUpdates.find((u) => u.id === r.id)?.data.subtotal ?? r.subtotal,
     })),
   }));
   return plan;
@@ -265,9 +266,12 @@ export async function applyPartialPriceFollow(
   db: any,
   orderId: string,
   resyncLedger: FollowLedgerResync,
+  drop?: string[],
 ): Promise<{ issuedPartialsUnchanged: FollowPlan["issuedPartialsUnchanged"]; followed: string[] }> {
-  const plan = await planPartialPriceFollow(deps, db, orderId);
+  const plan = await planPartialPriceFollow(deps, db, orderId, drop);
   for (const d of plan.drafts) {
+    if (drop)
+      await db.invoiceItem.deleteMany({ where: { invoiceId: d.invoiceId, id: { in: drop } } });
     for (const u of d.itemUpdates)
       await db.invoiceItem.update({ where: { id: u.id }, data: u.data });
     // A FIXED composed line keeps its component rows' display price on the line's new net: the SAME step a

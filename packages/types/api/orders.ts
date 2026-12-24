@@ -63,6 +63,9 @@ export type OrderToCollectField = { toCollect?: ToCollectState };
 /** W-2667: STAFF-ONLY, on an `invoices` entry of the order detail read: a draft a hand-over doesn't send or ask for. */
 export type OrderInvoiceHeldField = { held?: true };
 
+/** W-2667: STAFF-ONLY, on the order detail read: what the counter hand-over will ask for. Absent: the invoices' own balances. */
+export type OrderPickupDueField = { pickupDue?: number };
+
 export interface CustomerPriceHistory {
   [productId: string]: {
     /** The newest remembered line's price, what "Last:" shows. Order create prices from it (a prior discount, and the sticky upsell below); old native pre-fills from it, on a Retail-tier line only. */

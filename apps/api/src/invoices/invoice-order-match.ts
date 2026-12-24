@@ -10,7 +10,7 @@ import type { MismatchCode } from "@routeflow/pricing";
 import { auditIssuedOutOfStep } from "./invoice-audit";
 import { judgeOrderForIssue } from "./out-of-step-finder";
 import { invoicesNeedReview, orderInvoicesNeedReviewError } from "./invoice-partition";
-import { leftDrafts } from "./split-draft-reconcile";
+import { heldDrafts, leftDrafts } from "./split-draft-reconcile";
 import { partitionInvoiceLines, type KeepFacts } from "./resync-plan";
 
 /**
@@ -246,7 +246,7 @@ export async function assertEditReachesInvoices(
   // the edit goes through. Links only: no amount, no order line (invoice-line-relink.ts).
   await relinkExactPairs(tx, orderId);
   const answer = await orderInvoiceReach(tx, orderId, heldLines);
-  if (answer.reach === "OUT_OF_STEP")
+  if (answer.reach === "OUT_OF_STEP" && !(await heldDrafts(tx, orderId)).length)
     throw outOfStepError(editCopyFor(role, answer.nextStep), answer, answer.nextStep);
   return answer;
 }
@@ -267,7 +267,7 @@ export async function assertDoorReachesInvoices(
     select: { id: true, qty: true, invoicedQty: true },
   });
   const answer = await orderInvoiceReach(tx, orderId, held);
-  if (answer.reach === "OUT_OF_STEP")
+  if (answer.reach === "OUT_OF_STEP" && !(await heldDrafts(tx, orderId)).length)
     throw outOfStepError(editCopyFor(undefined, answer.nextStep), answer, answer.nextStep);
   const batchDraft = await tx.invoice.findFirst({
     where: { orderId, status: InvoiceStatus.DRAFT, deliveryBatchId: { not: null } },

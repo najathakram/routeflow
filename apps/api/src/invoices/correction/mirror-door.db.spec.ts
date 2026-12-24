@@ -94,7 +94,12 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       featureConfig as any,
     ).onModuleInit();
   }, 120_000);
-  afterEach(() => jest.restoreAllMocks());
+  let noTax: unknown;
+  beforeEach(() => void (noTax ??= h.orders.systemConfig));
+  afterEach(() => {
+    h.orders.systemConfig = noTax;
+    jest.restoreAllMocks();
+  });
   afterAll(async () => {
     for (const tenantId of created) {
       // eslint-disable-next-line no-await-in-loop
@@ -421,6 +426,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       pD,
       pE,
       principal,
+      b7: false, // two more of B on the order (`moreB`)
     };
   }
   type Seeded = Awaited<ReturnType<typeof seed>>;
@@ -2375,12 +2381,17 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     (h.prisma as any).orderItem.findFirstOrThrow({
       where: { orderId: s.order.id, productId, status: { not: "CANCELLED" } },
     });
-  const pickup = (s: Seeded, amount: number, key = "k1", method = "CASH"): Promise<any> => {
+  const pickup = (s: Seeded, amount?: number, key = "k1", method = "CASH"): Promise<any> => {
     const till = new PickupCompleteService(h.orders, h.invoicesService, h.prisma, {
       get: async () => ({ methods: ["ROUTE", "SHIP", "PICKUP"], counter: "off" }),
     } as any);
     return h.tenantCtx.run(s.tenantId, () =>
-      till.complete(s.order.id, { payment: { method, amount } } as any, s.principal(), key),
+      till.complete(
+        s.order.id,
+        { payment: { method, amount, ...(method === "CHECK" ? { reference: key } : {}) } } as any,
+        s.principal(),
+        key,
+      ),
     );
   };
   const LISTS = ["staff list", "buyer list", "order merged in"];
@@ -2528,12 +2539,51 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       where: { id: s.order.id },
       data: { routeRunStopId: null, routeRunId: null },
     });
+  const cents = (n: number) => Math.round(n * 100) / 100;
+  /** What the pickup window asks for: the order read's own sum, else what its live invoices still owe. */
   const windowAsks = (s: Seeded): Promise<number> =>
-    h.tenantCtx.run(s.tenantId, async () =>
-      (((await h.orders.findOne(s.order.id, s.principal() as any)) as any).invoices as any[])
-        .filter((i) => !i.held && i.status !== "VOID")
-        .reduce((n, i) => n + Number(i.total), 0),
-    );
+    h.tenantCtx.run(s.tenantId, async () => {
+      const order: any = await h.orders.findOne(s.order.id, s.principal() as any);
+      const live = order.invoices.filter((i: any) => !i.held && i.status !== "VOID");
+      return order.pickupDue ?? cents(live.reduce((n: number, i: any) => n + Number(i.total), 0));
+    });
+  /** The pickup paid as the window asks: what is asked, billed, sent and recorded is one sum, which is returned. */
+  const handOver = async (s: Seeded, method = "CASH"): Promise<number> => {
+    await offRun(s);
+    const asked = await windowAsks(s);
+    const done = await pickup(s, method === "CASH" ? asked : undefined, "k1", method);
+    const p: any = h.prisma;
+    const own = { where: { tenantId: s.tenantId } };
+    const [bills, paid] = [await p.invoice.findMany(own), await p.invoicePayment.findMany(own)];
+    const sum = (rows: any[], of: string) => cents(rows.reduce((n, r) => n + Number(r[of]), 0));
+    const sent = bills.filter((i: any) => !["DRAFT", "VOID"].includes(i.status));
+    const shown = {
+      billed: done.total,
+      due: done.balanceDue,
+      sent: sum(sent, "total"),
+      recorded: sum(paid, "amount"),
+    };
+    expect(shown).toEqual({ billed: asked, due: 0, sent: asked, recorded: asked });
+    return asked;
+  };
+  /** 8.25% on the order, its drafts and every later save. */
+  const taxed = async (s: Seeded, rate = 0.0825) => {
+    const p: any = h.prisma;
+    for (const i of await p.invoice.findMany({ where: { tenantId: s.tenantId } })) {
+      const taxAmount = cents(Number(i.subtotal) * rate);
+      const total = cents(Number(i.subtotal) + taxAmount);
+      await p.invoice.update({ where: { id: i.id }, data: { taxAmount, total } });
+      await p.invoiceItem.updateMany({ where: { invoiceId: i.id }, data: { taxRate: rate } });
+    }
+    const o = await p.order.findUniqueOrThrow({ where: { id: s.order.id } });
+    const tax = cents(Number(o.subtotal) * rate);
+    const total = cents(Number(o.subtotal) + tax);
+    await p.order.update({ where: { id: o.id }, data: { tax, total } });
+    h.orders.systemConfig = {
+      get: async (k: string) => (k === "settings.taxRate" ? String(rate * 100) : null),
+      getAll: async () => ({}),
+    };
+  };
   const asksAll = async (s: Seeded, bill: number[], cash: number | null) => {
     await offRun(s);
     const total = bill.reduce((n, x) => n + x, 0);
@@ -2734,8 +2784,8 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     },
     90_000,
   );
-  // Every way a draft can fall behind, then the real pickup with the order's total in cash, then a plain note. Asked: the
-  // order's total less the draft a credit holds (A below the 5 credited, or its draft below the 25); the rest is sent.
+  // Every way a draft can fall behind, then the real pickup paid as the window asks, by cash and (taxed) by check, then a
+  // plain note. Asked: the order's total less what a credit holds (A below the 5 credited, or its draft below the 25).
   const listOf = (s: Seeded, qty: number, role: Role) =>
     h.tenantCtx.run(s.tenantId, () =>
       h.orders.updateOrderItems(
@@ -2744,7 +2794,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
           replaceAll: true,
           items: [
             { productId: s.pA.id, qty, unitPrice: 5 },
-            { productId: s.pB.id, qty: 5, unitPrice: 4 },
+            { productId: s.pB.id, qty: s.b7 ? 7 : 5, unitPrice: 4 },
             { productId: s.pC.id, qty: 2, unitPrice: 3 },
           ],
         } as any,
@@ -2753,55 +2803,219 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     );
   const cutA = (role: Role) => (s: Seeded, qty: number) =>
     itemsBy(s, [{ id: s.items[0].id, qty }], role);
-  const WAYS: Array<[string, (s: Seeded, qty: number) => Promise<unknown>]> = [
+  /** Two more of B ordered than any draft bills. */
+  const moreB = async (s: Seeded) => {
+    const p: any = h.prisma;
+    s.b7 = true;
+    await p.orderItem.update({ where: { id: s.items[1].id }, data: { qty: 7, subtotal: 28 } });
+    const o = await p.order.findUniqueOrThrow({ where: { id: s.order.id } });
+    const rate = Number(o.tax) / Number(o.subtotal);
+    const subtotal = Number(o.subtotal) + 8;
+    const tax = cents(subtotal * rate);
+    const data = { subtotal, tax, total: cents(subtotal + tax) };
+    await p.order.update({ where: { id: o.id }, data });
+  };
+  type Way = [string, (s: Seeded, qty: number) => Promise<unknown>];
+  const CUTS: Way[] = [
     ["an office cut", cutA("TENANT_ADMIN")],
     ["a driver cut", async (s, qty) => (await onRoute(s), cutA("DRIVER")(s, qty))],
     ["an approval", (s, qty) => approveA(s, qty)],
     ["a staff list", (s, qty) => listOf(s, qty, "TENANT_ADMIN")],
     ["a buyer list", (s, qty) => listOf(s, qty, "CUSTOMER")],
+  ];
+  const WAYS: Way[] = [
+    ...CUTS,
     ["a staff list without C", (s) => without(s, "TENANT_ADMIN")],
     ["a buyer list without C", (s) => without(s, "CUSTOMER")],
-    [
-      "an office cut, B partly billed",
-      async (s, qty) => {
-        const p: any = h.prisma;
-        await p.orderItem.update({ where: { id: s.items[1].id }, data: { qty: 7, subtotal: 28 } });
-        await p.order.update({ where: { id: s.order.id }, data: { subtotal: 84, total: 84 } });
-        return cutA("TENANT_ADMIN")(s, qty);
-      },
-    ],
+    ...CUTS.map(([way, cut]): Way => [
+      `${way}, B partly billed`,
+      async (s, qty) => (await moreB(s), cut(s, qty)),
+    ]),
   ];
   const CREDITS = ["no credit", "a memo on A", "a memo naming no line"];
   it.each(
     WAYS.flatMap(([way]) =>
       CREDITS.flatMap((credit) =>
         (way.endsWith("without C") ? [10] : [8, 3]).flatMap((qty) =>
-          [false, true].map((led): [string, number, string, boolean] => [way, qty, credit, led]),
+          [false, true].flatMap((led) =>
+            ["CASH", "CHECK"].map((by): [string, number, string, boolean, string] => [
+              way,
+              qty,
+              credit,
+              led,
+              by,
+            ]),
+          ),
         ),
       ),
     ),
   )(
-    "W-2667 r12 pickup table: %s (A %s), %s, switch %s",
-    async (way, qty, credit, led) => {
+    "W-2667 r13 pickup table: %s (A %s), %s, switch %s, by %s: asked = billed = recorded",
+    async (way, qty, credit, led, by) => {
       const s = await seed({ ...PARTS, led });
+      if (by === "CHECK") await taxed(s);
       if (credit !== CREDITS[0]) await memoAfter(s, credit === CREDITS[2]);
       expect(await outcome(WAYS.find(([w]) => w === way)![1](s, qty))).toBe("saved");
-      await offRun(s);
       const p: any = h.prisma;
-      const live = { orderId: s.order.id, status: { not: "CANCELLED" } };
-      const lines: any[] = await p.orderItem.findMany({ where: live });
-      const billed = (l: any) => (l.productId === s.pB.id ? 0 : Number(l.subtotal));
-      const total = lines.reduce((n, l) => n + Number(l.subtotal), 0);
-      const first = lines.reduce((n, l) => n + billed(l), 0); // draft 1: A and C
+      const where = { orderId: s.order.id, status: { not: "CANCELLED" } };
       const holds = credit !== CREDITS[0] && qty === 3;
-      // two of B on no invoice yet: the hand-over bills them, the window sums what is billed before it (as on master)
-      const unbilled = way.includes("partly") && !led ? 8 : 0;
-      expect(await windowAsks(s)).toBe((holds ? total - first : total) - unbilled);
-      const done = await pickup(s, total);
-      expect(done.total).toBe(holds ? total - first : total);
-      expect(done).toMatchObject({ balanceDue: 0, paymentRecorded: true });
+      const goods = (await p.orderItem.findMany({ where }))
+        .filter((l: any) => !holds || l.productId === s.pB.id) // draft 1 holds A and C
+        .reduce((n: number, l: any) => n + Number(l.subtotal), 0);
+      expect(await handOver(s, by)).toBe(cents(goods * (by === "CHECK" ? 1.0825 : 1)));
       const drafts = await p.invoice.findMany({ where: { orderId: s.order.id, status: "DRAFT" } });
       expect(drafts.map((d: any) => d.id)).toEqual(holds ? [s.invoice.id] : []);
+      expect(await anyNote(s)).toBe("saved");
+    },
+    90_000,
+  );
+
+  // Round 13.
+  const BY = [false, true].flatMap((led) =>
+    ["CASH", "CHECK"].map((by): [boolean, string] => [led, by]),
+  );
+  it.each(BY)(
+    "W-2667 r13: an order of 60 saved before this release, drafts 50 and 20 (switch %s, %s): asks 60",
+    async (led, by) => {
+      const s = await seed({ partials: true, led });
+      await cutBehind(s, 8);
+      expect(await handOver(s, by)).toBe(60);
+      expect(await totals(s)).toEqual([40, 20]);
+    },
+    90_000,
+  );
+  it.each(BY)(
+    "W-2667 r13: two of B on no invoice, no edit (switch %s, %s): asks 78, bills 78",
+    async (led, by) => {
+      const s = await seed({ partials: true, led });
+      await moreB(s);
+      expect(await handOver(s, by)).toBe(78);
+    },
+    90_000,
+  );
+  it("W-2667 r13: one part draft and four of A on no invoice: asks for both", async () => {
+    const s = await seed({ loose: "short" });
+    expect(await handOver(s, "CHECK")).toBe(70);
+  }, 90_000);
+  it.each(BY)(
+    "W-2667 r13: a fee typed on a draft is asked for (switch %s, %s)",
+    async (led, by) => {
+      const s = await seed({ partials: true, fee: "standard", led });
+      await cutBehind(s, 8);
+      expect(await handOver(s, by)).toBe(70);
+      expect(await totals(s)).toEqual([50, 20]);
+    },
+    90_000,
+  );
+  it("W-2667 r13: the order's delivery fee is asked for once, beside a held draft too", async () => {
+    const s = await seed({ partials: true });
+    const p: any = h.prisma;
+    await p.order.update({ where: { id: s.order.id }, data: { shippingFee: 7, total: 77 } });
+    await p.invoice.update({
+      where: { id: s.invoice.id },
+      data: { shippingFee: 7, total: 57 },
+    });
+    await memoAfter(s, false);
+    await officeSets(s, 3);
+    expect(await handOver(s)).toBe(20);
+  }, 90_000);
+  const EITHER: Role[] = ["TENANT_ADMIN", "CUSTOMER"];
+  it.each(EITHER.flatMap((role) => [false, true].map((led): [Role, boolean] => [role, led])))(
+    "W-2667 r13: %s leaves C out, the buyer adds it again (switch %s): saved, no line struck off",
+    async (role, led) => {
+      const s = await seed({ ...PARTS, led });
+      await without(s, role);
+      expect(await (h.prisma as any).orderItem.count({ where: { orderId: s.order.id } })).toBe(2);
+      expect(await outcome(listOf(s, 10, "CUSTOMER"))).toBe("saved");
+      expect(await handOver(s)).toBe(76);
+      expect(await anyNote(s)).toBe("saved");
+    },
+    90_000,
+  );
+  // with the switch on, a delivered line of any order is locked on this door (LINE_ALREADY_DELIVERED), as on master
+  it.each([5, 6, 8])(
+    "W-2667 r13: after a pickup that left a held draft, A 4 to %s saves",
+    async (to) => {
+      const s = await seed({ partials: true });
+      await memoAfter(s, false);
+      await officeSets(s, 4);
+      expect(await handOver(s)).toBe(20);
+      expect(await outcome(officeSets(s, to))).toBe("saved");
+      expect(await totals(s)).toEqual([to * 5, 20]);
+      expect(await anyNote(s)).toBe("saved");
+    },
+    90_000,
+  );
+  /** One of C credited, on the first draft's row of it. */
+  const memoOnC = async (s: Seeded) => {
+    const p: any = h.prisma;
+    const row = await p.invoiceItem.findFirstOrThrow({
+      where: { invoiceId: s.invoice.id, productId: s.pC.id },
+    });
+    const { id: creditNoteId } = await memoAfter(s, false);
+    await p.creditNoteItem.updateMany({
+      where: { creditNoteId },
+      data: { invoiceItemId: row.id, qty: 1, amount: 3 },
+    });
+    await p.creditNote.update({ where: { id: creditNoteId }, data: { amount: 3 } });
+  };
+  const C_OFF: Way[] = [
+    ["an office cancel", (s) => itemsBy(s, [{ id: s.items[2].id, action: "CANCEL" }])],
+    ["a staff list", (s) => without(s, "TENANT_ADMIN")],
+    ["a buyer list", (s) => without(s, "CUSTOMER")],
+  ];
+  const nowA = async (s: Seeded) => void (s.items[0].id = (await lineOf(s, s.pA.id)).id);
+  it.each(
+    C_OFF.flatMap(([off]) =>
+      ["office", "approval"].flatMap((then) =>
+        [false, true].map((led): [string, string, boolean] => [off, then, led]),
+      ),
+    ),
+  )(
+    "W-2667 r13: one C credited, C off by %s, A 12 by %s (switch %s): note, pickup, note all save",
+    async (off, then, led) => {
+      const s = await seed({ ...PARTS, led });
+      await memoOnC(s);
+      expect(await outcome(C_OFF.find(([o]) => o === off)![1](s, 0))).toBe("saved");
+      await nowA(s);
+      const raise = then === "office" ? officeSets(s, 12) : approveA(s, 12, "TENANT_ADMIN");
+      expect(await outcome(raise)).toBe("saved");
+      expect(await anyNote(s)).toBe("saved");
+      expect(await handOver(s)).toBe(20);
+      expect(await totals(s)).toEqual([56, 20]); // the held draft as it was, and no third one
+      expect(await anyNote(s)).toBe("saved");
+      expect(await flagged(s)).toBe(true); // two of A still to bill: the office is told
+    },
+    90_000,
+  );
+  it.each([false, true])(
+    "W-2667 r13: A credited, a list without A, then C once more (switch %s): the notes save",
+    async (led) => {
+      const s = await seed({ ...PARTS, led });
+      await memoAfter(s, false);
+      const C = { productId: s.pC.id, qty: 2, unitPrice: 3 };
+      const B = { productId: s.pB.id, qty: 5, unitPrice: 4 };
+      expect(await outcome(fullList(s, [B, C]))).toBe("saved");
+      expect(await outcome(itemsBy(s, [{ ...C, qty: 1 }]))).toBe("saved");
+      expect(await handOver(s)).toBe(20);
+      expect(await anyNote(s)).toBe("saved");
+    },
+    90_000,
+  );
+  it.each([false, true])(
+    "W-2667 r13: C credited, a list without C with A 8, then C as a new line (switch %s)",
+    async (led) => {
+      const s = await seed({ ...PARTS, led });
+      await memoOnC(s);
+      const A8 = [
+        { productId: s.pA.id, qty: 8, unitPrice: 5 },
+        { productId: s.pB.id, qty: 5, unitPrice: 4 },
+      ];
+      expect(await outcome(fullList(s, A8))).toBe("saved");
+      const C = { productId: s.pC.id, qty: 2, unitPrice: 3 };
+      expect(await outcome(itemsBy(s, [C]))).toBe("saved");
+      expect(await totals(s)).toEqual([46, 20]); // C has its row back, so nothing holds the draft
+      expect(await handOver(s)).toBe(66);
       expect(await anyNote(s)).toBe("saved");
     },
     90_000,

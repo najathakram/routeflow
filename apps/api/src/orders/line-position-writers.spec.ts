@@ -70,7 +70,7 @@ const SPREAD_CARRIES_POSITION: Record<string, string> = {
 };
 
 /** Every `orderItem.create(` site in the API. A new one fails here until it stamps a position and the count moves. */
-const ORDER_ITEM_CREATE_SITES = 13;
+const ORDER_ITEM_CREATE_SITES = 12;
 
 describe("P2: every OrderItem create stamps a position", () => {
   const creates = orderItemCreates();

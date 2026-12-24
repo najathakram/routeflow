@@ -23,12 +23,11 @@ import { withOrderBillingLock } from "../invoices/order-billing-lock";
 import { writtenOffInvoiceOf } from "../invoices/written-off-rule";
 import { heldBody, planExcessMoveInTx, type ExcessMoves } from "../invoices/excess-to-credit";
 import { isFullyBilled, shouldSkipInPlaceResync } from "./merge-idempotency";
-import { relinkExactPairs, stampOrderItemLinks } from "../invoices/invoice-line-relink";
+import { relinkExactPairs } from "../invoices/invoice-line-relink";
 import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
 import { CLAIM_LINE_QUERY } from "../invoices/unvoid-billing-claim";
-import { handSplitDrafts, heldDrafts } from "../invoices/split-draft-reconcile";
+import { handSplitDrafts, heldDrafts, leftDrafts } from "../invoices/split-draft-reconcile";
 import { heldLinesOf } from "./order-edit-restrictions";
-import { STRUCK_OFF } from "./order-line-removal";
 import {
   CORRECT_OVERPAY_MESSAGE,
   UNPROJECTED_ADDING_MESSAGE,
@@ -93,6 +92,7 @@ export async function assertEditCannotOverpay(
         orderId: string,
         scope: OverpayJudgeScope,
       ): Promise<Projected[]>;
+      followPartialPrices?(orderId: string, tx?: any, drop?: string[]): Promise<unknown>;
     };
     tenantId: string | null;
   },
@@ -403,7 +403,7 @@ async function judgeTail(
   const sale = edit.sale === true || (edit.invoiceLed === true && staffEdit && !edit.preEdit); // W-2628: so does an invoice-led office edit
   // W-1726 a1: a CORRECT edit restates in its own tx whatever its pre-edit lines read, so it is judged with resync scope
   const resync = (edit.postDeliveryEdit && !skip) || sale || edit.hasCorrectEntry === true;
-  if (resync) await relinkFullList(tx, deps.tenantId, orderId, [...edit.heldItems]);
+  if (resync) await relinkFullList(deps, tx, orderId, [...edit.heldItems]);
   const projected = await assertEditCannotOverpay(deps, tx, orderId, {
     resync, // the in-place re-sync will restate the invoices
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the
@@ -422,7 +422,7 @@ async function judgeTail(
       : {}),
   });
   // after the judge: before delivery it never projected a full list, so it must not start to refuse one
-  if (!resync) await relinkFullList(tx, deps.tenantId, orderId, [...edit.heldItems]);
+  if (!resync) await relinkFullList(deps, tx, orderId, [...edit.heldItems]);
   // B1595: every order-door edit (office, operator, driver, buyer) meets the credit floor, whatever the overpay scope.
   await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {
     projected,
@@ -449,32 +449,23 @@ async function judgeTail(
 
 /** W-2667: a full list replaced the held lines: the rows of hand-split drafts take the new ones, under the R-1 locks. */
 async function relinkFullList(
+  deps: Parameters<typeof assertEditCannotOverpay>[0],
   tx: any,
-  tenantId: string | null,
   orderId: string,
   held: OrderLine[],
 ) {
   if (!(await handSplitDrafts(tx, orderId))) return;
   const left = await tx.orderItem.count({ where: { id: { in: held.map((l) => l.id) } } });
-  if (left === held.length) return;
-  await withOrderBillingLock(tx, tenantId, orderId);
+  // nothing replaced: only goods added again can take back their row on a held draft
+  if (left === held.length && !(await heldDrafts(tx, orderId)).length) return;
+  await withOrderBillingLock(tx, deps.tenantId, orderId);
   await relinkExactPairs(tx, orderId, true);
-  // a billed line the list left out stays as a struck-off one, linked, so its draft follows as after a line cancel
-  const now: OrderLine[] = await tx.orderItem.findMany({
-    where: { orderId },
-    select: { id: true, productId: true, name: true },
-  });
+  // goods the list left out go off their draft, unless a credit holds that draft
   const goodsOf = (l: OrderLine) => l.productId ?? l.name;
-  for (const l of held) {
-    if (!l.invoiceItems?.length) continue;
-    if (now.some((n) => n.id === l.id || goodsOf(n) === goodsOf(l))) continue;
-    const { productId, name, unitPrice, position } = l;
-    const { id: orderItemId } = await tx.orderItem.create({
-      data: { orderId, tenantId, productId, name, unitPrice, position, ...STRUCK_OFF },
-    });
-    for (const row of l.invoiceItems)
-      await stampOrderItemLinks(tx, row.invoiceId, [{ invoiceItemId: row.id, orderItemId }]);
-  }
+  const now = new Set((await tx.orderItem.findMany({ where: { orderId } })).map(goodsOf));
+  const off = held.filter((l) => !now.has(goodsOf(l))).flatMap((l) => l.invoiceItems ?? []);
+  const rows = off.map((row) => row.id);
+  if (rows.length) await deps.invoices.followPartialPrices?.(orderId, tx, rows);
   const lineItems = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" }, invoiceItems: { some: {} } },
     ...CLAIM_LINE_QUERY,
@@ -495,9 +486,8 @@ type OrderLine = {
   pieces?: number | null;
   unitsPerBox?: number | null;
   promoFreeUnits?: number | null;
-  // W-2667: what striking the line off again needs
+  // W-2667: what taking the line's goods off their draft needs
   name?: string | null;
-  position?: number | null;
   invoiceItems?: ReadonlyArray<{ id: string; invoiceId: string }>;
 };
 type Stored = OrderLine & { id: string; description: string };
@@ -563,7 +553,7 @@ export async function assertNoCutBelowCredit(
   const billedFees = roundMoney(invoices.reduce((n, i) => n + Number(i.shippingFee ?? 0), 0));
   // W-2667: unless this save already rewrote an invoice itself, each writer asks what may follow
   if (!at.feesBefore && (await handSplitDrafts(tx, orderId))) return;
-  const left = at.feesBefore ? [] : await heldDrafts(tx, orderId); // a pickup sent the others
+  const left = at.feesBefore ? [] : Object.values(await leftDrafts(tx, orderId)).flat(); // a pickup sent the others
   for (const inv of invoices) {
     if (left.includes(inv.id)) continue;
     const items = inv.items ?? [];

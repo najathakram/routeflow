@@ -65,6 +65,7 @@ export function PickupHandOverDialog({
       orderNumber={order.orderNumber}
       total={Number(order.total)}
       invoices={order.invoices ?? []}
+      pickupDue={order.pickupDue}
       isWalkIn={order.customer?.isWalkIn === true}
       customerId={order.customerId ?? null}
       customerName={order.customer?.businessName ?? null}

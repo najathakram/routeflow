@@ -38,8 +38,11 @@ import {
 } from "../invoices/invoice-partition";
 import { MISMATCH_SEVERITY } from "@routeflow/pricing";
 import { findOutOfStepOrders, type OutOfStepReader } from "../invoices/out-of-step-finder";
-import { heldDrafts } from "../invoices/split-draft-reconcile";
-import type { OrderInvoiceHeldField } from "@routeflow/types";
+import { leftDrafts } from "../invoices/split-draft-reconcile";
+import { COMPLETABLE } from "../invoices/pickup-due";
+import type { InvoicesService } from "../invoices/invoices.service";
+import { QTY_EPSILON } from "./merge-idempotency";
+import type { OrderInvoiceHeldField, OrderPickupDueField } from "@routeflow/types";
 
 /**
  * Why the office is asked to look when delivered quantity isn't (fully) on an invoice: a line left off by a stop, or a
@@ -244,18 +247,33 @@ export async function attachInvoicesNeedReview(
   }
 }
 
-/** W-2667 (staff only): marks the drafts a hand-over leaves behind, from the pickup's own read. */
+/**
+ * W-2667 (staff only): marks the drafts a hand-over leaves behind, from the pickup's own read, and says what it will ask
+ * for. The amount is planned only for two or more open drafts, or a line not fully billed beside a live invoice.
+ */
 export async function attachHeldDrafts(
   db: unknown,
-  order: { id: string; invoices?: Array<{ id: string; status: string } & OrderInvoiceHeldField> },
+  order: {
+    id: string;
+    status: string;
+    lineItems?: Array<{ status?: string; qty: unknown; invoicedQty?: unknown }>;
+    invoices?: Array<{ id: string; status: string } & OrderInvoiceHeldField>;
+  } & OrderPickupDueField,
   user: Pick<JwtPayload, "role" | "type">,
+  service: Pick<InvoicesService, "pickupDue">,
 ): Promise<void> {
-  const invoices = order.invoices ?? [];
-  if (!seesInvoicesNeedReview(user) || invoices.length < 2) return;
-  if (!invoices.some((i) => i.status === "DRAFT")) return;
+  const invoices = (order.invoices ?? []).filter((i) => i.status !== "VOID"); // scan-ok: draft-payment-not-void (invoices, not payments)
+  if (!seesInvoicesNeedReview(user) || !invoices.length) return;
+  const drafts = invoices.filter((i) => i.status === "DRAFT").length;
+  const unbilled = order.lineItems?.some(
+    (l) => l.status !== "CANCELLED" && Number(l.qty) - Number(l.invoicedQty ?? 0) > QTY_EPSILON,
+  );
+  const plan = COMPLETABLE.has(order.status) && (drafts > 1 || unbilled);
+  if (!plan && !(drafts && invoices.length > 1)) return;
   try {
-    const held = await heldDrafts(db, order.id);
-    for (const inv of invoices) if (held.includes(inv.id)) inv.held = true;
+    const left = await leftDrafts(db, order.id);
+    for (const inv of invoices) if (left.held.includes(inv.id)) inv.held = true;
+    if (plan) order.pickupDue = await service.pickupDue(order.id, left);
   } catch (err) {
     logger.warn(`held drafts for order ${order.id} skipped: ${(err as Error)?.message ?? err}`);
   }

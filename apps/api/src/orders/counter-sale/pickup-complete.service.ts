@@ -30,6 +30,7 @@ import {
   isOutOfStepRefusal,
 } from "../../invoices/invoice-order-match";
 import { heldDrafts, leftDrafts } from "../../invoices/split-draft-reconcile";
+import { COMPLETABLE } from "../../invoices/pickup-due";
 import { releaseStaleRunLink } from "../order-lifecycle";
 import { assertStopDoneForOfficeDelivered } from "../office-delivered-route-stop";
 import {
@@ -80,8 +81,6 @@ import {
 } from "./pickup-complete-claim";
 
 /** I-120 (SA-861 rule 3): the statuses "Complete at counter" finishes; DELIVERED is the replay. */
-const COMPLETABLE = new Set(["PENDING", "CONFIRMED", "OUT_FOR_DELIVERY"]);
-
 type OrderRow = {
   id: string;
   orderNumber: string | null;

@@ -98,6 +98,7 @@ export function PickupCompleteDialog({
   orderNumber,
   total,
   invoices,
+  pickupDue,
   isWalkIn,
   customerId = null,
   handOver = false,
@@ -112,6 +113,8 @@ export function PickupCompleteDialog({
   orderNumber?: string;
   total: number;
   invoices: ReadonlyArray<{ id: string; status: string; total: number } & OrderInvoiceHeldField>;
+  /** W-2667: what the server will bill and ask for at the hand-over; absent: the invoices' own balances. */
+  pickupDue?: number;
   isWalkIn: boolean;
   /** SA-933: the order's customer; their terms set the default tender (Net N is On account). Null/walk-in: Cash. */
   customerId?: string | null;
@@ -155,7 +158,8 @@ export function PickupCompleteDialog({
   // A failed balance read falls back to the order total: the server never over-collects.
   const balanceDue = loading
     ? null
-    : pickupBalanceDue(
+    : (pickupDue ??
+      pickupBalanceDue(
         someHeld ? 0 : total,
         balances.data ??
           (someHeld
@@ -163,7 +167,7 @@ export function PickupCompleteDialog({
             : liveIds.length > 0
               ? [{ status: "SENT", total }]
               : []),
-      );
+      ));
   // A balance that appeared at hand-over (server said so) forces the tender step even if the read said paid.
   const [owed, setOwed] = React.useState<number | null>(null);
   const due = owed ?? balanceDue;

@@ -133,6 +133,13 @@ describe("PickupCompleteDialog — a held draft (W-2667)", () => {
     expect(await screen.findByLabelText("Amount tendered")).toHaveValue("20");
   });
 
+  it("asks for what the order read says the hand-over will bill, not the drafts as they are stored", async () => {
+    read();
+    const drafts = [sent, { id: "i2", status: "DRAFT", total: 50 }];
+    mount({ total: 60, invoices: drafts, pickupDue: 78 });
+    expect(await screen.findByLabelText("Amount tendered")).toHaveValue("78");
+  });
+
   const ON_HOLD = "Nothing to collect now. The invoice is on hold because of a credit.";
   it("asks for nothing when every invoice is held, never calls it paid, and prints nothing", async () => {
     read();

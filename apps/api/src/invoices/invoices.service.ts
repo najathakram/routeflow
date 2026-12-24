@@ -214,7 +214,8 @@ import {
   placeUnbilledLinesFor,
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
-import { handFeeIds, loadResyncInputs } from "./resync-plan";
+import { handFeeIds } from "./resync-plan";
+import { pickupDueOf } from "./pickup-due";
 import { assertNotWrittenOff, bailOnWrittenOff } from "./written-off-rule";
 import { issueDateStamp, addCalendarDays, startOfCalendarDay } from "../common/calendar-date";
 import { termDays } from "./payment-terms"; // W-1487: one table (Net 7/90/custom Net N)
@@ -987,13 +988,17 @@ export class InvoicesService {
     tenantId: string | null;
     extraInvoiceData: Record<string, any>;
     include: any;
+    planOnly?: boolean; // W-2667: the invoices it would create, nothing judged or written
   }): Promise<any[]> {
     const { order, remainingItems, isTaxExempt, db, tenantId, extraInvoiceData, include } = params;
+    const { planOnly } = params;
 
     // F2: billing a DRAFT order SELLS its lines. Refuse a banned one (the standard 409) BEFORE the
     // license guard, the split flag + its audit, the number reservation and the deposit-mirror send.
     const productIds = remainingItems.map(({ li }: any) => li.productId);
-    const judged = await judgeDraftOrderSale(this, tenantId, order, productIds);
+    const judged = planOnly
+      ? undefined!
+      : await judgeDraftOrderSale(this, tenantId, order, productIds);
 
     // W6b backstop: re-run the license guard at invoice time. Catches a regulated
     // line added to the order after its create-time guard (buyer merge) or a license
@@ -1001,25 +1006,19 @@ export class InvoicesService {
     // is written (inside the tx), so a block never half-creates. Category resolves
     // from the line snapshot or, for this GUARD only, the live product (a license check reads the current state).
     // orderId is passed so ORDER-scoped §8 overrides apply.
-    await this.authGuard.assertAuthorizedOrThrow({
-      customerId: order.customerId,
-      lines: remainingItems.map(({ li }) => ({
-        trackedCategoryId: li.trackedCategoryId ?? li.product?.trackedCategoryId ?? null,
-      })),
-      orderId: order.id,
-    });
+    const lines = remainingItems.map(({ li }) => ({
+      trackedCategoryId: li.trackedCategoryId ?? li.product?.trackedCategoryId ?? null,
+    }));
+    const { id: orderId, customerId } = order;
+    if (!planOnly) await this.authGuard.assertAuthorizedOrThrow({ customerId, lines, orderId });
 
     const groups = await this.groupOrderLinesForInvoicing(remainingItems, db);
 
     // F-05 #2093: flag (never block) + ONE audit row outside any tx; children inherit the flags.
-    const flagged = await flagSplitRestrictedLines(
-      this.sellingRestrictions,
-      this.prisma,
-      this.logger,
-      {
-        ...{ tenantId, order, remainingItems },
-      },
-    );
+    const sold = { tenantId, order, remainingItems };
+    const flagged = planOnly
+      ? []
+      : await flagSplitRestrictedLines(this.sellingRestrictions, this.prisma, this.logger, sold);
     const orderSubtotal = Number(order.subtotal) || 1;
 
     const groupData = groups.map((g) => {
@@ -1131,6 +1130,7 @@ export class InvoicesService {
       // and reconcileOrderDraftInvoice totals.
       gd.total = roundMoney(gd.subtotal + gd.taxAmount + gd.shippingFee - gd.discount);
     });
+    if (planOnly) return groupData;
 
     const multi = groupData.length > 1;
     const invoiceGroupId = multi ? randomUUID() : null;
@@ -1387,11 +1387,13 @@ export class InvoicesService {
    * are returned for the edit response. Under the R-1 lock order (own tx unless one is passed). B1461: the
    * ledger funnel is bound HERE, under the locks, for the apply only (plan mode never gets a writer).
    */
-  async followPartialPrices(orderId: string, tx?: any) {
+  async followPartialPrices(orderId: string, tx?: any, drop?: string[]) {
     if (!tx && !(await hasLiveOrderInvoice(this.prisma.forTenant(), orderId))) return noFollow();
     return inOrderBillingTx(this.prisma, tx, orderId, (db) =>
-      applyPartialPriceFollow(this.followDeps(), db, orderId, (id, items) =>
-        this.resyncInvoiceLedger(id, orderId, items, db),
+      applyPartialPriceFollow(
+        ...([this.followDeps(), db, orderId] as const),
+        (id, items) => this.resyncInvoiceLedger(id, orderId, items, db),
+        drop,
       ),
     );
   }
@@ -1417,7 +1419,7 @@ export class InvoicesService {
     const out: Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }> = [];
     let rebuilt = false; // the re-sync will restate the invoices: the partial follow does not run (the writer's rule)
     if (scope.resync) {
-      const loaded = await loadResyncInputs(tx, orderId);
+      const loaded = await drafts.resyncInputs(tx, orderId);
       if (loaded) {
         rebuilt = true;
         for (const p of await this.rebuildSiblingDrafts(loaded.order, loaded.pairs, "order", tx, {
@@ -1431,6 +1433,14 @@ export class InvoicesService {
       for (const d of (await planPartialPriceFollow(this.followDeps(), tx, orderId)).drafts)
         out.push({ invoiceId: d.invoiceId, projectedTotal: d.total });
     return out;
+  }
+
+  /** W-2667: what the counter hand-over will bill and ask for, planned by the writers it runs. */
+  async pickupDue(orderId: string, left: Awaited<ReturnType<typeof drafts.leftDrafts>>) {
+    const tenantId = this.prisma.getTenantId();
+    return pickupDueOf(this.splitDeps(), this.prisma.forTenant(), orderId, left, (opts) =>
+      this.createInvoiceFromOrderWithTenant(orderId, tenantId, undefined, opts),
+    );
   }
 
   private splitDeps(): drafts.SplitReconcileDeps {
@@ -2095,7 +2105,7 @@ export class InvoicesService {
       // edit and this post-commit rebuild (and every other caller). Bail like an unclean partition: nothing is written.
       if (await bailOnWrittenOff(db, orderId, this.logger)) return null; // logged, ids only
       await relinkExactPairs(db, orderId); // B1659 R4: under the R-1 locks (inOrderBillingTx below); never in loadResyncInputs
-      const loaded = await loadResyncInputs(db, orderId);
+      const loaded = await drafts.resyncInputs(db, orderId);
       if (!loaded) return null;
       const { order, pairs } = loaded;
 
@@ -2174,8 +2184,8 @@ export class InvoicesService {
       depositPercent?: number;
       depositDueDate?: string;
     },
-    opts: { handOver?: boolean } = {},
-  ) {
+    opts: { handOver?: boolean; skip?: ReadonlySet<string>; planOnly?: boolean } = {}, // W-2667: skip = line, product ids
+  ): Promise<any[]> {
     const order = await this.prisma.order.findFirst({
       where: { id: orderId, ...(tenantId ? { tenantId } : {}) },
       include: {
@@ -2190,9 +2200,11 @@ export class InvoicesService {
         li,
         remainingQty: remainingToBill(li, held.basis, "routeHeld", held.routeLines),
       }))
-      .filter((x: any) => x.remainingQty > 0.001);
+      .filter((x: any) => x.remainingQty > 0.001)
+      .filter(({ li }: any) => !opts.skip?.has(li.id) && !opts.skip?.has(li.productId));
 
     if (remainingItems.length === 0) {
+      if (opts.planOnly) return [];
       // Nothing left to invoice — return the order's existing invoice(s). (W4: array.)
       return this.prisma.invoice.findMany({
         where: { orderId, ...(tenantId ? { tenantId } : {}) },
@@ -2298,6 +2310,7 @@ export class InvoicesService {
       db: this.prisma,
       tenantId,
       extraInvoiceData,
+      planOnly: opts.planOnly,
       include: {
         customer: {
           select: { id: true, businessName: true, email: true, phone: true, mobile: true },
@@ -2306,6 +2319,7 @@ export class InvoicesService {
         payments: true,
       },
     });
+    if (opts.planOnly) return created;
 
     // Issuance at order placement for the REGULAR-order path (buyer portal + operator
     // create), gated identically to createInvoiceFromOrder: a deposit actually applies,

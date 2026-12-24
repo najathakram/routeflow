@@ -217,6 +217,7 @@ export function planResyncPairs(
 export async function loadResyncInputs(
   db: any,
   orderId: string,
+  held: readonly string[] = [], // W-2667: drafts a credit holds, never written: a product row with no order line may stay
 ): Promise<{ order: any; pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }> } | null> {
   const invoices = await db.invoice.findMany({
     // discount-source: exempt (the mode comes from the ORDER (orderMode), never an invoice row)
@@ -239,6 +240,9 @@ export async function loadResyncInputs(
     },
   });
   if (invoices.length === 0) return null;
+  for (const inv of invoices)
+    if (held.includes(inv.id))
+      inv.items = inv.items.filter((it: any) => it.orderItemId || !it.productId);
   // B1659 PR-K: the order's lines (cancelled ones too) are read BEFORE the partition only when an invoice holds a loose
   // (unlinked, non-NSF) line the fee rule must vouch for; the reach judge reads the same facts in the same transaction.
   const readOrder = () =>

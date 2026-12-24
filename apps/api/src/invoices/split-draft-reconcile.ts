@@ -44,7 +44,7 @@ export interface SplitReconcileDeps {
 export async function reconcileSplitOrderDrafts(
   deps: SplitReconcileDeps,
   orderId: string,
-  opts: { basis: "order" | "delivered"; shortDraftIsPartial?: boolean },
+  opts: { basis: "order" | "delivered"; shortDraftIsPartial?: boolean; planOnly?: boolean },
   db: any,
 ): Promise<any[] | null> {
   const { basis } = opts;
@@ -58,6 +58,10 @@ export async function reconcileSplitOrderDrafts(
     plan = await followingPlan(deps, orderId, db);
   }
   if (!plan) return null;
+  if (opts.planOnly) {
+    const planned = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, basis, db, opts);
+    return draftsThatFollow(db, orderId, planned, (p) => ({ ...p, invoiceId: p.id }));
+  }
   const rebuilt = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, basis, db);
   // a line taken off is billed by no draft now: left as it was, its count would read as unclean on the next rebuild
   await db.orderItem.updateMany({
@@ -220,7 +224,7 @@ export async function draftsThatFollow<T>(
     for (const l of next.lines) byKey.set(l.orderItemId ?? l.id, l);
     const changes = stored.items.map((row: any) => {
       const to = byKey.get(row.orderItemId) ?? byKey.get(row.id);
-      const gone = !to && !!row.orderItemId;
+      const gone = !to && !!(row.orderItemId ?? row.productId); // a fee stays
       return [
         row.id,
         {
@@ -255,14 +259,22 @@ async function handSplitPlan(
   orderId: string,
   db: any,
 ) {
-  const plan = await loadResyncInputs(db, orderId);
-  // a draft with no linked row (a full-list save dropped them) would have its rows kept as hand-added fees
-  if (!plan || !plan.pairs.every((p) => p.draft.items.some(isLinked))) return null;
+  const plan = await resyncInputs(db, orderId);
+  // a draft with rows and no linked one (a full-list save dropped them) would have them kept as hand-added fees
+  if (!plan?.pairs.every(({ draft: { items } }) => !items.length || items.some(isLinked)))
+    return null;
   const groups = await deps.groupOrderLinesForInvoicing(
     plan.order.lineItems.map((li: any) => ({ li, remainingQty: 1 })),
     db,
   );
   return groups.length > 1 ? null : plan; // a category split keeps its own rule
+}
+
+/** `loadResyncInputs`, and once more without the rows a full list left on a held draft when those are what stops it. */
+export async function resyncInputs(db: any, orderId: string) {
+  const loaded = await loadResyncInputs(db, orderId);
+  const held = loaded ? [] : await heldDrafts(db, orderId);
+  return held.length ? loadResyncInputs(db, orderId, held) : loaded;
 }
 
 /** The writer's own planned drafts, minus those a credit holds. */
@@ -338,7 +350,8 @@ export async function staleDraftsOf(
     const over = billed.get(it.orderItemId)! - Number(line.qty);
     return over > QTY_EPSILON || (billedBefore && over < -QTY_EPSILON);
   };
-  const left = (i: any) => (!handOver && !i.items.some(isLinked)) || i.items.some(stale);
+  const left = (i: any) =>
+    (!handOver && i.items.length && !i.items.some(isLinked)) || i.items.some(stale);
   return invoices.filter((i: any) => isOpenOrderDraft(i) && left(i)).map((i: any) => i.id);
 }
 
@@ -359,7 +372,7 @@ export async function leftDrafts(db: any, orderId: string) {
   // what the order still bills of each row; in another unit the money alone is compared
   const due = (row: any) => {
     const line = lines.find((l: any) => l.id === row.orderItemId && l.productId === row.productId);
-    if (!line) return row.orderItemId ? { id: row.id, qty: 0, subtotal: 0 } : row;
+    if (!line) return row.orderItemId || row.productId ? { id: row.id, qty: 0, subtotal: 0 } : row;
     const same = sameAxis(row, line);
     const share = same ? Math.min(1, Number(row.qty) / Number(line.qty)) : 1;
     const qty = same ? Number(line.qty) * share : row.qty;

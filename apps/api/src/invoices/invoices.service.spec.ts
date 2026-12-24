@@ -5119,7 +5119,10 @@ describe("InvoicesService", () => {
 
       expect(res).toBeNull();
       expect(prisma.invoice.update).not.toHaveBeenCalled();
-      expect(prisma.order.findUnique).not.toHaveBeenCalled();
+      // W-2667: only the status, to ask whether a draft a credit holds is what stops it
+      expect(prisma.order.findUnique.mock.calls).toEqual([
+        [{ where: { id: "ord-1" }, select: { status: true } }],
+      ]);
     });
 
     it("BAILS when an invoice line has no orderItemId provenance (manual/legacy)", async () => {

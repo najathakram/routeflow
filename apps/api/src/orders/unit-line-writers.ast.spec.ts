@@ -1125,8 +1125,6 @@ interface RevisionRow {
   why: string;
   /** COVERED only: the BUMPS writer whose tx this one runs in. */
   via?: string;
-  /** COVERED only: the helpers in the writer's own file, in call order, between `via` and the writer. */
-  through?: string[];
   /** STATUS_ONLY only, REQUIRED when the row writes line `status`: why it cannot revive a CANCELLED line. */
   lineStatus?: string;
 }
@@ -1185,10 +1183,6 @@ const REVISIONS: Record<string, RevisionRow> = {
     RECOMPUTE,
     "cancels orphan lines; reports `touched` so the caller bumps",
   ),
-  "orders/edit-overpay-judge.ts::relinkFullList": {
-    ...covered(UPDATE_ITEMS, "W-2667: a billed line the full list left out, kept struck off"),
-    through: ["judgeEditTail", "judgeTail"],
-  },
   "orders/order-line-removal.ts::writeLineRemoval": covered(
     UPDATE_ITEMS,
     "line struck off / removed by the edit",
@@ -1441,15 +1435,8 @@ describe("every order-lines writer moves the order revision or is classified (ro
       const viaFile = r.via!.split("::")[0];
       const viaNode = namedUnits(viaFile, sourceFiles.get(viaFile)!).get(r.via!)!;
       const name = k.split("::")[1].split(".").pop()!;
-      const file = k.split("::")[0];
-      let from: ts.Node | undefined = viaNode;
-      let caller = r.via!;
-      for (const step of [...(r.through ?? []), name]) {
-        if (!from || !references(from, step, { callOnly: false }))
-          bad.push(`${k}: ${caller} never references ${step}`);
-        from = namedUnits(file, sourceFiles.get(file)!).get(`${file}::${step}`);
-        caller = step;
-      }
+      if (!references(viaNode, name, { callOnly: false }))
+        bad.push(`${k}: ${r.via} never references ${name}`);
     }
     expect(bad).toEqual([]);
   });
@@ -1558,6 +1545,7 @@ const INV1_WRITERS: Record<string, Inv1Entry> = {
   "invoices/invoice-line-relink.ts::relinkExactPairs": inv1("W10 resync after edit"),
   "invoices/invoice-line-relink.ts::stampOrderItemLinks": inv1("W10 resync after edit"),
   "orders/edit-overpay-judge.ts::relinkFullList": inv1("staff edit"), // W-2667
+  "invoices/partial-price-follow.ts::applyPartialPriceFollow": inv1("staff edit"), // W-2667: relinkFullList re-derives the counts after it
   "invoices/invoice-order-match.ts::assertEditReachesInvoices": inv1("staff edit"),
   "invoices/update-from-order.ts::UpdateFromOrderService.write": inv1("W11 update from order"),
   [`${S}.fromOrderDeps`]: inv1("W11 update from order"),
