@@ -1,3 +1,4 @@
+import { TenantStatus } from "@prisma/client";
 import { toCents } from "@routeflow/pricing";
 import { BRAND } from "../common/brand";
 import { routeflowNotice } from "../email/routeflow-mail";
@@ -34,8 +35,8 @@ export function firstChargeEmail(
   const which = f.first ? "first" : "next";
   const heading = f.stage === "SAVED" ? "Card added" : `Your ${which} charge is on ${day}`;
   // the Billing page has no Cancel for a read-only business, and never opens for a suspended or cancelled one
-  const refused = f.status === "SUSPENDED" || f.status === "CANCELLED";
-  const support = refused || f.status === "READ_ONLY";
+  const refused = f.status === TenantStatus.SUSPENDED || f.status === TenantStatus.CANCELLED;
+  const support = refused || f.status === TenantStatus.READ_ONLY;
   return routeflowNotice({
     subject: `${heading} — ${f.businessName}`,
     heading,
