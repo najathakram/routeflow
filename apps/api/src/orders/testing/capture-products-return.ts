@@ -18,6 +18,7 @@ export async function captureProductsReturn(
   orderId: string,
   productId: string,
   pieces: number,
+  reason = "DAMAGED", // DAMAGED puts nothing back on the shelf
 ): Promise<void> {
   const numbering = new NumberingService(prisma);
   const ledger = new RegulatedLedgerService(prisma);
@@ -49,7 +50,7 @@ export async function captureProductsReturn(
         orderId,
         items: [{ productId, boxes: 0, pieces }],
         returnKey: randomUUID(),
-        reason: "DAMAGED",
+        reason,
         resolution: "STORE_CREDIT",
       } as any,
       s.principal,

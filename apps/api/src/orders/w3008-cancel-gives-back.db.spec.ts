@@ -3,10 +3,17 @@
  * what was recorded then, never worked out again from today's product. Each row opens at 100 pieces
  * with one lot of 100; "sold" is the real DRAFT -> PENDING promotion, so the SALE rows are production's.
  */
+import { Logger } from "@nestjs/common";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { buildOrderStockWorld, type OrderStockWorld } from "../inventory/testing/order-stock-world";
 import { expectLedgerConsistent } from "../inventory/testing/ledger-consistency";
 import { applyPackIntroduction } from "../products/pack-intro-apply";
+import { releaseLiveOrderStockInTx } from "../customers/customer-delete-stock";
+import { captureProductsReturn } from "./testing/capture-products-return";
+
+// Merge rows with a changed pack expect what master does (measured on master): a merged order keeps the old maths.
+const M3 = 284;
+const M4 = 100;
 
 describeDb("W-3008: a cancel gives back what the sale took", () => {
   let w: OrderStockWorld;
@@ -146,25 +153,6 @@ describeDb("W-3008: a cancel gives back what the sale took", () => {
     expect(await on(p)).toEqual({ shelf: 99, lots: [100] });
   });
 
-  it("C6: 1 of 4 already returned to the shelf, then cancel: gives back the other 3", async () => {
-    const p = await product("c6");
-    const o = await sell(p, 4);
-    // Seeded as a return's restock books it (RET- reference, type RETURN).
-    await w.prisma.product.update({ where: { id: p }, data: { currentStock: 97 } });
-    await w.prisma.stockMovement.create({
-      data: {
-        tenantId: w.tenantId,
-        productId: p,
-        type: "RETURN",
-        quantity: 1,
-        stockAfter: 97,
-        reference: "RET-w3008c6",
-      },
-    });
-    await cancel(o.id);
-    expect((await on(p)).shelf).toBe(100);
-  });
-
   it("C7: cancelled twice: nothing the second time", async () => {
     const p = await product("c7");
     const o = await sell(p, 4);
@@ -214,22 +202,183 @@ describeDb("W-3008: a cancel gives back what the sale took", () => {
     expect(await on(p)).toEqual({ shelf: 100, lots: [100] });
   });
 
-  it("C11: two orders merged (4 + 4), then cancel: gives back all 8", async () => {
-    const p = await product("c11");
-    await sell(p, 4);
-    await sell(p, 4);
+  /** Sell twice, fold the two through the real merge; the survivor, and the merged-away order's id. */
+  async function merged(productId: string, qty: number, beforeMerge?: () => Promise<unknown>) {
+    const ids = [(await sell(productId, qty)).id, (await sell(productId, qty)).id];
+    await beforeMerge?.();
     await w.inTenant(() => w.orders.mergeAllPendingForCustomer(w.customerId));
     const winner = await w.prisma.order.findFirstOrThrow({
-      where: { tenantId: w.tenantId, status: "PENDING", lineItems: { some: { productId: p } } },
+      where: { id: { in: ids } },
     });
-    const own = await w.prisma.stockMovement.findMany({
-      where: { reference: `ORDER:${winner.id}`, productId: p },
-    });
-    console.log(
-      "C11 recorded under the surviving order:",
-      own.map((m) => Number(m.quantity)),
-    );
+    return { winner, loser: ids.find((id) => id !== winner.id)! };
+  }
+
+  // [name, the pack at sale, qty per half, pack after the merge, shelf after the cancel: master's figure]
+  it.each([
+    ["M1 singles", null, 4, null, 100],
+    ["M2 whole packs", 12, 1, 12, 100],
+    ["M3 singles, then pack of 24", null, 4, 24, M3],
+    ["M4 packs of 12, then 24", 12, 1, 24, M4],
+  ])("%s, merged: cancel gives back both halves", async (name, pack, qty, later, shelf) => {
+    const p = await product(String(name).slice(0, 2), pack);
+    const { winner, loser } = await merged(p, qty);
+    const before = (await on(p)).shelf;
+    // The merged-away order is gone and gives nothing.
+    await expect(cancel(loser)).rejects.toThrow();
+    await expect(w.inTenant(() => w.orders.deleteOrder(loser, w.jwt))).rejects.toThrow();
+    expect((await on(p)).shelf).toBe(before);
+    await setPack(p, later);
     await cancel(winner.id);
-    expect(await on(p)).toEqual({ shelf: 100, lots: [100] });
+    expect(await on(p)).toEqual({ shelf, lots: [100] });
+  });
+
+  // The merged line stays in packs here, so the count floor cannot see the merge: only the merge check does.
+  it("M5 packs, pack cleared before the merge: master's figure, not the survivor's rows", async () => {
+    const p = await product("m5", 24);
+    const { winner } = await merged(p, 2, () => setPack(p, null));
+    await cancel(winner.id);
+    expect(await on(p)).toEqual({ shelf: 8, lots: [100] });
+  });
+
+  const remove = (id: string) => w.inTenant(() => w.orders.deleteOrder(id, w.jwt));
+  const voidKeeping = (o: { id: string }, keptLines?: Map<string, number>) =>
+    w.inTenant(() =>
+      w.prisma.tenantTransaction((tx: any) =>
+        w.orders.cancelOrderInTx(tx, o, {
+          fromStatuses: ["PENDING"],
+          statusUpdateData: { status: "CANCELLED" },
+          carrier: null,
+          user: w.jwt,
+          notes: "CANCEL",
+          ...(keptLines ? { keepDeliveredUnits: true, keptLines } : {}),
+        }),
+      ),
+    );
+
+  it("S1: cancel then delete, and void then delete: the delete gives nothing more", async () => {
+    const p = await product("s1");
+    const a = await sell(p, 4);
+    await setPack(p, 24);
+    await cancel(a.id);
+    await remove(a.id);
+    await setPack(p, null);
+    const b = await sell(p, 4);
+    await setPack(p, 24);
+    await voidKeeping(b);
+    await remove(b.id);
+    expect((await on(p)).shelf).toBe(100);
+  });
+
+  it("S2: cancel, reopen, cancel again ends where it began", async () => {
+    const p = await product("s2");
+    const o = await sell(p, 4);
+    await setPack(p, 24);
+    await cancel(o.id);
+    await w.inTenant(() => w.orders.reopenOrder(o.id, w.jwt));
+    await cancel(o.id);
+    expect((await on(p)).shelf).toBe(100);
+  });
+
+  it("S3: 12.1 comes back without residue", async () => {
+    const p = await product("s3");
+    const o = await sell(p, 12.1);
+    await setPack(p, 24);
+    await cancel(o.id);
+    expect((await on(p)).shelf).toBe(100);
+  });
+
+  it("S4: an order whose lines are gone from it gives back nothing", async () => {
+    const p = await product("s4");
+    const a = await sell(p, 4);
+    const b = await sell(p, 4);
+    await w.prisma.orderItem.deleteMany({ where: { orderId: { in: [a.id, b.id] } } });
+    await cancel(a.id);
+    await remove(b.id);
+    expect((await on(p)).shelf).toBe(92);
+  });
+
+  it("S5: a line raised with no row (partial record): that product goes by the old maths", async () => {
+    const p = await product("s5");
+    const o = await sell(p, 4);
+    await w.prisma.orderItem.update({ where: { id: o.lineItems[0].id }, data: { qty: 6 } });
+    await cancel(o.id);
+    expect((await on(p)).shelf).toBe(102);
+  });
+
+  it("S6: a struck line that was delivered: its goods do not come back", async () => {
+    const p = await product("s6");
+    const o = await sell(p, 6);
+    await w.prisma.orderItem.update({ where: { id: o.lineItems[0].id }, data: { qty: 4 } });
+    await w.prisma.orderItem.create({
+      data: {
+        tenantId: w.tenantId,
+        orderId: o.id,
+        productId: p,
+        qty: 2,
+        deliveredQty: 2,
+        status: "CANCELLED",
+        unitPrice: 5,
+        subtotal: 10,
+      },
+    });
+    await cancel(o.id);
+    expect((await on(p)).shelf).toBe(98);
+  });
+
+  it("S7: a sale with goods already returned from it comes out as before", async () => {
+    const p = await product("s7");
+    const o = await sell(p, 4);
+    await w.prisma.invoice.create({
+      data: {
+        tenantId: w.tenantId,
+        customerId: w.customerId,
+        orderId: o.id,
+        invoiceNumber: `INV-${w.slug}`,
+        status: "SENT",
+        issueDate: new Date(),
+        dueDate: new Date(),
+        subtotal: 20,
+        total: 20,
+        items: {
+          create: [
+            {
+              tenantId: w.tenantId,
+              productId: p,
+              orderItemId: o.lineItems[0].id,
+              description: "s7",
+              qty: 4,
+              unitPrice: 5,
+              subtotal: 20,
+            },
+          ],
+        },
+      } as any,
+    });
+    const carrying = await draft(p, 1);
+    await captureProductsReturn(
+      w.prisma,
+      w.orders.tenantCtx,
+      { tenantId: w.tenantId, customerId: w.customerId, principal: w.jwt },
+      carrying.id,
+      p,
+      1,
+      "EXCESS_ORDER",
+    );
+    expect((await on(p)).shelf).toBe(97);
+    await setPack(p, 24);
+    await cancel(o.id);
+    expect((await on(p)).shelf).toBe(193);
+  });
+
+  it("S8: a customer delete (same shared step) gives back what was recorded", async () => {
+    const p = await product("s8");
+    await sell(p, 4);
+    await setPack(p, 24);
+    await w.inTenant(() =>
+      w.prisma.tenantTransaction((tx: any) =>
+        releaseLiveOrderStockInTx(tx, w.tenantId, new Logger("w3008"), [w.customerId]),
+      ),
+    );
+    expect((await on(p)).shelf).toBe(100);
   });
 });

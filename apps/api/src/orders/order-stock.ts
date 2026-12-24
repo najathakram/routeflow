@@ -13,6 +13,7 @@ import {
   resetMarkers,
   writeSaleMarkers,
 } from "./backorder-marker-writes";
+import { recordedTake } from "./release-record";
 
 /**
  * Stock bookkeeping for order writes — lifted verbatim out of `OrdersService` (B585 prefactor:
@@ -631,6 +632,11 @@ export async function settleStockForEdit(
     const pack = products.find((p: any) => p.id === id)?.unitsPerBox;
     return round3(fixed + toPieces({ boxes: null }, perPack, pack));
   };
+  // W-3008: a full release (cancel, void, demote, delete) gives back what the sale's rows say it took.
+  const recorded =
+    finalActiveItems.length === 0 && event.notes !== "EDIT"
+      ? await recordedTake(db, order.id, touched)
+      : undefined;
   const requested = new Map<string, number>();
   const rawDeltas: number[] = [];
   const deltas = new Map<string, number>();
@@ -639,11 +645,17 @@ export async function settleStockForEdit(
     const raw = round3(requested.get(id)! - pieces(heldParts, id));
     if (raw !== 0) rawDeltas.push(raw);
     const pack = products.find((p: any) => p.id === id)?.unitsPerBox;
-    const delta = round3(
-      terms
-        .get(id)!
-        .reduce((sum, t) => sum + (t.side === "after" ? 1 : -1) * termPieces(t, pack), 0),
-    );
+    const booked = (side: BookedTerm["side"], at: unknown) =>
+      terms.get(id)!.reduce((sum, t) => sum + (t.side === side ? termPieces(t, at) : 0), 0);
+    let delta = round3(booked("after", pack) - booked("before", pack));
+    const taken = recorded?.get(id);
+    // Below the lines counted as single pieces the record is partial (an unrecorded raise): keep the maths above.
+    if (taken != null && round3(taken - booked("before", 1)) >= 0) {
+      // The pack the sale booked at, read back from the record, sizes what was delivered and stays out.
+      const perPack = booked("before", 2) - booked("before", 1);
+      const soldPack = perPack > 0 ? 1 + (taken - booked("before", 1)) / perPack : 1;
+      delta = -round3(taken - booked("after", soldPack));
+    }
     if (delta !== 0) deltas.set(id, delta);
   }
   // B1082 (B2) + SA-696: a carrier order WITH the carrier has a fixed line set. A removal / decrease would
