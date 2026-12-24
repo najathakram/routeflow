@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
 import { RECONCILE_KEPT, RECONCILE_PARTIALS } from "../invoices/invoice-partition";
+import { countStanding } from "../invoices/resync-plan";
 import { HELD_LINE_SELECT, heldLinesOf } from "./order-edit-restrictions";
 import { heldCountsAfter, type LineBeforeEdit } from "./held-short-counts";
 import {
@@ -105,8 +106,11 @@ export async function asIfBilled<T extends Line>(
 ): Promise<ReadonlyArray<T>> {
   if (!lines.some(isShort)) return lines;
   const owed = await newestOwed(tx, orderId);
-  if (!owed?.lines.length && !owed?.left) return lines;
-  return asked(lines, standing(owed, await liveInvoices(tx, orderId)));
+  const due =
+    owed?.lines.length || owed?.left
+      ? asked(lines, standing(owed, await liveInvoices(tx, orderId)))
+      : lines;
+  return countStanding(tx, orderId, due);
 }
 
 /**
@@ -241,7 +245,7 @@ export async function rebuildOwed<R>(
   const live = await liveInvoices(tx, by.orderId);
   const owed = standing(await newestOwed(tx, by.orderId), live);
   if (owed?.kept) return RECONCILE_KEPT;
-  const now = asked(await linesNow(tx, by.orderId), owed);
+  const now = await countStanding(tx, by.orderId, asked(await linesNow(tx, by.orderId), owed));
   const billsNow = now.some((l) => Number(l.qty) > 0 && Number(l.invoicedQty) > QTY_EPSILON);
   const out = await rebuild(billsNow ? heldShortCounts(now) : held);
   if (out && (out as unknown) !== RECONCILE_PARTIALS)

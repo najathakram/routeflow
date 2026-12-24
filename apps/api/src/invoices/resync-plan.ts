@@ -120,6 +120,25 @@ function feeRule(invoices: ResyncInvoice[], facts: KeepFacts, beforeDelivery: bo
   return { kept, standsFor };
 }
 
+/** W-2846: `lines` with what a loose invoice row stands for counted as billed, by the rebuild's own pairing. */
+export async function countStanding<T extends Omit<KeepFacts["lines"][number], "status">>(
+  db: any,
+  orderId: string,
+  lines: ReadonlyArray<T>,
+): Promise<ReadonlyArray<T>> {
+  if (lines.every((l) => l.productId || !l.name)) return lines;
+  const live = await db.invoice.findMany({
+    where: { orderId, status: { not: InvoiceStatus.VOID } },
+    select: { id: true, items: { select: { ...RESYNC_ITEM_SELECT, productId: true } } },
+  });
+  const drafts = live.map((i: ResyncInvoice) => ({ ...i, status: InvoiceStatus.DRAFT }));
+  const rows = new Map([...feeRule(drafts, { lines }, true).standsFor].map(([r, id]) => [id, r]));
+  return lines.map((l) => {
+    const row = rows.get(l.id ?? "");
+    return row ? { ...l, invoicedQty: Number(row.qty) } : l;
+  });
+}
+
 export function keptFeeLines(
   invoices: ResyncInvoice[],
   facts?: KeepFacts,

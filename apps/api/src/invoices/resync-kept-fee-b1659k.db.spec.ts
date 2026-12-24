@@ -1262,6 +1262,21 @@ describeDb(
           60_000,
         );
 
+        it("W-2846: a typed row that pairs with no line stays its own row, the line stays left off", async () => {
+          const w = await world({ unlisted: [["Setup", 20]] });
+          await prisma.invoiceItem.deleteMany({
+            where: { tenantId: w.tenantId, orderItemId: w.lines[1].id },
+          });
+          await retype(w, "Haulage", 20);
+          await restate(w);
+          await voidAndBack(w);
+          await w.edit(goodsUp(w));
+          expect(await total(w)).toBe("140.00");
+          expect(await names(w)).toEqual(["Haulage", "acme cola"]);
+          const line = await prisma.orderItem.findUniqueOrThrow({ where: { id: w.lines[1].id } });
+          expect(Number(line.invoicedQty)).toBe(0);
+        }, 60_000);
+
         it("R-4429 D: 'Setup' and 'setup' both lost their links: each pairs exactly, delivered edit 150.00", async () => {
           const w = await world({
             unlisted: [

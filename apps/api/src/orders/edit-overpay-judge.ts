@@ -29,6 +29,7 @@ import {
   shouldSkipInPlaceResync,
   type HeldCounts,
 } from "./merge-idempotency";
+import { countStanding } from "../invoices/resync-plan";
 import { heldLinesOf } from "./order-edit-restrictions";
 import { keptOnRecord } from "./invoice-owed";
 import {
@@ -280,13 +281,15 @@ export async function judgeEditTail(
   // The reach rule reads the lines as they are now, after the invoice was brought in step with them.
   const heldItems = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" } },
-    select: { id: true, qty: true, invoicedQty: true },
+    select: { id: true, qty: true, invoicedQty: true, name: true, productId: true },
   });
   // B1595: the credit floor still judges the lines as they stood BEFORE the edit (`preEdit`), not the re-read above
   const rest = {
     ...edit,
     heldItems,
-    heldCounts: edit.invoiceLed ? heldShortCounts(heldItems) : undefined, // W-2846: what the update billed is kept
+    heldCounts: edit.invoiceLed
+      ? heldShortCounts(await countStanding(tx, orderId, heldItems))
+      : undefined, // W-2846: what the update billed is kept
     preEdit: edit.heldItems,
     feesBefore,
     excessToCredit: undefined,
