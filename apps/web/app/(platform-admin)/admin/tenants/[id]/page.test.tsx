@@ -1743,7 +1743,7 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
     expect(posted()[0][1].plan).toBeUndefined();
   });
 
-  it("a hand-picked package is posted; so is the current one picked again (W-2978)", async () => {
+  it("a hand-picked package is posted; the current one picked again keeps its price (W-2978)", async () => {
     await open();
     client().post.mockResolvedValue({ data: paid });
     fireEvent.change(planSelect(), { target: { value: "SCALE" } });
@@ -1751,11 +1751,20 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
     await waitFor(() => expect(posted()).toHaveLength(1));
     expect(posted()[0][1].plan).toBe("SCALE");
 
-    await waitFor(() => expect(submit()).toBeEnabled());
-    fireEvent.change(planSelect(), { target: { value: "STARTER" } });
+    // The pick belongs to that one payment (W-2978).
+    await waitFor(() => expect(planSelect().value).toBe("STARTER"));
     fireEvent.click(submit());
     await waitFor(() => expect(posted()).toHaveLength(2));
-    expect(posted()[1][1].plan).toBe("STARTER");
+    expect(posted()[1][1].plan).toBeUndefined();
+    expect(posted()[1][1].keepPackage).toBeUndefined();
+
+    await waitFor(() => expect(submit()).toBeEnabled());
+    fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+    fireEvent.change(planSelect(), { target: { value: "STARTER" } });
+    fireEvent.click(submit());
+    await waitFor(() => expect(posted()).toHaveLength(3));
+    expect(posted()[2][1].plan).toBeUndefined();
+    expect(posted()[2][1].keepPackage).toBe(true);
   });
 
   it("a repeated payment says it was not recorded again (W-2978)", async () => {
@@ -1953,6 +1962,9 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
       await waitFor(() => expect(line()).toHaveTextContent("until January 23"));
       fireEvent.change(planSelect(), { target: { value: "SCALE" } });
       expect(line().textContent).toBe("After this payment: Scale, $599.00 a month.");
+      // Its own package, picked: no move, and still its own price ($79), not the newest list's.
+      fireEvent.change(planSelect(), { target: { value: "STARTER" } });
+      expect(line().textContent).toBe("After this payment: Starter, $79.00 a month.");
     });
 
     it("the newest list is read again with the business: a picked package shows its new price", async () => {

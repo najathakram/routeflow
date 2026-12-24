@@ -8432,6 +8432,22 @@ describe("PlatformAdminService — audit provenance", () => {
       expect(marker()).not.toHaveProperty("downgradeEffectiveAt");
     });
 
+    it("W-2978: picking the package it already has cancels the move and keeps its own price list", async () => {
+      // The newest list no longer has it: still not refused.
+      planCatalogService.getPublishedVersion.mockResolvedValue({ ...newest, definitions: [] });
+      moving(new Date("2027-01-23T12:00:00.000Z"));
+
+      await service.activateManualSubscription(
+        TENANT_ID,
+        { ...noPlan, keepPackage: true },
+        ADMIN_ID,
+      );
+
+      expect(written()).toMatchObject({ planKey: "GROWTH", ...clearedFields });
+      expect(pinned()).toBe("v-old");
+      expect(billingEventService.emit).not.toHaveBeenCalled();
+    });
+
     it("W-2978: no move scheduled, so the marker names none", async () => {
       business();
 
@@ -8461,7 +8477,7 @@ describe("PlatformAdminService — audit provenance", () => {
     });
 
     it.each([
-      ["picked: the move is cancelled", { plan: "GROWTH" }, 1],
+      ["picked: the move is cancelled", { keepPackage: true }, 1],
       ["not picked: the move stays", {}, 0],
     ])("W-2978: the same payment again, package %s, one payment", async (_n, again, clears) => {
       moving(new Date("2027-01-23T12:00:00.000Z"));
@@ -8518,6 +8534,7 @@ describe("PlatformAdminService — audit provenance", () => {
 
       it.each([
         ["a package picked by hand", { plan: "SCALE" }],
+        ["the package it now has, picked by hand", { keepPackage: true }],
         ["another reference", { paymentRef: "ZL-2" }],
         ["another length", { billingPeriodDays: 60 }],
         ["another method", { paymentMethod: "CHEQUE" }],

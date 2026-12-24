@@ -1597,13 +1597,15 @@ export class PlatformAdminService {
         const plan = dto.plan ?? keptKey;
         const { version, definition } =
           target ?? (await this.resolveKeptPlan(keptKey, before.subscription, before));
+        // W-2978: a package chosen by hand, the one it already has included.
+        const picked = dto.plan ?? (dto.keepPackage ? keptKey : undefined);
         // PR4a (idempotency): a double-click (or a retried request) of the SAME payment finds its own marker under
         // this lock and does nothing - the first click's voids consumed the open invoices, so a second run would
         // otherwise anchor at now and record a SECOND period plus a second marker.
         const repeated = await findRecentIdenticalActivation(tx, {
           tenantId: id,
           now,
-          plan: dto.plan,
+          plan: picked,
           paymentMethod: dto.paymentMethod,
           paymentRef: dto.paymentRef ?? null,
           days: dto.billingPeriodDays,
@@ -1619,7 +1621,7 @@ export class PlatformAdminService {
           duplicateBox.hit = repeated;
           addonsBox.value = { before: addonsBefore, after: addonsBefore, changed: [] };
           // W-2978: the payment is the same one, but a package picked this time still cancels a scheduled move.
-          if (dto.plan && before.subscription?.downgradeToPlanKey)
+          if (picked && before.subscription?.downgradeToPlanKey)
             await tx.tenantSubscription.update({
               where: { tenantId: id },
               data: NO_SCHEDULED_MOVE,
@@ -1715,7 +1717,7 @@ export class PlatformAdminService {
               billingInterval,
               cancelAtPeriodEnd: false,
               // B216: a payment is not a choice of package, so a scheduled move stays; picking one cancels it.
-              ...(dto.plan ? NO_SCHEDULED_MOVE : {}),
+              ...(picked ? NO_SCHEDULED_MOVE : {}),
               externalPayment: true,
               externalPaymentMethod: dto.paymentMethod,
               externalPaymentRef: dto.paymentRef ?? null,
@@ -1937,7 +1939,7 @@ export class PlatformAdminService {
               billingPeriodDays: dto.billingPeriodDays,
               voidedInvoiceIds: voidResult.voided,
               flaggedInvoiceIds: voidResult.flagged,
-              ...(!dto.plan && before.subscription ? scheduleLeftArmed(before.subscription) : {}),
+              ...(!picked && before.subscription ? scheduleLeftArmed(before.subscription) : {}),
             },
           },
         });

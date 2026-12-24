@@ -653,19 +653,21 @@ function BillingTab({
   // The line above the button: a choice of figure from the reads on this page, never money math.
   const [pricing, setPricing] = React.useState<TenantPricingResponse | null>(null);
   const afterPlan = manualForm.plan ?? currentPlan;
-  const untouched = manualForm.plan === null;
-  const afterPrice = untouched
+  const kept = afterPlan === currentPlan;
+  const afterPrice = kept
     ? pricing?.monthly
     : (pricing?.override.monthly ?? planOptions.monthlyPrices[afterPlan]);
   const priceNotRead =
     !pricing ||
     (pricing.planKey !== null && pricing.planKey !== currentPlan) ||
-    (untouched
+    (kept
       ? !pricing.resolvable
       : afterPrice == null && (planOptions.loading || planOptions.unavailable));
   // W-2978: a payment with no package picked keeps a scheduled move; picking one cancels it.
   const move =
-    untouched && (pricing?.planKey ?? currentPlan) === currentPlan ? pricing?.scheduled : null;
+    manualForm.plan === null && (pricing?.planKey ?? currentPlan) === currentPlan
+      ? pricing?.scheduled
+      : null;
   let afterPayment = `After this payment: ${planLabel(afterPlan)}${
     priceNotRead
       ? "."
@@ -721,7 +723,8 @@ function BillingTab({
       const res = await superAdminClient.post(
         `/platform-admin/tenants/${tenant.id}/activate-subscription`,
         {
-          plan: manualForm.plan ?? undefined,
+          plan: kept ? undefined : afterPlan,
+          keepPackage: (kept && manualForm.plan !== null) || undefined,
           paymentMethod: manualForm.paymentMethod,
           paymentRef: manualForm.paymentRef || undefined,
           billingPeriodDays: manualForm.billingPeriodDays,
@@ -744,6 +747,7 @@ function BillingTab({
           : `${cardLine}Subscription activated — ${planLabel(res.data.plan)} plan, paid by ${EXTERNAL_PAYMENT_METHODS.find((m) => m.value === manualForm.paymentMethod)?.label ?? manualForm.paymentMethod}. Next renewal ${longDate(new Date(res.data.periodEnd))}.`,
       });
       setActivationAddons((res.data as ManualActivationResult).addons ?? null);
+      setManualForm((f) => ({ ...f, plan: null })); // a pick belongs to the payment it was made for
       onRefreshTenant();
     } catch (err: unknown) {
       setMsg({ type: "error", text: activationErrorText(err) });
