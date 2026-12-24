@@ -555,6 +555,32 @@ describe("PlatformPricingService", () => {
       });
     });
 
+    it("a special price on a target with no list price", async () => {
+      armed({ downgradeToPlanKey: "ENTERPRISE", priceOverrideMonthly: 180 });
+      catalog.getVersionForTenant.mockResolvedValue(
+        makeVersion([makeDefinition({ planKey: "ENTERPRISE", monthlyPrice: null })]),
+      );
+
+      await expect(service.resolveScheduledMove("tenant-1")).resolves.toMatchObject({
+        planKey: "ENTERPRISE",
+        monthly: 180,
+      });
+    });
+
+    it("reads the subscription's own list, not the business's", async () => {
+      armed({ planVersionId: "ver-sub" });
+      catalog.getVersionForTenant.mockResolvedValue(makeVersion([makeDefinition()]));
+      await service.resolveScheduledMove("tenant-1");
+      expect(catalog.getVersionForTenant).toHaveBeenCalledWith("ver-sub");
+    });
+
+    it('an outage is not "no price"', async () => {
+      armed();
+      catalog.getVersionForTenant.mockResolvedValue(makeVersion([growth], "old"));
+      (catalog as any).getPublishedVersion.mockRejectedValue(new Error("db down"));
+      await expect(service.resolveScheduledMove("tenant-1")).rejects.toThrow("db down");
+    });
+
     it.each([
       ["no target", { downgradeToPlanKey: null }],
       ["no date", { downgradeEffectiveAt: null }],

@@ -8441,6 +8441,53 @@ describe("PlatformAdminService — audit provenance", () => {
       expect(marker()).not.toHaveProperty("downgradeEffectiveAt");
     });
 
+    it("W-2978: a special price on a package with no list price: the first payment books it", async () => {
+      const custom = { id: "v-old", definitions: [def("ENTERPRISE", null as any)], addonSkus: [] };
+      versionFor.mockResolvedValue(custom);
+      business({
+        status: "TRIAL",
+        plan: "ENTERPRISE",
+        subscription: {
+          planKey: "ENTERPRISE",
+          planVersionId: "v-old",
+          priceOverrideMonthly: "180",
+        },
+      });
+
+      await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+
+      expect(written()).toMatchObject({ planKey: "ENTERPRISE", basePriceSnapshot: 180 });
+      expect(billingEventService.emit.mock.calls[0][3]).toMatchObject({ amountDelta: 180 });
+    });
+
+    it.each([
+      ["picked: the move is cancelled", { plan: "GROWTH" }, 1],
+      ["not picked: the move stays", {}, 0],
+    ])("W-2978: the same payment again, package %s, one payment", async (_n, again, clears) => {
+      moving(new Date("2027-01-23T12:00:00.000Z"));
+      const rows: any[] = [];
+      (prisma as any).auditLog.create.mockImplementation(async ({ data }: any) => rows.push(data));
+      (prisma as any).auditLog.findFirst.mockImplementation(
+        async ({ where }: any) => rows.find((r) => r.action === where.action) ?? null,
+      );
+      (prisma as any).tenantSubscription.update.mockClear();
+
+      await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+      const res: any = await service.activateManualSubscription(
+        TENANT_ID,
+        { ...noPlan, ...again } as any,
+        ADMIN_ID,
+      );
+
+      expect(res.repeated).toBe(true);
+      expect((prisma as any).tenantSubscription.upsert).toHaveBeenCalledTimes(1);
+      const cleared = (prisma as any).tenantSubscription.update.mock.calls.filter(
+        ([c]: any) => c.data.downgradeToPlanKey === null,
+      );
+      expect(cleared).toHaveLength(clears);
+      if (clears) expect(cleared[0][0].data).toEqual(clearedFields);
+    });
+
     describe("W-2978: paid, moved to another package, then the same payment again", () => {
       const payMoveThenPay = async (again: Record<string, unknown>) => {
         business();

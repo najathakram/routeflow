@@ -210,6 +210,21 @@ describe("TierChangeControl — the list shows the package held until one is pic
     expect(select().value).toBe("ENTERPRISE");
   });
 
+  it("a move made in another window ends the pick", () => {
+    const { rerender } = renderControl();
+    pickPlan("ENTERPRISE");
+    rerender(
+      <TierChangeControl
+        tenantId={TENANT_ID}
+        currentPlan="STARTER"
+        plans={[...PLANS]}
+        planLabel={planLabel}
+        onChangePlan={jest.fn()}
+      />,
+    );
+    expect(select().value).toBe("STARTER");
+  });
+
   it("a confirmed change that is only scheduled goes back to the package held", async () => {
     mockPreview.mockResolvedValue(DOWNGRADE);
     const { onChangePlan } = renderControl();

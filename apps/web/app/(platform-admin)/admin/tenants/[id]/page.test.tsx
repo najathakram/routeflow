@@ -1711,7 +1711,7 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
     expect(posted()[0][1].plan).toBeUndefined();
   });
 
-  it("a hand-picked package is posted; picking the current one again posts none", async () => {
+  it("a hand-picked package is posted; so is the current one picked again (W-2978)", async () => {
     await open();
     client().post.mockResolvedValue({ data: paid });
     fireEvent.change(planSelect(), { target: { value: "SCALE" } });
@@ -1723,7 +1723,17 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
     fireEvent.change(planSelect(), { target: { value: "STARTER" } });
     fireEvent.click(submit());
     await waitFor(() => expect(posted()).toHaveLength(2));
-    expect(posted()[1][1].plan).toBeUndefined();
+    expect(posted()[1][1].plan).toBe("STARTER");
+  });
+
+  it("a repeated payment says it was not recorded again (W-2978)", async () => {
+    await open();
+    client().post.mockResolvedValue({ data: { ...paid, repeated: true } });
+    fireEvent.click(submit());
+    expect(await screen.findByText(/already recorded/)).toHaveTextContent(
+      "This payment was already recorded, so it wasn't recorded again. To record another one, enter a different reference.",
+    );
+    expect(screen.queryByText(/Subscription activated/)).not.toBeInTheDocument();
   });
 
   it("a pick is dropped when the business moves", async () => {
@@ -1870,10 +1880,9 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
     it("a price that can't be resolved: no amount, never the newest list's price", async () => {
       reads(pricing({ resolvable: false, planKey: null, monthly: null }));
       await open();
+      expect(line()).toHaveTextContent(/^After this payment: Starter\.$/);
       fireEvent.change(planSelect(), { target: { value: "SCALE" } });
       await waitFor(() => expect(line()).toHaveTextContent("$599.00")); // both reads are in
-      fireEvent.change(planSelect(), { target: { value: "STARTER" } });
-      expect(line()).toHaveTextContent(/^After this payment: Starter\.$/);
     });
 
     // W-2978: noon UTC, so the calendar day is the same in every US zone.
@@ -1885,7 +1894,7 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
         "a move still to come",
         "2099-01-23T12:00:00.000Z",
         99,
-        "After this payment: Starter until January 23, then Growth, $99.00 a month.",
+        "After this payment: Starter until January 23, 2099, then Growth, $99.00 a month.",
       ],
       [
         "a date already passed",
@@ -1897,7 +1906,7 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
         "no price for the move",
         "2099-01-23T12:00:00.000Z",
         null,
-        "After this payment: Starter until January 23, then Growth.",
+        "After this payment: Starter until January 23, 2099, then Growth.",
       ],
       ["passed, no price", "2020-01-23T12:00:00.000Z", null, "After this payment: Growth."],
     ])("%s", async (_n, at, monthly, text) => {

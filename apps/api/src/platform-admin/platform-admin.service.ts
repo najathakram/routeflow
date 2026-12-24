@@ -217,6 +217,12 @@ export interface WeeklyFunnelWeek {
 /** The dashboard funnel: the weeks, or the mark that its read failed and the card should say so. */
 export type WeeklyFunnel = { weeks: WeeklyFunnelWeek[] } | { unavailable: true };
 
+const NO_SCHEDULED_MOVE = {
+  downgradeToPlanKey: null,
+  downgradeEffectiveAt: null,
+  retainedUserIds: [],
+};
+
 @Injectable()
 export class PlatformAdminService {
   private readonly logger = new Logger(PlatformAdminService.name);
@@ -1612,6 +1618,12 @@ export class PlatformAdminService {
         if (repeated && stillActive) {
           duplicateBox.hit = repeated;
           addonsBox.value = { before: addonsBefore, after: addonsBefore, changed: [] };
+          // W-2978: the payment is the same one, but a package picked this time still cancels a scheduled move.
+          if (dto.plan && before.subscription?.downgradeToPlanKey)
+            await tx.tenantSubscription.update({
+              where: { tenantId: id },
+              data: NO_SCHEDULED_MOVE,
+            });
           return tx.tenant.findUniqueOrThrow({ where: { id } });
         }
         const activationWindow = await resolveActivationWindow(tx, {
@@ -1703,9 +1715,7 @@ export class PlatformAdminService {
               billingInterval,
               cancelAtPeriodEnd: false,
               // B216: a payment is not a choice of package, so a scheduled move stays; picking one cancels it.
-              ...(dto.plan
-                ? { downgradeToPlanKey: null, downgradeEffectiveAt: null, retainedUserIds: [] }
-                : {}),
+              ...(dto.plan ? NO_SCHEDULED_MOVE : {}),
               externalPayment: true,
               externalPaymentMethod: dto.paymentMethod,
               externalPaymentRef: dto.paymentRef ?? null,

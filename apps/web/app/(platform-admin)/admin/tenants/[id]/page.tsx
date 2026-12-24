@@ -672,8 +672,7 @@ function BillingTab({
   }`;
   if (move) {
     const at = new Date(move.effectiveAt);
-    const day = at.toLocaleDateString("en-US", { month: "long", day: "numeric" });
-    const until = at > new Date() ? `${planLabel(currentPlan)} until ${day}, then ` : "";
+    const until = at > new Date() ? `${planLabel(currentPlan)} until ${longDate(at)}, then ` : "";
     const price = move.monthly == null ? "" : `, ${formatMoney(move.monthly)} a month`;
     afterPayment = `After this payment: ${until}${planLabel(move.planKey)}${price}.`;
   }
@@ -726,7 +725,7 @@ function BillingTab({
           notes: manualForm.notes || undefined,
         },
       );
-      const { cardBillingEnded } = res.data as ManualActivationResult;
+      const { cardBillingEnded, repeated } = res.data as ManualActivationResult;
       const cardLine =
         cardBillingEnded === true
           ? "Payment recorded. Their card won't be charged. "
@@ -736,8 +735,10 @@ function BillingTab({
               ? "Payment recorded. An online payment had already started. If it goes through, refund it in Stripe, unless it is the payment you just recorded. "
               : "";
       setMsg({
-        type: "success",
-        text: `${cardLine}Subscription activated — ${planLabel(res.data.plan)} plan, paid by ${EXTERNAL_PAYMENT_METHODS.find((m) => m.value === manualForm.paymentMethod)?.label ?? manualForm.paymentMethod}. Next renewal ${longDate(new Date(res.data.periodEnd))}.`,
+        type: repeated ? "info" : "success",
+        text: repeated
+          ? "This payment was already recorded, so it wasn't recorded again. To record another one, enter a different reference."
+          : `${cardLine}Subscription activated — ${planLabel(res.data.plan)} plan, paid by ${EXTERNAL_PAYMENT_METHODS.find((m) => m.value === manualForm.paymentMethod)?.label ?? manualForm.paymentMethod}. Next renewal ${longDate(new Date(res.data.periodEnd))}.`,
       });
       setActivationAddons((res.data as ManualActivationResult).addons ?? null);
       onRefreshTenant();
@@ -933,10 +934,7 @@ function BillingTab({
             <select
               aria-label="Plan"
               value={manualForm.plan ?? currentPlan}
-              onChange={(e) => {
-                const picked = e.target.value === currentPlan ? null : e.target.value;
-                setManualForm((f) => ({ ...f, plan: picked }));
-              }}
+              onChange={(e) => setManualForm((f) => ({ ...f, plan: e.target.value }))}
               className="h-9 w-full rounded-lg border border-slate-600 bg-slate-700 px-3 text-sm text-white focus:border-indigo-500 focus:outline-none"
             >
               {withCurrentPlan(withCurrentPlan(planOptions.planKeys, currentPlan), afterPlan).map(

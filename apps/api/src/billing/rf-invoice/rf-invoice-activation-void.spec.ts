@@ -624,14 +624,6 @@ describe("findRecentIdenticalActivation (SA M3: a double-click records one perio
     ).toBeNull();
   });
 
-  it("W-2978: with no package named, a marker of any package is the same payment", async () => {
-    const tx = () => txWith({ meta: { ...meta, plan: "GROWTH" } });
-    expect(await findRecentIdenticalActivation(tx(), { ...KEY, plan: undefined })).not.toBeNull();
-    expect(
-      await findRecentIdenticalActivation(tx(), { ...KEY, plan: undefined, paymentRef: "CHQ-2" }),
-    ).toBeNull();
-  });
-
   it("no recent marker, a marker from before the key existed, or a malformed one: not a repeat", async () => {
     expect(await findRecentIdenticalActivation(txWith(null), KEY)).toBeNull();
     const { billingPeriodDays: _omit, ...legacy } = meta;
