@@ -15,17 +15,29 @@ import {
 } from "./unit-aware-guard";
 import type { UnitEditContext } from "./unit-line-edit";
 
-/** The plan again, on the LOCKED lines. A Case line the office touched meanwhile gets today's 409. */
+/**
+ * The plan again, on the LOCKED lines. A Case line the office touched meanwhile gets today's 409. A line added since
+ * the first read (`seen`) is kept: the buyer never saw it, so never removed it.
+ */
 export function takeBuyerUnitLines<T extends Entry>(
   seen: ReadonlyArray<Line>,
   held: ReadonlyArray<Line>,
   dto: { items: T[]; namesLines?: boolean; replaceAll?: boolean },
 ): Plan<T> | null {
   const before = seen.filter(isUnitAwareLine);
-  if (!before.length && !held.some(isUnitAwareLine)) return null;
-  const plan = planBuyerUnitReplace(held, dto);
+  const read = new Set(seen.map((l) => l.id));
+  const unseen = held.filter((l) => !read.has(l.id));
+  if (!before.length && !unseen.some(isUnitAwareLine)) return null;
+  // an order the buyer read with no Case line: their list goes on as it is, whatever its shape
+  const plan: Plan<T> | null = before.length
+    ? planBuyerUnitReplace(
+        held.filter((l) => read.has(l.id)),
+        dto,
+      )
+    : { rest: dto.items, unitIds: new Set(), keptIds: [], changed: [] };
   const gone = before.some((b) => !held.some((h) => h.id === b.id && isUnitAwareLine(h)));
-  if (!plan || gone) assertNoUnitAwareLines(before.length ? before : held, "edited");
+  if (!plan || gone) assertNoUnitAwareLines(before, "edited");
+  for (const l of unseen) plan!.keptIds.push(l.id);
   dto.items = plan!.rest;
   return plan;
 }

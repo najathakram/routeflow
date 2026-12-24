@@ -347,6 +347,100 @@ describeDb("W-2968: buyer full-list edit of an order with a Case line, real Post
     expect(await read(s)).toEqual(before);
   }, 60_000);
 
+  // W-2968 race: the office writes after the buyer's save has read the order and before it takes the lock.
+  async function inTheGap(s: Seeded, run: () => Promise<unknown>) {
+    const tax = h.orders.getTaxRate.bind(h.orders);
+    const spy = jest.spyOn(h.orders as any, "getTaxRate").mockImplementationOnce(async () => {
+      await run();
+      return tax();
+    });
+    return { done: () => spy.mockRestore() };
+  }
+  const office = async (s: Seeded, items: unknown[]) => {
+    const tag = `o-${randomUUID().slice(0, 8)}`;
+    const user = await h.prisma.user.create({
+      data: {
+        email: `${tag}@example.invalid`,
+        username: tag,
+        role: "TENANT_ADMIN",
+        tenantId: s.tenantId,
+      },
+    });
+    const actor = { ...s.buyer, sub: user.id, username: tag, role: "TENANT_ADMIN" } as JwtPayload;
+    return h.orders.updateOrderItems(s.orderId, { items, replaceAll: false } as never, actor);
+  };
+  /** A plain-only order (its Case row removed by hand, so master's source can run these cases too). */
+  async function plainOrder() {
+    const s = await seed();
+    await h.prisma.orderItem.delete({ where: { id: s.caseLine.id } });
+    return s;
+  }
+  const addCase = (s: Seeded) => ({
+    productId: s.cola.id,
+    unitLabel: "Case",
+    qty: 1,
+    action: "ADD",
+  });
+  const revisions = (s: Seeded) =>
+    h.prisma.orderRevision.count({ where: { orderId: s.orderId, tenantId: s.tenantId } });
+
+  it.each([
+    ["names its lines", true],
+    ["names no lines", false],
+  ] as const)(
+    "a Case line added in the gap survives a list that %s",
+    async (_t, namesLines) => {
+      const s = await plainOrder();
+      const stock = (await read(s)).stock;
+      const before = await revisions(s);
+      const mine = namesLines ? s.other : { productId: s.tray.id, qty: 4 };
+      const gap = await inTheGap(s, () => office(s, [addCase(s)]));
+      await save(s, [{ ...mine, qty: 6 }], { namesLines });
+      gap.done();
+      const after = await read(s);
+      expect(after.cases).toMatchObject({ qty: 12, price: 100, subtotal: 100 });
+      expect(after).toMatchObject({ total: 130, stock: stock - 12 });
+      expect(after.lines.map((l) => [l.position, Number(l.qty)]).length).toBe(2);
+      expect(new Set(after.lines.map((l) => l.position)).size).toBe(2);
+      expect(await revisions(s)).toBe(before + 2); // the office's one and the buyer's one
+    },
+    60_000,
+  );
+
+  it("the office changes the buyer's line in the same gap: the buyer's count wins, as on master", async () => {
+    const s = await plainOrder();
+    const gap = await inTheGap(s, async () => {
+      await office(s, [{ id: s.other.orderItemId, qty: 9 }]);
+      await office(s, [addCase(s)]);
+    });
+    await save(s, [{ ...s.other, qty: 6 }]);
+    gap.done();
+    const after = await read(s);
+    const plain = after.lines.find((l) => l.productId === s.tray.id)!;
+    expect(Number(plain.qty)).toBe(6);
+    expect(after.cases).toMatchObject({ qty: 12, subtotal: 100 });
+  }, 60_000);
+
+  it("with a revision number the same race keeps master's stale answer and writes nothing", async () => {
+    const s = await plainOrder();
+    const expectedRevisionNumber = await h.prisma.orderRevision
+      .aggregate({
+        where: { orderId: s.orderId, tenantId: s.tenantId },
+        _max: { revisionNumber: true },
+      })
+      .then((r) => r._max.revisionNumber ?? 0);
+    let officeSaw: Awaited<ReturnType<typeof read>> | undefined;
+    const gap = await inTheGap(s, async () => {
+      await office(s, [addCase(s)]);
+      officeSaw = await read(s);
+    });
+    await expect(
+      save(s, [{ ...s.other, qty: 6 }], { expectedRevisionNumber }),
+    ).rejects.toMatchObject({ response: { code: "ORDER_REVISION_STALE" } });
+    gap.done();
+    expect(await read(s)).toEqual(officeSaw);
+  }, 60_000);
+
   it("another business's line id never touches that line", async () => {
     const mine = await seed();
     const theirs = await seed();
