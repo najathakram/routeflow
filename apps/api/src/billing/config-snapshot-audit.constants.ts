@@ -60,7 +60,7 @@ export const STRIPE_CHECKOUT_FINISHED_ACTION = "STRIPE_CHECKOUT_FINISHED";
 /** W-2917: staff were told, once per session, of a card payment the job leaves to them. Decides nothing for Stripe's message. */
 export const STRIPE_CHECKOUT_LEFT_TO_STAFF_ACTION = "STRIPE_CHECKOUT_LEFT_TO_STAFF";
 /** W-2917's release: staff or the business may have acted since on a payment lost before it, so the job only tells staff. */
-export const LOST_CHECKOUTS_SINCE_S = Date.parse("2026-12-23T12:00:00Z") / 1000;
+export const LOST_CHECKOUTS_SINCE_S = Date.parse("2026-12-24T02:00:00Z") / 1000;
 /**
  * SA-774 (card first, then active): a checkout LINKS a Stripe subscription to the tenant without activating it.
  * The LINKED marker (entityType `STRIPE_CHECKOUT_LINK`, entityId = the Stripe subscription id, meta carries the
