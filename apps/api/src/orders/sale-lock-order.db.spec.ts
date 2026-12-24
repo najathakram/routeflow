@@ -152,8 +152,9 @@ describeDb("W-2949: a sale meeting another sale's stock lock keeps its invoice",
       return r.n as number;
     };
     // The other sale: it holds the first product of the lock's order and asks for the second while
-    // this sale's invoice step is waiting.
+    // this sale's invoice step is waiting (or once it is done, when nothing made it wait).
     let other: Promise<unknown> = Promise.resolve();
+    let invoiced = false;
     const real = invoicesService.createInvoiceFromOrder.bind(invoicesService);
     jest.spyOn(invoicesService, "createInvoiceFromOrder").mockImplementation(async (...args) => {
       let holding!: () => void;
@@ -162,14 +163,14 @@ describeDb("W-2949: a sale meeting another sale's stock lock keeps its invoice",
         prisma.tenantTransaction(async (tx: any) => {
           await lockProductsForStock(tx, t.tenantId, [t.low]);
           holding();
-          for (let i = 0; i < 200 && (await waiting()) === 0; i++)
+          for (let i = 0; i < 100 && !invoiced && (await waiting()) === 0; i++)
             await new Promise((r) => setTimeout(r, 20));
           await lockProductsForStock(tx, t.tenantId, [t.high]);
         }),
       );
       other.catch(() => undefined); // awaited below
       await held;
-      return real(...args);
+      return real(...args).finally(() => (invoiced = true));
     });
     const none = undefined as never;
     const sell = new OrdersController(h.orders, none, none, none, none);

@@ -620,7 +620,7 @@ export class ProductPriceWriteService {
         // with it. `lockProductPack` bounds its own wait and resets the timeout, so the stock timeout is set after it.
         await lockProductPack(tx, tenantId, productId);
         await setStockLockTimeout(tx);
-        await lockProductsForStock(tx, tenantId, [productId]);
+        await lockProductsForStock(tx, tenantId, [productId], { forUpdate: true });
         current = await this.grid.read(tx, productId, { pieceSellable });
         return fn(tx, current, tenantId, pieceSellable);
       }, STOCK_TX_OPTIONS);
