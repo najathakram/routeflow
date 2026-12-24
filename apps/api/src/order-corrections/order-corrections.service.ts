@@ -1,4 +1,4 @@
-import { HttpException, Injectable, OnModuleInit } from "@nestjs/common";
+import { ConflictException, HttpException, Injectable, OnModuleInit } from "@nestjs/common";
 import {
   CASH_METHOD_FILTER,
   CONFIRMED_PAYMENT,
@@ -6,7 +6,9 @@ import {
   roundMoney,
 } from "@routeflow/pricing";
 import { FeatureConfigService } from "../billing/feature-config.service";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { CorrectionDryRun } from "../orders/correction-void-draft";
+import { latestEditRevisionNumber } from "../orders/order-revisions";
 import { saleRowsByProduct } from "../invoices/correction/sale-revision";
 import { isInvoiceLed } from "../invoices/invoice-led";
 import { OrdersService } from "../orders/orders.service";
@@ -82,8 +84,13 @@ export interface OpReport {
 export interface ApplyResult {
   applied: string[];
   alreadyApplied: string[];
-  /** Set when the run stopped: the op and the reason. Nothing is undone; restoring the backup is the owner's call. */
-  stopped?: { id: string; why: string };
+  /**
+   * Set when the run stopped: the op and the reason. Nothing is undone. `saved`: the cut at this op is committed.
+   * `nothingWritten`: the cut at this op was refused and its transaction wrote nothing.
+   */
+  stopped?: { id: string; why: string; saved?: true; nothingWritten?: true };
+  /** Things to say that stop nothing. */
+  warnings?: string[];
 }
 
 /** Thrown inside the preview's transaction to roll it back; carries what was read before the rollback. */
@@ -96,6 +103,7 @@ class PreviewRollback extends Error {
 const two = (n: number) => roundMoney(n).toFixed(2);
 
 const notCut = (why: string) => `not cut: ${why}; nothing was voided`;
+const OTHER_RUN = "another run did this already";
 
 /** The service's own plain reason: a 4xx body's `why`, else its message. */
 const reasonOf = (e: HttpException): string => {
@@ -291,16 +299,18 @@ export class OrderCorrectionsService implements OnModuleInit {
     op: PlanOp,
     actor: JwtPayload,
     reason: string,
-    dry: { dryRun?: true; read?: (tx: any) => Promise<Figures> } = {},
+    opts: { dryRun?: true; read: (tx: any) => Promise<unknown>; revision?: number },
   ) {
+    const { revision, ...correction } = opts;
     return this.orders.updateOrderItems(
       op.orderId,
       {
         replaceAll: false,
         items: [{ id: op.lineId, qty: op.toQty, correctDelivered: true }],
+        expectedRevisionNumber: revision, // an order edit since this run read it is a 409 before any write
       } as never,
       actor,
-      { correction: { voidDraftId: op.voidDraftId, reason, ...dry } },
+      { correction: { voidDraftId: op.voidDraftId, reason, ...correction } },
     );
   }
 
@@ -335,6 +345,22 @@ export class OrderCorrectionsService implements OnModuleInit {
     return { preview };
   }
 
+  /** Inside the writing transaction, after the edit's own writes: throws unless this is exactly what the plan expects. */
+  private async assertAsPlanned(op: PlanOp, tx: any): Promise<void> {
+    const r = await this.read(op, tx);
+    const why =
+      this.invoiceRefusal(op, r) ??
+      (figuresMatch(r.figures, op.expectAfter)
+        ? null
+        : "the figures changed since the dry run and are not expectAfter");
+    if (why)
+      throw new ConflictException({
+        code: API_ERROR_CODES.ORDER_INVOICES_NEED_REVIEW,
+        message: why,
+        why,
+      });
+  }
+
   /** cut only to what a fully cash, check or card paid invoice bills; anything else is the owner's. */
   private cutRefusal(op: PlanOp, r: Reading): string | null {
     const line = r.figures.line!;
@@ -343,6 +369,11 @@ export class OrderCorrectionsService implements OnModuleInit {
     // With a draft to void, invoicedQty is read after the void, on the dry run.
     if (!op.voidDraftId && !sameQty(op.toQty!, line.invoicedQty))
       return `toQty is not the line's invoicedQty ${line.invoicedQty}`;
+    return this.invoiceRefusal(op, r);
+  }
+
+  /** Every live invoice is listed by the plan and, the draft aside, paid in full by cash, check or card. */
+  private invoiceRefusal(op: PlanOp, r: Reading): string | null {
     for (const i of r.figures.invoices) {
       if (i.status === "VOID") continue;
       const listed = [op.expectBefore, op.expectAfter].every((f) =>
@@ -406,7 +437,13 @@ export class OrderCorrectionsService implements OnModuleInit {
             preview = judged.preview;
             if (judged.why) s = { state: "refuse", why: judged.why };
           }
-          if (s.state === "refuse") s = { state: "refuse", why: notCut(s.why!) };
+          if (s.state === "refuse") {
+            const now = await this.read(op);
+            s =
+              opState(op, now.figures, now.lineName).state === "applied"
+                ? { state: "applied", why: OTHER_RUN }
+                : { state: "refuse", why: notCut(s.why!) };
+          }
         }
         if (s.state === "apply") pending.add(op.orderId);
         out.push({
@@ -437,41 +474,72 @@ export class OrderCorrectionsService implements OnModuleInit {
       );
     const result: ApplyResult = { applied: [], alreadyApplied: [] };
     return this.tenantCtx.run(plan.tenantId, async () => {
+      const warn = (w: string) => (result.warnings ??= []).push(w);
       for (const op of plan.ops) {
+        const cut = op.kind === "cut";
+        // Read before the figures: any order edit after this point makes the cut's write stale.
+        const revision = cut
+          ? await latestEditRevisionNumber(this.prisma.forTenant(), op.orderId)
+          : undefined;
         const before = await this.read(op);
         const s = opState(op, before.figures, before.lineName);
         if (s.state === "applied") {
           result.alreadyApplied.push(op.id);
+          const first = pre.find((r) => r.id === op.id)!;
+          if (first.state === "apply" || first.why) warn(`op ${op.id}: ${OTHER_RUN}`);
           continue;
         }
         const refusal = s.state === "apply" ? this.refusal(op, before) : null;
         if (s.state === "refuse" || refusal) {
-          result.stopped = {
-            id: op.id,
-            why: refusal ?? s.why ?? "figures changed since the pre-check",
-          };
+          const why = refusal ?? s.why ?? "figures changed since the pre-check";
+          result.stopped = cut
+            ? { id: op.id, why: notCut(why), nothingWritten: true }
+            : { id: op.id, why };
           return result;
         }
-        if (op.kind === "cut") {
-          // Judged again on the state this write meets: an edit since the pre-check writes nothing.
-          const { why } = await this.judgeCut(op, actor, plan.reason);
-          if (why) {
-            result.stopped = { id: op.id, why: notCut(why) };
+        let compared = false; // the cut's writing transaction passed the compare
+        let lateError: Error | undefined;
+        try {
+          if (cut)
+            await this.cutLine(op, actor, plan.reason, {
+              revision,
+              read: async (tx: any) => {
+                compared = false;
+                await this.assertAsPlanned(op, tx);
+                compared = true;
+              },
+            });
+          else await this.write(op, actor);
+        } catch (e) {
+          if (!cut) {
+            result.stopped = { id: op.id, why: `the service refused: ${(e as Error).message}` };
+            return result;
+          }
+          const now = await this.read(op);
+          if (compared && sameQty(now.figures.line!.qty, op.toQty!)) lateError = e as Error;
+          else if (opState(op, now.figures, now.lineName).state === "applied") {
+            result.alreadyApplied.push(op.id);
+            warn(`op ${op.id}: ${OTHER_RUN}`);
+            continue;
+          } else {
+            const why = e instanceof HttpException ? reasonOf(e) : (e as Error).message;
+            result.stopped = { id: op.id, why: notCut(why), nothingWritten: true };
             return result;
           }
         }
-        try {
-          await this.write(op, actor, plan.reason);
-        } catch (e) {
-          result.stopped = { id: op.id, why: `the service refused: ${(e as Error).message}` };
-          return result;
-        }
         const after = await this.read(op);
-        const bad = this.afterProblem(op, before, after);
-        if (bad) {
+        const bad = lateError
+          ? `the call ended with an error after the save: ${lateError.message}`
+          : this.afterProblem(op, before, after);
+        // A committed cut is recorded whatever is found next; any other op stops before its audit row.
+        if (bad && !cut) {
           result.stopped = { id: op.id, why: bad };
           return result;
         }
+        if (cut && after.side.outbound !== before.side.outbound)
+          warn(
+            `op ${op.id}: the cut IS saved. The business's mail and message count changed while it ran; look at what was sent`,
+          );
         // One audit row per applied op: who, why, which plan, which op, and the figures either side.
         await this.audit.log({
           tenantId: plan.tenantId,
@@ -504,7 +572,12 @@ export class OrderCorrectionsService implements OnModuleInit {
           result.stopped = {
             id: op.id,
             why: "the audit row was not written (the op itself is applied)",
+            ...(cut ? { saved: true } : {}),
           };
+          return result;
+        }
+        if (bad) {
+          result.stopped = { id: op.id, why: bad, saved: true };
           return result;
         }
       }
@@ -512,11 +585,7 @@ export class OrderCorrectionsService implements OnModuleInit {
     });
   }
 
-  private async write(op: PlanOp, actor: JwtPayload, reason: string): Promise<void> {
-    if (op.kind === "cut") {
-      await this.cutLine(op, actor, reason);
-      return;
-    }
+  private async write(op: PlanOp, actor: JwtPayload): Promise<void> {
     if (op.kind === "restate") {
       // The app's own in-place rebuild, in its own transaction, exactly as the order edit's post-commit call makes it.
       const updated = await this.invoices.resyncOrderInvoicesForEdit(
@@ -551,7 +620,7 @@ export class OrderCorrectionsService implements OnModuleInit {
     }
     if (after.side.creditNotes !== before.side.creditNotes) return "a credit memo appeared";
     if (op.kind === "cut") {
-      const moved = (["customerBalance", "customerCredit", "outbound"] as const).find(
+      const moved = (["customerBalance", "customerCredit"] as const).find(
         (k) => after.side[k] !== before.side[k],
       );
       if (moved) return `${moved} changed`;

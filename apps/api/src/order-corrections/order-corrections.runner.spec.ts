@@ -1,7 +1,7 @@
 jest.mock("@nestjs/core", () => ({ NestFactory: { createApplicationContext: jest.fn() } }));
 
 import { NestFactory } from "@nestjs/core";
-import { formatReport, runOrderCorrections } from "./order-corrections.runner";
+import { formatReport, formatResult, runOrderCorrections } from "./order-corrections.runner";
 import { planSha, type Figures, type Plan } from "./order-corrections.plan";
 import type { OpReport } from "./order-corrections.service";
 
@@ -167,7 +167,9 @@ describe("formatReport, kind cut (W-1726)", () => {
     expect(out).toContain("line qty 40 invoicedQty 40 deliveredQty 40 | stock -40");
     expect(out).toContain("line qty 20 invoicedQty 20 deliveredQty 20 | stock -20");
     expect(out).toContain("the order edit accepts the cut; invoice-led off");
-    expect(out).toContain("nothing is sent; the paid invoice is unchanged");
+    expect(out).toContain("nothing is sent");
+    expect(out).toContain('its page will show "Revised" to the customer');
+    expect(out).toContain("raising the line again afterwards makes the paid invoice PARTIAL");
     expect(out).not.toContain("Acme cola");
     expect(out.trim().split("\n").pop()).toContain("to apply:");
   });
@@ -176,5 +178,29 @@ describe("formatReport, kind cut (W-1726)", () => {
     const out = print({ state: "refuse", why, preview: null });
     expect(out).toContain(`voids draft i2: REFUSE (${why})`);
     expect(out).toContain("the order edit does not cut");
+  });
+});
+
+describe("formatResult (W-1726)", () => {
+  const done = { applied: ["C1"], alreadyApplied: [] };
+
+  it("says a saved cut first, and never to restore a backup over it", () => {
+    const out = formatResult({ ...done, stopped: { id: "C1", why: "x", saved: true } });
+    expect(out[0]).toContain("the cut IS saved");
+    expect(out.join(" ")).not.toContain("owner's call");
+  });
+  it("a refusal that wrote nothing says nothing about a backup; a warning is printed", () => {
+    const out = formatResult({
+      applied: [],
+      alreadyApplied: ["C1"],
+      warnings: ["op C1: another run did this already"],
+      stopped: { id: "C2", why: "not cut: y; nothing was voided", nothingWritten: true },
+    }).join(" ");
+    expect(out).toContain("WARNING op C1: another run did this already");
+    expect(out).not.toContain("backup");
+  });
+  it("any other stop keeps the backup wording", () => {
+    const out = formatResult({ ...done, stopped: { id: "B2", why: "z" } }).join(" ");
+    expect(out).toContain("restoring the backup is the owner's call");
   });
 });

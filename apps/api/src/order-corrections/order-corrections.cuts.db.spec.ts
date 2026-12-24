@@ -10,6 +10,7 @@ import { randomUUID } from "crypto";
 import { Test, TestingModule } from "@nestjs/testing";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
+import { OrdersService } from "../orders/orders.service";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { OrderCorrectionsModule } from "./order-corrections.module";
 import { OrderCorrectionsService } from "./order-corrections.service";
@@ -380,6 +381,69 @@ describeDb("W-1726 apply corrections: cut a line to what its paid invoice bills"
     await refusedUntouched(w, op, new RegExp(`invoice ${extra.id} is not listed`));
   }, 120_000);
 
+  /** Runs `around` in place of the edit for the real write only (the dry runs pass through). */
+  const atTheWrite = (around: (write: () => Promise<any>) => Promise<any>) => {
+    const orders = moduleRef.get(OrdersService);
+    const real = orders.updateOrderItems.bind(orders);
+    return jest.spyOn(orders, "updateOrderItems").mockImplementation((...args: any[]) => {
+      const write = () => (real as any)(...args);
+      return args[3]?.correction?.dryRun ? write() : around(write);
+    });
+  };
+  /** The rows as they were just before the write, after `change`: the refused write must leave exactly these. */
+  const refusedAtTheWrite = async (change: (w: World) => Promise<unknown>, why: RegExp) => {
+    const w = await shapeA();
+    const op = await planned(w, 20, w.invoices[1]);
+    let before: Awaited<ReturnType<typeof rowsOf>>;
+    const spy = atTheWrite(async (write) => {
+      await change(w);
+      before = await rowsOf(w.orderId);
+      return write();
+    });
+    const result = await svc.apply(plan([op]), actor).finally(() => spy.mockRestore());
+    expect(result.applied).toEqual([]);
+    expect(result.stopped).toMatchObject({ id: "C1", nothingWritten: true });
+    expect(result.stopped!.why).toMatch(why);
+    expect(await rowsOf(w.orderId)).toEqual(before!);
+  };
+
+  it("a payment voided between judging and writing: nothing is written", async () => {
+    await refusedAtTheWrite(async (w) => {
+      await prisma.invoicePayment.updateMany({
+        where: { invoiceId: w.invoices[0] },
+        data: { status: "VOID" as never },
+      });
+      await prisma.invoice.update({
+        where: { id: w.invoices[0] },
+        data: { status: "SENT" as never },
+      });
+    }, /not cut: .*not paid in full by cash.*nothing was voided/);
+  }, 120_000);
+
+  it("the draft sent between judging and writing: the true reason, nothing is written", async () => {
+    await refusedAtTheWrite(
+      (w) => prisma.invoice.update({ where: { id: w.invoices[1] }, data: { sentAt: new Date() } }),
+      /^not cut: the invoice was sent; nothing was voided$/,
+    );
+  }, 120_000);
+
+  it("an unrelated mail during the write: the cut is saved, recorded and warned about", async () => {
+    const w = await shapeA();
+    const op = await planned(w, 20, w.invoices[1]);
+    const spy = atTheWrite(async (write) => {
+      const out = await write();
+      await prisma.emailDelivery.create({
+        data: { tenantId, kind: "acme", toAddress: "someone@example.test" } as never,
+      });
+      return out;
+    });
+    const result = await svc.apply(plan([op]), actor).finally(() => spy.mockRestore());
+    expect(result.applied).toEqual(["C1"]);
+    expect(result.stopped).toBeUndefined();
+    expect(result.warnings).toEqual([expect.stringContaining("the cut IS saved")]);
+    expect(await applied(w.orderId)).toHaveLength(1);
+  }, 120_000);
+
   it("two runs at once cut once", async () => {
     const w = await shapeA();
     const op = await planned(w, 20, w.invoices[1]);
@@ -387,8 +451,12 @@ describeDb("W-1726 apply corrections: cut a line to what its paid invoice bills"
       svc.apply(plan([op]), actor),
       svc.apply(plan([op]), actor),
     ]);
-    const wrote = runs.flatMap((r) => (r.status === "fulfilled" ? r.value.applied : []));
-    expect(wrote).toEqual(["C1"]);
+    const results = runs.map((r) => (r.status === "fulfilled" ? r.value : r.reason));
+    expect(results.flatMap((r) => r.applied)).toEqual(["C1"]);
+    const loser = results.find((r) => r.applied.length === 0)!;
+    expect(loser.stopped).toBeUndefined();
+    expect(loser.alreadyApplied).toEqual(["C1"]);
+    expect(loser.warnings).toEqual(["op C1: another run did this already"]);
     expect(await applied(w.orderId)).toHaveLength(1);
     expect(Number((await rowsOf(w.orderId)).lines[0].qty)).toBe(20);
   }, 120_000);

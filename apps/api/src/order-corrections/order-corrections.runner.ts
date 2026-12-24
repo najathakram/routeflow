@@ -1,7 +1,11 @@
 import { randomBytes } from "node:crypto";
 import { NestFactory } from "@nestjs/core";
 import { OrderCorrectionsModule } from "./order-corrections.module";
-import { OrderCorrectionsService, type OpReport } from "./order-corrections.service";
+import {
+  OrderCorrectionsService,
+  type ApplyResult,
+  type OpReport,
+} from "./order-corrections.service";
 import { GuardRefusal, checkGuards, phraseFor, type ApplyArgs } from "./order-corrections.guard";
 import { PlanRefusal, parsePlan, planSha, type Figures, type Plan } from "./order-corrections.plan";
 import { isTestTenantSlug } from "../common/test-tenant-slug";
@@ -65,7 +69,9 @@ export function formatReport(
       lines.push(`    preview       ${r.preview ? fig(r.preview) : "none"}`);
     if (op.kind === "cut")
       lines.push(
-        `    the order edit ${r.state === "apply" ? "accepts the cut" : r.state === "applied" ? "already cut" : "does not cut"}; invoice-led ${r.invoiceLed ? "on" : "off"}; nothing is sent; the paid invoice is unchanged`,
+        `    the order edit ${r.state === "apply" ? "accepts the cut" : r.state === "applied" ? "already cut" : "does not cut"}; invoice-led ${r.invoiceLed ? "on" : "off"}; nothing is sent`,
+        `    the paid invoice keeps its figures; its page will show "Revised" to the customer`,
+        `    raising the line again afterwards makes the paid invoice PARTIAL`,
       );
     const s = r.reading.side;
     lines.push(
@@ -91,6 +97,28 @@ export function formatReport(
     `  plan sha256 ${sha}`,
     `  to apply: node apps/api/scripts/apply-order-corrections.mjs --tenant=${args.tenant} --plan ${args.plan} --apply --confirm-plan ${sha} --i-have-a-fresh-backup`,
   );
+  return lines;
+}
+
+/** What an apply run says at its end. A saved cut is said first; a stop that wrote nothing never mentions a backup. */
+export function formatResult(result: ApplyResult): string[] {
+  const { stopped } = result;
+  const lines: string[] = [];
+  if (stopped?.saved)
+    lines.push(
+      `order-corrections: the cut IS saved (op ${stopped.id}). STOPPED after it: ${stopped.why}. Do not restore a backup over it; look at the order first.`,
+    );
+  lines.push(...(result.warnings ?? []).map((w) => `order-corrections: WARNING ${w}`));
+  lines.push(
+    `order-corrections: applied ${result.applied.join(", ") || "none"}; already applied ${result.alreadyApplied.join(", ") || "none"}`,
+  );
+  if (stopped && !stopped.saved)
+    lines.push(
+      `order-corrections: STOPPED at op ${stopped.id}: ${stopped.why}.` +
+        (stopped.nothingWritten && result.applied.length === 0
+          ? ""
+          : " Nothing is undone; restoring the backup is the owner's call."),
+    );
   return lines;
 }
 
@@ -172,16 +200,9 @@ export async function runOrderCorrections(
     }
     await hooks.beforeWrite?.({ tenantId: plan.tenantId, slug: slug ?? "", ops: toApply });
     const result = await svc.apply(plan, actor!, sha);
-    log(
-      `order-corrections: applied ${result.applied.join(", ") || "none"}; already applied ${result.alreadyApplied.join(", ") || "none"}`,
-    );
-    if (result.stopped) {
-      log(
-        `order-corrections: STOPPED at op ${result.stopped.id}: ${result.stopped.why}. Nothing is undone; restoring the backup is the owner's call.`,
-      );
-      return 3;
-    }
-    return 0;
+    for (const l of formatResult(result)) log(l);
+    if (!result.stopped) return 0;
+    return result.stopped.nothingWritten && result.applied.length === 0 ? 1 : 3;
   } finally {
     await app.close();
   }
