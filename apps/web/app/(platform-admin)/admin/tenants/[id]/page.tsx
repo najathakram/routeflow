@@ -870,7 +870,7 @@ function BillingTab({
 
         {msg && (
           <div
-            className={`mb-4 rounded-lg px-4 py-3 text-sm ring-1 break-all ${
+            className={`mb-4 rounded-lg px-4 py-3 text-sm ring-1 [overflow-wrap:anywhere] ${
               msg.type === "success"
                 ? "bg-green-900/30 text-green-300 ring-green-700/50"
                 : msg.type === "error"

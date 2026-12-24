@@ -301,7 +301,7 @@ export function TenantPricingCard({
   readAgainOn,
 }: {
   tenantId: string;
-  /** The business as the page last read it: a new read (a payment recorded) reads the link and the pay plan again. */
+  /** The business as the page last read it: a new read (a payment recorded) reads the pricing, link and pay plan again. */
   readAgainOn?: unknown;
 }) {
   const [pricing, setPricing] = React.useState<TenantPricingResponse | null>(null);
@@ -389,26 +389,40 @@ export function TenantPricingCard({
     return () => clearTimeout(id);
   }, [openLink, clockTick, loadPayReport]);
 
-  const load = React.useCallback(() => {
-    setLoading(true);
-    setLoadError(null);
-    fetchTenantPricing(tenantId)
-      .then((data) => {
-        setPricing(data);
-        // Prefill from the RAW override columns the endpoint returns — never from the
-        // resolved figures. Blanking the annual input here would make the next save
-        // send `annual: null` and silently destroy a negotiated annual price (the
-        // resolver would then re-derive it as 10× monthly and push that to Stripe).
-        setMonthlyInput(data.override.monthly == null ? "" : String(data.override.monthly));
-        setAnnualInput(data.override.annual == null ? "" : String(data.override.annual));
-      })
-      .catch((err) => setLoadError(platformPricingErrorMessage(err, "Failed to load pricing")))
-      .finally(() => setLoading(false));
-  }, [tenantId]);
+  // True once pricing was read: only then may a read-again leave the fee boxes and a failure alone.
+  const loaded = React.useRef(false);
+  const load = React.useCallback(
+    (again = false) => {
+      if (!again) {
+        setLoading(true);
+        setLoadError(null);
+      }
+      fetchTenantPricing(tenantId)
+        .then((data) => {
+          setPricing(data);
+          setLoadError(null);
+          const keepTyped = again && loaded.current;
+          loaded.current = true;
+          if (keepTyped) return;
+          // Prefill from the RAW override columns the endpoint returns — never from the
+          // resolved figures. Blanking the annual input here would make the next save
+          // send `annual: null` and silently destroy a negotiated annual price (the
+          // resolver would then re-derive it as 10× monthly and push that to Stripe).
+          setMonthlyInput(data.override.monthly == null ? "" : String(data.override.monthly));
+          setAnnualInput(data.override.annual == null ? "" : String(data.override.annual));
+        })
+        .catch((err) => {
+          if (again && loaded.current) return; // keep what is shown
+          setLoadError(platformPricingErrorMessage(err, "Failed to load pricing"));
+        })
+        .finally(() => setLoading(false));
+    },
+    [tenantId],
+  );
 
   React.useEffect(() => {
-    load();
-  }, [load]);
+    load(true); // the first read starts from the loading state above
+  }, [load, readAgainOn]);
 
   const applyOverride = async (clear: boolean) => {
     setSaving(true);
