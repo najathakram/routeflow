@@ -524,22 +524,29 @@ async function readSaleEdit(
   return { header, lineEdit: { orderId, live, lines, stored }, mirror };
 }
 
-/** W-2956: a loose-pieces take-off that credit refuses is left out, as it used to be; `said` tells the person. */
-function withoutCredited(e: unknown, items: Entry[], stored: StoredRow[], said: string[]) {
-  const no = e instanceof HttpException ? (e.getResponse() as Record<string, unknown>) : null;
+/** W-2956: a refused loose-pieces take-off is left out, as it always used to be; `said` tells the person why. */
+function withoutTakeOff(e: unknown, items: Entry[], stored: StoredRow[], said: string[]) {
+  const no = e instanceof HttpException ? (e.getResponse() as Record<string, string>) : null;
+  const code = no?.code as string;
+  // Busy, or changed meanwhile: a second ask could pass and drop a take-off that was never refused.
+  const again =
+    TRANSIENT_CODES.has(code) || /^(ORDER_CHANGED_DURING_EDIT|CONCURRENT_UPDATE)$/.test(code);
+  if (!no || again || (e as HttpException).getStatus() >= 500) throw e;
   const stays = stored.filter(
     (r) =>
       r.unitLabel != null &&
       !r.boxes &&
       num(r.qty) > 0 &&
-      (!no?.orderItemId || r.orderItemId === no.orderItemId) &&
-      items.some((i) => i.id === r.orderItemId && (i.billOnly ? i.action : i.qty === 0)),
+      (!no.orderItemId || r.orderItemId === no.orderItemId) &&
+      // an unanswered take-off (no mark) is a question for the person, never left out
+      items.some(
+        (i) =>
+          i.id === r.orderItemId && (i.billOnly ? i.action : i.qty === 0 && i.correctDelivered),
+      ),
   );
-  if (no?.code !== API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT || stays.length === 0) throw e;
-  for (const r of stays)
-    said.push(
-      `“${text(r.description)}” stayed on the invoice: a credit memo or return already covers it. If that credit memo can still be voided or that return cancelled, do that first, then take the line off.`,
-    );
+  if (stays.length === 0) throw e;
+  const why = (e as Error).message.split(/(?<=\.) /)[0]; // the reason, without the engine's next step
+  for (const r of stays) said.push(`“${text(r.description)}” stayed on the invoice. ${why}`);
   return items.filter((i) => !stays.some((r) => r.orderItemId === i.id));
 }
 
@@ -571,7 +578,7 @@ async function editOrderOfSale(
         sale,
       });
     } catch (e) {
-      return send(withoutCredited(e, items, stored, said));
+      return send(withoutTakeOff(e, items, stored, said));
     }
   };
   return send(items);

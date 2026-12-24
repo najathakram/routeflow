@@ -1641,9 +1641,11 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
       } as any,
     });
   }
-  const stayed = (s: Seeded) =>
-    `“Widget ${s.principal.tenantSlug}” stayed on the invoice: a credit memo or return already covers it. If that credit memo can still be voided or that return cancelled, do that first, then take the line off.`;
-
+  const COVERS =
+    "This change cuts an invoice line below what a credit memo or return already took.";
+  const PAID_PAST = "A credit memo or return already stands on this order.";
+  const stayed = (s: Seeded, why = COVERS) =>
+    `“Widget ${s.principal.tenantSlug}” stayed on the invoice. ${why}`;
   /** [what, the other line's change, the invoice's own change, total after, what the save wrote] */
   const REST = [
     ["alone", {}, {}, 36, {}],
@@ -1794,6 +1796,161 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     },
     90_000,
   );
+
+  // The engine's other refusals: master left this entry out whatever the engine would have said.
+  async function money(s: Seeded, amount: number, over: Record<string, unknown> = {}) {
+    await prisma.invoicePayment.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: s.invoice.id,
+        amount,
+        method: "CASH",
+        status: "PAID",
+        ...over,
+      } as any,
+    });
+  }
+  async function memoOnOtherLine(s: Seeded) {
+    const made: any = await cover(s, "memo");
+    const other = await prisma.invoiceItem.findFirstOrThrow({
+      where: { orderItemId: s.plain!.id },
+    });
+    await prisma.creditNoteItem.updateMany({
+      where: { creditNoteId: made.id },
+      data: { invoiceItemId: other.id },
+    });
+  }
+  const HELD: Record<string, [(s: Seeded) => Promise<unknown>, string]> = {
+    "$36 paid, memo on the line": [(s) => Promise.all([cover(s, "memo"), money(s, 36)]), PAID_PAST],
+    "$25 paid, memo on the line": [(s) => Promise.all([cover(s, "memo"), money(s, 25)]), PAID_PAST],
+    "$36 paid, return": [(s) => Promise.all([cover(s, "return"), money(s, 36)]), PAID_PAST],
+    "$36 paid, memo on the other line": [
+      async (s) => (await memoOnOtherLine(s), money(s, 36)),
+      PAID_PAST,
+    ],
+    "$36 paid, memo on no line": [
+      (s) => Promise.all([cover(s, "untied memo"), money(s, 36)]),
+      PAID_PAST,
+    ],
+    "$36 check to clear": [
+      (s) => money(s, 36, { method: "CHECK", status: "PENDING" }),
+      "This invoice is paid by a check that has not cleared.",
+    ],
+    "$36 cash on a delivery run": [
+      async (s) => {
+        const route = await prisma.route.create({ data: { tenantId: s.tenantId, name: "R" } });
+        const run = await prisma.routeRun.create({
+          data: { tenantId: s.tenantId, routeId: route.id, scheduledDate: new Date() },
+        });
+        await prisma.order.update({ where: { id: s.order.id }, data: { routeRunId: run.id } });
+        await money(s, 36);
+      },
+      "A driver delivered this item.",
+    ],
+  };
+  it.each(
+    Object.keys(HELD).flatMap((held) =>
+      (
+        [
+          ["a note", {}, { notes: "Ring" }, 36],
+          ["a price up", { unitPrice: 5.5, overrideReason: "Agreed price" }, {}, 38],
+          ["a due date", {}, { dueDate: "2027-01-15" }, 36],
+        ] as const
+      ).map(([what, plain, header, total]) => [held, what, plain, header, total] as const),
+    ),
+  )(
+    "W-2956: %s, %s: the line stays and the rest saves",
+    async (held, _what, plain, header, total) => {
+      const s = await seedLoose();
+      const [set, why] = HELD[held]!;
+      await set(s);
+      const body = { ...(await bodyOf(s, null, { plain })), ...header };
+      const said = (await preview(s, body)).saleEdit!.byAnswer.KEPT;
+      const saved: any = await save(s, body);
+      expect(await takenOff(s)).toMatchObject({
+        billed: [8, 16],
+        delivered: 8,
+        invoiceLines: 1,
+        totals: [total, total, 0],
+      });
+      expect(said).toMatchObject({ wouldRefuse: null, totalAfter: total });
+      expect(saved.notice).toBe(stayed(s, why));
+      expect(said.notice).toBe(saved.notice);
+    },
+    90_000,
+  );
+
+  it("W-2956: the other line free, a note: the line stays and the note saves", async () => {
+    const s = await seedLoose();
+    const row = await prisma.invoiceItem.findFirstOrThrow({ where: { orderItemId: s.plain!.id } });
+    await prisma.orderItem.update({
+      where: { id: s.plain!.id },
+      data: { unitPrice: 0, subtotal: 0 },
+    });
+    await prisma.invoiceItem.update({ where: { id: row.id }, data: { unitPrice: 0, subtotal: 0 } });
+    await prisma.order.update({ where: { id: s.order.id }, data: { total: 16, subtotal: 16 } });
+    await prisma.invoice.update({ where: { id: s.invoice.id }, data: { total: 16, subtotal: 16 } });
+    const saved: any = await save(s, { ...(await bodyOf(s, null)), notes: "Ring" });
+    expect(await takenOff(s)).toMatchObject({ billed: [8, 16], totals: [16, 16, 0] });
+    expect(saved.notice).toContain("stayed on the invoice. ");
+  }, 90_000);
+
+  it("W-2956: a refusal the take-off did not cause stays: a cut of the other line", async () => {
+    const s = await seedLoose();
+    await memoOnOtherLine(s);
+    await money(s, 36);
+    const body = await bodyOf(s, null, { plain: { qty: 1 } });
+    await expect(save(s, body)).rejects.toMatchObject({ status: 409 });
+    expect((await takenOff(s)).totals).toEqual([36, 36, 0]);
+  }, 90_000);
+
+  it("W-2956: paid, a stale screen is still refused as stale", async () => {
+    const s = await seedLoose();
+    await money(s, 36);
+    const body = { ...(await bodyOf(s, null)), expectedUpdatedAt: new Date(0).toISOString() };
+    await expect(save(s, body)).rejects.toMatchObject({ response: { code: "INVOICE_STALE" } });
+  }, 90_000);
+
+  it.each([
+    ["removed", null],
+    ["sent as 0 pieces", { qty: 0, unitLabel: undefined, boxes: 0, pieces: 0 }],
+  ] as const)(
+    "W-2956: an unanswered take-off (%s) still asks where the goods went",
+    async (_what, caseLine) => {
+      const s = await seedLoose();
+      await cover(s, "memo");
+      await money(s, 36);
+      const body = { ...(await bodyOf(s, caseLine)), shippedLines: [] };
+      await expect(save(s, body)).rejects.toMatchObject({ status: 409 });
+      expect((await takenOff(s)).billed).toEqual([8, 16]);
+    },
+    90_000,
+  );
+
+  it("W-2956: the only goods line taken off with a note keeps the line and saves the note", async () => {
+    const s = await seedLoose();
+    const other = await prisma.invoiceItem.findFirstOrThrow({
+      where: { orderItemId: s.plain!.id },
+    });
+    await prisma.invoiceItem.delete({ where: { id: other.id } });
+    await prisma.orderItem.delete({ where: { id: s.plain!.id } });
+    await prisma.invoiceItem.create({
+      data: {
+        tenantId: s.tenantId,
+        invoiceId: s.invoice.id,
+        description: "Returned check fee",
+        systemKind: "NSF_FEE",
+        qty: 1,
+        unitPrice: 20,
+        subtotal: 20,
+      } as any,
+    });
+    await prisma.order.update({ where: { id: s.order.id }, data: { total: 16, subtotal: 16 } });
+    const body = await bodyOf({ ...s, plain: undefined } as any, null);
+    const saved: any = await save(s, { ...body, notes: "Ring" });
+    expect(saved.notice).toContain("with nothing on it.");
+    expect(await takenOff(s)).toMatchObject({ billed: [8, 16], invoiceLines: 1 });
+  }, 90_000);
 
   it("W-2956: a credit memo tied to no line still refuses a save that lowers the total, as before", async () => {
     const s = await seedLoose();
