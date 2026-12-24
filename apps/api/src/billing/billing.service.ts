@@ -1596,7 +1596,7 @@ export class BillingService {
     const message =
       `Paid checkout for ${label} was NOT applied: its subscription ${subscriptionId} was already cancelled ` +
       `when the completion arrived, so nothing was attached to the tenant. Check Stripe: refund the first ` +
-      `invoice if the cancellation did not.`;
+      `invoice if the cancellation did not, unless it is the payment you recorded.`;
     const trail = this.checkoutCustomerTrail(session, stored, stripeSub);
     this.logger.error(`Tenant ${tenantId}: ${message}`);
     await this.recordCheckoutRefusal(
@@ -2843,11 +2843,11 @@ export class BillingService {
         )
           return status === "OPEN"
             ? `Their invoice for ${period} is also open. The card covers it only from ${day(cardFrom)}.`
-            : `They already paid for ${period}, and the card charges it too, from ${day(cardFrom)}. Refund the card payment, not the invoice.`;
+            : `They already paid for ${period}, and the card charges it too, from ${day(cardFrom)}. Refund the card payment, not the invoice, unless it is the payment you recorded.`;
         if (end.getTime() > cardFrom)
           return status === "OPEN"
             ? `Their invoice for ${period} is also open. Void it, the card covers it.`
-            : `They already paid for ${period}, and the card charges it too. Refund one of the two.`;
+            : `They already paid for ${period}, and the card charges it too. Refund one of the two, unless the card payment is the one you recorded.`;
         // an open invoice a payment already covers is left to its own review flag, never "keep it"
         const paid = windows.some(
           (w) =>

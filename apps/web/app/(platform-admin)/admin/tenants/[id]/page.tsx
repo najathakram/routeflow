@@ -693,7 +693,7 @@ function BillingTab({
           : cardBillingEnded === "pending"
             ? "Payment recorded. We're still ending their card payments and will keep trying. "
             : cardBillingEnded === "payment_started"
-              ? "Payment recorded. An online payment had already started. If it goes through, refund it in Stripe. "
+              ? "Payment recorded. An online payment had already started. If it goes through, refund it in Stripe, unless it is the payment you just recorded. "
               : "";
       setMsg({
         type: "success",

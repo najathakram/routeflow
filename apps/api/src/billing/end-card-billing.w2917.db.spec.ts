@@ -434,6 +434,8 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
           });
           // one staff notice, however often the job runs: already cancelled, or judged a second payment and cancelled
           const notices = told.flatMap((n) => (n.meta as any)?.message ?? []);
+          // staff may have recorded this very payment: never told to give it back without saying so
+          expect(notices.join(" ")).toContain("unless it is the payment you recorded.");
           expect(notices).toEqual([
             expect.stringContaining(
               down ? "Activated by hand after this pay page was opened." : "was NOT applied",
@@ -1114,7 +1116,7 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
             await invoiced(id, "PAID", "2027-04-01", "2027-05-01");
           },
           firstCharge: null,
-          notice: `${BILLS_NOW} They already paid for April 2027, and the card charges it too. Refund one of the two.`,
+          notice: `${BILLS_NOW} They already paid for April 2027, and the card charges it too. Refund one of the two, unless the card payment is the one you recorded.`,
         },
         {
           name: "a check that still runs, a gap, then a paid month",
@@ -1213,7 +1215,7 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
           then: (id) => invoiced(id, "PAID", "2026-12-01", "2027-01-01"),
           firstCharge: null,
           anchor: "2027-01-01",
-          notice: `${BILLS_NOW} They already paid for December 2026, and the card charges it too, from December 22. Refund the card payment, not the invoice.`,
+          notice: `${BILLS_NOW} They already paid for December 2026, and the card charges it too, from December 22. Refund the card payment, not the invoice, unless it is the payment you recorded.`,
         },
         {
           name: "an open invoice that starts on the card's first day",
@@ -1237,7 +1239,7 @@ describeDb("W-2917 P2: leaving card billing (real Postgres)", () => {
           then: (id) => invoiced(id, "PAID", "2026-12-22", "2027-01-01"),
           firstCharge: null,
           anchor: "2027-01-01",
-          notice: `${BILLS_NOW} They already paid for Dec 22 to Dec 31, 2026, and the card charges it too. Refund one of the two.`,
+          notice: `${BILLS_NOW} They already paid for Dec 22 to Dec 31, 2026, and the card charges it too. Refund one of the two, unless the card payment is the one you recorded.`,
         },
         {
           name: "Stripe's message heard two days late",
