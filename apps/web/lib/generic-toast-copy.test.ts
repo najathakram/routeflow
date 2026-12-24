@@ -155,7 +155,7 @@ describe("genericToastCopy: codes users rely on", () => {
   it.each([
     [
       API_ERROR_CODES.UNIT_ARCHIVED,
-      "That unit is archived. Restore it in Settings > Units, or choose another unit.",
+      "That unit is archived, so nothing was saved. Choose another unit, or restore this one in Settings > Units.",
     ],
     [
       API_ERROR_CODES.UNIT_SIZE_IN_USE,
@@ -412,7 +412,7 @@ describe("genericToastCopy: codes users rely on", () => {
     ["STOCK_COUNT_COMMITTING", /^This count is being saved. Try again in a moment.$/],
     ["STOCK_COUNT_SEEDING", /^This count is still being prepared. Try again in a moment.$/],
     // SA-767 r-note 5 SA-3: the fallback toast (the count screens show the session name themselves).
-    ["PRODUCT_IN_OPEN_COUNT", /^Already being counted in another count$/],
+    ["PRODUCT_IN_OPEN_COUNT", /already in another open count.*Remove it from that count/],
     ["BARCODE_TAKEN", /barcode/],
     ["ADDON_GATE", /isn't included in your current plan/],
     // M11: the stackable add-on quantity refusals
@@ -506,7 +506,7 @@ describe("genericToastCopy: codes users rely on", () => {
         "Only draft bills can be edited. Revert the bill to draft first.",
       );
       expect(genericToastCopy(err(400, { code: API_ERROR_CODES.BILL_PO_SUPPLIER_LOCKED }))).toBe(
-        "This bill is linked to a purchase order, so its supplier can't be changed.",
+        "This bill is linked to a purchase order, so its supplier can't be changed. Nothing was saved. Choose the original supplier, then save again.",
       );
       expect(genericToastCopy(err(400, { code: API_ERROR_CODES.BILL_NEVER_RECEIVED }))).toBe(
         "This bill was never received, so there is no stock or cost to revert. Its payments keep it out of draft.",
