@@ -468,7 +468,7 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
   describe("Ask to Pay promises what the page and Stripe do", () => {
     const LATER = "your card is charged on the day you add it, for the days until the next 1st.";
     const BY_28 =
-      "Add your card by December 28 and nothing is charged that day. Your first charge is $100.00 on January 1. After that, January is charged on the day you add your card.";
+      "Add your card by December 28 and nothing is charged that day. Your first charge is $100.00 on January 1. Add it later, and January is charged on the day you add your card.";
     it.each([
       ["December 26", JAN_1, "2026-12-26T15:00:00.000Z", BY_28, 0, "2027-01-01"],
       [
@@ -483,7 +483,7 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
         "December 29, 12:01",
         DEC_31,
         "2026-12-29T12:01:00.000Z",
-        `Add your card by December 30 and $100.00 for January 2027 is charged that day. Your next charge is $100.00 on February 1. After that, ${LATER}`,
+        `Add your card by December 30 and $100.00 for January 2027 is charged that day. Your next charge is $100.00 on February 1. Add it later, and ${LATER}`,
         10_000,
         "2027-02-01",
       ],

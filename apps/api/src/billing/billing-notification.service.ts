@@ -98,7 +98,7 @@ export class BillingNotificationService {
     } catch (e) {
       if (!isUniqueViolation(e)) {
         this.logger.error(
-          `billing-notification claim failed for ${tenantId}/${milestone}/${key}`,
+          `billing-notification claim failed for ${tenantId}/${milestone}`,
           e as Error,
         );
       }
@@ -123,7 +123,7 @@ export class BillingNotificationService {
       });
     } catch (e) {
       this.logger.error(
-        `billing-notification release failed for ${tenantId}/${milestone}/${key}`,
+        `billing-notification release failed for ${tenantId}/${milestone}`,
         e as Error,
       );
     }

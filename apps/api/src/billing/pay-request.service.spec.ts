@@ -198,7 +198,7 @@ describe("Ask to Pay", () => {
       "trial with days left, over long before its first charge",
       { sub: DAYS_LEFT, selfPay: { reason: "trial_active" } },
       "The email says: “Add your card by January 4 and nothing is charged that day. Your first charge is $149.00 on February 1.",
-      "Add your card by January 4 and nothing is charged that day. Your first charge is $149.00 on February 1. After that, your card is charged on the day you add it, for the days until the next 1st.",
+      "Add your card by January 4 and nothing is charged that day. Your first charge is $149.00 on February 1. Add it later, and your card is charged on the day you add it, for the days until the next 1st.",
     ],
     [
       "that trial's last day",
@@ -232,7 +232,7 @@ describe("Ask to Pay", () => {
         facts: { view: { due: false, cardNeeded: true, chargeStartsOn: "2027-04-01T12:00:00Z" } },
       },
       "The email says: “Add your card by March 28 and nothing is charged that day.",
-      "Your first charge is $149.00 on April 1. After that, April is charged on the day you add your card.",
+      "Your first charge is $149.00 on April 1. Add it later, and April is charged on the day you add your card.",
     ],
     [
       "paid by hand for a year: the date carries its year",

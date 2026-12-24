@@ -82,7 +82,7 @@ export function cardLaterMail(p: {
     const later = trialFirst
       ? "your card is charged on the day you add it, for the days until the next 1st"
       : `${month} is charged on the day you add your card`;
-    return `Add your card by ${until} and ${taken}. ${charge} After that, ${later}.`;
+    return `Add your card by ${until} and ${taken}. ${charge} Add it later, and ${later}.`;
   }
   return trialFirst
     ? `Add your card while your trial runs and ${taken}. ${charge} After your trial, your card is charged on the day you add it, for the days until the next 1st.`
