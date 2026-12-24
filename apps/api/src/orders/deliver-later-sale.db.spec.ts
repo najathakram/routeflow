@@ -15,7 +15,8 @@ jest.mock("../notifications/notifications.service", () => ({
   NotificationsService: jest.fn().mockImplementation(() => ({})),
 }));
 
-import { BadRequestException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { randomUUID } from "crypto";
 import { CreditNotesService } from "../credit-notes/credit-notes.service";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
@@ -504,6 +505,171 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
     await remove(t, d.id);
     expect(await t.book(d)).toMatchObject(CANCELLED);
   }, 60_000);
+
+  const SAID = "The order changed while it was being cancelled — review it and try again.";
+  const changed = () =>
+    new ConflictException({ code: API_ERROR_CODES.ORDER_CHANGED_DURING_EDIT, message: SAID });
+
+  it("W-2883 Delete when the sale changes at that moment: it presses again itself, everything once", async () => {
+    const { t, d } = await twoNotes();
+    const cancel = jest.spyOn(h.orders, "cancelOrderInTx").mockRejectedValueOnce(changed());
+    await remove(t, d.id);
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect(await t.book(d)).toMatchObject(CANCELLED);
+    expect(await notes(t.tenantId)).toEqual([
+      [0, "ISSUED"],
+      [0, "ISSUED"],
+    ]);
+    expect(await released(t.tenantId)).toBe(2);
+    expect(await events(t.tenantId, "invoice.deleted")).toBe(1);
+    expect(await events(t.tenantId, "order.cancelled")).toBe(1);
+  }, 60_000);
+
+  it("W-2883 Delete when the sale changes both times: says so, nothing written", async () => {
+    const { t, d } = await twoNotes();
+    const before = [await t.book(d), await notes(t.tenantId)];
+    const cancel = jest.spyOn(h.orders, "cancelOrderInTx").mockRejectedValue(changed());
+    expect((await refusal(remove(t, d.id))).message).toBe(SAID);
+    expect(cancel).toHaveBeenCalledTimes(2);
+    expect([await t.book(d), await notes(t.tenantId)]).toEqual(before);
+    expect(await events(t.tenantId, "invoice.deleted")).toBe(0);
+  }, 60_000);
+
+  type Seeded = Awaited<ReturnType<typeof seed>>;
+  /** A return row on `orderId`, one piece of its first product line. */
+  const returned = async (t: Seeded, orderId: string, data: object) => {
+    const order = await h.prisma.order.findUniqueOrThrow({ where: { id: orderId } });
+    const item = await h.prisma.orderItem.findFirstOrThrow({
+      where: { orderId, productId: { not: null } },
+    });
+    await h.prisma.return.create({
+      data: {
+        tenantId: t.tenantId,
+        orderId,
+        customerId: order.customerId,
+        reason: "DAMAGED",
+        items: { create: [{ tenantId: t.tenantId, productId: item.productId!, qty: 1 }] },
+        ...data,
+      } as never,
+    });
+  };
+  const back = async (t: Seeded, d: Doc) => {
+    await deliver(t, d.orderId);
+    await move(t, d.orderId, "CONFIRMED", "reopened");
+  };
+  const shipped = async (t: Seeded, d: Doc) => {
+    jest.restoreAllMocks(); // a second spy on this method would call itself
+    const mode = h.orders.featureConfig.getEffectiveMode.bind(h.orders.featureConfig);
+    jest
+      .spyOn(h.orders.featureConfig, "getEffectiveMode" as never)
+      .mockImplementation((async (id: string, key: string) =>
+        key === "fulfilment_model" ? "ship" : mode(id, key)) as never);
+    await h.prisma.order.update({ where: { id: d.orderId }, data: { fulfillPath: "SHIP" } });
+    await move(t, d.orderId, "CONFIRMED");
+    await move(t, d.orderId, "OUT_FOR_DELIVERY");
+  };
+  const inlineMemo = async (t: Seeded, d: Doc, credited: boolean) => {
+    const other = await t.save(NO_CREDIT);
+    const item = await h.prisma.invoiceItem.findFirstOrThrow({
+      where: { invoiceId: d.id, productId: { not: null } },
+    });
+    const memo = await h.prisma.creditNote.findFirstOrThrow({ where: { tenantId: t.tenantId } });
+    await returned(t, other.orderId, {
+      kind: "INLINE",
+      status: credited ? "PROCESSED" : "PENDING",
+      creditNoteId: credited ? memo.id : null,
+      items: {
+        create: [
+          {
+            tenantId: t.tenantId,
+            productId: item.productId!,
+            qty: 1,
+            sourceOrderId: d.orderId,
+            sourceInvoiceItemId: item.id,
+          },
+        ],
+      },
+    });
+  };
+  const paid = (method: string, status: string) => async (t: Seeded, d: Doc) => {
+    await h.prisma.invoicePayment.create({
+      data: { tenantId: t.tenantId, invoiceId: d.id, amount: 1, method, status } as never,
+    });
+  };
+
+  const STATES: Array<[string, (t: Seeded, d: Doc) => Promise<unknown>]> = [
+    [
+      "stock short",
+      (t) =>
+        h.prisma.product.updateMany({
+          where: { tenantId: t.tenantId },
+          data: { currentStock: -5 },
+        }),
+    ],
+    [
+      "a return, delivered then stepped back",
+      async (t, d) => {
+        await back(t, d);
+        await returned(t, d.orderId, { status: "APPROVED" });
+      },
+    ],
+    [
+      "a cash refund, delivered then stepped back",
+      async (t, d) => {
+        await back(t, d);
+        await returned(t, d.orderId, {
+          status: "REFUNDED",
+          refundMethod: "EXTERNAL_REFUND",
+          refundAmount: 1,
+          refundedAt: new Date(),
+        });
+      },
+    ],
+    ["a credit memo for returned goods", (t, d) => inlineMemo(t, d, true)],
+    ["a return not yet credited", (t, d) => inlineMemo(t, d, false)],
+    ["a payment", paid("CASH", "PAID")],
+    ["a draft check", paid("CHECK", "DRAFT")],
+    [
+      "a credit memo made from this invoice",
+      async (t, d) => {
+        const memo = await h.prisma.creditNote.findFirstOrThrow({
+          where: { tenantId: t.tenantId },
+        });
+        await h.prisma.creditNote.update({ where: { id: memo.id }, data: { invoiceId: d.id } });
+      },
+    ],
+    ["shipped with the carrier", shipped],
+    [
+      "shipped then stepped back",
+      async (t, d) => {
+        await shipped(t, d);
+        await move(t, d.orderId, "CONFIRMED", "reopened");
+      },
+    ],
+  ];
+
+  it.each(STATES)(
+    "W-2883 Delete with %s: no refusal the old delete would not give",
+    async (name, arrange) => {
+      const press = async (marked: boolean) => {
+        const t = await seed();
+        const d = await t.save(NO_CREDIT);
+        if (!marked)
+          await h.prisma.auditLog.deleteMany({ where: { tenantId: t.tenantId, action: MARK } });
+        await arrange(t, d);
+        const said = await refusal(remove(t, d.id));
+        return { said: said === "done" ? "done" : said.message, book: await t.book(d) };
+      };
+      const plain = await press(false);
+      const ours = await press(true);
+      process.stdout.write(
+        `STATE ${name} | old: ${plain.said} ${plain.book.order} | new: ${ours.said} ${ours.book.order} ${ours.book.invoice} ${ours.book.shelf}\n`,
+      );
+      const same = (said: string) => said.replace(/CN-[\w-]+/, "CN"); // each business's own memo number
+      expect(same(ours.said)).toBe(same(plain.said));
+    },
+    120_000,
+  );
 
   it("W-2883 Delete of any other draft is as before: the order stays and nothing is restocked", async () => {
     const plain = await seed();

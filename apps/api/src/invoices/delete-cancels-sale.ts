@@ -2,6 +2,7 @@ import { ConflictException, HttpException, Injectable, OnModuleInit } from "@nes
 import { OrderStatus } from "@prisma/client";
 import { requestAuditActor } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { API_ERROR_CODES } from "../common/api-error-codes";
 import { savedToDeliverLater } from "../orders/invoice-first-origin";
 import { lockedOrderStatus } from "../orders/order-cancel-impact";
 import { underKey } from "../orders/invoice-first-sale";
@@ -60,7 +61,12 @@ export class InvoiceSaleDeleter implements OnModuleInit, SaleDeletePort {
   transactionFor(id: string, user: JwtPayload) {
     return {
       tenantTransaction: async <T>(body: DeleteBody<T>): Promise<T> => {
-        const done = await this.cancelWithDelete(id, user, body);
+        const press = () => this.cancelWithDelete(id, user, body);
+        // The order changed at that moment: press again ourselves, once, reading everything afresh.
+        const done = await press().catch((e) => {
+          if (e?.getResponse?.().code !== API_ERROR_CODES.ORDER_CHANGED_DURING_EDIT) throw e;
+          return press();
+        });
         return done ? done.deleted : this.sale.prisma.tenantTransaction(body);
       },
     };
