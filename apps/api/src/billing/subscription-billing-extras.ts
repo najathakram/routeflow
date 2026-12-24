@@ -377,7 +377,7 @@ export class SubscriptionBillingExtras {
       let nextCharge: { amount: number; date: string } | null = null;
       try {
         paymentMethodSummary = await withTimeout(
-          this.stripe.getDefaultCardSummary(customerId),
+          this.stripe.getDefaultCardSummary(customerId, subId),
           INTERACTIVE_STRIPE_REQUEST.timeoutMs,
         );
       } catch (err) {

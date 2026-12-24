@@ -39,9 +39,12 @@ export function checkoutPickConfirmCopy(p: {
   checkoutLines: { name: string; quantity: number; monthly: string }[];
   total: string;
   firstChargeDay: string;
+  /** W-2917 P3: a card added in the free trial. `today`: the money taken today and the month it pays; null = nothing. */
+  trial?: { today: { amount: string; month: string } | null };
 }) {
+  const then = `${p.total} on ${p.firstChargeDay}, then every month on the 1st.`;
   return {
-    title: `Start the ${p.planName} plan`,
+    title: p.trial ? "Add Your Card" : `Start the ${p.planName} plan`,
     lines: [
       ...p.checkoutLines.map((l) =>
         l.quantity > 1
@@ -49,10 +52,14 @@ export function checkoutPickConfirmCopy(p: {
           : `${l.name} is ${l.monthly} a month.`,
       ),
       ...(p.checkoutLines.length > 1 ? [`In all, ${p.total} a month.`] : []),
-      `Today you pay only for the days until ${p.firstChargeDay}. Your first full month is charged on ${p.firstChargeDay}.`,
+      !p.trial
+        ? `Today you pay only for the days until ${p.firstChargeDay}. Your first full month is charged on ${p.firstChargeDay}.`
+        : p.trial.today
+          ? `Today: ${p.trial.today.amount} for ${p.trial.today.month}. Next charge: ${then}`
+          : `Nothing is charged today. First charge: ${then}`,
     ],
     note: "You'll add your card on the next screen, in Stripe's secure checkout.",
-    confirm: "Continue to payment",
-    dismiss: "Not now",
+    confirm: p.trial ? "Continue" : "Continue to payment",
+    dismiss: p.trial ? "Not Now" : "Not now",
   };
 }

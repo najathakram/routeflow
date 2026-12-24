@@ -21,6 +21,18 @@ export function checkoutLineItems<P extends { unit_amount: number }>(
   return [{ price_data: planPriceData, quantity: 1 }, ...addons.lineItems];
 }
 
+/** W-2917 P3: the month due today, as one line that does not recur: the whole month of every line above it. */
+export function monthDueLine(items: ReturnType<typeof checkoutLineItems>, month: string) {
+  return {
+    price_data: {
+      currency: "usd",
+      unit_amount: items.reduce((sum, l) => sum + l.price_data.unit_amount * l.quantity, 0),
+      product_data: { name: `${month} subscription` },
+    },
+    quantity: 1,
+  };
+}
+
 /**
  * The confirm's lines for exactly {@link checkoutLineItems}: each line's name, quantity and month (unit × quantity, whole
  * cents through @routeflow/pricing), and the month's total. Exported for every confirm (plan pick, Pay now): a confirm

@@ -34,7 +34,12 @@ import {
   ValidateNested,
 } from "class-validator";
 import { toCents } from "@routeflow/pricing";
-import type { CheckoutPickLine, CheckoutRequest, CheckoutShown } from "@routeflow/types";
+import type {
+  CheckoutPickLine,
+  CheckoutRequest,
+  CheckoutShown,
+  SelfPayView,
+} from "@routeflow/types";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
@@ -59,7 +64,6 @@ import {
 import { selfPayForViewer } from "./self-checkout-eligibility";
 import { CardFirstFlagService } from "./card-first-flag.service";
 import { PLAN_PICK_OFF_MESSAGE, planGateRefusal } from "./self-serve-plan-gate";
-import { firstChargeAnchor } from "./checkout-anchor";
 import { sameInstant } from "./catchup-session-terms";
 import { assertRouteAdmission } from "./checkout-admission";
 
@@ -102,6 +106,12 @@ export class CheckoutShownTermsDto implements CheckoutShown {
   @ValidateNested({ each: true })
   @Type(() => CheckoutShownLineDto)
   checkoutLines: CheckoutShownLineDto[];
+
+  /** W-2917 P3: the dollars a trial's confirm said are taken today. Absent reads as 0. */
+  @IsOptional()
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  chargesToday?: number;
 }
 
 /** The one 409 for shown terms that no longer hold: nothing is opened. */
@@ -121,6 +131,7 @@ function shownTermsHold(
     monthly: number | null;
     firstFullChargeAt: Date | string | null;
     lines: CheckoutPickLine[];
+    chargesToday?: number;
   },
 ): boolean {
   const cents = (v: number | null) => (v == null ? null : toCents(v));
@@ -129,6 +140,8 @@ function shownTermsHold(
   return (
     cents(shown.monthly) === cents(fresh.monthly) &&
     sameInstant(shown.firstFullChargeAt, iso(fresh.firstFullChargeAt)) &&
+    // a page that did not say "today" may only open a page that takes nothing today
+    (shown.chargesToday ?? 0) === (fresh.chargesToday ?? 0) &&
     shownLines !== null &&
     shownLines.length === fresh.lines.length &&
     shownLines.every((l, i) => lineKey(l) === lineKey(fresh.lines[i]))
@@ -286,7 +299,7 @@ export class SettingsBillingController {
             monthly: pick.monthly,
             checkoutLines: pick.lines,
             checkoutTotal: pick.total,
-            firstChargeAt: firstChargeAnchor(new Date()),
+            firstChargeAt: pick.firstChargeAt,
           },
         };
       }
@@ -409,7 +422,7 @@ export class SettingsBillingController {
   /**
    * R2.9 / SA-1547: Pay now. A Stripe Checkout session for the tenant's pinned plan/price, offered only when the
    * server's own verdict (`selfPay.eligible`, self-checkout-eligibility.ts) says so: an invited LITE business that is not
-   * ACTIVE, or a trial-expired READ_ONLY one. A TRIAL with days left is refused (B1). The body is optional and takes a
+   * ACTIVE, or a trial-expired READ_ONLY one. A TRIAL with days left adds its card and is charged after the trial (W-2917 P3). The body is optional and takes a
    * plan KEY only (card-first chunk 2): the session is built from that published self-serve plan under the checkout's one
    * hold (nothing is written until it is paid), and the price, interval and add-ons are always the server's. With card-first ON a TRIAL business that picks
    * pays now, like any other pick (nothing is written before payment). Switching plans for a card payer still goes through subscribe/upgrade/downgrade.
@@ -470,9 +483,9 @@ export class SettingsBillingController {
    * the anchor now. An add-on line added or a clock across the 1st since the gate is a 409, before any session.
    */
   private async assertPinnedTermsHold(tenantId: string, shown: CheckoutShownTermsDto) {
-    const { monthly, lines } = await this.billing.checkoutPayNowLines(tenantId);
-    const fresh = { monthly, firstFullChargeAt: firstChargeAnchor(new Date()), lines };
-    if (!shownTermsHold(shown, fresh)) throw termsChanged();
+    const { firstChargeAt, ...fresh } = await this.billing.checkoutPayNowLines(tenantId);
+    if (!shownTermsHold(shown, { ...fresh, firstFullChargeAt: firstChargeAt }))
+      throw termsChanged();
   }
 
   /**
@@ -488,28 +501,32 @@ export class SettingsBillingController {
     shown: CheckoutShownTermsDto,
   ): Promise<void> {
     // the lines are the ones the session would bill, from the checkout's own line builder (plan pick or Pay now)
-    const pick = planKey ? await this.billing.checkoutPickLines(tenantId, planKey) : null;
-    const fresh = pick
-      ? {
-          monthly: pick.monthly,
-          firstFullChargeAt: firstChargeAnchor(new Date()),
-          lines: pick.lines,
-        }
-      : {
-          monthly: selfPay?.monthly ?? null,
-          firstFullChargeAt: selfPay?.firstFullChargeAt ?? null,
-          lines: (await this.billing.checkoutPayNowLines(tenantId)).lines,
-        };
+    const offer = planKey
+      ? await this.billing.checkoutPickLines(tenantId, planKey)
+      : await this.billing.checkoutPayNowLines(tenantId);
+    const fresh = {
+      monthly: planKey ? offer.monthly : (selfPay?.monthly ?? null),
+      firstFullChargeAt: planKey ? offer.firstChargeAt : (selfPay?.firstFullChargeAt ?? null),
+      lines: offer.lines,
+      chargesToday: offer.chargesToday,
+    };
     if (!shownTermsHold(shown, fresh)) throw termsChanged();
   }
 
   /** The Pay now confirm's lines and total; null on a failed read (this runs on a billing page read). */
-  private async payNowLinesOf(
-    user: AuthUser,
-  ): Promise<{ checkoutLines: CheckoutPickLine[] | null; checkoutTotal: number | null }> {
+  private async payNowLinesOf(user: AuthUser): Promise<Partial<SelfPayView<Date>>> {
     try {
-      const { lines, total } = await this.billing.checkoutPayNowLines(this.tenantIdOf(user));
-      return { checkoutLines: lines, checkoutTotal: total };
+      const o = await this.billing.checkoutPayNowLines(this.tenantIdOf(user));
+      return {
+        checkoutLines: o.lines,
+        checkoutTotal: o.total,
+        // read together, so the date and the money of one confirm are one answer
+        ...(o.chargesToday != null && {
+          firstFullChargeAt: o.firstChargeAt,
+          chargesToday: o.chargesToday,
+          chargesTodayFor: o.chargesTodayFor,
+        }),
+      };
     } catch (err) {
       this.logger.warn(
         `Tenant ${user.tenantId}: the Pay now lines could not be read (${(err as Error).message})`,
@@ -548,7 +565,7 @@ export class SettingsBillingController {
     }
     if (selfPay?.eligible) return selfPay;
     if (await this.cardFirst?.isEnabled()) {
-      // card-first: a TRIAL business that picks a plan pays now (a bodyless TRIAL request is still refused)
+      // card-first: a TRIAL with no end date that picks a plan pays now (a bodyless request is still refused)
       if (planKey && selfPay?.reason === "trial_active") return selfPay;
       if (selfPay?.reason === "active_no_card") {
         throw planGateRefusal(API_ERROR_CODES.PLAN_PICK_ASK_FOR_LINK);

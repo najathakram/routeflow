@@ -111,6 +111,8 @@ export interface PlanChange {
    *  mark the plan they are on without re-deriving it from a stored (possibly aliased)
    *  key. Absent when the caller carries no tenant context. */
   fromPlanKey?: string | null;
+  /** W-2917 P3: SUBSCRIBE with days left in the trial: the pick keeps the trial, and the card comes after it. */
+  keepsTrial?: boolean;
   /** UPGRADE only (SA-786): the add-ons the new plan newly includes - free from commit, still on. */
   includedAddons?: { sku: string; name: string }[];
   /** DOWNGRADE only (SA-786): the add-ons the new plan stops including - billed at the catalog price. */

@@ -89,7 +89,7 @@ describe("billing-notification.templates", () => {
         trialEndsAt: "2026-09-23",
       });
       expect(t.html).not.toContain('href="javascript:');
-      expect(t.html).toMatch(/<span [^>]*>Choose a plan<\/span>/);
+      expect(t.html).toMatch(/<span [^>]*>Add Your Card<\/span>/);
       expect(errorSpy).toHaveBeenCalledWith(expect.stringMatching(/^renderBrandButton: refused/));
       errorSpy.mockRestore();
     });
@@ -105,11 +105,11 @@ describe("billing-notification.templates", () => {
     // W2 B9 (COPY.md section 8): the old line promised nothing would be interrupted, which is not true
     // whether auto-locks are on or off. The new one names no stop on a date and matches the Terms line.
     it.each(["TRIAL_ENDING_7D", "TRIAL_ENDING_1D"] as const)(
-      "%s: asks for a plan in words that promise no stop and no continuity",
+      "%s: asks for the card in words that promise no stop and no continuity",
       (milestone) => {
         const t = trialEndingTemplate({ ...base, milestone });
-        expect(t.html).toContain("Choose a plan by then to keep using RouteFlow.");
-        expect(t.text).toContain("Choose a plan by then to keep using RouteFlow.");
+        expect(t.html).toContain("Add your card by then to keep using RouteFlow.");
+        expect(t.text).toContain("Add your card by then to keep using RouteFlow.");
         expect(t.html).not.toContain("without interruption");
         expect(t.text).not.toContain("without interruption");
       },
@@ -118,7 +118,8 @@ describe("billing-notification.templates", () => {
     it("the expiry mail keeps its own words (the trial has ended, read-only until a plan)", () => {
       const t = trialEndingTemplate({ ...base, milestone: "TRIAL_ENDING_EXPIRY" });
       expect(t.html).toContain("Your account is now read-only until you choose a plan.");
-      expect(t.html).not.toContain("Choose a plan by then");
+      expect(t.html).not.toContain("your card by then");
+      expect(t.text).toContain("Choose a plan:");
     });
 
     it("7-day milestone: subject and body name the tenant and the date", () => {
@@ -128,7 +129,9 @@ describe("billing-notification.templates", () => {
       expect(t.html).toContain("Hi Jamie");
       expect(t.html).toContain("2026-09-23");
       expect(t.html).toContain("/settings/billing");
-      expect(t.text).toContain("Choose a plan:");
+      expect(t.text).toContain(
+        "Add Your Card: https://www.routeflow.info/settings/billing?card=add",
+      );
     });
 
     it("1-day milestone reads 'tomorrow', not '7 days'", () => {

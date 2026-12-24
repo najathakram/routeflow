@@ -25,6 +25,8 @@ import { AutoLockSwitchService } from "./auto-lock-switch.service";
 import { billingPauseMode } from "./dunning-config";
 import { isLinkPending } from "./link-pending";
 import { firstChargeAnchor } from "./checkout-anchor";
+import { dunningZone } from "./dunning-zone";
+import { isFirstCharge, liveTrialEnd, trialCharge } from "./trial-first-charge";
 import { selfCheckoutEligibility } from "./self-checkout-eligibility";
 import { PlatformPricingService } from "./platform-pricing.service";
 import { ActiveNoCardFlagService } from "./active-no-card-flag.service";
@@ -276,6 +278,7 @@ export class SubscriptionService {
       openInvoiceAmount: extras.openInvoiceAmount,
       paymentMethodSummary: extras.paymentMethodSummary,
       nextCharge: extras.nextCharge,
+      firstChargeAt: await this.firstChargeOf(tenantId, ent, sub),
       pastDueMonthLabel: extras.pastDueMonthLabel,
       graceEndsLabel: extras.graceEndsLabel,
       // B2: only the SERVER knows whether a pause will really happen (BILLING_PAUSE_MODE=enforced). In dark / off the
@@ -284,6 +287,18 @@ export class SubscriptionService {
       // SA-775 rollout: true when the pause holds the lock a banner would threaten, so it drops that line.
       ...(await this.heldLockFlags(tenantId)),
     };
+  }
+
+  /** W-2917 P3: the day a card added in the trial is first charged, while it is ahead and nothing was charged before it. */
+  private async firstChargeOf(
+    tenantId: string,
+    ent: { status: string; trialEndsAt?: Date | null },
+    sub: { stripeSubId?: string | null; nextChargeAt?: Date | null } | null,
+  ): Promise<Date | null> {
+    const at = sub?.stripeSubId ? sub.nextChargeAt : null;
+    if (ent.status !== "ACTIVE" || !at || at <= new Date() || !ent.trialEndsAt) return null;
+    const zone = await dunningZone(this.prisma, tenantId);
+    return isFirstCharge(at, ent.trialEndsAt, zone) ? at : null;
   }
 
   /**
@@ -347,7 +362,7 @@ export class SubscriptionService {
         linkPending: stripeSubId ? await isLinkPending(this.prisma, tenantId, stripeSubId) : false,
         monthly: i.monthly,
         // the end instant reached, billing-status.ts's own rule (`<=`); judged here, the helper stays clock-free
-        trialEnded: trialEnd != null && new Date(trialEnd).getTime() <= now.getTime(),
+        trialEnded: trialEnd == null ? null : new Date(trialEnd).getTime() <= now.getTime(),
         activeNoCardPayNow,
         openRfInvoice,
       };
@@ -377,7 +392,11 @@ export class SubscriptionService {
         });
       }
       // Inside the 91 minutes before a 1st the slot refuses; the anchor it will use once it reopens is the next one.
-      const anchor = firstChargeAnchor(now);
+      // W-2917 P3: with days left in the trial it is the 1st after the trial.
+      const liveEnd = liveTrialEnd(i.ent, now);
+      const anchor = liveEnd
+        ? trialCharge(liveEnd, await dunningZone(this.prisma, tenantId), now).startsAt
+        : firstChargeAnchor(now);
       const held = new Set(i.alreadyHaveAddonSkus);
       return {
         ...verdict,

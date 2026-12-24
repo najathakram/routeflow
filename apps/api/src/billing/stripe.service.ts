@@ -370,11 +370,16 @@ export class StripeService implements OnModuleInit {
    */
   async getDefaultCardSummary(
     customerId: string,
+    subId?: string | null,
   ): Promise<{ brand: string; last4: string; expMonth: number; expYear: number } | null> {
     const customer = await this.client.customers.retrieve(customerId, {
       expand: ["invoice_settings.default_payment_method"],
     });
-    const pm = customer?.invoice_settings?.default_payment_method;
+    let pm = customer?.invoice_settings?.default_payment_method;
+    // Checkout saves the card on the subscription it creates, not on the customer
+    if (!pm && subId)
+      pm = (await this.getSubscription(subId, { expand: ["default_payment_method"] }))
+        ?.default_payment_method;
     const card = pm && typeof pm === "object" ? pm.card : null;
     if (!card || typeof card.last4 !== "string") return null;
     return {

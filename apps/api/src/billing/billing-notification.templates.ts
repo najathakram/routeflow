@@ -80,26 +80,28 @@ export function trialEndingTemplate(params: {
   milestone: TrialEndingMilestone;
   trialEndsAt: string; // pre-formatted date string
 }): BillingEmailTemplate {
-  const upgradeUrl = billingSettingsUrl();
+  // W-2917 P3: before the end the button opens the card step on the Billing page; after it, the plans.
+  const ended = params.milestone === "TRIAL_ENDING_EXPIRY";
+  const upgradeUrl = ended ? billingSettingsUrl() : `${billingSettingsUrl()}?card=add`;
+  const button = ended ? "Choose a plan" : "Add Your Card";
   const headline =
     params.milestone === "TRIAL_ENDING_7D"
       ? "Your trial ends in 7 days"
       : params.milestone === "TRIAL_ENDING_1D"
         ? "Your trial ends tomorrow"
         : "Your trial has ended";
-  const bodyLine =
-    params.milestone === "TRIAL_ENDING_EXPIRY"
-      ? `Your ${escapeHtml(BRAND.name)} trial for <strong>${escapeHtml(params.businessName)}</strong> ended on ${escapeHtml(params.trialEndsAt)}. Your account is now read-only until you choose a plan.`
-      : `Your ${escapeHtml(BRAND.name)} trial for <strong>${escapeHtml(params.businessName)}</strong> ends on ${escapeHtml(params.trialEndsAt)}. Choose a plan by then to keep using ${escapeHtml(BRAND.name)}.`;
+  const bodyLine = ended
+    ? `Your ${escapeHtml(BRAND.name)} trial for <strong>${escapeHtml(params.businessName)}</strong> ended on ${escapeHtml(params.trialEndsAt)}. Your account is now read-only until you choose a plan.`
+    : `Your ${escapeHtml(BRAND.name)} trial for <strong>${escapeHtml(params.businessName)}</strong> ends on ${escapeHtml(params.trialEndsAt)}. Add your card by then to keep using ${escapeHtml(BRAND.name)}.`;
   const html = baseLayout({
     tagline: "Trial",
     bodyHtml: `
       <p style="margin:0 0 8px;font-size:15px;color:#6b7280;">Hi ${escapeHtml(params.adminName)},</p>
       <p style="margin:0 0 16px;font-size:15px;color:#374151;">${bodyLine}</p>
-      ${ctaButtonHtml(upgradeUrl, "Choose a plan")}
+      ${ctaButtonHtml(upgradeUrl, button)}
     `,
   });
-  const text = `Hi ${params.adminName},\n\n${headline}.\n${htmlToPlainText(bodyLine)}\n\nChoose a plan: ${upgradeUrl}`;
+  const text = `Hi ${params.adminName},\n\n${headline}.\n${htmlToPlainText(bodyLine)}\n\n${button}: ${upgradeUrl}`;
   return { subject: `${headline} — ${params.businessName}`, html, text };
 }
 
