@@ -67,11 +67,11 @@ describe("buyer edit allowlist reach (SA-1161 P3)", () => {
   // (invoiceEditDecision refuses anyone else first) and never passes buyerLineIds.
   const TRANSLATOR = "invoices/correction/invoice-line-to-order-edit.ts";
 
-  it("updateOrderItems( is called from exactly 7 sites: 2 buyer-controller, 3 orders-controller, 1 translator, 1 owner-run correction script", () => {
-    expect(count(/\.updateOrderItems\(/g)).toBe(7);
-    // B1659: the owner-run correction script's rename op, admin actor only, never passes buyerLineIds.
+  it("updateOrderItems( is called from exactly 8 sites: 2 buyer-controller, 3 orders-controller, 1 translator, 2 owner-run correction script", () => {
+    expect(count(/\.updateOrderItems\(/g)).toBe(8);
+    // B1659 rename and W-1726 cut ops of the owner-run correction script: admin actor only, never pass buyerLineIds.
     expect(count(/\.updateOrderItems\(/g, ["order-corrections/order-corrections.service.ts"])).toBe(
-      1,
+      2,
     );
     expect(count(/\.updateOrderItems\(/g, ["buyer/buyer.controller.ts"])).toBe(2);
     expect(count(/\.updateOrderItems\(/g, ["orders/orders.controller.ts"])).toBe(3);
