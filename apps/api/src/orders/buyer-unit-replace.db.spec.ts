@@ -308,7 +308,9 @@ describeDb("W-2968: buyer full-list edit of an order with a Case line, real Post
     const s = await seed({ price: 90 });
     await save(s, [{ ...s.keep, qty: 36 }, s.other]);
     expect((await read(s)).cases).toMatchObject({ price: 90, subtotal: 270 });
-    await save(s, [{ ...s.keep, qty: 48 }, s.other]);
+    // the plain line was re-created by the first save: name its new row, as a reloaded page does
+    const plain = { ...s.other, orderItemId: (await read(s)).lines[1].id };
+    await save(s, [{ ...s.keep, qty: 48 }, plain]);
     expect((await read(s)).cases).toMatchObject({ price: 100, subtotal: 400 });
   }, 60_000);
 

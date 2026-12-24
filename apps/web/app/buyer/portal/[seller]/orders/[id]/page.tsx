@@ -103,7 +103,13 @@ interface BuyerEditLine {
   promoFreeUnits?: number | null;
   promoBaseUnits?: number | null;
   /** W-2968: a stored Case line: its own pack, the loose pieces the count carries, and the two saved prices. */
-  unitLine?: { label: string; pack: number; loose: number; qty: number; changedPrice?: number };
+  unitLine?: {
+    label: string;
+    loose: number;
+    qty: number;
+    price: number;
+    changedPrice?: number;
+  };
 }
 
 /** B1395: the row as the one pricing helper reads it (step, typed count and limit all go through it). */
@@ -122,9 +128,9 @@ function unitLineRow(
     editUnit: "CASE",
     unitLine: {
       label: li.unitLabel!,
-      pack,
       loose,
       qty: Number(li.qty),
+      price: Number(li.unitPrice),
       changedPrice: li.changedUnitPrice,
     },
   };
@@ -198,12 +204,6 @@ function buyerLineAmountFreeUnits(item: BuyerEditLine): number {
   return buyerLineFreeUnits(item, buyerLineSplit(item).boxes);
 }
 
-/** W-2968: the price the save will use: the stored one until a Case count changes. */
-function buyerLinePrice(item: BuyerEditLine): number {
-  const u = item.unitLine;
-  return u && item.qty !== u.qty ? (u.changedPrice ?? item.unitPrice) : item.unitPrice;
-}
-
 /**
  * Boxed-aware line amount for the edit preview: a boxed line prices by the BOX
  * (unitPrice is the box price, qty is the piece count), so it prorates as
@@ -211,17 +211,6 @@ function buyerLinePrice(item: BuyerEditLine): number {
  * plain unitPrice*qty over-shows boxed lines by unitsPerBox.
  */
 function buyerLineAmount(item: BuyerEditLine): number {
-  if (item.unitLine) {
-    const { pack, loose } = item.unitLine;
-    const boxes = pack > 1 ? (item.qty - loose) / pack : null;
-    return computeLineSubtotal({
-      unitPrice: buyerLinePrice(item),
-      qty: item.qty,
-      boxes,
-      pieces: boxes == null ? null : loose,
-      unitsPerBox: pack,
-    });
-  }
   const upb = Number(item.unitsPerBox ?? 0);
   const split = buyerLineSplit(item);
   return computeLineSubtotal({
@@ -805,12 +794,12 @@ export default function BuyerOrderDetailPage() {
     const floor = item.unitLine?.qty === item.unitLine?.loose && item.unitLine ? 0 : 1;
     const n = Math.max(floor, Math.trunc(Number(count)) || floor);
     setLimitKey(n > editRowMax(editRowOf(item)) ? editRowKey(item) : null);
+    const qty = setEditRowCount(editRowOf(item), n) + (item.unitLine?.loose ?? 0);
+    const u = item.unitLine;
+    // W-2968: a Case line shows the price the save will use: the stored one until the count changes.
+    const price = u && { unitPrice: qty === u.qty ? u.price : (u.changedPrice ?? u.price) };
     setEditItems((prev) =>
-      prev.map((i) =>
-        editRowKey(i) === editRowKey(item)
-          ? { ...i, qty: setEditRowCount(editRowOf(i), n) + (i.unitLine?.loose ?? 0) }
-          : i,
-      ),
+      prev.map((i) => (editRowKey(i) === editRowKey(item) ? { ...i, qty, ...price } : i)),
     );
   };
 
@@ -1234,7 +1223,7 @@ export default function BuyerOrderDetailPage() {
                           )}
                         </td>
                         <td className="px-4 py-3 text-right text-sm text-navy/70 max-sm:hidden">
-                          {item.unitPrice ? fmt(buyerLinePrice(item)) : "—"}
+                          {item.unitPrice ? fmt(item.unitPrice) : "—"}
                         </td>
                         <td className="px-4 py-3 text-right text-sm font-medium text-navy">
                           {item.unitPrice ? fmt(buyerLineAmount(item)) : "—"}
