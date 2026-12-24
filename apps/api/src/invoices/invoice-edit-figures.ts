@@ -30,8 +30,9 @@ export function assertNoUnitLineOnIssuedEdit(
   items: ReadonlyArray<{ unitLabel?: string | null; qty?: unknown }> | null | undefined,
   inv: { status: unknown; orderId?: string | null },
 ): void {
-  // W-2871: only the sale edit takes a count of 0 ("0 Cases + 8 pcs"); every other save refuses it, as before
-  if (items?.some((i) => i.qty === 0))
+  // W-2871: the body check lets a 0 through only with a unit name, for the sale edit, so here it is refused. A plain 0
+  // is not: the body check refuses a request's, and a save made inside the server takes it, as before.
+  if (items?.some((i) => i.qty === 0 && requestsUnit(i)))
     throw new BadRequestException({
       code: API_ERROR_CODES.INVOICE_SALE_LINE_REFUSED,
       message: "qty must not be less than 0.001",

@@ -25,7 +25,7 @@ describe("an invoice edit's count of 0 (W-2871)", () => {
     expect(qtyRefused({ qty: 0.001 })).toBe(false);
   });
 
-  it("past the sale edit, a 0 is refused even on a draft with no order", () => {
+  it("past the sale edit, a named unit's 0 is refused even on a draft with no order", () => {
     const draft = { status: "DRAFT", orderId: null };
     expect(() => assertNoUnitLineOnIssuedEdit([{ unitLabel: "Case", qty: 0 }], draft)).toThrow(
       "qty must not be less than 0.001",
@@ -41,6 +41,8 @@ describe("an invoice edit's count of 0 (W-2871)", () => {
       message: "qty must not be less than 0.001",
     });
     expect(() => assertNoUnitLineOnIssuedEdit([{ qty: 1 }], draft)).not.toThrow();
+    // the body check refuses a request's plain 0; a save made inside the server takes one, as before
+    expect(() => assertNoUnitLineOnIssuedEdit([{ qty: 0 }], draft)).not.toThrow();
   });
 });
 
