@@ -524,6 +524,25 @@ async function readSaleEdit(
   return { header, lineEdit: { orderId, live, lines, stored }, mirror };
 }
 
+/** W-2956: a loose-pieces take-off that credit refuses is left out, as it used to be; `said` tells the person. */
+function withoutCredited(e: unknown, items: Entry[], stored: StoredRow[], said: string[]) {
+  const no = e instanceof HttpException ? (e.getResponse() as Record<string, unknown>) : null;
+  const stays = stored.filter(
+    (r) =>
+      r.unitLabel != null &&
+      !r.boxes &&
+      num(r.qty) > 0 &&
+      (!no?.orderItemId || r.orderItemId === no.orderItemId) &&
+      items.some((i) => i.id === r.orderItemId && (i.billOnly ? i.action : i.qty === 0)),
+  );
+  if (no?.code !== API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT || stays.length === 0) throw e;
+  for (const r of stays)
+    said.push(
+      `“${text(r.description)}” stayed on the invoice: a credit memo or return already covers it. To take it off, void that credit memo or cancel that return first.`,
+    );
+  return items.filter((i) => !stays.some((r) => r.orderItemId === i.id));
+}
+
 /**
  * The ONE call into the order engine for a sale edit, the save's and the preview's (the "1 translator" site pinned by
  * buyer-edit-input.structure.spec.ts). Staff only: `readSaleEdit` has already required an admin (`mayEditIssuedInvoice`)
@@ -534,6 +553,8 @@ async function editOrderOfSale(
   orderId: string,
   items: Entry[],
   actor: JwtPayload | undefined,
+  stored: StoredRow[],
+  said: string[],
   sale: SaleRevisionInput,
 ) {
   if (sale.mirror)
@@ -543,12 +564,17 @@ async function editOrderOfSale(
       invoiceId: sale.invoiceId,
     });
   const expectedRevisionNumber = sale.mirror?.orderRevision;
-  return deps.orders.updateOrderItems(
-    orderId,
-    { replaceAll: false, items, expectedRevisionNumber } as unknown as UpdateOrderItemsDto,
-    actor,
-    { sale },
-  );
+  const send = async (items: Entry[]): Promise<unknown> => {
+    const dto = { replaceAll: false, items, expectedRevisionNumber } as unknown;
+    try {
+      return await deps.orders.updateOrderItems(orderId, dto as UpdateOrderItemsDto, actor, {
+        sale,
+      });
+    } catch (e) {
+      return send(withoutCredited(e, items, stored, said));
+    }
+  };
+  return send(items);
 }
 
 /** `null`: not a sale correction (no order, a draft, switch off, or only a fee line left out): today's answer. */
@@ -572,7 +598,8 @@ export async function translateInvoiceEdit(
   const { orderId, live, lines, stored } = lineEdit;
   const items = toOrderEdit(stored, lines, dto.items!, shippedAnswersOf(dto));
   if (items.length === 0) return null; // only a fee line was left out: today's answer
-  const edited = (await editOrderOfSale(deps, orderId, items, actor, {
+  const said: string[] = [];
+  const edited = (await editOrderOfSale(deps, orderId, items, actor, stored, said, {
     invoiceId: inv.id,
     expectedUpdatedAt: dto.expectedUpdatedAt!,
     reason: dto.revisionReason?.trim() || null,
@@ -582,7 +609,7 @@ export async function translateInvoiceEdit(
   })) as OrderEditInvoiceOutOfStep | undefined;
   const invoice = await deps.invoices.findOne(inv.id, actor);
   const restated = edited?.invoicesRestated; // W-2591: the save's answer names the credit it moved, as the order edit's does
-  return restated ? { ...invoice, invoicesRestated: restated } : invoice;
+  return { ...invoice, invoicesRestated: restated, notice: said.join(" ") || undefined };
 }
 
 /**
@@ -634,6 +661,7 @@ export interface SaleAnswerRun {
     uncited?: boolean;
   };
   retryable: boolean;
+  notice?: string;
 }
 export interface SalePreview {
   shippedCuts: ShippedCut[];
@@ -712,8 +740,9 @@ export async function previewSaleEdit(
   const run = async (answers: ReadonlyMap<string, ShippedLineAnswer>) => {
     const items = toOrderEdit(stored, lines, dto.items!, answers);
     if (items.length === 0) return null;
-    return dryRunOf(() =>
-      editOrderOfSale(deps, orderId, items, actor, {
+    const said: string[] = [];
+    const answer = await dryRunOf(() =>
+      editOrderOfSale(deps, orderId, items, actor, stored, said, {
         invoiceId: inv.id,
         expectedUpdatedAt,
         reason: null,
@@ -723,6 +752,7 @@ export async function previewSaleEdit(
         ...(mirror ? { mirror: { orderRevision: dto.expectedOrderRevisionNumber } } : {}),
       }),
     );
+    return { ...answer, notice: (answer.figures && said.join(" ")) || undefined };
   };
   const all = (answer: ShippedLineAnswer) =>
     run(new Map(shippedCuts.map((c) => [c.orderItemId, answer])));

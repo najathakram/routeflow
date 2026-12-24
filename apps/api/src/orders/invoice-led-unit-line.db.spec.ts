@@ -22,6 +22,9 @@ jest.mock("../notifications/notifications.service", () => ({
 
 import { randomUUID } from "crypto";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { CreditNotesService } from "../credit-notes/credit-notes.service";
+import { NumberingService } from "../import/numbering.service";
+import { ReturnsService } from "../returns/returns.service";
 import { describeDb } from "../common/testing/db-spec";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -71,6 +74,11 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
   async function cleanupTenant(tenantId: string): Promise<void> {
     const w = { where: { tenantId } };
     await prisma.regulatedSalesLedger.deleteMany(w);
+    await prisma.returnItem.deleteMany(w);
+    await prisma.return.deleteMany(w);
+    await prisma.creditNoteItem.deleteMany(w);
+    await prisma.invoicePayment.deleteMany(w);
+    await prisma.creditNote.deleteMany(w);
     await prisma.changeRequest.deleteMany(w);
     await prisma.auditLog.deleteMany(w);
     await prisma.stockMovement.deleteMany(w);
@@ -1603,5 +1611,157 @@ describeDb("IF-1S PR 6: invoice-led corrections of shipped unit lines, real Post
     await Promise.allSettled([save(s, body), save(s, body)]);
     expect(await takenOff(s)).toMatchObject(gone(0));
     expect(await rowsOf(s)).toEqual([{ type: "SALE", q: 8 }]);
+  }, 90_000);
+
+  // --- W-2956: a credit memo or return already covers the line: it stays, the rest of the save lands --------------------
+  type Source = "memo" | "untied memo" | "return";
+  async function cover(s: Seeded, source: Source) {
+    const row = await prisma.invoiceItem.findFirstOrThrow({ where: { orderItemId: s.line.id } });
+    const head = { tenantId: s.tenantId, customerId: s.order.customerId };
+    if (source === "return") {
+      const item = { tenantId: s.tenantId, productId: s.product.id, qty: 2, subtotal: 4 };
+      return prisma.return.create({
+        data: {
+          ...head,
+          orderId: s.order.id,
+          reason: "DAMAGED",
+          items: { create: [{ ...item, sourceInvoiceItemId: row.id }] },
+        },
+      });
+    }
+    const invoiceItemId = source === "memo" ? row.id : null;
+    return prisma.creditNote.create({
+      data: {
+        ...head,
+        invoiceId: s.invoice.id,
+        creditNoteNumber: `CN-${s.tenantId.slice(0, 8)}`,
+        amount: 4,
+        status: "ISSUED",
+        items: { create: [{ tenantId: s.tenantId, invoiceItemId, qty: 2, amount: 4 }] },
+      } as any,
+    });
+  }
+  const stayed = (s: Seeded) =>
+    `“Widget ${s.principal.tenantSlug}” stayed on the invoice: a credit memo or return already covers it. To take it off, void that credit memo or cancel that return first.`;
+
+  /** [what, the other line's change, the invoice's own change, total after, what the save wrote] */
+  const REST = [
+    ["alone", {}, {}, 36, {}],
+    ["with a price", { unitPrice: 4, overrideReason: "Agreed price" }, {}, 32, { unitPrice: 4 }],
+    ["with a cut", { qty: 3 }, {}, 31, { qty: 3 }],
+    ["with a raise", { qty: 6 }, {}, 46, { qty: 6 }],
+    ["with a line note", { notes: "Top shelf" }, {}, 36, { notes: "Top shelf" }],
+    ["with an invoice note", {}, { notes: "Ring" }, 36, {}],
+    ["with a due date", {}, { dueDate: "2027-01-15" }, 36, {}],
+  ] as const;
+  const CASES_OF_CREDIT = (["memo", "untied memo", "return"] as const).flatMap((source) =>
+    (
+      [
+        ["KEPT", 0],
+        ["CAME_BACK", 12],
+      ] as const
+    ).flatMap(([answer, kept]) =>
+      // a memo tied to no line also refuses a lower total, so its "other change" is a raise
+      REST.filter(
+        (_r, i) => source === "memo" || i === 5 || i === (source === "return" ? 1 : 3),
+      ).map(
+        ([what, plain, header, total, wrote]) =>
+          [source, answer, what, kept, plain, header, total, wrote] as const,
+      ),
+    ),
+  );
+
+  it.each(CASES_OF_CREDIT)(
+    "W-2956: a %s on the line, %s, %s: the line stays, the rest saves, the preview said both",
+    async (source, answer, _what, kept, plain, header, total, wrote) => {
+      const s = await seedLoose("0 Cases + 8 pcs", kept);
+      await cover(s, source);
+      const body = { ...(await bodyOf(s, null, { answer, plain })), ...header };
+      const said = (await preview(s, body)).saleEdit!.byAnswer[answer];
+      expect(said).toMatchObject({ wouldRefuse: null, totalAfter: total, notice: stayed(s) });
+      const saved: any = await save(s, body);
+      expect(saved.notice).toBe(stayed(s));
+      expect(await takenOff(s)).toMatchObject({
+        billed: [8, 16],
+        delivered: 8 + kept,
+        invoiceLines: 1,
+        totals: [total, total, 0],
+      });
+      const other = await prisma.orderItem.findUniqueOrThrow({ where: { id: s.plain!.id } });
+      const got: any = { ...other, qty: Number(other.qty), unitPrice: Number(other.unitPrice) };
+      expect(got).toMatchObject(wrote);
+      const inv = await prisma.invoice.findUniqueOrThrow({ where: { id: s.invoice.id } });
+      expect(inv).toMatchObject({
+        ...("notes" in header && { notes: header.notes }),
+        ...("dueDate" in header && { dueDate: new Date(header.dueDate) }),
+      });
+      await expectParity(s);
+    },
+    90_000,
+  );
+
+  it("W-2956: 3 Cases + 8 pcs with a credit memo is still refused, nothing saved", async () => {
+    const s = await seedLoose("3 Cases + 8 pcs");
+    await cover(s, "memo");
+    const body = await bodyOf(s, null, { plain: { unitPrice: 4, overrideReason: "Agreed" } });
+    const said = (await preview(s, body)).saleEdit!.byAnswer.KEPT;
+    expect(said.wouldRefuse).toBe("ORDER_EDIT_BELOW_CREDIT");
+    expect(said.notice).toBeUndefined();
+    await expect(save(s, body)).rejects.toMatchObject({
+      response: { code: "ORDER_EDIT_BELOW_CREDIT" },
+    });
+    expect((await takenOff(s)).totals).toEqual([108, 108, 0]);
+  }, 90_000);
+
+  // The sentence's advice, through the services' own void and cancel.
+  it.each(["memo", "untied memo", "return"] as const)(
+    "W-2956: after the %s is undone as the sentence says, the line comes off",
+    async (source) => {
+      const s = await seedLoose();
+      const quiet: any = new Proxy({}, { get: () => jest.fn() });
+      await tenantCtx.run(s.tenantId, async () => {
+        const memos = new CreditNotesService(
+          prisma,
+          quiet,
+          quiet,
+          quiet,
+          new NumberingService(prisma),
+        );
+        if (source === "return") {
+          const ret: any = await cover(s, source);
+          await ReturnsService.prototype.reject.call({ prisma }, ret.id);
+          return;
+        }
+        const row = await prisma.invoiceItem.findFirstOrThrow({
+          where: { orderItemId: s.line.id },
+        });
+        const items =
+          source === "memo" ? [{ invoiceItemId: row.id, qty: 2, amount: 4 }] : undefined;
+        const made: any = await memos.create({
+          customerId: s.order.customerId,
+          invoiceId: s.invoice.id,
+          amount: 4,
+          ...(items && { items }),
+        } as any);
+        const held: any = await save(s, await bodyOf(s, null));
+        expect(held.notice).toBe(stayed(s));
+        await memos.voidWithReversal(made.id, s.principal.sub);
+      });
+      const freed: any = await save(s, await bodyOf(s, null));
+      expect(freed.notice).toBeUndefined();
+      expect(await takenOff(s)).toMatchObject(gone(8)); // "Not back": the goods stay delivered
+    },
+    90_000,
+  );
+
+  it("W-2956: a credit memo tied to no line still refuses a save that lowers the total, as before", async () => {
+    const s = await seedLoose();
+    await cover(s, "untied memo");
+    const body = await bodyOf(s, null, { plain: { unitPrice: 4, overrideReason: "Agreed" } });
+    const said = (await preview(s, body)).saleEdit!.byAnswer.KEPT;
+    expect(said.wouldRefuse).toBe("ORDER_EDIT_BELOW_CREDIT");
+    expect(said.notice).toBeUndefined();
+    await expect(save(s, body)).rejects.toMatchObject({ status: 409 });
+    expect((await takenOff(s)).totals).toEqual([36, 36, 0]);
   }, 90_000);
 });
