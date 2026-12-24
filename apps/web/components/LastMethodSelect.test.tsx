@@ -107,9 +107,19 @@ describe.each(["picker", "plain"] as const)("the first method of a new payment (
     last.c1 = answer.promise;
     const { rerender } = renderWithProviders(<Form kind={kind} />);
     rerender(<Form kind={kind} reference="R-1" />);
+    rerender(<Form kind={kind} />); // cleared to type it again
     answer.answer("CHECK");
     await settle();
     expect(select().value).toBe("CASH");
+  });
+
+  it("a reference left from the last open does not count as typed", async () => {
+    const answer = slow();
+    last.c1 = answer.promise;
+    const { rerender } = renderWithProviders(<Form kind={kind} reference="OLD" />);
+    rerender(<Form kind={kind} />); // the parent's reset on open
+    answer.answer("CHECK");
+    await waitFor(() => expect(select().value).toBe("CHECK"));
   });
 
   it("follows the customer: the next one's last method, or the form's own again", async () => {
@@ -155,6 +165,18 @@ describe("the shared picker", () => {
     await waitFor(() => expect(select().value).toBe("CHECK"));
     rerender(<Form kind="picker" customerId="c2" />);
     await waitFor(() => expect(select().value).toBe("ACH"));
+  });
+
+  it("moves off a method picked before the list loads when the business has switched it off", async () => {
+    const list = slow();
+    mockGet.mockImplementationOnce(async () => {
+      await list.promise;
+      return { data: { methods: ["CASH", "OTHER"], defaultMethod: null } };
+    });
+    renderWithProviders(<Form kind="picker" customerId="" />);
+    fireEvent.change(select(), { target: { value: "ZELLE" } });
+    list.answer(null);
+    await waitFor(() => expect(select().value).toBe("CASH"));
   });
 
   it("keeps Check, and what was typed, once a check number is typed", async () => {

@@ -72,7 +72,7 @@ describeDb("W-2957: the customer's last payment method (db)", () => {
             invoiceId: invoice.id,
             amount: 10,
             method,
-            paidAt: new Date(Date.UTC(2026, 10, day)),
+            paidAt: new Date(Date.UTC(2026, 0, day)),
             ...extra,
           }),
         advance: (method: string, day: number, extra: Record<string, unknown> = {}) =>
@@ -81,7 +81,7 @@ describeDb("W-2957: the customer's last payment method (db)", () => {
             amount: 10,
             balance: 10,
             method,
-            receivedAt: new Date(Date.UTC(2026, 10, day)),
+            receivedAt: new Date(Date.UTC(2026, 0, day)),
             ...extra,
           }),
         cardRequest: (extra: Record<string, unknown>) =>
@@ -142,6 +142,31 @@ describeDb("W-2957: the customer's last payment method (db)", () => {
     expect(await b.last(acme.customerId)).toBe("CHECK");
     await acme.pay("ACH", 8);
     expect(await b.last(acme.customerId)).toBe("ACH");
+  });
+
+  it("reads an imported payment on its own date, and never the import's stand-in", async () => {
+    const b = await business();
+    const [acme, placeholder] = [await b.customer(), await b.customer()];
+    const imported = (day: number) => ({ createdAt: new Date(Date.UTC(2025, 0, day)) });
+    // the import moment lands in paidAt; the real date is createdAt, and the file's order is not the dates' order
+    await acme.pay("CHECK", 20, imported(9));
+    await acme.pay("CASH", 21, imported(3));
+    expect(await b.last(acme.customerId)).toBe("CHECK");
+    await acme.pay("ZELLE", 2); // recorded here, before the day of the import
+    expect(await b.last(acme.customerId)).toBe("ZELLE");
+    await placeholder.pay("OTHER", 20, { reference: "zoho-import", ...imported(9) });
+    expect(await b.last(placeholder.customerId)).toBeNull();
+  });
+
+  it("on the same day the one entered last wins, a payment or an advance", async () => {
+    const b = await business();
+    const acme = await b.customer();
+    const entered = (hour: number) => ({ createdAt: new Date(Date.UTC(2026, 0, 6, hour)) });
+    await acme.pay("CASH", 5, entered(9));
+    await acme.pay("CHECK", 5, entered(8));
+    expect(await b.last(acme.customerId)).toBe("CASH");
+    await acme.advance("ZELLE", 5, entered(10));
+    expect(await b.last(acme.customerId)).toBe("ZELLE");
   });
 
   it("never reads another business's customer", async () => {

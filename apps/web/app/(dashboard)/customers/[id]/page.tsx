@@ -3655,7 +3655,7 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                   method={advanceForm.method}
                   onMethodChange={(method) => setAdvanceForm((f) => ({ ...f, method }))}
                   customerId={id}
-                  settled={!!advanceForm.reference}
+                  settled={!!advanceForm.reference || createAdvance.isPending}
                   className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
                 />
               </div>

@@ -395,7 +395,7 @@ function RecordPaymentModal({ onClose }: { onClose: () => void }) {
             onCheckChange={setCheck}
             applyDefault
             customerId={customerId}
-            settled={!!reference}
+            settled={!!reference || record.isPending}
           />
         </div>
 

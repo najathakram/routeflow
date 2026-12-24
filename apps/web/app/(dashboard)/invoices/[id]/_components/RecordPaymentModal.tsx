@@ -134,7 +134,7 @@ export function RecordPaymentModal({
           storedMethod={prefill?.method}
           applyDefault={!prefill?.method}
           customerId={customerId}
-          settled={!!form.reference}
+          settled={!!form.reference || isPending}
         />
 
         <div>

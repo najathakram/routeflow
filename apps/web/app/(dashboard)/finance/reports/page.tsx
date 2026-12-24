@@ -2166,7 +2166,7 @@ function LedgerReport() {
                   method={payMethod}
                   onMethodChange={setPayMethod}
                   customerId={paymentModal.customerId}
-                  settled={!!payRef}
+                  settled={!!payRef || recordPayment.isPending}
                   className="h-9 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
                 />
               </div>

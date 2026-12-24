@@ -6,7 +6,8 @@ import { useLastPaymentMethod, usePaymentMethods } from "@/lib/api/payment-metho
  * The first choice of a new payment form: the customer's last method (W-2957), else what the form starts on today (its
  * own method, or with `businessDefault` the business's default / first enabled one, W-1474). An answer that comes late
  * moves the form only while the person has not chosen: spread `chosen` on the select (opening the list counts, since
- * keeping the shown method fires no change), and pass `settled` once something typed belongs to the shown method.
+ * keeping the shown method fires no change), and pass `settled` once a reference is typed for the shown method or it is
+ * being saved: from then on it is chosen, also when the reference is cleared or the save fails.
  */
 export function useStartingPaymentMethod({
   method,
@@ -27,6 +28,7 @@ export function useStartingPaymentMethod({
   const business = usePaymentMethods();
   const last = useLastPaymentMethod(off ? undefined : customerId);
   const picked = React.useRef(false);
+  const stale = React.useRef(settled); // a reopened form still holds the last one's reference until its reset runs
   const start = React.useRef(method); // the form's own starting method
   const movedTo = React.useRef<SelectablePaymentMethod | null>(null);
   // a business that switched the shown method off: the select cannot show it, so it moves even when settled
@@ -35,7 +37,9 @@ export function useStartingPaymentMethod({
     if (off) return;
     // Not a one-shot: a parent that resets the form on open runs after this mounts. What it sets is the new start.
     if (method !== movedTo.current) start.current = method;
-    if ((picked.current || settled) && shown) return;
+    if (!settled) stale.current = false;
+    else if (!stale.current) picked.current = true;
+    if (picked.current && shown) return;
     const today =
       businessDefault && business.ready ? newPaymentMethod(business, start.current) : start.current;
     const target = last ?? today;
