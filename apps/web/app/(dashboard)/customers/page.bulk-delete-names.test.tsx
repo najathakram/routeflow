@@ -61,10 +61,11 @@ const refuse = (message: string) =>
   mockBatchDelete.mockRejectedValue({ response: { status: 409, data: { message } } });
 
 /** Select everyone, press Delete, confirm. */
-async function deleteAll() {
+async function deleteAll(beforeDelete?: () => void) {
   renderWithProviders(<CustomersPage />);
   fireEvent.click(screen.getByRole("button", { name: /^select$/i }));
   fireEvent.click(within(screen.getByRole("table")).getAllByRole("checkbox")[0]);
+  beforeDelete?.();
   fireEvent.click(screen.getByRole("button", { name: "Delete 51" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
@@ -72,7 +73,23 @@ async function deleteAll() {
 }
 
 describe("CustomersPage: bulk delete blocked by invoices (W-2984)", () => {
-  beforeEach(() => jest.clearAllMocks());
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockData.data = mockRows;
+  });
+
+  it.each([
+    [3, 1, "Ben, Cy and 1 more."],
+    [5, 1, "Ben, Cy, Dee and 2 more."],
+    [2, 2, "2 customers not shown in this list."],
+    [1, 1, "1 customer not shown in this list."],
+  ])("%i blocked, the first %i no longer listed: no id is shown", async (n, gone, ending) => {
+    refuse(serverText(n));
+    await deleteAll(() => {
+      mockData.data = mockRows.slice(gone);
+    });
+    expect(await screen.findByText(`${HEAD}${ending}`)).toBeInTheDocument();
+  });
 
   it.each([
     [1, "Ann."],

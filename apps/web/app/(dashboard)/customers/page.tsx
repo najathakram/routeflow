@@ -447,14 +447,18 @@ export default function CustomersPage() {
       const text = err?.response?.data?.message;
       const blocked =
         typeof text === "string" ? Array.from(selected).filter((id) => text.includes(id)) : [];
-      const names = blocked.map((id) => {
+      // A selection outlives a search or a page change: a customer no longer listed is counted, never shown by id.
+      const names = blocked.flatMap((id) => {
         const c = customers.find((x) => x.id === id);
-        return c?.businessName?.trim() || c?.contactName || id;
+        return c?.businessName?.trim() || c?.contactName || [];
       });
+      const who = names.length
+        ? shortNameList(names, blocked.length - names.length)
+        : `${blocked.length} customer${blocked.length !== 1 ? "s" : ""} not shown in this list`;
       toast({
         title: "Failed to delete customers",
         description: blocked.length
-          ? `${text.slice(0, Math.min(...blocked.map((id) => text.indexOf(id))))}${shortNameList(names)}.`
+          ? `${text.slice(0, Math.min(...blocked.map((id) => text.indexOf(id))))}${who}.`
           : text,
         variant: "error",
       });

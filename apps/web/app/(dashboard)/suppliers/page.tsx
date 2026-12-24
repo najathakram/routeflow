@@ -791,12 +791,12 @@ export default function SuppliersPage() {
         });
         exitSelectMode();
       } else {
-        const names = shortNameList(
-          failed.map((id) => suppliers.find((s) => s.id === id)?.name ?? id),
-        );
+        // A supplier no longer listed (a search after selecting) is counted, never shown by id.
+        const known = failed.flatMap((id) => suppliers.find((s) => s.id === id)?.name || []);
+        const names = known.length ? `: ${shortNameList(known, failed.length - known.length)}` : "";
         toast({
           title: `Deleted ${ids.length - failed.length} of ${ids.length}`,
-          description: `${failed.length} couldn't be deleted: ${names}`,
+          description: `${failed.length} couldn't be deleted${names}`,
           variant: "error",
         });
         setSelected(new Set(failed)); // a retry confirms the right count

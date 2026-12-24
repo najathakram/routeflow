@@ -16,4 +16,11 @@ describe("shortNameList", () => {
   ])("%j", (names, text) => {
     expect(shortNameList(names)).toBe(text);
   });
+
+  it.each([
+    [["Ann"], 1, "Ann and 1 more"],
+    [["Ann", "Ben", "Cy", "Dee"], 2, "Ann, Ben, Cy and 3 more"],
+  ])("%j with %i unnamed", (names, unnamed, text) => {
+    expect(shortNameList(names, unnamed)).toBe(text);
+  });
 });

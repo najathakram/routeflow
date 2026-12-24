@@ -97,4 +97,25 @@ describe("OB-3 supplier actions", () => {
       data.data = rows;
     }
   });
+
+  it.each([
+    [1, "2 couldn't be deleted: Shop 2 and 1 more"],
+    [2, "2 couldn't be deleted"],
+  ])("%i failed supplier(s) no longer listed: no id is shown (W-2984)", async (gone, message) => {
+    del.mockRejectedValue(new Error("has bills"));
+    const two = [1, 2].map((i) => ({ ...rows[0], id: `m${i}`, name: `Shop ${i}` }));
+    data.data = two;
+    try {
+      renderWithProviders(<SuppliersPage />);
+      fireEvent.click(screen.getByRole("button", { name: "Select" }));
+      fireEvent.click(screen.getByLabelText("Select all"));
+      data.data = two.slice(gone);
+      fireEvent.click(screen.getByRole("button", { name: "Delete 2" }));
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: /^delete/i }));
+      expect(await screen.findByText(message)).toBeInTheDocument();
+    } finally {
+      data.data = rows;
+    }
+  });
 });
