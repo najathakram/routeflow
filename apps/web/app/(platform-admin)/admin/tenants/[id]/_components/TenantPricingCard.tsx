@@ -299,8 +299,11 @@ function savedMessage(sync: PriceSyncResult, asked: PriceOverrideEffective): str
 export function TenantPricingCard({
   tenantId,
   readAgainOn,
+  onPricing,
 }: {
   tenantId: string;
+  /** Each pricing read, or null while the price is not known (just saved, or a failed read). Pass a stable function. */
+  onPricing?: (p: TenantPricingResponse | null) => void;
   /** The business as the page last read it: a new read (a payment recorded) reads the pricing, link and pay plan again. */
   readAgainOn?: unknown;
 }) {
@@ -396,10 +399,12 @@ export function TenantPricingCard({
       if (!again) {
         setLoading(true);
         setLoadError(null);
+        onPricing?.(null);
       }
       fetchTenantPricing(tenantId)
         .then((data) => {
           setPricing(data);
+          onPricing?.(data);
           setLoadError(null);
           const keepTyped = again && loaded.current;
           loaded.current = true;
@@ -412,12 +417,13 @@ export function TenantPricingCard({
           setAnnualInput(data.override.annual == null ? "" : String(data.override.annual));
         })
         .catch((err) => {
+          onPricing?.(null);
           if (again && loaded.current) return; // keep what is shown
           setLoadError(platformPricingErrorMessage(err, "Failed to load pricing"));
         })
         .finally(() => setLoading(false));
     },
-    [tenantId],
+    [tenantId, onPricing],
   );
 
   React.useEffect(() => {
@@ -573,7 +579,7 @@ export function TenantPricingCard({
 
           {msg && (
             <div
-              className={`rounded-lg px-4 py-3 text-sm ring-1 break-all ${
+              className={`rounded-lg px-4 py-3 text-sm ring-1 [overflow-wrap:anywhere] ${
                 msg.type === "success"
                   ? "bg-green-900/30 text-green-300 ring-green-700/50"
                   : "bg-red-900/30 text-red-300 ring-red-700/50"
