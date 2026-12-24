@@ -1,26 +1,46 @@
 import { HttpException, Injectable, OnModuleInit } from "@nestjs/common";
+import { requestAuditActor } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
-import { AfterCommit } from "../common/after-commit";
 import { savedToDeliverLater } from "../orders/invoice-first-origin";
 import { underKey } from "../orders/invoice-first-sale";
+import type { OrdersService } from "../orders/orders.service";
 import { InvoiceSaleVoider, voidCancelsSale, voidSale } from "./correction/void-sale";
+import type { InvoicesService } from "./invoices.service";
+import { releasePaymentRowInTx } from "./payment-row-writer";
 
 /** `deleteInvoice`'s own transaction body. */
-export type InvoiceDeleteRun<T> = (tx: any, after: AfterCommit) => Promise<T>;
+type DeleteBody<T> = (tx: any) => Promise<T>;
 
 export interface SaleDeletePort {
-  /** `null`: this delete cancels no sale, delete the invoice as ever. */
-  deleteCancellingSale<T>(
+  /** The transaction this delete runs in: Void sale's when it cancels a deliver-later sale, else one of its own. */
+  transactionFor(
     id: string,
     user: JwtPayload,
-    run: InvoiceDeleteRun<T>,
-  ): Promise<T | null>;
+  ): { tenantTransaction<T>(body: DeleteBody<T>): Promise<T> };
+}
+
+/**
+ * A draft whose payment rows are ALL live store credit: the credit goes back and each row is released, as Discard draft
+ * does. With any other row (money, deposit, voided) nothing is touched and the delete refuses as ever.
+ */
+async function releaseStoreCredit(
+  invoices: InvoicesService,
+  tx: any,
+  invoiceId: string,
+  tenantId: string | null,
+): Promise<void> {
+  const rows = await tx.invoicePayment.findMany({ where: { invoiceId } });
+  if (rows.length === 0) return;
+  if (!rows.every((p: any) => p.method === "CREDIT_NOTE" && p.status !== "VOID")) return;
+  await invoices.releaseWalletPaymentsInTx(tx, invoiceId);
+  for (const p of await tx.invoicePayment.findMany({ where: { invoiceId } }))
+    await releasePaymentRowInTx(tx, p.tenantId ?? tenantId, requestAuditActor(), p);
 }
 
 /**
  * W-2883: deleting a deliver-later draft cancels its sale, as Void on it does (W-2860). It is Void sale's own transaction:
- * `run` deletes the row while it is still a DRAFT (every delete refusal unchanged), then the cancel returns the goods and
- * the credit. Both commit or neither does, under the sale's own key lock.
+ * the delete body removes the row while it is still a DRAFT (every delete refusal unchanged), then the cancel returns the
+ * goods and the credit. Both commit or neither does, under the sale's own key lock.
  */
 @Injectable()
 export class InvoiceSaleDeleter implements OnModuleInit, SaleDeletePort {
@@ -30,7 +50,17 @@ export class InvoiceSaleDeleter implements OnModuleInit, SaleDeletePort {
     this.sale.invoices.attachSaleDeleter(this);
   }
 
-  async deleteCancellingSale<T>(id: string, user: JwtPayload, run: InvoiceDeleteRun<T>) {
+  transactionFor(id: string, user: JwtPayload) {
+    return {
+      tenantTransaction: async <T>(body: DeleteBody<T>): Promise<T> => {
+        const done = await this.cancelWithDelete(id, user, body);
+        return done ? done.deleted : this.sale.prisma.tenantTransaction(body);
+      },
+    };
+  }
+
+  /** `null`: this delete cancels no sale (nothing was written), delete the invoice as ever. */
+  private async cancelWithDelete<T>(id: string, user: JwtPayload, body: DeleteBody<T>) {
     const { prisma, featureConfig, orders, invoices, gateway } = this.sale;
     const db = prisma.forTenant();
     const read = () =>
@@ -45,7 +75,6 @@ export class InvoiceSaleDeleter implements OnModuleInit, SaleDeletePort {
     return underKey(prisma.getTenantId() ?? null, order?.idempotencyKey ?? undefined, async () => {
       const now = await read(); // again, in the sale's turn
       if (!now || !(await voidCancelsSale(this.sale, now))) return null;
-      const after = new AfterCommit();
       let deleted!: T;
       let shown: ReturnType<typeof invoices.findOne> | undefined; // read once: the row is gone afterwards
       const deps = {
@@ -54,9 +83,9 @@ export class InvoiceSaleDeleter implements OnModuleInit, SaleDeletePort {
         gateway,
         invoices: { findOne: () => (shown ??= invoices.findOne(id, user)) },
         orders: Object.assign(Object.create(orders) as typeof orders, {
-          cancelOrderInTx: async (...args: Parameters<typeof orders.cancelOrderInTx>) => {
-            after.reset();
-            deleted = await run(args[0], after);
+          cancelOrderInTx: async (...args: Parameters<OrdersService["cancelOrderInTx"]>) => {
+            await releaseStoreCredit(invoices, args[0], id, prisma.getTenantId());
+            deleted = await body(args[0]);
             return orders.cancelOrderInTx(...args);
           },
         }),
@@ -65,12 +94,13 @@ export class InvoiceSaleDeleter implements OnModuleInit, SaleDeletePort {
         await voidSale(deps, id, {}, user, undefined, true);
       } catch (e) {
         if (!(e instanceof HttpException) || e.getStatus() >= 500) throw e;
+        // A till (pickup) sale asks VOID_SALE: without it the delete is still theirs, as before (never a new refusal).
+        if (e.getStatus() === 403) return null;
         const still = await read();
         if (!still || (await voidCancelsSale(this.sale, still))) throw e; // nothing was written
         return null; // Void sale no longer takes it: delete the invoice alone
       }
-      after.flush();
-      return deleted;
+      return { deleted };
     });
   }
 }

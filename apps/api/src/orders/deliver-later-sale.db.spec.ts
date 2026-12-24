@@ -526,14 +526,145 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
     }
   }, 60_000);
 
-  // The draft carries the credit as a payment row, which this delete has never erased (Discard draft does).
-  it("W-2883 Delete of a draft holding used credit: refused as before, nothing written", async () => {
+  const released = (tenantId: string) => events(tenantId, "payment.released");
+  const notes = async (tenantId: string) =>
+    (
+      await h.prisma.creditNote.findMany({
+        where: { tenantId },
+        orderBy: { amount: "desc" },
+        select: { amountUsed: true, status: true },
+      })
+    ).map((n) => [Number(n.amountUsed), n.status]);
+  /** A saved deliver-later draft paid partly from two credit notes (10.00 and 7.00). */
+  const twoNotes = async () => {
     const t = await seed();
     const d = await t.save();
-    const before = await t.book(d);
-    expect(before).toMatchObject({ creditRows: 1, creditUsed: 10 });
-    expect((await refusal(remove(t, d.id))).message).toContain("payment history");
-    expect(await t.book(d)).toEqual(before);
+    const first = await h.prisma.creditNote.findFirstOrThrow({ where: { tenantId: t.tenantId } });
+    const second = await h.prisma.creditNote.create({
+      data: {
+        tenantId: t.tenantId,
+        customerId: first.customerId,
+        creditNoteNumber: `CN-W2883-${randomUUID().slice(0, 8)}`,
+        amount: 7,
+        amountUsed: 7,
+        status: "APPLIED",
+      },
+    });
+    await h.prisma.invoicePayment.create({
+      data: {
+        tenantId: t.tenantId,
+        invoiceId: d.id,
+        amount: 7,
+        method: "CREDIT_NOTE",
+        status: "PAID",
+        creditNoteId: second.id,
+      } as never,
+    });
+    return { t, d };
+  };
+
+  it("W-2883 Delete of a draft holding used credit: both notes get it back to the cent, each row audited, once", async () => {
+    const { t, d } = await twoNotes();
+    expect(await t.book(d)).toMatchObject({ creditRows: 2, creditUsed: 10 });
+    const presses = await Promise.allSettled([remove(t, d.id), remove(t, d.id)]);
+    expect(presses.map((p) => p.status).sort()).toEqual(["fulfilled", "rejected"]);
+    expect(await t.book(d)).toMatchObject(CANCELLED);
+    expect(await notes(t.tenantId)).toEqual([
+      [0, "ISSUED"],
+      [0, "ISSUED"],
+    ]);
+    expect(await released(t.tenantId)).toBe(2);
+    expect(await h.prisma.invoicePayment.count({ where: { tenantId: t.tenantId } })).toBe(0);
+  }, 60_000);
+
+  it.each([
+    ["a payment", { method: "CASH", status: "PAID" }],
+    ["a draft check", { method: "CHECK", status: "DRAFT" }],
+    ["a deposit", { method: "ADVANCE", status: "PAID" }],
+    ["a voided row", { method: "CREDIT_NOTE", status: "VOID" }],
+  ])(
+    "W-2883 Delete with used credit and %s: refused as before, nothing written",
+    async (_n, row) => {
+      const { t, d } = await twoNotes();
+      await h.prisma.invoicePayment.create({
+        data: { tenantId: t.tenantId, invoiceId: d.id, amount: 1, ...row } as never,
+      });
+      const before = [await t.book(d), await notes(t.tenantId)];
+      expect((await refusal(remove(t, d.id))).message).toContain("payment history");
+      expect([await t.book(d), await notes(t.tenantId)]).toEqual(before);
+      expect(await released(t.tenantId)).toBe(0);
+    },
+    60_000,
+  );
+
+  it("W-2883 Delete: a failure after the credit went back rolls all of it back", async () => {
+    const { t, d } = await twoNotes();
+    const before = [await t.book(d), await notes(t.tenantId)];
+    jest
+      .spyOn(h.orders, "settleStockForEdit" as never)
+      .mockRejectedValueOnce(new BadRequestException("stock") as never);
+    expect(await refusal(remove(t, d.id))).toMatchObject({ message: "stock" });
+    expect([await t.book(d), await notes(t.tenantId)]).toEqual(before);
+    expect(await released(t.tenantId)).toBe(0);
+  }, 60_000);
+
+  it("W-2883 Delete by someone who may not void a sale: never refused; a till sale stays, as before", async () => {
+    for (const [fulfillPath, order, shelf] of [
+      [undefined, "CANCELLED", [100, 100]],
+      ["PICKUP", "PENDING", [85, 96]],
+    ] as const) {
+      const t = await seed();
+      const d = await t.save(NO_CREDIT);
+      if (fulfillPath)
+        await h.prisma.order.update({ where: { id: d.orderId }, data: { fulfillPath } });
+      await h.prisma.user.update({
+        where: { id: t.user.sub },
+        data: { role: "OPERATOR", deniedPermissionGroups: ["COUNTER"] } as never,
+      });
+      const clerk = { ...t.user, role: "OPERATOR" } as JwtPayload;
+      await t.inTenant(() => h.invoicesService.deleteInvoice(d.id, clerk));
+      expect(await t.book(d)).toMatchObject({ order, invoice: "gone", shelf });
+    }
+  }, 60_000);
+
+  /** Runs `change` between the delete's first look and Void sale's cancel. */
+  const meanwhile = (change: () => Promise<unknown>) => {
+    const find = h.invoicesService.findOne.bind(h.invoicesService);
+    jest.spyOn(h.invoicesService, "findOne").mockImplementationOnce(async (...args) => {
+      const read = await find(...args);
+      await change();
+      return read;
+    });
+  };
+
+  it("W-2883 Delete while the sale changes: it falls back to the old delete, or refuses with nothing done", async () => {
+    const out = await seed();
+    const gone = await out.save(NO_CREDIT);
+    meanwhile(() => setOrder(gone.orderId, "OUT_FOR_DELIVERY"));
+    await remove(out, gone.id);
+    expect(await out.book(gone)).toMatchObject({
+      order: "OUT_FOR_DELIVERY",
+      invoice: "gone",
+      shelf: [85, 96],
+    });
+
+    const paid = await seed();
+    const d = await paid.save(NO_CREDIT);
+    const before = await paid.book(d);
+    meanwhile(() =>
+      h.prisma.invoicePayment.create({
+        data: {
+          tenantId: paid.tenantId,
+          invoiceId: d.id,
+          amount: 1,
+          method: "CASH",
+          status: "PAID",
+        } as never,
+      }),
+    );
+    expect((await refusal(remove(paid, d.id))).message).toContain("payment history");
+    expect(await paid.book(d)).toEqual(before);
+    expect(await events(paid.tenantId, "order.cancelled")).toBe(0);
   }, 60_000);
 
   it.each(["PENDING", "CONFIRMED"])(

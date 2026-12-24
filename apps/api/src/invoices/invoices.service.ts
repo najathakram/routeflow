@@ -3870,7 +3870,9 @@ export class InvoicesService {
   // ─── Delete ───────────────────────────────────────────────────────────────
 
   async deleteInvoice(id: string, user?: JwtPayload) {
-    const run = async (tx: any, after: AfterCommit) => {
+    // W-2883: a deliver-later draft's delete runs on Void sale's transaction, which cancels the sale with it
+    const deps = { prisma: (user && this.saleDeleter?.transactionFor(id, user)) || this.prisma };
+    return withAfterCommit(deps.prisma, async (tx, after) => {
       // SA-608g (SA-214: Order -> Invoice -> CreditNote): read the invoice UNLOCKED only for its order,
       // lock the order, then the invoice (never the invoice first: rederiveInvoicedQty writes the
       // order's items below, so Invoice -> Order would invert SA-214 against an order-edit sync), and
@@ -3944,10 +3946,7 @@ export class InvoicesService {
       );
 
       return { id, message: "Invoice deleted successfully" };
-    };
-    // W-2883: a deliver-later draft's delete cancels its sale in the same transaction
-    const cancelled = user && (await this.saleDeleter?.deleteCancellingSale(id, user, run));
-    return cancelled || withAfterCommit(this.prisma, run);
+    });
   }
 
   // ─── Standalone (bulk-allocation) payment ────────────────────────────────
