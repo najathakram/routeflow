@@ -1595,7 +1595,7 @@ export class PlatformAdminService {
         const repeated = await findRecentIdenticalActivation(tx, {
           tenantId: id,
           now,
-          plan,
+          plan: dto.plan,
           paymentMethod: dto.paymentMethod,
           paymentRef: dto.paymentRef ?? null,
           days: dto.billingPeriodDays,

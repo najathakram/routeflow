@@ -8352,5 +8352,44 @@ describe("PlatformAdminService — audit provenance", () => {
       expect((prisma as any).tenantSubscription.upsert).toHaveBeenCalledTimes(1);
       expect(rows.filter((r) => r.action === "TENANT_MANUAL_ACTIVATION_MARKER")).toHaveLength(1);
     });
+
+    describe("W-2978: paid, moved to another package, then the same payment again", () => {
+      const payMoveThenPay = async (again: Record<string, unknown>) => {
+        business();
+        const rows: any[] = [];
+        (prisma as any).auditLog.create.mockImplementation(async ({ data }: any) =>
+          rows.push(data),
+        );
+        (prisma as any).auditLog.findFirst.mockImplementation(
+          async ({ where }: any) => rows.find((r) => r.action === where.action) ?? null,
+        );
+        await service.activateManualSubscription(TENANT_ID, noPlan, ADMIN_ID);
+        business({
+          plan: "STARTER",
+          subscription: { planKey: "STARTER", planVersionId: "v-old", discount: 0 },
+        });
+        return service.activateManualSubscription(
+          TENANT_ID,
+          { ...noPlan, ...again },
+          ADMIN_ID,
+        ) as Promise<any>;
+      };
+      const saved = () => (prisma as any).tenantSubscription.upsert.mock.calls.length;
+
+      it("no package picked: one payment", async () => {
+        expect(await payMoveThenPay({})).toMatchObject({ repeated: true });
+        expect(saved()).toBe(1);
+      });
+
+      it.each([
+        ["a package picked by hand", { plan: "SCALE" }],
+        ["another reference", { paymentRef: "ZL-2" }],
+        ["another length", { billingPeriodDays: 60 }],
+        ["another method", { paymentMethod: "CHEQUE" }],
+      ])("%s: a second payment is recorded", async (_n, again) => {
+        expect((await payMoveThenPay(again)).repeated).toBeUndefined();
+        expect(saved()).toBe(2);
+      });
+    });
   });
 });

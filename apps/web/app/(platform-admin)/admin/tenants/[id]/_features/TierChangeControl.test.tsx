@@ -192,6 +192,35 @@ describe("TierChangeControl — preview before apply (B539)", () => {
   });
 });
 
+describe("TierChangeControl — the list shows the package held until one is picked (W-2978)", () => {
+  const select = () => screen.getByLabelText("New plan") as HTMLSelectElement;
+
+  it("a picked package the list no longer offers stays shown", () => {
+    const { rerender } = renderControl();
+    pickPlan("ENTERPRISE");
+    rerender(
+      <TierChangeControl
+        tenantId={TENANT_ID}
+        currentPlan="PROFESSIONAL"
+        plans={["STARTER", "PROFESSIONAL"]}
+        planLabel={planLabel}
+        onChangePlan={jest.fn()}
+      />,
+    );
+    expect(select().value).toBe("ENTERPRISE");
+  });
+
+  it("a confirmed change that is only scheduled goes back to the package held", async () => {
+    mockPreview.mockResolvedValue(DOWNGRADE);
+    const { onChangePlan } = renderControl();
+    pickPlan("STARTER");
+    fireEvent.click(screen.getByRole("button", { name: "Change plan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(onChangePlan).toHaveBeenCalledWith("STARTER"));
+    await waitFor(() => expect(select().value).toBe("PROFESSIONAL"));
+  });
+});
+
 describe("TierChangeControl — failure paths", () => {
   it("a failed preview shows an error and never opens the drawer", async () => {
     mockPreview.mockRejectedValueOnce(new Error("boom"));
