@@ -145,7 +145,7 @@ export async function findRecentIdenticalActivation(
   input: {
     tenantId: string;
     now: Date;
-    plan?: string;
+    plan?: string | null;
     paymentMethod: string;
     paymentRef: string | null;
     days: number;
@@ -164,7 +164,7 @@ export async function findRecentIdenticalActivation(
   const m = row?.meta;
   if (!m) return null;
   if (
-    (input.plan !== undefined && m.plan !== input.plan) ||
+    (input.plan && m.plan !== input.plan) ||
     m.paymentMethod !== input.paymentMethod ||
     (m.paymentRef ?? null) !== input.paymentRef ||
     m.billingPeriodDays !== input.days
