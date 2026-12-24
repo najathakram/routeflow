@@ -207,6 +207,51 @@ export function planResyncPairs(
   return invoices.map((inv) => ({ draft: inv, lines: linesByInvoice.get(inv.id) ?? [] }));
 }
 
+/** The drafts are rebuilt right after the save that wrote the revision; staff can't open, type and save a page as fast. */
+const SAME_SAVE_MS = 5_000;
+
+/**
+ * W-2667: goods rows with no order line, on a draft a credit held. A row leaves only with proof that a full list of the
+ * order left it behind: it was made from the order (in the save of the last revision before it, which has it, or with the
+ * invoice itself), a later revision is without the product, nobody changed the row after that, and the line it billed is
+ * gone (a billed line taken off alone stays, struck off), with no delivery tried. A product the order did not have when
+ * the row was made was typed by staff. Returns the typed ids, they stay; NULL: neither is certain, the draft stays.
+ */
+async function typedRows(db: any, order: any, inv: any, rows: any[]): Promise<string[] | null> {
+  if (!rows.length) return [];
+  const orderId = order.id;
+  const revisions = await db.orderRevision.findMany({
+    where: { orderId },
+    orderBy: { revisionNumber: "asc" },
+    select: { createdAt: true, snapshot: true },
+  });
+  const tried = (await db.deliveryMutation.count({ where: { orderId } })) > 0;
+  const typed: string[] = [];
+  for (const row of rows) {
+    const same = (l: any) => l.productId === row.productId;
+    const lineIn = (r: any) => r.snapshot.lineItems.find(same);
+    const before = revisions.filter((r: any) => r.createdAt < row.createdAt).pop();
+    const after = revisions.filter((r: any) => r.createdAt >= row.createdAt);
+    const was = before && lineIn(before);
+    const withInvoice = row.createdAt <= inv.createdAt;
+    const lines = order.lineItems.filter(same);
+    if (!lines.length && (before ? !was : !withInvoice && !after.length)) {
+      typed.push(row.id);
+      continue;
+    }
+    const made = before
+      ? row.createdAt - before.createdAt < SAME_SAVE_MS &&
+        Number(was?.qty) === Number(row.qty) &&
+        Number(was?.unitPrice) === Number(row.unitPrice)
+      : withInvoice;
+    const once = rows.filter(same).length === 1;
+    const list = after.find((r: any) => !lineIn(r));
+    const gone = lines.every((l: any) => l.createdAt > row.createdAt);
+    if (!made || !once || !list || row.updatedAt > list.createdAt || !gone || tried) return null;
+  }
+  return typed;
+}
+
 /**
  * The reads of a post-delivery re-sync (moved out of `InvoicesService.resyncOrderInvoicesForEdit`, SA-763r
  * P-3, so the overpay judge's projection and the writer plan from ONE read): the order's live invoices
@@ -217,7 +262,8 @@ export function planResyncPairs(
 export async function loadResyncInputs(
   db: any,
   orderId: string,
-  held: readonly string[] = [], // W-2667: drafts a credit holds or held: a product row with no order line doesn't count
+  held: readonly string[] = [], // W-2667: drafts a credit holds, never written: a product row with no order line may stay
+  freed: readonly string[] = [], // W-2667: drafts a credit held: there such a row goes, unless staff typed it
 ): Promise<{ order: any; pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }> } | null> {
   const invoices = await db.invoice.findMany({
     // discount-source: exempt (the mode comes from the ORDER (orderMode), never an invoice row)
@@ -229,20 +275,26 @@ export async function loadResyncInputs(
       ...REVISION_HEADER_SELECT, // IF-2b: the order-edit revision row's `before`
       id: true,
       invoiceNumber: true,
+      createdAt: true,
       status: true,
       total: true,
       deliveryBatchId: true,
       discount: true,
       shippingFee: true,
       dueDate: true,
-      items: { select: { ...RESYNC_ITEM_SELECT, ...REVISION_LINE_SELECT } }, // #2268: + the NSF-line reads
+      // #2268: + the NSF-line reads
+      items: {
+        select: {
+          ...RESYNC_ITEM_SELECT,
+          ...REVISION_LINE_SELECT,
+          createdAt: true,
+          updatedAt: true,
+        },
+      },
       payments: { select: { amount: true, status: true, method: true } },
     },
   });
   if (invoices.length === 0) return null;
-  for (const inv of invoices)
-    if (held.includes(inv.id))
-      inv.items = inv.items.filter((it: any) => it.orderItemId || !it.productId);
   // B1659 PR-K: the order's lines (cancelled ones too) are read BEFORE the partition only when an invoice holds a loose
   // (unlinked, non-NSF) line the fee rule must vouch for; the reach judge reads the same facts in the same transaction.
   const readOrder = () =>
@@ -255,6 +307,15 @@ export async function loadResyncInputs(
   );
   let all = loose ? await readOrder() : null;
   if (loose && !all) return null;
+  const typed: string[] = [];
+  for (const inv of invoices)
+    if (held.includes(inv.id) || freed.includes(inv.id)) {
+      const goods = inv.items.filter((it: any) => !it.orderItemId && it.productId);
+      const stay = held.includes(inv.id) ? [] : await typedRows(db, all, inv, goods);
+      if (!stay) return null;
+      typed.push(...stay);
+      inv.items = inv.items.filter((it: any) => !goods.includes(it));
+    }
   const facts: KeepFacts | undefined = all && { lines: all.lineItems };
   // Partition lines to invoices; null = unclean (untracked or shared line) -> bail.
   const invoiceByLine = partitionInvoiceLines(invoices, facts);
@@ -263,8 +324,10 @@ export async function loadResyncInputs(
   if (!all) return null;
   const order = { ...all, lineItems: all.lineItems.filter((l: any) => l.status !== "CANCELLED") };
   const kept = keptFeeLines(invoices, facts);
-  const feeIdsOf = (inv: any): string[] =>
-    (inv.items ?? []).filter((it: any) => kept(it, inv)).map((it: any) => it.id);
+  const feeIdsOf = (inv: any): string[] => [
+    ...(inv.items ?? []).filter((it: any) => kept(it, inv)).map((it: any) => it.id),
+    ...typed, // the writer takes each draft's own
+  ];
   const pairs = planResyncPairs(invoices, order.lineItems, invoiceByLine);
   return { order, pairs: pairs.map((p) => ({ ...p, feeIds: feeIdsOf(p.draft) })) };
 }

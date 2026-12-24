@@ -316,6 +316,16 @@ export type InStepRule =
       sending?: string;
     };
 
+/** W-2667: the first of these drafts that bills products no order line stands behind, to name them in the refusal. */
+async function looseGoods(db: any, ids: string[]) {
+  if (!ids.length) return null;
+  const items = { where: { orderItemId: null, productId: { not: null } } };
+  const drafts = await db.invoice.findMany({ where: { id: { in: ids } }, include: { items } });
+  const hit = drafts.find((d: any) => d.items.length);
+  const names = hit?.items.map((i: any) => `"${i.description}"`).join(", ");
+  return hit ? { id: hit.id as string, number: hit.invoiceNumber, names } : null;
+}
+
 /**
  * B1659 F-1: THE in-step guard (the settle's old guard folded in), refusing with 409
  * ORDER_INVOICES_NEED_REVIEW and nothing written.
@@ -341,14 +351,20 @@ export async function assertInvoicesInStep(
   if (opts.whileStatus && verdict.orderStatus !== opts.whileStatus) return;
   const { held, behind } = await leftDrafts(db, orderId);
   if (held.length && !behind.length && !(opts.sending && held.includes(opts.sending))) return;
-  throw outOfStepError(opts.message, {
-    invoiceId: await pickOutOfStepInvoice(
-      db,
-      opts.tenantId as string,
-      verdict.atFault.length > 0 ? verdict.atFault : verdict.invoices.map((i) => i.id),
-    ),
-    reason: reasonsInOrder(verdict.reasons)[0],
-  });
+  const loose = await looseGoods(db, behind);
+  throw outOfStepError(
+    loose ? `Check ${loose.names} on invoice ${loose.number}. ${opts.message}` : opts.message,
+    {
+      invoiceId:
+        loose?.id ??
+        (await pickOutOfStepInvoice(
+          db,
+          opts.tenantId as string,
+          verdict.atFault.length > 0 ? verdict.atFault : verdict.invoices.map((i) => i.id),
+        )),
+      reason: reasonsInOrder(verdict.reasons)[0],
+    },
+  );
 }
 
 type StepInvoice = { id: string; status: string; createdAt: Date; invoiceNumber: string };

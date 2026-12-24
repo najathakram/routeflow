@@ -106,7 +106,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       await cleanup(tenantId).catch(() => undefined); // never masks a test's own result
     }
     await h?.prisma.$disconnect();
-  }, 120_000);
+  }, 600_000); // one business per test, over 600 of them
 
   async function cleanup(tenantId: string) {
     const w = { where: { tenantId } };
@@ -435,7 +435,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     a?: Record<string, unknown> | "REMOVE";
     b?: Record<string, unknown> | "REMOVE";
     /** The stored C line (`lineC`) taken off. */
-    c?: "REMOVE";
+    c?: Record<string, unknown> | "REMOVE";
     addC?: number;
     addD?: number;
     /** A's line becomes this many C. */
@@ -3119,7 +3119,226 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       expect(await outcome(save(s, body))).toBe("saved");
       await memoAfter(s, false);
       expect(await anyNote(s)).toBe("saved");
-      expect(await totals(s)).toEqual([62, 20]);
+      expect(await totals(s)).toEqual([62, led ? 28 : 20]); // switch on: the draft of B follows its two more
+    },
+    90_000,
+  );
+  const toStatus = (s: Seeded, status: string, more: object = {}) =>
+    outcome(
+      h.tenantCtx.run(s.tenantId, () =>
+        (h.orders as any).changeStatus(
+          s.order.id,
+          { status, reason: "test", ...more },
+          s.principal("TENANT_ADMIN"),
+        ),
+      ),
+    );
+  /** One of a product no order line has, typed at $6 on the first draft's own page. */
+  const typeOne = async (s: Seeded, tag: string, taxRate = 0) => {
+    const { id } = await (h.prisma as any).product.create({
+      data: { name: tag, unit: "ea", pricePerUnit: 6, currentStock: 9, tenantId: s.tenantId },
+    });
+    return typed(s, { productId: id, description: tag, qty: 1, unitPrice: 6 }, taxRate);
+  };
+  const typed = async (s: Seeded, row: object, taxRate = 0) => {
+    const body = await bodyOf(s, {});
+    body.items.push(row);
+    body.items = body.items.map((i: any) => ({ ...i, taxRate }));
+    return outcome(save(s, body));
+  };
+  /** What the first draft bills, by name. */
+  const billedOn = async (s: Seeded) => {
+    const rows = await (h.prisma as any).invoiceItem.findMany({
+      where: { invoiceId: s.invoice.id },
+      orderBy: { description: "asc" },
+    });
+    return rows.map((r: any) => `${r.description} ${Number(r.qty)}: ${Number(r.subtotal)}`);
+  };
+  it.each(
+    (["TENANT_ADMIN", "CUSTOMER"] as Role[]).flatMap((role) =>
+      [false, true].flatMap((withF) =>
+        [false, true].flatMap((note) =>
+          [false, true].map((led): [string, string, Role, boolean, boolean, boolean] => [
+            withF ? "with F typed" : "nothing typed",
+            note ? "a note, " : "",
+            role,
+            led,
+            withF,
+            note,
+          ]),
+        ),
+      ),
+    ),
+  )(
+    "W-2667 r15: %s, reopened, %spickup; the list was by %s (switch %s): only what the list left goes",
+    async (_t, _n, role, led, withF, note) => {
+      const s = await seed({ ...PARTS, led });
+      const list = await withE(s);
+      await taxed(s);
+      await memoAfter(s, false);
+      expect(await list(role)).toBe("saved");
+      expect(await deliver(s)).toBe("saved");
+      const A = { productId: s.pA.id, qty: 10, unitPrice: 5 };
+      expect(await outcome(itemsBy(s, [A]))).toBe("saved");
+      const b = await lineOf(s, s.pB.id);
+      // with the switch on a delivered line keeps its quantity, as on master
+      if (!led) expect(await outcome(itemsBy(s, [{ id: b.id, qty: 6 }]))).toBe("saved");
+      if (withF) expect(await typeOne(s, "F", 0.0825)).toBe("saved");
+      expect(await toStatus(s, "CONFIRMED")).toBe("saved");
+      if (note) expect(await anyNote(s)).toBe("saved");
+      expect(await handOver(s, "CHECK")).toBe(cents((withF ? 68.2 : 61.7) + (led ? 21.65 : 25.98)));
+      expect(await billedOn(s)).toEqual(["A 10: 50", "E 1: 7", ...(withF ? ["F 1: 6"] : [])]);
+    },
+    90_000,
+  );
+  const CREDITED: Array<[string, (s: Seeded) => Promise<unknown>]> = [
+    ["a live credit", (s) => memoAfter(s, false)],
+    ["a voided credit", async (s) => voidMemo(await memoAfter(s, false))],
+    ["a credit naming no line", (s) => memoAfter(s, true)],
+  ];
+  const REVIEW = "ORDER_INVOICES_NEED_REVIEW";
+  /** How the invoice page came to open, the way back, and what a note, B to 5, a note and the pickup then answer. */
+  const OPENED: Array<
+    [string, (s: Seeded) => Promise<void>, (s: Seeded) => Promise<unknown>, string[]]
+  > = [
+    [
+      "partly delivered, out again",
+      async (s) => {
+        const p: any = h.prisma;
+        await p.order.update({ where: { id: s.order.id }, data: { status: "OUT_FOR_DELIVERY" } });
+        const deliveries = [{ orderItemId: s.items[1].id, quantityDelivered: 6 }];
+        expect(await toStatus(s, "PARTIALLY_DELIVERED", { deliveries })).toBe("saved");
+      },
+      (s) => toStatus(s, "OUT_FOR_DELIVERY"),
+      ["saved", "LINE_ALREADY_DELIVERED", "saved", REVIEW],
+    ],
+    [
+      "delivered, reopened",
+      async (s) => expect(await deliver(s)).toBe("saved"),
+      (s) => toStatus(s, "CONFIRMED"),
+      [REVIEW, "LINE_ALREADY_DELIVERED", REVIEW, "saved"], // as on master: two of B went on a third draft
+    ],
+    [
+      "delivered without quantities, reopened",
+      async (s) =>
+        void (await (h.prisma as any).order.update({
+          where: { id: s.order.id },
+          data: { status: "DELIVERED", deliveredAt: new Date() },
+        })),
+      (s) => toStatus(s, "CONFIRMED"),
+      ["saved", "saved", "saved", REVIEW],
+    ],
+  ];
+  it.each(
+    OPENED.flatMap((opened) =>
+      CREDITED.flatMap((credited) =>
+        [false, true].map((led): [string, string, boolean, typeof opened, typeof credited] => [
+          opened[0],
+          credited[0],
+          led,
+          opened,
+          credited,
+        ]),
+      ),
+    ),
+  )(
+    "W-2667 r15: %s, %s (switch %s): what staff typed stays through a note, B to 5 and the pickup",
+    async (_w, _m, led, [, open, back, want], [, credit]) => {
+      const s = await seed({ ...PARTS, led });
+      await moreB(s);
+      await open(s);
+      expect(await typeOne(s, "F")).toBe("saved");
+      await credit(s);
+      expect(await back(s)).toBe("saved");
+      const says = async (...tries: Array<() => Promise<unknown>>) => {
+        for (const go of tries) {
+          // eslint-disable-next-line no-await-in-loop
+          const answer: any = await go();
+          // eslint-disable-next-line no-await-in-loop
+          expect(await billedOn(s)).toEqual(["A 10: 50", "C 2: 6", "F 1: 6"]);
+          answers.push(answer.code ?? answer);
+        }
+      };
+      const answers: unknown[] = [];
+      const bTo5 = () => outcome(itemsBy(s, [{ id: s.items[1].id, qty: 5 }]));
+      const done = () => outcome(handOver(s));
+      await says(
+        () => anyNote(s),
+        bTo5,
+        () => anyNote(s),
+        done,
+      );
+      expect(answers).toEqual(want);
+    },
+    90_000,
+  );
+  it.each([false, true])(
+    "W-2667 r15: C left by a list, then changed by staff on the invoice (switch %s): it stays and is billed",
+    async (led) => {
+      const s = await seed({ ...PARTS, led });
+      const list = await withE(s);
+      await memoAfter(s, false);
+      expect(await list("TENANT_ADMIN")).toBe("saved");
+      expect(await deliver(s)).toBe("saved");
+      expect(await outcome(save(s, await bodyOf(s, { c: { qty: 3 } })))).toBe("saved");
+      expect(await toStatus(s, "CONFIRMED")).toBe("saved");
+      await offRun(s);
+      expect(await outcome(pickup(s))).toBe("saved");
+      expect(await billedOn(s)).toEqual(["A 10: 50", "C 3: 9", "E 1: 7"]);
+    },
+    90_000,
+  );
+  const TYPED: Array<[string, (s: Seeded) => Promise<unknown>, string]> = [
+    ["F", (s) => typeOne(s, "F"), "F 1: 6"],
+    [
+      "C, billed there already,",
+      (s) => typed(s, { productId: s.pC.id, description: "C", qty: 2, unitPrice: 3 }),
+      "C 2: 6",
+    ],
+  ];
+  /** Staff open the page an hour after the last save. */
+  const hourLater = async (s: Seeded) => {
+    const p: any = h.prisma;
+    const id = s.order.id;
+    await p.$executeRaw`UPDATE "OrderRevision" SET "createdAt" = "createdAt" - interval '1 hour' WHERE "orderId" = ${id}`;
+    await p.$executeRaw`UPDATE "OrderItem" SET "createdAt" = "createdAt" - interval '1 hour' WHERE "orderId" = ${id}`;
+    await p.$executeRaw`UPDATE "Invoice" SET "createdAt" = "createdAt" - interval '1 hour' WHERE "orderId" = ${id}`;
+    await p.$executeRaw`UPDATE "InvoiceItem" SET "createdAt" = "createdAt" - interval '1 hour', "updatedAt" = "updatedAt" - interval '1 hour' WHERE "invoiceId" IN (SELECT "id" FROM "Invoice" WHERE "orderId" = ${id})`;
+  };
+  it.each(
+    ["REFUSED", "DELIVERED"].flatMap((status) =>
+      TYPED.map((t): [string, string, (typeof TYPED)[number]] => [t[0], status, t]),
+    ),
+  )(
+    "W-2667 r15: %s typed on a %s order, reopened, a list of B and A: it stays, the pickup names it",
+    async (_n, status, [, type, bill]) => {
+      const s = await seed(PARTS);
+      await moreB(s); // so the order takes no line from what is typed
+      expect(await anyNote(s)).toBe("saved");
+      // no delivered quantities; closing a stop leaves the refused one with a delivery of none
+      const { tenantId } = s;
+      const p: any = h.prisma;
+      await p.order.update({ where: { id: s.order.id }, data: { status } });
+      if (status === "REFUSED")
+        await p.deliveryMutation.create({
+          data: { tenantId, orderId: s.order.id, type: "REFUSED", quantityDelivered: 0 },
+        });
+      await hourLater(s);
+      expect(await type(s)).toBe("saved");
+      await memoAfter(s, false);
+      expect(await toStatus(s, "CONFIRMED")).toBe("saved");
+      const list = [
+        { productId: s.pB.id, qty: 7, unitPrice: 4 },
+        { productId: s.pA.id, qty: 10, unitPrice: 5 },
+      ];
+      expect(await outcome(fullList(s, list))).toBe("saved");
+      expect(await anyNote(s)).toBe("saved");
+      await offRun(s);
+      expect(await outcome(pickup(s))).toMatchObject({
+        code: "ORDER_INVOICES_NEED_REVIEW",
+        message: expect.stringMatching(/^Check .* on invoice INV-\S+\. The invoice doesn't match/),
+      });
+      expect(await billedOn(s)).toEqual(expect.arrayContaining(["A 10: 50", bill]));
     },
     90_000,
   );
