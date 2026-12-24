@@ -66,6 +66,7 @@ import { CardFirstFlagService } from "./card-first-flag.service";
 import { PLAN_PICK_OFF_MESSAGE, planGateRefusal } from "./self-serve-plan-gate";
 import { sameInstant } from "./catchup-session-terms";
 import { assertRouteAdmission } from "./checkout-admission";
+import { IsOptionalNotNull } from "../common/validators/optional-not-null";
 
 import { PermissionBase } from "../auth/permissions/permission.decorators";
 /** W2 fix round: one line a confirm listed (name, quantity, the line's month). Only compared, never priced. */
@@ -108,7 +109,7 @@ export class CheckoutShownTermsDto implements CheckoutShown {
   checkoutLines: CheckoutShownLineDto[];
 
   /** W-2917 P3: the dollars a trial's confirm said are taken today. Absent reads as 0. */
-  @IsOptional()
+  @IsOptionalNotNull()
   @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   chargesToday?: number;

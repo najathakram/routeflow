@@ -10,6 +10,7 @@ import { PrismaClient, TenantClass, TenantStatus, UserRole } from "@prisma/clien
 import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { strictFake } from "../testing/strict-fake";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { dropPublishedCatalog, ensurePublishedCatalog } from "../testing/ensure-published-catalog";
 import { BillingEventService } from "./billing-event.service";
@@ -42,6 +43,7 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
   const tenantIds: string[] = [];
   let seq = 0;
 
+  const misses: string[] = [];
   let stripe: any;
   let billing: BillingService;
   let mutations: SubscriptionMutationService;
@@ -98,7 +100,8 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
         return pages.get(id);
       }),
     };
-    stripe = {
+    misses.length = 0;
+    const stripeFake = {
       isConfigured: true,
       getSubscription: jest.fn(async (id: string) => subs.get(id)),
       updateSubscription: jest.fn(async () => ({})),
@@ -118,6 +121,7 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
         customers: { retrieve: jest.fn(async (id: string) => ({ id })) },
       },
     };
+    stripe = strictFake(stripeFake, "stripe", misses);
     const db = prisma as any;
     const events = new BillingEventService(db);
     const catalog = new PlanCatalogService(db);
@@ -200,7 +204,10 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
     jest.spyOn(billing as any, "syncCoupon").mockResolvedValue(undefined);
     api = new SettingsBillingController(view, proration, mutations, billing, {} as any, flag);
   });
-  afterEach(() => jest.useRealTimers());
+  afterEach(() => {
+    jest.useRealTimers();
+    expect(misses).toEqual([]);
+  });
 
   afterAll(async () => {
     const where = { tenantId: { in: tenantIds } };

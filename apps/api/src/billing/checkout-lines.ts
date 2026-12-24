@@ -1,5 +1,6 @@
 import { fromCents } from "@routeflow/pricing";
 import type { CheckoutPickLine } from "@routeflow/types";
+import { oneTimeLine } from "./catchup-session-params";
 import type { checkoutAddonLineItem } from "./stripe-addon-items";
 
 /** The add-on lines `SubscriptionMutationService.checkoutAddonLines` returns: the ONE add-on line builder. */
@@ -22,16 +23,11 @@ export function checkoutLineItems<P extends { unit_amount: number }>(
 }
 
 /** W-2917 P3: the month due today, as one line that does not recur: the whole month of every line above it. */
-export function monthDueLine(items: ReturnType<typeof checkoutLineItems>, month: string) {
-  return {
-    price_data: {
-      currency: "usd",
-      unit_amount: items.reduce((sum, l) => sum + l.price_data.unit_amount * l.quantity, 0),
-      product_data: { name: `${month} subscription` },
-    },
-    quantity: 1,
-  };
-}
+export const monthDueLine = (items: ReturnType<typeof checkoutLineItems>, month: string) =>
+  oneTimeLine(
+    `${month} subscription`,
+    items.reduce((sum, l) => sum + l.price_data.unit_amount * l.quantity, 0),
+  );
 
 /**
  * The confirm's lines for exactly {@link checkoutLineItems}: each line's name, quantity and month (unit × quantity, whole

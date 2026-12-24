@@ -942,9 +942,9 @@ export class SubscriptionMutationService {
       }
       // The ONE path to ACTIVE (SA-733r2 N5): it nulls the stale "trial_cancelled"/"trial_expired" reason (RO-1 ships
       // it to the client) and clears the dunning clock + pause in this tx.
-      const data = { plan: planKeyToEnum(input.planKey) };
-      if (keepsTrial) await tx.tenant.update({ where: { id: tenantId }, data });
-      else exitBox.exit = (await transitionToActiveTx(tx, tenantId, { data })).exit;
+      const plan = planKeyToEnum(input.planKey);
+      if (keepsTrial) await tx.tenant.update({ where: { id: tenantId }, data: { plan } });
+      else exitBox.exit = (await transitionToActiveTx(tx, tenantId, { data: { plan } })).exit;
       // SA-815a (G1c-1): both pins through the ONE writer, once the subscription row exists.
       await pinPlanVersionTx(tx, tenantId, version.id, {
         kind: "TENANT_USER",
