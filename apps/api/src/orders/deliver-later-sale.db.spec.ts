@@ -22,6 +22,7 @@ import { calendarDateFromIso, startOfCalendarDay } from "../common/calendar-date
 import { describeDb } from "../common/testing/db-spec";
 import { buildInvoiceLedHarness } from "../invoices/correction/testing/invoice-led-db-harness";
 import { CustomerOrderSuggestionsService } from "../customers/customer-order-suggestions.service";
+import * as dbLocks from "../common/db-locks";
 import * as productLocks from "../common/product-locks";
 import { InvoiceSaleVoider } from "../invoices/correction/void-sale";
 import { InvoiceIssueSaleController } from "./invoice-issue-sale.controller";
@@ -926,5 +927,62 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
     expect(await refusal(t.voidIt(d.id))).toMatchObject({ code: "LOCK_UNAVAILABLE" });
     expect(lock).toHaveBeenCalledTimes(4);
     expect(await t.book(d)).toEqual(before);
+  }, 60_000);
+
+  it("a void that keeps trying doesn't slow other saves", async () => {
+    const t = await seed();
+    const d = await t.save();
+    const holds = jest.spyOn(dbLocks, "withAdvisoryLock");
+    const lock = jest.spyOn(productLocks, "lockProductsForStock");
+    for (let i = 0; i < 8; i++) lock.mockRejectedValueOnce(goodsBusy());
+    await t.voidIt(d.id);
+    // each try takes the sale's lock and lets it go: nothing is held while it pauses
+    expect(holds.mock.calls.filter((c) => c[0].family === "invoice-first-sale")).toHaveLength(9);
+    expect(await t.book(d)).toMatchObject({ order: "CANCELLED", invoice: "VOID", moves: 4 });
+  }, 60_000);
+
+  /** The first try loses the goods; `meanwhile` is already waiting for the sale when that try lets go. */
+  const betweenTries = async (meanwhile: () => Promise<any>) => {
+    let other!: Promise<any>;
+    jest.spyOn(productLocks, "lockProductsForStock").mockImplementationOnce(async () => {
+      other = refusal(meanwhile());
+      await new Promise((r) => setTimeout(r, 500));
+      throw goodsBusy();
+    });
+    return () => other;
+  };
+
+  it("Void overtaken by Mark delivered between two tries gives the delivered sale's answer, writing nothing twice", async () => {
+    const t = await seed();
+    const d = await t.save();
+    const shown = await t.token(d);
+    const other = await betweenTries(() => t.markDelivered(d, shown));
+    const answer = await refusal(t.voidIt(d.id));
+    expect(await other()).toBe("done");
+    const after = await t.book(d);
+    expect(after).toMatchObject({
+      order: "DELIVERED",
+      invoice: "PARTIAL",
+      moves: 2,
+      creditRows: 1,
+    });
+    // the same words the page's Void gives for this sale now
+    expect(answer).toEqual(await refusal(t.voidIt(d.id)));
+    expect(await t.book(d)).toEqual(after);
+    expect(await events(t.tenantId, "order.cancelled")).toBe(0);
+    expect(await events(t.tenantId, "invoice.voided")).toBe(0);
+  }, 60_000);
+
+  it("Void overtaken by another Void between two tries answers as a second press, voiding once", async () => {
+    const t = await seed();
+    const d = await t.save();
+    const other = await betweenTries(() => t.voidIt(d.id));
+    const answer = await refusal(t.voidIt(d.id));
+    expect(await other()).toBe("done");
+    const after = await t.book(d);
+    expect(after).toMatchObject({ order: "CANCELLED", invoice: "VOID", moves: 4, creditUsed: 0 });
+    expect(answer).toEqual(await refusal(t.voidIt(d.id)));
+    expect(await events(t.tenantId, "order.cancelled")).toBe(1);
+    expect(await events(t.tenantId, "invoice.voided")).toBe(1);
   }, 60_000);
 });

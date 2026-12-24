@@ -262,6 +262,7 @@ const SCOPE = "invoice-void-sale";
 /**
  * W-2911: a sale not yet issued is voided while others sell the same goods, and a try that loses the goods' lock has
  * written nothing, so it is run again for this long. A try already started may finish (tx budget 15 s + 2 s wait).
+ * A try takes the sale's lock and reads everything again (`voidUnissued`); the pauses between tries hold nothing.
  */
 const UNISSUED_BUSY_MS = 25_000;
 
@@ -271,7 +272,8 @@ export async function voidSale(
   dto: VoidSaleDto,
   user: JwtPayload,
   key?: string,
-  unissued = false,
+  // a sale not yet issued: one try, which says here whether it lost at the goods' lock
+  unissued?: { atGoodsLock: boolean },
 ) {
   const tenantId = deps.prisma.getTenantId();
   if (!tenantId) throw new NotFoundException("Invoice not found");
@@ -295,7 +297,7 @@ export async function voidSale(
       inv,
       answers,
       dto.takeBack === true,
-      unissued,
+      !!unissued,
     );
   }
   const carrier = await carrierOf(
@@ -306,14 +308,10 @@ export async function voidSale(
 
   // 2. The cancel, in one Serializable transaction, judged again under the Order lock.
   const after = new AfterCommit();
-  const until = Date.now() + UNISSUED_BUSY_MS;
-  let atGoodsLock = false; // did the last try lose at the goods' lock?
-  const keepTrying = unissued ? () => atGoodsLock && Date.now() < until : undefined;
   const cancelOnce = () =>
     deps.prisma.tenantTransaction(
       async (tx) => {
         after.reset();
-        atGoodsLock = false;
         // The cancel's own first statements, run up front: lock Order > Invoices, then refuse a payment or cash refund
         // BEFORE the came-back / kept writes below (the cancel runs them again, idempotently, under the same locks).
         // W-2588: the take-back locks the same rows without the payments refusal; the cancel re-runs it after the move.
@@ -330,9 +328,9 @@ export async function voidSale(
             select: { productId: true },
           });
           const ids = goods.map((g) => g.productId);
-          atGoodsLock = true;
+          unissued.atGoodsLock = true;
           await lockProductsForStock(tx, tenantId, ids);
-          atGoodsLock = false;
+          unissued.atGoodsLock = false;
         }
         await assertNoCashRefundOfSale(tx, orderId);
         await assertNoWrittenOffInvoice(tx, orderId); // B1607, under the lock, before any write
@@ -412,7 +410,9 @@ export async function voidSale(
       },
       { isolationLevel: "Serializable", timeout: 15_000 },
     );
-  const outcome = await retryStockTx(`void sale invoice=${id}`, cancelOnce, { keepTrying });
+  const outcome = unissued
+    ? await cancelOnce()
+    : await retryStockTx(`void sale invoice=${id}`, cancelOnce);
   if (!outcome.replayed) after.flush();
   const invoice = await deps.invoices.findOne(id, user);
   // W-2588: the credit the take-back made (`VoidSaleTakeBackResult`), so the screen can say it after the save.
@@ -455,23 +455,39 @@ export class InvoiceSaleVoider implements OnModuleInit, UnissuedSaleVoider {
       });
     const order = await readOrder();
     if (!order?.idempotencyKey || !(await beganAsInvoiceFirstDraft(db, order))) return null;
-    return underKey(this.prisma.getTenantId() ?? null, order.idempotencyKey, async () => {
-      const now = await db.invoice.findUnique({
-        where: { id: inv.id },
-        select: { id: true, orderId: true, status: true },
+    const key = order.idempotencyKey;
+    const goods = { atGoodsLock: false };
+    const until = Date.now() + UNISSUED_BUSY_MS;
+    const tryOnce = () => {
+      goods.atGoodsLock = false;
+      return underKey(this.prisma.getTenantId() ?? null, key, async () => {
+        const now = await db.invoice.findUnique({
+          where: { id: inv.id },
+          select: { id: true, orderId: true, status: true },
+        });
+        if (now && (await voidCancelsSale(this, now)))
+          try {
+            return await voidSale(this, inv.id, { reason }, user as JwtPayload, undefined, goods);
+          } catch (e) {
+            if (!(e instanceof HttpException) || e.getStatus() >= 500) throw e;
+          }
+        const plain = async () => {
+          const voided = await plainVoid();
+          if (now?.status !== "DRAFT" || !(await savedToDeliverLater(db, order))) return voided;
+          const status = (await readOrder())?.status;
+          const goodsOut =
+            status && status !== OrderStatus.DRAFT && status !== OrderStatus.CANCELLED;
+          return goodsOut ? { ...voided, saleNotCancelled: true } : voided;
+        };
+        // handed out, not thrown: the plain void runs once and has its own tries
+        return plain().catch((failed: unknown) => ({ failed }));
       });
-      if (now && (await voidCancelsSale(this, now)))
-        try {
-          return await voidSale(this, inv.id, { reason }, user as JwtPayload, undefined, true);
-        } catch (e) {
-          if (!(e instanceof HttpException) || e.getStatus() >= 500) throw e;
-        }
-      const voided = await plainVoid();
-      if (now?.status !== "DRAFT" || !(await savedToDeliverLater(db, order))) return voided;
-      const status = (await readOrder())?.status;
-      const goodsOut = status && status !== OrderStatus.DRAFT && status !== OrderStatus.CANCELLED;
-      return goodsOut ? { ...voided, saleNotCancelled: true } : voided;
+    };
+    const done: any = await retryStockTx(`void sale invoice=${inv.id}`, tryOnce, {
+      keepTrying: () => goods.atGoodsLock && Date.now() < until,
     });
+    if (done && "failed" in done) throw done.failed;
+    return done;
   }
 
   voidSale(id: string, dto: VoidSaleDto, user: JwtPayload, key?: string) {
