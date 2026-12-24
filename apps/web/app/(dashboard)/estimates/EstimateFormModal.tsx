@@ -564,6 +564,9 @@ export function CreateEstimateModal({
       open={isOpen}
       onClose={onClose}
       onInteractOutside={keepScreenFillingWindow}
+      // W-2971: held by its top edge (where the empty window opens centred), so it stays still as lists grow
+      anchor="top"
+      className="top-[max(4vh,calc(50vh-19.5rem))] max-h-[calc(96vh-max(4vh,50vh-19.5rem))]"
       title={estimate ? `Edit ${estimate.estimateNumber}` : "New estimate"}
       description={
         estimate ? "Change this draft, then save." : "Create an estimate for a customer."

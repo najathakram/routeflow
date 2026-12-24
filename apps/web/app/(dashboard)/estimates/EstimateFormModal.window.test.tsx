@@ -26,7 +26,10 @@ describe("estimate window (W-2971)", () => {
   it("caps its height, keeps the buttons outside the scroller and opens the list in the flow", async () => {
     renderWithProviders(<CreateEstimateModal isOpen onClose={jest.fn()} onSuccess={jest.fn()} />);
     const dialog = await screen.findByRole("dialog");
-    expect(dialog.className).toMatch(/max-h-\[92vh\]/);
+    // Held by its top edge: the lists in the flow must not move the window while a person types.
+    expect(dialog.className).toContain("translate-y-0");
+    expect(dialog.className).not.toContain("-translate-y-1/2");
+    expect(dialog.className).toMatch(/max-h-\[calc\(96vh-/);
     const user = userEvent.setup();
     const box = within(dialog).getByPlaceholderText(/search customers/i);
     await user.type(box, "Acme");
