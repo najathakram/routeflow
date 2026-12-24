@@ -1,10 +1,11 @@
-import { HttpException, Injectable, OnModuleInit } from "@nestjs/common";
+import { ConflictException, HttpException, Injectable, OnModuleInit } from "@nestjs/common";
 import { OrderStatus } from "@prisma/client";
 import { requestAuditActor } from "../audit/request-actor";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { savedToDeliverLater } from "../orders/invoice-first-origin";
 import { lockedOrderStatus } from "../orders/order-cancel-impact";
 import { underKey } from "../orders/invoice-first-sale";
+import { assertCancelDeliveryStateUnderLock } from "../orders/order-cancel-tx";
 import type { OrdersService } from "../orders/orders.service";
 import { InvoiceSaleVoider, voidCancelsSale, voidSale } from "./correction/void-sale";
 import type { InvoicesService } from "./invoices.service";
@@ -92,7 +93,12 @@ export class InvoiceSaleDeleter implements OnModuleInit, SaleDeletePort {
           async cancelOrderInTx(...args: Parameters<OrdersService["cancelOrderInTx"]>) {
             const [tx, { id: orderId }] = args;
             // Under the Order lock: the order page marks Delivered without the sale's key. Nothing is written yet.
-            if (!OPEN.includes(await lockedOrderStatus(tx, orderId))) throw HANDED_OVER;
+            const status = await lockedOrderStatus(tx, orderId);
+            if (!OPEN.includes(status)) throw HANDED_OVER;
+            // A delivered sale stepped back keeps its delivered units, which the cancel refuses.
+            await assertCancelDeliveryStateUnderLock(tx, { id: orderId, status }).catch((e) => {
+              throw e instanceof ConflictException ? HANDED_OVER : e;
+            });
             await releaseStoreCredit(invoices, tx, id, prisma.getTenantId());
             deleted = await body(tx);
             return orders.cancelOrderInTx(...args);

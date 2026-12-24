@@ -644,8 +644,12 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
     shippingFee: 0,
     items: [{ name: "Installation", qty: 1, unitPrice: 80 }],
   };
-  const move = (t: Awaited<ReturnType<typeof seed>>, orderId: string, status: string) =>
-    t.inTenant(() => h.orders.changeStatus(orderId, { status } as never, t.user));
+  const move = (
+    t: Awaited<ReturnType<typeof seed>>,
+    orderId: string,
+    status: string,
+    reason?: string,
+  ) => t.inTenant(() => h.orders.changeStatus(orderId, { status, reason } as never, t.user));
   const deliver = async (t: Awaited<ReturnType<typeof seed>>, orderId: string) => {
     await move(t, orderId, "CONFIRMED");
     await move(t, orderId, "DELIVERED");
@@ -723,6 +727,41 @@ describeDb("W-2860: a deliver-later invoice is finished or cancelled on the invo
       await setOrder(d.orderId, status);
       await remove(t, d.id);
       expect(await t.book(d)).toMatchObject({ order: status, invoice: "gone" });
+    },
+    60_000,
+  );
+
+  it.each([
+    ["CONFIRMED", "CHARGE"],
+    ["PENDING", "CHARGE"],
+    ["CONFIRMED", "goods and a charge"],
+  ])(
+    "W-2883 Delete of a delivered sale reopened to %s (%s): the invoice goes, the order stays",
+    async (status, what) => {
+      const t = await seed();
+      const goods = what !== "CHARGE";
+      const single = await h.prisma.product.findFirstOrThrow({
+        where: { tenantId: t.tenantId, unitsPerBox: null },
+      });
+      const d = await t.save(
+        goods
+          ? { appliedCreditNotes: [], items: [...CHARGE.items, { productId: single.id, qty: 4 }] }
+          : CHARGE,
+      );
+      await deliver(t, d.orderId);
+      await move(t, d.orderId, "CONFIRMED", "reopened");
+      if (status === "PENDING") await move(t, d.orderId, "PENDING", "reopened");
+      const before = await t.book(d);
+      const held = await lines(d.orderId);
+      expect(held.every(([, , delivered]) => Number(delivered) > 0)).toBe(true);
+      await remove(t, d.id);
+      expect(await t.book(d)).toMatchObject({
+        order: status,
+        invoice: "gone",
+        shelf: before.shelf,
+      });
+      expect(await lines(d.orderId)).toEqual(held);
+      expect(await events(t.tenantId, "order.cancelled")).toBe(0);
     },
     60_000,
   );
