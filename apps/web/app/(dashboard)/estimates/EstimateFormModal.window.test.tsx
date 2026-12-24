@@ -29,7 +29,7 @@ describe("estimate window (W-2971)", () => {
     // Held by its top edge: the lists in the flow must not move the window while a person types.
     expect(dialog.className).toContain("translate-y-0");
     expect(dialog.className).not.toContain("-translate-y-1/2");
-    expect(dialog.className).toMatch(/max-h-\[calc\(96vh-/);
+    expect(dialog.className).toMatch(/max-h-\[calc\(96dvh-/);
     const user = userEvent.setup();
     const box = within(dialog).getByPlaceholderText(/search customers/i);
     await user.type(box, "Acme");
