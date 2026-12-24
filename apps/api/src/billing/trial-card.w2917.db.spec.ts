@@ -237,7 +237,7 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
       billing,
       pricing,
       notifications,
-      entitlements,
+      entitlements as any, // its invalidate() is the one call made
     );
     // the trailing price and coupon re-sync has its own specs
     jest

@@ -15,7 +15,7 @@ import {
 import { BillingNotificationService } from "./billing-notification.service";
 import { BillingService, type OfferConfirm } from "./billing.service";
 import { CATCHUP_TRIAL_MIN_LEAD_MS, stubLines } from "./catchup-plan";
-import { EntitlementsService } from "./entitlements.service";
+import { EntitlementAuthority } from "./entitlement-authority.service";
 import { livePaymentsAllowed } from "./live-payments-wall";
 import { writeAdminNotice } from "./manual-invoice-notice";
 import {
@@ -53,7 +53,7 @@ export class PayRequestService {
     private readonly billing: BillingService,
     private readonly pricing: PlatformPricingService,
     private readonly notifications: BillingNotificationService,
-    private readonly entitlements: EntitlementsService,
+    private readonly authority: EntitlementAuthority,
   ) {}
 
   async view(tenantId: string): Promise<PayRequestView<Date>> {
@@ -129,7 +129,7 @@ export class PayRequestService {
     if (!tenant || tenant.deletedAt) throw new NotFoundException("Business not found");
     const businessName = tenant.name ?? tenant.slug;
     // a business suspended a moment ago reads as suspended here too, not after the 30-second cache
-    this.entitlements.invalidate(tenantId);
+    this.authority.invalidate(tenantId);
     const [sub, offer, to, zone, asked, selfCancels] = await Promise.all([
       this.subscriptions.getSubscription(tenantId),
       this.offer(tenantId),
