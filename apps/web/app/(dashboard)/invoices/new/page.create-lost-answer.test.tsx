@@ -435,6 +435,7 @@ describe("W-2977: a draft's save answer is lost", () => {
   const LOST = "Your earlier changes may already be saved. Open the invoice to check.";
   const stale = () => fail(409, { code: "INVOICE_STALE" });
   beforeEach(() => {
+    mockPatch.mockReset(); // a case that fails must not leave its answer queued for the next
     mockRealUpdate = true;
   });
   afterEach(() => {
