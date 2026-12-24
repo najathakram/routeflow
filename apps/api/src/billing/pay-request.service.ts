@@ -7,18 +7,16 @@ import { AdminAuditAction } from "../platform-admin/audit-actions.constant";
 import { PrismaService } from "../prisma/prisma.service";
 import { accountAdminsOf } from "./account-admins";
 import { lockTenantForLedger } from "./addon-ledger";
-import { payRequestUrl } from "./billing-notification.templates";
+import {
+  type PayRequestAsk,
+  payRequestEmail,
+  payRequestUrl,
+} from "./billing-notification.templates";
 import { BillingNotificationService } from "./billing-notification.service";
 import { BillingService } from "./billing.service";
 import { livePaymentsAllowed } from "./live-payments-wall";
 import { writeAdminNotice } from "./manual-invoice-notice";
-import {
-  lastPayRequest,
-  money,
-  PAY_REQUEST_MILESTONE,
-  type PayRequestAsk,
-  payRequestEmail,
-} from "./pay-request";
+import { lastPayRequest, money, PAY_REQUEST_MILESTONE } from "./pay-request";
 import { noticeDeadlineDay, usd } from "./payment-due-notice";
 import { PaymentDueService } from "./payment-due.service";
 import { BILLING_EVENTS } from "./plan-catalog.constants";
@@ -65,7 +63,7 @@ export class PayRequestService {
     }
     const mail = {
       planName: view.planName ?? "",
-      monthly: view.price.monthly,
+      price: money(view.price.monthly),
       note: body.note,
       ask,
       url: payRequestUrl(slug),
@@ -96,7 +94,7 @@ export class PayRequestService {
           tenantId,
           actorId,
           action: AdminAuditAction.TENANT_PAY_REQUESTED,
-          message: `Ask to Pay pressed: ${mail.planName}, ${money(mail.monthly)} a month.`,
+          message: `Ask to Pay pressed: ${mail.planName}, ${mail.price} a month.`,
           meta: body.note ? { note: body.note } : {},
         });
         return true;

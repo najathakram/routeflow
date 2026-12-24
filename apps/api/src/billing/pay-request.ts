@@ -1,9 +1,6 @@
 import { roundMoney, toCents } from "@routeflow/pricing";
 import type { PayRequestView } from "@routeflow/types";
-import { BRAND } from "../common/brand";
-import { routeflowNotice } from "../email/routeflow-mail";
 import { AdminAuditAction } from "../platform-admin/audit-actions.constant";
-import type { BillingEmailTemplate } from "./billing-notification.templates";
 import { STRIPE_CHECKOUT_APPLIED_ACTION } from "./config-snapshot-audit.constants";
 import { usd } from "./payment-due-notice";
 
@@ -45,40 +42,3 @@ export async function lastPayRequest(
 
 /** Dollars, two decimals, through the one notice formatter. */
 export const money = (dollars: number) => usd(toCents(roundMoney(dollars)));
-
-/** The mail's own part of a request: when the card is charged, and what the button says. */
-export interface PayRequestAsk {
-  /** The sheet's words. */
-  charge: string;
-  /** The mail's words: it may be opened days later, so never "today". */
-  mail: string;
-  button: "Pay Now" | "Add Card";
-}
-
-export function payRequestEmail(p: {
-  businessName: string;
-  planName: string;
-  monthly: number;
-  note?: string;
-  ask: PayRequestAsk;
-  url: string;
-}): BillingEmailTemplate {
-  const price = money(p.monthly);
-  const replyTo = process.env.PLATFORM_BILLING_REPLY_TO?.trim();
-  return {
-    ...routeflowNotice({
-      subject: `${price} for your ${BRAND.name} plan`,
-      heading: `Your ${BRAND.name} plan`,
-      lines: [
-        `${BRAND.name} is asking ${p.businessName} to pay for the ${p.planName} plan: ${price} a month.`,
-        ...(p.note ? [p.note] : []),
-        p.ask.mail,
-        "You see the exact amount and dates before you pay.",
-        ...(replyTo ? ["Paying another way? Reply to this email."] : []),
-      ],
-      cta: { label: p.ask.button, url: p.url },
-      why: `You get this email because you manage billing for ${p.businessName} in ${BRAND.name}.`,
-    }),
-    ...(replyTo ? { replyTo } : {}),
-  };
-}
