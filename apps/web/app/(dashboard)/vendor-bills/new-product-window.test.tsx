@@ -68,7 +68,8 @@ async function openNewProductFromLine2() {
   await user.type(qty()[0], "3");
   await user.click(within(bill).getByRole("button", { name: /Add Item/ }));
   await user.type(products()[1], "Fresh Pie");
-  await user.click(within(bill).getByRole("button", { name: /Create "Fresh Pie"/ }));
+  // The list is portalled out of the bill (W-2971): its pointer-events come from a class, which jsdom lacks.
+  fireEvent.mouseDown(screen.getByRole("button", { name: /Create "Fresh Pie"/ }));
   const unit = screen.getByPlaceholderText("e.g. case, kg, unit") as HTMLInputElement;
   return { user, bill, qty, products, unit };
 }
@@ -102,6 +103,16 @@ describe("W-3002: New product inside New supplier bill", () => {
     expect(screen.queryByRole("listbox", { name: "Products", hidden: true })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(qty()[1]).toHaveFocus());
+  });
+
+  it("on a phone, a tap beside New product closes neither it nor the bill (W-2971 guard)", async () => {
+    const { user, bill, unit } = await openNewProductFromLine2();
+    const windows = document.querySelectorAll('[role="dialog"][data-state="open"]');
+    expect(windows).toHaveLength(2);
+    expect(windows[1]).toContainElement(unit); // New product is the later layer: on top
+    await user.click(newProductName()!.closest("[data-scan-pause]") as HTMLElement);
+    expect(newProductName()).not.toBeNull();
+    expect(bill).toBeInTheDocument();
   });
 
   it("Escape closes the Unit list, then New product, then the bill; an outside tap drops nothing", async () => {
