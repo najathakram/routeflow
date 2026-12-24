@@ -12,7 +12,7 @@ import { FeatureConfigService } from "../../billing/feature-config.service";
 import { mayEditIssuedInvoice } from "../issued-edit-permission";
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
 import { heldWithCounts } from "../../orders/old-delivered-count";
-import { requestsUnit } from "../../orders/unit-line-build";
+import { keptLooseSplit, requestsUnit } from "../../orders/unit-line-build";
 import { assertSaleDraftNotRegulated } from "../../orders/invoice-draft-regulated";
 import { OrdersService } from "../../orders/orders.service";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -106,10 +106,16 @@ type Entry = OrderEntry & { notes?: string | null } & Record<string, unknown>;
 const lineRefused = (message: string, code: string = API_ERROR_CODES.INVOICE_SALE_LINE_REFUSED) =>
   new BadRequestException({ code, message });
 
-/** W-2580: a line sent by its own unit name counts that unit; pieces, a split or part of a unit beside it is a guess. */
-const isUnclearUnit = (it: EditItem) =>
+/**
+ * W-2580: a line sent by its own unit name counts that unit; pieces, a split or part of a unit beside it is a guess.
+ * W-2871: a count of 0 is only the row's own "0 Cases + 8 pcs", sent back.
+ */
+const isUnclearUnit = (it: EditItem, row: StoredRow | null) =>
   requestsUnit(it) &&
-  (!Number.isInteger(num(it.qty)) || num(it.qty) <= 0 || num(it.boxes) > 0 || num(it.pieces) > 0);
+  (!Number.isInteger(num(it.qty)) ||
+    (num(it.qty) <= 0 && !keptLooseSplit(it, row)) ||
+    num(it.boxes) > 0 ||
+    num(it.pieces) > 0);
 
 /** A figure the order line cannot carry (line discount, tax rate, free units, unit, wording) must be unchanged. */
 function assertCarriable(it: EditItem, row: StoredRow | null): void {
@@ -118,7 +124,7 @@ function assertCarriable(it: EditItem, row: StoredRow | null): void {
     throw lineRefused(
       `On this sale a line's ${changed.join(", ")} can't change from the invoice. Change the quantity or the price.`,
     );
-  if (isUnclearUnit(it))
+  if (isUnclearUnit(it, row))
     throw lineRefused(
       `A line sold by the ${it.unitLabel} takes a whole number of ${it.unitLabel} units, with no boxes or pieces.`,
     );
@@ -143,7 +149,13 @@ const figures = (it: EditItem, row?: StoredRow): Entry => ({
     ? { overrideReason: text(it.overrideReason) }
     : {}),
   ...(requestsUnit(it)
-    ? { unitLabel: it.unitLabel }
+    ? {
+        unitLabel: it.unitLabel,
+        // W-2871: "0 Cases + 8 pcs" has no count to name: the order gets its own split back, as its page sends it (W-2841)
+        ...(num(it.qty) === 0 && row
+          ? { qty: undefined, boxes: row.boxes ?? 0, pieces: row.pieces ?? 0 }
+          : {}),
+      }
     : {
         ...(it.boxes != null ? { boxes: it.boxes } : {}),
         ...(it.pieces != null ? { pieces: it.pieces } : {}),
@@ -302,7 +314,7 @@ const sameLine = (it: EditItem, row: StoredRow) =>
   (!it.productId || it.productId === row.productId) &&
   uncarriedFigures(it, isNsfLine(row) && !num(it.taxRate) ? { ...row, taxRate: 0 } : row).length ===
     0 &&
-  !isUnclearUnit(it) &&
+  !isUnclearUnit(it, row) &&
   text(it.notes) === text(row.notes) &&
   !reasonChanged(it, row) &&
   sameFigures(it, row);
