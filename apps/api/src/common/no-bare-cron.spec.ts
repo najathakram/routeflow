@@ -31,6 +31,7 @@ const EXPECTED_NAMES = [
   "billing.reconcileFinishedCheckouts",
   "billing.reconcileParkedCheckouts",
   "billing.endCardBilling",
+  "billing.firstChargeNotice",
   "billing.catchupSweep",
   "billing.dunningSweep",
   "billing.dunningDiscovery",
@@ -137,7 +138,7 @@ describe("no bare @Cron in apps/api/src (T2, R2)", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("has exactly 42 `@LeaderCron(` sites, every one of them well-formed", () => {
+  it("has exactly 44 `@LeaderCron(` sites, every one of them well-formed", () => {
     const declared = sources.reduce((n, s) => n + countMatches(s.text, LEADER_CRON), 0);
     const wellFormed = sources.reduce((n, s) => n + countMatches(s.text, LEADER_CRON_SITE), 0);
 
@@ -165,7 +166,8 @@ describe("no bare @Cron in apps/api/src (T2, R2)", () => {
     // B184 added drivers.pruneLocations (90-day driver GPS breadcrumb retention), 40 -> 41.
     // W-2917 added billing.reconcileFinishedCheckouts, 41 -> 42.
     // W-2917 added billing.endCardBilling (hourly, ends card payments Stripe did not confirm), 42 -> 43.
-    expect(declared).toBe(43);
+    // W-2917 added billing.firstChargeNotice (hourly mails before the first charge of a card added in the trial), 43 -> 44.
+    expect(declared).toBe(44);
     // A site that does not match the full `(expr, "name")` shape would be invisible to the name
     // assertions below, so pin the two counts together.
     expect(wellFormed).toBe(declared);

@@ -6,6 +6,8 @@ import { useSearchParams } from "next/navigation";
 import { Button } from "@routeflow/ui/web";
 import { useFinishCheckout, useSubscription } from "@/lib/api/billing";
 import { isCheckoutCancelled, isStripeReturn } from "@/lib/checkout-return";
+import { formatChargeDate } from "@/lib/payment-due";
+import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
 
 type Outcome = "processing" | "received" | "failed" | "checking";
 
@@ -65,12 +67,19 @@ function PaidReturnNoticeBody() {
   // state cannot refetch the subscription forever; past the cap the neutral "checking" wording stays.
   const { data } = useSubscription({
     refetchInterval: (q) => {
-      if (!paid || cardAdded || Date.now() - startedAt.current > POLL_CAP_MS) return false;
+      if (!paid || Date.now() - startedAt.current > POLL_CAP_MS) return false;
+      // W-2917 P3: a card added in the trial is confirmed when the trial becomes the plan
+      if (cardAdded) return q.state.data?.status === "TRIAL" ? POLL_MS : false;
       const o = outcomeOf(q.state.data);
       return o === "processing" || o === "checking" ? POLL_MS : false;
     },
   });
+  const tz = useTenantTimeZoneQuery(cardAdded);
   if (hidden || (!paid && !cancelled)) return null;
+  const firstCharge = data?.firstChargeAt && formatChargeDate(data.firstChargeAt, tz.zone ?? "UTC");
+  const cardCopy = firstCharge
+    ? `Card added. First charge ${firstCharge}.`
+    : "Card added. It can take a few minutes to confirm.";
   if (!paid) {
     // `?checkout=cancelled`: nothing was charged. One neutral line; the Pay control stays ready.
     return (
@@ -100,7 +109,7 @@ function PaidReturnNoticeBody() {
     >
       <span className="flex items-center gap-2">
         <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-        {cardAdded ? "Card added. It can take a few minutes to confirm." : COPY[outcome]}
+        {cardAdded ? cardCopy : COPY[outcome]}
       </span>
       <Button size="sm" variant="ghost" onClick={() => setHidden(true)}>
         OK

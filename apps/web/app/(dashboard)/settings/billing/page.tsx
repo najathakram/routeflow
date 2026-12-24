@@ -4,6 +4,7 @@ import { endTrialToast } from "./end-trial-toast";
 import { usePageTitle } from "@/lib/page-title-context";
 import { planMoney } from "@/lib/plan-money";
 import * as React from "react";
+import { useSearchParams } from "next/navigation";
 import { CreditCard, Check, AlertTriangle, Loader2, Zap } from "lucide-react";
 import { API_ERROR_CODES, type AddonBillingMode, type EnableAddonResult } from "@routeflow/types";
 import { roundMoney } from "@routeflow/pricing";
@@ -22,7 +23,14 @@ import { StalePaymentLinkNotice } from "./StalePaymentLinkNotice";
 import { ADDON_QTY_MAX, AddonQuantityStepper } from "./AddonQuantityStepper";
 import { meterLabel } from "@/lib/billing-meter-label";
 import { billingScope } from "@/lib/billing-paid-notice";
-import { ASK_ADMIN_TO_PAY, ownsBillingBanner, payNowOffer } from "@/lib/subscription-banner-state";
+import {
+  ASK_ADMIN_TO_PAY,
+  addsCardInTrial,
+  ownsBillingBanner,
+  payNowOffer,
+} from "@/lib/subscription-banner-state";
+import { formatChargeDate } from "@/lib/payment-due";
+import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
 import { PayNowConfirm } from "@/components/billing/PayNowConfirm";
 import { checkoutErrorCopy } from "@/lib/checkout-error-copy";
 import {
@@ -76,6 +84,23 @@ function MeterBar({ m }: { m: MeterReading }) {
         </div>
       )}
       {m.resetsAt && <p className="text-xs text-slate-400">Resets {fmtDate(m.resetsAt)}</p>}
+    </div>
+  );
+}
+
+/** W-2917 P3: the trial with its one next step. `?card=add` (the mails, and a plan picked in the trial) opens the confirm. */
+function TrialCard({ sub, isAdmin }: { sub: SubscriptionView; isAdmin: boolean }) {
+  const [open, setOpen] = React.useState(useSearchParams()?.get("card") === "add");
+  const zone = useTenantTimeZoneQuery(sub.status === "TRIAL");
+  if (!isAdmin || !addsCardInTrial(sub) || !sub.trialEndsAt) return <TrialBanner sub={sub} />;
+  const until = formatChargeDate(sub.trialEndsAt, zone.zone ?? "UTC");
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg bg-amber-50 px-4 py-3 text-sm text-amber-800 ring-1 ring-amber-200">
+      <span>Your free trial runs until {until}.</span>
+      <Button className="min-h-[44px] w-full sm:w-auto" onClick={() => setOpen(true)}>
+        Add Your Card
+      </Button>
+      <PayNowConfirm open={open} onClose={() => setOpen(false)} selfPay={sub.selfPay} isAdmin />
     </div>
   );
 }
@@ -576,7 +601,9 @@ export default function BillingSettingsPage() {
         <StalePaymentLinkNotice />
       </React.Suspense>
       <BillingStatusCard sub={s} userRole={user?.role} scope={billingScope(user)} />
-      <TrialBanner sub={s} />
+      <React.Suspense fallback={null}>
+        <TrialCard sub={s} isAdmin={isAdmin} />
+      </React.Suspense>
       {!ownsBillingBanner(s) && (
         <ReadOnlyBanner
           status={s.status}
@@ -594,6 +621,7 @@ export default function BillingSettingsPage() {
           <span className="flex items-center gap-2">
             <AlertTriangle className="h-4 w-4" /> Cancellation scheduled for{" "}
             {s.renewalAt ? fmtDate(s.renewalAt) : "period end"}.
+            {s.firstChargeAt && " Your card will not be charged."}
           </span>
           <Button
             size="sm"
@@ -651,14 +679,16 @@ export default function BillingSettingsPage() {
                 {s.isCustom
                   ? "Custom pricing"
                   : `${money(priceForCycle)}/${s.cycle === "ANNUAL" ? "yr" : "mo"}`}
-                {s.renewalAt && ` · renews ${fmtDate(s.renewalAt)}`}
+                {s.firstChargeAt && !s.cancelAtPeriodEnd
+                  ? ` · first charge ${s.nextCharge ? `${formatMoney(s.nextCharge.amount)} on ` : ""}${fmtDate(s.firstChargeAt)}`
+                  : s.renewalAt && ` · renews ${fmtDate(s.renewalAt)}`}
               </p>
             </div>
           </div>
           {/* AUTOPAY-1 W1.9 + fix 1 S7, one rule (`payNowOffer`): an admin offered Pay now gets the plan/price line and Pay
               now (the confirm, with the server's terms, first); staff get the line and who can pay. Not offered: an older
               server (no `selfPay`) keeps today's control; otherwise the line alone while payment is required. */}
-          {payNow === "pay-now" && s.selfPay ? (
+          {addsCardInTrial(s) ? null : payNow === "pay-now" && s.selfPay ? (
             <div className="flex items-center gap-3">
               {priceLine}
               <Button onClick={() => setPayNowOpen(true)}>Pay now</Button>
@@ -757,7 +787,11 @@ export default function BillingSettingsPage() {
         onClose={() => setCancelOpen(false)}
         onConfirm={() => {
           cancel.mutate(undefined, {
-            onSuccess: () => toast({ title: "Cancellation scheduled" }),
+            onSuccess: () =>
+              toast({
+                title: "Cancellation scheduled",
+                ...(s.firstChargeAt && { description: "Your card will not be charged." }),
+              }),
             // Fixed copy only, never the server's text.
             onError: () =>
               toast({
@@ -769,7 +803,7 @@ export default function BillingSettingsPage() {
           setCancelOpen(false);
         }}
         title="Cancel your subscription?"
-        description="Your plan stays active until the end of the current period, then your workspace becomes read-only (exports still work). You can keep your plan any time before then."
+        description={`${s.firstChargeAt ? "Your card will not be charged. " : ""}Your plan stays active until the end of the current period, then your workspace becomes read-only (exports still work). You can keep your plan any time before then.`}
         confirmLabel="Cancel subscription"
         cancelLabel="Keep my plan"
         variant="danger"
