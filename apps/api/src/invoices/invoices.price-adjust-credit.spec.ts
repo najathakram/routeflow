@@ -270,6 +270,27 @@ describe("C-2b: a price adjustment that raises an issued plain invoice is judged
     expect(totalWritten("inv-1")).toBeUndefined();
   });
 
+  // W-3095: an order's raise is not judged, but it is owed once written. The open invoice (30) goes before the two of
+  // orders (30 each) only when the limit can't hold all three; else it stays last, so a repeat finishes the rest.
+  it.each([
+    [950, ["inv-1", "inv-2"], ["inv-3"], false],
+    [900, ["inv-2"], ["inv-3", "inv-1"], true],
+  ])("bulk write order, counted %s", async (owed, applied, skipped, canRepeat) => {
+    arrange([
+      invoiceOf(1, 100),
+      invoiceOf(2, 100, { orderId: "o2" }),
+      invoiceOf(3, 100, { orderId: "o3" }),
+    ]);
+    counted(owed);
+    jest.spyOn(service, "recomputeOrderFromInvoices").mockRejectedValue(new Error("deadlock"));
+    expect((await caught(bulk(130))).getResponse()).toMatchObject({
+      code: API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL,
+      applied,
+      skipped,
+      canRepeat,
+    });
+  });
+
   it("P4 bulk: the credit refusal lands on the SOURCE (its tx is last): PARTIAL names it, canRepeat is true (it rolled back), nothing skipped; a repeat under the limit writes it", async () => {
     arrange([invoiceOf(1, 50), invoiceOf(2, 50), invoiceOf(3, 50)]);
     // pre-flight 990 passes; inv-2 and inv-3 pass (970, 980); the source's tx: 995 + 10 = 1005 refuses.

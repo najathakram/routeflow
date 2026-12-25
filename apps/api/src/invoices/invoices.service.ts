@@ -144,13 +144,13 @@ import {
 } from "../regulated/regulated-ledger.service";
 import {
   applyBulkPriceAdjustment,
+  bulkWriteOrder,
   bulkChangedPrices,
   assertAdjustedTotalsSane,
   buildPriceAdjustmentUpdates,
   commitPriceAdjustment,
   loadPriceAdjustmentReference,
   lockInvoiceForPriceAdjustment,
-  plainFirst,
   preflightBulkPriceAdjustment,
   priceAdjustmentTaxState,
 } from "./price-adjustment-ledger";
@@ -4196,7 +4196,7 @@ export class InvoicesService {
         leaveOut,
       );
       const toKeep = plans.filter((p) => toWrite.has(p.inv.id));
-      const kept = plainFirst(toKeep, creditOn);
+      const kept = await bulkWriteOrder(this.prisma.forTenant(), toKeep, toWrite, creditOn);
       sourceInScope = kept.some((p) => p.inv.id === invoice.id);
       // SA-651 MED-1: each tx re-judges under its own lock; a race refusal is named, and a partial batch is reported.
       await applyBulkPriceAdjustment(kept, applyToInvoice, invoice.id);

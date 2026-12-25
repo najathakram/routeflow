@@ -61,7 +61,9 @@ function partial(data: Record<string, any>): PriceAdjustmentFailure {
   // W-2012: a stop on the invoice you are on leaves nothing for a repeat to change.
   lines.push(
     data.canRepeat === false
-      ? "Review it. Applying the change again will not finish it."
+      ? data.refused || skipped > 0
+        ? "Review it. To finish the rest, open an invoice that still has the old price and make the same change there."
+        : "Review it. Applying the change again will not finish it."
       : "Review them, then apply the change again to finish the rest.",
   );
   return { title: "Prices partly updated", lines, committed: true };
@@ -112,7 +114,7 @@ function cannotChange(data: Record<string, any>): PriceAdjustmentFailure | null 
   const advice = others.map(
     (r) =>
       INSTEAD[r.code] ??
-      "For any other reason, open the invoice and change its price there. You'll see what to do.",
+      "If an invoice has no advice here, open it and change its price there. You'll see what to do.",
   );
   lines.push(...new Set(advice));
   if (typeof data.limit === "number" && typeof data.exposure === "number")

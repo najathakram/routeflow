@@ -319,7 +319,7 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
     const orderLinked = () => [
       invoiceOf(1, []),
       invoiceOf(2, [], { orderId: "order-2" }),
-      invoiceOf(3, [], { orderId: "order-3" }),
+      invoiceOf(3, []),
     ];
 
     it("(k) the order re-sync of invoice 2 throws after its commit: PARTIAL, applied [1, 2], syncFailed 2, skipped [3]", async () => {
@@ -346,23 +346,6 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
       expect(warn).toHaveBeenCalledTimes(1);
       expect(String(warn.mock.calls[0][0])).toEqual(expect.stringContaining("inv-1"));
       expect(String(warn.mock.calls[0][0])).toEqual(expect.stringContaining("inv-2"));
-    });
-
-    it("(k2) W-3095: plain invoices are written before an order's, the open one too; after it a repeat changes nothing", async () => {
-      arrange([
-        invoiceOf(1, []),
-        invoiceOf(2, [], { orderId: "order-2" }),
-        invoiceOf(3, []),
-        invoiceOf(4, [], { orderId: "order-4" }),
-      ]);
-      jest.spyOn(service, "recomputeOrderFromInvoices").mockRejectedValue(new Error("deadlock"));
-      jest.spyOn(Logger.prototype, "warn").mockImplementation();
-      expect((await caught(run(20, 3))).getResponse()).toMatchObject({
-        applied: ["inv-1", "inv-3", "inv-2"],
-        syncFailed: { invoiceId: "inv-2" },
-        skipped: ["inv-4"],
-        canRepeat: false,
-      });
     });
 
     it("(m) SA-816d: a NaN sibling on target #3's order refuses the WHOLE batch (400 MONEY_INVARIANT) before #1 or #2 commit", async () => {

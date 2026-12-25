@@ -444,18 +444,6 @@ function refusalNamingInvoice(inv: BulkTarget, e: BulkRefusal): BulkRefusal {
 
 const creditCanRefuse = (check: CreditCheck) => ["unset", "block"].includes(creditModeOf(check));
 
-/**
- * W-3095: an order's invoice is not judged against the credit limit, but its raise is owed once written, so a plain one
- * written after it could be refused halfway. Where credit can refuse, the plain ones go first; else the order stays.
- */
-export function plainFirst<T extends { inv: { orderId?: string | null } }>(
-  plans: T[],
-  check: CreditCheck,
-): T[] {
-  if (!creditCanRefuse(check)) return plans;
-  return [...plans.filter((p) => !p.inv.orderId), ...plans.filter((p) => p.inv.orderId)];
-}
-
 /** W-3095: the refusal thrown before any write, unchanged, plus which targets it and the others stand in the way of. */
 function withCannotChange(
   e: BulkRefusal,
@@ -737,6 +725,28 @@ export async function assertBulkRaiseCredit(
   if (raise > 0 && customerId) await judgeInvoiceRaise(db, creditCheck, customerId, raise, preview);
 }
 
+/**
+ * W-3095: the order to write in. An order's invoice is not judged, but its raise is owed once written. Only when the
+ * limit can't hold those raises too are the plain invoices written first, so none is refused halfway; else the
+ * caller's order stands (the source last, so a repeat can finish a stopped run).
+ */
+export async function bulkWriteOrder<T extends Parameters<typeof assertBulkRaiseCredit>[1][number]>(
+  db: unknown,
+  plans: T[],
+  projected: ReadonlyMap<string, number>,
+  creditCheck: CreditCheck,
+): Promise<T[]> {
+  if (!plans.some((p) => p.inv.orderId)) return plans;
+  const allCounted = plans.map((p) => ({ ...p, inv: { ...p.inv, orderId: null } }));
+  try {
+    await assertBulkRaiseCredit(db, allCounted, projected, creditCheck, true);
+    return plans;
+  } catch (e) {
+    if (!isBulkRefusal(e)) throw e;
+    return [...plans.filter((p) => !p.inv.orderId), ...plans.filter((p) => p.inv.orderId)];
+  }
+}
+
 /** SA-683: what a bulk run that stopped after >= 1 commit leaves in the log (ids only, no money, no names). */
 function logPartial(what: string, applied: string[], failingId: string, error: unknown): void {
   logger.warn(
@@ -789,8 +799,8 @@ export function bulkChangedPrices(
  * Semantics: STOP at the first failure. A refusal here means the invoices changed since the pre-flight read
  * them, so the premise of the rest of the batch is gone; nothing further is written. Re-running the same bulk
  * request later finishes the skipped invoices: an invoice already at the new price is a no-op (W-2012: no second
- * audit row, no ledger row), and the SOURCE invoice (`sourceId`, ordered last by the caller; W-3095: under a credit limit
- * only the invoices of orders follow it) still holds its old price until then, so the repeat still sees a change. A source that was REFUSED
+ * audit row, no ledger row), and the SOURCE invoice (`sourceId`, ordered last by the caller, except in `bulkWriteOrder`'s
+ * one case) still holds its old price until then, so the repeat still sees a change. A source that was REFUSED
  * rolled back, so it is still at its old price and a repeat can write it. Only when the source COMMITTED before the
  * stop is nothing left to repeat: that body says `canRepeat: false` and the copy does not
  * promise a repeat.
