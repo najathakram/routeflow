@@ -394,17 +394,24 @@ export class SalesAgentsService {
   ): Promise<{ assignment: AgentAssignment; changed: boolean; replaced: boolean }> {
     const open = await tx.agentAssignment.findFirst({ where: { customerId, effectiveTo: null } });
     const day = collectedDayOf(effectiveFrom, cal.zone);
-    const replaced =
-      !!open && day >= cal.today && collectedDayOf(open.effectiveFrom, cal.zone) === day;
+    const openDay = open && collectedDayOf(open.effectiveFrom, cal.zone);
+    const replaced = !!open && day >= cal.today && openDay === day;
     if (replaced && open.agentId === agentId) {
       return { assignment: open, changed: false, replaced: false };
     }
     if (open) {
-      if (!replaced) this.assertClosesAfterStart(open, effectiveFrom, customerId);
+      // Today or later compares days: a start saved as last evening's moment can lie after today's stamp.
+      const laterDay = day >= cal.today && openDay! < day;
+      if (!replaced && !laterDay) {
+        this.assertClosesAfterStart(open, effectiveFrom, customerId);
+      }
       // The partial unique index (AgentAssignment_open_assignment_key) backstops the create.
       const { count } = await tx.agentAssignment.updateMany({
         where: { id: open.id, effectiveTo: null },
-        data: { effectiveTo: replaced ? open.effectiveFrom : effectiveFrom },
+        data: {
+          effectiveTo:
+            replaced || effectiveFrom < open.effectiveFrom ? open.effectiveFrom : effectiveFrom,
+        },
       });
       if (count === 0) throw new ConflictException(RACED);
     }

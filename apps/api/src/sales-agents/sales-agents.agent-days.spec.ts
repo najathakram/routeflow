@@ -323,6 +323,27 @@ describe("same business day: the second assignment replaces the first", () => {
     ).rejects.toBeInstanceOf(BadRequestException);
   });
 
+  it("a start saved as last evening's moment gives way the next day, with or without a date", async () => {
+    for (const effectiveFrom of [undefined, TODAY]) {
+      const t = setup("America/Chicago", "2026-12-25T16:00:00.000Z"); // 10 AM Dec 25
+      const evening = new Date("2026-12-25T02:00:00.000Z"); // 8 PM Dec 24, as rows were saved before
+      await t.assign("A", evening);
+      t.sale("i1");
+      await t.service.addAssignment("B", { customerId: "c1", effectiveFrom } as any, user);
+      const [a, b] = t.db.rows("agentAssignment");
+      expect([a.effectiveTo, b.effectiveFrom, b.effectiveTo]).toEqual([evening, day(TODAY), null]);
+      expect(t.db.rows("commissionAccrual").map((r) => r.agentId)).toEqual(["B"]);
+    }
+  });
+
+  it("the same start typed on a past day is still refused", async () => {
+    const t = setup();
+    await t.assign("A", new Date("2026-11-04T02:00:00.000Z")); // the evening of Nov 3
+    await expect(
+      t.service.addAssignment("B", { customerId: "c1", effectiveFrom: "2026-11-04" } as any, user),
+    ).rejects.toThrow(BadRequestException);
+  });
+
   it("a planned future day is replaced", async () => {
     const t = setup();
     await t.assign("A", day("2026-12-30"));
