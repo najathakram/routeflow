@@ -74,6 +74,7 @@ interface EditItemLike {
 
 interface EditDto {
   replaceAll?: boolean;
+  namesLines?: boolean;
   items?: EditItemLike[];
 }
 
@@ -144,6 +145,61 @@ export function buyerLineDiffVerdict(
   return verdict;
 }
 
+/** W-2968: a buyer's full list (qty in PIECES, lines named by `orderItemId`) on an order with a Case line. */
+export type UnitReplaceEntry = EditItemLike & { orderItemId?: string | null };
+export type UnitReplaceLine = LineLike & {
+  id: string;
+  productId?: string | null;
+  qty?: unknown;
+  boxes?: number | null;
+  pieces?: number | null;
+  unitsPerBox?: number | null;
+};
+export type UnitReplacePlan<T> = {
+  rest: T[];
+  unitIds: Set<string>;
+  keptIds: string[];
+  changed: Array<{ line: UnitReplaceLine; count: number; loose: number; factor: number }>;
+};
+
+/** Null = not a list this can take: the caller keeps today's 409. */
+export function planBuyerUnitReplace<T extends UnitReplaceEntry>(
+  lines: ReadonlyArray<UnitReplaceLine>,
+  dto: { items?: T[]; namesLines?: boolean; replaceAll?: boolean },
+): UnitReplacePlan<T> | null {
+  const items = dto.items ?? [];
+  if (dto.namesLines !== true || dto.replaceAll !== undefined) return null;
+  if (items.some((i) => i.id != null || i.unitLabel != null || i.action != null)) return null;
+  const unit = new Map(lines.filter((l) => l.unitLabel).map((l) => [l.id, l]));
+  const products = new Set([...unit.values()].filter(isUnitAwareLine).map((l) => l.productId));
+  const plan: UnitReplacePlan<T> = {
+    rest: [],
+    unitIds: new Set(unit.keys()),
+    keptIds: [],
+    changed: [],
+  };
+  for (const item of items) {
+    const line = item.orderItemId ? unit.get(item.orderItemId) : undefined;
+    if (!line) {
+      // no line id on a Case product: a piece count would be read as packs
+      if (!item.orderItemId && products.has(item.productId ?? "")) return null;
+      plan.rest.push(item);
+      continue;
+    }
+    if (!isUnitAwareLine(line) || line.productId !== item.productId) return null;
+    if (plan.keptIds.includes(line.id)) return null;
+    plan.keptIds.push(line.id);
+    const factor = line.boxes == null ? 1 : Number(line.unitsPerBox);
+    const loose = line.boxes == null ? 0 : Number(line.pieces ?? 0);
+    // a buyer's entry carries no note (BUYER_EDIT_ENTRY_FIELDS): the same pieces leave nothing to write
+    if (item.qty === Number(line.qty)) continue;
+    const count = (Number(item.qty) - loose) / factor;
+    if (!Number.isInteger(count) || count <= 0) return null;
+    plan.changed.push({ line, count, loose, factor });
+  }
+  return plan;
+}
+
 /**
  * `updateOrderItems` entry guard. CUSTOMER/DRIVER branches still re-derive the factor + price from
  * the LIVE product, so an order with a unit-aware line refuses them — EXCEPT a diff of ONLY
@@ -190,6 +246,8 @@ export async function assertOrderEditAllowed(
     if (!owner || owner.id !== order.customerId) throw new ForbiddenException();
     // SA-407: the buyer per-line diff of a unit line (count up/down, remove) is converted.
     if (verdict === "ok") return;
+    // W-2968: the full list that names its lines keeps, re-counts or removes a Case line.
+    if (planBuyerUnitReplace(order.lineItems, dto)) return;
     if (typeof verdict === "object")
       throw new ConflictException({
         code: UNIT_AWARE_LINE,

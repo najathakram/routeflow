@@ -24,8 +24,9 @@
 - `apps/web/app/(dashboard)/vendor-bills/[id]/page.tsx`: `VendorBillDetailPage()`
 - `apps/web/app/(dashboard)/vendor-bills/_components/BillsList.tsx`: `BILL_COLUMNS`, `interface BillsListProps`, `BillsList({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/CaseCostHint.tsx`: `caseCostHintProps(row, i)`, `CaseCostHint({…})`
-- `apps/web/app/(dashboard)/vendor-bills/_components/DuplicateBillBanner.tsx`: `DuplicateBillBanner({…})`
+- `apps/web/app/(dashboard)/vendor-bills/_components/DuplicateBillBanner.tsx`: `DuplicateBillBanner({…})`, `BillCreateAnswer({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/ProductCombobox.tsx`: `interface ProductOption`, `interface ProductComboboxValue`, `ProductCombobox({…})`
+- `apps/web/app/(dashboard)/vendor-bills/_components/StatTile.tsx`: `StatTile({…})`, `KPI_CELL`
 - `apps/web/app/(dashboard)/vendor-bills/_components/SupplierBillsFilter.tsx`: `useSupplierFilter()`, `useSupplierBills(params)`, `SupplierFilterSelect()`, `SupplierFilterChip({…})`, `SupplierNameLink({…})`
 - `apps/web/app/(dashboard)/vendor-bills/_components/bill-scan.ts`: `resolveBillScan(code)`
 - `apps/web/app/(dashboard)/vendor-bills/bill-due.ts`: `isOverdue(bill, today)`, `billBalance(bill)`, `dueThisWeek(bill, today)`

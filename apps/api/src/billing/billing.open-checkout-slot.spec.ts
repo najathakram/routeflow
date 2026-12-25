@@ -155,6 +155,7 @@ function make(
     },
   };
   const pricing: any = {
+    scheduledPrice: jest.fn(async () => null),
     resolveTenantPricing: jest.fn(async () => {
       seen("resolveTenantPricing");
       if (opts.unpriced) throw new Error("no price");

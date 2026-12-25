@@ -30,6 +30,8 @@ interface SupplierSelectProps {
   /** id/aria-label hooks for screen readers */
   id?: string;
   ariaLabel?: string;
+  /** Id of the message under the field while it is wrong. */
+  errorId?: string;
 }
 
 export function SupplierSelect({
@@ -42,6 +44,7 @@ export function SupplierSelect({
   hideCreate,
   id,
   ariaLabel,
+  errorId,
 }: SupplierSelectProps) {
   const [createOpen, setCreateOpen] = React.useState(false);
   const wrapRef = React.useRef<HTMLDivElement>(null);
@@ -52,6 +55,8 @@ export function SupplierSelect({
         <select
           id={id}
           aria-label={ariaLabel}
+          aria-invalid={errorId ? true : undefined}
+          aria-describedby={errorId}
           value={value}
           onChange={(e) => onChange(e.target.value)}
           disabled={disabled}

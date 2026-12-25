@@ -84,6 +84,7 @@ import {
 import { paymentSourceLabel, type SelectablePaymentMethod } from "@/lib/payment-methods";
 import { useMarginConfig } from "@/lib/api/margin";
 import { useTierLabels } from "@/lib/api/tier-labels";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { tierLabel } from "@/lib/tier-label";
 import {
   useCustomer,
@@ -3150,6 +3151,9 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                 </Card>
               </div>
             </div>
+
+            {/* W-3030: this customer's History, placed as on the product page. 403 renders nothing. */}
+            {isOperator && <AuditHistoryPanel entityType="Customer" entityId={id} pageSize={5} />}
           </div>
         </Tabs.Content>
 
