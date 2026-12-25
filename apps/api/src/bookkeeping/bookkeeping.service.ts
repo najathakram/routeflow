@@ -29,8 +29,8 @@ import {
   calendarDayRange,
   collectedDayOf,
   collectedInPeriod,
+  daysLateOn,
   overdueCutoff,
-  signedDaysAfter,
   tenantPeriod,
   type TenantPeriod,
 } from "../common/calendar-date";
@@ -2110,10 +2110,10 @@ export class BookkeepingService implements OnModuleInit {
     const withDays = invoices.map((inv) => ({
       ...inv,
       total: Number(inv.total),
-      // calendar days from the issue day to the day the money was collected
+      // calendar days from the issue day to the day the money was collected, 0 when paid before the issue day (as DSO)
       daysToPayment:
         inv.paidAt && inv.issueDate
-          ? signedDaysAfter(collectedDayOf(inv.paidAt, zone), inv.issueDate)
+          ? daysLateOn(collectedDayOf(inv.paidAt, zone), inv.issueDate)
           : null,
     }));
     const withDaysFiltered = withDays.filter((i) => i.daysToPayment !== null);

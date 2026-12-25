@@ -2868,19 +2868,24 @@ describe("BookkeepingService", () => {
 
     it("time to get paid counts calendar days to the business's collection day", async () => {
       setNow(EVENING, "America/Chicago");
-      const inv = (id: string, paidAt: string) => ({
+      const inv = (id: string, paidAt: string, issued = "2026-10-30") => ({
         id,
-        issueDate: new Date("2026-10-30T00:00:00.000Z"),
+        issueDate: new Date(`${issued}T00:00:00.000Z`),
         paidAt: new Date(paidAt),
         total: 1,
       });
-      const rows = [inv("same-evening", EVENING), inv("typed", "2026-10-30T00:00:00.000Z")];
+      const rows = [
+        inv("same-evening", EVENING),
+        inv("typed", "2026-10-30T00:00:00.000Z"),
+        inv("issued-tomorrow", EVENING, "2026-10-31"),
+      ];
       prisma.invoice.findMany.mockImplementation((async ({ where }: any) =>
         rows.filter((r) => dateWhereMatches(r, where))) as any);
       const report = await service.getTimeToGetPaid("2026-10-30", "2026-10-30");
       expect(report.data.map((r) => [r.id, r.daysToPayment])).toEqual([
         ["same-evening", 0],
         ["typed", 0],
+        ["issued-tomorrow", 0],
       ]);
     });
 
