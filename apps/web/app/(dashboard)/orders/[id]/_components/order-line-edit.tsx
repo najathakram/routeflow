@@ -167,6 +167,8 @@ export interface EditItemState {
    *  was earned at. The preview MUST net these off or a BOGO line shows at full
    *  price and disagrees with both the stored subtotal and the server on save. */
   promoFreeUnits?: number | null;
+  /** W-3129: set for display only, never sent. */
+  freeNow?: number;
   promoBaseUnits?: number | null;
   /** units_v1: the product's PACK unit label (e.g. "Box") — the `OrderLineUnitPicker`'s
    *  fallback pack-option label. Unrelated to `unitLabel` below. */
@@ -210,7 +212,11 @@ function editBoxedSplit(it: { qty: number; unitsPerBox?: number | null; boxSplit
 }
 
 /** DTO fragment: send boxes/pieces ONLY for boxed, box-split lines so the server prorates. */
-function boxedDtoFields(it: { qty: number; unitsPerBox?: number | null; boxSplit?: boolean }): {
+export function boxedDtoFields(it: {
+  qty: number;
+  unitsPerBox?: number | null;
+  boxSplit?: boolean;
+}): {
   boxes?: number;
   pieces?: number;
 } {
@@ -578,8 +584,10 @@ export function editLineFreeUnits(it: {
   substituteProductId?: string;
   promoFreeUnits?: number | null;
   promoBaseUnits?: number | null;
+  freeNow?: number;
 }): number {
   if (it.substituteProductId) return 0;
+  if (it.freeNow != null) return it.freeNow; // W-3129: what Save will write (`useSavedFreeUnits`)
   const stored = Math.max(0, Math.trunc(Number(it.promoFreeUnits ?? 0) || 0));
   if (stored <= 0) return 0;
   const { boxes } = editBoxedSplit(it);
@@ -599,6 +607,7 @@ export function editLineSubtotal(it: {
   substituteProductId?: string;
   promoFreeUnits?: number | null;
   promoBaseUnits?: number | null;
+  freeNow?: number;
   countLocked?: boolean;
   lockedSubtotal?: number;
   originalUnitPrice?: number | null;

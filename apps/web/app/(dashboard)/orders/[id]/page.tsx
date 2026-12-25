@@ -170,6 +170,7 @@ import {
   EditableLineItems,
   refusedAmountOffTitle,
 } from "./_components/order-line-edit";
+import { useSavedFreeUnits } from "./_components/edit-free-units";
 import { REOPEN_CONFIRM_TEXT, statusAfterReopen } from "./order-reopen";
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
@@ -364,6 +365,12 @@ export default function OrderDetailPage() {
   const saveLatchRef = React.useRef(false);
   const [focusFirstQty, setFocusFirstQty] = React.useState(false);
   const [editItems, setEditItems] = React.useState<EditItemState[]>([]);
+  const [shownItems, setShownItems] = useSavedFreeUnits(
+    editItems,
+    order?.lineItems ?? [],
+    isEditing,
+    setEditItems,
+  );
   // S19b M3: while this customer's prices are unconfirmed (layer pending / failed / this product missing from an incomplete
   // layer) the edit cannot be saved or published; flag off nothing is read, so this is false.
   const layerBlocked = pricesUnconfirmed(
@@ -930,7 +937,7 @@ export default function OrderDetailPage() {
 
   const editSubtotal = isEditing
     ? roundMoney(
-        editItems.filter((it) => !it.cancelled).reduce((s, it) => s + editLineSubtotal(it), 0),
+        shownItems.filter((it) => !it.cancelled).reduce((s, it) => s + editLineSubtotal(it), 0),
       )
     : Number(order.subtotal);
 
@@ -1437,8 +1444,8 @@ export default function OrderDetailPage() {
                 <InvoicedEditNotice invoices={order.invoices} />
                 <EditableLineItems
                   focusFirstQty={focusFirstQty}
-                  items={editItems}
-                  onChange={setEditItems}
+                  items={shownItems}
+                  onChange={setShownItems}
                   onAdd={(item) => setEditItems((prev) => [...prev, item])}
                   onDelete={handleDeleteItem}
                   canEditPrice={canEdit}

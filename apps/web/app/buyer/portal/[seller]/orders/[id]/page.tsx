@@ -50,6 +50,7 @@ import {
   type EditRowUnit,
 } from "@routeflow/pricing";
 import { lineDisplayPack } from "@/lib/line-own-pack";
+import { useBuyerSavedPrices, type BuyerDealRow } from "@/lib/buyer-edit-deals";
 import { buyerEditPayloadItems } from "@/lib/buyer-edit-payload";
 import { BUYER_EDIT_INVOICES_NEED_REVIEW_COPY } from "@/lib/buyer-edit-refusal-copy";
 import {
@@ -104,6 +105,11 @@ interface BuyerEditLine {
   /** BUY_N_GET_M snapshot on the loaded line + the whole-unit count it was earned at. */
   promoFreeUnits?: number | null;
   promoBaseUnits?: number | null;
+  /** W-3129: what the save prices this row from, and what it will write (`useBuyerSavedPrices`). */
+  priceType?: string | null;
+  originalPrice?: number | null;
+  stored?: BuyerDealRow["stored"];
+  freeNow?: number;
   /** W-2968: a stored Case line: its own pack, the loose pieces the count carries, and the two saved prices. */
   unitLine?: {
     label: string;
@@ -208,7 +214,7 @@ function splitProgressText(
 
 /** The free whole units `buyerLineAmount` nets off this line — also the label. */
 function buyerLineAmountFreeUnits(item: BuyerEditLine): number {
-  return buyerLineFreeUnits(item, buyerLineSplit(item).boxes);
+  return item.freeNow ?? buyerLineFreeUnits(item, buyerLineSplit(item).boxes);
 }
 
 /**
@@ -228,7 +234,7 @@ function buyerLineAmount(item: BuyerEditLine): number {
     unitsPerBox: upb,
     // BUY_N_GET_M: free whole units come off before pricing, exactly like the
     // server — without this a 12-box line with 2 free previews at full price.
-    freeUnits: buyerLineFreeUnits(item, split.boxes),
+    freeUnits: buyerLineAmountFreeUnits(item),
   });
 }
 
@@ -710,6 +716,7 @@ export default function BuyerOrderDetailPage() {
   const [addSearchDebounced, setAddSearchDebounced] = React.useState("");
   const [crOpen, setCrOpen] = React.useState(false);
   const { toast } = useToast();
+  const shownItems = useBuyerSavedPrices(editItems);
 
   // Debounce product search for adding items
   React.useEffect(() => {
@@ -776,6 +783,14 @@ export default function BuyerOrderDetailPage() {
         unitPrice: Number(li.unitPrice),
         unitsPerBox: rowPack(li),
         boxSplit: li.boxes != null || li.pieces != null,
+        priceType: li.priceType,
+        originalPrice: li.originalPrice == null ? null : Number(li.originalPrice),
+        stored: {
+          qty: Number(li.qty),
+          units: Number(li.boxes ?? li.qty),
+          free: Number(li.promoFreeUnits ?? 0),
+          repacked: li.boxes != null && rowPack(li) !== (li.product!.unitsPerBox ?? null),
+        },
         editUnit: seedEditRowUnit({
           orderItemId: li.id,
           qty: Number(li.qty),
@@ -1161,7 +1176,7 @@ export default function BuyerOrderDetailPage() {
               </thead>
               <tbody className="divide-y divide-surface-border">
                 {editMode
-                  ? editItems.map((item) => (
+                  ? shownItems.map((item) => (
                       <tr key={editRowKey(item)} className="hover:bg-surface-raised/50">
                         <td className="px-4 py-3">
                           <div className="flex items-center gap-2">

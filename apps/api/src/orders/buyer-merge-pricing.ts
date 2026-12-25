@@ -13,99 +13,17 @@ import {
   computeLineSubtotal,
   getTierPrice,
   normalizeBoxesPieces,
-  promotionMatchesProduct,
+  rescaleBogoFreeUnits,
+  isBuyerPricedLine,
   isSpecialPrice,
   isStickyUpsell,
   roundMoney,
   type CustomerLayerPrice,
-  type PromoContext,
   type PromotionRule,
 } from "@routeflow/pricing";
 
-/**
- * BUY_N_GET_M free units for a line whose QUANTITY changed while its stored
- * (agreed) unitPrice is kept — pending-order merges and every stored-price qty
- * edit. Reusing the sale-time snapshot verbatim is wrong in BOTH directions: a
- * merged (bigger) line loses the units it just earned and bills at full price,
- * and a shrunk line keeps free units it no longer earns (a 12→2 box door edit
- * billed $0.00). Lines that never earned free units return 0 untouched, so no
- * operator/driver line can gain a promo it never had — UNLESS `canEarnNew` says
- * this is a buyer's own consolidation of buyer-priced lines, where the combined
- * quantity must earn what a single cart of the same size would have (3 + 3 boxes
- * under a live buy-5-get-1 = 1 free, not 0).
- *
- * Preference order: re-run the LIVE BUY_N_GET_M rule against the new whole-unit
- * count (exact — `floor(qtyUnits / (N + M)) * M`); if no active rule still
- * covers the product (the promo ended after the sale) rescale the earned
- * snapshot at the rate it was earned at, capped at the snapshot, so an
- * already-agreed discount is never silently revoked by a later qty tweak.
- */
-export function rescaleBogoFreeUnits(input: {
-  /** Active promo rules (any type — only BUY_N_GET_M ones are consulted). */
-  promos: PromotionRule[];
-  productId: string | null;
-  category: string | null;
-  /** The line's stored selling-unit price — BOGO never alters it, so it IS the base. */
-  unitPrice: number;
-  storedFreeUnits: number | null | undefined;
-  /** Whole selling units the snapshot was earned at. */
-  oldUnits: number;
-  /** Whole selling units after the change. */
-  newUnits: number;
-  /**
-   * Allow a line with NO snapshot to earn free units from the live rule. Only a
-   * buyer-driven merge of buyer-priced lines sets this; every staff qty edit and
-   * the hourly sweep leave it false, so an operator/driver line is never silently
-   * discounted by a customer promo it never had.
-   */
-  canEarnNew?: boolean;
-}): number {
-  const stored = Math.max(0, Math.trunc(Number(input.storedFreeUnits ?? 0) || 0));
-  if (stored <= 0 && !input.canEarnNew) return 0;
-  const newUnits = Math.max(0, Math.trunc(Number(input.newUnits) || 0));
-  if (newUnits <= 0) return 0;
-  // A line is never entirely free — the buyer always pays the N in every (N + M).
-  const ceiling = Math.max(0, newUnits - 1);
-  if (input.productId) {
-    const ctx: PromoContext = {
-      productId: input.productId,
-      category: input.category,
-      // BUY_N_GET_M reads only qtyUnits; qtyPieces gates QTY_BREAK, which the
-      // filtered list below cannot contain.
-      qtyPieces: newUnits,
-      qtyUnits: newUnits,
-    };
-    const live = input.promos.filter(
-      (p) => p.type === "BUY_N_GET_M" && promotionMatchesProduct(p, ctx),
-    );
-    if (live.length > 0) {
-      return Math.min(ceiling, applyBestPromotion(input.unitPrice, live, ctx).freeUnits);
-    }
-  }
-  const oldUnits = Math.max(0, Math.trunc(Number(input.oldUnits) || 0));
-  if (oldUnits <= 0) return 0;
-  return Math.min(ceiling, stored, Math.floor((stored * newUnits) / oldUnits));
-}
-
-/**
- * Is this line's price the buyer's own (the tier/promo ladder), rather than an
- * operator-set one? Only such a line may EARN BUY_N_GET_M free units it never had
- * when a buyer-driven merge grows its quantity — a MANUAL upsell or a DISCOUNTED
- * override is a deliberate operator price and is never discounted further by a
- * customer promo (same rule as the manual-override branch in updateOrderItems).
- * A missing priceType counts as NOT buyer-priced (money-safe default).
- */
-export function isBuyerPricedLine(li: {
-  priceType?: PriceType | null;
-  overriddenBy?: string | null;
-}): boolean {
-  return (
-    li.overriddenBy == null &&
-    (li.priceType === PriceType.STANDARD ||
-      li.priceType === PriceType.SPECIAL ||
-      li.priceType === PriceType.PROMO)
-  );
-}
+// W-3129: both live in @routeflow/pricing now, shared with the web pages.
+export { rescaleBogoFreeUnits, isBuyerPricedLine };
 
 /** SA-841 PR-3: the codes `mergeBoxedContributions` refuses with (never a silent drop of a contribution). */
 export const MERGE_CONTRIBUTION_QTY_INVALID = "MERGE_CONTRIBUTION_QTY_INVALID";
