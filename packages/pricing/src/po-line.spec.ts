@@ -285,12 +285,22 @@ describe("caseCostFromPieceCost (W-3052)", () => {
     [0.9167, 12, 11],
     [0.5208, 48, 25],
     [0.0042, 12, 0.05],
-    [0.0694, 144, 0.0694 * 144],
-    [0.1234, 5, 0.1234 * 5],
+    [0.0694, 144, 9.9936],
+    [0.1234, 5, 0.617],
+    [0.12345, 1, 0.1235],
     [0, 12, 0],
     [2.5, 1, 2.5],
   ])("%s a piece, %s a case", (piece, upb, want) => {
     expect(caseCostFromPieceCost(piece, upb)).toBe(want);
+  });
+  it("never returns more than 4 decimals", () => {
+    const wrong: string[] = [];
+    for (let upb = 1; upb <= 200; upb++)
+      for (let p4 = 1; p4 <= 2000; p4++) {
+        const got = caseCostFromPieceCost(p4 / 10_000, upb);
+        if (Math.round(got * 10_000) / 10_000 !== got) wrong.push(`${p4}/${upb}: ${got}`);
+      }
+    expect(wrong.slice(0, 3)).toEqual([]);
   });
   it("every cents price comes back exactly up to 99 a case", () => {
     const wrong: string[] = [];

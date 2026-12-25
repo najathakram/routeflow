@@ -111,7 +111,7 @@ export function caseCostFromPieceCost(pieceCost: number, unitsPerBox?: number | 
     const hi = Math.ceil(((2 * p4 + 1) * upb) / 200) - 1;
     if (lo === hi && lo > 0) return lo / 100;
   }
-  return costPerSellingUnit(pieceCost, unitsPerBox);
+  return roundUnitCost(costPerSellingUnit(pieceCost, unitsPerBox));
 }
 
 /**

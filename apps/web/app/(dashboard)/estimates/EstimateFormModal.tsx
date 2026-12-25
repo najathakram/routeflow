@@ -179,7 +179,9 @@ export function CreateEstimateModal({
   const [terms, setTerms] = React.useState("");
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const formRef = React.useRef<HTMLFormElement>(null);
-  useRevealFirst(formRef, errors);
+  // W-2989: counts refused presses. `errors` also changes when a product is added, which must keep the focus.
+  const [refused, setRefused] = React.useState(0);
+  useRevealFirst(formRef, refused);
 
   // Customer per-product tier overrides
   const customerPricesQuery = useCustomerPrices(selectedCustomer?.id);
@@ -492,6 +494,7 @@ export function CreateEstimateModal({
       errs.items = "Enter a price (like 12.50) for every line.";
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
+      setRefused((n) => n + 1);
       return;
     }
     setErrors({});
