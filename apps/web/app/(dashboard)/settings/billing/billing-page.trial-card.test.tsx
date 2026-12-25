@@ -220,3 +220,10 @@ describe("the free days after the card", () => {
     expect(screen.getByText(/Your plan ends on .* Nothing is charged\./)).toBeInTheDocument();
   });
 });
+
+it("W-3114: an Enterprise business with a price of its own reads the amount, to the cent", () => {
+  mockView = view({ monthlyPrice: 1250.5, ownPrice: { monthly: 1250.5 } });
+  renderWithProviders(<BillingSettingsPage />);
+  expect(screen.getByText(/\$1,250\.50\/mo/)).toBeInTheDocument();
+  expect(screen.queryByText(/Custom pricing/)).toBeNull();
+});
