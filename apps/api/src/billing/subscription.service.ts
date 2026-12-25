@@ -371,6 +371,11 @@ export class SubscriptionService {
         activeNoCardPayNow,
         openRfInvoice,
       };
+      // W-2917 P3: with days left in the trial the card is first charged on the 1st after it, else on the next 1st
+      const liveEnd = liveTrialEnd(i.ent, now);
+      const anchor = liveEnd
+        ? trialCharge(liveEnd, await dunningZone(this.prisma, tenantId), now).startsAt
+        : firstChargeAnchor(now);
       let verdict = selfCheckoutEligibility(facts);
       if (verdict.eligible) {
         const tenant = await this.prisma.tenant.findUnique({
@@ -379,10 +384,11 @@ export class SubscriptionService {
         });
         if (!tenant) return { ...base, eligible: false, reason: "unavailable" as const };
         // L3: the ONE resolver checkout bills from (OP-14). A business refusal (an unpriceable plan) is "no price".
+        // W-3024: for the day the confirm and the checkout price: a live trial's first charge, else today.
         let monthly = facts.monthly;
         if (this.pricing) {
           try {
-            monthly = (await this.pricing.resolveTenantPricing(tenantId)).monthly;
+            monthly = (await this.pricing.priceAt(tenantId, liveEnd ? anchor : now)).monthly;
           } catch (err) {
             if (!(err instanceof HttpException)) throw err;
             monthly = null;
@@ -397,11 +403,6 @@ export class SubscriptionService {
         });
       }
       // Inside the 91 minutes before a 1st the slot refuses; the anchor it will use once it reopens is the next one.
-      // W-2917 P3: with days left in the trial it is the 1st after the trial.
-      const liveEnd = liveTrialEnd(i.ent, now);
-      const anchor = liveEnd
-        ? trialCharge(liveEnd, await dunningZone(this.prisma, tenantId), now).startsAt
-        : firstChargeAnchor(now);
       const held = new Set(i.alreadyHaveAddonSkus);
       return {
         ...verdict,

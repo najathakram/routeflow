@@ -65,6 +65,7 @@ async function realPaymentDue(
   });
   const stripe = fakeStripeCatchup() as any;
   const pricing: any = {
+    scheduledPrice: jest.fn(async () => null),
     resolveTenantPricing: jest.fn(async () => ({
       planKey: "GROWTH",
       monthly,

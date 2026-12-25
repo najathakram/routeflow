@@ -55,6 +55,7 @@ describeDb("BillingService — #2440 subscription upkeep, real Postgres (SA-450/
       unit_amount: 34900,
       recurring: { interval: "month" },
     }),
+    scheduledPrice: jest.fn(async () => null),
     resolveTenantPricing: jest
       .fn()
       // Equal to the fixture snapshot (349), so the sync's ledger reconcile books nothing.

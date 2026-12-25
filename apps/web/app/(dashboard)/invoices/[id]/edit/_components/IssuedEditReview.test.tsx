@@ -941,3 +941,14 @@ describe("IssuedEditReview changed lines (W-2705)", () => {
     expect(screen.queryByRole("list", { name: "Lines that change" })).toBeNull();
   });
 });
+
+describe("IssuedEditReview a line the save leaves (W-2956)", () => {
+  const notice = "“Gum” stayed on the invoice: a credit memo or return already covers it.";
+  it("shows the server's sentence for the picked answer only", async () => {
+    saleShow(salePreview(saleEdit({ notice })));
+    expect(screen.queryByText(notice)).toBeNull();
+    await userEvent.click(radio(0, NOT_BACK));
+    expect(screen.getByText(notice)).toBeInTheDocument();
+    expect(saveButton()).toBeEnabled();
+  });
+});

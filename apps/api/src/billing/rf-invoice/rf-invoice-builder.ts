@@ -5,7 +5,7 @@ import { billableAddonWhere } from "../addon-row";
 import { annualPrice, cyclePrice, periodMonths, type Cycle } from "../billing-math";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { PlatformPricingService } from "../platform-pricing.service";
-import { windowParts, type WindowPart } from "./calendar-windows";
+import { nextBoundaryAfter, windowParts, type WindowPart } from "./calendar-windows";
 import type { RfInvoiceLine } from "./rf-invoice.constants";
 
 export type RfInvoiceDraft =
@@ -45,12 +45,23 @@ export class RfInvoiceBuilder {
     cycle: Cycle,
     window?: { periodStart: Date; periodEnd: Date },
   ): Promise<RfInvoiceDraft> {
-    let resolved;
+    // SA-744r2 M3: a window the calendar helper produces is priced by its parts (whole calendar months at
+    // the full price, an alignment stretch prorated exactly). Any other shape keeps the length-based months
+    // and is flagged IRREGULAR_PERIOD - a defensive notice, not normal flow.
+    const parts = window ? windowParts(window.periodStart, window.periodEnd, cycle) : null;
+
+    let resolved, joined;
     try {
       // W-2978: a window starting after a scheduled move bills what the business will be on.
-      resolved =
-        (window && (await this.pricing.resolveScheduledMove(tenantId, window.periodStart))) ??
+      const priced = async (from?: Date) =>
+        (from && (await this.pricing.resolveScheduledMove(tenantId, from))) ??
         (await this.pricing.resolveTenantPricing(tenantId));
+      resolved = await priced(window?.periodStart);
+      // W-3024: a month joined to a rest of days is priced at its own first day (annual: one price)
+      joined =
+        cycle === "MONTHLY" && parts?.length === 2
+          ? await priced(nextBoundaryAfter(window!.periodStart))
+          : resolved;
     } catch (e) {
       // Only "no resolvable price" (BadRequest) is a tenant data problem; anything else is infrastructure.
       if (e instanceof BadRequestException) {
@@ -63,26 +74,21 @@ export class RfInvoiceBuilder {
       throw e;
     }
 
-    // SA-744r2 M3: a window the calendar helper produces is priced by its parts (whole calendar months at
-    // the full price, an alignment stretch prorated exactly). Any other shape keeps the length-based months
-    // and is flagged IRREGULAR_PERIOD - a defensive notice, not normal flow.
-    const parts = window ? windowParts(window.periodStart, window.periodEnd, cycle) : null;
     const legacy = parts ? null : windowMonths(cycle, window);
     const effectiveParts: WindowPart[] = parts ?? [{ kind: "FULL", months: legacy!.months }];
     const irregular = legacy?.irregular ?? false;
 
-    const planUnit = roundMoney(cycle === "ANNUAL" ? resolved.annual : resolved.monthly);
-    const planProrationUnit = cycle === "ANNUAL" ? resolved.annual / 12 : resolved.monthly;
     const lines: RfInvoiceLine[] = [];
-    for (const part of effectiveParts) {
+    for (const [i, part] of effectiveParts.entries()) {
+      const plan = i ? joined : resolved;
       lines.push(
         partLine(part, {
           kind: "PLAN",
-          code: resolved.planKey,
-          label: `${resolved.planName} plan (${cycle === "ANNUAL" ? "annual" : "monthly"})`,
+          code: plan.planKey,
+          label: `${plan.planName} plan (${cycle === "ANNUAL" ? "annual" : "monthly"})`,
           units: 1,
-          fullUnit: planUnit,
-          prorationUnit: planProrationUnit,
+          fullUnit: roundMoney(cycle === "ANNUAL" ? plan.annual : plan.monthly),
+          prorationUnit: cycle === "ANNUAL" ? plan.annual / 12 : plan.monthly,
         }),
       );
     }

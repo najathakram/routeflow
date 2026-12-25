@@ -51,6 +51,7 @@ function make(
   };
   const stripe = fakeStripeCatchup();
   const pricing: any = {
+    scheduledPrice: jest.fn(async () => null),
     resolveTenantPricing: jest.fn(async () => ({
       planKey: "GROWTH",
       monthly,

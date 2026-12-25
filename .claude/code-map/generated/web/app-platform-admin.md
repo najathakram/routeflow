@@ -28,9 +28,10 @@
 - `apps/web/app/(platform-admin)/admin/settings/page.tsx`: `AdminSettingsPage()`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/AdminPasswordReset.tsx`: `interface ResettableAdmin`, `type AdminReadStatus`, `interface AdminPasswordResult`, `AdminPasswordReset({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/BillingEventsList.tsx`: `billingEventText(e)`, `BillingEventsList({…})`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/GetPaidCard.tsx`: `GetPaidCard({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/ReadinessCard.tsx`: `interface ReadinessTenant`, `type ReadinessAdmin`, `type AdminReadState`, `ReadinessCard({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/StaffRefundDialog.tsx`: `STAFF_REFUND_COPY`, `paymentAmountText(p)`, `type RefundBanner`, `StaffRefundDialog({…})`, `StaffRefundSection({…})`
-- `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/TenantPricingCard.tsx`: `derivedYearlyClause(monthlyInput)`, `TenantPricingCard({…})`
+- `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/TenantPricingCard.tsx`: `derivedYearlyClause(monthlyInput)`, `PRICE_INPUT_ID`, `PAYMENT_LINK_ID`, `TenantPricingCard({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_components/WorkspaceIdRow.tsx`: `WorkspaceIdRow({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/CapabilitiesCard.tsx`: `CapabilitiesCard({…})`
 - `apps/web/app/(platform-admin)/admin/tenants/[id]/_features/CapabilityBillingDialog.tsx`: `CapabilityBillingDialog({…})`

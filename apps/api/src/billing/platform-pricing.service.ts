@@ -137,6 +137,22 @@ export class PlatformPricingService {
     return { ...this.priced(tenantId, planKey, found?.def, overridesOf(sub)), effectiveAt };
   }
 
+  /** W-3024: {@link resolveScheduledMove}, but a target nobody has priced is null (logged): today's price stays. */
+  async scheduledPrice(tenantId: string, by: Date) {
+    try {
+      return await this.resolveScheduledMove(tenantId, by);
+    } catch (e) {
+      if (!(e instanceof BadRequestException)) throw e;
+      this.logger.warn(`Tenant ${tenantId}: the scheduled move has no price, today's price stays`);
+      return null;
+    }
+  }
+
+  /** W-3024: the price of a month, or of a card first charged, on `at`. */
+  async priceAt(tenantId: string, at: Date): Promise<ResolvedTenantPricing> {
+    return (await this.scheduledPrice(tenantId, at)) ?? this.resolveTenantPricing(tenantId);
+  }
+
   private async resolve(
     tenantId: string,
     ignoreOverrides: boolean,

@@ -309,6 +309,7 @@ export interface SaleEditAnswerPreview {
   creditedTotal?: number;
   uncited?: boolean;
   retryable: boolean;
+  notice?: string;
   statusAfter: string | null;
   totalAfter: number | null;
   subtotalAfter: number | null;
