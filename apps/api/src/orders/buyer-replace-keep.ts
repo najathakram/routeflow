@@ -1,11 +1,7 @@
 import { PriceType } from "@prisma/client";
-import { packFromOwnSplit, type CustomerLayerPrice } from "@routeflow/pricing";
+import { applyBestPromotion, packFromOwnSplit, type CustomerLayerPrice } from "@routeflow/pricing";
 import { assertSafeTextCell } from "../common/safe-text-cell";
-import {
-  isBuyerPricedLine,
-  rescaleBogoFreeUnits,
-  resolveBuyerLinePrice,
-} from "./buyer-merge-pricing";
+import { rescaleBogoFreeUnits, resolveBuyerLinePrice } from "./buyer-merge-pricing";
 import { isDriverCaller, linesPriceAtCustomerTier } from "./driver-line-price";
 import type { PromotionRule } from "@routeflow/pricing";
 import { planSplitPromos, type SplitPromoGroup } from "./split-promo-group";
@@ -18,7 +14,8 @@ import { planSplitPromos, type SplitPromoGroup } from "./split-promo-group";
  * that carries an OVERRIDE keeps unitPrice / priceType / originalPrice / overrideReason / overriddenBy. A PLAIN
  * tier line (STANDARD, SPECIAL without a reason, PROMO) re-prices at the current tier (SA-507b, exactly as the
  * unit buyer diff does in `buildUnitLine`), and a new line or a changed product / unit prices fresh.
- * W-3100: a box line whose product was REPACKED since (`linePackOf`) keeps its pack and its price whatever the price type.
+ * W-3100: a box line whose product was REPACKED since (`linePackOf`) keeps its pack and its price whatever the price type;
+ * a new quantity of one without an agreed price is worked out from that price and today's promotions, in its own pack.
  * The subtotal is NOT decided here: the caller feeds the kept price through `computeLineSubtotal`, so a boxed
  * line is prorated by box and a changed quantity is recomputed (never `qty * unitPrice`).
  */
@@ -62,21 +59,70 @@ export const isStoredOverride = (l: Pick<HeldPriceLine, "priceType" | "overrideR
   l.priceType === PriceType.MANUAL ||
   (l.priceType === PriceType.SPECIAL && !!l.overrideReason?.trim());
 
-type PairedItem = { productId?: string | null; sourceLineId?: string; unitLabel?: string | null };
+/** `packLineId` (internal, never a DTO field): quantity added beside that line, sold in its pack and at its list price. */
+type PairedItem = {
+  productId?: string | null;
+  sourceLineId?: string;
+  packLineId?: string;
+  unitLabel?: string | null;
+};
+
+/** The pack a box line was SOLD in: its snapshot, else its own split. Null = none known. */
+function soldPackOf(l: HeldPriceLine): number | null {
+  if (l.boxes == null && l.pieces == null) return null;
+  const snapshot = Number(l.unitsPerBox ?? 0);
+  if (snapshot > 1) return snapshot;
+  const split = { boxes: Number(l.boxes ?? 0), pieces: Number(l.pieces ?? 0) };
+  return packFromOwnSplit({ qty: Number(l.qty), ...split });
+}
+
+/** Somebody gave this price; no promotion and no new quantity moves it. */
+const isAgreed = (l: HeldPriceLine) => isStoredOverride(l) || l.overriddenBy != null;
+
+/** The line's price before a promotion or an agreed price came off it. */
+const listedPriceOf = (l: HeldPriceLine) =>
+  Number((l.priceType === PriceType.PROMO || isAgreed(l) ? l.originalPrice : null) ?? l.unitPrice);
+
+/** Two rows are the same sale: product, pack, and the price with who gave it and why (a promotion comes and goes). */
+const saleOf = (l: HeldPriceLine) =>
+  JSON.stringify([
+    l.productId,
+    soldPackOf(l),
+    listedPriceOf(l),
+    isAgreed(l) && [Number(l.unitPrice), l.priceType, l.overrideReason, l.overriddenBy],
+  ]);
 
 /**
- * The live stored PACK line this entry re-lists (same product, no unit label), if any. A save that landed between this one's
- * read and its lock re-created the lines under new ids: the product's only live line is then the one this entry names.
+ * W-3100: the locked lines, also under the id an entry knows them by. A save that landed between this one's read (`read`)
+ * and its lock re-created the lines under new ids; an entry whose line is gone means the live line that is the SAME sale.
+ * Each live line stands for one entry at most, never for one another entry names itself.
  */
-function ownLineOf(item: PairedItem, held: ReadonlyMap<string, HeldPriceLine>) {
-  if (!item.sourceLineId) return null;
-  let own = held.get(item.sourceLineId);
-  if (!own) {
-    const live = [...held.values()].filter(
-      (l) => l.productId === item.productId && l.status !== "CANCELLED",
-    );
-    if (live.length === 1) own = live[0];
+export function heldByName(
+  held: ReadonlyMap<string, HeldPriceLine>,
+  read: ReadonlyArray<HeldPriceLine & { id: string }>,
+  items: ReadonlyArray<PairedItem>,
+): ReadonlyMap<string, HeldPriceLine> {
+  const out = new Map(held);
+  const named = new Set(items.map((i) => i.sourceLineId));
+  const gone = read.filter((l) => named.has(l.id) && !held.has(l.id));
+  const free = [...held]
+    .filter(([id, l]) => !named.has(id) && l.status !== "CANCELLED" && !l.unitLabel)
+    .map(([, l]) => l);
+  const same = (a: HeldPriceLine, b: HeldPriceLine) => saleOf(a) === saleOf(b);
+  const identical = (a: HeldPriceLine, b: HeldPriceLine) =>
+    same(a, b) && Number(a.qty) === Number(b.qty) && Number(a.unitPrice) === Number(b.unitPrice);
+  for (const match of [identical, same]) {
+    for (const was of gone) {
+      const at = out.has(was.id) ? -1 : free.findIndex((l) => match(was, l));
+      if (at >= 0) out.set(was.id, free.splice(at, 1)[0]);
+    }
   }
+  return out;
+}
+
+/** The live stored PACK line this entry re-lists, or adds to (same product, no unit label), if any. */
+function ownLineOf(item: PairedItem, held: ReadonlyMap<string, HeldPriceLine>) {
+  const own = held.get(item.sourceLineId ?? item.packLineId ?? "");
   if (!own || own.status === "CANCELLED" || own.unitPrice == null) return null;
   if (own.productId !== item.productId) return null; // a changed product is a new sale
   if ((own.unitLabel ?? null) !== null || (item.unitLabel ?? null) !== null) return null; // pack lines only
@@ -92,13 +138,8 @@ export function linePackOf(
   held: ReadonlyMap<string, HeldPriceLine>,
   liveUnitsPerBox: unknown,
 ): number {
-  const live = Number(liveUnitsPerBox ?? 0);
   const own = ownLineOf(item, held);
-  if (!own || (own.boxes == null && own.pieces == null)) return live;
-  const snapshot = Number(own.unitsPerBox ?? 0);
-  if (snapshot > 1) return snapshot;
-  const split = { boxes: Number(own.boxes ?? 0), pieces: Number(own.pieces ?? 0) };
-  return packFromOwnSplit({ qty: Number(own.qty), ...split }) ?? live;
+  return (own && soldPackOf(own)) ?? Number(liveUnitsPerBox ?? 0);
 }
 
 /**
@@ -153,22 +194,30 @@ export function dropKeptOverrides<T extends { productId?: string | null; sourceL
   );
 }
 
-/** `planSplitPromos` over the entries that price at the tier (see `dropKeptOverrides`). */
+/**
+ * `planSplitPromos` over the entries that price at the tier (see `dropKeptOverrides`), per product. W-3100: a repacked line
+ * and the quantity added beside it (`packLineId`) earn a promotion together too, in their own pack: per line id.
+ */
 export function planPromos(
-  items: ReadonlyArray<{ productId?: string | null; sourceLineId?: string; qty?: number }>,
+  items: ReadonlyArray<PairedItem & { qty?: number }>,
   held: ReadonlyMap<string, HeldPriceLine>,
   lineItems: Parameters<typeof planSplitPromos>[1] | undefined,
   productMap: ReadonlyMap<string, { unitsPerBox?: unknown }>,
   pieceDenominated: ReadonlySet<string>,
   namesLines: boolean,
 ) {
-  return planSplitPromos(
-    dropKeptOverrides(items, held, productMap),
-    lineItems ?? [],
-    productMap,
-    pieceDenominated,
-    namesLines,
-  );
+  const plan = (of: typeof items, packs: typeof productMap) =>
+    planSplitPromos(of, lineItems ?? [], packs, pieceDenominated, namesLines);
+  const groups = plan(dropKeptOverrides(items, held, productMap), productMap);
+  for (const added of items) {
+    const own = added.packLineId && ownLineOf(added, held);
+    if (!own || isAgreed(own)) continue;
+    const pair = items.filter((i) => (i.sourceLineId ?? i.packLineId) === added.packLineId);
+    const pack = new Map([[added.productId!, { unitsPerBox: linePackOf(added, held, 0) }]]);
+    const group = plan(pair, pack).get(added.productId!);
+    if (group) groups.set(added.packLineId!, group);
+  }
+  return groups;
 }
 
 /**
@@ -206,11 +255,11 @@ export function assertSafeOverrideReasons(
  * The price (and, for a kept override, the stamp) of one line of a replace-all payload. A BUYER's line takes its
  * tier price plus the best promotion, unless it is an unchanged stored override (`keptOverrideFor`). A DRIVER's
  * (B1036) takes the same tier chain, but a line already on the order keeps its stored price (`keptOverrideFor`'s `keptFreeUnits`).
- * Anyone else keeps the list price. A split-promo `group` shares one product's promotion across its lines.
+ * Anyone else keeps the list price. A split-promo group (`planPromos`) shares one product's promotion across its lines.
  */
 export function priceReplacedLine(a: {
   product: { id: string; category: string | null; pricePerUnit: unknown; unitsPerBox?: unknown };
-  item: { productId: string; sourceLineId?: string };
+  item: { productId: string; sourceLineId?: string; packLineId?: string };
   held: ReadonlyMap<string, HeldPriceLine>;
   isBuyerEdit: boolean;
   /**
@@ -220,7 +269,7 @@ export function priceReplacedLine(a: {
   user?: { role?: string } | null;
   /** The live BUY_N_GET_M promotions the diff qty edit rescales with (orders.service.ts `bogoPromos`). */
   bogoPromos?: PromotionRule[];
-  group: SplitPromoGroup | undefined;
+  groups: ReadonlyMap<string, SplitPromoGroup>;
   tier: number;
   /** S19, flag.units_prices_v2 only: the pack's customer-layer price (above sticky history and the tier price). */
   layer?: CustomerLayerPrice | null;
@@ -235,10 +284,49 @@ export function priceReplacedLine(a: {
 } {
   const driverEdit = !a.isBuyerEdit && isDriverCaller(a.user);
   const livePack = a.product.unitsPerBox;
-  const repacked = linePackOf(a.item, a.held, livePack) !== Number(livePack ?? 0);
-  const keptFreeUnits = (own: HeldPriceLine) => {
-    const storedFreeUnits = Number(own.promoFreeUnits ?? 0);
-    const oldUnits = own.boxes != null ? Number(own.boxes) : Number(own.qty);
+  const own = ownLineOf(a.item, a.held);
+  const repacked = own != null && linePackOf(a.item, a.held, livePack) !== Number(livePack ?? 0);
+  const pair = a.groups.get(a.item.sourceLineId ?? a.item.packLineId ?? "");
+  if (
+    repacked &&
+    (a.item.packLineId ||
+      (a.isBuyerEdit && !isAgreed(own) && (pair || a.qtyPieces !== Number(own.qty))))
+  ) {
+    // W-3100: a new quantity of a repacked line: what an unmoved pack would give, from the price it was sold at.
+    const { originalPrice, priceType } = own;
+    const aboveList = Number(own.unitPrice) > Number(originalPrice ?? 0);
+    if (a.isBuyerEdit && priceType === PriceType.MANUAL && aboveList) {
+      // An above-list price sticks on the customer's own save, without promotions (`resolveBuyerLinePrice`).
+      const base = originalPrice == null ? null : Number(originalPrice);
+      return {
+        priced: { unitPrice: Number(own.unitPrice), originalPrice: base, priceType, freeUnits: 0 },
+      };
+    }
+    const { denomination, ...of } = pair ?? a;
+    const promo = applyBestPromotion(listedPriceOf(own), a.buyerPromos, {
+      productId: a.product.id,
+      category: a.product.category,
+      qtyPieces: of.qtyPieces,
+      qtyUnits: of.qtyUnits,
+      ...denomination,
+    });
+    const special = own.priceType === PriceType.SPECIAL && !isAgreed(own);
+    const plain = special
+      ? { originalPrice: Number(own.originalPrice), priceType: PriceType.SPECIAL }
+      : { originalPrice: null, priceType: PriceType.STANDARD };
+    return {
+      priced: {
+        ...(promo.appliedPromoId
+          ? { originalPrice: promo.originalPrice, priceType: PriceType.PROMO }
+          : plain),
+        unitPrice: promo.unitPrice,
+        freeUnits: pair ? pair.share(a.item, promo.freeUnits) : promo.freeUnits,
+      },
+    };
+  }
+  const keptFreeUnits = (kept: HeldPriceLine) => {
+    const storedFreeUnits = Number(kept.promoFreeUnits ?? 0);
+    const oldUnits = kept.boxes != null ? Number(kept.boxes) : Number(kept.qty);
     // A full-list re-send re-lists lines nobody touched: an unchanged quantity keeps its stored free units,
     // as the diff path leaves an untouched line alone (a live rule must not re-bill it).
     if (a.qtyUnits === oldUnits) return Math.max(0, storedFreeUnits);
@@ -246,16 +334,10 @@ export function priceReplacedLine(a: {
       promos: (a.isBuyerEdit ? a.buyerPromos : a.bogoPromos) ?? [],
       productId: a.product.id,
       category: a.product.category,
-      unitPrice: Number(own.unitPrice),
+      unitPrice: Number(kept.unitPrice),
       storedFreeUnits,
       oldUnits,
       newUnits: a.qtyUnits,
-      // a customer's larger order earns what it would in an unchanged pack; never on top of an agreed or promotion price
-      canEarnNew:
-        a.isBuyerEdit &&
-        isBuyerPricedLine(own as { priceType?: PriceType | null; overriddenBy?: string | null }) &&
-        !isStoredOverride(own) &&
-        !(own.priceType === PriceType.PROMO && own.originalPrice != null),
     });
   };
   const kept =
@@ -269,16 +351,17 @@ export function priceReplacedLine(a: {
       : null;
   if (kept) return { priced: kept.price, stamp: kept.stamp };
   const atTier = a.isBuyerEdit || linesPriceAtCustomerTier(a.user);
+  const group = a.groups.get(a.product.id);
   const raw = atTier
     ? resolveBuyerLinePrice(
         a.product,
         a.tier,
         a.buyerPromos,
-        a.group?.qtyPieces ?? a.qtyPieces,
-        a.group?.qtyUnits ?? a.qtyUnits,
+        group?.qtyPieces ?? a.qtyPieces,
+        group?.qtyUnits ?? a.qtyUnits,
         a.stickyPrice,
         // REG-B109: the exact denomination this line bills with.
-        a.group?.denomination ?? a.denomination,
+        group?.denomination ?? a.denomination,
         a.layer,
       )
     : {
@@ -288,6 +371,6 @@ export function priceReplacedLine(a: {
         freeUnits: 0,
       };
   return {
-    priced: a.group ? { ...raw, freeUnits: a.group.share(a.item, raw.freeUnits) } : raw,
+    priced: group ? { ...raw, freeUnits: group.share(a.item, raw.freeUnits) } : raw,
   };
 }

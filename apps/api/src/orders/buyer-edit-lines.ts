@@ -9,6 +9,8 @@ import {
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { denominationGate } from "./buyer-denomination";
 import { assertBuyerLinesWithinCap } from "./buyer-line-cap";
+// Import cycle (buyer-replace-keep -> split-promo-group -> here) is safe: these modules only declare functions at load time.
+import { linePackOf } from "./buyer-replace-keep";
 import { carriedLineFor } from "./carry-line-category";
 import { foldTarget, liveTrioFor, type FoldTrio } from "./fold-target";
 // SA-1118 MUST-1: the pack-or-pieces decision lives in the pure `buyer-denomination` module (shared with the selling-limit mirror).
@@ -69,6 +71,8 @@ export interface BuyerEditEntry {
    * `sourceLineId` through `existingLineById` (the unit-aware `createUnitLine`) overlays this instead.
    */
   carriedLine?: Record<string, unknown>;
+  /** INTERNAL likewise (W-3100): added quantity sold in this repacked line's pack, from its price before any deal. */
+  packLineId?: string;
   unitPrice?: number;
   overrideReason?: string | null;
 }
@@ -187,7 +191,12 @@ export function resolveBuyerEditLines(args: ResolveBuyerEditArgs): BuyerEditEntr
       push(rest); // a new line: stamps live in the write
       continue;
     }
-    const upb = upbByProduct.get(productId) ?? 0;
+    const livePack = upbByProduct.get(productId) ?? 0;
+    // W-3100: a customer's and a driver's line is counted in the pack it was sold in, as the write reads it
+    const upb =
+      args.role === "STAFF"
+        ? livePack
+        : linePackOf({ productId, sourceLineId: own.id }, byId, livePack);
     // Row 355: the write path reads the entry like its OWN line (an explicit split is pieces too).
     // The unit `qty` is written in is decided exactly as the write path decides it:
     //  - BUYER (piecesDenominated, isBuyerEdit): pieces when the entry carries ANY boxes/pieces split or its paired
@@ -258,7 +267,10 @@ export function resolveBuyerEditLines(args: ResolveBuyerEditArgs): BuyerEditEntr
       push(
         driverAdded !== null
           ? { ...base, qty: driverAdded }
-          : withQty(base, wantCmp - haveCmp, upb, piecesCompare || payloadInPieces),
+          : {
+              ...withQty(base, wantCmp - haveCmp, upb, piecesCompare || payloadInPieces),
+              ...(upb !== livePack ? { packLineId: own.id } : {}),
+            },
       );
       continue;
     }

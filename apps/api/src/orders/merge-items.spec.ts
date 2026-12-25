@@ -891,3 +891,81 @@ describe("merge-items — SA-124a: existing lines keyed by productId + resolved 
     );
   });
 });
+
+describe("merge-items: W-3100, beside a line of an older pack a quantity opens its own line, nothing mixes", () => {
+  // The refusals above are for a caller that supplies no live pack; every door supplies it.
+  const at12: MergeLineSnapshot = {
+    id: "li-12",
+    productId: "p",
+    boxes: 1,
+    pieces: 0,
+    qty: 12,
+    unitsPerBox: 12,
+    unitPrice: 36,
+  };
+  const at6: MergeLineSnapshot = { ...at12, id: "li-6", qty: 6, unitsPerBox: 6, unitPrice: 20 };
+  const plain: MergeLineSnapshot = { id: "li-plain", productId: "p", qty: 3, unitPrice: 20 };
+  const box6: MergeIncomingItem = { productId: "p", qty: 6, boxes: 1, pieces: 0 };
+  const bare: MergeIncomingItem = { productId: "p", qty: 1 };
+  const kept12 = { qty: 12, boxes: 1, pieces: 0, unitsPerBox: 12, sourceLineId: "li-12" };
+
+  it.each<
+    [string, MergeLineSnapshot[], MergeIncomingItem, number, "pieces" | "sellingUnits", any[]]
+  >([
+    [
+      "a box of today's 6",
+      [at12],
+      box6,
+      6,
+      "pieces",
+      [kept12, { qty: 6, boxes: 1, unitsPerBox: 6 }],
+    ],
+    [
+      "a bare staff scan is 1 loose piece",
+      [at12],
+      bare,
+      6,
+      "pieces",
+      [kept12, { boxes: 0, pieces: 1 }],
+    ],
+    ["a bare customer 1 stays 1 to sell", [at12], bare, 6, "sellingUnits", [kept12, { qty: 1 }]],
+    [
+      "the product has no pack today",
+      [at12],
+      { productId: "p", qty: 3 },
+      0,
+      "pieces",
+      [kept12, { qty: 3 }],
+    ],
+    [
+      "a line of today's 6 is there: it takes the box",
+      [at12, at6],
+      box6,
+      6,
+      "pieces",
+      [kept12, { qty: 12, boxes: 2, unitsPerBox: 6, sourceLineId: "li-6" }],
+    ],
+    [
+      "a line without a pack is there: it takes the box",
+      [at12, plain],
+      box6,
+      6,
+      "pieces",
+      [kept12, { qty: 24, boxes: 4, unitsPerBox: 6, sourceLineId: "li-plain" }],
+    ],
+    [
+      "a box of the OLD 12 joins its line",
+      [at12],
+      { ...box6, qty: 12 },
+      6,
+      "pieces",
+      [{ ...kept12, qty: 24, boxes: 2 }],
+    ],
+  ])("%s", (_name, lines, item, live, mode, after) => {
+    const { items } = foldMergeItems(lines, [item], {
+      liveUnitsPerBoxByProductId: new Map([["p", live]]),
+      bare: mode,
+    });
+    expect(items).toEqual(after.map((a) => expect.objectContaining(a)));
+  });
+});

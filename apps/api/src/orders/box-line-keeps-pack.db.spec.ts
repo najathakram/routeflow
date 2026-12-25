@@ -16,6 +16,7 @@ import { NumberingService } from "../import/numbering.service";
 import { buildOrderStockWorld } from "../inventory/testing/order-stock-world";
 import { InvoicesService } from "../invoices/invoices.service";
 import { UpdateFromOrderService } from "../invoices/update-from-order";
+import { OrdersController } from "./orders.controller";
 
 /**
  * A waiting order with one box line (24 to the box, 60.00 a box) whose product's pack then changes, and the customer's and
@@ -30,7 +31,12 @@ async function buildBoxLineWorld(label: string, specFile: string) {
   Logger.overrideLogger(false);
   const w = await buildOrderStockWorld(label, specFile);
   const T = { tenantId: w.tenantId };
-  const state = { promos: [] as any[], taxRate: null as string | null };
+  const state = {
+    promos: [] as any[],
+    taxRate: null as string | null,
+    /** Runs once inside the next save, between its read of the order and its lock. */
+    meanwhile: null as null | (() => Promise<unknown>),
+  };
   let seq = 0;
 
   const anyMethod: any = new Proxy(
@@ -38,7 +44,12 @@ async function buildBoxLineWorld(label: string, specFile: string) {
     { get: (_t, p) => (p === "then" || typeof p === "symbol" ? undefined : jest.fn()) },
   );
   const config = {
-    get: async (key: string) => (/tax/i.test(key) ? state.taxRate : null),
+    get: async (key: string) => {
+      const other = state.meanwhile;
+      state.meanwhile = null;
+      await other?.();
+      return /tax/i.test(key) ? state.taxRate : null;
+    },
     getAll: async () => ({}),
   };
   const noRestriction = { assertLinesSellable: async () => undefined };
@@ -179,7 +190,7 @@ async function buildBoxLineWorld(label: string, specFile: string) {
     );
   };
   /** The customer's cart, folded into the waiting order. */
-  const cart = (x: Sold, items: any[] = [{ productId: x.other, qty: 1 }]) =>
+  const cart = (x: Sold, items: any[] = [{ productId: x.other, qty: 1 }], key?: string) =>
     w.inTenant(() =>
       controller.createOrder(
         { items },
@@ -190,10 +201,24 @@ async function buildBoxLineWorld(label: string, specFile: string) {
           userId: buyer.sub,
           role: "CUSTOMER",
         },
+        key,
       ),
     );
-  /** The driver app's full list: with line ids it is a line-by-line edit, without them it rewrites the list. */
-  const drive = async (x: Sold, o: { ids: boolean; qtys?: number[]; reverse?: boolean }) => {
+  /** Staff "New order", merged into the waiting order. */
+  const staffController = new (OrdersController as any)(w.orders, {}, {}, {}, {});
+  const newOrder = (x: Sold, items: any[] = [{ productId: x.other, qty: 1 }], key?: string) =>
+    w.inTenant(() =>
+      staffController.create(
+        { customerId: w.customerId, items, mergeChoice: "merge" },
+        { ...w.jwt },
+        key,
+      ),
+    );
+  /** The office's order page: per-line changes, and lines without an id are added. */
+  const office = (x: Sold, items: any[], user: any = w.jwt) =>
+    w.inTenant(() => w.orders.updateOrderItems(x.id, { items } as any, user));
+  /** Puts the order on the driver's run. */
+  const load = async (x: Sold) => {
     const route = await w.prisma.route.create({ data: { ...T, name: `r${++seq}` } });
     const run = await w.prisma.routeRun.create({
       data: {
@@ -220,6 +245,28 @@ async function buildBoxLineWorld(label: string, specFile: string) {
       where: { id: x.id },
       data: { routeRunId: run.id, routeRunStopId: runStop.id },
     });
+    return runStop.id;
+  };
+  /** An add asked for at the stop, approved by the office. */
+  const atStop = async (x: Sold, payload: Record<string, unknown>, productId = x.p) => {
+    const routeRunStopId = await load(x);
+    const cr = await w.prisma.changeRequest.create({
+      data: {
+        ...T,
+        orderId: x.id,
+        routeRunStopId,
+        type: "ADD_ITEM",
+        productId,
+        payload: { productId, ...payload } as any,
+        requestedById: buyer.sub,
+        requestedByRole: "CUSTOMER",
+      } as any,
+    });
+    return w.inTenant(() => w.orders.approveChangeRequestAtStop(cr.id, w.jwt, null));
+  };
+  /** The driver app's full list: with line ids it is a line-by-line edit, without them it rewrites the list. */
+  const drive = async (x: Sold, o: { ids: boolean; qtys?: number[]; reverse?: boolean }) => {
+    await load(x);
     let n = 0;
     const items = (await linesOf(x)).map((l) => ({
       ...(o.ids ? { id: l.id } : {}),
@@ -251,12 +298,17 @@ async function buildBoxLineWorld(label: string, specFile: string) {
     invoices,
     fromOrder,
     buyer,
+    driver,
     sell,
     repack,
     linesOf,
     boxLines,
     page,
     cart,
+    newOrder,
+    office,
+    load,
+    atStop,
     drive,
     cancel,
     totalOf,
@@ -273,6 +325,7 @@ const DEAL = {
 };
 const PERCENT = [{ id: "pr", type: "PERCENT", value: 25, minQty: null, scope: "ALL" }];
 const BUY2GET1 = [{ id: "b", type: "BUY_N_GET_M", value: 1, minQty: 2, scope: "ALL" }];
+const FROM48 = [{ id: "q", type: "QTY_BREAK", value: 25, minQty: 48, scope: "ALL" }];
 const THREE = { ...BOX, qty: 72, boxes: 3, promoFreeUnits: 1, priceType: "PROMO" }; // 2 paid boxes = 120.00
 
 describeDb("W-3100: a box line keeps the pack it was sold in", () => {
@@ -285,6 +338,7 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
   beforeEach(() => {
     w.state.promos = [];
     w.state.taxRate = null;
+    w.state.meanwhile = null;
   });
 
   /** After the door: the lines, the same again after an untouched save, then a cancel gives every piece back. */
@@ -379,12 +433,12 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
 
     it.each([
       ["3 boxes to 6: 2 free", THREE, 144, "6+0/24 @60 free 2 PROMO =240", 240],
-      ["3 boxes to 2: none free", THREE, 48, "2+0/24 @60 PROMO =120", 120],
+      ["3 boxes to 2: none free", THREE, 48, "2+0/24 @60 STANDARD =120", 120],
       [
         "2 boxes to 3: the first free box",
         { ...BOX, qty: 48, boxes: 2 },
         72,
-        "3+0/24 @60 free 1 STANDARD =120",
+        "3+0/24 @60 free 1 PROMO =120",
         120,
       ],
     ])("free goods are worked out again: %s", async (_name, line, qty, after, total) => {
@@ -395,7 +449,48 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       await settled(x, [after], total);
     });
 
-    it("an agreed or promotion price earns no free goods on top", async () => {
+    const PROMO45 = { ...BOX, unitPrice: 45, priceType: "PROMO", originalPrice: 60 };
+    it.each<[string, any[], StoredLine, number, string, number]>([
+      ["25% off from 48 pieces, 24 to 48", FROM48, BOX, 48, "2+0/24 @45 PROMO =90", 90],
+      [
+        "break price 45.00, 2 boxes to 1",
+        FROM48,
+        { ...PROMO45, qty: 48, boxes: 2 },
+        24,
+        "1+0/24 @60 STANDARD =60",
+        60,
+      ],
+      ["promotion ended, 24 to 48", [], PROMO45, 48, "2+0/24 @60 STANDARD =120", 120],
+      ["buy 2 get 1 ended, 3 boxes to 6", [], THREE, 144, "6+0/24 @60 STANDARD =360", 360],
+      [
+        "loose pieces only added",
+        FROM48,
+        { ...BOX, qty: 47, pieces: 23 },
+        48,
+        "2+0/24 @45 PROMO =90",
+        90,
+      ],
+      [
+        "the customer's own price, 25% off from 48",
+        FROM48,
+        { ...BOX, unitPrice: 50, priceType: "SPECIAL", originalPrice: 60 },
+        25,
+        "1+1/24 @50 SPECIAL =52.08",
+        52.08,
+      ],
+    ])("today's promotions: %s", async (_name, promos, line, qty, after, total) => {
+      w.state.promos = promos;
+      const x = await w.sell([line]);
+      await w.repack(x, null);
+      await w.page(x, [qty]);
+      await settled(x, [after], total);
+      if (line.priceType === "SPECIAL") return;
+      const unmoved = await w.sell([line]);
+      await w.page(unmoved, [qty]);
+      await settled(unmoved, [after], total);
+    });
+
+    it("an agreed price earns no free goods on top", async () => {
       w.state.promos = BUY2GET1;
       const x = await w.sell([{ ...BOX, ...DEAL, unitPrice: 50 }]);
       await w.repack(x, null);
@@ -412,15 +507,6 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       await settled(x, ["1+0/24 @60 STANDARD =60"], 65);
     });
 
-    it("the cart adds the SAME product: still refused, nothing written (part B)", async () => {
-      const x = await w.sell();
-      await w.repack(x, null);
-      await expect(w.cart(x, [{ productId: x.p, qty: 1 }])).rejects.toMatchObject({
-        response: { code: "MERGE_PACK_MISMATCH" },
-      });
-      expect(await w.read(x)).toEqual(["1+0/24 @60 STANDARD =60"]);
-    });
-
     it.each([true, false])(
       "the driver's full list, line ids %s: 60.00 (without them it was 1,440.00)",
       async (ids) => {
@@ -431,6 +517,272 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
         expect(await w.totalOf(x)).toBe(60);
         await w.drive(x, { ids, qtys: [48] });
         expect(await w.read(x)).toEqual(["2+0/24 @60 STANDARD =120"]);
+      },
+    );
+  });
+
+  describe("the same product added after its pack changed opens its own line, the old one stays as sold", () => {
+    const old = "1+0/24 @60 STANDARD =60";
+    /** What one more is, by door and by the pack today. A bare staff scan is a loose piece (REG-B199). */
+    const doors: Array<[string, (x: Sold) => Promise<unknown>, Record<string, string>]> = [
+      [
+        "the customer's cart",
+        (x) => w.cart(x, [{ productId: x.p, qty: 1 }]),
+        {
+          null: "1 @60 STANDARD =60",
+          12: "1+0/12 @60 STANDARD =60",
+          48: "1+0/48 @60 STANDARD =60",
+        },
+      ],
+      [
+        "staff New order, merged",
+        (x) => w.newOrder(x, [{ productId: x.p, qty: 1 }]),
+        {
+          null: "1 @60 STANDARD =60",
+          12: "0+1/12 @60 STANDARD =5",
+          48: "0+1/48 @60 STANDARD =1.25",
+        },
+      ],
+      [
+        "an add at the stop, approved",
+        (x) => w.atStop(x, { qty: 1 }),
+        {
+          null: "1 @60 STANDARD =60",
+          12: "1+0/12 @60 STANDARD =60",
+          48: "1+0/48 @60 STANDARD =60",
+        },
+      ],
+      [
+        "the office's order page",
+        (x) => w.office(x, [{ productId: x.p, qty: 1 }]),
+        {
+          null: "1 @60 STANDARD =60",
+          12: "1+0/12 @60 STANDARD =60",
+          48: "1+0/48 @60 STANDARD =60",
+        },
+      ],
+      [
+        "the driver",
+        async (x) => {
+          await w.load(x);
+          const listed = (await w.linesOf(x)).map((l) => ({ id: l.id, qty: Number(l.qty) }));
+          await w.office(x, [...listed, { productId: x.p, qty: 1 }], w.driver);
+        },
+        {
+          null: "1 @60 STANDARD =60",
+          12: "1+0/12 @60 STANDARD =60",
+          48: "1+0/48 @60 STANDARD =60",
+        },
+      ],
+    ];
+    const before: Array<[string, (x: Sold) => Promise<unknown>]> = [
+      ["at once", async () => undefined],
+      ["after a plain save", (x) => w.page(x)],
+    ];
+    it.each(
+      doors.flatMap(([door, add, one]) =>
+        before.flatMap(([when, first]) =>
+          [null, 12, 48].map((pack) => ({ door, when, pack, add, first, one: one[`${pack}`] })),
+        ),
+      ),
+    )("$door, $when, pack today $pack", async ({ add, first, pack, one }) => {
+      const x = await w.sell();
+      await w.repack(x, pack);
+      await first(x);
+      await add(x);
+      await settled(x, [old, one], 60 + Number(one.split("=")[1]));
+    });
+
+    it("the next add of it goes into the new line, never the old one", async () => {
+      const x = await w.sell();
+      await w.repack(x, 12);
+      await w.cart(x, [{ productId: x.p, qty: 1 }]);
+      await w.cart(x, [{ productId: x.p, qty: 1 }]);
+      await w.newOrder(x, [{ productId: x.p, qty: 12, boxes: 1, pieces: 0 }]);
+      await w.atStop(x, { qty: 1 });
+      await settled(x, [old, "4+0/12 @60 STANDARD =240"], 300);
+    });
+
+    it("a box of the OLD size, filed before the change, joins the old line", async () => {
+      const x = await w.sell();
+      await w.repack(x, 12);
+      await w.newOrder(x, [{ productId: x.p, qty: 24, boxes: 1, pieces: 0 }]);
+      await settled(x, ["2+0/24 @60 STANDARD =120"], 120);
+    });
+
+    it.each(["cart", "newOrder"] as const)(
+      "the same %s sent twice adds nothing twice",
+      async (door) => {
+        const x = await w.sell();
+        await w.repack(x, null);
+        const items = [{ productId: x.p, qty: 1 }];
+        await w[door](x, items, `key-${door}`);
+        await w[door](x, items, `key-${door}`);
+        await settled(x, [old, "1 @60 STANDARD =60"], 120);
+      },
+    );
+
+    it.each<[string, StoredLine, string]>([
+      ["agreed 50.00", { ...BOX, ...DEAL, unitPrice: 50 }, "1+0/24 @50 DISCOUNTED =50"],
+      ["buy 2 get 1 on 3 boxes", THREE, "3+0/24 @60 free 1 PROMO =120"],
+    ])("a staff merge leaves a line of %s as it is", async (_name, line, after) => {
+      const x = await w.sell([line]);
+      await w.repack(x, null, 2.5);
+      await w.newOrder(x);
+      expect(await w.read(x)).toEqual([after]);
+      await w.newOrder(x, [{ productId: x.p, qty: 4 }]);
+      await settled(x, [after, "4 @2.5 STANDARD =10"], Number(after.split("=")[1]) + 15);
+    });
+  });
+
+  describe("a save that waited while another one landed", () => {
+    const TEN = { ...BOX, qty: 240, boxes: 10 };
+    const AGREED = { ...BOX, ...DEAL, unitPrice: 10 };
+    const agreed = "1+0/24 @10 DISCOUNTED =10";
+    it("the office took the 10 boxes off: 11 of them are 660.00, never the other line's 10.00", async () => {
+      const x = await w.sell([TEN, AGREED]);
+      const [a] = await w.boxLines(x);
+      w.state.meanwhile = () => w.office(x, [{ id: a.id, action: "DELETE" }]);
+      await w.page(x, [264, 24]);
+      expect(await w.read(x)).toEqual(["11+0/24 @60 STANDARD =660", agreed]);
+      expect(await w.totalOf(x)).toBe(670);
+    });
+
+    it("the other tab took them off (every line re-created): only 11 of them are 660.00", async () => {
+      const x = await w.sell([TEN, AGREED], { status: "DRAFT" });
+      w.state.meanwhile = () => w.page(x, [0, 24]);
+      await w.page(x, [264, 0]);
+      expect(await w.read(x)).toEqual(["11+0/24 @60 STANDARD =660"]);
+    });
+
+    it("and a cart waited: the agreed line stays 10.00, the others 600.00 and 5.00", async () => {
+      const x = await w.sell([TEN, AGREED], { status: "DRAFT" });
+      w.state.meanwhile = () => w.page(x, [0, 24]);
+      await w.cart(x);
+      expect(await w.read(x)).toEqual(["10+0/24 @60 STANDARD =600", agreed]);
+      expect(await w.totalOf(x)).toBe(615);
+    });
+
+    it.each([
+      ["nothing", [], "1+0/24 @60 STANDARD =60", 60],
+      ["a promotion on the first save", FROM48, "1+0/24 @60 STANDARD =60", 60],
+    ])(
+      "two saves, the pack emptied, %s: the line is still one box",
+      async (_name, promos, after, total) => {
+        w.state.promos = promos;
+        const x = await w.sell();
+        await w.repack(x, null);
+        w.state.meanwhile = () => w.page(x, [48]);
+        await w.page(x);
+        expect(await w.read(x)).toEqual([after]);
+        expect(await w.totalOf(x)).toBe(total);
+      },
+    );
+
+    it("two lines alike but for the free box: each entry finds its own", async () => {
+      w.state.promos = [];
+      const x = await w.sell([{ ...THREE, priceType: "STANDARD" }, BOX], { status: "DRAFT" });
+      await w.repack(x, null);
+      w.state.meanwhile = () => w.page(x);
+      await w.page(x);
+      expect(await w.read(x)).toEqual([
+        "3+0/24 @60 free 1 STANDARD =120",
+        "1+0/24 @60 STANDARD =60",
+      ]);
+    });
+  });
+
+  describe("the tax rate moved too: added pieces are their own line, in the old pack, at today's rate", () => {
+    const PROMO45 = { ...BOX, unitPrice: 45, priceType: "PROMO", originalPrice: 60 };
+    it.each<[string, any[], StoredLine, number, string[]]>([
+      ["24 to 48", [], BOX, 48, ["1+0/24 @60 STANDARD =60", "1+0/24 @60 STANDARD =60"]],
+      ["24 to 30", [], BOX, 30, ["1+0/24 @60 STANDARD =60", "0+6/24 @60 STANDARD =15"]],
+      ["25% off from 48", FROM48, BOX, 48, ["1+0/24 @45 PROMO =45", "1+0/24 @45 PROMO =45"]],
+      [
+        "a promotion ended",
+        [],
+        PROMO45,
+        48,
+        ["1+0/24 @60 STANDARD =60", "1+0/24 @60 STANDARD =60"],
+      ],
+      [
+        "agreed 50.00",
+        [],
+        { ...BOX, ...DEAL, unitPrice: 50 },
+        48,
+        ["1+0/24 @50 DISCOUNTED =50", "1+0/24 @60 STANDARD =60"],
+      ],
+      [
+        "72.00 by hand, above the list, 25% off from 48",
+        FROM48,
+        { ...BOX, ...DEAL, priceType: "MANUAL", unitPrice: 72 },
+        48,
+        ["1+0/24 @72 MANUAL =72", "1+0/24 @72 MANUAL =72"],
+      ],
+      [
+        "2 boxes to 3, buy 2 get 1",
+        BUY2GET1,
+        { ...BOX, qty: 48, boxes: 2 },
+        72,
+        ["2+0/24 @60 free 1 PROMO =60", "1+0/24 @60 PROMO =60"],
+      ],
+    ])("%s, the same as with an unmoved pack", async (_name, promos, line, qty, after) => {
+      w.state.promos = promos;
+      const totals: number[] = [];
+      for (const pack of [24, null, 12, 48]) {
+        const category = await w.prisma.trackedCategory.create({
+          data: {
+            ...w.T,
+            name: `c ${pack} ${Math.random()}`,
+            taxType: "PERCENT_OF_SALE",
+            rate: 0.15,
+            priceIncludesTax: false,
+          } as any,
+        });
+        const sold = { trackedCategoryId: category.id, categoryTaxType: "PERCENT_OF_SALE" };
+        const x = await w.sell([
+          { ...line, ...sold, categoryTaxRate: 0, categoryPriceIncludesTax: false },
+        ]);
+        await w.prisma.product.update({
+          where: { id: x.p },
+          data: { trackedCategoryId: category.id },
+        });
+        await w.repack(x, pack);
+        await w.page(x, [qty]);
+        expect([pack, await w.read(x)]).toEqual([pack, after]);
+        expect((await w.boxLines(x)).map((l) => Number(l.categoryTaxRate))).toEqual([0, 0.15]);
+        totals.push(await w.totalOf(x));
+      }
+      expect(new Set(totals).size).toBe(1);
+      if (qty === 48 && line === BOX && !promos.length) expect(totals[0]).toBe(129);
+    });
+
+    it("a driver's list: the added box is in the old pack too", async () => {
+      const category = await w.prisma.trackedCategory.create({ data: { ...w.T, name: "driver" } });
+      const x = await w.sell();
+      await w.prisma.product.update({
+        where: { id: x.p },
+        data: { trackedCategoryId: category.id },
+      });
+      await w.repack(x, null);
+      await w.drive(x, { ids: false, qtys: [48] });
+      expect(await w.read(x)).toEqual(["1+0/24 @60 STANDARD =60", "1+0/24 @60 STANDARD =60"]);
+    });
+
+    it.each([24, null])(
+      "a driver adds at the list price beside 72.00 by hand, pack today %s",
+      async (pack) => {
+        const category = await w.prisma.trackedCategory.create({
+          data: { ...w.T, name: `driver ${pack}` },
+        });
+        const x = await w.sell([{ ...BOX, ...DEAL, priceType: "MANUAL", unitPrice: 72 }]);
+        await w.prisma.product.update({
+          where: { id: x.p },
+          data: { trackedCategoryId: category.id },
+        });
+        await w.repack(x, pack);
+        await w.drive(x, { ids: false, qtys: [48] });
+        expect(await w.read(x)).toEqual(["1+0/24 @72 MANUAL =72", "1+0/24 @60 STANDARD =60"]);
       },
     );
   });
@@ -532,6 +884,31 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       await w.repack(x, pack, price);
       await w.page(x);
       expect(await w.read(x)).toEqual([after]);
+    });
+  });
+
+  // Both come from the true total and refuse the same on any order whose pack never moved.
+  describe("two saves are refused on the true total, the same as with an unmoved pack", () => {
+    it.each([24, null, 12])("pack today %s", async (pack) => {
+      const x = await w.sell([{ ...BOX, qty: 72, boxes: 3 }], { discountAmount: 50, total: 130 });
+      await w.repack(x, pack);
+      await expect(w.page(x, [12])).rejects.toMatchObject({ status: 400 }); // 30.00 less 50.00
+      expect(await w.read(x)).toEqual(["3+0/24 @60 STANDARD =180"]);
+
+      const y = await w.sell();
+      await w.repack(y, pack);
+      await w.prisma.customer.update({ where: { id: w.customerId }, data: { creditLimit: 100 } });
+      try {
+        await expect(w.page(y, [48])).rejects.toMatchObject({ status: 409 }); // 120.00 over 100.00
+        expect(await w.read(y)).toEqual(["1+0/24 @60 STANDARD =60"]);
+        await w.page(y);
+        expect(await w.totalOf(y)).toBe(60);
+      } finally {
+        await w.prisma.customer.update({
+          where: { id: w.customerId },
+          data: { creditLimit: null },
+        });
+      }
     });
   });
 
