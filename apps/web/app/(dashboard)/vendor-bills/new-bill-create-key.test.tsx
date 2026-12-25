@@ -203,15 +203,18 @@ describe("New supplier bill: Create anyway after a lost answer (W-3004)", () => 
     expect(saves()[4][1]).toMatchObject({ allowDuplicate: true });
   });
 
-  it("Create anyway's own 409 means that bill is saved: the next click is a further one", async () => {
-    found(lost, taken, taken);
+  it("Create anyway's own 409 after its lost answer: the next click is a further bill", async () => {
+    found(lost, taken, lost, taken, taken);
     renderWithProviders(<VendorBillsPage />);
     const dialog = await fill();
     await press(dialog, 1);
     await press(dialog, 2);
     await anyway(dialog, 3);
-    await anyway(dialog, 4);
-    expect(keys()[3]).not.toBe(keys()[2]);
+    await press(dialog, 4);
+    await anyway(dialog, 5);
+    await anyway(dialog, 6);
+    expect(keys()[4]).toBe(keys()[2]);
+    expect(keys()[5]).not.toBe(keys()[4]);
   });
 
   it("after the saved bill is deleted, the same open form saves again", async () => {

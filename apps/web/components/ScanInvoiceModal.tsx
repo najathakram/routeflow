@@ -198,7 +198,7 @@ interface InvoiceGroup {
   status: InvoiceStatus;
   error: string | null;
   savedTry?: ReturnType<typeof savedTry>;
-  /** The saved-try notice "Create anyway" was pressed on. */
+  /** The saved-try notice "Create anyway" was pressed on: a saved bill holds this scan from then on. */
   afterSaved?: ReturnType<typeof savedTry>;
   scanResult: ArchivedScanResult | null;
   reviewItems: ReviewItem[];
@@ -1478,7 +1478,7 @@ export function ScanInvoiceModal({
       const planLocked = intent === "purchase-order" && isScanPlanLock(err);
       const first = savedTry(err);
       patchInvoiceById(invoiceId, {
-        error: first?.text ?? (planLocked ? SCAN_LOCK_BODY : RECORDS_FAILED_COPY),
+        error: planLocked ? SCAN_LOCK_BODY : RECORDS_FAILED_COPY,
         savedTry: first,
         ...forgetAnyway(first, inv.allowDuplicate && wantsBill && !billId, keysFor(invoiceId)),
       });
@@ -2061,28 +2061,26 @@ export function ScanInvoiceModal({
                               placeholder="From the invoice — saved for reconciliation"
                               className="w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:outline-none focus:ring-2 focus:ring-brand-500"
                             />
-                            {active && createMode !== "expense" && !active.savedTry?.link && (
-                              <DuplicateBanner
-                                duplicate={active.duplicate}
-                                pending={active.duplicateCheckPending}
-                                allowDuplicate={active.allowDuplicate}
-                                disabled={isPending}
-                                afterSaved={!!active.afterSaved}
-                                onAllow={() =>
-                                  updateActive({ allowDuplicate: true, afterSaved: null })
-                                }
-                                onUndo={() =>
-                                  updateActive({
-                                    allowDuplicate: false,
-                                    ...(active.afterSaved && {
-                                      savedTry: active.afterSaved,
-                                      afterSaved: null,
-                                    }),
-                                  })
-                                }
-                                onSkip={() => skipInvoice(active.id)}
-                              />
-                            )}
+                            {active &&
+                              createMode !== "expense" &&
+                              !active.savedTry?.link &&
+                              !(active.allowDuplicate && active.createdBillId) && (
+                                <DuplicateBanner
+                                  duplicate={active.duplicate}
+                                  pending={active.duplicateCheckPending}
+                                  allowDuplicate={active.allowDuplicate}
+                                  disabled={isPending}
+                                  afterSaved={!!active.afterSaved}
+                                  onAllow={() => updateActive({ allowDuplicate: true })}
+                                  onUndo={() =>
+                                    updateActive({
+                                      allowDuplicate: false,
+                                      ...(active.afterSaved && { savedTry: active.afterSaved }),
+                                    })
+                                  }
+                                  onSkip={() => skipInvoice(active.id)}
+                                />
+                              )}
                           </div>
                         </div>
                         {createMode === "bill" || createMode === "both" ? (

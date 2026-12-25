@@ -508,17 +508,11 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
             // The line has its bill: link it, offer no second create.
             const billId = first.link.href.split("/").pop() as string;
             setCreatedFromLine((prev) => ({ ...prev, [idx]: { billId, billNumber: null } }));
-            toast({ title: first.text, variant: "error" });
-            return;
-          }
-          if (first) {
-            toast({ title: first.text, variant: "error" }); // removed since: the same button saves a new one
-            return;
           }
           const err = e as { response?: { data?: { message?: string } }; message?: string };
           toast({
-            title: "Couldn't create the bill",
-            description: err?.response?.data?.message ?? err?.message,
+            title: first?.text ?? "Couldn't create the bill",
+            description: first ? undefined : (err?.response?.data?.message ?? err?.message),
             variant: "error",
           });
         },

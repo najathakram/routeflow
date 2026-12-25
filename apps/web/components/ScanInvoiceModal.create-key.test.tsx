@@ -368,16 +368,86 @@ it("a saved first try is left out of the next Create", async () => {
   expect(saves()).toHaveLength(2);
 });
 
-it("Create anyway's own 409 means that bill is saved: the next click is a further one", async () => {
-  answer(lost, taken, taken, saved);
+it("Create anyway's own 409 after its lost answer: the next click is a further bill", async () => {
+  answer(lost, taken, lost, taken, saved);
   await openReview();
   await press(1);
   await press(2);
   await screen.findByRole("link", { name: /saved bill/i });
   anyway();
   await press(3);
+  fireEvent.change(screen.getByDisplayValue("3"), { target: { value: "4" } });
+  await press(4);
+  await screen.findByRole("link", { name: /saved bill/i });
+  expect(keys()[3]).toBe(keys()[2]);
+  anyway();
+  await press(5);
+  expect(keys()[4]).not.toBe(keys()[3]);
+});
+
+/** The number check finds `number` already on a bill; `answers` are the saves. */
+const onFile = (number: string, ...answers: Array<() => Promise<unknown>>) =>
+  mockPost.mockImplementation((url: string, body: { supplierInvoiceNumber?: string }) =>
+    url === "/vendor-bills"
+      ? (answers.shift() as () => Promise<unknown>)()
+      : new Promise((r) =>
+          setTimeout(() => {
+            const duplicate = { billId: "b9", billNumber: "BILL-9", totalOwed: 1 };
+            r({ data: { duplicate: body?.supplierInvoiceNumber === number ? duplicate : null } });
+          }, 50),
+        ),
+  );
+const retype = (value: string) =>
+  fireEvent.change(screen.getByPlaceholderText(/From the invoice/), { target: { value } });
+const bannerAnyway = async () =>
+  fireEvent.click(await screen.findByRole("button", { name: "Create anyway" }, { timeout: 3000 }));
+
+it("after the notice, the duplicate warning's Create anyway still leaves the scan out", async () => {
+  stored();
+  onFile("A-9", lost, taken, saved);
+  await openReview();
+  await press(1);
+  await press(2);
   await screen.findByRole("link", { name: /saved bill/i });
   anyway();
+  retype("A-9"); // the first bill holds the scan, so sending it would be refused
+  await bannerAnyway();
+  await press(3);
+  expect(bodies()[2]).toMatchObject({ allowDuplicate: true });
+  expect(bodies()[2].scanId).toBeUndefined();
+});
+
+it("Undo switches the second bill off; the scan still stays with the first", async () => {
+  stored();
+  onFile("A-9", lost, taken, taken, saved);
+  await openReview();
+  await press(1);
+  await press(2);
+  await screen.findByRole("link", { name: /saved bill/i });
+  anyway();
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  fireEvent.click(screen.getByRole("button", { name: /^Supplier bill/ })); // leaves the notice
+  await press(3);
+  expect(bodies()[2].allowDuplicate).toBeUndefined();
+  expect(keys()[2]).toBe(keys()[0]);
+  retype("A-9");
+  await bannerAnyway();
   await press(4);
-  expect(keys()[3]).not.toBe(keys()[2]);
+  expect(bodies()[3].scanId).toBeUndefined();
+});
+
+it("Both: once the second bill is saved, its line and Undo are gone", async () => {
+  route(() => (saves().length === 1 ? lost() : saves().length === 2 ? taken() : saved()), lost);
+  await openBoth();
+  await press(1);
+  await press(2);
+  await screen.findByRole("link", { name: /saved bill/i });
+  anyway();
+  expect(screen.getByTestId("duplicate-override")).toBeInTheDocument();
+  await waitFor(() => expect(create()).toBeEnabled());
+  fireEvent.click(create());
+  await waitFor(() => expect(spends()).toHaveLength(1));
+  await waitFor(() => expect(create()).toBeEnabled());
+  expect(screen.queryByTestId("duplicate-override")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
 });

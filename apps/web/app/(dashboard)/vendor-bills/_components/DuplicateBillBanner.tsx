@@ -88,7 +88,7 @@ export function DuplicateBillBanner({
   );
 }
 
-/** New bill: the "first try was saved" notice (W-3004), else the duplicate banner. Never both. */
+/** New bill: the "first try was saved" notice (W-3004) and the duplicate banner; a saved bill hides the banner. */
 export function BillCreateAnswer({
   saved,
   duplicate,
