@@ -938,6 +938,32 @@ describe("End names the row the page shows", () => {
     expect(openRow(t)).toBeUndefined();
   });
 
+  it("the same agent again from the next day, the question confirmed after midnight: saved", async () => {
+    const t = setup();
+    await give(t, "A");
+    const row = { ...openRow(t) };
+    await give(t, "B");
+    clock("2026-12-26T18:00:00.000Z");
+    await give(t, "A");
+    await t.sale("i1", "2026-12-26");
+    expect(held(t)).toEqual({ ...nobody, A: 100 });
+    await expect(undo(t, row)).resolves.toMatchObject({ closed: 1 });
+    expect(openRow(t)).toBeUndefined();
+    expect(held(t)).toEqual({ ...nobody, B: 100 }); // who had that day before
+  });
+
+  it("the same agent again, first saved as a moment (before this change): the day goes back", async () => {
+    const t = setup();
+    await t.assign("C", day("2026-12-01"), new Date("2026-12-25T15:00:00.000Z"));
+    const row = await t.assign("A", new Date("2026-12-25T15:00:00.000Z"));
+    await give(t, "B");
+    await give(t, "A");
+    await t.sale("i1");
+    await expect(undo(t, row as any)).resolves.toMatchObject({ closed: 1 });
+    expect(openRow(t)).toBeUndefined();
+    expect(t.ledger("A").reduce((s, r) => s + r.payable, 0)).toBe(0);
+  });
+
   it.each([
     ["ordinary", false],
     ["same-day", true],

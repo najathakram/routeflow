@@ -527,33 +527,37 @@ export class SalesAgentsService {
 
   async closeAssignment(dto: CloseAgentAssignmentDto) {
     const open = await this.findOpenRow(dto.customerId);
-    if (!open) return this.endMissed(dto);
-    if (dto.assignmentId && open.id !== dto.assignmentId) {
-      // Given away and back since the page was read: the person still sees the agent they are ending.
-      const same = await this.prisma.forTenant().agentAssignment.findFirst({
-        where: { id: dto.assignmentId, customerId: dto.customerId, agentId: open.agentId },
-        select: { id: true },
-      });
-      if (!same) return this.endMissed(dto);
-    }
+    // Given away and back since the page was read: the person still sees the agent they are ending.
+    const shown =
+      !open || !dto.assignmentId || open.id === dto.assignmentId
+        ? open
+        : await this.prisma.forTenant().agentAssignment.findFirst({
+            where: { id: dto.assignmentId, customerId: dto.customerId, agentId: open.agentId },
+            select: { effectiveFrom: true },
+          });
+    if (!open || !shown) return this.endMissed(dto);
     const now = new Date();
     const zone = await tenantTimeZone(this.prisma);
     const today = tenantTodayDay(zone, now);
     const sent = dto.effectiveTo ? new Date(dto.effectiveTo) : null;
-    const startDay = collectedDayOf(open.effectiveFrom, zone);
+    const start = open.effectiveFrom;
+    const startDay = collectedDayOf(start, zone);
     const yesterday = calendarDateFromIso(addCalendarDays(startOfCalendarDay(now, zone), -1));
     // The page asks to undo a same-day start; yesterday = the question was confirmed past midnight.
-    if (sent?.getTime() === open.effectiveFrom.getTime() && [today, yesterday].includes(startDay)) {
+    if (
+      sent?.getTime() === shown.effectiveFrom.getTime() &&
+      [today, yesterday].includes(startDay)
+    ) {
       const back = lastMs(startDay);
       const closed = await this.prisma.tenantTransaction(async (tx) => {
         const { count } = await tx.agentAssignment.updateMany({
           where: { id: open.id, effectiveTo: null },
-          data: { effectiveTo: sent },
+          data: { effectiveTo: start },
         });
         // A takeover ends exactly at this start; an End never does, and a replaced row starts there too.
         if (count) {
           await tx.agentAssignment.updateMany({
-            where: { customerId: dto.customerId, effectiveTo: sent, effectiveFrom: { lt: sent } },
+            where: { customerId: dto.customerId, effectiveTo: start, effectiveFrom: { lt: start } },
             data: { effectiveTo: back },
           });
         }
@@ -562,7 +566,7 @@ export class SalesAgentsService {
       if (!closed) return this.endMissed(dto);
       const recompute = await this.commissionEngine.recomputeCommissionRange(
         { customerId: dto.customerId },
-        new Date(Math.min(sent.getTime(), back.getTime())),
+        new Date(Math.min(start.getTime(), back.getTime())),
       );
       return { closed, recompute };
     }
