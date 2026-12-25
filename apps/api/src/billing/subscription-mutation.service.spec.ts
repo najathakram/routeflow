@@ -1211,10 +1211,10 @@ describe("SubscriptionMutationService.subscribe — A2b plan-transition hook", (
   });
 });
 
-// #2223 / SA-444c: a negotiated fee survives EVERY snapshot write — subscribe() (cycle change or
-// re-subscribe) and the downgrade preview, not only upgrade(). A paying override row books Δ0; one
+// #2223 / SA-444c: a negotiated fee survives every subscribe() on its own plan (cycle change or
+// re-subscribe); W-3058: the business's own move to another plan leaves it behind. A paying override row books Δ0; one
 // entering the paying set books the fee; catalog rows are unchanged.
-describe("#2223 SA-444c — subscribe() and the downgrade preview keep the override fee", () => {
+describe("#2223 SA-444c — subscribe() on its own plan keeps the override fee; a downgrade leaves it behind", () => {
   it("subscribe() cycle change on a paying override row: both upsert branches write the fee, Δ0", async () => {
     const { svc, tx, events, prisma } = make({
       tenantStatus: "ACTIVE",
