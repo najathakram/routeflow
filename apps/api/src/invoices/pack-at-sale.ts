@@ -75,7 +75,7 @@ export function priorUnitsPerBoxMap(
 
 export function toSaleLedgerLines(items: any[], packMap: Map<string, number>) {
   return items.map((it: any) => {
-    const snapshotPack: number | null = it.unitsPerBox ?? it.soldPack ?? null;
+    const snapshotPack: number | null = it.soldPack ?? it.unitsPerBox ?? null;
     const livePack =
       it.productId && packMap.has(it.productId) ? (packMap.get(it.productId) as number) : null;
     if (snapshotPack != null && livePack != null && snapshotPack !== livePack) {

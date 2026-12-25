@@ -8,6 +8,7 @@ import { markOwnPackToday } from "../orders/live-pack-map";
 import { syncOrderLineCompositions } from "../orders/order-composition";
 import type { PrismaService } from "../prisma/prisma.service";
 import { ownPacksOf } from "../products/pack-history";
+import { markSoldPack } from "../products/sold-pack";
 import { settleBackSyncStock } from "./backsync-stock-settle";
 import { deliveredBasisByLine } from "./delivered-basis-by-line";
 import {
@@ -104,6 +105,7 @@ export async function recomputeOrderFromInvoices(
   }
 
   const ownPacks = await ownPacksOf(db, order.lineItems as any[]); // W-3008
+  await markSoldPack(db, order.lineItems as any[]); // W-3068: a row's shelf size must not become the pack the line was sold in
   let subtotal = 0;
   let categoryTaxSum = 0;
   for (const [key, agg] of byTarget) {
@@ -115,7 +117,10 @@ export async function recomputeOrderFromInvoices(
     const lineFreeUnits = Math.max(0, Math.trunc(agg.freeUnits) || 0);
     subtotal += lineSubtotal;
     categoryTaxSum += lineCategoryTax;
-    const shape = orderLineShape(existing, { ...agg, ownPack: ownPacks.get(existing) });
+    const shape = orderLineShape(existing, {
+      ...agg,
+      ownPack: existing?.soldPack ?? ownPacks.get(existing),
+    });
     if (existing) {
       // An order line that would be rewritten to exactly what it holds is not written at all.
       if (!orderLineUnchanged(existing, shape, agg)) {

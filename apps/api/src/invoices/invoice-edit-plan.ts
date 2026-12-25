@@ -57,7 +57,7 @@ import {
   splitMatchesQty,
   type CategoryTaxType,
 } from "@routeflow/pricing";
-import { countsUnits, hasPieceTax, heldPieceTax } from "../orders/held-piece-tax";
+import { hasPieceTax, heldPieceTax } from "../orders/held-piece-tax";
 import { isPlainLine } from "../products/pack-history";
 import { priceReplacedLine, resolveUpdateLinePack } from "./update-pack-resolution";
 
@@ -378,7 +378,9 @@ function keptDescription(
 /** W-3068: the row each changed line of a client that sends no ids (the new-invoice form) replaces: one of its product with no split or unit. */
 function replacedRows(ctx: PlanCtx): Array<StoredEditRow | undefined> {
   if (ctx.items.some((i) => i.id != null)) return [];
-  const spare = ctx.stored.filter((r) => countsUnits(r) && !ctx.matches.some((m) => m.row === r));
+  const spare = ctx.stored.filter(
+    (r) => isPlainLine({ ...r, unitsPerBox: null }) && !ctx.matches.some((m) => m.row === r),
+  );
   return ctx.items.map((item, i) => {
     if (ctx.matches[i].row || !item.productId || !isPlainLine(item)) return undefined;
     const at = spare.findIndex((r) => r.productId === item.productId);
@@ -531,9 +533,10 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
     const keepsRow = row != null && !productChanged;
     // The levy basis reads the SAME resolved pack the money used (SA-180): never the live pack for a stored line.
     const was = keepsRow ? row : replaced[i];
-    // W-3068: a row with a tax per piece was sold in a pack even when it stored none.
-    const sold = was && hasPieceTax(was) ? (was.unitsPerBox ?? was.soldPack ?? livePack) : null;
-    const basisPack = Number(unitsPerBox ?? ownPack ?? sold ?? (row ? 0 : livePack) ?? 0);
+    // W-3068: a row with a tax per piece was sold in a pack even when it stored none, or only the shelf size.
+    const taxed = was && hasPieceTax(was) ? was : null;
+    const kept = attestedPack ?? taxed?.soldPack ?? unitsPerBox ?? ownPack ?? taxed?.unitsPerBox;
+    const basisPack = Number(kept ?? (row && !taxed ? 0 : livePack) ?? 0);
     const pieceQty = regulatedUnitBasis(
       // A label that resolved to the pack (the only way one reaches this branch) is a pack line.
       { qty, boxes, pieces, unitLabel: null },

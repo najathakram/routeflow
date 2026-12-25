@@ -4,7 +4,7 @@ import {
   roundMoney,
   type CategoryTaxType,
 } from "@routeflow/pricing";
-import { isPlainLine, packSizeOf } from "../products/pack-history";
+import { countsUnits, packSizeOf } from "../products/pack-history";
 import { linePieceQty } from "./line-piece-qty";
 
 /**
@@ -32,9 +32,6 @@ const pieceTax = (li: any, pack: number): number =>
   });
 const taxFits = (li: any, pack: number): boolean =>
   pieceTax(li, pack) === roundMoney(Number(li.categoryTaxAmount));
-
-/** A line counted in selling units, whether it stored its pack or not. */
-export const countsUnits = (li: any): boolean => isPlainLine({ ...li, unitsPerBox: null });
 
 /** The tax of `li` after the save. `was` is the same line before it; `fresh` its tax priced now at `sold`, its sold pack. */
 export function heldPieceTax(

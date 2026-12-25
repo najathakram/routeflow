@@ -99,8 +99,9 @@ function hasNested(data: Record<string, any>): boolean {
 }
 
 function sameLedgerShape(row: Record<string, any>, data: Record<string, any>): boolean {
-  // W-3068: no stored pack and a pack of 1 book the same pieces, so neither is a change.
-  const shape = (v: Record<string, any>, k: string) => (k === "unitsPerBox" ? (v[k] ?? 1) : v[k]);
+  // W-3068: storing the size the line already had (none = 1) books the same pieces, so it is no change.
+  const shape = (v: Record<string, any>, k: string) =>
+    k === "unitsPerBox" ? (v[k] ?? v.shelfPack ?? 1) : v[k];
   return LEDGER_KEYS.every((k) => k in row && same(shape(row, k), shape(data, k)));
 }
 
@@ -143,13 +144,13 @@ function sameLine(row: Record<string, any>, data: Record<string, any>): boolean 
  * A plain "each" line (no snapshot) is axis 1, so "each to Case x12" is another axis and is refused, never converted.
  */
 export const sameAxis = (a: Record<string, any>, b: Record<string, any>): boolean =>
-  piecesPerQtyOf(atSoldPack(a)) ===
-  piecesPerQtyOf(atSoldPack({ ...b, product: b.product ?? a.product }));
+  piecesPerQtyOf(atOwnSize(a)) ===
+  piecesPerQtyOf(atOwnSize({ ...b, product: b.product ?? a.product }));
 
-/** W-3068: a line that stored no pack is on the axis it was SOLD on, like the line rebuilt from its order line. */
-const atSoldPack = (li: Record<string, any>) => ({
+/** W-3068: a line that stored no pack is on the axis of its own size, like the line rebuilt from its order line. */
+const atOwnSize = (li: Record<string, any>) => ({
   ...li,
-  unitsPerBox: li.unitsPerBox ?? li.soldPack,
+  unitsPerBox: li.unitsPerBox ?? li.shelfPack,
 });
 
 /** The slice of the Prisma client `rebuildKeptItems` writes through (the caller's transaction). */

@@ -27,6 +27,10 @@ export const isPlainLine = (li: StockLineUnits): boolean =>
   li.pieces == null &&
   !(typeof li.unitLabel === "string" && li.unitLabel.trim() !== "");
 
+/** A line counted in selling units, whether it stored its pack or not. */
+export const countsUnits = (li: StockLineUnits): boolean =>
+  isPlainLine({ ...li, unitsPerBox: null });
+
 export interface PackChange {
   at: Date;
   /** The newest line of the product when the pack changed; null on a row from before W-3008 (its own date decides). */
@@ -157,8 +161,9 @@ export type DatedLine = StockLineUnits & {
 export async function historyOfPlain<L extends DatedLine>(
   db: any,
   lines: readonly L[],
+  counts = isPlainLine,
 ): Promise<Array<[L, PackChange[]]>> {
-  const dated = lines.filter((li) => li.productId && li.createdAt && isPlainLine(li));
+  const dated = lines.filter((li) => li.productId && li.createdAt && counts(li));
   const history = await packHistoryOf(
     db,
     dated.map((li) => li.productId as string),

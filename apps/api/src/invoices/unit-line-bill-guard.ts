@@ -7,19 +7,19 @@ import { BadRequestException } from "@nestjs/common";
  *  1. `billPackOf`: a unit line's OWN `unitsPerBox` always wins for the split and the guard. A prior
  *     draft's pack applies only to a line with no unitLabel (a Pallet -> Case edit left the draft on
  *     the Pallet factor while the line said 12, which threw on every reconcile).
- *     W-3068: a plain line whose product's pack changed since is billed at the pack it was SOLD in (`soldPack`).
+ *     W-3068: a plain line whose product's pack changed since stores its own size (`shelfPack`), the one returns and the stock count in.
  *  2. `assertIntegerPieces`: once a line has a pack factor > 1, its quantity is a whole number of
  *     pieces (`boxes`/`pieces` are integer columns). A fractional qty (47.9995) is refused with a 400
  *     before any write: no tolerance, no snapping. A non-boxed Decimal qty (1.5 kg) is untouched, as
  *     is a quantity that is not positive (0, negative, NaN), which the callers already drop.
  */
 export function billPackOf(
-  li: { unitLabel?: string | null; unitsPerBox?: unknown; soldPack?: number },
+  li: { unitLabel?: string | null; unitsPerBox?: unknown; shelfPack?: number },
   priorPack?: number | null,
   livePack?: unknown,
 ): number {
   if ((li.unitLabel ?? "").trim() !== "") return Number(li.unitsPerBox ?? 0);
-  return Number(priorPack ?? li.unitsPerBox ?? li.soldPack ?? livePack ?? 0);
+  return Number(priorPack ?? li.unitsPerBox ?? li.shelfPack ?? livePack ?? 0);
 }
 
 export function assertIntegerPieces(
