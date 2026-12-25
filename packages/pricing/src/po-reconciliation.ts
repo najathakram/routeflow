@@ -125,10 +125,10 @@ export function reconcilePoLines(po: ReconPoLine[], bill: ReconBillLine[]): PoRe
     };
     g.poLineCount += 1;
     g.src.push(l);
-    // the received value before its own cent rounding
+    // the received value before its own cent rounding, capped at the ordered quantity as receivedValue is
     g.exact +=
       l.totalCost != null && num(l.qtyOrdered) > 0
-        ? (num(l.totalCost) * num(l.qtyReceived)) / num(l.qtyOrdered)
+        ? (num(l.totalCost) * Math.min(num(l.qtyReceived), num(l.qtyOrdered))) / num(l.qtyOrdered)
         : receivedValue(l);
     g.ordered.qty = round3(g.ordered.qty + num(l.qtyOrdered));
     g.ordered.value = roundMoney(g.ordered.value + storedPOLineTotal(l));
@@ -157,7 +157,8 @@ export function reconcilePoLines(po: ReconPoLine[], bill: ReconBillLine[]): PoRe
     // rest = what is left of the difference without the rounding
     const rest = Number.isNaN(off) || off === 0 || qty !== 0 ? NaN : cents(raw - off - exact);
     const rounding = Math.abs(diff) > TOLERANCE_CENTS && Math.abs(rest) <= TOLERANCE_CENTS;
-    if (diff !== 0 && rest !== 0) t.real = true;
+    // for the total: any quantity, unsure line (rest NaN) or leftover is real, also when its money is 0
+    if (qty !== 0 || (off === 0 ? diff : rest) !== 0) t.real = true;
     row.received.value = fromCents(rc);
     row.billed.value = fromCents(cents(raw));
     const [valueWithinCent, qtyMatched] = [

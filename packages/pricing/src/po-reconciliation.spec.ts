@@ -1,6 +1,6 @@
 import { billLinesFromPO } from "./po-bill-lines";
 import { buildPOLine } from "./po-line";
-import { computeLineSubtotal } from "./pricing";
+import { computeLineSubtotal, round4 } from "./pricing";
 import { reconcilePoLines } from "./po-reconciliation";
 
 const po = (o = {}) => ({
@@ -274,29 +274,32 @@ describe("reconcilePoLines: case-price rounding", () => {
   });
   // a typed order price near one side that stores the same total as the bill's other side
   it("no hidden difference is over 0.005 a case, over and under, whole or filled bill", () => {
-    const r4 = (v: number) => Math.round(v * 1e4) / 1e4;
     const tooBig: string[] = [];
     const seen = new Set<string>();
-    const prices = [72, 237, ...Array.from({ length: 31 }, (_, i) => 50 + i * 97)];
+    const prices = [72, 237, ...Array.from({ length: 16 }, (_, i) => 50 + i * 194)];
     for (const pack of [9, 24, 77, 101, 112, 144, 151, 193]) {
       for (const c of prices) {
         const whole = c / 100;
-        const filled = r4(r4(whole / pack) * pack);
+        const filled = round4(round4(whole / pack) * pack);
         for (const n of [2, 4, 13, 50, 61, 99]) {
           for (const [kind, near, at] of [
             ["whole", filled, whole],
             ["filled", whole, filled],
           ] as const) {
-            const reach = Math.ceil(100 / n) + 1;
-            for (let k = -reach; k <= reach; k++) {
-              const typed = r4(near + k / 1e4);
-              // the cheap filter first: only the same total can hide
-              if (typed === at || Math.round(typed * n * 100) !== Math.round(near * n * 100))
-                continue;
-              const { variance: v } = row([line(pack, typed, n)], [billed(pack, at, n)]);
+            // every typed price out to more than half a cent, whatever total it stores
+            for (let k = -55; k <= 55; k++) {
+              const typed = round4(near + k / 1e4);
+              if (typed === at || typed === near) continue;
+              const po1 = line(pack, typed, n);
+              const { variance: v } = row([po1], [billed(pack, at, n)]);
               if (!v.valueWithinCent || Math.abs(v.value) <= 0.01) continue;
               seen.add(`${kind} ${at > typed ? "over" : "under"}`);
-              if (Math.abs(at - typed) > 0.005 + 1e-9) tooBig.push(`${pack} ${typed} ${at} ${n}`);
+              // only the known limit may hide: within half a cent a case AND the same stored total
+              if (
+                Math.abs(at - typed) > 0.005 + 1e-9 ||
+                po1.totalCost !== line(pack, near, n).totalCost
+              )
+                tooBig.push(`${pack} ${typed} ${at} ${n}`);
             }
           }
         }
@@ -304,6 +307,73 @@ describe("reconcilePoLines: case-price rounding", () => {
     }
     expect(tooBig).toEqual([]);
     expect(seen.size).toBe(4);
+  });
+  const q = (x: object) => ({ ...x, productId: "q" });
+  const got = (l: ReturnType<typeof line>, cases: number) => ({
+    ...l,
+    qtyReceived: cases * l.packSize!,
+  });
+  // product p is pure rounding (+0.04); q holds a real or unsure difference
+  const beside = (po2: object[], b2: object[]) =>
+    rec([line(12, 11), ...po2.map(q)], [billed(12, 11.0004), ...b2.map(q)]).totals;
+
+  it.each([
+    ["99 received, 100 billed, money 0", [got(line(12, 11), 99)], [billed(12, 10.89)]],
+    [
+      "a cent over and a cent under",
+      [line(12, 11)],
+      [billed(12, 11.01, 50), billed(12, 10.99, 50)],
+    ],
+    ["free goods, 4 received, 5 billed", [got(line(12, 0, 5), 4)], [billed(12, 0, 5)]],
+  ])("the total stays coloured beside %s", (_name, po2, b2) => {
+    expect(beside(po2, b2).roundingOnly).toBeUndefined();
+  });
+  it("ten products at 12.0049 against 12.00 keep the total coloured", () => {
+    const ids = Array.from({ length: 10 }, (_, i) => `p${i}`);
+    const { totals } = rec(
+      ids.map((productId) => ({ ...line(12, 12, 1), productId })),
+      ids.map((productId) => ({ ...billed(12, 12.0049, 1), productId })),
+    );
+    expect(totals.variance).toBe(0.05);
+    expect(totals.roundingOnly).toBeUndefined();
+  });
+  it("part received, pure rounding of a cent: uncoloured (never shorten rest to diff - off)", () => {
+    const { totals } = rec([got(line(48, 11.568, 8), 6)], [billed(48, 11.57, 6)]);
+    expect(totals).toMatchObject({ variance: 0.01, roundingOnly: true });
+  });
+  it("110 received of 100 ordered keeps the label", () => {
+    expect(hidden([got(line(12, 11), 110)], [billed(12, 11.0004, 110)])).toBe(false);
+  });
+  it("the order's total must be what its side of the rounding stores: 96 a case, 1000 cases", () => {
+    expect(hidden([line(96, 38.5057, 1000)], [billed(96, 38.51, 1000)])).toBe(false);
+    expect(hidden([line(96, 38.5099, 1000)], [billed(96, 38.5056, 1000)])).toBe(false);
+  });
+  it("a bill at a filled price the order's total does not store stays unsure", () => {
+    // 1 of 10 cases: the money matches to the cent, the typed prices do not
+    expect(
+      beside([got(line(96, 38.509, 10), 1)], [billed(96, 38.5056, 1)]).roundingOnly,
+    ).toBeUndefined();
+  });
+  it("another pack keeps the label", () => {
+    expect(hidden([line(12, 11)], [billed(24, 22.0008, 50)])).toBe(false);
+  });
+  it("a quantity difference worth under a cent keeps the label", () => {
+    const l = { ...line(12, 0.11), qtyReceived: 1199 };
+    expect(hidden([l], [billed(12, 0.1104)])).toBe(false);
+  });
+  it("a bill line at the order's own filled price counts as exact", () => {
+    const r = rec([line(12, 11.0004, 130)], [billed(12, 11), billed(12, 11.0004, 30)]);
+    expect(r.rows[0].variance).toMatchObject({ value: -0.04, valueWithinCent: true });
+  });
+  it("two prices with the same stored cost on the order keep the label", () => {
+    const r = [line(12, 11), line(12, 11.0004, 30)];
+    expect(hidden(r, [billed(12, 11.0004, 130)])).toBe(false);
+  });
+  it("KNOWN LIMIT until W-3069: the same typed price on two lines adds up", () => {
+    const l = line(101, 10.615, 99);
+    const r = rec([l, l], [billed(101, 10.62, 198)]);
+    expect(r.rows[0].variance).toMatchObject({ value: 0.98, valueWithinCent: true });
+    expect(r.totals).toMatchObject({ variance: 0.98, roundingCents: 98 });
   });
   it("two order lines at one price: no label", () => {
     const r = row([line(12, 11), line(12, 11, 50)], [billed(12, 11.0004, 150)]);
