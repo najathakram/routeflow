@@ -885,6 +885,34 @@ describe("W-2977: the answer is lost", () => {
     expect(scroll.mock.instances[1]).toBe(await failed());
   });
 
+  // The other box in the same place: the earlier order's answer.
+  it("the earlier-order box is scrolled into view by the press that shows it, not on opening", async () => {
+    const scroll = jest.fn();
+    Element.prototype.scrollIntoView = scroll;
+    refused({ code: "IDEMPOTENCY_KEY_CONFLICT", reason: "CART_MISMATCH", orderId: "o1" });
+    mount();
+    expect(scroll).not.toHaveBeenCalled();
+    await press(1);
+    const box = await failed();
+    expect(box.textContent).toContain(MISMATCH);
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(scroll.mock.instances[0]).toBe(box);
+    // "Order this cart too" with its answer lost: the new message is what scrolls, not the old box.
+    lost();
+    fireEvent.click(screen.getByRole("button", { name: "Order this cart too" }));
+    const unsure = await screen.findByText(UNSURE);
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    expect(scroll.mock.instances[1]).toBe(unsure);
+    // Pressed again: the old box does not jump into view while the answer is out.
+    post.mockReturnValueOnce(new Promise(() => undefined));
+    fireEvent.click(screen.getByRole("button", { name: "Order this cart too" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect(scroll).toHaveBeenCalledTimes(2);
+    reload();
+    await screen.findByRole("button", { name: /place order/i });
+    expect(scroll).toHaveBeenCalledTimes(2);
+  });
+
   it("a 503 with a code keeps its own words", async () => {
     failWith(503, { code: "INVOICE_SWITCH_UNREADABLE", message: "Nothing was saved." });
     mount();

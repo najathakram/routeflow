@@ -80,6 +80,17 @@ function fmt(n: number) {
 
 type EarlierOrder = { orderId: string; status: string };
 
+/** A message under the button, below a phone's screen: each new one is brought into view. */
+function useIntoView(shown: unknown) {
+  const ref = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (!shown) return;
+    const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    ref.current?.scrollIntoView?.({ block: "center", behavior: calm ? "auto" : "smooth" });
+  }, [shown]);
+  return ref;
+}
+
 /** Reads the earlier order afresh. A component, so the read happens only while the changed-cart box is up. */
 function EarlierOrderStatus({
   orderId,
@@ -113,18 +124,10 @@ export default function BuyerCartPage() {
     null,
   );
   const [orderError, setOrderError] = React.useState<string | null>(null);
-  // The message sits under the button, below a phone's screen: each new one is brought into view.
-  const orderErrorRef = React.useRef<HTMLDivElement>(null);
-  React.useEffect(() => {
-    if (!orderError) return;
-    const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-    orderErrorRef.current?.scrollIntoView?.({
-      block: "center",
-      behavior: calm ? "auto" : "smooth",
-    });
-  }, [orderError]);
+  const orderErrorRef = useIntoView(orderError);
   // A refusal of this cart's order key (lib/buyer-order-conflict.ts): fixed copy and a way out.
   const [conflict, setConflict] = React.useState<BuyerKeyRefusal | null>(null);
+  const boxRef = useIntoView(conflict);
   // A changed cart may be over an order that has since been cancelled: the box reads it.
   const [earlier, setEarlier] = React.useState<EarlierOrder | null>(null);
   const box =
@@ -874,7 +877,11 @@ export default function BuyerCartPage() {
           )}
 
           {box && (
-            <div role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger">
+            <div
+              ref={boxRef}
+              role="alert"
+              className="rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger"
+            >
               {(box.kind === "changed" || box.kind === "cancelled") && (
                 <>
                   <p className="mb-2">
