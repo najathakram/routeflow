@@ -50,6 +50,7 @@ async function orConflict<T>(save: PromiseLike<T>, message: string): Promise<T> 
 }
 
 const lastMs = (day: string) => new Date(`${day}T23:59:59.999Z`);
+const justBefore = (at: Date) => new Date(at.getTime() - 1);
 
 /** The business's calendar, read once per request. */
 type Calendar = { zone: string | null; today: string };
@@ -386,8 +387,8 @@ export class SalesAgentsService {
 
   /**
    * One customer's move to `agentId`, inside the caller's transaction. A second change on the same
-   * business day (today or later) replaces the first: the open row is closed at its own start, so it
-   * is kept and covers no sale. Every close names the row that was read, so a racing change is
+   * business day (today or later) replaces the first: the open row is closed at its own start (just
+   * before it, when the new one starts earlier), so it is kept and covers no sale. Every close names the row that was read, so a racing change is
    * refused instead of closed.
    */
   private async assignCustomer(
@@ -421,7 +422,11 @@ export class SalesAgentsService {
         where: { id: open.id, effectiveTo: null },
         data: {
           effectiveTo:
-            replaced || effectiveFrom < open.effectiveFrom ? open.effectiveFrom : effectiveFrom,
+            effectiveFrom < open.effectiveFrom
+              ? justBefore(open.effectiveFrom)
+              : replaced
+                ? open.effectiveFrom
+                : effectiveFrom,
         },
       });
       if (count === 0) throw new ConflictException(RACED);
@@ -560,12 +565,17 @@ export class SalesAgentsService {
       const closed = await this.prisma.tenantTransaction(async (tx) => {
         const { count } = await tx.agentAssignment.updateMany({
           where: { id: open.id, effectiveTo: null },
-          data: { effectiveTo: start },
+          data: { effectiveTo: justBefore(start) },
         });
-        // A takeover ends exactly at this start; an End never does, and a replaced row starts there too.
+        // Whoever was taken over ends exactly at this start, also an agent given and replaced that same day
+        // (the newest counts). An End, an undone row and a plan replaced early never do.
         if (count) {
           await tx.agentAssignment.updateMany({
-            where: { customerId: dto.customerId, effectiveTo: start, effectiveFrom: { lt: start } },
+            where: {
+              customerId: dto.customerId,
+              effectiveTo: start,
+              effectiveFrom: { lte: start },
+            },
             data: { effectiveTo: back },
           });
         }
@@ -582,7 +592,7 @@ export class SalesAgentsService {
     // moment already past that point (rows from before this) still ends now, as it could before.
     // An undo that comes too late, or meets a later start, is a plain End too: nobody typed that date.
     // One that lands on the shown day stops just before it: only a takeover ends exactly at a start.
-    const before = undo && sent ? new Date(sent.getTime() - 1) : sent;
+    const before = undo && sent ? justBefore(sent) : sent;
     const typed = undo && (sent! <= start || !recent.includes(shownDay)) ? null : before;
     const end = lastMs(today);
     const effectiveTo =

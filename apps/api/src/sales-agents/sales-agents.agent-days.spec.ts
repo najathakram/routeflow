@@ -332,7 +332,8 @@ describe("same business day: the second assignment replaces the first", () => {
       t.sale("i1");
       await t.service.addAssignment("B", { customerId: "c1", effectiveFrom } as any, user);
       const [a, b] = t.db.rows("agentAssignment");
-      expect([a.effectiveTo, b.effectiveFrom, b.effectiveTo]).toEqual([evening, day(TODAY), null]);
+      const end = new Date(evening.getTime() - 1);
+      expect([a.effectiveTo, b.effectiveFrom, b.effectiveTo]).toEqual([end, day(TODAY), null]);
       expect(t.db.rows("commissionAccrual").map((r) => r.agentId)).toEqual(["B"]);
     }
   });
@@ -357,7 +358,7 @@ describe("same business day: the second assignment replaces the first", () => {
       t.sale("i1");
       await move(t, bulk, "B");
       expect(t.assignments()).toEqual([
-        ["A", at("2026-12-26"), at("2026-12-26")],
+        ["A", at("2026-12-26"), lastMs(TODAY)],
         ["B", at(TODAY), null],
       ]);
       expect(t.ledger("B").map((r) => r.payable)).toEqual([100]);
@@ -740,13 +741,60 @@ describe("ending a same-day start gives the day back", () => {
     expect(held(t)).toEqual(nobody);
   });
 
-  it("to nobody, when both changes were today: a replaced row stays dead", async () => {
+  it.each([
+    ["at noon", "2026-12-25T18:00:00.000Z"],
+    ["in the evening", CHICAGO_EVENING],
+  ])("to the agent given and replaced today, not further back (%s)", async (_n, now) => {
+    const t = setup("America/Chicago", now);
+    addCal(t);
+    await t.assign("C", day("2026-12-01"));
+    await give(t, "A");
+    await t.sale("i1");
+    await t.sale("i2", "2026-12-26");
+    await give(t, "B");
+    await undo(t);
+    expect(openRow(t)).toBeUndefined();
+    expect(held(t)).toEqual({ ...nobody, A: 100 });
+    // One more change and its undo: still A, who had the day before it.
+    await give(t, "C");
+    await undo(t);
+    expect(held(t)).toEqual({ ...nobody, A: 100 });
+  });
+
+  it("an agent undone today does not come back with the next undo", async () => {
+    const t = setup();
+    addCal(t);
+    await t.assign("C", day("2026-12-01"));
+    await t.sale("i1");
+    await give(t, "A");
+    await undo(t);
+    await give(t, "B");
+    await undo(t);
+    expect(held(t)).toEqual({ ...nobody, C: 100 });
+  });
+
+  it("an agent planned for tomorrow and replaced tonight: today to the one before, the plan is off", async () => {
+    const t = setup();
+    addCal(t);
+    await t.assign("C", day("2026-12-01"), day("2026-12-26"));
+    await t.assign("A", day("2026-12-26"));
+    await t.sale("i1");
+    await t.sale("i2", "2026-12-26");
+    await give(t, "B");
+    await undo(t);
+    expect(openRow(t)).toBeUndefined();
+    expect(held(t)).toEqual({ ...nobody, C: 100 });
+  });
+
+  it("an old page ends B after A was given again: refused with the name, nothing written", async () => {
     const t = setup();
     await give(t, "A");
     await give(t, "B");
-    await t.sale("i1");
-    await undo(t);
-    expect(held(t)).toEqual(nobody);
+    const row = openRow(t);
+    await give(t, "A");
+    const writes = t.db.writes();
+    await expect(undo(t, row)).rejects.toMatchObject({ response: { agentName: "Ann" } });
+    expect(t.db.writes()).toBe(writes);
   });
 
   it("only for this customer", async () => {
@@ -765,14 +813,14 @@ describe("ending a same-day start gives the day back", () => {
   it.each([
     ["back to A, then ended", ["B", "A"]],
     ["B, then C ended", ["B", "C"]],
-  ])("to the long agent: %s", async (_n, moves) => {
+  ])("to B, the last one before it: %s", async (_n, moves) => {
     const t = setup();
     addCal(t);
     await t.assign("A", day("2026-12-01"));
     await t.sale("i1");
     for (const agent of moves) await give(t, agent);
     await undo(t);
-    expect(held(t)).toEqual({ ...nobody, A: 100 });
+    expect(held(t)).toEqual({ ...nobody, B: 100 });
   });
 
   it.each([

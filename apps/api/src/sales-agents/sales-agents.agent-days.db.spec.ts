@@ -325,25 +325,25 @@ describeDb("same-day agent changes — real Postgres (W-3037)", () => {
     expect(await t.held()).toEqual([0, 0, 0]);
   });
 
-  it("A today, changed to B, B undone: nobody", async () => {
+  it("A today, changed to B, B undone: A", async () => {
     const t = await scene("end-2");
     await t.give(t.A);
     await t.give(t.B);
     await t.sale();
     await t.undo();
-    expect(await t.held()).toEqual([0, 0, 0]);
+    expect(await t.held()).toEqual([100, 0, 0]);
   });
 
   it.each([
     ["back", (t: Scene) => [t.B, t.A]],
     ["third", (t: Scene) => [t.B, t.C]],
-  ])("A long, two changes today, the last undone (%s): A", async (label, moves) => {
+  ])("A long, two changes today, the last undone (%s): B", async (label, moves) => {
     const t = await scene(`end-3-${label}`);
     await t.row(t.A, at("2026-12-01"));
     await t.sale();
     for (const agent of moves(t)) await t.give(agent);
     await t.undo();
-    expect(await t.held()).toEqual([100, 0, 0]);
+    expect(await t.held()).toEqual([0, 100, 0]);
   });
 
   it.each([
