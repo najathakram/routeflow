@@ -23,7 +23,7 @@ export function useInvoiceMissing() {
   const handle = React.useCallback(
     (err: unknown, showStatus: (status: "DELIVERED" | "OUT_FOR_DELIVERY") => void): boolean => {
       const fact = savedWithoutInvoice(err);
-      if (!fact) return false;
+      if (!fact?.saved.status) return false; // only a status change; the button's own errors pass on
       showStatus(fact.saved.status === "shipped" ? "OUT_FOR_DELIVERY" : "DELIVERED");
       toast({
         title: savedWithoutInvoiceSentence(fact, mayInvoice ? "order" : "ask"),

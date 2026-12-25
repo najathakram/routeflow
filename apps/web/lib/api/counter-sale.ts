@@ -15,6 +15,7 @@ import { apiClient } from "../api-client";
 import { useOptionalAuth } from "../auth-context";
 import { counterSaleGate, isCounterSaleHandledError, isPickupHandledError } from "../counter-sale";
 import { useTenantFeatures } from "../tenant-features";
+import { savedWithoutInvoice } from "@routeflow/types";
 import { keptSaleHref } from "../kept-draft-invoice";
 import { deniedGroupsOf, useMyPermissions } from "./my-permissions";
 import { staffMay } from "@routeflow/types";
@@ -82,7 +83,11 @@ export function useCreateCounterSale() {
     // and see the network failure, so it can say so and unfreeze; the sale's Idempotency-Key makes any retry safe.
     networkMode: "always",
     // The till shows these refusals in its own checkout bar; the app-wide toast would say it twice.
-    meta: { localErrorToast: isCounterSaleHandledError },
+    // W-2934: the banner words "saved, no invoice" for this reader; the toast's order-page words would not.
+    meta: {
+      localErrorToast: (err: unknown) =>
+        !!savedWithoutInvoice(err) || isCounterSaleHandledError(err),
+    },
     mutationFn: ({ dto, idempotencyKey }: { dto: CounterSaleRequest; idempotencyKey: string }) =>
       apiClient
         .post<CounterSaleResponse>("/orders/counter-sale", dto, {

@@ -21,6 +21,20 @@ describe("saved without its invoice (W-2934)", () => {
     expect(holder.peek()).toBe("k1");
   });
 
+  it("says what the reader may do, and names an invoice somebody else made", () => {
+    expect(keptSale(sale, false).sentence).toMatch(
+      /“Try again”.*ask someone who can make invoices/,
+    );
+    expect(keptSale(sale, false).sentence).not.toMatch(/Generate Invoice/);
+    const made = { ...fact, missing: "nothing" as const, invoice: { id: "i1", number: "INV-3" } };
+    const lost = error(409, { code: "ORDER_LINE_CHANGED", invoiceId: "i1", ...made });
+    expect(keptSale(lost).href).toBe("/invoices/i1");
+    expect(keptSale(lost).sentence).toMatch(/Its invoice is INV-3\. Press “Try again”/);
+    expect(genericToastCopy(lost)).toBe("Order ORD-7 is saved. Its invoice is INV-3.");
+    const part = error(409, { ...made, missing: "rest" });
+    expect(genericToastCopy(part)).toMatch(/INV-3 covers part of it; the rest isn't billed yet/);
+  });
+
   it("an answer that never arrived, or from an older api, stays 'couldn't confirm'", () => {
     for (const err of [new Error("Network Error"), error(503, { message: "x", orderId: "o1" })]) {
       expect(savedWithoutInvoice(err)).toBeNull();

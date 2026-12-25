@@ -1048,7 +1048,7 @@ export default function OrderDetailPage() {
           {!isEditing && <PackingSlipButton orderId={order.id} />}
           <HeaderInvoiceButton
             order={{ ...order, status: localStatus }}
-            allowed={access.invoiceActions && invoiceMissing.mayInvoice && !phone && !isEditing}
+            allowed={access.invoiceActions && !phone && !isEditing}
             loading={createInvoiceFromOrder.isPending}
             onGenerate={generateInvoice}
           />
@@ -2046,14 +2046,7 @@ export default function OrderDetailPage() {
                         Save your changes first, then invoice this order.
                       </p>
                     )}
-                    {hasNoInvoiceYet && !invoiceMissing.mayInvoice && (
-                      // W-2934: who can, not a button that would be refused.
-                      <p className="text-xs text-navy/70">
-                        No invoice has been generated for this order. Ask someone who can make
-                        invoices.
-                      </p>
-                    )}
-                    {hasNoInvoiceYet && invoiceMissing.mayInvoice && (
+                    {hasNoInvoiceYet && (
                       <>
                         <p className="text-xs text-navy/70">
                           No invoice has been generated for this order.

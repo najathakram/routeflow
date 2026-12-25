@@ -1351,7 +1351,8 @@ export function CounterSaleScreen() {
             ? counterSaleErrorCopy(err, { orderDate: attempt.dto.orderDate })
             : "",
         );
-        setKept(keptSale(err));
+        const denied = gate.deniedGroups ?? [];
+        setKept(keptSale(err, !(denied.includes("FINANCE") && denied.includes("ORDERS"))));
         setOutcomeUnknown(true);
       }
       return null;

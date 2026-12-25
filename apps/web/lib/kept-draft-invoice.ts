@@ -57,10 +57,13 @@ export function keptSaleHref(err: unknown): string | null {
 }
 
 /** The counter's banner for a sale that failed after it committed: the link, and W-2934's sentence when it is proven. */
-export function keptSale(err: unknown): { href: string | null; sentence: string | null } {
+export function keptSale(
+  err: unknown,
+  mayInvoice = true,
+): { href: string | null; sentence: string | null } {
   const fact = savedWithoutInvoice(err);
   return {
     href: keptSaleHref(err),
-    sentence: fact ? savedWithoutInvoiceSentence(fact, "retry") : null,
+    sentence: fact ? savedWithoutInvoiceSentence(fact, mayInvoice ? "retry" : "retryAsk") : null,
   };
 }

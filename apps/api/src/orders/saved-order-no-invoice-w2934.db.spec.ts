@@ -282,35 +282,104 @@ describeDb("W-2934 the order is saved, its invoice is not", () => {
     expect((await invoicesOf(order.id)).map((i) => i.status)).toEqual(["SENT"]);
   }, 60_000);
 
-  it("the same key pressed twice at once makes one invoice", async () => {
+  /** Run `by` after the next invoice attempt has read the order's lines and before it writes: that attempt loses. */
+  function beaten(by: () => Promise<unknown>) {
+    const service = invoicesService as any;
+    const real = service.resolveDefaultTerms.bind(service);
+    jest.spyOn(service, "resolveDefaultTerms").mockImplementationOnce(async (id: unknown) => {
+      await by();
+      return real(id);
+    });
+  }
+  const button = (orderId: string) =>
+    tenantCtx.run(tenantId, () => invoicesService.createInvoiceFromOrder(orderId));
+  const namesInvoice = (
+    order: { id: string; orderNumber: string | null },
+    inv: { id: string; invoiceNumber: string },
+    missing: "nothing" | "rest",
+  ) => ({
+    code: "ORDER_LINE_CHANGED",
+    invoiceId: inv.id,
+    invoice: { id: inv.id, number: inv.invoiceNumber },
+    saved: { orderId: order.id, orderNumber: order.orderNumber },
+    missing,
+  });
+
+  it.each([
+    ["the same key", (key: string) => ring(key)],
+    ["the order page's button", (_: string, orderId: string) => button(orderId)],
+  ])(
+    "Try again beaten by %s names the invoice that exists",
+    async (_, winner) => {
+      const key = `w2934-${randomUUID()}`;
+      const order = await halfSale(key);
+      beaten(() => winner(key, order.id));
+      const err = await failed(ring(key));
+      const made = await invoicesOf(order.id);
+      expect(made).toHaveLength(1);
+      expect(err.getStatus()).toBe(409);
+      expect(err.getResponse()).toMatchObject(namesInvoice(order, made[0], "nothing"));
+      expect(err.getResponse().message).not.toMatch(/nothing was billed/i);
+      await ring(key);
+      expect((await invoicesOf(order.id)).map((i) => i.status)).toEqual(["SENT"]);
+    },
+    60_000,
+  );
+
+  it("the order page's button beaten by Try again names the invoice too", async () => {
     const key = `w2934-${randomUUID()}`;
     const order = await halfSale(key);
-    const both = await Promise.allSettled([ring(key), ring(key)]);
-    console.log(
-      "W-2934 same key x2:",
-      both.map(
-        (r: any) => r.value?.status ?? JSON.stringify(r.reason?.response ?? r.reason?.message),
-      ),
-    );
-    expect(await storedOrders(key)).toHaveLength(1);
-    expect(await invoicesOf(order.id)).toHaveLength(1);
+    beaten(() => ring(key));
+    const err = await failed(button(order.id));
+    const made = await invoicesOf(order.id);
+    expect(made).toHaveLength(1);
+    expect(err.getResponse()).toMatchObject(namesInvoice(order, made[0], "nothing"));
   }, 60_000);
 
-  it("Try again against the order page's invoice button makes one invoice", async () => {
+  it("beaten by an invoice for part of the order: names it, says the rest is not billed", async () => {
     const key = `w2934-${randomUUID()}`;
     const order = await halfSale(key);
-    const both = await Promise.allSettled([
-      ring(key),
-      tenantCtx.run(tenantId, () => invoicesService.createInvoiceFromOrder(order.id)),
-    ]);
-    console.log(
-      "W-2934 try again + button:",
-      both.map((r: any) =>
-        r.status === "fulfilled" ? "ok" : JSON.stringify(r.reason?.response ?? r.reason?.message),
+    const [line] = await prisma.orderItem.findMany({ where: { orderId: order.id } });
+    beaten(() =>
+      tenantCtx.run(tenantId, () =>
+        invoicesService.createPartialFromOrder(order.id, {
+          items: [{ orderItemId: line.id, qty: 1 }],
+        }),
       ),
     );
-    expect(await invoicesOf(order.id)).toHaveLength(1);
+    const err = await failed(ring(key));
+    const made = await invoicesOf(order.id);
+    expect(made).toHaveLength(1);
+    expect(err.getResponse()).toMatchObject(namesInvoice(order, made[0], "rest"));
   }, 60_000);
+
+  it("lines changed for another reason keep today's words", async () => {
+    const key = `w2934-${randomUUID()}`;
+    const order = await halfSale(key);
+    beaten(() => prisma.orderItem.updateMany({ where: { orderId: order.id }, data: { qty: 3 } }));
+    const err = await failed(ring(key));
+    expect(err.getResponse().message).toMatch(/nothing was billed/i);
+    expect(err.getResponse().missing).toBeUndefined();
+  }, 60_000);
+
+  it.each([
+    ["the same key twice", (key: string) => ring(key)],
+    ["Try again and the order page's button", (_: string, orderId: string) => button(orderId)],
+  ])(
+    "%s at once makes one invoice, and a loser names it",
+    async (_, other) => {
+      const key = `w2934-${randomUUID()}`;
+      const order = await halfSale(key);
+      const both = await Promise.allSettled([ring(key), other(key, order.id)]);
+      const made = await invoicesOf(order.id);
+      expect(await storedOrders(key)).toHaveLength(1);
+      expect(made).toHaveLength(1);
+      for (const r of both)
+        if (r.status === "rejected")
+          expect(r.reason.getResponse()).toMatchObject(namesInvoice(order, made[0], "nothing"));
+    },
+    60_000,
+  );
 
   it("Try again after the order moved on names the invoice someone else made", async () => {
     const key = `w2934-${randomUUID()}`;

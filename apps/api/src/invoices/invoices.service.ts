@@ -133,6 +133,7 @@ import { resolveShipmentText } from "../orders/shipment-text";
 import { JwtPayload } from "../auth/jwt-payload.interface";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { EmailService } from "../email/email.service";
+import { billedMeanwhile } from "./billed-meanwhile";
 import { INVOICE_NUMBER_CONFLICT, isTxTimeout, splitInvoiceRetry } from "./split-invoice-retry";
 import { InvoicePdfService } from "./invoice-pdf.service";
 import { invoiceItemQtyFields } from "./invoice-pdf-item";
@@ -711,6 +712,8 @@ export class InvoicesService {
         items: true,
         payments: true,
       },
+    }).catch(async (e) => {
+      throw txClient ? e : await billedMeanwhile(this.prisma, order, e);
     });
 
     // Issuance at order placement (WP-D1): when the tenant collects a deposit at
