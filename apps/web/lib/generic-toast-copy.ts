@@ -561,6 +561,11 @@ const CODE_COPY: Record<string, string> = {
     "Your first try was saved as an expense, so these changes weren't saved. Open the saved expense to make them.",
   [API_ERROR_CODES.EXPENSE_REPLAY_TARGET_REMOVED]:
     "The expense saved from your first try has since been deleted. Save again to enter it as a new expense.",
+  // W-3005: a repeated supplier payment.
+  [API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT]:
+    "Your first try was saved as a supplier payment, so these changes weren't saved. Check the saved payment before you record another.",
+  [API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED]:
+    "The payment saved from your first try has since been removed from its bill. Check the bill and the supplier's credit before you record it again.",
 };
 
 /** Exact server sentences (already product text) for refusals with no `code`; matched whole, never partially. */

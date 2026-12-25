@@ -3548,12 +3548,12 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
         code: API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT,
         idField: "savedPaymentId",
         message:
-          "Your first try was saved as a supplier payment, so these changes were not saved. Check the saved payment first.",
+          "Your first try was saved as a supplier payment, so these changes were not saved. Check the saved payment before you record another.",
       },
       gone: {
         code: API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED,
         message:
-          "The payment saved from your first try has since been removed from its bill. Start a new payment to enter it again.",
+          "The payment saved from your first try has since been removed from its bill. Check the bill and the supplier's credit before you record it again.",
       },
     };
   }
