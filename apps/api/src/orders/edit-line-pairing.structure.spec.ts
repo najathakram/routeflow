@@ -15,7 +15,7 @@ describe("one pairing helper for the buyer, staff and driver edits (row 373b)", 
       "pairEditLines(dto, order, productMap, operatorReplaceCategoryMap, user, opts)",
     );
     expect(service).toContain(
-      "pairEditLines(dto, order, productMap, buyerCategoryMap, user, opts)",
+      "pairEditLines(list, order, productMap, buyerCategoryMap, user, opts)",
     );
   });
 
