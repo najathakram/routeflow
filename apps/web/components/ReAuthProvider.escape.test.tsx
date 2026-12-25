@@ -8,6 +8,7 @@ import { renderWithProviders } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
 import { OP_KEYS } from "@/lib/auth-keys";
 import { ProductsExportButton } from "@/app/(dashboard)/products/_components/ProductsExportButton";
+import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { AnchoredPopover } from "./AnchoredPopover";
 import { InlineCreateProductModal } from "./InlineCreateProductModal";
 import { InlineCreateSupplierModal } from "./InlineCreateSupplierModal";
@@ -227,6 +228,56 @@ it("a field in a window gets the cursor back", async () => {
   await user.type(second, "typed");
   await signInAgain(user);
   await waitFor(() => expect(second).toHaveFocus());
+});
+
+const press = jest.fn((e: React.SyntheticEvent) => e.preventDefault());
+
+// Only what Enter presses hands the cursor to the window; every other control gets it back.
+it.each([
+  ["a checkbox", "itself", <input key="c" type="checkbox" aria-label="it" />],
+  ["a radio", "itself", <input key="r" type="radio" aria-label="it" />],
+  ["a switch", "itself", <button key="s" role="switch" aria-checked="false" aria-label="it" />],
+  ["a picker", "itself", <button key="p" role="combobox" aria-expanded="false" aria-label="it" />],
+  ["a file field", "itself", <input key="f" type="file" aria-label="it" />],
+  ["a text role", "itself", <div key="t" role="textbox" tabIndex={0} aria-label="it" />],
+  ["a link", "the window", <a key="a" href="/x" aria-label="it" onClick={press} />],
+  ["a submit input", "the window", <input key="i" type="submit" aria-label="it" onClick={press} />],
+])("%s in a window: the cursor goes to %s", async (_what, goesTo, control) => {
+  press.mockClear();
+  app(
+    <Modal open onClose={jest.fn()} title="Bill">
+      <input aria-label="first" />
+      {control}
+    </Modal>,
+  );
+  const user = userEvent.setup();
+  const it_ = screen.getByLabelText("it");
+  act(() => it_.focus());
+  await signInAgain(user);
+  await waitFor(() => expect(goesTo === "itself" ? it_ : theWindow()).toHaveFocus());
+  if (goesTo !== "itself") await enterTwice(user);
+  expect(press).not.toHaveBeenCalled();
+});
+
+it("Columns: the box ticked last still takes Space after signing in", async () => {
+  const onToggle = jest.fn();
+  app(
+    <ColumnPicker
+      columns={[{ id: "city", label: "City", hideable: true }]}
+      hidden={[]}
+      onToggle={onToggle}
+      onReset={jest.fn()}
+    />,
+  );
+  const user = userEvent.setup();
+  await user.click(button("Columns"));
+  const city = screen.getByRole("checkbox", { name: "City" });
+  await user.click(city);
+  onToggle.mockClear();
+  await signInAgain(user);
+  await waitFor(() => expect(city).toHaveFocus());
+  await user.keyboard(" ");
+  expect(onToggle).toHaveBeenCalledWith("city");
 });
 
 it.each([

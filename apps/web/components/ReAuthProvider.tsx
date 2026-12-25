@@ -155,11 +155,11 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
                 onCloseAutoFocus={(e) => {
                   e.preventDefault();
                   const { at, win } = returnFocus.current;
-                  const typing = at?.matches(
-                    'input:not([type="button"],[type="submit"],[type="reset"],[type="image"],[type="checkbox"],[type="radio"],[type="file"]),textarea,select,[contenteditable]',
+                  const presses = at?.matches(
+                    'button:not([role]),[role="button"],a[href],input[type="submit"],input[type="button"],input[type="reset"],input[type="image"]',
                   );
-                  // In a window only a field gets the cursor back: Enter would press a button.
-                  for (const el of win && !typing ? [win, at] : [at, win]) {
+                  // In a window what Enter presses is not given the cursor back.
+                  for (const el of win && presses ? [win, at] : [at, win]) {
                     el?.focus();
                     if (el && document.activeElement === el) return;
                   }
