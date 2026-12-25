@@ -1,4 +1,4 @@
-import { resolveStoredLinePack } from "@routeflow/pricing";
+import { boxesIfUnclear, resolveStoredLinePack, type CountableLine } from "@routeflow/pricing";
 
 /** The order-line fields the answer reads (a structural slice of `OrderItem`, Decimals arrive as numbers or strings). */
 export interface OwnPackLine {
@@ -61,3 +61,9 @@ export function lineDisplayPack(li: OwnPackLine): number | null {
   const pack = li.unitsPerBox ?? li.ownPack ?? li.product?.unitsPerBox ?? null;
   return pack == null ? null : Number(pack);
 }
+
+/** W-3008: a line for the order's Total quantity, in the size its own row shows (a bare boxed line is boxes, W-2776). */
+export const countAsSold = <L extends OwnPackLine & CountableLine>(li: L): CountableLine =>
+  boxesIfUnclear(
+    li.ownPack == null ? li : { ...li, product: { ...li.product, unitsPerBox: li.ownPack } },
+  );

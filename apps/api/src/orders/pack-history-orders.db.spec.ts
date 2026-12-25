@@ -330,6 +330,21 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
       expect(await shelfAfter(p, () => voidWith(o, "cameBackLines", 1))).toEqual([100]);
     }, 60_000);
 
+    it.each([
+      ["1 single, then a pack of 24 [975]", null, 24, 999, 998],
+      ["1 pack of 24, then singles [975]", 24, null, 976, 952],
+    ])("the quantity goes from 1 to 2: %s", async (_name, from, to, sold, raised) => {
+      const p = await product(from, 1000);
+      const o = await sell(p, 1);
+      await setPack(p, to);
+      expect(
+        await shelfAfter(
+          p,
+          async () => undefined,
+          () => editLine(o, { qty: 2 }),
+        ),
+      ).toEqual([sold, raised]);
+    });
     it("a cut, a raise and a staff replace-all move the shelf by the pieces typed (W-3036)", async () => {
       let { p, o } = await singles(10);
       expect(
@@ -478,6 +493,13 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
   });
 
   describe("a merge keeps each size (W-3012)", () => {
+    beforeEach(() =>
+      // the merge takes every pending order of the customer, the cases above left some
+      w.prisma.order.updateMany({
+        where: { customerId: w.customerId, status: "PENDING" },
+        data: { status: "CANCELLED" },
+      }),
+    );
     const NOTHING = undefined;
     it.each([
       ["singles, then 24 after the merge [748]", null, 4, 4, NOTHING, NOTHING, 24, 492, 1],
