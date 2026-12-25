@@ -409,6 +409,10 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       const w = await seed(`two${oldPack}`);
       const t = { tenantId: w.tenantId, productId: w.productId, unitPrice: 5 };
       const invoice = await prisma.invoice.findFirstOrThrow({ where: { orderId: w.orderId } });
+      await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: oldPack } });
+      await inTenant(w, () =>
+        prisma.tenantTransaction((tx: any) => recordPackChange(tx, { ...t, to: pack })),
+      );
       await prisma.product.update({
         where: { id: w.productId },
         data: { unitsPerBox: pack, currentStock: 1000 },
@@ -541,6 +545,133 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         await prisma.invoiceItem.update({ where: { id: r.id }, data: { id, ...same, ...piece } });
       }
       expect(await record(w, pcs(2))).toEqual([["old", 2, 0.83]]);
+    });
+
+    describe("Create Return, naming its line", () => {
+      const lineOf = (w: Two, name: string) =>
+        Object.keys(w.names).find((id) => w.names[id] === name)!;
+      const shelf = async (w: Two) =>
+        Number(
+          (await prisma.product.findUniqueOrThrow({ where: { id: w.productId } })).currentStock,
+        ) - 1000;
+      /** What the form sends: a plain line's own count, or boxes and pieces on a line stored so. */
+      const create = (w: Two, counts: Array<[string, object]>, role = "OPERATOR") =>
+        inTenant(w, () =>
+          returns.create(
+            {
+              orderId: w.orderId,
+              reason: "CUSTOMER_REFUSED",
+              items: counts.map(([line, count]) => ({
+                productId: w.productId,
+                orderItemId: lineOf(w, line),
+                ...count,
+              })),
+            },
+            w.userId,
+            role,
+          ),
+        );
+      /** Create, approve, receive, refund: [refund, pieces back on the shelf]. */
+      const through = async (w: Two, counts: Array<[string, object]>, role?: string) => {
+        const before = await shelf(w);
+        const { id } = await create(w, counts, role);
+        await inTenant(w, () => returns.approve(id));
+        await inTenant(w, () => returns.receive(id, w.userId, { restock: true }));
+        await inTenant(w, () => returns.processRefund(id, undefined, staff(w)));
+        const done = await prisma.return.findUniqueOrThrow({ where: { id } });
+        return [Number(done.refundAmount), (await shelf(w)) - before];
+      };
+      const box = { boxes: 1, pieces: 0 };
+
+      it.each([
+        [12, 24],
+        [24, 12],
+      ])("sold in %i, then %i: each line at its own size and price", async (was, now) => {
+        const w = await twoSizes(was, now);
+        expect(await through(w, [["old", { qty: 1 }]])).toEqual([5, was]);
+        expect(await through(w, [["new", box]])).toEqual([5, now]);
+        const both = await twoSizes(was, now);
+        const count: Array<[string, object]> = [
+          ["old", { qty: 2 }],
+          ["new", box],
+        ];
+        expect(await through(both, count)).toEqual([15, 2 * was + now]);
+      });
+
+      it("never more than the line sold, less what came back on it", async () => {
+        const w = await twoSizes(12, 24);
+        await expect(create(w, [["old", { qty: 5 }]])).rejects.toMatchObject({ status: 400 });
+        await expect(create(w, [["new", { boxes: 2, pieces: 0 }]])).rejects.toMatchObject({
+          status: 400,
+        });
+        await create(w, [["old", { qty: 3 }]]);
+        await expect(create(w, [["old", { qty: 2 }]])).rejects.toMatchObject({ status: 400 });
+        await create(w, [["old", { qty: 1 }]]);
+        await create(w, [["new", box]]);
+        await expect(create(w, [["new", { boxes: 0, pieces: 1 }]])).rejects.toMatchObject({
+          status: 400,
+        });
+      });
+
+      it("counts what Record return took, and Record return counts it", async () => {
+        const w = await twoSizes(12, 24);
+        expect(await record(w, { boxes: 1, pieces: 0 })).toEqual([["old", 12, 5]]);
+        await expect(create(w, [["old", { qty: 4 }]])).rejects.toMatchObject({ status: 400 });
+        expect(await through(w, [["old", { qty: 3 }]])).toEqual([15, 36]);
+        await expect(record(w, pcs(25))).rejects.toBeDefined(); // 24 are left, all on the new line
+        expect(await record(w, pcs(24))).toEqual([["new", 24, 5]]);
+        const other = await twoSizes(24, 12);
+        expect(await through(other, [["new", box]])).toEqual([5, 12]);
+        expect(await record(other, pcs(96))).toEqual([["old", 96, 20]]);
+      });
+
+      it("the pack is cleared: each plain line still gives back only its own", async () => {
+        const w = await twoSizes(24, 1);
+        const plain = { qty: 3, unitsPerBox: null, boxes: null, pieces: null, subtotal: 15 };
+        const id = lineOf(w, "new");
+        await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: null } });
+        await prisma.orderItem.update({ where: { id }, data: { ...plain, invoicedQty: 3 } });
+        await prisma.invoiceItem.updateMany({ where: { orderItemId: id }, data: plain });
+        const money = { subtotal: 35, total: 35 };
+        await prisma.invoice.update({ where: { id: w.invoiceId }, data: money });
+        expect(await through(w, [["new", { qty: 3 }]])).toEqual([15, 3]);
+        await expect(create(w, [["new", { qty: 1 }]])).rejects.toMatchObject({ status: 400 });
+        expect(await through(w, [["old", { qty: 3 }]])).toEqual([15, 72]);
+        await expect(create(w, [["old", { qty: 2 }]])).rejects.toMatchObject({ status: 400 });
+        expect(await through(w, [["old", { qty: 1 }]])).toEqual([5, 24]);
+      });
+
+      it("the pack is cleared and nothing is added: the same", async () => {
+        const w = await twoSizes(24, 1);
+        await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: null } });
+        const added = { orderItemId: lineOf(w, "new") };
+        await prisma.invoiceItem.deleteMany({ where: added });
+        await prisma.orderItem.delete({ where: { id: added.orderItemId } });
+        await prisma.stockMovement.create({
+          data: {
+            tenantId: w.tenantId,
+            productId: w.productId,
+            type: "SALE",
+            quantity: -96,
+            reference: `ORDER:${w.orderId}`,
+          } as any,
+        });
+        expect(await through(w, [["old", { qty: 1 }]])).toEqual([5, 24]);
+        expect(await record(w, pcs(24))).toEqual([["old", 24, 5]]);
+        await expect(create(w, [["old", { qty: 3 }]])).rejects.toMatchObject({ status: 400 });
+        expect(await through(w, [["old", { qty: 2 }]])).toEqual([10, 48]);
+        await expect(create(w, [["old", { qty: 1 }]])).rejects.toMatchObject({ status: 400 });
+      });
+
+      it("a return that names no line still refuses", async () => {
+        const w = await twoSizes(12, 24);
+        const dto = { orderId: w.orderId, reason: "CUSTOMER_REFUSED" };
+        await expect(
+          inTenant(w, () =>
+            returns.create({ ...dto, items: [{ productId: w.productId, qty: 1 }] }, w.userId),
+          ),
+        ).rejects.toMatchObject({ status: 409 });
+      });
     });
   });
 

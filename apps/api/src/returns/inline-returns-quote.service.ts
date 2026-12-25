@@ -40,6 +40,7 @@ import {
   refundableInvoiceOf,
   roundMoney,
 } from "@routeflow/pricing";
+import { lineBasisKey } from "./returns-restock-pieces";
 import { returnedPiecesByProduct } from "./returns-pieces.util";
 import { DEAD_RETURN_STATUSES } from "./return-statuses";
 import { takesNeverBilledFirst } from "./never-billed-split";
@@ -547,6 +548,17 @@ export class InlineReturnsQuoteService {
       })),
     );
     const priorReturnedMap = new Map(priorReturnedByOrder.map((r) => [r.orderId, r.byProduct]));
+    // W-3008: a line gives back only what every return naming it left (a line billed twice can't tell which row gave)
+    for (const l of matchingSet) {
+      const key = lineBasisKey(l.productId, l.sourceOrderItemId ?? "");
+      const prior = priorReturnedMap.get(l.sourceOrderId)?.[key];
+      if (!prior || matchingSet.some((o) => o !== l && o.sourceOrderItemId === l.sourceOrderItemId))
+        continue;
+      l.returnedPieces =
+        "unknown" in prior
+          ? (prior.lineUnits * l.piecesQty) / l.qty + prior.inlinePieces
+          : prior.pieces;
+    }
 
     // F8: each source order's never-billed gap, read once per quote (cached). On a capture no gap is read or taken outside its
     // order's row lock: the capture's own sorted lock holds the expected set; one outside it is locked here first.

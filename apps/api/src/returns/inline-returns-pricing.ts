@@ -71,6 +71,8 @@ export interface CandidateInvoiceLine {
    * line). The chunk is priced as credit(prior + now) - credit(prior), so the slices of a line sum to its billed amount
    * exactly. Absent / 0 = a first slice. STANDARD returns carry no line link, so they never count here. */
   priorPieces?: number;
+  /** W-3008: the pieces live returns of BOTH doors took off this line's order line (a Create Return names it, too). */
+  returnedPieces?: number;
   /** SA-1091 A-1: the WHOLE invoice as stored (every line in row order, the NSF fee line flagged), so a slice is priced as what
    * the invoice CHARGED (`refundableLineShare`), never re-derived from this one line. The quote reads and sets it. */
   invoice?: RefundableInvoice;
@@ -243,6 +245,10 @@ export function resolveReturnPackFactor(
   return { factor: distinct[0] ?? productUnitsPerBox ?? null, conflictingPacks: null };
 }
 
+/** What earlier returns left less of on a line. */
+const takenOff = (l: CandidateInvoiceLine) =>
+  Math.max(0, l.priorPieces ?? 0, l.returnedPieces ?? 0);
+
 /**
  * W-3008: a sale can hold a product in two sizes (the pack changed between its lines). A return that names no line takes the
  * oldest line whose pieces still cover it, each at its own size and price; if none does, the oldest first, then the next.
@@ -272,7 +278,7 @@ export function returnLinesBySize(
   const left = (l: CandidateInvoiceLine) =>
     Math.min(
       supply.find((r) => r.sourceOrderId === l.sourceOrderId)?.remainingPieces ?? 0,
-      l.piecesQty - Math.max(0, Number(l.priorPieces ?? 0)),
+      l.piecesQty - takenOff(l),
     );
   const split = request.boxes != null || request.pieces != null;
   let boxes = Math.trunc(Number((split ? request.boxes : request.qty) ?? 0));
@@ -353,7 +359,7 @@ export function allocateReturnedPieces(
     if (cap <= 0) continue;
     // B905: a line offers only what earlier inline returns of ITS OWN left (the supply cap is per order and product, so
     // without this a fully returned line would take the chunk and price it at $0 while a sibling line still has the goods)
-    const take = Math.min(left, cap, line.piecesQty - Math.max(0, Number(line.priorPieces ?? 0)));
+    const take = Math.min(left, cap, line.piecesQty - takenOff(line));
     if (take <= 0) continue;
     chunks.push({ line, pieces: take });
     remaining.set(line.sourceOrderId, cap - take);

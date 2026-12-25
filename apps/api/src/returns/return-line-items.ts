@@ -16,7 +16,12 @@ import {
   type OrderLineForPieces,
   type ShelfGap,
 } from "./returns-pieces.util";
-import { isLive, noLiveLineProducts, type ProductPackBasis } from "./returns-restock-pieces";
+import {
+  basisKeyOf,
+  isLive,
+  noLiveLineProducts,
+  type ProductPackBasis,
+} from "./returns-restock-pieces";
 
 export interface LineItemInput {
   productId: string;
@@ -92,7 +97,8 @@ export function resolveLineItems(
         API_ERROR_CODES.RETURN_LINE_NOT_ON_ORDER,
         "That order line is not on this order, or is not for this product.",
       );
-    const cap = capBasis(packBases, item.productId);
+    const key = basisKeyOf(packBases, item.productId, item.orderItemId);
+    const cap = capBasis(packBases, key);
     const hasSplit = item.boxes != null || item.pieces != null;
     const countShape = (message: string) => bad(API_ERROR_CODES.RETURN_LINE_COUNT_SHAPE, message);
     if (item.qty != null && hasSplit)
@@ -104,7 +110,7 @@ export function resolveLineItems(
         throw countShape("This line is counted in its own unit: send qty.");
       out.push({
         index,
-        orderItemId: null,
+        orderItemId: key === item.productId ? null : line.id!, // W-3008: a line that counts by itself keeps its key
         productId: item.productId,
         pieces: null,
         qty: Number(item.qty),
@@ -186,7 +192,7 @@ export function assertLineCaps(
   const used = new Map<string, number>();
   for (const r of resolved) {
     if (r.lineUnit || r.pieces == null || r.orderItemId == null) continue;
-    const cap = capBasis(packBases, r.productId);
+    const cap = capBasis(packBases, basisKeyOf(packBases, r.productId, r.orderItemId));
     const factor = cap.mode === "pieces" ? cap.factor : 1;
     const line = (order.lineItems ?? []).find((l) => l.id === r.orderItemId) ?? r.line;
     // IF-1S PR 2 amendment: what left on the line (`shippedQtyOf`), never only what is billed; B1531: plus the product's

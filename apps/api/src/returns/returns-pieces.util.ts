@@ -38,6 +38,9 @@ import { piecesPerQtyOf } from "../credit-notes/line-credit-headroom";
 import { DEAD_RETURN_STATUSES } from "./return-statuses";
 import { orderStockReference } from "../orders/order-stock";
 import {
+  addLineBases,
+  basisKeyOf,
+  lineBasisKey,
   liveInvoiceItemsByLine,
   orderPackBasis,
   packLinesOf,
@@ -56,6 +59,7 @@ export const PACK_LINE_SELECT = {
   pieces: true,
   unitsPerBox: true,
   unitLabel: true,
+  createdAt: true, // W-3008: sizes a plain line sold before its product's pack changed
   product: { select: { unitsPerBox: true } },
 } as const;
 
@@ -148,6 +152,7 @@ export async function standardPackBases(
     if (!out.has(li.productId as string))
       out.set(li.productId as string, orderPackBasis(scoped, packs, li.productId as string));
   }
+  await addLineBases(tx, scoped, packs, out);
   return out;
 }
 
@@ -225,9 +230,10 @@ export function requirePackFactor(bases: Map<string, ProductPackBasis>, productI
 export function capBasis(
   bases: Map<string, ProductPackBasis>,
   productId: string,
-): { mode: "pieces"; factor: number } | { mode: "lineUnit" } {
+): { mode: "pieces"; factor: number } | { mode: "lineUnit"; size?: number } {
   const basis = bases.get(productId);
-  if (basis && "unknown" in basis && basis.singleUnit) return { mode: "lineUnit" };
+  if (basis && "unknown" in basis && basis.singleUnit)
+    return { mode: "lineUnit", size: basis.size };
   return { mode: "pieces", factor: requirePackFactor(bases, productId) };
 }
 
@@ -279,13 +285,24 @@ export function shelfGapByProduct(
     if (mine.length === 0) continue;
     const live = mine.filter((l) => l.status !== "CANCELLED");
     const pack = packFactorOrReason(bases, productId);
-    if ("unknown" in pack) {
-      out.set(productId, { unresolved: true, reason: pack.reason });
-      continue;
-    }
+    // W-3008: a line that counts by itself, in its own size
+    const sizes = live.map((l) => {
+      const b = bases.get(basisKeyOf(bases, productId, l.id));
+      return b && ("factor" in b ? b.factor : "unknown" in b ? b.size : undefined);
+    });
+    const own = live.some((l) => bases.has(lineBasisKey(productId, l.id ?? "")));
     // IF-1S PR 2: what left on each line (`shippedQtyOf`), the figure the caps and `lineNeverBilled` add this gap to, so
     // a line that keeps its delivered qty leaves no gap and nothing is counted twice.
-    const onLines = live.reduce((n, l) => n + shippedQtyOf(l) * pack.factor, 0);
+    const onLines = live.reduce((n, l, i) => n + shippedQtyOf(l) * (sizes[i] ?? NaN), 0);
+    if (own && booked - onLines < 0.001) {
+      out.set(productId, { pieces: 0, factor: 1 });
+      continue;
+    }
+    if ("unknown" in pack || own) {
+      const reason = "unknown" in pack ? pack.reason : "its lines were sold at different sizes";
+      out.set(productId, { unresolved: true, reason });
+      continue;
+    }
     out.set(productId, {
       pieces: Math.round(Math.max(0, booked - onLines) * 1000) / 1000,
       factor: pack.factor,
@@ -345,9 +362,13 @@ export function returnPricingAxis(
     // The legacy line-unit price needs a billed side that is ALSO in the line's unit. A billed item carrying a boxes/pieces
     // split counts PIECES (provably not the line's boxes), and items with different pieces-per-qty cannot be summed: both
     // are ambiguous (a line billed across several items parks, it is never read from the split), so refused, never priced raw.
-    if (opts.pooled) return { unresolved: true };
     const live = billedItems.filter((it) => Number(it.qty) > 0);
-    const hasSplit = live.some((it) => it.boxes != null || it.pieces != null);
+    const splits = live.filter((it) => it.boxes != null || it.pieces != null).length;
+    const hasSplit = splits > 0;
+    // W-3008: with the line's size known, billed splits are its pieces and plain items its own unit, on any number of invoices
+    if (basis.size != null && (!hasSplit || splits === live.length))
+      return { pieces: hasSplit, returned: hasSplit ? qty * basis.size : qty };
+    if (opts.pooled) return { unresolved: true };
     if (hasSplit || new Set(live.map(piecesPerQtyOf)).size > 1) return { unresolved: true };
     return { pieces: false, returned: qty };
   }
@@ -393,6 +414,7 @@ export interface ReturnsPiecesTx {
  *    revisited when INLINE capture ships).
  * Excludes REJECTED/CANCELLED on both sides, matching `create()`'s existing
  * STANDARD-only exclusion.
+ * W-3008: what named an order line is also kept under that line's own key (`lineBasisKey`).
  */
 export async function returnedPiecesByProduct(
   tx: ReturnsPiecesTx,
@@ -402,14 +424,14 @@ export async function returnedPiecesByProduct(
   const [standardReturns, inlineItems] = await Promise.all([
     tx.return.findMany({
       where: { orderId, kind: "STANDARD", status: { notIn: DEAD_RETURN_STATUSES } },
-      include: { items: { select: { productId: true, qty: true } } },
+      include: { items: { select: { productId: true, qty: true, sourceOrderItemId: true } } },
     }),
     tx.returnItem.findMany({
       where: {
         sourceOrderId: orderId,
         return: { kind: "INLINE", status: { notIn: DEAD_RETURN_STATUSES } },
       },
-      select: { productId: true, qty: true },
+      select: { productId: true, qty: true, sourceOrderItemId: true },
     }),
   ]);
 
@@ -438,13 +460,28 @@ export async function returnedPiecesByProduct(
     basisMap = await standardPackBases(tx, orderId, lines);
   }
   for (const item of standardItems) {
-    const f = packFactorOrReason(basisMap!, item.productId);
-    if ("unknown" in f) addUnknown(item.productId, f.reason, Number(item.qty));
-    else add(item.productId, Number(item.qty) * f.factor);
+    const qty = Number(item.qty);
+    const key = lineBasisKey(item.productId, item.sourceOrderItemId ?? "");
+    const own = basisMap!.get(key);
+    // W-3008: in pieces where the size is known, on the product and on the line it named
+    const take = (k: string, b?: ProductPackBasis) => {
+      const size = b && ("factor" in b ? b.factor : "unknown" in b ? b.size : undefined);
+      if (size != null) add(k, qty * size);
+      else addUnknown(k, (packFactorOrReason(basisMap!, k) as { reason: string }).reason, qty);
+    };
+    const line = own ?? basisMap!.get(item.productId);
+    take(item.productId, line);
+    if (item.sourceOrderItemId) take(key, line);
+    // a count that named no line was taken when every line was plain: it counts against each plain line, never too much back
+    else
+      for (const [k, b] of basisMap!)
+        if (k.startsWith(lineBasisKey(item.productId, "")) && "unknown" in b) take(k, b);
   }
   for (const item of inlineItems) {
     if (!item.productId) continue;
     add(item.productId, Number(item.qty));
+    if (!item.sourceOrderItemId) continue;
+    add(lineBasisKey(item.productId, item.sourceOrderItemId), Number(item.qty));
   }
   return result;
 }
@@ -479,7 +516,7 @@ export async function returnedPiecesByLine(
     if (!row.sourceOrderItemId) continue;
     let pieces = Number(row.qty);
     if (row.return?.kind !== "INLINE") {
-      const f = packFactorOrReason(bases, row.productId);
+      const f = packFactorOrReason(bases, basisKeyOf(bases, row.productId, row.sourceOrderItemId));
       if ("unknown" in f) continue;
       pieces = Number(row.qty) * f.factor;
     }

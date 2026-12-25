@@ -137,14 +137,14 @@ describe("returnedPiecesByProduct (B4 shared reader, kind-aware)", () => {
     expect(result).toEqual({ p1: { pieces: 6 } });
     expect(tx.return.findMany).toHaveBeenCalledWith({
       where: { orderId: "ord-1", kind: "STANDARD", status: { notIn: ["REJECTED", "CANCELLED"] } },
-      include: { items: { select: { productId: true, qty: true } } },
+      include: { items: { select: { productId: true, qty: true, sourceOrderItemId: true } } },
     });
     expect(tx.returnItem.findMany).toHaveBeenCalledWith({
       where: {
         sourceOrderId: "ord-1",
         return: { kind: "INLINE", status: { notIn: ["REJECTED", "CANCELLED"] } },
       },
-      select: { productId: true, qty: true },
+      select: { productId: true, qty: true, sourceOrderItemId: true },
     });
   });
 

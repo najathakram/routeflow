@@ -28,7 +28,8 @@ export const liveInvoiceItemsByLine =
 
 export type ProductPackBasis =
   | { factor: number }
-  | { unknown: true; reason: string; singleUnit: boolean }
+  /** `size`: W-3008, the pieces of a plain line sold before its pack changed (`addLineBases`). */
+  | { unknown: true; reason: string; singleUnit: boolean; size?: number }
   | { mixed: true; factors: number[] }
   | { noLines: true };
 
@@ -109,6 +110,61 @@ export function orderPackBasis(
   return "factor" in dropped ? dropped : basis;
 }
 
+/** Where `standardPackBases` keeps the basis of ONE order line (`addLineBases`). */
+export const lineBasisKey = (productId: string, lineId: string): string => `${productId}|${lineId}`;
+
+/**
+ * W-3008: what a returned count is read by: its own line's basis when it names a line that has one, else its product's.
+ * Pass the key wherever a basis is read by product id.
+ */
+export function basisKeyOf(
+  bases: ReadonlyMap<string, ProductPackBasis>,
+  productId: string,
+  lineId: string | null | undefined,
+): string {
+  const key = lineBasisKey(productId, lineId ?? "");
+  return bases.has(key) ? key : productId;
+}
+
+/**
+ * W-3008: the lines that count by themselves, a plain one in its own unit (with its size, if the pack changed since), a
+ * split one in pieces:
+ * - a plain line of an unknown pack beside a line stored in boxes and pieces: they have no factor in common, and a return
+ *   that names no line still finds the product unknown;
+ * - lines sold at different sizes;
+ * - a plain line whose pack was cleared since. It reads as 1 a unit, so its boxes would be capped and priced as pieces. When
+ *   every line is one such size, a return that names no line counts in it too.
+ */
+export async function addLineBases(
+  tx: any,
+  lines: readonly StatusLine[],
+  packs: Awaited<ReturnType<typeof resolvePackFactors>>,
+  bases: Map<string, ProductPackBasis>,
+): Promise<void> {
+  const live = lines.filter((l) => l.id && l.productId && isLive(l));
+  const own = await ownPacksOf(tx, live as any[]);
+  for (const [productId, product] of [...bases]) {
+    const mine = live.filter((l) => l.productId === productId);
+    const [size, ...others] = new Set(mine.map((l) => own.get(l)));
+    const cleared = "factor" in product && product.factor === 1 && size != null;
+    if (!others.length && !cleared && !("unknown" in product && !product.singleUnit)) continue;
+    for (const li of mine) {
+      const basis = productPackBasis([li], packs, productId);
+      const at = own.get(li);
+      const plain = at != null && ("unknown" in basis || ("factor" in basis && basis.factor === 1));
+      bases.set(lineBasisKey(productId, li.id as string), plain ? soldAt(at) : basis);
+    }
+    if (cleared && !others.length) bases.set(productId, soldAt(size));
+  }
+}
+
+const soldAt = (size: number): ProductPackBasis => ({
+  unknown: true,
+  reason: "sold before its product's pack changed",
+  singleUnit: true,
+  size,
+});
+
 const DIFFERENT_PACKS = "the product is on order lines with different packs";
 
 /**
@@ -170,7 +226,12 @@ export function standardRestockResolver(
   return async (item: RestockableReturnItem): Promise<RestockPieces> => {
     const { lines, packs } = await load();
     const qty = Number(item.qty);
-    const basis = orderPackBasis(lines, packs, item.productId);
+    const bases = new Map([[item.productId, orderPackBasis(lines, packs, item.productId)]]);
+    // sales facts read a line that counts 1 a unit as it is
+    if (item.sourceOrderItemId && (inTodaysPieces || !("factor" in bases.get(item.productId)!)))
+      await addLineBases(tx, lines, packs, bases);
+    const key = basisKeyOf(bases, item.productId, item.sourceOrderItemId);
+    const basis = bases.get(key)!;
     if ("noLines" in basis) {
       // No live order line for this product on the order, so there is nothing to read a pack from: the
       // line was cancelled or replaced after the return was created (updateOrderItems replaces lines under
@@ -182,12 +243,19 @@ export function standardRestockResolver(
         reason: "no live order line for this product on the order to read a pack from",
       };
     }
-    if ("unknown" in basis) return { unknown: true, reason: basis.reason };
+    if ("unknown" in basis)
+      return inTodaysPieces && basis.size != null
+        ? { pieces: qty * basis.size }
+        : { unknown: true, reason: basis.reason };
     if ("mixed" in basis) {
       return { unknown: true, reason: DIFFERENT_PACKS };
     }
     if (inTodaysPieces) {
-      const mine = lines.filter((l) => l.productId === item.productId);
+      const mine = lines.filter(
+        (l) =>
+          l.productId === item.productId &&
+          (key === item.productId || l.id === item.sourceOrderItemId),
+      );
       const own = await ownPacksOf(tx, mine);
       const sizes = new Set(mine.map((l) => own.get(l)));
       const [size] = sizes;

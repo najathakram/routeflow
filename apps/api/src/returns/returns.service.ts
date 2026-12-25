@@ -108,6 +108,7 @@ import {
   capBasis,
   returnedPiecesByLine,
   returnedPiecesByProduct,
+  shippedQtyOf,
   soldQtyForProduct,
   returnPricingAxis,
   standardPackBases,
@@ -140,6 +141,7 @@ import {
   type RefundSplit,
 } from "./standard-refund-pricing";
 import {
+  basisKeyOf,
   noLiveLineProducts,
   standardRestockResolver,
   type ProductPackBasis,
@@ -633,12 +635,20 @@ export class ReturnsService {
           );
           continue;
         }
-        const soldLineUnits = soldQtyForProduct(order as any, item.productId);
+        // W-3008: on a product whose lines share no size, the named line is counted by itself
+        const key = basisKeyOf(packBases, item.productId, item.sourceOrderItemId);
+        const own =
+          key === item.productId
+            ? null
+            : order.lineItems.find((l: any) => l.id === item.sourceOrderItemId);
+        const soldLineUnits = own
+          ? shippedQtyOf(own as any)
+          : soldQtyForProduct(order as any, item.productId);
         if (soldLineUnits <= 0 && !(shelfPiecesOf(shelf, item.productId) > 0))
           throw new BadRequestException(`Product ${item.productId} was not in the original order`);
-        const cap = capBasis(packBases, item.productId); // 409: mixed / no line / half-resolvable
-        const prior = alreadyReturned[item.productId];
-        if (cap.mode === "lineUnit") {
+        const cap = capBasis(packBases, key); // 409: mixed / no line / half-resolvable
+        const prior = alreadyReturned[key];
+        if (own || cap.mode === "lineUnit") {
           // B1531: an order that booked this product out, on lines no pack converts, hides any gap a saved draft left. A
           // truck return freezes never-billed pieces from that gap (and would price them as billed), so it is refused, never
           // paid; an office return is billed first and keeps the line-unit cap below.
@@ -652,21 +662,25 @@ export class ReturnsService {
               code: API_ERROR_CODES.RETURN_BASIS_UNRESOLVED,
               message: `${lineNameOf(order.lineItems, item.productId)}: this order's pack for it is not known, so a driver cannot record this return. Ask the office to record it.`,
             });
+        }
+        if (cap.mode === "lineUnit") {
           // SA-161: a legacy line whose pack cannot be resolved. Typed and sold share the line's own unit,
           // so the cap is exact with no pack (master's arithmetic); nothing is guessed or written. The one
           // honest refusal: a prior INLINE return (pieces) cannot be netted against line units.
           const inlinePieces = prior ? ("unknown" in prior ? prior.inlinePieces : prior.pieces) : 0;
-          if (inlinePieces > 0)
+          if (inlinePieces > 0 && !cap.size)
             throw new ConflictException(
               `Product ${item.productId}: cannot reconcile a piece-based return with this line's unit; return it inline instead.`,
             );
-          const returnedUnits = prior && "unknown" in prior ? prior.lineUnits : 0;
+          const returnedUnits =
+            (prior && "unknown" in prior ? prior.lineUnits : 0) +
+            (cap.size ? inlinePieces / cap.size : 0); // W-3008: a known size counts them
           const remainingUnits = soldLineUnits - returnedUnits;
           if (Number(item.qty) > remainingUnits)
             throw new BadRequestException(
               `Return qty (${Number(item.qty)}) exceeds remaining returnable qty (${remainingUnits}) for product ${item.productId}. Already returned: ${returnedUnits} of ${soldLineUnits}.`,
             );
-          alreadyReturned[item.productId] = {
+          alreadyReturned[key] = {
             unknown: true,
             reason: prior && "unknown" in prior ? prior.reason : "legacy line unit",
             lineUnits: returnedUnits + Number(item.qty),
@@ -677,7 +691,7 @@ export class ReturnsService {
         if (prior && "unknown" in prior) throw new ConflictException(prior.reason);
         const { pieces: returnPieces, toLineUnit } = standardReturnPieces(
           packBases,
-          item.productId,
+          key,
           Number(item.qty),
         );
         const orderedQty = soldLineUnits * cap.factor + shelfPiecesOf(shelf, item.productId);
@@ -691,7 +705,7 @@ export class ReturnsService {
         // lists the same productId twice previously validated every line against
         // the same pre-request snapshot, so 2 × qty 10 against 10 ordered both
         // passed and over-returned with no concurrency involved at all.
-        alreadyReturned[item.productId] = { pieces: previouslyReturned + returnPieces };
+        alreadyReturned[key] = { pieces: previouslyReturned + returnPieces };
       }
 
       const returnNumber = await this.generateReturnNumber(tx);
@@ -1028,13 +1042,16 @@ export class ReturnsService {
       // idempotent per return). Independent of `restock` — a returned regulated
       // sale must reverse for tax even if the goods aren't put back in stock.
       // B1458: only the BILLED part reverses: a never-billed piece was never booked as a SALE (stock above still moves in full).
+      // W-3008: a line that is counted by itself reverses its own sale, never the older line's (`basisKeyOf`).
+      const lineItems = items.some((i: any) => i.sourceOrderItemId)
+        ? await tx.orderItem.findMany({ where: { orderId: ret.orderId }, select: PACK_LINE_SELECT })
+        : [];
+      const packBases = await this.packBasesOf({ id: ret.orderId, lineItems }, tx);
       const returnedByProduct = new Map<string, number>();
       for (const item of items.map(billedPart)) {
         if (!(Number(item.qty) > 0)) continue;
-        returnedByProduct.set(
-          item.productId,
-          (returnedByProduct.get(item.productId) ?? 0) + Number(item.qty),
-        );
+        const key = basisKeyOf(packBases, item.productId, item.sourceOrderItemId);
+        returnedByProduct.set(key, (returnedByProduct.get(key) ?? 0) + Number(item.qty));
       }
       await this.ledger.reverseReturnEntries({
         returnId: ret.id,
@@ -1221,14 +1238,8 @@ export class ReturnsService {
     // would add boxes to pieces. create() already refuses to record one (SA-158); this is the refund door's safety net for
     // legacy RECEIVED rows, refused BEFORE the claim and BEFORE the never-invoiced shortcut (its order-line pricing adds boxes to
     // pieces and mints with no cap). EXTERNAL_REFUND (priceReturn only) stays the escape hatch.
-    const returnedByProduct = new Map<string, number>();
-    for (const it of items)
-      returnedByProduct.set(
-        it.productId,
-        (returnedByProduct.get(it.productId) ?? 0) + Number(it.qty),
-      );
-    for (const productId of returnedByProduct.keys()) {
-      const basis = packBases.get(productId);
+    for (const { productId, sourceOrderItemId } of items) {
+      const basis = packBases.get(basisKeyOf(packBases, productId, sourceOrderItemId));
       if (basis && ("mixed" in basis || ("unknown" in basis && !basis.singleUnit)))
         throw this.mixedUnitRefusal(productId);
     }
@@ -1379,7 +1390,7 @@ export class ReturnsService {
         if (!groupInvoiceItems<HeadroomLine>(group, pool.lines).some((l) => Number(l.qty) > 0))
           continue;
         // B967: the pool and the mint count in PIECES; a standard qty is in the line's unit, so it is converted here, once.
-        const qty = this.poolPieces(packBases, pool, group.productId, group.qty);
+        const qty = this.poolPieces(packBases, pool, group);
         const refused = pooledRefundRefusal(pool, group, qty);
         if (refused)
           throw new ConflictException({
@@ -1434,20 +1445,23 @@ export class ReturnsService {
   private poolPieces(
     bases: Map<string, ProductPackBasis>,
     pool: OrderPool,
-    productId: string,
-    qty: number,
+    group: Parameters<typeof groupInvoiceItems>[0] & { qty: number },
   ): number {
-    const basis = bases.get(productId);
-    if (basis && "factor" in basis) return standardReturnPieces(bases, productId, qty).pieces;
+    const { productId, orderItemId, qty } = group;
+    const key = basisKeyOf(bases, productId, orderItemId);
+    const basis = bases.get(key);
+    if (basis && "factor" in basis) return standardReturnPieces(bases, key, qty).pieces;
     // An UNKNOWN basis (a boxed line with no pack proof, or billed across several invoice items) has an order-line unit the
     // pool's own factor cannot vouch for: refused, never converted. Only a product with no live order line at all (the
     // fixture / pre-line shape) takes the pool's own single factor.
+    // W-3008: a line whose size is known was billed in its own unit, so its own billed lines give the factor.
+    const sized = !!basis && "unknown" in basis && basis.size != null;
+    const lines = sized ? groupInvoiceItems<HeadroomLine>(group, pool.lines) : pool.lines;
     const factors = new Set(
-      pool.lines
-        .filter((l) => l.productId === productId && l.qty > 0)
-        .map((l) => l.piecesPerQty ?? 1),
+      lines.filter((l) => l.productId === productId && l.qty > 0).map((l) => l.piecesPerQty ?? 1),
     );
-    if ((basis && "unknown" in basis) || factors.size > 1)
+    if (sized && factors.size > 1) return qty;
+    if ((basis && "unknown" in basis && !sized) || factors.size > 1)
       throw new ConflictException({
         code: API_ERROR_CODES.RETURN_MIXED_UNIT_PRODUCT,
         message:
@@ -1580,7 +1594,8 @@ export class ReturnsService {
       const billed = groupInvoiceItems<any>(group, invoice.items ?? []);
       const billedIds = new Set(billed.map((it: any) => it.id));
       const mine = lines.filter((l) => billedIds.has(l.id));
-      const axis = returnPricingAxis(packBases, productId, returnedQty, billed);
+      const key = basisKeyOf(packBases, productId, group.orderItemId);
+      const axis = returnPricingAxis(packBases, key, returnedQty, billed);
       if ("unresolved" in axis) throw this.mixedUnitRefusal(productId);
       // SA-840: the qty FILL and its refusals are planProductRefund's; every figure paid out is refundableLineShare's
       const { items, refusal } = priceProductSlice({
@@ -1702,7 +1717,8 @@ export class ReturnsService {
     for (const g of groups.values()) {
       const billedItems = groupInvoiceItems<any>(g, billedAll);
       if (billedQtyOf(g) <= 0) continue;
-      const axis = returnPricingAxis(packBases, g.productId, g.qty, billedItems, {
+      const key = basisKeyOf(packBases, g.productId, g.orderItemId);
+      const axis = returnPricingAxis(packBases, key, g.qty, billedItems, {
         pooled: creditable.length >= 2,
       });
       if ("unresolved" in axis) {

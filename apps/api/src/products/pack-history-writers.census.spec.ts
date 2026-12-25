@@ -57,7 +57,11 @@ const TODAYS_PACK: Record<string, string[]> = {
   "src/orders/settle-split-free-units.ts": ["await tx.product.findMany("],
   "src/orders/orders.controller.ts": ["ordersService.liveUnitsPerBoxByProduct("],
   "src/orders/stored-line-merge.ts": ["product.unitsPerBox"],
-  "src/returns/returns-restock-pieces.ts": ["resolvePackFactors({"],
+  // the first call sizes lines whose packs its caller read and hands in
+  "src/returns/returns-restock-pieces.ts": [
+    "packs: Awaited<ReturnType<typeof resolvePackFactors>>",
+    "resolvePackFactors({",
+  ],
 };
 const readerCalls = (text: string) =>
   [...text.matchAll(/await (?:markOwnPack|ownPacksOf)\(/g)].map((m) => m.index);
