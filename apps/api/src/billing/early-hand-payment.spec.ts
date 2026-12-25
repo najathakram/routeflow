@@ -48,6 +48,18 @@ describe("a payment recorded before the paid time ends", () => {
     expect(b.card()).toMatchObject({ paidThrough: "2027-03-21T15:00:00.000Z" });
   });
 
+  it("two people at the same moment: the one that waited for the other starts where that one ends", async () => {
+    const b = handPayments();
+    const lock = b.db.$queryRaw;
+    b.db.$queryRaw = async () => {
+      b.db.$queryRaw = lock;
+      await b.pay("2027-01-10T11:00:00.050Z", 30, { paymentRef: "first" });
+      return lock();
+    };
+    await b.pay("2027-01-10T11:00:00Z", 30, { paymentRef: "waited", lastPaymentId: null });
+    expect(b.period()).toEqual(["2027-02-09T11:00:00.050Z", "2027-03-11T11:00:00.050Z"]);
+  });
+
   it.each(["2027-01-25T14:00:00Z", "2027-02-01T14:00:00Z"])(
     "recorded %s, a day off the 1st or not, it starts at the unrounded end",
     async (at) => {

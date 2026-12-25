@@ -1538,7 +1538,7 @@ export class PlatformAdminService {
     // later compute() couldn't find the tenant's plan either.
     const target = dto.plan ? await this.resolvePublishedPlan(planKeyFromEnum(dto.plan)) : null;
 
-    const now = new Date();
+    let now = new Date();
     // PR4a (owner ruling, option A) + W-3061: the prepaid window starts at the earliest OPEN RouteFlow invoice's period
     // (else now), after what is already paid, and runs billingPeriodDays. Resolved inside the transaction, under the
     // tenant row lock, and written to the subscription; these defaults are the window of a business with nothing paid.
@@ -1591,6 +1591,7 @@ export class PlatformAdminService {
         // B864 / SA-277 (D2): same tenant row lock as updateStatus/updateTenantClass/
         // updateTenantPriceOverride.
         await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${id} FOR UPDATE`;
+        now = new Date(); // a payment that waited here starts after the one it waited for (W-3061)
         // B557 (B551's mirror-image gap): capture the tenant's paying-set inputs BEFORE this
         // call writes anything. This activation can move a tenant into MrrService's paying set
         // (status→ACTIVE + a resolved planKey) with no compensating BillingEvent today — the
