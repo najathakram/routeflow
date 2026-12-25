@@ -13,7 +13,7 @@ const toast = jest.fn();
 const post = jest.fn();
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast }),
+  useToast: () => ({ toast, dismiss: jest.fn() }),
 }));
 jest.mock("@/lib/api-client", () => ({
   ...jest.requireActual("@/lib/api-client"),

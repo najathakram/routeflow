@@ -13,6 +13,7 @@ import {
   priceAdjustmentFailure,
   type PriceAdjustmentFailure,
 } from "@/lib/price-adjustment-failure";
+import { serverDidNotJudge } from "@/lib/refresh-no-answer";
 
 /** The panel's DOM id: the saved page scrolls to it when the More menu's focus return stands down (W-1870 PR-8). */
 export const ADJUST_PANEL_ID = "adjust-prices-panel";
@@ -73,8 +74,9 @@ export function AdjustPricesPanel({
   onClose: () => void;
   onCreditRefused?: (err: unknown) => boolean;
 }) {
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
   const adjust = useAdjustInvoicePrices();
+  const refusedToast = React.useRef(""); // W-3121: closed by the next press or with the panel, never beside "Prices updated"
 
   // W-1870 PR-8: the panel mounts at the foot of the invoice, below the fold. Bring it into view (house pattern:
   // block "nearest") and put focus on the first price field, so the keyboard and a screen reader land inside it.
@@ -87,6 +89,7 @@ export function AdjustPricesPanel({
     ),
   );
   const onClose = () => {
+    dismiss(refusedToast.current);
     closePanel();
     focusReturn.onCloseAutoFocus(new Event("focus", { cancelable: true }));
   };
@@ -158,6 +161,7 @@ export function AdjustPricesPanel({
   function handleSave(leaveOutInvoiceIds?: string[]) {
     if (hasSubCentPrice || changed.length === 0) return; // B1120: the button is disabled too; never send a sub-cent price
     if (!leaveOutInvoiceIds) setFailure(null); // a retry keeps its list (and its button) while saving
+    dismiss(refusedToast.current);
     const dto = {
       id: invoice.id,
       ...request,
@@ -189,14 +193,16 @@ export function AdjustPricesPanel({
         if (structured) {
           // B1058: stays open, so the operator reads what happened to which invoice
           setFailure({ ...structured, request: requestKey, retried: !!leaveOutInvoiceIds });
-          toast({
+          refusedToast.current = toast({
             title: structured.title,
             description: structured.lines[0],
             variant: structured.committed ? "warning" : "error",
           });
           return;
         }
-        toast({
+        // W-3116: it may have saved, and the app-wide message says to check
+        if (serverDidNotJudge(err)) return;
+        refusedToast.current = toast({
           title: "Failed to adjust prices",
           description: err?.response?.data?.message ?? "Please try again.",
           variant: "error",
