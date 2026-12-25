@@ -1,6 +1,8 @@
 import { linePromoUnits, type PromotionRule } from "@routeflow/pricing";
+import { markOwnPack } from "../products/pack-history";
 import {
   reallocateFreeUnits,
+  soldInTwoSizes,
   type FreeUnitBaseline,
   type FreeUnitLine,
 } from "./product-free-units";
@@ -47,14 +49,27 @@ export async function settleSplitFreeUnits(
   }
   for (const l of lines) if (!preIds.has(l.id)) touched.add(l.productId);
   const preProducts = new Set(preLive.map((l) => l.productId as string));
-  const settle = [...touched].filter((id) => preProducts.has(id));
-  if (settle.length === 0) return;
+  const shared = [...touched].filter((id) => preProducts.has(id));
+  if (shared.length === 0) return;
 
   const products: any[] = await tx.product.findMany({
-    where: { id: { in: settle } },
+    where: { id: { in: shared } },
     select: { id: true, category: true, unitsPerBox: true },
   });
   const byProduct = new Map(products.map((p) => [p.id as string, p]));
+  // W-3008: a product now on lines of two sizes is not settled. Copies: the caller goes on with its own rows.
+  const sized: any[] = [...preLive, ...lines]
+    .filter((l) => shared.includes(l.productId))
+    .map((l) => ({ ...l, pack: l.unitsPerBox }));
+  await markOwnPack(tx, sized, new Map(products.map((p) => [p.id, p.unitsPerBox])));
+  const settle = shared.filter(
+    (id) =>
+      !soldInTwoSizes(
+        sized.filter((l) => l.productId === id),
+        byProduct.get(id)?.unitsPerBox,
+      ),
+  );
+  if (settle.length === 0) return;
   const upbOf = (l: any) => Number(l.unitsPerBox ?? byProduct.get(l.productId)?.unitsPerBox ?? 0);
 
   const baseline = new Map<string, FreeUnitBaseline>();

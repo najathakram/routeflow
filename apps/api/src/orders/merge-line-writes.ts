@@ -114,7 +114,8 @@ type MergeLineUpdateData = Pick<
 
 export type MergeLineWrite =
   | { kind: "update"; lineId: string; data: MergeLineUpdateData }
-  | { kind: "create"; data: MergeLineWriteData };
+  /** W-3008: `ownPack` is the created line's size when it is not today's pack; read by the free goods step, never stored. */
+  | { kind: "create"; data: MergeLineWriteData; ownPack?: number };
 
 export interface MergeWarning {
   /** SA-124: `packMismatch` is a genuine disagreement (packsSeen has 2+ entries); `livePackFallback`
@@ -267,6 +268,7 @@ export function buildMergeLineWrites(
         const c = group.contributions[0];
         writes.push({
           kind: "create",
+          ownPack: c.ownPack,
           data: {
             productId,
             appendRank: rankOf(c),
@@ -355,6 +357,7 @@ export function buildMergeLineWrites(
       } else {
         writes.push({
           kind: "create",
+          ownPack: primary.ownPack,
           data: {
             productId,
             appendRank: Math.min(...losersInGroup.map(rankOf)),

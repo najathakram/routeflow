@@ -49,10 +49,12 @@ const TODAYS_PACK: Record<string, string[]> = {
   "src/invoices/order-backsync.ts": [], // compares with the pack on the invoice line, not with today's
   "src/orders/delivered-line-correction.ts": ["loadLiveUnitsPerBoxByProduct(tx"],
   "src/orders/edited-line-qty.ts": ["await packForLineEdit("],
+  "src/orders/live-pack-map.ts": ["await loadLiveUnitsPerBoxByProduct("],
   "src/orders/order-find-one.ts": ["const livePacks = new Map("],
   "src/orders/order-merge-fold.ts": ["upbByProduct.set(", "upbByProduct.set("],
   // the sale reads both under the product lock a pack change also takes, so there the lock comes first
   "src/orders/order-stock.ts": ["await lockProductsForStock(tx", "db.product.findMany("],
+  "src/orders/settle-split-free-units.ts": ["await tx.product.findMany("],
   "src/orders/orders.controller.ts": ["ordersService.liveUnitsPerBoxByProduct("],
   "src/orders/stored-line-merge.ts": ["product.unitsPerBox"],
   "src/returns/returns-restock-pieces.ts": ["resolvePackFactors({"],
@@ -63,6 +65,50 @@ const packReadFirst = (text: string, reads: string[]) =>
   readerCalls(text).every((call, i, calls) =>
     reads[i] ? text.slice(calls[i - 1] ?? 0, call).includes(reads[i]) : reads.length === 0,
   );
+
+/**
+ * An order line's date says what a PLAIN number on it counts. So every write that puts a number on a stored line, or gives a
+ * new line an older date, is listed with the size that number is in. A new one is red here until it has its answer.
+ * Not here, as they write no quantity: `deliveredQty` (routes.service.ts, delivered-line-correction.ts, delivered-stamp.ts),
+ * `invoicedQty`, status, position, notes. A template's order is new: today's pack, today's date.
+ */
+const NUMBER_ON_A_STORED_LINE: Record<string, string[]> = {
+  "src/invoices/finalize-order-recompute.ts": ["struck off: 0"],
+  "src/invoices/order-backsync.ts": [
+    "the line's own: a bill line in another size opens its own line (order-backsync-aggregate.ts)",
+  ],
+  "src/orders/order-line-removal.ts": [
+    "a swap: today's, and it takes today's date",
+    "struck off: 0",
+  ],
+  "src/orders/order-merge-fold.ts": [
+    "one size per fold, with its oldest date (merge-line-writes.ts)",
+    "the same, force-consolidate",
+  ],
+  "src/orders/orders.service.ts": [
+    "no number: notes and reasons (fastData)",
+    "a line edit: the line's own (packForLineEdit); a split stays a split",
+    "at the door, removed: 0",
+    "at the door, changed: the line's own",
+    "at the door, added: only onto a line of today's pack (stored-line-merge.ts)",
+  ],
+};
+const OLDER_DATE_ON_A_NEW_LINE: Record<string, string[]> = {
+  "src/orders/order-merge-fold.ts": ["one size per fold, with its oldest date", "the same"],
+  "src/orders/orders.service.ts": [
+    "customer and driver list (carry-line-category.ts): the line's own, or dated again (line-rebuild-carry.ts)",
+    "office list (replace-all-line-build.ts): the same",
+  ],
+  "src/orders/unit-line-edit.ts": ["a unit line, never plain: its unit says the size"],
+};
+const perFile = (methods: string[], hit: (block: string) => boolean) =>
+  Object.fromEntries(
+    SRC.map((f) => [f.file, callBlocks(f.text, "orderItem", methods).filter(hit).length]).filter(
+      ([, n]) => n,
+    ),
+  );
+const counts = (list: Record<string, string[]>) =>
+  Object.fromEntries(Object.entries(list).map(([file, sizes]) => [file, sizes.length]));
 
 const EDITS = ["update", "updateMany", "updateManyAndReturn", "upsert"];
 const packWrites = (text: string) =>
@@ -113,6 +159,21 @@ describe("W-3008 census: the pack history", () => {
     expect(callers.map((f) => f.file).sort()).toEqual(Object.keys(TODAYS_PACK).sort());
     const wrong = callers.filter((f) => !packReadFirst(f.text, TODAYS_PACK[f.file]));
     expect(wrong.map((f) => f.file)).toEqual([]);
+  });
+
+  it("every write that puts a number on a stored order line says which size it is in", () => {
+    const found = perFile(
+      EDITS,
+      (b) => /\b(qty|boxes)\s*:/.test(b) || !["literal", "none"].includes(dataArgKind(b)),
+    );
+    expect(found).toEqual(counts(NUMBER_ON_A_STORED_LINE));
+  });
+
+  it("so does every new order line that takes an older line's date", () => {
+    const found = perFile(["create", "createMany"], (b) =>
+      /createdAt|carriedLine|\.\.\.built/.test(b),
+    );
+    expect(found).toEqual(counts(OLDER_DATE_ON_A_NEW_LINE));
   });
 
   it("probe: the history first is red", () => {

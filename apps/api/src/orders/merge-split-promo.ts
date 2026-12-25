@@ -1,6 +1,6 @@
 import { PriceType } from "@prisma/client";
 import type { PromotionRule } from "@routeflow/pricing";
-import { reallocateFreeUnits, type FreeUnitLine } from "./product-free-units";
+import { reallocateFreeUnits, soldInTwoSizes, type FreeUnitLine } from "./product-free-units";
 import type { MergeLine, MergeLineWrite } from "./merge-line-writes";
 
 /**
@@ -22,6 +22,7 @@ export interface SplitPromoOptions {
 
 interface MergeFinal extends FreeUnitLine {
   write: Extract<MergeLineWrite, { kind: "create" }> | null;
+  ownPack?: number;
 }
 
 export function allocateSplitFreeUnits(
@@ -67,6 +68,7 @@ export function allocateSplitFreeUnits(
       boxes: u ? u.boxes : li.boxes,
       pieces: u ? u.pieces : li.pieces,
       pack: Number((u ? u.unitsPerBox : li.unitsPerBox) ?? 0),
+      ownPack: li.ownPack,
       unitPrice: Number(li.unitPrice),
       free: Number(u && "promoFreeUnits" in u ? (u.promoFreeUnits ?? 0) : (li.promoFreeUnits ?? 0)),
       priceType: li.priceType,
@@ -85,6 +87,7 @@ export function allocateSplitFreeUnits(
       boxes: w.data.boxes,
       pieces: w.data.pieces,
       pack: Number(w.data.unitsPerBox ?? 0),
+      ownPack: w.ownPack,
       unitPrice: w.data.unitPrice,
       free: Number(w.data.promoFreeUnits ?? 0),
       priceType: w.data.priceType,
@@ -93,7 +96,14 @@ export function allocateSplitFreeUnits(
     });
   });
 
-  const changes = new Map(reallocateFreeUnits(finals, opts).map((c) => [c.key, c]));
+  const oneSize = finals.filter(
+    (f) =>
+      !soldInTwoSizes(
+        finals.filter((x) => x.productId === f.productId),
+        opts.liveUnitsPerBoxFor?.(f.productId),
+      ),
+  );
+  const changes = new Map(reallocateFreeUnits(oneSize, opts).map((c) => [c.key, c]));
   if (changes.size === 0) return writes;
   const byKey = new Map(finals.map((f) => [f.key, f]));
   const out = writes.map((w, i) => {

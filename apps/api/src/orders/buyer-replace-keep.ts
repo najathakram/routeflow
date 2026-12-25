@@ -216,17 +216,18 @@ export function priceReplacedLine(a: {
         )
       : null;
   if (kept) return { priced: kept.price, stamp: kept.stamp };
+  const group = a.group?.covers(a.item) ? a.group : undefined;
   const atTier = a.isBuyerEdit || linesPriceAtCustomerTier(a.user);
   const raw = atTier
     ? resolveBuyerLinePrice(
         a.product,
         a.tier,
         a.buyerPromos,
-        a.group?.qtyPieces ?? a.qtyPieces,
-        a.group?.qtyUnits ?? a.qtyUnits,
+        group?.qtyPieces ?? a.qtyPieces,
+        group?.qtyUnits ?? a.qtyUnits,
         a.stickyPrice,
         // REG-B109: the exact denomination this line bills with.
-        a.group?.denomination ?? a.denomination,
+        group?.denomination ?? a.denomination,
         a.layer,
       )
     : {
@@ -236,6 +237,6 @@ export function priceReplacedLine(a: {
         freeUnits: 0,
       };
   return {
-    priced: a.group ? { ...raw, freeUnits: a.group.share(a.item, raw.freeUnits) } : raw,
+    priced: group ? { ...raw, freeUnits: group.share(a.item, raw.freeUnits) } : raw,
   };
 }

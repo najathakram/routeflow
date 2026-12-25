@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { markOwnPackToday } from "../orders/live-pack-map";
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { deliveredBasisByLine } from "./delivered-basis-by-line";
 import { aggregateInvoiceLines, isWholeSaleRestatement } from "./order-backsync-aggregate";
@@ -25,6 +26,7 @@ export async function assertWholeSaleDraftNotBelowDelivered(
   const basis = await deliveredBasisByLine(tx, orderId);
   if (!basis.hasMutations) return;
   // The edited lines resolve to order lines exactly as the back-sync resolves them (orderItemId, else product, else snapshot).
+  await markOwnPackToday(tx, lines);
   const { byTarget } = aggregateInvoiceLines(lines, [{ items: editedLines.map((l) => l.data) }]);
   for (const li of lines as any[]) {
     const delivered = basis.byLineId.get(li.id); // a line with no evidence row of its own is not constrained

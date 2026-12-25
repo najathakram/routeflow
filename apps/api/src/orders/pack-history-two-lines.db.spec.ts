@@ -1,0 +1,495 @@
+/**
+ * W-3008 (real Postgres, throwaway `qa-*` tenant): a new quantity of a product whose pack has changed opens its own line.
+ * The line that was there keeps its money: price, free goods and subtotal. "Buy 2, get 1 free" is on throughout.
+ * The number in brackets is what master billed on the same steps.
+ */
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { buildOrderStockWorld, type OrderStockWorld } from "../inventory/testing/order-stock-world";
+import { recomputeOrderFromInvoices } from "../invoices/order-backsync";
+import { markOwnPack, recordPackChange } from "../products/pack-history";
+import {
+  foldMergeItems,
+  normalizeBareIncomingSellingUnits,
+  normalizeBoxUnawareSnapshots,
+} from "./merge-items";
+
+const BOGO = { id: "b", type: "BUY_N_GET_M", value: 1, minQty: 2, scope: "ALL" };
+
+describeDb("W-3008: the older line's money never moves when the new size gets its own line", () => {
+  let w: OrderStockWorld;
+  let buyer: any;
+  let driver: any;
+  let driverId: string;
+  let seq = 0;
+  const T = () => ({ tenantId: w.tenantId });
+
+  beforeAll(async () => {
+    requireLocalDatabaseUrl();
+    w = await buildOrderStockWorld("packtwo", "pack-history-two-lines.db.spec.ts");
+    (w.orders as any).promotionsService = { activeForCatalog: async () => [BOGO] };
+    const { userId } = await w.prisma.customer.findUniqueOrThrow({ where: { id: w.customerId } });
+    buyer = { ...w.jwt, sub: userId, role: "CUSTOMER" };
+    const user = await w.prisma.user.create({
+      data: {
+        ...T(),
+        email: `d-${w.slug}@example.invalid`,
+        username: `d-${w.slug}`,
+        role: "DRIVER",
+      },
+    });
+    driverId = (await w.prisma.driver.create({ data: { ...T(), userId: user.id } })).id;
+    driver = { ...w.jwt, sub: user.id, username: user.username, role: "DRIVER" };
+  }, 120_000);
+  afterAll(async () => {
+    await w?.cleanup();
+  }, 120_000);
+  beforeEach(() =>
+    // a merge takes every pending order of the customer
+    w.prisma.order.updateMany({
+      where: { customerId: w.customerId, status: "PENDING" },
+      data: { status: "CANCELLED" },
+    }),
+  );
+
+  type Row = {
+    qty: number;
+    boxes?: number;
+    pieces?: number;
+    unitsPerBox?: number;
+    unitPrice: number;
+    promoFreeUnits?: number;
+    subtotal: number;
+  };
+  const product = async (
+    pack: number | null,
+    price: number,
+    more: Record<string, unknown> = {},
+  ) => {
+    const id = await w.product(`pt-${++seq}`, 1000);
+    await w.prisma.product.update({
+      where: { id },
+      data: { unitsPerBox: pack, pricePerUnit: price, ...more } as any,
+    });
+    return id;
+  };
+  const setPack = (id: string, to: number | null, price: number) =>
+    w.inTenant(() =>
+      w.prisma.tenantTransaction(async (tx: any) => {
+        await recordPackChange(tx, { tenantId: w.tenantId, productId: id, to });
+        await tx.product.update({ where: { id }, data: { unitsPerBox: to, pricePerUnit: price } });
+      }),
+    );
+  const sell = async (productId: string, row: Row, more: Record<string, unknown> = {}) => {
+    const o = await w.prisma.order.create({
+      data: {
+        ...T(),
+        customerId: w.customerId,
+        orderNumber: `ORD-PT-${w.slug}-${++seq}`,
+        status: "DRAFT",
+        subtotal: row.subtotal,
+        tax: 0,
+        total: row.subtotal,
+        lineItems: { create: [{ ...T(), productId, ...row, ...more }] },
+      } as any,
+    });
+    await w.inTenant(() => w.orders.changeStatus(o.id, { status: "PENDING" }, w.jwt));
+    return o;
+  };
+  const lines = (o: { id: string }) =>
+    w.prisma.orderItem.findMany({
+      where: { orderId: o.id, status: { not: "CANCELLED" } },
+      orderBy: [{ createdAt: "asc" }, { position: "asc" }],
+    });
+  /** Each line as [quantity, price, free, subtotal], the oldest first. */
+  const bill = async (o: { id: string }) =>
+    (await lines(o)).map((l) => [
+      Number(l.qty),
+      Number(l.unitPrice),
+      Number(l.promoFreeUnits ?? 0),
+      Number(l.subtotal),
+    ]);
+  const subtotal = async (o: { id: string }) =>
+    Number((await w.prisma.order.findUniqueOrThrow({ where: { id: o.id } })).subtotal);
+
+  /** The controllers' fold into an open order: a staff scan, or the customer's cart. */
+  const fold = (
+    o: { id: string },
+    productId: string,
+    item: { qty: number; boxes?: number; pieces?: number },
+    who: "staff" | "customer" = "staff",
+  ) =>
+    w.inTenant(async () => {
+      const now = await w.prisma.order.findUniqueOrThrow({
+        where: { id: o.id },
+        include: { lineItems: true },
+      });
+      const live = await w.orders.liveUnitsPerBoxByProduct([productId]);
+      await markOwnPack((w.prisma as any).forTenant(), now.lineItems, live);
+      let incoming: any[] = [{ productId, ...item }];
+      let stored: any[] = now.lineItems;
+      if (who === "customer") {
+        incoming = normalizeBareIncomingSellingUnits(incoming, stored, live);
+        stored = normalizeBoxUnawareSnapshots(
+          stored,
+          incoming.some((i) => i.boxes != null || i.pieces != null) ? live : new Map(),
+        );
+      }
+      const { items } = foldMergeItems(stored, incoming, {
+        liveUnitsPerBoxByProductId: live,
+        liveTrioByProductId: await w.orders.liveTrioByProduct([productId]),
+        bare: who === "staff" ? "pieces" : "sellingUnits",
+      });
+      return who === "staff"
+        ? w.orders.updateOrderItems(o.id, { items, replaceAll: true }, w.jwt, {
+            isCreateMerge: true,
+          })
+        : w.orders.updateOrderItems(o.id, { items }, buyer, {});
+    });
+  /** On the driver's run, as every order they may change is. */
+  const onRun = async (o: { id: string }) => {
+    const route = await w.prisma.route.create({ data: { ...T(), name: `r${++seq}` } });
+    const stop = await w.prisma.routeStop.create({
+      data: { ...T(), routeId: route.id, stopNumber: 1, customerId: w.customerId },
+    });
+    const run = await w.prisma.routeRun.create({
+      data: {
+        ...T(),
+        routeId: route.id,
+        scheduledDate: new Date(),
+        status: "IN_PROGRESS",
+        driverId,
+      },
+    });
+    const runStop = await w.prisma.routeRunStop.create({
+      data: {
+        ...T(),
+        routeRunId: run.id,
+        routeStopId: stop.id,
+        stopNumber: 1,
+        status: "PENDING",
+      },
+    });
+    await w.prisma.order.update({
+      where: { id: o.id },
+      data: { routeRunId: run.id, routeRunStopId: runStop.id },
+    });
+    return runStop.id;
+  };
+  const atDoor = async (o: { id: string }, type: string, payload: any) => {
+    const routeRunStopId = await onRun(o);
+    const cr = await w.prisma.changeRequest.create({
+      data: {
+        ...T(),
+        orderId: o.id,
+        productId: payload.productId ?? null,
+        orderItemId: payload.orderItemId ?? null,
+        routeRunStopId,
+        type,
+        requestedByRole: "DRIVER",
+        payload,
+      } as any,
+    });
+    return w.inTenant(() => w.orders.approveChangeRequestAtStop(cr.id, driver));
+  };
+  /** The office's full list, or the driver's, with nothing changed but what `change` says. */
+  const fullList = async (
+    o: { id: string },
+    who: any,
+    change: (l: any, i: number) => object = () => ({}),
+  ) => {
+    const items = (await lines(o)).map((l, i) => ({
+      id: l.id,
+      productId: l.productId,
+      qty: Number(l.qty),
+      ...(l.boxes != null ? { boxes: l.boxes, pieces: l.pieces } : {}),
+      ...(who === w.jwt ? { unitPrice: Number(l.unitPrice) } : {}),
+      ...change(l, i),
+    }));
+    return w.inTenant(() => w.orders.updateOrderItems(o.id, { items, replaceAll: true }, who));
+  };
+
+  describe("a scan into the open order", () => {
+    const one: Row = { qty: 4, unitPrice: 5, promoFreeUnits: 1, subtotal: 15 };
+    const agreed: Row = { ...one, unitPrice: 4, subtotal: 12 };
+    it.each<[string, number | null, number | null, Row, any, number[][]]>([
+      [
+        "4 singles, now 24, a loose piece [15.21]",
+        null,
+        24,
+        one,
+        { qty: 1 },
+        [
+          [4, 5, 1, 15],
+          [1, 5, 0, 0.21],
+        ],
+      ],
+      [
+        "4 singles, now 24, a box",
+        null,
+        24,
+        one,
+        { qty: 24, boxes: 1, pieces: 0 },
+        [
+          [4, 5, 1, 15],
+          [24, 5, 0, 5],
+        ],
+      ],
+      [
+        "4 packs of 12, now 24, a box",
+        12,
+        24,
+        one,
+        { qty: 24, boxes: 1, pieces: 0 },
+        [
+          [4, 5, 1, 15],
+          [24, 5, 0, 5],
+        ],
+      ],
+      [
+        "4 packs of 12, cleared, a single",
+        12,
+        null,
+        one,
+        { qty: 1 },
+        [
+          [4, 5, 1, 15],
+          [1, 5, 0, 5],
+        ],
+      ],
+      [
+        "4 singles agreed at 4.00, a loose piece",
+        null,
+        24,
+        agreed,
+        { qty: 1 },
+        [
+          [4, 4, 1, 12],
+          [1, 5, 0, 0.21],
+        ],
+      ],
+      [
+        "4 singles agreed at 4.00 with nothing free, a loose piece",
+        null,
+        24,
+        { qty: 4, unitPrice: 4, subtotal: 16 },
+        { qty: 1 },
+        [
+          [4, 4, 0, 16],
+          [1, 5, 0, 0.21],
+        ],
+      ],
+    ])(
+      "%s, then a full save by the office",
+      async (_name, from, to, row, item, expected) => {
+        const p = await product(from, 5);
+        const o = await sell(p, row);
+        await setPack(p, to, 5);
+        await fold(o, p, item);
+        expect(await bill(o)).toEqual(expected);
+        await fullList(o, w.jwt);
+        expect(await bill(o)).toEqual(expected);
+        expect(await subtotal(o)).toBe(Number((expected[0][3] + expected[1][3]).toFixed(2)));
+      },
+      60_000,
+    );
+
+    it("with a tax per piece: the free goods stay, and so does the older line's tax", async () => {
+      const cat = await w.prisma.trackedCategory.create({
+        data: { ...T(), name: `Deposit ${w.slug}`, taxType: "EXCISE_PER_UNIT", rate: 0.1 } as any,
+      });
+      const trio = {
+        trackedCategoryId: cat.id,
+        categoryTaxType: "EXCISE_PER_UNIT",
+        categoryTaxRate: 0.1,
+        categoryPriceIncludesTax: false,
+      };
+      const p = await product(null, 5, { trackedCategoryId: cat.id });
+      const o = await sell(p, one, trio);
+      await setPack(p, 24, 5);
+      await fullList(o, w.jwt);
+      const before = Number((await lines(o))[0].categoryTaxAmount);
+      await fold(o, p, { qty: 1 });
+      expect(await bill(o)).toEqual([
+        [4, 5, 1, 15],
+        [1, 5, 0, 0.21],
+      ]);
+      expect(Number((await lines(o))[0].categoryTaxAmount)).toBe(before);
+      await w.prisma.orderItem.updateMany({
+        where: { productId: p },
+        data: { trackedCategoryId: null },
+      });
+      await w.prisma.product.update({ where: { id: p }, data: { trackedCategoryId: null } });
+      await w.prisma.trackedCategory.delete({ where: { id: cat.id } });
+    }, 60_000);
+
+    it("the pack comes with its own price: 4 singles at 5.00 stay 20.00, not 400.00", async () => {
+      const p = await product(null, 5);
+      const o = await sell(p, { qty: 4, unitPrice: 5, subtotal: 20 });
+      await setPack(p, 24, 100);
+      await fold(o, p, { qty: 24, boxes: 1, pieces: 0 });
+      expect(await bill(o)).toEqual([
+        [4, 5, 0, 20],
+        [24, 100, 0, 100],
+      ]);
+    }, 60_000);
+  });
+
+  describe("two orders merged: 4 singles at 4.00 with 1 free, and packs of 24 at 60.00", () => {
+    const merged = async (packs: number, free: number) => {
+      const p = await product(null, 4);
+      const a = await sell(p, { qty: 4, unitPrice: 4, promoFreeUnits: 1, subtotal: 12 });
+      await setPack(p, 24, 60);
+      const b = await sell(p, {
+        qty: packs * 24,
+        boxes: packs,
+        pieces: 0,
+        unitsPerBox: 24,
+        unitPrice: 60,
+        ...(free ? { promoFreeUnits: free } : {}),
+        subtotal: (packs - free) * 60,
+      });
+      await w.inTenant(() => w.orders.mergeAllPendingForCustomer(w.customerId));
+      return w.prisma.order.findFirstOrThrow({
+        where: { id: { in: [a.id, b.id] }, status: "PENDING" },
+      });
+    };
+    const OLD = [4, 4, 1, 12];
+
+    it.each([
+      ["2 packs [240.00]", 2, 0, 132],
+      ["3 packs, 1 free", 3, 1, 132],
+    ])(
+      "%s",
+      async (_name, packs, free, total) => {
+        const o = await merged(packs, free);
+        expect(await bill(o)).toEqual([OLD, [packs * 24, 60, free, (packs - free) * 60]]);
+        expect(await subtotal(o)).toBe(total);
+      },
+      60_000,
+    );
+
+    const change: Record<string, (o: { id: string }, l: any, more: any) => Promise<unknown>> = {
+      office: (o, l, more) =>
+        w.inTenant(() =>
+          w.orders.updateOrderItems(o.id, { items: [{ id: l.id, ...more }] }, w.jwt),
+        ),
+      driver: async (o, l, more) => {
+        await onRun(o);
+        return fullList(o, driver, (x) => (x.id === l.id ? more : {}));
+      },
+      "at the door": (o, l, more) =>
+        atDoor(o, "CHANGE_QTY", { orderItemId: l.id, productId: l.productId, newQty: more.qty }),
+    };
+    it.each(Object.keys(change))(
+      "a quantity changed by the %s moves only its own line",
+      async (who) => {
+        const o = await merged(2, 0);
+        const [old] = await lines(o);
+        await change[who](o, old, { qty: 5 });
+        expect(await bill(o)).toEqual([
+          [5, 4, 1, 16],
+          [48, 60, 0, 120],
+        ]);
+        const packs = (await lines(o))[1];
+        await change[who](
+          o,
+          packs,
+          who === "at the door" ? { qty: 72 } : { qty: 72, boxes: 3, pieces: 0 },
+        );
+        expect((await bill(o))[0]).toEqual([5, 4, 1, 16]);
+        expect((await bill(o))[1].slice(0, 2)).toEqual([72, 60]);
+      },
+      60_000,
+    );
+  });
+
+  it.each([
+    ["the customer's cart", (o: any, p: string) => fold(o, p, { qty: 1 }, "customer")],
+    ["at the door", (o: any, p: string) => atDoor(o, "ADD_ITEM", { productId: p, qty: 24 })],
+    [
+      "the office's order page",
+      (o: any, productId: string) =>
+        w.inTenant(() =>
+          w.orders.updateOrderItems(
+            o.id,
+            { items: [{ productId, qty: 24, boxes: 1, pieces: 0 }] },
+            w.jwt,
+          ),
+        ),
+    ],
+  ])(
+    "%s adds the new size: the older line keeps its free goods",
+    async (_name, add) => {
+      const p = await product(null, 5);
+      const o = await sell(p, { qty: 5, unitPrice: 5, promoFreeUnits: 1, subtotal: 20 });
+      await setPack(p, 24, 5);
+      await add(o, p);
+      expect((await bill(o))[0]).toEqual([5, 5, 1, 20]);
+      expect(await lines(o)).toHaveLength(2);
+    },
+    60_000,
+  );
+
+  describe("a new line on a delivered order's draft invoice", () => {
+    const wroteBack = async (from: number | null, to: number | null, linked: boolean) => {
+      const p = await product(from, 5);
+      const o = await sell(p, { qty: from ? 2 : 4, unitPrice: 5, subtotal: from ? 10 : 20 });
+      const [old] = await lines(o);
+      await setPack(p, to, 5);
+      const base = { ...T(), productId: p, description: "x", unitPrice: 5 };
+      const invoice = await w.prisma.invoice.create({
+        data: {
+          ...T(),
+          customerId: w.customerId,
+          orderId: o.id,
+          invoiceNumber: `INV-PT-${w.slug}-${++seq}`,
+          status: "DRAFT",
+          issueDate: new Date(),
+          dueDate: new Date(),
+          subtotal: 0,
+          total: 0,
+          items: {
+            create: linked
+              ? [
+                  { ...base, orderItemId: old.id, qty: old.qty, subtotal: old.subtotal },
+                  to
+                    ? { ...base, qty: to, boxes: 1, pieces: 0, unitsPerBox: to, subtotal: 5 }
+                    : { ...base, qty: 1, subtotal: 5 },
+                ]
+              : [{ ...base, qty: old.qty, subtotal: old.subtotal }],
+          },
+        } as any,
+      });
+      const deps: any = {
+        prisma: w.prisma,
+        logger: { warn() {}, log() {}, error() {} },
+        featureConfig: { getEffectiveMode: async () => "off" },
+      };
+      await w.inTenant(() =>
+        w.prisma.tenantTransaction((tx: any) =>
+          recomputeOrderFromInvoices(deps, o.id, tx, w.jwt.sub),
+        ),
+      );
+      await w.prisma.invoice.delete({ where: { id: invoice.id } });
+      return { o, shelf: (await w.stockOf(p)) - 1000 };
+    };
+    it.each([
+      ["2 packs of 24, cleared, 1 single added", 24, null, [2, 1], -49],
+      ["4 singles, now 24, 1 case added", null, 24, [4, 24], -28],
+    ])(
+      "%s: its own order line",
+      async (_name, from, to, qtys, shelf) => {
+        const r = await wroteBack(from, to, true);
+        expect((await lines(r.o)).map((l) => Number(l.qty))).toEqual(qtys);
+        expect(r.shelf).toBe(shelf);
+      },
+      60_000,
+    );
+
+    it("an older bill with no link still finds its order line", async () => {
+      const r = await wroteBack(24, null, false);
+      expect((await lines(r.o)).map((l) => Number(l.qty))).toEqual([2]);
+      expect(r.shelf).toBe(-48);
+    }, 60_000);
+  });
+});

@@ -509,8 +509,12 @@ export function foldMergeItems(
       // live-pack info supplied at all (unchanged legacy behavior for a caller that omits it).
       const packDiffersFromLive =
         acc.unitsPerBox > 1 && livePack > 1 && acc.unitsPerBox !== livePack;
+      // W-3008: so does the price of a plain line of another size: today's price is for today's pack.
       const overrideOk =
-        !acc.hadExisting || acc.existingPriceType === "MANUAL" || packDiffersFromLive;
+        !acc.hadExisting ||
+        acc.existingPriceType === "MANUAL" ||
+        packDiffersFromLive ||
+        acc.otherSize === true;
       const priceSurvives = denominationOk && overrideOk;
       merged.push({
         productId,
