@@ -70,7 +70,7 @@ import {
   noteChunkTaken,
   priceMatchedChunk,
   priceUnreferencedChunk,
-  resolveReturnPackFactor,
+  returnLinesBySize,
   returnRequestPieces,
   totalChunks,
   type AllocatedChunk,
@@ -719,11 +719,16 @@ export class InlineReturnsQuoteService {
       // pricing set below (it includes lines already exhausted or at 0 remaining pieces),
       // so the interim can over-refuse a line that pricing itself would never have touched
       // — the safe direction, accepted for this interim guard.
-      const candidatePacksForProduct = matchingSet
-        .filter((l) => l.productId === item.productId)
-        .map((l) => l.unitsPerBox);
-      const { factor: resolvedUnitsPerBox, conflictingPacks } = resolveReturnPackFactor(
-        candidatePacksForProduct,
+      // W-3008: only between sales; two sizes on ONE sale go line by line (returnLinesBySize).
+      const {
+        factor: resolvedUnitsPerBox,
+        conflictingPacks,
+        lines: linesBySize,
+      } = returnLinesBySize(
+        matchingSet,
+        remainingByKey,
+        item.productId,
+        { qty: item.qty ?? 0, boxes: item.boxes ?? null, pieces: item.pieces ?? null },
         product?.unitsPerBox ?? null,
       );
       const productName = product?.name ?? "This product";
@@ -828,7 +833,7 @@ export class InlineReturnsQuoteService {
       if (neverBilledFirst) {
         const taken = await takeGap(requestedPieces);
         allocated = allocateReturnedPieces(
-          matchingSet,
+          linesBySize,
           remainingByKey,
           item.productId,
           requestedPieces - taken,
@@ -841,7 +846,7 @@ export class InlineReturnsQuoteService {
         for (const orders of staffGroups) {
           const extra = await takeGap(want, true, orders);
           const part = allocateReturnedPieces(
-            matchingSet.filter((l) => orders.includes(l.sourceOrderId)),
+            linesBySize.filter((l) => orders.includes(l.sourceOrderId)),
             remainingByKey,
             item.productId,
             want - extra,
@@ -1224,7 +1229,7 @@ export class InlineReturnsQuoteService {
             // B786 Amendment 1: the line's own date, against the product's pack introductions
             createdAt: true,
             // B786: the pack the ORDER line was sold at, the last fallback for a line that stored none
-            orderItem: { select: { unitsPerBox: true } },
+            orderItem: { select: { unitsPerBox: true, createdAt: true } },
           },
         },
       },
@@ -1246,7 +1251,13 @@ export class InlineReturnsQuoteService {
       const view = refundableInvoiceOf(inv);
       const invoiceTaken: TakenAmounts = { net: 0, tax: 0, categoryTax: 0 };
       for (const item of inv.items) takenByItem.set(item.id, invoiceTaken);
-      for (const item of inv.items) {
+      // W-3008: rows written in one save share a date: the older sale line first, never the lower id
+      const rows = [...inv.items].sort(
+        (a, b) =>
+          Number(a.createdAt) - Number(b.createdAt) ||
+          Number(a.orderItem?.createdAt ?? 0) - Number(b.orderItem?.createdAt ?? 0),
+      );
+      for (const item of rows) {
         if (!item.productId || !productIds.includes(item.productId)) continue;
         const qty = Number(item.qty);
         // §3.1/Opus fix-round: piecesQty is the TRUE piece count, computed once here — a
@@ -1287,6 +1298,7 @@ export class InlineReturnsQuoteService {
           sourceInvoiceItemId: item.id,
           sourceOrderItemId: item.orderItemId ?? null,
           productId: item.productId,
+          soldAt: item.orderItem?.createdAt ?? item.createdAt,
           qty,
           piecesQty,
           unitPrice: Number(item.unitPrice),

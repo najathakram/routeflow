@@ -403,6 +403,115 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
     expect(await stock(standardWorld)).toBe(0);
   }, 60_000);
 
+  describe("Record return, one sale billed in two sizes (W-3008)", () => {
+    /** 4 old packs for 20.00, then 1 pack of today's size for 5.00. */
+    const twoSizes = async (oldPack: number, pack: number) => {
+      const w = await seed(`two${oldPack}`);
+      const t = { tenantId: w.tenantId, productId: w.productId, unitPrice: 5 };
+      const invoice = await prisma.invoice.findFirstOrThrow({ where: { orderId: w.orderId } });
+      await prisma.product.update({
+        where: { id: w.productId },
+        data: { unitsPerBox: pack, currentStock: 1000 },
+      });
+      const old = await prisma.orderItem.findFirstOrThrow({ where: { orderId: w.orderId } });
+      const was = { qty: 4, unitPrice: 5, subtotal: 20 };
+      await prisma.orderItem.update({ where: { id: old.id }, data: { ...was, invoicedQty: 4 } });
+      await prisma.invoiceItem.updateMany({
+        where: { invoiceId: invoice.id },
+        data: { ...was, unitsPerBox: oldPack },
+      });
+      const box = { ...t, qty: pack, boxes: 1, pieces: 0, unitsPerBox: pack, subtotal: 5 };
+      const added = await prisma.orderItem.create({
+        data: { ...box, orderId: w.orderId, name: "Widget", invoicedQty: pack } as any,
+      });
+      await prisma.invoiceItem.create({
+        data: { ...box, invoiceId: invoice.id, orderItemId: added.id, description: "Widget" },
+      });
+      const money = { subtotal: 25, total: 25 };
+      await prisma.order.update({ where: { id: w.orderId }, data: money });
+      await prisma.invoice.update({ where: { id: invoice.id }, data: money });
+      return { ...w, invoiceId: invoice.id, names: { [old.id]: "old", [added.id]: "new" } };
+    };
+    type Two = Awaited<ReturnType<typeof twoSizes>>;
+    /** Records the return as the dialog does (no line named): each row as [line, pieces, credit]. */
+    const record = async (w: Two, count: { boxes: number; pieces: number }) => {
+      await inTenant(w, () =>
+        inline.capture(
+          {
+            customerId: w.customerId,
+            orderId: w.orderId,
+            items: [{ productId: w.productId, qty: 1, ...count, restock: true }],
+            returnKey: `rettwo-${RUN}-${++keySeq}`,
+          },
+          staff(w),
+        ),
+      );
+      const last = await prisma.return.findFirstOrThrow({
+        where: { orderId: w.orderId },
+        orderBy: { createdAt: "desc" },
+        include: { items: { orderBy: { id: "asc" } } },
+      });
+      return last.items
+        .map((i) => [w.names[i.sourceOrderItemId ?? ""] ?? null, Number(i.qty), Number(i.subtotal)])
+        .sort((x, y) => String(y[0]).localeCompare(String(x[0])));
+    };
+    const pcs = (pieces: number) => ({ boxes: 0, pieces });
+
+    it.each([
+      [12, 24, [0.83, 0.84, 0.83]],
+      [24, 12, [0.42, 0.41, 0.42]],
+    ])(
+      "sold in %i, then %i: 2 pieces come off the older line",
+      async (was, now, [first, second, third]) => {
+        const w = await twoSizes(was, now);
+        expect(await record(w, pcs(2))).toEqual([["old", 2, first]]);
+        expect(await record(w, pcs(2))).toEqual([["old", 2, second]]); // together 4 pieces, to the cent
+        await prisma.invoice.update({ where: { id: w.invoiceId }, data: { status: "PAID" } });
+        expect(await record(w, pcs(2))).toEqual([["old", 2, third]]);
+      },
+    );
+
+    it("a box is a box of the line it comes off", async () => {
+      const w = await twoSizes(12, 24);
+      expect(await record(w, { boxes: 1, pieces: 0 })).toEqual([["old", 12, 5]]);
+      expect(await record(w, pcs(36))).toEqual([["old", 36, 15]]);
+      expect(await record(w, { boxes: 1, pieces: 0 })).toEqual([["new", 24, 5]]);
+    });
+
+    it("more than the older line has left: the other line if it holds them all, else the older one first", async () => {
+      const w = await twoSizes(12, 24);
+      expect(await record(w, pcs(40))).toEqual([["old", 40, 16.67]]);
+      expect(await record(w, pcs(10))).toEqual([["new", 10, 2.08]]);
+      expect(await record(w, pcs(20))).toEqual([
+        ["old", 8, 3.33],
+        ["new", 12, 2.5],
+      ]);
+    });
+
+    it("never more back than was sold, on a line or in all", async () => {
+      const w = await twoSizes(12, 24);
+      expect(await record(w, pcs(72))).toEqual([
+        ["old", 48, 20],
+        ["new", 24, 5],
+      ]);
+      await expect(record(w, pcs(1))).rejects.toThrow("already returned"); // today's answer
+    });
+
+    it("rows written in one save: the older sale line first, not the lower id", async () => {
+      const w = await twoSizes(12, 24);
+      const [old] = Object.keys(w.names);
+      const rows = await prisma.invoiceItem.findMany({ where: { invoiceId: w.invoiceId } });
+      const same = { unitsPerBox: 12, createdAt: new Date() };
+      for (const r of rows) {
+        const isOld = r.orderItemId === old;
+        const id = `${isOld ? "f" : "0"}${r.id.slice(1)}`; // the newer line sorts first by id
+        const piece = isOld ? {} : { qty: 1, boxes: 0, pieces: 1, subtotal: 0.42 };
+        await prisma.invoiceItem.update({ where: { id: r.id }, data: { id, ...same, ...piece } });
+      }
+      expect(await record(w, pcs(2))).toEqual([["old", 2, 0.83]]);
+    });
+  });
+
   it("a Pieces answer changes nothing", async () => {
     const w = await seed("pieces");
     const ret = await inlineReturn(w, 3);

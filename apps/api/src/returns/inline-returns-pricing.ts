@@ -37,6 +37,8 @@ export interface CandidateInvoiceLine {
   sourceInvoiceItemId: string;
   sourceOrderItemId: string | null;
   productId: string;
+  /** W-3008: when the order line was written (the invoice line's own date when it has none), to tell the older size. */
+  soldAt?: Date;
   /** InvoiceItem.qty — the line's own axis (pieces for a box-split line, selling units
    * otherwise). Used ONLY as the proration axis inside `priceMatchedChunk` — never for
    * pooling/capping (a selling-unit line's `qty` is boxes, not pieces). */
@@ -239,6 +241,42 @@ export function resolveReturnPackFactor(
     return { factor: null, conflictingPacks: distinct };
   }
   return { factor: distinct[0] ?? productUnitsPerBox ?? null, conflictingPacks: null };
+}
+
+/**
+ * W-3008: a sale can hold a product in two sizes (the pack changed between its lines). A return that names no line takes the
+ * oldest line whose pieces still cover it, each at its own size and price; if none does, the oldest first, then the next.
+ * Such a sale counts at its oldest line's size against the customer's other sales, so those still conflict as before.
+ */
+export function returnLinesBySize(
+  lines: CandidateInvoiceLine[],
+  remainingByKey: RemainingSupply[],
+  productId: string,
+  request: Omit<Parameters<typeof returnRequestPieces>[0], "unitsPerBox">,
+  livePack: number | null,
+): ReturnPackFactorResult & { lines: CandidateInvoiceLine[] } {
+  const own = lines.filter((l) => l.productId === productId);
+  const packsOf = (ls: CandidateInvoiceLine[]) => ls.map((l) => l.unitsPerBox);
+  const sales = [...new Set(own.map((l) => l.sourceOrderId))].map((id) =>
+    own.filter((l) => l.sourceOrderId === id),
+  );
+  const two = sales.filter((s) => resolveReturnPackFactor(packsOf(s), null).conflictingPacks);
+  if (!two.length) return { ...resolveReturnPackFactor(packsOf(own), livePack), lines: own };
+
+  const supply = remainingByKey.filter((r) => r.productId === productId);
+  const left = (l: CandidateInvoiceLine) =>
+    Math.min(
+      supply.find((r) => r.sourceOrderId === l.sourceOrderId)?.remainingPieces ?? 0,
+      l.piecesQty - Math.max(0, Number(l.priorPieces ?? 0)),
+    );
+  const covers = (l: CandidateInvoiceLine) =>
+    left(l) > 0 && left(l) >= returnRequestPieces({ ...request, unitsPerBox: l.unitsPerBox });
+  for (const sale of two) sale.sort((a, b) => Number(a.soldAt) - Number(b.soldAt));
+  const packs = sales.flatMap((s) => packsOf(two.includes(s) ? s.slice(0, 1) : s));
+  for (const sale of two) sale.sort((a, b) => Number(covers(b)) - Number(covers(a)));
+  const { factor, conflictingPacks } = resolveReturnPackFactor(packs, livePack);
+  const start = sales.flat().find((l) => left(l) > 0);
+  return { factor: start?.unitsPerBox ?? factor, conflictingPacks, lines: sales.flat() };
 }
 
 // ─── §3.1 matching / allocation ────────────────────────────────────────────────
