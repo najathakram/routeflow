@@ -1,7 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { useTenantToday } from "@/lib/tenant-timezone";
+import {
+  tenantTodayIso,
+  useResyncOnZone,
+  useTenantTimeZone,
+  useTenantToday,
+} from "@/lib/tenant-timezone";
 import { AccountStatusControls, type CustomerStatus } from "../_components/walk-in-protection";
 import { safeTextErrorCopy } from "@/lib/safe-text-error-copy";
 import Link from "next/link";
@@ -620,14 +625,17 @@ function AssignAgentModal({
     { enabled: isOpen && hasSalesAgents },
   );
   const [agentId, setAgentId] = React.useState("");
+  const zone = useTenantTimeZone();
   const [effectiveFrom, setEffectiveFrom] = React.useState("");
+  useResyncOnZone(zone, tenantTodayIso, effectiveFrom, setEffectiveFrom);
   const addAssignment = useAddAssignment(agentId);
 
   React.useEffect(() => {
     if (isOpen) {
       setAgentId("");
-      setEffectiveFrom(new Date().toISOString().slice(0, 10));
+      setEffectiveFrom(tenantTodayIso(zone));
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- resets on open only
   }, [isOpen]);
 
   const handleSubmit = (e: React.FormEvent) => {

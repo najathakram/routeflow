@@ -2,21 +2,36 @@ import * as React from "react";
 import { act, fireEvent, renderWithProviders, screen, waitFor, within } from "@/test-utils/render";
 import { StatementReviewGrid } from "@/components/StatementReviewGrid";
 import { RecurringInvoiceForm } from "./invoices/recurring/_components/RecurringInvoiceForm";
+import { AgentFormModal } from "./sales-agents/_components/AgentFormModal";
+import { AssignCustomersModal } from "./sales-agents/_components/AssignCustomersModal";
+import SalesAgentDetailPage from "./sales-agents/[id]/page";
+import CustomerDetailPage from "./customers/[id]/page";
 import VendorBillsPage from "./vendor-bills/page";
 
 /**
  * W-3037: a date the page fills in is the business's day, not the UTC or browser day.
  */
 jest.mock("next/navigation", () => ({
-  useParams: () => ({}),
+  useParams: () => ({ id: mockRouteId }),
   useRouter: () => ({ push: jest.fn(), replace: jest.fn(), back: jest.fn() }),
   usePathname: () => "/",
-  useSearchParams: () => new URLSearchParams(),
+  useSearchParams: () => new URLSearchParams(mockRouteId === "c1" ? "" : "tab=inventory"),
 }));
+let mockRouteId = "ag1";
 jest.mock("@/lib/page-title-context", () => ({ usePageTitle: () => ({ setTitle: jest.fn() }) }));
 jest.mock("@/lib/auth-context", () => ({
   ...jest.requireActual("@/lib/auth-context"),
   useAuth: () => ({ user: { id: "u1", role: "OPERATOR" }, isLoading: false }),
+}));
+jest.mock("@/lib/api/tobacco", () => ({
+  ...jest.requireActual("@/lib/api/tobacco"),
+  useTenantAddons: () => ({ data: { addons: ["sales_agents"] }, isLoading: false }),
+  useHasAddon: (key: string) => key === "sales_agents",
+}));
+jest.mock("@/lib/api/addons", () => ({
+  ...jest.requireActual("@/lib/api/addons"),
+  useFleetAccess: () => ({ fleet: false, loading: false }),
+  useRoutesAccess: () => ({ enabled: false, resolved: true }),
 }));
 jest.mock("@/lib/api/units-v2", () => ({ usePricesV2Enabled: () => false }));
 jest.mock("@/components/ReAuthProvider", () => ({
@@ -25,6 +40,7 @@ jest.mock("@/components/ReAuthProvider", () => ({
 }));
 jest.mock("@/components/ScanInvoiceModal", () => ({ ScanInvoiceModal: () => null }));
 jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: () => null }));
+jest.mock("@/components/PlanGateNotice", () => ({ PlanGateNotice: () => null }));
 
 const mockGet = jest.fn();
 const mockPost = jest.fn();
@@ -37,6 +53,29 @@ jest.mock("@/lib/api-client", () => ({
     delete: jest.fn(),
   },
 }));
+
+const agent = {
+  id: "ag1",
+  name: "Acme Agent",
+  status: "ACTIVE",
+  rates: [
+    { id: "r25", ratePct: 9, effectiveFrom: "2026-12-25T00:00:00.000Z" },
+    { id: "r01", ratePct: 5, effectiveFrom: "2026-01-01T00:00:00.000Z" },
+  ],
+  customerRates: [],
+  assignments: [],
+  accrualTotals: { accrued: "0", payable: "0", claimed: "0" },
+};
+const customer = {
+  id: "c1",
+  businessName: "Acme Foods",
+  customerType: "BUSINESS",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  status: "ACTIVE",
+  pricingTier: 1,
+  user: { status: "ACTIVE" },
+  addresses: [],
+};
 
 let sendZone: () => Promise<void>;
 /** `late`: /settings stays unanswered until `sendZone()`. */
@@ -52,7 +91,13 @@ function serve(zone: string, late = false) {
     });
   mockGet.mockImplementation((url: string) => {
     if (url === "/settings") return settings;
+    if (url === "/customers/c1") return Promise.resolve({ data: customer });
+    if (url === "/customers/c1/statement")
+      return Promise.resolve({ data: { transactions: [], creditExposure: 0 } });
     if (url === "/policies") return Promise.resolve({ data: { policies: [] } });
+    if (url === "/sales-agents/ag1") return Promise.resolve({ data: agent });
+    if (url.endsWith("/accruals"))
+      return Promise.resolve({ data: { items: [], total: 0, page: 1, limit: 20 } });
     if (url === "/inventory/suppliers")
       return Promise.resolve({
         data: [{ id: "s1", name: "Acme Supply", defaultTerms: "Net 30" }],
@@ -68,9 +113,14 @@ function serve(zone: string, late = false) {
 const at = (iso: string) => jest.setSystemTime(new Date(iso));
 const dates = (root: ParentNode = document) =>
   Array.from(root.querySelectorAll<HTMLInputElement>('input[type="date"]'));
+const effective = () =>
+  screen.getByText("Effective from").parentElement!.querySelector<HTMLInputElement>("input")!;
+const shows = (day: string) => waitFor(() => expect(effective().value).toBe(day));
+
 beforeEach(() => {
   jest.useFakeTimers({ advanceTimers: true });
   jest.clearAllMocks();
+  mockRouteId = "ag1";
   Element.prototype.scrollIntoView = jest.fn();
 });
 afterEach(() => jest.useRealTimers());
@@ -125,11 +175,25 @@ const recurring = (initial?: unknown) =>
     />,
   );
 
+async function openAssignAgent() {
+  mockRouteId = "c1";
+  renderWithProviders(<CustomerDetailPage />);
+  fireEvent.click(await screen.findByRole("button", { name: "Assign agent" }));
+  await screen.findByRole("dialog", { name: "Assign sales agent" });
+}
+
 // 8 PM Dec 24 in Chicago (UTC says the 25th); Dec 25 morning in Sydney (UTC says the 24th).
 describe.each([
-  ["America/Chicago", "2026-12-25T02:00:00.000Z", "2026-12-24", "Dec 24, 2026", "2026-12-25"],
-  ["Australia/Sydney", "2026-12-24T22:00:00.000Z", "2026-12-25", "Dec 25, 2026", "2026-12-26"],
-])("%s", (zone, now, today, spoken, tomorrow) => {
+  ["America/Chicago", "2026-12-25T02:00:00.000Z", "2026-12-24", "Dec 24, 2026", "2026-12-25", "5%"],
+  [
+    "Australia/Sydney",
+    "2026-12-24T22:00:00.000Z",
+    "2026-12-25",
+    "Dec 25, 2026",
+    "2026-12-26",
+    "9%",
+  ],
+])("%s", (zone, now, today, spoken, tomorrow, currentRate) => {
   beforeEach(() => {
     at(now);
     serve(zone);
@@ -147,6 +211,43 @@ describe.each([
       expect(screen.getByText(`Bill date will be ${spoken}`)).toBeInTheDocument(),
     );
     expect(sent).toMatchObject({ billDate: today, dueDate: today });
+  });
+
+  it("3 assign a sales agent from the customer page", async () => {
+    await openAssignAgent();
+    await shows(today);
+  });
+
+  it("4a default rate: the default, after a save, and which rate is current", async () => {
+    renderWithProviders(<SalesAgentDetailPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add rate" }));
+    await waitFor(() =>
+      expect(screen.getByText("Current").closest("li")).toHaveTextContent(currentRate),
+    );
+    await shows(today);
+    fireEvent.change(effective(), { target: { value: "2027-02-01" } });
+    fireEvent.change(screen.getByText("Rate %").parentElement!.querySelector("input")!, {
+      target: { value: "7" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Add" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Add rate" }));
+    await shows(today);
+  });
+
+  it("4b customer rate", async () => {
+    renderWithProviders(<SalesAgentDetailPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add customer rate" }));
+    await shows(today);
+  });
+
+  it("5a add agent", async () => {
+    renderWithProviders(<AgentFormModal isOpen onClose={jest.fn()} onCreated={jest.fn()} />);
+    await shows(today);
+  });
+
+  it("5b assign customers", async () => {
+    renderWithProviders(<AssignCustomersModal agentId="ag1" isOpen onClose={jest.fn()} />);
+    await shows(today);
   });
 
   it("6 new recurring invoice: first run is the day after today", async () => {
@@ -182,6 +283,20 @@ describe("the zone arrives while the form is open", () => {
     fireEvent.change(dates(screen.getByRole("dialog"))[1], { target: { value: "2027-03-03" } });
     await sendZone();
     expect(values()).toEqual(["2026-12-24", "2027-03-03"]);
+  });
+
+  it("an untouched agent date moves", async () => {
+    renderWithProviders(<AssignCustomersModal agentId="ag1" isOpen onClose={jest.fn()} />);
+    await shows("2026-12-25");
+    await sendZone();
+    expect(dates()[0].value).toBe("2026-12-24");
+  });
+
+  it("a typed agent date stays", async () => {
+    renderWithProviders(<AssignCustomersModal agentId="ag1" isOpen onClose={jest.fn()} />);
+    fireEvent.change(dates()[0], { target: { value: "2026-10-01" } });
+    await sendZone();
+    expect(dates()[0].value).toBe("2026-10-01");
   });
 
   it("a new recurring form moves; an edit form keeps its stored date", async () => {

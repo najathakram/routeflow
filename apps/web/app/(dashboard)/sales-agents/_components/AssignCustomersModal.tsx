@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Modal, Button, useToast } from "@routeflow/ui/web";
 import { useCustomers, type Customer } from "@/lib/api/customers";
-import { todayIso } from "@/lib/formatting";
+import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 import { useAddAssignment, useBulkAssign, type RecomputeResult } from "@/lib/api/sales-agents";
 
 export interface AssignCustomersModalProps {
@@ -29,7 +29,9 @@ export function AssignCustomersModal({ agentId, isOpen, onClose }: AssignCustome
   const [search, setSearch] = React.useState("");
   const [debouncedSearch, setDebouncedSearch] = React.useState("");
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
-  const [effectiveFrom, setEffectiveFrom] = React.useState(todayIso());
+  const zone = useTenantTimeZone();
+  const [effectiveFrom, setEffectiveFrom] = React.useState(() => tenantTodayIso(zone));
+  useResyncOnZone(zone, tenantTodayIso, effectiveFrom, setEffectiveFrom);
 
   const addAssignment = useAddAssignment(agentId);
   const bulkAssign = useBulkAssign(agentId);
@@ -46,7 +48,8 @@ export function AssignCustomersModal({ agentId, isOpen, onClose }: AssignCustome
     setSearch("");
     setDebouncedSearch("");
     setSelected(new Set());
-    setEffectiveFrom(todayIso());
+    setEffectiveFrom(tenantTodayIso(zone));
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- resets on open only
   }, [isOpen]);
 
   const { data } = useCustomers({ search: debouncedSearch || undefined, limit: 50 });

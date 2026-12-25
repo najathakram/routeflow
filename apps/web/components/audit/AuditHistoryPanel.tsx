@@ -27,6 +27,8 @@ const VALUE_FIELDS: { key: string; label: string; money: boolean }[] = [
   { key: "amount", label: "Amount", money: true },
   { key: "remaining", label: "Remaining", money: true },
   { key: "amountUsed", label: "Amount used", money: true },
+  { key: "agent", label: "Sales agent", money: false },
+  { key: "ratePct", label: "Commission rate", money: false },
 ];
 
 /** The stored void-reason codes, in words; anything else is a reason a person typed. */
@@ -46,6 +48,7 @@ const isForbidden = (err: unknown) =>
 function valueText(v: unknown, key: string, money: boolean): string {
   if (v === undefined || v === null || v === "") return "—";
   if (money && (typeof v === "number" || typeof v === "string")) return formatMoney(v);
+  if (key === "ratePct") return `${v}%`;
   return key === "status" ? badgeStatusLabel(String(v)) : String(v);
 }
 
@@ -112,9 +115,15 @@ function valueLines(entry: AuditHistoryEntry): string[] {
   if (entry.legacy) return [];
   const before: AuditSnapshot = entry.before ?? {};
   const after: AuditSnapshot = entry.after ?? {};
-  return VALUE_FIELDS.filter((f) => f.key in before || f.key in after).map(
-    (f) =>
-      `${f.label}: ${valueText(before[f.key], f.key, f.money)} → ${valueText(after[f.key], f.key, f.money)}`,
+  // W-3037: an agent line names whom it is about; the names are stored on its refs.
+  const about = /^sales-agent\./.test(entry.action)
+    ? entry.refs.map((r) => `${r.type === "Customer" ? "Customer" : "Agent"}: ${r.label ?? "—"}`)
+    : [];
+  return about.concat(
+    VALUE_FIELDS.filter((f) => f.key in before || f.key in after).map(
+      (f) =>
+        `${f.label}: ${valueText(before[f.key], f.key, f.money)} → ${valueText(after[f.key], f.key, f.money)}`,
+    ),
   );
 }
 

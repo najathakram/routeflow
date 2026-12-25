@@ -114,15 +114,8 @@ const PAYMENT_FORMS = [
 const UTC_DAY_DEFAULT =
   /(?:paidAt|settledAt|receivedAt|markPaidDate)\b[^\n]*(?:todayIso\(\)|toISOString\(\)\.(?:split\("T"\)\[0\]|slice\(0,\s*10\)))/;
 
-/**
- * Files still importing the UTC `todayIso` from lib/formatting, each reviewed: CALENDAR fields (an agent's
- * effective-from), never a payment instant. Moving them is a separate change; adding one here is a review decision.
- */
-const TODAY_ISO_IMPORTERS = [
-  "app/(dashboard)/sales-agents/[id]/page.tsx",
-  "app/(dashboard)/sales-agents/_components/AgentFormModal.tsx",
-  "app/(dashboard)/sales-agents/_components/AssignCustomersModal.tsx",
-];
+/** Files still importing the UTC `todayIso` from lib/formatting. None: adding one is a review decision. */
+const TODAY_ISO_IMPORTERS: string[] = [];
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {

@@ -8,6 +8,16 @@ import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
 import type { AgentAssignment } from "@prisma/client";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
+import { writeAuditEvent, type AuditEvent } from "../audit/audit-event";
+import { bestEffortLine } from "../audit/best-effort-line";
+import { auditActorOf } from "../audit/request-actor";
+import {
+  addCalendarDays,
+  collectedDayOf,
+  startOfCalendarDay,
+  tenantTodayDay,
+} from "../common/calendar-date";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import { roundMoney } from "@routeflow/pricing";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { CommissionEngineService } from "./commission-engine.service";
@@ -25,6 +35,18 @@ import {
   UpdateSalesAgentDto,
   UpdateSalesAgentStatusDto,
 } from "./sales-agents.controller";
+
+const RACED = "Another assignment change raced this one — reload and retry.";
+
+/** The business's calendar, read once per request. */
+type Calendar = { zone: string | null; today: string };
+
+/**
+ * Whether a change effective then has to be worked out now: master's "it is in the past", plus the
+ * business's today, whose UTC-midnight stamp still lies ahead of the clock east of UTC.
+ */
+const hasStarted = (from: Date, cal: Calendar) =>
+  from.getTime() < Date.now() || collectedDayOf(from, cal.zone) === cal.today;
 
 /**
  * Sales agent records + rates + customer attribution + the accrual ledger
@@ -53,6 +75,45 @@ export class SalesAgentsService {
     return agent;
   }
 
+  private async calendar(): Promise<Calendar> {
+    const zone = await tenantTimeZone(this.prisma);
+    return { zone, today: tenantTodayDay(zone) };
+  }
+
+  /** The date as sent, else the business's today. */
+  private startFrom(sent: string | undefined, cal: Calendar): Date {
+    return sent ? new Date(sent) : startOfCalendarDay(new Date(), cal.zone);
+  }
+
+  /** One History line, best effort. Its names are read inside the guard: a line never fails a save. */
+  private async historyLine(
+    db: any,
+    user: JwtPayload,
+    agentId: string,
+    action: AuditEvent["action"],
+    build: () => Promise<Pick<AuditEvent, "before" | "after" | "refs">>,
+  ) {
+    await bestEffortLine(db, "sales agent", async () =>
+      writeAuditEvent(db, {
+        tenantId: this.prisma.getTenantId()!,
+        actor: auditActorOf(user),
+        action,
+        entity: { type: "SalesAgent", id: agentId },
+        ...(await build()),
+      }),
+    );
+  }
+
+  private async customerRef(db: any, id: string) {
+    const customer = await db.customer.findFirst({ where: { id }, select: { businessName: true } });
+    return { type: "Customer", id, label: customer?.businessName };
+  }
+
+  private async agentName(db: any, id: string): Promise<string | undefined> {
+    const agent = await db.salesAgent.findFirst({ where: { id }, select: { name: true } });
+    return agent?.name;
+  }
+
   async findAll(query: ListSalesAgentsDto) {
     const where: any = {};
     if (!query.includeDeleted) where.deletedAt = null;
@@ -79,6 +140,12 @@ export class SalesAgentsService {
   }
 
   async create(dto: CreateSalesAgentDto) {
+    let rateFrom: Date | null = null;
+    if (dto.defaultRatePct != null) {
+      rateFrom = dto.rateEffectiveFrom
+        ? new Date(dto.rateEffectiveFrom)
+        : startOfCalendarDay(new Date(), await tenantTimeZone(this.prisma));
+    }
     return this.prisma.tenantTransaction(async (tx) => {
       const agent = await tx.salesAgent.create({
         data: {
@@ -93,7 +160,7 @@ export class SalesAgentsService {
           data: {
             agentId: agent.id,
             ratePct: dto.defaultRatePct,
-            effectiveFrom: dto.rateEffectiveFrom ? new Date(dto.rateEffectiveFrom) : new Date(),
+            effectiveFrom: rateFrom!,
           },
         });
       }
@@ -189,23 +256,39 @@ export class SalesAgentsService {
     });
   }
 
-  async addRate(agentId: string, dto: AddSalesAgentRateDto) {
+  async addRate(agentId: string, dto: AddSalesAgentRateDto, user: JwtPayload) {
     await this.ensureActiveAgent(agentId);
     const effectiveFrom = new Date(dto.effectiveFrom);
+    const cal = await this.calendar();
+    const db = this.prisma.forTenant();
+    // A row for this exact start, today or later, takes the new percentage. A past one is a 409 below.
+    const same = await db.salesAgentRate.findFirst({ where: { agentId, effectiveFrom } });
+    const replaced = !!same && collectedDayOf(effectiveFrom, cal.zone) >= cal.today;
     let rate;
-    try {
-      rate = await this.prisma.forTenant().salesAgentRate.create({
-        data: { agentId, ratePct: dto.ratePct, effectiveFrom },
-      });
-    } catch (err) {
-      if ((err as { code?: string })?.code === "P2002") {
-        throw new ConflictException(
-          "A rate already exists for this agent at that effective date/time.",
-        );
+    if (replaced) {
+      const ratePct = roundMoney(dto.ratePct);
+      if (Number(same.ratePct) === ratePct) return { rate: same };
+      rate = await db.salesAgentRate.update({ where: { id: same.id }, data: { ratePct } });
+      await this.historyLine(db, user, agentId, "sales-agent.rate-changed", async () => ({
+        before: { ratePct: Number(same.ratePct) },
+        after: { ratePct },
+        refs: [{ type: "SalesAgent", id: agentId, label: await this.agentName(db, agentId) }],
+      }));
+    } else {
+      try {
+        rate = await db.salesAgentRate.create({
+          data: { agentId, ratePct: dto.ratePct, effectiveFrom },
+        });
+      } catch (err) {
+        if ((err as { code?: string })?.code === "P2002") {
+          throw new ConflictException(
+            "A rate already exists for this agent at that effective date/time.",
+          );
+        }
+        throw err;
       }
-      throw err;
     }
-    if (effectiveFrom.getTime() >= Date.now()) return { rate };
+    if (!replaced && !hasStarted(effectiveFrom, cal)) return { rate };
     const recompute = await this.commissionEngine.recomputeCommissionRange(
       { agentId },
       effectiveFrom,
@@ -226,22 +309,47 @@ export class SalesAgentsService {
     return { deleted: true };
   }
 
-  async addCustomerRate(agentId: string, dto: AddCustomerCommissionRateDto) {
+  async addCustomerRate(agentId: string, dto: AddCustomerCommissionRateDto, user: JwtPayload) {
     await this.ensureActiveAgent(agentId);
     const effectiveFrom = new Date(dto.effectiveFrom);
     await assertRefsInTenant(this.prisma, { customerIds: [dto.customerId] });
+    const cal = await this.calendar();
+    const db = this.prisma.forTenant();
+    const same = await db.customerCommissionRate.findFirst({
+      where: { customerId: dto.customerId, effectiveFrom },
+    });
+    const replaced = !!same && collectedDayOf(effectiveFrom, cal.zone) >= cal.today;
     let rate;
-    try {
-      rate = await this.prisma.forTenant().customerCommissionRate.create({
-        data: { customerId: dto.customerId, agentId, ratePct: dto.ratePct, effectiveFrom },
+    if (replaced) {
+      const ratePct = roundMoney(dto.ratePct);
+      if (Number(same.ratePct) === ratePct) return { rate: same };
+      rate = await db.customerCommissionRate.update({
+        where: { id: same.id },
+        data: { agentId, ratePct },
       });
-    } catch (err) {
-      if ((err as { code?: string })?.code === "P2002") {
-        throw new ConflictException("A customer rate already exists at that effective date/time.");
+      await this.historyLine(db, user, agentId, "sales-agent.rate-changed", async () => ({
+        before: { ratePct: Number(same.ratePct) },
+        after: { ratePct },
+        refs: [
+          { type: "SalesAgent", id: agentId, label: await this.agentName(db, agentId) },
+          await this.customerRef(db, dto.customerId),
+        ],
+      }));
+    } else {
+      try {
+        rate = await db.customerCommissionRate.create({
+          data: { customerId: dto.customerId, agentId, ratePct: dto.ratePct, effectiveFrom },
+        });
+      } catch (err) {
+        if ((err as { code?: string })?.code === "P2002") {
+          throw new ConflictException(
+            "A customer rate already exists at that effective date/time.",
+          );
+        }
+        throw err;
       }
-      throw err;
     }
-    if (effectiveFrom.getTime() >= Date.now()) return { rate };
+    if (!replaced && !hasStarted(effectiveFrom, cal)) return { rate };
     const recompute = await this.commissionEngine.recomputeCommissionRange(
       { customerId: dto.customerId },
       effectiveFrom,
@@ -270,36 +378,67 @@ export class SalesAgentsService {
     );
   }
 
-  async addAssignment(agentId: string, dto: AddAgentAssignmentDto) {
-    await this.ensureActiveAgent(agentId);
-    await assertRefsInTenant(this.prisma, { customerIds: [dto.customerId] });
-    const effectiveFrom = dto.effectiveFrom ? new Date(dto.effectiveFrom) : new Date();
-    let assignment;
-    try {
-      assignment = await this.prisma.tenantTransaction(async (tx) => {
-        // Close the customer's currently-open row (if any); the partial unique
-        // index (AgentAssignment_open_assignment_key) backstops races between
-        // this updateMany and the create below.
-        const open = await tx.agentAssignment.findFirst({
-          where: { customerId: dto.customerId, effectiveTo: null },
-          select: { effectiveFrom: true },
-        });
-        this.assertClosesAfterStart(open, effectiveFrom, dto.customerId);
-        await tx.agentAssignment.updateMany({
-          where: { customerId: dto.customerId, effectiveTo: null },
-          data: { effectiveTo: effectiveFrom },
-        });
-        return tx.agentAssignment.create({
-          data: { customerId: dto.customerId, agentId, effectiveFrom },
-        });
+  /**
+   * One customer's move to `agentId`, inside the caller's transaction. A second change on the same
+   * business day (today or later) replaces the first: the open row is closed at its own start, so it
+   * is kept and covers no sale. Every close names the row that was read, so a racing change is
+   * refused instead of closed.
+   */
+  private async assignCustomer(
+    tx: any,
+    customerId: string,
+    agentId: string,
+    effectiveFrom: Date,
+    cal: Calendar,
+    user: JwtPayload,
+  ): Promise<{ assignment: AgentAssignment; changed: boolean; replaced: boolean }> {
+    const open = await tx.agentAssignment.findFirst({ where: { customerId, effectiveTo: null } });
+    const day = collectedDayOf(effectiveFrom, cal.zone);
+    const replaced =
+      !!open && day >= cal.today && collectedDayOf(open.effectiveFrom, cal.zone) === day;
+    if (replaced && open.agentId === agentId) {
+      return { assignment: open, changed: false, replaced: false };
+    }
+    if (open) {
+      if (!replaced) this.assertClosesAfterStart(open, effectiveFrom, customerId);
+      // The partial unique index (AgentAssignment_open_assignment_key) backstops the create.
+      const { count } = await tx.agentAssignment.updateMany({
+        where: { id: open.id, effectiveTo: null },
+        data: { effectiveTo: replaced ? open.effectiveFrom : effectiveFrom },
       });
+      if (count === 0) throw new ConflictException(RACED);
+    }
+    const assignment = await tx.agentAssignment.create({
+      data: { customerId, agentId, effectiveFrom },
+    });
+    if (replaced) {
+      await this.historyLine(tx, user, agentId, "sales-agent.customer-moved", async () => ({
+        before: { agent: await this.agentName(tx, open.agentId) },
+        after: { agent: await this.agentName(tx, agentId) },
+        refs: [await this.customerRef(tx, customerId)],
+      }));
+    }
+    return { assignment, changed: true, replaced };
+  }
+
+  private async assignmentTransaction<T>(work: (tx: any) => Promise<T>): Promise<T> {
+    try {
+      return await this.prisma.tenantTransaction(work);
     } catch (err) {
-      if ((err as { code?: string })?.code === "P2002") {
-        throw new ConflictException("Another assignment change raced this one — reload and retry.");
-      }
+      if ((err as { code?: string })?.code === "P2002") throw new ConflictException(RACED);
       throw err;
     }
-    if (effectiveFrom.getTime() >= Date.now()) return { assignment };
+  }
+
+  async addAssignment(agentId: string, dto: AddAgentAssignmentDto, user: JwtPayload) {
+    await this.ensureActiveAgent(agentId);
+    await assertRefsInTenant(this.prisma, { customerIds: [dto.customerId] });
+    const cal = await this.calendar();
+    const effectiveFrom = this.startFrom(dto.effectiveFrom, cal);
+    const { assignment, changed, replaced } = await this.assignmentTransaction((tx) =>
+      this.assignCustomer(tx, dto.customerId, agentId, effectiveFrom, cal, user),
+    );
+    if (!changed || (!replaced && !hasStarted(effectiveFrom, cal))) return { assignment };
     const recompute = await this.commissionEngine.recomputeCommissionRange(
       { customerId: dto.customerId },
       effectiveFrom,
@@ -307,29 +446,21 @@ export class SalesAgentsService {
     return { assignment, recompute };
   }
 
-  async addAssignmentsBulk(agentId: string, dto: BulkAgentAssignmentDto) {
+  async addAssignmentsBulk(agentId: string, dto: BulkAgentAssignmentDto, user: JwtPayload) {
     await this.ensureActiveAgent(agentId);
     await assertRefsInTenant(this.prisma, { customerIds: dto.customerIds });
-    const effectiveFrom = dto.effectiveFrom ? new Date(dto.effectiveFrom) : new Date();
-    const assignments = await this.prisma.tenantTransaction(async (tx) => {
-      const created: AgentAssignment[] = [];
+    const cal = await this.calendar();
+    const effectiveFrom = this.startFrom(dto.effectiveFrom, cal);
+    const results = await this.assignmentTransaction(async (tx) => {
+      const out: Awaited<ReturnType<SalesAgentsService["assignCustomer"]>>[] = [];
       for (const customerId of dto.customerIds) {
-        const open = await tx.agentAssignment.findFirst({
-          where: { customerId, effectiveTo: null },
-          select: { effectiveFrom: true },
-        });
-        this.assertClosesAfterStart(open, effectiveFrom, customerId);
-        await tx.agentAssignment.updateMany({
-          where: { customerId, effectiveTo: null },
-          data: { effectiveTo: effectiveFrom },
-        });
-        created.push(
-          await tx.agentAssignment.create({ data: { customerId, agentId, effectiveFrom } }),
-        );
+        out.push(await this.assignCustomer(tx, customerId, agentId, effectiveFrom, cal, user));
       }
-      return created;
+      return out;
     });
-    if (effectiveFrom.getTime() >= Date.now()) return { assignments };
+    const assignments = results.map((r) => r.assignment);
+    const due = results.some((r) => r.replaced) || hasStarted(effectiveFrom, cal);
+    if (!due || !results.some((r) => r.changed)) return { assignments };
     // agentId scope covers every customer now assigned to this agent — including
     // the ones just bulk-assigned — so one recompute call suffices for the batch.
     const recompute = await this.commissionEngine.recomputeCommissionRange(
@@ -340,12 +471,21 @@ export class SalesAgentsService {
   }
 
   async closeAssignment(dto: CloseAgentAssignmentDto) {
-    const effectiveTo = dto.effectiveTo ? new Date(dto.effectiveTo) : new Date();
     const open = await this.prisma.forTenant().agentAssignment.findFirst({
       where: { customerId: dto.customerId, effectiveTo: null },
       select: { effectiveFrom: true },
     });
     if (!open) throw new NotFoundException("No open assignment found for this customer");
+    // No date sent: the agent keeps the business's today and none of tomorrow. A start saved as a
+    // moment already past that point (rows from before this) still ends now, as it could before.
+    const now = new Date();
+    const zone = dto.effectiveTo ? null : await tenantTimeZone(this.prisma);
+    const tomorrow = addCalendarDays(startOfCalendarDay(now, zone), 1);
+    const effectiveTo = dto.effectiveTo
+      ? new Date(dto.effectiveTo)
+      : open.effectiveFrom >= tomorrow && open.effectiveFrom <= now
+        ? now
+        : tomorrow;
     this.assertClosesAfterStart(open, effectiveTo, dto.customerId);
     const result = await this.prisma.forTenant().agentAssignment.updateMany({
       where: { customerId: dto.customerId, effectiveTo: null },
@@ -354,7 +494,8 @@ export class SalesAgentsService {
     if (result.count === 0) {
       throw new NotFoundException("No open assignment found for this customer");
     }
-    if (effectiveTo.getTime() >= Date.now()) return { closed: result.count };
+    // A default end still recomputes, as it always has: sales already dated tomorrow leave the agent.
+    if (dto.effectiveTo && effectiveTo.getTime() >= Date.now()) return { closed: result.count };
     // A backdated close is an attribution change like any other backdate — sweep
     // it through the same recompute path so invoices in the backdated window
     // zero-target the agent who lost the customer (acceptance criterion #11).

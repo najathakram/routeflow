@@ -76,6 +76,7 @@ import { CREDIT_NOT_APPLICABLE } from "../invoices/invoice-status-sets";
 import { assertPayable } from "../invoices/invoice-send-guard";
 import { statusFromPayments } from "../invoices/invoice-status";
 import { tenantTimeZone } from "../common/tenant-time-zone";
+import { startOfCalendarDay } from "../common/calendar-date";
 import { openBalancesByCustomer } from "./open-balances";
 import { customerBalanceReadable } from "./balance-access";
 import type { PermissionPrincipal } from "../auth/permissions/operator-permissions.service";
@@ -459,6 +460,10 @@ export class CustomersService {
       ? await Promise.all(dto.addresses.map((addr) => this.geocodeIfPossible(addr)))
       : [];
 
+    // The agent's first day is the business's day, so that day's invoice gets the agent.
+    const agentFrom = dto.salesAgentId
+      ? startOfCalendarDay(new Date(), await tenantTimeZone(this.prisma))
+      : null;
     const result = await this.prisma.tenantTransaction(async (tx) => {
       const user = await tx.user.create({
         data: {
@@ -520,7 +525,7 @@ export class CustomersService {
             message: "Unknown sales agent",
           });
         await tx.agentAssignment.create({
-          data: { customerId: customer.id, agentId: agent.id, effectiveFrom: new Date() },
+          data: { customerId: customer.id, agentId: agent.id, effectiveFrom: agentFrom! },
         });
       }
 
