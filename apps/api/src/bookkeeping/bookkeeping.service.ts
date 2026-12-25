@@ -627,7 +627,10 @@ export class BookkeepingService implements OnModuleInit {
     });
     // A replay also finishes a first try that stopped before its supplier bill was made.
     const finish = async (saved: any) => {
-      await this.maybeConvertToVendorBill(saved, `expense:${saved.id}`);
+      await this.maybeConvertToVendorBill(saved, `expense:${saved.id}`).catch((e) => {
+        // Its bill was saved and has since been voided or deleted: the expense stands, no second bill.
+        if (e.response?.code !== API_ERROR_CODES.VENDOR_BILL_REPLAY_TARGET_REMOVED) throw e;
+      });
       return saved;
     };
     const saved = await replay.before();

@@ -589,10 +589,10 @@ export class VendorBillsService {
           "The bill saved from your first try has since been deleted or voided. Start a new bill to enter it again.",
       },
       load: async (id) => {
-        const saved = await this.prisma
+        const bill = await this.prisma
           .forTenant()
           .vendorBill.findUnique({ where: { id }, include: billInclude });
-        return saved && saved.status !== "VOID" ? saved : null;
+        return bill && bill.status !== "VOID" ? bill : null;
       },
     });
     const saved = await replay.before();
