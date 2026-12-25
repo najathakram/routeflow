@@ -1,3 +1,4 @@
+import { outcomeUnknown } from "./credit-note-error-copy";
 import { API_ERROR_CODES } from "@routeflow/types";
 
 /**
@@ -100,4 +101,12 @@ export function buyerKeyRefusal(err: unknown): BuyerKeyRefusal | null {
   const changed =
     code === API_ERROR_CODES.IDEMPOTENCY_KEY_CART_MISMATCH || reason === "CART_MISMATCH";
   return { kind: changed ? "changed" : "placed", ...found };
+}
+
+/** W-2977: no answer, or a server failure with no words of its own. */
+export function orderUnconfirmed(err: unknown): boolean {
+  const data: unknown = (err as { response?: { data?: unknown } } | null)?.response?.data;
+  // Presence only: the words themselves stay with the page's existing fallback.
+  const hasWords = typeof data === "object" && data !== null && "message" in data;
+  return outcomeUnknown(err) && !hasWords;
 }

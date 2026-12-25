@@ -1387,7 +1387,11 @@ describe("genericToastCopy: W-2474 the other estimate email refusals", () => {
 });
 
 describe("genericToastCopy: a refusal with no words of its own (W-2977)", () => {
-  it.each([405, 413, 415])("%i says it was not saved", (status) => {
-    expect(genericToastCopy({ response: { status, data: {} } })).toBe("Not saved. Try again.");
+  const say = (status: number) => genericToastCopy({ response: { status, data: {} } });
+  it("413 says it is too big: no 'try again', it may follow a saved payment", () => {
+    expect(say(413)).toBe("That's too big. Use a smaller file, or fewer lines.");
+  });
+  it.each([405, 415])("%i keeps the general sentence", (status) => {
+    expect(say(status)).toBe(say(500));
   });
 });

@@ -166,7 +166,9 @@ import {
 
 // ─── Line item row ────────────────────────────────────────────────────────────
 
-const LOST_SAVE_COPY = "Your earlier changes may already be saved. Open the invoice to check.";
+const LOST_SAVE_COPY = "Your changes may already be saved. Open the invoice to check.";
+const STALE_AFTER_LOST_COPY =
+  "This save didn't go through. An earlier one may have. Open the invoice to check.";
 
 /**
  * B664: only unitsPerBox > 1 is real box packaging. A product can carry unitsPerBox = 1
@@ -195,7 +197,7 @@ export default function NewInvoicePage() {
   const { setTitle } = usePageTitle();
   const toaster = useToast();
   const { toast } = toaster;
-  const updateInvoice = useUpdateInvoice();
+  const updateInvoice = useUpdateInvoice({ muted: outcomeUnknown }); // W-2977: this page words it
   const createSale = useCreateSale();
   const revertToDraft = useRevertInvoiceToDraft({ localErrorToast: true }); // F13: the success toast's Undo
   const rw = useRestrictionWarningRetry(); // row 510: staff warning + override dialog
@@ -287,8 +289,24 @@ export default function NewInvoicePage() {
   /** H4: someone else changed this draft since the composer last saw it: fixed copy, never the server's. */
   const staleCopy = (err: unknown) => {
     const copy = isInvoiceStale(err) ? INVOICE_STALE_COPY : undefined;
+    if (!lostSave.current) return copy;
+    if (copy) return STALE_AFTER_LOST_COPY;
     // A preview or download saves first, so its lost answer lands here too.
-    return (copy || outcomeUnknown(err)) && lostSave.current ? LOST_SAVE_COPY : copy;
+    return outcomeUnknown(err) ? LOST_SAVE_COPY : undefined;
+  };
+  /** After a lost answer, says so with the way to check; false when there is nothing of that kind to say. */
+  const sayLost = (err: unknown, id: string) => {
+    const title = lostSave.current ? staleCopy(err) : undefined;
+    if (!title) return false;
+    // A new tab: this page has no leave question, and what was typed stays here.
+    const open = () => window.open(`/invoices/${id}`, "_blank", "noopener");
+    toast({
+      title,
+      variant: "warning",
+      duration: LONG_TOAST_MS,
+      action: { label: "Open invoice", onClick: open },
+    });
+    return true;
   };
   /** The first PDF render writes the draft's pdfUrl (a new updatedAt): re-read the token after it. */
   async function refreshDraftToken(id: string) {
@@ -308,9 +326,16 @@ export default function NewInvoicePage() {
   const { alignDraft, draftCustomer } = useDraftCustomerAlign({
     pickedId: customer?.id,
     token: draftToken,
-    api: { post: (u, b) => apiClient.post(u, rw.attach(b as object)) }, // row 510: the move carries the ack
+    api: {
+      post: (u, b) => apiClient.post(u, rw.attach(b as object)), // row 510: the move carries the ack
+      get: (u) => apiClient.get(u),
+    },
     fresh: (dto) => answer.create(createInvoice.mutateAsync(rw.attach(dto as object) as any)),
-    setDraftId: setCurrentDraftId,
+    setDraftId: (id) => {
+      lostSave.current = false; // another draft: nothing of it was lost
+      setCurrentDraftId(id);
+    },
+    lost: () => (lostSave.current = true),
   }); // F5: the draft follows the customer picked last
   const [reference, setReference] = React.useState("");
   const [subject, setSubject] = React.useState("");
@@ -1477,7 +1502,9 @@ export default function NewInvoicePage() {
           alignFailed(
             toast,
             (e) =>
-              rw.handle(e, () => handleSubmit(sendNow, lines, live)) || answer.unconfirmedCreate(e),
+              rw.handle(e, () => handleSubmit(sendNow, lines, live)) ||
+              answer.unconfirmedCreate(e) ||
+              sayLost(e, live),
           ),
         );
         return;
@@ -1508,19 +1535,8 @@ export default function NewInvoicePage() {
           onError: (err: unknown) => {
             if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
             if (licenseGuard.handle(err, () => handleSubmit(sendNow, lines))) return; // C-1
-            const unknown = outcomeUnknown(err);
-            lostSave.current ||= unknown;
-            if (lostSave.current && (unknown || isInvoiceStale(err))) {
-              // A new tab: this page has no leave question, and what was typed stays here.
-              const open = () => window.open(`/invoices/${live}`, "_blank", "noopener");
-              toast({
-                title: LOST_SAVE_COPY,
-                variant: "warning",
-                duration: LONG_TOAST_MS,
-                action: { label: "Open invoice", onClick: open },
-              });
-              return;
-            }
+            lostSave.current ||= outcomeUnknown(err);
+            if (sayLost(err, live)) return;
             toast({
               title: "Failed to save invoice",
               description:

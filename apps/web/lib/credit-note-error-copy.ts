@@ -105,10 +105,10 @@ export function noResponse(err: unknown): boolean {
   return e.request !== undefined || e.code === "ECONNABORTED" || e.message === "Network Error";
 }
 
-/** No answer, or a server failure: a write may or may not have been stored (W-2977). */
+/** No answer, 408 or 5xx: a write may or may not be stored. Unlike serverDidNotJudge, 429 is out: it wrote nothing. */
 export function outcomeUnknown(err: unknown): boolean {
   const status = (err as { response?: { status?: number } } | null)?.response?.status;
-  return noResponse(err) || (status ?? 0) >= 500;
+  return noResponse(err) || status === 408 || (status ?? 0) >= 500;
 }
 
 /**

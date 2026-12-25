@@ -836,14 +836,20 @@ describe("W-2762 buyer cart: the same order, pressed again after a lost answer",
 });
 
 describe("W-2977: the answer is lost", () => {
-  it("says where to look and that pressing again is safe, keeps the cart, sends the same key", async () => {
-    lost();
-    lost();
+  const UNSURE = "We couldn't confirm your order. Check Orders before you press the button again.";
+  const failWith = (status: number, data: unknown) =>
+    post.mockRejectedValueOnce(Object.assign(new Error("x"), { response: { status, data } }));
+  it.each<[string, () => unknown]>([
+    ["no answer", lost],
+    ["a 500 with no words", () => failWith(500, {})],
+    ["a 502 with no body", () => failWith(502, "")],
+    ["a 504 page", () => failWith(504, "<html>Gateway Timeout</html>")],
+  ])("%s: says where to look, keeps the cart, sends the same key", async (_n, answer) => {
+    answer();
+    answer();
     mount();
     await press(1);
-    expect((await failed()).textContent).toBe(
-      "We couldn't confirm your order. Check Orders, or press the button again: it won't be placed twice.",
-    );
+    expect((await failed()).textContent).toBe(UNSURE);
     expect(stored()).toHaveLength(1);
     await press(2);
     expect(keyOf(1)).toBe(keyOf(0));

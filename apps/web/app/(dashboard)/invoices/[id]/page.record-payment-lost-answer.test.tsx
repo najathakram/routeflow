@@ -5,16 +5,13 @@ import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-er
 import InvoiceDetailPage from "./page";
 
 /**
- * W-1930: a payment PATCH refused 409 INVOICE_CHANGED_CONCURRENTLY (edit save, or the row Void) shows the payment sentence,
- * fixed words in web; the same code from an invoice surface keeps the invoice sentence.
+ * W-2977: a recorded payment whose answer is lost raises no "failed" toast beside the dialog's status panel; a refusal still does.
  */
 const mockToast = jest.fn();
 const mockGlobalToast = jest.fn();
-const mockPatch = jest.fn();
 const mockPost = jest.fn();
 // An unknown payment outcome is kept per invoice for the tab, so each case uses its own id.
 let mockId = "inv-1";
-let mockInvoiceStatus = "PARTIALLY_PAID";
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
   useToast: () => ({ toast: mockToast }),
@@ -42,7 +39,7 @@ jest.mock("@/lib/api-client", () => ({
   apiClient: {
     get: jest.fn().mockResolvedValue({ data: {} }),
     post: (...a: unknown[]) => mockPost(...a),
-    patch: (...a: unknown[]) => mockPatch(...a),
+    patch: jest.fn(),
     delete: jest.fn(),
   },
 }));
@@ -64,12 +61,11 @@ jest.mock("@/lib/api/invoices", () => {
     ...actual,
     ...hooks,
     useRecordInvoicePayment: actual.useRecordInvoicePayment,
-    useUpdateInvoicePayment: actual.useUpdateInvoicePayment, // the REAL hook: its meta and body are under test
     useInvoice: () => ({
       data: {
         id: "inv-1",
         invoiceNumber: "INV-0014",
-        status: mockInvoiceStatus,
+        status: "SENT",
         total: "35.00",
         paidAmount: "0.00",
         balanceDue: "35.00",
@@ -110,7 +106,6 @@ describe("invoices/[id]: the answer to a recorded payment is lost (W-2977)", () 
   ])("%s: no 'failed' toast unless it was refused", async (name, error) => {
     seedSession("OPERATOR");
     mockId = `inv-${name}`;
-    mockInvoiceStatus = "SENT";
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
       writable: true,

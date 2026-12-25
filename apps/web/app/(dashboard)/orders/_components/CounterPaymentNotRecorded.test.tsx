@@ -119,6 +119,7 @@ describe("W-2977: Record anyway, answer not received", () => {
   it.each([
     ["no answer", new Error("Network Error"), UNSURE],
     ["a 500", http(500), UNSURE],
+    ["a 408", http(408), UNSURE],
     ["a refusal", http(400), REFUSED],
   ])("%s", async (_n, error, sentence) => {
     mutateAsync.mockRejectedValueOnce(error);
