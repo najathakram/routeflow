@@ -352,6 +352,26 @@ function withEarnedFree(
   return amountOf(a, qty, priced) < amountOf(a, qty, now.priced) ? { ...now, priced } : now;
 }
 
+/** The line's deals of today on the price it was SOLD at, for the quantity the customer now orders. */
+function atSoldPrice(a: ReplacedLineArgs, own: HeldPriceLine, now: ReplacedLine): ReplacedLine {
+  const group = a.groups.get(a.product.id);
+  const promo = applyBestPromotion(listedPriceOf(own), a.buyerPromos, {
+    productId: a.product.id,
+    category: a.product.category,
+    qtyPieces: group?.qtyPieces ?? a.qtyPieces,
+    qtyUnits: group?.qtyUnits ?? a.qtyUnits,
+    ...(group?.denomination ?? a.denomination),
+  });
+  return {
+    priced: {
+      unitPrice: promo.unitPrice,
+      originalPrice: promo.appliedPromoId ? promo.originalPrice : null,
+      priceType: promo.appliedPromoId ? PriceType.PROMO : PriceType.STANDARD,
+      freeUnits: now.priced.freeUnits,
+    },
+  };
+}
+
 export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
   const now = priceAfresh(a);
   const own = ownLineOf(a.item, a.held);
@@ -359,10 +379,11 @@ export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
   // an added half is a new sale; `raised` = the kept half of a raised line, changed though it reads as stored
   if (!a.isBuyerEdit || !own || a.item.packLineId) return now;
   if (a.item.raised || qty !== Number(own.qty)) return withEarnedFree(a, own, qty, now);
+  // a legacy split that cannot say its pack cannot be written back as it was: as before
+  if (own.boxes != null && soldPackOf(own) == null) return now;
   const item = a.groups.before?.items.get(a.item.sourceLineId!);
   const before =
     item && a.groups.before ? priceAfresh({ ...a, item, groups: a.groups.before.groups }) : now;
-  if (now.priced.unitPrice > before.priced.unitPrice) return now; // a lost quantity break
   const lostFree = Math.max(0, before.priced.freeUnits - now.priced.freeUnits);
   const asStored: ReplacedLine = {
     priced: {
@@ -374,6 +395,11 @@ export function priceReplacedLine(a: ReplacedLineArgs): ReplacedLine {
     stamp: { overrideReason: own.overrideReason ?? null, overriddenBy: own.overriddenBy ?? null },
   };
   const [was, is] = [amountOf(a, qty, asStored.priced), amountOf(a, qty, now.priced)];
+  if (now.priced.unitPrice > before.priced.unitPrice) {
+    // their own change lost a quantity break: the deal goes, a price that rose since does not come along
+    const lost = own.priceType === PriceType.PROMO ? atSoldPrice(a, own, now) : asStored;
+    return amountOf(a, qty, lost.priced) < is ? lost : now;
+  }
   return was < is || (was === is && lostFree === 0) ? asStored : now;
 }
 

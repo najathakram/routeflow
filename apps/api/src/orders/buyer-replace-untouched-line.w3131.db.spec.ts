@@ -391,6 +391,55 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     expect(await read(x)).toEqual(["1 @12 STANDARD =12", "1 @12 STANDARD =12"]);
   });
 
+  // two causes at once: the break their own change lost goes, the price that rose since does not come along
+  const BROKE = { ...PROMO, unitPrice: 9, originalPrice: 12 };
+  it.each([
+    ["the list price rose to 15", { pricePerUnit: 15 }, 1, 12, "15 STANDARD =15"],
+    ["the customer moved to tier 2 (14)", { priceTier2: 14 }, 2, 12, "14 SPECIAL =14"],
+    ["the list price fell to 10", { pricePerUnit: 10 }, 1, 10, "10 STANDARD =10"],
+  ])("lost quantity break while %s", async (_what, data, tier, kept, changed) => {
+    const x = await sell([boxes(1, BROKE), boxes(3, BROKE), boxes(1, STAFF)]);
+    state.promos = FROM4;
+    await product(x, data);
+    await customer({ pricingTier: tier });
+    const want = [`1 @${kept} STANDARD =${kept}`, `1 @${changed}`, "1 @8 DISCOUNTED =8"];
+    await page(x, { qtys: [1, 1, 1] });
+    expect(await read(x)).toEqual(want);
+    await page(x, { other: 2 });
+    expect(await read(x)).toEqual(want);
+  });
+
+  // an older box row that does not say its pack: its own split does, whatever the product is packed in today
+  const split = async (x: Sold) =>
+    (await linesOf(x))
+      .filter((l) => l.productId === x.p)
+      .map((l) => `${Number(l.qty)} ${l.boxes}+${l.pieces} =${Number(l.subtotal)}`);
+  it.each(
+    [24, 12, null].flatMap((pack) =>
+      [
+        ["18 pieces sold 12 a box", 18, 1, 6, 12, 8],
+        ["30 pieces sold 24 a box", 30, 1, 6, 24, 8],
+        ["2 boxes sold 12 a box", 24, 2, 0, 12, 8],
+        ["18 pieces sold 12 a box", 18, 1, 6, 12, 12],
+        ["30 pieces sold 24 a box", 30, 1, 6, 24, 12],
+      ].map((r) => [...r, pack]),
+    ),
+  )(
+    "no stored pack, %s (%i = %i+%i, pack %i, %i a box), product now %s a box: unmoved",
+    async (_what, qty, n, pieces, sold, price, pack) => {
+      const sub =
+        (n as number) * (price as number) +
+        ((pieces as number) * (price as number)) / (sold as number);
+      const over = price === 8 ? STAFF : {};
+      const x = await sell([
+        boxes(1, { ...over, qty, boxes: n, pieces, unitsPerBox: null, subtotal: sub }),
+      ]);
+      await product(x, { unitsPerBox: pack, pricePerUnit: 15 }); // and priced higher since
+      await page(x, { other: 2 });
+      expect(await split(x)).toEqual([`${qty} ${n}+${pieces} =${sub}`]);
+    },
+  );
+
   it("discount, tax and the credit limit follow the kept line, and nothing master saves is refused", async () => {
     // the limit counts every open order of the customer: only this one is left
     await w.prisma.order.updateMany({ where: T, data: { status: "CANCELLED" } });

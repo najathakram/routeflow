@@ -474,9 +474,16 @@ describe("OrdersService.updateOrderItems: a buyer's full-list replace keeps unch
     });
   });
 
-  it("a LEGACY box-split row (boxes set, unitsPerBox null) holding an override prices fresh (fail closed)", async () => {
+  // W-3131: a row with no box-size snapshot (its own split says it) stays as stored while untouched
+  it("an untouched LEGACY box-split row (unitsPerBox null) holding an override stays as stored", async () => {
+    prime([line({ ...OVERRIDE, unitsPerBox: null, subtotal: 12 })]);
+    await replace([{ productId: "prod-a", qty: 18, orderItemId: "li-1" }]);
+    expect(created()[0]).toMatchObject({ ...OVERRIDE, qty: 18, boxes: 1, pieces: 6, subtotal: 12 });
+  });
+
+  it("a LEGACY box-split row holding an override prices fresh at a changed quantity (fail closed)", async () => {
     // the box size it was sold at is unknown, so the kept $8 box price could be re-split at a different size
-    prime([line({ ...OVERRIDE, unitsPerBox: null })]);
+    prime([line({ ...OVERRIDE, unitsPerBox: null, qty: 30, boxes: 2, subtotal: 20 })]);
     await replace([{ productId: "prod-a", qty: 18, orderItemId: "li-1" }]);
     // hand: 1 box + 6 pieces at the tier $12 box price: 12 + 6 x (12 / 12) = $18.00
     expect(created()[0]).toMatchObject({ unitPrice: 12, priceType: "STANDARD", subtotal: 18 });
