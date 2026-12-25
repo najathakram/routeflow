@@ -468,9 +468,7 @@ describeDb("same-day agent changes — real Postgres (W-3037)", () => {
     if (given.status === "fulfilled") expect(rows.map((x) => x.agentId)).toEqual([t.B]);
     else expect(rows).toEqual([]);
     if (ended.status === "rejected") {
-      expect((ended.reason as Error).message).toBe(
-        "Ben is the agent now. Check, then try again.",
-      );
+      expect((ended.reason as Error).message).toBe("Ben is the agent now. Check, then try again.");
     }
   });
 });
