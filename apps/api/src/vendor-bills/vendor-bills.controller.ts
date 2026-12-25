@@ -188,8 +188,10 @@ export class VendorBillsController {
   @Post("payments/record") recordSupplierPayment(
     @Body() dto: RecordSupplierPaymentDto,
     @CurrentUser() user: { id: string },
+    @Headers("idempotency-key") rawKey?: string,
   ) {
-    return this.vendorBillsService.recordSupplierPayment(dto, user.id);
+    const key = optionalIdempotencyKey(rawKey);
+    return this.vendorBillsService.recordSupplierPayment(dto, user.id, key);
   }
 
   // Running-balance statement for one supplier. Must be before the :id routes.
@@ -244,8 +246,10 @@ export class VendorBillsController {
     @Param("id") id: string,
     @Body() dto: RecordVendorBillPaymentDto,
     @CurrentUser() user: { id: string },
+    @Headers("idempotency-key") rawKey?: string,
   ) {
-    return this.vendorBillsService.recordPayment(id, dto, user.id);
+    const key = optionalIdempotencyKey(rawKey);
+    return this.vendorBillsService.recordPayment(id, dto, user.id, key);
   }
 
   // B288: the exit for a 409 BILL_HAS_PAYMENTS — hold one cash payment as a supplier credit dated at the payment.
