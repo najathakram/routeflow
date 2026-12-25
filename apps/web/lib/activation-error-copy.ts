@@ -60,6 +60,34 @@ export function activationOverlapsPaidSentence(body: Record<string, unknown>): s
   return `${who} is already paid${from} and this window would cover it again. Nothing was recorded. ${fix}`;
 }
 
+/** A payment recorded by hand, as the API names it. */
+export interface HandPayment {
+  recordedAt: string;
+  days: number | null;
+}
+
+/** "January 10", with the year when it isn't this one. */
+export function monthDay(iso: string): string {
+  const d = new Date(iso);
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
+  return d.toLocaleDateString("en-US", { month: "long", day: "numeric", year });
+}
+
+/** "the payment recorded January 10 (365 days)" */
+export function handPaymentLabel(p: HandPayment): string {
+  return `the payment recorded ${monthDay(p.recordedAt)}${p.days ? ` (${p.days} days)` : ""}`;
+}
+
+/** ACTIVATION_LAST_PAYMENT_CHANGED (409): what this page had as the last payment, and what the last one is now. */
+export function lastPaymentChangedCopy(err: unknown): string | null {
+  const body = (err as { response?: { data?: Record<string, unknown> } } | null)?.response?.data;
+  if (body?.code !== API_ERROR_CODES.ACTIVATION_LAST_PAYMENT_CHANGED) return null;
+  const [seen, last] = [body.seen, body.last] as (HandPayment | null | undefined)[];
+  const had = seen ? ` This page had ${handPaymentLabel(seen)}.` : "";
+  const now = last ? ` The last one is now ${handPaymentLabel(last)}.` : "";
+  return `Nothing was recorded: the last payment changed after you opened this page.${had}${now} Check it, then record yours again.`;
+}
+
 /** The mapped sentence for an ACTIVATION_PERIOD_ALREADY_ENDED error, or null for any other failure. */
 export function activationEndedCopy(err: unknown): string | null {
   const data = (err as { response?: { data?: unknown } } | null)?.response?.data;
@@ -80,11 +108,12 @@ export function activationOverlapsPaidCopy(err: unknown): string | null {
     : null;
 }
 
-/** The Manual Activation error line: the mapped sentence for the two window 409s, else the server message. */
+/** The Manual Activation error line: the mapped sentence for its 409s, else the server message. */
 export function activationErrorText(err: unknown): string {
   return (
     activationEndedCopy(err) ??
     activationOverlapsPaidCopy(err) ??
+    lastPaymentChangedCopy(err) ??
     (err as { response?: { data?: { message?: string } } })?.response?.data?.message ??
     "Activation failed"
   );

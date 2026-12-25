@@ -10,7 +10,13 @@ import {
   type ManualActivationResult,
 } from "@routeflow/types";
 import { superAdminClient } from "@/lib/admin-api";
-import { activationErrorText } from "@/lib/activation-error-copy";
+import {
+  activationErrorText,
+  handPaymentLabel,
+  lastPaymentChangedCopy,
+  monthDay,
+  type HandPayment,
+} from "@/lib/activation-error-copy";
 import { setTenantCookie } from "@/lib/tenant-cookie";
 import { setImpersonation } from "@/lib/impersonation";
 import { AdminTabs } from "../../../_components/AdminTabs";
@@ -655,6 +661,21 @@ function BillingTab({
   const [pricing, setPricing] = React.useState<TenantPricingResponse | null>(null);
   // W-2917: while Ask to Pay works, the hand-copied payment link isn't offered beside it.
   const [canAsk, setCanAsk] = React.useState(true);
+  // W-3061: the last payment this page opened with, so one recorded since (here or elsewhere) is not recorded twice.
+  const [openedWith, setOpenedWith] = React.useState<string | null>();
+  const readPricing = React.useCallback((p: TenantPricingResponse | null) => {
+    setPricing(p);
+    setOpenedWith((id) => (id === undefined ? p?.handPayments?.lastPaymentId : id));
+  }, []);
+  const hand = pricing?.handPayments;
+  // the payment the tick names stays the one that was ticked, also when the page reads a newer one
+  const [ticked, setTicked] = React.useState<{ id: string; payment: HandPayment } | null>(null);
+  const replaceable =
+    ticked ??
+    (hand?.lastPaymentId && hand.last ? { id: hand.lastPaymentId, payment: hand.last } : null);
+  const covers = hand?.covers[manualForm.billingPeriodDays];
+  const covered = !ticked ? covers?.add : ticked.id === hand?.lastPaymentId && covers?.replace;
+  const [again, setAgain] = React.useState<Record<string, unknown> | null>(null);
   const afterPlan = manualForm.plan ?? currentPlan;
   const kept = afterPlan === currentPlan;
   const afterPrice = kept
@@ -717,24 +738,18 @@ function BillingTab({
     }
   };
 
-  const handleManualActivation = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const recordPayment = async (body: Record<string, unknown>) => {
     setActivating(true);
     setMsg(null);
+    setAgain(null);
     setActivationAddons(null);
     try {
       const res = await superAdminClient.post(
         `/platform-admin/tenants/${tenant.id}/activate-subscription`,
-        {
-          plan: kept ? undefined : afterPlan,
-          keepPackage: (kept && manualForm.plan !== null) || undefined,
-          paymentMethod: manualForm.paymentMethod,
-          paymentRef: manualForm.paymentRef || undefined,
-          billingPeriodDays: manualForm.billingPeriodDays,
-          notes: manualForm.notes || undefined,
-        },
+        body,
       );
-      const { cardBillingEnded, repeated } = res.data as ManualActivationResult;
+      const result = res.data as ManualActivationResult;
+      const { cardBillingEnded, repeated, recordedAt, lastPaymentId } = result;
       const cardLine =
         cardBillingEnded === true
           ? "Payment recorded. Their card won't be charged. "
@@ -746,17 +761,39 @@ function BillingTab({
       setMsg({
         type: repeated ? "info" : "success",
         text: repeated
-          ? "This payment was already recorded, so it wasn't recorded again. To record another one, enter a different reference."
-          : `${cardLine}Subscription activated — ${planLabel(res.data.plan)} plan, paid by ${EXTERNAL_PAYMENT_METHODS.find((m) => m.value === manualForm.paymentMethod)?.label ?? manualForm.paymentMethod}. Next renewal ${longDate(new Date(res.data.periodEnd))}.`,
+          ? recordedAt
+            ? `This payment was already recorded on ${monthDay(recordedAt)} (${body.billingPeriodDays} days), so it wasn't recorded again.`
+            : "This payment was already recorded, so it wasn't recorded again. To record another one, enter a different reference."
+          : `${cardLine}Subscription activated — ${planLabel(res.data.plan)} plan, paid by ${EXTERNAL_PAYMENT_METHODS.find((m) => m.value === body.paymentMethod)?.label ?? body.paymentMethod}. Next renewal ${longDate(new Date(res.data.periodEnd))}.`,
       });
-      setActivationAddons((res.data as ManualActivationResult).addons ?? null);
+      setActivationAddons(result.addons ?? null);
+      if (repeated && lastPaymentId) setAgain({ ...body, lastPaymentId, replaceLast: undefined });
+      setTicked(null);
       setManualForm((f) => ({ ...f, plan: null })); // a pick belongs to the payment it was made for
       onRefreshTenant();
     } catch (err: unknown) {
       setMsg({ type: "error", text: activationErrorText(err) });
+      if (lastPaymentChangedCopy(err)) {
+        setTicked(null);
+        onRefreshTenant();
+      }
     } finally {
       setActivating(false);
     }
+  };
+
+  const handleManualActivation = (e: React.FormEvent) => {
+    e.preventDefault();
+    return recordPayment({
+      plan: kept ? undefined : afterPlan,
+      keepPackage: (kept && manualForm.plan !== null) || undefined,
+      paymentMethod: manualForm.paymentMethod,
+      paymentRef: manualForm.paymentRef || undefined,
+      billingPeriodDays: manualForm.billingPeriodDays,
+      notes: manualForm.notes || undefined,
+      lastPaymentId: ticked ? ticked.id : openedWith,
+      replaceLast: ticked ? true : undefined,
+    });
   };
 
   return (
@@ -932,6 +969,16 @@ function BillingTab({
             }`}
           >
             {msg.text}
+            {again && (
+              <button
+                type="button"
+                onClick={() => recordPayment(again)}
+                disabled={activating}
+                className="ml-2 font-semibold underline underline-offset-2"
+              >
+                Record another one
+              </button>
+            )}
           </div>
         )}
         {msg?.type === "success" && <ActivationAddonChecklist addons={activationAddons} />}
@@ -1031,7 +1078,20 @@ function BillingTab({
             />
           </div>
 
+          {replaceable && (
+            <label className="flex items-start gap-2 text-sm text-slate-300 sm:col-span-full">
+              <input
+                type="checkbox"
+                checked={!!ticked}
+                onChange={(e) => setTicked(e.target.checked ? replaceable : null)}
+                className="mt-0.5"
+              />
+              <span>This replaces {handPaymentLabel(replaceable.payment)}</span>
+            </label>
+          )}
+
           <p id="after-payment" className="text-sm text-slate-300 sm:col-span-full">
+            {covered && `Covers ${monthDay(covered.from)} to ${monthDay(covered.to)}. `}
             {afterPayment}
           </p>
 
@@ -1071,7 +1131,7 @@ function BillingTab({
       <TenantPricingCard
         tenantId={tenant.id}
         readAgainOn={tenant}
-        onPricing={setPricing}
+        onPricing={readPricing}
         askInstead={canAsk}
       />
     </div>

@@ -1779,6 +1779,114 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
     expect(screen.queryByText(/Subscription activated/)).not.toBeInTheDocument();
   });
 
+  describe("W-3061: a payment recorded before the paid time ends", () => {
+    const PRICING = {
+      resolvable: true,
+      planKey: "STARTER",
+      planName: "Starter",
+      monthly: 79,
+      annual: 790,
+      source: "catalog",
+      currency: "usd",
+      override: { monthly: null, annual: null },
+      subscription: { stripeSubId: null, status: "none", periodEnd: null, billingInterval: null },
+    };
+    const day = (d: string) => `${new Date().getFullYear()}-${d}T15:00:00.000Z`;
+    const hand = (id: string, date: string, days: number) => ({
+      lastPaymentId: id,
+      last: { recordedAt: day(date), days },
+      covers: {
+        30: {
+          add: { from: day("06-20"), to: day("07-20") },
+          replace: { from: day("01-20"), to: day("02-19") },
+        },
+      },
+    });
+    const pricing = { ...PRICING, handPayments: hand("m1", "01-10", 365) };
+    const tick = () => screen.getByRole("checkbox", { name: /^This replaces/ });
+    const post = (n: number) => posted()[n][1];
+
+    it("shows the days it covers, and with the tick the days in the old one's place", async () => {
+      mockFetchPricing.mockResolvedValue(pricing);
+      await open();
+      expect(await screen.findByText(/^Covers June 20 to July 20\. After/)).toBeInTheDocument();
+      expect(tick()).toHaveAccessibleName(
+        "This replaces the payment recorded January 10 (365 days)",
+      );
+      fireEvent.click(tick());
+      expect(screen.getByText(/^Covers January 20 to February 19\. After/)).toBeInTheDocument();
+
+      client().post.mockResolvedValue({ data: paid });
+      fireEvent.click(submit());
+      await waitFor(() => expect(posted()).toHaveLength(1));
+      expect(post(0)).toMatchObject({ lastPaymentId: "m1", replaceLast: true });
+      await waitFor(() => expect(tick()).not.toBeChecked());
+    });
+
+    it("keeps sending the payment it opened with; already recorded offers another one", async () => {
+      mockFetchPricing.mockResolvedValue(pricing);
+      await open();
+      await screen.findByText(/^Covers/);
+      mockFetchPricing.mockResolvedValue({ ...PRICING, handPayments: hand("m2", "01-12", 30) });
+      client().post.mockResolvedValueOnce({ data: paid });
+      fireEvent.click(submit());
+      await screen.findByRole("checkbox", { name: /January 12 \(30 days\)/ });
+
+      const repeat = { ...paid, repeated: true, recordedAt: day("01-12"), lastPaymentId: "m2" };
+      client().post.mockResolvedValueOnce({ data: repeat });
+      fireEvent.click(submit());
+      expect(await screen.findByText(/already recorded on January 12 \(30 days\)/)).toBeVisible();
+      expect(post(1).lastPaymentId).toBe("m1");
+
+      client().post.mockResolvedValueOnce({ data: paid });
+      fireEvent.click(screen.getByRole("button", { name: "Record another one" }));
+      await waitFor(() => expect(posted()).toHaveLength(3));
+      expect(post(2)).toMatchObject({ lastPaymentId: "m2", billingPeriodDays: 30 });
+      expect(await screen.findByText(/Subscription activated/)).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Record another one" })).toBeNull();
+    });
+
+    it("a tick stays on the payment it named; when that changed, both are shown and the tick goes", async () => {
+      mockFetchPricing.mockResolvedValue(pricing);
+      await open();
+      await screen.findByText(/^Covers/);
+      fireEvent.click(tick());
+      mockFetchPricing.mockResolvedValue({ ...PRICING, handPayments: hand("m3", "01-12", 30) });
+      await act(async () => {
+        fireEvent.focus(window);
+      });
+      expect(tick()).toHaveAccessibleName(/January 10 \(365 days\)/);
+      client().post.mockRejectedValueOnce({
+        response: {
+          status: 409,
+          data: {
+            code: "ACTIVATION_LAST_PAYMENT_CHANGED",
+            seen: { recordedAt: day("01-10"), days: 365 },
+            last: { recordedAt: day("01-12"), days: 30 },
+          },
+        },
+      });
+      fireEvent.click(submit());
+      expect(await screen.findByText(/^Nothing was recorded/)).toHaveTextContent(
+        "Nothing was recorded: the last payment changed after you opened this page. This page had the payment recorded January 10 (365 days). The last one is now the payment recorded January 12 (30 days). Check it, then record yours again.",
+      );
+      expect(post(0)).toMatchObject({ lastPaymentId: "m1", replaceLast: true });
+      await waitFor(() => expect(tick()).toHaveAccessibleName(/January 12 \(30 days\)/));
+      expect(tick()).not.toBeChecked();
+    });
+
+    it("no payment recorded yet: no tick, and the page says it saw none", async () => {
+      const none = { ...hand("", "01-10", 30), lastPaymentId: null, last: null };
+      mockFetchPricing.mockResolvedValue({ ...PRICING, handPayments: none });
+      await open();
+      await screen.findByText(/^Covers/);
+      expect(screen.queryByRole("checkbox", { name: /^This replaces/ })).toBeNull();
+      fireEvent.click(submit());
+      await waitFor(() => expect(posted()).toHaveLength(1));
+      expect(post(0).lastPaymentId).toBeNull();
+    });
+  });
+
   it("a pick is dropped when the business moves", async () => {
     await open();
     fireEvent.change(planSelect(), { target: { value: "SCALE" } });

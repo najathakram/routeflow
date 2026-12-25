@@ -5,6 +5,7 @@
 // (`PlatformPricingService` + `platform-admin.controller.ts`).
 import { API_ERROR_CODES } from "@routeflow/types";
 import { superAdminClient } from "@/lib/admin-api";
+import type { HandPayment } from "@/lib/activation-error-copy";
 
 export type BillingInterval = "month" | "year";
 
@@ -18,6 +19,8 @@ export interface TenantPricingResolution {
   currency: string;
 }
 
+type CoveredDays = { from: string; to: string };
+
 /**
  * `GET /platform-admin/tenants/:id/billing/pricing` — resolution + live-subscription
  * context. The resolved figures are NULL (`resolvable: false`) for a plan the catalog
@@ -25,6 +28,12 @@ export interface TenantPricingResolution {
  * the raw override columns + subscription state so the custom-fee form stays usable.
  */
 export interface TenantPricingResponse {
+  /** Payments recorded by hand (W-3061): the last one, and the days a new one would cover. Absent on an older API. */
+  handPayments?: {
+    lastPaymentId: string | null;
+    last: HandPayment | null;
+    covers: Record<string, { add: CoveredDays; replace: CoveredDays | null }>;
+  };
   resolvable: boolean;
   planKey: string | null;
   planName: string | null;
