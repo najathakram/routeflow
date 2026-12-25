@@ -54,6 +54,7 @@ import { ReopenOrderDto } from "./dto/reopen-order.dto";
 import { CreateChangeRequestDto } from "./dto/create-change-request.dto";
 import { ResolveChangeRequestDto } from "./dto/resolve-change-request.dto";
 import { foldMergeItems } from "./merge-items";
+import { markOwnPack } from "../products/pack-history";
 import { assertNoUnitAwareLines } from "./unit-aware-guard";
 import { mergeRequestHash } from "./merge-idempotency";
 import { assertBuyerCreateItemsWithinCap } from "./buyer-line-cap";
@@ -341,19 +342,26 @@ export class OrdersController {
                 const incomingIds = (dto.items ?? [])
                   .map((i) => i.productId)
                   .filter(Boolean) as string[];
+                // SA-841 (B207): the live pack map, read HERE inside the advisory lock after the in-lock
+                // re-read (no second lock), over the stored ∪ incoming products; used only for a line with
+                // no pack of its own, and as the SA-124e(3) price basis.
+                const livePacks = await this.ordersService.liveUnitsPerBoxByProduct([
+                  ...((current.lineItems ?? [])
+                    .map((li) => li.productId)
+                    .filter(Boolean) as string[]),
+                  ...incomingIds,
+                ]);
+                // W-3008: a plain line sold before its product's pack changed takes no new quantity.
+                await markOwnPack(
+                  this.ordersService.prisma.forTenant(),
+                  current.lineItems ?? [],
+                  livePacks,
+                );
                 const foldResult = foldMergeItems(current.lineItems ?? [], dto.items ?? [], {
                   // B297 row 340 (foldTarget): the rate trio a NEW sale of each incoming product takes today —
                   // an existing line sold at a different trio does not absorb the added quantity.
                   liveTrioByProductId: await this.ordersService.liveTrioByProduct(incomingIds),
-                  // SA-841 (B207): the live pack map, read HERE inside the advisory lock after the in-lock
-                  // re-read (no second lock), over the stored ∪ incoming products; used only for a line with
-                  // no pack of its own, and as the SA-124e(3) price basis.
-                  liveUnitsPerBoxByProductId: await this.ordersService.liveUnitsPerBoxByProduct([
-                    ...((current.lineItems ?? [])
-                      .map((li) => li.productId)
-                      .filter(Boolean) as string[]),
-                    ...incomingIds,
-                  ]),
+                  liveUnitsPerBoxByProductId: livePacks,
                   // REG-B199: a bare staff scan qty is loose pieces
                   bare: "pieces",
                 });

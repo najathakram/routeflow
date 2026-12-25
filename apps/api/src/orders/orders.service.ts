@@ -72,7 +72,7 @@ import {
   type QtySplitLine,
 } from "./qty-split-consistency";
 import { warnOrderLine } from "./order-line-ambiguity";
-import { mergeIntoStoredLine, pickHeldMergeTarget } from "./stored-line-merge";
+import { heldMergeTarget, mergeIntoStoredLine } from "./stored-line-merge";
 import { addedBoxSplit, addedLineShape } from "./added-line-split";
 import {
   loadLiveUnitsPerBoxByProduct,
@@ -4033,12 +4033,7 @@ export class OrdersService implements OnApplicationBootstrap {
           // lock, then read its authoritative qty/price through the tx — the pre-tx snapshot can
           // name a line a concurrent edit has since cancelled, delivered or re-quantified.
           // SA-841 / SA-124b: by product, then unit, then the resolved pack the add was filed at
-          const heldMatch = pickHeldMergeTarget(
-            heldItems as any[],
-            product.id,
-            payload as any,
-            upb,
-          );
+          const heldMatch = await heldMergeTarget(tx, heldItems, product, payload as any);
           const existing = heldMatch
             ? await tx.orderItem.findUnique({ where: { id: heldMatch.id } })
             : null;

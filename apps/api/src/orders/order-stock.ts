@@ -6,6 +6,7 @@ import { applyStockMovements, type StockMovementRow } from "../inventory/stock-m
 import { sumPiecesByProduct, toPieces, type StockLineUnits } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { lockProductsForStock } from "../common/product-locks";
+import { atOwnPack, isPlainLine, ownPacksOf } from "../products/pack-history";
 import { saleMarkers } from "./backorder-marker";
 import {
   applyCarriedMarkers,
@@ -69,6 +70,8 @@ export type StockLine = StockLineUnits & {
   qty: any;
   id?: string;
   position?: number | null;
+  /** W-3008: a stored line's date; a plain line is sized at the pack of that day (products/pack-history.ts). */
+  createdAt?: Date | string | null;
 };
 /** Spread into an `orderItem.findMany` select so a settle caller hands over the unit fields. */
 export const STOCK_LINE_UNIT_SELECT = {
@@ -76,6 +79,7 @@ export const STOCK_LINE_UNIT_SELECT = {
   pieces: true,
   unitsPerBox: true,
   unitLabel: true,
+  createdAt: true, // W-3008: what sizes a plain line
 } as const;
 /** A sale line that already has a row (promotion, reopen): its units plus `id`/`position` for the marker. */
 export const STOCK_SALE_LINE_SELECT = {
@@ -96,12 +100,8 @@ export const STOCK_SETTLE_SELECT = {
   ...STOCK_LINE_UNIT_SELECT,
 } as const;
 
-/** A box-unaware line with no own snapshot: only the product's live pack can size it. Row 635: the D2 repair reads it too. */
-export const needsLivePack = (li: StockLineUnits) =>
-  li.unitsPerBox == null &&
-  li.boxes == null &&
-  li.pieces == null &&
-  !(typeof li.unitLabel === "string" && li.unitLabel.trim() !== "");
+/** A box-unaware line with no own snapshot: only the product's pack can size it. Row 635: the D2 repair reads it too. */
+export const needsLivePack = isPlainLine;
 
 /**
  * B283: the ONE stock-decrement code path for turning a set of order lines
@@ -118,15 +118,18 @@ export const needsLivePack = (li: StockLineUnits) =>
 export async function decrementStockForSale(
   deps: OrderStockDeps,
   tx: any,
-  stockLines: StockLine[],
+  newLines: StockLine[],
   allowOversell: boolean,
   // `customerFacing`: the caller is a buyer, so a refusal carries the fixed copy and no numbers.
   event: OrderStockEvent & { customerFacing?: boolean },
 ): Promise<Map<StockLine, number>> {
-  if (stockLines.length === 0) return new Map();
-  const productIds = stockLines.map((li) => li.productId);
+  if (newLines.length === 0) return new Map();
+  const productIds = newLines.map((li) => li.productId);
   // SA-767 L-1 (#2841): one tenant-filtered statement in the catalog house lock order (family first).
   await lockProductsForStock(tx, deps.tenantId, productIds);
+  // W-3008: a stored line (a draft being promoted) written before a pack change keeps its own size. A line with no row
+  // yet has no date, so it is never copied here and stays the key of the returned map.
+  const stockLines = atOwnPack(newLines, await ownPacksOf(tx, newLines));
 
   const lockedProducts = await tx.product.findMany({
     where: { id: { in: productIds } },
@@ -290,6 +293,7 @@ type BookedLine = StockLineUnits & {
   productId?: string | null;
   qty: any;
   deliveredQty?: any;
+  createdAt?: Date | string | null;
 };
 const ZERO_PARTS: BookedParts = { fixed: 0, perPack: 0 };
 const plusParts = (x: BookedParts, y: BookedParts): BookedParts => ({
@@ -486,9 +490,17 @@ export async function settleStockForEdit(
       qty: any;
       deliveredQty?: any;
       status?: string;
+      createdAt?: Date | string | null;
     }
   >,
-  finalActiveItems: Array<StockLineUnits & { id?: string; productId: string | null; qty: any }>,
+  finalActiveItems: Array<
+    StockLineUnits & {
+      id?: string;
+      productId: string | null;
+      qty: any;
+      createdAt?: Date | string | null;
+    }
+  >,
   user?: JwtPayload,
   /** B562 PR-2: the event the SALE rows record (default EDIT); the acting user wins over `performedById`. */
   event: { notes: string; performedById?: string | null } = { notes: "EDIT" },
@@ -529,39 +541,21 @@ export async function settleStockForEdit(
   //
   // B703 (SA-136b): all three sums end up in PIECES. Per product each is `fixed` (lines sized without
   // the live pack: box-split, Units, or their own pack snapshot) plus `perPack` (the raw
-  // qty of box-unaware lines, which only the product's LIVE pack can size — the pack create() sized
-  // them by). A product whose `fixed` and `perPack` are both unchanged has a zero delta at any pack,
-  // so it is dropped before any lock or read (DELTA_MAP short circuit below); the rest read the live
-  // pack in the same locked row read as `currentStock`.
-  type Parts = { fixed: number; perPack: number };
-  const add = (
-    m: Map<string, Parts>,
-    li: StockLineUnits & { productId: string | null },
-    qty: unknown,
-  ) => {
-    const cur = m.get(li.productId as string) ?? { fixed: 0, perPack: 0 };
-    if (needsLivePack(li)) cur.perPack += Number(qty) || 0;
-    else cur.fixed += toPieces(li, qty, undefined);
-    m.set(li.productId as string, cur);
-  };
-  const heldParts = new Map<string, Parts>();
+  // qty of box-unaware lines, which only the product's pack can size: today's, or the one of the
+  // line's own day when it changed since, W-3008). A product whose `fixed` and `perPack` are both
+  // unchanged, for the lines of each date, has a zero delta at any pack, so it is dropped before any
+  // lock or read (DELTA_MAP short circuit below); the rest read the pack and its history under the lock.
   const heldLines = new Map<string, BookedLine[]>();
   const finalLines = new Map<string, BookedLine[]>();
   const group = (m: Map<string, BookedLine[]>, li: BookedLine) =>
     m.set(li.productId as string, [...(m.get(li.productId as string) ?? []), li]);
   for (const li of heldItems ?? []) {
-    if (li.productId && li.status !== "CANCELLED") {
-      add(heldParts, li, li.qty);
-      group(heldLines, li);
-    }
+    if (li.productId && li.status !== "CANCELLED") group(heldLines, li);
   }
   // Qty the edit requests per product (post-edit active line set).
-  const requestedParts = new Map<string, Parts>();
-  for (const li of finalActiveItems) {
-    if (!li.productId) continue;
-    add(requestedParts, li, li.qty);
-    group(finalLines, li);
-  }
+  for (const li of finalActiveItems) if (li.productId) group(finalLines, li);
+  const partsIn = (lines: BookedLine[] = []) =>
+    lines.reduce((sum, li) => plusParts(sum, partsOf(li, li.qty)), ZERO_PARTS);
 
   // Delta per product over the UNION of both sides — a product present only
   // in `held` (its line was removed/zeroed in the edit) still gets an entry
@@ -574,33 +568,40 @@ export async function settleStockForEdit(
   // the column's 3 decimals BEFORE the zero check, and write the ROUNDED
   // value.
   const round3 = (n: number) => Math.round(n * 1000) / 1000;
-  const zero: Parts = { fixed: 0, perPack: 0 };
-  const productIds = [...new Set([...heldParts.keys(), ...requestedParts.keys()])];
+  const productIds = [...new Set([...heldLines.keys(), ...finalLines.keys()])];
   // RAW touched: requested − held changed (what the carrier refusal reads). EFFECTIVE touched
   // (B1050): C_after − C_before changed (what the counter moves by). The effective short circuit
   // runs only AFTER the carrier refusal's inputs are settled (SA-703 M5): a with-carrier order locks
   // the union so the refusal is computed from the RAW deltas, never from the effective ones.
   const rawTouched = productIds.filter((id) => {
-    const h = heldParts.get(id) ?? zero;
-    const r = requestedParts.get(id) ?? zero;
+    const h = partsIn(heldLines.get(id));
+    const r = partsIn(finalLines.get(id));
     return round3(r.fixed - h.fixed) !== 0 || round3(r.perPack - h.perPack) !== 0;
   });
-  const terms = new Map(
-    productIds.map((id) => [
-      id,
-      bookedTerms(
-        heldLines.get(id) ?? [],
-        finalLines.get(id) ?? [],
-        opts?.lineIdentity,
-        opts?.correctedDelivered,
-      ),
-    ]),
-  );
-  const effTouched = productIds.filter((id) => {
-    const d = effectiveDeltaParts(terms.get(id)!);
+  const termsOf = (held: BookedLine[], final: BookedLine[]) =>
+    bookedTerms(held, final, opts?.lineIdentity, opts?.correctedDelivered);
+  const moves = (held: BookedLine[], final: BookedLine[]) => {
+    const d = effectiveDeltaParts(termsOf(held, final));
     return d == null || round3(d.fixed) !== 0 || round3(d.perPack) !== 0;
+  };
+  // W-3008: plain lines of two dates can be of two sizes, so a quantity that only moved between them counts too.
+  const plainDate = (li: BookedLine) =>
+    needsLivePack(li) && li.createdAt ? new Date(li.createdAt).getTime() : null;
+  const effTouched = productIds.filter((id) => {
+    const held = heldLines.get(id) ?? [];
+    const final = finalLines.get(id) ?? [];
+    if (moves(held, final)) return true;
+    const dates = [...new Set([...held, ...final].map(plainDate))];
+    const on = (lines: BookedLine[], date: number | null) =>
+      lines.filter((li) => plainDate(li) === date);
+    return dates.length > 1 && dates.some((date) => moves(on(held, date), on(final, date)));
   });
   const touched = opts?.blockCredits ? [...new Set([...rawTouched, ...effTouched])] : effTouched;
+  // W-3008: the size of the plain lines written before a pack change, read under the lock below. The markers get the
+  // lines as they are stored: a carried marker is matched by the line's stored pack.
+  let own: ReadonlyMap<unknown, number> = new Map();
+  const piecesOf = (li: StockLineUnits, qty: unknown, livePack: unknown) =>
+    toPieces(li, qty, own.get(li) ?? livePack);
   // SA-716 M2: the create-merge fold recreated every line; its carried markers must survive a zero delta.
   const carryOnly = () =>
     opts?.markerCarry
@@ -610,7 +611,7 @@ export async function settleStockForEdit(
           products: [],
           deltas: new Map(),
           finalLines,
-          piecesOf: toPieces,
+          piecesOf,
         })
       : undefined;
   if (touched.length === 0) {
@@ -626,23 +627,26 @@ export async function settleStockForEdit(
     where: { id: { in: touched } },
     select: { id: true, name: true, currentStock: true, unitsPerBox: true },
   });
-  const pieces = (m: Map<string, Parts>, id: string) => {
-    const { fixed, perPack } = m.get(id) ?? zero;
-    const pack = products.find((p: any) => p.id === id)?.unitsPerBox;
-    return round3(fixed + toPieces({ boxes: null }, perPack, pack));
-  };
+  const ownPacks = await ownPacksOf(
+    db,
+    touched.flatMap((id) => [...(heldLines.get(id) ?? []), ...(finalLines.get(id) ?? [])]),
+  );
+  own = ownPacks;
   const requested = new Map<string, number>();
   const rawDeltas: number[] = [];
   const deltas = new Map<string, number>();
   for (const id of touched) {
-    requested.set(id, pieces(requestedParts, id));
-    const raw = round3(requested.get(id)! - pieces(heldParts, id));
-    if (raw !== 0) rawDeltas.push(raw);
     const pack = products.find((p: any) => p.id === id)?.unitsPerBox;
+    const held = atOwnPack(heldLines.get(id) ?? [], ownPacks);
+    const final = atOwnPack(finalLines.get(id) ?? [], ownPacks);
+    requested.set(id, piecesOfParts(partsIn(final), pack));
+    const raw = round3(requested.get(id)! - piecesOfParts(partsIn(held), pack));
+    if (raw !== 0) rawDeltas.push(raw);
     const delta = round3(
-      terms
-        .get(id)!
-        .reduce((sum, t) => sum + (t.side === "after" ? 1 : -1) * termPieces(t, pack), 0),
+      termsOf(held, final).reduce(
+        (sum, t) => sum + (t.side === "after" ? 1 : -1) * termPieces(t, pack),
+        0,
+      ),
     );
     if (delta !== 0) deltas.set(id, delta);
   }
@@ -728,7 +732,7 @@ export async function settleStockForEdit(
         products,
         deltas,
         finalLines,
-        piecesOf: toPieces,
+        piecesOf,
       });
   } else
     await applyEditMarkers(db, {
@@ -738,7 +742,7 @@ export async function settleStockForEdit(
       deltas,
       heldLines,
       finalLines,
-      piecesOf: toPieces,
+      piecesOf,
     });
 
   // Apply the BOOKED delta (B1050): a rise decrements currentStock by it; a fall increments back what

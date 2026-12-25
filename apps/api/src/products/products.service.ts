@@ -82,6 +82,7 @@ import {
 } from "./pack-precondition";
 import { isPackIntroduction } from "./pack-intro";
 import { applyPackIntroduction } from "./pack-intro-apply";
+import { recordPackChange } from "./pack-history";
 import { isMsrpBelowWholesale, wholesalePerPiece } from "../common/msrp";
 import { TOBACCO_CATEGORY_NAME, isTobaccoCategoryName } from "../common/tobacco-category";
 import {
@@ -1769,6 +1770,13 @@ export class ProductsService {
           data,
           actorId: options?.actorId,
           impersonatedBy: options?.impersonatedBy,
+        });
+      } else if (data.unitsPerBox !== undefined) {
+        await recordPackChange(tx, {
+          tenantId: tenantId as string,
+          productId: id,
+          to: data.unitsPerBox,
+          actorId: options?.actorId,
         });
       }
       // W-1504 R9: a cost write takes this row's lock first (the UPDATE right after would take it anyway), so the cost it

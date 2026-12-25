@@ -17,6 +17,7 @@ import { FeatureConfigService } from "../billing/feature-config.service";
 import { RouteFlowGateway } from "../gateways/routeflow.gateway";
 import { PrismaService } from "../prisma/prisma.service";
 import { writeCostChanged } from "./cost-audit";
+import { recordPackChange } from "./pack-history";
 import {
   codeTakenBy,
   familyGridConflicts,
@@ -738,6 +739,14 @@ export class ProductFamiliesService {
         );
         for (const u of update) {
           const ladder = ladders.get(u.id);
+          if (u.unitsPerBox !== undefined)
+            // eslint-disable-next-line no-await-in-loop
+            await recordPackChange(tx, {
+              tenantId,
+              productId: u.id,
+              to: u.unitsPerBox,
+              actorId,
+            });
           // eslint-disable-next-line no-await-in-loop
           await tx.product.update({
             where: { id: u.id },

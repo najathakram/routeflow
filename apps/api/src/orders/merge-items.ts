@@ -40,6 +40,8 @@ export interface MergeLineSnapshot {
   categoryTaxType?: unknown;
   categoryTaxRate?: unknown;
   categoryPriceIncludesTax?: boolean | null;
+  /** W-3008 (`markOwnPack`): the size of a plain line sold before its product's pack changed; unset = today's pack. */
+  ownPack?: number;
 }
 
 export interface MergeIncomingItem {
@@ -145,6 +147,8 @@ type FoldAcc = {
    * units are priced live, so the incoming trio always matches it). Read by `foldTarget`.
    */
   trio?: FoldTrio;
+  /** W-3008: this line's size is not today's pack, so a new quantity never folds into it. */
+  otherSize?: boolean;
 };
 
 export interface FoldMergeOptions {
@@ -231,6 +235,7 @@ export function foldMergeItems(
       existingPriceType: li.priceType ?? null,
       notes: li.notes ?? null,
       overrideReason: li.overrideReason ?? null,
+      otherSize: li.ownPack != null,
     });
   }
 
@@ -314,7 +319,20 @@ export function foldMergeItems(
     if (!acc.notes && item.notes) acc.notes = item.notes;
   };
 
-  for (const item of incoming) {
+  // W-3008: beside a line of another size a bare staff scan opens its own line. It still means loose pieces (REG-B199).
+  const besideOtherSize = (productId?: string) =>
+    !!productId && !!bucketsByProduct.get(productId)?.some((b) => b.otherSize);
+  const sent = incoming.map((item) =>
+    opts.bare === "pieces" &&
+    item.boxes == null &&
+    item.pieces == null &&
+    besideOtherSize(item.productId) &&
+    Number(liveUnitsPerBoxByProductId.get(item.productId as string) ?? 0) > 1
+      ? { ...item, boxes: 0, pieces: item.qty }
+      : item,
+  );
+
+  for (const item of sent) {
     if (!item.productId) {
       unlisted.push({
         name: item.name,
@@ -338,6 +356,16 @@ export function foldMergeItems(
       live && allBuckets
         ? allBuckets.filter((b) => b.trio === undefined || foldTarget(b.trio, live) === "ADD")
         : allBuckets;
+    // W-3008: a line of another size is no candidate, and nor is a split line that today's pack can't go into: the
+    // quantity opens its own line where the old size used to take it, never a refusal.
+    if (buckets && besideOtherSize(item.productId)) {
+      const livePack = liveUnitsPerBoxByProductId.get(item.productId) ?? 0;
+      buckets = buckets.filter(
+        (b) =>
+          !b.otherSize &&
+          (b.unitsPerBox <= 1 || [livePack, incomingUnitsPerBox].includes(b.unitsPerBox)),
+      );
+    }
     // The pack refusals below see only the candidates. When the trio filter removed a bucket and no candidate
     // can take this scan's pack (every candidate is boxed at ANOTHER known pack), the scan is not a pack
     // mismatch with the order: its pack simply belongs to a line that was sold at an older trio. It opens a new
@@ -571,7 +599,7 @@ export function normalizeBoxUnawareSnapshots(
   liveUnitsPerBoxByProductId: Map<string, number>,
 ): MergeLineSnapshot[] {
   return lines.map((li) => {
-    if (!li.productId || li.boxes != null || li.pieces != null) return li;
+    if (!li.productId || li.boxes != null || li.pieces != null || li.ownPack != null) return li;
     // #3594: only products the caller put in the map are normalized (the buyer passes just those with a BOX-AWARE
     // incoming item). Any other box-unaware line is left exactly as stored: "stored box-UNAWARE + incoming BARE ->
     // leave both alone"; restamping it here would let updateOrderItems re-split it at the live pack (a double bill).

@@ -65,6 +65,7 @@ import { ReorderLinesDto } from "../orders/dto/reorder-lines.dto";
 import { SubmitAuthorizationDto } from "../authorizations/dto/submit-authorization.dto";
 import { normalizeScanCode } from "@routeflow/scanning";
 import { findScanMatches } from "../products/scan-match";
+import { markOwnPack } from "../products/pack-history";
 import { redactUpsellForCustomer } from "../common/upsell-redaction";
 import {
   CUSTOMER_VISIBLE_PAYMENT_WHERE,
@@ -771,6 +772,8 @@ export class BuyerController {
                 })
               : [];
             const upbByProduct = new Map(products.map((p) => [p.id, Number(p.unitsPerBox ?? 0)]));
+            // W-3008: a plain line sold before its product's pack changed takes no new quantity.
+            await markOwnPack(this.prisma.forTenant(), lineItems, upbByProduct);
             // Row 355: "box-aware" is read from the incoming AFTER the bare ones are expanded against a
             // box-split stored line — a stored PACK line of that product must be normalized to pieces too,
             // or its packs fold into the expanded boxes as if they were pieces.

@@ -9,6 +9,7 @@
  * boxes/pieces/pack (never qty x unitPrice on a boxed line), plus `rescaleBogoFreeUnits` on whole units.
  */
 import { normalizeBoxesPieces, packFromOwnSplit } from "@routeflow/pricing";
+import { markOwnPack } from "../products/pack-history";
 import { resolveLinePack } from "./merge-pack-resolve";
 
 export interface StoredLineShape {
@@ -147,6 +148,22 @@ export function mergeIntoStoredLine(args: MergeIntoStoredLineArgs): MergeIntoSto
   // B661-sweep: SA-841's one box-unaware-line conversion (a replaceAll rebuild re-derives the line anyway)
   const s = normalizeBoxesPieces({ qty: Number(line.qty) * pack + addPieces, unitsPerBox: pack });
   return { ok: true, ...s, unitsPerBox: pack, pack, addInLineUnit: addPieces, usedLivePack };
+}
+
+/**
+ * The at-stop add's target: `pickHeldMergeTarget` over the held lines of the size this add is sold in. W-3008: a plain line
+ * sold before the product's pack changed is of another size, so the add opens its own line. `product` was read before this.
+ */
+export async function heldMergeTarget(
+  tx: any,
+  held: readonly any[],
+  product: { id: string; unitsPerBox: unknown },
+  add: StoredLineAdd,
+): Promise<{ id: string } | undefined> {
+  const lines = held.filter((h) => h.productId === product.id).map((h) => ({ ...h }));
+  await markOwnPack(tx, lines, new Map([[product.id, product.unitsPerBox]]));
+  const sameSize = lines.filter((h) => h.ownPack == null);
+  return pickHeldMergeTarget(sameSize, product.id, add, Number(product.unitsPerBox ?? 0));
 }
 
 /**
