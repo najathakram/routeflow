@@ -185,7 +185,7 @@ describe("what comes back", () => {
     );
     await end();
     expect(
-      await screen.findByText("Ben is the agent now. Check, then press End again."),
+      await screen.findByText("Ben is the agent now. Check, then try again."),
     ).toBeInTheDocument();
     await waitFor(() => expect(agentReads()).toBe(2));
   });

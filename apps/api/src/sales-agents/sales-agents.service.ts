@@ -516,7 +516,7 @@ export class SalesAgentsService {
       const agentName = await this.agentName(this.prisma.forTenant(), open.agentId);
       // `agentName` is what the page reads: it shows its own copy of this sentence.
       throw new ConflictException({
-        message: `${agentName} is the agent now. Check, then press End again.`,
+        message: `${agentName} is the agent now. Check, then try again.`,
         agentName,
       });
     }

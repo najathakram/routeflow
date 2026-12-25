@@ -469,7 +469,7 @@ describeDb("same-day agent changes — real Postgres (W-3037)", () => {
     else expect(rows).toEqual([]);
     if (ended.status === "rejected") {
       expect((ended.reason as Error).message).toBe(
-        "Ben is the agent now. Check, then press End again.",
+        "Ben is the agent now. Check, then try again.",
       );
     }
   });

@@ -860,7 +860,7 @@ describe("ending a same-day start gives the day back", () => {
 });
 
 describe("End names the row the page shows", () => {
-  const MOVED = "Ben is the agent now. Check, then press End again.";
+  const MOVED = "Ben is the agent now. Check, then try again.";
   /** Another request commits between this one's read and its close. */
   function meanwhile(t: T, change: () => unknown) {
     const real = t.db.prisma.forTenant();

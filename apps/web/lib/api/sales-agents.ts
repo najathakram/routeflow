@@ -344,7 +344,7 @@ export function useBulkAssign(agentId: string) {
 export function assignmentEndRefusal(error: unknown): string | undefined {
   const res = (error as { response?: { status?: number; data?: { agentName?: string } } }).response;
   const agent = res?.status === 409 ? res.data?.agentName : undefined;
-  return agent ? `${agent} is the agent now. Check, then press End again.` : undefined;
+  return agent ? `${agent} is the agent now. Check, then try again.` : undefined;
 }
 
 export function useCloseAssignment() {
