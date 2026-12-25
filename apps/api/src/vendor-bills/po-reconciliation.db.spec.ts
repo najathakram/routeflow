@@ -208,7 +208,12 @@ describeDb("PO reconciliation read — tenant isolation — real Postgres", () =
   it("100 cases at 11.0004 against 1,100.00: no label, +0.04 in Rounding", async () => {
     const out = await caseOrder("round", 12, 11.0004);
     expect(out.rows[0].variance).toMatchObject({ value: 0.04, valueWithinCent: true });
-    expect(out.totals).toMatchObject({ billed: 1100.04, variance: 0.04, roundingCents: 4 });
+    expect(out.totals).toMatchObject({
+      billed: 1100.04,
+      variance: 0.04,
+      roundingCents: 4,
+      roundingOnly: true,
+    });
   });
 
   it("24 a case billed a real cent more: labelled", async () => {

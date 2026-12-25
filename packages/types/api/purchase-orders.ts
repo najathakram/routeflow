@@ -92,13 +92,14 @@ export interface PurchaseOrderReconciliation {
   } | null;
   rows: PoReconciliationRow[];
   notOnPo: Array<{ productId: string | null } & PoReconciliationQtyValue>;
-  /** `roundingCents` is a signed integer: total variance minus rows and notOnPo lines, plus the case-price rounding of unlabelled rows (W-3081). */
+  /** `roundingCents` is a signed integer: total variance minus rows and notOnPo lines, plus the case-price rounding of unlabelled rows (W-3081). `roundingOnly`: every difference is that rounding. */
   totals: {
     ordered: number;
     received: number;
     billed: number;
     variance: number;
     roundingCents: number;
+    roundingOnly?: boolean;
   };
 }
 

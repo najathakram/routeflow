@@ -85,10 +85,13 @@ describe("PoReconciliation", () => {
     const tone = () =>
       within(screen.getByRole("row", { name: /Totals/ })).getByText("+$0.04").className;
     const totals = { ordered: 1100, received: 1100, billed: 1100.04, variance: 0.04 };
-    queryState.data = recon({ notOnPo: [], totals: { ...totals, roundingCents: 4 } });
+    queryState.data = recon({
+      notOnPo: [],
+      totals: { ...totals, roundingCents: 4, roundingOnly: true },
+    });
     const { rerender } = render(<PoReconciliation poId="po1" nameById={names} />);
     expect(tone()).not.toMatch(/text-(danger|warning)/);
-    queryState.data = recon({ notOnPo: [], totals: { ...totals, roundingCents: 0 } });
+    queryState.data = recon({ notOnPo: [], totals: { ...totals, roundingCents: 4 } });
     rerender(<PoReconciliation poId="po1" nameById={names} />);
     expect(tone()).toContain("text-danger");
   });
