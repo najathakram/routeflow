@@ -230,7 +230,7 @@
   "apps/api/src/routes/run-stop-reorder.ts": 3,
   "apps/api/src/sales-agents/commission-engine.service.ts": 1,
   "apps/api/src/sales-agents/commission-statements.service.ts": 12,
-  "apps/api/src/sales-agents/sales-agents.service.ts": 7,
+  "apps/api/src/sales-agents/sales-agents.service.ts": 4,
   "apps/api/src/sales-facts/sales-facts.service.ts": 1,
   "apps/api/src/selling-restrictions-admin/rule-edit.service.ts": 2,
   "apps/api/src/selling-restrictions-admin/rule-settings.ts": 4,
