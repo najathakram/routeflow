@@ -288,7 +288,8 @@ describe("the tick: this replaces the last payment", () => {
     b.invoice("2027-02-01T12:00:00Z", "2027-03-01T12:00:00Z", "PAID");
     await b.pay("2027-02-10T12:00:00Z", 90, replace);
     // January 2 to February 1, the paid February, then the 60 days that were added
-    expect(b.period()[1]).toBe("2027-04-30T12:00:00.000Z");
+    // the row keeps the payment's own length: with the paid month in it, it could read as a yearly plan
+    expect(b.period()).toEqual(["2027-01-30T12:00:00.000Z", "2027-04-30T12:00:00.000Z"]);
     expect(b.markers()[1].meta.periodStart).toBe("2027-01-02T12:00:00.000Z");
   });
 
@@ -355,6 +356,14 @@ describe("the invoice issuer", () => {
     await b.pay("2027-01-01T10:00:00Z", 90);
     await b.pay("2027-01-01T10:10:00Z", 90);
     await b.nightsUntil("2027-06-15T00:00:00Z");
+    expect(b.invoices).toHaveLength(1);
+  });
+
+  it("December paid, 90 days that start and end 22 hours after the 1st: bills nothing", async () => {
+    const b = handPayments();
+    b.invoice("2026-12-01T12:00:00Z", "2027-01-01T12:00:00Z", "PAID");
+    await b.pay("2027-01-02T10:00:00Z", 90);
+    await b.nightsUntil("2027-03-15T00:00:00Z");
     expect(b.invoices).toHaveLength(1);
   });
 
