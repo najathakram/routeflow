@@ -31,7 +31,7 @@ let mockRecRead = true;
 let mockKeepsFrom: string | null = null;
 let mockPrices: unknown[] | null = null;
 /** The server's figure for a picked plan the business has a special price for. */
-let mockQuoted: Record<string, number> = {};
+let mockQuoted: Record<string, number> | null = {}; // null: an older server, its quote has no such field
 jest.mock("@/lib/api/billing", () => ({
   ...jest.requireActual("@/lib/api/billing"),
   usePlans: () => ({
@@ -63,7 +63,7 @@ jest.mock("@/lib/api/billing", () => ({
         change: {
           action: mockAction,
           proratedNow: null,
-          ownPrice: mockQuoted[b.planKey] ?? null,
+          ...(mockQuoted && { ownPrice: mockQuoted[b.planKey] ?? null }),
           keepsRenewalAt: mockKeepsFrom,
         },
       });
@@ -172,6 +172,47 @@ it.each([
   expect(card("Enterprise").getByText("Custom")).toBeInTheDocument();
   expect(card("Enterprise").queryByText(/\$/)).toBeNull();
   expect(card("Growth").getByText(growth)).toBeInTheDocument();
+});
+
+describe("an older server, which names no plan with the special price", () => {
+  beforeEach(() => {
+    mockSub = view({ planKey: "GROWTH", ownPrice: { monthly: 100 } });
+    mockQuoted = null;
+  });
+
+  it("the plan they are on: card, summary and due today read $100", () => {
+    render(<ChoosePlanPage />);
+    expect(card("Growth").getByText("$100")).toBeInTheDocument();
+    expect(card("Scale").getByText("$599")).toBeInTheDocument();
+    choose("Growth");
+    expect(summary().getAllByText("$100")).toHaveLength(2);
+    expect(summary().queryByText("$249")).toBeNull();
+  });
+
+  it.each([
+    ["monthly: that server still charges it on Scale", 100, "$100"],
+    ["yearly only: Scale's list price", null, "$599"],
+  ])("another plan picked, special price %s", (_n, monthly, shown) => {
+    mockSub = view({ planKey: "GROWTH", ownPrice: { monthly } });
+    render(<ChoosePlanPage />);
+    choose("Scale");
+    expect(summary().getAllByText(shown)).toHaveLength(2);
+  });
+
+  it("Enterprise reads its amount", () => {
+    mockCurrent = "ENTERPRISE";
+    mockSub = view({ planKey: "ENTERPRISE", ownPrice: { monthly: 100 } });
+    render(<ChoosePlanPage />);
+    expect(card("Enterprise").getByText("$100")).toBeInTheDocument();
+    expect(card("Growth").getByText("$249")).toBeInTheDocument();
+  });
+
+  it("the new server's null stays the list price, whatever the page had read before", () => {
+    mockQuoted = {};
+    render(<ChoosePlanPage />);
+    choose("Growth");
+    expect(summary().getAllByText("$249")).toHaveLength(2);
+  });
 });
 
 it("without a special price the cards and summary read the list price", () => {
