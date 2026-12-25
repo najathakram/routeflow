@@ -1,4 +1,4 @@
-import { lacksPrice, overrideOn, priceOverrideOf, sameOverride } from "./price-override";
+import { onArrival, overrideOn, priceOverrideOf, sameOverride } from "./price-override";
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { CronExpression } from "@nestjs/schedule";
 import { LeaderCron } from "../common/cron-lock";
@@ -412,7 +412,7 @@ export class BillingCronService {
           // what the MRR snapshot counted (the stored snapshot, NULL ⇒ 0) — never a catalog price for
           // the plan being left. A consistent override row therefore books Δ0.
           // W-3058: a target whose list price is gone by now takes the special price along: never a $0 month.
-          const paid = lacksPrice(targetDef) ? { ...cur, priceOverridePlanKey: null } : cur;
+          const paid = onArrival(cur, targetDef);
           const override = priceOverrideOf(paid, target);
           const newBase = override ?? this.planMonthly(targetVersion, target);
 

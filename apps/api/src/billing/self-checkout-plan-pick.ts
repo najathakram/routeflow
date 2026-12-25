@@ -119,7 +119,7 @@ export interface PickTerms {
  */
 export async function readPickTerms(
   d: {
-    prisma: Pick<PrismaService, "tenant" | "tenantConfig">;
+    prisma: Pick<PrismaService, "tenant">;
     catalog: Pick<PlanCatalogService, "getPublishedCatalog" | "getVersionForTenant">;
   },
   tenantId: string,

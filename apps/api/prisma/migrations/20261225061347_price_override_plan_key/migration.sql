@@ -14,7 +14,8 @@
 --
 -- ROLLBACK of the code: older code ignores the column and counts a set-aside price on any plan again. Before rolling
 -- back, and again before rolling forward, list the rows that carry a mark:
---   SELECT "tenantId", "planKey", "priceOverridePlanKey" FROM "TenantSubscription" WHERE "priceOverridePlanKey" IS NOT NULL;
+--   SELECT "tenantId", "planKey", "priceOverridePlanKey" FROM "TenantSubscription" WHERE "priceOverridePlanKey" IS NOT NULL
+--     AND ("priceOverrideMonthly" IS NOT NULL OR "priceOverrideAnnual" IS NOT NULL);
 -- ROLLBACK of the column (only on an SA ruling, after the code that reads it is gone):
 --   ALTER TABLE "TenantSubscription" DROP COLUMN "priceOverridePlanKey";
 

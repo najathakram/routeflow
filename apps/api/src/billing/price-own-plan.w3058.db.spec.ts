@@ -382,7 +382,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
         },
       ],
       trial_end ? "trialing" : "active",
-      ["starter", "growth", "scale", "all_in", "enterprise"].map((k) => ({
+      ["starter", "growth", "scale", "all_in", "enterprise", "core"].map((k) => ({
         id: `rf_plan_${k}`,
         name: k,
         active: true,
@@ -429,6 +429,8 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
   };
   const mark = async (id: string) => (await row(id)).priceOverridePlanKey;
   const booked = async (id: string) => Number((await row(id)).basePriceSnapshot);
+  const save = (id: string, dto: Record<string, unknown>) =>
+    admin.updateTenantPriceOverride(id, dto as any, null);
 
   describe("the free trial", () => {
     it("Growth $249 with a special $100, picks Scale $499: every number is $499", async () => {
@@ -686,12 +688,12 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
   });
 
   describe("a business that already pays its special price", () => {
-    const paying = async (o: Start = {}) => {
+    const paying = async (o: Start = {}, pays = SPECIAL) => {
       const id = await business(o);
       const card = await pay(await openPage(id));
       await prisma.tenant.update({ where: { id }, data: { status: "ACTIVE" } });
       await firstChargePaid(id, card);
-      expect([await booked(id), billedCents(card)]).toEqual([SPECIAL, SPECIAL * 100]);
+      expect([await booked(id), billedCents(card)]).toEqual([pays, pays * 100]);
       return { id, card };
     };
     /** The renewal of February 1: the price reaches the card the day before, the plan the night after. */
@@ -874,6 +876,168 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
         null,
       ]);
     });
+
+    describe("a price saved, or a list price gone, while a move is waiting", () => {
+      /** The plan, and the one figure its page, its booked price and its card say. */
+      const pays = async (id: string, card: any) => ({
+        plan: (await row(id)).planKey,
+        page: (await page(id)).monthlyPrice,
+        booked: await booked(id),
+        card: billedCents(card) / 100,
+      });
+      const all = (plan: string, price: number) => ({
+        plan,
+        page: price,
+        booked: price,
+        card: price,
+      });
+      /** The business schedules it itself: the quote and the mail say `price`. */
+      const moves = async (
+        id: string,
+        to: string,
+        price: number,
+        special: number | null = null,
+      ) => {
+        const { change } = await quote(id, to);
+        expect(change).toMatchObject({ action: "DOWNGRADE", ownPrice: special });
+        await api.downgrade(user(id), { targetPlanKey: to } as any);
+        expect(mails.at(-1)?.text).toContain(`$${price}.00`);
+      };
+      const adminMoves = (id: string, plan: string) =>
+        admin.updatePlan(id, { plan, reason: "asked by phone" } as any, null as any);
+      /** A new month on the plan it moved to. */
+      const nextMonth = async (id: string, card: any) => {
+        const [periodStart, periodEnd] = ["2027-02-01T12:00:00.000Z", "2027-03-01T12:00:00.000Z"];
+        Object.assign(card.fake.state.items[0], {
+          current_period_start: Date.parse(periodStart) / 1000,
+          current_period_end: Date.parse(periodEnd) / 1000,
+        });
+        await prisma.tenantSubscription.update({
+          where: { tenantId: id },
+          data: { periodStart: new Date(periodStart), periodEnd: new Date(periodEnd) },
+        });
+      };
+      const renewMarch = async () => {
+        jest.setSystemTime(new Date("2027-02-28T18:00:00.000Z"));
+        await scheduled.applyDue();
+        jest.setSystemTime(new Date("2027-03-02T02:00:00.000Z"));
+        await cron.applyScheduledDowngrades();
+      };
+      const withoutStarterPrice = async (run: () => Promise<void>) => {
+        const where = { planVersionId: createdCatalogId, planKey: "STARTER" };
+        await prisma.planDefinition.updateMany({ where, data: { monthlyPrice: null } });
+        try {
+          await run();
+        } finally {
+          await prisma.planDefinition.updateMany({ where, data: { monthlyPrice: STARTER } });
+        }
+      };
+
+      it.each([
+        ["changed", 400, 420],
+        ["given for the first time", null, 400],
+      ])(
+        "its own move waits and Scale's price is %s: Growth at $249, as mailed",
+        async (_n, had, given) => {
+          const { id, card } = await paying({ plan: "SCALE", monthly: had }, had ?? SCALE);
+          await moves(id, "GROWTH", GROWTH);
+          await save(id, { monthly: given, annual: null, planKey: "SCALE" });
+          expect(await pays(id, card)).toEqual(all("SCALE", given));
+          await renew();
+          expect(await pays(id, card)).toEqual(all("GROWTH", GROWTH));
+        },
+      );
+
+      it("its own move waits, Scale's price is removed and given again: Growth at $249, as mailed", async () => {
+        const { id, card } = await paying({ plan: "SCALE" });
+        await moves(id, "GROWTH", GROWTH);
+        await save(id, { monthly: null, annual: null, planKey: "SCALE" });
+        expect(await pays(id, card)).toEqual(all("SCALE", SCALE));
+        await save(id, { monthly: 400, annual: null, planKey: "SCALE" });
+        await renew();
+        expect(await pays(id, card)).toEqual(all("GROWTH", GROWTH));
+      });
+
+      it("the platform admin schedules its waiting move again, then gives a first price: $400 goes along", async () => {
+        const { id, card } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+        await moves(id, "GROWTH", GROWTH);
+        await adminMoves(id, "GROWTH");
+        await save(id, { monthly: 400, annual: null, planKey: "SCALE" });
+        await renew();
+        expect(await pays(id, card)).toEqual(all("GROWTH", 400));
+      });
+
+      it("the platform admin schedules a move with no price, then gives one: $400 goes along, as before", async () => {
+        const { id, card } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+        await adminMoves(id, "GROWTH");
+        await save(id, { monthly: 400, annual: null, planKey: "SCALE" });
+        await renew();
+        expect(await pays(id, card)).toEqual(all("GROWTH", 400));
+      });
+
+      it.each([
+        ["with no price", null, SCALE],
+        ["its $100 kept for Scale", SPECIAL, SPECIAL],
+      ])(
+        "a second move of its own, %s, then Growth's first price: Starter at $99, as mailed",
+        async (_n, had, paid) => {
+          const { id, card } = await paying({ plan: "SCALE", monthly: had }, paid);
+          await moves(id, "GROWTH", GROWTH);
+          await renew();
+          await nextMonth(id, card);
+          await moves(id, "STARTER", STARTER);
+          await save(id, { monthly: 200, annual: null, planKey: "GROWTH" });
+          expect(await pays(id, card)).toEqual(all("GROWTH", 200));
+          await renewMarch();
+          expect(await pays(id, card)).toEqual(all("STARTER", STARTER));
+        },
+      );
+
+      it("on Scale at $499, $100 kept for Growth: Core has no list price, so $100 goes along on the day, not before", async () => {
+        const { id, card } = await paying();
+        await api.upgrade(user(id), { planKey: "SCALE" } as any);
+        await moves(id, "CORE", SPECIAL, SPECIAL);
+        expect(await pays(id, card)).toEqual(all("SCALE", SCALE));
+        await api.resume(user(id));
+        await billing.syncStripeSubscriptionPrice(id);
+        expect(await pays(id, card)).toEqual(all("SCALE", SCALE));
+        await moves(id, "CORE", SPECIAL, SPECIAL);
+        await renew();
+        expect(await pays(id, card)).toEqual(all("CORE", SPECIAL));
+      });
+
+      it("the same, scheduled by the platform admin: still $499 on Scale until the day", async () => {
+        const { id, card } = await paying();
+        await api.upgrade(user(id), { planKey: "SCALE" } as any);
+        await adminMoves(id, "CORE");
+        await billing.syncStripeSubscriptionPrice(id);
+        expect(await pays(id, card)).toEqual(all("SCALE", SCALE));
+        await renew();
+        expect(await pays(id, card)).toEqual(all("CORE", SPECIAL));
+      });
+
+      it("Starter's list price goes while its own move waits: a price is saved, and $120 goes along", async () => {
+        const { id, card } = await paying();
+        await moves(id, "STARTER", STARTER);
+        await withoutStarterPrice(async () => {
+          await save(id, { monthly: 120, annual: null, planKey: "GROWTH" });
+          expect(await pays(id, card)).toEqual(all("GROWTH", 120));
+          const move = await pricing.scheduledPrice(id, new Date("2027-02-01T12:00:00.000Z"));
+          expect(move).toMatchObject({ planKey: "STARTER", monthly: 120 });
+          await renew();
+          expect(await pays(id, card)).toEqual(all("STARTER", 120));
+        });
+      });
+
+      it("Starter's list price goes while its own move waits: it still moves up to Scale, at $499", async () => {
+        const { id, card } = await paying();
+        await moves(id, "STARTER", STARTER);
+        await withoutStarterPrice(async () => {
+          await api.upgrade(user(id), { planKey: "SCALE" } as any);
+          expect(await pays(id, card)).toEqual(all("SCALE", SCALE));
+        });
+      });
+    });
   });
 
   describe("a trial that ended, paying by card first", () => {
@@ -925,9 +1089,6 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
   });
 
   describe("the platform admin", () => {
-    const save = (id: string, dto: Record<string, unknown>) =>
-      admin.updateTenantPriceOverride(id, dto as any, null);
-
     it("sees the price kept for Growth apart from Scale's own, and an empty save leaves it there", async () => {
       const id = await business();
       await pick(id, "SCALE");
@@ -947,7 +1108,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
       const id = await business();
       await pick(id, "SCALE");
       await save(id, { monthly: 400, annual: null });
-      expect([await mark(id), (await page(id)).monthlyPrice]).toEqual([null, 400]);
+      expect([await mark(id), (await page(id)).monthlyPrice]).toEqual(["SCALE", 400]);
       expect(await admin.getTenantPricing(id)).toMatchObject({
         override: { monthly: 400 },
         setAside: null,
@@ -967,6 +1128,22 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
       await pick(id, "SCALE");
       await save(id, { monthly: SPECIAL, annual: null, planKey: "GROWTH" });
       expect([await mark(id), (await page(id)).monthlyPrice]).toEqual(["GROWTH", SCALE]);
+    });
+
+    it("the same on Core, which has no list price: it counts on Core; a database error is not taken for that", async () => {
+      const id = await business();
+      await pick(id, "CORE");
+      const form = { monthly: undefined, annual: 900, planKey: "GROWTH" };
+      await prisma.tenantSubscription.update({
+        where: { tenantId: id },
+        data: { priceOverridePlanKey: "GROWTH" },
+      });
+      const read = jest.spyOn(pricing, "resolveCatalogPricing");
+      read.mockRejectedValueOnce(new Error("connection lost"));
+      await expect(save(id, form)).rejects.toThrow("connection lost");
+      expect((await row(id)).priceOverrideAnnual).toBeNull();
+      await save(id, form);
+      expect([await mark(id), (await page(id)).monthlyPrice]).toEqual(["CORE", SPECIAL]);
     });
 
     it("clears the price kept for Growth by naming Growth", async () => {

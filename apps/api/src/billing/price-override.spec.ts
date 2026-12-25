@@ -4,6 +4,7 @@ import {
   markAfterMove,
   mergeOverride,
   monthlyStep,
+  onArrival,
   afterOwnMove,
   stepsDown,
   itemUnitAmount,
@@ -106,6 +107,7 @@ describe("price-override helpers (SA-733 D8 / M7)", () => {
     expect(mergeOverride(kept, { monthly: 400 }, "SCALE", "SCALE")).toEqual({
       ...none,
       monthly: 400,
+      planKey: "SCALE",
     });
     // on Scale, saved for Growth
     expect(mergeOverride(row(null), { monthly: 100 }, "GROWTH", "SCALE")).toEqual({
@@ -120,7 +122,13 @@ describe("price-override helpers (SA-733 D8 / M7)", () => {
       annual: 900,
       planKey: "GROWTH",
     });
-    expect(mergeOverride(kept, nothing, "GROWTH", "SCALE")).toEqual(none);
+    expect(mergeOverride(kept, nothing, "GROWTH", "SCALE")).toEqual({ ...none, planKey: "GROWTH" });
+    // the first price after its own move was scheduled: the name that move left stays
+    expect(mergeOverride(row(null, null, "SCALE"), { monthly: 400 }, "SCALE", "SCALE")).toEqual({
+      ...none,
+      monthly: 400,
+      planKey: "SCALE",
+    });
     // the price of the plan the business is on, whose mark is empty, is not another plan's
     expect(mergeOverride(row(400, 4000), { monthly: 100 }, "GROWTH", "SCALE")).toEqual({
       ...none,
@@ -174,6 +182,35 @@ describe("price-override helpers (SA-733 D8 / M7)", () => {
     ],
   ] as const)("W-3058 markAfterMove: %s", (_n, r, from, to, staysBehind, mark) => {
     expect(markAfterMove(r, { from, to, staysBehind })).toBe(mark);
+  });
+
+  it.each([
+    // [row, own move, mark after a move that waits for the renewal from Scale to Growth]
+    ["its own, no price yet", row(null), true, "SCALE"],
+    ["its own, no price, an old name", row(null, null, "ALL_IN"), true, "SCALE"],
+    ["its own, a price", row(100), true, "SCALE"],
+    ["its own, a price kept for another plan", row(100, null, "ALL_IN"), true, "ALL_IN"],
+    [
+      "the back office, no price, the name its own move left",
+      row(null, null, "SCALE"),
+      false,
+      null,
+    ],
+    ["the back office, a price", row(100, null, "SCALE"), false, null],
+    ["the back office, a price kept for another plan", row(100, null, "ALL_IN"), false, "ALL_IN"],
+  ] as const)("W-3058 markAfterMove, scheduled: %s", (_n, r, staysBehind, mark) => {
+    const move = { from: "SCALE", to: "GROWTH", staysBehind, scheduled: true };
+    expect(markAfterMove(r, move)).toBe(mark);
+    // whether the target has a list price is judged on the day
+    expect(markAfterMove(r, { ...move, toHasNoPrice: true })).toBe(mark);
+  });
+
+  it("W-3058 onArrival: no list price on the day (or no such plan) takes the price along, $0 is a price", () => {
+    const kept = row(100, null, "SCALE");
+    for (const def of [{ monthlyPrice: null }, undefined])
+      expect(onArrival(kept, def)).toEqual(row(100));
+    for (const def of [{ monthlyPrice: 0 }, { monthlyPrice: 99 }])
+      expect(onArrival(kept, def)).toBe(kept);
   });
 
   it("W-3058 afterOwnMove: only the plan the price is for changes", () => {

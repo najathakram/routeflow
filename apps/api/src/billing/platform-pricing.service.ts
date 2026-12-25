@@ -11,7 +11,7 @@ import {
 import { targetVersionFor } from "./addon-inclusion";
 import { snapToBoundary } from "./rf-invoice/calendar-windows";
 import { toCents } from "@routeflow/pricing";
-import { overrideColumns, overrideOn, type ProposedOverride } from "./price-override";
+import { onArrival, overrideColumns, overrideOn, type ProposedOverride } from "./price-override";
 import {
   PLAN_PRICE_INVALID_MESSAGE,
   PLAN_PRICE_NOT_SET_MESSAGE,
@@ -129,7 +129,8 @@ export class PlatformPricingService {
       throw e;
     });
     const planKey = normalizePlanKey(target) ?? target;
-    return { ...this.priced(tenantId, planKey, found?.def, overrideOn(sub, planKey)), effectiveAt };
+    const override = overrideOn(onArrival(sub, found?.def), planKey);
+    return { ...this.priced(tenantId, planKey, found?.def, override), effectiveAt };
   }
 
   /** W-3024: {@link resolveScheduledMove}, but a target nobody has priced is null (logged): today's price stays. */

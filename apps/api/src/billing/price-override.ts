@@ -80,6 +80,7 @@ export function setAsidePrice(
 /**
  * W-3058: the plan the special price is for after a move. A business that moves itself, charged or not, leaves its price
  * behind on the plan it was set for. A move the back office makes takes the price along. No price, or no change of plan: as it was.
+ * A price that is not there yet follows the same rule once a move is waiting: the mark says whether it stays behind.
  */
 export function markAfterMove(
   row: SpecialPriceRow | null | undefined,
@@ -89,11 +90,17 @@ export function markAfterMove(
     staysBehind: boolean;
     /** The target has no list price: the price goes along whatever it was set for, or nobody could say what it costs. */
     toHasNoPrice?: boolean;
+    /** The move waits for the renewal: a price may still be saved, and {@link onArrival} judges the target on the day. */
+    scheduled?: boolean;
   },
 ): string | null {
   const mark = row?.priceOverridePlanKey ?? null;
-  if (move.toHasNoPrice) return null;
-  if (!holdsPrice(row) || samePlan(move.from, move.to)) return mark;
+  if (move.toHasNoPrice && !move.scheduled) return null;
+  if (samePlan(move.from, move.to)) return mark;
+  if (!holdsPrice(row)) {
+    if (!move.scheduled) return mark;
+    return move.staysBehind ? currentName(move.from) : null;
+  }
   if (move.staysBehind) return mark ?? currentName(move.from);
   return mark != null && samePlan(mark, move.from) ? null : mark;
 }
@@ -101,12 +108,21 @@ export function markAfterMove(
 /** W-3058: the row as a business's OWN move from `from` to `to` leaves it. Only the mark differs. */
 export const afterOwnMove = <T extends SpecialPriceRow>(
   row: T,
-  move: { from: string | null; to: string; toHasNoPrice?: boolean },
+  move: { from: string | null; to: string; toHasNoPrice?: boolean; scheduled?: boolean },
 ): T => ({ ...row, priceOverridePlanKey: markAfterMove(row, { ...move, staysBehind: true }) });
 
 /** A plan on sale without a list price. A custom plan (Enterprise) is not: its price is agreed, see {@link holdsPriceFor}. */
 export const lacksPrice = (def?: { isCustom: boolean; monthlyPrice: unknown }) =>
   def != null && !def.isCustom && def.monthlyPrice == null;
+
+/**
+ * The row on the day a scheduled move arrives at `def`. With no list price there (it may have gone while the move waited)
+ * the price goes along whatever it was set for: never a refusal, never $0. Every reader of a scheduled price asks this.
+ */
+export const onArrival = <T extends SpecialPriceRow>(
+  row: T,
+  def: { monthlyPrice?: unknown } | null | undefined,
+): T => (def?.monthlyPrice == null ? { ...row, priceOverridePlanKey: null } : row);
 
 /** The special fee before and after a move: null where that plan is at its list price. */
 export interface FeeStep {
@@ -279,7 +295,8 @@ export function priceOverrideIdempotencyKey(parts: {
 
 /**
  * The special price a back-office save leaves behind: `undefined` keeps the figure that counts on `savePlan`, `null` clears
- * it. A save that holds nothing leaves a price kept for ANOTHER plan alone (the form showed that plan's boxes empty).
+ * it. A save that holds nothing leaves a price kept for ANOTHER plan alone (the form showed that plan's boxes empty). A row
+ * that names a plan keeps naming one: an empty name would take the price along on a move that is already waiting.
  */
 export function mergeOverride(
   existing: SpecialPriceRow | null | undefined,
@@ -295,12 +312,12 @@ export function mergeOverride(
   const monthly = dto.monthly === undefined ? (kept?.monthly ?? null) : dto.monthly;
   const annual = dto.annual === undefined ? (kept?.annual ?? null) : dto.annual;
   if (monthly == null && annual == null) {
-    return kept ? { monthly, annual, planKey: null } : stored;
+    return kept ? { monthly, annual, planKey: stored.planKey } : stored;
   }
   return {
     monthly,
     annual,
-    planKey: samePlan(savePlan, onPlan) ? null : currentName(savePlan),
+    planKey: stored.planKey == null && samePlan(savePlan, onPlan) ? null : currentName(savePlan),
   };
 }
 

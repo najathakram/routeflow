@@ -19,7 +19,7 @@ import {
   type PlanChangeAudience,
 } from "./plan-change-stripe";
 import { resolvePlanPrice } from "./plan-price";
-import { overrideOn } from "./price-override";
+import { onArrival, overrideOn } from "./price-override";
 import { underTenantPriceLock } from "./price-lock";
 import { CHECKOUT_ADDON_EXPAND, stripeAddonItemIds } from "./stripe-addon-items";
 import {
@@ -204,7 +204,10 @@ export class ScheduledPriceChangeService {
           ? findPlanDefinition(published.definitions, sub.downgradeToPlanKey)
           : undefined;
       }
-      const target = resolvePlanPrice(targetDef, overrideOn(sub, sub.downgradeToPlanKey));
+      const target = resolvePlanPrice(
+        targetDef,
+        overrideOn(onArrival(sub, targetDef), sub.downgradeToPlanKey),
+      );
       if (!kept.ok || !target.ok) return true;
       const targetCents = toCents(target.monthly);
       if (targetCents === toCents(kept.monthly)) return false; // a custom fee: no lower price was pushed
@@ -326,7 +329,10 @@ export class ScheduledPriceChangeService {
         : undefined;
     }
     const kept = resolvePlanPrice(keptDef, overrideOn(sub, sub.planKey));
-    const cleared = resolvePlanPrice(clearedDef, overrideOn(sub, scheduledTargetPlanKey));
+    const cleared = resolvePlanPrice(
+      clearedDef,
+      overrideOn(onArrival(sub, clearedDef), scheduledTargetPlanKey),
+    );
     if (!kept.ok || !cleared.ok) {
       // A caller that is about to PRORATE from Stripe's price (an upgrade, an admin edit) must not go on blind.
       if (!opts.mustBeCleared) {
@@ -443,7 +449,7 @@ export class ScheduledPriceChangeService {
       if (!published || !targetDef) return this.refuse(tenantId, "price_unresolvable", target);
       version = published;
     }
-    const price = resolvePlanPrice(targetDef, overrideOn(sub, target));
+    const price = resolvePlanPrice(targetDef, overrideOn(onArrival(sub, targetDef), target));
     if (!price.ok) return this.refuse(tenantId, "price_unresolvable", target);
 
     let stripeSub: any;

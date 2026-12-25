@@ -89,6 +89,7 @@ import {
   holdsPrice,
   holdsPriceFor,
   lacksPrice,
+  onArrival,
   monthlyStep,
   overrideOn,
   priceOverrideOf,
@@ -1569,7 +1570,7 @@ export class SubscriptionMutationService {
   ): Promise<DowngradeNoticeDetails> {
     const pinned = await inclusionCatalogFor(this.catalog, sub as never, tenant);
     const { def } = await targetVersionFor(this.catalog, pinned, toKey);
-    const override = priceOverrideOf(sub, toKey);
+    const override = priceOverrideOf(onArrival(sub, def), toKey);
     const monthly = override ?? (def.monthlyPrice != null ? Number(def.monthlyPrice) : null);
     // #4393 L-4/N-1: annual is not paid monthly; read B L-4: a 100% coupon pays nothing.
     const price = billingIntervalOf(sub) === "month" && !sub.couponFull ? monthly : null;
@@ -1976,12 +1977,8 @@ export class SubscriptionMutationService {
       );
     }
 
-    // W-3058: which plan the special price is for is settled when the move is scheduled.
-    const own = afterOwnMove(sub, {
-      from: fromKey,
-      to: targetPlanKey,
-      toHasNoPrice: lacksPrice(def),
-    });
+    // W-3058: which plan the special price is for is settled when the move is scheduled, also for a price saved later.
+    const own = afterOwnMove(sub, { from: fromKey, to: targetPlanKey, scheduled: true });
     await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId); // W-1338 L14, under the lock
     // W-3024: a price already pushed for the old target comes off the card before the row points elsewhere
     if (sub.stripeSubId && sub.downgradeToPlanKey && sub.downgradeToPlanKey !== targetPlanKey)

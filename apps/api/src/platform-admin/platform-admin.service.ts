@@ -1182,6 +1182,13 @@ export class PlatformAdminService {
     );
     const rankFrom = planRank(fromKey);
     const rankTo = planRank(targetPlanKey);
+    const isRankedPlanChange =
+      rankFrom >= 0 &&
+      rankTo >= 0 &&
+      rankFrom !== rankTo &&
+      !definition.isCustom &&
+      !fromDefinition?.isCustom;
+    const waitsForRenewal = isRankedPlanChange && rankTo < rankFrom && before.status === "ACTIVE";
     // W-3058: a move the back office makes takes the special price along, unless it is kept for another plan.
     const ownSub = priorSub && {
       ...priorSub,
@@ -1190,19 +1197,14 @@ export class PlatformAdminService {
         to: definition.planKey,
         staysBehind: false,
         toHasNoPrice: !resolvePlanPrice(definition, null).ok,
+        scheduled: waitsForRenewal,
       }),
     };
-    const isRankedPlanChange =
-      rankFrom >= 0 &&
-      rankTo >= 0 &&
-      rankFrom !== rankTo &&
-      !definition.isCustom &&
-      !fromDefinition?.isCustom;
 
     // `before.status` was read once, at the very top of this method, before this call wrote
     // anything — the tenant's status immediately prior to this mutation, exactly what
     // applyScheduledDowngrades() will see if a schedule is armed here.
-    if (isRankedPlanChange && rankTo < rankFrom && before.status === "ACTIVE") {
+    if (waitsForRenewal) {
       // DOWNGRADE (ACTIVE tenant only) — schedule at period end, no proration/credit: the same
       // fields SubscriptionMutationService.downgrade() writes, never applied instantly. R4 (the
       // ledger trap): the MRR delta is booked ONLY when billing-cron.service.ts
@@ -2659,13 +2661,14 @@ export class PlatformAdminService {
     });
     // W-3058: the price is for the plan the form was opened on; left out, the plan the business is on.
     const currentPlan = this._resolveDisplayPlanKey({ plan, subscription: existing });
-    const proposed = mergeOverride(existing, dto, dto.planKey ?? currentPlan, currentPlan);
+    let proposed = mergeOverride(existing, dto, dto.planKey ?? currentPlan, currentPlan);
     if (priceOverrideOf(overrideColumns(proposed), currentPlan) == null) {
       // Throws BadRequestException when the catalog can't price this tenant's plan.
       await this.platformPricingService.resolveCatalogPricing(id).catch((e) => {
         // A plan with no list price takes the price it is given, whatever plan the form showed: never a refusal.
-        if (proposed.monthly == null) throw e;
-        proposed.planKey = null;
+        // Any other failure (the database) is not that answer.
+        if (proposed.monthly == null || !(e instanceof BadRequestException)) throw e;
+        proposed = mergeOverride(existing, proposed, currentPlan, currentPlan);
       });
     }
     // W-1338 L14: a fee change closes the open payment link (it would complete at the old price), after the refusal above
@@ -2803,7 +2806,7 @@ export class PlatformAdminService {
       AdminAuditAction.TENANT_CONFIG_UPDATED,
       priceOverrideAudit({
         dto,
-        forPlan: proposed.planKey,
+        forPlan: setAsidePrice(overrideColumns(proposed), currentPlan)?.planKey ?? null,
         effective,
         before,
         after: pricing,
