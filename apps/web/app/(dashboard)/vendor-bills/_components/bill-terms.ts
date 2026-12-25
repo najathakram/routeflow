@@ -27,13 +27,3 @@ export function getDaysForBillTerms(terms: string): number | null {
       return null;
   }
 }
-
-/** Add calendar days to a YYYY-MM-DD date, in UTC end to end — mirrors
- *  invoices/new/page.tsx's addDaysIso (local-getter math loses a day across a
- *  DST boundary). */
-export function addBillDaysIso(iso: string, days: number): string {
-  const d = new Date(`${iso}T00:00:00Z`);
-  if (Number.isNaN(d.getTime())) return iso;
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}

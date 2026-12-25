@@ -64,7 +64,8 @@ import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
-import { addBillDaysIso, BILL_TERMS_OPTIONS, getDaysForBillTerms } from "./_components/bill-terms";
+import { addDaysIso } from "@/lib/invoice-terms";
+import { BILL_TERMS_OPTIONS, getDaysForBillTerms } from "./_components/bill-terms";
 import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
 import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
 import { BILL_COLUMNS, BillsList } from "./_components/BillsList";
@@ -377,7 +378,7 @@ function CreateBillModal({
     const days = getDaysForBillTerms(supplierDefault);
     if (days === null) return;
     setTermsLabel(supplierDefault);
-    setDueDate(addBillDaysIso(billDate, days));
+    setDueDate(addDaysIso(billDate, days));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supplierId, suppliers]);
 
@@ -386,7 +387,7 @@ function CreateBillModal({
     const days = getDaysForBillTerms(t);
     if (days !== null) {
       dueDateEditedRef.current = false;
-      setDueDate(addBillDaysIso(billDate, days));
+      setDueDate(addDaysIso(billDate, days));
     }
   }
 
@@ -394,7 +395,7 @@ function CreateBillModal({
     setBillDate(d);
     if (dueDateEditedRef.current) return;
     const days = getDaysForBillTerms(termsLabel);
-    if (days !== null && d) setDueDate(addBillDaysIso(d, days));
+    if (days !== null && d) setDueDate(addDaysIso(d, days));
   }
 
   function updateLineItem(i: number, updates: Partial<LineItemRow>) {
