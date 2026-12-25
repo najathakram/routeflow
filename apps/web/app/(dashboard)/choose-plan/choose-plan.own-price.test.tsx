@@ -28,6 +28,7 @@ let mockSub: unknown;
 let mockCurrent = "GROWTH";
 let mockAction = "SUBSCRIBE";
 let mockRecRead = true;
+let mockKeepsFrom: string | null = null;
 let mockPrices: unknown[] | null = null;
 /** The server's figure for a picked plan the business has a special price for. */
 let mockQuoted: Record<string, number> = {};
@@ -59,7 +60,12 @@ jest.mock("@/lib/api/billing", () => ({
         lines: [{ key: b.planKey, name: "Plan", quantity: 1, cyclePrice: list, included: false }],
         dueToday: list,
         renewalAt: "2027-01-15T00:00:00.000Z",
-        change: { action: mockAction, proratedNow: null, ownPrice: mockQuoted[b.planKey] ?? null },
+        change: {
+          action: mockAction,
+          proratedNow: null,
+          ownPrice: mockQuoted[b.planKey] ?? null,
+          keepsRenewalAt: mockKeepsFrom,
+        },
       });
     },
     isPending: false,
@@ -91,6 +97,7 @@ beforeEach(() => {
   mockCurrent = "GROWTH";
   mockAction = "SUBSCRIBE";
   mockRecRead = true;
+  mockKeepsFrom = null;
   mockPrices = null;
   mockQuoted = { GROWTH: 100 };
 });
@@ -209,4 +216,27 @@ it.each([
   mockPrices = [value];
   render(<ChoosePlanPage />);
   expect(card("P0").getByText(shown as string)).toBeInTheDocument();
+});
+
+it.each([
+  ["a special price", 1200, "$1,200.00"],
+  ["the list price", 599, "$599.00"],
+])("keeping the plan at %s: the window says from which day it pays what", (_n, monthly, says) => {
+  mockCurrent = "SCALE";
+  mockAction = "KEEP_CURRENT";
+  mockKeepsFrom = "2027-02-01T12:00:00.000Z";
+  mockSub = view({
+    status: "ACTIVE",
+    planKey: "SCALE",
+    planName: "Scale",
+    cycle: "MONTHLY",
+    monthlyPrice: monthly,
+    renewalAt: mockKeepsFrom,
+    downgradeToPlanKey: "GROWTH",
+  });
+  render(<ChoosePlanPage />);
+  fireEvent.click(card("Scale").getByRole("button", { name: "Keep this plan" }));
+  expect(
+    summary().getByText(`You keep Scale. From February 1 you pay ${says} a month.`),
+  ).toBeInTheDocument();
 });

@@ -47,3 +47,17 @@ export function feeChangeEmail(p: FeeChangeEmailInput): BillingEmailTemplate {
     why: `You are getting this because ${BRAND.name} changed the fee for ${p.businessName} and you manage its billing.`,
   });
 }
+
+/** W-3058: the business undid a scheduled move or cancellation. `line` is the sentence the keep window shows too. */
+export function planKeptEmail(
+  businessName: string,
+  planName: string,
+  line: string,
+): BillingEmailTemplate {
+  return routeflowNotice({
+    subject: `You keep ${planName}`,
+    heading: `You keep ${planName}`,
+    lines: [[line]],
+    why: `You are getting this because you manage the billing for ${businessName}.`,
+  });
+}

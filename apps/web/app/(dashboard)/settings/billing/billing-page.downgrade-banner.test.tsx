@@ -86,7 +86,7 @@ describe("B1371 scheduled downgrade banner", () => {
     renderWithProviders(<BillingSettingsPage />);
     expect(await screen.findByText(/Changes to/)).toBeInTheDocument();
     expect(bannerText()).toMatch(
-      /^Changes to Growth on .+\. Your team, customers and data stay as they are\.$/,
+      /^Changes to Growth on .+\. Your team, customers and data stay as they are\. If you keep Scale, you pay \$300 a month from .+\.$/,
     );
     expect(bannerText()).not.toMatch(/read-only/i);
     expect(screen.getByRole("button", { name: "Keep current plan" })).toBeInTheDocument();

@@ -96,10 +96,12 @@ export class PlatformPricingService {
   /**
    * W-2978: the price a scheduled move will leave the tenant on, by the nightly job's own rule (target's version,
    * special price kept when it counts there). Null with nothing scheduled, or when `from` is before the move (snapped as windows are).
+   * `proposed`: the special price a save would leave, not written yet.
    */
   async resolveScheduledMove(
     tenantId: string,
     from?: Date,
+    proposed?: ProposedOverride,
   ): Promise<(ResolvedTenantPricing & { effectiveAt: Date }) | null> {
     const tenant = await this.prisma.tenant.findUnique({
       where: { id: tenantId },
@@ -129,14 +131,15 @@ export class PlatformPricingService {
       throw e;
     });
     const planKey = normalizePlanKey(target) ?? target;
-    const override = overrideOn(onArrival(sub, found?.def), planKey);
+    const special = proposed ? overrideColumns(proposed) : sub;
+    const override = overrideOn(onArrival(special, found?.def), planKey);
     return { ...this.priced(tenantId, planKey, found?.def, override), effectiveAt };
   }
 
   /** W-3024: {@link resolveScheduledMove}, but a target nobody has priced is null (logged): today's price stays. */
-  async scheduledPrice(tenantId: string, by: Date) {
+  async scheduledPrice(tenantId: string, by: Date, proposed?: ProposedOverride) {
     try {
-      return await this.resolveScheduledMove(tenantId, by);
+      return await this.resolveScheduledMove(tenantId, by, proposed);
     } catch (e) {
       if (!(e instanceof BadRequestException)) throw e;
       this.logger.warn(`Tenant ${tenantId}: the scheduled move has no price, today's price stays`);

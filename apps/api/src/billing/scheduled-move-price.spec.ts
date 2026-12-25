@@ -193,6 +193,7 @@ function world(b: Business) {
       ],
     },
     billingNotificationLog: { findFirst: async () => null },
+    billingEvent: { findFirst: async () => null },
   };
 
   const card = fakeStripeSubscription(
@@ -319,7 +320,7 @@ function world(b: Business) {
     prisma,
     catalog,
     new ProrationService(prisma, catalog),
-    { getSubscription: jest.fn() } as any,
+    { getSubscription: async () => ({ monthlyPrice: null }) } as any,
     noop,
     events,
     noop,
@@ -378,6 +379,7 @@ function world(b: Business) {
     pages,
     builder,
     billing,
+    pricing,
     due,
     job,
     mutations,
@@ -1070,7 +1072,7 @@ describe("M. a change saved in the last hour before its date is on the card at o
       {},
       {},
       w.billing,
-      {},
+      w.pricing,
       w.catalog,
       {},
       noop,

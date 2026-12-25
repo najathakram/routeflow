@@ -153,10 +153,13 @@ export class StripeService implements OnModuleInit {
    * SA-736r: the subscription's UPCOMING invoice (`invoices.createPreview`), or null when Stripe says it has
    * none (`invoice_upcoming_none`: ending or canceled) - a null result is that case. Any other error throws.
    */
-  async previewNextInvoice(subId: string): Promise<any> {
+  async previewNextInvoice(subId: string, items?: any[]): Promise<any> {
     try {
       return await this.client.invoices.createPreview(
-        { subscription: subId },
+        {
+          subscription: subId,
+          ...(items ? { subscription_details: { items, proration_behavior: "none" } } : {}),
+        },
         {
           timeout: COUPON_SYNC_REQUEST.timeoutMs,
           maxNetworkRetries: COUPON_SYNC_REQUEST.maxNetworkRetries,

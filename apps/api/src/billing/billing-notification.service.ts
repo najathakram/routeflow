@@ -4,7 +4,7 @@ import { accountAdminsOf } from "./account-admins";
 import { AUTO_LOCK_SKIP_MILESTONE_PREFIX } from "./auto-lock-gate";
 import { resolveZone } from "../common/tenant-time-zone";
 import { EmailService } from "../email/email.service";
-import { roundMoney } from "@routeflow/pricing";
+import { formatReceiptMoney, roundMoney } from "@routeflow/pricing";
 import type { DowngradeNoticeDetails } from "./downgrade-customer-note";
 import {
   trialEndingTemplate,
@@ -33,8 +33,9 @@ import {
   planNoticeClaim,
   planNoticeEmail,
 } from "./payment-due-notice";
-import { feeChangeEmail } from "./fee-change-notice";
+import { feeChangeEmail, planKeptEmail } from "./fee-change-notice";
 import { PAY_REQUEST_MILESTONE } from "./pay-request";
+import { formatInZone } from "./subscription-billing-extras";
 import { type FirstChargeFacts, firstChargeClaim, firstChargeEmail } from "./first-charge-notice";
 import { toCents } from "@routeflow/pricing";
 import type { PaymentNoticeFacts } from "./payment-due.service";
@@ -298,6 +299,24 @@ export class BillingNotificationService {
         prorated: facts.prorated,
         onDay,
       }),
+    );
+  }
+
+  /** W-3058: the business keeps its plan: from which day it pays what, once per keep (`version`: the row before it). */
+  async notifyPlanKept(
+    tenantId: string,
+    facts: { version: Date; planName: string; price: number; yearly: boolean; from: Date },
+  ): Promise<RfInvoiceDeliveryResult> {
+    const { zone } = await resolveZone(this.prisma, { tenantId });
+    const day = formatInZone(facts.from, zone, { month: "long", day: "numeric" });
+    const pays = `${formatReceiptMoney(facts.price)} a ${facts.yearly ? "year" : "month"}`;
+    const line = `You keep ${facts.planName}. From ${day} you pay ${pays}.`;
+    // the same move scheduled again is mailed again: this mail must not stay the last word on it
+    await this.prisma.billingNotificationLog.deleteMany({
+      where: { tenantId, milestone: "DOWNGRADE_SCHEDULED" },
+    });
+    return this.sendIfClaimed(tenantId, "PLAN_KEPT", facts.version.toISOString(), (_a, name) =>
+      planKeptEmail(name, facts.planName, line),
     );
   }
 

@@ -218,6 +218,60 @@ describe("SubscriptionBillingExtras.read (B4 view fields)", () => {
   });
 });
 
+describe("the next charge while a move waits (W-3058)", () => {
+  const plan = (interval: string) => ({
+    id: "si_plan",
+    price: { unit_amount: 49900, currency: "usd", recurring: { interval } },
+  });
+  const seat = { id: "si_seat", price: { unit_amount: 1500, recurring: { interval: "month" } } };
+  const waiting = (interval: string) => {
+    const { prisma, stripe } = make({ preview: { amount_due: 26400 } });
+    prisma.tenantAddon = { findMany: jest.fn().mockResolvedValue([{ stripeItemId: "si_seat" }]) };
+    stripe.getSubscription = jest.fn().mockResolvedValue({
+      status: "active",
+      items: { data: [seat, plan(interval)] },
+    });
+    const pricing = {
+      scheduledPrice: jest.fn().mockResolvedValue({ planKey: "GROWTH", monthly: 249 }),
+    };
+    const extras = new SubscriptionBillingExtras(prisma, stripe, undefined, pricing as any);
+    return { extras, stripe, pricing };
+  };
+  const SCHEDULED = { ...SUB, downgradeToPlanKey: "GROWTH" };
+
+  it("asks Stripe for the bill with the move's price on the plan line: the add-on and the coupon stay in it", async () => {
+    const { extras, stripe, pricing } = waiting("month");
+    expect((await extras.read("t1", SCHEDULED)).nextCharge?.amount).toBe(264);
+    expect(pricing.scheduledPrice).toHaveBeenCalledWith("t1", SUB.periodEnd);
+    expect(stripe.previewNextInvoice).toHaveBeenCalledWith("sub_1", [
+      {
+        id: "si_plan",
+        price_data: {
+          currency: "usd",
+          product: "rf_plan_growth",
+          recurring: { interval: "month" },
+          unit_amount: 24900,
+        },
+      },
+    ]);
+  });
+
+  it("a plan billed by the year keeps its own price: Stripe's plain answer", async () => {
+    const { extras, stripe } = waiting("year");
+    await extras.read("t1", SCHEDULED);
+    expect(stripe.previewNextInvoice).toHaveBeenCalledWith("sub_1");
+  });
+
+  it("the move is dropped or its price changes: the stored answer is not used", async () => {
+    const { extras, stripe, pricing } = waiting("month");
+    await extras.read("t1", SCHEDULED);
+    pricing.scheduledPrice.mockResolvedValue({ planKey: "GROWTH", monthly: 400 });
+    await extras.read("t1", SCHEDULED);
+    await extras.read("t1", SUB);
+    expect(stripe.previewNextInvoice).toHaveBeenCalledTimes(3);
+  });
+});
+
 describe("SubscriptionBillingExtras.hostedInvoiceUrl (the admin's Pay link)", () => {
   it("returns Stripe's hosted invoice URL for the open invoice", async () => {
     const { extras } = make({

@@ -36,6 +36,8 @@ export interface TenantPricingResponse {
   override: { monthly: number | null; annual: number | null };
   /** W-3058: a special price kept for another plan, not used on this one. Absent on older servers. */
   setAside?: { planKey: string; monthly: number | null; annual: number | null } | null;
+  /** W-3058: a scheduled move that leaves a price saved here behind. Null: none, or the price goes along. */
+  moves?: { planKey: string; planName: string; day: string; monthly: number } | null;
   subscription: {
     stripeSubId: string | null;
     status: "none" | "canceling" | "active";

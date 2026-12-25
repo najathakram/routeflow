@@ -284,10 +284,15 @@ function OpenLinkPanel({
 }
 
 /** What the admin is told after a save: the chosen mode, and what Stripe actually did with it. */
-function savedMessage(sync: PriceSyncResult, asked: PriceOverrideEffective): string {
+function savedMessage(
+  sync: PriceSyncResult,
+  asked: PriceOverrideEffective,
+  moves: string | null,
+): string {
   if (!sync.synced) return `Saved (${sync.reason ?? "no live subscription to sync"}).`;
   if (sync.unchanged)
     return "Saved - Stripe already billed this amount, so nothing was sent to it.";
+  if (moves && sync.proration !== "create_prorations") return `Saved. ${moves}`;
   if (asked === "now_prorated" && sync.proration === "none") {
     return "Saved - this subscription isn't active (trial, past due or unpaid), so the change was not prorated: it applies from the next invoice.";
   }
@@ -460,6 +465,11 @@ export function TenantPricingCard({
   const setAside = pricing?.setAside;
   const thisPlan = pricing?.planKey ?? null;
   const forOther = otherPlan !== null && otherPlan !== thisPlan;
+  // W-3058: the price that counts from the day of a waiting move, unless the price typed here is for that very plan
+  const move = forOther && otherPlan === pricing?.moves?.planKey ? null : pricing?.moves;
+  const movesOn = move
+    ? `Moves to ${move.planName} on ${move.day} at ${usd(move.monthly)} a month.`
+    : null;
   const typedPrice = `${monthlyInput.trim() === "" ? "the catalog price" : usd(Number(monthlyInput))}/mo${
     annualInput.trim() !== ""
       ? ` and ${usd(Number(annualInput))}/yr`
@@ -494,7 +504,7 @@ export function TenantPricingCard({
             ? `Saved for ${planLabel(otherPlan)}.`
             : clear && setAside
               ? "Removed."
-              : savedMessage(result.sync, asked),
+              : savedMessage(result.sync, asked, movesOn),
       });
       load();
       // the card link's amounts follow the price just saved, and a fee save closes the open link (SA-1267 rule 3)
@@ -918,7 +928,7 @@ export function TenantPricingCard({
             ? setAside
               ? `The ${keptPrice(setAside)} is removed.`
               : "This tenant will revert to the catalog price for its plan — both the monthly and the annual custom fee are cleared."
-            : `${forOther ? `This price counts only on ${planLabel(otherPlan)}:` : "This tenant will be billed"} ${typedPrice}.`}{" "}
+            : `${forOther || movesOn ? `This price counts only on ${planLabel(forOther ? otherPlan : (thisPlan ?? ""))}:` : "This tenant will be billed"} ${typedPrice}.`}{" "}
           {confirmAction === "set" && setAside && `It replaces the ${keptPrice(setAside)}. `}
           {confirmAction === "set" &&
             forOther &&
@@ -931,12 +941,13 @@ export function TenantPricingCard({
               It applies <strong className="text-white">now</strong>, prorated for the rest of the
               current period (the adjustment lands on the next invoice).
             </>
-          ) : (
+          ) : movesOn ? null : (
             <>
               It applies from the <strong className="text-white">next billing date</strong> - the
               current period is never prorated.
             </>
-          )}
+          )}{" "}
+          {movesOn}
         </p>
       </AdminModal>
     </AdminCard>

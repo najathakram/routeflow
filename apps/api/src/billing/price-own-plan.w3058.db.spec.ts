@@ -27,6 +27,7 @@ import { PlatformPricingService } from "./platform-pricing.service";
 import { ProrationService } from "./proration.service";
 import { ScheduledPriceChangeService } from "./scheduled-price-change";
 import { SettingsBillingController } from "./settings-billing.controller";
+import { SubscriptionBillingExtras } from "./subscription-billing-extras";
 import { SubscriptionMutationService } from "./subscription-mutation.service";
 import { SubscriptionService } from "./subscription.service";
 
@@ -64,6 +65,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
   let admin: PlatformAdminService;
   let cron: BillingCronService;
   let scheduled: ScheduledPriceChangeService;
+  let extras: SubscriptionBillingExtras;
 
   beforeAll(async () => {
     pool = new Pool({ connectionString: requireLocalDatabaseUrl() });
@@ -133,6 +135,13 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
           return { ...(await fake.updateSubscription(id, params, opts ?? {})), ...facts };
         }),
         cancelSubscription: jest.fn(async () => ({})),
+        // Stripe's own sum of the next bill, with the prices it is asked to assume
+        previewNextInvoice: jest.fn(async (id: string, assume: any[] = []) => ({
+          amount_due: cards.get(id).fake.state.items.reduce((sum: number, item: any) => {
+            const other = assume.find((a) => a.id === item.id);
+            return sum + (other?.price_data ?? item.price).unit_amount;
+          }, 0),
+        })),
         getDefaultCardSummary: jest.fn(async () => ({ brand: "visa", last4: "4242" })),
         listOpenCustomerInvoices: jest.fn(async () => ({ rows: [], hasMore: false })),
         client: {
@@ -180,6 +189,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
     const overrides: any = { allActive: async () => new Map(), activeFor: async () => null };
     const proration = new ProrationService(db, catalog);
     pricing = new PlatformPricingService(db, catalog, stripe);
+    extras = new SubscriptionBillingExtras(db, stripe, none, pricing);
     // a new resolver for each read: its 30 s cache would hide a write made straight to the row
     const view = {
       getSubscription: (id: string) =>
@@ -258,6 +268,10 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
       planTransition,
       stripe,
       scheduled,
+      none, // dunning
+      none, // mutations
+      extras,
+      notifications,
     );
     cron = new BillingCronService(
       db,
@@ -1035,6 +1049,216 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
         await withoutStarterPrice(async () => {
           await api.upgrade(user(id), { planKey: "SCALE" } as any);
           expect(await pays(id, card)).toEqual(all("SCALE", SCALE));
+        });
+      });
+
+      describe("the figure of February 1, in every text", () => {
+        const priceMails = () =>
+          mails.filter((m) => m.subject.includes("price is changing")).map((m) => m.text);
+        const says = (from: number, to: number) =>
+          expect.stringMatching(
+            new RegExp(`from \\$${from}\\.00 to \\$${to}\\.00 on February 1, 2027`),
+          );
+        const keptMails = () =>
+          mails.flatMap((m) => m.text.match(/You keep \w+\. From .* a (month|year)\./)?.[0] ?? []);
+        const keeps = (name: string, price: string) =>
+          `You keep ${name}. From February 1 you pay ${price}.`;
+        const nextCharge = async (id: string) =>
+          (await extras.read(id, await row(id))).nextCharge?.amount;
+        const adminReads = async (id: string) => ((await admin.getTenantPricing(id)) as any).moves;
+
+        it.each([
+          ["changed", 420],
+          ["removed", null],
+        ])("its own move waits and Scale's price is %s: no price mail", async (_n, given) => {
+          const { id, card } = await paying({ plan: "SCALE", monthly: 400 }, 400);
+          await moves(id, "GROWTH", GROWTH);
+          await save(id, { monthly: given, annual: null, planKey: "SCALE" });
+          expect(priceMails()).toEqual([]);
+          expect(await nextCharge(id)).toBe(GROWTH);
+          expect(await adminReads(id)).toEqual({
+            planKey: "GROWTH",
+            planName: "Growth",
+            day: "February 1",
+            monthly: GROWTH,
+          });
+          await renew();
+          expect(await pays(id, card)).toEqual(all("GROWTH", GROWTH));
+        });
+
+        it("$100 kept for Growth, the platform admin schedules Starter, Scale's first price: Starter at $99, no mail", async () => {
+          const { id, card } = await paying();
+          await api.upgrade(user(id), { planKey: "SCALE" } as any);
+          await adminMoves(id, "STARTER");
+          await save(id, { monthly: 400, annual: null, planKey: "SCALE" });
+          expect(priceMails()).toEqual([]);
+          await renew();
+          expect(await pays(id, card)).toEqual(all("STARTER", STARTER));
+        });
+
+        it("a price saved for Growth while Growth waits: the mail says $249 to $200, and $200 is charged", async () => {
+          const { id, card } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+          await moves(id, "GROWTH", GROWTH);
+          await save(id, { monthly: 200, annual: null, planKey: "GROWTH" });
+          expect(priceMails()).toEqual([says(GROWTH, 200)]);
+          expect([await nextCharge(id), await pays(id, card)]).toEqual([200, all("SCALE", SCALE)]);
+          await renew();
+          expect(await pays(id, card)).toEqual(all("GROWTH", 200));
+        });
+
+        it("the platform admin's own move takes the price along: the mail says $400 to $420, and $420 is charged", async () => {
+          const { id, card } = await paying({ plan: "SCALE", monthly: 400 }, 400);
+          await adminMoves(id, "GROWTH");
+          expect(await adminReads(id)).toBeNull();
+          await save(id, { monthly: 420, annual: null, planKey: "SCALE" });
+          expect(priceMails()).toEqual([says(400, 420)]);
+          expect(await nextCharge(id)).toBe(420);
+          await api.resume(user(id));
+          expect(priceMails()).toHaveLength(1);
+          expect(await pays(id, card)).toEqual(all("SCALE", 420));
+        });
+
+        it.each([
+          ["schedules the same move", "GROWTH"],
+          ["keeps it on Scale", "SCALE"],
+        ])(
+          "its own move was mailed at $249, then the platform admin %s: $400, and a mail says so",
+          async (_n, plan) => {
+            const { id, card } = await paying({ plan: "SCALE", monthly: 400 }, 400);
+            await moves(id, "GROWTH", GROWTH);
+            await adminMoves(id, plan);
+            expect(priceMails()).toEqual([says(GROWTH, 400)]);
+            await adminMoves(id, plan);
+            expect(priceMails()).toHaveLength(1);
+            await renew();
+            expect(await pays(id, card)).toEqual(all(plan, 400));
+          },
+        );
+
+        it("a list-price business: its move scheduled again by the platform admin changes nothing, no mail", async () => {
+          const { id } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+          expect(await nextCharge(id)).toBe(SCALE);
+          await moves(id, "GROWTH", GROWTH);
+          expect(await nextCharge(id)).toBe(GROWTH);
+          jest.setSystemTime(new Date("2027-01-06T15:00:00.000Z"));
+          await adminMoves(id, "GROWTH");
+          expect(priceMails()).toEqual([]);
+          // its own move from here on: no mail, as before
+          await adminMoves(id, "STARTER");
+          expect(priceMails()).toEqual([]);
+          expect(await nextCharge(id)).toBe(STARTER);
+          await api.resume(user(id));
+          expect(await nextCharge(id)).toBe(SCALE);
+        });
+
+        it.each([
+          ["keeps its plan", false],
+          ["cancels, then keeps its plan", true],
+        ])(
+          "$420 saved while its own move waits, then it %s: one mail says what it pays from then on",
+          async (_n, cancels) => {
+            const { id, card } = await paying({ plan: "SCALE", monthly: 400 }, 400);
+            await moves(id, "GROWTH", GROWTH);
+            jest.setSystemTime(new Date("2027-01-06T15:00:00.000Z"));
+            await save(id, { monthly: 410, annual: null, planKey: "SCALE" });
+            jest.setSystemTime(new Date("2027-01-07T15:00:00.000Z"));
+            await save(id, { monthly: 420, annual: null, planKey: "SCALE" });
+            jest.setSystemTime(new Date("2027-01-31T18:00:00.000Z"));
+            await scheduled.applyDue();
+            expect(billedCents(card)).toBe(GROWTH * 100);
+            if (cancels) await api.cancel(user(id));
+            expect(keptMails()).toEqual([]);
+            await api.resume(user(id));
+            expect(keptMails()).toEqual([keeps("Scale", "$420.00 a month")]);
+            await api.resume(user(id)); // nothing is armed any more
+            expect(keptMails()).toHaveLength(1);
+            expect(priceMails()).toEqual([]);
+            expect([await nextCharge(id), await pays(id, card)]).toEqual([420, all("SCALE", 420)]);
+          },
+        );
+
+        it.each([
+          ["a special price", 1200, 1200, "$1,200.00"],
+          ["the list price", null, SCALE, "$499.00"],
+        ])("it keeps its plan at %s, unchanged: the same mail", async (_n, monthly, due, says) => {
+          const { id } = await paying({ plan: "SCALE", monthly }, due);
+          await moves(id, "GROWTH", GROWTH);
+          await api.resume(user(id));
+          expect(keptMails()).toEqual([keeps("Scale", `${says} a month`)]);
+          expect(priceMails()).toEqual([]);
+        });
+
+        it("the mail fails: the plan is kept all the same", async () => {
+          const { id, card } = await paying({ plan: "SCALE", monthly: 400 }, 400);
+          await moves(id, "GROWTH", GROWTH);
+          const failing = jest
+            .spyOn(BillingNotificationService.prototype, "notifyPlanKept")
+            .mockRejectedValueOnce(new Error("mail down"));
+          expect((await api.resume(user(id))).downgradeToPlanKey).toBeNull();
+          expect(failing).toHaveBeenCalledTimes(1);
+          failing.mockRestore();
+          expect(await pays(id, card)).toEqual(all("SCALE", 400));
+        });
+
+        it("a price saved in the last hour before the renewal: the card stays on Starter's $99, as mailed", async () => {
+          const { id, card } = await paying();
+          await moves(id, "STARTER", STARTER);
+          jest.setSystemTime(new Date("2027-02-01T11:00:00.000Z"));
+          await scheduled.applyDue();
+          jest.setSystemTime(new Date("2027-02-01T11:30:00.000Z"));
+          await save(id, { monthly: 150, annual: null, planKey: "GROWTH" });
+          expect(billedCents(card)).toBe(STARTER * 100);
+          jest.setSystemTime(new Date("2027-02-02T02:00:00.000Z"));
+          await cron.applyScheduledDowngrades();
+          expect(await pays(id, card)).toEqual(all("STARTER", STARTER));
+        });
+
+        it.each(["2027-01-30T13:00:00.000Z", "2027-01-31T18:00:00.000Z"])(
+          "$99 is on the card and Starter's list price goes (%s): the upgrade is charged as quoted, a kept plan is $240",
+          async (at) => {
+            for (const upgrades of [true, false]) {
+              const { id, card } = await paying({ monthly: 240 }, 240);
+              await moves(id, "STARTER", STARTER);
+              jest.setSystemTime(new Date(at));
+              await scheduled.applyDue();
+              expect(billedCents(card)).toBe(STARTER * 100);
+              await withoutStarterPrice(async () => {
+                if (!upgrades) {
+                  await api.resume(user(id));
+                  expect(await pays(id, card)).toEqual(all("GROWTH", 240));
+                  return;
+                }
+                const quoted = (await quote(id, "SCALE")).change.proratedNow;
+                await api.upgrade(user(id), { planKey: "SCALE" } as any);
+                const [, sent] = card.fake.updateSubscription.mock.calls.at(-2);
+                expect(sent.items[0].price_data.unit_amount).toBe(24000); // put back first, then prorated
+                expect(Math.abs(stripeCharges(card, 24000) - quoted)).toBeLessThan(0.011);
+                expect(await pays(id, card)).toEqual(all("SCALE", SCALE));
+              });
+              jest.setSystemTime(new Date(NOW));
+            }
+          },
+        );
+
+        it("billed by the year: the card keeps today's plan's yearly price, and every text says that one", async () => {
+          const { id, card } = await paying({ plan: "SCALE", monthly: 400, annual: 4000 }, 400);
+          await prisma.tenantSubscription.update({
+            where: { tenantId: id },
+            data: { cycle: "ANNUAL", billingInterval: "year" },
+          });
+          Object.assign(card.fake.state.items[0].price, {
+            unit_amount: 400000,
+            recurring: { interval: "year" },
+          });
+          await api.downgrade(user(id), { targetPlanKey: "GROWTH" } as any);
+          expect(await adminReads(id)).toBeNull();
+          await save(id, { monthly: 420, annual: 4200, planKey: "SCALE" });
+          expect(priceMails()).toEqual([
+            expect.stringMatching(/yearly price changes from \$4,000\.00 to \$4,200\.00/),
+          ]);
+          jest.setSystemTime(new Date("2027-01-31T18:00:00.000Z"));
+          await scheduled.applyDue();
+          expect([await nextCharge(id), billedCents(card)]).toEqual([4200, 420000]);
         });
       });
     });

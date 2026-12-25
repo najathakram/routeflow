@@ -350,7 +350,6 @@ export class ScheduledPriceChangeService {
     }
     const keptCents = toCents(kept.monthly);
     const clearedCents = toCents(cleared.monthly);
-    if (keptCents === clearedCents) return; // a custom fee: the price never moved
 
     const stripeSub = await this.stripe.getSubscription(sub.stripeSubId, {
       expand: CHECKOUT_ADDON_EXPAND,

@@ -2351,7 +2351,21 @@ export class SubscriptionMutationService {
     // Only undoing something armed is a change: an undo with nothing armed sends nothing.
     if (sub.cancelAtPeriodEnd || sub.downgradeToPlanKey) await this.alertNoCard(tenantId, "resume");
     await this.afterMoveDropped(tenantId, sub, saved);
-    return this.subscription.getSubscription(tenantId);
+    const view = await this.subscription.getSubscription(tenantId);
+    // W-3058: the page's own figure. The plan is kept whether the mail goes out or not.
+    const yearly = billingIntervalOf(saved) === "year";
+    const price = yearly ? view.annualPrice : view.monthlyPrice;
+    if ((sub.cancelAtPeriodEnd || sub.downgradeToPlanKey) && saved.periodEnd && price != null)
+      await this.billingNotification
+        .notifyPlanKept(tenantId, {
+          version: sub.updatedAt,
+          planName: view.planName,
+          price,
+          yearly,
+          from: saved.periodEnd,
+        })
+        .catch((e) => this.logger.warn(`plan kept mail, tenant ${tenantId}: ${e.message}`));
+    return view;
   }
 
   /**

@@ -178,6 +178,13 @@ export default function ChoosePlanPage() {
   const own = sub?.ownPrice;
   // In the summary the server's own figure for the picked plan
   const summaryPrice = (list: number) => preview?.change?.ownPrice ?? list;
+  // the sentence of the mail that follows, from the same figure
+  const keepPrice = cycle === "ANNUAL" ? sub?.annualPrice : sub?.monthlyPrice;
+  const keepsFrom = changeAction === "KEEP_CURRENT" ? preview?.change?.keepsRenewalAt : null;
+  const keepLine =
+    keepsFrom && keepPrice != null && zone
+      ? `You keep ${sub?.planName}. From ${new Date(keepsFrom).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: zone })} you pay ${fmt(keepPrice)} a ${cycle === "ANNUAL" ? "year" : "month"}.`
+      : null;
   const commit = () => {
     // CONTACT_SALES commits nowhere: its control is a link to sales, so this is only
     // reached if something else calls commit() — post nothing.
@@ -461,7 +468,7 @@ export default function ChoosePlanPage() {
                 <p className="text-xs text-slate-400">
                   {keepsTrial
                     ? `Your free trial goes on.${addCard ? " Next, you can add your card." : ""}`
-                    : `Renews ${fmtDate(preview.renewalAt)}.`}
+                    : (keepLine ?? `Renews ${fmtDate(preview.renewalAt)}.`)}
                 </p>
               )}
               {preview.change?.warning && (

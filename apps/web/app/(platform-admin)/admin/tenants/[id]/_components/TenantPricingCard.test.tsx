@@ -317,6 +317,55 @@ describe("TenantPricingCard: a special price is for one plan (W-3058)", () => {
     expect(await screen.findByText("Saved for Growth.")).toBeInTheDocument();
   });
 
+  describe("the business moves to another plan at the next billing date", () => {
+    const MOVES = "Moves to Growth on February 1 at $249.00 a month.";
+    const moves = { planKey: "GROWTH", planName: "Growth", day: "February 1", monthly: 249 };
+    const open = async (button: string) => {
+      fireEvent.click(screen.getByRole("button", { name: button }));
+      return screen.findByRole("dialog");
+    };
+
+    it("a price saved for its plan now: the confirm and the saved line say what it pays from that day", async () => {
+      await show(onScale({ setAside: null, moves }));
+      fireEvent.change(screen.getByLabelText("Monthly (USD)"), { target: { value: "420" } });
+      const dialog = await open("Save custom fee");
+      expect(dialog).toHaveTextContent("This price counts only on Scale: $420.00/mo");
+      expect(dialog).toHaveTextContent(MOVES);
+      expect(dialog).not.toHaveTextContent(/will be billed|next billing date/);
+      await confirm();
+      expect(await screen.findByText(`Saved. ${MOVES}`)).toBeInTheDocument();
+    });
+
+    it("its price removed: the same sentence", async () => {
+      await show({ ...pricing(), planKey: "SCALE", planName: "Scale", moves });
+      const dialog = await open("Clear (revert to catalog)");
+      expect(dialog).toHaveTextContent(MOVES);
+      expect(dialog).not.toHaveTextContent(/next billing date/);
+      await confirm();
+      expect(await screen.findByText(`Saved. ${MOVES}`)).toBeInTheDocument();
+    });
+
+    it("prorated now: both days are named", async () => {
+      await show({ ...pricing(), planKey: "SCALE", planName: "Scale", moves });
+      fireEvent.click(screen.getByRole("radio", { name: /Now, prorated/ }));
+      fireEvent.change(screen.getByLabelText("Monthly (USD)"), { target: { value: "420" } });
+      const dialog = await open("Save custom fee");
+      expect(dialog).toHaveTextContent(/It applies now, prorated/);
+      expect(dialog).toHaveTextContent(MOVES);
+    });
+
+    it("a price saved for the plan it moves to: the old price of that day is not named", async () => {
+      await show(onScale({ setAside: null, moves }));
+      fireEvent.change(screen.getByLabelText("Plan this price is for"), {
+        target: { value: "GROWTH" },
+      });
+      fireEvent.change(screen.getByLabelText("Monthly (USD)"), { target: { value: "120" } });
+      const dialog = await open("Save custom fee");
+      expect(dialog).toHaveTextContent("This price counts only on Growth: $120.00/mo");
+      expect(dialog).not.toHaveTextContent("$249.00");
+    });
+  });
+
   it("saving for another plan says that this plan goes back to its list price", async () => {
     await show(pricing());
     fireEvent.change(screen.getByLabelText("Plan this price is for"), {
