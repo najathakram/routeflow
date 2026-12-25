@@ -21,6 +21,13 @@ it.each([
   [{ isCustom: true, ownPrice: OWN, cycle: "ANNUAL", annualPrice: 12500 }, "$12,500/yr"],
   [{ isCustom: true, ownPrice: OWN, monthlyPrice: null }, "Custom pricing"],
   [{ isCustom: true, ownPrice: OWN, cycle: "ANNUAL", annualPrice: null }, "Custom pricing"],
+  // an older server names no plan: the price is the one of the plan they are on
+  [
+    { isCustom: true, ownPrice: { monthly: 1250 } as unknown as typeof OWN, monthlyPrice: 1250 },
+    "$1,250/mo",
+  ],
+  // no price of its own
+  [{ isCustom: true, ownPrice: null, monthlyPrice: 900 }, "Custom pricing"],
   // W-3058: a price kept for Growth is not Enterprise's own, also when Enterprise has a list price
   [
     { isCustom: true, ownPrice: { ...OWN, planKey: "GROWTH" }, monthlyPrice: 900 },

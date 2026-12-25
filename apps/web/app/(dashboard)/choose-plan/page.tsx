@@ -12,6 +12,7 @@ import { formatChargeDate } from "@/lib/payment-due";
 import { addsCardInTrial } from "@/lib/subscription-banner-state";
 import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
 import { usePageTitle } from "@/lib/page-title-context";
+import { ownPriceOf } from "@/lib/plan-money";
 import {
   usePlans,
   useRecommendation,
@@ -176,9 +177,19 @@ export default function ChoosePlanPage() {
     !sub.cancelAtPeriodEnd &&
     sub.downgradeToPlanKey == null;
   // W-3058: a special price is for ONE plan (the server says which): that card reads it, every other card its list price
-  const own = sub?.ownPrice;
-  // In the summary the server's own figure for the picked plan
-  const summaryPrice = (list: number) => preview?.change?.ownPrice ?? list;
+  const own = ownPriceOf(sub);
+  // In the summary the server's own figure for the picked plan (null: the list price)
+  const summaryPrice = (list: number) => {
+    const quoted = preview?.change?.ownPrice;
+    const older = sub?.ownPrice && !sub.ownPrice.planKey ? sub.ownPrice : null;
+    if (quoted !== undefined || (sub && !older)) return quoted ?? list;
+    // An older server quotes none; it still charges a monthly special price on any plan picked
+    if (!older || !own) return undefined;
+    if (preview?.planKey === own.planKey)
+      return (cycle === "ANNUAL" ? own.annual : own.monthly) ?? list;
+    const along = cycle === "MONTHLY" && changeAction !== "CONTACT_SALES";
+    return (along ? older.monthly : null) ?? list;
+  };
   // the sentence of the mail that follows, from the same figure
   const keepPrice = cycle === "ANNUAL" ? sub?.annualPrice : sub?.monthlyPrice;
   const keepsFrom = changeAction === "KEEP_CURRENT" ? preview?.change?.keepsRenewalAt : null;
