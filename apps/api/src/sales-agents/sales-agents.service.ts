@@ -389,14 +389,19 @@ export class SalesAgentsService {
     customerId: string,
     agentId: string,
     effectiveFrom: Date,
+    dated: boolean,
     cal: Calendar,
     user: JwtPayload,
   ): Promise<{ assignment: AgentAssignment; changed: boolean; replaced: boolean }> {
     const open = await tx.agentAssignment.findFirst({ where: { customerId, effectiveTo: null } });
     const day = collectedDayOf(effectiveFrom, cal.zone);
     const openDay = open && collectedDayOf(open.effectiveFrom, cal.zone);
-    const replaced = !!open && day >= cal.today && openDay === day;
-    if (replaced && open.agentId === agentId) {
+    // With no date sent, a start on a later day that the clock is already past (tomorrow's stamp, in the evening
+    // west of UTC) gives way too: that save has always gone through.
+    const started =
+      !dated && !!open && openDay! > day && open.effectiveFrom.getTime() <= Date.now();
+    const replaced = !!open && day >= cal.today && (openDay === day || started);
+    if (replaced && open.agentId === agentId && open.effectiveFrom <= effectiveFrom) {
       return { assignment: open, changed: false, replaced: false };
     }
     if (open) {
@@ -415,10 +420,13 @@ export class SalesAgentsService {
       });
       if (count === 0) throw new ConflictException(RACED);
     }
+    // The new row starts no later than the one it replaces, or that day's sales would lose both agents.
+    const from =
+      replaced && open.effectiveFrom < effectiveFrom ? open.effectiveFrom : effectiveFrom;
     const assignment = await tx.agentAssignment.create({
-      data: { customerId, agentId, effectiveFrom },
+      data: { customerId, agentId, effectiveFrom: from },
     });
-    if (replaced) {
+    if (replaced && open.agentId !== agentId) {
       await this.historyLine(tx, user, agentId, "sales-agent.customer-moved", async () => ({
         before: { agent: await this.agentName(tx, open.agentId) },
         after: { agent: await this.agentName(tx, agentId) },
@@ -428,9 +436,12 @@ export class SalesAgentsService {
     return { assignment, changed: true, replaced };
   }
 
-  private async assignmentTransaction<T>(work: (tx: any) => Promise<T>): Promise<T> {
+  private async assignmentTransaction<T>(
+    work: (tx: any) => Promise<T>,
+    options?: { timeout: number },
+  ): Promise<T> {
     try {
-      return await this.prisma.tenantTransaction(work);
+      return await this.prisma.tenantTransaction(work, options);
     } catch (err) {
       if ((err as { code?: string })?.code === "P2002") throw new ConflictException(RACED);
       throw err;
@@ -443,12 +454,20 @@ export class SalesAgentsService {
     const cal = await this.calendar();
     const effectiveFrom = this.startFrom(dto.effectiveFrom, cal);
     const { assignment, changed, replaced } = await this.assignmentTransaction((tx) =>
-      this.assignCustomer(tx, dto.customerId, agentId, effectiveFrom, cal, user),
+      this.assignCustomer(
+        tx,
+        dto.customerId,
+        agentId,
+        effectiveFrom,
+        !!dto.effectiveFrom,
+        cal,
+        user,
+      ),
     );
     if (!changed || (!replaced && !hasStarted(effectiveFrom, cal))) return { assignment };
     const recompute = await this.commissionEngine.recomputeCommissionRange(
       { customerId: dto.customerId },
-      effectiveFrom,
+      assignment.effectiveFrom,
     );
     return { assignment, recompute };
   }
@@ -458,13 +477,19 @@ export class SalesAgentsService {
     await assertRefsInTenant(this.prisma, { customerIds: dto.customerIds });
     const cal = await this.calendar();
     const effectiveFrom = this.startFrom(dto.effectiveFrom, cal);
-    const results = await this.assignmentTransaction(async (tx) => {
-      const out: Awaited<ReturnType<SalesAgentsService["assignCustomer"]>>[] = [];
-      for (const customerId of dto.customerIds) {
-        out.push(await this.assignCustomer(tx, customerId, agentId, effectiveFrom, cal, user));
-      }
-      return out;
-    });
+    const dated = !!dto.effectiveFrom;
+    // One order for every list, so two bulk changes wait for each other instead of deadlocking. 500 same-day
+    // replacements are some 4,500 statements, more than the default 5 s holds.
+    const results = await this.assignmentTransaction(
+      async (tx) => {
+        const out: Awaited<ReturnType<SalesAgentsService["assignCustomer"]>>[] = [];
+        for (const id of [...dto.customerIds].sort()) {
+          out.push(await this.assignCustomer(tx, id, agentId, effectiveFrom, dated, cal, user));
+        }
+        return out;
+      },
+      { timeout: 30_000 },
+    );
     const assignments = results.map((r) => r.assignment);
     const due = results.some((r) => r.replaced) || hasStarted(effectiveFrom, cal);
     if (!due || !results.some((r) => r.changed)) return { assignments };
@@ -472,7 +497,7 @@ export class SalesAgentsService {
     // the ones just bulk-assigned — so one recompute call suffices for the batch.
     const recompute = await this.commissionEngine.recomputeCommissionRange(
       { agentId },
-      effectiveFrom,
+      new Date(Math.min(...assignments.map((a) => a.effectiveFrom.getTime()))),
     );
     return { assignments, recompute };
   }

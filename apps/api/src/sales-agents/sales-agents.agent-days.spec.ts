@@ -336,6 +336,97 @@ describe("same business day: the second assignment replaces the first", () => {
     }
   });
 
+  // Both forms, through one door.
+  const move = (t: ReturnType<typeof setup>, bulk: boolean, agentId: string, from?: string) =>
+    bulk
+      ? t.service.addAssignmentsBulk(
+          agentId,
+          { customerIds: ["c1"], effectiveFrom: from } as any,
+          user,
+        )
+      : t.service.addAssignment(agentId, { customerId: "c1", effectiveFrom: from } as any, user);
+
+  describe.each([
+    ["single", false],
+    ["bulk", true],
+  ])("%s", (_name, bulk) => {
+    it("no date in the evening replaces a start on the next day, as it could before", async () => {
+      const t = setup(); // 8 PM Dec 25 in Chicago
+      await t.assign("A", day("2026-12-26"));
+      t.sale("i1");
+      await move(t, bulk, "B");
+      expect(t.assignments()).toEqual([
+        ["A", at("2026-12-26"), at("2026-12-26")],
+        ["B", at(TODAY), null],
+      ]);
+      expect(t.ledger("B").map((r) => r.payable)).toEqual([100]);
+    });
+
+    it("the same agent, no date, in the evening before the start: begins today, no line", async () => {
+      const t = setup();
+      await t.assign("A", day("2026-12-26"));
+      await move(t, bulk, "A");
+      expect(t.assignments()[1]).toEqual(["A", at(TODAY), null]);
+      expect(t.history()).toEqual([]);
+    });
+
+    it("that start typed as a date, or before the clock passes it, is refused as before", async () => {
+      const evening = setup();
+      await evening.assign("A", day("2026-12-26"));
+      await expect(move(evening, bulk, "B", TODAY)).rejects.toThrow(BadRequestException);
+      const afternoon = setup("America/Chicago", "2026-12-25T21:00:00.000Z"); // 3 PM
+      await afternoon.assign("A", day("2026-12-26"));
+      await expect(move(afternoon, bulk, "B")).rejects.toThrow(BadRequestException);
+    });
+
+    it("a start sent with a time keeps the day's paid sale with an agent", async () => {
+      const t = setup();
+      await t.assign("A", day(TODAY));
+      await t.sale("i1");
+      await move(t, bulk, "B", "2026-12-25T15:00:00.000Z");
+      expect(t.assignments()[1]).toEqual(["B", at(TODAY), null]);
+      expect(t.ledger("B").map((r) => r.payable)).toEqual([100]);
+      expect(t.ledger("A").map((r) => r.payable)).not.toContain(100);
+    });
+
+    it("a replaced plan is worked out again, for a sale already dated that day", async () => {
+      const t = setup();
+      await t.assign("A", day("2027-01-05"));
+      await t.sale("i1", "2027-01-05");
+      expect(t.ledger("A").map((r) => r.payable)).toEqual([100]);
+      await move(t, bulk, "B", "2027-01-05");
+      expect(t.ledger("B").map((r) => r.payable)).toEqual([100]);
+    });
+  });
+
+  it("the same agent on a day saved as a later moment gets the whole day", async () => {
+    const t = setup("America/Chicago", "2026-12-25T21:00:00.000Z");
+    await t.assign("A", new Date("2026-12-25T16:00:00.000Z"));
+    await t.sale("i1");
+    await move(t, false, "A", TODAY);
+    expect(t.assignments()[1]).toEqual(["A", at(TODAY), null]);
+    expect(t.ledger("A").map((r) => r.payable)).toEqual([100]);
+  });
+
+  it("bulk takes the customers in one fixed order, with time for 500", async () => {
+    const t = setup();
+    const tx = jest.spyOn(t.db.prisma, "tenantTransaction");
+    await t.service.addAssignmentsBulk("B", { customerIds: ["c3", "c1", "c2"] } as any, user);
+    expect(t.db.rows("agentAssignment").map((r) => r.customerId)).toEqual(["c1", "c2", "c3"]);
+    expect(tx).toHaveBeenCalledWith(expect.any(Function), { timeout: 30_000 });
+  });
+
+  it("a replaced customer rate belongs to the agent it was saved for", async () => {
+    const t = setup();
+    const save = (agent: string, ratePct: number) =>
+      t.service.addCustomerRate(agent, { customerId: "c1", ratePct, effectiveFrom: TODAY }, user);
+    await save("A", 5);
+    await save("B", 7);
+    expect(t.db.rows("customerCommissionRate")).toEqual([
+      expect.objectContaining({ agentId: "B", ratePct: 7 }),
+    ]);
+  });
+
   it("the same start typed on a past day is still refused", async () => {
     const t = setup();
     await t.assign("A", new Date("2026-11-04T02:00:00.000Z")); // the evening of Nov 3
