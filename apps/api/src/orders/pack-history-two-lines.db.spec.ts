@@ -374,6 +374,35 @@ describeDb("W-3008: the older line's money never moves when the new size gets it
     }, 60_000);
   });
 
+  describe("a count of 2 with 0 boxes and 0 pieces beside a line of another size (W-3100)", () => {
+    const split = { qty: 2, boxes: 0, pieces: 0 };
+    const doors: Record<string, (o: { id: string }, p: string) => Promise<unknown>> = {
+      "staff scan": (o, p) => fold(o, p, split),
+      cart: (o, p) => fold(o, p, split, "customer"),
+      "at the stop": (o, p) => atDoor(o, "ADD_ITEM", { productId: p, ...split }),
+    };
+    it.each(Object.keys(doors))(
+      "%s: refused at a pack of 24, 2 singles with the pack emptied",
+      async (door) => {
+        const p = await product(null, 5);
+        const o = await sell(p, { qty: 4, unitPrice: 5, subtotal: 20 });
+        await setPack(p, 24, 60);
+        await expect(doors[door](o, p)).rejects.toMatchObject({ status: 409 });
+        expect(await bill(o)).toEqual([[4, 5, 0, 20]]);
+        const q = await product(24, 60);
+        const old = await sell(q, { qty: 2, unitPrice: 60, subtotal: 120 });
+        await setPack(q, null, 60);
+        await doors[door](old, q);
+        expect(await bill(old)).toEqual([
+          [2, 60, 0, 120],
+          [2, 60, 0, 120],
+        ]);
+        expect(await w.stockOf(q)).toBe(1000 - 48 - 2);
+      },
+      60_000,
+    );
+  });
+
   describe("3 packs added in steps earn what 3 at once earn, and never cost more than on master", () => {
     const BREAK = { id: "q", type: "QTY_BREAK", value: 10, minQty: 72, scope: "ALL" };
     const doors: Record<string, (o: { id: string }, p: string, n: number) => Promise<unknown>> = {

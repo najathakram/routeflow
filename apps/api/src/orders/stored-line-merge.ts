@@ -153,7 +153,8 @@ export function mergeIntoStoredLine(args: MergeIntoStoredLineArgs): MergeIntoSto
 /**
  * The at-stop add's target: `pickHeldMergeTarget` over the held lines of the size this add is sold in. W-3008: a plain line
  * sold before the product's pack changed is of another size, so the add opens its own line; also when such a line was set
- * aside and the one left can't take the add. `product` was read before this.
+ * aside and the one left can't take the add. A count with 0 boxes and 0 pieces is refused as before. `product` was read
+ * before this.
  */
 export async function heldMergeTarget(
   tx: any,
@@ -164,7 +165,8 @@ export async function heldMergeTarget(
   const livePack = Number(product.unitsPerBox ?? 0);
   const lines = held.filter((h) => h.productId === product.id).map((h) => ({ ...h }));
   await markOwnPack(tx, lines, new Map([[product.id, livePack]]));
-  const sameSize = lines.filter((h) => h.ownPack == null);
+  const emptySplit = add.boxes != null && int(add.boxes) === 0 && int(add.pieces) === 0;
+  const sameSize = lines.filter((h) => h.ownPack == null || (emptySplit && livePack > 1));
   const target = pickHeldMergeTarget(sameSize, product.id, add, livePack);
   if (!target || sameSize.length === lines.length) return target;
   const { ok } = mergeIntoStoredLine({
