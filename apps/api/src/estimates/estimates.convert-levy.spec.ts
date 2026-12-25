@@ -86,8 +86,8 @@ describe("EstimatesService.convertToInvoice — regulated levy and quoted pack (
     prisma.invoice.create.mockImplementation((args: any) =>
       Promise.resolve({
         id: "inv-1",
+        issueDate: new Date("2026-09-21T00:00:00Z"), // the database default, when none is sent
         ...args.data,
-        issueDate: new Date("2026-09-21T00:00:00Z"),
         items: (args.data.items.create as any[]).map((c, i) => ({ id: `ii-${i}`, ...c })),
         customer: {},
       }),
@@ -149,6 +149,67 @@ describe("EstimatesService.convertToInvoice — regulated levy and quoted pack (
       lines: [
         { invoiceItemId: "ii-0", trackedCategoryId: "cat-1", netSales: 100, categoryTax: 10 },
       ],
+    });
+  });
+
+  describe("W-2840: dated the business's day", () => {
+    /** Convert at `now` with the REAL ledger writer; December's filing has `status`. */
+    const convertAt = async (now: string, timezone: string | null, status = "GENERATED") => {
+      const rows: any[] = [];
+      const audits: any[] = [];
+      const db = {
+        $queryRaw: jest.fn().mockResolvedValue([
+          {
+            id: "f1",
+            trackedCategoryId: "cat-1",
+            periodKey: "2026-12",
+            periodStart: new Date("2026-12-01T00:00:00Z"),
+            periodEnd: new Date("2027-01-01T00:00:00Z"),
+            status,
+          },
+        ]),
+        regulatedSalesLedger: { createMany: async ({ data }: any) => rows.push(...data) },
+        auditLog: { create: async (a: any) => audits.push(a.data) },
+      };
+      ledger.writeSaleEntries.mockImplementationOnce((args: any) =>
+        new RegulatedLedgerService({} as any).writeSaleEntries({ ...args, db }),
+      );
+      jest.useFakeTimers({ now: new Date(now), doNotFake: ["nextTick", "setImmediate"] });
+      try {
+        prisma.tenantConfig.findUnique.mockResolvedValue({ timezone });
+        arm({ items: [line()] });
+        await service.convertToInvoice("est-1");
+      } finally {
+        jest.useRealTimers();
+      }
+      return { issued: created().issueDate?.toISOString(), row: rows[0], audits };
+    };
+
+    it.each([
+      ["8 PM Central", "America/Chicago", "2027-01-01T02:00:00Z", "2026-12-31", "2026-12"],
+      ["9 AM Sydney", "Australia/Sydney", "2026-12-31T22:00:00Z", "2027-01-01", "2027-01"],
+      ["no zone", null, "2027-01-01T02:00:00Z", "2027-01-01", "2027-01"],
+      ["noon Central", "America/Chicago", "2026-12-31T18:00:00Z", "2026-12-31", "2026-12"],
+    ])("%s: the invoice and its ledger row", async (_n, zone, now, day, bucket) => {
+      const { issued, row, audits } = await convertAt(now, zone);
+      expect(issued).toBe(`${day}T00:00:00.000Z`);
+      expect(created().dueDate).toBeUndefined(); // a convert never sets one
+      expect(row).toMatchObject({ soldAt: new Date(day), periodBucket: bucket });
+      expect(audits).toEqual([]);
+    });
+
+    it("the month is locked on its last evening: not refused, booked in the open month with an audit line", async () => {
+      const { issued, row, audits } = await convertAt(
+        "2027-01-01T02:00:00Z",
+        "America/Chicago",
+        "LOCKED",
+      );
+      expect(issued).toBe("2026-12-31T00:00:00.000Z");
+      expect(row).toMatchObject({
+        periodBucket: "2027-01",
+        originalSoldAt: new Date("2026-12-31"),
+      });
+      expect(audits).toMatchObject([{ action: "regulated.sale_booked_late" }]);
     });
   });
 
