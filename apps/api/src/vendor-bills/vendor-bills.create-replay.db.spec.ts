@@ -224,6 +224,20 @@ describeDb("W-3004 a lost answer on a bill or expense create — real Postgres",
     expect(await counts(w)).toEqual(ONE_BILL);
   });
 
+  it("a second bill from one stored scan saves only without the scan, which stays with the first", async () => {
+    const w = await world("scan-second");
+    const scan = await rig.prisma.invoiceScan.create({
+      data: { tenantId: w.tenantId, fileHash: `h-${w.tenantId}`, extractedPayload: {} },
+    });
+    const first = await post(w, billBody(w, { scanId: scan.id }), "s1");
+    const again = billBody(w, { allowDuplicate: true });
+    expect(await code(post(w, { ...again, scanId: scan.id }, "s2"))).toBe("SCAN_ALREADY_POSTED");
+    expect((await post(w, again, "s3")).id).not.toBe(first.id);
+    expect((await counts(w)).bills).toBe(2);
+    const kept = await rig.prisma.invoiceScan.findUniqueOrThrow({ where: { id: scan.id } });
+    expect(kept.vendorBillId).toBe(first.id);
+  });
+
   it("the key belongs to one business", async () => {
     const one = await world("one");
     const two = await world("two");

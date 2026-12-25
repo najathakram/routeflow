@@ -511,7 +511,6 @@ function CreateBillModal({
           const first = savedTry(err);
           setSaved(first);
           if (first) {
-            setDuplicate(null); // one message, not two
             // That second bill is saved too: the next "Create anyway" is a further one.
             if (first.link && allowDuplicate) keys.current.anyway = newCreateKeys();
             return;

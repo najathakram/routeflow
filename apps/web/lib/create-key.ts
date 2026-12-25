@@ -74,12 +74,14 @@ export async function postWithKey<T>(url: string, body: unknown, keys: CreateKey
   }
 }
 
-/** What the "already recorded" sentences call the saved thing: the expense, when that is what was saved. */
+/** What the "already recorded" sentences call the saved things: a batch may mix bills and expenses. */
 export const savedRecordWord = (
   invoices: { savedTry?: SavedTry | null; createMode: string; createdBillId?: string | null }[],
+  savedExpense = false,
 ) =>
+  savedExpense ||
   invoices.some((x) => x.savedTry?.link && (x.createMode === "expense" || x.createdBillId))
-    ? "expense"
+    ? "record"
     : "bill";
 
 /** A saved "Create anyway" bill: forget the tick, so only a new click records a further one. */

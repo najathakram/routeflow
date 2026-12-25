@@ -260,6 +260,7 @@ it("a changed scanned expense the first try saved can still be saved: Create any
     if (n === 1) fireEvent.click(create());
   }
   await screen.findByRole("link", { name: "See your expenses" });
+  expect(said()).toMatch(/open the existing record,/);
   anyway();
   await waitFor(() => expect(create()).toBeEnabled());
   fireEvent.click(create());
@@ -291,4 +292,92 @@ it("two scanned invoices, both answers lost, both again: two bills, keys never m
   const [a, b, a2, b2] = keys();
   expect(a).not.toBe(b);
   expect([a2, b2]).toEqual([a, b]);
+});
+
+/** A stored scan, which the server lets back only one live bill. */
+const stored = () =>
+  mockScan.mockResolvedValue({
+    scanId: "scan1",
+    supplier: "Acme Supply",
+    invoiceNumber: "A-1",
+    invoiceDate: "2026-12-01",
+    items: [{ extractedName: "Acme Cola", qty: 1, unitCost: 3, lineTotal: 3, confidence: "high" }],
+  });
+const bodies = () => saves().map((c) => c[1] as { scanId?: string; allowDuplicate?: boolean });
+
+it("Create anyway after a saved first try leaves the stored scan with the first bill", async () => {
+  stored();
+  answer(lost, taken, saved);
+  const onClose = await openReview();
+  await press(1);
+  await press(2);
+  await screen.findByRole("link", { name: /saved bill/i });
+  anyway();
+  await press(3);
+  expect(bodies()[0].scanId).toBe("scan1");
+  expect(bodies()[2]).toMatchObject({ allowDuplicate: true });
+  expect(bodies()[2].scanId).toBeUndefined();
+  await waitFor(() => expect(onClose).toHaveBeenCalled());
+});
+
+it("says a second bill is switched on; Undo brings the notice and the scan back", async () => {
+  stored();
+  answer(lost, taken, taken);
+  await openReview();
+  await press(1);
+  await press(2);
+  await screen.findByRole("link", { name: /saved bill/i });
+  anyway();
+  expect(screen.getByTestId("duplicate-override")).toHaveTextContent(
+    "Recording a second bill anyway",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(screen.queryByTestId("duplicate-override")).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: /saved bill/i })).toBeInTheDocument();
+  anyway();
+  fireEvent.change(screen.getByPlaceholderText(/From the invoice/), { target: { value: "A-2" } });
+  await press(3); // the changed number switched it off: a normal create again
+  expect(bodies()[2]).toMatchObject({ scanId: "scan1" });
+  expect(bodies()[2].allowDuplicate).toBeUndefined();
+});
+
+it("master's own duplicate path still sends the scan", async () => {
+  stored();
+  const dup = { billId: "b9", billNumber: "BILL-9", totalOwed: 1, resumable: false };
+  mockPost.mockImplementation((url: string) =>
+    url === "/vendor-bills"
+      ? saved()
+      : new Promise((r) => setTimeout(() => r({ data: { duplicate: dup } }), 50)),
+  );
+  await openReview();
+  fireEvent.click(await screen.findByRole("button", { name: "Create anyway" }));
+  await press(1);
+  expect(bodies()[0]).toMatchObject({ scanId: "scan1", allowDuplicate: true });
+});
+
+it("a saved first try is left out of the next Create", async () => {
+  answer(lost, taken);
+  await openReview();
+  await press(1);
+  await press(2);
+  await screen.findByRole("link", { name: /saved bill/i });
+  window.confirm = () => false;
+  mockToast.mockClear();
+  fireEvent.click(screen.getByRole("button", { name: "Create supplier bill" }));
+  await waitFor(() => expect(said()).toMatch(/already recorded/));
+  expect(saves()).toHaveLength(2);
+});
+
+it("Create anyway's own 409 means that bill is saved: the next click is a further one", async () => {
+  answer(lost, taken, taken, saved);
+  await openReview();
+  await press(1);
+  await press(2);
+  await screen.findByRole("link", { name: /saved bill/i });
+  anyway();
+  await press(3);
+  await screen.findByRole("link", { name: /saved bill/i });
+  anyway();
+  await press(4);
+  expect(keys()[3]).not.toBe(keys()[2]);
 });
