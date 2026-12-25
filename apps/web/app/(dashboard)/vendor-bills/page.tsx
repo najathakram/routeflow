@@ -62,7 +62,9 @@ import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
 import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
-import { DuplicateBillBanner } from "./_components/DuplicateBillBanner";
+import { KPI_CELL, StatTile } from "./_components/StatTile";
+import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
+import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
 import { BILL_COLUMNS, BillsList } from "./_components/BillsList";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
@@ -86,6 +88,7 @@ import {
 import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
+import { InnerWindow } from "@/components/InnerWindow";
 import { ScanInvoiceModal } from "@/components/ScanInvoiceModal";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import Link from "next/link";
@@ -107,53 +110,6 @@ import {
 import { DEFAULT_PACK_LABEL, billLineUnit, roundMoney } from "@routeflow/pricing";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
-
-// ─── Stat tile (Ledger idiom: overline · value · hint) ──────────────────────────
-
-function StatTile({
-  label,
-  value,
-  hint,
-  money,
-  ring,
-}: {
-  label: string;
-  value: string;
-  hint?: string;
-  money?: boolean;
-  ring?: "warning" | "danger";
-}) {
-  return (
-    <div
-      className={cn(
-        "rounded-lg border border-surface-border bg-white p-3 shadow-card md:p-4",
-        ring === "warning" && "border-warning",
-        ring === "danger" && "border-danger",
-      )}
-    >
-      <span className="eyebrow-label block">{label}</span>
-      <span
-        className={cn(
-          "mt-0.5 block text-xl text-navy md:mt-1.5 md:text-2xl",
-          money ? "money" : "font-semibold tracking-[-0.02em]",
-          ring === "warning" && "text-[#B45309]",
-          ring === "danger" && "text-danger",
-        )}
-      >
-        {value}
-      </span>
-      {hint && (
-        <span className="mt-1 block text-xs text-navy/70 line-clamp-2 md:line-clamp-none">
-          {hint}
-        </span>
-      )}
-    </div>
-  );
-}
-
-/** One KPI tile's cell: about 46% wide below md so two tiles and the edge of the third show. */
-const KPI_CELL =
-  "flex w-[46%] shrink-0 snap-start flex-col md:order-none md:w-auto md:shrink [&>*]:flex-1";
 
 // ─── Status filter options ─────────────────────────────────────────────────────
 
@@ -255,6 +211,8 @@ function CreateBillModal({
 }) {
   const { toast } = useToast();
   const createBill = useCreateVendorBill();
+  const keys = React.useRef(newKeySet()); // W-3004: renewed for every new form
+  const [saved, setSaved] = React.useState<SavedTry | null>(null);
   const checkDuplicate = useCheckVendorBillDuplicate();
   const { data: prefs } = usePreferences();
   const savePrefs = useSavePreferences();
@@ -363,6 +321,8 @@ function CreateBillModal({
       setErrors({});
       setDuplicate(null);
       setPoRefusal(null);
+      setSaved(null);
+      keys.current = newKeySet();
       if (prefs?.[PREF.billLastSupplierId]) setSupplierId(prefs[PREF.billLastSupplierId]);
     }
   }, [isOpen]);
@@ -474,6 +434,13 @@ function CreateBillModal({
     return errs;
   }
 
+  function createAnyway() {
+    // The blur pre-check can show the banner before the form is complete.
+    const errs = validate();
+    setErrors(errs);
+    if (Object.keys(errs).length === 0) postBill(true);
+  }
+
   function postBill(allowDuplicate: boolean) {
     const items: CreateVendorBillItem[] = lineItems.map(billItemFromRow);
     createBill.mutate(
@@ -487,6 +454,7 @@ function CreateBillModal({
         notes: notes.trim() || undefined,
         supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
         ...(allowDuplicate ? { allowDuplicate: true } : {}),
+        keys: keys.current[allowDuplicate ? "anyway" : "bill"],
       },
       {
         onSuccess: () => {
@@ -495,6 +463,13 @@ function CreateBillModal({
           onClose();
         },
         onError: (err: unknown) => {
+          const first = savedTry(err);
+          setSaved(first);
+          if (first) {
+            // That second bill is saved too: the next "Create anyway" is a further one.
+            if (first.link && allowDuplicate) keys.current.anyway = newCreateKeys();
+            return;
+          }
           // A match against an existing bill is recoverable in the form (open that
           // bill, or override) — everything else is the server's own explanation.
           const dup = getDuplicateVendorBillError(err);
@@ -615,19 +590,13 @@ function CreateBillModal({
               )}
             </div>
           )}
-          {duplicate && (
-            <DuplicateBillBanner
-              duplicate={duplicate}
-              disabled={createBill.isPending}
-              invoiceNumber={supplierInvoiceNumber}
-              onCreateAnyway={() => {
-                // The blur pre-check can show this banner before the form is complete.
-                const errs = validate();
-                setErrors(errs);
-                if (Object.keys(errs).length === 0) postBill(true);
-              }}
-            />
-          )}
+          <BillCreateAnswer
+            saved={saved}
+            duplicate={duplicate}
+            disabled={createBill.isPending}
+            invoiceNumber={supplierInvoiceNumber}
+            onCreateAnyway={createAnyway}
+          />
           {poRefusal && (
             <div
               role="alert"
@@ -823,10 +792,11 @@ function CreateBillModal({
                   </div>
                   <div className="grid grid-cols-[1fr_72px_1fr_32px] gap-2 items-end">
                     <div>
-                      <label className="mb-1 block text-xs text-navy/70">
+                      <label htmlFor={`vb-qty-${i}`} className="mb-1 block text-xs text-navy/70">
                         Qty {qtyUnitWord(row) ? `(${qtyUnitWord(row)})` : ""}
                       </label>
                       <input
+                        id={`vb-qty-${i}`}
                         type="number"
                         placeholder="1"
                         min="0.001"
@@ -933,21 +903,28 @@ function CreateBillModal({
             />
           </div>
         </form>
+        {/* Outside the form: a submit in this window must not create the bill (#5315). */}
+        <InnerWindow
+          open={createProductOpen}
+          label="New product"
+          onClosed={() => document.getElementById(`vb-qty-${createProductForIndex}`)?.focus()}
+        >
+          <InlineCreateProductModal
+            isOpen={createProductOpen}
+            onClose={() => setCreateProductOpen(false)}
+            initialName={createProductSearch}
+            onCreated={(product) => {
+              if (createProductForIndex >= 0) {
+                updateLineItem(
+                  createProductForIndex,
+                  pickLineUpdate(product, lineItemsRef.current[createProductForIndex] ?? {}),
+                );
+              }
+              setCreateProductOpen(false);
+            }}
+          />
+        </InnerWindow>
       </Modal>
-      <InlineCreateProductModal
-        isOpen={createProductOpen}
-        onClose={() => setCreateProductOpen(false)}
-        initialName={createProductSearch}
-        onCreated={(product) => {
-          if (createProductForIndex >= 0) {
-            updateLineItem(
-              createProductForIndex,
-              pickLineUpdate(product, lineItemsRef.current[createProductForIndex] ?? {}),
-            );
-          }
-          setCreateProductOpen(false);
-        }}
-      />
     </>
   );
 }

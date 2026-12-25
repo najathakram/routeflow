@@ -381,7 +381,7 @@ export function buildUnitLine(input: {
   /** The staff user whose typed price overrides the ladder (H3); stamped only on a real override. */
   overriddenBy?: string | null;
   /** SA-1034: the acting user's price-edit capability, checked where this line takes a NEW override stamp. */
-  priceEditAllowed: boolean;
+  priceEditAllowed?: boolean; // absent = not allowed (a read-only price types none)
   /**
    * H3: the stored line this one re-writes. Sending NO price, or re-sending the price ALREADY on it, is not a new override: the
    * line keeps its stored price, type, original price and stamp (a staff editor's sent reason replaces the
@@ -577,7 +577,8 @@ export function buildUnitLine(input: {
   // SA-1034: a new override (a typed price that changed the line, not a held one kept) checks the price-edit capability
   // first. Keyed on `overridden`, not on the stamp: a stamp exists only when `overriddenBy` was passed, and a check keyed
   // on an optional field fails open. A typed price equal to the tier is not `overridden`, so it stays free.
-  if (overridden && decision != null && !echoesHeld) assertPriceEditAllowed(input.priceEditAllowed);
+  if (overridden && decision != null && !echoesHeld)
+    assertPriceEditAllowed(input.priceEditAllowed ?? false);
 
   // The real subtotal, now that tier pricing has resolved the actual unitPrice — the split
   // above is already buildLine-validated, so computeLineSubtotalStrict never throws here.

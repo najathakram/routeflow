@@ -9,6 +9,7 @@ import {
   type PriceAuthorityProduct,
 } from "@routeflow/pricing";
 import { lockFamilyRow, propagateFamilyPrice } from "./family-price";
+import type { PriceChange } from "./price-audit";
 import { PRODUCT_SELECT, UNIT_PRICE_SELECT, packViewOf } from "./product-price-grid.service";
 
 /**
@@ -36,7 +37,13 @@ import { PRODUCT_SELECT, UNIT_PRICE_SELECT, packViewOf } from "./product-price-g
 export async function rematerializePack(
   db: any,
   productId: string,
-  ctx: { subject: PriceAuthorityProduct; mode: PriceAuthorityMode; tenantId: string },
+  ctx: {
+    subject: PriceAuthorityProduct;
+    mode: PriceAuthorityMode;
+    tenantId: string;
+    /** W-2963: the caller's price line(s); the pack's own change and the recipes' are added. */
+    priceChanges: PriceChange[];
+  },
 ): Promise<boolean> {
   if (!PACK_WRITE_PATH_COMPLETE) return false;
   const authority = priceAuthority(ctx.subject, ctx.mode, "base");
@@ -64,6 +71,7 @@ export async function rematerializePack(
   };
   const pricesSame = PACK_PRICE_COLUMNS.every((k) => roundMoney(Number(product[k])) === data[k]);
   if (pricesSame && (Math.trunc(Number(product.packAuto)) || 0) === data.packAuto) return false;
+  ctx.priceChanges.push({ productId, before: product, after: data });
   await db.product.update({
     where: { id: productId },
     data: {
@@ -80,7 +88,11 @@ export async function rematerializePack(
   // pack re-materializes as case 3.
   if (authority === "family-page" && ctx.mode === "on" && !pricesSame) {
     await lockFamilyRow(db, ctx.tenantId, productId);
-    await propagateFamilyPrice(db, { tenantId: ctx.tenantId, familyId: productId });
+    await propagateFamilyPrice(db, {
+      tenantId: ctx.tenantId,
+      familyId: productId,
+      priceChanges: ctx.priceChanges,
+    });
   }
   return true;
 }

@@ -6,6 +6,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { fromCents, toCents } from "@routeflow/pricing";
+import { asPaymentServiceError, paymentServiceUnreachable } from "./payment-service-unreachable";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { addonCatalogInvalidException } from "./addon-catalog-invalid";
 import {
@@ -407,9 +408,7 @@ export class CatchupCheckoutService {
     // validated before anything is claimed or created
     const successPath = safePath(opts.successPath, API_BILLING_RETURN_PATHS.plan);
     const cancelPath = safePath(opts.cancelPath, API_BILLING_CANCEL_PATH);
-    if (!this.stripe.isConfigured) {
-      throw new ServiceUnavailableException("Stripe is not configured.");
-    }
+    if (!this.stripe.isConfigured) throw paymentServiceUnreachable();
     const report = await this.plan(tenantId, now);
     if (report._catalogInvalid?.length) {
       // B1102: the coded 409 + the platform notice, BEFORE the plan's own (misleading) card-billable refusal.
@@ -518,6 +517,8 @@ export class CatchupCheckoutService {
         );
       if (err instanceof ChangedUnderClaim) throw changed();
       this.logger.error(`catch-up session for ${tenantId} failed: ${(err as Error).message}`);
+      const unreachable = asPaymentServiceError(err);
+      if (unreachable !== err) throw unreachable;
       throw new ServiceUnavailableException(
         "We couldn't create the catch-up checkout. Nothing was charged. Please try again.",
       );

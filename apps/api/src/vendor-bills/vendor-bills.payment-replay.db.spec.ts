@@ -153,7 +153,8 @@ describeDb("W-3005 a lost answer on a supplier payment — real Postgres", () =>
     ],
   ])("two at the same time with one key (%s): paid once, neither refused", async (label, send) => {
     const { w, billId } = await world(`race-${label}`);
-    await Promise.all([send(w, billId), send(w, billId)]);
+    const answers: any[] = await Promise.all([send(w, billId), send(w, billId)]);
+    expect(answers.filter((a) => a?.replayed)).toHaveLength(1);
     expect(await money(w, billId)).toMatchObject({ payments: 1, paid: 500 });
   });
 });

@@ -825,7 +825,7 @@ export class VendorBillsService {
       throw this.translateLinkRace(e, wantsPurchaseOrder || !!dto.purchaseOrderId);
     });
 
-    return "twinId" in bill ? replay.replay(bill.twinId) : bill;
+    return "twin" in bill ? replay.replay(bill.twin) : bill;
   }
 
   /**
@@ -3535,7 +3535,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       return { id: payment.id, updated };
     };
     const done = await this.prisma.tenantTransaction((tx) => replay.inTx(tx, () => write(tx)));
-    return "twinId" in done ? replay.replay(done.twinId) : done.updated;
+    return "twin" in done ? replay.replay(done.twin) : done.updated;
   }
 
   /** W-3005: what both supplier-payment routes answer to a repeated Idempotency-Key. */
@@ -3872,7 +3872,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       return { id: paymentGroupId, payments, excess: Math.max(0, excess), bills };
     };
     const done = await this.prisma.tenantTransaction((tx) => replay.inTx(tx, () => write(tx)));
-    if ("twinId" in done) return replay.replay(done.twinId);
+    if ("twin" in done) return replay.replay(done.twin);
     const { id: _id, ...result } = done;
     return { paymentGroupId, ...result };
   }

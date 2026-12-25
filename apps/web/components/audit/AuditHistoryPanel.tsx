@@ -47,6 +47,42 @@ function valueText(v: unknown, key: string, money: boolean): string {
   return key === "status" ? badgeStatusLabel(String(v)) : String(v);
 }
 
+/** W-2963: price lines, standard first. A unit's price is stored under its own words ("Case, tier 2 price"). */
+const PRICE_WORDS: Record<string, string> = {
+  pricePerUnit: "Standard price",
+  priceTier2: "Tier 2 price",
+  priceTier3: "Tier 3 price",
+  priceTier4: "Tier 4 price",
+  priceTier5: "Tier 5 price",
+};
+const isPriceLine = (action: string) => /^products?\.(price|customer-price)/.test(action);
+
+function priceLines(entry: AuditHistoryEntry): string[] {
+  const before: AuditSnapshot = entry.before ?? {};
+  const after: AuditSnapshot = entry.after ?? {};
+  if (entry.action === "products.prices-changed") {
+    return [`${after.products} ${after.products === 1 ? "product" : "products"}`];
+  }
+  const change = (label: string, key: string) =>
+    `${label}: ${valueText(before[key], key, true)} → ${valueText(after[key], key, true)}`;
+  const customerRef = entry.refs.find((r) => r.type === "Customer");
+  if (entry.action.startsWith("product.customer-price") || customerRef) {
+    const customer = customerRef?.label ?? "One customer";
+    const unit = after.unit ? `, ${after.unit}` : "";
+    const tier =
+      after.customerTier === undefined
+        ? []
+        : [`Price tier: ${before.customerTier} → ${after.customerTier}`];
+    return [`Customer: ${customer}`, ...tier, change(`Customer price${unit}`, "price")];
+  }
+  const rank = Object.keys(PRICE_WORDS);
+  const moved = Object.keys(after)
+    .filter((key) => key !== "customerPrices")
+    .sort((a, b) => (rank.indexOf(a) + 1 || 99) - (rank.indexOf(b) + 1 || 99) || a.localeCompare(b))
+    .map((key) => change(PRICE_WORDS[key] ?? key, key));
+  return after.customerPrices ? [...moved, `Customer prices: ${after.customerPrices}`] : moved;
+}
+
 /** An emailed invoice and a recorded payment read as plain facts, not as a before and after. */
 function factLines(entry: AuditHistoryEntry): string[] | null {
   const after = entry.after ?? {};
@@ -69,6 +105,8 @@ function factLines(entry: AuditHistoryEntry): string[] | null {
 function valueLines(entry: AuditHistoryEntry): string[] {
   const facts = factLines(entry);
   if (facts) return facts;
+  // before the legacy check: the price table's rows are older-shaped rows with added values
+  if (isPriceLine(entry.action)) return priceLines(entry);
   if (entry.legacy) return [];
   const before: AuditSnapshot = entry.before ?? {};
   const after: AuditSnapshot = entry.after ?? {};

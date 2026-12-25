@@ -91,6 +91,8 @@ describeDb("W-3004 a lost answer on a bill or expense create — real Postgres",
     expect(await counts(w)).toEqual(ONE_BILL);
     expect(second).toMatchObject({ id: first.id, billNumber: first.billNumber, replayed: true });
     expect(second.items).toHaveLength(1);
+    // The scan window reads it to decide whether a replayed bill still needs receiving.
+    expect([first.receivedDate, second.receivedDate]).toEqual([null, null]);
     expect(first.replayed).toBeUndefined();
   });
 
@@ -195,6 +197,45 @@ describeDb("W-3004 a lost answer on a bill or expense create — real Postgres",
     expect(err.getStatus()).toBe(410);
     expect(err.getResponse().code).toBe("VENDOR_BILL_REPLAY_TARGET_REMOVED");
     expect((await counts(w)).bills).toBe(how === "voided" ? 1 : 0);
+  });
+
+  it.each(["voided", "deleted"])(
+    "a CHANGED body after the bill was %s is 410, and a new key saves",
+    async (how) => {
+      const w = await world(`changed-${how}`);
+      const first = await post(w, billBody(w), "g1");
+      await rig.inTenant(w, async () => {
+        if (how === "voided") await rig.bills.voidBill(first.id, w.userId);
+        else await rig.bills.delete(first.id, w.userId);
+      });
+      const changed = billBody(w, { items: [rig.line(w, { qty: 3 })] });
+      expect(await code(post(w, changed, "g1"))).toBe("VENDOR_BILL_REPLAY_TARGET_REMOVED");
+      expect((await post(w, changed, "g2")).id).not.toBe(first.id);
+    },
+  );
+
+  it("two different bills at once under one key: one saves, the other is 409", async () => {
+    const w = await world("race-changed");
+    const got = await Promise.all([
+      code(post(w, billBody(w), "rc")),
+      code(post(w, billBody(w, { items: [rig.line(w, { qty: 3 })] }), "rc")),
+    ]);
+    expect(got.sort()).toEqual(["VENDOR_BILL_KEY_CONFLICT", "saved"]);
+    expect(await counts(w)).toEqual(ONE_BILL);
+  });
+
+  it("a second bill from one stored scan saves only without the scan, which stays with the first", async () => {
+    const w = await world("scan-second");
+    const scan = await rig.prisma.invoiceScan.create({
+      data: { tenantId: w.tenantId, fileHash: `h-${w.tenantId}`, extractedPayload: {} },
+    });
+    const first = await post(w, billBody(w, { scanId: scan.id }), "s1");
+    const again = billBody(w, { allowDuplicate: true });
+    expect(await code(post(w, { ...again, scanId: scan.id }, "s2"))).toBe("SCAN_ALREADY_POSTED");
+    expect((await post(w, again, "s3")).id).not.toBe(first.id);
+    expect((await counts(w)).bills).toBe(2);
+    const kept = await rig.prisma.invoiceScan.findUniqueOrThrow({ where: { id: scan.id } });
+    expect(kept.vendorBillId).toBe(first.id);
   });
 
   it("the key belongs to one business", async () => {
@@ -337,5 +378,8 @@ describeDb("W-3004 a lost answer on a bill or expense create — real Postgres",
     await rig.inTenant(w, () => books.deleteExpense(first.id));
     expect(await code(spend(w, body, "x"))).toBe("EXPENSE_REPLAY_TARGET_REMOVED");
     expect((await counts(w)).expenses).toBe(1);
+    // Changed AND removed: the saved expense is gone, so the answer is 410 and a new key saves.
+    expect(await code(spend(w, { ...body, amount: 9 }, "x"))).toBe("EXPENSE_REPLAY_TARGET_REMOVED");
+    expect((await spend(w, { ...body, amount: 9 }, "x2")).id).not.toBe(first.id);
   });
 });
