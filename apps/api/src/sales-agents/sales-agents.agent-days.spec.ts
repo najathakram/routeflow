@@ -825,6 +825,35 @@ describe("ending a same-day start gives the day back", () => {
     expect(openRow(t)).toBeUndefined();
   });
 
+  it.each([
+    ["the same evening", CHICAGO_EVENING, "2026-12-24", { ...nobody, A: 100 }],
+    ["three days later", "2026-12-28T18:00:00.000Z", "2026-12-20", { ...nobody, A: 200 }],
+  ])("the same agent given back from an earlier day, old page %s", async (_n, now, from, want) => {
+    const t = setup();
+    const row = await t.assign("A", day(TODAY));
+    await undo(t, row as any);
+    clock(now);
+    await t.assign("A", day(from));
+    await t.sale("i1", "2026-12-24");
+    await t.sale("i2");
+    await expect(undo(t, row as any)).resolves.toMatchObject({ closed: 1 });
+    expect(held(t)).toEqual(want);
+  });
+
+  it("a plan replaced the evening before: the agent before it holds none of that day", async () => {
+    const t = setup();
+    addCal(t);
+    await t.assign("C", day("2026-12-01"), day("2026-12-26"));
+    await t.assign("A", day("2026-12-26"));
+    await give(t, "B");
+    await t.service.closeAssignment({ customerId: "c1", assignmentId: openRow(t).id });
+    clock("2026-12-26T18:00:00.000Z");
+    await give(t, "A");
+    await t.sale("i1", "2026-12-26");
+    await undo(t);
+    expect(held(t)).toEqual(nobody);
+  });
+
   it("the same agent given back from an earlier day: today moves at once", async () => {
     const t = setup("Australia/Sydney", SYDNEY_MORNING);
     const row = await t.assign("A", day("2026-12-26"));

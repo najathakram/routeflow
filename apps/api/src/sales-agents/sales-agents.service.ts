@@ -429,6 +429,13 @@ export class SalesAgentsService {
     // The new row starts no later than the one it replaces, or that day's sales would lose both agents.
     const from =
       replaced && open.effectiveFrom < effectiveFrom ? open.effectiveFrom : effectiveFrom;
+    // The agent before a plan that is replaced early ends at the new start, not at the plan's.
+    if (open && from < open.effectiveFrom) {
+      await tx.agentAssignment.updateMany({
+        where: { customerId, effectiveTo: open.effectiveFrom, effectiveFrom: { lt: from } },
+        data: { effectiveTo: from },
+      });
+    }
     const assignment = await tx.agentAssignment.create({
       data: { customerId, agentId, effectiveFrom: from },
     });
@@ -545,7 +552,10 @@ export class SalesAgentsService {
     const yesterday = calendarDateFromIso(addCalendarDays(startOfCalendarDay(now, zone), -1));
     // The page asks to undo a same-day start; yesterday = the question was confirmed past midnight.
     const undo = !!dto.assignmentId && sent?.getTime() === shown.effectiveFrom.getTime();
-    if (undo && [today, yesterday].includes(startDay)) {
+    // Only the day the page asked about: a newer row that starts earlier is ended, not undone.
+    const shownDay = collectedDayOf(shown.effectiveFrom, zone);
+    const recent = [today, yesterday];
+    if (undo && recent.includes(startDay) && shownDay <= startDay) {
       const back = lastMs(startDay);
       const closed = await this.prisma.tenantTransaction(async (tx) => {
         const { count } = await tx.agentAssignment.updateMany({
@@ -571,7 +581,7 @@ export class SalesAgentsService {
     // No date sent: the agent keeps the business's today and none of tomorrow. A start saved as a
     // moment already past that point (rows from before this) still ends now, as it could before.
     // An undo that comes too late, or meets a later start, is a plain End too: nobody typed that date.
-    const typed = undo && sent! <= start ? null : sent;
+    const typed = undo && (sent! <= start || !recent.includes(shownDay)) ? null : sent;
     const end = lastMs(today);
     const effectiveTo =
       typed ?? (open.effectiveFrom >= end && open.effectiveFrom <= now ? now : end);
