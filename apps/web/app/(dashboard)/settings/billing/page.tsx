@@ -428,13 +428,10 @@ export default function BillingSettingsPage() {
   const due = usePaymentDue({ enabled: !!sub.data }).data;
   const freeUntil = sub.data?.firstChargeAt ?? sub.data?.freeDaysEndAt;
   const zone = useTenantTimeZoneQuery(!!freeUntil).zone ?? "UTC";
-  const chargeAhead =
-    freeUntil && !sub.data?.cancelAtPeriodEnd
-      ? {
-          which: sub.data?.firstChargeAt ? ("first" as const) : ("next" as const),
-          day: formatChargeDate(freeUntil, zone),
-        }
-      : null;
+  const day = freeUntil && !sub.data?.cancelAtPeriodEnd ? formatChargeDate(freeUntil, zone) : null;
+  const chargeAhead = day
+    ? { which: sub.data?.firstChargeAt ? ("first" as const) : ("next" as const), day }
+    : null;
   const [endTrialOpen, setEndTrialOpen] = React.useState(false);
   const [cancelOpen, setCancelOpen] = React.useState(false);
   // An add-on awaiting confirmation. Enabling bills at once and disabling stops a paid feature,

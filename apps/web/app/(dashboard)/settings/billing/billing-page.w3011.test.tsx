@@ -189,7 +189,7 @@ it("a confirmation that is late: after 5 minutes on an untouched page the card c
 
 it.each([
   [{ freeDaysEndAt: "2027-02-01T18:00:00.000Z" }, /Your next charge on February 1, 2027 includes/],
-  [{}, /About \$20\.00 this cycle/],
+  [{ freeDaysEndAt: null }, /About \$20\.00 this cycle/],
 ])("an add-on on a saved card %j: the window says when it is charged", async (over, words) => {
   mockView = view(over);
   page();

@@ -67,6 +67,8 @@ export interface PaymentDueView {
    * deadline the tenant sees. Null unless `cardNeeded`.
    */
   cardBy: string | null;
+  /** The monthly that follows this payment; left out when nothing is due or it may change. */
+  thenMonthlyCents?: number;
 }
 
 /** AUTOPAY-1 PR-N1: the figures the payment notice email states, read at send time (`noticeFacts`). */

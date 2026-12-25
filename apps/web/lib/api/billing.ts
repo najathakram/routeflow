@@ -95,8 +95,6 @@ export interface PlanChange {
   proratedNow: number | null;
   /** CHECKOUT only (AUTOPAY-1 PR-1): the first full charge, the anchor the checkout would use (ISO); null otherwise. */
   firstChargeAt?: string | null;
-  /** While Stripe takes nothing (free days): the day it next charges the saved card. */
-  freeDaysEndAt?: string | null;
   /** CHECKOUT only (AUTOPAY-1 PR-1, C3): the plan's monthly the session bills; print this, never subtotalMonthly. null otherwise. */
   monthly?: number | null;
   /** CHECKOUT only (W2 fix round, R-664): every line the session bills, plan first; the confirm prints exactly these. */
