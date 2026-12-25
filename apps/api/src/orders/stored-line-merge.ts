@@ -185,9 +185,15 @@ export function pickHeldMergeTarget<
   const loose = boxes === 0 && int(add.pieces) > 0;
   const emptySplit =
     (add.boxes != null || add.pieces != null) && boxes === 0 && int(add.pieces) === 0;
-  if (loose && today === 0) return pool.find((h) => packOfLine(h) > 0) ?? pool[0];
+  if (loose) {
+    // a line that only counts boxes takes whole boxes only: other loose pieces go to a line that knows its boxes
+    const target = pool.find((h) => packOfLine(h) === today) ?? pool[0];
+    const takes = (h: H) => h.boxes != null || int(add.pieces) % packOfLine(h) === 0;
+    if (target && today > 0 && takes(target)) return target;
+    return pool.find((h) => h.boxes != null && packOfLine(h) > 0) ?? target;
+  }
   return (
     pool.find((h) => packOfLine(h) === (filed ?? today)) ??
-    (loose || (emptySplit && today > 0) || (boxes > 0 && filed !== today) ? pool[0] : undefined)
+    ((emptySplit && today > 0) || (boxes > 0 && filed !== today) ? pool[0] : undefined)
   );
 }

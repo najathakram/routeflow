@@ -706,6 +706,75 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       await holds(x, ["1+12/24 @60 STANDARD =90", "3 @60 STANDARD =180"], 270, 39);
     });
 
+    // R-4683: a line with only a count takes whole boxes only, so loose pieces must never stop at it.
+    const COUNT = { qty: 1, boxes: null, pieces: null, unitsPerBox: null, unitPrice: 60 } as any;
+    const at = (n: number) => ({ qty: n, boxes: 0, pieces: n });
+    /** The box line's money after `n` loose pieces: 2.50 each, whatever the pack is today. */
+    const boxPlus = (n: number) =>
+      `${1 + Math.floor(n / 24)}+${n % 24}/24 @60 STANDARD =${60 + 2.5 * n}`;
+    const second: Array<[string, StoredLine[], (x: Sold) => Promise<unknown>]> = [
+      ["the box line first", [BOX, COUNT], async () => undefined],
+      ["the count line first", [COUNT, BOX], async () => undefined],
+      [
+        "the count added on the page",
+        [BOX],
+        (x) => w.page(x, undefined, [{ productId: x.p, qty: 1 }]),
+      ],
+    ];
+    it.each(
+      second.flatMap(([name, lines, then]) =>
+        cases.flatMap((c) => [5, 12, 24].map((n) => ({ ...c, name, lines, then, n }))),
+      ),
+    )(
+      "$n loose pieces beside a line with only a count, $name, $when, pack today $pack",
+      async ({ lines, then, n, pack, when }) => {
+        const x = await w.sell(lines);
+        await w.repack(x, pack, 2.5 * (pack ?? 1));
+        if (when === "after a plain save") await w.page(x);
+        await then(x);
+        const was = await w.totalOf(x);
+        const shelf = Number(await w.stockOf(x.p));
+        await w.atStop(x, at(n));
+        // whole boxes of today's pack go to the count line, anything else to the box line: 2.50 a piece either way,
+        // but for a count line not saved since, which still has its own 60.00 a box
+        const whole = pack !== null && n % pack === 0;
+        const each = whole && when === "at once" && lines.length > 1 ? 60 / pack : 2.5;
+        expect(await w.totalOf(x)).toBe(was + each * n);
+        expect(await w.stockOf(x.p)).toBe(shelf - n);
+        if (!whole) expect(await w.read(x)).toContain(boxPlus(n));
+        await w.page(x);
+        const lines1 = await w.read(x);
+        const total1 = await w.totalOf(x);
+        expect(lines1).toContain(whole ? old : boxPlus(n));
+        await w.page(x);
+        await w.deliver(x);
+        expect([await w.read(x), await w.totalOf(x)]).toEqual([lines1, total1]);
+        expect(await w.stockOf(x.p)).toBe(shelf - n);
+      },
+    );
+
+    it.each([null, 1])(
+      "a count line that still stores its pack of 24 does not stop loose pieces, pack today %s",
+      async (pack) => {
+        const x = await w.sell([{ ...COUNT, unitsPerBox: 24 }, COUNT]);
+        await w.repack(x, pack, 2.5);
+        await w.atStop(x, at(5));
+        expect(await w.read(x)).toEqual(["1 @60 STANDARD =60", "6 @60 STANDARD =360"]);
+        await w.atStop(x, at(24)); // whole boxes of the stored 24 stay a count too, as on master
+        expect((await w.read(x))[1]).toBe("30 @60 STANDARD =1800");
+      },
+    );
+
+    it("every line only a count: pieces that make no whole box are refused, whole boxes are taken", async () => {
+      const x = await w.sell([COUNT, COUNT]);
+      await w.repack(x, 12, 30);
+      await expect(w.atStop(x, at(5))).rejects.toMatchObject({
+        response: { code: "MERGE_PACK_MISMATCH" },
+      });
+      await w.atStop(x, at(12));
+      expect(await w.read(x)).toEqual(["2 @60 STANDARD =120", "1 @60 STANDARD =60"]);
+    });
+
     it.each(
       [...merging, ...adding].flatMap(([door, add]) =>
         cases.filter((c) => c.pack === null).map((c) => ({ ...c, door, add })),
