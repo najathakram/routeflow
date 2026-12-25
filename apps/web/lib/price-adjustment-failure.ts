@@ -89,20 +89,36 @@ function reason(r: any): string {
   }
 }
 
+/** W-3095: what to do instead, once per kind; no entry: try the invoice on its own, which says it. */
+const INSTEAD: Record<string, string | undefined> = {
+  [API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS]:
+    "For an overpaid invoice, issue a credit memo instead.",
+  [API_ERROR_CODES.FILED_PERIOD_LOCKED]:
+    "For a filed period, record a return or a credit memo instead.",
+  [API_ERROR_CODES.LEDGER_PERIOD_LOCKED]:
+    "For a filed period, record a return or a credit memo instead.",
+  [API_ERROR_CODES.INVOICE_TAX_STATE_STALE]: "For the tax, issue a credit memo or contact support.",
+};
+
 function cannotChange(data: Record<string, any>): PriceAdjustmentFailure | null {
   const rows: any[] = Array.isArray(data.cannotChange) ? data.cannotChange : [];
   const leaveOut = rows.map((r) => r?.invoiceId).filter((id) => typeof id === "string");
   if (!(data.canChange > 0) || rows.length === 0 || leaveOut.length !== rows.length) return null;
   const lines = [
-    `Nothing was changed. ${rows.length === 1 ? "This invoice" : "These invoices"} can't take the new price.`,
+    `Nothing was changed. ${rows.length === 1 ? "1 invoice" : `${rows.length} invoices`} can't take the new price.`,
     ...rows.slice(0, MAX_ROWS).map(reason),
   ];
   if (rows.length > MAX_ROWS) lines.push(`and ${rows.length - MAX_ROWS} more`);
-  if (rows.some((r) => r.code === API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS))
-    lines.push("For an overpaid invoice, issue a credit memo instead.");
+  const others = rows.filter((r) => r.code !== API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED);
+  const advice = others.map(
+    (r) =>
+      INSTEAD[r.code] ??
+      "If this doesn't say what to do, open the invoice and change its price there.",
+  );
+  lines.push(...new Set(advice));
   if (typeof data.limit === "number" && typeof data.exposure === "number")
     lines.push(
-      `Credit limit: ${formatMoney(data.limit)}. Would be: ${formatMoney(data.exposure)}.`,
+      `The customer's credit limit is ${formatMoney(data.limit)}. With the whole change they would be at ${formatMoney(data.exposure)}.`,
     );
   const credit = rows.some((r) => r.code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED);
   return {

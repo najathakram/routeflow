@@ -98,7 +98,9 @@ it("lists each invoice with its reason and sends the same request plus every lis
   setup();
   apply();
   const button = await offer("Change the other 4");
-  expect(screen.getByRole("alert")).toHaveTextContent("Nothing was changed.");
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    "Nothing was changed. 5 invoices can't take the new price.",
+  );
   for (const text of [
     "INV-2 would be overpaid by $20.00",
     "INV-3 is in a filed period",
@@ -106,6 +108,9 @@ it("lists each invoice with its reason and sends the same request plus every lis
     "INV-5 has an amount, here or on its order, that doesn't work with this change",
     "An invoice could not be updated",
     "For an overpaid invoice, issue a credit memo instead.",
+    "For a filed period, record a return or a credit memo instead.",
+    "For the tax, issue a credit memo or contact support.",
+    "If this doesn't say what to do, open the invoice and change its price there.",
   ])
     expect(screen.getByText(text)).toBeInTheDocument();
   expect(screen.queryByText(/raw server text/)).not.toBeInTheDocument();
@@ -121,7 +126,7 @@ it("lists each invoice with its reason and sends the same request plus every lis
   });
   await waitFor(() =>
     expect(toast).toHaveBeenLastCalledWith(
-      expect.objectContaining({ description: "Prices updated across matching invoices." }),
+      expect.objectContaining({ description: "Prices updated on the other invoices." }),
     ),
   );
 });
@@ -175,10 +180,16 @@ it("credit with figures: limit, would-be and Collect payment in the list, no dia
   setup();
   apply();
   await offer("Change the other 3");
+  expect(screen.getByText(/1 invoice can't take the new price/)).toBeInTheDocument();
+  expect(screen.queryByText(/If this doesn.t say/)).not.toBeInTheDocument();
   expect(
     screen.getByText("INV-2 would take the customer over their credit limit"),
   ).toBeInTheDocument();
-  expect(screen.getByText("Credit limit: $1,000.00. Would be: $1,030.00.")).toBeInTheDocument();
+  expect(
+    screen.getByText(
+      "The customer's credit limit is $1,000.00. With the whole change they would be at $1,030.00.",
+    ),
+  ).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Collect payment" })).toHaveAttribute(
     "href",
     "/customers/cust-1",
@@ -192,7 +203,7 @@ it("credit beside another reason: no figures were sent, Collect payment is still
   setup();
   apply();
   await offer("Change the other 2");
-  expect(screen.queryByText(/Would be:/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/would be at/)).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Collect payment" })).toBeInTheDocument();
 });
 

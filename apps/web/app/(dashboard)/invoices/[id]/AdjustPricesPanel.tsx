@@ -152,10 +152,8 @@ export function AdjustPricesPanel({
   // W-3095: a new price, scope or date drops the list and its button, so they never send what staff didn't see.
   React.useEffect(() => {
     if (failure?.offer && failure.request !== requestKey) setFailure(null);
+    else if (failure?.retried) retryRef.current?.focus();
   }, [failure, requestKey]);
-  React.useEffect(() => {
-    if (failure?.retried) retryRef.current?.focus();
-  }, [failure]);
 
   function handleSave(leaveOutInvoiceIds?: string[]) {
     if (hasSubCentPrice || changed.length === 0) return; // B1120: the button is disabled too; never send a sub-cent price
@@ -176,7 +174,9 @@ export function AdjustPricesPanel({
                 ? "Prices updated on the other invoices. This invoice was not changed because it can't take the new price."
                 : (updated as { bulkSourceNotChanged?: boolean })?.bulkSourceNotChanged
                   ? "Prices updated on matching invoices. This invoice was not changed because of the date."
-                  : "Prices updated across matching invoices.",
+                  : leaveOutInvoiceIds
+                    ? "Prices updated on the other invoices."
+                    : "Prices updated across matching invoices.",
           variant: "success",
         });
         onClose();
