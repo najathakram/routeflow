@@ -352,15 +352,17 @@ describe("no sumInvoiceTotals* over stored rows outside the guard's callers", ()
     expect(text("locked-invoice-edit.ts")).toMatch(/assertTaxStateRecomputable\(\{/);
   });
 
-  it("invoices.service.ts runs exactly 2 totals sums: create() and duplicate (both on lines they build); update() sums through editedItemsTotals AFTER its guard", () => {
+  it("invoices.service.ts runs exactly 2 totals sums: create() and duplicate (both on lines they build); update() sums through editedDraftTotals AFTER its guard", () => {
     const svc = text("invoices.service.ts");
     const calls = [...svc.matchAll(/\bsumInvoiceTotalsStrict\(/g)].map((m) => m.index!);
     expect(calls).toHaveLength(2);
-    // IF-2p: update()'s edited-lines sum is editedItemsTotals (invoice-edit-figures.ts); it must come after guardEditTax(
+    // IF-2p: update()'s edited-lines sum is editedItemsTotals (invoice-edit-figures.ts), called through editedDraftTotals
+    // (order-discount-share.ts, W-3086); it must come after guardEditTax(
     const guardAt = svc.indexOf("guardEditTax(tx,");
-    const editSums = [...svc.matchAll(/\beditedItemsTotals\(/g)].map((m) => m.index!);
+    const editSums = [...svc.matchAll(/\beditedDraftTotals\(/g)].map((m) => m.index!);
     expect(guardAt).toBeGreaterThan(0);
     expect(editSums).toHaveLength(1);
+    expect(svc).not.toMatch(/\beditedItemsTotals\(/);
     expect(calls[0]).toBeLessThan(guardAt);
     expect(editSums[0]).toBeGreaterThan(guardAt);
     expect(calls[1]).toBeGreaterThan(editSums[0]);

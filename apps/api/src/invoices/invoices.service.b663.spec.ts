@@ -225,6 +225,7 @@ describe("InvoicesService — B663", () => {
           dueDate: null,
           total: 1000,
           payments: [{ amount: 300, status: "PAID" }],
+          items: [],
         },
       ]);
       prisma.order.findUnique.mockResolvedValue({

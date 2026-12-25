@@ -196,7 +196,7 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
           await p.deliveryMutation.create({ data });
           await p.orderItem.update({ where: { id: ids[i] }, data: { deliveredQty: qty } });
         }
-        const short = came.some((qty, i) => qty < spec[i][0]);
+        const short = spec.some(([qty], i) => (came[i] ?? 0) < qty);
         const status = short ? "PARTIALLY_DELIVERED" : "DELIVERED";
         await p.order.update({ where: { id: order.id }, data: { status } });
         await run(() =>
@@ -265,6 +265,21 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         await p.orderItem.create({ data: { ...line, ...one } });
         const by = { increment: roundMoney(added - (was - qty) * price) };
         await p.order.update({ where: { id: order.id }, data: { subtotal: by, total: by } });
+      },
+      /** The delivery undone, then done again. */
+      undeliver: async () => {
+        const where = { orderId: order.id };
+        await p.orderItem.updateMany({ where, data: { deliveredQty: 0, status: "PENDING" } });
+        await p.order.update({ where: { id: order.id }, data: { status: "CONFIRMED" } });
+      },
+      redeliver: async () => {
+        const where = { orderId: order.id, status: { not: "CANCELLED" } };
+        for (const { id, qty } of await p.orderItem.findMany({ where }))
+          await p.orderItem.update({
+            where: { id },
+            data: { deliveredQty: qty, status: "DELIVERED" },
+          });
+        await p.order.update({ where: { id: order.id }, data: { status: "DELIVERED" } });
       },
       send: async (i: number) => {
         const { id } = await at(i);
@@ -448,7 +463,7 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         (s) => s.deliver(10, 5, 2),
         (s) => s.rest(),
       ],
-      ["44.50 (15.20)", "21.32 (0.00)"],
+      ["44.17 (15.20)", "21.65 (0.00)"],
       65.82,
     ],
     // -4.99 + 16.68
@@ -456,7 +471,7 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       "by category, A taken off",
       { cat: true },
       [(s) => s.rest(), (s) => s.off(0)],
-      ["0.21 (6.00)", "11.48 (9.20)"],
+      ["0.00 (6.00)", "11.69 (9.20)"],
       11.69,
     ],
     // 82.28
@@ -491,14 +506,14 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       "F7: B cut to 2 beside both parts",
       {},
       [(s) => s.part(A), (s) => s.part(B, C), (s) => s.edit({ id: s.ids[1], qty: 2 })],
-      ["43.15 (10.00)", "9.68 (5.20)"],
+      ["43.30 (10.00)", "9.53 (5.20)"],
       52.83,
     ],
     [
       "F7: A up to 14 beside both parts",
       {},
       [(s) => s.part(A), (s) => s.part(B, C), (s) => s.edit({ id: s.ids[0], qty: 14 })],
-      ["64.86 (10.00)", "22.61 (5.20)"],
+      ["64.95 (10.00)", "22.52 (5.20)"],
       87.47,
     ],
     // the builder of W-2667: 54.61, 56.00, 54.39 for 53.00
@@ -816,7 +831,7 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
     await each(s, [(w) => w.rest(), (w) => w.off(0)]);
     expect(await s.due()).toBe(11.69);
     await s.pickup();
-    expect([await s.bills(), await s.sum()]).toEqual([["0.21 (6.00)", "11.48 (9.20)"], 11.69]);
+    expect([await s.bills(), await s.sum()]).toEqual([["0.00 (6.00)", "11.69 (9.20)"], 11.69]);
   }, 60_000);
 
   // The chair's amendment: a part's tax is the order's while its own lines agree, else its own lines'.
@@ -866,6 +881,88 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
       }
     },
     90_000,
+  );
+
+  // A rebuild split the order's tax by goods before the discount: 235.89 for 235.39, 168.76 for 168.50
+  it.each<[string, Opt, Step[]]>([
+    [
+      "two parts, B cut to 8",
+      {
+        lines: [
+          [8, 26.76],
+          [9, 26.49],
+        ],
+        disc: 208.55,
+      },
+      [(s) => s.part([0, 8]), (s) => s.rest(), (s) => s.edit({ id: s.ids[1], qty: 8 })],
+    ],
+    [
+      "three parts, C cut to 3",
+      {
+        lines: [
+          [10, 9.76],
+          [5, 6.58],
+          [10, 10.63],
+          [10, 11.49],
+        ],
+        disc: 121.63,
+      },
+      [
+        (s) => s.part([0, 10], [1, 5]),
+        (s) => s.part([2, 10]),
+        (s) => s.part([3, 10]),
+        (s) => s.edit({ id: s.ids[2], qty: 3 }),
+      ],
+    ],
+  ])(
+    "%s: any part voided and billed again, the sum stays the order's",
+    async (_name, opt, steps) => {
+      for (let i = 0; i < steps.length - 1; i++) {
+        const s = await world(opt);
+        await each(s, [...steps, (w) => w.void(i), (w) => w.rest()]);
+        expect(await s.sum()).toBe(Number((await s.order())?.total));
+      }
+    },
+    60_000,
+  );
+
+  // A was 43.08 after a plain note (on master 53.30, then 53.08)
+  it.each<[string, Opt, Step, string[]]>([
+    ["B cut to 1", {}, (s) => s.edit({ id: s.ids[1], qty: 1 }), ["43.30 (10.00)", "5.20 (5.20)"]],
+    ["B up to 9", {}, (s) => s.edit({ id: s.ids[1], qty: 9 }), ["43.30 (10.00)", "39.84 (5.20)"]],
+    // A bills more than the order's 10.83: the draft's tax stops at 0.00
+    ["C off, 60.00 less", { disc: 60 }, (s) => s.off(2), ["11.40 (39.47)", "0.00 (20.00)"]],
+  ])(
+    "A sent and delivered, %s, the rest billed again: A keeps its tax and plain saves move nothing",
+    async (_name, opt, edit, bills) => {
+      const s = await world(opt);
+      const start: Step[] = [(w) => w.part(A), (w) => w.part(B, C), (w) => w.sent(0)];
+      await each(s, [...start, (w) => w.deliver(10), edit, (w) => w.void(1)]);
+      await s.rest();
+      for (const notes of ["n", "m"]) {
+        expect(await codeOf(s.edit({ id: s.ids[1], notes }))).toBe("saved");
+        expect(await s.bills()).toEqual(bills);
+      }
+    },
+    60_000,
+  );
+
+  // the draft that took the rest of a typed discount kept the tax of before it: its next save was refused
+  it.each([1, 0])(
+    "8.00 typed on A, A cut to %d on the order: both drafts still save",
+    async (qty) => {
+      const s = await world({ disc: 0, delivered: true });
+      await each(s, [(w) => w.part(A), (w) => w.part(B, C), (w) => w.save(0, { discount: 8 })]);
+      await s.undeliver();
+      await each(s, [qty ? (w) => w.edit({ id: w.ids[0], qty }) : (w) => w.off(0)]);
+      expect(await s.bills()).toEqual(
+        qty ? ["0.00 (5.00)", "24.90 (3.00)"] : ["0.00 (0.00)", "19.49 (8.00)"],
+      );
+      await s.redeliver();
+      expect(await codeOf(s.lines(1))).toBe("saved");
+      if (qty) expect(await codeOf(s.lines(0))).toBe("saved");
+    },
+    60_000,
   );
 
   it("0.00 typed on A, then B and C: the tax goes with the goods the customer pays", async () => {

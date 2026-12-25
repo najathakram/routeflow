@@ -218,6 +218,7 @@ import {
   editedDraftTotals,
   orderDiscountShare,
   partTax,
+  rebuiltTaxes,
   shiftDiscount,
   type PlannedInvoice,
 } from "./order-discount-share";
@@ -1482,14 +1483,12 @@ export class InvoicesService {
       select: { isTaxExempt: true },
     });
     const isTaxExempt = !!customer?.isTaxExempt;
-    const regularTax = regularTaxShare(order, subtotal, isTaxExempt);
     // B294: stamp the order's effective regular-tax rate onto every line so a
-    // later applyPriceAdjustment recompute reproduces `regularTax` instead of 0.
+    // later applyPriceAdjustment recompute reproduces its regular tax instead of 0.
     const discountBase = discountModeOf(order); // SA-1141 R4: the ORDER's mode
     applyOrderDerivedTaxRate(itemsData, order, isTaxExempt, discountBase);
     // RF-4: fold the per-line category tax into the draft's tax (exempt → 0 for both).
     const categoryTax = foldCategoryTax(itemsData, isTaxExempt);
-    const baseTax = roundMoney(regularTax + categoryTax);
     // Order-driven reconcile: the ORDER owns the fee. Subtract fee dollars already
     // carried by OTHER non-void invoices of this order (split/partial siblings) so
     // Σ(invoice fees) == order.shippingFee stays exact.
@@ -1497,12 +1496,13 @@ export class InvoicesService {
     const feeIds = await handFeeIds(db, order, draft); // B1659 PR-K: a hand-added fee on a DRAFT survives
     const nsf = await keptLines(db, draft.id, feeIds, isTaxExempt, discountBase); // #2242: NSF fees survive
     const qty = new Map<string, number>(billable.map((b: any) => [b.li.id, b.billQty]));
-    const part = { id: draft.id, goods: subtotal, kept: nsf.keptSubtotal, qty };
+    const own = { lines: [...itemsData, ...nsf.keptRows], tax: categoryTax + nsf.keptTax };
+    const part = { id: draft.id, draft, goods: subtotal, kept: nsf.keptSubtotal, qty, own };
     const share = await orderDiscountShare(db, order, [part]); // W-3086
     const discount = share.discounts[0];
     const taxAmount =
       restatedTaxOf(itemsData, nsf, { discount, isTaxExempt, discountBase }) ??
-      roundMoney(baseTax + nsf.keptTax);
+      rebuiltTaxes(order, [part], share, isTaxExempt)[0];
     const invSubtotal = roundMoney(subtotal + nsf.keptSubtotal);
     const total = roundMoney(invSubtotal - discount + draftFee + taxAmount);
 
@@ -1891,7 +1891,6 @@ export class InvoicesService {
         itemsData,
         subtotal,
         categoryTax,
-        regularTax: 0,
         discount: 0,
         taxAmount: 0,
         shippingFee: 0,
@@ -1905,14 +1904,6 @@ export class InvoicesService {
       await this.applyMsrpSnapshots(db, order.customerId, pd.itemsData);
     }
 
-    const draftTaxes = allocateOrderRegularTax(
-      order,
-      perDraft.map((pd) => pd.subtotal),
-      isTaxExempt,
-    );
-    perDraft.forEach((pd, i) => {
-      pd.regularTax = draftTaxes[i];
-    });
     // Sibling fee placement. If the current sibling fees already sum to the order
     // fee, keep each sibling's own placement (an operator may have moved the fee
     // to a specific sibling via an invoice edit — that edit back-synced the order,
@@ -1940,20 +1931,25 @@ export class InvoicesService {
       pd.nsf = await keptLines(db, pd.draft.id, pd.feeIds, isTaxExempt, discountBase); // #2242: kept after proration
     const parts = perDraft.map((pd) => ({
       id: pd.draft.id,
+      draft: pd.draft,
       goods: pd.subtotal,
       kept: pd.nsf.keptSubtotal,
       qty: new Map<string, number>(pd.billable.map((b: any) => [b.li.id, b.billQty])),
+      own: {
+        lines: [...pd.itemsData, ...pd.nsf.keptRows],
+        tax: pd.categoryTax + pd.nsf.keptTax, // RF-4, B1659 PR-K
+      },
     }));
-    const { discounts, over } = await orderDiscountShare(db, order, parts); // W-3086
+    const share = await orderDiscountShare(db, order, parts); // W-3086
+    const taxes = rebuiltTaxes(order, parts, share, isTaxExempt);
     for (const [i, pd] of perDraft.entries()) {
-      pd.discount = discounts[i];
-      // RF-4: tax = allocated regular tax + this draft's category tax (both exempt-0).
+      pd.discount = share.discounts[i];
       pd.taxAmount =
         restatedTaxOf(pd.itemsData, pd.nsf, {
           discount: pd.discount,
           isTaxExempt,
           discountBase,
-        }) ?? roundMoney(pd.regularTax + pd.categoryTax + pd.nsf.keptTax); // B1659 PR-K: + a fee's tax, one sum under PRE_TAX (W-989)
+        }) ?? taxes[i];
       pd.subtotal = roundMoney(pd.subtotal + pd.nsf.keptSubtotal);
       pd.total = roundMoney(pd.subtotal - pd.discount + pd.shippingFee + pd.taxAmount);
     }
@@ -2041,7 +2037,7 @@ export class InvoicesService {
       }
     }
     const own = parts.map((p) => p.id);
-    await shiftDiscount(db, order.id, own, { cut: over });
+    await shiftDiscount(db, order.id, own, { cut: share.over });
     return updated;
   }
 

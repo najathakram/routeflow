@@ -40,8 +40,8 @@ const ALLOWLIST: Record<string, { count: number; why: string }> = {
     why: "run settlement money (B810 -> SA-761a T-4b); the 4th is the multi-line delivered-basis form",
   },
   "apps/api/src/invoices/invoices.service.ts": {
-    count: 2,
-    why: "order-derived draft reconcile (reconcileOrderDraftInvoice totals, B1048 / B297 PR3 region): the two copies in the reconcile/rebuild paths",
+    count: 3,
+    why: "order-derived draft reconcile (reconcileOrderDraftInvoice totals, B1048 / B297 PR3 region): the two copies in the reconcile/rebuild paths; W-3086: a part billed by hand now has its discount",
   },
 };
 

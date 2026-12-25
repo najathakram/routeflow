@@ -223,6 +223,11 @@ const MODE_SITES: Record<string, string[]> = {
     "discountModeOf(inv)",
   ],
   "apps/api/src/invoices/locked-invoice-edit.ts": ["discountModeOf(invoice)"],
+  // W-3086: the order's discount and tax over its invoices, on the ORDER's own mode.
+  "apps/api/src/invoices/order-discount-share.ts": [
+    "discountModeOf(order)",
+    "discountModeOf(order)",
+  ],
   "apps/api/src/invoices/partial-price-follow.ts": ["discountModeOf(order)"],
   "apps/api/src/invoices/price-adjustment-ledger.ts": [
     "discountModeOf(inv)",

@@ -133,6 +133,10 @@ export const READER_DECLARATIONS: Record<string, { v: Declaration; why: string }
     why: "order-bound: a marked invoice has no order",
   },
   "invoices/order-backsync.ts": { v: "N/A", why: "order-bound: a marked invoice has no order" },
+  "invoices/order-discount-share.ts": {
+    v: "N/A",
+    why: "order-bound: a marked invoice has no order",
+  },
   "invoices/partial-price-follow.ts": {
     v: "N/A",
     why: "order-bound: a marked invoice has no order",

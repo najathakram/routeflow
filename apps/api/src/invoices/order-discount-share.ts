@@ -9,6 +9,8 @@ import {
   type IssuedEditCtx,
 } from "./locked-invoice-edit";
 import { editedItemsTotals } from "./invoice-edit-figures";
+import { allocateOrderRegularTax } from "./manual-invoice-context";
+import { isNsfLine } from "./nsf-line";
 import { judgeCutAgainstPaid } from "./orderless-cut";
 import { taxStateOf, type StoredTaxLine } from "./stored-tax-state";
 
@@ -159,6 +161,42 @@ export async function orderDiscountShare(
   );
   if (last && Math.abs(moved) < 0.015 && rest >= 0) tax = rest;
   return { discounts, over, taxed: { tax: Math.max(0, tax), subtotal: goods }, siblings };
+}
+
+/**
+ * The tax of the invoices a rebuild writes. A sent one keeps what it has while its own lines agree; the others share the
+ * rest by goods less their own discount, each as `partTax` allows. While the order's discount is not all given, 0.00 reads
+ * as its share. `own`: an invoice's lines, and the tax those carry beside the order's.
+ */
+export function rebuiltTaxes(
+  order: any,
+  parts: Array<DiscountPart & { draft: any; own: { lines: StoredTaxLine[]; tax: number } }>,
+  { discounts, siblings }: { discounts: number[]; siblings: number },
+  isTaxExempt: boolean,
+): number[] {
+  const all = discountModeOf(order) === "PRE_TAX" ? num(order.discountAmount) : 0;
+  const perGoods = sum(discounts) < all ? all / (num(order.subtotal) || 1) : 0;
+  const net = parts.map(({ goods }, i) =>
+    Math.max(0, goods - (all && (discounts[i] || goods * perGoods))),
+  );
+  // a returned-check fee bears no tax, whatever rate an old row has
+  const lines = parts.map(({ own }) =>
+    own.lines.map((l) => (isNsfLine(l as any) ? { ...l, taxRate: 0 } : l)),
+  );
+  const taxOf = (i: number, tax: number) =>
+    partTax(order, lines[i], { tax, discount: discounts[i], isTaxExempt, siblings });
+  const taxes = parts.map(({ draft }, i) => {
+    const had = num(draft.taxAmount);
+    return draft.status !== InvoiceStatus.DRAFT && taxOf(i, had) === had ? had : null;
+  });
+  const sent = (v: (i: number) => number) => sum(taxes.map((t, i) => (t === null ? 0 : v(i))));
+  const rest = {
+    tax: Math.max(0, num(order.tax) - sent((i) => num(taxes[i]) - parts[i].own.tax)),
+    subtotal: num(order.subtotal) - all - sent((i) => net[i]),
+  };
+  const open = net.map((v, i) => (taxes[i] === null ? v : 0));
+  const shares = allocateOrderRegularTax(rest, open, isTaxExempt);
+  return taxes.map((t, i) => t ?? taxOf(i, shares[i] + parts[i].own.tax));
 }
 
 /**

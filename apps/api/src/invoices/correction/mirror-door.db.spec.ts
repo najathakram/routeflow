@@ -2238,8 +2238,8 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     const left = paid.reduce((n: number, x: any) => n - Number(x.amount), Number(total));
     return { customer: cents(open.get(id) ?? 0), order: cents(left) + 0 }; // + 0: never -0
   };
-  /** Delivered without a pickup; the customer then owes what the order says. */
-  const deliver = async (s: Seeded) => {
+  /** Delivered without a pickup; the customer then owes what the order says, less a discount `typed` on a draft. */
+  const deliver = async (s: Seeded, typed = 0) => {
     await (h.prisma as any).order.update({
       where: { id: s.order.id },
       data: { status: "OUT_FOR_DELIVERY" },
@@ -2254,7 +2254,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       ),
     );
     const { customer, order } = await owed(s);
-    if (done === "saved") expect(customer).toBe(order);
+    if (done === "saved") expect(customer).toBe(cents(order - typed));
     return done;
   };
   const memoOnB = async (s: Seeded, noLine: boolean) => {
@@ -3932,4 +3932,62 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     },
     90_000,
   );
+
+  const sendOf = (s: Seeded, id: string) =>
+    outcome(
+      h.tenantCtx.run(s.tenantId, () =>
+        h.invoicesService.send(id, { principal: s.principal() as never } as never),
+      ),
+    );
+  it.each(["its own", "the order's"])(
+    "W-3086: a full list takes B off (discount: %s), E added later: the delivery bills E and the invoice goes out",
+    async (how) => {
+      const s = await seed({ partials: true });
+      await discountOn(s, how, s.sibling!.id, 3);
+      await fullList(s, [{ productId: s.pA.id, qty: 10, unitPrice: 5 }]);
+      expect(await totals(s)).toEqual([47, 0]);
+      expect(await outcome(itemsBy(s, [{ productId: s.pE.id, qty: 2, unitPrice: 7 }]))).toBe(
+        "saved",
+      );
+      await offRun(s);
+      expect([await deliver(s, how === "its own" ? 3 : 0), await totals(s)]).toEqual([
+        "saved",
+        [61, 0],
+      ]);
+      expect(await sendOf(s, s.invoice.id)).toBe("saved");
+    },
+    90_000,
+  );
+
+  it("W-3086: B taken off before W-2646, E added: once B's old draft is voided, the others go out", async () => {
+    const s = await seed({ partials: true });
+    await discountOn(s, "its own", s.sibling!.id, 3);
+    await oldB(s);
+    await itemsBy(s, [{ productId: s.pE.id, qty: 2, unitPrice: 7 }]);
+    await offRun(s);
+    expect(await deliver(s)).toMatchObject({ code: REVIEW });
+    expect(await sendOf(s, s.invoice.id)).not.toBe("saved");
+    await voidPart(s, s.sibling!.id);
+    expect(await sendOf(s, s.invoice.id)).toBe("saved");
+    expect((await totals(s)).sort()).toEqual([14, 50]);
+  }, 90_000);
+
+  it.each(CUT_TO_ONE)(
+    "W-3086: with the switch on, %s cuts a draft below its discount: saved, nothing below 0.00",
+    async (_who, cut) => {
+      const s = await seed({ partials: true, led: true });
+      await discountOn(s, "its own", s.invoice.id, 30);
+      expect([await outcome(cut(s)), await totals(s)]).toEqual(["saved", [0, 0]]);
+    },
+    90_000,
+  );
+
+  it("W-3086: a cut below the discount, delivered: the next plain save goes through", async () => {
+    const s = await seed({ partials: true });
+    await discountOn(s, "its own", s.invoice.id, 30);
+    expect(await outcome(CUT_TO_ONE[0][1](s))).toBe("saved");
+    await offRun(s);
+    expect(await deliver(s, 25)).toBe("saved");
+    expect([await outcome(anyNote(s) as never), await totals(s)]).toEqual(["saved", [0, 0]]);
+  }, 90_000);
 });
