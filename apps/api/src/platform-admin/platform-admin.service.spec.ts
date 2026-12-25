@@ -16,6 +16,7 @@ import {
   BadGatewayException,
   BadRequestException,
   ConflictException,
+  Logger,
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { Test, TestingModule } from "@nestjs/testing";
@@ -40,6 +41,7 @@ import { StripeService } from "../billing/stripe.service";
 import { fakeStripeSubscription } from "../testing/fake-stripe-subscription";
 import { ScheduledPriceChangeService } from "../billing/scheduled-price-change";
 import { TenantStatusGuard } from "../tenant/tenant-status.guard";
+import { SubscriptionBillingExtras } from "../billing/subscription-billing-extras";
 import { AuditService } from "../audit/audit.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { TenantMirrorService } from "./tenant-mirror.service";
@@ -66,6 +68,7 @@ import {
  */
 describe("PlatformAdminService — audit provenance", () => {
   let service: PlatformAdminService;
+  let module: TestingModule;
   let prisma: ReturnType<typeof createMockPrisma>;
   let auditLog: jest.Mock;
   let planCatalogService: { getPublishedVersion: jest.Mock };
@@ -263,7 +266,7 @@ describe("PlatformAdminService — audit provenance", () => {
       }),
     };
 
-    const module: TestingModule = await Test.createTestingModule({
+    module = await Test.createTestingModule({
       providers: [
         PlatformAdminService,
         { provide: PrismaService, useValue: prisma },
@@ -278,6 +281,7 @@ describe("PlatformAdminService — audit provenance", () => {
         { provide: BillingEventService, useValue: billingEventService },
         { provide: MeterService, useValue: meterService },
         { provide: TenantStatusGuard, useValue: { invalidate: jest.fn() } },
+        { provide: SubscriptionBillingExtras, useValue: { forget: jest.fn() } },
         { provide: AuditService, useValue: { log: auditLog } },
         { provide: MrrService, useValue: mrrService },
         { provide: TenantMirrorService, useValue: tenantMirror },
@@ -1352,6 +1356,13 @@ describe("PlatformAdminService — audit provenance", () => {
         } as any);
       });
 
+      it("W-3011: a RUNNING trial that is extended drops the stored answers too", async () => {
+        prisma.tenant.updateMany.mockResolvedValue({ count: 1 });
+        (prisma as any).tenantSubscription.findUnique.mockResolvedValue({ catchupState: null });
+        await service.extendTrial(TENANT_ID, 30, ADMIN_ID);
+        expect(module.get(SubscriptionBillingExtras).forget).toHaveBeenCalledWith(TENANT_ID);
+      });
+
       it("SA-733r5: a tenant with a catch-up claim held is refused 409 CATCHUP_SUBSCRIPTION before any write", async () => {
         (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
           catchupState: "AWAITING_FIRST_PAYMENT",
@@ -1387,6 +1398,8 @@ describe("PlatformAdminService — audit provenance", () => {
         });
 
         await service.extendTrial(TENANT_ID, 14, ADMIN_ID);
+        // W-3011: the 30 s entitlement answer goes too, so the page never shows the old end
+        expect(module.get(SubscriptionBillingExtras).forget).toHaveBeenCalledWith(TENANT_ID);
 
         // Tenant FOR UPDATE first, then the subscription clear, in ONE transaction
         expect(prisma.$transaction).toHaveBeenCalledTimes(1);
@@ -3000,6 +3013,41 @@ describe("PlatformAdminService — audit provenance", () => {
         );
       });
 
+      describe("W-3027: a scheduled change (made, altered or cleared) closes the page, best effort", () => {
+        const armed = { stripeCustomerId: "cus_1", downgradeToPlanKey: "GROWTH" };
+        const doors: [string, string, Record<string, unknown>][] = [
+          ["made", "STARTER", { stripeCustomerId: "cus_1" }],
+          ["altered", "STARTER", armed],
+          ["cleared by the same plan again", "PROFESSIONAL", armed],
+        ];
+        const saved = () =>
+          [
+            ...(prisma as any).tenantSubscription.update.mock.calls,
+            ...(prisma as any).tenantSubscription.updateMany.mock.calls,
+          ].filter((c: any[]) => "downgradeToPlanKey" in c[0].data);
+        beforeEach(() => {
+          (prisma as any).tenantSubscription.update.mockClear();
+          (prisma as any).tenantSubscription.updateMany.mockClear();
+        });
+
+        it.each(doors)("%s: the open session is expired", async (_n, plan, sub) => {
+          arrange({ from: "PROFESSIONAL", fromKey: "SCALE", sub });
+          const expire = open();
+          await service.updatePlan(TENANT_ID, { plan } as any, ADMIN_ID);
+          expect(expire).toHaveBeenCalledWith("cs_open");
+          expect(saved()).toHaveLength(1);
+        });
+
+        it.each(doors)("%s: closing fails and the change still saves", async (_n, plan, sub) => {
+          arrange({ from: "PROFESSIONAL", fromKey: "SCALE", sub });
+          const expire = open();
+          expire.mockRejectedValue(new Error("stripe down"));
+          await service.updatePlan(TENANT_ID, { plan } as any, ADMIN_ID);
+          expect(expire).toHaveBeenCalled();
+          expect(saved()).toHaveLength(1);
+        });
+      });
+
       it("E5: re-saving the same plan keeps the open session", async () => {
         arrange({ from: "SCALE", fromKey: "SCALE", sub: { stripeCustomerId: "cus_1" } });
         const expire = open();
@@ -3131,6 +3179,112 @@ describe("PlatformAdminService — audit provenance", () => {
       );
       expect(stripe.updateSubscription.mock.calls[1][1].proration_behavior).toBe(
         "create_prorations",
+      );
+    });
+
+    describe("W-3027: altering or clearing a scheduled change undoes the price it put on the card", () => {
+      // On SCALE ($499) with a change to GROWTH ($249) already on the card.
+      const pushed = (cents = 24900) => {
+        arrange({
+          from: "PROFESSIONAL",
+          fromKey: "SCALE",
+          sub: { downgradeToPlanKey: "GROWTH", downgradeEffectiveAt: periodEnd },
+          stripeItems: [ITEM("si_base", cents, "prod_growth")],
+        });
+        (service as any).scheduledPrice = new ScheduledPriceChangeService(prisma as any, stripe, {
+          getVersionForTenant: jest.fn(async () => await planCatalogService.getPublishedVersion()),
+          getPublishedVersion: jest.fn().mockResolvedValue(null),
+        } as any);
+      };
+      const save = (plan: string) => service.updatePlan(TENANT_ID, { plan } as any, ADMIN_ID);
+
+      it("altered to another plan: the kept plan's price is back before the row gets the new target [24900]", async () => {
+        pushed();
+        const write = (prisma as any).tenantSubscription.update as jest.Mock;
+        write.mockClear();
+        expect(await save("STARTER")).toMatchObject({ downgradeToPlanKey: "STARTER" });
+        expect(stripe.amountOf("si_base")).toBe(49900);
+        expect(stripe.updateSubscription.mock.calls[0][1].proration_behavior).toBe("none");
+        expect(stripe.updateSubscription.mock.invocationCallOrder[0]).toBeLessThan(
+          write.mock.invocationCallOrder[0],
+        );
+      });
+
+      it("cleared by saving the plan it is on: the kept plan's price is back [24900]", async () => {
+        pushed();
+        await save("PROFESSIONAL");
+        expect(stripe.amountOf("si_base")).toBe(49900);
+      });
+
+      describe("a renewal within the hourly check's 48 hours", () => {
+        const due = () => {
+          const soon = new Date(Date.now() + 60 * 60 * 1000);
+          pushed(49900);
+          Object.assign(stripe.state.items[0], {
+            current_period_start: soon.getTime() / 1000 - 86400,
+            current_period_end: soon.getTime() / 1000,
+          });
+          const row = { planKey: "SCALE", stripeSubId: "sub_1", periodEnd: soon };
+          (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
+            ...row,
+            downgradeToPlanKey: "GROWTH",
+            downgradeEffectiveAt: soon,
+            tenant: { status: "ACTIVE", deletedAt: null },
+          });
+          (prisma as any).tenantSubscription.findMany.mockResolvedValue([{ tenantId: TENANT_ID }]);
+        };
+
+        it("the saved change's price is pushed at once, after the row is written [no push]", async () => {
+          due();
+          const write = (prisma as any).tenantSubscription.update as jest.Mock;
+          write.mockClear();
+          await save("GROWTH");
+          expect(stripe.amountOf("si_base")).toBe(24900);
+          expect(write.mock.invocationCallOrder[0]).toBeLessThan(
+            stripe.updateSubscription.mock.invocationCallOrder[0],
+          );
+        });
+
+        it.each(["the push", "the read of what is due"])(
+          "%s fails: the change still saves",
+          async (which) => {
+            due();
+            const failing =
+              which === "the push"
+                ? stripe.updateSubscription
+                : (prisma as any).tenantSubscription.findMany;
+            failing.mockRejectedValue(new Error("down"));
+            await expect(save("GROWTH")).resolves.toMatchObject({ downgradeToPlanKey: "GROWTH" });
+            expect(failing).toHaveBeenCalled();
+          },
+        );
+      });
+
+      it("the same change saved again leaves the card as it is", async () => {
+        pushed();
+        await save("GROWTH");
+        expect(stripe.updateSubscription).not.toHaveBeenCalled();
+      });
+
+      it.each(["STARTER", "PROFESSIONAL"])(
+        "an amount that isn't ours is never overwritten (%s)",
+        async (plan) => {
+          pushed(12345);
+          await save(plan);
+          expect(stripe.amountOf("si_base")).toBe(12345);
+        },
+      );
+
+      it.each(["STARTER", "PROFESSIONAL"])(
+        "Stripe can't be reached: the save answers as it does today (%s), and the card is flagged",
+        async (plan) => {
+          pushed();
+          stripe.getSubscription.mockRejectedValue(new Error("stripe down"));
+          const error = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+          await expect(save(plan)).resolves.toMatchObject({ id: TENANT_ID });
+          expect(error.mock.calls.map((c) => String(c[0])).join("\n")).toContain("needs_reconcile");
+          error.mockRestore();
+        },
       );
     });
 
