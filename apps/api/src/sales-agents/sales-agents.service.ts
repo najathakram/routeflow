@@ -432,7 +432,7 @@ export class SalesAgentsService {
     // The agent before a plan that is replaced early ends at the new start, not at the plan's.
     if (open && from < open.effectiveFrom) {
       await tx.agentAssignment.updateMany({
-        where: { customerId, effectiveTo: open.effectiveFrom, effectiveFrom: { lt: from } },
+        where: { customerId, effectiveTo: open.effectiveFrom, effectiveFrom: { lte: from } },
         data: { effectiveTo: from },
       });
     }
@@ -581,7 +581,9 @@ export class SalesAgentsService {
     // No date sent: the agent keeps the business's today and none of tomorrow. A start saved as a
     // moment already past that point (rows from before this) still ends now, as it could before.
     // An undo that comes too late, or meets a later start, is a plain End too: nobody typed that date.
-    const typed = undo && (sent! <= start || !recent.includes(shownDay)) ? null : sent;
+    // One that lands on the shown day stops just before it: only a takeover ends exactly at a start.
+    const before = undo && sent ? new Date(sent.getTime() - 1) : sent;
+    const typed = undo && (sent! <= start || !recent.includes(shownDay)) ? null : before;
     const end = lastMs(today);
     const effectiveTo =
       typed ?? (open.effectiveFrom >= end && open.effectiveFrom <= now ? now : end);

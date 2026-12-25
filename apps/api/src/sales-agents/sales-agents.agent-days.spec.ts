@@ -827,6 +827,7 @@ describe("ending a same-day start gives the day back", () => {
 
   it.each([
     ["the same evening", CHICAGO_EVENING, "2026-12-24", { ...nobody, A: 100 }],
+    ["after midnight", "2026-12-26T06:05:00.000Z", "2026-12-24", { ...nobody, A: 100 }],
     ["three days later", "2026-12-28T18:00:00.000Z", "2026-12-20", { ...nobody, A: 200 }],
   ])("the same agent given back from an earlier day, old page %s", async (_n, now, from, want) => {
     const t = setup();
@@ -840,12 +841,42 @@ describe("ending a same-day start gives the day back", () => {
     expect(held(t)).toEqual(want);
   });
 
+  it("a plan replaced the evening before, the agent before it also given today: the same", async () => {
+    const t = setup();
+    addCal(t);
+    await t.assign("C", day(TODAY), day("2026-12-26"));
+    await t.assign("A", day("2026-12-26"));
+    await give(t, "B");
+    await t.service.closeAssignment({ customerId: "c1", assignmentId: openRow(t).id });
+    clock("2026-12-26T18:00:00.000Z");
+    await give(t, "A");
+    await t.sale("i1", "2026-12-26");
+    await undo(t);
+    expect(held(t)).toEqual(nobody);
+  });
+
+  it("ended from an old page, then another agent undone: today is nobody's", async () => {
+    const t = setup();
+    const row = await t.assign("A", day(TODAY));
+    await undo(t, row as any);
+    await t.assign("A", day("2026-12-24"));
+    await undo(t, row as any);
+    await give(t, "B");
+    await t.sale("i1", "2026-12-24");
+    await t.sale("i2");
+    await undo(t);
+    expect(held(t)).toEqual({ ...nobody, A: 100 });
+  });
+
   it("a plan replaced the evening before: the agent before it holds none of that day", async () => {
     const t = setup();
     addCal(t);
     await t.assign("C", day("2026-12-01"), day("2026-12-26"));
-    await t.assign("A", day("2026-12-26"));
-    await give(t, "B");
+    await t.assign("C", day("2026-12-01"), day("2026-12-26"), "c2");
+    await t.assign("C", day("2026-11-01"), day("2026-11-20"));
+    // Another customer's row and an older ended one stay as they are.
+    const ends = t.db.rows("agentAssignment").slice(1, 3);
+    expect(ends.map((r) => r.effectiveTo)).toEqual([day("2026-12-26"), day("2026-11-20")]);
     await t.service.closeAssignment({ customerId: "c1", assignmentId: openRow(t).id });
     clock("2026-12-26T18:00:00.000Z");
     await give(t, "A");
