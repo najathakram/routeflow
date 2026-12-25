@@ -1218,11 +1218,16 @@ describe("N. a card a payment page started at the moved price carries the note t
 
   /**
    * The real completion: only the database and Stripe are stand-ins. `hook` is the plan-change switch; `paidAt`
-   * a payment after the nightly job applied the move (the row as that job leaves it).
+   * a payment after the nightly job applied the move (the row as that job leaves it),
+   * `during`: the job saves between the completion's read and its write.
    */
   const completeFromPage = async (
     w: ReturnType<typeof world>,
-    { hook = true, paidAt = "" }: { hook?: boolean; paidAt?: string } = {},
+    {
+      hook = true,
+      paidAt = "",
+      during = false,
+    }: { hook?: boolean; paidAt?: string; during?: boolean } = {},
   ) => {
     const { id, params } = Object.values(w.pages.sessions).at(-1) as any;
     const created = Math.floor(Date.now() / 1000);
@@ -1230,16 +1235,17 @@ describe("N. a card a payment page started at the moved price carries the note t
     const row: any = w.db.subs[0];
     const { subscription: _s, ...own } = (await (w.prisma.tenant as any).findUnique()) as any;
     const tenant: any = { ...own, ...row.tenant, readOnlyReason: null };
-    if (paidAt) {
-      pinWallClock(paidAt);
+    if (paidAt) pinWallClock(paidAt);
+    const night = () => {
       Object.assign(row, {
         planKey: "STARTER",
         basePriceSnapshot: 99,
         downgradeToPlanKey: null,
         downgradeEffectiveAt: null,
       });
-      tenant.plan = "STARTER";
-    }
+      tenant.plan = row.tenant.plan = "STARTER";
+    };
+    if (paidAt && !during) night();
     row.tenant.plan = tenant.plan;
     Object.assign(row, { stripeSubId: null, externalPayment: true });
     const read = w.card.getSubscription.getMockImplementation()!;
@@ -1269,7 +1275,14 @@ describe("N. a card a payment page started at the moved price carries the note t
       findFirst: async () => (hook && paidAt ? { id: "s1" } : null),
     };
     db.$executeRaw = async () => 0;
-    db.$transaction = async (fn: any) => fn(db);
+    const readSub = db.tenantSubscription.findUnique;
+    db.tenantSubscription.findUnique = async (q: any) => ({ ...(await readSub(q)) }); // a read is a copy
+    let waiting = during;
+    db.$transaction = async (fn: any) => {
+      if (waiting) night();
+      waiting = false;
+      return fn(db);
+    };
     const billing = w.billing as any;
     billing.planTransition = {
       isEnabled: async () => hook,
@@ -1294,6 +1307,7 @@ describe("N. a card a payment page started at the moved price carries the note t
     };
     /** Stripe's message, as delivered (and delivered again). */
     const deliver = () => billing.onCheckoutCompleted(session);
+    if (during) await expect(deliver()).rejects.toThrow("the checkout is retried");
     await deliver();
     const booked = () =>
       billing.events.emit.mock.calls
@@ -1388,6 +1402,21 @@ describe("N. a card a payment page started at the moved price carries the note t
       expect([done.booked(), w.atStripe(), done.row.downgradeToPlanKey]).toEqual([[], 9900, null]);
       // the applied marker names the package held, not the one the page was opened on
       expect(w.db.audits.map((a) => a.meta?.toPlanKey).filter(Boolean)).toEqual(["STARTER"]);
+    },
+  );
+
+  it.each([false, true])(
+    "the nightly job saves while the payment is being applied (switch on: %s): Stripe sends again, the lower package stays",
+    async (hook) => {
+      const w = world(late[0][2]);
+      await open["the catch-up page"](w);
+      const done = await completeFromPage(w, { hook, paidAt: late[0][3], during: true });
+      expect([done.row.planKey, done.tenant.plan, done.row.basePriceSnapshot]).toEqual([
+        "STARTER",
+        "STARTER",
+        99,
+      ]);
+      expect([done.booked(), w.atStripe()]).toEqual([[], 9900]);
     },
   );
 

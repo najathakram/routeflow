@@ -2889,12 +2889,15 @@ export class BillingService {
     const recheckUnderLock = async (tx: Prisma.TransactionClient): Promise<boolean> => {
       const current = await tx.tenantSubscription.findUnique({
         where: { tenantId },
-        select: { stripeSubId: true, externalPayment: true },
+        select: { stripeSubId: true, externalPayment: true, planKey: true },
       });
       const now = current?.stripeSubId ?? null;
       // A racing delivery of THIS SAME session may have stored its own subscription since the read above:
       // that is a redelivery, not a conflict — the writes below are idempotent and judge nothing new.
-      if (now !== storedSubId && now !== subscriptionId) {
+      // W-3024: nor may the nightly job have applied the move this page quoted: the retry then keeps the new package.
+      const moved =
+        !!quotedFrom && (current?.planKey ?? null) !== (existingOverride?.planKey ?? null);
+      if (moved || (now !== storedSubId && now !== subscriptionId)) {
         throw new ConflictException(
           "The tenant's subscription changed while this checkout was being applied — the checkout is retried.",
         );

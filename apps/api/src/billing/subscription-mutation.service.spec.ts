@@ -278,7 +278,7 @@ function make(opts: Opts = {}) {
   const tx = {
     tenantSubscription: {
       upsert: jest.fn().mockResolvedValue({}),
-      update: jest.fn().mockResolvedValue({}),
+      update: jest.fn().mockResolvedValue(opts.sub ?? {}),
       updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       // F1 (pre-merge review): `subscribe()`'s locked re-read — defaults to MIRROR the pre-tx
       // `prisma.tenantSubscription.findUnique` fixture (opts.sub), so every existing test's
@@ -3309,8 +3309,7 @@ describe("STRIPE-CANCEL-1 — self-serve cancel/resume propagate to Stripe", () 
     });
     await b.svc.cancel("t1", "admin");
     expect(a.scheduledPrice.restoreAfterScheduleCleared).not.toHaveBeenCalled();
-    // W-3024: the restore re-reads the row itself and stops there when it has no card
-    expect(b.stripe.updateSubscription).not.toHaveBeenCalled();
+    expect(b.scheduledPrice.restoreAfterScheduleCleared).not.toHaveBeenCalled();
   });
 
   it("R1 option B: resume() with no downgrade, or no Stripe subscription, restores nothing", async () => {
@@ -3322,8 +3321,7 @@ describe("STRIPE-CANCEL-1 — self-serve cancel/resume propagate to Stripe", () 
     });
     await b.svc.resume("t1", "admin");
     expect(a.scheduledPrice.restoreAfterScheduleCleared).not.toHaveBeenCalled();
-    // W-3024: the restore re-reads the row itself and stops there when it has no card
-    expect(b.stripe.updateSubscription).not.toHaveBeenCalled();
+    expect(b.scheduledPrice.restoreAfterScheduleCleared).not.toHaveBeenCalled();
   });
 
   it("resume() with a stripeSubId un-schedules the Stripe cancellation BEFORE the local write, then writes + emits", async () => {
