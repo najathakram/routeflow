@@ -36,7 +36,7 @@
 - `apps/web/lib/buyer-fulfilment.ts`: `type BuyerOrderTravelView`, `type ShipmentState`, `SHIPMENT_STATE_LABEL`, `SHIP_STEP_LABELS`, `NO_FLEET_STEP_LABELS`, `PICKUP_STEP_LABELS`, `isConfiguredSeller(cap)`, `sellerShowsRouteWording(cap)`, `orderTravelView(fulfillPath, cap, capLoading)`, `shipStepIndex(o)`, `noFleetStepIndex(status)`, `pickupStepIndex(status)`, `shipmentState(o)`, `buyerStatusLabel(o, view)`, `buyerOrderStatusLabel(o, cap, capLoading)`, `interface BuyerFulfilmentChoice`, `buyerFulfilmentChoice(offer)`, `FULFIL_METHOD_LABEL`, `FULFIL_METHOD_NOT_OFFERED_COPY`, `isFulfilMethodNotOffered(err)`, `buyerTimelineNote(view)`
 - `apps/web/lib/buyer-invoice-status.ts`: `invoiceStatusVariant(status)`
 - `apps/web/lib/buyer-order-again.ts`: `ORDER_AGAIN_STATUSES`, `orderAgainCartLines(lines, orderStatus?)`
-- `apps/web/lib/buyer-order-conflict.ts`: `BUYER_ORDER_CONFLICT_COPY`, `BUYER_ORDER_CONFLICT_NO_ID_COPY`, `BUYER_ORDER_REPLAYED_COPY`, `BUYER_ORDER_EDITED_COPY`, `BUYER_ORDER_CANCELLED_COPY`, `BUYER_ORDER_TOO_HINT`, `BUYER_ORDER_NOT_SENT_COPY`, `BUYER_ORDER_BUSY_COPY`, `buyerOrderConflict(err)`, `type BuyerKeyRefusal`, `buyerRefusalForOrder(refusal, status)`, `buyerReplayBox(result)`, `buyerKeyRefusal(err)`
+- `apps/web/lib/buyer-order-conflict.ts`: `BUYER_ORDER_CONFLICT_COPY`, `BUYER_ORDER_CONFLICT_NO_ID_COPY`, `BUYER_ORDER_REPLAYED_COPY`, `BUYER_ORDER_EDITED_COPY`, `BUYER_ORDER_CANCELLED_COPY`, `BUYER_ORDER_TOO_HINT`, `BUYER_ORDER_NOT_SENT_COPY`, `BUYER_ORDER_BUSY_COPY`, `buyerOrderConflict(err)`, `type BuyerKeyRefusal`, `buyerRefusalForOrder(refusal, status)`, `buyerReplayBox(result)`, `buyerKeyRefusal(err)`, `orderUnconfirmed(err)`
 - `apps/web/lib/buyer-portal-landing.ts`: `sellerLandingHref(slug)`
 - `apps/web/lib/buyer-reorder-review.ts`: `interface ReorderReviewLine`, `interface ReorderReview`, `liveTemplateItems(template)`, `priceReorderReview(template, products, promoRules)`, `reorderSkippedNote(res)`, `reorderNoneAvailable(err)`
 - `apps/web/lib/buyer-seller-route.ts`: `type SellerRoute`, `resolveSellerRoute({…})`
@@ -77,10 +77,11 @@
 - `apps/web/lib/counter-void-copy.ts`: `COUNTER_VOID_ERROR_CODES`, `type CounterVoidErrorCode`, `COUNTER_VOID_ERROR_COPY`, `VOID_REASON_MIN`, `VOID_REASON_MAX`, `VOID_REASON_REQUIRED_COPY`, `cleanVoidReason(raw)`, `voidReasonProblem(raw)`, `handBackLines(handBack)`
 - `apps/web/lib/counter-void-error.ts`: `voidErrorCode(err)`, `counterVoidErrorCopy(err)`
 - `apps/web/lib/counter-week.ts`: `lastDays(day, n)`, `sumWeek(summaries)`, `csvText(v)`, `weekCsv(days)`
+- `apps/web/lib/create-key.ts`: `newCreateKeys()`, `type CreateKeys`, `newKeySet()`, `useScanCreateKeys()`, `interface SavedTry`, `savedTry(err)`, `isSavedTry(err)`, `postWithKey(url, body, keys)`, `savedRecordWord(invoices, savedExpense)`, `forgetAnyway(first, wasAnyway, keys)`
 - `apps/web/lib/credit-back.ts`: `interface CreditBackMemo`, `rememberSavedCredit(invoiceId, customerId, before, saved)`, `readCreditBack(invoiceId)`, `creditBackSources(advances, paymentIds, memo)`
 - `apps/web/lib/credit-limit-copy.ts`: `CREDIT_REFUSED_PLACE_COPY`, `CREDIT_REFUSED_EDIT_COPY`, `creditRefusedSentence(action)`, `creditLimitSentence(limit, exposure)`, `creditLimitCounterSentence(limit, exposure)`
 - `apps/web/lib/credit-moved-words.ts`: `creditMovedWords(rows)`
-- `apps/web/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `orderBoundCopy(data)`, `excessBoundCopy(data)`, `isExcessBoundRefusal(err)`, `UNCONFIRMED_COPY`, `noResponse(err)`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `RETURN_ALREADY_REFUNDED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
+- `apps/web/lib/credit-note-error-copy.ts`: `CREDIT_NOTE_ERROR_COPY`, `orderBoundCopy(data)`, `excessBoundCopy(data)`, `isExcessBoundRefusal(err)`, `UNCONFIRMED_COPY`, `noResponse(err)`, `outcomeUnknown(err)`, `creditNoteErrorCopy(err, fallback)`, `refusalCopy(code)`, `RETURN_REFUND_OVER_LINE_HEADROOM_COPY`, `RETURN_MIXED_UNIT_PRODUCT_COPY`, `RETURN_NOTHING_BILLED_COPY`, `RETURN_ALREADY_REFUNDED_COPY`, `REFUND_NEEDS_PAID_INVOICE_COPY`, `RETURN_REFUND_BASIS_CHANGED_COPY`, `REFUND_PAID_WITH_STORE_CREDIT_COPY`, `REFUND_EXCEEDS_CASH_PAID_COPY`, `refundErrorMessage(err, otherwise?)`
 - `apps/web/lib/credit-use-line.ts`: `creditUseLineParts(l, zone)`, `creditUseLineText(l, zone)`, `earlierUsesText(more)`, `mayOpenInvoice(role, deniedGroups)`
 - `apps/web/lib/csv-export-request.ts`: `isoDay(daysAgo)`, `exportErrorMessage(err)`, `exportTailWarning(blob)`, `filenameFromDisposition(value)`
 - `apps/web/lib/customer-credit-limit.ts`: `isCreditLimitInput(raw)`, `creditLimitForSubmit(raw, mode, hadLimit)`
@@ -339,6 +340,7 @@
 - `apps/web/lib/use-invoice-tax-split.ts`: `useInvoiceTaxSplit(invoice, enabled)`, `useOrderCharges(lines, enabled)`
 - `apps/web/lib/use-listbox-nav.ts`: `interface UseListboxNavOptions`, `useListboxNav({…})`
 - `apps/web/lib/use-main-scroll-padding.ts`: `useMainScrollPadding(heightPx, opts?)`
+- `apps/web/lib/use-muted-while-open.ts`: `useMutedWhileOpen(muted)`
 - `apps/web/lib/use-no-shell-scroll.ts`: `useNoShellScroll(ref)`
 - `apps/web/lib/use-order-line-order.ts`: `LINE_ORDER_BUSY`, `LINE_ORDER_CLOSED`, `LINE_ORDER_CHANGED`, `useOrderLineOrder({…})`
 - `apps/web/lib/use-payment-status-check.ts`: `useHolderUnknown(holder, isOpen)`, `usePaymentStatusCheck(holder, onRecorded?, isOpen)`, `type PaymentStatusCheck`

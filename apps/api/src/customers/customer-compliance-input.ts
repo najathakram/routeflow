@@ -16,6 +16,8 @@ export interface CustomerComplianceInput {
 
 export interface CustomerUpdateOptions {
   compliance?: CustomerComplianceInput;
+  /** The import created this customer a moment ago: its first tier is not a change (W-3030). */
+  justCreated?: boolean;
 }
 
 /** The `data` slice `CustomersService.update` spreads for the defined compliance keys. */

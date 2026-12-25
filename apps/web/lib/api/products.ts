@@ -141,12 +141,11 @@ export function useUpdateProduct(options?: LocalErrorToastOption) {
     meta: { localErrorToast: options?.localErrorToast },
     mutationFn: ({ id, ...data }: { id: string; [k: string]: unknown }) =>
       apiClient.patch(`/products/${id}`, data).then((r) => r.data),
-    // Returned, so mutateAsync waits for the refetch (P0 2026-10-14 stale-window MUST).
-    onSuccess: (_data, { id }) =>
-      Promise.all([
-        invalidateProductSetAndWait(qc),
-        qc.invalidateQueries({ queryKey: auditHistoryKey("Product", id) }),
-      ]),
+    // Returned, so mutateAsync waits for the refetch (P0 2026-10-14 stale-window MUST). History is never waited for.
+    onSuccess: (_data, { id }) => {
+      void qc.invalidateQueries({ queryKey: auditHistoryKey("Product", id) });
+      return invalidateProductSetAndWait(qc);
+    },
   });
 }
 

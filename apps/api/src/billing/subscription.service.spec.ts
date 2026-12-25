@@ -183,6 +183,7 @@ describe("SubscriptionService.getSubscription", () => {
     expect(s.cycle).toBe("ANNUAL");
     expect(s.monthlyPrice).toBe(149);
     expect(s.annualPrice).toBeNull(); // DEFS omits annualPrice → null-safe
+    expect(s.ownPrice).toBeNull(); // W-3038: no special price
     expect(s.addons).toEqual([
       { sku: "SEAT_EXTRA", name: "Extra seat", quantity: 2, comp: false, monthly: 24 },
     ]);
@@ -221,6 +222,7 @@ describe("SubscriptionService.getSubscription", () => {
     ).getSubscription("t1");
     expect(s.monthlyPrice).toBe(99); // the catalog TEAM price is 149
     expect(s.monthlyPrice).not.toBe(149);
+    expect(s.ownPrice).toEqual({ monthly: 99 }); // W-3038
   });
 
   it("a custom monthly fee with no annual fee shows the whole-cents annual Stripe bills (row 280)", async () => {

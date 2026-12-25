@@ -62,6 +62,9 @@ import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
 import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
+import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
+import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
+import { addDaysIso } from "@/lib/invoice-terms";
 import { KPI_CELL, StatTile } from "./_components/StatTile";
 import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
 import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
@@ -92,7 +95,7 @@ import { InnerWindow } from "@/components/InnerWindow";
 import { ScanInvoiceModal } from "@/components/ScanInvoiceModal";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import Link from "next/link";
-import { fmt, fmtCalendarDate, fmtDate, todayIso } from "@/lib/formatting";
+import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import {
   tenantTodayIso,
   useResyncOnZone,
@@ -157,16 +160,6 @@ function getDaysForBillTerms(terms: string): number | null {
   }
 }
 
-/** Add calendar days to a YYYY-MM-DD date, in UTC end to end — mirrors
- *  invoices/new/page.tsx's addDaysIso (local-getter math loses a day across a
- *  DST boundary). */
-function addBillDaysIso(iso: string, days: number): string {
-  const d = new Date(`${iso}T00:00:00Z`);
-  if (Number.isNaN(d.getTime())) return iso;
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
 // ─── Line item row ─────────────────────────────────────────────────────────────
 
 interface LineItemRow {
@@ -224,7 +217,10 @@ function CreateBillModal({
   const suppliers: Array<{ id: string; name: string; defaultTerms?: string }> = suppliersData ?? [];
 
   const [supplierId, setSupplierId] = React.useState("");
-  const [billDate, setBillDate] = React.useState(todayIso());
+  const zone = useTenantTimeZone();
+  const [billDate, setBillDate] = React.useState(() => tenantTodayIso(zone));
+  // through the handler, so a due date that came from terms moves too
+  useResyncOnZone(zone, tenantTodayIso, billDate, handleBillDateChange);
   const [dueDate, setDueDate] = React.useState("");
   const [termsLabel, setTermsLabel] = React.useState("");
   // Set when the operator types straight into the Due Date field: their exact
@@ -237,10 +233,13 @@ function CreateBillModal({
   // W-2214: the number printed on the supplier's invoice (optional; the server normalizes it).
   const [supplierInvoiceNumber, setSupplierInvoiceNumber] = React.useState("");
   const [lineItems, setLineItems] = React.useState<LineItemRow[]>([emptyLineItem()]);
-  const [errors, setErrors] = React.useState<Record<string, string>>({});
+  const [flagged, setErrors] = React.useState<Record<string, string>>({});
   // The bill the server matched this one against (409). Cleared on every submit so
   // an edited form is judged fresh.
   const [duplicate, setDuplicate] = React.useState<DuplicateVendorBillInfo | null>(null);
+  const formRef = React.useRef<HTMLFormElement>(null);
+  // W-2989: run on a refused create only, so the blur pre-check never takes the focus.
+  const showWhy = useRevealFirst(formRef);
   const [createProductOpen, setCreateProductOpen] = React.useState(false);
   // W-758: an open product popup takes the dialog's first Escape (closes the popup, never the bill form)
   const productPopupEscRef = React.useRef<(() => boolean) | null>(null);
@@ -309,7 +308,7 @@ function CreateBillModal({
     if (isOpen) {
       setSupplierId("");
       setPurchaseOrderId("");
-      setBillDate(todayIso());
+      setBillDate(tenantTodayIso(zone));
       setDueDate("");
       setTermsLabel("");
       dueDateEditedRef.current = false;
@@ -365,7 +364,7 @@ function CreateBillModal({
     const days = getDaysForBillTerms(supplierDefault);
     if (days === null) return;
     setTermsLabel(supplierDefault);
-    setDueDate(addBillDaysIso(billDate, days));
+    setDueDate(addDaysIso(billDate, days));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [supplierId, suppliers]);
 
@@ -374,7 +373,7 @@ function CreateBillModal({
     const days = getDaysForBillTerms(t);
     if (days !== null) {
       dueDateEditedRef.current = false;
-      setDueDate(addBillDaysIso(billDate, days));
+      setDueDate(addDaysIso(billDate, days));
     }
   }
 
@@ -382,7 +381,7 @@ function CreateBillModal({
     setBillDate(d);
     if (dueDateEditedRef.current) return;
     const days = getDaysForBillTerms(termsLabel);
-    if (days !== null && d) setDueDate(addBillDaysIso(d, days));
+    if (days !== null && d) setDueDate(addDaysIso(d, days));
   }
 
   function updateLineItem(i: number, updates: Partial<LineItemRow>) {
@@ -404,6 +403,7 @@ function CreateBillModal({
   }
   function removeLineItem(i: number) {
     setLineItems((prev) => prev.filter((_, idx) => idx !== i));
+    setErrors((prev) => dropLine(prev, i));
   }
 
   const lineTotal = roundMoney(
@@ -413,32 +413,15 @@ function CreateBillModal({
     ),
   );
 
-  function validate() {
-    const errs: Record<string, string> = {};
-    if (!supplierId) errs.supplierId = "Select a supplier.";
-    if (!billDate) errs.billDate = "Bill date is required.";
-    if (!dueDate) errs.dueDate = "Due date is required.";
-    if (lineItems.length === 0) errs.items = "Add at least one line item.";
-    lineItems.forEach((row, i) => {
-      if (!row.description.trim()) errs[`desc_${i}`] = "Description is required.";
-      if (!row.qty || parseFloat(row.qty) <= 0)
-        errs[`qty_${i}`] = "Quantity must be greater than 0.";
-      // B469: cost may be NEGATIVE (a discount/deposit line, mirroring mobile
-      // scan-to-bill since #791) — only require that a number was entered.
-      // The server enforces the real invariant (the bill must not NET
-      // negative) via MONEY_INVARIANT on save.
-      if (row.unitCost === "" || Number.isNaN(parseFloat(row.unitCost))) {
-        errs[`cost_${i}`] = "Cost is required.";
-      }
-    });
-    return errs;
-  }
+  const validate = () => billProblems(supplierId, billDate, dueDate, lineItems);
+  const errors = stillWrong(flagged, validate());
 
   function createAnyway() {
     // The blur pre-check can show the banner before the form is complete.
     const errs = validate();
     setErrors(errs);
     if (Object.keys(errs).length === 0) postBill(true);
+    else showWhy();
   }
 
   function postBill(allowDuplicate: boolean) {
@@ -466,6 +449,7 @@ function CreateBillModal({
           const first = savedTry(err);
           setSaved(first);
           if (first) {
+            showWhy();
             // That second bill is saved too: the next "Create anyway" is a further one.
             if (first.link && allowDuplicate) keys.current.anyway = newCreateKeys();
             return;
@@ -475,12 +459,16 @@ function CreateBillModal({
           const dup = getDuplicateVendorBillError(err);
           if (dup) {
             setDuplicate(dup.duplicate);
+            showWhy();
             return;
           }
           // Over-billing a linked PO is a refusal to fix in the form, not a passing toast.
           const refusal = getPoBillRefusal(err);
           if (refusal) {
+            // The new reason replaces the old one. (A lost answer keeps the banner and its Create anyway.)
+            setDuplicate(null);
             setPoRefusal(refusal);
+            showWhy();
             return;
           }
           const data = (
@@ -535,6 +523,7 @@ function CreateBillModal({
     const errs = validate();
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
+      showWhy();
       return;
     }
     setErrors({});
@@ -565,7 +554,13 @@ function CreateBillModal({
           </>
         }
       >
-        <form id="create-bill-form" onSubmit={handleSubmit} noValidate className="space-y-4">
+        <form
+          ref={formRef}
+          id="create-bill-form"
+          onSubmit={handleSubmit}
+          noValidate
+          className="space-y-4"
+        >
           {fromPo && purchaseOrderId === fromPo.id && (
             <div className="space-y-1 text-sm text-navy/80">
               <span className="inline-flex rounded-full border border-brand-300 bg-brand-50 px-2.5 py-0.5 text-xs font-medium text-brand-600">
@@ -649,8 +644,15 @@ function CreateBillModal({
           )}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <div>
-              <label className="mb-1.5 block text-sm font-medium text-navy/80">Supplier</label>
+              <label
+                htmlFor="bill-supplier"
+                className="mb-1.5 block text-sm font-medium text-navy/80"
+              >
+                Supplier
+              </label>
               <SupplierSelect
+                id="bill-supplier"
+                errorId={errors.supplierId ? "bill-supplier-err" : undefined}
                 value={supplierId}
                 onChange={(id: string) => {
                   setSupplierId(id);
@@ -662,7 +664,11 @@ function CreateBillModal({
                 placeholder="Select supplier…"
                 className={cn("h-10", errors.supplierId ? "border-danger" : undefined)}
               />
-              {errors.supplierId && <p className="mt-1 text-xs text-danger">{errors.supplierId}</p>}
+              {errors.supplierId && (
+                <p id="bill-supplier-err" className="mt-1 text-xs text-danger">
+                  {errors.supplierId}
+                </p>
+              )}
             </div>
             <div>
               <label
@@ -711,6 +717,8 @@ function CreateBillModal({
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy/80">Bill date</label>
               <input
+                aria-label="Bill date"
+                {...invalidProps(errors.billDate, "bill-date-err")}
                 type="date"
                 value={billDate}
                 onChange={(e) => handleBillDateChange(e.target.value)}
@@ -719,7 +727,11 @@ function CreateBillModal({
                   errors.billDate ? "border-danger" : "border-surface-border",
                 )}
               />
-              {errors.billDate && <p className="mt-1 text-xs text-danger">{errors.billDate}</p>}
+              {errors.billDate && (
+                <p id="bill-date-err" className="mt-1 text-xs text-danger">
+                  {errors.billDate}
+                </p>
+              )}
             </div>
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy/80">Terms</label>
@@ -738,6 +750,8 @@ function CreateBillModal({
             <div>
               <label className="mb-1.5 block text-sm font-medium text-navy/80">Due date</label>
               <input
+                aria-label="Due date"
+                {...invalidProps(errors.dueDate, "bill-due-err")}
                 type="date"
                 value={dueDate}
                 min={billDate || undefined}
@@ -750,7 +764,11 @@ function CreateBillModal({
                   errors.dueDate ? "border-danger" : "border-surface-border",
                 )}
               />
-              {errors.dueDate && <p className="mt-1 text-xs text-danger">{errors.dueDate}</p>}
+              {errors.dueDate && (
+                <p id="bill-due-err" className="mt-1 text-xs text-danger">
+                  {errors.dueDate}
+                </p>
+              )}
             </div>
           </div>
           <div>
@@ -778,6 +796,7 @@ function CreateBillModal({
                     </div>
                     <ProductCombobox
                       escapeCloseRef={productPopupEscRef}
+                      errorId={errors[`desc_${i}`] ? `vb-desc-err-${i}` : undefined}
                       value={row}
                       onChange={(updates) => updateLineItem(i, updates)}
                       onCreateNew={(search) => {
@@ -787,7 +806,9 @@ function CreateBillModal({
                       }}
                     />
                     {errors[`desc_${i}`] && (
-                      <p className="mt-1 text-xs text-danger">{errors[`desc_${i}`]}</p>
+                      <p id={`vb-desc-err-${i}`} className="mt-1 text-xs text-danger">
+                        {errors[`desc_${i}`]}
+                      </p>
                     )}
                   </div>
                   <div className="grid grid-cols-[1fr_72px_1fr_32px] gap-2 items-end">
@@ -797,6 +818,7 @@ function CreateBillModal({
                       </label>
                       <input
                         id={`vb-qty-${i}`}
+                        {...invalidProps(errors[`qty_${i}`], `vb-qty-err-${i}`)}
                         type="number"
                         placeholder="1"
                         min="0.001"
@@ -851,7 +873,7 @@ function CreateBillModal({
                         // MONEY_INVARIANT check catches a bill that nets negative overall.
                         step="0.0001"
                         value={row.unitCost}
-                        {...caseCostHintProps(row, i)}
+                        {...caseCostHintProps(row, i, errors[`cost_${i}`] && `vb-cost-err-${i}`)}
                         onChange={(e) =>
                           updateLineItem(i, { unitCost: e.target.value, touched: true })
                         }
@@ -871,6 +893,7 @@ function CreateBillModal({
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
+                  <LineErrors errors={errors} i={i} />
                   {parseFloat(row.qty) > 0 &&
                     row.unitCost !== "" &&
                     !Number.isNaN(parseFloat(row.unitCost)) && (

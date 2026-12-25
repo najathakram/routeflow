@@ -48,6 +48,7 @@ import type { PrismaService } from "../prisma/prisma.service";
  *   inventory trail) and, when it holds an adjustment, one read of the actors behind it; then one read of the actors' names.
  * - W-2963: a page holding a customer price line reads those customers' names once more.
  * - Interceptor rows (`POST /api/...`) are request logs and never returned.
+ * - W-3030: a customer's History returns registered actions only (its other stored rows are evidence, not History).
  */
 export type AuditReadDb = Pick<
   PrismaService,
@@ -261,9 +262,9 @@ async function groupTotals(
   );
 }
 
-/** A line that may ref the customer whose price moved: its own action, or a price table row. */
+/** A line that may ref the customer whose price moved: its own action, its tier, or a price table row. */
 const isCustomerPrice = (l: Line) =>
-  /^product\.(customer-price-changed|prices-)/.test(l.entry.action);
+  /^(product\.(customer-price-changed|prices-)|customer\.price-tier-)/.test(l.entry.action);
 
 const FEED_MAX_MS = AUDIT_ACTIVITY_DEFAULT_DAYS * 86_400_000;
 
@@ -423,7 +424,11 @@ export async function readAuditHistory(
 
   if (scope.entity) {
     const { type, id } = scope.entity;
-    await audit({ entityType: type, entityId: id, ...NOT_INTERCEPTOR });
+    await audit({
+      entityType: type,
+      entityId: id,
+      ...(type === "Customer" ? { action: { in: auditReadableActions() } } : NOT_INTERCEPTOR),
+    });
     if (type === "invoice") {
       const children = await db.invoicePayment.findMany({
         where: { tenantId, invoiceId: id },

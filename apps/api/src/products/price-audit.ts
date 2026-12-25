@@ -201,6 +201,32 @@ export async function writeCustomerCellLines(
   );
 }
 
+/** W-3030: a customer's general price tier, for the customer's History. `to` absent: the save did not send one. */
+export async function writeCustomerPriceTierLine(
+  db: any,
+  tenantId: string,
+  customerId: string,
+  from: number,
+  to: number | undefined,
+  actor: AuditActor,
+): Promise<void> {
+  if (to === undefined || from === to) return;
+  const entity = { type: "Customer", id: customerId };
+  await bestEffortLine(db, "price tier", () =>
+    insert(db, [
+      {
+        tenantId,
+        actor,
+        action: "customer.price-tier-changed",
+        entity,
+        before: { pricingTier: from },
+        after: { pricingTier: to },
+        refs: [entity],
+      },
+    ]),
+  );
+}
+
 /** A customer's price tier on one product: the line says the price that tier gave before and gives now. */
 export async function writeCustomerTierLine(
   db: any,

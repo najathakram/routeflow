@@ -527,12 +527,12 @@ export class ImportService {
     const hasDiff = Object.keys(diff).length > 0;
     const hasCompliance = Object.keys(compliance).length > 0;
     const hasConsent = consentChanges.length > 0;
-    if (!hasDiff && !hasCompliance && !hasConsent) return planned;
-    if (dryRun) return planned;
+    if (dryRun || (!hasDiff && !hasCompliance && !hasConsent)) return planned;
 
     if (hasDiff || hasCompliance) {
       await this.customersService.update(customerId, diff as any, {
         compliance: hasCompliance ? compliance : undefined,
+        ...(!existing.id && { justCreated: true }),
       });
     }
 
