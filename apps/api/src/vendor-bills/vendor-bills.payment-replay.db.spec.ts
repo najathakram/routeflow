@@ -5,6 +5,7 @@
 import { IdempotencyService } from "../common/idempotency.service";
 import { describeDb } from "../common/testing/db-spec";
 import { VendorBillsController } from "./vendor-bills.controller";
+import type { VendorBillsService } from "./vendor-bills.service";
 import {
   setupBillUnitRig,
   type BillUnitWorld,
@@ -15,6 +16,10 @@ const WIDGET: CreateWidget = (prisma, name, tenantId) =>
   prisma.product.create({
     data: { name, tenantId, unit: "ea", pricePerUnit: 10, currentStock: 0 },
   });
+
+type Answer<K extends "recordPayment" | "recordSupplierPayment"> = Awaited<
+  ReturnType<VendorBillsService[K]>
+>;
 
 describeDb("W-3005 a lost answer on a supplier payment — real Postgres", () => {
   let rig: Awaited<ReturnType<typeof setupBillUnitRig>>;
@@ -58,7 +63,10 @@ describeDb("W-3005 a lost answer on a supplier payment — real Postgres", () =>
   it("(a) a part payment on a bill is saved once", async () => {
     const { w, billId } = await world("a");
     const body = { amount: 200, method: "CASH" };
-    const send = () => rig.inTenant(w, () => routes.recordPayment(billId, body, by(w), "a"));
+    const send = () =>
+      rig.inTenant<Answer<"recordPayment">>(w, () =>
+        routes.recordPayment(billId, body, by(w), "a"),
+      );
     const first = await send();
     const second = await send();
     expect(await money(w, billId)).toEqual({ payments: 1, paid: 200, credits: 0, credit: 0 });
@@ -68,7 +76,7 @@ describeDb("W-3005 a lost answer on a supplier payment — real Postgres", () =>
   });
 
   const record = (w: BillUnitWorld, totalAmount: number, allocations: object[], key: string) =>
-    rig.inTenant(w, () =>
+    rig.inTenant<Answer<"recordSupplierPayment">>(w, () =>
       routes.recordSupplierPayment(
         { supplierId: w.supplierId, totalAmount, method: "CASH", allocations },
         by(w),
