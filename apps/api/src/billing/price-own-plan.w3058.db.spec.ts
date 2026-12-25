@@ -567,6 +567,35 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
       expect([(await row(id)).planKey, await booked(id)]).toEqual(["CORE", SPECIAL]);
     });
 
+    it.each([
+      ["saved for Enterprise", 1250, "ENTERPRISE"],
+      ["kept for Growth", SPECIAL, "GROWTH"],
+      ["none", null, null],
+    ])(
+      "a business on Enterprise, special price %s: its page, the card and the quotes",
+      async (_n, monthly, plan) => {
+        const id = await business({ plan: "ENTERPRISE", monthly: null });
+        if (plan)
+          await prisma.tenantSubscription.update({
+            where: { tenantId: id },
+            data: { priceOverrideMonthly: monthly, priceOverridePlanKey: plan },
+          });
+        const here = plan === "ENTERPRISE" ? monthly : null;
+        const own = plan && { planKey: plan, monthly, annual: monthly! * 10 };
+        expect(await page(id)).toMatchObject({ isCustom: true, monthlyPrice: here, ownPrice: own });
+        expect(await admin.getTenantPricing(id)).toMatchObject({
+          planKey: "ENTERPRISE",
+          resolvable: here !== null,
+          monthly: here,
+          override: { monthly: here },
+          setAside: plan === "GROWTH" ? { planKey: "GROWTH", monthly } : null,
+        });
+        expect((await quote(id, "GROWTH")).change.ownPrice).toBe(
+          plan === "GROWTH" ? monthly : null,
+        );
+      },
+    );
+
     it("Enterprise stays closed to a business whose special price is for another plan", async () => {
       const id = await business();
       await expect(pick(id, "ENTERPRISE")).rejects.toMatchObject({ status: 400 });

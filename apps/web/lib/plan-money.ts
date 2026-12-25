@@ -14,9 +14,13 @@ export const planMoney = (n: number | null | undefined): string => {
  * price. Reads the server-RESOLVED price (a super-admin override beats the catalog), never a catalog figure.
  */
 export function planPriceLabel(
-  sub: Pick<SubscriptionView, "isCustom" | "cycle" | "monthlyPrice" | "annualPrice" | "ownPrice">,
+  sub: Pick<
+    SubscriptionView,
+    "planKey" | "isCustom" | "cycle" | "monthlyPrice" | "annualPrice" | "ownPrice"
+  >,
 ): string | null {
   const n = sub.cycle === "ANNUAL" ? sub.annualPrice : sub.monthlyPrice;
-  if (sub.isCustom && (n == null || !sub.ownPrice)) return "Custom pricing";
+  // W-3058: a price kept for another plan is not this plan's own
+  if (sub.isCustom && (n == null || sub.ownPrice?.planKey !== sub.planKey)) return "Custom pricing";
   return n == null ? null : `${planMoney(n)}/${sub.cycle === "ANNUAL" ? "yr" : "mo"}`;
 }

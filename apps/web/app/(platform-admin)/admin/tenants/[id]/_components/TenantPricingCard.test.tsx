@@ -645,6 +645,31 @@ describe("TenantPricingCard: a special price is for one plan (W-3058)", () => {
     expect(screen.queryByLabelText("Plan this price is for")).toBeNull();
   });
 
+  it.each([
+    ["its own", 1250, null, "$1,250.00"],
+    ["kept for Growth", null, { planKey: "GROWTH", monthly: 100, annual: 1000 }, null],
+    ["none", null, null, null],
+  ])("an Enterprise business, special price %s", async (_n, monthly, setAside, shown) => {
+    await show(
+      {
+        ...pricing(),
+        override: { monthly, annual: null },
+        planKey: "ENTERPRISE",
+        planName: monthly && "Enterprise",
+        resolvable: monthly !== null,
+        monthly,
+        annual: monthly && monthly * 10,
+        setAside,
+      },
+      [],
+    );
+    const said = (text: RegExp) => screen.queryAllByText(text).length;
+    expect(said(/has no catalog price/)).toBe(shown ? 0 : 1);
+    expect(said(/for Growth, not used on Enterprise/)).toBe(setAside ? 1 : 0);
+    if (shown) expect(screen.getByText(shown)).toBeInTheDocument();
+    expect(screen.getByLabelText("Monthly (USD)")).toHaveValue(monthly);
+  });
+
   it("a business that moved while the form was open: its boxes are filled again for the new plan", async () => {
     mockFetchPricing.mockResolvedValue(pricing(null));
     const { rerender } = render(<TenantPricingCard tenantId={TENANT_ID} readAgainOn={1} />);

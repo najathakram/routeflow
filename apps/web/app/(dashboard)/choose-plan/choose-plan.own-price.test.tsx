@@ -162,6 +162,18 @@ it("an Enterprise business reads its agreed price, not Custom", () => {
   expect(card("Enterprise").getByText("/mo")).toBeInTheDocument();
 });
 
+it.each([
+  ["kept for Growth", { planKey: "GROWTH", monthly: 100, annual: 1000 }, "$100"],
+  ["none", null, "$249"],
+])("an Enterprise business, special price %s: Enterprise reads Custom", (_n, ownPrice, growth) => {
+  mockCurrent = "ENTERPRISE";
+  mockSub = view({ monthlyPrice: null, annualPrice: null, ownPrice });
+  render(<ChoosePlanPage />);
+  expect(card("Enterprise").getByText("Custom")).toBeInTheDocument();
+  expect(card("Enterprise").queryByText(/\$/)).toBeNull();
+  expect(card("Growth").getByText(growth)).toBeInTheDocument();
+});
+
 it("without a special price the cards and summary read the list price", () => {
   mockSub = view({ ownPrice: null, monthlyPrice: 199 });
   mockQuoted = {};

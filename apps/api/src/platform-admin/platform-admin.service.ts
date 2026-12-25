@@ -2689,7 +2689,7 @@ export class PlatformAdminService {
     const move = await this.waitingMove(id, sub, trial);
     return {
       resolvable: pricing !== null,
-      planKey: pricing?.planKey ?? null,
+      planKey: pricing?.planKey ?? planKey,
       planName: pricing?.planName ?? null,
       monthly: pricing?.monthly ?? null,
       annual: pricing?.annual ?? null,
