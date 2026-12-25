@@ -1062,7 +1062,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
         const keptMails = () =>
           mails.flatMap((m) => m.text.match(/You keep \w+\. From .* a (month|year)\./)?.[0] ?? []);
         const keeps = (name: string, price: string) =>
-          `You keep ${name}. From February 1 you pay ${price}.`;
+          `You keep ${name}. From February 1 it is ${price}.`;
         const nextCharge = async (id: string) =>
           (await extras.read(id, await row(id))).nextCharge?.amount;
         const adminReads = async (id: string) => ((await admin.getTenantPricing(id)) as any).moves;
@@ -1135,6 +1135,97 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
           },
         );
 
+        it.each([
+          ["keeps it on Scale", "SCALE", SCALE],
+          ["moves it to Starter", "STARTER", STARTER],
+        ])(
+          "its own move was mailed at $100, the platform admin schedules the same, then %s: a mail says so",
+          async (_n, plan, due) => {
+            const { id, card } = await paying();
+            await api.upgrade(user(id), { planKey: "SCALE" } as any);
+            await moves(id, "GROWTH", SPECIAL, SPECIAL);
+            jest.setSystemTime(new Date("2027-01-06T15:00:00.000Z"));
+            await adminMoves(id, "GROWTH");
+            expect(priceMails()).toEqual([]);
+            jest.setSystemTime(new Date("2027-01-07T15:00:00.000Z"));
+            await adminMoves(id, plan);
+            expect(priceMails()).toEqual([says(SPECIAL, due)]);
+            await renew();
+            expect(await pays(id, card)).toEqual(all(plan, due));
+          },
+        );
+
+        it("mailed $249, then $499, a price of $300 saved for Growth: its own move there is mailed again, at $300", async () => {
+          const { id, card } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+          await moves(id, "GROWTH", GROWTH);
+          await adminMoves(id, "SCALE");
+          expect(priceMails()).toEqual([says(GROWTH, SCALE)]);
+          await save(id, { monthly: 300, annual: null, planKey: "GROWTH" });
+          await moves(id, "GROWTH", 300, 300); // reads the last mail
+          await renew();
+          expect(await pays(id, card)).toEqual(all("GROWTH", 300));
+        });
+
+        it("mailed $99, then $100 when the platform admin took the move over: its own move again is mailed at $99", async () => {
+          const { id, card } = await paying();
+          await moves(id, "STARTER", STARTER);
+          await adminMoves(id, "STARTER");
+          expect(priceMails()).toEqual([says(STARTER, SPECIAL)]);
+          const sent = mails.length;
+          await moves(id, "STARTER", STARTER);
+          expect(mails).toHaveLength(sent + 1);
+          await renew();
+          expect(await pays(id, card)).toEqual(all("STARTER", STARTER));
+        });
+
+        it.each([
+          ["a waiting move", (id: string) => moves(id, "GROWTH", GROWTH)],
+          ["a cancellation", (id: string) => api.cancel(user(id))],
+        ])(
+          "a coupon covers everything and it undoes %s: no figure and no mail",
+          async (_n, arm) => {
+            const { id } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+            await arm(id);
+            await prisma.tenantSubscription.update({
+              where: { tenantId: id },
+              data: { couponFull: true },
+            });
+            const { change } = await quote(id, "SCALE");
+            await api.resume(user(id));
+            expect(keptMails()).toEqual([]);
+            expect(change).toMatchObject({ action: "KEEP_CURRENT", keepsRenewalAt: null });
+            expect(await row(id)).toMatchObject({
+              downgradeToPlanKey: null,
+              cancelAtPeriodEnd: false,
+            });
+            expect((await page(id)).couponCoversAll).toBe(true); // the billing banner reads it
+          },
+        );
+
+        it("a coupon covers everything and the platform admin takes its move over: no price mail", async () => {
+          const { id } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+          await moves(id, "GROWTH", GROWTH);
+          await prisma.tenantSubscription.update({
+            where: { tenantId: id },
+            data: { couponFull: true },
+          });
+          await adminMoves(id, "SCALE");
+          expect(priceMails()).toEqual([]);
+        });
+
+        it("with a $15 add-on the mail names the plan's price, and the next charge both", async () => {
+          const { id, card } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+          card.fake.state.items.push({
+            id: "si_extra",
+            quantity: 1,
+            price: { unit_amount: 1500, currency: "usd", recurring: { interval: "month" } },
+          });
+          await api.cancel(user(id));
+          await api.resume(user(id));
+          expect(keptMails()).toEqual([keeps("Scale", "$499.00 a month")]);
+          expect(await nextCharge(id)).toBe(SCALE + 15);
+        });
+
         it("a list-price business: its move scheduled again by the platform admin changes nothing, no mail", async () => {
           const { id } = await paying({ plan: "SCALE", monthly: null }, SCALE);
           expect(await nextCharge(id)).toBe(SCALE);
@@ -1143,9 +1234,8 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
           jest.setSystemTime(new Date("2027-01-06T15:00:00.000Z"));
           await adminMoves(id, "GROWTH");
           expect(priceMails()).toEqual([]);
-          // its own move from here on: no mail, as before
           await adminMoves(id, "STARTER");
-          expect(priceMails()).toEqual([]);
+          expect(priceMails()).toEqual([says(GROWTH, STARTER)]);
           expect(await nextCharge(id)).toBe(STARTER);
           await api.resume(user(id));
           expect(await nextCharge(id)).toBe(SCALE);

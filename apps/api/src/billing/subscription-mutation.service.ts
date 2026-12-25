@@ -1293,7 +1293,8 @@ export class SubscriptionMutationService {
           action: "KEEP_CURRENT",
           proratedNow: null,
           effectiveAt: null,
-          keepsRenewalAt: priorSub.periodEnd,
+          // the window names the plan's price from this day; a 100% coupon pays nothing
+          keepsRenewalAt: priorSub.couponFull ? null : priorSub.periodEnd,
           fromPlanKey: fromKey,
           seatAckRequired: false,
           ownPrice,
@@ -2352,9 +2353,9 @@ export class SubscriptionMutationService {
     if (sub.cancelAtPeriodEnd || sub.downgradeToPlanKey) await this.alertNoCard(tenantId, "resume");
     await this.afterMoveDropped(tenantId, sub, saved);
     const view = await this.subscription.getSubscription(tenantId);
-    // W-3058: the page's own figure. The plan is kept whether the mail goes out or not.
+    // W-3058: the page's own figure; a 100% coupon pays nothing. The plan is kept whether the mail goes out or not.
     const yearly = billingIntervalOf(saved) === "year";
-    const price = yearly ? view.annualPrice : view.monthlyPrice;
+    const price = saved.couponFull ? null : yearly ? view.annualPrice : view.monthlyPrice;
     if ((sub.cancelAtPeriodEnd || sub.downgradeToPlanKey) && saved.periodEnd && price != null)
       await this.billingNotification
         .notifyPlanKept(tenantId, {

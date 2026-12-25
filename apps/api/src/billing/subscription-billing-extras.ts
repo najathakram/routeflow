@@ -424,12 +424,15 @@ export class SubscriptionBillingExtras {
     const subId = sub.stripeSubId ?? null;
     const periodEnd = sub.periodEnd ?? null;
     // W-3058: a move due by that day is charged at its own price, on the card only in the last 48 hours
-    const move =
+    const waiting =
       subId && periodEnd && sub.downgradeToPlanKey
-        ? await this.pricing?.scheduledPrice(tenantId, periodEnd)
+        ? this.pricing?.scheduledPrice(tenantId, periodEnd)
         : null;
-    const key = `card:${tenantId}:${move?.monthly ?? ""}`;
-    return this.cached(key, CARD_TTL_MS, tenantId, async () => {
+    const figure = await Promise.resolve(waiting).then(
+      (move) => move?.monthly ?? "",
+      () => "unread",
+    );
+    return this.cached(`card:${tenantId}:${figure}`, CARD_TTL_MS, tenantId, async () => {
       let paymentMethodSummary: PaymentMethodSummary | null = null;
       let nextCharge: { amount: number; date: string } | null = null;
       try {
@@ -442,6 +445,7 @@ export class SubscriptionBillingExtras {
       }
       if (subId && periodEnd) {
         try {
+          const move = await waiting; // unread: the amount is left out, never the page
           const preview = await withTimeout(
             move ? this.previewWith(tenantId, subId, move) : this.stripe.previewNextInvoice(subId),
             INTERACTIVE_STRIPE_REQUEST.timeoutMs,

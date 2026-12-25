@@ -193,7 +193,7 @@ function world(b: Business) {
       ],
     },
     billingNotificationLog: { findFirst: async () => null },
-    billingEvent: { findFirst: async () => null },
+    billingEvent: { findMany: async () => [] },
   };
 
   const card = fakeStripeSubscription(

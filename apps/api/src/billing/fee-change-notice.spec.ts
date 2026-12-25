@@ -65,7 +65,11 @@ function makeService(o: { admins?: { email: string; username: string | null }[] 
     return {};
   });
   const prisma = {
-    billingNotificationLog: { create, delete: jest.fn().mockResolvedValue({}) },
+    billingNotificationLog: {
+      create,
+      delete: jest.fn().mockResolvedValue({}),
+      deleteMany: jest.fn(),
+    },
     user: {
       findMany: jest.fn().mockResolvedValue(
         o.admins ?? [

@@ -290,33 +290,47 @@ export class BillingNotificationService {
     const key = `${facts.version ? new Date(facts.version).toISOString() : "none"}:${toCents(facts.newAmount)}`;
     const { zone } = await resolveZone(this.prisma, { tenantId });
     const onDay = facts.onDay ? noticeDeadlineDay(new Date(facts.onDay), zone) : null;
-    return this.sendIfClaimed(tenantId, "FEE_CHANGED", key, (_admin, businessName) =>
-      feeChangeEmail({
-        businessName,
-        oldAmount: facts.oldAmount,
-        newAmount: facts.newAmount,
-        interval: facts.interval,
-        prorated: facts.prorated,
-        onDay,
-      }),
+    return this.sendIfClaimed(
+      tenantId,
+      "FEE_CHANGED",
+      key,
+      (_admin, businessName) =>
+        feeChangeEmail({
+          businessName,
+          oldAmount: facts.oldAmount,
+          newAmount: facts.newAmount,
+          interval: facts.interval,
+          prorated: facts.prorated,
+          onDay,
+        }),
+      () => this.claimAndFreeMoves(tenantId, "FEE_CHANGED", key),
     );
   }
 
-  /** W-3058: the business keeps its plan: from which day it pays what, once per keep (`version`: the row before it). */
+  /** W-3058: a mail that names another price for the day: the same move scheduled again after it is mailed again. */
+  private async claimAndFreeMoves(tenantId: string, milestone: string, key: string) {
+    await this.prisma.billingNotificationLog.deleteMany({
+      where: { tenantId, milestone: "DOWNGRADE_SCHEDULED" },
+    });
+    return this.claim(tenantId, milestone, key);
+  }
+
+  /** W-3058: the business keeps its plan: the plan's price from the next date, once per keep (`version`: the row before it). */
   async notifyPlanKept(
     tenantId: string,
     facts: { version: Date; planName: string; price: number; yearly: boolean; from: Date },
   ): Promise<RfInvoiceDeliveryResult> {
     const { zone } = await resolveZone(this.prisma, { tenantId });
     const day = formatInZone(facts.from, zone, { month: "long", day: "numeric" });
-    const pays = `${formatReceiptMoney(facts.price)} a ${facts.yearly ? "year" : "month"}`;
-    const line = `You keep ${facts.planName}. From ${day} you pay ${pays}.`;
-    // the same move scheduled again is mailed again: this mail must not stay the last word on it
-    await this.prisma.billingNotificationLog.deleteMany({
-      where: { tenantId, milestone: "DOWNGRADE_SCHEDULED" },
-    });
-    return this.sendIfClaimed(tenantId, "PLAN_KEPT", facts.version.toISOString(), (_a, name) =>
-      planKeptEmail(name, facts.planName, line),
+    const price = `${formatReceiptMoney(facts.price)} a ${facts.yearly ? "year" : "month"}`;
+    const line = `You keep ${facts.planName}. From ${day} it is ${price}.`;
+    const key = facts.version.toISOString();
+    return this.sendIfClaimed(
+      tenantId,
+      "PLAN_KEPT",
+      key,
+      (_a, name) => planKeptEmail(name, facts.planName, line),
+      () => this.claimAndFreeMoves(tenantId, "PLAN_KEPT", key),
     );
   }
 

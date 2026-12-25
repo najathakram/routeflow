@@ -183,7 +183,7 @@ export default function ChoosePlanPage() {
   const keepsFrom = changeAction === "KEEP_CURRENT" ? preview?.change?.keepsRenewalAt : null;
   const keepLine =
     keepsFrom && keepPrice != null && zone
-      ? `You keep ${sub?.planName}. From ${new Date(keepsFrom).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: zone })} you pay ${fmt(keepPrice)} a ${cycle === "ANNUAL" ? "year" : "month"}.`
+      ? `You keep ${sub?.planName}. From ${new Date(keepsFrom).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: zone })} it is ${fmt(keepPrice)} a ${cycle === "ANNUAL" ? "year" : "month"}.`
       : null;
   const commit = () => {
     // CONTACT_SALES commits nowhere: its control is a link to sales, so this is only

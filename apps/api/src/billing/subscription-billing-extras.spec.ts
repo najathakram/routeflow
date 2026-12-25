@@ -256,6 +256,15 @@ describe("the next charge while a move waits (W-3058)", () => {
     ]);
   });
 
+  it("the move's price can't be read: no next charge, and the card is still there", async () => {
+    const { extras, pricing } = waiting("month");
+    await extras.read("t1", SUB); // today's figure is stored: it must not be the answer
+    pricing.scheduledPrice.mockRejectedValue(new Error("db gone"));
+    const view = await extras.read("t1", SCHEDULED);
+    expect(view.nextCharge).toBeNull();
+    expect(view.paymentMethodSummary).not.toBeNull();
+  });
+
   it("a plan billed by the year keeps its own price: Stripe's plain answer", async () => {
     const { extras, stripe } = waiting("year");
     await extras.read("t1", SCHEDULED);

@@ -237,6 +237,6 @@ it.each([
   render(<ChoosePlanPage />);
   fireEvent.click(card("Scale").getByRole("button", { name: "Keep this plan" }));
   expect(
-    summary().getByText(`You keep Scale. From February 1 you pay ${says} a month.`),
+    summary().getByText(`You keep Scale. From February 1 it is ${says} a month.`),
   ).toBeInTheDocument();
 });

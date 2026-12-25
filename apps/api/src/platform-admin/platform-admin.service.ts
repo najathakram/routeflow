@@ -1068,16 +1068,20 @@ export class PlatformAdminService {
     return saved;
   }
 
-  /** W-3058: the move a card payer scheduled itself, as its mail told it; null when the back office scheduled it. */
+  /** W-3058: the waiting move of a card payer that scheduled one itself for that day, so it was told a price; else null. */
   private async ownMoveDue(id: string) {
     const sub = await this.prisma.tenantSubscription.findUnique({ where: { tenantId: id } });
     const move = await this.waitingMove(id, sub);
-    if (!move || !sub?.stripeSubId) return null;
-    const last = await this.prisma.billingEvent.findFirst({
-      where: { tenantId: id, type: BILLING_EVENTS.PLAN_DOWNGRADE_SCHEDULED },
-      orderBy: { createdAt: "desc" },
+    if (!move || !sub?.stripeSubId || sub.couponFull) return null; // a 100% coupon was told no price
+    const scheduled = await this.prisma.billingEvent.findMany({
+      where: {
+        tenantId: id,
+        type: BILLING_EVENTS.PLAN_DOWNGRADE_SCHEDULED,
+        payload: { path: ["effectiveAt"], equals: move.effectiveAt.toISOString() },
+      },
     });
-    if ((last?.payload as { platformAdmin?: boolean } | undefined)?.platformAdmin) return null;
+    if (!scheduled.some((e) => !(e.payload as { platformAdmin?: boolean }).platformAdmin))
+      return null;
     return {
       version: sub.updatedAt,
       oldAmount: move.monthly,

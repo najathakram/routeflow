@@ -676,8 +676,10 @@ export default function BillingSettingsPage() {
               </>
             )}
             {!s.isCustom &&
+              !s.couponCoversAll &&
               priceForCycle != null &&
-              ` If you keep ${s.planName}, you pay ${money(priceForCycle)} a ${s.cycle === "ANNUAL" ? "year" : "month"}${s.renewalAt ? ` from ${fmtDate(s.renewalAt)}` : ""}.`}
+              s.renewalAt &&
+              ` If you keep ${s.planName}, from ${fmtDate(s.renewalAt)} it is ${formatMoney(priceForCycle)} a ${s.cycle === "ANNUAL" ? "year" : "month"}.`}
           </span>
           {/* The only self-service undo: resume() clears downgradeToPlanKey without touching
               the plan or the period (re-subscribing would reset periodStart/periodEnd). */}

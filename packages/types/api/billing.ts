@@ -120,6 +120,8 @@ export interface SubscriptionView<TDate = string> {
   monthlyPrice: number | null;
   annualPrice: number | null;
   isCustom: boolean;
+  /** W-3058: a coupon covers the whole bill, so no text names a price for a coming day. Absent reads as false. */
+  couponCoversAll?: boolean;
   renewalAt: TDate | null;
   cancelAtPeriodEnd: boolean;
   downgradeToPlanKey: string | null;

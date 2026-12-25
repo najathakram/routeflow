@@ -268,6 +268,7 @@ export class SubscriptionService {
       annualPrice: here ? here.annual : list(def?.annualPrice),
       ownPrice: own && { planKey: normalizePlanKey(ownPlanKey) ?? ownPlanKey, ...own },
       isCustom: def?.isCustom ?? false,
+      couponCoversAll: sub?.couponFull === true,
       renewalAt: sub?.periodEnd ?? null,
       cancelAtPeriodEnd: sub?.cancelAtPeriodEnd ?? false,
       downgradeToPlanKey: sub?.downgradeToPlanKey ?? null,
