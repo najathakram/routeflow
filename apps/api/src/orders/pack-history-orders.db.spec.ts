@@ -443,6 +443,19 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
       expect(await shelfAfter(p, () => cancel(o))).toEqual([100]);
     }, 120_000);
 
+    it("at the door: beside a box line that can't take it, the add still saves on its own line", async () => {
+      const p = await product();
+      await setPack(p, 24);
+      const o = await sell(p, 2);
+      const { id: _id, ...plain } = o.lineItems[0];
+      await w.prisma.orderItem.create({
+        data: { ...plain, qty: 24, boxes: 1, pieces: 0, unitsPerBox: 24, subtotal: 5, position: 1 },
+      } as any);
+      await setPack(p, null);
+      expect(await shelfAfter(p, () => atDoor(o, "ADD_ITEM", { qty: 3 }))).toEqual([49]);
+      expect((await lines(o)).map((l) => Number(l.qty)).sort((a, b) => a - b)).toEqual([2, 3, 24]);
+    }, 60_000);
+
     it("the office adds the product again: its own line, at today's pack", async () => {
       const { p, o } = await singles();
       const again = () =>
@@ -571,6 +584,24 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
       60_000,
     );
 
+    it.each(Object.keys(doors))(
+      "%s: 2 packs of 24 to 3 with 6 left, after two pack changes: saved",
+      async (door) => {
+        for (const [between, to, reading, before, after] of [
+          [12, null, undefined, 6, -18],
+          [null, 24, "box", 144, -432], // the goods were counted again as boxes: a pack of the old line is 24 x 24
+        ] as const) {
+          const p = await product(24, 54);
+          const o = await sell(p, 2);
+          await setPack(p, between);
+          await setPack(p, to, reading);
+          expect(await w.stockOf(p)).toBe(before);
+          expect(await shelfAfter(p, () => doors[door](o, 3))).toEqual([after]);
+        }
+      },
+      60_000,
+    );
+
     it("a raise that is too much at both packs is still refused, and writes nothing", async () => {
       const p = await product(24, 54);
       const o = await sell(p, 2);
@@ -595,16 +626,18 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
       await w.prisma.auditLog.update({ where: { id: row.id }, data: { meta: meta as any } });
     };
     it.each([
-      ["then nothing more", []],
-      ["then 12 after the deploy", [12]],
+      ["24 again, then nothing more", packOnMaster, []],
+      ["24 again, then 12 after the deploy", packOnMaster, [12]],
+      ["24 again after the deploy", setPack, []],
+      ["24 again and 12, both after the deploy", setPack, [12]],
     ])(
-      "24, 2 packs sold, cleared, 24 again, %s: 2 packs of 24 come back",
-      async (_name, later) => {
+      "24, 2 packs sold, cleared, %s: 2 packs of 24 come back",
+      async (_name, again, later) => {
         const p = await product();
         await packOnMaster(p, 24);
         const o = await sell(p, 2);
         await clearedOnMaster(p);
-        await packOnMaster(p, 24);
+        await again(p, 24);
         for (const to of later) await setPack(p, to);
         expect(await shelfAfter(p, () => cancel(o))).toEqual([100]);
       },
@@ -694,6 +727,35 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
       },
       60_000,
     );
+
+    it("two boxed lines written again as plain ones: dated after the change's `linesUntil`, in the same order", async () => {
+      const { p, o } = await boxed(24);
+      const { id: _id, ...first } = o.lineItems[0];
+      const second = await w.prisma.orderItem.create({
+        data: {
+          ...first,
+          qty: 48,
+          boxes: 2,
+          pieces: 0,
+          unitsPerBox: 24,
+          subtotal: 10,
+          position: 1,
+        },
+      } as any);
+      const was = [o.lineItems[0].id, second.id];
+      await setPack(p, null);
+      const items = was.map((id, i) => ({ id, productId: p, qty: 24 * (i + 1), unitPrice: 5 }));
+      await edit(o, { replaceAll: true, items: [...items].reverse() });
+      const row = await w.prisma.auditLog.findFirstOrThrow({
+        where: { entityId: p, action: "product.pack_changed" },
+      });
+      const now = await lines(o);
+      for (const l of now)
+        expect(l.createdAt.getTime()).toBeGreaterThan(
+          new Date((row.meta as { linesUntil: string }).linesUntil).getTime(),
+        );
+      expect(new Set(now.map((l) => l.createdAt.getTime())).size).toBe(1); // the position orders them, as before
+    }, 60_000);
 
     it("written again as boxes, or with no pack change, it keeps its date", async () => {
       const same = await boxed(24);

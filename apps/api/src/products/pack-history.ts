@@ -123,18 +123,18 @@ export async function packHistoryOf(
 
 /**
  * The size of a plain line written at `lineAt`, or null when the pack has not changed since: today's pack is its size.
- * Before W-3008 clearing a pack left no row. So an old row that doesn't start where the row before it ended has an unseen
- * change ahead of it, and can't say what the line was sold in: it is passed over for the next row.
+ * Before W-3008 clearing a pack left no row. So a row that doesn't start where the row before it ended has an unseen change
+ * ahead of it, and can't say what the line was sold in: it is passed over for the next row.
  */
 export function ownPackAt(
   history: readonly PackChange[] | undefined,
   lineAt: Date | string,
 ): number | null {
   const at = new Date(lineAt).getTime();
-  const first = (history ?? []).findIndex((c, i) =>
-    c.linesUntil
-      ? at <= c.linesUntil.getTime()
-      : at < c.at.getTime() && (i === 0 || history![i - 1].to === c.from),
+  const first = (history ?? []).findIndex(
+    (c, i) =>
+      (c.linesUntil ? at <= c.linesUntil.getTime() : at < c.at.getTime()) &&
+      (i === 0 || history![i - 1].to === c.from),
   );
   if (first < 0) return null;
   return history!.slice(first).reduce((size, c) => size * c.factor, history![first].from);

@@ -35,21 +35,21 @@ describe("ownPackAt (W-3008)", () => {
     ["a Boxes answer counts the goods in new pieces", [at(10, 1, 24, 24)], 5, 24],
     ["a pack cleared, then a Boxes answer", [at(10, 6, 1), at(11, 1, 10, 10)], 5, 60],
     ["a line on a row's own instant is after it", [at(5, 12, 24)], 5, null],
-    ["an unseen change ahead of an old row: no answer", [at(3, 1, 24), at(10, 1, 24)], 5, null],
+    ["an unseen change ahead of a row: no answer", [at(3, 1, 24), at(10, 1, 24)], 5, null],
     [
-      "an unseen change ahead of an old row: the next row answers",
+      "an unseen change ahead of a row: the next row answers",
       [at(3, 1, 24), at(10, 1, 24), at(12, 24, 12, 1, day(11))],
       5,
       24,
     ],
     [
-      "a row with the newest line's date is taken at its word",
+      "the same ahead of a row written since: no answer either, so today's pack as before",
       [at(3, 1, 24), at(10, 1, 24, 1, day(9))],
       5,
-      1,
+      null,
     ],
-    // Named limit: one old row looks the same whether the line was sold singly or in the pack cleared before it.
-    ["one old row only: what it says it replaced", [at(10, 1, 24)], 5, 1],
+    // Named limit: one row looks the same whether the line was sold singly or in the pack cleared before it.
+    ["one row only: what it says it replaced", [at(10, 1, 24)], 5, 1],
   ])("%s", (_name, history, line, want) => {
     expect(ownPackAt(history, day(line))).toBe(want);
   });
