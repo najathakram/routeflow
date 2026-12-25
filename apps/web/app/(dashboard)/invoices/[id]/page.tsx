@@ -1400,7 +1400,7 @@ export default function InvoiceDetailPage() {
             onCcRetry={() => void invoiceCc.refetch()}
             onNotNow={() => router.replace(`/invoices/${id}`)}
           />
-          {isStaff && issuedEditOn && revisionRowAllowed && (
+          {isStaff && (issuedEditOn || status === "DRAFT") && revisionRowAllowed && (
             <InvoiceRevisionHistory invoiceId={invoice.id} count={invoice.revisionCount ?? 0} />
           )}
           <p className="mt-1 text-sm text-navy/70">

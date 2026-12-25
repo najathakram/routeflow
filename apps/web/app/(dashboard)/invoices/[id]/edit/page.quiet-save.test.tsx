@@ -309,6 +309,19 @@ describe("W-2602 quiet save", () => {
     expect(updateMutate).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["This invoice now has a discount of $10.00.", " This invoice now has a discount of $10.00."],
+    [undefined, ""],
+  ])("a saved draft says what the save answered: %s (W-3086)", async (notice, said) => {
+    mockInvoice = invoice({ status: "DRAFT", editAction: undefined, issuedEditOn: false });
+    updateMutate.mockImplementation((_d, o) => o.onSuccess({ ...mockInvoice, notice }));
+    renderWithProviders(<EditInvoicePage />);
+    await userEvent.setup().click(screen.getByRole("button", { name: /save changes/i }));
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ description: `Draft invoice has been saved.${said}` }),
+    );
+  });
+
   it("the footer taxes a line added here as the sale is billed", async () => {
     renderWithProviders(<EditInvoicePage />);
     const user = userEvent.setup();

@@ -180,6 +180,38 @@ describe("InvoiceDetailPage: editing an issued invoice (IF-2.13)", () => {
     expect(screen.getByText(/Invoice edit · Total 100\.00 → 130\.00/)).toBeInTheDocument();
   });
 
+  it("a draft's history opens too, and shows a discount that changed (W-3086)", async () => {
+    mockInvoice = { ...base, status: "DRAFT", issuedEditOn: false, revisionCount: 2 };
+    const entry = { byUserId: "u1", byName: "Ada", at: "2026-12-25T10:00:00Z", reason: null };
+    const at = (discount: number) => ({ discount });
+    mockRevisions = [
+      {
+        ...entry,
+        number: 1,
+        source: "invoice-edit",
+        totalBefore: 28.15,
+        totalAfter: 0,
+        before: at(24),
+        after: at(10),
+      },
+      {
+        ...entry,
+        number: 2,
+        source: "order-edit",
+        totalBefore: 0,
+        totalAfter: 5,
+        before: at(10),
+        after: at(10),
+      },
+    ];
+    renderWithProviders(<InvoiceDetailPage />);
+    await userEvent.click(screen.getByRole("button", { name: /revision history · 2/i }));
+    expect(
+      screen.getByText("Invoice edit · Total 28.15 → 0.00 · Discount 24.00 → 10.00"),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Order edit · Total 0.00 → 5.00")).toBeInTheDocument();
+  });
+
   it("after a save the re-send is offered, never sent", async () => {
     mockSearch = "saved=issued";
     mockInvoice = { ...base, sendState: { state: "changedSinceSent" } };
