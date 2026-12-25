@@ -20,6 +20,7 @@ import { AiUsageAdminController } from "./ai-usage-admin.controller";
 import { AiUsageAdminService } from "./ai-usage-admin.service";
 import { EntitlementSweepController } from "./entitlement-sweep.controller";
 import { StaffRefundController } from "./staff-refund.controller";
+import { PayRequestController } from "./pay-request.controller";
 import { StaffRefundService } from "./staff-refund.service";
 import { RfInvoicesAdminService } from "./rf-invoices.service";
 import { AppConfig } from "../config/configuration";
@@ -55,6 +56,7 @@ import { TenantsModule } from "../tenants/tenants.module";
     AiUsageAdminController,
     EntitlementSweepController,
     StaffRefundController,
+    PayRequestController,
     PlatformSettingsController, // W-1954 A5-api: the reviewable platform settings write
     FeatureConfigController, // W-1954 A1: moved here so the mode PUT can use FeatureChangeService
   ],

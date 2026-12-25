@@ -2,6 +2,7 @@ import { fromCents, planDisplayName, roundMoney } from "@routeflow/pricing";
 import { BRAND } from "../common/brand";
 import { escapeHtml, safeLinkHref } from "../common/html-escape";
 import { webBaseUrl } from "../config/web-base-url";
+import { routeflowNotice } from "../email/routeflow-mail";
 import { API_BILLING_PORTAL_RETURN_PATH, billingReturnUrl } from "./billing-return-paths";
 import {
   brandHeaderHtml,
@@ -62,6 +63,11 @@ export function billingSettingsUrl(): string {
 /** W-1812: the payment notice's "Pay now" link; `from=payment-notice` lets the Billing page explain a stale link. */
 export function paymentNoticeUrl(): string {
   return `${billingSettingsUrl()}?from=payment-notice`;
+}
+
+/** W-2917: the Ask to Pay link. Signed out, sign-in opens first with this Workspace ID filled in. */
+export function payRequestUrl(slug: string): string {
+  return `${billingSettingsUrl()}?workspace=${encodeURIComponent(slug)}`;
 }
 
 export interface BillingEmailTemplate {
@@ -572,4 +578,41 @@ export function dunningTemplate(params: {
   });
   const text = `Hi ${params.adminName},\n\n${c.body}\n\n${label}: ${link}`;
   return { subject: c.subject, html, text };
+}
+
+/** The mail's own part of a request: when the card is charged, and what the button says. */
+export interface PayRequestAsk {
+  /** The sheet's words. */
+  charge: string;
+  /** The mail's words: it may be opened days later, so never "today". */
+  mail: string;
+  button: "Pay Now" | "Add Card";
+}
+
+export function payRequestEmail(p: {
+  businessName: string;
+  planName: string;
+  /** A month, written out: "$100.00". */
+  price: string;
+  note?: string;
+  ask: PayRequestAsk;
+  url: string;
+}): BillingEmailTemplate {
+  const replyTo = process.env.PLATFORM_BILLING_REPLY_TO?.trim();
+  return {
+    ...routeflowNotice({
+      subject: `${p.price} for your ${BRAND.name} plan`,
+      heading: `Your ${BRAND.name} plan`,
+      lines: [
+        `${BRAND.name} is asking ${p.businessName} to pay for the ${p.planName} plan: ${p.price} a month.`,
+        ...(p.note ? [p.note] : []),
+        p.ask.mail,
+        "You see the exact amount and dates before you pay.",
+        ...(replyTo ? ["Paying another way? Reply to this email."] : []),
+      ],
+      cta: { label: p.ask.button, url: p.url },
+      why: `You get this email because you manage billing for ${p.businessName} in ${BRAND.name}.`,
+    }),
+    ...(replyTo ? { replyTo } : {}),
+  };
 }

@@ -531,6 +531,7 @@ describe("BookkeepingService", () => {
       prisma.tenantTransaction.mockImplementation(async (fn: any) =>
         fn({
           $executeRaw: jest.fn(async (strings: TemplateStringsArray) => {
+            if (strings.join("?").includes("SAVEPOINT")) return; // the history line's, not a lock
             log.push(strings.join("?").includes('"Order"') ? "lock Order" : "lock Invoice");
           }),
           invoice: {
@@ -581,6 +582,7 @@ describe("BookkeepingService", () => {
         fn({
           $executeRaw: jest.fn(async (strings: TemplateStringsArray) => {
             const q = strings.join("?");
+            if (q.includes("SAVEPOINT")) return; // the history line's, not a lock
             log.push(
               q.includes("counter-close")
                 ? "lock close"
