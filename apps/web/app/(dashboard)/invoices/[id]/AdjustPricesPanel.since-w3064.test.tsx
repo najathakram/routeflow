@@ -7,7 +7,7 @@ import { AdjustPricesPanel } from "./AdjustPricesPanel";
 let zone: string | undefined;
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast: jest.fn() }),
+  useToast: () => ({ toast: jest.fn(), dismiss: jest.fn() }),
 }));
 jest.mock("@/lib/tenant-timezone", () => ({
   ...jest.requireActual("@/lib/tenant-timezone"),

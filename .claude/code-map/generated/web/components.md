@@ -104,7 +104,8 @@
 - `apps/web/components/RunSettlementForm.tsx`: `type RunSettlementMode`, `parseCount(raw)`, `RunSettlementForm({…})`
 - `apps/web/components/SavedTryNotice.tsx`: `SavedTryNotice({…})`, `ScanSavedTry({…})`, `SecondBillLine({…})`
 - `apps/web/components/ScanCreateModeSelector.tsx`: `ScanCreateModeSelector({…})`
-- `apps/web/components/ScanInvoiceModal.tsx`: `ScanInvoiceModal({…})`
+- `apps/web/components/ScanInvoiceModal.tsx`: `interface ReviewItem`, `interface InvoiceGroup`, `ScanInvoiceModal({…})`
+- `apps/web/components/ScanInvoiceSameLines.tsx`: `canonicalizeLine(qty, unitCost, packSize)`, `sameLinesBillOf(inv)`, `skippedNote(invoices)`, `dotLabel(inv, label)`, `BillActions({…})`, `SameLinesBanner({…})`
 - `apps/web/components/ScanLineUnitToggle.tsx`: `ScanLineUnitToggle({…})`
 - `apps/web/components/SearchableProductPicker.tsx`: `SearchableProductPicker({…})`
 - `apps/web/components/SelectionBar.tsx`: `SelectionBar({…})`, `SelectionBarSpacer({…})`

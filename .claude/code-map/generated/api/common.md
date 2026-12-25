@@ -70,7 +70,7 @@
 - `apps/api/src/common/pg-session.ts`: `APP_SESSION_TIME_ZONE_SQL`, `utcPoolConfig(config)`
 - `apps/api/src/common/pricing-rules-ready.ts`: `pricingRulesNotReady()`, `assertOrderUnitSwitchAllowed()`, `assertTierRulesAllowed(rules)`
 - `apps/api/src/common/prisma-unique.ts`: `interface UniqueViolationConstraints`, `uniqueViolationConstraints(e)`, `uniqueViolationOn(e, needle, opts)`, `describeUniqueViolation(e)`, `prismaFkConstraint(e)`
-- `apps/api/src/common/product-locks.ts`: `PRODUCT_LOCK_RANK_SQL`, `STOCK_LOCK_TIMEOUT`, `STOCK_TX_OPTIONS`, `setStockLockTimeout(tx)`, `lockProductsForStock(tx, tenantId, productIds)`
+- `apps/api/src/common/product-locks.ts`: `PRODUCT_LOCK_RANK_SQL`, `STOCK_LOCK_TIMEOUT`, `STOCK_TX_OPTIONS`, `setStockLockTimeout(tx)`, `lockProductsForStock(tx, tenantId, productIds, opts)`
 - `apps/api/src/common/redacted-route.ts`: `GLOBAL_PREFIX`, `REDACTED_SEGMENT`, `interface RouteRequestLike`, `matchedTemplateParts(req)`, `rawPath(req)`, `redactPath(path)`, `redactedRoute(req)`, `pathForTag(req)`
 - `apps/api/src/common/redis-throttler.storage.ts`: `RedisThrottlerStorage{onModuleDestroy(), increment(key, ttl, limit, blockDuration, throttlerName)}`
 - `apps/api/src/common/refund-net-terms.ts`: `CREDIT_NOTE_RETURN_FILTER`, `SPLIT_TAX_SUM`, `interface SplitTax`, `splitTax(r)`, `refundNet(r)`, `externalSplitWhere(base)`, `noteReturnWhere(base)`, `interface SplitTaxAggregateDb`, `interface SplitTaxGroupByDb`, `sumSplitTax(db, where)`, `groupSplitTax(db, where)`
