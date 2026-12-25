@@ -197,7 +197,6 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
       run,
       line,
       supplierId: supplier.id,
-      supplierName: supplier.name,
       /** One batch-import file read as `read`; returns its queue row. */
       importOne: async (read: Record<string, unknown>) => {
         (global as any).__scanRead = { supplier: supplier.name, notes: null, ...read };
