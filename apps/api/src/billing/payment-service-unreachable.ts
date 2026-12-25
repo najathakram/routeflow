@@ -8,7 +8,7 @@ export const paymentServiceUnreachable = (cause?: unknown) =>
       code: API_ERROR_CODES.PAYMENT_SERVICE_UNREACHABLE,
       message: "We can't reach the payment service. Try again in a few minutes.",
     },
-    { cause }, // Stripe's own error, for the logs and the error report
+    { cause }, // Stripe's own error, for the error report (a connection failure is not logged)
   );
 
 /** A Stripe SDK failure to reach Stripe (timeouts are connection errors). Card and input errors keep their own words. */
