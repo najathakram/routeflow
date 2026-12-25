@@ -4,6 +4,8 @@ import { LeaderCron } from "../../common/cron-lock";
 import { uniqueViolationOn } from "../../common/prisma-unique";
 import { ADMIN_AUDIT_ENTITY } from "../../platform-admin/audit-actions.constant";
 import { PrismaService } from "../../prisma/prisma.service";
+import { coveredFromNow } from "../catchup-markers";
+import { uncoveredSpans } from "../catchup-plan";
 import { writeAdminNotice } from "../manual-invoice-notice";
 import {
   effectiveCycle,
@@ -219,11 +221,27 @@ export class RfInvoiceIssuerService {
    *       twice) and the window is skipped when fully covered. An alignment window that ends within the
    *       lead pulls the following full month in the same run (the look-past uses RF_INVOICE_LEAD_DAYS
    *       even under issue-now), so a December invoice is never due ~36 h after it is created.
+   * W-3061: a period that is paid from end to end (recorded payments, PAID invoices), both ends snapped, is not due.
    */
   async windowsFor(
     sub: IssuerSubscription,
     now: Date,
     leadDays: number = RF_INVOICE_LEAD_DAYS,
+  ): Promise<IssueWindow[]> {
+    const due = await this.uninvoicedWindows(sub, now, leadDays);
+    if (due.length === 0) return due;
+    const { windows } = await coveredFromNow(this.prisma, sub.tenantId, new Date(0));
+    const paid = windows.filter((w) => w.status === "PAID");
+    return due.filter(
+      (w) =>
+        uncoveredSpans(snapToBoundary(w.periodStart), snapToBoundary(w.periodEnd), paid).length > 0,
+    );
+  }
+
+  private async uninvoicedWindows(
+    sub: IssuerSubscription,
+    now: Date,
+    leadDays: number,
   ): Promise<IssueWindow[]> {
     const start = sub.periodStart as Date;
     const end = sub.periodEnd as Date;

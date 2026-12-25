@@ -21,6 +21,11 @@ import {
  * RESTORE or no row means it counts. The latest billing-start override wins. The id tiebreak exists for determinism
  * only: ids are uuid v4, so the greater id is NOT necessarily the later row, and a same-millisecond tie is
  * practically unreachable (billing-correct-activation refuses a void and a restore of one marker in one run).
+ *
+ * W-3061: a payment recorded with the tick box voids the one it replaced and names it (`replaces`; null = it adds its
+ * days). Before the box existed a wrong length was corrected by recording again, so among payments without `replaces`
+ * a later one that starts inside an older one and ends before it took its place: the older one reads as voided and
+ * counts only until the later one starts.
  */
 
 /**
@@ -28,7 +33,7 @@ import {
  * billing-correct-activation.mjs loads the COMPILED module and asserts it equals its own expected number, so a
  * stale `dist` fails loudly instead of previewing with old rules.
  */
-export const CATCHUP_MARKERS_VERSION = 1;
+export const CATCHUP_MARKERS_VERSION = 2;
 
 export const CATCHUP_MARKER_ACTIONS = [
   AdminAuditAction.TENANT_MANUAL_ACTIVATION_MARKER,
@@ -66,6 +71,20 @@ export interface MarkerView {
   periodEnd: string | null;
   state: MarkerState;
 }
+
+/** A payment recorded by hand, as its marker row has it. */
+export interface RecordedPayment extends MarkerView {
+  at: Date;
+  meta: Record<string, unknown>;
+}
+
+/** A stretch that is paid (or free, in a trial), or open and so owed. `id`: the recorded payment's marker. */
+export interface PaidWindow extends CoverageWindow {
+  id?: string;
+  status: string;
+}
+
+export type PaidTime = Awaited<ReturnType<typeof coveredFromNow>>;
 
 export interface CatchupMarkers {
   /** The activation MARKER rows with their state: counts / voided / restored. */
@@ -143,8 +162,34 @@ export function voidedMarkerIds(rows: readonly MarkerAuditRow[]): Set<string> {
 export function readCatchupMarkers(rows: readonly MarkerAuditRow[]): CatchupMarkers {
   const voided = voidedMarkerIds(rows);
   const states = correctionStates(rows);
+  const isMarker = (r: MarkerAuditRow) =>
+    r.action === AdminAuditAction.TENANT_MANUAL_ACTIVATION_MARKER;
+  const endOf = (r: MarkerAuditRow) => asDate(r.meta?.periodEnd)?.getTime();
+  const startOf = (r: MarkerAuditRow) => (asDate(r.meta?.periodStart) ?? r.createdAt).getTime();
+  const markerEnds = new Set(rows.filter(isMarker).map(endOf));
+  // a trail row speaks only for a payment whose marker did not record that end
+  const recorded = rows.filter(
+    (r) =>
+      isMarker(r) ||
+      (r.action === AdminAuditAction.TENANT_SUBSCRIPTION_ACTIVATED && !markerEnds.has(endOf(r))),
+  );
+  const replaced = new Set(rows.map((r) => r.meta?.replaces));
+  const corrections = recorded.filter(
+    (r) => r.meta?.replaces === undefined && (!voided.has(String(r.id)) || replaced.has(r.id)),
+  );
+  const endsAt = new Map<MarkerAuditRow, Date>();
+  for (const old of recorded) {
+    const [start, end] = [startOf(old), endOf(old) ?? 0];
+    const takenOver = corrections
+      .filter((r) => r.createdAt > old.createdAt && (endOf(r) ?? end) < end)
+      .map(startOf)
+      .filter((at) => at >= start && at < end);
+    if (!takenOver.length || states.get(String(old.id)) === "restored") continue;
+    endsAt.set(old, new Date(Math.min(...takenOver)));
+    states.set(String(old.id), "voided");
+  }
   const markers: MarkerView[] = rows
-    .filter((r) => r.action === AdminAuditAction.TENANT_MANUAL_ACTIVATION_MARKER && r.id)
+    .filter((r) => isMarker(r) && r.id)
     .map((r) => ({
       id: String(r.id),
       action: r.action,
@@ -152,22 +197,14 @@ export function readCatchupMarkers(rows: readonly MarkerAuditRow[]): CatchupMark
       periodEnd: asDate(r.meta?.periodEnd)?.toISOString() ?? null,
       state: states.get(String(r.id)) ?? "counts",
     }));
-  const activations: ActivationRecord[] = rows
-    .filter(
-      (r) =>
-        r.action === AdminAuditAction.TENANT_MANUAL_ACTIVATION_MARKER ||
-        r.action === AdminAuditAction.TENANT_SUBSCRIPTION_ACTIVATED,
-    )
-    .map((r) => ({
-      action: r.action,
-      at: r.createdAt,
-      ...(r.id ? { id: r.id } : {}),
-      ...(r.id && r.action === AdminAuditAction.TENANT_MANUAL_ACTIVATION_MARKER && voided.has(r.id)
-        ? { voided: true }
-        : {}),
-      periodStart: asDate(r.meta?.periodStart),
-      periodEnd: asDate(r.meta?.periodEnd),
-    }));
+  const activations: ActivationRecord[] = recorded.map((r) => ({
+    action: r.action,
+    at: r.createdAt,
+    ...(r.id ? { id: r.id } : {}),
+    ...(r.id && voided.has(r.id) ? { voided: true } : {}),
+    periodStart: asDate(r.meta?.periodStart),
+    periodEnd: endsAt.get(r) ?? asDate(r.meta?.periodEnd),
+  }));
   const overrides = rows
     .filter((r) => r.action === AdminAuditAction.TENANT_BILLING_START_OVERRIDE)
     .sort(byTime);
@@ -183,7 +220,8 @@ export function readCatchupMarkers(rows: readonly MarkerAuditRow[]): CatchupMark
 /**
  * W-2917: how far a business paid by hand is covered from now, without a gap, by its recorded payments and its RouteFlow
  * invoices (paid, or still open and so owed) that aren't voided. Never the subscription row's period end: the nightly roll
- * moves that on with nobody paying. `lastPayment` is the marker id of the payment recorded last.
+ * moves that on with nobody paying. `lastPayment` is the marker id of the payment recorded last, `payments` are all of
+ * them, oldest first. The days of a trial a payment was recorded in count as paid: that payment starts after them.
  */
 export async function coveredFromNow(
   db: Record<"auditLog" | "rfInvoice", { findMany: (args: any) => Promise<any[]> }>,
@@ -200,7 +238,7 @@ export async function coveredFromNow(
     orderBy: { createdAt: "asc" },
     select: CATCHUP_MARKER_SELECT,
   });
-  const invoices: (CoverageWindow & { status: string })[] = await db.rfInvoice.findMany({
+  const invoices: PaidWindow[] = await db.rfInvoice.findMany({
     where: {
       tenantId,
       status: { in: ["OPEN", "PAID"] },
@@ -211,16 +249,26 @@ export async function coveredFromNow(
     select: { status: true, periodStart: true, periodEnd: true },
   });
   const { markers, activations } = readCatchupMarkers(rows);
-  const isMarker = (a: ActivationRecord) => markers.some((m) => m.id === a.id);
-  const payments = activations.flatMap((a) =>
-    // a trail row speaks only for a payment whose marker did not record that end
-    !a.periodEnd ||
-    a.voided ||
-    (!isMarker(a) && markers.some((m) => m.periodEnd === a.periodEnd?.toISOString()))
+  const paid = activations.flatMap((a) =>
+    !a.periodEnd || a.voided
       ? []
-      : [{ status: "PAID", periodStart: a.periodStart ?? a.at, periodEnd: a.periodEnd }],
+      : [{ id: a.id, status: "PAID", periodStart: a.periodStart ?? a.at, periodEnd: a.periodEnd }],
   );
-  const windows = [...payments, ...invoices];
+  const trials = rows.flatMap((r) => {
+    const periodEnd = asDate(r.meta?.trialEndsAt);
+    return periodEnd ? [{ status: "PAID", periodStart: r.createdAt, periodEnd }] : [];
+  });
+  const windows: PaidWindow[] = [...paid, ...trials, ...invoices];
   const { paidThrough, reached } = walkCoverage(new Date(), windows);
-  return { until: reached ? paidThrough : null, lastPayment: markers.at(-1)?.id ?? null, windows };
+  const payments: RecordedPayment[] = rows.flatMap((r) => {
+    const marker = markers.find((m) => m.id === r.id);
+    return marker ? [{ ...marker, at: r.createdAt, meta: r.meta ?? {} }] : [];
+  });
+  return {
+    until: reached ? paidThrough : null,
+    lastPayment: payments.at(-1)?.id ?? null,
+    payments,
+    windows,
+    invoices,
+  };
 }

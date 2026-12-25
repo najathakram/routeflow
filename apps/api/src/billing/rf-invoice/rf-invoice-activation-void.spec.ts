@@ -22,6 +22,8 @@ import {
 import { RfInvoiceIssuerService } from "./rf-invoice-issuer.service";
 
 const TENANT = "tenant-1";
+/** Nothing recorded or paid before (what is: early-hand-payment.spec.ts). */
+const NOTHING = { until: null, lastPayment: null, payments: [], windows: [], invoices: [] };
 const ACTOR = "sa-1";
 const D = (s: string) => new Date(`${s}T00:00:00.000Z`);
 const NOW = new Date("2026-10-07T12:00:00.000Z");
@@ -234,7 +236,7 @@ describe("activation window anchored on the earliest OPEN invoice (PR4a, owner r
   /** What activateManualSubscription does inside its transaction: resolve the window, then void what it covers. */
   async function activate(rows: Row[], days: number, now: Date = THREE_DAYS_BEFORE) {
     const tx = fakeTx(rows);
-    const w = await resolveActivationWindow(tx, { tenantId: TENANT, now, days });
+    const w = await resolveActivationWindow(tx, { tenantId: TENANT, now, paid: NOTHING, days });
     const out = await voidCoveredRfInvoices(tx, {
       tenantId: TENANT,
       windowStart: w.windowStart,
@@ -257,7 +259,10 @@ describe("activation window anchored on the earliest OPEN invoice (PR4a, owner r
 
     // the issuer reads the subscription period the activation wrote: its next invoice starts where it ends
     const issuer = new (RfInvoiceIssuerService as any)(
-      { rfInvoice: { findFirst: jest.fn(async () => null), findMany: jest.fn(async () => []) } },
+      {
+        auditLog: { findMany: async () => [] },
+        rfInvoice: { findFirst: jest.fn(async () => null), findMany: jest.fn(async () => []) },
+      },
       {},
       {},
     ) as RfInvoiceIssuerService;
@@ -285,6 +290,7 @@ describe("activation window anchored on the earliest OPEN invoice (PR4a, owner r
     const none = await resolveActivationWindow(fakeTx([]), {
       tenantId: TENANT,
       now: NOW,
+      paid: NOTHING,
       days: 30,
     });
     expect(none.windowStart).toEqual(NOW);
@@ -296,7 +302,12 @@ describe("activation window anchored on the earliest OPEN invoice (PR4a, owner r
       row({ id: "legacy", periodStart: null, periodEnd: null, periodKey: null }),
       monthly({ id: "other", tenantId: "tenant-2" }),
     ];
-    const w = await resolveActivationWindow(fakeTx(rows), { tenantId: TENANT, now: NOW, days: 14 });
+    const w = await resolveActivationWindow(fakeTx(rows), {
+      tenantId: TENANT,
+      now: NOW,
+      paid: NOTHING,
+      days: 14,
+    });
     expect(w.windowStart).toEqual(NOW);
     expect(w.windowEnd).toEqual(plus(NOW, 14));
   });
@@ -356,7 +367,7 @@ describe("an activation void keeps the period consumed (the issuer's catch-up mu
       row({ id: "open", periodStart: P, periodEnd: plus(P, 30), periodKey: SNAPPED_P }),
     ];
     const tx = fakeTx(rows);
-    const w = await resolveActivationWindow(tx, { tenantId: TENANT, now, days: 30 });
+    const w = await resolveActivationWindow(tx, { tenantId: TENANT, now, paid: NOTHING, days: 30 });
     await voidCoveredRfInvoices(tx, {
       tenantId: TENANT,
       windowStart: w.windowStart,
@@ -393,7 +404,7 @@ describe("an activation void keeps the period consumed (the issuer's catch-up mu
     );
     const build = jest.fn();
     const issuer = new (RfInvoiceIssuerService as any)(
-      { rfInvoice: { findFirst, findMany } },
+      { auditLog: { findMany: async () => [] }, rfInvoice: { findFirst, findMany } },
       { build },
       {},
     ) as RfInvoiceIssuerService;
@@ -496,7 +507,12 @@ describe("assertActivationWindowNotEnded (owner ruling: an ended window is refus
         periodEnd: new Date(NOW.getTime() - 10 * DAY_MS),
       }),
     ];
-    const w = await resolveActivationWindow(fakeTx(rows), { tenantId: TENANT, now: NOW, days: 30 });
+    const w = await resolveActivationWindow(fakeTx(rows), {
+      tenantId: TENANT,
+      now: NOW,
+      paid: NOTHING,
+      days: 30,
+    });
     expect(w.windowEnd.getTime()).toBe(NOW.getTime() - 10 * DAY_MS); // the window is resolved unclamped ...
     expect(w.blocking).toMatchObject({ number: "RF-2026-0001" }); // ... the oldest OPEN invoice is the blocker
     expect(() => assertActivationWindowNotEnded(w, NOW)).toThrow(ConflictException); // ... then refused
@@ -527,7 +543,7 @@ describe("assertWindowClearOfPaidInvoices (SA M2: OPEN Aug, PAID Sep, OPEN Oct m
 
   async function run(rows: Row[], days: number) {
     const tx = fakeTx(rows);
-    const w = await resolveActivationWindow(tx, { tenantId: TENANT, now, days });
+    const w = await resolveActivationWindow(tx, { tenantId: TENANT, now, paid: NOTHING, days });
     return assertWindowClearOfPaidInvoices(tx, { tenantId: TENANT, window: w }).then(
       () => null,
       (e) => e as ConflictException,

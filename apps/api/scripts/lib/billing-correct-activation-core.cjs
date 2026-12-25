@@ -171,7 +171,7 @@ function formatState(label, s) {
  * The marker semantics version this tool expects from the COMPILED apps/api/dist/billing/catchup-markers.js
  * (CATCHUP_MARKERS_VERSION in catchup-markers.ts; a spec pins that the two numbers agree). A stale dist fails loudly.
  */
-const EXPECTED_MARKERS_VERSION = 1;
+const EXPECTED_MARKERS_VERSION = 2;
 
 function assertMarkersVersion(mod) {
   const got = mod && mod.CATCHUP_MARKERS_VERSION;

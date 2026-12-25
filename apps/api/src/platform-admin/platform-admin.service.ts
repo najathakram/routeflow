@@ -23,12 +23,18 @@ import {
 } from "../billing/billing-notification.service";
 import {
   assertActivationWindowNotEnded,
+  assertReplaceable,
   assertWindowClearOfPaidInvoices,
   findRecentIdenticalActivation,
+  paymentsSince,
+  previewPayments,
   resolveActivationWindow,
   voidCoveredRfInvoices,
   type RecentActivation,
+  undoPayment,
 } from "../billing/rf-invoice/rf-invoice-activation-void";
+import { coveredFromNow } from "../billing/catchup-markers";
+import { liveTrialEnd } from "../billing/trial-first-charge";
 import { PlatformPricingService } from "../billing/platform-pricing.service";
 import {
   finishCardBillingEnd,
@@ -1533,9 +1539,9 @@ export class PlatformAdminService {
     const target = dto.plan ? await this.resolvePublishedPlan(planKeyFromEnum(dto.plan)) : null;
 
     const now = new Date();
-    // PR4a (owner ruling, option A): the prepaid window starts at the earliest OPEN RouteFlow invoice's period
-    // (else now) and runs billingPeriodDays from there. Resolved inside the transaction, under the tenant row
-    // lock, and written to the subscription; these defaults (no open invoice) are today's [now, now + N).
+    // PR4a (owner ruling, option A) + W-3061: the prepaid window starts at the earliest OPEN RouteFlow invoice's period
+    // (else now), after what is already paid, and runs billingPeriodDays. Resolved inside the transaction, under the
+    // tenant row lock, and written to the subscription; these defaults are the window of a business with nothing paid.
     let periodStart = now;
     let periodEnd = new Date(now.getTime() + dto.billingPeriodDays * 24 * 60 * 60 * 1000);
     // B863 / SA-277: 365-day prepaid = ANNUAL, shorter = MONTHLY; external rows roll length-preserving (rollCycles).
@@ -1576,7 +1582,7 @@ export class PlatformAdminService {
     const addonSkusToPrice = await unbilledSelfServeSkus(this.prisma, id);
 
     const exitBox: { exit: PauseExit | null } = { exit: null };
-    const duplicateBox: { hit: RecentActivation | null } = { hit: null };
+    const duplicateBox: { hit: RecentActivation | null; last?: string | null } = { hit: null };
     const cardBox: { end: CardBillingEnd | null } = { end: null };
     // SA-788 (c): the tenant's add-ons before and after, read under the tenant lock (also on the repeat path).
     const addonsBox: { value: ManualActivationAddons | null } = { value: null };
@@ -1598,6 +1604,7 @@ export class PlatformAdminService {
             plan: true,
             status: true,
             readOnlyReason: true,
+            trialEndsAt: true,
             class: true,
             deletedAt: true,
             planVersionId: true,
@@ -1628,8 +1635,10 @@ export class PlatformAdminService {
         // PR4a (idempotency): a double-click (or a retried request) of the SAME payment finds its own marker under
         // this lock and does nothing - the first click's voids consumed the open invoices, so a second run would
         // otherwise anchor at now and record a SECOND period plus a second marker.
+        const paid = await coveredFromNow(tx, id, new Date(0));
         const repeated = await findRecentIdenticalActivation(tx, {
           tenantId: id,
+          since: paymentsSince(paid, dto),
           now,
           plan: picked,
           paymentMethod: dto.paymentMethod,
@@ -1645,6 +1654,7 @@ export class PlatformAdminService {
         const addonsBefore = await readActivationAddons(tx, id, version.addonSkus);
         if (repeated && stillActive) {
           duplicateBox.hit = repeated;
+          duplicateBox.last = paid.lastPayment;
           addonsBox.value = { before: addonsBefore, after: addonsBefore, changed: [] };
           // W-2978: the payment is the same one, but a package picked this time still cancels a scheduled move.
           if (picked && before.subscription?.downgradeToPlanKey)
@@ -1654,17 +1664,34 @@ export class PlatformAdminService {
             });
           return tx.tenant.findUniqueOrThrow({ where: { id } });
         }
+        const replaces = dto.replaceLast ? assertReplaceable(paid, dto.lastPaymentId) : null;
+        // A page that sends no id (one from before W-3061, or New business) starts the period today, trial or not.
+        const trialEnd = dto.lastPaymentId === undefined ? null : liveTrialEnd(before, now);
         const activationWindow = await resolveActivationWindow(tx, {
           tenantId: id,
           now,
           days: dto.billingPeriodDays,
+          paid,
+          trialEnd,
+          replaces,
         });
-        // Owner ruling: a window that already ended is refused (409), before any write in this transaction.
-        assertActivationWindowNotEnded(activationWindow, now);
-        // ...and one that would cover an already PAID RouteFlow invoice again (the payment would be taken twice).
-        await assertWindowClearOfPaidInvoices(tx, { tenantId: id, window: activationWindow });
-        periodStart = activationWindow.windowStart;
+        if (replaces) {
+          // The new payment always takes the old one's place, also when that time is over: no other way corrects it.
+          await undoPayment(tx, {
+            tenantId: id,
+            payment: replaces,
+            days: dto.billingPeriodDays,
+            actorId: adminId,
+          });
+        } else {
+          // Owner ruling: a window that already ended is refused (409), before any write in this transaction.
+          assertActivationWindowNotEnded(activationWindow, now);
+          // ...and one that would cover an already PAID RouteFlow invoice again (the payment would be taken twice).
+          await assertWindowClearOfPaidInvoices(tx, { tenantId: id, window: activationWindow });
+        }
         periodEnd = activationWindow.windowEnd;
+        // the payment's own length, also behind invoices paid since: 360 days and more would read as a yearly plan
+        periodStart = new Date(periodEnd.getTime() - dto.billingPeriodDays * 24 * 60 * 60 * 1000);
         if (transition && preparedTransition) {
           await this.planTransition.onPlanChange(tx, transition, preparedTransition);
         }
@@ -1764,8 +1791,9 @@ export class PlatformAdminService {
         // void them in THIS transaction, so the activation and the void land or roll back together.
         const voidResult = await voidCoveredRfInvoices(tx, {
           tenantId: id,
-          windowStart: periodStart,
+          windowStart: activationWindow.windowStart,
           windowEnd: periodEnd,
+          paid: paid.windows.filter((w) => !replaces || w.id !== replaces.id),
           actorId: adminId,
           now,
         });
@@ -1908,11 +1936,12 @@ export class PlatformAdminService {
               toAddonSkus: version.addonSkus,
               mode: "MANUAL",
               tenantLabel: label,
-              dateLabel: formatInZone(periodStart, await dunningZone(tx as never, id), {
-                month: "long",
-                day: "numeric",
-                year: "numeric",
-              }),
+              // the package moves now, however far ahead the payment's days are
+              dateLabel: formatInZone(
+                activationWindow.blocking?.periodStart ?? now,
+                await dunningZone(tx as never, id),
+                { month: "long", day: "numeric", year: "numeric" },
+              ),
               actorId: adminId,
               actorKind: "PLATFORM_ADMIN",
             });
@@ -1956,15 +1985,17 @@ export class PlatformAdminService {
               paymentMethod: dto.paymentMethod,
               cycle,
               // the activation's OWN unsnapped period: the October catch-up measures paid coverage from it
-              // M1: the ANCHORED start (the earliest open invoice's period), never the click time: the catch-up
-              // measures paid coverage from this, and a "now" here would shrink the covered range.
-              periodStart: periodStart.toISOString(),
+              // M1: the window's start (the earliest open invoice's period, or the end of what is paid), never the
+              // click time: the catch-up measures paid coverage from this.
+              periodStart: activationWindow.windowStart.toISOString(),
               periodEnd: periodEnd.toISOString(),
               // the repeat guard's key (findRecentIdenticalActivation) and the audit trail of what this settled
               paymentRef: dto.paymentRef ?? null,
               billingPeriodDays: dto.billingPeriodDays,
               voidedInvoiceIds: voidResult.voided,
               flaggedInvoiceIds: voidResult.flagged,
+              replaces: replaces?.id ?? null,
+              ...(trialEnd ? { trialEndsAt: trialEnd.toISOString() } : {}),
               ...(!picked && before.subscription ? scheduleLeftArmed(before.subscription) : {}),
             },
           },
@@ -2010,6 +2041,8 @@ export class PlatformAdminService {
         paymentMethod: dto.paymentMethod,
         paymentRef: dto.paymentRef ?? null,
         repeated: true,
+        recordedAt: duplicateBox.hit.recordedAt,
+        lastPaymentId: duplicateBox.last,
         addons,
       };
     }
@@ -2525,8 +2558,13 @@ export class PlatformAdminService {
       if (e instanceof BadRequestException) return null;
       throw e;
     };
-    const [pricing, sub] = await Promise.all([
+    const [pricing, paid, tenant, sub] = await Promise.all([
       this.platformPricingService.resolveTenantPricing(id).catch(unpriced),
+      coveredFromNow(this.prisma, id, new Date(0)),
+      this.prisma.tenant.findUnique({
+        where: { id },
+        select: { status: true, trialEndsAt: true },
+      }),
       this.prisma.tenantSubscription.findUnique({
         where: { tenantId: id },
         select: {
@@ -2556,7 +2594,9 @@ export class PlatformAdminService {
         : null;
 
     const hasLiveSubscription = !!sub?.stripeSubId;
+    const now = new Date();
     return {
+      handPayments: previewPayments(paid, now, liveTrialEnd(tenant, now)),
       resolvable: pricing !== null,
       planKey: pricing?.planKey ?? null,
       planName: pricing?.planName ?? null,
