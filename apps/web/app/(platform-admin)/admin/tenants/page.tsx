@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { superAdminClient } from "@/lib/admin-api";
+import { bulkPriceMailNote } from "@/lib/platform-admin/price-mail-note";
 import { AdminBadge, planLabel } from "../../_components/AdminBadge";
 import { AdminModal } from "../../_components/AdminModal";
 import { tenantDisplayName } from "@/lib/tenant-display-name";
@@ -144,6 +145,7 @@ export default function AdminTenantsPage() {
   const [deletingTenant, setDeletingTenant] = React.useState<Tenant | null>(null);
   const [actionError, setActionError] = React.useState<string | null>(null);
   const [bulkError, setBulkError] = React.useState<string | null>(null);
+  const [mailNote, setMailNote] = React.useState<string | null>(null);
 
   const deleteTenant = async () => {
     if (!deletingTenant) return; // DeleteTenantDialog only confirms once the slug is typed exactly
@@ -240,7 +242,9 @@ export default function AdminTenantsPage() {
     if (bulkAction === "change-plan" && moveReason === null) return;
     setActionLoading("bulk");
     setBulkError(null);
+    setMailNote(null);
     const ids = Array.from(selected);
+    const moved: Parameters<typeof bulkPriceMailNote>[0] = [];
     try {
       for (const id of ids) {
         if (bulkAction === "suspend") {
@@ -252,10 +256,11 @@ export default function AdminTenantsPage() {
             status: "ACTIVE",
           });
         } else if (bulkAction === "change-plan") {
-          await superAdminClient.patch(`/platform-admin/tenants/${id}/plan`, {
+          const { data } = await superAdminClient.patch(`/platform-admin/tenants/${id}/plan`, {
             plan: bulkPlan,
             reason: moveReason,
           });
+          moved.push(data);
         }
       }
       setSelected(new Set());
@@ -267,6 +272,7 @@ export default function AdminTenantsPage() {
           "Bulk action failed",
       );
     } finally {
+      setMailNote(bulkPriceMailNote(moved));
       setActionLoading(null);
     }
   };
@@ -290,6 +296,15 @@ export default function AdminTenantsPage() {
           >
             <X className="h-4 w-4" />
           </button>
+        </div>
+      )}
+
+      {mailNote && (
+        <div
+          role="status"
+          className="mb-4 rounded-lg bg-slate-800 px-4 py-3 text-sm text-slate-200 ring-1 ring-slate-600"
+        >
+          {mailNote}
         </div>
       )}
 

@@ -308,6 +308,36 @@ describe("R49 / T49: a plan move needs a reason", () => {
     ]);
   });
 
+  it.each([
+    [
+      ["sent", "failed"],
+      "1 business was emailed its new price. 1 email could not be sent. Save again to resend it.",
+    ],
+    [["sent", "sent"], "2 businesses were emailed their new price."],
+    [["none", "skipped"], null],
+  ])("W-3090: a bulk move says what happened with the mails (%s)", async (notices, said) => {
+    mockExtraTenant = true;
+    for (const notice of notices!) mockPatch.mockResolvedValueOnce({ data: { notice } });
+    const reason = await openBulkPlanMove(["acme", "bravo"]);
+    fireEvent.change(reason, { target: { value: "Moving the whole group" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull());
+    if (said) expect(await screen.findByText(said as string)).toHaveAttribute("role", "status");
+    else expect(screen.queryByText(/email/)).toBeNull();
+  });
+
+  it("W-3090: the second save is refused: the first one's mail is still told", async () => {
+    mockExtraTenant = true;
+    mockPatch
+      .mockResolvedValueOnce({ data: { notice: "sent" } })
+      .mockRejectedValueOnce(new Error());
+    const reason = await openBulkPlanMove(["acme", "bravo"]);
+    fireEvent.change(reason, { target: { value: "Moving the whole group" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText("1 business was emailed its new price.")).toBeInTheDocument();
+    expect(screen.getByText("Bulk action failed")).toBeInTheDocument();
+  });
+
   it("SA-1100 §2: the bulk plan move's Confirm is the red danger button (it changes what several businesses pay); the title stays as built", async () => {
     await openBulkPlanMove(["acme"]);
     const confirm = screen.getByRole("button", { name: "Confirm" });

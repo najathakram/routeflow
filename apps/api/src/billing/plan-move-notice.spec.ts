@@ -11,11 +11,15 @@ describe("planMoveFee", () => {
     };
     const before = {
       sub: { updatedAt: day, periodEnd: day, billingInterval: "month" },
-      day,
-      today: at("GROWTH", 240),
-      told: at("STARTER", told),
+      yearly: false,
+      planKey: "GROWTH",
+      kept: 240,
+      paid: 240,
+      coupons: 0,
+      told,
+      unsent: null,
     } as unknown as PriceTold;
-    return planMoveFee({ prisma: {} as any, pricing }, "t1", before, prorated);
+    return planMoveFee({ pricing }, "t1", before, prorated);
   };
 
   it("only an add-on's difference was prorated, the price goes along: the day it was told $99 for, not today", async () => {

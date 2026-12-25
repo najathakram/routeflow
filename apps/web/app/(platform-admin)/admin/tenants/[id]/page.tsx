@@ -48,6 +48,7 @@ import { FeatureChangeHistory } from "./_features/FeatureChangeHistory";
 import { SetupTab } from "./_setup/SetupTab";
 import { TierChangeControl } from "./_features/TierChangeControl";
 import { adminCreatedNote } from "@/lib/platform-admin/admin-created-note";
+import { priceMailNote } from "@/lib/platform-admin/price-mail-note";
 import { tenantDisplayName } from "@/lib/tenant-display-name";
 import { displayEmail, NO_EMAIL_COPY } from "@/lib/formatting";
 import { formatMoney } from "@/lib/format";
@@ -1500,11 +1501,11 @@ function TenantPage() {
         }
         case "change-plan": {
           const { plan } = payload as { plan: string };
-          await superAdminClient.patch(`/platform-admin/tenants/${id}/plan`, {
+          const { data } = await superAdminClient.patch(`/platform-admin/tenants/${id}/plan`, {
             plan,
             reason: moveReason,
           });
-          setStatusMsg(`Plan changed to ${planLabel(plan)}.`);
+          setStatusMsg(`Plan changed to ${planLabel(plan)}.${priceMailNote(data, plan)}`);
           break;
         }
         case "impersonate": {

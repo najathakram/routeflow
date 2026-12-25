@@ -1556,6 +1556,15 @@ export class SubscriptionMutationService {
     );
   }
 
+  /** The monthly price the business is told when it schedules its move to `def`; `sub`: the row as the move leaves it. */
+  private toldOnMove(
+    sub: SpecialPriceRow,
+    def: PlanVersionWithCatalog["definitions"][number],
+  ): number | null {
+    const override = priceOverrideOf(onArrival(sub, def), def.planKey);
+    return override ?? (def.monthlyPrice != null ? Number(def.monthlyPrice) : null);
+  }
+
   /** B1371 K9: what the "downgrade scheduled" email states: the new price, the add-ons that start billing, the customer sentence. */
   private async downgradeNoticeDetails(
     tenantId: string,
@@ -1571,8 +1580,7 @@ export class SubscriptionMutationService {
   ): Promise<DowngradeNoticeDetails> {
     const pinned = await inclusionCatalogFor(this.catalog, sub as never, tenant);
     const { def } = await targetVersionFor(this.catalog, pinned, toKey);
-    const override = priceOverrideOf(onArrival(sub, def), toKey);
-    const monthly = override ?? (def.monthlyPrice != null ? Number(def.monthlyPrice) : null);
+    const monthly = this.toldOnMove(sub, def);
     // #4393 L-4/N-1: annual is not paid monthly; read B L-4: a 100% coupon pays nothing.
     const price = billingIntervalOf(sub) === "month" && !sub.couponFull ? monthly : null;
     const addons = await this.previewRepricedAddons({
@@ -1980,6 +1988,11 @@ export class SubscriptionMutationService {
 
     // W-3058: which plan the special price is for is settled when the move is scheduled, also for a price saved later.
     const own = afterOwnMove(sub, { from: fromKey, to: targetPlanKey, scheduled: true });
+    // W-3090: what it is told now, kept for the next price mail (plan-move-notice.ts); unread, the move goes on without
+    const monthly = await this.pinnedVersionOf(sub, tenant, version)
+      .then((pinned) => targetVersionFor(this.catalog, pinned, targetPlanKey))
+      .then((to) => this.toldOnMove(own, to.def))
+      .catch(() => null);
     await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId); // W-1338 L14, under the lock
     // W-3024: a price already pushed for the old target comes off the card before the row points elsewhere
     if (sub.stripeSubId && sub.downgradeToPlanKey && sub.downgradeToPlanKey !== targetPlanKey)
@@ -2003,7 +2016,7 @@ export class SubscriptionMutationService {
       await this.events.emit(
         tenantId,
         BILLING_EVENTS.PLAN_DOWNGRADE_SCHEDULED,
-        { toPlan: targetPlanKey, effectiveAt: sub.periodEnd, retainedUserIds: [] },
+        { toPlan: targetPlanKey, effectiveAt: sub.periodEnd, retainedUserIds: [], monthly },
         { amountDelta: 0, actorId, tx },
       );
     });

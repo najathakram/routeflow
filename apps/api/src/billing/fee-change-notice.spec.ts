@@ -50,12 +50,22 @@ describe("feeChangeEmail (AUTOPAY-1 PR-A4, the words)", () => {
       interval: "month",
       prorated: false,
       onDay: "May 1, 2027",
-      coupon: true,
+      coupons: 1,
     });
     expect(t.text).toContain(
       "Your monthly price changes from $99.00 to $129.00 on May 1, 2027. That is the price before your coupon.",
     );
     expect(t.text).not.toContain("charged the new price automatically");
+  });
+
+  it("W-3090 more than one coupon, or the old price not known: the new price alone", () => {
+    const month = { ...base, interval: "month" as const, oldAmount: null, coupons: 2 };
+    expect(feeChangeEmail({ ...month, prorated: false, onDay: "May 1, 2027" }).text).toContain(
+      "Your monthly price changes to $129.00 on May 1, 2027. That is the price before your coupons.",
+    );
+    expect(feeChangeEmail({ ...month, prorated: true, onDay: null }).text).toContain(
+      "Your monthly price is now $129.00. That is the price before your coupons.",
+    );
   });
 
   it("every figure is escaped into the html, never raw", () => {

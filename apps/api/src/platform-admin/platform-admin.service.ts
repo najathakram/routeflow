@@ -1051,7 +1051,11 @@ export class PlatformAdminService {
 
   /** Serialised per tenant on the `tenant-price` lock (SA-733 D8): every read and write below runs inside it. */
   async updatePlan(id: string, dto: UpdateTenantPlanDto, adminId: string | null = null) {
-    const deps = { prisma: this.prisma, pricing: this.platformPricingService };
+    const deps = {
+      prisma: this.prisma,
+      pricing: this.platformPricingService,
+      stripe: this.stripe,
+    };
     // only a mail reads the prices: a failed read never stops the save
     const unread = (e: Error) => {
       this.logger.warn(`Plan change for tenant ${id}: no price mail: ${e.message}`);
@@ -1067,8 +1071,8 @@ export class PlatformAdminService {
       const feeChange = told && (await planMoveFee(deps, id, told, sent.prorated).catch(unread));
       return { saved, feeChange };
     });
-    await this.sendFeeChange(id, feeChange);
-    return saved;
+    // the back office page says whether the business was told
+    return { ...saved, notice: await this.sendFeeChange(id, feeChange) };
   }
 
   /** The scheduled move due at the coming renewal, at its own price. Stripe never moves a yearly card, so none there. */
@@ -1507,6 +1511,7 @@ export class PlatformAdminService {
           fromPlan: priorSub?.planKey ?? null,
           toPlan: definition.planKey,
           platformAdmin: true,
+          ...(flow.ctx.pushed ? { partMonth: sent.prorated } : {}), // W-3090: read by plan-move-notice.ts
           ...(flow.ctx.idempotencyKey ? { stripeIdempotencyKey: flow.ctx.idempotencyKey } : {}),
         },
         { amountDelta: roundMoney(nextContribution - priorContribution), actorId: adminId, tx },

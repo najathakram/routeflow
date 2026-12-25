@@ -68,12 +68,15 @@ interface AdminContact {
 export interface FeeChangeFacts {
   /** The override row's `updatedAt` BEFORE the change (the push's version). */
   version: Date | string | null;
-  oldAmount: number;
+  /** W-3090: null = what the card paid is not known. */
+  oldAmount: number | null;
   newAmount: number;
   interval: "month" | "year" | null;
   prorated: boolean;
   /** The next-cycle day (the period end); null when unknown. */
   onDay: Date | string | null;
+  /** W-3090: the coupons Stripe holds that count on that day, when the change read them. */
+  coupons?: number;
 }
 
 @Injectable()
@@ -297,7 +300,8 @@ export class BillingNotificationService {
     const key = `${facts.version ? new Date(facts.version).toISOString() : "none"}:${toCents(facts.newAmount)}`;
     const { zone } = await resolveZone(this.prisma, { tenantId });
     const onDay = facts.onDay ? noticeDeadlineDay(new Date(facts.onDay), zone) : null;
-    const coupon = await this.hasCouponOn(tenantId, facts.onDay);
+    const stored = (await this.hasCouponOn(tenantId, facts.onDay)) ? 1 : 0;
+    const coupons = Math.max(facts.coupons ?? 0, stored);
     return this.sendIfClaimed(
       tenantId,
       "FEE_CHANGED",
@@ -305,12 +309,12 @@ export class BillingNotificationService {
       (_admin, businessName) =>
         feeChangeEmail({
           businessName,
-          oldAmount: facts.oldAmount,
+          oldAmount: coupons > 1 ? null : facts.oldAmount,
           newAmount: facts.newAmount,
           interval: facts.interval,
           prorated: facts.prorated,
           onDay,
-          coupon,
+          coupons,
         }),
       () => this.claimAndFreeMoves(tenantId, "FEE_CHANGED", key),
     );

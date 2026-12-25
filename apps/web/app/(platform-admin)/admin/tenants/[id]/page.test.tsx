@@ -1474,6 +1474,32 @@ describe("R49: the tenant page plan change needs a reason", () => {
     ]);
   });
 
+  it.each([
+    [{ notice: "sent" }, "Plan changed to Growth. The business was emailed its new price."],
+    [
+      { notice: "failed", plan: "STARTER" },
+      "Plan changed to Growth. The email could not be sent. Save again to resend it.",
+    ],
+    [
+      { notice: "failed", plan: "GROWTH" }, // moved at once: this page no longer offers Growth
+      "Plan changed to Growth. The email could not be sent. Save the same plan again from the Tenants list to resend it.",
+    ],
+    [
+      { notice: "no_recipients" },
+      "Plan changed to Growth. No email was sent: the business has no active admin.",
+    ],
+    [{ notice: "none" }, "Plan changed to Growth."],
+    [{ notice: "skipped" }, "Plan changed to Growth."],
+    [{}, "Plan changed to Growth."],
+  ])("W-3090: the confirmation says what happened with the mail (%j)", async (data, said) => {
+    const reason = await confirmPlanPreview();
+    (superAdminClient.patch as jest.Mock).mockResolvedValueOnce({ data });
+    fireEvent.change(reason, { target: { value: "Customer asked for more routes" } });
+    const dialog = screen.getByRole("dialog", { name: /^Move Acme to / });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Change plan" }));
+    expect((await screen.findByText(/^Plan changed to/)).textContent).toBe(said);
+  });
+
   it("Cancel in the reason dialog sends nothing", async () => {
     await confirmPlanPreview();
     const dialog = screen.getByRole("dialog", { name: /^Move Acme to / });
