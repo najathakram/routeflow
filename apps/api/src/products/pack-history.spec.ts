@@ -68,11 +68,12 @@ describe("the reader", () => {
     meta: { from: null, to: 24, reading: "piece" },
   };
   const db = () => ({ auditLog: { findMany: jest.fn().mockResolvedValue([row]) } });
-  const plain = { productId: "p1", qty: 4, createdAt: day(5) };
+  type Line = Parameters<typeof ownPacksOf>[1][number] & { qty: number };
+  const plain: Line = { productId: "p1", qty: 4, createdAt: day(5) };
 
   it("sizes only stored plain lines, in one query, and stamps nothing on the rest", async () => {
     const boxed = { ...plain, boxes: 1, pieces: 0, unitsPerBox: 12 };
-    const fresh = { productId: "p1", qty: 4 };
+    const fresh: Line = { productId: "p1", qty: 4 };
     const d = db();
     const own = await ownPacksOf(d, [plain, boxed, fresh]);
     expect([...own]).toEqual([[plain, 1]]);
