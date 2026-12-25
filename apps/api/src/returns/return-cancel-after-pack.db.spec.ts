@@ -147,7 +147,7 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       await prisma.tenant.delete({ where: { id: tenantId } }).catch(swallow);
     }
     await prisma?.$disconnect();
-  });
+  }, 120_000);
 
   /** One delivered sale of 10 pieces of a product with no pack and no stock. */
   async function seed(label: string) {
@@ -723,9 +723,52 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
             [3, 0],
           ]),
         );
-        await create(w, [["old", { qty: 3 }]]); // 72 of the 89 left
-        await expect(record(w, pcs(18))).rejects.toMatchObject({ status: 400 });
-        expect((await record(w, pcs(17))).map(([, qty, money]) => [qty, money])).toEqual([[17, 0]]);
+        // all 4 billed boxes are credited: master took these 3 in and only then refused their refund
+        await expect(create(w, [["old", { qty: 3 }]])).rejects.toMatchObject({ status: 400 });
+        await expect(record(w, pcs(90))).rejects.toMatchObject({ status: 400 });
+        expect((await record(w, pcs(89))).map(([, qty, money]) => [qty, money])).toEqual([[89, 0]]);
+      });
+
+      /** The same four boxes billed after the pack was cleared (the row reads 1 a box); `singles` added since. */
+      const billedAfterClear = async (singles = 0) => {
+        const w = await (singles ? twoSizes(24, 1) : onlyOld());
+        await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: null } });
+        const bare = { unitsPerBox: null, boxes: null, pieces: null };
+        await prisma.invoiceItem.updateMany({ where: { invoiceId: w.invoiceId }, data: bare });
+        if (!singles) return w;
+        const id = lineOf(w, "new");
+        const line = { ...bare, qty: singles, subtotal: 5 * singles };
+        await prisma.orderItem.update({ where: { id }, data: { ...line, invoicedQty: singles } });
+        await prisma.invoiceItem.updateMany({ where: { orderItemId: id }, data: line });
+        const money = { subtotal: 20 + 5 * singles, total: 20 + 5 * singles };
+        await prisma.invoice.update({ where: { id: w.invoiceId }, data: money });
+        return w;
+      };
+
+      it("billed after the pack was cleared: Create Return first, Record return still credits the rest", async () => {
+        const w = await billedAfterClear();
+        expect(await through(w, [["old", { qty: 1 }]])).toEqual([5, 24]);
+        expect(await record(w, pcs(3))).toEqual([["old", 3, 15]]); // was 0.00
+        const two = await billedAfterClear(2);
+        expect(await through(two, [["old", { qty: 4 }]])).toEqual([20, 96]);
+        expect(await record(two, pcs(1))).toEqual([["new", 1, 5]]); // was 0.00
+        expect(await through(two, [["new", { qty: 1 }]])).toEqual([5, 1]);
+      });
+
+      it("billed after the pack was cleared: Record return first, Create Return gives back only the rest", async () => {
+        const w = await billedAfterClear();
+        expect(await record(w, pcs(2))).toEqual([["old", 2, 10]]);
+        await expect(create(w, [["old", { qty: 3 }]])).rejects.toMatchObject({ status: 400 });
+        expect(await through(w, [["old", { qty: 2 }]])).toEqual([10, 48]);
+      });
+
+      it("the older boxes back through Create Return, their bill row without a pack: a new box is still credited", async () => {
+        const w = await twoSizes(12, 24);
+        const own = { where: { orderItemId: lineOf(w, "old") } };
+        await prisma.invoiceItem.updateMany({ ...own, data: { unitsPerBox: null } });
+        await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: null } });
+        expect(await through(w, [["old", { qty: 4 }]])).toEqual([20, 48]);
+        expect(await record(w, box)).toEqual([["new", 24, 5]]); // was refused
       });
 
       it("a return that names no line still refuses", async () => {

@@ -71,16 +71,20 @@ export interface FreeUnitChange {
   subtotal: number;
 }
 
+/** W-3008: the size a line counts in: its own pack, else the one it was sold at, else today's. */
+export const lineSizeOf = (l: { ownPack?: number; pack: unknown }, livePack: unknown): number =>
+  packSizeOf(l.pack || l.ownPack || livePack);
+
 /**
  * W-3008: a product with a plain line sold before its pack changed (`ownPack`), beside a line of another size. Those are two
- * sales: neither counts for the other's promotion, so each keeps the free goods it has.
+ * sales: neither counts for the other's promotion, so each size earns its own free goods.
  */
 export const soldInTwoSizes = (
   lines: ReadonlyArray<{ ownPack?: number; pack: unknown }>,
   livePack: unknown,
 ): boolean =>
   lines.some((l) => l.ownPack != null) &&
-  new Set(lines.map((l) => packSizeOf(l.pack || l.ownPack || livePack))).size > 1;
+  new Set(lines.map((l) => lineSizeOf(l, livePack))).size > 1;
 
 /** `lines` must already be OLDEST FIRST within each product. Returns only the lines whose free units change. */
 export function reallocateFreeUnits(

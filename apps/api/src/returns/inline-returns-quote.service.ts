@@ -40,8 +40,11 @@ import {
   refundableInvoiceOf,
   roundMoney,
 } from "@routeflow/pricing";
-import { lineBasisKey } from "./returns-restock-pieces";
-import { returnedPiecesByProduct } from "./returns-pieces.util";
+import {
+  billedPiecesReturned,
+  returnedPiecesByProduct,
+  type ReturnedCount,
+} from "./returns-pieces.util";
 import { DEAD_RETURN_STATUSES } from "./return-statuses";
 import { takesNeverBilledFirst } from "./never-billed-split";
 import {
@@ -541,24 +544,34 @@ export class InlineReturnsQuoteService {
     // PR-1a's shared prior-returned reader is keyed per source order — call it once
     // per distinct order in the matching set and merge.
     const distinctOrderIds = [...new Set(matchingSet.map((l) => l.sourceOrderId))];
+    const returnedCounts = new Map<string, ReturnedCount[]>(distinctOrderIds.map((id) => [id, []]));
     const priorReturnedByOrder = await Promise.all(
       distinctOrderIds.map(async (orderId) => ({
         orderId,
-        byProduct: await returnedPiecesByProduct(db as any, orderId),
+        byProduct: await returnedPiecesByProduct(
+          db as any,
+          orderId,
+          undefined,
+          returnedCounts.get(orderId),
+        ),
       })),
     );
     const priorReturnedMap = new Map(priorReturnedByOrder.map((r) => [r.orderId, r.byProduct]));
-    // W-3008: a line gives back only what every return naming it left (a line billed twice can't tell which row gave)
-    for (const l of matchingSet) {
-      const key = lineBasisKey(l.productId, l.sourceOrderItemId ?? "");
-      const prior = priorReturnedMap.get(l.sourceOrderId)?.[key];
-      if (!prior || matchingSet.some((o) => o !== l && o.sourceOrderItemId === l.sourceOrderItemId))
-        continue;
-      l.returnedPieces =
-        "unknown" in prior
-          ? (prior.lineUnits * l.piecesQty) / l.qty + prior.inlinePieces
-          : prior.pieces;
-    }
+    // W-3008: earlier returns in the bill's own pieces (`billedPiecesReturned`), per order and product, and per line (a line
+    // billed twice can't tell which row gave)
+    const billedReturned = new Map<string, number>();
+    for (const [orderId, counts] of returnedCounts)
+      for (const c of counts) {
+        const mine = matchingSet.filter(
+          (l) => l.sourceOrderId === orderId && l.productId === c.productId,
+        );
+        const rows = c.lineId ? mine.filter((l) => l.sourceOrderItemId === c.lineId) : mine;
+        const pieces = billedPiecesReturned(c, rows);
+        const key = `${orderId}::${c.productId}`;
+        billedReturned.set(key, (billedReturned.get(key) ?? 0) + pieces);
+        if (c.lineId && rows.length === 1)
+          rows[0].returnedPieces = (rows[0].returnedPieces ?? 0) + pieces;
+      }
 
     // F8: each source order's never-billed gap, read once per quote (cached). On a capture no gap is read or taken outside its
     // order's row lock: the capture's own sorted lock holds the expected set; one outside it is locked here first.
@@ -588,12 +601,10 @@ export class InlineReturnsQuoteService {
     const remainingByKey: RemainingSupply[] = [];
     for (const [key, sold] of soldByOrderProduct) {
       const [sourceOrderId, productId] = key.split("::");
-      const prior = priorReturnedMap.get(sourceOrderId)?.[productId];
       // An unclassifiable prior refuses THIS product's line below; the supply entry is inert.
-      const priorReturned = prior && "pieces" in prior ? prior.pieces : 0;
       const priorBilled = Math.max(
         0,
-        priorReturned - (priorNeverBilled.get(sourceOrderId)?.get(productId) ?? 0),
+        (billedReturned.get(key) ?? 0) - (priorNeverBilled.get(sourceOrderId)?.get(productId) ?? 0),
       );
       remainingByKey.push({
         sourceOrderId,

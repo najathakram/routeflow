@@ -20,6 +20,8 @@ import {
   PACK_LINE_SELECT,
   bookedOutByProduct,
   returnedPiecesByProduct,
+  billedPiecesReturned,
+  type ReturnedCount,
   shelfGapByProduct,
   standardPackBases,
 } from "./returns-pieces.util";
@@ -247,16 +249,37 @@ export async function readNeverBilledGap(
     const pieces = Number(row.neverBilledQty ?? 0);
     recordInlineSplit(gap, row.productId, pieces, row.sourceOrderItemId ?? null);
   }
-  // W-3008: its lines count in their own size, but an invoice row written after the change reads as pieces: what left and was
-  // neither billed nor given back
+  // W-3008: its lines count in their own size, but an invoice row written after the change reads as pieces: what left, less
+  // what came back and what is billed and still to come
   const cleared = [...bookedOut].filter(([id]) => packCleared(packBases, id));
-  const prior = cleared.length ? await returnedPiecesByProduct(tx, orderId, packBases) : {};
+  const counts: ReturnedCount[] = [];
+  if (cleared.length) await returnedPiecesByProduct(tx, orderId, packBases, counts);
   for (const [id, booked] of cleared) {
-    const back = prior[id] ?? { pieces: 0 };
-    if ("unknown" in back) continue;
+    const mine = counts.filter((c) => c.productId === id);
+    if (mine.some((c) => c.pieces == null)) continue;
+    const rows = creditable
+      .flatMap((inv) => (inv.items ?? []) as any[])
+      .filter((it) => it.productId === id)
+      .map((it) => ({
+        lineId: it.orderItemId,
+        boxes: it.boxes,
+        qty: Number(it.qty),
+        piecesQty: Number(it.qty) * piecesPerQtyOf(it),
+      }));
+    const billedBack = mine.reduce(
+      (n, c) =>
+        n +
+        billedPiecesReturned(
+          c,
+          rows.filter((r) => !c.lineId || r.lineId === c.lineId),
+        ),
+      0,
+    );
+    const back = mine.reduce((n, c) => n + c.pieces!, 0);
     const billed = gap.invoiced.chargedByProduct?.get(id) ?? 0;
     const frozen = gap.others.reduce((n, o) => n + (o.productId === id ? (o.pieces ?? 0) : 0), 0);
-    gap.clearedLeft.set(id, Math.max(0, booked - Math.max(billed + frozen, back.pieces)));
+    const toCome = Math.max(0, billed - Math.max(0, billedBack - frozen));
+    gap.clearedLeft.set(id, Math.max(0, booked - back - toCome));
   }
   return gap;
 }

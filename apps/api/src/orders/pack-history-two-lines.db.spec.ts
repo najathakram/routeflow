@@ -374,6 +374,74 @@ describeDb("W-3008: the older line's money never moves when the new size gets it
     }, 60_000);
   });
 
+  describe("3 packs added in steps earn what 3 at once earn, and never cost more than on master", () => {
+    const BREAK = { id: "q", type: "QTY_BREAK", value: 10, minQty: 72, scope: "ALL" };
+    const doors: Record<string, (o: { id: string }, p: string, n: number) => Promise<unknown>> = {
+      scan: (o, p, n) => fold(o, p, { qty: 24 * n, boxes: n, pieces: 0 }),
+      door: (o, p, n) => atDoor(o, "ADD_ITEM", { productId: p, qty: n }),
+      office: async (o, p, n) => {
+        const own = (await lines(o)).find((l) => l.unitsPerBox === 24);
+        const boxes = Number(own?.boxes ?? 0) + n;
+        const item = own
+          ? { id: own.id, action: "UPDATE", boxes, pieces: 0 }
+          : { action: "ADD", productId: p, qty: 24 * n, boxes, pieces: 0 };
+        return w.inTenant(() => w.orders.updateOrderItems(o.id, { items: [item] } as any, w.jwt));
+      },
+    };
+    const added = async (door: string, promo: object, free: number, steps: number[]) => {
+      const p = await product(null, 5);
+      const o = await sell(p, {
+        qty: 4,
+        unitPrice: 5,
+        ...(free ? { promoFreeUnits: free } : {}),
+        subtotal: 20 - 5 * free,
+      });
+      await setPack(p, 24, 5);
+      (w.orders as any).promotionsService = { activeForCatalog: async () => [promo] };
+      try {
+        for (const n of steps) await doors[door](o, p, n);
+        return await bill(o);
+      } finally {
+        (w.orders as any).promotionsService = { activeForCatalog: async () => [BOGO] };
+      }
+    };
+    const ways = [[3], [2, 1], [1, 1, 1]];
+
+    it.each(Object.keys(doors))(
+      "%s: 1 of the 4 old singles was free, so 1 of the 3 packs is [25.00]",
+      async (door) => {
+        for (const steps of ways)
+          expect([steps, await added(door, BOGO, 1, steps)]).toEqual([
+            steps,
+            [
+              [4, 5, 1, 15],
+              [72, 5, 1, 10],
+            ],
+          ]);
+      },
+      120_000,
+    );
+
+    // As an ordinary line: a door add of 3 is priced as 3, a line that grows keeps the price it has.
+    it.each<[string, object, number, number[], number]>([
+      ["door", BOGO, 0, [30, 35, 35], 35],
+      ["door", BREAK, 1, [28.5, 30, 30], 30],
+      ["scan", BOGO, 0, [35, 35, 35], 35],
+      ["scan", BREAK, 1, [30, 30, 30], 30],
+      ["office", BREAK, 1, [30, 30, 30], 30],
+    ])(
+      "%s with %j, %i free before: 3, 2 then 1, one by one",
+      async (door, promo, free, totals, master) => {
+        const got: number[] = [];
+        for (const steps of ways)
+          got.push((await added(door, promo, free, steps)).reduce((n, l) => n + l[3], 0));
+        expect(got).toEqual(totals);
+        expect(Math.max(...got)).toBeLessThanOrEqual(master);
+      },
+      120_000,
+    );
+  });
+
   describe("two orders merged: 4 singles at 4.00 with 1 free, and packs of 24 at 60.00", () => {
     const merged = async (packs: number, free: number) => {
       const p = await product(null, 4);

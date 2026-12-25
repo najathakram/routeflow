@@ -25,6 +25,7 @@ import { randomUUID } from "crypto";
 import { describeDb } from "../common/testing/db-spec";
 import { OFFICE_MARKED_NOTE } from "../orders/office-evidence-completion";
 import { orderStockReference } from "../orders/order-stock";
+import { recordPackChange } from "../products/pack-history";
 import { buildInvoiceLedHarness } from "./correction/testing/invoice-led-db-harness";
 import { isOrderInStep } from "./invoice-order-match";
 
@@ -509,5 +510,39 @@ describeDb("B1659: a whole-sale DRAFT edited down, real Postgres", () => {
     const err: any = await s.saveTarget(5).catch((e) => e);
     expect(err?.getResponse?.()).toMatchObject({ code: "LINE_ALREADY_DELIVERED" });
     expect(num((await s.orderTarget()).qty)).toBe(25);
+  });
+
+  it("T12 W-3008: 4 singles delivered, now a pack of 24: cut to 3 with 1 added saves as on master, and sends", async () => {
+    const s = await seed("t12", { delivered: true, startPieces: 4 });
+    const { prisma, tenantCtx, invoicesService } = h;
+    const id = s.boxProduct.id;
+    const plain = { boxes: null, pieces: null, unitsPerBox: null, unitPrice: PIECE };
+    await prisma.product.update({ where: { id }, data: { unitsPerBox: null } });
+    await prisma.orderItem.updateMany({ where: { productId: id }, data: plain });
+    await prisma.invoiceItem.updateMany({ where: { productId: id }, data: plain });
+    await tenantCtx.run(s.tenantId, () =>
+      prisma.tenantTransaction((tx: any) =>
+        recordPackChange(tx, { tenantId: s.tenantId, productId: id, to: 24 }),
+      ),
+    );
+    await prisma.product.update({ where: { id }, data: { unitsPerBox: 24 } });
+    const items = await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoice.id } });
+    const rows = items.map((i: any) => ({
+      id: i.id,
+      productId: i.productId,
+      description: i.description,
+      qty: i.productId === id ? 3 : num(i.qty),
+      unitPrice: num(i.unitPrice),
+    }));
+    const added = { productId: id, description: "Crate", qty: 1, unitPrice: PIECE };
+    await tenantCtx.run(s.tenantId, () =>
+      invoicesService.update(s.invoice.id, { items: [...rows, added] } as any),
+    ); // was 409 LINE_ALREADY_DELIVERED
+    expect(num((await s.invoiceNow()).total)).toBe(BASE_PRICE + 4 * PIECE);
+    expect(num((await s.orderNow()).total)).toBe(BASE_PRICE + 4 * PIECE);
+    // the 4 delivered singles stay out, and the new pack leaves with its 24
+    expect(await s.saleRows(id)).toBe(-28);
+    await tenantCtx.run(s.tenantId, () => invoicesService.send(s.invoice.id));
+    expect((await s.invoiceNow()).status).toBe("SENT"); // master: refused, the invoice needs a review
   });
 });

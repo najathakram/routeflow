@@ -391,6 +391,30 @@ export type PriorReturned =
       inlinePieces: number;
     };
 
+/** W-3008: one live returned count as stored: a STANDARD one in its line's own unit, an INLINE one in its bill row's pieces. */
+export interface ReturnedCount {
+  productId: string;
+  lineId: string | null;
+  inline: boolean;
+  qty: number;
+  /** The pieces that came through the door: a STANDARD one by the order's pack basis, null when that is unknown. */
+  pieces: number | null;
+}
+
+/**
+ * W-3008: an earlier return in the pieces of the bill rows it came off. A Create Return counts units of the order line, and a
+ * plain row bills those same units at its own pack, which can differ from the line's when the pack changed in between.
+ */
+export function billedPiecesReturned(
+  count: ReturnedCount,
+  rows: ReadonlyArray<{ qty: number; boxes: number | null; piecesQty: number }>,
+): number {
+  if (count.inline) return count.qty;
+  const packs = new Set(rows.map((l) => (l.boxes == null && l.qty ? l.piecesQty / l.qty : null)));
+  const [pack] = packs;
+  return packs.size === 1 && pack != null ? count.qty * pack : (count.pieces ?? 0);
+}
+
 /** Minimal shape `returnedPiecesByProduct` needs from a transaction/prisma client. */
 export interface ReturnsPiecesTx {
   orderItem?: {
@@ -400,6 +424,9 @@ export interface ReturnsPiecesTx {
     findMany: (args: any) => Promise<any[]>;
   };
   returnItem: {
+    findMany: (args: any) => Promise<any[]>;
+  };
+  invoiceItem?: {
     findMany: (args: any) => Promise<any[]>;
   };
 }
@@ -414,12 +441,14 @@ export interface ReturnsPiecesTx {
  *    revisited when INLINE capture ships).
  * Excludes REJECTED/CANCELLED on both sides, matching `create()`'s existing
  * STANDARD-only exclusion.
- * W-3008: what named an order line is also kept under that line's own key (`lineBasisKey`).
+ * W-3008: what named an order line is also kept under that line's own key (`lineBasisKey`). `counts` receives every count
+ * as stored, for a caller that takes them off the bill.
  */
 export async function returnedPiecesByProduct(
   tx: ReturnsPiecesTx,
   orderId: string,
   bases?: Map<string, ProductPackBasis>,
+  counts?: ReturnedCount[],
 ): Promise<Record<string, PriorReturned>> {
   const [standardReturns, inlineItems] = await Promise.all([
     tx.return.findMany({
@@ -431,7 +460,7 @@ export async function returnedPiecesByProduct(
         sourceOrderId: orderId,
         return: { kind: "INLINE", status: { notIn: DEAD_RETURN_STATUSES } },
       },
-      select: { productId: true, qty: true, sourceOrderItemId: true },
+      select: { productId: true, qty: true, sourceOrderItemId: true, sourceInvoiceItemId: true },
     }),
   ]);
 
@@ -464,26 +493,68 @@ export async function returnedPiecesByProduct(
     const key = lineBasisKey(item.productId, item.sourceOrderItemId ?? "");
     const own = basisMap!.get(key);
     // W-3008: in pieces where the size is known, on the product and on the line it named
+    const sizeOf = (b?: ProductPackBasis) =>
+      b && ("factor" in b ? b.factor : "unknown" in b ? b.size : undefined);
     const take = (k: string, b?: ProductPackBasis) => {
-      const size = b && ("factor" in b ? b.factor : "unknown" in b ? b.size : undefined);
+      const size = sizeOf(b);
       if (size != null) add(k, qty * size);
       else addUnknown(k, (packFactorOrReason(basisMap!, k) as { reason: string }).reason, qty);
     };
     const line = own ?? basisMap!.get(item.productId);
     take(item.productId, line);
+    const size = sizeOf(line);
+    counts?.push({
+      productId: item.productId,
+      lineId: item.sourceOrderItemId ?? null,
+      inline: false,
+      qty,
+      pieces: size == null ? null : qty * size,
+    });
     if (item.sourceOrderItemId) take(key, line);
     // a count that named no line was taken when every line was plain: it counts against each plain line, never too much back
     else
       for (const [k, b] of basisMap!)
         if (k.startsWith(lineBasisKey(item.productId, "")) && "unknown" in b) take(k, b);
   }
+  const perPiece = await piecesPerBilledPiece(tx, inlineItems, bases);
   for (const item of inlineItems) {
     if (!item.productId) continue;
-    add(item.productId, Number(item.qty));
-    if (!item.sourceOrderItemId) continue;
-    add(lineBasisKey(item.productId, item.sourceOrderItemId), Number(item.qty));
+    const qty = Number(item.qty);
+    const pieces = qty * (perPiece.get(item.sourceInvoiceItemId) ?? 1);
+    add(item.productId, pieces);
+    const lineId = item.sourceOrderItemId ?? null;
+    counts?.push({ productId: item.productId, lineId, inline: true, qty, pieces: qty });
+    if (lineId) add(lineBasisKey(item.productId, lineId), pieces);
   }
   return result;
+}
+
+/**
+ * W-3008: an INLINE count is in the pieces of the bill row it came off. A row written after the pack was cleared (or changed)
+ * reads each unit of the line at another size, so one of its pieces is `size / row size` of the line's. Only for lines that
+ * carry a size of their own.
+ */
+async function piecesPerBilledPiece(
+  tx: ReturnsPiecesTx,
+  inlineItems: readonly any[],
+  bases: ReadonlyMap<string, ProductPackBasis> | undefined,
+): Promise<Map<string, number>> {
+  const sizes = new Map<string, number>();
+  for (const it of inlineItems) {
+    const b = bases?.get(lineBasisKey(it.productId, it.sourceOrderItemId ?? ""));
+    if (it.sourceInvoiceItemId && b && "unknown" in b && b.size)
+      sizes.set(it.sourceInvoiceItemId, b.size);
+  }
+  if (sizes.size === 0) return sizes;
+  const rows = await tx.invoiceItem!.findMany({
+    where: { id: { in: [...sizes.keys()] } },
+    select: { id: true, qty: true, boxes: true, pieces: true, unitsPerBox: true },
+  });
+  return new Map(
+    rows
+      .filter((r) => r.boxes == null)
+      .map((r) => [r.id as string, sizes.get(r.id)! / piecesPerQtyOf(r)]),
+  );
 }
 
 /**
