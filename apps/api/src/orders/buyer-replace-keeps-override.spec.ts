@@ -334,7 +334,7 @@ describe("OrdersService.updateOrderItems: a buyer's full-list replace keeps unch
     });
   });
 
-  it("a PLAIN tier line (STANDARD, or SPECIAL with no reason) re-prices at the current tier (SA-507b)", async () => {
+  it("an untouched PLAIN tier line (STANDARD, or SPECIAL with no reason) stays as stored (W-3131)", async () => {
     prime([
       line({ id: "li-p", unitPrice: 11, priceType: "STANDARD" }),
       line({
@@ -349,9 +349,29 @@ describe("OrdersService.updateOrderItems: a buyer's full-list replace keeps unch
       { productId: "prod-a", qty: 18, orderItemId: "li-p" },
       { productId: "prod-b", qty: 18, orderItemId: "li-q" },
     ]);
-    // hand: tier 1 = the $12 box price: 12 + 6 x (12 / 12) = $18.00 each
-    expect(created()[0]).toMatchObject({ unitPrice: 12, priceType: "STANDARD", subtotal: 18 });
-    expect(created()[1]).toMatchObject({ unitPrice: 12, priceType: "STANDARD", subtotal: 18 });
+    // hand: 1 box + 6 pieces at the stored price: $16.50 and $13.50 (the tier would give $18.00)
+    expect(created()[0]).toMatchObject({ unitPrice: 11, priceType: "STANDARD", subtotal: 16.5 });
+    expect(created()[1]).toMatchObject({ unitPrice: 9, priceType: "SPECIAL", subtotal: 13.5 });
+  });
+
+  it("a PLAIN tier line (STANDARD, or SPECIAL with no reason) whose quantity changed re-prices at the current tier (SA-507b)", async () => {
+    prime([
+      line({ id: "li-p", unitPrice: 11, priceType: "STANDARD" }),
+      line({
+        id: "li-q",
+        productId: "prod-b",
+        unitPrice: 9,
+        priceType: "SPECIAL",
+        originalPrice: 12,
+      }),
+    ]);
+    await replace([
+      { productId: "prod-a", qty: 30, orderItemId: "li-p" },
+      { productId: "prod-b", qty: 30, orderItemId: "li-q" },
+    ]);
+    // hand: tier 1 = the $12 box price: 2 x 12 + 6 x (12 / 12) = $30.00 each
+    expect(created()[0]).toMatchObject({ unitPrice: 12, priceType: "STANDARD", subtotal: 30 });
+    expect(created()[1]).toMatchObject({ unitPrice: 12, priceType: "STANDARD", subtotal: 30 });
   });
 
   it("a changed product prices fresh at the tier (the override belongs to the dropped line)", async () => {

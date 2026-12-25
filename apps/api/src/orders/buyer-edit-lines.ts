@@ -73,6 +73,8 @@ export interface BuyerEditEntry {
   carriedLine?: Record<string, unknown>;
   /** INTERNAL likewise (W-3100): added quantity sold in this repacked line's pack, from its price before any deal. */
   packLineId?: string;
+  /** W-3131: set on the kept half of an entry the resolver split (its quantity was raised). */
+  raised?: boolean;
   unitPrice?: number;
   overrideReason?: string | null;
 }
@@ -251,6 +253,7 @@ export function resolveBuyerEditLines(args: ResolveBuyerEditArgs): BuyerEditEntr
       push({
         ...withQty(rest, haveCmp, upb, piecesCompare || payloadInPieces),
         sourceLineId: own.id,
+        raised: true, // W-3131: the entry asked for more, so this half is a changed line
         carriedLine,
       });
       // a sale made today: its own live line, priced by today's rules. A price the entry merely ECHOES from the
