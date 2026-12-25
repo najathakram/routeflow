@@ -49,3 +49,16 @@ describe("lineOwnPack (SA-1097 A-6: the split evidence is boxes OR pieces)", () 
     ).toEqual({ kind: "as-stored" });
   });
 });
+
+describe("lineDisplayPack on a plain line sold before its product's pack changed (W-3008)", () => {
+  const plain = { ...base, qty: 4, boxes: null, pieces: null, subtotal: 40 };
+
+  it("4 singles of a product that is now a 24-pack have no pack; without the server's word they read today's", () => {
+    expect(lineDisplayPack({ ...plain, ownPack: 1 })).toBe(1);
+    expect(lineDisplayPack(plain)).toBe(24);
+  });
+
+  it("2 packs of 24 of a product now sold singly still read 24", () => {
+    expect(lineDisplayPack({ ...plain, ownPack: 24, product: { unitsPerBox: null } })).toBe(24);
+  });
+});

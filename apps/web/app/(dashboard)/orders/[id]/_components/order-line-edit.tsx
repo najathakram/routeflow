@@ -368,7 +368,9 @@ export function buildEditItemFromLine(li: OrderItem): EditItemState {
   const count = isUnitLine ? (unitCount ?? 0) : Math.round(Number(li.qty));
   // SA-1097 A-2: a stored split line with no snapshot reads the pack it was SOLD in (the server's answer), never today's.
   const own = lineOwnPack(li);
-  const ownLinePack = lineDisplayPack(li);
+  // W-3008: loose pieces typed onto a plain line are split and priced at today's pack by the server, so the editor counts
+  // them there too. A line sold singly (`ownPack` 1) has no box entry: "5 cases" can't be typed onto 4 singles.
+  const ownLinePack = lineDisplayPack((li.ownPack ?? 0) > 1 ? { ...li, ownPack: undefined } : li);
   const noPack = own.kind === "none"; // sold with no pack: a plain line, no split sent
   return {
     ...(isLineCorrectable(li)
