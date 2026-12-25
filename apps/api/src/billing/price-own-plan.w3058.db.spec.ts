@@ -576,7 +576,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
         SCALE * 100,
         "GROWTH",
       ]);
-      expect(card.fake.updateSubscription.mock.calls.at(-1)[1].proration_behavior).toBe("none");
+      expect(card.fake.updateSubscription.mock.calls.at(-1)?.[1].proration_behavior).toBe("none");
       // and back: scheduled for the renewal, at its own price
       const down = (await quote(id, "GROWTH")).change;
       expect(down).toMatchObject({ action: "DOWNGRADE", ownPrice: SPECIAL });
@@ -735,7 +735,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
       expect(card.fake.updateSubscription.mock.calls).toHaveLength(sent);
       expect(mails.at(-1)?.text).toContain("$100.00");
       await renew();
-      expect(card.fake.updateSubscription.mock.calls.at(-1)[1].proration_behavior).toBe("none");
+      expect(card.fake.updateSubscription.mock.calls.at(-1)?.[1].proration_behavior).toBe("none");
       expect([(await row(id)).planKey, await booked(id), billedCents(card)]).toEqual([
         "GROWTH",
         SPECIAL,
