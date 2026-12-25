@@ -74,7 +74,7 @@ import {
 import { accountAdminsOf } from "./account-admins";
 import { StripeService } from "./stripe.service";
 import { BillingEventService } from "./billing-event.service";
-import { PlatformPricingService } from "./platform-pricing.service";
+import { PlatformPricingService, type PricingSource } from "./platform-pricing.service";
 import { PlanCatalogService } from "./plan-catalog.service";
 import { pinPlanVersionTx } from "./plan-version-pin";
 import { isPayingRow } from "./mrr.service";
@@ -351,7 +351,7 @@ export interface OfferConfirm {
   chargesToday?: number;
   chargesTodayFor?: string | null;
   /** W-3091: set when the card line is a scheduled move's: that plan, and the day it moves. */
-  move?: { planName: string; at: Date };
+  move?: { planName: string; at: Date; source: PricingSource };
 }
 
 /** A pick of a DIFFERENT plan than the one the business is on (billed from its published version), else undefined. */
@@ -857,7 +857,11 @@ export class BillingService {
       ...confirm,
       firstChargeAt: trial?.startsAt ?? firstChargeAnchor(now),
       ...(later && {
-        move: { planName: later.planName, at: snapToBoundary(later.effectiveAt) },
+        move: {
+          planName: later.planName,
+          at: snapToBoundary(later.effectiveAt),
+          source: later.source,
+        },
       }),
       ...(trial && {
         chargesToday: trial.monthDue

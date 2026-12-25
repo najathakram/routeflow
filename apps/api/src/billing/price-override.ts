@@ -95,7 +95,9 @@ export function markAfterMove(
   },
 ): string | null {
   const mark = row?.priceOverridePlanKey ?? null;
-  if (move.toHasNoPrice && !move.scheduled) return null;
+  if (move.toHasNoPrice && !move.scheduled)
+    // Staying on that plan (a payment by hand): the price counts there, and a waiting move still leaves it behind.
+    return mark && samePlan(move.from, move.to) ? currentName(move.to) : null;
   if (samePlan(move.from, move.to)) return mark;
   if (!holdsPrice(row)) {
     if (!move.scheduled) return mark;

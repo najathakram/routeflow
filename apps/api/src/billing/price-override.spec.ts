@@ -226,6 +226,13 @@ describe("price-override helpers (SA-733 D8 / M7)", () => {
     expect(markAfterMove(row(100, null, "GROWTH"), move)).toBeNull();
   });
 
+  it("W-3058 markAfterMove: staying on a plan with no list price, the price is for that plan and stays there", () => {
+    const stay = { from: "CORE", to: "CORE", staysBehind: false, toHasNoPrice: true };
+    expect(markAfterMove(row(100, null, "CORE"), stay)).toBe("CORE");
+    expect(markAfterMove(row(100, null, "GROWTH"), stay)).toBe("CORE");
+    expect(markAfterMove(row(100), stay)).toBeNull();
+  });
+
   it("W-3058 lacksPrice: on sale with no list price; Enterprise's price is agreed, and $0 is a price", () => {
     const plans = [
       { isCustom: false, monthlyPrice: null },

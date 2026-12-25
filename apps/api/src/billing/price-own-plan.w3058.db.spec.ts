@@ -22,6 +22,7 @@ import { BillingNotificationService } from "./billing-notification.service";
 import { BillingService } from "./billing.service";
 import { EntitlementsService } from "./entitlements.service";
 import { MrrService } from "./mrr.service";
+import { PayRequestService } from "./pay-request.service";
 import { PlanCatalogService } from "./plan-catalog.service";
 import { PlatformPricingService } from "./platform-pricing.service";
 import { ProrationService } from "./proration.service";
@@ -66,6 +67,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
   let cron: BillingCronService;
   let scheduled: ScheduledPriceChangeService;
   let extras: SubscriptionBillingExtras;
+  let requests: PayRequestService;
 
   beforeAll(async () => {
     pool = new Pool({ connectionString: requireLocalDatabaseUrl() });
@@ -272,6 +274,24 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
       none, // mutations
       extras,
       notifications,
+    );
+    // Paid by hand: the card's first charge is the day the paid time ends.
+    const paymentDue: any = {
+      noticeFacts: async (id: string) => {
+        const { periodEnd } = await row(id);
+        const facts = { due: false, cardNeeded: true, chargeStartsOn: periodEnd };
+        return { anchorAt: periodEnd, view: facts };
+      },
+    };
+    const authority: any = { invalidate: () => undefined };
+    requests = new PayRequestService(
+      db,
+      view,
+      paymentDue,
+      billing,
+      pricing,
+      notifications,
+      authority,
     );
     cron = new BillingCronService(
       db,
@@ -1442,6 +1462,76 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
           jest.setSystemTime(new Date("2027-01-31T18:00:00.000Z"));
           await scheduled.applyDue();
           expect([await nextCharge(id), billedCents(card)]).toEqual([4200, 420000]);
+        });
+      });
+
+      describe("paid by hand while a move waits", () => {
+        /** Pays $100 by check until February 1. */
+        const byHand = (plan = "GROWTH") =>
+          business({
+            plan,
+            status: TenantStatus.ACTIVE,
+            sub: {
+              basePriceSnapshot: SPECIAL,
+              externalPayment: true,
+              periodStart: new Date("2027-01-01T06:00:00.000Z"),
+              periodEnd: new Date("2027-02-01T06:00:00.000Z"),
+            },
+          });
+        /** The back office records a check and picks no package. */
+        const check = (id: string) =>
+          admin.activateManualSubscription(
+            id,
+            { paymentMethod: "CHECK", billingPeriodDays: 30 } as any,
+            null as any,
+          );
+        const toStarter = (id: string, own: boolean) =>
+          own ? moves(id, "STARTER", STARTER) : adminMoves(id, "STARTER");
+        const waits = async (id: string) => ((await admin.getTenantPricing(id)) as any).scheduled;
+        const reads = async (id: string) => [
+          (await row(id)).planKey,
+          (await page(id)).monthlyPrice,
+          await booked(id),
+        ];
+
+        it.each([
+          ["its own move", true, STARTER],
+          ["the platform admin's move", false, SPECIAL],
+        ])("%s to Starter outlives the payment, and so does its price", async (_n, own, price) => {
+          const id = await byHand();
+          await toStarter(id, own);
+          await check(id);
+          expect(await waits(id)).toMatchObject({ planKey: "STARTER", monthly: price });
+          const day = (await row(id)).downgradeEffectiveAt;
+          expect((await pricing.priceAt(id, day)).monthly).toBe(price);
+          expect(await reads(id)).toEqual(["GROWTH", SPECIAL, SPECIAL]);
+          await renew();
+          expect(await reads(id)).toEqual(["STARTER", price, price]);
+        });
+
+        it("on Core, which has no list price: its own move still leaves the $100 behind", async () => {
+          const id = await byHand("CORE");
+          await toStarter(id, true);
+          await check(id);
+          expect(await waits(id)).toMatchObject({ planKey: "STARTER", monthly: STARTER });
+          expect((await page(id)).monthlyPrice).toBe(SPECIAL);
+          await renew();
+          expect(await reads(id)).toEqual(["STARTER", STARTER, STARTER]);
+        });
+
+        it.each([
+          ["its own move", true, STARTER, "catalog"],
+          ["the platform admin's move", false, SPECIAL, "override"],
+        ])("Get Paid, %s: both plans, and the next one's price", async (_n, own, price, source) => {
+          const id = await byHand();
+          await toStarter(id, own);
+          const planName = "Growth until February 1, 2027. After that, Starter";
+          expect(await requests.view(id)).toMatchObject({
+            planName,
+            price: { monthly: price, source },
+          });
+          await requests.ask(id, "staff");
+          expect(mails.at(-1)?.text).toContain(`You're on ${planName} at $${price}.00 a month.`);
         });
       });
     });
