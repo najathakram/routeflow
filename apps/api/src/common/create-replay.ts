@@ -5,7 +5,8 @@ import type { IdempotencyService } from "./idempotency.service";
 
 /**
  * W-3004: the optional Idempotency-Key of a create, with POST /invoices' answers: the same key and body returns the
- * saved row with `replayed`, another body is 409 naming it, a removed row is 410. No key: `inTx` just writes.
+ * saved row with `replayed`, another body is 409 naming it, a removed row is 410 whatever the body (else the open
+ * form could never save). No key: `inTx` just writes.
  */
 export function createReplay<T extends object>(o: {
   prisma: {
@@ -27,23 +28,24 @@ export function createReplay<T extends object>(o: {
   const tenantId = o.prisma.getTenantId() ?? null;
   const fingerprint = key ? invoiceCreateFingerprint(o.body) : "";
 
-  const find = async (tx: any): Promise<string | null> => {
+  type Hit = { id: string; changed: boolean };
+  const find = async (tx: any): Promise<Hit | null> => {
     const hit = await idempotency!.check<{ fingerprint: string; id: string }>(
       key!,
       tenantId,
       scope,
       tx,
     );
-    if (!hit) return null;
-    if (hit.fingerprint !== fingerprint) {
-      const { code, idField, message } = o.conflict;
-      throw new ConflictException({ code, [idField]: hit.id, message });
-    }
-    return hit.id;
+    return hit ? { id: hit.id, changed: hit.fingerprint !== fingerprint } : null;
   };
-  const replay = async (id: string): Promise<T & { replayed: true }> => {
+  // Never called inside the create's transaction: `load` reads on its own connection.
+  const replay = async ({ id, changed }: Hit): Promise<T & { replayed: true }> => {
     const saved = await o.load(id);
     if (!saved) throw new GoneException(o.gone);
+    if (changed) {
+      const { code, idField, message } = o.conflict;
+      throw new ConflictException({ code, [idField]: id, message });
+    }
     return { ...saved, replayed: true };
   };
 
@@ -52,18 +54,18 @@ export function createReplay<T extends object>(o: {
     /** A committed replay, else null. Runs before any check the first try's own row would trip. */
     async before() {
       if (!key) return null;
-      const id: string | null = await o.prisma.tenantTransaction(find);
-      return id ? replay(id) : null;
+      const hit: Hit | null = await o.prisma.tenantTransaction(find);
+      return hit ? replay(hit) : null;
     },
-    /** Inside the create's transaction: lock, re-check, `write`, save. `twinId` = a twin got there first. */
+    /** Inside the create's transaction: lock, re-check, `write`, save. `twin` = one got there first. */
     async inTx<W extends { id: string }>(
       tx: any,
       write: () => Promise<W>,
-    ): Promise<W | { twinId: string }> {
+    ): Promise<W | { twin: Hit }> {
       if (!key) return write();
       await idempotency!.acquireLock(idempotency!.hashFor(key, tenantId, scope), tx);
-      const twinId = await find(tx);
-      if (twinId) return { twinId };
+      const twin = await find(tx);
+      if (twin) return { twin };
       const created = await write();
       await idempotency!.save(key, tenantId, scope, { fingerprint, id: created.id }, tx);
       return created;

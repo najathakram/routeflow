@@ -5,7 +5,12 @@ import {
   AUDIT_EVENT_REGISTRY,
   type AuditEventRule,
 } from "./audit-event-registry";
-import { AUDIT_READ_ACCESS_BY_ENTITY, assertMayReadHistory } from "./audit.controller";
+import {
+  AUDIT_READ_ACCESS_BY_ENTITY,
+  AuditController,
+  assertMayReadHistory,
+} from "./audit.controller";
+import { PERMISSION_KEY } from "../auth/permissions/permission.decorators";
 
 /**
  * W-1504 PR-7a-2 (R13; T32 unit half): History's read access comes from the registry and is enforced in the handler,
@@ -66,6 +71,24 @@ describe("audit history read access (R13)", () => {
     await expect(
       assertMayReadHistory(prisma, user(UserRole.OPERATOR), "invoice"),
     ).resolves.toBeUndefined();
+  });
+
+  it("a customer's History opens for whoever may open customers, with or without price access", async () => {
+    const noPrices = prismaDenying("CATALOG", "FINANCE");
+    await expect(
+      assertMayReadHistory(noPrices, user(UserRole.OPERATOR), "Customer"),
+    ).resolves.toBeUndefined();
+    // the price lines keep their rule
+    await expect(
+      assertMayReadHistory(noPrices, user(UserRole.OPERATOR), "Product"),
+    ).rejects.toMatchObject({ response: { groups: ["CATALOG"] } });
+    await expect(
+      assertMayReadHistory(prismaDenying("CUSTOMERS"), user(UserRole.OPERATOR), "Customer"),
+    ).rejects.toMatchObject({ response: { groups: ["CUSTOMERS"] } });
+    // the route's own guard lets the group through
+    expect(Reflect.getMetadata(PERMISSION_KEY, AuditController.prototype.history)).toContain(
+      "CUSTOMERS",
+    );
   });
 
   it.each(["User", "SystemConfig", "tenant", "StaffRole"] as const)(

@@ -562,9 +562,14 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.VENDOR_BILL_REPLAY_TARGET_REMOVED]:
     "The bill saved from your first try has since been deleted or voided. Save again to enter it as a new bill.",
   [API_ERROR_CODES.EXPENSE_KEY_CONFLICT]:
-    "Your first try was saved as an expense, so these changes weren't saved. Open the saved expense to make them.",
+    "Your first try was saved as an expense, so these changes weren't saved. Open your expenses to make them.",
   [API_ERROR_CODES.EXPENSE_REPLAY_TARGET_REMOVED]:
     "The expense saved from your first try has since been deleted. Save again to enter it as a new expense.",
+  // W-3005: a repeated supplier payment.
+  [API_ERROR_CODES.SUPPLIER_PAYMENT_KEY_CONFLICT]:
+    "Your first try was saved as a supplier payment, so these changes weren't saved. Check the saved payment before you record another.",
+  [API_ERROR_CODES.SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED]:
+    "The payment saved from your first try has since been removed from its bill. Check the bill and the supplier's credit before you record it again.",
 };
 
 /** Exact server sentences (already product text) for refusals with no `code`; matched whole, never partially. */
@@ -607,6 +612,8 @@ function statusCopy(status: number, refusal?: string): string {
   // Most uncoded 409s are "already exists / in use": say that, not "stale data".
   if (status === 409) return CONFLICT_COPY;
   if (status === 429) return "Too many requests. Wait a moment and try again.";
+  // Also shown after a saved payment whose photo was too large, so it says nothing about saving.
+  if (status === 413) return "That's too big. Use a smaller file, or fewer lines.";
   if (status >= 500) return GENERIC_COPY;
   return GENERIC_COPY;
 }

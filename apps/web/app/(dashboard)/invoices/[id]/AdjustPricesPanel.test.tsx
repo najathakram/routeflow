@@ -129,7 +129,7 @@ describe("AdjustPricesPanel failure display (B1058)", () => {
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent("INV-1 changed while saving and was not updated");
     expect(alert).not.toHaveTextContent("apply the change again");
-    expect(alert).toHaveTextContent("will not finish it");
+    expect(alert).toHaveTextContent("open an invoice that still has the old price");
   });
 
   it("409 PARTIAL with a refused invoice: the summary, ONE toast, the invoice queries invalidated, the panel stays open", async () => {

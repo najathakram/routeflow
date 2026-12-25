@@ -22,7 +22,7 @@ import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { EmailService } from "../email/email.service";
-import { BillingService } from "../billing/billing.service";
+import { BillingService, scheduleLeftArmed } from "../billing/billing.service";
 import {
   BillingNotificationService,
   type FeeChangeFacts,
@@ -180,6 +180,7 @@ import {
   priceOverrideAudit,
   priceOverrideOf,
   sameOverride,
+  hasCustomFee,
   setAsidePrice,
   type SpecialPriceRow,
   type PriceOverrideEffective,
@@ -248,6 +249,12 @@ interface PlanMove {
   before?: PriceStatement | null;
   moved?: PlanChangeCtx;
 }
+
+const NO_SCHEDULED_MOVE = {
+  downgradeToPlanKey: null,
+  downgradeEffectiveAt: null,
+  retainedUserIds: [],
+};
 
 @Injectable()
 export class PlatformAdminService {
@@ -1719,6 +1726,8 @@ export class PlatformAdminService {
                 couponFull: true,
                 catchupState: true,
                 stripeSubId: true,
+                downgradeToPlanKey: true,
+                downgradeEffectiveAt: true,
               },
             },
           },
@@ -1729,13 +1738,15 @@ export class PlatformAdminService {
         const plan = dto.plan ?? keptKey;
         const { version, definition } =
           target ?? (await this.resolveKeptPlan(keptKey, before.subscription, before));
+        // W-2978: a package chosen by hand, the one it already has included.
+        const picked = dto.plan ?? (dto.keepPackage ? keptKey : undefined);
         // PR4a (idempotency): a double-click (or a retried request) of the SAME payment finds its own marker under
         // this lock and does nothing - the first click's voids consumed the open invoices, so a second run would
         // otherwise anchor at now and record a SECOND period plus a second marker.
         const repeated = await findRecentIdenticalActivation(tx, {
           tenantId: id,
           now,
-          plan,
+          plan: picked,
           paymentMethod: dto.paymentMethod,
           paymentRef: dto.paymentRef ?? null,
           days: dto.billingPeriodDays,
@@ -1750,6 +1761,12 @@ export class PlatformAdminService {
         if (repeated && stillActive) {
           duplicateBox.hit = repeated;
           addonsBox.value = { before: addonsBefore, after: addonsBefore, changed: [] };
+          // W-2978: the payment is the same one, but a package picked this time still cancels a scheduled move.
+          if (picked && before.subscription?.downgradeToPlanKey)
+            await tx.tenantSubscription.update({
+              where: { tenantId: id },
+              data: NO_SCHEDULED_MOVE,
+            });
           return tx.tenant.findUniqueOrThrow({ where: { id } });
         }
         const activationWindow = await resolveActivationWindow(tx, {
@@ -1802,6 +1819,7 @@ export class PlatformAdminService {
           to: definition.planKey,
           staysBehind: false,
           toHasNoPrice: !resolvePlanPrice(definition, null).ok,
+          waiting: before.subscription?.downgradeToPlanKey,
         });
         const override = priceOverrideOf(
           before.subscription && { ...before.subscription, priceOverridePlanKey: mark },
@@ -1850,13 +1868,9 @@ export class PlatformAdminService {
               periodEnd,
               cycle,
               billingInterval,
-              // Rolling the period forward disarms every pending transition. A downgrade left
-              // armed now points at the OLD (already past) period end, so the very next 02:00
-              // sweep would fire it against the subscription this admin just activated.
               cancelAtPeriodEnd: false,
-              downgradeToPlanKey: null,
-              downgradeEffectiveAt: null,
-              retainedUserIds: [],
+              // B216: a payment is not a choice of package, so a scheduled move stays; picking one cancels it.
+              ...(picked ? NO_SCHEDULED_MOVE : {}),
               externalPayment: true,
               externalPaymentMethod: dto.paymentMethod,
               externalPaymentRef: dto.paymentRef ?? null,
@@ -2078,6 +2092,7 @@ export class PlatformAdminService {
               billingPeriodDays: dto.billingPeriodDays,
               voidedInvoiceIds: voidResult.voided,
               flaggedInvoiceIds: voidResult.flagged,
+              ...(!picked && before.subscription ? scheduleLeftArmed(before.subscription) : {}),
             },
           },
         });
@@ -2633,11 +2648,12 @@ export class PlatformAdminService {
    * need the admin UI's custom-fee form, so the read must never fail them out of it.
    */
   async getTenantPricing(id: string) {
+    const unpriced = (e: unknown) => {
+      if (e instanceof BadRequestException) return null;
+      throw e;
+    };
     const [pricing, sub] = await Promise.all([
-      this.platformPricingService.resolveTenantPricing(id).catch((e) => {
-        if (e instanceof BadRequestException) return null;
-        throw e;
-      }),
+      this.platformPricingService.resolveTenantPricing(id).catch(unpriced),
       this.prisma.tenantSubscription.findUnique({
         where: { tenantId: id },
         select: {
@@ -2652,6 +2668,7 @@ export class PlatformAdminService {
           priceOverrideAnnual: true,
           priceOverridePlanKey: true,
           tenant: { select: { plan: true } },
+          downgradeEffectiveAt: true,
         },
       }),
     ]);
@@ -2660,6 +2677,19 @@ export class PlatformAdminService {
     const planKey =
       sub && this._resolveDisplayPlanKey({ plan: sub.tenant.plan, subscription: sub });
     const own = overrideOn(sub, planKey);
+    const target = sub?.downgradeToPlanKey;
+    const effectiveAt = sub?.downgradeEffectiveAt;
+    const scheduled =
+      target && effectiveAt
+        ? {
+            planKey: normalizePlanKey(target) ?? target,
+            monthly:
+              (await this.platformPricingService.resolveScheduledMove(id).catch(unpriced))
+                ?.monthly ?? null,
+            effectiveAt,
+          }
+        : null;
+
     const hasLiveSubscription = !!sub?.stripeSubId;
     // A waiting move that leaves behind a price saved now ($1 stands for it): the form says what is paid from that day.
     const trial = mergeOverride(sub, { monthly: 1 }, planKey, planKey);
@@ -2672,6 +2702,7 @@ export class PlatformAdminService {
       annual: pricing?.annual ?? null,
       source: pricing?.source ?? null,
       currency: "usd" as const,
+      scheduled,
       // The RAW override columns, not just the resolved figures: the admin UI prefills
       // its inputs from these, so re-saving a custom fee can't silently wipe a
       // negotiated annual price the resolver had already folded away.
@@ -2767,9 +2798,12 @@ export class PlatformAdminService {
         cycle: true, // #4828 MINOR 1: billingIntervalOf falls back to the cycle
       },
     });
-    // W-3058: the price is for the plan the form was opened on; left out, the plan the business is on.
+    // W-3058: the plan the person picked; else the plan the business is on, unless it left its special price behind
+    // since the form was opened: then the price is for the plan the form showed.
     const currentPlan = this._resolveDisplayPlanKey({ plan, subscription: existing });
-    let proposed = mergeOverride(existing, dto, dto.planKey ?? currentPlan, currentPlan);
+    const unpicked = hasCustomFee(existing, currentPlan) ? currentPlan : dto.shownOn;
+    const savePlan = dto.planKey ?? unpicked ?? currentPlan;
+    let proposed = mergeOverride(existing, dto, savePlan, currentPlan);
     if (priceOverrideOf(overrideColumns(proposed), currentPlan) == null) {
       // Throws BadRequestException when the catalog can't price this tenant's plan.
       await this.platformPricingService.resolveCatalogPricing(id).catch((e) => {
@@ -2951,7 +2985,8 @@ export class PlatformAdminService {
           ? await owedPriceMail(this.prisma, card!, price.after, { charged: true }).catch(unread)
           : price;
 
-    return { saved: { ...pricing, sync: pushed }, feeChange };
+    const setAside = setAsidePrice(overrideColumns(proposed), currentPlan);
+    return { saved: { ...pricing, setAside, sync: pushed }, feeChange };
   }
 
   /**

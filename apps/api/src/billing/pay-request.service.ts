@@ -65,7 +65,7 @@ export class PayRequestService {
     actorId: string,
     body: { note?: string; anyway?: boolean } = {},
   ): Promise<PayRequestResult<Date>> {
-    const { view, ask, slug } = await this.read(tenantId);
+    const { view, ask, slug, moves } = await this.read(tenantId);
     const refusal = view.blocked ?? (body.anyway ? null : view.canceled);
     if (refusal || !ask || !view.price) {
       throw new ConflictException({
@@ -75,6 +75,7 @@ export class PayRequestService {
     }
     const mail = {
       planName: view.planName ?? "",
+      moves,
       price: money(view.price.monthly),
       note: body.note,
       ask,
@@ -145,6 +146,12 @@ export class PayRequestService {
         ? await this.paymentDue.noticeFacts(tenantId)
         : null;
     const offer = facts ? await this.offer(tenantId, facts.anchorAt) : confirmed;
+    // W-3091: the price is the plan's after a scheduled move, so the plan's name says both plans and the day
+    const move = offer?.move;
+    const moves = !!move && move.at > new Date();
+    const planName = moves
+      ? `${sub.planName} until ${day(move.at)}. After that, ${move.planName}`
+      : (move?.planName ?? sub.planName);
     const price = offer && { monthly: offer.total, source: offer.source, lines: offer.lines };
     const standing = await this.standing(tenantId, sub, offer, facts, zone.zone, day);
     const pausedCancel =
@@ -179,7 +186,7 @@ export class PayRequestService {
     const view: PayRequestView<Date> = {
       businessName,
       status: standing.status,
-      planName: sub.planName,
+      planName,
       price,
       to,
       charge: ask?.charge ?? null,
@@ -194,7 +201,7 @@ export class PayRequestService {
           !asked.settledAt && !(sub.selfPay?.reason === "live_subscription" && blocked !== null),
       },
     };
-    return { view, ask, slug: tenant.slug };
+    return { view, ask, slug: tenant.slug, moves };
   }
 
   /** Everyone the mail goes to (the one definition every billing mail uses), and whether they confirmed the address. */
@@ -218,7 +225,8 @@ export class PayRequestService {
     try {
       const { source } = await this.pricing.resolveTenantPricing(tenantId);
       const offer = await this.billing.checkoutPayNowLines(tenantId, at);
-      return offer.total > 0 ? { ...offer, source } : null;
+      // W-3058: a special price may stay behind on today's plan, so the next plan's price says itself what it is
+      return offer.total > 0 ? { ...offer, source: offer.move?.source ?? source } : null;
     } catch (err) {
       if (err instanceof HttpException) return null;
       throw err;

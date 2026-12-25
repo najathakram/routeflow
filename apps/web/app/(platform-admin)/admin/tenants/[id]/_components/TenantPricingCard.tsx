@@ -464,7 +464,9 @@ export function TenantPricingCard({
 
   const setAside = pricing?.setAside;
   const thisPlan = pricing?.planKey ?? null;
-  const forOther = otherPlan !== null && otherPlan !== thisPlan;
+  // An older server doesn't answer `setAside` and refuses a price for a named plan
+  const namesPlans = setAside !== undefined;
+  const forOther = namesPlans && otherPlan !== null && otherPlan !== thisPlan;
   // W-3058: the price that counts from the day of a waiting move, unless the price typed here is for that very plan
   const move = forOther && otherPlan === pricing?.moves?.planKey ? null : pricing?.moves;
   const movesOn = move
@@ -484,9 +486,10 @@ export function TenantPricingCard({
       const asked: PriceOverrideEffective = hasLiveSubscription ? effective : "next_cycle";
       // A missing notify means yes on the API: send it only to opt out.
       const optOut = hasLiveSubscription && !notify ? { notify: false } : {};
-      // W-3058: name the plan this form shows, so a business that moved meanwhile keeps each plan's own price
-      const planKey = (clear ? setAside?.planKey : otherPlan) ?? thisPlan;
-      const forPlan = planKey ? { planKey } : {};
+      // W-3058: a plan is named only when the person picked it; else the server gets the plan this form shows, and
+      // finds the right one if the business moved meanwhile
+      const planKey = clear ? setAside?.planKey : forOther ? otherPlan : null;
+      const forPlan = planKey ? { planKey } : namesPlans && thisPlan ? { shownOn: thisPlan } : {};
       const body = clear
         ? { monthly: null, annual: null, effective: asked, ...forPlan, ...optOut }
         : {
@@ -497,14 +500,20 @@ export function TenantPricingCard({
             ...optOut,
           };
       const result = await updateTenantPriceOverride(tenantId, body);
+      // W-3058: what the server answered, never the figure typed: the business may have moved meanwhile
+      const pays =
+        pricing?.subscription.billingInterval === "year"
+          ? `${usd(result.annual)} a year`
+          : `${usd(result.monthly)} a month`;
+      const done =
+        !clear && result.setAside
+          ? `Saved: ${keptPrice(result.setAside)}.`
+          : clear && setAside
+            ? "Removed."
+            : savedMessage(result.sync, asked, result.planKey === thisPlan ? movesOn : null);
       setMsg({
         type: "success",
-        text:
-          !clear && forOther
-            ? `Saved for ${planLabel(otherPlan)}.`
-            : clear && setAside
-              ? "Removed."
-              : savedMessage(result.sync, asked, movesOn),
+        text: `${done} On ${planLabel(result.planKey)} the price is ${pays}.`,
       });
       load();
       // the card link's amounts follow the price just saved, and a fee save closes the open link (SA-1267 rule 3)
@@ -660,7 +669,7 @@ export function TenantPricingCard({
             <p className="mb-3 text-xs font-medium uppercase tracking-wider text-slate-400">
               Custom fee override
             </p>
-            {thisPlan && plans.length > 1 && (
+            {namesPlans && thisPlan && plans.length > 1 && (
               <div className="mb-3">
                 <label
                   htmlFor="tenant-price-plan"

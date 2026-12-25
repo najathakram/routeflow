@@ -32,6 +32,7 @@ const pricing = (stripeSubId: string | null = "sub_123") => ({
   source: "override",
   currency: "usd",
   override: { monthly: 100, annual: null },
+  setAside: null,
   subscription: {
     stripeSubId,
     status: stripeSubId ? "active" : "none",
@@ -103,7 +104,7 @@ describe("TenantPricingCard — when the new price takes effect (SA-733 D8)", ()
         monthly: 80,
         annual: null,
         effective: "next_cycle",
-        planKey: "GROWTH",
+        shownOn: "GROWTH",
       }),
     );
     expect(await screen.findByText(/at the next billing date/)).toBeInTheDocument();
@@ -124,7 +125,7 @@ describe("TenantPricingCard — when the new price takes effect (SA-733 D8)", ()
         monthly: 80,
         annual: null,
         effective: "now_prorated",
-        planKey: "GROWTH",
+        shownOn: "GROWTH",
       }),
     );
     expect(await screen.findByText(/prorated adjustment/)).toBeInTheDocument();
@@ -166,7 +167,7 @@ describe("TenantPricingCard — when the new price takes effect (SA-733 D8)", ()
         monthly: 80,
         annual: null,
         effective: "next_cycle",
-        planKey: "GROWTH",
+        shownOn: "GROWTH",
       }),
     );
   });
@@ -216,7 +217,7 @@ describe("TenantPricingCard — the fee-change email (AUTOPAY-1 PR-A4, A4.9)", (
         monthly: 80,
         annual: null,
         effective: "next_cycle",
-        planKey: "GROWTH",
+        shownOn: "GROWTH",
       }),
     );
   });
@@ -230,7 +231,7 @@ describe("TenantPricingCard — the fee-change email (AUTOPAY-1 PR-A4, A4.9)", (
         monthly: 80,
         annual: null,
         effective: "next_cycle",
-        planKey: "GROWTH",
+        shownOn: "GROWTH",
         notify: false,
       }),
     );
@@ -264,6 +265,78 @@ describe("TenantPricingCard: a special price is for one plan (W-3058)", () => {
     fireEvent.click(
       within(await screen.findByRole("dialog")).getByRole("button", { name: "Confirm" }),
     );
+
+  /** What the server says after the save: the plan and the price it stored, and what the business pays. */
+  const answers = (data: Record<string, unknown>) =>
+    mockUpdate.mockResolvedValue({ ...data, sync: { synced: true, proration: "none" } });
+
+  describe("the business moved to Scale while the form showed Growth", () => {
+    const press = async (button: string) => {
+      fireEvent.click(screen.getByRole("button", { name: button }));
+      await confirm();
+    };
+    const type150 = () =>
+      fireEvent.change(screen.getByLabelText("Monthly (USD)"), { target: { value: "150" } });
+
+    it("its price went along: the page says $150 on Scale, as the server did", async () => {
+      await show(pricing());
+      answers(onScale({ monthly: 150, annual: 1500, source: "override", setAside: null }));
+      type150();
+      await press("Save custom fee");
+      expect(
+        await screen.findByText(/^Saved - .* On Scale the price is \$150\.00 a month\.$/),
+      ).toBeInTheDocument();
+      expect(mockUpdate.mock.calls[0][1]).toMatchObject({ monthly: 150, shownOn: "GROWTH" });
+      expect(mockUpdate.mock.calls[0][1]).not.toHaveProperty("planKey");
+    });
+
+    it("Clear: the page says Scale's list price", async () => {
+      await show(pricing());
+      answers(onScale({ setAside: null }));
+      await press("Clear (revert to catalog)");
+      expect(await screen.findByText(/On Scale the price is \$599\.00 a month\.$/)).toBeVisible();
+      expect(mockUpdate).toHaveBeenCalledWith(TENANT_ID, {
+        monthly: null,
+        annual: null,
+        effective: "next_cycle",
+        shownOn: "GROWTH",
+      });
+    });
+
+    it("its price stayed behind: the page says $150 is for Growth and Scale is $599", async () => {
+      await show(pricing());
+      answers(onScale({ setAside: { planKey: "GROWTH", monthly: 150, annual: null } }));
+      type150();
+      await press("Save custom fee");
+      expect(
+        await screen.findByText(
+          "Saved: $150.00 a month for Growth. On Scale the price is $599.00 a month.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("billed by the year: the page says the yearly price", async () => {
+      const yearly = { ...pricing().subscription, billingInterval: "year" };
+      await show({ ...pricing(), subscription: yearly });
+      answers(onScale({ monthly: 150, annual: 1500, setAside: null }));
+      type150();
+      await press("Save custom fee");
+      expect(await screen.findByText(/On Scale the price is \$1,500\.00 a year\.$/)).toBeVisible();
+    });
+  });
+
+  it("an older server: no other plan is offered and no plan is sent, so the save is not refused", async () => {
+    await show({ ...pricing(), setAside: undefined });
+    expect(screen.queryByLabelText("Plan this price is for")).toBeNull();
+    await saveWith("80");
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith(TENANT_ID, {
+        monthly: 80,
+        annual: null,
+        effective: "next_cycle",
+      }),
+    );
+  });
 
   it("a price kept for another plan is named, and never fills the boxes", async () => {
     await show(onScale());
@@ -301,6 +374,7 @@ describe("TenantPricingCard: a special price is for one plan (W-3058)", () => {
       target: { value: "GROWTH" },
     });
     fireEvent.change(screen.getByLabelText("Monthly (USD)"), { target: { value: "120" } });
+    answers({ ...onScale(), setAside: { planKey: "GROWTH", monthly: 120, annual: null } });
     fireEvent.click(screen.getByRole("button", { name: "Save custom fee" }));
     const dialog = await screen.findByRole("dialog");
     expect(dialog).toHaveTextContent("This price counts only on Growth: $120.00/mo");
@@ -314,7 +388,11 @@ describe("TenantPricingCard: a special price is for one plan (W-3058)", () => {
         planKey: "GROWTH",
       }),
     );
-    expect(await screen.findByText("Saved for Growth.")).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        "Saved: $120.00 a month for Growth. On Scale the price is $599.00 a month.",
+      ),
+    ).toBeInTheDocument();
   });
 
   describe("the business moves to another plan at the next billing date", () => {
@@ -332,8 +410,11 @@ describe("TenantPricingCard: a special price is for one plan (W-3058)", () => {
       expect(dialog).toHaveTextContent("This price counts only on Scale: $420.00/mo");
       expect(dialog).toHaveTextContent(MOVES);
       expect(dialog).not.toHaveTextContent(/will be billed|next billing date/);
+      answers(onScale({ monthly: 420, annual: 4200, setAside: null }));
       await confirm();
-      expect(await screen.findByText(`Saved. ${MOVES}`)).toBeInTheDocument();
+      expect(
+        await screen.findByText(`Saved. ${MOVES} On Scale the price is $420.00 a month.`),
+      ).toBeInTheDocument();
     });
 
     it("its price removed: the same sentence", async () => {
@@ -341,8 +422,11 @@ describe("TenantPricingCard: a special price is for one plan (W-3058)", () => {
       const dialog = await open("Clear (revert to catalog)");
       expect(dialog).toHaveTextContent(MOVES);
       expect(dialog).not.toHaveTextContent(/next billing date/);
+      answers(onScale({ setAside: null }));
       await confirm();
-      expect(await screen.findByText(`Saved. ${MOVES}`)).toBeInTheDocument();
+      expect(
+        await screen.findByText(`Saved. ${MOVES} On Scale the price is $599.00 a month.`),
+      ).toBeInTheDocument();
     });
 
     it("prorated now: both days are named", async () => {

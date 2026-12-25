@@ -84,7 +84,7 @@ const NEVER_SHOWN: Record<string, string> = {
 };
 
 /** The ledgers only shrink: each sweep PR lowers these caps with its rows, and no row can be added. */
-const KNOWN_OPEN_MAX = 198;
+const KNOWN_OPEN_MAX = 197;
 const KNOWN_OPEN_WORDING_MAX = 41;
 
 /** Codes with no home yet: the sweep PRs (W-2410) remove rows from here. Sorted, exact. */
@@ -173,7 +173,6 @@ const KNOWN_OPEN: string[] = [
   "LEGACY_IMPORT_OPENING_BATCH",
   "LINES_REPLACE_AFTER_DELIVERY",
   "LOW_STOCK_TOO_MANY",
-  "MONEY_INVARIANT",
   "NSF_FEE_INVOICE_LINKED",
   "NSF_LINE_UNTAXED",
   "OFFLINE_CREDITS_ONLINE_ONLY",

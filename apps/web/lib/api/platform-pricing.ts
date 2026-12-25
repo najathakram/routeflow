@@ -32,6 +32,8 @@ export interface TenantPricingResponse {
   annual: number | null;
   source: "override" | "catalog" | null;
   currency: string;
+  /** A scheduled move to another package. Absent on an older API. */
+  scheduled?: { planKey: string; monthly: number | null; effectiveAt: string } | null;
   /** The special price of the plan the business is on — prefill the editor from it, never from the resolution. */
   override: { monthly: number | null; annual: number | null };
   /** W-3058: a special price kept for another plan, not used on this one. Absent on older servers. */
@@ -63,6 +65,8 @@ export interface PriceSyncResult {
 
 /** `PlatformAdminService.updateTenantPriceOverride` — the resolution flattened with `sync`. */
 export interface PriceOverrideUpdateResult extends TenantPricingResolution {
+  /** W-3058: set when the price now stored is for another plan. Absent on older servers. */
+  setAside?: TenantPricingResponse["setAside"];
   sync: PriceSyncResult;
 }
 
@@ -154,8 +158,10 @@ export async function updateTenantPriceOverride(
     monthly?: number | null;
     annual?: number | null;
     effective?: PriceOverrideEffective;
-    /** W-3058: the plan the price is for; missing means the plan the business is on. */
+    /** W-3058: the plan the price is for, when the person picked one. An older server refuses this and `shownOn`. */
     planKey?: string;
+    /** W-3058: the plan the form showed: the business may have moved since. */
+    shownOn?: string;
     /** AUTOPAY-1 PR-A4: false skips the fee-change email for this one change; missing means yes. */
     notify?: boolean;
   },

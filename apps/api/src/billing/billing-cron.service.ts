@@ -324,7 +324,7 @@ export class BillingCronService {
           tenantId: true,
           planKey: true,
           planVersionId: true,
-          // #2223 / SA-444c: the negotiated fee a downgrade keeps.
+          // #2223 / SA-444c, W-3058: the special price. It goes along only on a move the back office made.
           priceOverrideMonthly: true,
           priceOverrideAnnual: true,
           priceOverridePlanKey: true,

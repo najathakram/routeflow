@@ -313,7 +313,9 @@ export function CounterSaleScreen() {
   // SA-1026: "Check not received yet" under Check (named customer): sent as On account + expectedMethod CHECK.
   const [checkNotReceived, setCheckNotReceived] = React.useState(false);
   const [error, setError] = React.useState("");
-  const [receipt, setReceipt] = React.useState<CounterSaleResponse | null>(null);
+  const [receipt, setReceipt] = React.useState<
+    (CounterSaleResponse & { paymentUnconfirmed?: boolean }) | null
+  >(null);
   // Set only when the receipt came from "Check sale status": the cash the clerk ENTERED on the attempt (the server stores
   // no cash tendered), so the receipt can show tendered and change, labelled "as entered".
   const [enteredTender, setEnteredTender] = React.useState<number | null>(null);
@@ -617,7 +619,8 @@ export function CounterSaleScreen() {
   const receiptHeadingRef = React.useRef<HTMLHeadingElement>(null);
   React.useEffect(() => {
     if (!receipt) refocus();
-    else {
+    // W-2977: a receipt only marked unconfirmed (lost answer) is not a new one: scroll and focus stay
+    else if (!receipt.paymentUnconfirmed) {
       // POS-1: keyboard focus lands on the receipt heading. CQ-33: without scrolling to it, and the page back at its top, so
       // a clerk who had scrolled the sale down to the Complete buttons reads the receipt from its first line.
       receiptHeadingRef.current?.focus({ preventScroll: true });
