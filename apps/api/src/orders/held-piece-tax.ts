@@ -10,8 +10,8 @@ import { linePieceQty } from "./line-piece-qty";
 /**
  * W-3068 (decision 2026-12-25, amendment 1): a tax per piece the customer was charged stays what it was. An untouched line
  * keeps it to the cent. A touched line (quantity, price) is priced at the pack it was SOLD in. If its stored tax does not fit
- * that pack (an earlier version left it wrong) and that is not today's pack, it keeps the larger of its own tax per unit and
- * the right one, so what was paid is not suddenly too much. A percentage is never held: it follows the price.
+ * that pack (an earlier version left it wrong) and that is not today's pack: too little is put right, too much falls with the
+ * quantity but never grows, so what was paid is not suddenly too much. A percentage is never held: it follows the price.
  */
 const NOT_PER_PIECE = ["PERCENT_OF_SALE", "NONE"];
 const TAX_KEYS = ["productId", "categoryTaxType", "categoryTaxRate"];
@@ -50,7 +50,7 @@ export function heldPieceTax(
   const pack = packSizeOf(sold);
   if (pack === packSizeOf(live) || !countsUnits(was) || !countsUnits(li)) return fresh;
   if (!(Number(was.qty) > 0) || taxFits(was, pack)) return fresh;
-  return Math.max(fresh, roundMoney((stored * Number(li.qty)) / Number(was.qty)));
+  return Math.max(fresh, roundMoney(stored * Math.min(1, Number(li.qty) / Number(was.qty))));
 }
 
 /** What lines folded into one held together, by the same rule; 0 = priced fresh by the recompute. */
