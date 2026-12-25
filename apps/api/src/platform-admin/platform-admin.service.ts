@@ -1035,7 +1035,31 @@ export class PlatformAdminService {
 
   /** Serialised per tenant on the `tenant-price` lock (SA-733 D8): every read and write below runs inside it. */
   updatePlan(id: string, dto: UpdateTenantPlanDto, adminId: string | null = null) {
-    return underTenantPriceLock(id, () => this.updatePlanLocked(id, dto, adminId));
+    // W-3027: whatever the save left on the row, saved or failed, a scheduled price due now goes on the card now.
+    return underTenantPriceLock(id, () =>
+      this.updatePlanLocked(id, dto, adminId).finally(() =>
+        this.scheduledPrice?.applyDueLocked(id),
+      ),
+    );
+  }
+
+  /**
+   * W-3027: before a scheduled change is made, altered or cleared: close the open payment page (it quotes the old
+   * terms) and take a price already pushed for the old target off the card. Best effort: neither may stop the save.
+   */
+  private async beforeScheduleWrite(
+    id: string,
+    sub: { stripeSubId: string | null; downgradeToPlanKey: string | null },
+    nextTarget: string | null,
+  ): Promise<void> {
+    await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, id).catch(
+      (err: Error) =>
+        this.logger.warn(
+          `Plan change for tenant ${id}: open payment page not closed: ${err.message}`,
+        ),
+    );
+    if (sub.stripeSubId && sub.downgradeToPlanKey && sub.downgradeToPlanKey !== nextTarget)
+      await this.scheduledPrice?.restoreBeforeRescheduleLocked(id, sub.downgradeToPlanKey);
   }
 
   private async updatePlanLocked(id: string, dto: UpdateTenantPlanDto, adminId: string | null) {
@@ -1169,6 +1193,7 @@ export class PlatformAdminService {
           "This tenant has no active billing period — activate a subscription before scheduling a downgrade.",
         );
       }
+      await this.beforeScheduleWrite(id, priorSub, definition.planKey);
       await this.prisma.$transaction(async (tx) => {
         await lockTenantForLedger(tx, id); // #2551 / SA-503a: Tenant before the subscription
         await tx.tenantSubscription.update({
@@ -1280,6 +1305,7 @@ export class PlatformAdminService {
     // W-1338 L14: a plan move closes the open payment link (it would complete and revert planKey), after every refusal above.
     if (fromKey !== targetPlanKey)
       await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, id);
+    else if (priorSub?.downgradeToPlanKey) await this.beforeScheduleWrite(id, priorSub, null);
     // R1 Option B: undo an early pre-renewal downgrade push BEFORE this change prorates from Stripe's price.
     if (priorSub?.stripeSubId && priorSub.downgradeToPlanKey && fromKey !== targetPlanKey) {
       await this.scheduledPrice?.restoreIfPushedLocked(id, priorSub.downgradeToPlanKey, {
