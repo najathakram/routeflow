@@ -340,12 +340,25 @@ export function useBulkAssign(agentId: string) {
   });
 }
 
+/** The sentence an End refusal shows; undefined leaves the app-wide toast to speak. */
+export function assignmentEndRefusal(error: unknown): string | undefined {
+  const res = (error as { response?: { status?: number; data?: { agentName?: string } } }).response;
+  const agent = res?.status === 409 ? res.data?.agentName : undefined;
+  return agent ? `${agent} is the agent now. Check, then press End again.` : undefined;
+}
+
 export function useCloseAssignment() {
   const qc = useQueryClient();
-  return useMutation<RecomputeResult, Error, { customerId: string; effectiveTo?: string }>({
+  return useMutation<
+    RecomputeResult & { closed: number },
+    Error,
+    { customerId: string; assignmentId: string; effectiveTo?: string }
+  >({
     mutationFn: (data) =>
       apiClient.post("/sales-agents/assignments/close", data).then((r) => r.data),
-    onSuccess: (_d, vars) => {
+    meta: { localErrorToast: (error: unknown) => !!assignmentEndRefusal(error) },
+    // Refused or not, the row on screen may be stale.
+    onSettled: (_d, _e, vars) => {
       qc.invalidateQueries({ queryKey: ["sales-agents"] });
       qc.invalidateQueries({
         queryKey: ["sales-agents", "current-assignment", vars.customerId],

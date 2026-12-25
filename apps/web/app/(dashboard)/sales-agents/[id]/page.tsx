@@ -36,7 +36,6 @@ import {
   useAddAgentRate,
   useRemoveAgentRate,
   useAddCustomerRate,
-  useCloseAssignment,
   useAgentAccruals,
   useRecomputeAgent,
   pctLabel,
@@ -46,6 +45,7 @@ import {
   type CommissionAccrualStatus,
 } from "@/lib/api/sales-agents";
 import { AssignCustomersModal } from "../_components/AssignCustomersModal";
+import { useEndAssignment } from "../_components/useEndAssignment";
 
 // ─── Status display ─────────────────────────────────────────────────────────
 
@@ -779,27 +779,8 @@ function AddCustomerRateForm({
 // ─── Customers card ──────────────────────────────────────────────────────────
 
 function CustomersCard({ agent, isOperator }: { agent: SalesAgentDetail; isOperator: boolean }) {
-  const { toast } = useToast();
-  const closeAssignment = useCloseAssignment();
   const [assignOpen, setAssignOpen] = React.useState(false);
-
-  const handleEnd = (customerId: string, businessName: string) => {
-    if (!confirm(`End ${businessName}'s assignment to this agent?`)) return;
-    closeAssignment.mutate(
-      { customerId },
-      {
-        onSuccess: (data) => {
-          toast({
-            title: "Assignment ended",
-            description: data.recompute
-              ? `Recomputed ${data.recompute.invoicesSynced} ${data.recompute.invoicesSynced === 1 ? "invoice" : "invoices"}`
-              : undefined,
-            variant: "success",
-          });
-        },
-      },
-    );
-  };
+  const endAssignment = useEndAssignment("Assignment ended");
 
   return (
     <Card title="Customers">
@@ -823,8 +804,15 @@ function CustomersCard({ agent, isOperator }: { agent: SalesAgentDetail; isOpera
                   <Button
                     size="sm"
                     variant="ghost"
-                    loading={closeAssignment.isPending}
-                    onClick={() => handleEnd(a.customer!.id, a.customer!.businessName)}
+                    loading={endAssignment.isPending}
+                    onClick={() =>
+                      endAssignment.ask({
+                        customerId: a.customer!.id,
+                        agentName: agent.name,
+                        row: a,
+                        question: `End ${a.customer!.businessName}'s assignment to this agent?`,
+                      })
+                    }
                   >
                     End
                   </Button>
@@ -841,6 +829,7 @@ function CustomersCard({ agent, isOperator }: { agent: SalesAgentDetail; isOpera
         )}
       </div>
 
+      {endAssignment.dialog}
       <AssignCustomersModal
         agentId={agent.id}
         isOpen={assignOpen}
