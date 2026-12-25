@@ -8,74 +8,72 @@ import { feeChangeEmail } from "./fee-change-notice";
 const textOf = (t: { subject: string; text: string }) => `${t.subject}\n${t.text}`;
 
 describe("feeChangeEmail (AUTOPAY-1 PR-A4, the words)", () => {
-  const base = { businessName: "Acme Foods", oldAmount: 99, newAmount: 129 };
+  const base = {
+    businessName: "Acme Foods",
+    now: null,
+    due: 129,
+    interval: "month" as const,
+    partMonth: false,
+    charged: true,
+    onDay: "December 15, 2026",
+  };
+  const today = { ...base, now: 129, partMonth: true };
 
-  it("A4.1 next cycle: changes from $99.00 to $129.00 on the day, charged automatically", () => {
-    const t = feeChangeEmail({
-      ...base,
-      interval: "month",
-      prorated: false,
-      onDay: "December 15, 2026",
-    });
+  it("A4.1 next cycle: the price from the day on, charged automatically", () => {
+    const t = feeChangeEmail(base);
     expect(t.subject).toBe("Your RouteFlow price is changing");
     expect(t.text).toContain(
-      "Your monthly price changes from $99.00 to $129.00 on December 15, 2026. Your card is charged the new price automatically.",
+      "From December 15, 2026 your monthly price is $129.00. Your card is charged the new price automatically.",
     );
     expect(t.text).toContain("RouteFlow changed");
     expect(t.text).toContain("Acme Foods");
   });
 
-  it("A4.2 prorated: changes today, with both figures, and a part-month difference on the next invoice", () => {
-    const t = feeChangeEmail({ ...base, interval: "month", prorated: true, onDay: null });
-    expect(t.text).toContain("Your monthly price changes today from $99.00 to $129.00.");
+  it("A4.2 prorated: the price now, and a part-month difference on the next invoice", () => {
+    const t = feeChangeEmail(today);
+    expect(t.text).toContain("Your monthly price is $129.00 now.");
     expect(t.text).toContain("Your next invoice includes a part-month difference.");
+    expect(t.text).not.toContain("From December 15");
     expect(t.text).not.toContain("charged the new price automatically");
   });
 
-  it("a yearly interval says yearly price", () => {
-    const t = feeChangeEmail({ ...base, interval: "year", prorated: false, onDay: "May 1, 2027" });
-    expect(t.text).toContain("Your yearly price changes from $99.00 to $129.00 on May 1, 2027.");
+  it("W-3090 now and from the day on differ: both are said", () => {
+    expect(feeChangeEmail({ ...today, due: 99 }).text).toContain(
+      "Your monthly price is $129.00 now. From December 15, 2026 it's $99.00.",
+    );
   });
 
-  it("with no day the next-cycle sentence ends from your next bill", () => {
-    const t = feeChangeEmail({ ...base, interval: "month", prorated: false, onDay: null });
-    expect(t.text).toContain(
-      "Your monthly price changes from $99.00 to $129.00 from your next bill.",
+  it("W-3090 Stripe could not be read: no word about the card being charged", () => {
+    const t = feeChangeEmail({ ...base, charged: false });
+    expect(t.text).toContain("From December 15, 2026 your monthly price is $129.00.");
+    expect(t.text).not.toContain("charged");
+  });
+
+  it("a yearly interval says yearly price", () => {
+    expect(feeChangeEmail({ ...base, interval: "year" }).text).toContain(
+      "From December 15, 2026 your yearly price is $129.00.",
+    );
+  });
+
+  it("with no day the next-cycle sentence says from your next bill on", () => {
+    expect(feeChangeEmail({ ...base, onDay: null }).text).toContain(
+      "From your next bill on your monthly price is $129.00.",
     );
   });
 
   it("W-3090 a coupon counts that day: the price before it, never what the card is charged", () => {
-    const t = feeChangeEmail({
-      ...base,
-      interval: "month",
-      prorated: false,
-      onDay: "May 1, 2027",
-      coupons: 1,
-    });
+    const t = feeChangeEmail({ ...base, coupons: 1 });
     expect(t.text).toContain(
-      "Your monthly price changes from $99.00 to $129.00 on May 1, 2027. That is the price before your coupon.",
+      "From December 15, 2026 your monthly price is $129.00. That is the price before your coupon.",
     );
     expect(t.text).not.toContain("charged the new price automatically");
-  });
-
-  it("W-3090 more than one coupon, or the old price not known: the new price alone", () => {
-    const month = { ...base, interval: "month" as const, oldAmount: null, coupons: 2 };
-    expect(feeChangeEmail({ ...month, prorated: false, onDay: "May 1, 2027" }).text).toContain(
-      "Your monthly price changes to $129.00 on May 1, 2027. That is the price before your coupons.",
-    );
-    expect(feeChangeEmail({ ...month, prorated: true, onDay: null }).text).toContain(
-      "Your monthly price is now $129.00. That is the price before your coupons.",
+    expect(feeChangeEmail({ ...today, coupons: 2 }).text).toContain(
+      "Your monthly price is $129.00 now. That is the price before your coupons.",
     );
   });
 
   it("every figure is escaped into the html, never raw", () => {
-    const t = feeChangeEmail({
-      ...base,
-      businessName: "Acme <Foods>",
-      interval: "month",
-      prorated: false,
-      onDay: null,
-    });
+    const t = feeChangeEmail({ ...base, businessName: "Acme <Foods>" });
     expect(t.html).not.toContain("<Foods>");
   });
 });
@@ -120,15 +118,16 @@ describe("BillingNotificationService.notifyFeeChanged (AUTOPAY-1 PR-A4)", () => 
   const VERSION = new Date("2026-11-30T09:00:00.000Z");
   const facts = {
     version: VERSION,
-    oldAmount: 99,
-    newAmount: 129,
+    now: 99,
+    due: 129,
     interval: "month" as const,
-    prorated: false,
+    partMonth: false,
+    charged: true,
     // 06:00 UTC on the 15th is still the 14th in Los Angeles: the day is the business's own
     onDay: new Date("2026-12-15T06:00:00.000Z"),
   };
 
-  it("A4.1 one email per admin, the day in the business's zone, claimed as FEE_CHANGED on version:cents", async () => {
+  it("A4.1 one email per admin, the day in the business's zone, claimed as FEE_CHANGED with what it says", async () => {
     const { svc, sendPlatform, create } = makeService();
     const res = await (svc as any).notifyFeeChanged("t1", facts);
     expect(res).toEqual({ status: "sent", recipients: 2 });
@@ -138,13 +137,13 @@ describe("BillingNotificationService.notifyFeeChanged (AUTOPAY-1 PR-A4)", () => 
       "owner@acme.test",
     ]);
     expect(textOf(sendPlatform.mock.calls[0][0])).toContain(
-      "changes from $99.00 to $129.00 on December 14, 2026.",
+      "Your monthly price is $99.00 now. From December 14, 2026 it's $129.00.",
     );
     expect(create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         tenantId: "t1",
         milestone: "FEE_CHANGED",
-        key: `${VERSION.toISOString()}:12900`,
+        key: `${VERSION.toISOString()}|9900|12900`,
       }),
     });
   });
@@ -157,7 +156,7 @@ describe("BillingNotificationService.notifyFeeChanged (AUTOPAY-1 PR-A4)", () => 
     const again = await (svc as any).notifyFeeChanged("t1", facts);
     expect(again).toEqual({ status: "skipped", recipients: 0 });
     expect(sendPlatform).toHaveBeenCalledTimes(1);
-    await (svc as any).notifyFeeChanged("t1", { ...facts, newAmount: 139 });
+    await (svc as any).notifyFeeChanged("t1", { ...facts, due: 139 });
     expect(sendPlatform).toHaveBeenCalledTimes(2);
   });
 

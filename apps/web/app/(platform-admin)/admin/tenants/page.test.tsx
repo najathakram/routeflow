@@ -311,9 +311,14 @@ describe("R49 / T49: a plan move needs a reason", () => {
   it.each([
     [
       ["sent", "failed"],
-      "1 business was emailed its new price. 1 email could not be sent. Save again to resend it.",
+      "1 business was emailed its new price. The email to Bravo could not be sent. Save again to resend it.",
     ],
     [["sent", "sent"], "2 businesses were emailed their new price."],
+    [
+      ["failed", "failed"],
+      "The emails to Acme, Bravo could not be sent. Save again to resend them.",
+    ],
+    [["test_business", "test_business"], "Test businesses don't send email."],
     [["none", "skipped"], null],
   ])("W-3090: a bulk move says what happened with the mails (%s)", async (notices, said) => {
     mockExtraTenant = true;
@@ -324,6 +329,17 @@ describe("R49 / T49: a plan move needs a reason", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull());
     if (said) expect(await screen.findByText(said as string)).toHaveAttribute("role", "status");
     else expect(screen.queryByText(/email/)).toBeNull();
+  });
+
+  it("W-3090: Stripe did not answer for the first business: the rest does not wait for it too", async () => {
+    mockExtraTenant = true;
+    mockPatch.mockResolvedValueOnce({ data: { notice: "sent", cardUnread: true } });
+    const reason = await openBulkPlanMove(["acme", "bravo"]);
+    fireEvent.change(reason, { target: { value: "Moving the whole group" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalledTimes(2));
+    expect(mockPatch.mock.calls[0][1]).not.toHaveProperty("skipCardRead");
+    expect(mockPatch.mock.calls[1][1]).toHaveProperty("skipCardRead", true);
   });
 
   it("W-3090: the second save is refused: the first one's mail is still told", async () => {

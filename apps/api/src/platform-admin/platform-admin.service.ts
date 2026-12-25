@@ -36,7 +36,15 @@ import {
   type RecentActivation,
 } from "../billing/rf-invoice/rf-invoice-activation-void";
 import { PlatformPricingService } from "../billing/platform-pricing.service";
-import { planMoveFee, priceTold } from "../billing/plan-move-notice";
+import {
+  owedPriceMail,
+  partMonthOf,
+  priceAfter,
+  priceBefore,
+  priceSave,
+  type PriceStatement,
+  readCard,
+} from "../billing/plan-move-notice";
 import {
   finishCardBillingEnd,
   openCardBillingEndTx,
@@ -123,6 +131,7 @@ import {
   repriceAddonsLeavingInclusionTx,
   stopBillingIncludedAddonsTx,
   type LeavingAddon,
+  type PlanChangeCtx,
 } from "../billing/addon-inclusion";
 import { dunningZone } from "../billing/dunning-zone";
 import { formatInZone, SubscriptionBillingExtras } from "../billing/subscription-billing-extras";
@@ -233,6 +242,12 @@ export interface WeeklyFunnelWeek {
 
 /** The dashboard funnel: the weeks, or the mark that its read failed and the card should say so. */
 export type WeeklyFunnel = { weeks: WeeklyFunnelWeek[] } | { unavailable: true };
+
+/** W-3090: what a plan save knows of the card: its price before (undefined = unknown), and what Stripe did with the move. */
+interface PlanMove {
+  before?: PriceStatement | null;
+  moved?: PlanChangeCtx;
+}
 
 @Injectable()
 export class PlatformAdminService {
@@ -1049,30 +1064,39 @@ export class PlatformAdminService {
     return { id: tenant.id, slug: tenant.slug, status: tenant.status };
   }
 
-  /** Serialised per tenant on the `tenant-price` lock (SA-733 D8): every read and write below runs inside it. */
+  /** Serialised per tenant on the `tenant-price` lock (SA-733 D8): all but the mail's own Stripe read runs inside it. */
   async updatePlan(id: string, dto: UpdateTenantPlanDto, adminId: string | null = null) {
-    const deps = {
-      prisma: this.prisma,
-      pricing: this.platformPricingService,
-      stripe: this.stripe,
-    };
+    const { prisma, platformPricingService: pricing } = this;
     // only a mail reads the prices: a failed read never stops the save
-    const unread = (e: Error) => {
-      this.logger.warn(`Plan change for tenant ${id}: no price mail: ${e.message}`);
-      return null;
-    };
+    const unread = this.noPrice(id);
+    // before the lock: no other save waits for Stripe's answer to this
+    const read = dto.skipCardRead
+      ? null
+      : await readCard(prisma, this.stripe, id).catch((e) => (unread(e), null));
     const { saved, feeChange } = await underTenantPriceLock(id, async () => {
-      const told = await priceTold(deps, id).catch(unread);
-      const sent = { prorated: false };
+      const card = await priceBefore(prisma, pricing, id, read).catch(unread);
+      const move: PlanMove = { before: card === "failed" ? undefined : (card?.before ?? null) };
       // W-3027: whatever the save left on the row, saved or failed, a scheduled price due now goes on the card now.
-      const saved = await this.updatePlanLocked(id, dto, adminId, sent).finally(() =>
+      const saved = await this.updatePlanLocked(id, dto, adminId, move).finally(() =>
         this.scheduledPrice?.applyDueLocked(id),
       );
-      const feeChange = told && (await planMoveFee(deps, id, told, sent.prorated).catch(unread));
+      if (!card || card === "failed") return { saved, feeChange: card };
+      const { sub, coupons } = card;
+      const charged = card.charged || !!move.moved;
+      const feeChange = await priceAfter(pricing, card, move.moved)
+        .then((after) => after && owedPriceMail(prisma, sub, after, { charged, coupons }))
+        .catch(unread);
       return { saved, feeChange };
     });
     // the back office page says whether the business was told
-    return { ...saved, notice: await this.sendFeeChange(id, feeChange) };
+    return { ...saved, cardUnread: !read, notice: await this.sendFeeChange(id, feeChange) };
+  }
+
+  private noPrice(id: string) {
+    return (e: Error) => {
+      this.logger.warn(`Price change for tenant ${id}: no price mail: ${e.message}`);
+      return "failed" as const;
+    };
   }
 
   /** The scheduled move due at the coming renewal, at its own price. Stripe never moves a yearly card, so none there. */
@@ -1115,8 +1139,7 @@ export class PlatformAdminService {
     id: string,
     dto: UpdateTenantPlanDto,
     adminId: string | null,
-    /** Filled in here: did Stripe get a part-month difference? */
-    sent: { prorated: boolean },
+    move: PlanMove,
   ) {
     // SA-140: class/deletedAt added so wasPaying/isPaying below can use the shared isPayingRow
     // predicate — this select previously fetched only status, silently missing the two other
@@ -1287,6 +1310,7 @@ export class PlatformAdminService {
             toPlan: definition.planKey,
             effectiveAt: priorSub.periodEnd,
             platformAdmin: true,
+            before: move.before,
           },
           { amountDelta: 0, actorId: adminId, tx },
         );
@@ -1406,7 +1430,15 @@ export class PlatformAdminService {
       { prisma: this.prisma, stripe: this.stripe, logger: this.logger },
       fromKey === targetPlanKey ? { ...flowArgs, stripeSubId: null } : flowArgs,
     );
-    sent.prorated = flow.ctx.pushed && flow.ctx.proration === "create_prorations";
+    if (fromKey !== targetPlanKey) move.moved = flow.ctx;
+    // W-3090, read by plan-move-notice.ts: nothing when the plan stays and nothing waited; null = the card ended
+    const said =
+      fromKey === targetPlanKey
+        ? priorSub?.downgradeToPlanKey && { before: move.before }
+        : {
+            before: flow.ctx.pushed || flow.ctx.live ? move.before : null,
+            partMonth: partMonthOf(flow.ctx),
+          };
     const written = this.prisma.$transaction(async (tx) => {
       await this.planTransition.onPlanChange(tx, transition, preparedTransition);
       // Hook FIRST (house lock order: snapshot/config rows before tenant rows, as upgrade() does).
@@ -1511,7 +1543,7 @@ export class PlatformAdminService {
           fromPlan: priorSub?.planKey ?? null,
           toPlan: definition.planKey,
           platformAdmin: true,
-          ...(flow.ctx.pushed ? { partMonth: sent.prorated } : {}), // W-3090: read by plan-move-notice.ts
+          ...said,
           ...(flow.ctx.idempotencyKey ? { stripeIdempotencyKey: flow.ctx.idempotencyKey } : {}),
         },
         { amountDelta: roundMoney(nextContribution - priorContribution), actorId: adminId, tx },
@@ -2692,11 +2724,13 @@ export class PlatformAdminService {
 
   private async sendFeeChange(
     id: string,
-    feeChange: FeeChangeFacts | null,
-  ): Promise<"sent" | "skipped" | "no_recipients" | "failed" | "none"> {
+    feeChange: FeeChangeFacts | "failed" | null,
+  ): Promise<"sent" | "skipped" | "no_recipients" | "failed" | "test_business" | "none"> {
     if (!feeChange || !this.billingNotifications) return "none";
+    if (feeChange === "failed") return feeChange;
     try {
-      return (await this.billingNotifications.notifyFeeChanged(id, feeChange)).status;
+      const { status, held } = await this.billingNotifications.notifyFeeChanged(id, feeChange);
+      return held ? "test_business" : status;
     } catch (e) {
       this.logger.warn(`Fee-change email failed for tenant ${id}: ${(e as Error).message}`);
       return "failed";
@@ -2726,6 +2760,8 @@ export class PlatformAdminService {
         downgradeToPlanKey: true, // R1 Option B: an early pre-renewal push may have lowered Stripe's price
         stripeSubId: true,
         stripeCustomerId: true,
+        downgradeEffectiveAt: true,
+        periodStart: true,
         periodEnd: true, // AUTOPAY-1 PR-A4: the next-cycle day in the fee-change email
         billingInterval: true,
         cycle: true, // #4828 MINOR 1: billingIntervalOf falls back to the cycle
@@ -2759,7 +2795,6 @@ export class PlatformAdminService {
 
     const effective = dto.effective ?? "next_cycle";
     const before = await this.platformPricingService.resolveTenantPricing(id).catch(() => null);
-    const moveBefore = await this.waitingMove(id, existing);
     const pushed = await this.billingService.pushResolvedPriceToStripe(id, {
       effective,
       proposed,
@@ -2792,6 +2827,12 @@ export class PlatformAdminService {
       priceOverrideAnnual: proposed.annual,
       priceOverridePlanKey: proposed.planKey,
     };
+    // W-3090: what the business pays before and after this save, for its mail and for the record the next one reads
+    const card = existing && { ...existing, tenantId: id };
+    const unread = this.noPrice(id);
+    const price = card?.stripeSubId
+      ? await priceSave(this.platformPricingService, card, pushed, proposed).catch(unread)
+      : null;
     const localWrite = this.prisma.$transaction(async (tx) => {
       // B864 / SA-277 (SA-163 shape): lock → read paying-set inputs → decide; a racing
       // activation serialises here.
@@ -2857,6 +2898,19 @@ export class PlatformAdminService {
           { amountDelta: roundMoney(dto.monthly!), actorId: adminId, tx },
         );
       }
+      if (price && price !== "failed" && price.changed)
+        await this.billingEventService.emit(
+          id,
+          BILLING_EVENTS.PLAN_CHANGED,
+          {
+            platformAdmin: true,
+            source: "price_save",
+            planKey: currentPlan,
+            before: price.before,
+            partMonth: price.partMonth,
+          },
+          { amountDelta: 0, actorId: adminId, tx },
+        );
     });
     try {
       await localWrite;
@@ -2896,30 +2950,12 @@ export class PlatformAdminService {
 
     // AUTOPAY-1 PR-A4: decided here, under the lock, from the pre-change read and Stripe's own figures; SENT by the
     // caller after the lock is released (#4828 MINOR 2).
-    // W-3058: a change of the coming renewal names what that day charges: a waiting move's price, else Stripe's.
-    let feeChange: FeeChangeFacts | null = null;
-    const prorated = pushed.proration === "create_prorations";
-    const moveAfter = prorated ? null : await this.waitingMove(id, existing);
-    const oldAmount = (prorated ? null : moveBefore?.monthly) ?? pushed.oldAmount;
-    const newAmount = moveAfter?.monthly ?? pushed.newAmount;
-    if (
-      dto.notify !== false &&
-      existing?.stripeSubId &&
-      pushed.synced &&
-      oldAmount != null &&
-      newAmount != null &&
-      oldAmount !== newAmount
-    ) {
-      feeChange = {
-        version: existing.updatedAt,
-        oldAmount,
-        newAmount,
-        // #4828 MINOR 1: the stamped interval, else the cycle (a yearly row with no stamp is still yearly)
-        interval: billingIntervalOf(existing) === "year" ? "year" : "month",
-        prorated,
-        onDay: prorated ? null : (existing.periodEnd ?? null),
-      };
-    }
+    const feeChange =
+      dto.notify === false
+        ? null
+        : price && price !== "failed"
+          ? await owedPriceMail(this.prisma, card!, price.after, { charged: true }).catch(unread)
+          : price;
 
     return { saved: { ...pricing, sync: pushed }, feeChange };
   }

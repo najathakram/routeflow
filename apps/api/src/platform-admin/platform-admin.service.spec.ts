@@ -4327,9 +4327,20 @@ describe("PlatformAdminService — audit provenance", () => {
       };
       const nextCycle = { synced: true, oldAmount: 99, newAmount: 129, proration: "none" as const };
       let notifyFeeChanged: jest.Mock;
+      let savedAt: Date;
       beforeEach(() => {
         notifyFeeChanged = jest.fn().mockResolvedValue({ status: "sent", recipients: 2 });
         (service as any).billingNotifications = { notifyFeeChanged };
+        // W-3090: what a save wrote on its event is what its mail is decided from
+        savedAt = new Date("2026-12-01T06:00:00.000Z");
+        (prisma as any).billingNotificationLog = { findFirst: jest.fn().mockResolvedValue(null) };
+        (prisma as any).billingEvent.findMany = jest.fn(async () =>
+          billingEventService.emit.mock.calls.map(([, type, payload]) => ({
+            type,
+            payload,
+            createdAt: savedAt,
+          })),
+        );
         (prisma as any).tenantSubscription.findUnique.mockResolvedValue(cardPayer);
         billingServiceMock.pushResolvedPriceToStripe.mockResolvedValue(nextCycle);
       });
@@ -4342,11 +4353,12 @@ describe("PlatformAdminService — audit provenance", () => {
         );
         expect(notifyFeeChanged).toHaveBeenCalledTimes(1);
         expect(notifyFeeChanged).toHaveBeenCalledWith(TENANT_ID, {
-          version: VERSION,
-          oldAmount: 99,
-          newAmount: 129,
+          version: savedAt,
+          now: null,
+          due: 129,
           interval: "month",
-          prorated: false,
+          partMonth: false,
+          charged: true,
           onDay: PERIOD_END,
         });
         expect((res as any).notice).toBe("sent");
@@ -4366,9 +4378,10 @@ describe("PlatformAdminService — audit provenance", () => {
           { monthly: 129, effective: "now_prorated" } as any,
           ADMIN_ID,
         );
-        expect(notifyFeeChanged.mock.calls[0][1]).toMatchObject({ prorated: true });
+        expect(notifyFeeChanged.mock.calls[0][1]).toMatchObject({ partMonth: true, now: 129 });
 
         notifyFeeChanged.mockClear();
+        billingEventService.emit.mockClear();
         billingServiceMock.pushResolvedPriceToStripe.mockResolvedValue(nextCycle);
         await service.updateTenantPriceOverride(
           TENANT_ID,
@@ -4376,7 +4389,8 @@ describe("PlatformAdminService — audit provenance", () => {
           ADMIN_ID,
         );
         expect(notifyFeeChanged.mock.calls[0][1]).toMatchObject({
-          prorated: false,
+          partMonth: false,
+          now: null,
           onDay: PERIOD_END,
         });
       });
@@ -4442,11 +4456,11 @@ describe("PlatformAdminService — audit provenance", () => {
         expect((res as any).notice).toBe("none");
       });
 
-      it("A4.5 the email's figures equal the audit row's sync.oldAmount / sync.newAmount", async () => {
+      it("A4.5 the email's figure equals the audit row's sync.newAmount", async () => {
         await service.updateTenantPriceOverride(TENANT_ID, { monthly: 129 } as any, ADMIN_ID);
         const sync = auditLog.mock.calls[0][0].meta.sync;
         const sent = notifyFeeChanged.mock.calls[0][1];
-        expect([sent.oldAmount, sent.newAmount]).toEqual([sync.oldAmount, sync.newAmount]);
+        expect(sent.due).toBe(sync.newAmount);
       });
 
       it.each([

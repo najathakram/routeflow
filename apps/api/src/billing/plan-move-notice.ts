@@ -1,173 +1,225 @@
-import type { PrismaService } from "../prisma/prisma.service";
+import type { TenantSubscription } from "@prisma/client";
 import { fromCents, toCents } from "@routeflow/pricing";
+import type { PrismaService } from "../prisma/prisma.service";
+import type { PlanChangeCtx } from "./addon-inclusion";
 import type { FeeChangeFacts } from "./billing-notification.service";
 import { discountsOn } from "./coupon-unbilled";
 import { BILLING_EVENTS } from "./plan-catalog.constants";
 import { PUSHED_PRICE_META } from "./plan-change-stripe";
 import type { PlatformPricingService } from "./platform-pricing.service";
-import { stripeAddonItemIds } from "./stripe-addon-items";
+import type { PricePushResult, ProposedOverride } from "./price-override";
+import { CHECKOUT_ADDON_EXPAND, stripeAddonItemIds } from "./stripe-addon-items";
 import { isLiveStripeSubscriptionStatus, stripeBaseItem } from "./stripe-period";
 import type { StripeService } from "./stripe.service";
 import { billingIntervalOf } from "./subscribe-cycle-guard";
 
+/** W-3090: what a card pays for the plan: now, and from the next renewal on. null = Stripe could not be read. */
+export type PriceStatement = {
+  now: number | null;
+  due: number | null;
+};
+
+type Sub = Pick<
+  TenantSubscription,
+  "tenantId" | "updatedAt" | "periodStart" | "periodEnd" | "cycle" | "billingInterval"
+>;
+
+const isYearly = (sub: Sub) => billingIntervalOf(sub) === "year";
+
 /**
- * W-3090: a plan change the back office makes tells a card payer its new price, through the one fee-change mail. Read
- * `priceTold` before the save and `planMoveFee` after it, both inside the business's price lock.
+ * The one statement, before and after a save. `kept`: the card's price while nothing waits. Stripe never moves a yearly
+ * card on the day of a scheduled move.
  */
-interface Deps {
-  prisma: PrismaService;
-  pricing: PlatformPricingService;
-  stripe: Pick<StripeService, "retrieveSubscriptionWithDiscounts">;
+async function priceStatement(
+  pricing: PlatformPricingService,
+  sub: Sub,
+  now: number | null,
+  kept: number | null,
+  proposed?: ProposedOverride,
+): Promise<PriceStatement> {
+  const move =
+    sub.periodEnd && !isYearly(sub)
+      ? await pricing.scheduledPrice(sub.tenantId, sub.periodEnd, proposed)
+      : null;
+  return { now, due: move ? move.monthly : kept };
 }
 
-type Sub = NonNullable<Awaited<ReturnType<PrismaService["tenantSubscription"]["findUnique"]>>>;
-
-interface MovePayload {
-  fromPlan?: string | null;
-  toPlan?: string | null;
-  effectiveAt?: string;
-  platformAdmin?: boolean;
-  /** The price the business was shown when it scheduled the move itself. */
-  monthly?: number | null;
-  /** Only on a back office move the card was sent: did it get a part-month difference? */
-  partMonth?: boolean;
-  source?: string;
-  toStatus?: string;
+/** Stripe's answer, read BEFORE the price lock (up to 3 s). Throws when it does not come. */
+export async function readCard(
+  prisma: PrismaService,
+  stripe: Pick<StripeService, "retrieveSubscriptionWithDiscounts">,
+  tenantId: string,
+) {
+  const sub = await prisma.tenantSubscription.findUnique({ where: { tenantId } });
+  if (!sub?.stripeSubId || sub.externalPayment) return { sub, live: null };
+  const options = { expand: CHECKOUT_ADDON_EXPAND, timeoutMs: 3_000 };
+  return { sub, live: await stripe.retrieveSubscriptionWithDiscounts(sub.stripeSubId, options) };
 }
 
-export type PriceTold = NonNullable<Awaited<ReturnType<typeof priceTold>>>;
+export type CardPrice = NonNullable<Awaited<ReturnType<typeof priceBefore>>>;
 
-const DAY_MS = 86_400_000;
-const amountOf = (yearly: boolean, p: { monthly: number; annual: number }) =>
-  yearly ? p.annual : p.monthly;
-
-/** What a business's card pays, and what the business was last told for the coming renewal; null = no card is charged. */
-export async function priceTold({ prisma, pricing, stripe }: Deps, tenantId: string) {
+/** Under the price lock, before the save. null = no card is charged. `read` counts only while the row is as it was. */
+export async function priceBefore(
+  prisma: PrismaService,
+  pricing: PlatformPricingService,
+  tenantId: string,
+  read: Awaited<ReturnType<typeof readCard>> | null,
+) {
   const sub = await prisma.tenantSubscription.findUnique({ where: { tenantId } });
   if (!sub?.stripeSubId || sub.externalPayment) return null;
-  // One read, capped at 10 s. Unread, the mail leaves out what only Stripe knows.
-  let live: any = null;
-  try {
-    live = await stripe.retrieveSubscriptionWithDiscounts(sub.stripeSubId);
-  } catch {
-    // the save goes on, and so does the mail
-  }
+  const same = read?.sub?.stripeSubId === sub.stripeSubId && +read.sub.updatedAt === +sub.updatedAt;
+  const live: any = same ? read.live : null;
   if (live && !isLiveStripeSubscriptionStatus(live.status)) return null;
 
-  const yearly = billingIntervalOf(sub) === "year";
-  const today = await pricing.resolveTenantPricing(tenantId);
-  const listed = amountOf(yearly, today);
-  const price =
-    live && stripeBaseItem(live, await stripeAddonItemIds(prisma, tenantId, live))?.price;
-  const cents: number | null =
-    price?.recurring?.interval === (yearly ? "year" : "month") ? price.unit_amount : null;
-
-  // Stripe never moves a yearly card on the day of a scheduled move: it keeps its yearly price
-  const movesAt = yearly ? null : sub.downgradeEffectiveAt;
-  const move = movesAt && (await pricing.scheduledPrice(tenantId, movesAt));
-  // the waiting move's price is put on the card up to 48 h before the renewal
+  const addons = await stripeAddonItemIds(prisma, tenantId, live);
+  const item = live && stripeBaseItem(live, addons);
+  const readable =
+    item && !addons.has(item.id) && item.price?.recurring?.interval === billingIntervalOf(sub);
+  const cents: number | null = readable ? item.price.unit_amount : null;
+  const paid = cents == null ? null : fromCents(cents);
+  // up to 48 h before the renewal the waiting move's price is put on the card; it is taken off when the plan stays
+  const at = isYearly(sub) ? null : sub.downgradeEffectiveAt;
+  const move = at && cents != null ? await pricing.scheduledPrice(tenantId, at) : null;
   const pushed =
     !!move &&
-    cents != null &&
     (cents === toCents(move.monthly) ||
       live.metadata?.[PUSHED_PRICE_META] === `${sub.planKey}:${cents}`);
-  const billed = cents == null ? null : fromCents(cents);
+  const kept = pushed ? (await pricing.resolveTenantPricing(tenantId)).monthly : paid;
+  const now = pushed && at! > new Date() ? kept : paid;
   return {
     sub,
-    yearly,
-    planKey: today.planKey,
-    /** What the card pays when the plan stays: a price pushed for the move is taken off again. */
-    kept: pushed ? listed : (billed ?? listed),
-    /** What the card pays now; null = Stripe could not be read. */
-    paid: pushed && movesAt! > new Date() ? listed : billed,
+    kept,
+    charged: !!live,
     coupons: discountsOn(live, sub.periodEnd ?? new Date()),
-    ...(await lastTold(prisma, sub, yearly, move)),
+    before: await priceStatement(pricing, sub, now, kept),
   };
 }
 
+/** After the save. `moved`: what Stripe did with a move at once; it finds an ended card too (null = no card is charged). */
+export async function priceAfter(
+  pricing: PlatformPricingService,
+  { sub, before, kept }: CardPrice,
+  moved?: PlanChangeCtx,
+): Promise<PriceStatement | null> {
+  if (!moved) return priceStatement(pricing, sub, before.now, kept);
+  if (!moved.pushed && !moved.live) return null;
+  const plan = await pricing.resolveTenantPricing(sub.tenantId);
+  const price = isYearly(sub) ? plan.annual : plan.monthly;
+  return priceStatement(pricing, sub, partMonthOf(moved) ?? before.now, price);
+}
+
+/** The plan's price Stripe was sent a part-month amount for (not only an add-on's), if it was. */
+export const partMonthOf = ({ proration, priceCents }: PlanChangeCtx) =>
+  proration === "create_prorations" && priceCents != null ? fromCents(priceCents) : undefined;
+
+/** The Pricing card's save: the statement before and after it, from the push. null = the card was not sent the price. */
+export async function priceSave(
+  pricing: PlatformPricingService,
+  sub: Sub & { downgradeEffectiveAt: Date | null },
+  { synced, oldAmount: was, newAmount: is, proration }: PricePushResult,
+  proposed: ProposedOverride,
+) {
+  if (!synced || was == null || is == null) return null;
+  const before = await priceStatement(pricing, sub, was, was);
+  // between the renewal and the nightly job this month was paid at the waiting move's price
+  if (sub.downgradeEffectiveAt && sub.downgradeEffectiveAt <= new Date()) before.now = before.due;
+  const partMonth = proration === "create_prorations" && was !== is ? is : undefined;
+  const after = await priceStatement(pricing, sub, partMonth ?? before.now, is, proposed);
+  // the card no longer shows what this month was paid at, or the coming price is another one: kept on the record
+  const changed = before.now !== is || before.due !== after.due;
+  return { before, after, partMonth, changed };
+}
+
+interface Payload {
+  fromPlan?: string | null;
+  toPlan?: string | null;
+  platformAdmin?: boolean;
+  scheduled?: boolean;
+  source?: string;
+  toStatus?: string;
+  /** Its own scheduled move: the price it was shown. */
+  monthly?: number | null;
+  /** A back office save: the statement before it (null = no card). Missing on rows older than W-3090. */
+  before?: PriceStatement | null;
+  /** The price Stripe prorated to in that save. */
+  partMonth?: number;
+}
+
 /**
- * From the record, not from today's figures. `told`: the newest price mail since the coming renewal was first changed, or
- * since the business scheduled the move itself (then its own page and mail said that move's price). `unsent`: the back
- * office moved the plan at once, the card was sent the new price, and no price mail went out since.
+ * The price mail the record still owes once a save is written; null = none, "failed" = one is owed and its figure could
+ * not be read. The business was last told by a price mail or by its own move; the back office saves since then each carry
+ * the statement before them, so the oldest one holds what was true when it was told nothing.
  */
-async function lastTold(
+export async function owedPriceMail(
   prisma: PrismaService,
   sub: Sub,
-  yearly: boolean,
-  move: { planKey: string; monthly: number } | null,
-) {
+  after: PriceStatement,
+  card: { charged: boolean; coupons?: number },
+): Promise<FeeChangeFacts | "failed" | null> {
   const { tenantId } = sub;
+  const { PLAN_DOWNGRADE_SCHEDULED, PLAN_CHANGED, SUBSCRIPTION_RESUMED } = BILLING_EVENTS;
   const rows = await prisma.billingEvent.findMany({
     where: {
       tenantId,
-      type: {
-        in: [
-          BILLING_EVENTS.PLAN_DOWNGRADE_SCHEDULED,
-          BILLING_EVENTS.PLAN_CHANGED,
-          BILLING_EVENTS.SUBSCRIPTION_RESUMED,
-        ],
-      },
+      type: { in: [PLAN_DOWNGRADE_SCHEDULED, PLAN_CHANGED, SUBSCRIPTION_RESUMED] },
     },
     orderBy: { createdAt: "desc" },
   });
-  const events = rows.map((e) => ({ ...e, p: e.payload as MovePayload }));
-  // the business moved or kept its plan itself, or the nightly job moved it: what was said before that is over
-  const over = events.findIndex(({ type, p }) =>
-    type === BILLING_EVENTS.PLAN_CHANGED
-      ? !p.platformAdmin && !!p.toPlan && p.fromPlan !== p.toPlan
-      : type === BILLING_EVENTS.SUBSCRIPTION_RESUMED && !p.source && !p.toStatus,
+  const events = rows.map((e) => ({ ...e, p: e.payload as Payload }));
+  const inPeriod = (at: Date) => at >= (sub.periodStart ?? new Date(0));
+
+  const own = events.find(
+    ({ type, p }) =>
+      !p.platformAdmin &&
+      (type === PLAN_CHANGED
+        ? !!p.toPlan && !p.scheduled
+        : type === PLAN_DOWNGRADE_SCHEDULED || (!p.source && !p.toStatus)),
   );
-  // from this period on: between the renewal and the nightly job the move of that day still waits
-  const since = (sub.periodStart?.getTime() ?? 0) - DAY_MS;
-  const moves = events
-    .slice(0, over < 0 ? undefined : over)
-    .filter(({ type, p, createdAt }) =>
-      type === BILLING_EVENTS.PLAN_DOWNGRADE_SCHEDULED
-        ? !yearly && Date.parse(p.effectiveAt ?? "") >= since
-        : p.partMonth != null && createdAt.getTime() >= since,
-    );
-  const ownAt = moves.findIndex(({ p }) => !p.platformAdmin);
-  const own = ownAt < 0 ? undefined : moves[ownAt];
-  const start = own ?? moves.at(-1);
-  if (!start) return { told: null, unsent: null };
   const mail = await prisma.billingNotificationLog.findFirst({
-    where: { tenantId, milestone: "FEE_CHANGED", sentAt: { gte: start.createdAt } },
+    where: {
+      tenantId,
+      milestone: "FEE_CHANGED",
+      ...(own ? { sentAt: { gt: own.createdAt } } : {}),
+    },
     orderBy: { sentAt: "desc" },
   });
-  const atOnce = moves
-    .slice(0, own && ownAt)
-    .find(({ type }) => type === BILLING_EVENTS.PLAN_CHANGED);
-  const unsent = atOnce && !(mail && mail.sentAt >= atOnce.createdAt) ? atOnce.p : null;
-  if (mail) return { told: fromCents(Number(mail.key.split(":").at(-1))), unsent };
-  // a move it scheduled before its price was kept on the event: that plan's price, if that plan still waits
-  const waits = own && own.p.toPlan === move?.planKey ? move?.monthly : null;
-  return { told: own?.p.monthly ?? waits ?? null, unsent };
-}
+  const toldAt = mail?.sentAt ?? own?.createdAt;
+  const saves = events.filter(
+    ({ type, p, createdAt }) =>
+      p.platformAdmin &&
+      type !== SUBSCRIPTION_RESUMED &&
+      (!toldAt || createdAt > toldAt) &&
+      (p.before === undefined
+        ? !!p.fromPlan && p.fromPlan !== p.toPlan && inPeriod(createdAt)
+        : p.before),
+  );
+  const first = saves.at(-1);
 
-/** The mail a plan save owes the business, or null. `prorated`: Stripe was sent `create_prorations` in this save. */
-export async function planMoveFee(
-  { pricing }: Pick<Deps, "pricing">,
-  tenantId: string,
-  { sub, yearly, planKey, kept, paid, coupons, told, unsent }: PriceTold,
-  prorated: boolean,
-): Promise<FeeChangeFacts | null> {
-  const facts = (oldAmount: number | null, newAmount: number, today: boolean): FeeChangeFacts => ({
-    version: sub.updatedAt,
-    oldAmount: oldAmount === newAmount ? null : oldAmount,
-    newAmount,
-    interval: yearly ? "year" : "month",
-    prorated: today,
+  // null = told, but the row is older than W-3090 and does not say what; undefined = no price was named
+  let told: number | null | undefined;
+  if (mail) {
+    const cents = mail.key.split("|")[2];
+    told = cents ? fromCents(Number(cents)) : null;
+  } else if (own?.type === PLAN_DOWNGRADE_SCHEDULED && !isYearly(sub)) told = own.p.monthly ?? null;
+  const saidAt = told === undefined ? first?.createdAt : toldAt;
+  const due = told !== undefined ? told : first ? (first.p.before?.due ?? null) : after.due;
+
+  const recent = saves.filter((e) => inPeriod(e.createdAt));
+  const partMonth = recent.find((e) => e.p.partMonth != null)?.p.partMonth;
+  // a price saved for the next cycle is on the card at once: this period was paid at the price before its first save
+  const paid = recent.map((e) => e.p.before?.now).filter((n) => n != null);
+  const now = partMonth ?? paid.at(-1) ?? after.now;
+  // unknown, or the day it was told for has come and the card pays something else
+  const whole = due == null ? !!first : !!saidAt && !inPeriod(saidAt) && now != null && now !== due;
+  if (after.due == null) return first ? "failed" : null;
+  if (partMonth == null && !whole && (due == null || due === after.due)) return null;
+  return {
+    version: first?.createdAt ?? sub.updatedAt,
+    now: partMonth != null || whole ? now : null,
+    due: after.due,
+    interval: isYearly(sub) ? "year" : "month",
+    partMonth: partMonth != null,
     onDay: sub.periodEnd,
-    coupons,
-  });
-  const after = await pricing.resolveTenantPricing(tenantId);
-  const same = after.planKey === planKey;
-  // its own plan saved again sends the card nothing, whatever that plan's list price is now
-  const card = same ? kept : amountOf(yearly, after);
-  if (!same && prorated && card !== (paid ?? kept)) return facts(paid, card, true);
-  const move = !yearly && sub.periodEnd && (await pricing.scheduledPrice(tenantId, sub.periodEnd));
-  if (unsent && same && !move) return facts(null, card, unsent.partMonth === true);
-  const due = move ? move.monthly : card;
-  const from = told ?? paid;
-  return !unsent && (from ?? kept) === due ? null : facts(from, due, false);
+    ...card,
+  };
 }

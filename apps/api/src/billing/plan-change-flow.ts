@@ -186,6 +186,7 @@ export async function beginStripeFirstPlanChange(
     idempotencyKey: push.key,
     proration: push.proration,
     live: push.live,
+    priceCents: push.revert?.baseChanged ? push.newAmountCents : undefined,
   };
   return {
     ctx,

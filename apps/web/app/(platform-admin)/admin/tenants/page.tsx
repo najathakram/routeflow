@@ -244,6 +244,7 @@ export default function AdminTenantsPage() {
     setBulkError(null);
     setMailNote(null);
     const ids = Array.from(selected);
+    const nameOf = new Map(data?.data.map((t) => [t.id, tenantDisplayName(t)]));
     const moved: Parameters<typeof bulkPriceMailNote>[0] = [];
     try {
       for (const id of ids) {
@@ -259,8 +260,9 @@ export default function AdminTenantsPage() {
           const { data } = await superAdminClient.patch(`/platform-admin/tenants/${id}/plan`, {
             plan: bulkPlan,
             reason: moveReason,
+            ...(moved.some((m) => m.cardUnread) && { skipCardRead: true }),
           });
-          moved.push(data);
+          moved.push({ ...data, name: nameOf.get(id) ?? data.slug });
         }
       }
       setSelected(new Set());

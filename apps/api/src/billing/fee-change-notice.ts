@@ -11,14 +11,17 @@ import { usd } from "./payment-due-notice";
  */
 export interface FeeChangeEmailInput {
   businessName: string;
-  /** W-3090: null = not known, or not to be named: the mail gives the new price alone. */
-  oldAmount: number | null;
-  newAmount: number;
+  /** W-3090: the price now; null = it did not change, or is not known. */
+  now: number | null;
+  /** The price from the next renewal on. */
+  due: number;
   interval: "month" | "year" | null;
-  /** Stripe sent `create_prorations`: the change applies today, with a part-month difference. */
-  prorated: boolean;
+  /** Stripe was sent a part-month amount for the plan's price. */
+  partMonth: boolean;
+  /** The card is known to be live, so the mail may say that it is charged. */
+  charged: boolean;
   onDay: string | null;
-  /** W-3090: how many coupons still count on the day the new price is charged: the card pays less than `newAmount`. */
+  /** W-3090: how many coupons still count on the day the new price is charged: the card pays less than that. */
   coupons?: number;
 }
 
@@ -26,30 +29,25 @@ export const FEE_CHANGE_SUBJECT = `Your ${BRAND.name} price is changing`;
 
 export function feeChangeEmail(p: FeeChangeEmailInput): BillingEmailTemplate {
   const price = p.interval === "year" ? "yearly price" : "monthly price";
-  const to = usd(toCents(p.newAmount));
-  const beforeCoupon = ` That is the price before your coupon${p.coupons! > 1 ? "s" : ""}.`;
-  const from = p.oldAmount == null ? [" "] : [" from ", { b: usd(toCents(p.oldAmount)) }, " "];
-  const lines: NoticeLine[] = p.prorated
-    ? [
-        [
-          `Your ${price} `,
-          ...(p.oldAmount == null ? ["is now "] : ["changes today", ...from, "to "]),
-          { b: to },
-          ".",
-          p.coupons ? beforeCoupon : "",
-        ],
-        "Your next invoice includes a part-month difference.",
-      ]
-    : [
-        [
-          `Your ${price} changes`,
-          ...from,
-          "to ",
-          { b: to },
-          ...(p.onDay ? [" on ", { b: p.onDay }, "."] : [" from your next bill."]),
-          p.coupons ? beforeCoupon : " Your card is charged the new price automatically.",
-        ],
-      ];
+  const figure = (amount: number) => ({ b: usd(toCents(amount)) });
+  const from = `From ${p.onDay ?? "your next bill on"}`;
+  const statement: NoticeLine =
+    p.now == null
+      ? [`${from} your ${price} is `, figure(p.due), "."]
+      : [
+          `Your ${price} is `,
+          figure(p.now),
+          " now.",
+          ...(p.now === p.due ? [] : [` ${from} it's `, figure(p.due), "."]),
+        ];
+  if (p.coupons)
+    statement.push(` That is the price before your coupon${p.coupons > 1 ? "s" : ""}.`);
+  else if (p.charged && !p.partMonth)
+    statement.push(" Your card is charged the new price automatically.");
+  const lines: NoticeLine[] = [
+    statement,
+    ...(p.partMonth ? ["Your next invoice includes a part-month difference."] : []),
+  ];
   return routeflowNotice({
     subject: FEE_CHANGE_SUBJECT,
     heading: FEE_CHANGE_SUBJECT,

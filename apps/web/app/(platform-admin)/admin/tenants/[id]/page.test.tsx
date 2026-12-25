@@ -1488,6 +1488,10 @@ describe("R49: the tenant page plan change needs a reason", () => {
       { notice: "no_recipients" },
       "Plan changed to Growth. No email was sent: the business has no active admin.",
     ],
+    [
+      { notice: "test_business", plan: "STARTER" },
+      "Plan changed to Growth. Not sent. Test businesses don't send email.",
+    ],
     [{ notice: "none" }, "Plan changed to Growth."],
     [{ notice: "skipped" }, "Plan changed to Growth."],
     [{}, "Plan changed to Growth."],

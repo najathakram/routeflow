@@ -4,6 +4,7 @@ import { accountAdminsOf } from "./account-admins";
 import { AUTO_LOCK_SKIP_MILESTONE_PREFIX } from "./auto-lock-gate";
 import { resolveZone } from "../common/tenant-time-zone";
 import { EmailService } from "../email/email.service";
+import { MAIL_WALL_HOLD_CODE } from "../email/recipient-wall";
 import { formatReceiptMoney, roundMoney } from "@routeflow/pricing";
 import type { DowngradeNoticeDetails } from "./downgrade-customer-note";
 import {
@@ -57,6 +58,8 @@ export interface RfInvoiceDeliveryResult {
   status: "sent" | "no_recipients" | "failed" | "skipped";
   /** Admins who accepted the mail: a COUNT, never an address. */
   recipients: number;
+  /** Set when the mail wall held it: a test business, and no try will change that. */
+  held?: true;
 }
 
 interface AdminContact {
@@ -64,17 +67,17 @@ interface AdminContact {
   name: string;
 }
 
-/** AUTOPAY-1 PR-A4: one super-admin fee change on a card payer, in Stripe's own figures (dollars). */
+/** AUTOPAY-1 PR-A4, W-3090: what a card payer is told about its price (dollars); the fields as in FeeChangeEmailInput. */
 export interface FeeChangeFacts {
-  /** The override row's `updatedAt` BEFORE the change (the push's version). */
-  version: Date | string | null;
-  /** W-3090: null = what the card paid is not known. */
-  oldAmount: number | null;
-  newAmount: number;
+  /** The first save this mail tells about: two saves in a row that owe the same mail send it once. */
+  version: Date;
+  now: number | null;
+  due: number;
   interval: "month" | "year" | null;
-  prorated: boolean;
+  partMonth: boolean;
+  charged: boolean;
   /** The next-cycle day (the period end); null when unknown. */
-  onDay: Date | string | null;
+  onDay: Date | null;
   /** W-3090: the coupons Stripe holds that count on that day, when the change read them. */
   coupons?: number;
 }
@@ -183,7 +186,7 @@ export class BillingNotificationService {
       dateFor: (d: Date) => string,
     ) => BillingEmailTemplate,
     progress: { delivered: number; accepted?: string[] } = { delivered: 0 },
-  ): Promise<{ admins: number; delivered: number }> {
+  ): Promise<{ admins: number; delivered: number; held?: true }> {
     const admins = await this.adminsOf(tenantId);
     if (!admins.length) return { admins: 0, delivered: 0 };
     const [businessName, timezone] = await Promise.all([
@@ -192,6 +195,7 @@ export class BillingNotificationService {
     ]);
     const dateFor = (d: Date) => this.formatDate(d, timezone);
     let delivered = 0;
+    let held: true | undefined;
     for (const admin of admins) {
       const tmpl = build(admin, businessName, dateFor);
       const result = await this.email.sendPlatform({
@@ -206,9 +210,9 @@ export class BillingNotificationService {
         delivered++;
         progress.delivered++;
         progress.accepted?.push(admin.email);
-      }
+      } else if (result.holdCode === MAIL_WALL_HOLD_CODE) held = true;
     }
-    return { admins: admins.length, delivered };
+    return { admins: admins.length, delivered, held };
   }
 
   /**
@@ -289,33 +293,26 @@ export class BillingNotificationService {
   }
 
   /**
-   * AUTOPAY-1 PR-A4: the fee-change email to every account admin of a card payer, once per change: the claim is keyed
-   * on the override row's `updatedAt` BEFORE the change and the new amount in cents, so a double submit sends once and a
-   * new amount is a new email. The next-cycle day prints in the business's zone. Never throws (`sendIfClaimed`).
+   * AUTOPAY-1 PR-A4: the fee-change email to every account admin of a card payer, once per change. W-3090: the claim's key
+   * holds what was said ("version|now|due", cents), read back by `owedPriceMail`. The next-cycle day prints in the
+   * business's zone. Never throws (`sendIfClaimed`).
    */
   async notifyFeeChanged(
     tenantId: string,
     facts: FeeChangeFacts,
   ): Promise<RfInvoiceDeliveryResult> {
-    const key = `${facts.version ? new Date(facts.version).toISOString() : "none"}:${toCents(facts.newAmount)}`;
+    const { version, ...said } = facts;
+    const now = facts.now == null ? "" : toCents(facts.now);
+    const key = `${version.toISOString()}|${now}|${toCents(facts.due)}`;
     const { zone } = await resolveZone(this.prisma, { tenantId });
-    const onDay = facts.onDay ? noticeDeadlineDay(new Date(facts.onDay), zone) : null;
+    const onDay = facts.onDay ? noticeDeadlineDay(facts.onDay, zone) : null;
     const stored = (await this.hasCouponOn(tenantId, facts.onDay)) ? 1 : 0;
     const coupons = Math.max(facts.coupons ?? 0, stored);
     return this.sendIfClaimed(
       tenantId,
       "FEE_CHANGED",
       key,
-      (_admin, businessName) =>
-        feeChangeEmail({
-          businessName,
-          oldAmount: coupons > 1 ? null : facts.oldAmount,
-          newAmount: facts.newAmount,
-          interval: facts.interval,
-          prorated: facts.prorated,
-          onDay,
-          coupons,
-        }),
+      (_admin, businessName) => feeChangeEmail({ ...said, businessName, onDay, coupons }),
       () => this.claimAndFreeMoves(tenantId, "FEE_CHANGED", key),
     );
   }
@@ -400,7 +397,7 @@ export class BillingNotificationService {
     try {
       won = await claim();
       if (!won) return { status: "skipped", recipients: 0 };
-      const { admins, delivered } = await this.deliverToAdmins(tenantId, build, progress);
+      const { admins, delivered, held } = await this.deliverToAdmins(tenantId, build, progress);
       if (!admins) {
         // Nobody to notify right now - release so a later-added admin still gets it, same
         // "a claim is a promise it was DELIVERED" rule as a failed send below.
@@ -409,7 +406,7 @@ export class BillingNotificationService {
       }
       if (!delivered) {
         await this.release(tenantId, milestone, key);
-        return { status: "failed", recipients: 0 };
+        return { status: "failed", recipients: 0, ...(held && { held }) };
       }
       return { status: "sent", recipients: delivered };
     } catch (e) {
