@@ -91,15 +91,21 @@ export class ScheduledPriceChangeService {
     return underTenantPriceLock(tenantId, () => this.applyLocked(tenantId, now));
   }
 
-  /** The tenants whose scheduled downgrade is due for the backup sweep: Stripe-billed, period ends within 48 h. */
-  async dueTenantIds(now: Date = new Date(), tenantId?: string): Promise<string[]> {
+  /**
+   * The tenants whose scheduled downgrade is due for the backup sweep: Stripe-billed, period ends within 48 h.
+   * `late`: also a move whose day has passed and that the night job has not made yet ({@link applyDueLocked}).
+   */
+  async dueTenantIds(now: Date = new Date(), tenantId?: string, late = false): Promise<string[]> {
     const rows = await this.prisma.tenantSubscription.findMany({
       where: {
         tenantId,
         stripeSubId: { not: null },
         downgradeToPlanKey: { not: null },
-        // After the period end there is nothing left to do (the invoice is cut): never a candidate.
-        downgradeEffectiveAt: { gt: now, lte: new Date(now.getTime() + SCHEDULED_PRICE_LEAD_MS) },
+        // After the period end there is nothing left to do for the sweep (the invoice is cut): never a candidate.
+        downgradeEffectiveAt: {
+          gt: late ? new Date(0) : now,
+          lte: new Date(now.getTime() + SCHEDULED_PRICE_LEAD_MS),
+        },
         tenant: { status: "ACTIVE", deletedAt: null },
       },
       select: { tenantId: true },
@@ -119,11 +125,13 @@ export class ScheduledPriceChangeService {
   /**
    * W-3027: the sweep's push for ONE tenant, at once, by a caller that HOLDS the lock and has just saved a plan change:
    * within an hour of the renewal no sweep may come any more. Never throws; a failed push is left to the next sweep.
+   * W-3058: between the renewal and the night job too. The save has just put the old plan's price back on the card, and
+   * no sweep takes it off again. Stripe's own period end still guards a renewal it has not made yet.
    */
   async applyDueLocked(tenantId: string, now: Date = new Date()): Promise<void> {
     try {
-      await this.pushEach(await this.dueTenantIds(now, tenantId), (id) =>
-        this.applyLocked(id, now),
+      await this.pushEach(await this.dueTenantIds(now, tenantId, true), (id) =>
+        this.applyLocked(id, now, true),
       );
     } catch (err) {
       this.logger.error(
@@ -408,7 +416,11 @@ export class ScheduledPriceChangeService {
     );
   }
 
-  private async applyLocked(tenantId: string, now: Date): Promise<ScheduledPriceOutcome> {
+  private async applyLocked(
+    tenantId: string,
+    now: Date,
+    late = false,
+  ): Promise<ScheduledPriceOutcome> {
     const noop = (reason: string): ScheduledPriceOutcome => ({ applied: false, reason });
     // Everything below is built from THIS read, taken under the lock.
     const sub = await this.prisma.tenantSubscription.findUnique({
@@ -429,8 +441,8 @@ export class ScheduledPriceChangeService {
     if (!sub.downgradeToPlanKey || !sub.downgradeEffectiveAt) return noop("no_scheduled_downgrade");
     if (sub.tenant?.status !== "ACTIVE" || sub.tenant.deletedAt != null)
       return noop("tenant_inactive");
-    // NEVER after the period end: by then Stripe has cut (or is cutting) the renewal invoice.
-    if (sub.downgradeEffectiveAt.getTime() <= now.getTime()) return noop("period_ended");
+    // NEVER after the period end: by then Stripe has cut (or is cutting) the renewal invoice. `late` asks Stripe below.
+    if (!late && sub.downgradeEffectiveAt.getTime() <= now.getTime()) return noop("period_ended");
     if (!this.stripe.isConfigured) return noop("stripe_not_configured");
     // W-1523 (SA-1332 follow-up): a link-pending subscription's terms belong to its checkout. The pre-renewal push is
     // skipped before any Stripe read and retried by the next hourly sweep, as the guarded price push does.
@@ -473,7 +485,9 @@ export class ScheduledPriceChangeService {
 
     // Stripe's own clock too: if the renewal is already behind us there is nothing to schedule.
     const period = stripeSubscriptionPeriod(stripeSub, addonIds);
-    if (period && period.periodEnd.getTime() <= now.getTime()) return noop("period_ended");
+    // Not readable: the date on the row counts.
+    const renewsAt = period?.periodEnd ?? sub.downgradeEffectiveAt;
+    if (renewsAt.getTime() <= now.getTime()) return noop("period_ended");
     // W-3027: the coming renewal still belongs to the plan being left. Same day-snap as the invoice, and its tolerance
     // mid-month; a later webhook or the sweep pushes for the renewal on the change's date.
     if (
