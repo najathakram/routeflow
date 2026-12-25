@@ -1430,6 +1430,8 @@ export interface PriceAdjustmentDto {
   items: PriceAdjustmentItem[];
   scope: "SINGLE" | "ALL_CUSTOMER_SINCE";
   sinceDate?: string;
+  /** W-3095, bulk only: the listed invoices to leave as they are. */
+  leaveOutInvoiceIds?: string[];
 }
 
 // ─── Invoice Settings ──────────────────────────────────────────────────────
