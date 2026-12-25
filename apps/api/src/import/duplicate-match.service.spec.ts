@@ -159,7 +159,7 @@ describe("DuplicateMatchService", () => {
       });
 
       const wheres = prisma.vendorBill.findMany.mock.calls.map((c: any[]) => c[0].where);
-      expect(wheres).toHaveLength(2);
+      expect(wheres).toHaveLength(3);
       for (const where of wheres) expect(where.status).toEqual({ not: "VOID" });
     });
 

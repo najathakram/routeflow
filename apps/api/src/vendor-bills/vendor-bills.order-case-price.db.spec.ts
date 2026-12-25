@@ -567,6 +567,27 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
     expect(hit?.onlyAtPieceCost).toBeUndefined();
   });
 
+  it("leaves a void bill out when only its second figure matches", async () => {
+    const { w, old, ask } = await amongNotesBills(0, 0);
+    await prisma.vendorBill.update({ where: { id: old.id }, data: { status: "VOID" } });
+    expect(await ask(999.96, w.supplierId)).toBeNull();
+  });
+
+  it("known limit: a filled line with its case size cleared is not asked about", async () => {
+    const w = await world();
+    await w.bill([{ ...w.line(100, 9.9996), packSize: undefined }], {
+      notes: "Supplier invoice #C-1",
+    });
+    await prisma.vendorBill.updateMany({
+      where: { supplierId: w.supplierId },
+      data: { supplierInvoiceNumber: null },
+    });
+    const newer = await w.bill([{ ...w.line(100, 10), packSize: undefined }]);
+    await expect(
+      w.run(() => bills.update(newer.id, { supplierInvoiceNumber: "C-1" } as any)),
+    ).resolves.toBeDefined();
+  });
+
   // ── W-3069: a match only the second figure finds can always be passed ──────
 
   async function oldNotesOnly(w: Awaited<ReturnType<typeof world>>) {
