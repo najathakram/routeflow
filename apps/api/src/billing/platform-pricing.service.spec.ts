@@ -555,6 +555,17 @@ describe("PlatformPricingService", () => {
       });
     });
 
+    it("W-3058: a move the business scheduled leaves the price on the plan it was set for", async () => {
+      armed({ priceOverrideMonthly: 100, priceOverridePlanKey: "GROWTH" });
+      catalog.getVersionForTenant.mockResolvedValue(makeVersion([makeDefinition(), growth]));
+
+      await expect(service.resolveScheduledMove("tenant-1")).resolves.toMatchObject({
+        planKey: "STARTER",
+        monthly: 99,
+        source: "catalog",
+      });
+    });
+
     it("a special price on a target with no list price", async () => {
       armed({ downgradeToPlanKey: "ENTERPRISE", priceOverrideMonthly: 180 });
       catalog.getVersionForTenant.mockResolvedValue(

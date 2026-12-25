@@ -1,5 +1,6 @@
 import {
   isPricePushFailure,
+  lacksPrice,
   markAfterMove,
   mergeOverride,
   monthlyStep,
@@ -186,6 +187,16 @@ describe("price-override helpers (SA-733 D8 / M7)", () => {
   it("W-3058 markAfterMove: a target with no list price takes the price along, whatever it was set for", () => {
     const move = { from: "SCALE", to: "ENTERPRISE", staysBehind: false, toHasNoPrice: true };
     expect(markAfterMove(row(100, null, "GROWTH"), move)).toBeNull();
+  });
+
+  it("W-3058 lacksPrice: on sale with no list price; Enterprise's price is agreed, and $0 is a price", () => {
+    const plans = [
+      { isCustom: false, monthlyPrice: null },
+      { isCustom: true, monthlyPrice: null },
+      { isCustom: false, monthlyPrice: 0 },
+      undefined,
+    ];
+    expect(plans.map((def) => lacksPrice(def))).toEqual([true, false, false, false]);
   });
 
   it.each([

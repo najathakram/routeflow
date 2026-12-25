@@ -86,7 +86,9 @@ import { resolvePlanPrice } from "./plan-price";
 import { liveTrialEnd } from "./trial-first-charge";
 import {
   afterOwnMove,
+  holdsPrice,
   holdsPriceFor,
+  lacksPrice,
   monthlyStep,
   overrideOn,
   priceOverrideOf,
@@ -956,7 +958,13 @@ export class SubscriptionMutationService {
       // #2223 / SA-444c (ii): a negotiated fee is what the tenant pays — a cycle change or re-subscribe
       // moves the plan/cycle, never the price. Both upsert branches write override ?? catalog.
       // W-3058: on another plan the business picks, the fee stays behind on the plan it was set for.
-      const own = lockedSub && afterOwnMove(lockedSub, { from: lockedFromKey, to: input.planKey });
+      const own =
+        lockedSub &&
+        afterOwnMove(lockedSub, {
+          from: lockedFromKey,
+          to: input.planKey,
+          toHasNoPrice: lacksPrice(def),
+        });
       const override = priceOverrideOf(own, input.planKey);
       const newBase = override ?? def.monthlyPrice;
       const period = keepsTrial ? {} : { cycle: input.cycle, periodStart: now, periodEnd };
@@ -1220,7 +1228,17 @@ export class SubscriptionMutationService {
     // SUBSCRIBE, which is what sets the period.
     const fromKey = this.resolveFromPlanKey(priorSub?.planKey, tenant?.plan);
     // W-3058: the special price as this pick would leave it, and what the business then pays for the plan it picked.
-    const own = priorSub && afterOwnMove(priorSub, { from: fromKey, to: planKey });
+    const own =
+      priorSub &&
+      afterOwnMove(priorSub, {
+        from: fromKey,
+        to: planKey,
+        toHasNoPrice:
+          holdsPrice(priorSub) &&
+          lacksPrice(
+            findPlanDefinition((await this.catalog.getPublishedCatalog()).definitions, toKey),
+          ),
+      });
     const ownPrice = ownFigure(own, planKey, cycle);
     // SA-1347: subscribe() refuses a yearly row (assertSubscribeNotYearlyRow), so the preview never routes
     // one to SUBSCRIBE: every pick that is not NOOP / KEEP_CURRENT is a contact-us.
@@ -1713,7 +1731,7 @@ export class SubscriptionMutationService {
     // stored basePriceSnapshot, NULL ⇒ 0 (a NULL-snapshot row books the full new price and the two
     // figures re-agree). The prorated CHARGE below still nets against the catalog entitlement.
     // W-3058: the fee stays behind on the plan it was set for, or is found again there.
-    const own = afterOwnMove(sub, { from: fromKey, to: planKey });
+    const own = afterOwnMove(sub, { from: fromKey, to: planKey, toHasNoPrice: lacksPrice(def) });
     const fees = { before: priceOverrideOf(sub, fromKey), after: priceOverrideOf(own, planKey) };
     const override = fees.after;
     const newBase = override ?? newMonthly;
@@ -1960,7 +1978,11 @@ export class SubscriptionMutationService {
     }
 
     // W-3058: which plan the special price is for is settled when the move is scheduled.
-    const own = afterOwnMove(sub, { from: fromKey, to: targetPlanKey });
+    const own = afterOwnMove(sub, {
+      from: fromKey,
+      to: targetPlanKey,
+      toHasNoPrice: lacksPrice(def),
+    });
     await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId); // W-1338 L14, under the lock
     // W-3024: a price already pushed for the old target comes off the card before the row points elsewhere
     if (sub.stripeSubId && sub.downgradeToPlanKey && sub.downgradeToPlanKey !== targetPlanKey)

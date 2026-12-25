@@ -101,8 +101,12 @@ export function markAfterMove(
 /** W-3058: the row as a business's OWN move from `from` to `to` leaves it. Only the mark differs. */
 export const afterOwnMove = <T extends SpecialPriceRow>(
   row: T,
-  move: { from: string | null; to: string },
+  move: { from: string | null; to: string; toHasNoPrice?: boolean },
 ): T => ({ ...row, priceOverridePlanKey: markAfterMove(row, { ...move, staysBehind: true }) });
+
+/** A plan on sale without a list price. A custom plan (Enterprise) is not: its price is agreed, see {@link holdsPriceFor}. */
+export const lacksPrice = (def?: { isCustom: boolean; monthlyPrice: unknown }) =>
+  def != null && !def.isCustom && def.monthlyPrice == null;
 
 /** The special fee before and after a move: null where that plan is at its list price. */
 export interface FeeStep {

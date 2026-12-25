@@ -586,6 +586,29 @@ it("4. a special price is the price before and after the move, everywhere", asyn
   });
 });
 
+it("4b. W-3058: a move the business scheduled leaves the special price behind: $150, then $99, everywhere", async () => {
+  const b: Business = {
+    now: "2027-01-30T15:00:00.000Z",
+    paid: [JAN1, FEB1],
+    move: FEB1,
+    special: 150,
+    sub: { priceOverridePlanKey: "GROWTH" },
+  };
+  const hand = world(b);
+  expect({
+    ...(await hand.payNow()),
+    january: await hand.invoice(JAN1, FEB1),
+    february: await hand.invoice(FEB1, MAR1),
+  }).toMatchObject({ card: 9900, january: 15000, february: 9900 });
+
+  const payer = world({
+    ...b,
+    sub: { ...b.sub, stripeSubId: "sub_1" },
+    stripeCents: 15000,
+  });
+  await expect(payer.job.apply("t1")).resolves.toMatchObject({ applied: true });
+});
+
 it("5. the lower package costs more than the old kept price ($79): months after the move cost $99", async () => {
   const b: Business = {
     now: "2027-01-30T15:00:00.000Z",

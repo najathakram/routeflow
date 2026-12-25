@@ -47,6 +47,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
   let pool: Pool;
   let prisma: PrismaClient;
   let createdCatalogId: string | undefined;
+  let otherCatalogs: string[] = [];
   const run = randomUUID().slice(0, 8);
   const tenantIds: string[] = [];
   let seq = 0;
@@ -68,6 +69,13 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
     pool = new Pool({ connectionString: requireLocalDatabaseUrl() });
     prisma = new PrismaClient({ adapter: new PrismaPg(pool) } as any);
     (prisma as any).forSystem = (_reason: string, fn: (db: unknown) => unknown) => fn(prisma);
+    // These rows name exact figures: a catalog an earlier spec left published steps aside until this one is done.
+    const published = await prisma.planVersion.findMany({ where: { status: "PUBLISHED" } });
+    otherCatalogs = published.map((v) => v.id);
+    await prisma.planVersion.updateMany({
+      where: { id: { in: otherCatalogs } },
+      data: { status: "SUPERSEDED" },
+    });
     createdCatalogId = await ensurePublishedCatalog(
       prisma,
       {
@@ -81,15 +89,23 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
       },
       SPEC,
     );
-    // These rows name exact figures: a catalog someone else published would make them mean nothing.
-    if (!createdCatalogId) throw new Error("run on a database with no published catalog");
     await prisma.planDefinition.create({
       data: {
-        planVersionId: createdCatalogId,
+        planVersionId: createdCatalogId as string,
         planKey: "ENTERPRISE",
         name: "Enterprise",
         monthlyPrice: null,
         isCustom: true,
+        featureFlags: [],
+      } as any,
+    });
+    // On sale, but published without a price.
+    await prisma.planDefinition.create({
+      data: {
+        planVersionId: createdCatalogId as string,
+        planKey: "CORE",
+        name: "Core",
+        monthlyPrice: null,
         featureFlags: [],
       } as any,
     });
@@ -275,6 +291,10 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
     await prisma.user.deleteMany({ where });
     await prisma.tenant.deleteMany({ where: { id: { in: tenantIds } } });
     await dropPublishedCatalog(prisma, createdCatalogId);
+    await prisma.planVersion.updateMany({
+      where: { id: { in: otherCatalogs } },
+      data: { status: "PUBLISHED" },
+    });
     await _resetLockPoolForTests();
     await prisma.$disconnect();
     await pool.end();
@@ -502,6 +522,13 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
       expect(back.change).toMatchObject({ ownPrice: SPECIAL });
       await pick(id, "ENTERPRISE");
       expect([await booked(id), (await page(id)).selfPay.monthly]).toEqual([SPECIAL, SPECIAL]);
+    });
+
+    it("picks a plan with no list price: not refused, and booked at its $100", async () => {
+      const id = await business();
+      expect((await quote(id, "CORE")).change.ownPrice).toBe(SPECIAL);
+      await pick(id, "CORE");
+      expect([(await row(id)).planKey, await booked(id)]).toEqual(["CORE", SPECIAL]);
     });
 
     it("Enterprise stays closed to a business whose special price is for another plan", async () => {
@@ -779,6 +806,63 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
       const res: any = await api.upgrade(user(id), { planKey: "SCALE" } as any);
       expect([res.proratedNow, stripeCharges(card, GROWTH * 100)]).toEqual([0, 0]);
       expect([await booked(id), billedCents(card)]).toEqual([SPECIAL, SPECIAL * 100]);
+    });
+
+    it("moves down to a plan with no list price: not refused and never $0, it keeps paying $100", async () => {
+      const { id, card } = await paying();
+      expect((await quote(id, "CORE")).change).toMatchObject({
+        action: "DOWNGRADE",
+        ownPrice: SPECIAL,
+      });
+      await api.downgrade(user(id), { targetPlanKey: "CORE" } as any);
+      await renew();
+      expect([(await row(id)).planKey, await booked(id), billedCents(card)]).toEqual([
+        "CORE",
+        SPECIAL,
+        SPECIAL * 100,
+      ]);
+      expect((await page(id)).monthlyPrice).toBe(SPECIAL);
+    });
+
+    it("moves up to a plan with no list price: $0 due and it keeps paying $100", async () => {
+      const { id, card } = await paying({ plan: "STARTER" });
+      expect((await quote(id, "CORE")).change).toMatchObject({ proratedNow: 0, ownPrice: SPECIAL });
+      await api.upgrade(user(id), { planKey: "CORE" } as any);
+      expect([(await row(id)).planKey, await booked(id), billedCents(card)]).toEqual([
+        "CORE",
+        SPECIAL,
+        SPECIAL * 100,
+      ]);
+    });
+
+    it("the lower plan's list price is gone by the day it moves: it keeps paying $100, never $0", async () => {
+      const { id, card } = await paying();
+      await api.downgrade(user(id), { targetPlanKey: "STARTER" } as any);
+      const starter = { planVersionId: createdCatalogId, planKey: "STARTER" };
+      await prisma.planDefinition.updateMany({ where: starter, data: { monthlyPrice: null } });
+      try {
+        await renew();
+        expect([(await row(id)).planKey, await booked(id), billedCents(card)]).toEqual([
+          "STARTER",
+          SPECIAL,
+          SPECIAL * 100,
+        ]);
+        expect((await page(id)).monthlyPrice).toBe(SPECIAL);
+      } finally {
+        await prisma.planDefinition.updateMany({ where: starter, data: { monthlyPrice: STARTER } });
+      }
+    });
+
+    it("the platform admin schedules a move down: $100 goes along on the day it runs", async () => {
+      const { id, card } = await paying({ plan: "SCALE" });
+      await admin.updatePlan(id, { plan: "GROWTH", reason: "asked by phone" } as any, null as any);
+      expect((await row(id)).downgradeToPlanKey).toBe("GROWTH");
+      await renew();
+      expect([(await row(id)).planKey, await booked(id), billedCents(card)]).toEqual([
+        "GROWTH",
+        SPECIAL,
+        SPECIAL * 100,
+      ]);
     });
 
     it("the platform admin moves it to Scale: $100 goes along, as decided", async () => {

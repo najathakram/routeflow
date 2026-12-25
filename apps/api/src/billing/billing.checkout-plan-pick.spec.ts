@@ -272,6 +272,17 @@ describe("R1a 7 / 10: a trial-expired business picks another plan; nothing is wr
   });
 });
 
+const priceless = (h: ReturnType<typeof make>, planKey: string) => {
+  const bad = (v: any) => ({
+    ...v,
+    definitions: v.definitions.map((d: any) =>
+      d.planKey === planKey ? { ...d, monthlyPrice: null } : d,
+    ),
+  });
+  h.catalog.getPublishedCatalog.mockResolvedValue(bad(PUBLISHED));
+  h.catalog.getVersionForTenant.mockResolvedValue(bad(PUBLISHED));
+};
+
 describe("R1 3 / 4: the one slot", () => {
   it("pick Growth, then Essentials: the first session is expired and only one is open", async () => {
     const h = make();
@@ -291,10 +302,15 @@ describe("R1 3 / 4: the one slot", () => {
     expect(h.expire).not.toHaveBeenCalled();
   });
 
-  it("a refused pick leaves an OPEN session alone (whitelist, LITE)", async () => {
-    for (const k of ["LITE", "NOPE"]) {
+  it("a refused pick leaves an OPEN session alone (whitelist, LITE, a special price and a plan with no price)", async () => {
+    for (const [k, o] of [
+      ["LITE", {}],
+      ["NOPE", {}],
+      ["CORE", { override: 150 }],
+    ] as const) {
       log.length = 0;
-      const h = make();
+      const h = make(o);
+      if (k === "CORE") priceless(h, k);
       await h.billing.createCheckoutSession("t1", self); // an open session at the pinned plan
       const err = await rejection(h.billing.createCheckoutSession("t1", pick(k).opts));
       expect(err).toBeDefined();
@@ -313,16 +329,6 @@ describe("m-2: a REFUSED pick writes nothing at all, identity included", () => {
 
   const gateRefuses = (e: () => Error) => async () => {
     throw e();
-  };
-  const priceless = (h: ReturnType<typeof make>, planKey: string) => {
-    const bad = (v: any) => ({
-      ...v,
-      definitions: v.definitions.map((d: any) =>
-        d.planKey === planKey ? { ...d, monthlyPrice: null } : d,
-      ),
-    });
-    h.catalog.getPublishedCatalog.mockResolvedValue(bad(PUBLISHED));
-    h.catalog.getVersionForTenant.mockResolvedValue(bad(PUBLISHED));
   };
   it.each<
     [string, Record<string, unknown>, string, null | (() => Error), null | string, null | string]
@@ -363,6 +369,14 @@ describe("m-2: a REFUSED pick writes nothing at all, identity included", () => {
     [
       "another plan with no usable price",
       {},
+      "GROWTH",
+      null,
+      API_ERROR_CODES.PLAN_PRICE_INVALID,
+      "GROWTH",
+    ],
+    [
+      "a special price picking another plan with no usable price",
+      { override: 150 },
       "GROWTH",
       null,
       API_ERROR_CODES.PLAN_PRICE_INVALID,
@@ -513,6 +527,7 @@ describe("R6 / R7: what a pick may name", () => {
   });
 
   it.each([
+    ["a trial", { status: "TRIAL", readOnlyReason: null }],
     ["an ended trial", {}],
     ["a charged business", { status: "ACTIVE", readOnlyReason: null }],
   ])(
