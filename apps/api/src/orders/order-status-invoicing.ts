@@ -127,23 +127,23 @@ export async function settleOrderInvoice(
   // trusted, so bill nothing and ask for a review. Runs on EVERY path that reaches the create, with
   // or without an open draft (PARTIALLY_DELIVERED with the partials sent; DELIVERED after a
   // shipment-time settle). Beside open partials the review also applies when nothing remains.
-  try {
-    const db = self.prisma.forTenant();
-    if (
-      (await invoicesNeedReview(db, id, { onlyWhenRemainder: !partials })) ||
-      (partials && (await billsOnlyGoneGoods(db, id)))
-    ) {
-      return orderInvoicesNeedReviewError();
+  const review = async (asks: () => Promise<boolean>) => {
+    try {
+      return (await asks()) ? orderInvoicesNeedReviewError() : undefined;
+    } catch (err: any) {
+      logger.error(`Failed to check invoices for order ${id}: ${err?.message ?? err}`);
+      return new ConflictException({
+        code: API_ERROR_CODES.ORDER_INVOICE_SETTLE_FAILED,
+        message:
+          `The order was marked ${moment}, but its invoice could not be checked ` +
+          `(${err?.message ?? "unknown error"}). Open the invoice from the order page to review it.`,
+      });
     }
-  } catch (err: any) {
-    logger.error(`Failed to check invoices for order ${id}: ${err?.message ?? err}`);
-    return new ConflictException({
-      code: API_ERROR_CODES.ORDER_INVOICE_SETTLE_FAILED,
-      message:
-        `The order was marked ${moment}, but its invoice could not be checked ` +
-        `(${err?.message ?? "unknown error"}). Open the invoice from the order page to review it.`,
-    });
-  }
+  };
+  const first = await review(() =>
+    invoicesNeedReview(self.prisma.forTenant(), id, { onlyWhenRemainder: !partials }),
+  );
+  if (first) return first;
   const capturedTenantId = self.prisma.getTenantId();
   const MAX_INVOICE_ATTEMPTS = 3;
   let lastErr: any;
@@ -161,7 +161,10 @@ export async function settleOrderInvoice(
       if (!(err instanceof ConflictException)) break;
     }
   }
-  if (!lastErr) return undefined;
+  if (!lastErr) {
+    // W-2667: asked once the rest is billed, so goods added later are never left off.
+    return partials ? review(() => billsOnlyGoneGoods(self.prisma.forTenant(), id)) : undefined;
+  }
   logger.error(
     `Failed to auto-create invoice for order ${id} after ${attemptsMade} attempt(s): ${lastErr?.message ?? lastErr}`,
   );

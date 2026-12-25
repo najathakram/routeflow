@@ -3860,6 +3860,35 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     90_000,
   );
 
+  /** B struck off before W-2646 (#5864): the line is cancelled, the draft keeps its row. */
+  const oldB = async (s: Seeded) => {
+    const p: any = h.prisma;
+    const { id } = await lineOf(s, s.pB.id);
+    await p.orderItem.update({ where: { id }, data: { status: "CANCELLED", invoicedQty: 0 } });
+    const less = { subtotal: { decrement: 20 }, total: { decrement: 20 } };
+    await p.order.update({ where: { id: s.order.id }, data: less });
+  };
+  it.each(
+    [["before W-2646", oldB] as const, ["today", (s: Seeded) => strike(s)] as const].flatMap(
+      ([when, off]) => ["its own", "the order's"].map((how) => [when, how, off] as const),
+    ),
+  )(
+    "W-2667 r20: a draft's only product taken off %s (discount: %s), E added later: the delivery bills E and asks for a review",
+    async (_when, how, off) => {
+      const s = await seed({ partials: true });
+      await discountOn(s, how, s.sibling!.id, 3);
+      await off(s);
+      const E = { productId: s.pE.id, qty: 2, unitPrice: 7 };
+      expect(await outcome(itemsBy(s, [E]))).toBe("saved");
+      expect(await totals(s)).toEqual([50, 17]);
+      await offRun(s);
+      expect(await deliver(s)).toMatchObject({ code: REVIEW });
+      // the order's 3.00 is shared by its goods: E's part of it is 0.66, as on master
+      expect((await totals(s)).sort()).toEqual([how === "its own" ? 14 : 13.34, 17, 50]);
+    },
+    90_000,
+  );
+
   it("W-2667 r19: with the switch on, an approval that empties a draft with a discount stays refused", async () => {
     const s = await seed({ partials: true, led: true });
     await discountOn(s, "its own", s.sibling!.id, 3);
