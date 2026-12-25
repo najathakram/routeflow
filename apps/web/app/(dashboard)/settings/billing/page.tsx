@@ -2,7 +2,7 @@
 
 import { endTrialToast } from "./end-trial-toast";
 import { usePageTitle } from "@/lib/page-title-context";
-import { planMoney } from "@/lib/plan-money";
+import { planMoney, planPriceLabel } from "@/lib/plan-money";
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
 import { CreditCard, Check, AlertTriangle, Loader2, Zap } from "lucide-react";
@@ -575,7 +575,6 @@ export default function BillingSettingsPage() {
   }
 
   const s = sub.data;
-  const priceForCycle = s.cycle === "ANNUAL" ? s.annualPrice : s.monthlyPrice;
   const payNow = payNowOffer(s, isAdmin); // fix 1 S7/S8: one offer rule for the block and the page's banner
   const priceLine = (
     <span className="text-sm font-medium text-slate-700">
@@ -703,9 +702,7 @@ export default function BillingSettingsPage() {
                 <Badge variant="neutral" label={s.cycle === "ANNUAL" ? "Annual" : "Monthly"} />
               </div>
               <p className="mt-0.5 text-sm text-slate-500">
-                {s.isCustom
-                  ? "Custom pricing"
-                  : `${money(priceForCycle)}/${s.cycle === "ANNUAL" ? "yr" : "mo"}`}
+                {planPriceLabel(s) ?? "—"}
                 {s.firstChargeAt && !s.cancelAtPeriodEnd
                   ? ` · first charge ${s.nextCharge ? `${formatMoney(s.nextCharge.amount)} on ` : ""}${fmtDate(s.firstChargeAt)}`
                   : s.renewalAt &&
