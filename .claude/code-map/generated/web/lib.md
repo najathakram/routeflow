@@ -348,6 +348,7 @@
 - `apps/web/lib/use-reduced-motion.ts`: `useReducedMotion()`
 - `apps/web/lib/use-reset-on-open.ts`: `useResetOnOpen(open, today, reset)`
 - `apps/web/lib/use-restriction-warning-retry.tsx`: `useRestrictionWarningRetry()`
+- `apps/web/lib/use-reveal-first.ts`: `useRevealFirst(ref)`, `invalidProps(error, id)`
 - `apps/web/lib/use-sale-attempt-key.ts`: `useSaleAttemptKey()`
 - `apps/web/lib/use-scan-pack-choice.ts`: `useScanPackChoice(productIds)`
 - `apps/web/lib/use-shell-left.ts`: `interface ShellInsets`, `useShellInsets(active)`, `useShellLeft(active)`
