@@ -468,6 +468,8 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.CHECKOUT_PAYMENT_PROCESSING]:
     "Your card payment is still being confirmed. This change is available once it clears.",
   // AUTOPAY-1 W2.12 (SA-C 7307573633): the card-first switch couldn't be read; a plan pick changed nothing.
+  [API_ERROR_CODES.PAYMENT_SERVICE_UNREACHABLE]:
+    "We can't reach the payment service. Try again in a few minutes.",
   [API_ERROR_CODES.CARD_FIRST_UNAVAILABLE]:
     "Couldn't change your plan right now. Nothing was changed. Try again in a moment.",
   [API_ERROR_CODES.CHOOSE_PLAN_AT_CHECKOUT]:
@@ -605,6 +607,8 @@ function statusCopy(status: number, refusal?: string): string {
   // Most uncoded 409s are "already exists / in use": say that, not "stale data".
   if (status === 409) return CONFLICT_COPY;
   if (status === 429) return "Too many requests. Wait a moment and try again.";
+  // Also shown after a saved payment whose photo was too large, so it says nothing about saving.
+  if (status === 413) return "That's too big. Use a smaller file, or fewer lines.";
   if (status >= 500) return GENERIC_COPY;
   return GENERIC_COPY;
 }

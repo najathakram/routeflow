@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { CATCHUP_META } from "./catchup-claim";
 import { CHECKOUT_MAX_LIFETIME_MS } from "./checkout-anchor";
 import { CATCHUP_TRIAL_MIN_LEAD_MS, chargeNowCents, type CatchupPlan } from "./catchup-plan";
+import { PUSHED_PRICE_META } from "./plan-change-stripe";
 
 /**
  * The Stripe Checkout parameters of a catch-up session - a PURE function of the plan, ONE builder per shape. Only
@@ -33,6 +34,8 @@ export interface CatchupSessionInput {
   /** The recurring add-on lines (checkoutAddonLines). */
   addonLines: { price_data: Record<string, any>; quantity: number }[];
   addonSkus: string[];
+  /** W-3024: the plan line is a scheduled move's price, so the subscription carries the undo's note. */
+  moved?: boolean;
   plan: CatchupPlan;
   now: Date;
   successUrl: string;
@@ -40,6 +43,11 @@ export interface CatchupSessionInput {
 }
 
 const epoch = (d: Date) => Math.floor(d.getTime() / 1000);
+
+/** W-3024: the note the undo knows a moved price on the card by, "<plan being left>:<cents>". */
+export const pushedPriceNote = (planKeyLeft: string | null, cents: number) => ({
+  [PUSHED_PRICE_META]: `${planKeyLeft}:${cents}`,
+});
 
 /** R5-4. Throws on a combination Checkout rejects. */
 export function assertCheckoutAcceptable(params: {
@@ -78,6 +86,7 @@ function common(i: CatchupSessionInput) {
   const subMetaBase = {
     tenantId: i.tenantId,
     ...(i.addonSkus.length ? { addonSkus: i.addonSkus.join(",") } : {}),
+    ...(i.moved ? pushedPriceNote(i.planKey, i.planPriceData.unit_amount) : {}),
   };
   return {
     subMetaBase,

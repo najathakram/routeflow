@@ -41,6 +41,7 @@ import { StripeService } from "../billing/stripe.service";
 import { fakeStripeSubscription } from "../testing/fake-stripe-subscription";
 import { ScheduledPriceChangeService } from "../billing/scheduled-price-change";
 import { TenantStatusGuard } from "../tenant/tenant-status.guard";
+import { SubscriptionBillingExtras } from "../billing/subscription-billing-extras";
 import { AuditService } from "../audit/audit.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { TenantMirrorService } from "./tenant-mirror.service";
@@ -67,6 +68,7 @@ import {
  */
 describe("PlatformAdminService — audit provenance", () => {
   let service: PlatformAdminService;
+  let module: TestingModule;
   let prisma: ReturnType<typeof createMockPrisma>;
   let auditLog: jest.Mock;
   let planCatalogService: { getPublishedVersion: jest.Mock };
@@ -264,7 +266,7 @@ describe("PlatformAdminService — audit provenance", () => {
       }),
     };
 
-    const module: TestingModule = await Test.createTestingModule({
+    module = await Test.createTestingModule({
       providers: [
         PlatformAdminService,
         { provide: PrismaService, useValue: prisma },
@@ -279,6 +281,7 @@ describe("PlatformAdminService — audit provenance", () => {
         { provide: BillingEventService, useValue: billingEventService },
         { provide: MeterService, useValue: meterService },
         { provide: TenantStatusGuard, useValue: { invalidate: jest.fn() } },
+        { provide: SubscriptionBillingExtras, useValue: { forget: jest.fn() } },
         { provide: AuditService, useValue: { log: auditLog } },
         { provide: MrrService, useValue: mrrService },
         { provide: TenantMirrorService, useValue: tenantMirror },
@@ -1353,6 +1356,13 @@ describe("PlatformAdminService — audit provenance", () => {
         } as any);
       });
 
+      it("W-3011: a RUNNING trial that is extended drops the stored answers too", async () => {
+        prisma.tenant.updateMany.mockResolvedValue({ count: 1 });
+        (prisma as any).tenantSubscription.findUnique.mockResolvedValue({ catchupState: null });
+        await service.extendTrial(TENANT_ID, 30, ADMIN_ID);
+        expect(module.get(SubscriptionBillingExtras).forget).toHaveBeenCalledWith(TENANT_ID);
+      });
+
       it("SA-733r5: a tenant with a catch-up claim held is refused 409 CATCHUP_SUBSCRIPTION before any write", async () => {
         (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
           catchupState: "AWAITING_FIRST_PAYMENT",
@@ -1388,6 +1398,8 @@ describe("PlatformAdminService — audit provenance", () => {
         });
 
         await service.extendTrial(TENANT_ID, 14, ADMIN_ID);
+        // W-3011: the 30 s entitlement answer goes too, so the page never shows the old end
+        expect(module.get(SubscriptionBillingExtras).forget).toHaveBeenCalledWith(TENANT_ID);
 
         // Tenant FOR UPDATE first, then the subscription clear, in ONE transaction
         expect(prisma.$transaction).toHaveBeenCalledTimes(1);

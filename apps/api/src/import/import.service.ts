@@ -37,7 +37,7 @@ import {
 } from "../common/text-cell-guards";
 import { NumberingService } from "./numbering.service";
 import { ExternalRefService } from "./external-ref.service";
-import { ProductsService } from "../products/products.service";
+import { onePriceLine, ProductsService } from "../products/products.service";
 import {
   IMPORT_FAMILY_TOBACCO_HINT,
   ProductFamilyImportService,
@@ -527,12 +527,12 @@ export class ImportService {
     const hasDiff = Object.keys(diff).length > 0;
     const hasCompliance = Object.keys(compliance).length > 0;
     const hasConsent = consentChanges.length > 0;
-    if (!hasDiff && !hasCompliance && !hasConsent) return planned;
-    if (dryRun) return planned;
+    if (dryRun || (!hasDiff && !hasCompliance && !hasConsent)) return planned;
 
     if (hasDiff || hasCompliance) {
       await this.customersService.update(customerId, diff as any, {
         compliance: hasCompliance ? compliance : undefined,
+        ...(!existing.id && { justCreated: true }),
       });
     }
 
@@ -2555,6 +2555,7 @@ export class ImportService {
    * (SA-1193, superseding SA-284 b's whole-file refusal for denials; an entitlement outage still refuses).
    * A bad cell skips only that ROW with a reason; blank never clears an existing value.
    */
+  @onePriceLine
   async importProducts(
     buffer: Buffer,
     userId: string,

@@ -92,6 +92,8 @@ import {
 } from "./plan-catalog.constants";
 import { BillingNotificationService } from "./billing-notification.service";
 import { FirstChargeNoticeService } from "./first-charge-notice.service";
+import { SubscriptionBillingExtras } from "./subscription-billing-extras";
+import { paymentServiceUnreachable } from "./payment-service-unreachable";
 import { PlanTransitionConfigService } from "./plan-transition-config.service";
 import { SubscriptionMutationService } from "./subscription-mutation.service";
 import { ScheduledPriceChangeService } from "./scheduled-price-change";
@@ -105,6 +107,7 @@ import { lockTenantForLedger } from "./addon-ledger";
 import { coveredFromNow } from "./catchup-markers";
 import {
   describeStubPeriod,
+  type ScheduledMove,
   stubLines,
   trialEndFor,
   uncoveredSpans,
@@ -117,7 +120,7 @@ import {
   planCheckoutAnchor,
 } from "./checkout-anchor";
 import { liveTrialEnd, readTrialCharge } from "./trial-first-charge";
-import { snapToBoundary } from "./rf-invoice/calendar-windows";
+import { addBoundaryMonths, snapToBoundary } from "./rf-invoice/calendar-windows";
 import { CatchupClaimService } from "./catchup-claim.service";
 import { DunningService } from "./dunning.service";
 import { AutoLockSwitchService } from "./auto-lock-switch.service";
@@ -146,7 +149,14 @@ import { retryOnTxConflict } from "../common/tx-retry";
 import { NO_LIVE_SUBSCRIPTION, stopBillingIncludedAddonsTx } from "./addon-inclusion";
 import { assertCheckoutSurface, type CheckoutSurface } from "./checkout-session-params";
 import type { CheckoutPickLine, CheckoutStart } from "@routeflow/types";
-import { checkoutConfirmLines, checkoutLineItems, monthDueLine } from "./checkout-lines";
+import {
+  checkoutConfirmLines,
+  checkoutLineItems,
+  monthDueLine,
+  type CheckoutAddonLines,
+} from "./checkout-lines";
+import { pushedPriceNote } from "./catchup-session-params";
+import { PUSHED_PRICE_META } from "./plan-change-stripe";
 import { webBaseUrl } from "../config/web-base-url";
 import {
   assertLivePaymentsAllowed,
@@ -261,7 +271,7 @@ const isDeadlockOrSerialization = (err: unknown): boolean => {
  * The ONE shape that disarms a scheduled plans-as-data downgrade (L-072: never hand-type it twice).
  * Spread by the two Stripe lifecycle handlers that must cancel a pending downgrade, both of which
  * are CANCELLATIONS superseding it: subscription deleted, and subscription updated to
- * cancel_at_period_end. A function, not a const, so each write gets a fresh mutable
+ * cancel_at_period_end; and by a paid pick of another package (W-3024). A function, not a const, so each write gets a fresh mutable
  * `retainedUserIds` array Prisma's String[] input accepts.
  *
  * B216 (owner ruling 2026-09-14): REINSTATEMENT no longer disarms — see `scheduleLeftArmed()`.
@@ -343,6 +353,34 @@ export interface OfferConfirm {
 const movedPick = (pick: PickTerms | undefined): PickTerms | undefined =>
   pick && !pick.sameAsPinned ? pick : undefined;
 
+/**
+ * What the checkout's monthly lines come to over [from, to), each month priced at its own first day. With a move applied
+ * to the card line (`later`), `monthly` is the plan's price before it; else the card line's own price.
+ */
+function monthsCents(
+  {
+    monthly,
+    later,
+    priceData,
+    addons,
+  }: {
+    monthly: number;
+    later: ScheduledMove | null;
+    priceData: { unit_amount: number };
+    addons: CheckoutAddonLines;
+  },
+  from: Date,
+  to: Date,
+): number {
+  const rows = addons.lineItems.map((l, n) => ({
+    sku: addons.skus[n],
+    unitPrice: fromCents(l.price_data.unit_amount),
+    quantity: l.quantity,
+  }));
+  const base = later ? monthly : fromCents(priceData.unit_amount);
+  return stubLines(base, rows, from, to, later).reduce((sum, l) => sum + l.cents, 0);
+}
+
 @Injectable()
 export class BillingService {
   private readonly logger = new Logger(BillingService.name);
@@ -373,6 +411,7 @@ export class BillingService {
     private readonly catalog?: PlanCatalogService,
     // W-2917 P3: the "Card added" mail, on the day; its own hourly pass is the backstop.
     @Optional() private readonly firstCharge?: FirstChargeNoticeService,
+    @Optional() private readonly extras?: SubscriptionBillingExtras,
   ) {
     // MRR has ONE writer: dunning's pause and resume book their delta through this class's transitionAndEmit.
     this.dunning?.bindTransition((...args) => this.transitionAndEmit(...args));
@@ -678,11 +717,7 @@ export class BillingService {
       throw adminLockedRefusal();
     }
 
-    if (!this.stripe.isConfigured) {
-      throw new BadRequestException(
-        "Stripe is not configured. Set STRIPE_SECRET_KEY to enable billing.",
-      );
-    }
+    if (!this.stripe.isConfigured) throw paymentServiceUnreachable();
 
     const interval: "month" | "year" = opts?.interval === "year" ? "year" : "month";
 
@@ -774,8 +809,8 @@ export class BillingService {
    * W2 fix round (after R-666): every line a bodyless Pay now session would bill, for its confirm (the plan the business
    * is on, then each add-on the checkout starts billing), with the amounts and the total. Read-only, no Stripe call.
    */
-  async checkoutPayNowLines(tenantId: string): Promise<OfferConfirm> {
-    return this.offerConfirmLines(tenantId, undefined);
+  async checkoutPayNowLines(tenantId: string, at?: Date): Promise<OfferConfirm> {
+    return this.offerConfirmLines(tenantId, undefined, at);
   }
 
   /**
@@ -786,47 +821,62 @@ export class BillingService {
   private async offerConfirmLines(
     tenantId: string,
     pick: PickTerms | undefined,
+    /** W-3024: the card's own first charge date, where the caller knows one (a business paid by hand). */
+    at?: Date,
   ): Promise<OfferConfirm> {
     const moved = movedPick(pick);
     const addons = await this.mutations.checkoutAddonLines(tenantId, "month", {
       readOnly: true,
       ...(moved ? { asPlanKey: moved.planKey } : {}),
     });
-    const pricing = await this.offerPlanPricing(pick, () =>
-      this.pricing.resolveTenantPricing(tenantId),
-    );
-    const priceData = moved
-      ? await this.pricing.checkoutPriceData(tenantId, "month", undefined, {
-          plan: pricing,
-          readOnly: true,
-        })
-      : await this.pricing.checkoutPriceData(tenantId, "month", undefined, { readOnly: true });
-    const confirm = checkoutConfirmLines(pricing.planName, priceData, addons);
     const now = new Date();
     const trial = await readTrialCharge(this.prisma, tenantId, now);
+    const { pricing, later } = await this.offerPlanPricing(
+      tenantId,
+      pick,
+      at ?? trial?.startsAt ?? now,
+      () => this.pricing.resolveTenantPricing(tenantId),
+    );
+    const card = later ?? pricing;
+    const priceData =
+      moved || later
+        ? await this.pricing.checkoutPriceData(tenantId, "month", undefined, {
+            plan: card,
+            readOnly: true,
+          })
+        : await this.pricing.checkoutPriceData(tenantId, "month", undefined, { readOnly: true });
+    const confirm = checkoutConfirmLines(card.planName, priceData, addons);
+    const terms = { monthly: pricing.monthly, later, priceData, addons };
     return {
-      monthly: roundMoney(pricing.monthly),
+      monthly: roundMoney(card.monthly),
       ...confirm,
       firstChargeAt: trial?.startsAt ?? firstChargeAnchor(now),
       ...(trial && {
-        chargesToday: trial.monthDue ? confirm.total : 0,
+        chargesToday: trial.monthDue
+          ? fromCents(monthsCents(terms, addBoundaryMonths(trial.startsAt, -1), trial.startsAt))
+          : 0,
         chargesTodayFor: trial.monthDue,
       }),
     };
   }
 
   /**
-   * The plan line an offer bills: a DIFFERENT picked plan at its published price, else the plan the business is on, from
+   * The plan an offer is for: a DIFFERENT picked plan at its published price, else the plan the business is on, from
    * `pinned` (its pin and own fee). The read is passed in so the slot's reader (`checkoutOffer`) names it under the lock.
+   * `later` is what the card line costs instead when the business's scheduled move has applied by `at`.
    */
   private async offerPlanPricing(
+    tenantId: string,
     pick: PickTerms | undefined,
+    at: Date,
     pinned: () => Promise<{ planKey: string; planName: string; monthly: number }>,
-  ): Promise<{ planKey: string; planName: string; monthly: number }> {
+  ) {
     if (pick && !pick.sameAsPinned) {
-      return { planKey: pick.planKey, planName: pick.planName, monthly: pick.monthly! };
+      const { planKey, planName, monthly } = pick;
+      return { pricing: { planKey, planName, monthly: monthly! }, later: null };
     }
-    return pinned();
+    const pricing = await pinned();
+    return { pricing, later: await this.pricing.scheduledPrice(tenantId, at) };
   }
 
   /**
@@ -881,9 +931,7 @@ export class BillingService {
           this.logger.error(
             `createCheckoutSession tenant ${tenantId}: could not read subscription ${cardSubId} at Stripe: ${(err as Error)?.message}`,
           );
-          throw new ServiceUnavailableException(
-            "We couldn't check your current subscription with our payment provider. Nothing was created. Please try again.",
-          );
+          throw paymentServiceUnreachable(err);
         }
         // Stripe no longer knows this subscription (deleted / wrong account) — the
         // stored id is stale, so a fresh checkout is the correct recovery.
@@ -955,39 +1003,46 @@ export class BillingService {
       paidThrough = walkCoverage(snapToBoundary(next.periodEnd), paid.windows).paidThrough;
       startsAt = trialEndFor({ start: paidThrough, now });
     }
-    const pricing = await this.offerPlanPricing(pick, () =>
+    // W-3024: priced for the card's first charge when that is deferred, else for today (Stripe prorates from this line)
+    const { pricing, later } = await this.offerPlanPricing(tenantId, pick, startsAt ?? now, () =>
       this.pricing.resolveTenantPricing(tenantId),
     );
-    const priceData = moved
-      ? await this.pricing.checkoutPriceData(tenantId, interval, undefined, { plan: pricing })
-      : await this.pricing.checkoutPriceData(tenantId, interval);
-    const unbilledLines =
-      paidThrough && startsAt
-        ? stubLines(
-            fromCents(priceData.unit_amount),
-            addons.lineItems.map((l, n) => ({
-              sku: addons.skus[n],
-              unitPrice: fromCents(l.price_data.unit_amount),
-              quantity: l.quantity,
-            })),
-            snapToBoundary(paidThrough),
-            startsAt,
-          )
-        : [];
-    const unbilledCents = unbilledLines.reduce((sum, l) => sum + l.cents, 0);
+    const card = later ?? pricing;
+    const priceData =
+      moved || later
+        ? await this.pricing.checkoutPriceData(tenantId, interval, undefined, { plan: card })
+        : await this.pricing.checkoutPriceData(tenantId, interval);
+    // the months before the card starts are not at its price: each is priced at its own first day
+    const terms = { monthly: pricing.monthly, later, priceData, addons };
+    const unbilledCents =
+      paidThrough && startsAt ? monthsCents(terms, snapToBoundary(paidThrough), startsAt) : 0;
     // the ONE line list (the pick confirm lists the same, checkoutConfirmLines)
     const lineItems = checkoutLineItems(priceData, addons);
     const monthDue =
-      trial?.monthDue && !paidThrough ? [monthDueLine(lineItems, trial.monthDue)] : [];
+      trial?.monthDue && !paidThrough
+        ? [
+            monthDueLine(
+              monthsCents(terms, addBoundaryMonths(trial.startsAt, -1), trial.startsAt),
+              trial.monthDue,
+            ),
+          ]
+        : [];
     const baseUrl = webBaseUrl();
     // the terms a PAID pick session is completed on; a bodyless session carries none of this
     const pickMeta: Record<string, string> = pick
       ? {
           [PICK_META.selfPick]: "1",
           [PICK_META.planVersionId]: pick.planVersionId,
-          [PICK_META.quotedMonthly]: String(pricing.monthly),
+          [PICK_META.quotedMonthly]: String(card.monthly),
         }
       : {};
+    // The SKUs also ride the subscription itself, so a later reader of the subscription (not just the session) can
+    // see which add-ons its first invoice billed.
+    const subMeta = {
+      ...(addons.skus.length ? { tenantId, [CHECKOUT_ADDON_SKUS_KEY]: addons.skus.join(",") } : {}),
+      // W-3024: only a card a move priced (`later` is null for a different picked plan)
+      ...(later && pushedPriceNote(pricing.planKey, priceData.unit_amount)),
+    };
     return {
       terms: {
         planKey: pricing.planKey,
@@ -1035,11 +1090,8 @@ export class BillingService {
         subscription_data: {
           // Checkout rejects a trial beside an anchor: one or the other
           ...(startsAt ? { trial_end: epochS(startsAt.getTime()) } : checkoutAnchorParams(anchor!)),
-          // The SKUs also ride the subscription itself, so a later reader of the subscription (not just
-          // the session) can see which add-ons its first invoice billed. A plan-only checkout sends none.
-          ...(addons.skus.length
-            ? { metadata: { tenantId, [CHECKOUT_ADDON_SKUS_KEY]: addons.skus.join(",") } }
-            : {}),
+          // a plan-only checkout with no move sends none
+          ...(Object.keys(subMeta).length ? { metadata: subMeta } : {}),
         },
       },
     };
@@ -1167,10 +1219,27 @@ export class BillingService {
           : "month";
 
     let priceData: Awaited<ReturnType<PlatformPricingService["checkoutPriceData"]>>;
+    let note: Record<string, string> | undefined;
     try {
-      priceData = opts?.proposed
-        ? await this.pricing.checkoutPriceData(tenantId, interval, opts.proposed)
-        : await this.pricing.checkoutPriceData(tenantId, interval);
+      // W-3024: after a checkout the card takes the price of its first charge; the ledger stays on today's plan
+      const trialEnd = stripeSub.status === "trialing" ? stripeSub.trial_end : null;
+      const later = opts?.atFirstCharge
+        ? await this.pricing.scheduledPrice(
+            tenantId,
+            trialEnd ? new Date(trialEnd * 1000) : new Date(),
+          )
+        : null;
+      priceData = later
+        ? await this.pricing.checkoutPriceData(tenantId, interval, undefined, {
+            plan: { ...later, monthly: interval === "year" ? later.annual : later.monthly },
+          })
+        : opts?.proposed
+          ? await this.pricing.checkoutPriceData(tenantId, interval, opts.proposed)
+          : await this.pricing.checkoutPriceData(tenantId, interval);
+      // the undo's note: written with a moved price, cleared when the card goes back to today's
+      if (later) note = pushedPriceNote(sub.planKey, priceData.unit_amount);
+      else if (opts?.atFirstCharge && stripeSub.metadata?.[PUSHED_PRICE_META])
+        note = { [PUSHED_PRICE_META]: "" };
     } catch (err) {
       // A pricing refusal (no resolvable price) is an HttpException the caller already handles; anything else is
       // Stripe failing to hand back the plan product the line points at.
@@ -1255,7 +1324,11 @@ export class BillingService {
     try {
       await this.stripe.updateSubscription(
         sub.stripeSubId,
-        { items: [{ id: item.id, price_data: updatePriceData }], proration_behavior: proration },
+        {
+          items: [{ id: item.id, price_data: updatePriceData }],
+          proration_behavior: proration,
+          ...(note && { metadata: note }),
+        },
         { idempotencyKey: key },
       );
     } catch (err) {
@@ -1437,6 +1510,9 @@ export class BillingService {
           what: `${event?.type ?? "unknown"} event`,
         },
       );
+    } finally {
+      // every event, handled or not: after the handlers wrote, the stored answers are old
+      await this.extras?.forgetForStripeEvent(event);
     }
   }
 
@@ -2615,11 +2691,13 @@ export class BillingService {
     const holdsPlan = (!!pick && !settled) || pickSession.status === "INVALID" || priceMismatch;
     let resolvedBasePrice: number | null = null;
     try {
-      resolvedBasePrice = applyPick
-        ? pick.monthly
-        : holdsPlan
-          ? null
-          : (await this.pricing.resolveCatalogPricing(tenantId)).monthly;
+      // W-3024: a card a move priced (its note) is quoted below the package: book the package's own price
+      resolvedBasePrice =
+        applyPick && !stripeSub.metadata?.[PUSHED_PRICE_META]
+          ? pick.monthly
+          : holdsPlan
+            ? null
+            : (await this.pricing.resolveCatalogPricing(tenantId)).monthly;
     } catch (err) {
       this.logger.warn(
         `checkout.session.completed: could not resolve catalog price for tenant ${tenantId} (${(err as Error).message}) — planKey recorded, basePriceSnapshot left unset`,
@@ -2645,7 +2723,7 @@ export class BillingService {
         // SAME read (no extra query) for the conversion judgement below.
         trialConvertedAt: true,
         // W-1509: the class rides the same read for the non-PRODUCTION checkout notice (no extra query, X1).
-        tenant: { select: { status: true, readOnlyReason: true, class: true } },
+        tenant: { select: { status: true, readOnlyReason: true, class: true, plan: true } },
       },
     });
     const hasNegotiatedOverride = hasCustomFee(existingOverride);
@@ -2811,12 +2889,15 @@ export class BillingService {
     const recheckUnderLock = async (tx: Prisma.TransactionClient): Promise<boolean> => {
       const current = await tx.tenantSubscription.findUnique({
         where: { tenantId },
-        select: { stripeSubId: true, externalPayment: true },
+        select: { stripeSubId: true, externalPayment: true, planKey: true },
       });
       const now = current?.stripeSubId ?? null;
       // A racing delivery of THIS SAME session may have stored its own subscription since the read above:
       // that is a redelivery, not a conflict — the writes below are idempotent and judge nothing new.
-      if (now !== storedSubId && now !== subscriptionId) {
+      // W-3024: nor may the nightly job have applied the move this page quoted: the retry then keeps the new package.
+      const moved =
+        !!quotedFrom && (current?.planKey ?? null) !== (existingOverride?.planKey ?? null);
+      if (moved || (now !== storedSubId && now !== subscriptionId)) {
         throw new ConflictException(
           "The tenant's subscription changed while this checkout was being applied — the checkout is retried.",
         );
@@ -2936,6 +3017,13 @@ export class BillingService {
     // below would find that delivery's OWN snapshot (a false "plan not changed" email to the tenant admin), and a
     // re-write could reverse a change made while the debit was in flight. It only activates.
     const alreadyLinked = existingOverride?.stripeSubId === subscriptionId;
+    // the package held before this checkout; an old row has no plan key, only the tenant's column
+    const heldPlanKey =
+      normalizePlanKey(existingOverride?.planKey) ??
+      planKeyFromEnum(tenantRow?.plan ?? existingOverride?.tenant?.plan);
+    // W-3024: the note names the package a quoted move leaves; if the move has been applied since, keep the row's
+    const quotedFrom = stripeSub?.metadata?.[PUSHED_PRICE_META]?.split(":")[0];
+    const movedSince = !!quotedFrom && normalizePlanKey(quotedFrom) !== heldPlanKey;
     if (snapshotOn) {
       const storedCustomer = existingOverride?.stripeCustomerId;
       if (!tenantRow || (storedCustomer && storedCustomer !== session.customer)) {
@@ -2997,7 +3085,7 @@ export class BillingService {
 
     // linked (plan, base price) at the first delivery: never re-written. A PICK is applied by its SETTLED delivery whatever
     // the link: only the APPLIED row means "applied".
-    if (alreadyLinked && !applyPick) planKeyForCheckout = null;
+    if (movedSince || (alreadyLinked && !applyPick)) planKeyForCheckout = null;
     // AUTOPAY-1 PR-A1: a bodyless Pay now on a row that was ACTIVE with no Stripe subscription writes the plan's current
     // price into the snapshot below; the ledger books that move once (PLAN_CHANGED), read under the lock like a pick's.
     // Fix 1: the session's Pay now marker decides, never the row alone (a catch-up checkout and the admin's hosted link
@@ -3014,8 +3102,7 @@ export class BillingService {
       planKeyForCheckout && tenantRow
         ? {
             tenantId,
-            fromPlanKey:
-              normalizePlanKey(existingOverride?.planKey) ?? planKeyFromEnum(tenantRow.plan),
+            fromPlanKey: heldPlanKey,
             // Canonical key (metadata.plan can be a legacy enum name): the snapshot and audit rows
             // store this string, so it must not differ by cohort.
             toPlanKey: planKeyForCheckout,
@@ -3045,7 +3132,7 @@ export class BillingService {
     // a session whose plan was NOT applied (an unpaid pick, a bad one) reports the plan the business actually holds
     // (R-372 MINOR: also a pick whose plan change a newer downgrade skipped; it never names the picked plan it did not apply)
     const conversionPlanKey =
-      holdsPlan || (!!pick && !planKeyForCheckout)
+      holdsPlan || movedSince || (!!pick && !planKeyForCheckout)
         ? (existingOverride?.planKey ?? null)
         : (planKeyForCheckout ?? resolvedPlanKey);
 
@@ -3089,6 +3176,10 @@ export class BillingService {
         ...(planKeyForCheckout ? { planKey: planKeyForCheckout } : {}),
         ...(applyPick && planKeyForCheckout
           ? { currentPlan: planKeyToEnum(planKeyForCheckout) }
+          : {}),
+        // W-3024: as an upgrade does: an old scheduled move never takes a business off the package it just paid for
+        ...(applyPick && planKeyForCheckout && normalizePlanKey(planKeyForCheckout) !== heldPlanKey
+          ? disarmedDowngrade()
           : {}),
         ...(planKeyForCheckout && resolvedBasePrice != null && !hasNegotiatedOverride
           ? { basePriceSnapshot: resolvedBasePrice }
@@ -3743,7 +3834,17 @@ export class BillingService {
       // collision THROWS (a coded 409), so Stripe redelivers; the short tenant-facing wait keeps the small pool free.
       result = await underTenantPriceLock(
         tenantId,
-        () => this.syncStripeSubscriptionPrice(tenantId, { effective: "next_cycle" }),
+        async () => {
+          // W-3024: only an armed move can make the card's first charge differ from today's price
+          const row = await this.prisma.tenantSubscription.findUnique({
+            where: { tenantId },
+            select: { downgradeToPlanKey: true },
+          });
+          return this.syncStripeSubscriptionPrice(tenantId, {
+            effective: "next_cycle",
+            ...(row?.downgradeToPlanKey && { atFirstCharge: true }),
+          });
+        },
         { waitMs: TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS },
       );
     } catch (err) {
