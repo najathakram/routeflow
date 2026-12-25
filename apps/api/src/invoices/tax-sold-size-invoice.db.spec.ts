@@ -186,4 +186,112 @@ describeDb("W-3068: the invoice doors", () => {
     await w.editInvoice({ qty: 2 });
     expect(await w.figures()).toMatchObject({ invTax: 1.2, invTotal: 13.2, pieces: 2 });
   });
+
+  // 2 singles sold, then a pack of 24 as "these were boxes": the shelf counts each as 24 pieces, the tax as 1.
+  describe.each<[string, any, number]>([
+    ["0.10 a piece", undefined, 0.1],
+    ["10%", { taxType: "PERCENT_OF_SALE", rate: 0.1 }, 0.5],
+  ])("goods back after a boxes answer, %s", (taxed, tax, each) => {
+    const after = async (when: string, qty = 2) => {
+      const w = await worlds.world({ ...A_BOXES, tax });
+      if (when === "billed after") {
+        await w.createSale(qty);
+        await w.repack();
+        await w.deliver();
+        await w.send();
+      } else {
+        await w.sent(qty);
+        await w.repack();
+      }
+      if (when === "after a plain save") await w.plainSave();
+      if (when === "voided and billed again") await w.voidAndBillAgain();
+      if (when === "after price 6.00") await w.edit({ unitPrice: 6, overrideReason: "x" });
+      const up = when === "after price 6.00";
+      const one = up ? cents(6 + (tax ? 0.6 : each)) : 5 + each;
+      return { w, one, taxOne: cents(one - (up ? 6 : 5)) };
+    };
+    const report = async (w: World) => {
+      const { pieces, reported } = await w.figures();
+      const { tenantId } = w;
+      const parked = await w.p.regulatedLedgerParkedReversal.count({ where: { tenantId } });
+      return { pieces, reported, parked };
+    };
+
+    describe.each([
+      ["sent"],
+      ["after a plain save"],
+      ["billed after"],
+      ["voided and billed again"],
+      ["after price 6.00"],
+    ])("%s", (when) => {
+      it("Record return takes both boxes, one after the other [first box: was 14.78]", async () => {
+        const { w, one, taxOne } = await after(when);
+        expect(await report(w)).toEqual({ pieces: 2, reported: cents(taxOne * 2), parked: 0 });
+        const box = { boxes: 1, pieces: 0 };
+        expect(await w.takeBack(box)).toEqual({ credit: one, shelf: 24 });
+        expect(await report(w)).toEqual({ pieces: 1, reported: taxOne, parked: 0 });
+        expect(await w.takeBack(box)).toEqual({ credit: one, shelf: 24 });
+        expect(await report(w)).toEqual({ pieces: 0, reported: 0, parked: 0 });
+      });
+
+      it("Create Return of one", async () => {
+        const { w, one, taxOne } = await after(when);
+        await w.goodsBack();
+        const { tenantId } = w;
+        const back = await w.p.return.findFirstOrThrow({ where: { tenantId } });
+        expect(Number(back.refundAmount)).toBe(one);
+        expect(await report(w)).toEqual({ pieces: 1, reported: taxOne, parked: 0 });
+      });
+
+      it("one sold: a credit memo for the case, or for one piece of it", async () => {
+        const whole = await after(when, 1);
+        const memo = (w: World, boxes: number, pieces: number) =>
+          w.takeBack({ boxes, pieces }, "credit-memo");
+        expect(await memo(whole.w, 1, 0)).toEqual({ credit: whole.one, shelf: 24 });
+        const { w, one } = await after(when, 1);
+        expect(await memo(w, 0, 1)).toEqual({ credit: cents((one * 100) / 2400), shelf: 1 });
+      });
+    });
+
+    it("the invoice row holds the shelf size and two more saves move nothing", async () => {
+      const { w, taxOne } = await after("after a plain save");
+      expect((await w.invoice()).items[0].unitsPerBox).toBe(24);
+      const total = cents(10 + taxOne * 2);
+      await settled(w, { invTotal: total, pieces: 2, reported: cents(taxOne * 2) });
+      await w.bulkPrice(6);
+      await settled(w, { invTotal: taxed === "10%" ? 13.2 : 12.2, pieces: 2 });
+    });
+  });
+
+  it("goods back after a pieces answer, and from 24 to 12: the pack each was sold in", async () => {
+    const a = await worlds.world(A);
+    await a.sent(2);
+    await a.repack();
+    await a.plainSave();
+    expect((await a.invoice()).items[0].unitsPerBox).toBe(1);
+    expect(await a.takeBack({ boxes: 0, pieces: 1 })).toEqual({ credit: 5.1, shelf: 1 });
+    const b = await worlds.world({ ...B, to: 12 });
+    await b.sent(2);
+    await b.repack();
+    await b.plainSave();
+    expect((await b.invoice()).items[0].unitsPerBox).toBe(24);
+    expect(await b.takeBack({ boxes: 1, pieces: 0 })).toEqual({ credit: 38.4, shelf: 24 });
+    expect(await b.figures()).toMatchObject({ pieces: 24, reported: 2.4 });
+  });
+
+  it.each<[string, (w: World) => Promise<unknown>]>([
+    ["edited", (w) => w.editInvoice({ unitPrice: 37 })],
+    ["bulk price", (w) => w.bulkPrice(37)],
+  ])("credit limit 38.75, an invoice with no order, price + 1, %s", async (_n, act) => {
+    const w = await worlds.world(B);
+    await w.invoiceAlone();
+    await w.send();
+    await w.repack();
+    await w.limit(38.75);
+    await act(w); // master bills 37.10
+    expect(await w.figures()).toMatchObject({ invTotal: 39.4 });
+    await expect(w.editInvoice({ unitPrice: 39 })).rejects.toMatchObject({
+      response: { code: "CREDIT_LIMIT_REFUSED" },
+    });
+  });
 });

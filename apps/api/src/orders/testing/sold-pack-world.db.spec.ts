@@ -8,6 +8,8 @@ import { Logger } from "@nestjs/common";
 import { Test } from "@nestjs/testing";
 import { AuditService } from "../../audit/audit.service";
 import { EntitlementsService } from "../../billing/entitlements.service";
+import { EncryptionService } from "../../common/encryption.service";
+import { IdempotencyService } from "../../common/idempotency.service";
 import { describeDb } from "../../common/testing/db-spec";
 import { CreditNotesService } from "../../credit-notes/credit-notes.service";
 import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
@@ -18,9 +20,12 @@ import { OrderTemplatesService } from "../../order-templates/order-templates.ser
 import { PrismaService } from "../../prisma/prisma.service";
 import { ProductsService } from "../../products/products.service";
 import { RegulatedLedgerService } from "../../regulated/regulated-ledger.service";
+import { InlineReturnsQuoteService } from "../../returns/inline-returns-quote.service";
+import { InlineReturnsService } from "../../returns/inline-returns.service";
 import { ReturnUndoService } from "../../returns/return-undo";
 import { ReturnsService } from "../../returns/returns.service";
 import { CommissionEngineService } from "../../sales-agents/commission-engine.service";
+import { SystemConfigService } from "../../system-config/system-config.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
@@ -87,6 +92,17 @@ export async function buildSoldPackWorlds(specFile: string) {
     ],
   }).compile();
   const returns = returnsModule.get(ReturnsService);
+  const encryption = new EncryptionService({ get: () => undefined } as any);
+  const inlineReturns: any = Object.assign(Object.create(InlineReturnsService.prototype), {
+    prisma: p,
+    gateway: quiet,
+    ledger: returnsModule.get(RegulatedLedgerService),
+    creditNotes: returnsModule.get(CreditNotesService),
+    numbering: returnsModule.get(NumberingService),
+    addonService: { hasAddon: async () => true },
+    quoteService: new InlineReturnsQuoteService(p, new SystemConfigService(p, encryption)),
+    idempotency: new IdempotencyService(),
+  });
   const tenants: string[] = [];
 
   async function world(sold: Sold, invoiceLed = false) {
@@ -122,6 +138,8 @@ export async function buildSoldPackWorlds(specFile: string) {
         tenantId,
       } as any,
     });
+    const limit = (creditLimit: number) =>
+      p.customer.update({ where: { id: customer.id }, data: { creditLimit } });
     const newProduct = (pack: number | null, price: number, trackedCategoryId?: string) =>
       p.product.create({
         data: {
@@ -280,6 +298,23 @@ export async function buildSoldPackWorlds(specFile: string) {
       await run(() => returns.approve(r.id));
       await run(() => returns.receive(r.id, admin.sub, { restock: true } as any));
       await run(() => returns.processRefund(r.id));
+    }
+    /** Record return, or a credit memo with goods: what it credits, tax included, and what the shelf gets. */
+    async function takeBack(count: { boxes: number; pieces: number }, door?: "credit-memo") {
+      const shelf = async () =>
+        Number((await p.product.findUniqueOrThrow({ where: { id: product.id } })).currentStock);
+      const before = await shelf();
+      const items = [{ productId: product.id, qty: 1, ...count, restock: true }];
+      const dto: any = {
+        customerId: customer.id,
+        items,
+        returnKey: `rk-${uid()}`,
+        orderId: (await order()).id,
+        ...(door && { resolution: "STORE_CREDIT" }),
+      };
+      const made: any = await run(() => inlineReturns.capture(dto, admin, door));
+      const { refundAmount } = await p.return.findUniqueOrThrow({ where: { id: made.id } });
+      return { credit: Number(refundAmount), shelf: (await shelf()) - before };
     }
     async function voidAndBillAgain() {
       const { id } = await invoice();
@@ -478,6 +513,8 @@ export async function buildSoldPackWorlds(specFile: string) {
       sent,
       memo,
       goodsBack,
+      takeBack,
+      limit,
       voidAndBillAgain,
       bulkPrice,
       editInvoice,
@@ -495,8 +532,10 @@ export async function buildSoldPackWorlds(specFile: string) {
     for (const tenantId of tenants) {
       const w = { where: { tenantId } };
       for (const m of [
+        "regulatedLedgerParkedReversal",
         "regulatedSalesLedger",
         "auditLog",
+        "orderCreditNote",
         "creditNoteItem",
         "creditNote",
         "returnItem",

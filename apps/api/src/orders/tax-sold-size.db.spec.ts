@@ -443,4 +443,62 @@ describeDb("W-3068: a tax per piece follows the pack the line was sold in", () =
       await settled(w, { tax: 1, total: 11, invTotal: 11, pieces: 2 });
     });
   });
+
+  // A wrong tax put right is no raise by the person who saves: judged at today's pack [master's total], stored right.
+  describe.each<[string, Sold]>([
+    ["24 to a single", B],
+    ["24 to 12", { ...B, to: 12 }],
+  ])("credit limit, %s", (_n, sold) => {
+    const OVER = { response: { code: "CREDIT_LIMIT_EXCEEDED" } };
+    const at = async (limit: number, tax = 2.4) => {
+      const w = await worlds.world(sold);
+      await w.pending(tax);
+      await w.repack();
+      await w.limit(limit);
+      return w;
+    };
+    const buyerTwo = (w: World) => {
+      const items = [{ productId: w.product.id, qty: 2 }];
+      return w.update({ items }, w.buyer, { buyerLineIds: true });
+    };
+
+    it.each<[string, (w: World) => Promise<unknown>]>([
+      ["the office", (w) => w.edit({ qty: 2 })],
+      ["the driver at the door", (w) => w.atDoor("CHANGE_QTY", 2)],
+      ["the buyer", buyerTwo],
+    ])("quantity 2 by %s: 76.80 [72.20]", async (_who, act) => {
+      const w = await at(74.95);
+      await act(w);
+      expect(await w.figures()).toMatchObject({ tax: 4.8, total: 76.8 });
+    });
+
+    it("another product at 1.00: 39.40 [37.10]", async () => {
+      const w = await at(38.75);
+      const other = await w.newProduct(null, 1);
+      await w.update({ items: [{ productId: other.id, qty: 1 }] });
+      expect(await w.figures()).toMatchObject({ total: 39.4 });
+    });
+
+    it("price + 1: 39.40 [37.10], and a real raise is still refused", async () => {
+      const w = await at(38.75);
+      await w.edit({ unitPrice: 37, overrideReason: "x" });
+      await settled(w, { total: 39.4 });
+      await expect(w.edit({ qty: 2 })).rejects.toMatchObject(OVER);
+    });
+
+    it("price cut by 1.00 on a line stored with 0.10: 37.40 [35.10]", async () => {
+      const w = await at(36.75, 0.1);
+      await w.edit({ unitPrice: 35, overrideReason: "x" });
+      await settled(w, { total: 37.4 });
+    });
+  });
+
+  it("credit limit 10.25, a single now 24: quantity 2 is judged at its own 10.20 [14.80]", async () => {
+    const w = await worlds.world(A);
+    await w.pending(0.1);
+    await w.repack();
+    await w.limit(10.25);
+    await w.edit({ qty: 2 });
+    await settled(w, { total: 10.2 });
+  });
 });
