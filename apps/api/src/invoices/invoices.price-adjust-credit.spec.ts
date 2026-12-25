@@ -187,7 +187,8 @@ describe("C-2b: a price adjustment that raises an issued plain invoice is judged
       exposure: 1020,
     });
     expect(err.getResponse().code).not.toBe(API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL);
-    expect(exposure).toHaveBeenCalledTimes(1); // the sum, judged once
+    expect(err.getResponse()).toMatchObject({ canChange: 1 }); // W-3095
+    expect(exposure).toHaveBeenCalledTimes(2); // the sum, then one try without the oldest (W-3095)
     expect(prisma.invoiceItem.update).not.toHaveBeenCalled();
     expect(prisma.invoice.update).not.toHaveBeenCalled();
     expect(ledger.correctSaleForPriceChange).not.toHaveBeenCalled();

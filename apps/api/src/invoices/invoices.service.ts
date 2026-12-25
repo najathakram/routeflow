@@ -153,6 +153,7 @@ import {
   preflightBulkPriceAdjustment,
   priceAdjustmentTaxState,
 } from "./price-adjustment-ledger";
+import type { PriceAdjustmentInput } from "./dto/price-adjustment.dto";
 import { countOrdersInvoices, tenantPreferredRate } from "./stored-tax-state";
 import { buildInvoiceEmailPayload } from "./invoice-email-payload";
 import {
@@ -4007,10 +4008,7 @@ export class InvoicesService {
 
   // ─── Retroactive Price Adjustment ─────────────────────────────────────────
 
-  async applyPriceAdjustment(
-    id: string,
-    dto: { items: { itemId: string; newUnitPrice: number }[]; scope: string; sinceDate?: string },
-  ) {
+  async applyPriceAdjustment(id: string, dto: PriceAdjustmentInput) {
     const tz = await tenantTimeZone(this.prisma); // SA-495a: the tenant's due day, once per call
     const invoice = await this.prisma.forTenant().invoice.findUnique({
       where: { id },
@@ -4176,27 +4174,30 @@ export class InvoicesService {
       }
       // W-2012: the source commits LAST, so a stop earlier leaves its price "changed" and a repeat finishes the rest.
       plans.sort((a, b) => Number(a.inv.id === invoice.id) - Number(b.inv.id === invoice.id));
-      if (plans.length === 0) {
+      const leaveOut = new Set(dto.leaveOutInvoiceIds); // W-3095
+      if (plans.every((p) => leaveOut.has(p.inv.id))) {
         throw new BadRequestException(
           `No invoices match from ${dto.sinceDate!.slice(0, 10)}. Nothing was changed.`,
         );
       }
-      sourceInScope = plans.some((p) => p.inv.id === invoice.id);
       // B1031/B1058: judge every target (bad line, totals, overpayment) BEFORE writing any.
       const orderCounts = await countOrdersInvoices(
         this.prisma.forTenant(),
         plans.map((p) => p.inv.orderId),
       ); // SA-814e: the guard's per-order allocation tolerance
-      await preflightBulkPriceAdjustment(
+      const toWrite = await preflightBulkPriceAdjustment(
         plans,
         isTaxExempt,
         this.prisma.forTenant(),
         iGate.tenantId(this.prisma),
         orderCounts,
         creditOn,
+        leaveOut,
       );
+      const kept = plans.filter((p) => toWrite.has(p.inv.id));
+      sourceInScope = kept.some((p) => p.inv.id === invoice.id);
       // SA-651 MED-1: each tx re-judges under its own lock; a race refusal is named, and a partial batch is reported.
-      await applyBulkPriceAdjustment(plans, applyToInvoice, invoice.id);
+      await applyBulkPriceAdjustment(kept, applyToInvoice, invoice.id);
     }
 
     const result = await this.prisma.forTenant().invoice.findUnique({

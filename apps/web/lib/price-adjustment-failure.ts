@@ -1,4 +1,5 @@
 import { API_ERROR_CODES } from "@routeflow/types";
+import { formatMoney } from "@/lib/format";
 
 /**
  * B1058 (SA-683, B980): the two structured refusals of the bulk price adjustment (ALL_CUSTOMER_SINCE), as FIXED
@@ -10,11 +11,16 @@ import { API_ERROR_CODES } from "@routeflow/types";
  *   - 400 PRICE_ADJUSTMENT_OVERPAYS: the pre-flight found invoices the change would leave overpaid; nothing was
  *     written (`committed` false).
  * Body shapes: `PriceAdjustmentPartialBody` / `PriceAdjustmentOverpaysBody` in `@routeflow/types`.
+ *
+ * W-3095: a refusal made before any write also carries `cannotChange` / `canChange`
+ * (`PriceAdjustmentCannotChangeFields`). While some invoices can still change, it becomes a list plus an `offer`.
  */
 export interface PriceAdjustmentFailure {
   title: string;
   lines: string[];
   committed: boolean;
+  /** W-3095: the ids to leave out and how many invoices then change; `credit`: one is over the credit limit. */
+  offer?: { leaveOut: string[]; canChange: number; credit: boolean };
 }
 
 /** An invoice number from a structured field: shown only when it looks like one (the server sends tenant text). */
@@ -59,6 +65,52 @@ function partial(data: Record<string, any>): PriceAdjustmentFailure {
       : "Review them, then apply the change again to finish the rest.",
   );
   return { title: "Prices partly updated", lines, committed: true };
+}
+
+/** W-3095: why one invoice can't take the new price, from its code (never the server's words). */
+function reason(r: any): string {
+  const who = numberOf(r?.invoiceNumber) ?? "An invoice";
+  switch (r?.code) {
+    case API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS: {
+      const amount = usd(r.overpaidBy);
+      return `${who} would be overpaid${amount ? ` by ${amount}` : ""}`;
+    }
+    case API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED:
+      return `${who} would take the customer over their credit limit`;
+    case API_ERROR_CODES.FILED_PERIOD_LOCKED:
+    case API_ERROR_CODES.LEDGER_PERIOD_LOCKED:
+      return `${who} is in a filed period`;
+    case API_ERROR_CODES.INVOICE_TAX_STATE_STALE:
+      return `${who} has tax that can't be safely recalculated`;
+    case API_ERROR_CODES.MONEY_INVARIANT:
+      return `${who} has an amount, here or on its order, that doesn't work with this change`;
+    default:
+      return `${who} could not be updated`;
+  }
+}
+
+function cannotChange(data: Record<string, any>): PriceAdjustmentFailure | null {
+  const rows: any[] = Array.isArray(data.cannotChange) ? data.cannotChange : [];
+  const leaveOut = rows.map((r) => r?.invoiceId).filter((id) => typeof id === "string");
+  if (!(data.canChange > 0) || rows.length === 0 || leaveOut.length !== rows.length) return null;
+  const lines = [
+    `Nothing was changed. ${rows.length === 1 ? "This invoice" : "These invoices"} can't take the new price.`,
+    ...rows.slice(0, MAX_ROWS).map(reason),
+  ];
+  if (rows.length > MAX_ROWS) lines.push(`and ${rows.length - MAX_ROWS} more`);
+  if (rows.some((r) => r.code === API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS))
+    lines.push("For an overpaid invoice, issue a credit memo instead.");
+  if (typeof data.limit === "number" && typeof data.exposure === "number")
+    lines.push(
+      `Credit limit: ${formatMoney(data.limit)}. Would be: ${formatMoney(data.exposure)}.`,
+    );
+  const credit = rows.some((r) => r.code === API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED);
+  return {
+    title: "Prices not changed",
+    lines,
+    committed: false,
+    offer: { leaveOut, canChange: data.canChange, credit },
+  };
 }
 
 function overpays(data: Record<string, any>): PriceAdjustmentFailure {
@@ -107,6 +159,8 @@ export function priceAdjustmentFailure(err: unknown): PriceAdjustmentFailure | n
   const code = (data as { code?: unknown }).code;
   if (response?.status === 409 && code === API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL)
     return partial(data as Record<string, any>);
+  const offered = cannotChange(data as Record<string, any>);
+  if (offered) return offered;
   if (response?.status === 400 && code === API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS)
     return overpays(data as Record<string, any>);
   return null;

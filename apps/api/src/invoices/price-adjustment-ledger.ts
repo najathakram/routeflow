@@ -24,7 +24,7 @@ import {
   storedInvoiceTotals,
   sumInvoiceTotalsStrict,
 } from "../common/money-invariants.util";
-import type { PriceAdjustmentOverpaidInvoice } from "@routeflow/types";
+import type { PriceAdjustmentCannotChange, PriceAdjustmentOverpaidInvoice } from "@routeflow/types";
 import { isNsfLine } from "./nsf-line";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
@@ -36,7 +36,7 @@ import {
   type TaxStateVerdict,
 } from "./stored-tax-state";
 import { sumConfirmed, type ConfirmablePaymentRow } from "./payment-predicates";
-import type { CreditCheck } from "../orders/credit-sites";
+import { creditModeOf, type CreditCheck } from "../orders/credit-sites";
 import { assertIssuedRaiseCredit, judgeInvoiceRaise } from "./invoice-credit-gate";
 
 const logger = new Logger("PriceAdjustment");
@@ -442,6 +442,31 @@ function refusalNamingInvoice(inv: BulkTarget, e: BulkRefusal): BulkRefusal {
     : new BadRequestException(response);
 }
 
+/** W-3095: the refusal thrown before any write, unchanged, plus which targets it and the others stand in the way of. */
+function withCannotChange(
+  e: BulkRefusal,
+  cannotChange: PriceAdjustmentCannotChange[],
+  targets: number,
+): BulkRefusal {
+  const body = {
+    ...(e.getResponse() as object),
+    cannotChange,
+    canChange: targets - cannotChange.length,
+  };
+  return e instanceof ConflictException
+    ? new ConflictException(body)
+    : new BadRequestException(body);
+}
+
+/** What one plain issued target adds to the customer's balance; a draft, an order's invoice or a lower price adds nothing. */
+function creditRaiseOf(
+  inv: { orderId?: string | null; status?: string | null; total?: unknown },
+  newTotal: number | undefined,
+): number {
+  if (inv.orderId || inv.status === InvoiceStatus.DRAFT || newTotal === undefined) return 0;
+  return Math.max(0, roundMoney(newTotal - Number(inv.total)));
+}
+
 /**
  * B1058 (SA-683): ONE 400 for every invoice a bulk re-price would leave overpaid, each with its number and the
  * overage in cents (`roundMoney`), so the operator fixes the whole batch at once instead of one refusal per
@@ -471,6 +496,10 @@ function collectedOverpayRefusal(rows: PriceAdjustmentOverpaidInvoice[]): BadReq
  * flat rate the tx will write; the paid side is CONFIRMED payments only (DRAFT / PENDING money is ignored,
  * exactly as the tx and the status recompute do).
  *
+ * W-3095: every target that can't change is found before throwing, and the refusal thrown (same status, code and
+ * message as when the run stopped at the first) also lists them (`cannotChange`, `canChange`). The targets in
+ * `leaveOut` are judged too, only to stay on that list; they are never written.
+ *
  * ALL-OR-NOTHING IS JUDGED HERE, AT PRE-FLIGHT; THE TX RE-JUDGES PER INVOICE (SA-651 MED-1). The pre-flight
  * holds no lock (a lock across a whole batch is not worth its footprint), so each invoice's tx re-judges the
  * lines and payments it re-reads under that invoice's own Invoice lock: every invoice stays sane and never
@@ -478,7 +507,7 @@ function collectedOverpayRefusal(rows: PriceAdjustmentOverpaidInvoice[]): BadReq
  * a PARTIAL batch (1..N-1 committed, N refused), which `applyBulkPriceAdjustment` reports as a structured
  * result, never as a bare error.
  *
- * Returns each target's PROJECTED new total (invoice id -> cents), the figure the overpay judgment used; the
+ * Returns each target to WRITE (not left out) with its PROJECTED new total (invoice id -> cents), the figure the overpay judgment used; the
  * db spec compares it to the total the real run then writes, to the cent.
  */
 export async function preflightBulkPriceAdjustment(
@@ -504,15 +533,46 @@ export async function preflightBulkPriceAdjustment(
   orderInvoiceCounts?: ReadonlyMap<string, number>,
   /** C-2b: the credit check, resolved once off-tx by the caller (`assertBulkRaiseCredit`). */
   creditCheck?: CreditCheck,
+  /** W-3095: the targets staff chose to leave unchanged. */
+  leaveOut: ReadonlySet<string> = new Set(),
 ): Promise<ReadonlyMap<string, number>> {
   // SA-816d: each target commits in its own transaction, so a stored non-finite amount on a LATER target's order
   // would refuse after the earlier ones had committed. Judge every target's order (each target invoice as stored,
   // deduped by order) before any write; only a race can now reach the post-commit refusal.
   const orderIds = new Set(plans.map((p) => p.inv.orderId).filter((id): id is string => !!id));
-  for (const orderId of orderIds) await preflightOrderSiblings(db, orderId, null);
+  const brokenOrders = new Map<string, BulkRefusal>();
+  for (const orderId of orderIds) {
+    try {
+      await preflightOrderSiblings(db, orderId, null);
+    } catch (e) {
+      if (!isBulkRefusal(e)) throw e;
+      brokenOrders.set(orderId, e);
+    }
+  }
   const overpaid: PriceAdjustmentOverpaidInvoice[] = [];
   const projected = new Map<string, number>();
+  const cannot = new Map<string, PriceAdjustmentCannotChange>();
+  const cannotAdd = (inv: BulkTarget, code: string, overpaidBy?: number) =>
+    cannot.set(inv.id, {
+      invoiceId: inv.id,
+      invoiceNumber: inv.invoiceNumber ?? null,
+      code,
+      ...(overpaidBy === undefined ? {} : { overpaidBy }),
+    });
+  // tax state has its own code, which the bulk PARTIAL report never echoes (reportedCode)
+  const listedCode = (e: BulkRefusal) =>
+    codeOf(e) === API_ERROR_CODES.INVOICE_TAX_STATE_STALE ? codeOf(e)! : reportedCode(e);
+  // what is thrown: an order's refusal comes before any invoice's, and keeps its own words
+  let refused = plans
+    .filter((p) => !leaveOut.has(p.inv.id))
+    .map((p) => brokenOrders.get(p.inv.orderId ?? ""))
+    .find(Boolean);
   for (const { inv, localMap } of plans) {
+    const broken = brokenOrders.get(inv.orderId ?? "");
+    if (broken) {
+      cannotAdd(inv, listedCode(broken));
+      continue;
+    }
     try {
       // B297 PR5 (D4a): judged here, with every other refusal, BEFORE any invoice is written: a locked-period
       // invoice in a bulk run must not stop it partway through.
@@ -542,14 +602,90 @@ export async function preflightBulkPriceAdjustment(
       const newTotal = projectedTotals(inv, updates, isTaxExempt, restampRate ?? undefined).total;
       projected.set(inv.id, newTotal);
       const entry = overpaidEntry(inv, sumConfirmed(inv.payments), newTotal);
-      if (entry) overpaid.push(entry);
+      if (entry) {
+        cannotAdd(inv, API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS, entry.overpaidBy);
+        if (!leaveOut.has(inv.id)) overpaid.push(entry);
+      }
     } catch (e) {
-      throw isBulkRefusal(e) ? refusalNamingInvoice(inv, e) : e;
+      if (!isBulkRefusal(e)) throw e;
+      cannotAdd(inv, listedCode(e));
+      if (!leaveOut.has(inv.id)) refused ??= refusalNamingInvoice(inv, e);
     }
   }
-  if (overpaid.length > 0) throw collectedOverpayRefusal(overpaid);
-  await assertBulkRaiseCredit(db, plans, projected, creditCheck);
+  if (overpaid.length > 0) refused ??= collectedOverpayRefusal(overpaid);
+  const standing = plans.filter((p) => !leaveOut.has(p.inv.id) && !cannot.has(p.inv.id));
+  // credit is judged on what still stands; after another refusal it is a read-only look (nothing logged)
+  const credit = await judgeBulkCredit(db, standing, projected, creditCheck, !!refused);
+  for (const inv of credit?.leftOut ?? []) cannotAdd(inv, API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED);
+  const thrown = refused ?? credit?.refusal;
+  if (thrown) {
+    // a reader who may not see figures gets today's refusal and nothing more
+    if (codeOf(thrown) === API_ERROR_CODES.CREDIT_LIMIT_REFUSED) throw thrown;
+    const creditCanRefuse = ["unset", "block"].includes(creditModeOf(creditCheck));
+    for (const { inv } of plans) {
+      if (!leaveOut.has(inv.id) || cannot.has(inv.id)) continue;
+      cannotAdd(
+        inv,
+        creditCanRefuse && creditRaiseOf(inv, projected.get(inv.id)) > 0
+          ? API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED
+          : API_ERROR_CODES.PRICE_ADJUSTMENT_REFUSED,
+      );
+    }
+    const list = plans.flatMap((p) => cannot.get(p.inv.id) ?? []);
+    throw withCannotChange(thrown, list, plans.length);
+  }
+  for (const id of leaveOut) projected.delete(id);
   return projected;
+}
+
+type BulkCreditPlan = Parameters<typeof assertBulkRaiseCredit>[1][number] & { inv: BulkTarget };
+
+/**
+ * W-3095: `assertBulkRaiseCredit` over the targets, and when it refuses with figures, the fewest raising plain
+ * invoices to leave out so the rest fits: oldest first, in the order given (the panel's own invoice is last). The
+ * guard itself judges each try (a binary search: leaving one more out never makes the sum bigger). The refusal
+ * returned is the one for all of them, as before.
+ */
+async function judgeBulkCredit(
+  db: unknown,
+  plans: ReadonlyArray<BulkCreditPlan>,
+  projected: ReadonlyMap<string, number>,
+  creditCheck: CreditCheck,
+  preview: boolean,
+): Promise<{ refusal: BulkRefusal; leftOut: BulkTarget[] } | undefined> {
+  const raisers = plans.filter((p) => creditRaiseOf(p.inv, projected.get(p.inv.id)) > 0);
+  const refusalWithout = async (
+    out: ReadonlyArray<BulkCreditPlan>,
+  ): Promise<BulkRefusal | undefined> => {
+    const dropped = new Set(out);
+    const rest = plans.filter((p) => !dropped.has(p));
+    try {
+      await assertBulkRaiseCredit(db, rest, projected, creditCheck, preview);
+      return undefined;
+    } catch (e) {
+      if (!isBulkRefusal(e)) throw e;
+      return e;
+    }
+  };
+  const refusal = await refusalWithout([]);
+  if (!refusal) return undefined;
+  if (codeOf(refusal) !== API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED) return { refusal, leftOut: [] };
+  const fewest = async (order: BulkCreditPlan[]) => {
+    let low = 1;
+    let high = order.length; // all of them left out raises nothing, so it fits
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (await refusalWithout(order.slice(0, mid))) low = mid + 1;
+      else high = mid;
+    }
+    return order.slice(0, low);
+  };
+  let leftOut = await fewest(raisers);
+  // Not even the last fits on its own (the panel's invoice, say): it goes whatever else does, so it goes
+  // first and doesn't take the others with it.
+  if (leftOut.length === raisers.length && raisers.length > 1)
+    leftOut = await fewest([raisers[raisers.length - 1]!, ...raisers.slice(0, -1)]);
+  return { refusal, leftOut: leftOut.map((p) => p.inv) };
 }
 
 /**
@@ -573,18 +709,19 @@ export async function assertBulkRaiseCredit(
   }>,
   projected: ReadonlyMap<string, number>,
   creditCheck: CreditCheck,
+  /** W-3095: a read-only look (nothing logged, nothing recorded). */
+  preview = false,
 ): Promise<void> {
   if (!creditCheck) return;
   let raise = 0;
   let customerId: string | undefined;
   for (const { inv } of plans) {
-    const newTotal = projected.get(inv.id);
-    if (inv.orderId || inv.status === InvoiceStatus.DRAFT || newTotal === undefined) continue;
-    raise += Math.max(0, roundMoney(newTotal - Number(inv.total)));
-    customerId ??= inv.customerId;
+    const own = creditRaiseOf(inv, projected.get(inv.id));
+    raise += own;
+    if (own > 0) customerId ??= inv.customerId;
   }
   raise = roundMoney(raise);
-  if (raise > 0 && customerId) await judgeInvoiceRaise(db, creditCheck, customerId, raise);
+  if (raise > 0 && customerId) await judgeInvoiceRaise(db, creditCheck, customerId, raise, preview);
 }
 
 /** SA-683: what a bulk run that stopped after >= 1 commit leaves in the log (ids only, no money, no names). */

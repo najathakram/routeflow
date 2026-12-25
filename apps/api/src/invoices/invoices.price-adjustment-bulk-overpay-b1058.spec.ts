@@ -168,6 +168,13 @@ describe("bulk re-price: the overpay judgment is a PRE-FLIGHT check (B1058)", ()
           { invoiceId: "inv-2", invoiceNumber: "INV-2", paid: 40, newTotal: 20, overpaidBy: 20 },
           { invoiceId: "inv-4", invoiceNumber: "INV-4", paid: 25, newTotal: 20, overpaidBy: 5 },
         ],
+        cannotChange: [2, 4].map((n) => ({
+          invoiceId: `inv-${n}`,
+          invoiceNumber: `INV-${n}`,
+          code: API_ERROR_CODES.PRICE_ADJUSTMENT_OVERPAYS,
+          overpaidBy: n === 2 ? 20 : 5,
+        })), // W-3095
+        canChange: 3,
       });
       noWrites();
     });
