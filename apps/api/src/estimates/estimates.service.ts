@@ -54,6 +54,7 @@ import {
   stampConvertedLinePrices,
 } from "./estimate-convert-lines";
 import { loadTierBaseline } from "../invoices/invoice-line-override";
+import { calendarDayRange, localInstantRange } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { NumberingService } from "../import/numbering.service";
 import {
@@ -527,10 +528,17 @@ export class EstimatesService {
     const where: any = {};
     if (customerId) where.customerId = customerId;
     if (status) where.status = status;
+    // W-3064: by the date the list shows: the estimate's own, else the business's day it was made
     if (dateFrom || dateTo) {
-      where.createdAt = {};
-      if (dateFrom) where.createdAt.gte = new Date(dateFrom);
-      if (dateTo) where.createdAt.lte = new Date(dateTo + "T23:59:59.999Z");
+      const made = localInstantRange(dateFrom, dateTo, await tenantTimeZone(this.prisma));
+      where.AND = [
+        {
+          OR: [
+            { issueDate: calendarDayRange(dateFrom, dateTo) },
+            { issueDate: null, createdAt: made },
+          ],
+        },
+      ];
     }
     if (search) {
       where.OR = [

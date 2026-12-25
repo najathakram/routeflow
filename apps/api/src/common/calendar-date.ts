@@ -259,6 +259,17 @@ export function calendarDayRange(
   };
 }
 
+/** W-3064: the same optional from/to on a REAL-INSTANT column (`createdAt`): the business's own days. */
+export function localInstantRange(
+  from: string | null | undefined,
+  to: string | null | undefined,
+  timeZone: string | null | undefined,
+): { gte?: Date; lt?: Date } {
+  const { gte, lt } = calendarDayRange(from, to);
+  const start = (d: Date) => startOfLocalDay(d.toISOString().slice(0, 10), timeZone);
+  return { ...(gte ? { gte: start(gte) } : {}), ...(lt ? { lt: start(lt) } : {}) };
+}
+
 /** UTC-midnight instant (`iso.slice(0,10)`) → its calendar-date string. `""` for null/invalid. */
 export function calendarDateFromIso(iso: string | Date | null | undefined): string {
   if (!iso) return "";

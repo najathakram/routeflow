@@ -7,7 +7,12 @@ import {
   roundMoney,
   sumSignedMoney,
 } from "@routeflow/pricing";
-import { collectedDayOf, daysLateOn, endOfCalendarDay } from "../common/calendar-date";
+import {
+  collectedDayOf,
+  daysLateOn,
+  endOfCalendarDay,
+  tenantPeriod,
+} from "../common/calendar-date";
 import { landedCostTrueUp } from "../common/landed-cost-true-up";
 import { returnedCost } from "../common/returned-cost";
 import { resolveZone, tenantTimeZone } from "../common/tenant-time-zone";
@@ -696,16 +701,14 @@ export class AnalyticsService {
   }
 
   async getSalesByCategory(from?: string, to?: string) {
-    const { fromDate, toDate } = this.dateRange(from, to);
+    const zone = await tenantTimeZone(this.prisma);
+    const { days, instants } = tenantPeriod({ fromDay: from, toDay: to }, zone);
     const excludeTobacco = await this.tobaccoExclusionActive();
     const items = await this.prisma.forTenant().orderItem.findMany({
       where: {
         order: {
           // W-1188: an order counts on its business date, else the day it was entered
-          OR: [
-            { orderDate: { gte: fromDate, lte: toDate } },
-            { orderDate: null, createdAt: { gte: fromDate, lte: toDate } },
-          ],
+          OR: [{ orderDate: days }, { orderDate: null, createdAt: instants }],
           status: "DELIVERED",
         },
       },
