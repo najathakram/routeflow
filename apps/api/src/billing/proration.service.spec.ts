@@ -243,6 +243,51 @@ describe("#2187 manual rows with a 90/180-day period (SA-383)", () => {
   });
 });
 
+describe("W-3061: a payment recorded early, so the row starts later", () => {
+  const at = (iso: string) => jest.useFakeTimers({ now: new Date(iso) });
+  const row = (start: string, days: number, cycle = "MONTHLY") => ({
+    cycle,
+    periodStart: new Date(start),
+    periodEnd: new Date(Date.parse(start) + days * DAY),
+  });
+  afterEach(() => jest.useRealTimers());
+
+  it("a $150 step on January 11 pays the days before January 20 as well as the 30 after", () => {
+    at("2027-01-11T11:00:00Z");
+    expect(makeService().proratedDiff(row("2027-01-20T15:00:00Z", 30), 150)).toBe(194.35);
+  });
+
+  it.each([
+    [30, 145],
+    [90, 445],
+  ])("a %i-day row that has begun keeps its figure: $%d", (days, want) => {
+    at("2027-01-11T11:00:00Z");
+    expect(makeService().proratedDiff(row("2027-01-10T11:00:00Z", days), 150)).toBe(want);
+  });
+
+  it("a year ahead: twelve months less a day and the last 30 days, not the rest of this month", () => {
+    at("2027-01-11T15:00:00Z");
+    // 30 days in two Januaries, 11 whole months, then the row's own month
+    expect(makeService().proratedDiff(row("2028-01-10T15:00:00Z", 30), 150)).toBe(1945.16);
+  });
+
+  it("a yearly row that starts later", () => {
+    at("2027-01-11T11:00:00Z");
+    expect(makeService().proratedDiff(row("2027-01-20T15:00:00Z", 365, "ANNUAL"), 150)).toBe(
+      1544.35,
+    );
+  });
+
+  it("the add-on preview adds the same days", async () => {
+    at("2027-01-11T11:00:00Z");
+    const p = await makeService(row("2027-01-20T15:00:00Z", 30)).prorationPreview(
+      "t1",
+      "SEAT_EXTRA",
+    );
+    expect(p.proratedToday).toBe(15.55); // $12 and 9 days 4 hours of January
+  });
+});
+
 describe("SA-815e: the preview quotes the add-on at the tenant's PINNED version", () => {
   it("pinned v-old SEAT_EXTRA $9 / published $12 -> the preview shows $9 (the price the enable writes and the checkout bills)", async () => {
     const now = new Date();
