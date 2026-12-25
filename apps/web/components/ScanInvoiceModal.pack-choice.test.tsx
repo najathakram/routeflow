@@ -3,6 +3,8 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 
 let mockProducts: { data: any[]; isLoading: boolean; isError: boolean };
 const mockScan = jest.fn();
+const mockCreate = jest.fn(async () => ({ id: "new" }));
+let mockDuplicate: unknown = null;
 
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
@@ -20,10 +22,16 @@ jest.mock("@/lib/api/finance", () => ({
 }));
 jest.mock("@/lib/api/vendor-bills", () => ({
   ...jest.requireActual("@/lib/api/vendor-bills"),
-  useCreateVendorBill: () => ({ mutateAsync: jest.fn(), isPending: false }),
+  useCreateVendorBill: () => ({ mutateAsync: mockCreate, isPending: false }),
   useReceiveVendorBill: () => ({ mutateAsync: jest.fn(), isPending: false }),
   useSaveProductMapping: () => ({ mutate: jest.fn() }),
-  useCheckVendorBillDuplicate: () => ({ mutateAsync: jest.fn(async () => ({})), isPending: false }),
+  useCheckVendorBillDuplicate: () => ({
+    // Answers on a later tick, as the network does.
+    mutateAsync: jest.fn(
+      () => new Promise((done) => setTimeout(() => done({ duplicate: mockDuplicate }), 100)),
+    ),
+    isPending: false,
+  }),
 }));
 jest.mock("@/lib/api/products", () => ({ useProductsByIds: () => mockProducts }));
 jest.mock("@/lib/api-client", () => ({
@@ -140,5 +148,143 @@ describe("ScanInvoiceModal pack choice (W-2149)", () => {
     expect(screen.getByText(/1 line needs Boxes or\s+Pieces/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Pieces" }));
     await waitFor(() => expect(createButton()).not.toBeDisabled());
+  });
+});
+
+describe("ScanInvoiceModal same items as an earlier bill (W-3070)", () => {
+  const bill = {
+    billId: "b1",
+    number: "BILL-2026-0001",
+    date: "2026-01-10",
+    total: 130,
+    supplierId: "s1",
+  };
+  const paper = (extra: Record<string, unknown>) => ({
+    supplier: "Acme",
+    supplierId: "s1",
+    invoiceNumber: null,
+    invoiceDate: "2026-02-10",
+    items: [
+      {
+        extractedName: "Acme Widget",
+        qty: 13,
+        unitCost: 10,
+        matchedProductId: "p9",
+        matchedProductName: "Acme Widget",
+        confidence: "high",
+      },
+    ],
+    ...extra,
+  });
+  const banner = () => screen.queryByTestId("same-lines-banner");
+
+  async function open(extra: Record<string, unknown>, files = ["inv.png"]) {
+    mockProducts = { data: [{ id: "p9" }], isLoading: false, isError: false };
+    mockScan.mockResolvedValue(paper(extra));
+    const { container } = render(<ScanInvoiceModal open onClose={jest.fn()} />);
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: {
+        files: files.map(
+          (name) =>
+            new File(["x"], name, {
+              type: name.endsWith("pdf") ? "application/pdf" : "image/png",
+            }),
+        ),
+      },
+    });
+    await screen.findByDisplayValue("13");
+  }
+
+  beforeEach(() => {
+    mockCreate.mockClear();
+    mockDuplicate = null;
+    window.confirm = jest.fn(() => true);
+  });
+
+  it("names the bill and saves on the same single click, now worded Create anyway", async () => {
+    await open({ sameLinesBills: [bill] });
+    expect(banner()?.textContent).toContain(
+      "Same items and total as BILL-2026-0001 (Jan 10, 2026, $130.00). It may be the same bill, or a repeat delivery.",
+    );
+    expect(screen.getByRole("link", { name: /View existing bill/ })).toHaveAttribute(
+      "href",
+      "/vendor-bills/b1",
+    );
+    expect(createButton()).toHaveTextContent("Create anyway");
+    fireEvent.click(createButton());
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect(window.confirm).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an older server sends nothing", {}],
+    ["the bill is another supplier's", { sameLinesBills: [{ ...bill, supplierId: "s2" }] }],
+    ["no supplier is picked", { sameLinesBills: [bill], supplierId: null, supplier: null }],
+  ])("no warning when %s", async (_name, extra) => {
+    await open(extra);
+    expect(banner()).toBeNull();
+    expect(createButton()).not.toHaveTextContent("anyway");
+  });
+
+  it("the stronger duplicate warning wins and keeps today's clicks", async () => {
+    mockDuplicate = { billId: "b9", billNumber: "BILL-9", resumable: false };
+    await open({ sameLinesBills: [bill] });
+    await screen.findByTestId("duplicate-banner");
+    expect(banner()).toBeNull();
+    // The only "Create anyway" is that banner's own; the footer keeps its words.
+    expect(screen.getAllByRole("button", { name: /Create anyway/ })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: /Create supplier bill/ })).toBeInTheDocument();
+  });
+
+  /** Clicks to save, per row of the Step 0 table: the warning never adds one to master's. */
+  const footer = () => screen.getByRole("button", { name: /Create supplier bill|Create anyway$/ });
+
+  it.each([
+    ["number misread or no number (3b, 4b): warned", { sameLinesBills: [bill] }],
+    ["nothing found (1, 5f)", { sameLinesBills: [] }],
+  ])("saves on one click: %s", async (_name, extra) => {
+    await open(extra);
+    fireEvent.click(footer());
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect(window.confirm).not.toHaveBeenCalled();
+  });
+
+  it("flagged as a duplicate (5e and the other red rows): two clicks, as before", async () => {
+    mockDuplicate = { billId: "b9", billNumber: "BILL-9", resumable: false };
+    await open({ sameLinesBills: [bill] });
+    await screen.findByTestId("duplicate-banner");
+    fireEvent.click(screen.getByRole("button", { name: "Create anyway" }));
+    expect(mockCreate).not.toHaveBeenCalled();
+    fireEvent.click(footer());
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+  });
+
+  it("the same file again stays left out of Create, with no second warning", async () => {
+    window.confirm = jest.fn(() => false);
+    const priorScan = { status: "POSTED", vendorBillId: "b1", billNumber: "BILL-1" };
+    await open({ sameLinesBills: [bill], priorScan });
+    expect(banner()).toBeNull();
+    fireEvent.click(footer());
+    expect(window.confirm).toHaveBeenCalledWith(
+      "This invoice is already recorded. Skip it and close?",
+    );
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+
+  it("changing a line takes the warning away; putting it back returns it", async () => {
+    await open({ sameLinesBills: [bill] });
+    fireEvent.change(screen.getByDisplayValue("13"), { target: { value: "12" } });
+    expect(banner()).toBeNull();
+    fireEvent.change(screen.getByDisplayValue("12"), { target: { value: "13" } });
+    expect(banner()).not.toBeNull();
+  });
+
+  it("with several invoices the button keeps its words and Skip leaves out just that one", async () => {
+    await open({ sameLinesBills: [bill] }, ["a.pdf", "b.pdf"]);
+    expect(createButton()).not.toHaveTextContent("anyway");
+    fireEvent.click(screen.getByRole("button", { name: "Skip this invoice" }));
+    expect(screen.queryByText(/Skipped — already recorded/)).toBeNull();
+    fireEvent.click(createButton());
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
   });
 });

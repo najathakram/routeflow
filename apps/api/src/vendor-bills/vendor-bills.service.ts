@@ -118,6 +118,16 @@ import { paidInstantOf } from "../common/paid-instant";
 import { advisoryXactLock } from "../common/db-locks";
 import { loadPoReconciliation } from "./po-reconciliation";
 
+type SameLinesBill = {
+  billId: string;
+  number: string;
+  date: Date | null;
+  total: number;
+  supplierId: string | null;
+};
+
+const SAME_LINES_TIMEOUT_MS = 2000;
+
 /** What clients render when a bill is blocked as a duplicate. */
 export interface VendorBillDuplicatePayload {
   billId: string;
@@ -3030,7 +3040,12 @@ export class VendorBillsService {
     this.platformConfig.requireAiTenant();
     const fileHash = hashFile(files.map((f) => f.buffer));
     const prior = await this.findScanByHash(fileHash);
-    if (prior) return this.rematchPriorScan(prior);
+    if (prior) {
+      const restored = await this.rematchPriorScan(prior);
+      return Object.assign(restored, {
+        sameLinesBills: await this.sameLinesBills(prior.scanId as string),
+      });
+    }
 
     // SA-1102: the business's own key is used for a bill scan ONLY (and only when set); every other scan runs on
     // RouteFlow's key. A business key Anthropic refuses fails the scan; it is not retried on RouteFlow's key.
@@ -3247,7 +3262,65 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       scannedById,
       supplierId,
     });
-    return { ...result, scanId: scan?.id ?? null };
+    const sameLinesBills = scan ? await this.sameLinesBills(scan.id) : [];
+    return { ...result, scanId: scan?.id ?? null, sameLinesBills };
+  }
+
+  /**
+   * W-3070: bills posted from an EARLIER scan with this scan's items and total, for the window's warning only. Saving
+   * keeps its own lookup (`assertNoPostedLineMatch`). Never fails or holds the scan.
+   */
+  private async sameLinesBills(scanId: string): Promise<SameLinesBill[]> {
+    const lookup = async () => {
+      const scans = this.prisma.forTenant().invoiceScan;
+      const own = await scans.findFirst({
+        where: { id: scanId },
+        select: { lineFingerprint: true },
+      });
+      if (!own?.lineFingerprint) return [];
+      const rows = await scans.findMany({
+        where: {
+          id: { not: scanId },
+          status: "POSTED",
+          lineFingerprint: own.lineFingerprint,
+          vendorBill: { is: { status: { not: "VOID" } } },
+        },
+        select: {
+          vendorBill: {
+            select: {
+              id: true,
+              billNumber: true,
+              billDate: true,
+              totalOwed: true,
+              supplierId: true,
+            },
+          },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 20,
+      });
+      return rows.map(({ vendorBill: bill }) => ({
+        billId: bill!.id,
+        number: bill!.billNumber,
+        date: bill!.billDate,
+        total: roundMoney(Number(bill!.totalOwed)),
+        supplierId: bill!.supplierId,
+      }));
+    };
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([
+        lookup(),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error("timed out")), SAME_LINES_TIMEOUT_MS);
+        }),
+      ]);
+    } catch (e) {
+      this.logger.error(`scanInvoice: same-lines lookup failed: ${(e as Error).message}`);
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   /**
