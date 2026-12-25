@@ -385,11 +385,11 @@ function soldBasis(was: StoredEditRow, livePack: number | null): number | null {
   return !Number(was.categoryTaxAmount) || taxFits(was, pack) ? pack : null;
 }
 
-/** W-3068: the row each changed line of a client that sends no ids (the new-invoice form) replaces: a plain one of its product. */
+/** W-3068: the row each changed line of a client that sends no ids (the new-invoice form) replaces: one of its product with no split or unit. */
 function replacedRows(ctx: PlanCtx): Array<StoredEditRow | undefined> {
   if (ctx.items.some((i) => i.id != null)) return [];
   const spare = ctx.stored.filter(
-    (r) => isPlainLine(r as any) && !ctx.matches.some((m) => m.row === r),
+    (r) => isPlainLine({ ...r, unitsPerBox: null } as any) && !ctx.matches.some((m) => m.row === r),
   );
   return ctx.items.map((item, i) => {
     if (ctx.matches[i].row || !item.productId || !isPlainLine(item)) return undefined;

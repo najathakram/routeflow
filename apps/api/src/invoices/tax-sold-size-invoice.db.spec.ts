@@ -152,6 +152,17 @@ describeDb("W-3068: the invoice doors", () => {
       await w.editInvoice({ qty: 3 }, false);
       expect(await w.figures()).toMatchObject({ invTax: right(sold, 3).invTax });
     });
+
+    it("the same form over an order's draft bill, price + 1 [A 8.40, B 37.10]", async () => {
+      const w = await worlds.world(sold);
+      await (sold.from ? w.generate() : w.createSale());
+      await w.deliver();
+      await w.repack();
+      await w.editInvoice({ unitPrice: up }, false);
+      expect(await w.figures()).toMatchObject(right(sold, 1, up));
+      await w.plainSave(); // links the form's row to the order again: one new report row, on master too
+      await settled(w, right(sold, 1, up));
+    });
   });
 
   it("an old invoice line with no pack of its own, credited, still saves its order", async () => {
