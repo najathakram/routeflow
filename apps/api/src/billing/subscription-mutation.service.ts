@@ -2028,6 +2028,9 @@ export class SubscriptionMutationService {
           `N3 downgrade notice details unavailable for tenant ${tenantId}: ${(e as Error).message}`,
         );
       }
+      // W-3058: another plan than the one waiting is told again, also one mailed before
+      if (sub.downgradeToPlanKey !== targetPlanKey)
+        await this.billingNotification.freeMoveMails(tenantId);
       await this.billingNotification.notifyDowngradeScheduled(
         tenantId,
         fromDefDown?.name ?? fromKey,
@@ -2353,9 +2356,9 @@ export class SubscriptionMutationService {
     if (sub.cancelAtPeriodEnd || sub.downgradeToPlanKey) await this.alertNoCard(tenantId, "resume");
     await this.afterMoveDropped(tenantId, sub, saved);
     const view = await this.subscription.getSubscription(tenantId);
-    // W-3058: the page's own figure; a 100% coupon pays nothing. The plan is kept whether the mail goes out or not.
+    // W-3058: the page's own figure. The plan is kept whether the mail goes out or not.
     const yearly = billingIntervalOf(saved) === "year";
-    const price = saved.couponFull ? null : yearly ? view.annualPrice : view.monthlyPrice;
+    const price = yearly ? view.annualPrice : view.monthlyPrice;
     if ((sub.cancelAtPeriodEnd || sub.downgradeToPlanKey) && saved.periodEnd && price != null)
       await this.billingNotification
         .notifyPlanKept(tenantId, {
@@ -2363,6 +2366,7 @@ export class SubscriptionMutationService {
           planName: view.planName,
           price,
           yearly,
+          coupon: saved.couponFull,
           from: saved.periodEnd,
         })
         .catch((e) => this.logger.warn(`plan kept mail, tenant ${tenantId}: ${e.message}`));

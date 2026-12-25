@@ -1060,7 +1060,9 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
             new RegExp(`from \\$${from}\\.00 to \\$${to}\\.00 on February 1, 2027`),
           );
         const keptMails = () =>
-          mails.flatMap((m) => m.text.match(/You keep \w+\. From .* a (month|year)\./)?.[0] ?? []);
+          mails.flatMap(
+            (m) => m.text.match(/You keep \w+\. From .* a (month|year)[^.]*\./)?.[0] ?? [],
+          );
         const keeps = (name: string, price: string) =>
           `You keep ${name}. From February 1 it is ${price}.`;
         const nextCharge = async (id: string) =>
@@ -1182,7 +1184,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
           ["a waiting move", (id: string) => moves(id, "GROWTH", GROWTH)],
           ["a cancellation", (id: string) => api.cancel(user(id))],
         ])(
-          "a coupon covers everything and it undoes %s: no figure and no mail",
+          "a coupon covers everything and it undoes %s: no figure on the page, the mail says 'before your coupon'",
           async (_n, arm) => {
             const { id } = await paying({ plan: "SCALE", monthly: null }, SCALE);
             await arm(id);
@@ -1192,7 +1194,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
             });
             const { change } = await quote(id, "SCALE");
             await api.resume(user(id));
-            expect(keptMails()).toEqual([]);
+            expect(keptMails()).toEqual([keeps("Scale", "$499.00 a month before your coupon")]);
             expect(change).toMatchObject({ action: "KEEP_CURRENT", keepsRenewalAt: null });
             expect(await row(id)).toMatchObject({
               downgradeToPlanKey: null,
@@ -1202,16 +1204,107 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
           },
         );
 
-        it("a coupon covers everything and the platform admin takes its move over: no price mail", async () => {
-          const { id } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+        it("a coupon covers everything and the platform admin takes its move over: $249 to $400, charged once the coupon goes", async () => {
+          const { id, card } = await paying({ plan: "SCALE", monthly: 400 }, 400);
+          const coupon = (couponFull: boolean) =>
+            prisma.tenantSubscription.update({ where: { tenantId: id }, data: { couponFull } });
           await moves(id, "GROWTH", GROWTH);
-          await prisma.tenantSubscription.update({
-            where: { tenantId: id },
-            data: { couponFull: true },
-          });
-          await adminMoves(id, "SCALE");
-          expect(priceMails()).toEqual([]);
+          await coupon(true);
+          await adminMoves(id, "GROWTH");
+          expect(priceMails()).toEqual([says(GROWTH, 400)]);
+          await coupon(false);
+          await renew();
+          expect(await pays(id, card)).toEqual(all("GROWTH", 400));
         });
+
+        it.each<[string, number | null, (id: string) => Promise<unknown>]>([
+          ["picked Starter, $200 was saved for Growth", 200, (id) => moves(id, "STARTER", STARTER)],
+          ["picked Starter", null, (id) => moves(id, "STARTER", STARTER)],
+          ["cancelled, $200 was saved for Growth", 200, (id) => api.cancel(user(id))],
+        ])(
+          "told $249 for Growth, it %s: its move to Growth is mailed again",
+          async (_n, saved, between) => {
+            const { id, card } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+            await moves(id, "GROWTH", GROWTH);
+            await between(id);
+            if (saved) await save(id, { monthly: saved, annual: null, planKey: "GROWTH" });
+            const sent = mails.length;
+            await moves(id, "GROWTH", saved ?? GROWTH, saved);
+            expect(mails).toHaveLength(sent + 1);
+            await api.downgrade(user(id), { targetPlanKey: "GROWTH" } as any); // the same one again: no mail
+            expect(mails).toHaveLength(sent + 1);
+            await renew();
+            expect(await pays(id, card)).toEqual(all("GROWTH", saved ?? GROWTH));
+          },
+        );
+
+        it("told $99 for Starter, it moves up, $50 saved for Starter: its move to Starter is mailed at $50", async () => {
+          const { id, card } = await paying({ monthly: null }, GROWTH);
+          await moves(id, "STARTER", STARTER);
+          await api.upgrade(user(id), { planKey: "SCALE" } as any);
+          await save(id, { monthly: 50, annual: null, planKey: "STARTER" });
+          await moves(id, "STARTER", 50, 50);
+          await renew();
+          expect(await pays(id, card)).toEqual(all("STARTER", 50));
+        });
+
+        it.each([
+          ["$100, kept for Growth", SPECIAL],
+          ["the list price", GROWTH],
+        ])(
+          "it keeps Scale at $499, then the platform admin schedules Growth at %s: a mail says so",
+          async (_n, due) => {
+            const special = due === SPECIAL;
+            const { id, card } = special
+              ? await paying()
+              : await paying({ plan: "SCALE", monthly: null }, SCALE);
+            if (special) await api.upgrade(user(id), { planKey: "SCALE" } as any);
+            await moves(id, "GROWTH", due, special ? SPECIAL : null);
+            await api.resume(user(id));
+            expect(keptMails()).toEqual([keeps("Scale", "$499.00 a month")]);
+            await adminMoves(id, "GROWTH");
+            expect(priceMails()).toEqual([says(SCALE, due)]);
+            await renew();
+            expect(await pays(id, card)).toEqual(all("GROWTH", due));
+          },
+        );
+
+        it("it keeps Growth at $249, the platform admin schedules Starter and undoes it: each mail starts from the last one", async () => {
+          const { id, card } = await paying({ monthly: null }, GROWTH);
+          await moves(id, "STARTER", STARTER);
+          await api.resume(user(id));
+          jest.setSystemTime(new Date("2027-01-06T15:00:00.000Z"));
+          await adminMoves(id, "STARTER");
+          expect(priceMails()).toEqual([says(GROWTH, STARTER)]);
+          jest.setSystemTime(new Date("2027-01-07T15:00:00.000Z"));
+          await adminMoves(id, "GROWTH");
+          expect(priceMails()).toEqual([says(GROWTH, STARTER), says(STARTER, GROWTH)]);
+          await renew();
+          expect(await pays(id, card)).toEqual(all("GROWTH", GROWTH));
+        });
+
+        it.each([
+          ["at the list price: one mail", null, SCALE],
+          ["and the special price goes along: no mail", 240, 240],
+        ])(
+          "it keeps Growth, then the platform admin moves it up to Scale at once, %s",
+          async (_n, monthly, due) => {
+            const { id, card } = await paying({ monthly }, monthly ?? GROWTH);
+            await moves(id, "STARTER", STARTER);
+            await api.resume(user(id));
+            const sent = mails.length;
+            await adminMoves(id, "SCALE");
+            await adminMoves(id, "SCALE");
+            const today =
+              /changes today from \$249\.00 to \$499\.00\.\s+Your next invoice includes a part-month/;
+            expect(priceMails()).toEqual(monthly ? [] : [expect.stringMatching(today)]);
+            const sentTo = card.fake.updateSubscription.mock.calls.at(-1)?.[1];
+            expect(sentTo?.proration_behavior).toBe(monthly ? undefined : "create_prorations");
+            expect(mails).toHaveLength(sent + (monthly ? 0 : 1));
+            await renew();
+            expect(await pays(id, card)).toEqual(all("SCALE", due));
+          },
+        );
 
         it("with a $15 add-on the mail names the plan's price, and the next charge both", async () => {
           const { id, card } = await paying({ plan: "SCALE", monthly: null }, SCALE);

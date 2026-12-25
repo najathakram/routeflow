@@ -108,7 +108,7 @@ export function seesBillingMoney(role: string | null | undefined): boolean {
 
 /** The role trim (S3): only a role that `seesBillingMoney` sees the card, the next charge and the amount. */
 export function trimBillingViewForRole<T extends Partial<BillingViewExtras>>(
-  view: T,
+  view: T & { couponCoversAll?: boolean },
   role: string | null | undefined,
 ): T {
   if (seesBillingMoney(role)) return view;
@@ -119,6 +119,7 @@ export function trimBillingViewForRole<T extends Partial<BillingViewExtras>>(
     payNowAmount: _payAmount,
     openInvoiceCount: _count,
     settlingCount: _settling,
+    couponCoversAll: _coupon,
     ...rest
   } = view;
   return { ...rest, paymentMethodSummary: null, nextCharge: null, openInvoiceAmount: null } as T;

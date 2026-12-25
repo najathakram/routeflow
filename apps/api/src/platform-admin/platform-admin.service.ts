@@ -1053,14 +1053,18 @@ export class PlatformAdminService {
     let feeChange: FeeChangeFacts | null = null;
     // W-3027: whatever the save left on the row, saved or failed, a scheduled price due now goes on the card now.
     const saved = await underTenantPriceLock(id, async () => {
-      const mailed = await this.ownMoveDue(id);
+      const mailed = await this.ownMoveDue(id).catch(() => null); // only a mail reads it: never stops the save
       const res = await this.updatePlanLocked(id, dto, adminId).finally(() =>
         this.scheduledPrice?.applyDueLocked(id),
       );
       if (mailed) {
         const due = await this.platformPricingService.priceAt(id, mailed.onDay).catch(() => null);
         if (due && due.monthly !== mailed.oldAmount)
-          feeChange = { ...mailed, newAmount: due.monthly };
+          feeChange = {
+            ...mailed,
+            newAmount: due.monthly,
+            prorated: mailed.prorated && "proratedNow" in res && !!res.proratedNow,
+          };
       }
       return res;
     });
@@ -1068,26 +1072,27 @@ export class PlatformAdminService {
     return saved;
   }
 
-  /** W-3058: the waiting move of a card payer that scheduled one itself for that day, so it was told a price; else null. */
+  /** W-3058: what the coming renewal costs a card payer that scheduled a move itself for that day (it was told a price); else null. */
   private async ownMoveDue(id: string) {
     const sub = await this.prisma.tenantSubscription.findUnique({ where: { tenantId: id } });
-    const move = await this.waitingMove(id, sub);
-    if (!move || !sub?.stripeSubId || sub.couponFull) return null; // a 100% coupon was told no price
+    if (!sub?.stripeSubId || !sub.periodEnd || billingIntervalOf(sub) !== "month") return null;
     const scheduled = await this.prisma.billingEvent.findMany({
       where: {
         tenantId: id,
         type: BILLING_EVENTS.PLAN_DOWNGRADE_SCHEDULED,
-        payload: { path: ["effectiveAt"], equals: move.effectiveAt.toISOString() },
+        payload: { path: ["effectiveAt"], equals: sub.periodEnd.toISOString() },
       },
     });
     if (!scheduled.some((e) => !(e.payload as { platformAdmin?: boolean }).platformAdmin))
       return null;
+    // a move it undid was followed by a mail with its own plan's price, so that one counts
+    const due = await this.platformPricingService.priceAt(id, sub.periodEnd);
     return {
       version: sub.updatedAt,
-      oldAmount: move.monthly,
+      oldAmount: due.monthly,
       interval: "month" as const,
-      prorated: false,
-      onDay: move.effectiveAt,
+      prorated: !sub.downgradeToPlanKey, // when the save is an upgrade: it starts today
+      onDay: sub.periodEnd,
     };
   }
 

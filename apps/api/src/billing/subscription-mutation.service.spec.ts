@@ -418,6 +418,7 @@ function make(opts: Opts = {}) {
     ({
       notifyUpgradeConfirmed: jest.fn().mockResolvedValue(undefined),
       notifyDowngradeScheduled: jest.fn().mockResolvedValue(undefined),
+      freeMoveMails: jest.fn(),
     } as any);
   const planTransition = {
     prepare: jest.fn().mockResolvedValue({ planAllows: null }),
@@ -1669,6 +1670,7 @@ describe("SubscriptionMutationService.upgrade", () => {
     const billingNotification = {
       notifyUpgradeConfirmed: jest.fn().mockRejectedValue(new Error("email down")),
       notifyDowngradeScheduled: jest.fn(),
+      freeMoveMails: jest.fn(),
     };
     const { svc } = make({
       sub: { planKey: "STARTER", cycle: "MONTHLY", periodStart: null, periodEnd: null },
@@ -1799,6 +1801,7 @@ describe("SubscriptionMutationService downgrade / add-ons", () => {
     const billingNotification = {
       notifyUpgradeConfirmed: jest.fn(),
       notifyDowngradeScheduled: jest.fn().mockRejectedValue(new Error("email down")),
+      freeMoveMails: jest.fn(),
     };
     const { svc, tx } = make({
       sub: { planKey: "BUSINESS", cycle: "MONTHLY", periodEnd },
@@ -2064,6 +2067,7 @@ describe("SubscriptionMutationService.enableAddon — F1 tenant-path concurrency
     const billingNotification = {
       notifyUpgradeConfirmed: jest.fn().mockResolvedValue(undefined),
       notifyDowngradeScheduled: jest.fn().mockResolvedValue(undefined),
+      freeMoveMails: jest.fn(),
     } as any;
     const svc = new SubscriptionMutationService(
       prisma,

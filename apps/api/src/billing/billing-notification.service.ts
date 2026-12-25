@@ -307,23 +307,35 @@ export class BillingNotificationService {
     );
   }
 
-  /** W-3058: a mail that names another price for the day: the same move scheduled again after it is mailed again. */
-  private async claimAndFreeMoves(tenantId: string, milestone: string, key: string) {
+  /** W-3058: the business is told something else for the day, so the next move is mailed, also one mailed before. */
+  async freeMoveMails(tenantId: string) {
     await this.prisma.billingNotificationLog.deleteMany({
       where: { tenantId, milestone: "DOWNGRADE_SCHEDULED" },
     });
+  }
+
+  private async claimAndFreeMoves(tenantId: string, milestone: string, key: string) {
+    await this.freeMoveMails(tenantId);
     return this.claim(tenantId, milestone, key);
   }
 
   /** W-3058: the business keeps its plan: the plan's price from the next date, once per keep (`version`: the row before it). */
   async notifyPlanKept(
     tenantId: string,
-    facts: { version: Date; planName: string; price: number; yearly: boolean; from: Date },
+    facts: {
+      version: Date;
+      planName: string;
+      price: number;
+      yearly: boolean;
+      /** a coupon covers everything: the price is the one without it */
+      coupon: boolean;
+      from: Date;
+    },
   ): Promise<RfInvoiceDeliveryResult> {
     const { zone } = await resolveZone(this.prisma, { tenantId });
     const day = formatInZone(facts.from, zone, { month: "long", day: "numeric" });
     const price = `${formatReceiptMoney(facts.price)} a ${facts.yearly ? "year" : "month"}`;
-    const line = `You keep ${facts.planName}. From ${day} it is ${price}.`;
+    const line = `You keep ${facts.planName}. From ${day} it is ${price}${facts.coupon ? " before your coupon" : ""}.`;
     const key = facts.version.toISOString();
     return this.sendIfClaimed(
       tenantId,

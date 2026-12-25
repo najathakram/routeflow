@@ -126,7 +126,8 @@ describe("PlatformAdminService — audit provenance", () => {
 
   beforeEach(async () => {
     prisma = createMockPrisma();
-    // createMockPrisma omits these two models; the service touches both.
+    // createMockPrisma omits these models; the service touches them.
+    (prisma as any).billingEvent = { findMany: jest.fn().mockResolvedValue([]) }; // W-3058: no move of its own
     (prisma as any).tenantSubscription = {
       upsert: jest.fn().mockResolvedValue({}),
       findUnique: jest.fn().mockResolvedValue(null),

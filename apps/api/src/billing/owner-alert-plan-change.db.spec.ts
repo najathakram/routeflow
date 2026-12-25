@@ -66,6 +66,7 @@ describeDb("W1 owner alerts on plan changes (real Postgres)", () => {
       {
         notifyUpgradeConfirmed: jest.fn().mockResolvedValue(undefined),
         notifyDowngradeScheduled: jest.fn().mockResolvedValue(undefined),
+        freeMoveMails: jest.fn(),
       } as any, // billingNotification
       planTransition,
       undefined, // scheduledPrice
