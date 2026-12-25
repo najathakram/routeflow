@@ -332,6 +332,7 @@ export async function judgeCreditAt(
       action: row.action,
       invoicesSurviveEdit: facts.invoicesSurviveEdit,
       movedIn: facts.moved ? facts.projectedTotal : undefined,
+      signed: site === "invoice.raise",
     });
   try {
     await judge(facts.projectedTotal);

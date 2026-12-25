@@ -31,8 +31,8 @@ export async function recomputeLineCategoryTaxes(
   lines: any[],
   logger?: { warn(message: string): void },
   isTaxExempt = false,
-  /** W-2801: a look at other quantities (`totalWithoutKeptPieces`): sets the lines in memory only, no row, no warning, no sum. */
-  look = false,
+  /** W-2801: a look at other quantities (`totalWithoutKeptPieces`): sets the lines in memory only, no row, no warning, no sum. "today" (`creditTotalOf`): at today's pack. */
+  look: boolean | "today" = false,
   /** W-3068: the lines before the save, whose per-piece tax an untouched line keeps (held-piece-tax.ts). */
   held: readonly any[] = [],
 ): Promise<number> {
@@ -58,11 +58,11 @@ export async function recomputeLineCategoryTaxes(
       })
     : [];
   const upbMap = new Map<string, number>(prods.map((p: any) => [p.id, Number(p.unitsPerBox ?? 0)]));
-  await markSoldPack(tx, lines); // after today's packs: pack-history.ts says why
+  if (look !== "today") await markSoldPack(tx, lines); // after today's packs: pack-history.ts says why
   let sum = 0;
   for (const li of lines) {
     const live = upbMap.get(li.productId);
-    const pack = li.soldPack ?? live;
+    const pack = look === "today" ? live : (li.soldPack ?? live);
     const priced = recomputeCategoryTax(
       {
         ...trioOf(li),
@@ -104,6 +104,22 @@ export async function recomputeLineCategoryTaxes(
     sum += result.amount;
   }
   return roundMoney(sum);
+}
+
+/**
+ * W-3068: the total a credit limit refusal is judged on: `total`, or lower where today's pack gives `lines` a lower tax. Putting
+ * a wrong tax right is no raise by the person who saves, so it never causes the refusal. The document stores `total`.
+ */
+export async function creditTotalOf(
+  db: any,
+  lines: readonly any[],
+  total: number,
+): Promise<number> {
+  const today = lines.map((li) => ({ ...li }));
+  await recomputeLineCategoryTaxes(db, today, undefined, false, "today");
+  const taxOf = (ls: readonly any[]) =>
+    ls.reduce((n, li) => n + Number(li.categoryTaxAmount ?? 0), 0);
+  return Math.min(total, Math.max(0, roundMoney(total + taxOf(today) - taxOf(lines))));
 }
 
 function trioOf(li: any) {

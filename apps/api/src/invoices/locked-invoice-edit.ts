@@ -366,7 +366,8 @@ export async function assertEditableUnderLock(
   const { invoice: inv } = locked;
   await assertSalesNotLockedForEdit(tx, { tenantId: edit.tenantId as string, invoiceId: inv.id });
   await unitAware.assertInvoiceRewriteAllowed(tx, inv);
-  await assertIssuedRaiseCredit(tx, inv, edit.creditCheck, change.newTotal, false, true); // C-2: a raise vs the limit
+  const lines = change.lines?.map((l) => l.data);
+  await assertIssuedRaiseCredit(tx, inv, edit.creditCheck, change.newTotal, false, true, lines); // C-2: a raise vs the limit
 }
 
 /**

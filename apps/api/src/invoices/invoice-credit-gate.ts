@@ -3,6 +3,7 @@ import { InvoiceStatus } from "@prisma/client";
 import { roundMoney } from "@routeflow/pricing";
 import type { ChannelPrincipal } from "../selling-restrictions/selling-restrictions.core";
 import type { CreditEnforcementDeps } from "../orders/credit-limit-guard";
+import { creditTotalOf } from "../orders/recompute-line-category-taxes";
 import {
   creditSiteActs,
   judgeCreditAt,
@@ -194,10 +195,12 @@ export async function assertIssuedRaiseCredit(
   preview = false,
   /** A real write: a Watch hit is recorded against the invoice, in the same transaction. */
   record = false,
+  /** The lines the save writes: a tax it only puts right is no raise (W-3068, `creditTotalOf`). */
+  lines: readonly any[] = [],
 ): Promise<void> {
   if (!check || inv.orderId || newTotal === undefined) return;
-  const raise = roundMoney(newTotal - Number(inv.total));
-  if (raise <= 0) return;
+  if (roundMoney(newTotal - Number(inv.total)) <= 0) return;
+  const raise = roundMoney((await creditTotalOf(tx, lines, newTotal)) - Number(inv.total));
   await judgeInvoiceRaise(
     tx,
     check,
