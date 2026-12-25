@@ -5,7 +5,6 @@ import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import type { DiscountTaxBase } from "@routeflow/pricing";
-import { draftsThatFollow, heldDrafts } from "./split-draft-reconcile";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { UnitLineSplitError } from "../orders/unit-line-split";
@@ -246,18 +245,6 @@ export async function planPartialPriceFollow(
       if (it.orderItemId)
         billedBefore.set(it.orderItemId, priorOf(it.orderItemId) + Number(it.qty ?? 0));
   }
-  // W-2667: the floor doesn't judge credit-held drafts, so a price it would refuse isn't written on them either
-  const held = plan.drafts.length ? await heldDrafts(db, orderId) : []; // keeps its rows whole: quantity, price and money
-  const open = plan.drafts.filter((d) => !held.includes(d.invoiceId));
-  plan.drafts = await draftsThatFollow(db, orderId, open, (d) => ({
-    invoiceId: d.invoiceId,
-    total: d.total,
-    lines: d.storedRows.map((r) => ({
-      id: r.id,
-      qty: r.qty,
-      subtotal: d.itemUpdates.find((u) => u.id === r.id)?.data.subtotal ?? r.subtotal,
-    })),
-  }));
   return plan;
 }
 

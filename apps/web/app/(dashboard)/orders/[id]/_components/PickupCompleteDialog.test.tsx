@@ -108,49 +108,15 @@ describe("PickupCompleteDialog — nothing to collect", () => {
   });
 });
 
-describe("PickupCompleteDialog — a held draft (W-2667)", () => {
-  const sent = { id: "i1", status: "SENT", total: 20 };
-  const held = { id: "i2", status: "DRAFT", total: 50, held: true as const };
-  const read = () =>
-    get.mockImplementation((url: string) =>
-      Promise.resolve({
-        data: url.endsWith("/i2")
-          ? { id: "i2", status: "DRAFT", total: 50, balanceDue: 50 }
-          : { id: "i1", status: "SENT", total: 20, balanceDue: 20 },
-      }),
-    );
-
-  it("asks for the invoice that goes out, never for the held draft", async () => {
-    read();
-    mount({ total: 40, invoices: [held, sent] });
-    expect(await screen.findByLabelText("Amount tendered")).toHaveValue("20");
-    expect(get).not.toHaveBeenCalledWith("/invoices/i2");
-  });
-
-  it("asks for the same amount when the balance read fails", async () => {
-    get.mockRejectedValue(new Error("offline"));
-    mount({ total: 40, invoices: [held, sent] });
-    expect(await screen.findByLabelText("Amount tendered")).toHaveValue("20");
-  });
-
+describe("PickupCompleteDialog — drafts the hand-over rebuilds (W-2667)", () => {
   it("asks for what the order read says the hand-over will bill, not the drafts as they are stored", async () => {
-    read();
-    const drafts = [sent, { id: "i2", status: "DRAFT", total: 50 }];
+    balance(50);
+    const drafts = [
+      { id: "i1", status: "DRAFT" },
+      { id: "i2", status: "DRAFT" },
+    ];
     mount({ total: 60, invoices: drafts, pickupDue: 78 });
     expect(await screen.findByLabelText("Amount tendered")).toHaveValue("78");
-  });
-
-  const ON_HOLD = "Nothing to collect now. The invoice is on hold because of a credit.";
-  it("asks for nothing when every invoice is held, never calls it paid, and prints nothing", async () => {
-    read();
-    post.mockResolvedValue(result({ invoiceId: "i2", invoiceIds: [], total: 0, paid: 0 }));
-    mount({ total: 40, invoices: [held] });
-    expect(await screen.findByText(ON_HOLD)).toBeInTheDocument();
-    expect(screen.queryByText("Paid — nothing to collect")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Cash" })).toBeNull();
-    confirm();
-    expect(await screen.findByTestId("pickup-outcome")).toHaveTextContent(`Picked up. ${ON_HOLD}`);
-    expect(screen.queryByRole("button", { name: "Print invoice" })).toBeNull();
   });
 
   it("reads the order and its balances again on every open, before it names an amount", async () => {

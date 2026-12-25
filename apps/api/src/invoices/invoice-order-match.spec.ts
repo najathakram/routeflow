@@ -267,10 +267,7 @@ describe("assertInvoicesInStep, rule issue (hand-over and Send gate)", () => {
     ],
   });
   const db = (broken: boolean) => ({
-    order: {
-      findMany: jest.fn().mockResolvedValue([row(broken)]),
-      findUnique: jest.fn().mockResolvedValue(row(broken)), // W-2667: not delivered, a sent sibling: no held draft
-    },
+    order: { findMany: jest.fn().mockResolvedValue([row(broken)]) },
     invoice: {
       findMany: jest.fn().mockImplementation(({ where }: { where: { id?: { in: string[] } } }) =>
         Promise.resolve(

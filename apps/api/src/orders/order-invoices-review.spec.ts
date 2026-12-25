@@ -26,7 +26,7 @@ import {
 } from "../invoices/invoice-partition";
 import { makePseudoUser } from "../buyer/buyer.controller";
 import { OrdersService } from "./orders.service";
-import { attachHeldDrafts, ORDER_LINE_LEFT_OFF_MESSAGE } from "./order-invoices-review";
+import { attachPickupDue, ORDER_LINE_LEFT_OFF_MESSAGE } from "./order-invoices-review";
 
 const predicate = invoicesNeedReview as jest.Mock;
 
@@ -607,8 +607,7 @@ describe("OrdersService.findOne — invoicesNeedReview (B1116)", () => {
   });
 });
 
-describe("attachHeldDrafts: what the counter will ask for is planned only when it can differ (W-2667)", () => {
-  const db = { invoice: { findMany: async () => [] } };
+describe("attachPickupDue: what the counter will ask for is planned only when it can differ (W-2667)", () => {
   const line = (qty: number, invoicedQty: number, status = "PENDING") => ({
     qty,
     invoicedQty,
@@ -619,7 +618,7 @@ describe("attachHeldDrafts: what the counter will ask for is planned only when i
   const read = async (over: object, role = "OPERATOR") => {
     const pickupDue = jest.fn().mockResolvedValue(78);
     const order: any = { id: "o", status: "PENDING", lineItems: [line(5, 5)], ...over };
-    await attachHeldDrafts(db, order, { role } as any, { pickupDue });
+    await attachPickupDue(order, { role } as any, { pickupDue });
     return [order.pickupDue, pickupDue.mock.calls.length];
   };
   it.each<[string, object, string | undefined, unknown[]]>([

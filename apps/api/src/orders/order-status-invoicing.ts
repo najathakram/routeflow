@@ -14,8 +14,6 @@
  * status write for OUT_FOR_DELIVERY, so nothing here bypasses it. Whole order only: nothing is
  * invented for a partial shipment.
  */
-import { goodsOn } from "../invoices/pickup-due";
-import { handSplitDrafts, heldDrafts } from "../invoices/split-draft-reconcile";
 import { ConflictException, Logger } from "@nestjs/common";
 import type { OrderCancelBlockedReason } from "@routeflow/types";
 import { FulfillPath, OrderStatus } from "@prisma/client";
@@ -128,17 +126,9 @@ export async function settleOrderInvoice(
   // trusted, so bill nothing and ask for a review. Runs on EVERY path that reaches the create, with
   // or without an open draft (PARTIALLY_DELIVERED with the partials sent; DELIVERED after a
   // shipment-time settle). Beside open partials the review also applies when nothing remains.
-  let skip: ReadonlySet<string> | undefined; // W-2667: the goods on a draft a credit holds
   try {
-    const held = partials ? await heldDrafts(self.prisma.forTenant(), id) : [];
-    if (held.length) skip = await goodsOn(self.prisma.forTenant(), held);
-    if (
-      !(handOver && skip) && // the held draft is what is out of step; the counter bills the rest
-      (await invoicesNeedReview(self.prisma.forTenant(), id, { onlyWhenRemainder: !partials }))
-    ) {
-      // W-2667: a delivery is never refused over hand-split drafts; the order keeps its review notice
-      const stays = await handSplitDrafts(self.prisma.forTenant(), id);
-      return stays ? undefined : orderInvoicesNeedReviewError();
+    if (await invoicesNeedReview(self.prisma.forTenant(), id, { onlyWhenRemainder: !partials })) {
+      return orderInvoicesNeedReviewError();
     }
   } catch (err: any) {
     logger.error(`Failed to check invoices for order ${id}: ${err?.message ?? err}`);
@@ -158,7 +148,6 @@ export async function settleOrderInvoice(
     try {
       await self.invoicesService.createInvoiceFromOrderWithTenant(id, capturedTenantId, undefined, {
         handOver,
-        ...(skip ? { skip } : {}),
       });
       lastErr = undefined;
       break;

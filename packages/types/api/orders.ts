@@ -60,9 +60,6 @@ export interface OrderInvoicesNeedReview {
  */
 export type OrderToCollectField = { toCollect?: ToCollectState };
 
-/** W-2667: STAFF-ONLY, on an `invoices` entry of the order detail read: a draft a hand-over doesn't send or ask for. */
-export type OrderInvoiceHeldField = { held?: true };
-
 /** W-2667: STAFF-ONLY, on the order detail read: what the counter hand-over will ask for. Absent: the invoices' own balances. */
 export type OrderPickupDueField = { pickupDue?: number };
 

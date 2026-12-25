@@ -178,10 +178,16 @@ export async function relinkExactPairs(
       },
     },
   });
-  const verdicts = exactLinkPairs(
-    invoices.flatMap((inv) => inv.items as LinkInvoiceLine[]),
-    lines,
-  );
+  const rows = invoices.flatMap((inv) => inv.items as LinkInvoiceLine[]);
+  const verdicts = exactLinkPairs(rows, lines);
+  // the list has the product on more than one line: its only row takes the one line with the same quantity, money and pack
+  for (const v of unlinked ? verdicts.filter((x) => x.verdict === "AMBIGUOUS") : []) {
+    const { productId } = rows.find((r) => r.id === v.invoiceItemId)!;
+    const row = rows.filter((r) => r.productId === productId);
+    const own = lines.filter((l: any) => exactLinkPairs(row, [l])[0]?.verdict === "PAIR");
+    if (productId && row.length === 1 && own.length === 1)
+      Object.assign(v, { verdict: "PAIR", orderItemId: own[0].id });
+  }
   const linkable = unlinked ? ["PAIR", "QTY_DIFF", "LINE_MONEY_DIFF"] : ["PAIR"];
   let linked = 0;
   for (const inv of invoices) {

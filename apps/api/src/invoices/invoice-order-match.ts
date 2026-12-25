@@ -10,7 +10,7 @@ import type { MismatchCode } from "@routeflow/pricing";
 import { auditIssuedOutOfStep } from "./invoice-audit";
 import { judgeOrderForIssue } from "./out-of-step-finder";
 import { invoicesNeedReview, orderInvoicesNeedReviewError } from "./invoice-partition";
-import { heldDrafts, leftDrafts } from "./split-draft-reconcile";
+import { leftDrafts } from "./split-draft-reconcile";
 import { partitionInvoiceLines, type KeepFacts } from "./resync-plan";
 
 /**
@@ -246,7 +246,7 @@ export async function assertEditReachesInvoices(
   // the edit goes through. Links only: no amount, no order line (invoice-line-relink.ts).
   await relinkExactPairs(tx, orderId);
   const answer = await orderInvoiceReach(tx, orderId, heldLines);
-  if (answer.reach === "OUT_OF_STEP" && !(await heldDrafts(tx, orderId)).length)
+  if (answer.reach === "OUT_OF_STEP")
     throw outOfStepError(editCopyFor(role, answer.nextStep), answer, answer.nextStep);
   return answer;
 }
@@ -267,7 +267,7 @@ export async function assertDoorReachesInvoices(
     select: { id: true, qty: true, invoicedQty: true },
   });
   const answer = await orderInvoiceReach(tx, orderId, held);
-  if (answer.reach === "OUT_OF_STEP" && !(await heldDrafts(tx, orderId)).length)
+  if (answer.reach === "OUT_OF_STEP")
     throw outOfStepError(editCopyFor(undefined, answer.nextStep), answer, answer.nextStep);
   const batchDraft = await tx.invoice.findFirst({
     where: { orderId, status: InvoiceStatus.DRAFT, deliveryBatchId: { not: null } },
@@ -312,14 +312,15 @@ export type InStepRule =
       lock?: boolean;
       /** The status the caller writes FROM: an order that moved on while it waited is the write's own CAS to settle, not this gate's. */
       whileStatus?: string;
-      /** W-2667: the draft being sent; of hand-split drafts only one left behind is refused. A hand-over names none. */
-      sending?: string;
     };
 
 /** W-2667: the first of these drafts that bills products no order line stands behind, to name them in the refusal. */
 async function looseGoods(db: any, ids: string[]) {
   if (!ids.length) return null;
-  const items = { where: { orderItemId: null, productId: { not: null } } };
+  const items = {
+    where: { orderItemId: null, productId: { not: null } },
+    orderBy: { position: "asc" as const },
+  };
   const drafts = await db.invoice.findMany({ where: { id: { in: ids } }, include: { items } });
   const hit = drafts.find((d: any) => d.items.length);
   const names = hit?.items.map((i: any) => `"${i.description}"`).join(", ");
@@ -349,9 +350,7 @@ export async function assertInvoicesInStep(
   const verdict = await judgeOrderForIssue(db, opts.tenantId as string, orderId);
   if (!verdict) return;
   if (opts.whileStatus && verdict.orderStatus !== opts.whileStatus) return;
-  const { held, behind } = await leftDrafts(db, orderId);
-  if (held.length && !behind.length && !(opts.sending && held.includes(opts.sending))) return;
-  const loose = await looseGoods(db, behind);
+  const loose = await looseGoods(db, await leftDrafts(db, orderId));
   throw outOfStepError(
     loose ? `Check ${loose.names} on invoice ${loose.number}. ${opts.message}` : opts.message,
     {
@@ -408,7 +407,7 @@ export const isOutOfStepRefusal = (err: unknown): boolean =>
 export async function assertSendInStep(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant client
   db: any,
-  inv: { id: string; orderId?: string | null; status: string; tenantId?: string | null },
+  inv: { orderId?: string | null; status: string; tenantId?: string | null },
   emailSent = false,
 ): Promise<void> {
   if (inv.orderId && inv.status === InvoiceStatus.DRAFT)
@@ -416,7 +415,6 @@ export async function assertSendInStep(
       rule: "issue",
       tenantId: inv.tenantId ?? null,
       message: emailSent ? OUT_OF_STEP_SEND_AFTER_EMAIL_MESSAGE : OUT_OF_STEP_SEND_MESSAGE,
-      sending: inv.id,
     });
 }
 

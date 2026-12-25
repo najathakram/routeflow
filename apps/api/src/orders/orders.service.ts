@@ -3858,11 +3858,11 @@ export class OrdersService implements OnApplicationBootstrap {
         // `lockRows`: the un-send's payment count is read under the same Invoice row lock
         // recordPayment takes, so a payment can't land between that count and the DRAFT flip.
         await assertDoorReachesInvoices(tx, this.prisma.getTenantId(), order.id); // B1659: before any write
+        const heldItems = await tx.orderItem.findMany(doorLinesOf(order.id));
         await this.invoicesService
           .revertLinkedInvoicesForOrderEdit(order.id, tx, { lockRows: true })
           .catch(paidOrderAtStop); // SA-1144 D6: the paid-order refusal, in the at-stop shape
 
-        const heldItems = await tx.orderItem.findMany(doorLinesOf(order.id));
         restrictionPlan?.assertHeld(heldItems);
         const partsBefore = await readPartLines(tx, order.id); // W-2646
 

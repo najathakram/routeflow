@@ -25,7 +25,7 @@ jest.mock("@/components/OrderStatusBadge", () => ({ useOrderStatusLabel: () => (
 import { PosOrderActions } from "./PosOrderActions";
 
 const noop = () => undefined;
-function renderActions(status: string, invoices: { id: string; status: string; held?: boolean }[]) {
+function renderActions(status: string, invoices: { id: string; status: string }[]) {
   return renderWithProviders(
     <PosOrderActions
       order={{ invoices } as never}
@@ -65,27 +65,6 @@ describe("PosOrderActions: Print invoice (SA-1026 B-R3)", () => {
     renderActions("DELIVERED", [{ id: "i1", status: "SENT" }]);
     expect(screen.getByRole("link", { name: "Record payment" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Print invoice" })).toBeInTheDocument();
-  });
-
-  it("a held draft (W-2667) is never printed or offered for payment; the invoice that went out is", async () => {
-    const held = { id: "i1", status: "DRAFT", held: true };
-    const { unmount } = renderActions("DELIVERED", [held, { id: "i2", status: "SENT" }]);
-    expect(screen.getByRole("link", { name: "Record payment" })).toHaveAttribute(
-      "href",
-      "/invoices/i2",
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Print invoice" }));
-    await waitFor(() => expect(printPdfBlob).toHaveBeenCalledTimes(1));
-    expect(pdfCalls()).toEqual(["/invoices/i2/pdf"]);
-    unmount();
-    // the other one paid: nothing left to pay here
-    const paid = renderActions("DELIVERED", [held, { id: "i2", status: "PAID" }]);
-    expect(screen.queryByRole("link", { name: "Record payment" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Print invoice" })).toBeInTheDocument();
-    paid.unmount();
-    renderActions("DELIVERED", [held]);
-    expect(screen.queryByRole("link", { name: "Record payment" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Print invoice" })).toBeNull();
   });
 
   it("before the hand-over the invoice is a draft: no Print invoice", () => {

@@ -106,6 +106,7 @@ describe("SA-1544 (as): the edit transaction's lock order and budget", () => {
       [
         "projectEditedInvoiceTotals",
         "projectEditedInvoiceTotals", // W-2635: the credit floor's read, on the edit's tx too
+        "projectEditedInvoiceTotals", // W-2667: the hand-split drafts as the rebuild would leave them, read before it
         "resyncOrderInvoicesForEdit",
         "revertLinkedInvoicesForOrderEdit",
         "voidInvoiceInTx", // W-1726 PR1b: the runner's void, in lockFirst

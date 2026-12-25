@@ -26,7 +26,7 @@ import { isFullyBilled, shouldSkipInPlaceResync } from "./merge-idempotency";
 import { relinkExactPairs } from "../invoices/invoice-line-relink";
 import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
 import { CLAIM_LINE_QUERY } from "../invoices/unvoid-billing-claim";
-import { handSplitDrafts, leftDrafts } from "../invoices/split-draft-reconcile";
+import { creditHoldsRow, handSplitDrafts } from "../invoices/split-draft-reconcile";
 import { heldLinesOf } from "./order-edit-restrictions";
 import {
   CORRECT_OVERPAY_MESSAGE,
@@ -411,8 +411,9 @@ async function judgeTail(
     locked: true, // by the overpay judge or the relink
     // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)
     staffEdit: edit.role !== UserRole.DRIVER && edit.role !== UserRole.CUSTOMER,
+    parts: () => deps.invoices.projectEditedInvoiceTotals(tx, orderId, REBUILD),
   };
-  if (resync) await relinkFullList(deps, tx, orderId, floor);
+  if (resync) floor.held = await relinkFullList(deps, tx, orderId, floor);
   const projected = await assertEditCannotOverpay(deps, tx, orderId, {
     resync, // the in-place re-sync will restate the invoices
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the
@@ -431,7 +432,7 @@ async function judgeTail(
       : {}),
   });
   // after the judge: before delivery it never projected a full list, so it must not start to refuse one
-  if (!resync) await relinkFullList(deps, tx, orderId, floor);
+  if (!resync) floor.held = await relinkFullList(deps, tx, orderId, floor);
   // B1595: every order-door edit (office, operator, driver, buyer) meets the credit floor, whatever the overpay scope.
   await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {
     ...floor,
@@ -453,7 +454,8 @@ async function judgeTail(
 
 /**
  * W-2667: a full list replaced the held lines: the rows of hand-split drafts take the new ones, under the R-1 locks. A list
- * that would leave one of them behind gets the credit floor's answer to the list as it came, nothing linked or taken off.
+ * the credit floor refuses as it came passes only when the drafts then follow the order.
+ * Answers the held lines under the ids their rows now name, for the floor that follows.
  */
 async function relinkFullList(
   deps: Parameters<typeof assertEditCannotOverpay>[0],
@@ -462,33 +464,35 @@ async function relinkFullList(
   floor: Omit<Parameters<typeof assertNoCutBelowCredit>[3], "projected">,
 ) {
   const { held } = floor;
-  if (!(await handSplitDrafts(tx, orderId))) return;
+  if (!(await handSplitDrafts(tx, orderId))) return held;
   const left = await tx.orderItem.count({ where: { id: { in: held.map((l) => l.id) } } });
-  if (left === held.length) return; // nothing replaced
+  if (left === held.length) return held; // nothing replaced
   await withOrderBillingLock(tx, deps.tenantId, orderId);
   const refusal = await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {
     ...floor,
     projected: [], // rows without a link are in no plan
-    fullList: true,
   }).catch((e: unknown) => {
     if (e instanceof HttpException) return e;
     throw e;
   });
   const linked = held.flatMap((l) => l.invoiceItems ?? []).map((row) => row.id);
   await relinkExactPairs(tx, orderId, linked);
-  // goods the list left out go off their draft, unless a credit holds that draft
+  // goods the list left out go off their draft
   const goodsOf = (l: OrderLine) => l.productId ?? l.name;
   const now = new Set((await tx.orderItem.findMany({ where: { orderId } })).map(goodsOf));
   const off = held.filter((l) => !now.has(goodsOf(l))).flatMap((l) => l.invoiceItems ?? []);
   const rows = off.map((row) => row.id);
   if (rows.length) await deps.invoices.followPartialPrices?.(orderId, tx, rows);
-  const behind = { id: { in: linked }, orderItemId: null };
-  if (refusal && (await tx.invoiceItem.count({ where: behind }))) throw refusal;
+  if (refusal && !(await partsFollow(tx, orderId, floor))) throw refusal;
   const lineItems = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" }, invoiceItems: { some: {} } },
     ...CLAIM_LINE_QUERY,
   });
   await setInvoicedQty(tx, { id: orderId, lineItems }); // a row left unlinked counts nowhere, as before
+  const rowsNow = await tx.invoiceItem.findMany({ where: { id: { in: linked } } });
+  const lineOf = new Map<string, string | null>(rowsNow.map((r: any) => [r.id, r.orderItemId]));
+  const lineNow = (l: OrderLine) => lineOf.get(l.invoiceItems?.[0]?.id ?? "") ?? l.id;
+  return held.map((l) => ({ ...l, id: lineNow(l) }));
 }
 
 type OrderLine = {
@@ -506,7 +510,7 @@ type OrderLine = {
   promoFreeUnits?: number | null;
   // W-2667: what taking the line's goods off their draft needs
   name?: string | null;
-  invoiceItems?: ReadonlyArray<{ id: string; invoiceId: string }>;
+  invoiceItems?: ReadonlyArray<{ id: string; invoiceId: string; invoice?: { status: string } }>;
 };
 type Stored = OrderLine & { id: string; description: string };
 const freeUnitsOf = (lines: ReadonlyArray<OrderLine>) =>
@@ -517,13 +521,52 @@ const figure = (lines: ReadonlyArray<OrderLine>) => ({
   productId: lines[0]?.productId ?? null,
 });
 
+const REBUILD = { resync: true, partials: false };
+
+/**
+ * W-2667: drafts split by hand follow the order (a partly billed one only with the invoice-first switch on, `restates`);
+ * `parts` plans them. Do they after this save? Not where one was sent or paid when the save began.
+ */
+async function partsFollow(tx: any, orderId: string, at: Omit<FloorAt, "projected">) {
+  const { parts } = at;
+  if (!parts || !(at.restates || isFullyBilled(at.held))) return false;
+  const status = at.held.flatMap((l) => l.invoiceItems ?? []).map((row) => row.invoice?.status);
+  if (status.some((s) => s && s !== InvoiceStatus.DRAFT && s !== InvoiceStatus.VOID)) return false;
+  if (!(await handSplitDrafts(tx, orderId))) return false;
+  const next = (await parts()).map((p) => ({
+    id: p.invoiceId,
+    lines: [...(p.lines ?? [])],
+  }));
+  return next.length > 0 && !(await creditHoldsRow(tx, next));
+}
+
+type FloorAt = Parameters<typeof judgeCreditFloor>[3] & {
+  parts?: () => Promise<Projected[]>;
+};
+
+/**
+ * The credit floor (below). W-2667: hand-split drafts that follow the order take any cut, also below what a credit memo
+ * took; the rest of the memo stays the customer's credit.
+ */
+export async function assertNoCutBelowCredit(
+  tx: any,
+  tenantId: string | null,
+  orderId: string,
+  at: FloorAt,
+): Promise<void> {
+  await judgeCreditFloor(tx, tenantId, orderId, at).catch(async (refusal) => {
+    const may = refusal instanceof HttpException && !at.feesBefore; // set: this save already rewrote an invoice
+    if (!may || !(await partsFollow(tx, orderId, at))) throw refusal;
+  });
+}
+
 /**
  * B1595 (B1593 decision R2 + addendum): no order-door edit may cut an invoice line below what a live credit note or
  * return took from it (`creditRefusalOf`; W-2579: a staff edit may not cut it at all); increases pass (`cutsOf`). Judged under the billing lock, before any
  * restatement. A projected invoice is judged on the re-sync's planned rows; an unprojected one only when a writer still
  * rewrites it after commit (a DRAFT, or before delivery the issued deposit mirror), on its own order line's cut.
  */
-export async function assertNoCutBelowCredit(
+async function judgeCreditFloor(
   tx: any,
   tenantId: string | null,
   orderId: string,
@@ -534,7 +577,6 @@ export async function assertNoCutBelowCredit(
     locked: boolean;
     staffEdit: boolean;
     feesBefore?: ReadonlyMap<string, unknown>; // only when this save already rewrote an invoice
-    fullList?: boolean; // W-2667: hand-split drafts too (`relinkFullList`)
     restates?: boolean; // W-2635: every invoice is restated after this check
     plan?: () => Promise<Projected[]>; // W-2635: the writers' totals, for an invoice with no projection
   },
@@ -570,12 +612,7 @@ export async function assertNoCutBelowCredit(
   const orderFee = roundMoney(Number(order?.shippingFee ?? 0));
   // W-2635: a fee split over the order's invoices is compared as their sum, not invoice by invoice
   const billedFees = roundMoney(invoices.reduce((n, i) => n + Number(i.shippingFee ?? 0), 0));
-  // W-2667: unless this save already rewrote an invoice itself, each writer asks what may follow
-  const whole = at.feesBefore || at.fullList;
-  if (!whole && (await handSplitDrafts(tx, orderId))) return;
-  const left = whole ? [] : Object.values(await leftDrafts(tx, orderId)).flat(); // a pickup sent the others
   for (const inv of invoices) {
-    if (left.includes(inv.id)) continue;
     const items = inv.items ?? [];
     const projection = at.projected.find((p) => p.invoiceId === inv.id);
     const plan = projection?.lines;

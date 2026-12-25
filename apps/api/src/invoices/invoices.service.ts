@@ -214,7 +214,7 @@ import {
   placeUnbilledLinesFor,
 } from "./invoice-partition";
 import { assertInvoicesInStep, assertSendInStep, isOrderInStep } from "./invoice-order-match";
-import { deliveryKeptRows, handFeeIds, shippingLeft } from "./resync-plan";
+import { deliveryKeptRows, handFeeIds, loadResyncInputs, shippingLeft } from "./resync-plan";
 import { pickupDueOf } from "./pickup-due";
 import { keepDraftsIfItWouldStop } from "./delivery-rebuild-fallback";
 import { assertNotWrittenOff, bailOnWrittenOff } from "./written-off-rule";
@@ -1419,7 +1419,7 @@ export class InvoicesService {
     const out: Array<{ invoiceId: string; projectedTotal: number; lines?: any[] }> = [];
     let rebuilt = false; // the re-sync will restate the invoices: the partial follow does not run (the writer's rule)
     if (scope.resync) {
-      const loaded = await drafts.resyncInputs(tx, orderId);
+      const loaded = await loadResyncInputs(tx, orderId);
       if (loaded) {
         rebuilt = true;
         for (const p of await this.rebuildSiblingDrafts(loaded.order, loaded.pairs, "order", tx, {
@@ -1436,8 +1436,8 @@ export class InvoicesService {
   }
 
   /** W-2667: what the counter hand-over will bill and ask for, planned by the writers it runs. */
-  async pickupDue(orderId: string, left: Awaited<ReturnType<typeof drafts.leftDrafts>>) {
-    return pickupDueOf(this.splitDeps(), this.prisma.forTenant(), orderId, left, (opts) =>
+  async pickupDue(orderId: string) {
+    return pickupDueOf(this.splitDeps(), this.prisma.forTenant(), orderId, (opts) =>
       this.createInvoiceFromOrderWithTenant(orderId, this.prisma.getTenantId(), undefined, opts),
     );
   }
@@ -1987,7 +1987,7 @@ export class InvoicesService {
     if (opts?.planOnly)
       return perDraft.map((pd) => ({ id: pd.draft.id, total: pd.total, lines: pd.itemsData }));
     const updated: any[] = [];
-    for (const pd of await drafts.writableOf(db, order.id, perDraft)) {
+    for (const pd of perDraft) {
       // Status: the sibling-draft callers force DRAFT (open pending mirrors). R1's
       // post-delivery edit resync passes preserveStatus so a finalized/paid invoice
       // KEEPS its lifecycle — recompute it from its retained payments against the new
@@ -2110,7 +2110,7 @@ export class InvoicesService {
       // edit and this post-commit rebuild (and every other caller). Bail like an unclean partition: nothing is written.
       if (await bailOnWrittenOff(db, orderId, this.logger)) return null; // logged, ids only
       await relinkExactPairs(db, orderId); // B1659 R4: under the R-1 locks (inOrderBillingTx below); never in loadResyncInputs
-      const loaded = await drafts.resyncInputs(db, orderId);
+      const loaded = await loadResyncInputs(db, orderId);
       if (!loaded) return null;
       const { order, pairs } = loaded;
 

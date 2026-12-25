@@ -15,7 +15,6 @@ import {
 } from "@routeflow/types";
 import type {
   CounterSalePaymentMethod,
-  OrderInvoiceHeldField,
   PickupCompleteResponse,
   ToCollectMethod,
 } from "@routeflow/types";
@@ -63,9 +62,6 @@ import {
 const money = (n: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n);
 
-/** W-2667: every invoice left is a draft a credit holds. */
-const ON_HOLD_COPY = "Nothing to collect now. The invoice is on hold because of a credit.";
-
 /** The key of an attempt whose outcome is UNKNOWN, held by the parent across close/reopen, per order. */
 export type HeldPickupKey = { orderId: string; key: string } | null;
 
@@ -112,7 +108,7 @@ export function PickupCompleteDialog({
   orderId: string;
   orderNumber?: string;
   total: number;
-  invoices: ReadonlyArray<{ id: string; status: string; total: number } & OrderInvoiceHeldField>;
+  invoices: ReadonlyArray<{ id: string; status: string }>;
   /** W-2667: what the server will bill and ask for at the hand-over; absent: the invoices' own balances. */
   pickupDue?: number;
   isWalkIn: boolean;
@@ -132,10 +128,7 @@ export function PickupCompleteDialog({
   const held = heldKey ?? ownHeld;
   const complete = usePickupComplete(orderId);
   const rw = useRestrictionWarningRetry(); // W-775: the staff warning + override dialog (the switch is judged at the store's state)
-  const live = invoices.filter((i) => !PICKUP_DEAD_INVOICE.has(i.status) && !i.held);
-  const liveIds = live.map((i) => i.id);
-  // W-2667: a held draft stays behind at the hand-over, so the order total would ask for money nobody records.
-  const someHeld = invoices.some((i) => i.held);
+  const liveIds = invoices.filter((i) => !PICKUP_DEAD_INVOICE.has(i.status)).map((i) => i.id);
   const balances = usePickupInvoiceBalances(liveIds, open);
   const qc = useQueryClient();
   // The page may be older than the last order change: read the order and its balances again on every open.
@@ -160,13 +153,8 @@ export function PickupCompleteDialog({
     ? null
     : (pickupDue ??
       pickupBalanceDue(
-        someHeld ? 0 : total,
-        balances.data ??
-          (someHeld
-            ? live.map((i) => ({ status: i.status, total: Number(i.total) }))
-            : liveIds.length > 0
-              ? [{ status: "SENT", total }]
-              : []),
+        total,
+        balances.data ?? (liveIds.length > 0 ? [{ status: "SENT", total }] : []),
       ));
   // A balance that appeared at hand-over (server said so) forces the tender step even if the read said paid.
   const [owed, setOwed] = React.useState<number | null>(null);
@@ -356,7 +344,6 @@ export function PickupCompleteDialog({
   const unrecorded = outcome !== null && !outcome.paymentRecorded;
   // SA-1026 B: after the hand-over the invoices are issued and numbered, so Print invoice prints the final copies (every non-void invoice of the order, from the response)
   const printInvoice = usePrintInvoice();
-  const printIds = outcome?.invoiceIds ?? (outcome ? [outcome.invoiceId] : []); // none: every draft stayed on hold
   // SA-837b item 3: the payment was refused as a duplicate reference. The shared sentence names the existing payment, and a
   // staff role may resend THIS hand-over (same key, same body) with the generic `payment.recordAnyway` flag.
   const role = (useOptionalAuth()?.user as { role?: string } | null | undefined)?.role;
@@ -424,12 +411,16 @@ export function PickupCompleteDialog({
                 {RECORD_ANYWAY_LABEL}
               </Button>
             )}
-            {!unrecorded && printIds.length > 0 && (
+            {outcome && !unrecorded && (
               <Button
                 variant="secondary"
                 type="button"
                 disabled={printInvoice.printing}
-                onClick={() => void printInvoice.print(printIds)}
+                onClick={() =>
+                  void printInvoice.print(
+                    outcome.invoiceIds?.length ? outcome.invoiceIds : [outcome.invoiceId],
+                  )
+                }
               >
                 Print invoice
               </Button>
@@ -524,9 +515,7 @@ export function PickupCompleteDialog({
                     ? `Picked up. To collect: ${money(outcome.balanceDue)}.`
                     : outcome.balanceDue > 0
                       ? `Picked up. ${money(outcome.balanceDue)} still due.`
-                      : printIds.length > 0
-                        ? "Picked up and paid."
-                        : `Picked up. ${ON_HOLD_COPY}`}
+                      : "Picked up and paid."}
                 {completeMode && outcome.balanceDue > 0
                   ? ` ${money(outcome.balanceDue)} still due.`
                   : ""}
@@ -571,9 +560,7 @@ export function PickupCompleteDialog({
         ) : due === null ? (
           <p className="text-sm text-navy/70">Checking the balance…</p>
         ) : nothingToCollect ? (
-          <p className="text-sm font-medium text-navy">
-            {someHeld && live.length === 0 ? ON_HOLD_COPY : "Paid — nothing to collect"}
-          </p>
+          <p className="text-sm font-medium text-navy">Paid — nothing to collect</p>
         ) : (
           <section aria-label="Payment" className="space-y-3">
             <p className="text-sm text-navy">

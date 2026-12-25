@@ -81,15 +81,21 @@ export const HELD_LINE_SELECT = {
   authorChannel: true, // SA ruling #3418: carried onto a re-created line (editedLineAuthors)
   // W-2667: the invoice rows a full list that leaves this line out takes off (relinkFullList)
   name: true,
-  invoiceItems: { select: { id: true, invoiceId: true } },
+  invoiceItems: { select: { id: true, invoiceId: true, invoice: { select: { status: true } } } },
 } as const;
 
-/** The at-stop door's held read (narrower than `heldLinesOf`: no invoiced count). */
+/** The at-stop door's held read (narrower than `heldLinesOf`), taken before a sent invoice goes back to draft. */
 export const doorLinesOf = (orderId: string) =>
   ({
     where: { orderId },
-    // W-2610: `subtotal` so the credit floor sees a money-only cut
-    select: { ...EXISTING_LINE_SELECT, deliveredQty: true, promoFreeUnits: true, subtotal: true },
+    select: {
+      ...EXISTING_LINE_SELECT,
+      deliveredQty: true,
+      promoFreeUnits: true,
+      subtotal: true, // W-2610: so the credit floor sees a money-only cut
+      invoicedQty: true, // W-2667: was the order fully billed before this change?
+      invoiceItems: HELD_LINE_SELECT.invoiceItems,
+    },
   }) as const;
 
 /** The `findMany` args of that LOCKED read, for one order. */

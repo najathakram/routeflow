@@ -327,6 +327,7 @@ describe("order-lock callers: every order<->invoice billing-state writer takes t
         `${IS}#splitDeps`,
         `${IS}#projectEditedInvoiceTotals`, // planOnly: the overpay judge's read-only projection
         "invoices/order-draft-plan.ts#planOrderDraft", // W-2635: planOnly too, reached only from the projection above
+        "invoices/split-draft-reconcile.ts#followingPlan", // planOnly: W-2667, may the hand-split drafts follow? writes nothing
         // the deps-injected extraction (split-draft-reconcile.ts): its interface member and its one call
         "invoices/split-draft-reconcile.ts#rebuildSiblingDrafts",
         "invoices/split-draft-reconcile.ts#reconcileSplitOrderDrafts",
@@ -664,7 +665,7 @@ describe("SA-893: every transaction takes Return -> Order -> Invoice -> CreditNo
     "orders/edit-overpay-judge.ts#assertEditCannotOverpay": "Order > Invoice",
     "orders/edit-overpay-judge.ts#judgeEditTail": "Order > Invoice", // B1659 C1b: withOrderBillingLock before the combined write
     "orders/edit-overpay-judge.ts#relinkFullList": "Order > Invoice", // W-2667: withOrderBillingLock first
-    "orders/edit-overpay-judge.ts#assertNoCutBelowCredit": "Order > Invoice", // B1595: the credit floor, withOrderBillingLock first
+    "orders/edit-overpay-judge.ts#judgeCreditFloor": "Order > Invoice", // B1595: the credit floor, withOrderBillingLock first (W-2667: the body of assertNoCutBelowCredit)
     "orders/order-cancel-impact.ts#lockOrderAndInvoicesInTx": "Order > Invoice",
     "orders/order-cancel-impact.ts#lockOrderForCancel": "Order > Invoice",
     "orders/order-cancel-tx.ts#cancelOrderInTx": "Order > Invoice",

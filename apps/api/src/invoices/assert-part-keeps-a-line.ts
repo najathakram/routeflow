@@ -6,7 +6,7 @@
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { readOnlySplitDeps, splitDraftPairs } from "./split-draft-reconcile";
+import { handSplitDrafts, readOnlySplitDeps, splitDraftPairs } from "./split-draft-reconcile";
 
 interface Line {
   id: string;
@@ -89,6 +89,7 @@ export async function assertPartKeepsALine(
   // The split's own rebuild (after the commit) refills every draft, e.g. a product swapped inside its category.
   const plan = await splitDraftPairs(readOnlySplitDeps, orderId, tx);
   if (plan?.pairs.every((p) => p.lines.some((l) => Number(l.qty) > 0))) return;
+  if (await handSplitDrafts(tx, orderId)) return; // W-2667: split by hand, the emptied draft follows to 0.00
 
   const askOffice = role === UserRole.CUSTOMER || role === UserRole.DRIVER;
   const products = emptied.billed.length;

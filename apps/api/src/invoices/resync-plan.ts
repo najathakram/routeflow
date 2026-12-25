@@ -217,7 +217,6 @@ export function planResyncPairs(
 export async function loadResyncInputs(
   db: any,
   orderId: string,
-  held: readonly string[] = [], // W-2667: drafts a credit holds: a product row with no order line stays on them
 ): Promise<{ order: any; pairs: Array<{ draft: any; lines: any[]; feeIds: string[] }> } | null> {
   const invoices = await db.invoice.findMany({
     // discount-source: exempt (the mode comes from the ORDER (orderMode), never an invoice row)
@@ -252,12 +251,6 @@ export async function loadResyncInputs(
   );
   let all = loose ? await readOrder() : null;
   if (loose && !all) return null;
-  const stay: string[] = [];
-  for (const inv of invoices.filter((i: any) => held.includes(i.id))) {
-    const goods = inv.items.filter((it: any) => !it.orderItemId && it.productId);
-    stay.push(...goods.map((it: any) => it.id));
-    inv.items = inv.items.filter((it: any) => !goods.includes(it));
-  }
   const facts: KeepFacts | undefined = all && { lines: all.lineItems };
   // Partition lines to invoices; null = unclean (untracked or shared line) -> bail.
   const invoiceByLine = partitionInvoiceLines(invoices, facts);
@@ -266,10 +259,8 @@ export async function loadResyncInputs(
   if (!all) return null;
   const order = { ...all, lineItems: all.lineItems.filter((l: any) => l.status !== "CANCELLED") };
   const kept = keptFeeLines(invoices, facts);
-  const feeIdsOf = (inv: any): string[] => [
-    ...(inv.items ?? []).filter((it: any) => kept(it, inv)).map((it: any) => it.id),
-    ...stay, // the writer takes each draft's own
-  ];
+  const feeIdsOf = (inv: any): string[] =>
+    (inv.items ?? []).filter((it: any) => kept(it, inv)).map((it: any) => it.id);
   const pairs = planResyncPairs(invoices, order.lineItems, invoiceByLine);
   return { order, pairs: pairs.map((p) => ({ ...p, feeIds: feeIdsOf(p.draft) })) };
 }

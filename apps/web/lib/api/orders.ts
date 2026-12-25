@@ -14,7 +14,6 @@ import type {
   CustomerPriceHistory,
   InlineReturnLinesRequest,
   LineComponentView,
-  OrderInvoiceHeldField,
   OrderInvoicesNeedReview,
   OrderPickupDueField,
   ToCollectState,
@@ -113,7 +112,6 @@ export interface Order {
     invoiceNumber: string;
     status: string;
     total: number;
-    held?: OrderInvoiceHeldField["held"];
     /** The server's default PDF stage for this invoice: "final" once issued or settled at shipment. */
     pdfVariant?: "draft" | "final";
     /** Each line's STORED tax rate (a fraction) and nothing else of the line: the edit panel names a rate only from these. */

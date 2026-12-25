@@ -328,9 +328,8 @@ export function PosOrderActions({
 
   if (status === "OUT_FOR_DELIVERY") return firstInvoice ? null : createInvoiceTier(false);
 
-  const out = invoices.filter((i) => !i.held); // W-2667: a draft a credit holds is not paid or printed here
-  if (status === "DELIVERED" && out[0]) {
-    const paid = out.every((i) => i.status === "PAID");
+  if (status === "DELIVERED" && firstInvoice) {
+    const paid = invoices.every((i) => i.status === "PAID");
     // SA-1026 B: handed over means issued and numbered, so Print invoice prints every non-void invoice of the order (oldest first)
     const printButton = (
       <Button
@@ -338,7 +337,7 @@ export function PosOrderActions({
         className="h-11"
         variant={paid ? undefined : "secondary"}
         loading={printInvoice.printing}
-        onClick={() => void printInvoice.print(out.map((i) => i.id))}
+        onClick={() => void printInvoice.print(invoices.map((i) => i.id))}
         leftIcon={<Printer className="h-4 w-4" />}
       >
         {POS_COPY.printInvoice}
@@ -352,7 +351,7 @@ export function PosOrderActions({
           <Button
             size="sm"
             className="h-11"
-            href={`/invoices/${out[0].id}`}
+            href={`/invoices/${firstInvoice.id}`}
             leftIcon={<Wallet className="h-4 w-4" />}
           >
             {POS_COPY.recordPayment}
