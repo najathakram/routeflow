@@ -28,6 +28,7 @@ import {
   startOfCalendarDay,
   startOfLocalDay,
   tenantTodayDay,
+  collectedDayOf,
 } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { statementOutstandingAmount, statementOverdueAmount } from "./customer-statement";
@@ -237,7 +238,7 @@ export async function buildAccountStatement(
       // F8: a buyer never sees the staff-typed reference; the sheet and the PDF print the label instead.
       number: opts.staff ? (a.reference ?? null) : null,
       ...(opts.staff ? {} : { label: "Credit from payment" }),
-      date: tenantTodayDay(zone, a.receivedAt),
+      date: collectedDayOf(a.receivedAt, zone),
       reason: null,
       remaining,
       expiresAt: null,
@@ -257,7 +258,7 @@ export async function buildAccountStatement(
   const recentPayments: AccountStatementPayment[] = dated
     .slice(0, STATEMENT_RECENT_PAYMENTS)
     .map(({ p, at }) => ({
-      date: tenantTodayDay(zone, at),
+      date: collectedDayOf(at, zone),
       // A credit-note or advance application reduces the invoice like money but is not a new payment.
       kind:
         p.method === CREDIT_NOTE_METHOD || p.method === ADVANCE_METHOD

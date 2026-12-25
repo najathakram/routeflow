@@ -93,7 +93,14 @@ export interface BuyerAnalytics {
     unpaidInvoiceTotal: number;
   };
   invoiceBreakdown: { paid: number; unpaid: number; overdue: number };
-  recentPayments: Array<{ date: string; amount: number; method: string; invoiceNumber: string }>;
+  /** `day` (W-3064): the business's day of `date`, "YYYY-MM-DD". Absent on older servers. */
+  recentPayments: Array<{
+    date: string;
+    day?: string;
+    amount: number;
+    method: string;
+    invoiceNumber: string;
+  }>;
 }
 
 export interface BuyerStatementTransaction {
@@ -113,6 +120,8 @@ export interface BuyerCreditItem {
   kind: "NOTE" | "ADVANCE";
   id: string;
   date: string;
+  /** W-3064: the business's day of `date`, "YYYY-MM-DD". Absent on older servers. */
+  day?: string;
   remaining: number;
   description: string;
 }
@@ -159,6 +168,8 @@ export interface BuyerPayment {
   checkStatus: CheckStatus | null;
   nsfFeeAmount: number | null;
   paidAt: string;
+  /** W-3064: the business's day of `paidAt`, "YYYY-MM-DD". Absent on older servers. */
+  day?: string;
 }
 
 export interface BuyerRemittance {
@@ -527,6 +538,8 @@ export interface BuyerInvoicePayment {
   reference: string | null;
   notes: string | null;
   paidAt: string;
+  /** W-3064: the business's day of `paidAt`, "YYYY-MM-DD". Absent on older servers. */
+  day?: string;
   createdAt: string;
   status: PaymentStatus;
   /** Check lifecycle (P5-12) — only ever set when method = CHECK. */

@@ -19,7 +19,7 @@ import {
   classifyInvoiceBalance,
   type ClassifiableInvoice,
 } from "../invoices/invoice-balance-classify";
-import { overdueCutoff, tenantTodayDay } from "../common/calendar-date";
+import { collectedDayOf, overdueCutoff } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { toCollectSummary } from "../invoices/to-collect";
 import { statementDueSoon } from "./statement-due-soon";
@@ -408,12 +408,13 @@ export async function buildOperatorStatement(
     kind: i.kind,
     id: i.id,
     date: i.date.toISOString(),
+    day: collectedDayOf(i.date, statementZone),
     remaining: i.remaining,
     // F8: a buyer never sees the staff-typed reference or method; an advance reads only as credit from a payment.
     description:
       i.kind === "NOTE"
         ? `Credit Memo #${i.number}`
-        : `Credit from payment, ${tenantTodayDay(statementZone, i.date)}`,
+        : `Credit from payment, ${collectedDayOf(i.date, statementZone)}`,
   }));
 
   const pendingOrdersAmount = roundMoney(

@@ -78,7 +78,7 @@ import {
 } from "../orders/merge-items";
 import { withAdvisoryLock } from "../common/db-locks";
 import { logDiscountedSkip, mergeBlockedByDiscount } from "../orders/merge-discount-guard";
-import { overdueCutoff } from "../common/calendar-date";
+import { collectedDayOf, overdueCutoff } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
 import { buyerAnalyticsSpend } from "./buyer-spend";
 import { summarizeOpenInvoices } from "../invoices/invoice-balance-classify";
@@ -322,6 +322,10 @@ export class BuyerController {
     // findOne was called without a user, so its customer redaction didn't fire —
     // strip upsell bases and staff-only fields here at the buyer boundary.
     redactUpsellForCustomer(invoice);
+    const zone = await tenantTimeZone(this.prisma);
+    // W-3064: each payment also names the business's day; paidAt stays the moment.
+    for (const p of invoice.payments ?? [])
+      if (p.paidAt) Object.assign(p, { day: collectedDayOf(new Date(p.paidAt), zone) });
     return pickCustomerInvoiceFields(invoice);
   }
 
@@ -421,6 +425,7 @@ export class BuyerController {
     ]);
 
     const feeStatus = await feeInvoiceStatuses(db, rows); // W-1903: one read by ids for the page
+    const zone = await tenantTimeZone(this.prisma); // W-3064: `day` is the business's
     return {
       // Stored money only — amounts read back, never computed here.
       data: rows.map((p) => ({
@@ -433,6 +438,7 @@ export class BuyerController {
         checkStatus: p.checkStatus ?? null,
         nsfFeeAmount: shownNsfFee(p, feeStatus.get(p.nsfFeeInvoiceId ?? "")), // W-1903: a waived fee is never shown as owed
         paidAt: p.paidAt.toISOString(),
+        day: collectedDayOf(p.paidAt, zone),
       })),
       meta: {
         total,
@@ -1382,6 +1388,7 @@ export class BuyerController {
     });
     const recentPayments = payments.map((p) => ({
       date: p.paidAt.toISOString(),
+      day: collectedDayOf(p.paidAt, zone),
       amount: Number(p.amount),
       method: p.method,
       invoiceNumber: p.invoice.invoiceNumber,
