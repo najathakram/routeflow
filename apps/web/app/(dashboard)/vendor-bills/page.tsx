@@ -226,6 +226,8 @@ interface LineItemRow {
   packSize?: number;
   unitLabel?: string;
   suspectCost?: boolean;
+  /** W-3069: the case size the price was filled for. Cleared when the price is typed. */
+  filledPack?: number;
 }
 
 /** A case line counts boxes, so say so (a bare "piece" invites 50 cases for 10 boxes). */
@@ -885,7 +887,11 @@ function CreateBillModal({
                         value={row.unitCost}
                         {...caseCostHintProps(row, i)}
                         onChange={(e) =>
-                          updateLineItem(i, { unitCost: e.target.value, touched: true })
+                          updateLineItem(i, {
+                            unitCost: e.target.value,
+                            touched: true,
+                            filledPack: undefined,
+                          })
                         }
                         className={cn(
                           "h-9 w-full rounded border bg-white px-2.5 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",

@@ -1,4 +1,4 @@
-import { costPerSellingUnit, isCaseCostSuspect } from "@routeflow/pricing";
+import { caseCostFromPieceCost, costPerSellingUnit, isCaseCostSuspect } from "@routeflow/pricing";
 
 /**
  * A picked product's case size and case cost for a bill line. `averageCost` is per PIECE and a boxed
@@ -11,14 +11,17 @@ export function caseCostPrefill(p: {
   unitsPerBox?: number | null;
   /** Price of one selling unit (a box when boxed): the sanity check for a stored average that is a box cost. */
   pricePerUnit?: string | number | null;
-}): { packSize: number; unitCost: string } | null {
+}): { packSize: number; unitCost: string; filledPack?: number } | null {
   const upb = Math.trunc(Number(p.unitsPerBox ?? 0));
   if (!(upb > 1)) return null;
   const perPiece = Number(p.averageCost ?? p.standardCost ?? 0);
-  const caseCost = costPerSellingUnit(perPiece, upb);
+  const caseCost = caseCostFromPieceCost(perPiece, upb);
   // Above 2x the box price the average is really a box cost: leave the cost blank, never 5x it (W-2135).
   const blank = !(perPiece > 0) || isCaseCostSuspect(caseCost, Number(p.pricePerUnit ?? 0));
-  return { packSize: upb, unitCost: blank ? "" : caseCost.toFixed(4) };
+  const unitCost = blank ? "" : caseCost.toFixed(4);
+  // W-3069: marked only where the fill moved the price, for the server's duplicate checks.
+  const moved = !blank && unitCost !== costPerSellingUnit(perPiece, upb).toFixed(4);
+  return { packSize: upb, unitCost, ...(moved ? { filledPack: upb } : {}) };
 }
 
 /** The 2x rule blanked a positive case cost (a costless product is blank for another reason): the bill line says so. */
@@ -40,6 +43,7 @@ export function linePrefillFor(
   packSize?: string;
   unitCost?: string;
   suspectCost?: boolean;
+  filledPack?: number;
 } {
   const patch = { productId: p.id, description: p.name };
   if (row.touched) return patch;
@@ -50,6 +54,7 @@ export function linePrefillFor(
     packSize: boxed ? String(boxed.packSize) : "",
     unitCost: boxed?.unitCost ?? piece,
     suspectCost: suspectBlank(p),
+    filledPack: boxed?.filledPack,
   };
 }
 
@@ -80,6 +85,7 @@ export function pickLineUpdate(
   unitCost?: string;
   packSize?: number;
   suspectCost?: boolean;
+  filledPack?: number;
 } {
   // Same product re-picked on a PO lot line: the PO's own case cost and pack stay (W-2140).
   if (row.unitLabel && row.productId === p.id) {
@@ -121,6 +127,7 @@ export function scanTarget(
     qty: "1",
     unitCost: boxed?.unitCost ?? pieceCost(p),
     ...(boxed ? { packSize: boxed.packSize } : {}),
+    ...(boxed?.filledPack ? { filledPack: boxed.filledPack } : {}),
     ...(boxed && suspectBlank(p) ? { suspectCost: true } : {}),
   };
   return { existing, fresh };

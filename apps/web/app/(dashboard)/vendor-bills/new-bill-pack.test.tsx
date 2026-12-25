@@ -36,6 +36,7 @@ const PRODUCTS = [
   { id: "p5", name: "Acme Cola", unit: "piece", averageCost: "8.25", unitsPerBox: 5 },
   { id: "p6", name: "Acme Crate", unit: "piece", unitsPerBox: 5 },
   { id: "p1", name: "Acme Bag", unit: "piece", averageCost: "2.5", unitsPerBox: 1 },
+  { id: "p9", name: "Acme Water", unit: "piece", averageCost: "0.9167", unitsPerBox: 12 },
 ];
 jest.mock("@/lib/api/products", () => ({
   ...jest.requireActual("@/lib/api/products"),
@@ -305,5 +306,34 @@ describe("New supplier bill: only an exact scan adds a line (W-2561)", () => {
     const dialog = await scanFor("B-1", [], get);
     expect(screen.getByText(message)).toBeInTheDocument();
     expect(billed(dialog)).toEqual([]);
+  });
+});
+
+describe("New supplier bill: the filled price carries its mark (W-3069)", () => {
+  it("fills 11.00 for 12 and sends the case size it was filled for", async () => {
+    const dialog = await openAndPick("Acme Water");
+    expect(within(dialog).getByLabelText("Case Cost ($)")).toHaveValue(11);
+    submit(dialog);
+    expect(mockCreateBill.mock.calls[0][0].items[0]).toMatchObject({
+      unitCost: 11,
+      packSize: 12,
+      filledPack: 12,
+    });
+  });
+
+  it("keeps the mark through a pack change, and drops it once a price is typed", async () => {
+    const dialog = await openAndPick("Acme Water");
+    fireEvent.change(within(dialog).getByLabelText("Pcs/case"), { target: { value: "24" } });
+    submit(dialog);
+    expect(mockCreateBill.mock.calls[0][0].items[0]).toMatchObject({ filledPack: 12 });
+    fireEvent.change(within(dialog).getByLabelText("Case Cost ($)"), { target: { value: "11.5" } });
+    submit(dialog);
+    expect(mockCreateBill.mock.calls[1][0].items[0].filledPack).toBeUndefined();
+  });
+
+  it("sends no mark where the fill did not move the price", async () => {
+    const dialog = await openAndPick("Acme Cola");
+    submit(dialog);
+    expect(mockCreateBill.mock.calls[0][0].items[0]).not.toHaveProperty("filledPack");
   });
 });

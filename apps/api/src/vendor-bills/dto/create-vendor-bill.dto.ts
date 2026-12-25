@@ -46,6 +46,11 @@ export class VendorBillItemDto {
   /** Units per box/case, only when the line explicitly printed one. */
   @IsOptional() @IsNumber() @Min(0) packSize?: number;
   @IsOptionalNotNull() @IsNumber() lineTotal?: number;
+  /**
+   * W-3069: the case size the form filled the price for. Read by the create duplicate checks only; never
+   * stored. No type rule: an odd value is ignored, it never refuses a save.
+   */
+  @IsOptional() filledPack?: unknown;
   /** Create only: the line states its own unit (a lot, "5 Boxes + 2 Pieces"). Edits carry the stored label. */
   @IsOptional() @IsString() @MaxLength(80) unitLabel?: string;
   /** Create only: the family a split child came from; needs `familyGroup`. */

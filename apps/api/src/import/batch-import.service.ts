@@ -14,6 +14,7 @@ import { matchSupplier } from "./supplier-match";
 import type { UpdateBatchItemDto } from "./dto/update-batch-item.dto";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { requireTenantContext } from "../common/require-tenant-context";
+import type { VendorBillDuplicateMatch } from "./duplicate-match.service";
 
 /** The actual shape vendor-bills.scanInvoice returns (see its prompt schema + line matcher). */
 type ScanConfidence = "high" | "medium" | "low" | "none";
@@ -91,6 +92,13 @@ function isAlreadyReceived(err: unknown): boolean {
   const message =
     typeof response === "string" ? response : (response as { message?: unknown })?.message;
   return typeof message === "string" && message.toLowerCase().includes("already received");
+}
+
+/** Why a row waits in review: the earlier bill's number, date and total. */
+function lookAlikeReason(bill: VendorBillDuplicateMatch): string {
+  const what = bill.matchedBy === "number" ? "invoice number" : "supplier, date and total";
+  const date = bill.billDate ? `, ${new Date(bill.billDate).toISOString().slice(0, 10)}` : "";
+  return `Same ${what} as ${bill.billNumber}${date}, $${roundMoney(Number(bill.totalOwed)).toFixed(2)}. Check it is not the same invoice.`;
 }
 
 /**
@@ -219,12 +227,17 @@ export class BatchImportService {
       issueDate,
     });
 
-    const status = this.deriveStatus({
-      unmatchedLines: unmatched,
-      supplierUnresolved,
-      lowConfidence,
-      dupId: dup?.id ?? null,
-    });
+    // W-3069: supplier + date + total without a number can be a real second delivery, and a DUPLICATE row has no
+    // button. It waits in review for "Mark resolved", as does a number found only by a second figure.
+    const lookAlike = dup && (dup.matchedBy === "fuzzy" || dup.onlyAtPieceCost) ? dup : null;
+    const status = lookAlike
+      ? "NEEDS_REVIEW"
+      : this.deriveStatus({
+          unmatchedLines: unmatched,
+          supplierUnresolved,
+          lowConfidence,
+          dupId: dup?.id ?? null,
+        });
 
     const item = await this.prisma.forTenant().importQueueItem.update({
       where: { id: itemId },
@@ -239,7 +252,8 @@ export class BatchImportService {
         confidence: overallConfidence != null ? overallConfidence.toFixed(4) : null,
         // Denormalized pointer, no FK (see the model's schema comment) — now
         // points at the matched VendorBill, not a customer Invoice.
-        duplicateOfInvoiceId: dup?.id ?? null,
+        duplicateOfInvoiceId: lookAlike ? null : (dup?.id ?? null),
+        errorMessage: lookAlike ? lookAlikeReason(lookAlike) : null,
       },
     });
     // Each processed file counts against the AI-scan meter (cap check is a
@@ -360,6 +374,8 @@ export class BatchImportService {
       lowConfidence: lines.some(lineNeedsReview),
       dupId: item.duplicateOfInvoiceId,
     });
+    // A row waiting on an earlier bill stays in review until "Mark resolved", whatever its lines now say.
+    const waiting = item.status === "NEEDS_REVIEW" && !!item.errorMessage;
 
     const updated = await this.prisma.forTenant().importQueueItem.update({
       where: { id: itemId },
@@ -367,7 +383,7 @@ export class BatchImportService {
         extractedPayload: { ...payload, items: lines } as object,
         supplierMatchId,
         unmatchedLines,
-        status,
+        status: waiting ? "NEEDS_REVIEW" : status,
       },
     });
     await this.recomputeBatch(item.batchId);
@@ -408,7 +424,11 @@ export class BatchImportService {
 
     const updated = await this.prisma.forTenant().importQueueItem.update({
       where: { id: itemId },
-      data: { status: "CLEAN", unmatchedLines: lines.filter((l) => !l.matchedProductId).length },
+      data: {
+        status: "CLEAN",
+        ...(item.errorMessage ? { errorMessage: null } : {}),
+        unmatchedLines: lines.filter((l) => !l.matchedProductId).length,
+      },
     });
     await this.recomputeBatch(item.batchId);
     return updated;

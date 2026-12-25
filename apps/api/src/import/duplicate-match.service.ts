@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { totalAtPieceCost } from "../vendor-bills/bill-lines-total";
 
 export interface InvoiceDuplicateMatch {
   id: string;
@@ -24,6 +25,8 @@ export interface VendorBillDuplicateMatch {
   /** `lines` is reported by callers that matched through an InvoiceScan fingerprint. */
   matchedBy: "number" | "fuzzy" | "lines";
   totalMatches: boolean;
+  /** W-3069: found only through a second figure; an exact-total compare would have missed it. */
+  onlyAtPieceCost?: boolean;
 }
 
 /**
@@ -53,6 +56,7 @@ const VENDOR_BILL_DUP_SELECT = {
   receivedDate: true,
   supplierId: true,
   notes: true,
+  items: { select: { qty: true, unitCost: true, packSize: true } },
   _count: { select: { items: true } },
 } as const;
 
@@ -178,6 +182,8 @@ export class DuplicateMatchService {
     supplierId?: string | null;
     number?: string | null;
     total?: number | null;
+    /** W-3069: the incoming bill's other figure (at piece cost); the number paths accept either. */
+    altTotal?: number | null;
     issueDate?: Date | null;
     /** An edit names its own bill so it never matches itself (W-2214). */
     excludeId?: string | null;
@@ -186,6 +192,7 @@ export class DuplicateMatchService {
     const excludeId = params.excludeId ?? null;
     const target = params.number ? this.normalizeNumber(params.number) : "";
     const total = params.total ?? null;
+    const totals = [total, params.altTotal ?? null];
     const supplierId = params.supplierId ?? null;
     const issueDate =
       params.issueDate && !isNaN(params.issueDate.getTime()) ? params.issueDate : null;
@@ -202,23 +209,36 @@ export class DuplicateMatchService {
         orderBy: { createdAt: "desc" },
         take: 20,
       });
-      const hit = this.pickNumberMatch(byNumber, supplierId, total);
+      const hit = this.pickNumberMatch(byNumber, supplierId, (r) =>
+        this.totalAgrees(r.totalOwed, total),
+      );
       if (hit) return this.toVendorBillMatch(hit, "number", total);
+      // W-3069: with no supplier the total is the proof, so try the saved bill's second figure too.
+      const other = supplierId ? undefined : byNumber.find((r) => this.eitherAgrees(r, totals));
+      if (other)
+        return { ...this.toVendorBillMatch(other, "number", total), onlyAtPieceCost: true };
 
       if (total != null && issueDate) {
+        // No total filter in the query: a saved bill agrees on its total OR its total at piece cost.
         const legacy = await this.fuzzyVendorBillCandidates(
           supplierId,
-          total,
+          null,
           issueDate,
           true,
           excludeId,
         );
         const numbered = legacy.filter((c) => {
           const embedded = extractSupplierInvoiceNumber(c.notes);
-          return embedded ? this.normalizeNumber(embedded) === target : false;
+          return !!embedded && this.normalizeNumber(embedded) === target;
         });
-        const match = this.pickNumberMatch(numbered, supplierId, total);
+        const exact = (r: (typeof numbered)[number]) => this.totalAgrees(r.totalOwed, total);
+        const match = this.pickNumberMatch(numbered.filter(exact), supplierId, exact);
         if (match) return this.toVendorBillMatch(match, "number", total);
+        const either = (r: (typeof numbered)[number]) => this.eitherAgrees(r, totals);
+        const second = this.pickNumberMatch(numbered.filter(either), supplierId, either);
+        if (second) {
+          return { ...this.toVendorBillMatch(second, "number", total), onlyAtPieceCost: true };
+        }
       }
       return null;
     }
@@ -341,16 +361,17 @@ export class DuplicateMatchService {
   private pickNumberMatch<T extends { supplierId: string | null; totalOwed: unknown }>(
     rows: T[],
     supplierId: string | null,
-    total: number | null,
+    agrees: (row: T) => boolean,
   ): T | undefined {
-    if (!supplierId) return rows.find((r) => this.totalAgrees(r.totalOwed, total));
+    if (!supplierId) return rows.find(agrees);
     return rows.find((r) => r.supplierId === supplierId) ?? rows.find((r) => r.supplierId === null);
   }
 
   /** Bills within ±1 day of the issue date whose total matches to the cent. */
   private async fuzzyVendorBillCandidates(
     supplierId: string | null,
-    total: number,
+    /** null = the legacy number-in-notes search: the caller compares totals. */
+    total: number | null,
     issueDate: Date,
     includeUnassignedSupplier: boolean,
     excludeId: string | null = null,
@@ -363,7 +384,9 @@ export class DuplicateMatchService {
     return this.prisma.forTenant().vendorBill.findMany({
       where: {
         billDate: { gte: from, lte: to },
-        totalOwed: { gte: total - TOTAL_TOLERANCE, lte: total + TOTAL_TOLERANCE },
+        ...(total == null
+          ? { notes: { contains: "supplier invoice #", mode: "insensitive" as const } }
+          : { totalOwed: { gte: total - TOTAL_TOLERANCE, lte: total + TOTAL_TOLERANCE } }),
         status: { not: "VOID" },
         ...(excludeId ? { id: { not: excludeId } } : {}),
         ...this.supplierScope(supplierId, includeUnassignedSupplier),
@@ -404,6 +427,14 @@ export class DuplicateMatchService {
 
   private totalAgrees(totalOwed: unknown, total: number | null): boolean {
     return total != null && Math.abs(Number(totalOwed) - total) <= TOTAL_TOLERANCE;
+  }
+
+  private eitherAgrees(
+    row: Parameters<typeof totalAtPieceCost>[0],
+    totals: Array<number | null>,
+  ): boolean {
+    const saved = [row.totalOwed, totalAtPieceCost(row)];
+    return totals.some((t) => saved.some((s) => this.totalAgrees(s, t)));
   }
 
   private requireTenant(): string {

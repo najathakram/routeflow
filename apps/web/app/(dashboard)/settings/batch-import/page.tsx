@@ -319,7 +319,9 @@ function QueueRow({
             ? " · supplier not linked"
             : ""}
           {item.status === "DUPLICATE" ? " · matches an existing bill" : ""}
-          {item.status === "FAILED" && item.errorMessage ? ` · ${item.errorMessage}` : ""}
+          {(item.status === "FAILED" || item.status === "NEEDS_REVIEW") && item.errorMessage
+            ? ` · ${item.errorMessage}`
+            : ""}
         </p>
       </div>
       {needsAttention && (

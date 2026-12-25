@@ -81,7 +81,7 @@ export function prefillBillFromPO(po: PoForPrefill): PoBillPrefill {
 
 /** A form row as the create-bill payload line: the line states its own unit (pack, lot label) with qty and cost. */
 export function billItemFromRow(
-  row: Omit<PoPrefillRow, "unit"> & { unit?: string },
+  row: Omit<PoPrefillRow, "unit"> & { unit?: string; filledPack?: number },
 ): CreateVendorBillItem {
   return {
     description: row.description.trim(),
@@ -90,5 +90,6 @@ export function billItemFromRow(
     productId: row.productId || undefined,
     ...(row.packSize ? { packSize: row.packSize } : {}),
     ...(row.unitLabel ? { unitLabel: row.unitLabel } : {}),
+    ...(row.filledPack ? { filledPack: row.filledPack } : {}),
   };
 }

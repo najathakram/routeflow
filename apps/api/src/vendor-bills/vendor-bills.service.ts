@@ -30,7 +30,7 @@ import {
   isPostedBill,
   type BillPaymentLike,
 } from "./bill-cash-guard";
-import { billLinesTotal } from "./bill-lines-total";
+import { beforeFill, billLinesTotal, totalAtPieceCost } from "./bill-lines-total";
 import {
   auditBillEvent,
   auditSupplierCreditEvent,
@@ -629,6 +629,13 @@ export class VendorBillsService {
     // covers both paths.
     assertMoneyInvariantsOrThrow({ subtotal: preTaxOwed, tax: billTaxAmount, total: totalOwed });
 
+    // W-3069: the duplicate checks below read a line the form filled as it was filled before; money never does.
+    const asked = dto.items?.some((i: any) => i.filledPack)
+      ? { ...dto, items: dto.items.map((i: any) => beforeFill(i)) }
+      : dto;
+    const askedTotal =
+      asked === dto ? totalOwed : roundMoney(billLinesTotal(asked.items) + billTaxAmount);
+
     // units/PO step 7 — a bill may link to an existing PO OR raise a new draft PO
     // from its own lines (the scan flow), never both. A raised PO needs a supplier
     // and every line mapped to a product: a PO line without a product can't exist.
@@ -701,7 +708,7 @@ export class VendorBillsService {
       const match = await this.duplicateMatch.findVendorBillDuplicate({
         supplierId,
         number: supplierInvoiceNumber,
-        total: totalOwed,
+        total: askedTotal,
         issueDate: billDate,
       });
       // A number match is document identity; a fuzzy match (supplier + date +
@@ -709,7 +716,9 @@ export class VendorBillsService {
       // deliveries from one supplier for the same amount are legitimate and must
       // stay enterable. `checkDuplicate` still reports the fuzzy hit so a client
       // can warn before the operator commits.
-      if (match?.matchedBy === "number") {
+      // Internal imports have no question to answer, so they gain no match from a saved bill's second figure.
+      const gained = match?.onlyAtPieceCost && dto.requireSupplier === false;
+      if (match?.matchedBy === "number" && !gained) {
         // A twin with this key may have saved it since `before()`: its bill is the answer.
         const twin = await replay.before();
         if (twin) return twin;
@@ -723,7 +732,7 @@ export class VendorBillsService {
     }
 
     if (!dto.allowDuplicate) {
-      await this.assertNoPostedLineMatch(dto, totalOwed, supplierId ?? null);
+      await this.assertNoPostedLineMatch(asked, askedTotal, supplierId ?? null);
     }
 
     // Wrapped in a transaction (not the plain forTenant() write this used to
@@ -1193,6 +1202,7 @@ export class VendorBillsService {
       supplierInvoiceNumber?: string | null;
       totalOwed: unknown;
       billDate: Date | null;
+      items?: Array<{ qty?: unknown; unitCost?: unknown; packSize?: unknown }>;
     },
     dto: { supplierId?: string; supplierInvoiceNumber?: string; allowDuplicate?: boolean },
   ): Promise<void> {
@@ -1209,6 +1219,7 @@ export class VendorBillsService {
       supplierId: dto.supplierId ?? bill.supplierId,
       number: next,
       total: Number(bill.totalOwed),
+      altTotal: totalAtPieceCost(bill),
       issueDate: bill.billDate,
       excludeId: bill.id,
     });
