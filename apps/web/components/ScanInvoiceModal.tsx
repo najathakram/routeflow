@@ -72,6 +72,8 @@ import { buildVendorBillPayload } from "@/lib/scan-bill-payload";
 import { RaisePoToggle } from "./RaisePoToggle";
 import { apiClient } from "@/lib/api-client";
 import { RECORDS_FAILED_COPY } from "@/lib/reason-copy";
+import { SavedTryNotice } from "./SavedTryNotice";
+import { newCreateKeys, savedTry, type CreateKeys, type SavedTry } from "@/lib/create-key";
 import { ScanCreateModeSelector } from "@/components/ScanCreateModeSelector";
 import { scanCreateLabel } from "@/lib/scan-create-label";
 import { SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS } from "@/lib/payment-methods";
@@ -195,6 +197,8 @@ interface InvoiceGroup {
   previewIndex: number;
   status: InvoiceStatus;
   error: string | null;
+  /** W-3004: set with `error` when the first try had saved the record. */
+  savedTry?: SavedTry | null;
   scanResult: ArchivedScanResult | null;
   reviewItems: ReviewItem[];
   /** Supplier's own invoice number — extracted, editable, saved into bill notes. */
@@ -605,6 +609,13 @@ export function ScanInvoiceModal({
   const createBill = useCreateVendorBill();
   const receiveBill = useReceiveVendorBill();
   const createExpense = useCreateExpense();
+  // W-3004: one pair of key holders per scanned invoice.
+  const keysRef = React.useRef(new Map<string, { bill: CreateKeys; expense: CreateKeys }>());
+  const keysFor = (id: string) => {
+    const held = keysRef.current.get(id) ?? { bill: newCreateKeys(), expense: newCreateKeys() };
+    keysRef.current.set(id, held);
+    return held;
+  };
   const saveMapping = useSaveProductMapping();
   const checkDuplicate = useCheckVendorBillDuplicate();
 
@@ -1361,11 +1372,11 @@ export function ScanInvoiceModal({
         const refusal = poIntentRefusal(intent, inv.raisePo, poBlockReason, inv.createMode);
         if (refusal) {
           // Nothing is posted: the scan was asked for a PO, and a bare received bill is not that.
-          patchInvoiceById(invoiceId, { error: refusal });
+          patchInvoiceById(invoiceId, { error: refusal, savedTry: null });
           return { ok: false, duplicate: false, notes };
         }
-        const bill = await createBill.mutateAsync(
-          buildVendorBillPayload(
+        const bill = await createBill.mutateAsync({
+          ...buildVendorBillPayload(
             {
               ...inv,
               tax: inv.scanResult?.tax,
@@ -1374,7 +1385,8 @@ export function ScanInvoiceModal({
             },
             billItems,
           ),
-        );
+          keys: keysFor(invoiceId).bill,
+        });
         billId = (bill as { id?: string })?.id ?? null;
         const raisedPo = (bill as { purchaseOrder?: { id?: string; poNumber?: string } | null })
           ?.purchaseOrder;
@@ -1385,7 +1397,9 @@ export function ScanInvoiceModal({
         // Auto-receive: transitions DRAFT → RECEIVED, which triggers stock movements
         // and recalculates average cost for every product-linked line item.
         const matchedItems = billItems.filter((it) => it.productId).length;
-        if (billId) {
+        if (billId && bill.replayed && bill.status !== "DRAFT") {
+          notes.push("Supplier bill received"); // the first try got as far as receiving it
+        } else if (billId) {
           try {
             // acknowledgeUnlinked is safe here: with unlinked lines present the
             // operator explicitly confirmed up front; without them it's a no-op.
@@ -1436,6 +1450,7 @@ export function ScanInvoiceModal({
           paymentMethod: inv.expensePaymentMethod,
           notes: inv.expenseNotes || undefined,
           referenceNumber: inv.invoiceNumber || undefined,
+          keys: keysFor(invoiceId).expense,
         });
         patchInvoiceById(invoiceId, { expenseCreated: true });
         notes.push("Expense recorded");
@@ -1461,7 +1476,11 @@ export function ScanInvoiceModal({
       // shown (#1965): the invoice carries the closed sentence only. A plan gate that closed after
       // the page loaded reads as the lock copy.
       const planLocked = intent === "purchase-order" && isScanPlanLock(err);
-      patchInvoiceById(invoiceId, { error: planLocked ? SCAN_LOCK_BODY : RECORDS_FAILED_COPY });
+      const first = savedTry(err);
+      patchInvoiceById(invoiceId, {
+        error: first?.text ?? (planLocked ? SCAN_LOCK_BODY : RECORDS_FAILED_COPY),
+        savedTry: first,
+      });
       return { ok: false, duplicate: false, notes };
     }
   };
@@ -1977,7 +1996,10 @@ export function ScanInvoiceModal({
                             onSkip={active ? () => skipInvoice(active.id) : undefined}
                           />
                         )}
-                      {active?.status === "scanned" && active.error && (
+                      {active?.status === "scanned" && active.savedTry && (
+                        <SavedTryNotice saved={active.savedTry} />
+                      )}
+                      {active?.status === "scanned" && active.error && !active.savedTry && (
                         <div className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger-bg p-3">
                           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
                           <p className="text-xs text-danger">{active.error}</p>

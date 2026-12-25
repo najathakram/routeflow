@@ -32,6 +32,7 @@ import {
 } from "@/lib/api/vendor-bills";
 import { fmt, fmtCalendarDate, todayIso } from "@/lib/formatting";
 import { roundMoney } from "@routeflow/pricing";
+import { newCreateKeys, savedTry, type CreateKeys } from "@/lib/create-key";
 
 // ─── Client-computed sections ───────────────────────────────────────────────
 // Neither `SupplierStatementsService` nor `statement-matcher.ts` (WP2, as
@@ -161,6 +162,8 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
   const { toast } = useToast();
   const applyMutation = useApplyStatement(result.scanId ?? "");
   const createBill = useCreateVendorBill();
+  // W-3004: one key holder per statement line, never one for all.
+  const lineKeys = React.useRef(new Map<string, CreateKeys>());
 
   // 500 mirrors RecordSupplierPaymentModal's own ceiling — a single
   // supplier's open bills should never approach it.
@@ -321,7 +324,7 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
   ]);
 
   const [createdFromLine, setCreatedFromLine] = React.useState<
-    Record<number, { billId: string; billNumber: string }>
+    Record<number, { billId: string; billNumber: string | null }>
   >({});
 
   const [impliedPaidArmed, setImpliedPaidArmed] = React.useState(false);
@@ -471,8 +474,12 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
         unitCost: m.line.amount,
       },
     ];
+    const slot = `${result.scanId}:${idx}`;
+    const keys = lineKeys.current.get(slot) ?? newCreateKeys();
+    lineKeys.current.set(slot, keys);
     createBill.mutate(
       {
+        keys,
         supplierId: result.supplierId,
         billDate,
         // No terms to read off a statement line — same-day is the honest
@@ -496,6 +503,14 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
           toast({ title: `Bill ${bill.billNumber} created`, variant: "success" });
         },
         onError: (e: unknown) => {
+          const first = savedTry(e);
+          if (first) {
+            // The line has its bill: link it, offer no second create.
+            const billId = first.href.split("/").pop() as string;
+            setCreatedFromLine((prev) => ({ ...prev, [idx]: { billId, billNumber: null } }));
+            toast({ title: first.text, variant: "error" });
+            return;
+          }
           const err = e as { response?: { data?: { message?: string } }; message?: string };
           toast({
             title: "Couldn't create the bill",
@@ -799,7 +814,9 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
                       href={`/vendor-bills/${created.billId}`}
                       className="text-xs font-medium text-brand-600 hover:underline"
                     >
-                      Bill {created.billNumber} created →
+                      {created.billNumber
+                        ? `Bill ${created.billNumber} created →`
+                        : "Saved on the first try →"}
                     </Link>
                   ) : m.line.kind === "INVOICE" ? (
                     <Button

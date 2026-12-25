@@ -63,6 +63,8 @@ import { ProductCombobox, type ProductOption } from "./_components/ProductCombob
 import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { DuplicateBillBanner } from "./_components/DuplicateBillBanner";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
+import { newCreateKeys, savedTry, type SavedTry } from "@/lib/create-key";
 import { BILL_COLUMNS, BillsList } from "./_components/BillsList";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
@@ -255,6 +257,8 @@ function CreateBillModal({
 }) {
   const { toast } = useToast();
   const createBill = useCreateVendorBill();
+  const keys = React.useRef(newCreateKeys()); // W-3004: renewed for every new form
+  const [saved, setSaved] = React.useState<SavedTry | null>(null);
   const checkDuplicate = useCheckVendorBillDuplicate();
   const { data: prefs } = usePreferences();
   const savePrefs = useSavePreferences();
@@ -363,6 +367,8 @@ function CreateBillModal({
       setErrors({});
       setDuplicate(null);
       setPoRefusal(null);
+      setSaved(null);
+      keys.current = newCreateKeys();
       if (prefs?.[PREF.billLastSupplierId]) setSupplierId(prefs[PREF.billLastSupplierId]);
     }
   }, [isOpen]);
@@ -487,6 +493,7 @@ function CreateBillModal({
         notes: notes.trim() || undefined,
         supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
         ...(allowDuplicate ? { allowDuplicate: true } : {}),
+        keys: keys.current,
       },
       {
         onSuccess: () => {
@@ -495,6 +502,11 @@ function CreateBillModal({
           onClose();
         },
         onError: (err: unknown) => {
+          const first = savedTry(err);
+          if (first) {
+            setSaved(first);
+            return;
+          }
           // A match against an existing bill is recoverable in the form (open that
           // bill, or override) — everything else is the server's own explanation.
           const dup = getDuplicateVendorBillError(err);
@@ -615,6 +627,7 @@ function CreateBillModal({
               )}
             </div>
           )}
+          {saved && <SavedTryNotice saved={saved} />}
           {duplicate && (
             <DuplicateBillBanner
               duplicate={duplicate}

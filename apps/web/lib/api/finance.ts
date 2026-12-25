@@ -7,6 +7,7 @@ import type {
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { isSavedTry, postWithKey, type CreateKeys } from "../create-key";
 import type { BackorderReport, ExpenseCategory } from "@routeflow/types";
 export type { ExpenseCategory } from "@routeflow/types";
 
@@ -445,9 +446,9 @@ export interface CreateExpenseDto {
 
 export function useCreateExpense(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  return useMutation<Expense, Error, CreateExpenseDto>({
-    mutationFn: (dto) => apiClient.post("/bookkeeping/expenses", dto).then((r) => r.data),
-    meta: options?.localErrorToast ? { localErrorToast: options.localErrorToast } : undefined,
+  return useMutation<Expense, Error, CreateExpenseDto & { keys?: CreateKeys }>({
+    mutationFn: ({ keys, ...dto }) => postWithKey("/bookkeeping/expenses", dto, keys),
+    meta: { localErrorToast: options?.localErrorToast ?? isSavedTry },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["expenses"] });
       qc.invalidateQueries({ queryKey: ["finance-dashboard"] });
