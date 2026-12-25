@@ -172,8 +172,6 @@ function Subjects({ entry }: { entry: AuditHistoryEntry }) {
   }
   const types = [...groups.keys()];
   if (!types.length) return null;
-  // only a line's invoices or supplier bills can be many
-  const moreAt = types.find((t) => t === "Invoice" || t === "VendorBill") ?? types.at(-1);
   return (
     <p className="flex flex-wrap gap-x-3 text-xs text-navy/80">
       {types.map((type) => (
@@ -194,7 +192,7 @@ function Subjects({ entry }: { entry: AuditHistoryEntry }) {
               )}
             </Fragment>
           ))}
-          {type === moreAt && !!entry.moreSubjects && ` and ${entry.moreSubjects} more`}
+          {!!entry.moreSubjects?.[type] && ` and ${entry.moreSubjects[type]} more`}
         </span>
       ))}
     </p>

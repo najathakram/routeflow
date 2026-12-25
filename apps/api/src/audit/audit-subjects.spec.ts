@@ -213,12 +213,12 @@ describe("Activity subjects: one line that stands for many", () => {
 
   it.each([
     [3, undefined],
-    [4, 1],
-    [500, 497],
+    [4, { Invoice: 1 }],
+    [500, { Invoice: 497 }],
   ])("a split over %p invoices names three and counts the rest", async (n, more) => {
     const e = await split(Array(n).fill(1));
     expect(numbers(e)).toEqual(["INV-1", "INV-2", "INV-3"]);
-    expect(e.moreSubjects).toBe(more);
+    expect(e.moreSubjects).toEqual(more);
   });
 
   it("a page of 50 lines over 500 bills asks for three bills a line", async () => {
@@ -293,5 +293,90 @@ describe("Activity subjects: the right names", () => {
     ["SupplierCredit", "supplier-credit.applied", "Invoice"],
   ])("a stored label on a %s %s line is never a %s name", async (type, action, kind) => {
     expect(await subjectsOf(row(type, "x", action, [ref(kind, "N-9")]))).toBeUndefined();
+  });
+});
+
+describe("Activity subjects: the count is per kind", () => {
+  beforeAll(() => {
+    DATA.creditNote.push(
+      ...[2, 3, 4].map((n) => ({
+        id: `m${n}`,
+        tenantId: "t1",
+        creditNoteNumber: `CM-M${n}`,
+        customer: acme,
+      })),
+    );
+    DATA.invoice.push(
+      ...[1, 2, 3, 4, 5, 6].map((n) => ({
+        id: `q${n}`,
+        tenantId: "t1",
+        invoiceNumber: `Q-${n}`,
+        customer: acme,
+      })),
+    );
+  });
+  const line = async (r: ReturnType<typeof row>) => (await read(fakeDb([r]))).entries[0];
+  const refs = (type: string, ...ids: string[]) => ids.map((id) => ({ type, id }));
+
+  it("an invoice voided with four memos counts a memo, not an invoice", async () => {
+    const memos = refs("CreditNote", "cn1", "m2", "m3", "m4");
+    const e = await line(row("invoice", "i1", "invoice.voided", memos));
+    expect(e.moreSubjects).toEqual({ CreditNote: 1 });
+  });
+
+  it("gone records are among the more, beside the ones that are named", async () => {
+    const some = refs("Invoice", "q1", "gone1", "gone2");
+    const e = await line(row("CreditNote", "cn1", "VOIDED", some));
+    expect(e.moreSubjects).toEqual({ Invoice: 2 });
+  });
+
+  it("supplier bills are counted as their own kind", async () => {
+    const bills = refs("VendorBill", "b1", "x1", "x2", "x3", "x4");
+    const e = await line(row("Supplier", "s1", "supplier-payment.recorded", bills));
+    expect(e.moreSubjects).toEqual({ VendorBill: 4 });
+  });
+
+  it("a kind with no name left gets no words and no count", async () => {
+    const two = refs("Invoice", "gone1", "gone2");
+    const credit = await line(row("advance", "a1", "customer-credit.created", two));
+    expect(credit.subjects).toEqual([CUST]);
+    expect(credit).not.toHaveProperty("moreSubjects");
+    const one = await line(row("CreditNote", "cn1", "VOIDED", refs("Invoice", "gone1")));
+    expect(one).not.toHaveProperty("moreSubjects");
+  });
+
+  it("a released payment whose customer was merged away names the invoice's customer", async () => {
+    const merged = [...refs("Invoice", "i1"), ...refs("Customer", "merged")];
+    expect((await line(row("payment", "pay", "payment.released", merged))).subjects).toEqual([
+      INV,
+      CUST,
+    ]);
+  });
+
+  const part = (n: number, group: string, at: string, head: boolean) => {
+    const r = row("payment", `p${n}`, head ? "payment.recorded" : "payment.recorded-part");
+    const stored = [...refs("Invoice", `q${n}`), { type: "PaymentGroup", id: group }];
+    return { ...r, createdAt: new Date(at), meta: { v: 1, after: { amount: 1 }, refs: stored } };
+  };
+  const numbersOf = async (heads: unknown[], all: unknown[]) => {
+    const db = fakeDb([]);
+    db.auditLog.findMany.mockResolvedValueOnce(heads).mockResolvedValueOnce(all);
+    return (await read(db)).entries.map((e) =>
+      e.subjects!.filter((x) => x.type === "Invoice").map((x) => x.name),
+    );
+  };
+
+  it.each([
+    ["two splits on one page", "g2", "2026-12-01T10:00:00.000Z"],
+    ["the same group paid again", "g1", "2026-12-01T10:04:00.000Z"],
+  ])("%s: each line names only its own invoices", async (_, group, at) => {
+    const first = "2026-12-01T09:59:00.000Z";
+    const a = part(1, "g1", first, true);
+    const b = part(3, group, at, true);
+    const all = [a, part(2, "g1", first, false), b, part(4, group, at, false)];
+    expect(await numbersOf([b, a], all)).toEqual([
+      ["Q-3", "Q-4"],
+      ["Q-1", "Q-2"],
+    ]);
   });
 });

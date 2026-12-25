@@ -60,8 +60,6 @@ const SOURCES: Record<string, { model: string; select: object; of: (r: any) => S
 const ENTITY_TYPE: Record<string, string> = { invoice: "Invoice", advance: "AdvancePayment" };
 /** A line names at most this many records of one type; cut before the reads, the rest are counted. */
 const MAX_OF_A_TYPE = 3;
-/** The types whose left-out records are counted: a record of theirs has a number or name of its own. */
-const COUNTED = ["Invoice", "CreditNote", "Product", "VendorBill"];
 /** A move's line has its own customers: the invoice's customer of today took no part in it. */
 const MOVES = ["invoice.customer-changed", "route-stop.customer-moved"];
 
@@ -100,7 +98,7 @@ export async function auditSubjects<L extends Line>(
   db: object,
   tenantId: string,
   page: L[],
-): Promise<Map<L, { subjects?: Subject[]; moreSubjects?: number }>> {
+): Promise<Map<L, Pick<AuditHistoryEntry, "subjects" | "moreSubjects">>> {
   const lines = page.map((line) => {
     const all = pointsAt(line);
     const taken: Record<string, number> = {};
@@ -119,10 +117,12 @@ export async function auditSubjects<L extends Line>(
       for (const row of rows) found.set(`${type}:${row.id}`, source.of(row));
     }),
   );
-  const out = new Map<L, { subjects?: Subject[]; moreSubjects?: number }>();
+  const out = new Map<L, Pick<AuditHistoryEntry, "subjects" | "moreSubjects">>();
   for (const { line, all, refs } of lines) {
+    // one merged away can't be read, so the invoice's customer shows after all
     const ownCustomer =
-      MOVES.includes(line.entry.action) || line.entry.refs.some((r) => r.type === "Customer");
+      MOVES.includes(line.entry.action) ||
+      line.entry.refs.some((r) => r.type === "Customer" && found.has(`Customer:${r.id}`));
     const subjects = new Map<string, Subject>();
     const named: Record<string, number> = {};
     for (const ref of refs) {
@@ -138,15 +138,16 @@ export async function auditSubjects<L extends Line>(
         subjects.set(`${s.type}:${s.id || s.name}`, s);
       }
     }
-    // several records of a type and not all named: never drop one silently beside the line's amount
-    const more = COUNTED.reduce((sum, type) => {
-      const total = all.filter((r) => r.type === type).length;
-      return total > 1 ? sum + total - (named[type] ?? 0) : sum;
-    }, 0);
+    // per kind, never drop one silently beside the line's amount; a kind with no name says nothing
+    const more: Record<string, number> = {};
+    for (const [type, count] of Object.entries(named)) {
+      const left = all.filter((r) => r.type === type).length - count;
+      if (left > 0) more[type] = left;
+    }
     if (subjects.size)
       out.set(line, {
         subjects: [...subjects.values()],
-        ...(more ? { moreSubjects: more } : {}),
+        ...(Object.keys(more).length ? { moreSubjects: more } : {}),
       });
   }
   return out;

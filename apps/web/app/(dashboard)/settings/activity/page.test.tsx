@@ -301,7 +301,7 @@ describe("Activity line subjects (W-3020)", () => {
           { type: "Invoice", id: "i3", name: "INV-3" },
           alpha,
         ],
-        moreSubjects: 2,
+        moreSubjects: { Invoice: 2 },
       }),
     );
     expect(screen.getByRole("link", { name: "INV-1" }).parentElement).toHaveTextContent(
@@ -322,6 +322,24 @@ describe("Activity line subjects (W-3020)", () => {
     await show(entry("e1", { subjects: [{ type, id: "x", name: "Name" }] }));
     expect(screen.getByText("Name").closest("p")).toHaveTextContent(`${kind}: Name`);
     expect(screen.getByText("Name").closest("a")?.getAttribute("href") ?? null).toBe(href);
+  });
+
+  it.each([
+    ["CreditNote", "Credit memo: CM-1 and 1 more"],
+    ["VendorBill", "Supplier bill: CM-1 and 1 more"],
+  ])("a %s count stands behind its own kind only", async (type, words) => {
+    await show(
+      entry("e1", {
+        action: "invoice.voided",
+        label: "Invoice voided",
+        subjects: [subjects[0], { type, id: "x", name: "CM-1" }],
+        moreSubjects: { [type]: 1 },
+      }),
+    );
+    expect(screen.getByRole("link", { name: "CM-1" }).parentElement).toHaveTextContent(words);
+    expect(screen.getByRole("link", { name: "INV-1" }).parentElement).toHaveTextContent(
+      /^Invoice: INV-1$/,
+    );
   });
 
   it("a History card's row never shows subjects", () => {
