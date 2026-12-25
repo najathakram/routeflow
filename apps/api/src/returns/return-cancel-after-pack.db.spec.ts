@@ -681,7 +681,8 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         expect(await through(w, [["old", { qty: 1 }]])).toEqual([5, 24]);
       });
 
-      it("the pack is cleared and nothing is added: the same", async () => {
+      /** Four boxes of 24 left, then the pack is cleared: one line, no other. */
+      const onlyOld = async () => {
         const w = await twoSizes(24, 1);
         await prisma.product.update({ where: { id: w.productId }, data: { unitsPerBox: null } });
         const added = { orderItemId: lineOf(w, "new") };
@@ -696,11 +697,35 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
             reference: `ORDER:${w.orderId}`,
           } as any,
         });
+        return w;
+      };
+
+      it("the pack is cleared and nothing is added: the same", async () => {
+        const w = await onlyOld();
         expect(await through(w, [["old", { qty: 1 }]])).toEqual([5, 24]);
         expect(await record(w, pcs(24))).toEqual([["old", 24, 5]]);
         await expect(create(w, [["old", { qty: 3 }]])).rejects.toMatchObject({ status: 400 });
         expect(await through(w, [["old", { qty: 2 }]])).toEqual([10, 48]);
         await expect(create(w, [["old", { qty: 1 }]])).rejects.toMatchObject({ status: 400 });
+      });
+
+      it("billed after the pack was cleared: pieces past the bill still come back at 0.00, up to what left", async () => {
+        const w = await onlyOld();
+        await prisma.invoiceItem.updateMany({
+          where: { orderItemId: lineOf(w, "old") },
+          data: { unitsPerBox: null },
+        });
+        expect(await record(w, pcs(1))).toEqual([["old", 1, 5]]);
+        const six = await record(w, pcs(6));
+        expect(six.map(([, qty, money]) => [qty, money])).toEqual(
+          expect.arrayContaining([
+            [3, 15],
+            [3, 0],
+          ]),
+        );
+        await create(w, [["old", { qty: 3 }]]); // 72 of the 89 left
+        await expect(record(w, pcs(18))).rejects.toMatchObject({ status: 400 });
+        expect((await record(w, pcs(17))).map(([, qty, money]) => [qty, money])).toEqual([[17, 0]]);
       });
 
       it("a return that names no line still refuses", async () => {

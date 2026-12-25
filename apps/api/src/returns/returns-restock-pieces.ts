@@ -158,6 +158,14 @@ export async function addLineBases(
   }
 }
 
+/** W-3008: `addLineBases` found the product's pack cleared since the sale (its own basis would count 1 a unit). */
+export const packCleared = (bases: ReadonlyMap<string, ProductPackBasis>, productId: string) => {
+  const b = bases.get(productId);
+  if (b && "unknown" in b) return b.size != null;
+  const own = [...bases].filter(([k]) => k.startsWith(lineBasisKey(productId, "")));
+  return b != null && "factor" in b && b.factor === 1 && own.some(([, o]) => "unknown" in o);
+};
+
 const soldAt = (size: number): ProductPackBasis => ({
   unknown: true,
   reason: "sold before its product's pack changed",
