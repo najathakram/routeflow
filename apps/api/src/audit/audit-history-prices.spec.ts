@@ -57,12 +57,67 @@ describe("price lines in History and Activity", () => {
     await read(db, { area: "PRICES" });
     const where = db.auditLog.findMany.mock.calls[0][0].where.AND[1];
     expect(where.action.in).toEqual([
+      "customer.price-tier-changed",
       "product.customer-price-changed",
       "product.price-changed",
       "product.prices-saved",
       "product.prices-undone",
       "products.prices-changed",
     ]);
+  });
+});
+
+/** W-3030: the customer's general price tier. */
+describe("price tier lines in History and Activity", () => {
+  const tierRow = (impersonatedBy: string | null = null) => ({
+    ...row("b1", "customer.price-tier-changed", {
+      v: 1,
+      via: "STAFF",
+      before: { pricingTier: 1 },
+      after: { pricingTier: 3 },
+      refs: [{ type: "Customer", id: "c1" }],
+    }),
+    entityType: "Customer",
+    entityId: "c1",
+    userId: "u1",
+    impersonatedBy,
+  });
+  const dbWith = (r: ReturnType<typeof tierRow>) => {
+    const db = fakeDb();
+    db.auditLog.findMany.mockResolvedValue([r]);
+    db.user.findMany.mockResolvedValue([{ id: "u1", username: "pat" }]);
+    return db;
+  };
+
+  it.each([
+    ["the customer's History", { entity: { type: "Customer", id: "c1" } }],
+    ["Activity", { area: "PRICES" }],
+  ])("%s names the customer and who changed it", async (_n, scope) => {
+    const { entries } = await read(dbWith(tierRow()), scope);
+    expect(entries[0]).toMatchObject({
+      label: "Price tier changed",
+      actor: { id: "u1", name: "pat" },
+      before: { pricingTier: 1 },
+      after: { pricingTier: 3 },
+      refs: [{ type: "Customer", id: "c1", label: "Acme Deli" }],
+    });
+  });
+
+  it("a support person acting reads as RouteFlow support", async () => {
+    const { entries } = await read(dbWith(tierRow("admin-9")), {
+      entity: { type: "Customer", id: "c1" },
+    });
+    expect(entries[0].actor).toEqual({ id: null, name: "RouteFlow support" });
+  });
+
+  it('a customer\'s History reads registered actions only (no bare "Changed" rows)', async () => {
+    const db = dbWith(tierRow());
+    await read(db, { entity: { type: "Customer", id: "c1" } });
+    const where = db.auditLog.findMany.mock.calls[0][0].where.AND[1];
+    expect(where).toMatchObject({ entityType: "Customer", entityId: "c1" });
+    expect(where.action.in).toContain("customer.price-tier-changed");
+    for (const other of ["customer.consent.import", "commission.recompute"])
+      expect(where.action.in).not.toContain(other);
   });
 });
 
