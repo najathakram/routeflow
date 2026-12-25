@@ -799,6 +799,26 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         expect(await takenIn(w, rest)).toBe(98);
       });
 
+      it("billed before the pack was cleared: a box by Record return, the rest in one Create Return", async () => {
+        const w = await billedAfterClear(2);
+        const held = { qty: 2, subtotal: 10 };
+        const id = lineOf(w, "old");
+        await prisma.orderItem.update({ where: { id }, data: { ...held, invoicedQty: 2 } });
+        const row = { ...held, unitsPerBox: 24 };
+        await prisma.invoiceItem.updateMany({ where: { orderItemId: id }, data: row });
+        const money = { subtotal: 20, total: 20 };
+        await prisma.invoice.update({ where: { id: w.invoiceId }, data: money });
+        const sale = { productId: w.productId, reference: `ORDER:${w.orderId}` };
+        await prisma.stockMovement.updateMany({ where: sale, data: { quantity: -50 } });
+        expect(await record(w, pcs(24))).toEqual([["old", 24, 5]]);
+        const rest: Array<[string, object]> = [
+          ["old", { qty: 1 }],
+          ["new", { qty: 2 }],
+        ];
+        expect(await through(w, rest)).toEqual([15, 26]); // 20.00 of 20.00, 50 pieces of 50
+        expect(await shelf(w)).toBe(50);
+      });
+
       it("the older boxes back through Create Return, their bill row without a pack: a new box is still credited", async () => {
         const w = await twoSizes(12, 24);
         const own = { where: { orderItemId: lineOf(w, "old") } };

@@ -155,12 +155,13 @@ export function resolveLineItems(
 /**
  * W-3008: a count that names no line, of a product whose lines each count by themselves: it goes to the oldest line that can
  * still take all of it (`leftOn`, in the line's own unit), else over the lines, oldest first. What no line can take stays on
- * the last one, whose cap refuses it. Every other item is untouched.
+ * the last one, whose cap refuses it. Every other item is untouched, and so is a product with a line of unknown size
+ * (SA-158: it is refused until a line is named).
  */
 export function nameUnnamedLines<T extends LineItemInput & { unit?: unknown }>(
   items: readonly T[],
   lines: ReadonlyArray<OrderLineForPieces & { createdAt?: Date }>,
-  packBases: ReadonlyMap<string, ProductPackBasis>,
+  packBases: Map<string, ProductPackBasis>,
   leftOn: (line: OrderLineForPieces) => number,
 ): T[] {
   const used = new Map<string, number>();
@@ -171,7 +172,11 @@ export function nameUnnamedLines<T extends LineItemInput & { unit?: unknown }>(
       .sort((a, b) => Number(a.createdAt) - Number(b.createdAt));
     const named = items.some((i) => i.productId === item.productId && isLineItem(i));
     let rest = Number(item.qty);
-    if (mine.length < 2 || named || item.unit != null || !(rest > 0)) return [item];
+    const sizeless = mine.some((l) => {
+      const cap = capBasis(packBases, lineBasisKey(item.productId, l.id!));
+      return cap.mode === "lineUnit" && cap.size == null;
+    });
+    if (mine.length < 2 || sizeless || named || item.unit != null || !(rest > 0)) return [item];
     const left = (l: OrderLineForPieces) => Math.max(0, leftOn(l) - (used.get(l.id!) ?? 0));
     const holds = mine.find((l) => left(l) >= rest);
     const last = mine[mine.length - 1];
