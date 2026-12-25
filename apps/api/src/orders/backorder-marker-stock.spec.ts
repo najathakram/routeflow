@@ -49,7 +49,12 @@ function fakeTx(products: P[], rows: Row[]) {
       }),
     },
     stockLot: { findMany: jest.fn().mockResolvedValue([]) },
-    stockMovement: { create: jest.fn(async () => ({ id: "m" })) },
+    stockMovement: {
+      create: jest.fn(async () => ({ id: "m" })),
+      findMany: jest.fn(async () => []),
+    },
+    orderRevision: { findFirst: jest.fn(async () => null) },
+    returnItem: { findFirst: jest.fn(async () => null) },
   };
   const stock = wireStockHelper(createMockPrisma(), {
     stateOf: (ids: string[]) =>

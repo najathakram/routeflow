@@ -381,4 +381,196 @@ describeDb("W-3008: a cancel gives back what the sale took", () => {
     );
     expect((await on(p)).shelf).toBe(100);
   });
+
+  // Kept goods. qty and deliveredQty are written as an earlier cut or a part delivery leaves them (no stock row).
+  const delivered = (o: { lineItems: { id: string }[] }, qty: number, d: number) =>
+    w.prisma.orderItem.update({
+      where: { id: o.lineItems[0].id },
+      data: { qty, deliveredQty: d },
+    });
+  /** The void-sale path: the answer for the one shipped line, as voidSale passes it. */
+  const voidAs = (
+    o: { id: string; lineItems: { id: string }[] },
+    answer: "cameBackLines" | "keptLines",
+    pieces: number,
+  ) =>
+    w.inTenant(() =>
+      w.prisma.tenantTransaction((tx: any) =>
+        w.orders.cancelOrderInTx(tx, o, {
+          fromStatuses: ["PENDING"],
+          statusUpdateData: { status: "CANCELLED" },
+          carrier: null,
+          user: w.jwt,
+          notes: "CANCEL",
+          keepDeliveredUnits: true,
+          [answer]: new Map([[o.lineItems[0].id, pieces]]),
+        }),
+      ),
+    );
+  const reopen = (id: string) => w.inTenant(() => w.orders.reopenOrder(id, w.jwt));
+  /** The shelf after each step; lots never move on a sale. */
+  async function chain(productId: string, ...steps: Array<() => Promise<unknown>>) {
+    const shelves: number[] = [];
+    for (const step of steps) {
+      await step();
+      const now = await on(productId);
+      expect(now.lots).toEqual([100]);
+      shelves.push(now.shelf);
+    }
+    return shelves;
+  }
+
+  it("K1: cut to 8 with 2 kept, void as came back, reopen, cancel again", async () => {
+    const p = await product("k1");
+    const o = await sell(p, 10);
+    await delivered(o, 8, 10);
+    expect(
+      await chain(
+        p,
+        () => voidAs(o, "cameBackLines", 8),
+        () => reopen(o.id),
+        () => cancel(o.id),
+      ),
+    ).toEqual([98, 90, 98]);
+  });
+
+  it("K2: the same, pack of 24 set between the reopen and the second cancel", async () => {
+    const p = await product("k2");
+    const o = await sell(p, 10);
+    await delivered(o, 8, 10);
+    expect(
+      await chain(
+        p,
+        () => voidAs(o, "cameBackLines", 8),
+        () => reopen(o.id),
+        async () => {
+          await setPack(p, 24);
+          await cancel(o.id);
+        },
+      ),
+    ).toEqual([98, 90, 98]);
+  });
+
+  // Limit: the pieces kept are no longer on the line, so this goes by master's maths (true figure 98).
+  it("K3: cut and kept, then pack of 24, void as came back: master's figure", async () => {
+    const p = await product("k3");
+    const o = await sell(p, 10);
+    await delivered(o, 8, 10);
+    await setPack(p, 24);
+    expect(await chain(p, () => voidAs(o, "cameBackLines", 8))).toEqual([282]);
+  });
+
+  it("K4: cut and kept, pack of 24, void as did not come back, reopen, void again: nothing moves", async () => {
+    const p = await product("k4");
+    const o = await sell(p, 10);
+    await delivered(o, 8, 10);
+    await setPack(p, 24);
+    expect(
+      await chain(
+        p,
+        () => voidAs(o, "keptLines", 10),
+        () => reopen(o.id),
+        () => voidAs(o, "keptLines", 10),
+      ),
+    ).toEqual([90, 90, 90]);
+  });
+
+  it("K5: 1 of 4 delivered then came back, pack of 24: all 4 come back", async () => {
+    const p = await product("k5");
+    const o = await sell(p, 4);
+    await delivered(o, 4, 1);
+    await setPack(p, 24);
+    expect(await chain(p, () => voidAs(o, "cameBackLines", 1))).toEqual([100]);
+  });
+
+  it("K6: 4 packs of 12, 1 kept, reopen, cancel again keeping it", async () => {
+    const p = await product("k6", 12);
+    const o = await sell(p, 4);
+    await delivered(o, 4, 1);
+    expect(
+      await chain(
+        p,
+        () => voidAs(o, "keptLines", 1),
+        () => reopen(o.id),
+        () => voidAs(o, "keptLines", 1),
+      ),
+    ).toEqual([88, 52, 88]);
+  });
+
+  // Limit: after a reopen the kept pieces are outside the newest record, so master's maths (true figure 88).
+  it("K7: the same, pack of 24 before the second cancel: master's figure", async () => {
+    const p = await product("k7", 12);
+    const o = await sell(p, 4);
+    await delivered(o, 4, 1);
+    expect(
+      await chain(
+        p,
+        () => voidAs(o, "keptLines", 1),
+        () => reopen(o.id),
+        async () => {
+          await setPack(p, 24);
+          await voidAs(o, "keptLines", 1);
+        },
+      ),
+    ).toEqual([88, 52, 124]);
+  });
+
+  // Limit, on master too: a returned piece that went back on the shelf comes back again with the cancel.
+  it("K8: 4 sold, 1 returned to the shelf, cancel: master's figure", async () => {
+    const p = await product("k8");
+    const o = await sell(p, 4);
+    await w.prisma.invoice.create({
+      data: {
+        tenantId: w.tenantId,
+        customerId: w.customerId,
+        orderId: o.id,
+        invoiceNumber: `INV-K8-${w.slug}`,
+        status: "SENT",
+        issueDate: new Date(),
+        dueDate: new Date(),
+        subtotal: 20,
+        total: 20,
+        items: {
+          create: [
+            {
+              tenantId: w.tenantId,
+              productId: p,
+              orderItemId: o.lineItems[0].id,
+              description: "k8",
+              qty: 4,
+              unitPrice: 5,
+              subtotal: 20,
+            },
+          ],
+        },
+      } as any,
+    });
+    const carrying = await draft(p, 1);
+    expect(
+      await chain(
+        p,
+        () =>
+          captureProductsReturn(
+            w.prisma,
+            w.orders.tenantCtx,
+            { tenantId: w.tenantId, customerId: w.customerId, principal: w.jwt },
+            carrying.id,
+            p,
+            1,
+            "EXCESS_ORDER",
+          ),
+        () => cancel(o.id),
+      ),
+    ).toEqual([97, 101]);
+  });
+
+  it.each([
+    ["two cancels", (id: string) => [cancel(id), cancel(id)]],
+    ["a cancel and a delete", (id: string) => [cancel(id), remove(id)]],
+  ])("K9: %s at once give the goods back once", async (name, both) => {
+    const p = await product(`k9${name.length}`);
+    const o = await sell(p, 4);
+    await setPack(p, 24);
+    expect(await chain(p, () => Promise.allSettled(both(o.id)))).toEqual([100]);
+  });
 });

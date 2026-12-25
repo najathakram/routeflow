@@ -4,13 +4,15 @@ import { orderStockReference } from "./order-stock";
 import { SYSTEM_MERGE_REVISION } from "./order-revisions";
 
 /** A row only one of these writes opens an order's record; without one, its SALE rows are only later changes. */
-const OPENS_A_RECORD = /^(CREATE$|PROMOTE$|TEMPLATE:)/;
+const OPENS_A_RECORD = /^(CREATE$|PROMOTE$|UNCANCEL$|TEMPLATE:)/;
+/** A full release closes the record before it: what it left off the shelf (kept goods) stays out. */
+const CLOSES_A_RECORD = /^(CANCEL|DEMOTE|DELETE)$/;
 
 /**
  * W-3008: the pieces each product's sale still holds off the shelf, from the order's own SALE rows (a later "these were
  * boxes" answer scales the rows before it). A product left out has no record that can be trusted whole, so the caller
  * keeps its own maths: no opening row, a merged order (the merged-away order's rows name an order that is gone), goods
- * already returned from it, or a struck line that was delivered (its goods are in the rows and must not come back). Read under the Order lock.
+ * already returned from it, or a delivered line the record cannot account for (struck, or older than the last release). Read under the Order lock.
  */
 export async function recordedTake(
   db: any,
@@ -34,14 +36,21 @@ export async function recordedTake(
       where: { reference: orderStockReference(orderId), type: MovementType.SALE },
       select: { productId: true, quantity: true, notes: true, createdAt: true },
     });
-  if (!rows.some((r) => OPENS_A_RECORD.test(r.notes ?? ""))) return taken;
+  // Strictly later than the last release: rows of one write can share a time.
+  const closed = Math.max(
+    0,
+    ...rows.filter((r) => CLOSES_A_RECORD.test(r.notes)).map((r) => r.createdAt.getTime()),
+  );
+  const open = rows.filter((r) => r.createdAt.getTime() > closed);
+  if (!open.some((r) => OPENS_A_RECORD.test(r.notes))) return taken;
   const struck: Array<{ productId: string | null }> = await db.orderItem.findMany({
-    where: { orderId, status: "CANCELLED", deliveredQty: { gt: 0 } },
+    // After a release the newer record holds none of the delivered goods, so any delivered line rules it out.
+    where: { orderId, deliveredQty: { gt: 0 }, ...(closed ? {} : { status: "CANCELLED" }) },
     select: { productId: true },
   });
   const gone = new Set(struck.map((l) => l.productId));
   for (const productId of productIds) {
-    const own = rows.filter((r) => r.productId === productId);
+    const own = open.filter((r) => r.productId === productId);
     if (own.length === 0 || gone.has(productId)) continue;
     const intros = await boxIntrosOf(db, productId);
     taken.set(

@@ -492,7 +492,9 @@ export async function settleStockForEdit(
   finalActiveItems: Array<StockLineUnits & { id?: string; productId: string | null; qty: any }>,
   user?: JwtPayload,
   /** B562 PR-2: the event the SALE rows record (default EDIT); the acting user wins over `performedById`. */
-  event: { notes: string; performedById?: string | null } = { notes: "EDIT" },
+  event: { notes: string; performedById?: string | null; kept?: ReadonlySet<string> } = {
+    notes: "EDIT",
+  },
   /**
    * WS9: when provided, `allowOversell` REPLACES the role test below (a resolved boolean — never a
    * policy read here, SA-606c). Absent: CUSTOMER/DRIVER refuse, everyone else may oversell.
@@ -635,7 +637,11 @@ export async function settleStockForEdit(
   // W-3008: a full release (cancel, void, demote, delete) gives back what the sale's rows say it took.
   const recorded =
     finalActiveItems.length === 0 && event.notes !== "EDIT"
-      ? await recordedTake(db, order.id, touched)
+      ? await recordedTake(
+          db,
+          order.id,
+          touched.filter((id) => !event.kept?.has(id)),
+        )
       : undefined;
   const requested = new Map<string, number>();
   const rawDeltas: number[] = [];

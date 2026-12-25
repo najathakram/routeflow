@@ -100,6 +100,9 @@ const ANSWER_READS: Record<string, () => void> = {
   // restockReturnItems locks before it calls a resolver, and the resolver's reads are lazy.
   "returns/returns-restock-pieces.ts | const intros = await boxIntrosOf(tx, item.productId);": () =>
     before("returns/returns-restock.util.ts", "lockProductsForStock(", "resolvePieces(item)", 300),
+  // settleStockForEdit locks the touched products before it calls recordedTake.
+  "orders/release-record.ts | const intros = await boxIntrosOf(db, productId);": () =>
+    before("orders/order-stock.ts", "lockProductsForStock(", "await recordedTake(", 1200),
   // Both callers of appendBillReversals lock the bill's products first.
   "vendor-bills/vendor-bills.service.ts | const intros = await boxIntrosOf(tx, productId);": () =>
     before(

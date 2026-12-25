@@ -46,7 +46,12 @@ function fakeTx(products: P[]) {
       }),
     },
     stockLot: { findMany: jest.fn().mockResolvedValue([]) },
-    stockMovement: { create: jest.fn(async () => ({ id: "m" })) },
+    stockMovement: {
+      create: jest.fn(async () => ({ id: "m" })),
+      findMany: jest.fn(async () => []),
+    },
+    orderRevision: { findFirst: jest.fn(async () => null) },
+    returnItem: { findFirst: jest.fn(async () => null) },
   };
   // the stock helper reads the locked counter from the same in-memory products
   const stock = wireStockHelper(createMockPrisma(), {
