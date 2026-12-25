@@ -32,6 +32,7 @@ export interface PackChange {
   /** The newest line of the product when the pack changed; null on a row from before W-3008 (its own date decides). */
   linesUntil: Date | null;
   from: number;
+  to: number;
   /** What the answer multiplies the goods already sold by: the new pack when they "were boxes", else 1. */
   factor: number;
 }
@@ -112,6 +113,7 @@ export async function packHistoryOf(
       at: r.createdAt,
       linesUntil: r.meta?.linesUntil ? new Date(r.meta.linesUntil) : null,
       from: packSizeOf(r.meta?.from),
+      to: packSizeOf(r.meta?.to),
       factor: r.meta?.reading === "box" ? packSizeOf(r.meta?.to) : 1,
     };
     history.set(r.entityId, [...(history.get(r.entityId) ?? []), change]);
@@ -119,14 +121,20 @@ export async function packHistoryOf(
   return history;
 }
 
-/** The size of a plain line written at `lineAt`, or null when the pack has not changed since: today's pack is its size. */
+/**
+ * The size of a plain line written at `lineAt`, or null when the pack has not changed since: today's pack is its size.
+ * Before W-3008 clearing a pack left no row. So an old row that doesn't start where the row before it ended has an unseen
+ * change ahead of it, and can't say what the line was sold in: it is passed over for the next row.
+ */
 export function ownPackAt(
   history: readonly PackChange[] | undefined,
   lineAt: Date | string,
 ): number | null {
   const at = new Date(lineAt).getTime();
-  const first = (history ?? []).findIndex((c) =>
-    c.linesUntil ? at <= c.linesUntil.getTime() : at < c.at.getTime(),
+  const first = (history ?? []).findIndex((c, i) =>
+    c.linesUntil
+      ? at <= c.linesUntil.getTime()
+      : at < c.at.getTime() && (i === 0 || history![i - 1].to === c.from),
   );
   if (first < 0) return null;
   return history!.slice(first).reduce((size, c) => size * c.factor, history![first].from);

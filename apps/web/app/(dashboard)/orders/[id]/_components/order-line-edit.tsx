@@ -129,6 +129,8 @@ export interface EditItemState {
   originalPackUnitsPerBox?: number | null;
   /** SA-1044 A-2: the stored line's raw `unitsPerBox` (the held level's factor; null = unknown), never the pack fallback. */
   heldUnitsPerBox?: number | null;
+  /** W-3008: the size a plain line was sold in, when its product's pack changed since. */
+  ownPack?: number;
   /** W-2801: a unit line's quantity as stored: its loose pieces count while the unit and the count stay (`storedUnitSplit`). */
   storedLine?: HeldSplitLine;
   /** The line's own price, restored alongside the denomination when a
@@ -413,6 +415,7 @@ export function buildEditItemFromLine(li: OrderItem): EditItemState {
     originalBoxSplit: isUnitLine || noPack ? false : li.boxes != null || li.pieces != null,
     originalUnitLabel: li.unitLabel ?? undefined,
     heldUnitsPerBox: li.unitsPerBox ?? null,
+    ownPack: li.ownPack,
     storedLine: isUnitLine
       ? {
           qty: li.qty,
@@ -957,7 +960,10 @@ export function EditableLineItems({
     // W-745 (#3670 review MUST-1): every add path lands here (a scan, the picker, a created product): no price is suggested
     // until the customer's prices are confirmed (a failed or pending read would price at tier 1, LIST).
     if (!pricingReady) return;
-    const existing = items.find((it) => it.productId === p.id && !it.cancelled);
+    // W-3008: a line sold in another size than today's (`ownPack`) counts that size, so goods added now open their own line.
+    const otherSize = (it: EditItemState) =>
+      it.ownPack != null && it.productId === it.originalProductId;
+    const existing = items.find((it) => it.productId === p.id && !it.cancelled && !otherSize(it));
     const unitScan = scan.isUnitScanOnBoxed(p, level ?? "BOX");
     if (existing) {
       onChange(

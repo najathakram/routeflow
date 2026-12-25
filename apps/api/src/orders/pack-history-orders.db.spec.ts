@@ -7,9 +7,11 @@ import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { releaseLiveOrderStockInTx } from "../customers/customer-delete-stock";
 import { withImportPackReading } from "../import/import-pack-reading";
 import { VariantResolutionService } from "../import/variant-resolution.service";
+import { isBelowReorderPoint } from "../inventory/low-stock-digest-rules";
 import { expectLedgerConsistent } from "../inventory/testing/ledger-consistency";
 import { buildOrderStockWorld, type OrderStockWorld } from "../inventory/testing/order-stock-world";
 import { recomputeOrderFromInvoices } from "../invoices/order-backsync";
+import { lowStockProductIds } from "../products/low-stock-ids";
 import { ProductFamiliesService } from "../products/product-families.service";
 import { ProductsService } from "../products/products.service";
 
@@ -441,6 +443,15 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
       expect(await shelfAfter(p, () => cancel(o))).toEqual([100]);
     }, 120_000);
 
+    it("the office adds the product again: its own line, at today's pack", async () => {
+      const { p, o } = await singles();
+      const again = () =>
+        edit(o, { items: [{ action: "ADD", productId: p, qty: 1, unitPrice: 5 }] });
+      expect(await shelfAfter(p, again)).toEqual([72]);
+      expect((await lines(o)).map((l) => Number(l.qty)).sort((a, b) => a - b)).toEqual([4, 24]);
+      expect(await shelfAfter(p, () => cancel(o))).toEqual([100]);
+    }, 60_000);
+
     it("a quantity changed on the draft invoice", async () => {
       const p = await product();
       const o = await sell(p, 4);
@@ -492,6 +503,121 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
     }, 60_000);
   });
 
+  describe("the stock limit refuses nothing new, and what it now lets through stays let through", () => {
+    let buyer: any;
+    beforeAll(async () => {
+      const { userId } = await w.prisma.customer.findUniqueOrThrow({ where: { id: w.customerId } });
+      buyer = { ...w.jwt, sub: userId, role: "CUSTOMER" };
+    });
+    const byBuyer = (o: Order, qty: number, named = true) => {
+      const { id, productId } = o.lineItems[0];
+      const items = [{ productId, qty, ...(named ? { orderItemId: id } : {}) }];
+      return w.inTenant(() =>
+        w.orders.updateOrderItems(o.id, { items, ...(named ? { namesLines: true } : {}) }, buyer, {
+          buyerLineIds: true,
+        }),
+      );
+    };
+    const doors: Record<string, (o: Order, qty: number) => Promise<unknown>> = {
+      "the buyer's list, line named": (o, qty) => byBuyer(o, qty),
+      "the buyer's list, line not named": (o, qty) => byBuyer(o, qty, false),
+      "the driver at the door": (o, qty) => atDoor(o, "CHANGE_QTY", { newQty: qty }),
+    };
+
+    it.each([
+      ["the buyer's list, line named", 0], // a list recreates its lines, and that writes no marker (B1167)
+      ["the buyer's list, line not named", 0],
+      ["the driver at the door", 18],
+    ])(
+      "%s: 2 packs of 24 to 3 with 6 left, pack cleared: saved, 18 short",
+      async (door, marked) => {
+        const p = await product(24, 54);
+        await w.prisma.product.update({ where: { id: p }, data: { reorderPoint: 10 } });
+        const o = await sell(p, 2);
+        await setPack(p, null);
+        expect(await shelfAfter(p, () => doors[door](o, 3))).toEqual([-18]);
+        expect((await lines(o)).map((l) => Number(l.backorderedPieces))).toEqual([marked]);
+        // The low stock notice and list see it, and nothing later trips over a shelf below zero.
+        const row = await w.prisma.product.findUniqueOrThrow({ where: { id: p } });
+        expect(isBelowReorderPoint(row)).toBe(true);
+        expect(await w.inTenant(() => lowStockProductIds(w.prisma))).toContain(p);
+        const [line] = await lines(o);
+        await edit(o, { items: [{ id: line.id, notes: "x" }] });
+        await w.prisma.order.update({
+          where: { id: o.id },
+          data: { routeRunId: null, routeRunStopId: null },
+        });
+        for (const to of ["CONFIRMED", "OUT_FOR_DELIVERY", "DELIVERED"]) await status(o, to);
+        expect(await w.stockOf(p)).toBe(-18);
+        await expectLedgerConsistent(w.tenantId, [p]);
+      },
+      60_000,
+    );
+
+    it.each(Object.keys(doors))(
+      "%s: 4 singles to 5 with 6 left, now a pack of 24: saved (master refused it)",
+      async (door) => {
+        const p = await product(null, 10);
+        const o = await sell(p, 4);
+        await setPack(p, 24);
+        expect(
+          await shelfAfter(
+            p,
+            () => doors[door](o, 5),
+            () => cancel(o),
+          ),
+        ).toEqual([5, 10]);
+      },
+      60_000,
+    );
+
+    it("a raise that is too much at both packs is still refused, and writes nothing", async () => {
+      const p = await product(24, 54);
+      const o = await sell(p, 2);
+      await setPack(p, null);
+      await expect(byBuyer(o, 9)).rejects.toMatchObject({
+        response: { code: "INSUFFICIENT_STOCK" },
+      });
+      expect(await w.stockOf(p)).toBe(6);
+    }, 60_000);
+  });
+
+  describe("pack rows from before W-3008: master wrote none when a pack was cleared", () => {
+    const clearedOnMaster = (id: string) =>
+      w.prisma.product.update({ where: { id }, data: { unitsPerBox: null } });
+    const packOnMaster = async (id: string, to: number) => {
+      await setPack(id, to);
+      const row = await w.prisma.auditLog.findFirstOrThrow({
+        where: { entityId: id, action: "product.pack_introduced" },
+        orderBy: { createdAt: "desc" },
+      });
+      const { linesUntil: _none, ...meta } = row.meta as Record<string, unknown>;
+      await w.prisma.auditLog.update({ where: { id: row.id }, data: { meta: meta as any } });
+    };
+    it.each([
+      ["then nothing more", []],
+      ["then 12 after the deploy", [12]],
+    ])(
+      "24, 2 packs sold, cleared, 24 again, %s: 2 packs of 24 come back",
+      async (_name, later) => {
+        const p = await product();
+        await packOnMaster(p, 24);
+        const o = await sell(p, 2);
+        await clearedOnMaster(p);
+        await packOnMaster(p, 24);
+        for (const to of later) await setPack(p, to);
+        expect(await shelfAfter(p, () => cancel(o))).toEqual([100]);
+      },
+      60_000,
+    );
+    it("4 singles, then a pack of 24: 4 come back [192]", async () => {
+      const p = await product();
+      const o = await sell(p, 4);
+      await packOnMaster(p, 24);
+      expect(await shelfAfter(p, () => cancel(o))).toEqual([100]);
+    }, 60_000);
+  });
+
   describe("a merge keeps each size (W-3012)", () => {
     beforeEach(() =>
       // the merge takes every pending order of the customer, the cases above left some
@@ -502,7 +628,7 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
     );
     const NOTHING = undefined;
     it.each([
-      ["singles, then 24 after the merge [748]", null, 4, 4, NOTHING, NOTHING, 24, 492, 1],
+      ["singles, then 24 after the merge [684]", null, 4, 4, NOTHING, NOTHING, 24, 492, 1],
       ["packs of 24, cleared before the merge [408]", 24, 2, 2, NOTHING, null, null, 404, 1],
       ["singles and packs of 24 [592]", null, 4, 2, 24, NOTHING, 24, 448, 2],
       ["packs of 24 and singles [454]", 24, 2, 4, null, NOTHING, null, 448, 2],

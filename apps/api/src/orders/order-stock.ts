@@ -635,6 +635,7 @@ export async function settleStockForEdit(
   const requested = new Map<string, number>();
   const rawDeltas: number[] = [];
   const deltas = new Map<string, number>();
+  const deltasAtTodaysPack = new Map<string, number>();
   for (const id of touched) {
     const pack = products.find((p: any) => p.id === id)?.unitsPerBox;
     const held = atOwnPack(heldLines.get(id) ?? [], ownPacks);
@@ -642,13 +643,16 @@ export async function settleStockForEdit(
     requested.set(id, piecesOfParts(partsIn(final), pack));
     const raw = round3(requested.get(id)! - piecesOfParts(partsIn(held), pack));
     if (raw !== 0) rawDeltas.push(raw);
-    const delta = round3(
-      termsOf(held, final).reduce(
-        (sum, t) => sum + (t.side === "after" ? 1 : -1) * termPieces(t, pack),
-        0,
-      ),
-    );
+    const booked = (before: BookedLine[], after: BookedLine[]) =>
+      round3(
+        termsOf(before, after).reduce(
+          (sum, t) => sum + (t.side === "after" ? 1 : -1) * termPieces(t, pack),
+          0,
+        ),
+      );
+    const delta = booked(held, final);
     if (delta !== 0) deltas.set(id, delta);
+    deltasAtTodaysPack.set(id, booked(heldLines.get(id) ?? [], finalLines.get(id) ?? []));
   }
   // B1082 (B2) + SA-696: a carrier order WITH the carrier has a fixed line set. A removal / decrease would
   // put its stock back on the shelf while the parcel is still out (returns go through the return flow);
@@ -668,14 +672,14 @@ export async function settleStockForEdit(
       delta,
     }));
 
+  const violations: Array<{
+    productId: string;
+    name: string;
+    available: number;
+    requested: number;
+    delta: number;
+  }> = [];
   if (increases.length > 0) {
-    const violations: Array<{
-      productId: string;
-      name: string;
-      available: number;
-      requested: number;
-      delta: number;
-    }> = [];
     for (const inc of increases) {
       const p = products.find((lp: any) => lp.id === inc.productId);
       if (p && Number(p.currentStock) < inc.delta) {
@@ -689,19 +693,25 @@ export async function settleStockForEdit(
       }
     }
     if (violations.length > 0) {
-      if (mayOversell) {
+      // W-3008: refused only when the raise at today's pack is too much as well. A line's true size alone never refuses an
+      // edit that always went through; the shelf then goes below zero, as an office save leaves it.
+      const refused = violations.filter((v) => {
+        const atTodaysPack = deltasAtTodaysPack.get(v.productId) ?? 0;
+        return atTodaysPack > 0 && v.available < atTodaysPack;
+      });
+      if (mayOversell || refused.length === 0) {
         // Operators/admins may oversell — matches create()'s warn-only path.
         // Unlike the old validate-only guard, this does NOT return: the
         // write below still applies so the oversell lands in currentStock,
         // exactly like create()'s oversell write.
         deps.logger.warn(
-          `Operator edit of order ${order.id} will go below stock: ` +
+          `Edit of order ${order.id} will go below stock: ` +
             violations
               .map((v) => `${v.name} (available: ${v.available}, requested increase: ${v.delta})`)
               .join("; "),
         );
       } else {
-        const first = violations[0];
+        const first = refused[0];
         // A buyer gets the fixed copy and no numbers; staff and drivers keep them.
         if (user?.role === UserRole.CUSTOMER) {
           throw new ConflictException({
@@ -724,11 +734,12 @@ export async function settleStockForEdit(
 
   // SA-714 R1 / SA-716: the backorder marker, from the stock this edit saw (locked, pre-write). A
   // recreate-mode edit has no matching line ids, so it writes none (B1167: the marker is lost).
+  const allowOversell = mayOversell || violations.length > 0;
   if (opts?.lineIdentity === "recreated") {
     if (opts.markerCarry)
       await applyCarriedMarkers(db, {
         carry: opts.markerCarry,
-        allowOversell: mayOversell,
+        allowOversell,
         products,
         deltas,
         finalLines,
@@ -737,7 +748,7 @@ export async function settleStockForEdit(
   } else
     await applyEditMarkers(db, {
       mode: opts?.markerMode ?? "adjust",
-      allowOversell: mayOversell,
+      allowOversell,
       products,
       deltas,
       heldLines,
