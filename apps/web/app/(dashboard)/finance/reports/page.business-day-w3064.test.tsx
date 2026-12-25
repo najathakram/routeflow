@@ -3,11 +3,23 @@ import * as React from "react";
 import { renderWithProviders, screen, waitFor } from "@/test-utils/render";
 import FinanceReportsPage from "./page";
 
+let mockReport = "payments-received";
 let mockQuery = "";
 let mockZone: string | null = null;
 const received = jest.fn();
+const mockOneRow = (row: object) => ({
+  data: {
+    data: [
+      { id: "r1", date: "2026-12-25T01:00:00.000Z", status: "SENT", total: 5, balance: 0, ...row },
+    ],
+  },
+  isLoading: false,
+  isFetching: false,
+  isError: false,
+  refetch: jest.fn(),
+});
 jest.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(`report=payments-received${mockQuery}`),
+  useSearchParams: () => new URLSearchParams(`report=${mockReport}${mockQuery}`),
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => "/finance/reports",
 }));
@@ -18,6 +30,8 @@ jest.mock("@/lib/api/addons", () => ({
 }));
 jest.mock("@/lib/api/finance", () => ({
   ...jest.requireActual("@/lib/api/finance"),
+  useEstimateDetails: () => mockOneRow({}),
+  useReceivableSummary: () => mockOneRow({ type: "PAYMENT" }),
   usePaymentsReceivedReport: (from: string, to: string) => {
     received(to);
     return {
@@ -46,6 +60,7 @@ jest.mock("@/lib/api-client", () => ({
 
 // 9:30 AM on December 25 in Sydney, 4:30 PM on December 24 in Chicago
 beforeEach(() => {
+  mockReport = "payments-received";
   mockQuery = "";
   received.mockClear();
   jest.useFakeTimers({ now: new Date("2026-12-24T22:30:00.000Z"), advanceTimers: true });
@@ -61,6 +76,19 @@ it.each([
   renderWithProviders(<FinanceReportsPage />);
   expect(await screen.findByText(day)).toBeInTheDocument();
   await waitFor(() => expect(received).toHaveBeenLastCalledWith(to));
+});
+
+// 7 PM on December 24 in Chicago, 12 PM on December 25 in Sydney
+it.each([
+  ["estimate-details", "America/Chicago", "Dec 24, 2026"],
+  ["estimate-details", "Australia/Sydney", "Dec 25, 2026"],
+  ["receivable-summary", "America/Chicago", "Dec 24, 2026"],
+  ["receivable-summary", "Australia/Sydney", "Dec 25, 2026"],
+])("%s dates a row on the day it is found under, %s", async (report, zone, day) => {
+  mockReport = report;
+  mockZone = zone;
+  renderWithProviders(<FinanceReportsPage />);
+  expect(await screen.findByText(day)).toBeInTheDocument();
 });
 
 it("a date in the address stays, also when it equals the UTC day", async () => {

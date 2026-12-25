@@ -1039,6 +1039,7 @@ function ArAgingDetailsReport({
 }
 
 function EstimateDetailsReport({ from, to }: { from?: string; to?: string }) {
+  const rowDate = useIsoDate(); // W-3064: a row is dated on the business's day, as the period is
   const [statusFilter, setStatusFilter] = React.useState("");
   const { data, isLoading, isFetching, isError, refetch } = useEstimateDetails(
     from,
@@ -1101,7 +1102,7 @@ function EstimateDetailsReport({ from, to }: { from?: string; to?: string }) {
                 <td className="px-4 py-2.5">
                   <StatusBadge status={r.status} />
                 </td>
-                <td className="px-4 py-2.5 text-navy/70">{fmtCalendarDate(r.date)}</td>
+                <td className="px-4 py-2.5 text-navy/70">{rowDate(r.date)}</td>
                 <td
                   className={cn(
                     "px-4 py-2.5 text-sm",
@@ -1137,6 +1138,7 @@ function EstimateDetailsReport({ from, to }: { from?: string; to?: string }) {
 }
 
 function ReceivableSummaryReport({ from, to }: { from?: string; to?: string }) {
+  const rowDate = useIsoDate(); // W-3064: a row is dated on the business's day, as the period is
   const { data, isLoading, isFetching, isError, refetch } = useReceivableSummary(from, to);
   if (isError) return <ErrorState onRetry={() => refetch()} />;
   const rows: Array<{
@@ -1182,7 +1184,7 @@ function ReceivableSummaryReport({ from, to }: { from?: string; to?: string }) {
                 {/* r.date is invoice.issueDate (UTC-midnight CALENDAR date) for INVOICE
                     rows and creditNote.createdAt (a real timestamp) otherwise — only
                     the former needs the UTC-anchored formatter (B91). */}
-                {r.type === "INVOICE" ? fmtCalendarDate(r.date) : fmtDate(r.date)}
+                {r.type === "INVOICE" ? fmtCalendarDate(r.date) : rowDate(r.date)}
               </td>
               <td className="px-4 py-2.5 font-medium text-navy">{r.transactionNumber}</td>
               <td className="px-4 py-2.5">
