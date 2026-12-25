@@ -1355,6 +1355,13 @@ describe("PlatformAdminService — audit provenance", () => {
         } as any);
       });
 
+      it("W-3011: a RUNNING trial that is extended drops the stored answers too", async () => {
+        prisma.tenant.updateMany.mockResolvedValue({ count: 1 });
+        (prisma as any).tenantSubscription.findUnique.mockResolvedValue({ catchupState: null });
+        await service.extendTrial(TENANT_ID, 30, ADMIN_ID);
+        expect(module.get(SubscriptionBillingExtras).forget).toHaveBeenCalledWith(TENANT_ID);
+      });
+
       it("SA-733r5: a tenant with a catch-up claim held is refused 409 CATCHUP_SUBSCRIPTION before any write", async () => {
         (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
           catchupState: "AWAITING_FIRST_PAYMENT",
