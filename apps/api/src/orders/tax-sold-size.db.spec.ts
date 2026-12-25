@@ -256,9 +256,9 @@ describeDb("W-3068: a tax per piece follows the pack the line was sold in", () =
     );
   });
 
-  describe("a line stored with too much saves and moves as on master", () => {
+  describe("a line stored with too much still saves beside what was paid, and its tax does not grow", () => {
     it.each(["PAID", "PENDING", "DRAFT", "memo"])(
-      "2.40 on goods of 1.00, %s, quantity 2: 6.80",
+      "2.40 on goods of 1.00, %s, quantity 2: 4.40 [6.80]",
       async (st) => {
         const w = await worlds.world({ ...A, price: 1 });
         await w.sent();
@@ -266,7 +266,7 @@ describeDb("W-3068: a tax per piece follows the pack the line was sold in", () =
         await w.storeTax(2.4);
         await (st === "memo" ? w.memo(3) : w.pay(3.4, st));
         await w.edit({ qty: 2 });
-        await settled(w, { tax: 4.8, total: 6.8, invTotal: 6.8 });
+        await settled(w, { tax: 2.4, total: 4.4, invTotal: 4.4 });
       },
     );
   });
