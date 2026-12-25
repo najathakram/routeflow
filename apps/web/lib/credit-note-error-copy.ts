@@ -105,10 +105,14 @@ export function noResponse(err: unknown): boolean {
   return e.request !== undefined || e.code === "ECONNABORTED" || e.message === "Network Error";
 }
 
-/** No answer, 408 or 5xx: a write may or may not be stored. Unlike serverDidNotJudge, 429 is out: it wrote nothing. */
+/**
+ * No answer, 408 or a 5xx without a code: a write may or may not be stored. A coded 5xx was answered on purpose and keeps
+ * its own words. Unlike serverDidNotJudge, 429 is out: it wrote nothing.
+ */
 export function outcomeUnknown(err: unknown): boolean {
-  const status = (err as { response?: { status?: number } } | null)?.response?.status;
-  return noResponse(err) || status === 408 || (status ?? 0) >= 500;
+  const res = (err as { response?: { status?: number; data?: { code?: unknown } } } | null)
+    ?.response;
+  return noResponse(err) || res?.status === 408 || ((res?.status ?? 0) >= 500 && !res?.data?.code);
 }
 
 /**

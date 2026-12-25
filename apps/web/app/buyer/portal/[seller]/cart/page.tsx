@@ -68,6 +68,7 @@ import { buyerBlockedMessage, parseSellingRestricted } from "@/lib/api/selling-r
 import { API_ERROR_CODES, buyerNeedsStateCopy } from "@routeflow/types";
 import { isSellerUnavailableRefusal, sellerUnavailableCopy } from "@/lib/seller-unavailable";
 import { BUYER_INSUFFICIENT_STOCK_COPY } from "@/lib/buyer-backorder";
+import { useMutedWhileOpen } from "@/lib/use-muted-while-open";
 import {
   SellerUnavailableLine,
   useSellerAcceptingOrders,
@@ -102,7 +103,7 @@ export default function BuyerCartPage() {
   const sellerSlug = params.seller as string;
 
   const cart = useBuyerCart(buyer?.id, sellerSlug);
-  const createOrder = useBuyerCreateOrder({ muted: orderUnconfirmed }); // W-2977: this page words it
+  const createOrder = useBuyerCreateOrder({ muted: useMutedWhileOpen(orderUnconfirmed) }); // W-2977: this page words it
 
   const [notes, setNotes] = React.useState("");
   const [deliveryDate, setDeliveryDate] = React.useState("");

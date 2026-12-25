@@ -48,6 +48,7 @@ import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gat
 import { saleLineStaffPriced, saleLinePricing } from "@/lib/sale-line-pricing";
 import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
 import { outcomeUnknown } from "@/lib/credit-note-error-copy";
+import { useMutedWhileOpen } from "@/lib/use-muted-while-open";
 import { apiClient } from "@/lib/api-client";
 import { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
 import { invoiceCreateKeyCopy, type UnknownSale } from "@routeflow/types/sale-attempt";
@@ -197,7 +198,7 @@ export default function NewInvoicePage() {
   const { setTitle } = usePageTitle();
   const toaster = useToast();
   const { toast } = toaster;
-  const updateInvoice = useUpdateInvoice({ muted: outcomeUnknown }); // W-2977: this page words it
+  const updateInvoice = useUpdateInvoice({ muted: useMutedWhileOpen(outcomeUnknown) }); // W-2977: this page words it
   const createSale = useCreateSale();
   const revertToDraft = useRevertInvoiceToDraft({ localErrorToast: true }); // F13: the success toast's Undo
   const rw = useRestrictionWarningRetry(); // row 510: staff warning + override dialog
@@ -326,16 +327,12 @@ export default function NewInvoicePage() {
   const { alignDraft, draftCustomer } = useDraftCustomerAlign({
     pickedId: customer?.id,
     token: draftToken,
-    api: {
-      post: (u, b) => apiClient.post(u, rw.attach(b as object)), // row 510: the move carries the ack
-      get: (u) => apiClient.get(u),
-    },
+    api: { post: (u, b) => apiClient.post(u, rw.attach(b as object)) }, // row 510: the move carries the ack
     fresh: (dto) => answer.create(createInvoice.mutateAsync(rw.attach(dto as object) as any)),
     setDraftId: (id) => {
       lostSave.current = false; // another draft: nothing of it was lost
       setCurrentDraftId(id);
     },
-    lost: () => (lostSave.current = true),
   }); // F5: the draft follows the customer picked last
   const [reference, setReference] = React.useState("");
   const [subject, setSubject] = React.useState("");
@@ -1502,9 +1499,7 @@ export default function NewInvoicePage() {
           alignFailed(
             toast,
             (e) =>
-              rw.handle(e, () => handleSubmit(sendNow, lines, live)) ||
-              answer.unconfirmedCreate(e) ||
-              sayLost(e, live),
+              rw.handle(e, () => handleSubmit(sendNow, lines, live)) || answer.unconfirmedCreate(e),
           ),
         );
         return;

@@ -9,6 +9,7 @@ import {
   cleanup,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { queryClientWithGlobalErrorToast } from "@/test-utils/global-error-toast";
 
 /**
  * W-2762: a buyer presses Place order, the answer is lost, and presses again. The second press must carry the SAME
@@ -844,6 +845,10 @@ describe("W-2977: the answer is lost", () => {
     ["a 500 with no words", () => failWith(500, {})],
     ["a 502 with no body", () => failWith(502, "")],
     ["a 504 page", () => failWith(504, "<html>Gateway Timeout</html>")],
+    [
+      "the API's plain 500",
+      () => failWith(500, { statusCode: 500, message: "Internal server error" }),
+    ],
   ])("%s: says where to look, keeps the cart, sends the same key", async (_n, answer) => {
     answer();
     answer();
@@ -853,5 +858,32 @@ describe("W-2977: the answer is lost", () => {
     expect(stored()).toHaveLength(1);
     await press(2);
     expect(keyOf(1)).toBe(keyOf(0));
+  });
+
+  it("a 503 with a code keeps its own words", async () => {
+    failWith(503, { code: "INVOICE_SWITCH_UNREADABLE", message: "Nothing was saved." });
+    mount();
+    await press(1);
+    expect((await failed()).textContent).toBe("Nothing was saved.");
+  });
+
+  it.each<[string, boolean, number]>([
+    ["while open, the page says it alone", false, 0],
+    ["left while sending, the app says it", true, 1],
+  ])("%s", async (_n, leave, times) => {
+    const app = jest.fn();
+    let drop!: (e: unknown) => void;
+    post.mockReturnValueOnce(new Promise((_r, reject) => (drop = reject)));
+    const Page = require("./page").default as React.ComponentType;
+    const view = render(
+      <QueryClientProvider client={queryClientWithGlobalErrorToast(app)}>
+        <Page />
+      </QueryClientProvider>,
+    );
+    await press(1);
+    if (leave) view.unmount();
+    await act(async () => drop(new Error("Network Error")));
+    if (!leave) await failed();
+    expect(app).toHaveBeenCalledTimes(times);
   });
 });
