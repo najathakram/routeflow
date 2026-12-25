@@ -115,3 +115,22 @@ describe("W-2135 PR-A2 one home for box-to-piece cost", () => {
     }
   });
 });
+
+describe("W-3052 the filled case cost is the cents price when only one fits", () => {
+  const cost = (averageCost: string, unitsPerBox: number) =>
+    caseCostPrefill({ averageCost, unitsPerBox })?.unitCost;
+  // averageCost is what the server stored: the cost per piece at 4 places.
+  it.each([
+    ["11.00 for 12", "0.9167", 12, "11.0000"],
+    ["25.00 for 48", "0.5208", 48, "25.0000"],
+    ["a few cents (0.05 for 12)", "0.0042", 12, "0.0500"],
+    ["10.00 for 144, two cents prices fit", "0.0694", 144, "9.9936"],
+    ["a real sub-cent cost", "0.1234", 5, "0.6170"],
+  ])("%s", (_name, avg, upb, want) => {
+    expect(cost(avg, upb)).toBe(want);
+  });
+  it("a cost of 0 or missing stays blank", () => {
+    expect(cost("0", 12)).toBe("");
+    expect(caseCostPrefill({ unitsPerBox: 12 })?.unitCost).toBe("");
+  });
+});

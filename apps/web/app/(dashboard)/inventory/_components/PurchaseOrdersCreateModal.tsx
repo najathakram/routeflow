@@ -19,7 +19,7 @@ import {
   type POLineItem,
   type Supplier,
 } from "./purchase-orders-shared";
-import { derivedCaseCost, unitWords } from "@routeflow/pricing";
+import { caseCostFromPieceCost, unitWords } from "@routeflow/pricing";
 
 // U-3a: a PO line carries no per-product label yet, so this prints the default words.
 const UW = unitWords();
@@ -96,7 +96,7 @@ export function CreatePOModal({
         costSource.current.set(uid, "filled");
         changed = true;
         const upb = Number(productById.get(line.productId)?.unitsPerBox ?? 0);
-        return { ...line, unitCost: String(derivedCaseCost(avg, upb)) };
+        return { ...line, unitCost: String(caseCostFromPieceCost(avg, upb)) };
       });
       return changed ? next : cur;
     });

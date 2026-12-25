@@ -1,6 +1,7 @@
 import {
   buildEditedPOLine,
   buildPOLine,
+  caseCostFromPieceCost,
   derivedCaseCost,
   keepsStoredCost,
   keptCaseCost,
@@ -276,5 +277,28 @@ describe("buildEditedPOLine: the one kept-line rule for the server save and the 
   it("no stored row, or a typed case cost, is built as entered", () => {
     expect(buildEditedPOLine(sent(1001, 0), null).totalCost).toBe(10007.5);
     expect(buildEditedPOLine(sent(1, 1, 12), row)).toMatchObject({ unitCost: 4, totalCost: 16 });
+  });
+});
+
+describe("caseCostFromPieceCost (W-3052)", () => {
+  it.each([
+    [0.9167, 12, 11],
+    [0.5208, 48, 25],
+    [0.0042, 12, 0.05],
+    [0.0694, 144, 0.0694 * 144],
+    [0.1234, 5, 0.1234 * 5],
+    [0, 12, 0],
+    [2.5, 1, 2.5],
+  ])("%s a piece, %s a case", (piece, upb, want) => {
+    expect(caseCostFromPieceCost(piece, upb)).toBe(want);
+  });
+  it("every cents price comes back exactly up to 99 a case", () => {
+    const wrong: string[] = [];
+    for (let upb = 2; upb <= 99; upb++)
+      for (let cents = 1; cents <= 3000; cents++) {
+        const piece = Math.round((cents * 100) / upb) / 10000;
+        if (caseCostFromPieceCost(piece, upb) !== cents / 100) wrong.push(`${cents}c/${upb}`);
+      }
+    expect(wrong).toEqual([]);
   });
 });

@@ -1,4 +1,4 @@
-import { roundMoney, roundUnitCost } from "./pricing";
+import { costPerSellingUnit, roundMoney, roundUnitCost } from "./pricing";
 
 /**
  * Purchase-order line money: ONE builder that the API (create/update) and the web/mobile forms all import.
@@ -96,6 +96,22 @@ export function buildPOLine(input: POCaseLineInput | POPieceLineInput): POLineAm
     packSize: null,
     caseCost: null,
   };
+}
+
+/**
+ * W-3052: the case cost to FILL IN from a stored 4 dp piece cost. The cents price when exactly one cents price
+ * stores as that piece cost (11.00 for 12, not 11.0004); else piece x pack, as before. Not for showing a stored row.
+ */
+export function caseCostFromPieceCost(pieceCost: number, unitsPerBox?: number | null): number {
+  const upb = Math.trunc(Number(unitsPerBox ?? 0));
+  const p4 = Math.round(Number(pieceCost) * 10_000);
+  if (upb > 1 && p4 > 0) {
+    // Cents c stores as p4 (half up) when (2 p4 - 1) upb <= 200 c < (2 p4 + 1) upb: integers, so exact.
+    const lo = Math.ceil(((2 * p4 - 1) * upb) / 200);
+    const hi = Math.ceil(((2 * p4 + 1) * upb) / 200) - 1;
+    if (lo === hi && lo > 0) return lo / 100;
+  }
+  return costPerSellingUnit(pieceCost, unitsPerBox);
 }
 
 /**

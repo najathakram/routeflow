@@ -1,4 +1,4 @@
-import { costPerSellingUnit, isCaseCostSuspect } from "@routeflow/pricing";
+import { caseCostFromPieceCost, isCaseCostSuspect } from "@routeflow/pricing";
 
 /**
  * A picked product's case size and case cost for a bill line. `averageCost` is per PIECE and a boxed
@@ -15,7 +15,7 @@ export function caseCostPrefill(p: {
   const upb = Math.trunc(Number(p.unitsPerBox ?? 0));
   if (!(upb > 1)) return null;
   const perPiece = Number(p.averageCost ?? p.standardCost ?? 0);
-  const caseCost = costPerSellingUnit(perPiece, upb);
+  const caseCost = caseCostFromPieceCost(perPiece, upb);
   // Above 2x the box price the average is really a box cost: leave the cost blank, never 5x it (W-2135).
   const blank = !(perPiece > 0) || isCaseCostSuspect(caseCost, Number(p.pricePerUnit ?? 0));
   return { packSize: upb, unitCost: blank ? "" : caseCost.toFixed(4) };
