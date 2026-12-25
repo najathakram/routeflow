@@ -68,6 +68,15 @@ describe("audit history read access (R13)", () => {
     ).resolves.toBeUndefined();
   });
 
+  it("a customer's History is price access: an operator with CATALOG off gets 403, on reads it", async () => {
+    await expect(
+      assertMayReadHistory(prismaDenying("CATALOG"), user(UserRole.OPERATOR), "Customer"),
+    ).rejects.toMatchObject({ response: { groups: ["CATALOG"] } });
+    await expect(
+      assertMayReadHistory(prismaDenying("FINANCE"), user(UserRole.OPERATOR), "Customer"),
+    ).resolves.toBeUndefined();
+  });
+
   it.each(["User", "SystemConfig", "tenant", "StaffRole"] as const)(
     "an operator never reads %s history (tenant admin only)",
     async (t) => {

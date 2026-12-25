@@ -49,6 +49,7 @@ export const AUDIT_ENTITY_TYPE_VALUES = [
   "SurfaceLayout",
   "stock-count",
   "route-stop",
+  "Customer",
 ] as const satisfies readonly AuditEntityType[]; // compile-time half of the parity pin
 
 /** A reason is trimmed and cut to this length (the credit-note void DTO's `MaxLength(500)`). */
@@ -196,6 +197,10 @@ export const AUDIT_EVENT_REGISTRY = {
     ["products.prices-changed", "none", "Prices changed"], // one save that moved many products
     ["product.customer-price-changed", "none", "Customer price changed"],
     ["product.customer-price-changed-part", "none", "Customer price changed"],
+  ]),
+  // W-3030: a customer's general price tier, in the customer's own History.
+  ...area("PRICES", "Customer", CATALOG, [
+    ["customer.price-tier-changed", "none", "Price tier changed"],
   ]),
   // W-1504 PR2: stock adjust and count-accept (inventory/stock-audit.ts); a product's own History reads the ledger instead.
   ...area("STOCK", "Product", CATALOG, [["stock.adjusted", "optional", "Stock adjusted"]]),

@@ -7,6 +7,8 @@ import { useAuditHistory } from "@/lib/api/audit";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { paymentMethodLabel } from "@/lib/payment-methods";
+import { useTierLabels } from "@/lib/api/tier-labels";
+import { tierLabel } from "@/lib/tier-label";
 import { invoiceMoveHistoryLine } from "@/components/invoices/invoice-move-copy";
 import { PAYMENT_VOID_REASON_COPY } from "@routeflow/types/payment-void-reason-copy";
 
@@ -116,7 +118,23 @@ function valueLines(entry: AuditHistoryEntry): string[] {
   );
 }
 
-export function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
+/** W-3030. Its own component, so only a tier line reads the business's tier names. */
+function TierChangeLines({ entry, own }: { entry: AuditHistoryEntry; own?: boolean }) {
+  const { data: labels } = useTierLabels();
+  const tier = (side: AuditSnapshot | null) => tierLabel(labels, side?.pricingTier as number);
+  const customer = entry.refs.find((r) => r.type === "Customer")?.label ?? "One customer";
+  return (
+    <>
+      {!own && <p className="text-xs text-navy/70">{`Customer: ${customer}`}</p>}
+      <p className="text-xs text-navy/70">
+        {`Price tier: ${tier(entry.before)} → ${tier(entry.after)}`}
+      </p>
+    </>
+  );
+}
+
+/** `own`: shown on the record's own page, which already names the customer. */
+export function HistoryRow({ entry, own }: { entry: AuditHistoryEntry; own?: boolean }) {
   return (
     <li className="space-y-0.5 border-b border-navy/10 py-2 text-sm last:border-b-0">
       <p className="font-medium text-navy" data-testid="audit-history-label">
@@ -137,6 +155,9 @@ export function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
         entry.reason != null && (
           <p className="text-xs text-navy/80">{REASON_WORDS[entry.reason] ?? entry.reason}</p>
         )
+      )}
+      {entry.action === "customer.price-tier-changed" && (
+        <TierChangeLines entry={entry} own={own} />
       )}
       {valueLines(entry).map((line) => (
         <p key={line} className="money text-xs text-navy/70">
@@ -183,7 +204,7 @@ export function AuditHistoryPanel(props: {
         <>
           <ul>
             {entries.map((e) => (
-              <HistoryRow key={e.id} entry={e} />
+              <HistoryRow key={e.id} entry={e} own />
             ))}
           </ul>
           {q.hasNextPage && (

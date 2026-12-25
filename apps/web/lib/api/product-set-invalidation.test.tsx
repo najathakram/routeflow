@@ -144,3 +144,19 @@ describe("useUpdateProduct waits for the product refetch (P0 2026-10-14: no stal
     expect(qc.getQueryData(["products", "p1"])).toEqual({ priceTier4: "19.50" });
   });
 });
+
+describe("useUpdateProduct does not wait for History (W-3030)", () => {
+  it("mutateAsync resolves while the History reload is still running", async () => {
+    const qc = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const spy = jest
+      .spyOn(qc, "invalidateQueries")
+      .mockImplementation((f: any) =>
+        f.queryKey[0] === "audit-history" ? new Promise<void>(() => {}) : Promise.resolve(),
+      );
+    const { result } = renderHook(() => useUpdateProduct(), {
+      wrapper: ({ children }) => <QueryClientProvider client={qc}>{children}</QueryClientProvider>,
+    });
+    await run(() => result.current.mutateAsync({ id: "p1", name: "x" }));
+    expect(spy).toHaveBeenCalledWith({ queryKey: ["audit-history", "Product", "p1"] });
+  }, 5_000);
+});

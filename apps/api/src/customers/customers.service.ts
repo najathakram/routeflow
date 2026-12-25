@@ -29,7 +29,11 @@ import { ConfigService } from "@nestjs/config";
 import * as bcrypt from "bcrypt";
 import { equalsAnyCase } from "../common/any-case";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
-import { writeCustomerTierLine } from "../products/price-audit";
+import {
+  priceActor,
+  writeCustomerPriceTierLine,
+  writeCustomerTierLine,
+} from "../products/price-audit";
 import { PrismaService } from "../prisma/prisma.service";
 import { isInternalEmail } from "../common/internal-email";
 import { assertCleanupImportedEnabled } from "./cleanup-imported-disabled";
@@ -711,6 +715,14 @@ export class CustomersService {
       where: { id },
       data: compliance.withCompliance(options, customerUpdateData(dto)),
     });
+    await writeCustomerPriceTierLine(
+      this.prisma.forTenant(),
+      this.prisma.getTenantId()!,
+      id,
+      existing.pricingTier,
+      dto.pricingTier,
+      priceActor(actor?.sub, actor?.impersonatedBy),
+    );
     await recordCreditLimitChange(this.audit, this.prisma.getTenantId(), existing, dto, actor);
     return updated;
   }

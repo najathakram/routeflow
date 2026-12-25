@@ -142,8 +142,9 @@ describe("audit registry rules (T4)", () => {
         .filter(([, r]) => r.status === s)
         .map(([id]) => id)
         .sort();
-    // 81 with W-2963 PR 2's five price rows; 76 with W-2963's payment.recorded, -part, -by-support-part and invoice.marked-sent; 72 with W-1491 P2's six payment-review rows; 66 with W-1649's customer-credit.bounced (65 with W-2214's supplier-bill.invoice-number-edited).
-    expect(by("live")).toHaveLength(81);
+    // 82 with W-3030's customer.price-tier-changed; 81 with W-2963 PR 2's five price rows; 76 with W-2963's payment.recorded, -part, -by-support-part and invoice.marked-sent; 72 with W-1491 P2's six payment-review rows; 66 with W-1649's customer-credit.bounced (65 with W-2214's supplier-bill.invoice-number-edited).
+    expect(by("live")).toHaveLength(82);
+    expect(by("live")).toContain("customer.price-tier-changed");
     expect(by("live")).toContain("invoice.terms-changed");
     expect(by("live")).toContain("invoice.customer-changed");
     expect(by("live")).toContain("credit-note.capped");
@@ -157,7 +158,7 @@ describe("audit registry rules (T4)", () => {
       "staff-role.updated",
       "user.capabilities-changed",
     ]);
-    expect(rows).toHaveLength(86);
+    expect(rows).toHaveLength(87);
   });
 
   it("the write-off keeps its required reason; void and unvoid stay optional until owner Q-B", () => {
