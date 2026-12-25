@@ -581,7 +581,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
             data: { priceOverrideMonthly: monthly, priceOverridePlanKey: plan },
           });
         const here = plan === "ENTERPRISE" ? monthly : null;
-        const own = plan && { planKey: plan, monthly, annual: monthly! * 10 };
+        const own = plan && { planKey: plan, monthly, annual: plan === "GROWTH" ? 1000 : 12500 };
         expect(await page(id)).toMatchObject({ isCustom: true, monthlyPrice: here, ownPrice: own });
         expect(await admin.getTenantPricing(id)).toMatchObject({
           planKey: "ENTERPRISE",

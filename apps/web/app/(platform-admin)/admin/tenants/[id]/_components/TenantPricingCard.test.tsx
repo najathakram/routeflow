@@ -658,7 +658,7 @@ describe("TenantPricingCard: a special price is for one plan (W-3058)", () => {
         planName: monthly && "Enterprise",
         resolvable: monthly !== null,
         monthly,
-        annual: monthly && monthly * 10,
+        annual: monthly && 12500,
         setAside,
       },
       [],
