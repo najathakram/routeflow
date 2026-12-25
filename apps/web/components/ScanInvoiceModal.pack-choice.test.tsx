@@ -5,10 +5,11 @@ let mockProducts: { data: any[]; isLoading: boolean; isError: boolean };
 const mockScan = jest.fn();
 const mockCreate = jest.fn(async () => ({ id: "new" }));
 let mockDuplicate: unknown = null;
+const mockToast = jest.fn();
 
 jest.mock("@routeflow/ui/web", () => ({
   ...jest.requireActual("@routeflow/ui/web"),
-  useToast: () => ({ toast: jest.fn() }),
+  useToast: () => ({ toast: mockToast }),
 }));
 jest.mock("@/lib/auth-context", () => ({ useAuth: () => ({ user: { role: "OWNER" } }) }));
 jest.mock("@/lib/api/invoice-scan", () => ({
@@ -178,8 +179,12 @@ describe("ScanInvoiceModal same items as an earlier bill (W-3070)", () => {
   });
   const banner = () => screen.queryByTestId("same-lines-banner");
 
-  async function open(extra: Record<string, unknown>, files = ["inv.png"]) {
-    mockProducts = { data: [{ id: "p9" }], isLoading: false, isError: false };
+  async function open(
+    extra: Record<string, unknown>,
+    files = ["inv.png"],
+    products: any[] = [{ id: "p9" }],
+  ) {
+    mockProducts = { data: products, isLoading: false, isError: false };
     mockScan.mockResolvedValue(paper(extra));
     const { container } = render(<ScanInvoiceModal open onClose={jest.fn()} />);
     fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
@@ -204,7 +209,7 @@ describe("ScanInvoiceModal same items as an earlier bill (W-3070)", () => {
   it("names the bill and saves on the same single click, now worded Create anyway", async () => {
     await open({ sameLinesBills: [bill] });
     expect(banner()?.textContent).toContain(
-      "Same items and total as BILL-2026-0001 (Jan 10, 2026, $130.00). It may be the same bill, or a repeat delivery.",
+      "Same quantities, prices and total as BILL-2026-0001 (Jan 10, 2026, $130.00). It may be the same bill, or a repeat delivery.",
     );
     expect(screen.getByRole("link", { name: /View existing bill/ })).toHaveAttribute(
       "href",
@@ -286,5 +291,54 @@ describe("ScanInvoiceModal same items as an earlier bill (W-3070)", () => {
     expect(screen.queryByText(/Skipped — already recorded/)).toBeNull();
     fireEvent.click(createButton());
     await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+  });
+
+  it("skipping one of two different papers from this warning never says it is recorded", async () => {
+    mockProducts = { data: [{ id: "p9" }], isLoading: false, isError: false };
+    const second = paper({}).items.map((item) => ({ ...item, qty: 7 }));
+    mockScan.mockImplementation(async (files: File[]) =>
+      files[0].name === "a.pdf" ? paper({ sameLinesBills: [bill] }) : paper({ items: second }),
+    );
+    const { container } = render(<ScanInvoiceModal open onClose={jest.fn()} />);
+    fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, {
+      target: {
+        files: ["a.pdf", "b.pdf"].map((n) => new File(["x"], n, { type: "application/pdf" })),
+      },
+    });
+    await screen.findByDisplayValue("13");
+    mockToast.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Skip this invoice" }));
+    expect(screen.getByTitle("Invoice 1: Skipped")).toBeInTheDocument();
+    // The duplicate probe's own "Checking whether…" line passes first.
+    await waitFor(() => expect(document.body.textContent).not.toMatch(/already recorded/i));
+    await waitFor(() => expect(createButton()).not.toBeDisabled());
+    fireEvent.click(createButton());
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mockToast).toHaveBeenCalled());
+    const said = JSON.stringify(mockToast.mock.calls);
+    expect(said).toContain("1 skipped");
+    expect(said).not.toMatch(/already.recorded/i);
+  });
+
+  it("an added line nobody filled in keeps the warning", async () => {
+    await open({ sameLinesBills: [bill] });
+    fireEvent.click(screen.getByRole("button", { name: /Add line item/ }));
+    expect(banner()).not.toBeNull();
+  });
+
+  it("Boxes, then Pieces, on a line with no printed pack keeps the warning", async () => {
+    await open({ sameLinesBills: [bill] }, ["inv.png"], [{ id: "p9", unitsPerBox: 12 }]);
+    fireEvent.click(screen.getByRole("button", { name: "Boxes" }));
+    expect(banner()).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Pieces" }));
+    expect(screen.getByDisplayValue("156")).toBeInTheDocument();
+    expect(banner()).not.toBeNull();
+  });
+
+  it("only the one-bill button becomes Create anyway", async () => {
+    await open({ sameLinesBills: [bill] });
+    fireEvent.click(screen.getByRole("button", { name: /^Both/ }));
+    expect(banner()).not.toBeNull();
+    expect(createButton()).toHaveTextContent("Create bill and expense");
   });
 });

@@ -55,6 +55,12 @@ import {
   type ScanArchive,
 } from "@/lib/api/vendor-bills";
 import type { SameLinesBill } from "@routeflow/types";
+import {
+  BillActions,
+  canonicalizeLine,
+  SameLinesBanner,
+  sameLinesBillOf,
+} from "./ScanInvoiceSameLines";
 import { useCreateExpense, useExpenseCategories } from "@/lib/api/finance";
 import { ScanLineUnitToggle } from "./ScanLineUnitToggle";
 import { SupplierSelect } from "./SupplierSelect";
@@ -101,7 +107,7 @@ interface VarietySplit {
   variantName?: string | null;
 }
 
-interface ReviewItem {
+export interface ReviewItem {
   extractedName: string;
   productId: string;
   description: string;
@@ -188,7 +194,7 @@ interface PagePreview {
  * whole review form state lives per invoice so the ◀ ▶ navigator can switch
  * both the preview and the form.
  */
-interface InvoiceGroup {
+export interface InvoiceGroup {
   id: string;
   kind: "pdf" | "images";
   files: File[]; // kept for per-invoice retry
@@ -221,6 +227,8 @@ interface InvoiceGroup {
   duplicateCheckPending: boolean;
   /** Operator chose to record it anyway; also lifts the batch skip. */
   allowDuplicate: boolean;
+  /** W-3070: skipped from the may-be-a-repeat warning, so nothing says it IS recorded. */
+  skippedUnsure?: boolean;
 }
 
 const emptyReviewItem = (): ReviewItem => ({
@@ -314,59 +322,6 @@ function matchSupplier(
   });
   if (contains.length === 1) return { id: contains[0].id, ambiguous: false };
   return { id: "", ambiguous: contains.length > 1 };
-}
-
-/**
- * A row's pieces-terms canonical truth, derived from its current on-screen
- * qty/unitCost/packSize (unit is DERIVED from `packSize > 1`, never stored
- * separately). Recomputed after every DIRECT qty/unitCost/packSize edit so
- * the Boxes/Pieces toggle always replays what's actually on screen — never a
- * stale OCR extraction. The toggle itself must NOT call this: it replays the
- * row's existing `preConvert` snapshot instead, so repeated toggling never
- * drifts (see `toBillLine` in lib/scan-line-units.ts).
- */
-function canonicalizeLine(qty: string, unitCost: string, packSize: number | null): PieceSnapshot {
-  const q = parseFloat(qty) || 0;
-  const c = parseFloat(unitCost) || 0;
-  const pack = packSize && packSize > 1 ? packSize : null;
-  return pack ? { qtyPieces: q * pack, costPerPiece: c / pack } : { qtyPieces: q, costPerPiece: c };
-}
-
-/**
- * W-3070: true while the rows still carry the scanned money. Qty and price as typed, or the unit toggle's piece
- * snapshot, may match: switching Boxes/Pieces or saying what a line is does not change the bill.
- */
-function linesAsScanned(rows: ReviewItem[], scanned: ScannedItem[]): boolean {
-  const same = (a: number, b: number) => a.toFixed(4) === b.toFixed(4);
-  return (
-    rows.length === scanned.length &&
-    rows.every((row, i) => {
-      const item = scanned[i];
-      const qty = String(item.qty ?? 1);
-      const cost = String(item.unitCost ?? 0);
-      const rowQty = row.splits?.length
-        ? row.splits.reduce((s, x) => s + (parseFloat(x.qty) || 0), 0)
-        : parseFloat(row.qty) || 0;
-      if (same(rowQty, parseFloat(qty)) && same(parseFloat(row.unitCost) || 0, parseFloat(cost)))
-        return true;
-      const was = canonicalizeLine(qty, cost, item.packSize ?? null);
-      return (
-        !row.splits?.length &&
-        !!row.preConvert &&
-        same(row.preConvert.qtyPieces, was.qtyPieces) &&
-        same(row.preConvert.costPerPiece, was.costPerPiece)
-      );
-    })
-  );
-}
-
-/** The earlier bill with these items and total, unless a stronger warning already shows. */
-function sameLinesBillOf(inv: InvoiceGroup): SameLinesBill | null {
-  const scan = inv.scanResult;
-  if (!scan || !inv.supplierId || inv.createMode === "expense" || inv.duplicate) return null;
-  if (scan.priorScan?.status === "POSTED" && scan.priorScan.vendorBillId) return null;
-  const bill = scan.sameLinesBills?.find((b) => b.supplierId === inv.supplierId);
-  return bill && linesAsScanned(inv.reviewItems, scan.items ?? []) ? bill : null;
 }
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024; // server-side Multer per-file cap
@@ -1279,7 +1234,8 @@ export function ScanInvoiceModal({
 
   /** Drop ONE pre-existing invoice from the batch. Reversible (undo / editing
    *  the invoice number restores it) — never removes the group from the array. */
-  const skipInvoice = (id: string) => patchInvoiceById(id, { status: "skipped" });
+  const skipInvoice = (id: string, skippedUnsure = false) =>
+    patchInvoiceById(id, { status: "skipped", skippedUnsure });
   const unskipInvoice = (id: string) => patchInvoiceById(id, { status: "scanned" });
 
   /** How many reviewable invoices are known pre-existing right now. */
@@ -1292,7 +1248,7 @@ export function ScanInvoiceModal({
     setInvoices((prev) =>
       prev.map((inv) =>
         inv.status === "scanned" && alreadyInSystem(inv)
-          ? { ...inv, status: "skipped" as const }
+          ? { ...inv, status: "skipped" as const, skippedUnsure: false }
           : inv,
       ),
     );
@@ -1612,14 +1568,21 @@ export function ScanInvoiceModal({
         else failed++;
         allNotes.push(...notes);
       }
-      const dropped = invoicesRef.current.filter((x) => x.status === "skipped").length;
+      const skipped = invoicesRef.current.filter((x) => x.status === "skipped");
+      const unsure = skipped.filter((x) => x.skippedUnsure).length;
+      const dropped = skipped.length - unsure;
       // Invoices that couldn't be posted this pass (scan failed / still scanning)
       // must not vanish with the modal — keep it open so they can be retried.
       // "skipped" is deliberately NOT counted: a dropped duplicate is done.
       const leftBehind = invoicesRef.current.filter(
         (x) => x.status === "failed" || x.status === "scanning",
       ).length;
-      const droppedNote = dropped > 0 ? `${dropped} skipped as already recorded` : "";
+      const droppedNote = [
+        dropped > 0 ? `${dropped} skipped as already recorded` : "",
+        unsure > 0 ? `${unsure} skipped` : "",
+      ]
+        .filter(Boolean)
+        .join(", ");
       if (failed === 0 && autoSkipped === 0 && leftBehind === 0) {
         toast({
           title:
@@ -1700,8 +1663,6 @@ export function ScanInvoiceModal({
     (inv) => inv.raisePo && !raisePoBlocker(inv.supplierId, buildBillItems(inv)),
   ).length;
   const activeSameLines = active ? sameLinesBillOf(active) : null;
-  // One invoice only: with several, the button creates them all and keeps its words.
-  const createAnyway = invoices.length === 1 && active?.status === "scanned" && !!activeSameLines;
   const createLabel = scanCreateLabel({
     intent,
     invoiceCount: invoices.length,
@@ -1710,6 +1671,9 @@ export function ScanInvoiceModal({
     creatableExpenses,
     creatablePos,
   });
+  // Only where the button would create one bill; with several it creates them all and keeps its words.
+  const createAnyway =
+    createLabel === "Create supplier bill" && active?.status === "scanned" && !!activeSameLines;
 
   const handleScanAgain = () => {
     const hasWork = invoices.some((inv) => inv.status === "scanned" || inv.status === "created");
@@ -1991,7 +1955,7 @@ export function ScanInvoiceModal({
                           data-testid="duplicate-skipped"
                         >
                           <p className="text-xs text-navy/70">
-                            {activeSameLines ? (
+                            {active.skippedUnsure ? (
                               "Skipped"
                             ) : (
                               <>
@@ -2092,7 +2056,7 @@ export function ScanInvoiceModal({
                               <SameLinesBanner
                                 bill={activeSameLines}
                                 disabled={isPending}
-                                onSkip={() => skipInvoice(active.id)}
+                                onSkip={() => skipInvoice(active.id, true)}
                               />
                             )}
                           </div>
@@ -2912,74 +2876,6 @@ function PriorScanBanner({
   );
 }
 
-/** The buttons both bill warnings offer: open the bill, or leave this invoice out. */
-function BillActions({
-  billId,
-  disabled,
-  onSkip,
-  children,
-}: {
-  billId: string;
-  disabled?: boolean;
-  onSkip: () => void;
-  children?: React.ReactNode;
-}) {
-  return (
-    <div className="mt-2 flex flex-wrap items-center gap-2">
-      <a
-        href={`/vendor-bills/${billId}`}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="flex items-center gap-1.5 rounded-lg border border-surface-border bg-white px-2.5 py-1 text-xs font-medium text-navy transition-colors hover:border-brand-300 hover:text-brand-600"
-      >
-        <ExternalLink className="h-3.5 w-3.5" />
-        View existing bill
-      </a>
-      <button
-        type="button"
-        onClick={onSkip}
-        disabled={disabled}
-        data-testid="duplicate-skip"
-        className="rounded-lg border border-surface-border bg-white px-2.5 py-1 text-xs font-medium text-navy transition-colors hover:border-brand-300 hover:text-brand-600 disabled:cursor-not-allowed disabled:opacity-40"
-      >
-        Skip this invoice
-      </button>
-      {children}
-    </div>
-  );
-}
-
-/** W-3070: says what was found, not that it is a duplicate. The footer button still creates it. */
-function SameLinesBanner({
-  bill,
-  disabled,
-  onSkip,
-}: {
-  bill: SameLinesBill;
-  disabled?: boolean;
-  onSkip: () => void;
-}) {
-  return (
-    <div
-      className="mt-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5"
-      data-testid="same-lines-banner"
-    >
-      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-      <div className="min-w-0 flex-1">
-        <p className="text-xs text-amber-800">
-          <span className="font-semibold">
-            Same items and total as {bill.number} (
-            {bill.date ? `${fmtCalendarDate(bill.date)}, ` : ""}
-            {fmt(bill.total)}).
-          </span>{" "}
-          It may be the same bill, or a repeat delivery.
-        </p>
-        <BillActions billId={bill.billId} disabled={disabled} onSkip={onSkip} />
-      </div>
-    </div>
-  );
-}
-
 /**
  * Warns that this supplier invoice is already in the system. Two shapes,
  * because the recovery differs: a DRAFT match is resumable (finish that bill),
@@ -3104,7 +3000,7 @@ function InvoiceNavigator({
   skippableDupCount?: number;
   /** Batch affordance: drop them all without paging through each one. */
   onSkipAll?: () => void;
-  /** W-3070: the shown invoice has the same items and total as this earlier bill. */
+  /** W-3070: the shown invoice has the same quantities and total as this earlier bill. */
   sameLines?: SameLinesBill | null;
 }) {
   const active = invoices[activeIndex];
@@ -3159,7 +3055,7 @@ function InvoiceNavigator({
           {active?.status === "skipped" ? (
             <span className="font-medium text-navy/50">
               {" "}
-              — skipped{sameLines ? "" : " (already recorded)"}
+              — skipped{active.skippedUnsure ? "" : " (already recorded)"}
             </span>
           ) : (
             <>
@@ -3172,7 +3068,7 @@ function InvoiceNavigator({
               {sameLines && (
                 <span className="font-medium text-amber-600">
                   {" "}
-                  — same items as {sameLines.number}
+                  — same amounts as {sameLines.number}
                 </span>
               )}
               {existingBill && (
@@ -3224,7 +3120,11 @@ function InvoiceNavigator({
                 STATUS_DOT[inv.status].cls,
                 i === activeIndex && "ring-2 ring-brand-300 ring-offset-1",
               )}
-              title={`Invoice ${i + 1}: ${STATUS_DOT[inv.status].label}`}
+              title={`Invoice ${i + 1}: ${
+                inv.status === "skipped" && inv.skippedUnsure
+                  ? "Skipped"
+                  : STATUS_DOT[inv.status].label
+              }`}
             />
           ))}
         </div>

@@ -86,7 +86,10 @@ export class VendorBillsController {
     // matches the field name exactly — clients MUST use "images").
     FilesInterceptor("images", 10, { limits: uploadLimits(MB(25)) }),
   )
-  scanInvoice(@UploadedFiles() files: Express.Multer.File[], @CurrentUser() user: { id: string }) {
+  async scanInvoice(
+    @UploadedFiles() files: Express.Multer.File[],
+    @CurrentUser() user: { id: string },
+  ) {
     if (!files || files.length === 0) {
       throw new BadRequestException("No file provided");
     }
@@ -115,7 +118,7 @@ export class VendorBillsController {
         );
       }
     }
-    return this.vendorBillsService.scanInvoice(
+    const result = await this.vendorBillsService.scanInvoice(
       files.map((f) => ({
         buffer: f.buffer,
         mimeType: f.mimetype || "image/jpeg",
@@ -124,6 +127,11 @@ export class VendorBillsController {
       })),
       user.id,
     );
+    // Added here, not inside the shared scan: the batch import stores its answer and needs no bill access.
+    const sameLinesBills = await this.vendorBillsService.sameLinesBills(
+      result.scanId as string | null,
+    );
+    return { ...result, sameLinesBills };
   }
 
   // Must be before :id routes

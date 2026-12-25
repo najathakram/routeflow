@@ -3040,12 +3040,7 @@ export class VendorBillsService {
     this.platformConfig.requireAiTenant();
     const fileHash = hashFile(files.map((f) => f.buffer));
     const prior = await this.findScanByHash(fileHash);
-    if (prior) {
-      const restored = await this.rematchPriorScan(prior);
-      return Object.assign(restored, {
-        sameLinesBills: await this.sameLinesBills(prior.scanId as string),
-      });
-    }
+    if (prior) return this.rematchPriorScan(prior);
 
     // SA-1102: the business's own key is used for a bill scan ONLY (and only when set); every other scan runs on
     // RouteFlow's key. A business key Anthropic refuses fails the scan; it is not retried on RouteFlow's key.
@@ -3262,31 +3257,37 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       scannedById,
       supplierId,
     });
-    const sameLinesBills = scan ? await this.sameLinesBills(scan.id) : [];
-    return { ...result, scanId: scan?.id ?? null, sameLinesBills };
+    return { ...result, scanId: scan?.id ?? null };
   }
 
   /**
-   * W-3070: bills posted from an EARLIER scan with this scan's items and total, for the window's warning only. Saving
-   * keeps its own lookup (`assertNoPostedLineMatch`). Never fails or holds the scan.
+   * W-3070: per supplier, the newest bill posted from an EARLIER scan with this scan's lines, whose saved total is
+   * the paper's. For the scan window's warning only, so only the scan route asks (the batch import keeps nothing).
+   * Saving keeps its own lookup (`assertNoPostedLineMatch`). Never fails the scan; the database ends a slow query.
    */
-  private async sameLinesBills(scanId: string): Promise<SameLinesBill[]> {
-    const lookup = async () => {
-      const scans = this.prisma.forTenant().invoiceScan;
-      const own = await scans.findFirst({
-        where: { id: scanId },
-        select: { lineFingerprint: true },
-      });
-      if (!own?.lineFingerprint) return [];
-      const rows = await scans.findMany({
-        where: {
-          id: { not: scanId },
-          status: "POSTED",
-          lineFingerprint: own.lineFingerprint,
-          vendorBill: { is: { status: { not: "VOID" } } },
-        },
-        select: {
-          vendorBill: {
+  async sameLinesBills(scanId: string | null): Promise<SameLinesBill[]> {
+    if (!scanId) return [];
+    try {
+      return await this.prisma.tenantTransaction(
+        async (tx) => {
+          await tx.$executeRaw`SET LOCAL statement_timeout = '2s'`;
+          const own = await tx.invoiceScan.findFirst({
+            where: { id: scanId },
+            select: { lineFingerprint: true, total: true },
+          });
+          if (!own?.lineFingerprint || own.total === null) return [];
+          const bills = await tx.vendorBill.findMany({
+            where: {
+              status: { not: "VOID" },
+              totalOwed: own.total,
+              scans: {
+                some: {
+                  id: { not: scanId },
+                  status: "POSTED",
+                  lineFingerprint: own.lineFingerprint,
+                },
+              },
+            },
             select: {
               id: true,
               billNumber: true,
@@ -3294,32 +3295,23 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
               totalOwed: true,
               supplierId: true,
             },
-          },
+            orderBy: { createdAt: "desc" },
+            distinct: ["supplierId"],
+          });
+          return bills.map((bill: any) => ({
+            billId: bill.id,
+            number: bill.billNumber,
+            date: bill.billDate,
+            total: roundMoney(Number(bill.totalOwed)),
+            supplierId: bill.supplierId,
+          }));
         },
-        orderBy: { createdAt: "desc" },
-        take: 20,
-      });
-      return rows.map(({ vendorBill: bill }) => ({
-        billId: bill!.id,
-        number: bill!.billNumber,
-        date: bill!.billDate,
-        total: roundMoney(Number(bill!.totalOwed)),
-        supplierId: bill!.supplierId,
-      }));
-    };
-    let timer: NodeJS.Timeout | undefined;
-    try {
-      return await Promise.race([
-        lookup(),
-        new Promise<never>((_, reject) => {
-          timer = setTimeout(() => reject(new Error("timed out")), SAME_LINES_TIMEOUT_MS);
-        }),
-      ]);
+        // No free connection within 2 s is the same answer: no warning.
+        { maxWait: SAME_LINES_TIMEOUT_MS },
+      );
     } catch (e) {
       this.logger.error(`scanInvoice: same-lines lookup failed: ${(e as Error).message}`);
       return [];
-    } finally {
-      clearTimeout(timer);
     }
   }
 
