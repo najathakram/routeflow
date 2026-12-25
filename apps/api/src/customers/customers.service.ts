@@ -717,7 +717,7 @@ export class CustomersService {
     });
     await writeCustomerPriceTierLine(
       this.prisma.forTenant(),
-      this.prisma.getTenantId()!,
+      existing.tenantId!,
       id,
       existing.pricingTier,
       options?.justCreated ? undefined : dto.pricingTier,

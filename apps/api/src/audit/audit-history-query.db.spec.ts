@@ -354,10 +354,11 @@ describeDb("readAuditHistory (real Postgres)", () => {
     });
     await prisma.$transaction((tx) => writeCustomerPriceTierLine(tx, t, id, 1, 3, sys));
     const entity = { type: "Customer", id };
+    const { businessName } = await prisma.customer.findUniqueOrThrow({ where: { id } });
     for (const scope of [{ entity }, { area: "PRICES" as const }]) {
       const { entries } = await read(t, scope);
       expect(entries.map((e) => [e.action, e.after, e.refs[0].label])).toEqual([
-        ["customer.price-tier-changed", { pricingTier: 3 }, expect.any(String)],
+        ["customer.price-tier-changed", { pricingTier: 3 }, businessName],
       ]);
     }
     expect((await read(other, { entity })).entries).toEqual([]);

@@ -46,7 +46,13 @@ describe("CustomersService.update: the price tier line (W-3030)", () => {
       ],
     }).compile();
     service = module.get(CustomersService);
-    const row = { id: "cust-1", deletedAt: null, businessName: "Acme", pricingTier: 1 };
+    const row = {
+      id: "cust-1",
+      deletedAt: null,
+      businessName: "Acme",
+      pricingTier: 1,
+      tenantId: "tenant-1",
+    };
     prisma.customer.findUnique.mockResolvedValue(row);
     prisma.customer.findFirst.mockResolvedValue(row);
     prisma.customer.update.mockResolvedValue({ ...row, pricingTier: 3 } as never);
@@ -97,6 +103,18 @@ describe("CustomersService.update: the price tier line (W-3030)", () => {
     await service.update("cust-1", { pricingTier: 3 } as never, { justCreated: true } as never);
     expect(prisma.customer.update).toHaveBeenCalled();
     expect(lines()).toEqual([]);
+  });
+
+  it("a refused save leaves no line", async () => {
+    prisma.customer.update.mockRejectedValue(new Error("refused"));
+    await expect(save({ pricingTier: 3 })).rejects.toThrow("refused");
+    expect(lines()).toEqual([]);
+  });
+
+  it("a platform admin with no business picked: the line goes to the customer's own business", async () => {
+    prisma.getTenantId.mockReturnValue(null);
+    await save({ pricingTier: 3 });
+    expect(lines()).toMatchObject([{ tenantId: "tenant-1" }]);
   });
 
   it("a line that cannot be written leaves the save succeeding", async () => {
