@@ -445,6 +445,21 @@ describe("W-3027: the undo knows the amount it pushed", () => {
     expect(stripe.state.metadata).toEqual({}); // the note goes with the push it describes
   });
 
+  it("pushed for one plan, re-pointed at another by a door that doesn't undo first, then kept: back [5900]", async () => {
+    const { svc, stripe, catalog, rows } = make();
+    catalog.getVersionForTenant.mockResolvedValue({
+      ...CATALOG,
+      definitions: [
+        ...CATALOG.definitions,
+        { planKey: "GROWTH", name: "Growth", monthlyPrice: 149 },
+      ],
+    });
+    await svc.apply("t1", NOW);
+    keep(rows[0]);
+    await svc.restoreAfterScheduleCleared("t1", "GROWTH");
+    expect(stripe.amountOf("si_base")).toBe(34900);
+  });
+
   it("an amount set by hand after the push is never overwritten", async () => {
     const { svc, stripe, catalog, rows } = make();
     await svc.apply("t1", NOW);
