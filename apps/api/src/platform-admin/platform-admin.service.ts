@@ -2764,7 +2764,7 @@ export class PlatformAdminService {
       }
     }
 
-    this.billingExtras?.forgetNextCharge(id);
+    this.billingExtras?.forget(id);
     const pricing = await this.platformPricingService.resolveTenantPricing(id);
     // The audit row goes BEFORE the ledger half: the price has changed, so an admin must never get a 500
     // with no audit trail. The ledger converges on the next sync if its half fails.
@@ -3161,6 +3161,7 @@ export class PlatformAdminService {
     await this.dunning?.clearPauseAfterCommit(trial.exit);
     // Evict cached status so the guard picks up the reactivation immediately
     this.tenantStatusGuard.invalidate(id);
+    this.billingExtras?.forget(id); // the 30 s trial answer too
     await this.recordAdminAction(id, adminId, AdminAuditAction.TENANT_TRIAL_EXTENDED, {
       days,
       trialEndsAt: trial.trialEndsAt,

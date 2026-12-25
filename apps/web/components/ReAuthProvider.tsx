@@ -28,6 +28,25 @@ import { isInShell } from "@/lib/in-shell";
  * Copy mirrors unified/ux-standards.html.
  */
 
+const lastDialog = () =>
+  Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).pop() ?? null;
+
+let sheetUp = false;
+
+// W-2991: added as this module loads, so it runs before any window's own listener.
+if (typeof window !== "undefined") {
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      // While the sheet is up, nothing under it hears Escape.
+      if (!sheetUp || e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    },
+    true,
+  );
+}
+
 export function ReAuthProvider({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
   const [req, setReq] = React.useState<ReauthRequest | null>(null);
@@ -38,7 +57,10 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
   const [googleLoading, setGoogleLoading] = React.useState(false);
-  const returnFocus = React.useRef<HTMLElement | null>(null);
+  const returnFocus = React.useRef<{ at: HTMLElement | null; win: HTMLElement | null }>({
+    at: null,
+    win: null,
+  });
 
   // Resolved once per sheet-opening, from the expired session: its business id outlives a change of Workspace ID.
   const { tenantSlug, tenantId } = React.useMemo(() => {
@@ -72,12 +94,13 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
           resolverRef.current = resolve;
           setPassword("");
           setError(null);
-          const at = document.activeElement;
-          returnFocus.current =
-            at instanceof HTMLElement && at !== document.body
-              ? at
-              : (Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).pop() ??
-                null);
+          const el = document.activeElement;
+          const at = el instanceof HTMLElement && el !== document.body ? el : null;
+          returnFocus.current = {
+            at,
+            win: at ? at.closest<HTMLElement>('[role="dialog"]') : lastDialog(),
+          };
+          sheetUp = true;
           setReq(next);
         }),
     );
@@ -85,6 +108,7 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
     // back to the redirect instead of hanging (isRefreshing stuck true).
     return () => {
       unregister();
+      sheetUp = false;
       resolverRef.current?.(false);
       resolverRef.current = null;
     };
@@ -93,6 +117,7 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
   const finish = React.useCallback((ok: boolean) => {
     resolverRef.current?.(ok);
     resolverRef.current = null;
+    sheetUp = false;
     setReq(null);
     setPassword("");
     setError(null);
@@ -129,11 +154,19 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
                 onInteractOutside={(e) => e.preventDefault()}
                 onCloseAutoFocus={(e) => {
                   e.preventDefault();
-                  const at = returnFocus.current;
-                  at?.focus();
-                  // A control still busy saving cannot take focus: its window does.
-                  if (at && document.activeElement !== at)
-                    at.closest<HTMLElement>('[role="dialog"]')?.focus();
+                  const { at, win } = returnFocus.current;
+                  const presses = at?.matches(
+                    'button:not([role]),[role="button"],a[href],input[type="submit"],input[type="button"],input[type="reset"],input[type="image"]',
+                  );
+                  // In a window what Enter presses is not given the cursor back.
+                  for (const el of win && presses ? [win, at] : [at, win]) {
+                    el?.focus();
+                    if (el && document.activeElement === el) return;
+                  }
+                  // Neither took it (gone, or a window that cannot): an open window still does.
+                  const top = lastDialog();
+                  if (top && !top.hasAttribute("tabindex")) top.tabIndex = -1;
+                  top?.focus();
                 }}
               >
                 <div className="flex items-center gap-2.5 border-b border-line px-5 py-4">

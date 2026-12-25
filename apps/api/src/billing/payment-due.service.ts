@@ -67,6 +67,8 @@ export interface PaymentDueView {
    * deadline the tenant sees. Null unless `cardNeeded`.
    */
   cardBy: string | null;
+  /** The monthly that follows this payment; left out when nothing is due or it may change. */
+  thenMonthlyCents?: number;
 }
 
 /** AUTOPAY-1 PR-N1: the figures the payment notice email states, read at send time (`noticeFacts`). */
@@ -174,7 +176,16 @@ export class PaymentDueService {
   ) {}
 
   async get(tenantId: string, now: Date = new Date()): Promise<PaymentDueView> {
-    return (await this.read(tenantId, now)).view;
+    const { view } = await this.read(tenantId, now);
+    if (view.thenMonthlyCents == null) return view;
+    const next = await this.prisma.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { cancelAtPeriodEnd: true, downgradeToPlanKey: true },
+    });
+    // "then $X each month" is left unsaid when it may change (a cancel, a scheduled plan change)
+    if (!next?.cancelAtPeriodEnd && !next?.downgradeToPlanKey) return view;
+    const { thenMonthlyCents: _unsaid, ...rest } = view;
+    return rest;
   }
 
   /**
@@ -252,6 +263,8 @@ export class PaymentDueService {
         amountCents: plan.stub.totalCents,
         periodLabel: describeStubPeriod(plan.stub.from, plan.stub.to),
         periodStart: plan.stub.from.toISOString(),
+        // the planner's monthly, the figure the card session bills after this payment
+        ...(report.recurringCents != null && { thenMonthlyCents: report.recurringCents }),
         cardNeeded: false,
         chargeStartsOn: null,
         cardBy: null,

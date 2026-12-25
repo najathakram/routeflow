@@ -1,5 +1,6 @@
 import { useQuery, useQueries, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { auditHistoryKey } from "./audit";
 import type { ProductKind, FamilyMovePreviewDto } from "@routeflow/types";
 import type { LocalErrorToastOption } from "@/lib/local-error-toast";
 
@@ -141,7 +142,11 @@ export function useUpdateProduct(options?: LocalErrorToastOption) {
     mutationFn: ({ id, ...data }: { id: string; [k: string]: unknown }) =>
       apiClient.patch(`/products/${id}`, data).then((r) => r.data),
     // Returned, so mutateAsync waits for the refetch (P0 2026-10-14 stale-window MUST).
-    onSuccess: () => invalidateProductSetAndWait(qc),
+    onSuccess: (_data, { id }) =>
+      Promise.all([
+        invalidateProductSetAndWait(qc),
+        qc.invalidateQueries({ queryKey: auditHistoryKey("Product", id) }),
+      ]),
   });
 }
 

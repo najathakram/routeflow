@@ -432,7 +432,7 @@ export default function ChoosePlanPage() {
             ) : (
               <p className="text-xs text-slate-400">
                 {keepsTrial
-                  ? "Your free trial goes on. Next, you can add your card."
+                  ? `Your free trial goes on.${addCard ? " Next, you can add your card." : ""}`
                   : `Renews ${fmtDate(preview.renewalAt)}.`}
               </p>
             )}

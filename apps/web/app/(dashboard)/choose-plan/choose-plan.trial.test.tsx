@@ -103,3 +103,10 @@ it("the business's own custom plan offers the card step; without a price it stay
   render(<ChoosePlanPage />);
   expect(screen.getByRole("button", { name: "Contact sales" })).toBeInTheDocument();
 });
+
+it("W-3000: a reader with no card step is not told to add a card", () => {
+  mockEligible = false;
+  render(<ChoosePlanPage />);
+  fireEvent.click(screen.getByRole("button", { name: "Choose" }));
+  expect(screen.getByText("Your free trial goes on.")).toBeInTheDocument();
+});
