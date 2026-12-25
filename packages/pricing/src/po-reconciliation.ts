@@ -76,7 +76,7 @@ function receivedValue(l: ReconPoLine): number {
 
 /**
  * W-3081: a bill line's money that is only the 4 dp cost per piece. 0: the order's own price. NaN: not surely
- * either, so the label stays. Every line: same pack and piece cost, and within half a cent a case of every price
+ * either, so the label stays. Every line: same pack, and within half a cent a case of every price
  * that stores the order's total. Rounding: one case price in whole cents (the only one with that piece cost),
  * the other exactly piece cost x pack. Known limit until W-3069: a typed price storing the same total as the
  * filled one cannot be told from it.
@@ -96,7 +96,7 @@ function roundingOf(b: ReconBillLine, po: ReconPoLine[]): number {
     if (!same(at, (first ??= at))) return NaN;
     // the total is in cents, so the order's price is only known to half a cent over its cases
     const unsure = Math.abs(price - at) + (0.005 * factor) / ordered;
-    if (round4(price / factor) !== cost || unsure > 0.005 + 1e-9) return NaN;
+    if (unsure > 0.005 + 1e-9) return NaN;
     const orderedAt = (p: number) => roundMoney((p * ordered) / factor) === num(l.totalCost);
     const filled = round4(cost * factor);
     const whole = [-1, 0, 1]
