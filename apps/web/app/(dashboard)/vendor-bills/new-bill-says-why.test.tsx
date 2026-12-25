@@ -244,4 +244,44 @@ describe("New supplier bill: Create says why (W-2989)", () => {
     act(() => (f.product as HTMLElement).focus());
     expect(list()).not.toBeNull();
   });
+
+  it("Enter in the empty product box shuts the list over its words", async () => {
+    const { dialog, f } = await filled();
+    fireEvent.change(f.product, { target: { value: "" } });
+    act(() => (f.product as HTMLElement).focus());
+    fireEvent.click(f.product);
+    // The browser submits on Enter through the footer button; jsdom does not, so both are fired.
+    fireEvent.keyDown(f.product, { key: "Enter" });
+    fireEvent.submit(dialog.querySelector("form")!);
+    expect(within(dialog).getByText("Description is required.")).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Acme Bag/ })).toBeNull();
+    expect(mockCreateBill).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["typed", "Acme Gadget"],
+    ["picked", "Acme Bag"],
+  ])("removing a line above a %s name moves each name up with its line", async (how, second) => {
+    const { dialog } = await filled();
+    const add = () => fireEvent.click(within(dialog).getByRole("button", { name: /Add Item/ }));
+    add();
+    add();
+    const boxes = () => within(dialog).getAllByPlaceholderText(/Search product/);
+    if (how === "typed") fireEvent.change(boxes()[1]!, { target: { value: second } });
+    else {
+      fireEvent.focus(boxes()[1]!);
+      fireEvent.mouseDown(screen.getByRole("option", { name: /Acme Bag/ }));
+    }
+    fireEvent.change(boxes()[2]!, { target: { value: "Acme Third" } });
+    const costs = within(dialog).getAllByLabelText("Unit Cost ($)");
+    for (const c of costs) fireEvent.change(c, { target: { value: "4" } });
+    fireEvent.click(dialog.querySelector(".lucide-trash2, .lucide-trash-2")!.closest("button")!);
+    expect(boxes().map((b) => (b as HTMLInputElement).value)).toEqual([second, "Acme Third"]);
+    press(dialog);
+    const [body] = mockCreateBill.mock.calls[0]!;
+    expect(body.items.map((l: { description: string }) => l.description)).toEqual([
+      second,
+      "Acme Third",
+    ]);
+  });
 });

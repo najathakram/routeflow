@@ -69,10 +69,10 @@ export function ProductCombobox({
 }) {
   const { toast } = useToast();
   const [search, setSearch] = React.useState(value.description);
-  // A scan or the create window fills the line from outside: show that product here too.
+  // Follow a change from outside: a scan, the create window, or a line above removed (lines are keyed by position).
   React.useEffect(() => {
-    if (value.productId) setSearch(value.description);
-  }, [value.productId]); // eslint-disable-line react-hooks/exhaustive-deps
+    setSearch(value.description);
+  }, [value.productId, value.description]);
   const [open, setOpen] = React.useState(false);
   const barcodeInputRef = React.useRef<HTMLInputElement>(null);
   const containerRef = React.useRef<HTMLDivElement>(null);
@@ -169,7 +169,8 @@ export function ProductCombobox({
         onKeyDown={(e) => {
           leave.inputProps.onKeyDown(e); // Tab closes
           if (e.key === "ArrowDown") setOpen(true);
-          nav.onKeyDown(e);
+          // Enter in an empty box submits the form: shut the list so the refusal's words show. A scan types first.
+          if (!nav.onKeyDown(e) && e.key === "Enter" && !search) setOpen(false);
         }}
         {...nav.inputProps}
         className={cn(
