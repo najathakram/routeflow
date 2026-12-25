@@ -77,6 +77,7 @@ const NUMBER_ON_A_STORED_LINE: Record<string, string[]> = {
   "src/invoices/order-backsync.ts": [
     "the line's own: a bill line in another size opens its own line (order-backsync-aggregate.ts)",
   ],
+  "src/orders/line-rebuild-carry.ts": ["no number: the date itself"],
   "src/orders/order-line-removal.ts": [
     "a swap: today's, and it takes today's date",
     "struck off: 0",
