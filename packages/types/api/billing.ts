@@ -144,9 +144,10 @@ export interface SubscriptionView<TDate = string> {
    *  with no price and no button. The server decides (`addonOfferState`); `[]` when its resolver cannot answer. Absent
    *  (an older server) reads as `[]`. A capacity SKU is never in it. */
   alreadyHaveAddonSkus?: string[];
-  /** W-3038: non-null when the business has a special price (`monthlyPrice` / `annualPrice` are then it); `monthly` is
-   *  the monthly figure that stays when the plan changes, null for a yearly-only one. Absent reads as null. */
-  ownPrice?: { monthly: number | null } | null;
+  /** W-3038 / W-3058: the business's special price and the plan it is for: the plan it is on (`monthlyPrice` /
+   *  `annualPrice` are then these figures), or the one it left in its trial and finds it on again. `monthly` is null only
+   *  for a yearly price on a plan with no monthly one. Absent reads as null. */
+  ownPrice?: { planKey: string; monthly: number | null; annual: number | null } | null;
   paymentRequired: boolean;
   /** SA-1547: who may pay now and what the confirm prints. Absent (an older server) reads as not eligible. */
   selfPay?: SelfPayView<TDate>;

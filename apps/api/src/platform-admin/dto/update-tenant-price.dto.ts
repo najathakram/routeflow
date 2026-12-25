@@ -4,6 +4,7 @@ import {
   PRICE_OVERRIDE_EFFECTIVE,
   type PriceOverrideEffective,
 } from "../../billing/price-override";
+import { PLAN_KEYS, type PlanKey } from "../../billing/plan-catalog.constants";
 
 /**
  * Set or clear a tenant's custom price override (Platform billing — catalog-driven
@@ -32,6 +33,15 @@ export class UpdateTenantPriceDto {
   @Min(0)
   @Max(100000)
   annual?: number | null;
+
+  @ApiPropertyOptional({
+    enum: PLAN_KEYS,
+    description:
+      "W-3058: the plan the price is for (the plan the form was opened on). Left out: the plan the business is on.",
+  })
+  @IsOptional()
+  @IsIn(PLAN_KEYS)
+  planKey?: PlanKey;
 
   @ApiPropertyOptional({
     enum: PRICE_OVERRIDE_EFFECTIVE,

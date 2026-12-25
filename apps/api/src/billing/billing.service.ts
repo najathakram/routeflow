@@ -63,6 +63,8 @@ import {
   type PricePushResult,
   hasCustomFee,
   priceOverrideIdempotencyKey,
+  priceOverrideOf,
+  sameOverride,
   prorationAllowedFor,
   isPermanentPricePushReason,
   prorationBehaviorFor,
@@ -119,7 +121,7 @@ import {
   firstChargeAnchor,
   planCheckoutAnchor,
 } from "./checkout-anchor";
-import { liveTrialEnd, readTrialCharge } from "./trial-first-charge";
+import { afterOwnMove, liveTrialEnd, readTrialCharge } from "./trial-first-charge";
 import { addBoundaryMonths, snapToBoundary } from "./rf-invoice/calendar-windows";
 import { CatchupClaimService } from "./catchup-claim.service";
 import { DunningService } from "./dunning.service";
@@ -2714,6 +2716,8 @@ export class BillingService {
       select: {
         priceOverrideMonthly: true,
         priceOverrideAnnual: true,
+        priceOverridePlanKey: true,
+        nextChargeAt: true,
         planKey: true,
         stripeCustomerId: true,
         // X1: the stale/duplicate-checkout guard judges from these (and re-reads them under the lock).
@@ -2723,10 +2727,17 @@ export class BillingService {
         // SAME read (no extra query) for the conversion judgement below.
         trialConvertedAt: true,
         // W-1509: the class rides the same read for the non-PRODUCTION checkout notice (no extra query, X1).
-        tenant: { select: { status: true, readOnlyReason: true, class: true, plan: true } },
+        tenant: {
+          select: {
+            status: true,
+            readOnlyReason: true,
+            class: true,
+            plan: true,
+            trialEndsAt: true,
+          },
+        },
       },
     });
-    const hasNegotiatedOverride = hasCustomFee(existingOverride);
 
     // SA-690: for every session — flag on or off — the customer must be the tenant's before ANYTHING
     // below is written or read for it: not the plan, not an add-on item, not even the stale-downgrade
@@ -2889,7 +2900,14 @@ export class BillingService {
     const recheckUnderLock = async (tx: Prisma.TransactionClient): Promise<boolean> => {
       const current = await tx.tenantSubscription.findUnique({
         where: { tenantId },
-        select: { stripeSubId: true, externalPayment: true, planKey: true },
+        select: {
+          stripeSubId: true,
+          externalPayment: true,
+          planKey: true,
+          priceOverrideMonthly: true,
+          priceOverrideAnnual: true,
+          priceOverridePlanKey: true,
+        },
       });
       const now = current?.stripeSubId ?? null;
       // A racing delivery of THIS SAME session may have stored its own subscription since the read above:
@@ -2897,7 +2915,9 @@ export class BillingService {
       // W-3024: nor may the nightly job have applied the move this page quoted: the retry then keeps the new package.
       const moved =
         !!quotedFrom && (current?.planKey ?? null) !== (existingOverride?.planKey ?? null);
-      if (moved || (now !== storedSubId && now !== subscriptionId)) {
+      // W-3058: a pick writes what the special price is on the plan it moves to: judged again if the back office just changed it.
+      const repriced = applyPick && !sameOverride(current, existingOverride);
+      if (moved || repriced || (now !== storedSubId && now !== subscriptionId)) {
         throw new ConflictException(
           "The tenant's subscription changed while this checkout was being applied — the checkout is retried.",
         );
@@ -3136,6 +3156,20 @@ export class BillingService {
         ? (existingOverride?.planKey ?? null)
         : (planKeyForCheckout ?? resolvedPlanKey);
 
+    // W-3058: a paid pick that moves the plan settles which plan the special price is for, and the price of the plan it WRITES
+    // is judged with that: the row still names the plan being left.
+    const pickMovesPlan =
+      applyPick && !!planKeyForCheckout && normalizePlanKey(planKeyForCheckout) !== heldPlanKey;
+    const ownPrice =
+      pickMovesPlan && existingOverride?.tenant
+        ? await afterOwnMove(this.prisma, tenantId, existingOverride.tenant, existingOverride, {
+            from: heldPlanKey,
+            to: planKeyForCheckout as string,
+          })
+        : existingOverride;
+    const writtenPlanKey = planKeyForCheckout ?? heldPlanKey;
+    const hasNegotiatedOverride = hasCustomFee(ownPrice, writtenPlanKey);
+
     // W-2917 P3: a card saved now and charged later (a trial, or paid ahead by hand): when, for the page and the mails
     // (first-charge-notice.ts). Only this write starts them, so a card saved before it was added gets none.
     const nextChargeAt = stripeSub?.trial_end ? new Date(stripeSub.trial_end * 1000) : null;
@@ -3178,11 +3212,13 @@ export class BillingService {
           ? { currentPlan: planKeyToEnum(planKeyForCheckout) }
           : {}),
         // W-3024: as an upgrade does: an old scheduled move never takes a business off the package it just paid for
-        ...(applyPick && planKeyForCheckout && normalizePlanKey(planKeyForCheckout) !== heldPlanKey
-          ? disarmedDowngrade()
+        ...(pickMovesPlan
+          ? { ...disarmedDowngrade(), priceOverridePlanKey: ownPrice?.priceOverridePlanKey }
           : {}),
-        ...(planKeyForCheckout && resolvedBasePrice != null && !hasNegotiatedOverride
-          ? { basePriceSnapshot: resolvedBasePrice }
+        ...(planKeyForCheckout &&
+        resolvedBasePrice != null &&
+        (!hasNegotiatedOverride || pickMovesPlan)
+          ? { basePriceSnapshot: priceOverrideOf(ownPrice, writtenPlanKey) ?? resolvedBasePrice }
           : {}),
       },
     };

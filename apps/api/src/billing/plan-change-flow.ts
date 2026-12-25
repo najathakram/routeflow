@@ -9,6 +9,7 @@ import { writeAdminNotice } from "./manual-invoice-notice";
 import { normalizePlanKey } from "./plan-catalog.constants";
 import { stripeRefId } from "./stripe-period";
 import { resolvePlanPrice } from "./plan-price";
+import { overrideOn, type SpecialPriceRow } from "./price-override";
 import { BillingEventService } from "./billing-event.service";
 import { updateAddonRowsTx } from "./tenant-addon-writer";
 import { lockTenantForLedger } from "./addon-ledger";
@@ -405,17 +406,18 @@ async function revertVerdict(
 
 /**
  * The flow arguments for one plan write, from the rows both callers already hold. The price is the RESOLVED
- * one (the row's custom fee beats the plan price, via the same `resolvePlanPrice` checkout uses).
+ * one (a custom fee that counts on that plan beats its list price, via the same `resolvePlanPrice` checkout uses).
  */
 export function planChangeArgs(p: {
   tenantId: string;
-  sub: {
-    stripeSubId?: string | null;
-    priceOverrideMonthly?: unknown;
-    priceOverrideAnnual?: unknown;
-    planKey?: string | null;
-    basePriceSnapshot?: unknown;
-  } | null;
+  /** The row as the change leaves its special price (W-3058: the mark the write below puts on it). */
+  sub:
+    | (SpecialPriceRow & {
+        stripeSubId?: string | null;
+        planKey?: string | null;
+        basePriceSnapshot?: unknown;
+      })
+    | null;
   version: { id: string; addonSkus: readonly AddonSkuDef[] };
   /** The plan being left (resolved, never null for a loaded tenant) and the version it is judged by. */
   fromPlanKey?: string | null;
@@ -426,10 +428,7 @@ export function planChangeArgs(p: {
   actorId?: string | null;
   audience?: PlanChangeAudience;
 }): PlanChangeFlowArgs {
-  const price = resolvePlanPrice(p.def, {
-    monthly: p.sub?.priceOverrideMonthly,
-    annual: p.sub?.priceOverrideAnnual,
-  });
+  const price = resolvePlanPrice(p.def, overrideOn(p.sub, p.def.planKey));
   return {
     tenantId: p.tenantId,
     actorId: p.actorId,

@@ -153,15 +153,23 @@ import {
 import { escapeHtml } from "../common/html-escape";
 import {
   CUSTOM_FEE_UNCHANGED,
+  feeFollows,
   isPricePushFailure,
+  markAfterMove,
   mergeOverride,
+  monthlyStep,
+  overrideColumns,
+  overrideOn,
   priceOverrideAudit,
   priceOverrideOf,
   sameOverride,
+  setAsidePrice,
+  type SpecialPriceRow,
   type PriceOverrideEffective,
   type PricePushResult,
   type ProposedOverride,
 } from "../billing/price-override";
+import { resolvePlanPrice } from "../billing/plan-price";
 import { underTenantPriceLock } from "../billing/price-lock";
 import { clearNeedsReconcile } from "../billing/needs-reconcile";
 import { activationClaimRefusal } from "../billing/catchup-claim";
@@ -1109,6 +1117,7 @@ export class PlatformAdminService {
         basePriceSnapshot: true,
         priceOverrideMonthly: true,
         priceOverrideAnnual: true,
+        priceOverridePlanKey: true,
         stripeSubId: true,
         externalPayment: true,
         discount: true,
@@ -1172,6 +1181,16 @@ export class PlatformAdminService {
     );
     const rankFrom = planRank(fromKey);
     const rankTo = planRank(targetPlanKey);
+    // W-3058: a move the back office makes takes the special price along, unless it is kept for another plan.
+    const ownSub = priorSub && {
+      ...priorSub,
+      priceOverridePlanKey: markAfterMove(priorSub, {
+        from: fromKey,
+        to: definition.planKey,
+        staysBehind: false,
+        toHasNoPrice: !resolvePlanPrice(definition, null).ok,
+      }),
+    };
     const isRankedPlanChange =
       rankFrom >= 0 &&
       rankTo >= 0 &&
@@ -1200,6 +1219,7 @@ export class PlatformAdminService {
           where: { tenantId: id },
           data: {
             downgradeToPlanKey: definition.planKey,
+            priceOverridePlanKey: ownSub?.priceOverridePlanKey,
             downgradeEffectiveAt: priorSub.periodEnd,
             retainedUserIds: [],
             // FINDING-1: cancelAtPeriodEnd is never written here. The refusal above already
@@ -1247,19 +1267,23 @@ export class PlatformAdminService {
     // the SAME shared helper and the SAME inputs (sub window + monthly-price delta) the
     // tenant-facing upgrade() uses, so the two paths never drift apart on the money math.
     // #2223 / SA-444a: an override row keeps paying its negotiated fee — the upgrade quotes 0.
-    const override = priceOverrideOf(priorSub);
+    const fees = {
+      before: priceOverrideOf(priorSub, fromKey),
+      after: priceOverrideOf(ownSub, definition.planKey),
+    };
     const proratedNow =
       isRankedPlanChange && rankTo > rankFrom
-        ? override != null
-          ? 0
-          : this.proration.proratedDiff(
-              {
-                cycle: priorSub?.cycle ?? "MONTHLY",
-                periodStart: priorSub?.periodStart ?? null,
-                periodEnd: priorSub?.periodEnd ?? null,
-              },
-              Number(definition.monthlyPrice ?? 0) - Number(fromDefinition?.monthlyPrice ?? 0),
-            )
+        ? this.proration.proratedDiff(
+            {
+              cycle: priorSub?.cycle ?? "MONTHLY",
+              periodStart: priorSub?.periodStart ?? null,
+              periodEnd: priorSub?.periodEnd ?? null,
+            },
+            monthlyStep(fees, {
+              before: Number(fromDefinition?.monthlyPrice ?? 0),
+              after: Number(definition.monthlyPrice ?? 0),
+            }),
+          )
         : null;
 
     // A custom (Enterprise) definition has no catalog price — the tenant's negotiated fee
@@ -1268,7 +1292,7 @@ export class PlatformAdminService {
     // (mrr.service.ts:63-66), the "add-on MRR with no base behind it" that guard warns about.
     // SA-444a: the snapshot is what the tenant PAYS, so the negotiated fee comes first — a
     // catalog-target change on an override row keeps it (delta 0, MRR and ledger unmoved).
-    const baseSnapshot = priorSub?.priceOverrideMonthly ?? definition.monthlyPrice ?? null;
+    const baseSnapshot = fees.after ?? definition.monthlyPrice ?? null;
 
     // SA-140: uses the shared isPayingRow predicate — this previously checked only
     // status+planKey, missing class/deletedAt (a real gap: a plan change on an ACTIVE but
@@ -1315,7 +1339,7 @@ export class PlatformAdminService {
     }
     const flowArgs = planChangeArgs({
       tenantId: id,
-      sub: priorSub,
+      sub: ownSub,
       version,
       fromVersion,
       def: definition,
@@ -1365,12 +1389,14 @@ export class PlatformAdminService {
             tenantId: id,
             planKey: priorSub.planKey ?? null,
             priceOverrideMonthly: priorSub.priceOverrideMonthly ?? null,
+            priceOverridePlanKey: priorSub.priceOverridePlanKey ?? null,
             basePriceSnapshot: priorSub.basePriceSnapshot ?? null,
             // SA-736r: a coupon sync that landed since the read makes the deltas above stale - a 409.
             couponFull: priorSub.couponFull,
           },
           data: {
             ...subWrite,
+            priceOverridePlanKey: ownSub?.priceOverridePlanKey,
             // A committing plan write disarms any scheduled downgrade — the same invariant every
             // self-service writer holds (subscription-mutation.service.ts). Left armed, the 02:00
             // sweep (which filters on downgradeEffectiveAt alone) would silently undo this change
@@ -1507,7 +1533,7 @@ export class PlatformAdminService {
       ...(proratedNow != null
         ? { proratedNow: flow.ctx.proration === "none" ? 0 : proratedNow }
         : {}),
-      ...(proratedNow != null && override != null ? { note: CUSTOM_FEE_UNCHANGED } : {}),
+      ...(proratedNow != null && feeFollows(fees) ? { note: CUSTOM_FEE_UNCHANGED } : {}),
     };
   }
 
@@ -1602,6 +1628,8 @@ export class PlatformAdminService {
                 basePriceSnapshot: true,
                 discount: true,
                 priceOverrideMonthly: true,
+                priceOverrideAnnual: true,
+                priceOverridePlanKey: true,
                 couponFull: true,
                 catchupState: true,
                 stripeSubId: true,
@@ -1682,7 +1710,17 @@ export class PlatformAdminService {
           wasPaying &&
           isPaying &&
           normalizePlanKey(before.subscription?.planKey) !== definition.planKey;
-        const override = before.subscription?.priceOverrideMonthly;
+        // W-3058: the back office's own move takes the special price along, unless it is kept for another plan.
+        const mark = markAfterMove(before.subscription, {
+          from: keptKey,
+          to: definition.planKey,
+          staysBehind: false,
+          toHasNoPrice: !resolvePlanPrice(definition, null).ok,
+        });
+        const override = priceOverrideOf(
+          before.subscription && { ...before.subscription, priceOverridePlanKey: mark },
+          definition.planKey,
+        );
         // #2570: round every monetary write — the snapshot (and so the delta booked from it) at cents.
         const newBase =
           override != null
@@ -1721,6 +1759,7 @@ export class PlatformAdminService {
             update: {
               currentPlan: plan,
               planKey: definition.planKey,
+              priceOverridePlanKey: mark,
               periodStart,
               periodEnd,
               cycle,
@@ -2520,12 +2559,19 @@ export class PlatformAdminService {
           cancelAtPeriodEnd: true,
           periodEnd: true,
           billingInterval: true,
+          planKey: true,
           priceOverrideMonthly: true,
           priceOverrideAnnual: true,
+          priceOverridePlanKey: true,
+          tenant: { select: { plan: true } },
         },
       }),
     ]);
 
+    // W-3058: a price kept for another plan is told apart, never prefilled: re-saving the form would move it to this plan.
+    const planKey =
+      sub && this._resolveDisplayPlanKey({ plan: sub.tenant.plan, subscription: sub });
+    const own = overrideOn(sub, planKey);
     const hasLiveSubscription = !!sub?.stripeSubId;
     return {
       resolvable: pricing !== null,
@@ -2539,9 +2585,10 @@ export class PlatformAdminService {
       // its inputs from these, so re-saving a custom fee can't silently wipe a
       // negotiated annual price the resolver had already folded away.
       override: {
-        monthly: sub?.priceOverrideMonthly == null ? null : Number(sub.priceOverrideMonthly),
-        annual: sub?.priceOverrideAnnual == null ? null : Number(sub.priceOverrideAnnual),
+        monthly: own?.monthly == null ? null : Number(own.monthly),
+        annual: own?.annual == null ? null : Number(own.annual),
       },
+      setAside: setAsidePrice(sub, planKey),
       subscription: {
         stripeSubId: sub?.stripeSubId ?? null,
         status: !hasLiveSubscription ? "none" : sub?.cancelAtPeriodEnd ? "canceling" : "active",
@@ -2594,7 +2641,9 @@ export class PlatformAdminService {
       select: {
         priceOverrideMonthly: true,
         priceOverrideAnnual: true,
+        priceOverridePlanKey: true,
         planKey: true,
+        tenant: { select: { plan: true } },
         basePriceSnapshot: true,
         updatedAt: true,
         downgradeToPlanKey: true, // R1 Option B: an early pre-renewal push may have lowered Stripe's price
@@ -2605,11 +2654,18 @@ export class PlatformAdminService {
         cycle: true, // #4828 MINOR 1: billingIntervalOf falls back to the cycle
       },
     });
-    const nextMonthly =
-      dto.monthly === undefined ? (existing?.priceOverrideMonthly ?? null) : dto.monthly;
-    if (nextMonthly == null) {
+    // W-3058: the price is for the plan the form was opened on; left out, the plan the business is on.
+    const currentPlan =
+      existing &&
+      this._resolveDisplayPlanKey({ plan: existing.tenant.plan, subscription: existing });
+    const proposed = mergeOverride(existing, dto, dto.planKey ?? currentPlan, currentPlan);
+    if (priceOverrideOf(overrideColumns(proposed), currentPlan) == null) {
       // Throws BadRequestException when the catalog can't price this tenant's plan.
-      await this.platformPricingService.resolveCatalogPricing(id);
+      await this.platformPricingService.resolveCatalogPricing(id).catch((e) => {
+        // A plan with no list price takes the price it is given, whatever plan the form showed: never a refusal.
+        if (proposed.monthly == null) throw e;
+        proposed.planKey = null;
+      });
     }
     // W-1338 L14: a fee change closes the open payment link (it would complete at the old price), after the refusal above
     // and before the first Stripe write (the push refusals below are outcomes of that write).
@@ -2627,7 +2683,6 @@ export class PlatformAdminService {
 
     const effective = dto.effective ?? "next_cycle";
     const before = await this.platformPricingService.resolveTenantPricing(id).catch(() => null);
-    const proposed = mergeOverride(existing, dto);
     const pushed = await this.billingService.pushResolvedPriceToStripe(id, {
       effective,
       proposed,
@@ -2655,6 +2710,11 @@ export class PlatformAdminService {
     // same transaction, mirroring updatePlan's PLAN_CHANGED emission. Only the
     // null-snapshot case back-fills — a set snapshot is already-reconciled data
     // (reconcilePriceLedger, called via syncStripeSubscriptionPrice below, rewrites it).
+    const columns = {
+      priceOverrideMonthly: proposed.monthly,
+      priceOverrideAnnual: proposed.annual,
+      priceOverridePlanKey: proposed.planKey,
+    };
     const localWrite = this.prisma.$transaction(async (tx) => {
       // B864 / SA-277 (SA-163 shape): lock → read paying-set inputs → decide; a racing
       // activation serialises here.
@@ -2675,6 +2735,7 @@ export class PlatformAdminService {
               basePriceSnapshot: true,
               priceOverrideMonthly: true,
               priceOverrideAnnual: true,
+              priceOverridePlanKey: true,
               couponFull: true,
             },
           },
@@ -2688,22 +2749,19 @@ export class PlatformAdminService {
           "The tenant's price override changed while this update was in flight — reload and retry.",
         );
       }
+      const ownMonthly = priceOverrideOf(overrideColumns(proposed), row.subscription?.planKey);
       const backfillBase =
         dto.monthly != null &&
+        ownMonthly != null &&
         row.subscription?.planKey != null &&
         row.subscription.basePriceSnapshot == null;
       await tx.tenantSubscription.upsert({
         where: { tenantId: id },
         update: {
-          priceOverrideMonthly: dto.monthly === undefined ? undefined : dto.monthly,
-          priceOverrideAnnual: dto.annual === undefined ? undefined : dto.annual,
+          ...columns,
           ...(backfillBase ? { basePriceSnapshot: dto.monthly } : {}),
         },
-        create: {
-          tenantId: id,
-          priceOverrideMonthly: dto.monthly ?? null,
-          priceOverrideAnnual: dto.annual ?? null,
-        },
+        create: { tenantId: id, ...columns },
       });
       // Snapshot written regardless; ONLY the emit is gated — a non-paying tenant books
       // once, at activation.
@@ -2742,7 +2800,14 @@ export class PlatformAdminService {
       id,
       adminId,
       AdminAuditAction.TENANT_CONFIG_UPDATED,
-      priceOverrideAudit({ dto, effective, before, after: pricing, sync: pushed }),
+      priceOverrideAudit({
+        dto,
+        forPlan: proposed.planKey,
+        effective,
+        before,
+        after: pricing,
+        sync: pushed,
+      }),
     );
     try {
       await this.billingService.syncStripeSubscriptionPrice(id, { pushed });
@@ -2794,25 +2859,18 @@ export class PlatformAdminService {
       effective: PriceOverrideEffective;
     },
   ): Promise<boolean> {
-    let committed: {
-      priceOverrideMonthly: unknown;
-      priceOverrideAnnual: unknown;
-      updatedAt: Date;
-    } | null = null;
+    let committed: (SpecialPriceRow & { updatedAt: Date }) | null = null;
     try {
       committed = await this.prisma.tenantSubscription.findUnique({
         where: { tenantId: id },
-        select: { priceOverrideMonthly: true, priceOverrideAnnual: true, updatedAt: true },
+        select: {
+          priceOverrideMonthly: true,
+          priceOverrideAnnual: true,
+          priceOverridePlanKey: true,
+          updatedAt: true,
+        },
       });
-      if (
-        committed &&
-        sameOverride(committed, {
-          priceOverrideMonthly: a.proposed.monthly,
-          priceOverrideAnnual: a.proposed.annual,
-        })
-      ) {
-        return true;
-      }
+      if (committed && sameOverride(committed, overrideColumns(a.proposed))) return true;
     } catch {
       committed = null; // the database is unreachable: Stripe cannot be matched to it
     }
@@ -3007,11 +3065,10 @@ export class PlatformAdminService {
     //     unpinned (only self-service subscribe/upgrade ever writes the pin), so
     //     matching on `planVersionId: version.id` alone reaches no live subscription
     //     at all and a catalog price edit would never leave the database.
-    //   • Only `priceOverrideMonthly` disqualifies: a tenant with an annual-only custom
-    //     fee still takes its monthly from the catalog, so it must be re-synced too.
+    //   • Only a special MONTHLY fee that counts on this plan disqualifies: a tenant with an annual-only one,
+    //     or one kept for another plan (W-3058), takes its monthly from the catalog, so it must be re-synced too.
     const candidates = await this.prisma.tenantSubscription.findMany({
       where: {
-        priceOverrideMonthly: ownPrice ? { not: null } : null,
         tenant: {
           deletedAt: null,
           OR: [{ planVersionId: versionId }, { planVersionId: null }],
@@ -3020,11 +3077,18 @@ export class PlatformAdminService {
       select: {
         tenantId: true,
         planKey: true,
+        priceOverrideMonthly: true,
+        priceOverrideAnnual: true,
+        priceOverridePlanKey: true,
         downgradeToPlanKey: true,
         tenant: { select: { plan: true } },
       },
     });
-    return candidates.filter((c) => normalizePlanKey(c.planKey ?? c.tenant.plan) === planKey);
+    return candidates.filter(
+      (c) =>
+        normalizePlanKey(c.planKey ?? c.tenant.plan) === planKey &&
+        (priceOverrideOf(c, planKey) != null) === ownPrice,
+    );
   }
 
   /** R24: how many businesses a catalog price edit would re-price, and by how much. Read-only. */

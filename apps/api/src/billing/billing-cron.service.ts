@@ -1,4 +1,4 @@
-import { priceOverrideOf, sameOverride } from "./price-override";
+import { overrideOn, priceOverrideOf, sameOverride } from "./price-override";
 import { Injectable, Logger, Optional } from "@nestjs/common";
 import { CronExpression } from "@nestjs/schedule";
 import { LeaderCron } from "../common/cron-lock";
@@ -327,6 +327,7 @@ export class BillingCronService {
           // #2223 / SA-444c: the negotiated fee a downgrade keeps.
           priceOverrideMonthly: true,
           priceOverrideAnnual: true,
+          priceOverridePlanKey: true,
           stripeSubId: true,
           // #2460 / SA-464 (2): the ledger nets against the stored snapshot, never the catalog.
           basePriceSnapshot: true,
@@ -376,6 +377,7 @@ export class BillingCronService {
               planKey: true,
               priceOverrideMonthly: true,
               priceOverrideAnnual: true,
+              priceOverridePlanKey: true,
               stripeSubId: true,
               externalPayment: true,
               couponFull: true,
@@ -409,7 +411,7 @@ export class BillingCronService {
           // the new snapshot is the negotiated fee, else the target's price; the ledger books it minus
           // what the MRR snapshot counted (the stored snapshot, NULL ⇒ 0) — never a catalog price for
           // the plan being left. A consistent override row therefore books Δ0.
-          const override = priceOverrideOf(cur);
+          const override = priceOverrideOf(cur, target);
           const newBase = override ?? this.planMonthly(targetVersion, target);
 
           // SA-786: the date a MANUAL tenant's DUE notice names, in the tenant's zone (read outside the transaction).
@@ -470,6 +472,7 @@ export class BillingCronService {
                 basePriceSnapshot: true,
                 priceOverrideMonthly: true,
                 priceOverrideAnnual: true,
+                priceOverridePlanKey: true,
                 externalPayment: true,
                 stripeSubId: true,
                 downgradeToPlanKey: true,
@@ -561,7 +564,7 @@ export class BillingCronService {
             s.tenantId,
             cur.stripeSubId,
             targetDef,
-            { monthly: cur.priceOverrideMonthly, annual: cur.priceOverrideAnnual },
+            overrideOn(cur, target),
             target,
           );
           // SA-786 S3, STRIPE: ONE item per add-on that stopped being included, after the flip committed, with
@@ -678,7 +681,7 @@ export class BillingCronService {
     tenantId: string,
     stripeSubId: string | null | undefined,
     targetDef: { monthlyPrice?: unknown; annualPrice?: unknown } | null | undefined,
-    override: { monthly?: unknown; annual?: unknown },
+    override: Parameters<typeof resolvePlanPrice>[1],
     target: string,
   ): Promise<void> {
     if (!stripeSubId || !this.stripe?.isConfigured) return;

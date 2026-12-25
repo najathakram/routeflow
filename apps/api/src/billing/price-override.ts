@@ -1,25 +1,119 @@
+import { normalizePlanKey } from "./plan-catalog.constants";
+
 /**
  * #2223 / SA-444, SA-444a: a negotiated fee (`priceOverrideMonthly`) is what the tenant pays, and a
- * ranked plan change never moves it — the plan key (entitlements) changes, the price does not. So on
- * an override row: the quote is 0 with this note, `basePriceSnapshot` stays the fee (the invariant:
+ * paying tenant's ranked plan change never moves it — the plan key (entitlements) changes, the price does not
+ * (W-3058: a business not charged yet leaves it on the plan it was set for, see `markAfterMove`). So where the fee
+ * follows: the quote is 0 with this note, `basePriceSnapshot` stays the fee (the invariant:
  * basePriceSnapshot = what the tenant actually pays; MrrService prices from it), the MRR delta is 0,
  * and `priceOverrideMonthly` is never cleared or rewritten. An explicit fee change in Pricing keeps
  * its own path (updateTenantPriceOverride → reconcilePriceLedger).
  */
 export const CUSTOM_FEE_UNCHANGED = "custom fee unchanged — adjust it in Pricing";
 
-/** True when the row has ANY negotiated fee: either column counts (an annual-only fee is a real negotiated case). */
-export function hasCustomFee(
-  sub: { priceOverrideMonthly?: unknown; priceOverrideAnnual?: unknown } | null | undefined,
-): boolean {
-  return sub?.priceOverrideMonthly != null || sub?.priceOverrideAnnual != null;
+/** The special-price columns of a subscription row. The plan is required, so a read that forgets it does not compile. */
+export interface SpecialPriceRow {
+  priceOverrideMonthly: unknown;
+  priceOverrideAnnual: unknown;
+  /** W-3058: the only plan the price counts on; null = whatever plan the business is on. */
+  priceOverridePlanKey: string | null;
 }
 
-/** The row's negotiated monthly fee, or null when it pays the catalog price. */
+/** A plan's current name, so a price marked for an old name still counts (`TEAM` is `GROWTH`). */
+const currentName = (key: string | null | undefined) => normalizePlanKey(key) ?? key ?? null;
+
+const samePlan = (a: string | null | undefined, b: string | null | undefined) =>
+  currentName(a) === currentName(b);
+
+/** Is a special price of any kind stored? Either column counts (an annual-only fee is a real negotiated case). */
+const holdsPrice = (row: SpecialPriceRow | null | undefined): row is SpecialPriceRow =>
+  row?.priceOverrideMonthly != null || row?.priceOverrideAnnual != null;
+
+/** W-3058, the one read of the special price: what it is on `planKey`, or null when that plan is at its list price. */
+export function overrideOn(
+  row: SpecialPriceRow | null | undefined,
+  planKey: string | null | undefined,
+): { monthly: unknown; annual: unknown } | null {
+  if (!holdsPrice(row)) return null;
+  if (row.priceOverridePlanKey != null && !samePlan(row.priceOverridePlanKey, planKey)) return null;
+  return { monthly: row.priceOverrideMonthly, annual: row.priceOverrideAnnual };
+}
+
+/** True when a special price (monthly or yearly) counts on `planKey`. */
+export function hasCustomFee(
+  row: SpecialPriceRow | null | undefined,
+  planKey: string | null | undefined,
+): boolean {
+  return overrideOn(row, planKey) != null;
+}
+
+/** The special monthly fee on `planKey`, or null when that plan bills its list price. */
 export function priceOverrideOf(
-  sub: { priceOverrideMonthly?: unknown } | null | undefined,
+  row: SpecialPriceRow | null | undefined,
+  planKey: string | null | undefined,
 ): number | null {
-  return sub?.priceOverrideMonthly != null ? Number(sub.priceOverrideMonthly) : null;
+  const monthly = overrideOn(row, planKey)?.monthly;
+  return monthly != null ? Number(monthly) : null;
+}
+
+/**
+ * W-3058: is there a special MONTHLY price set for exactly `planKey`? Then a business may pick that plan though it has no list
+ * price (Enterprise): what it pays is agreed. A price with no plan named is for the plan the business is on.
+ */
+export function holdsPriceFor(
+  row: SpecialPriceRow | null | undefined,
+  currentPlan: string | null | undefined,
+  planKey: string,
+): boolean {
+  return (
+    row?.priceOverrideMonthly != null && samePlan(row.priceOverridePlanKey ?? currentPlan, planKey)
+  );
+}
+
+/** W-3058: a price stored for a plan the business is not on: what the back office shows as not used. */
+export function setAsidePrice(
+  row: SpecialPriceRow | null | undefined,
+  planKey: string | null | undefined,
+): (ProposedOverride & { planKey: string }) | null {
+  if (!holdsPrice(row) || overrideOn(row, planKey)) return null;
+  const price = proposedOf(row);
+  return { ...price, planKey: price.planKey as string };
+}
+
+/**
+ * W-3058: the plan the special price is for after a move. A business nobody has charged yet leaves its price behind on
+ * the plan it was set for. A paying one, and any move the back office makes, takes the price along. No price, or no change of plan: as it was.
+ */
+export function markAfterMove(
+  row: SpecialPriceRow | null | undefined,
+  move: {
+    from: string | null | undefined;
+    to: string | null | undefined;
+    staysBehind: boolean;
+    /** The target has no list price: the price goes along whatever it was set for, or nobody could say what it costs. */
+    toHasNoPrice?: boolean;
+  },
+): string | null {
+  const mark = row?.priceOverridePlanKey ?? null;
+  if (move.toHasNoPrice) return null;
+  if (!holdsPrice(row) || samePlan(move.from, move.to)) return mark;
+  if (move.staysBehind) return mark ?? currentName(move.from);
+  return mark != null && samePlan(mark, move.from) ? null : mark;
+}
+
+/** The special fee before and after a move: null where that plan is at its list price. */
+export interface FeeStep {
+  before: number | null;
+  after: number | null;
+}
+
+/** The special fee was paid before the move and still is after it. */
+export const feeFollows = (fees: FeeStep) => fees.before != null && fees.after != null;
+
+/** The monthly step an instant upgrade charges for: none when the fee follows, and never a credit out of a special price. */
+export function monthlyStep(fees: FeeStep, list: { before: number; after: number }): number {
+  const step = (fees.after ?? list.after) - (fees.before ?? list.before);
+  return fees.before == null && fees.after == null ? step : Math.max(0, step);
 }
 
 // ─── SA-733 D8: a super-admin price change reaches Stripe first, with an explicit proration mode ───
@@ -33,7 +127,25 @@ export type StripeProrationBehavior = "none" | "create_prorations";
 export interface ProposedOverride {
   monthly: number | null;
   annual: number | null;
+  /** The plan it is for; null = the plan the business is on. */
+  planKey: string | null;
 }
+
+const proposedOf = (row: SpecialPriceRow | null | undefined): ProposedOverride => {
+  const num = (v: unknown) => (v == null ? null : Number(v));
+  return {
+    monthly: num(row?.priceOverrideMonthly),
+    annual: num(row?.priceOverrideAnnual),
+    planKey: row?.priceOverridePlanKey ?? null,
+  };
+};
+
+/** A proposal in the row's own shape: what is written, and what the readers above judge. */
+export const overrideColumns = (p: ProposedOverride): SpecialPriceRow => ({
+  priceOverrideMonthly: p.monthly,
+  priceOverrideAnnual: p.annual,
+  priceOverridePlanKey: p.planKey,
+});
 
 /** Options for pushing a resolved price onto a live Stripe subscription. */
 export interface PricePushOptions {
@@ -148,28 +260,40 @@ export function priceOverrideIdempotencyKey(parts: {
   ].join(":");
 }
 
-/** The override state a request leaves behind: `undefined` keeps the column, `null` clears it. */
+/**
+ * The special price a back-office save leaves behind: `undefined` keeps the figure that counts on `savePlan`, `null` clears
+ * it. A save that holds nothing leaves a price kept for ANOTHER plan alone (the form showed that plan's boxes empty).
+ */
 export function mergeOverride(
-  existing: { priceOverrideMonthly?: unknown; priceOverrideAnnual?: unknown } | null | undefined,
+  existing: SpecialPriceRow | null | undefined,
   dto: { monthly?: number | null; annual?: number | null },
+  savePlan: string | null,
+  currentPlan: string | null,
 ): ProposedOverride {
-  const current = (v: unknown): number | null => (v == null ? null : Number(v));
+  const stored = proposedOf(existing);
+  const kept =
+    holdsPrice(existing) && samePlan(existing.priceOverridePlanKey ?? currentPlan, savePlan)
+      ? stored
+      : null;
+  const monthly = dto.monthly === undefined ? (kept?.monthly ?? null) : dto.monthly;
+  const annual = dto.annual === undefined ? (kept?.annual ?? null) : dto.annual;
+  if (monthly == null && annual == null) {
+    return kept ? { monthly, annual, planKey: null } : stored;
+  }
   return {
-    monthly: dto.monthly === undefined ? current(existing?.priceOverrideMonthly) : dto.monthly,
-    annual: dto.annual === undefined ? current(existing?.priceOverrideAnnual) : dto.annual,
+    monthly,
+    annual,
+    planKey: samePlan(savePlan, currentPlan) ? null : currentName(savePlan),
   };
 }
 
-/** True when two override reads (a Decimal row vs a number) hold the same fee. */
+/** True when two reads (a Decimal row vs a number) hold the same fee for the same plan. */
 export function sameOverride(
-  a: { priceOverrideMonthly?: unknown; priceOverrideAnnual?: unknown } | null | undefined,
-  b: { priceOverrideMonthly?: unknown; priceOverrideAnnual?: unknown } | null | undefined,
+  a: SpecialPriceRow | null | undefined,
+  b: SpecialPriceRow | null | undefined,
 ): boolean {
-  const n = (v: unknown) => (v == null ? null : Number(v));
-  return (
-    n(a?.priceOverrideMonthly) === n(b?.priceOverrideMonthly) &&
-    n(a?.priceOverrideAnnual) === n(b?.priceOverrideAnnual)
-  );
+  const [x, y] = [proposedOf(a), proposedOf(b)];
+  return x.monthly === y.monthly && x.annual === y.annual && samePlan(x.planKey, y.planKey);
 }
 
 /** The unit amount (cents) Stripe reports for one subscription item, or undefined when unreadable. */
@@ -185,6 +309,8 @@ export function itemUnitAmount(stripeSub: any, itemId: string): number | undefin
  */
 export function priceOverrideAudit(args: {
   dto: { monthly?: number | null; annual?: number | null };
+  /** W-3058: the other plan the price was saved for; null = the plan the business is on. */
+  forPlan: string | null;
   effective: PriceOverrideEffective;
   before: { monthly: number; annual: number; source: string } | null;
   after: { monthly: number; annual: number; source: string };
@@ -196,6 +322,7 @@ export function priceOverrideAudit(args: {
     kind: "price_override",
     monthly: args.dto.monthly ?? null,
     annual: args.dto.annual ?? null,
+    forPlan: args.forPlan,
     effective: args.effective,
     oldPrice: price(args.before),
     newPrice: price(args.after),

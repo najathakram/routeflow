@@ -6,15 +6,17 @@ import { EntitlementsService } from "./entitlements.service";
 import { MeterService } from "./meter.service";
 import {
   addonSkuCode,
+  findPlanDefinition,
   isInviteOnlyPlanKey,
   INVITE_ONLY_PLAN_SELF_SERVE_CHECKOUT,
+  normalizePlanKey,
   SELF_SERVICE_ADDON_SKUS,
 } from "./plan-catalog.constants";
 import { addonOfferState } from "./addon-adds-something";
 import { EntitlementAuthority } from "./entitlement-authority.service";
 import { computeServedFlags } from "./plan-flag-policy";
 import { resolvePlanPrice } from "./plan-price";
-import { hasCustomFee, priceOverrideOf } from "./price-override";
+import { overrideOn } from "./price-override";
 import {
   AUTO_LOCK_KINDS,
   autoLockAllowed,
@@ -27,7 +29,7 @@ import { billingPauseMode } from "./dunning-config";
 import { isLinkPending } from "./link-pending";
 import { firstChargeAnchor } from "./checkout-anchor";
 import { dunningZone } from "./dunning-zone";
-import { isFirstCharge, liveTrialEnd, trialCharge } from "./trial-first-charge";
+import { liveTrialEnd, pendingFirstCharge, trialCharge } from "./trial-first-charge";
 import { selfCheckoutEligibility } from "./self-checkout-eligibility";
 import { lastPayRequest } from "./pay-request";
 import { PlatformPricingService } from "./platform-pricing.service";
@@ -49,10 +51,16 @@ import {
   projectUsageForExport,
 } from "./billing-export-fields";
 
-/** The annual price a custom monthly fee bills: the same rule checkout and the Stripe push read (row 280). */
-function annualOfOverride(def: unknown, monthly: unknown): number | null {
-  const price = resolvePlanPrice(def as { monthlyPrice?: unknown } | null, { monthly });
-  return price.ok ? price.annual : null;
+/** A special price as checkout and the Stripe push bill it (row 280: a year is ten months); a figure nobody set is null. */
+function specialFigures(
+  def: Parameters<typeof resolvePlanPrice>[0],
+  own: ReturnType<typeof overrideOn>,
+) {
+  if (!own) return null;
+  const price = resolvePlanPrice(def, own);
+  return price.ok
+    ? { monthly: price.monthly, annual: price.annual }
+    : { monthly: null, annual: own.annual != null ? Number(own.annual) : null };
 }
 
 /**
@@ -186,12 +194,16 @@ export class SubscriptionService {
       };
     });
 
-    const monthlyPrice =
-      sub?.priceOverrideMonthly != null
-        ? Number(sub.priceOverrideMonthly)
-        : def?.monthlyPrice != null
-          ? Number(def.monthlyPrice)
-          : null;
+    const list = (v: unknown) => (v != null ? Number(v) : null);
+    // W-3058: the special price, and the plan it is for: this one, or the one a trial left it on.
+    const countsHere = overrideOn(sub, ent.planKey) != null;
+    const ownPlanKey = (countsHere ? ent.planKey : sub?.priceOverridePlanKey) ?? ent.planKey;
+    const own = specialFigures(
+      findPlanDefinition(version.definitions, ownPlanKey),
+      overrideOn(sub, ownPlanKey),
+    );
+    const here = countsHere ? own : null;
+    const monthlyPrice = here ? here.monthly : list(def?.monthlyPrice);
 
     // Defensive `?? []`: EntitlementsService.resolve() always sets `flags`, but some
     // unit-test callers (SubscriptionService.spec) construct a bare entitlements mock
@@ -253,15 +265,8 @@ export class SubscriptionService {
       // catalog number it replaced, or the tenant sees one price and is charged another.
       // Mirrors PlatformPricingService.resolveTenantPricing (annual → monthly × 10).
       monthlyPrice,
-      annualPrice:
-        sub?.priceOverrideAnnual != null
-          ? Number(sub.priceOverrideAnnual)
-          : sub?.priceOverrideMonthly != null
-            ? annualOfOverride(def, sub.priceOverrideMonthly)
-            : def?.annualPrice != null
-              ? Number(def.annualPrice)
-              : null,
-      ownPrice: hasCustomFee(sub) ? { monthly: priceOverrideOf(sub) } : null,
+      annualPrice: here ? here.annual : list(def?.annualPrice),
+      ownPrice: own && { planKey: normalizePlanKey(ownPlanKey) ?? ownPlanKey, ...own },
       isCustom: def?.isCustom ?? false,
       renewalAt: sub?.periodEnd ?? null,
       cancelAtPeriodEnd: sub?.cancelAtPeriodEnd ?? false,
@@ -304,10 +309,9 @@ export class SubscriptionService {
     ent: { status: string; trialEndsAt?: Date | null },
     sub: { stripeSubId?: string | null; nextChargeAt?: Date | null } | null,
   ): Promise<Date | null> {
-    const at = sub?.stripeSubId ? sub.nextChargeAt : null;
-    if (ent.status !== "ACTIVE" || !at || at <= new Date() || !ent.trialEndsAt) return null;
-    const zone = await dunningZone(this.prisma, tenantId);
-    return isFirstCharge(at, ent.trialEndsAt, zone) ? at : null;
+    return ent.status === "ACTIVE"
+      ? pendingFirstCharge(this.prisma, tenantId, ent.trialEndsAt, sub)
+      : null;
   }
 
   /**

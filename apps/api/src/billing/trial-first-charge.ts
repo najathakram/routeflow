@@ -2,7 +2,10 @@ import { TenantStatus } from "@prisma/client";
 import { tenantDayOf } from "@routeflow/pricing";
 import { resolveZone } from "../common/tenant-time-zone";
 import { describeStubPeriod, firstBoundaryNotBefore, trialEndFor } from "./catchup-plan";
+import { dunningZone } from "./dunning-zone";
+import { markAfterMove, type SpecialPriceRow } from "./price-override";
 import { boundary } from "./rf-invoice/calendar-windows";
+import { isNeverActivated } from "./self-serve-plan-gate";
 
 /**
  * W-2917 P3: when a card added during the free trial is first charged. The first 1st (12:00 UTC) after the trial, at
@@ -26,6 +29,48 @@ export function isFirstCharge(at: Date, trialEndsAt: Date | null | undefined, zo
   return trialEndsAt != null && at <= firstOwedAfterTrial(trialEndsAt, zone);
 }
 
+type Zoned = Parameters<typeof resolveZone>[0];
+type CardFacts = { stripeSubId?: string | null; nextChargeAt?: Date | null };
+
+/** The day a card added in the trial is first charged, while it is ahead and nothing was charged before it. */
+export async function pendingFirstCharge(
+  prisma: Zoned,
+  tenantId: string,
+  trialEndsAt: Date | null | undefined,
+  sub: CardFacts | null | undefined,
+): Promise<Date | null> {
+  const at = sub?.stripeSubId ? sub.nextChargeAt : null;
+  if (!at || at <= new Date() || !trialEndsAt) return null;
+  return isFirstCharge(at, trialEndsAt, await dunningZone(prisma, tenantId)) ? at : null;
+}
+
+/** W-3058: has nobody taken money from this business yet? On a trial, locked by one, or a card saved in the free days. */
+export async function notYetCharged(
+  prisma: Zoned,
+  tenantId: string,
+  tenant: { status: string; readOnlyReason?: string | null; trialEndsAt?: Date | null },
+  sub: CardFacts | null | undefined,
+): Promise<boolean> {
+  if (isNeverActivated(tenant, false)) return true;
+  return (await pendingFirstCharge(prisma, tenantId, tenant.trialEndsAt, sub)) != null;
+}
+
+/**
+ * W-3058: the row as a business's OWN move from `from` to `to` leaves its special price: not charged yet, the price stays
+ * behind on the plan it was set for; paying, it comes along. Only the mark differs. Read-only.
+ */
+export async function afterOwnMove<T extends SpecialPriceRow & CardFacts>(
+  prisma: Zoned,
+  tenantId: string,
+  tenant: Parameters<typeof notYetCharged>[2],
+  row: T,
+  move: { from: string | null; to: string },
+): Promise<T> {
+  if (row.priceOverrideMonthly == null && row.priceOverrideAnnual == null) return row;
+  const staysBehind = await notYetCharged(prisma, tenantId, tenant, row);
+  return { ...row, priceOverridePlanKey: markAfterMove(row, { ...move, staysBehind }) };
+}
+
 export function trialCharge(trialEndsAt: Date, zone: string, now: Date): TrialCharge {
   const owed = firstOwedAfterTrial(trialEndsAt, zone);
   const startsAt = trialEndFor({ start: owed, now });
@@ -41,7 +86,7 @@ export function liveTrialEnd(
   return end && end > now ? end : null;
 }
 
-type TrialDb = Parameters<typeof resolveZone>[0] & {
+type TrialDb = Zoned & {
   tenant: { findUnique(args: unknown): Promise<unknown> };
 };
 

@@ -82,8 +82,18 @@ import { assertTenantNotPaymentOverdue, type OverdueEntryPoint } from "./payment
 import { billingPauseMode, paymentReinstatable } from "./dunning-config";
 import { adminLockedRefusal } from "./admin-lock-refusal";
 import { transitionToActiveTx, type PauseExit } from "./transition-to-active";
-import { liveTrialEnd } from "./trial-first-charge";
-import { CUSTOM_FEE_UNCHANGED, priceOverrideOf, prorationAllowedFor } from "./price-override";
+import { resolvePlanPrice } from "./plan-price";
+import { afterOwnMove, liveTrialEnd } from "./trial-first-charge";
+import {
+  CUSTOM_FEE_UNCHANGED,
+  feeFollows,
+  holdsPriceFor,
+  monthlyStep,
+  overrideOn,
+  priceOverrideOf,
+  prorationAllowedFor,
+  type SpecialPriceRow,
+} from "./price-override";
 import type { AddonBillingMode, PlanChangeAction } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { ADMIN_AUDIT_ENTITY, AdminAuditAction } from "../platform-admin/audit-actions.constant";
@@ -204,10 +214,20 @@ export interface PlanChangePreview {
    *  DOWNGRADE seat-cap check found the team over the target plan's `seatsIncluded`, and the chooser's
    *  acknowledgement keyed on it, never on `warning` (which composes unrelated notices). */
   seatAckRequired: boolean;
+  /** W-3058: what this business pays for the picked plan each cycle when a special price counts on it; null = the list price. */
+  ownPrice?: number | null;
   /** UPGRADE only (SA-786): the add-ons the target plan newly includes - free from commit, still ON. */
   includedAddons?: { sku: string; name: string }[];
   /** DOWNGRADE only (SA-786): the add-ons the target plan stops including - billed at the catalog price. */
   repricedAddons?: { sku: string; name: string; monthlyPrice: number }[];
+}
+
+/** What a special price comes to each cycle on `planKey`; null when that plan is at its list price. */
+function ownFigure(row: SpecialPriceRow | null, planKey: string, cycle: Cycle): number | null {
+  const own = overrideOn(row, planKey);
+  if (cycle !== "ANNUAL") return priceOverrideOf(row, planKey);
+  const price = own && resolvePlanPrice({ monthlyPrice: 0 }, own);
+  return price?.ok ? price.annual : null;
 }
 
 const ADMIN_ONLY_ADDON_MESSAGE =
@@ -527,6 +547,26 @@ export class SubscriptionMutationService {
     return normalizePlanKey(subPlanKey) ?? (tenantPlan ? planKeyFromEnum(tenantPlan) : null);
   }
 
+  /** W-3058: does this business hold a special monthly price for exactly `planKey`? Read only for a plan with no list price. */
+  private async holdsPriceOn(tenantId: string, planKey: string): Promise<boolean> {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: {
+        plan: true,
+        subscription: {
+          select: {
+            planKey: true,
+            priceOverrideMonthly: true,
+            priceOverrideAnnual: true,
+            priceOverridePlanKey: true,
+          },
+        },
+      },
+    });
+    const sub = tenant?.subscription;
+    return holdsPriceFor(sub, this.resolveFromPlanKey(sub?.planKey, tenant?.plan), planKey);
+  }
+
   /** Log and throw a B58 refusal. A handled 4xx is otherwise invisible — SentryExceptionFilter
    *  captures >= 500 only and there is no access log — so a money-path refusal logs like
    *  addon.guard.ts's denials. */
@@ -568,7 +608,11 @@ export class SubscriptionMutationService {
     const version = await this.catalog.getPublishedCatalog();
     // Unknown, custom, invite-only (S5/WP3a: never this self-service surface) and off-ladder (B218: a 400, not a 500
     // from planKeyToEnum() below) keys are refused: the ONE check, shared with the card-first checkout pick.
-    const def = assertSelfServePlanDef(version, input.planKey);
+    // W-3058: a plan with no list price may be picked by the business that holds a special price for it.
+    const holdsPrice =
+      findPlanDefinition(version.definitions, input.planKey)?.isCustom === true &&
+      (await this.holdsPriceOn(tenantId, input.planKey));
+    const def = assertSelfServePlanDef(version, input.planKey, undefined, holdsPrice);
     const quote = await this.proration.quote({
       planKey: input.planKey,
       cycle: input.cycle,
@@ -733,6 +777,9 @@ export class SubscriptionMutationService {
             periodEnd: true,
             billingInterval: true, // SA-1347: the yearly-row re-check under the lock
             priceOverrideMonthly: true,
+            priceOverrideAnnual: true,
+            priceOverridePlanKey: true,
+            nextChargeAt: true,
             basePriceSnapshot: true,
             stripeSubId: true,
             externalPayment: true,
@@ -908,7 +955,14 @@ export class SubscriptionMutationService {
       leavingToBill = leaving.toBill;
       // #2223 / SA-444c (ii): a negotiated fee is what the tenant pays — a cycle change or re-subscribe
       // moves the plan/cycle, never the price. Both upsert branches write override ?? catalog.
-      const override = priceOverrideOf(lockedSub);
+      // W-3058: a business not charged yet leaves the fee behind on the plan it was set for.
+      const own =
+        lockedSub &&
+        (await afterOwnMove(tx as never, tenantId, lockedTenant, lockedSub, {
+          from: lockedFromKey,
+          to: input.planKey,
+        }));
+      const override = priceOverrideOf(own, input.planKey);
       const newBase = override ?? def.monthlyPrice;
       const period = keepsTrial ? {} : { cycle: input.cycle, periodStart: now, periodEnd };
       await tx.tenantSubscription.upsert({
@@ -925,6 +979,7 @@ export class SubscriptionMutationService {
           currentPlan: planKeyToEnum(input.planKey),
           ...period,
           basePriceSnapshot: newBase,
+          ...(own && { priceOverridePlanKey: own.priceOverridePlanKey }),
           cancelAtPeriodEnd: false,
           downgradeToPlanKey: null,
           downgradeEffectiveAt: null,
@@ -1141,7 +1196,13 @@ export class SubscriptionMutationService {
     const [tenant, priorSub] = await Promise.all([
       this.prisma.tenant.findUnique({
         where: { id: tenantId },
-        select: { status: true, plan: true, planVersionId: true, trialEndsAt: true },
+        select: {
+          status: true,
+          readOnlyReason: true,
+          plan: true,
+          planVersionId: true,
+          trialEndsAt: true,
+        },
       }),
       this.prisma.tenantSubscription.findUnique({
         where: { tenantId },
@@ -1154,6 +1215,9 @@ export class SubscriptionMutationService {
           downgradeToPlanKey: true,
           cancelAtPeriodEnd: true,
           priceOverrideMonthly: true, // #2223: an override row's upgrade quotes 0
+          priceOverrideAnnual: true,
+          priceOverridePlanKey: true,
+          nextChargeAt: true,
           stripeSubId: true, // R2: a trialing / past_due / unpaid subscription quotes 0
           externalPayment: true, // SA-786 S6: the add-on billing mode (the sentence names the charge per mode)
           couponFull: true,
@@ -1167,6 +1231,15 @@ export class SubscriptionMutationService {
     // against — the cron only ever picks up a non-null downgradeEffectiveAt — so it routes to
     // SUBSCRIBE, which is what sets the period.
     const fromKey = this.resolveFromPlanKey(priorSub?.planKey, tenant?.plan);
+    // W-3058: the special price as this pick would leave it, and what the business then pays for the plan it picked.
+    const own =
+      tenant && priorSub
+        ? await afterOwnMove(this.prisma, tenantId, tenant, priorSub, {
+            from: fromKey,
+            to: planKey,
+          })
+        : null;
+    const ownPrice = ownFigure(own, planKey, cycle);
     // SA-1347: subscribe() refuses a yearly row (assertSubscribeNotYearlyRow), so the preview never routes
     // one to SUBSCRIBE: every pick that is not NOOP / KEEP_CURRENT is a contact-us.
     const yearlyRow = priorSub != null && billingIntervalOf(priorSub) !== "month";
@@ -1188,6 +1261,7 @@ export class SubscriptionMutationService {
         keepsRenewalAt: null,
         fromPlanKey: fromKey,
         seatAckRequired: false,
+        ownPrice,
         ...(liveTrialEnd(tenant, new Date()) && { keepsTrial: true }),
       };
     }
@@ -1222,6 +1296,7 @@ export class SubscriptionMutationService {
           keepsRenewalAt: priorSub.periodEnd,
           fromPlanKey: fromKey,
           seatAckRequired: false,
+          ownPrice,
           warning: "A scheduled change is pending — keeping your current plan cancels it.",
         };
       }
@@ -1232,6 +1307,7 @@ export class SubscriptionMutationService {
         keepsRenewalAt: null,
         fromPlanKey: fromKey,
         seatAckRequired: false,
+        ownPrice,
       };
     }
     if (yearlyRow) return yearlyContact();
@@ -1247,7 +1323,11 @@ export class SubscriptionMutationService {
     // lives in `priceOverrideMonthly` with a NULL catalog price, so ranking it would quote a
     // negative "due today" going in and book a POSITIVE MRR delta coming out. Screened before
     // ranking; a same-plan custom source still reaches NOOP/KEEP_CURRENT above.
-    if (publishedTargetDef?.isCustom || publishedSourceDef?.isCustom) {
+    // W-3058: except the plan the business holds a special price for: what it pays there is agreed.
+    if (
+      (publishedTargetDef?.isCustom && !holdsPriceFor(priorSub, fromKey, toKey)) ||
+      publishedSourceDef?.isCustom
+    ) {
       return {
         action: "CONTACT_SALES",
         proratedNow: null,
@@ -1282,6 +1362,7 @@ export class SubscriptionMutationService {
         keepsRenewalAt: null,
         fromPlanKey: fromKey,
         seatAckRequired: false,
+        ownPrice,
         warning: cycleWarnings.join(" "),
       };
     }
@@ -1293,18 +1374,20 @@ export class SubscriptionMutationService {
       const newMonthly =
         publishedTargetDef?.monthlyPrice != null ? Number(publishedTargetDef.monthlyPrice) : 0;
       // #2223 / SA-444a: an override row keeps its negotiated fee — quote 0 and say why.
-      const override = priceOverrideOf(priorSub);
-      const proratedNow =
-        override != null || !(await this.stripeProrates(priorSub.stripeSubId))
-          ? 0
-          : this.proration.proratedDiff(
-              {
-                cycle: priorSub.cycle,
-                periodStart: priorSub.periodStart,
-                periodEnd: priorSub.periodEnd,
-              },
-              newMonthly - oldMonthly,
-            );
+      const fees = {
+        before: priceOverrideOf(priorSub, fromKey),
+        after: priceOverrideOf(own, toKey),
+      };
+      const proratedNow = (await this.stripeProrates(priorSub.stripeSubId))
+        ? this.proration.proratedDiff(
+            {
+              cycle: priorSub.cycle,
+              periodStart: priorSub.periodStart,
+              periodEnd: priorSub.periodEnd,
+            },
+            monthlyStep(fees, { before: oldMonthly, after: newMonthly }),
+          )
+        : 0;
       // SA-786: the add-ons the new plan newly includes stop billing at commit and stay ON (free, still opt-in).
       const includedAddons = (
         await readEnteringInclusion(
@@ -1318,7 +1401,7 @@ export class SubscriptionMutationService {
       ).map((a) => ({ sku: a.code, name: a.name }));
       // upgrade() writes `cancelAtPeriodEnd: false` — say so before the tenant commits.
       const notes = [
-        ...(override != null ? [CUSTOM_FEE_UNCHANGED] : []),
+        ...(feeFollows(fees) ? [CUSTOM_FEE_UNCHANGED] : []),
         ...(priorSub.cancelAtPeriodEnd ? [CANCELLATION_REVOKED_WARNING] : []),
         ...(includedAddons.length
           ? [
@@ -1334,6 +1417,7 @@ export class SubscriptionMutationService {
         keepsRenewalAt: priorSub.periodEnd,
         fromPlanKey: fromKey,
         seatAckRequired: false,
+        ownPrice,
         includedAddons,
         ...(notes.length ? { warning: notes.join(" ") } : {}),
       };
@@ -1346,7 +1430,11 @@ export class SubscriptionMutationService {
     const warnings: string[] = [];
     if (priorSub.cancelAtPeriodEnd) warnings.push(CANCELLATION_REVOKED_WARNING);
     // #2223 / SA-444c (iii): the scheduled downgrade moves the plan, not a negotiated fee.
-    if (priceOverrideOf(priorSub) != null) warnings.push(CUSTOM_FEE_UNCHANGED);
+    if (
+      feeFollows({ before: priceOverrideOf(priorSub, fromKey), after: priceOverrideOf(own, toKey) })
+    ) {
+      warnings.push(CUSTOM_FEE_UNCHANGED);
+    }
     // SA-786 S6: the add-ons the target plan stops including start to bill at the TARGET version's catalog price,
     // named at the decision point. Priced from the same version the 02:00 sweep re-pins to (`targetVersionFor`).
     const repricedAddons = await this.previewRepricedAddons({
@@ -1367,6 +1455,7 @@ export class SubscriptionMutationService {
       keepsRenewalAt: null,
       fromPlanKey: fromKey,
       seatAckRequired: false,
+      ownPrice,
       repricedAddons,
       ...(warnings.length ? { warning: warnings.join(" ") } : {}),
     };
@@ -1477,18 +1566,19 @@ export class SubscriptionMutationService {
   /** B1371 K9: what the "downgrade scheduled" email states: the new price, the add-ons that start billing, the customer sentence. */
   private async downgradeNoticeDetails(
     tenantId: string,
-    sub: Parameters<SubscriptionMutationService["previewRepricedAddons"]>[0]["priorSub"] & {
-      priceOverrideMonthly?: unknown;
-      cycle?: unknown;
-      billingInterval?: string | null;
-    },
+    /** The row as the scheduled move leaves it. */
+    sub: Parameters<SubscriptionMutationService["previewRepricedAddons"]>[0]["priorSub"] &
+      SpecialPriceRow & {
+        cycle?: unknown;
+        billingInterval?: string | null;
+      },
     tenant: Parameters<typeof inclusionCatalogFor>[2],
     fromKey: string,
     toKey: string,
   ): Promise<DowngradeNoticeDetails> {
     const pinned = await inclusionCatalogFor(this.catalog, sub as never, tenant);
     const { def } = await targetVersionFor(this.catalog, pinned, toKey);
-    const override = priceOverrideOf(sub);
+    const override = priceOverrideOf(sub, toKey);
     const monthly = override ?? (def.monthlyPrice != null ? Number(def.monthlyPrice) : null);
     // #4393 L-4/N-1: annual is not paid monthly; read B L-4: a 100% coupon pays nothing.
     const price = billingIntervalOf(sub) === "month" && !sub.couponFull ? monthly : null;
@@ -1594,7 +1684,6 @@ export class SubscriptionMutationService {
     const version = await this.catalog.getPublishedCatalog();
     const def = version.definitions.find((d) => d.planKey === planKey);
     if (!def) throw new BadRequestException(`Unknown plan "${planKey}"`);
-    if (def.isCustom) throw new BadRequestException("Enterprise is a custom plan — contact sales.");
     // S5/WP3a: same invite-only gate as subscribe() — blocks moving TO an invite-only plan
     // (LITE) only; moving AWAY from one (the upsell path, R2.6) is never touched by this check.
     if (isInviteOnlyPlanKey(planKey)) {
@@ -1605,12 +1694,22 @@ export class SubscriptionMutationService {
       this.prisma.tenantSubscription.findUnique({ where: { tenantId } }),
       this.prisma.tenant.findUnique({
         where: { id: tenantId },
-        select: { plan: true, status: true, deletedAt: true, planVersionId: true },
+        select: {
+          plan: true,
+          status: true,
+          readOnlyReason: true,
+          trialEndsAt: true,
+          deletedAt: true,
+          planVersionId: true,
+        },
       }),
     ]);
+    const fromKey = this.resolveFromPlanKey(sub?.planKey, tenant?.plan);
+    if (def.isCustom && !holdsPriceFor(sub, fromKey, planKey)) {
+      throw new BadRequestException(CUSTOM_PLAN_MESSAGE);
+    }
     // #2583 / SA-513: a deleted tenant is refused before the transaction.
     if (tenant?.deletedAt) throw new NotFoundException("Tenant not found");
-    const fromKey = this.resolveFromPlanKey(sub?.planKey, tenant?.plan);
     // `fromKey` is never null for a loaded tenant (Tenant.plan defaults to STARTER), so it is
     // NOT the precondition. A row with no planKey of its own is only a real subscription when
     // the tenant is already ACTIVE (the manual-activation shape); otherwise it is a stub minted
@@ -1648,10 +1747,18 @@ export class SubscriptionMutationService {
     // #2460 / SA-464 (2): for EVERY row the ledger nets against what the MRR snapshot counted — the
     // stored basePriceSnapshot, NULL ⇒ 0 (a NULL-snapshot row books the full new price and the two
     // figures re-agree). The prorated CHARGE below still nets against the catalog entitlement.
-    const override = priceOverrideOf(sub);
+    // W-3058: a business not charged yet leaves the fee behind on the plan it was set for, or finds it again there.
+    const own = await afterOwnMove(this.prisma, tenantId, tenant!, sub, {
+      from: fromKey,
+      to: planKey,
+    });
+    const fees = { before: priceOverrideOf(sub, fromKey), after: priceOverrideOf(own, planKey) };
+    const override = fees.after;
     const newBase = override ?? newMonthly;
-    const quotedNow =
-      override != null ? 0 : this.proration.proratedDiff(sub, newMonthly - oldMonthly);
+    const quotedNow = this.proration.proratedDiff(
+      sub,
+      monthlyStep(fees, { before: oldMonthly, after: newMonthly }),
+    );
 
     // W-1338 L14: under the tenant-price lock; close the open payment link first.
     await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId);
@@ -1683,7 +1790,7 @@ export class SubscriptionMutationService {
       { prisma: this.prisma, stripe: this.stripe, logger: this.logger },
       planChangeArgs({
         tenantId,
-        sub,
+        sub: own,
         version,
         def,
         proration: "create_prorations",
@@ -1740,6 +1847,7 @@ export class SubscriptionMutationService {
           tenantId,
           planKey: sub.planKey,
           priceOverrideMonthly: sub.priceOverrideMonthly ?? null,
+          priceOverridePlanKey: sub.priceOverridePlanKey ?? null,
           // #2470 Opus fold (1): and the snapshot it read — a Pricing change commits the fee, then
           // reconcile's snapshot; an upgrade reading between them must lose, never double-book.
           basePriceSnapshot: sub.basePriceSnapshot ?? null,
@@ -1748,6 +1856,7 @@ export class SubscriptionMutationService {
           planKey,
           currentPlan: planKeyToEnum(planKey),
           basePriceSnapshot: override ?? def.monthlyPrice, // SA-444a: what the tenant pays
+          priceOverridePlanKey: own.priceOverridePlanKey,
           // Committing a plan change disarms every OTHER pending transition — the same fields
           // subscribe() clears. Leaving a downgrade armed would silently drop the tenant back
           // off the plan they just paid to upgrade to (billing-cron applyScheduledDowngrades
@@ -1813,7 +1922,7 @@ export class SubscriptionMutationService {
 
     return {
       proratedNow,
-      ...(override != null ? { note: CUSTOM_FEE_UNCHANGED } : {}),
+      ...(feeFollows(fees) ? { note: CUSTOM_FEE_UNCHANGED } : {}),
       subscription: await this.subscription.getSubscription(tenantId),
     };
   }
@@ -1863,7 +1972,13 @@ export class SubscriptionMutationService {
       this.prisma.tenantSubscription.findUnique({ where: { tenantId } }),
       this.prisma.tenant.findUnique({
         where: { id: tenantId },
-        select: { plan: true, status: true, planVersionId: true },
+        select: {
+          plan: true,
+          status: true,
+          readOnlyReason: true,
+          trialEndsAt: true,
+          planVersionId: true,
+        },
       }),
     ]);
     const fromKey = this.resolveFromPlanKey(sub?.planKey, tenant?.plan);
@@ -1891,6 +2006,14 @@ export class SubscriptionMutationService {
       );
     }
 
+    // W-3058: who keeps the special price is settled when the move is scheduled; scheduling the same move again changes nothing.
+    const own =
+      sub.downgradeToPlanKey === targetPlanKey
+        ? sub
+        : await afterOwnMove(this.prisma, tenantId, tenant!, sub, {
+            from: fromKey,
+            to: targetPlanKey,
+          });
     await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId); // W-1338 L14, under the lock
     // W-3024: a price already pushed for the old target comes off the card before the row points elsewhere
     if (sub.stripeSubId && sub.downgradeToPlanKey && sub.downgradeToPlanKey !== targetPlanKey)
@@ -1901,6 +2024,7 @@ export class SubscriptionMutationService {
         where: { tenantId },
         data: {
           downgradeToPlanKey: targetPlanKey,
+          priceOverridePlanKey: own.priceOverridePlanKey,
           downgradeEffectiveAt: sub.periodEnd,
           // B1371: no seat limit, so no login is ever kept or cut; the argument is accepted and ignored
           // (the column is dropped in a later release).
@@ -1932,7 +2056,7 @@ export class SubscriptionMutationService {
         customerNote: null,
       };
       try {
-        details = await this.downgradeNoticeDetails(tenantId, sub, tenant, fromKey, targetPlanKey);
+        details = await this.downgradeNoticeDetails(tenantId, own, tenant, fromKey, targetPlanKey);
       } catch (e) {
         this.logger.warn(
           `N3 downgrade notice details unavailable for tenant ${tenantId}: ${(e as Error).message}`,

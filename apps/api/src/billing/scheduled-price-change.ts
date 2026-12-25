@@ -19,6 +19,7 @@ import {
   type PlanChangeAudience,
 } from "./plan-change-stripe";
 import { resolvePlanPrice } from "./plan-price";
+import { overrideOn } from "./price-override";
 import { underTenantPriceLock } from "./price-lock";
 import { CHECKOUT_ADDON_EXPAND, stripeAddonItemIds } from "./stripe-addon-items";
 import {
@@ -179,6 +180,7 @@ export class ScheduledPriceChangeService {
           stripeSubId: true,
           priceOverrideMonthly: true,
           priceOverrideAnnual: true,
+          priceOverridePlanKey: true,
           downgradeToPlanKey: true,
         },
       });
@@ -191,8 +193,10 @@ export class ScheduledPriceChangeService {
         return false;
       }
       const version = await this.catalog.getVersionForTenant(sub.planVersionId);
-      const override = { monthly: sub.priceOverrideMonthly, annual: sub.priceOverrideAnnual };
-      const kept = resolvePlanPrice(findPlanDefinition(version.definitions, sub.planKey), override);
+      const kept = resolvePlanPrice(
+        findPlanDefinition(version.definitions, sub.planKey),
+        overrideOn(sub, sub.planKey),
+      );
       let targetDef = findPlanDefinition(version.definitions, sub.downgradeToPlanKey);
       if (!targetDef) {
         const published = await this.catalog.getPublishedVersion();
@@ -200,7 +204,7 @@ export class ScheduledPriceChangeService {
           ? findPlanDefinition(published.definitions, sub.downgradeToPlanKey)
           : undefined;
       }
-      const target = resolvePlanPrice(targetDef, override);
+      const target = resolvePlanPrice(targetDef, overrideOn(sub, sub.downgradeToPlanKey));
       if (!kept.ok || !target.ok) return true;
       const targetCents = toCents(target.monthly);
       if (targetCents === toCents(kept.monthly)) return false; // a custom fee: no lower price was pushed
@@ -300,6 +304,7 @@ export class ScheduledPriceChangeService {
         stripeSubId: true,
         priceOverrideMonthly: true,
         priceOverrideAnnual: true,
+        priceOverridePlanKey: true,
         downgradeToPlanKey: true,
       },
     });
@@ -320,14 +325,8 @@ export class ScheduledPriceChangeService {
         ? findPlanDefinition(published.definitions, scheduledTargetPlanKey)
         : undefined;
     }
-    const kept = resolvePlanPrice(keptDef, {
-      monthly: sub.priceOverrideMonthly,
-      annual: sub.priceOverrideAnnual,
-    });
-    const cleared = resolvePlanPrice(clearedDef, {
-      monthly: sub.priceOverrideMonthly,
-      annual: sub.priceOverrideAnnual,
-    });
+    const kept = resolvePlanPrice(keptDef, overrideOn(sub, sub.planKey));
+    const cleared = resolvePlanPrice(clearedDef, overrideOn(sub, scheduledTargetPlanKey));
     if (!kept.ok || !cleared.ok) {
       // A caller that is about to PRORATE from Stripe's price (an upgrade, an admin edit) must not go on blind.
       if (!opts.mustBeCleared) {
@@ -415,6 +414,7 @@ export class ScheduledPriceChangeService {
         stripeSubId: true,
         priceOverrideMonthly: true,
         priceOverrideAnnual: true,
+        priceOverridePlanKey: true,
         downgradeToPlanKey: true,
         downgradeEffectiveAt: true,
         tenant: { select: { status: true, deletedAt: true } },
@@ -443,10 +443,7 @@ export class ScheduledPriceChangeService {
       if (!published || !targetDef) return this.refuse(tenantId, "price_unresolvable", target);
       version = published;
     }
-    const price = resolvePlanPrice(targetDef, {
-      monthly: sub.priceOverrideMonthly,
-      annual: sub.priceOverrideAnnual,
-    });
+    const price = resolvePlanPrice(targetDef, overrideOn(sub, target));
     if (!price.ok) return this.refuse(tenantId, "price_unresolvable", target);
 
     let stripeSub: any;
