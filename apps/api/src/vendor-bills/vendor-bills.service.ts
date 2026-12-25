@@ -3885,19 +3885,22 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
     const applied = dto.allocations
       .map((a) => roundMoney(Number(a.amount)))
       .filter((amount) => amount > 0.001);
-    // The group id came from this business's own key.
-    const payments = await this.prisma.billPayment.findMany({ where: { paymentGroupId } });
-    if (applied.length && !payments.length) return null;
-    const bills = await this.prisma.forTenant().vendorBill.findMany({
-      where: { id: { in: payments.map((p) => p.vendorBillId) } },
-      select: { id: true, status: true, totalPaid: true },
+    const rows = await this.prisma.forTenant().vendorBill.findMany({
+      where: { payments: { some: { paymentGroupId } } },
+      select: { id: true, status: true, totalPaid: true, payments: { where: { paymentGroupId } } },
     });
+    const payments = rows.flatMap((b) => b.payments);
+    if (applied.length && !payments.length) return null;
     const excess = roundMoney(dto.totalAmount - applied.reduce((s, a) => roundMoney(s + a), 0));
     return {
       paymentGroupId,
       payments,
       excess: excess > 0.001 ? excess : 0,
-      bills: bills.map((b) => ({ ...b, totalPaid: Number(b.totalPaid) })),
+      bills: rows.map(({ id, status, totalPaid }) => ({
+        id,
+        status,
+        totalPaid: Number(totalPaid),
+      })),
     };
   }
 
