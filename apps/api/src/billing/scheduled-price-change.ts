@@ -485,7 +485,9 @@ export class ScheduledPriceChangeService {
 
     // Stripe's own clock too: if the renewal is already behind us there is nothing to schedule.
     const period = stripeSubscriptionPeriod(stripeSub, addonIds);
-    if (period ? period.periodEnd.getTime() <= now.getTime() : late) return noop("period_ended");
+    // Not readable: the date on the row counts.
+    const renewsAt = period?.periodEnd ?? sub.downgradeEffectiveAt;
+    if (renewsAt.getTime() <= now.getTime()) return noop("period_ended");
     // W-3027: the coming renewal still belongs to the plan being left. Same day-snap as the invoice, and its tolerance
     // mid-month; a later webhook or the sweep pushes for the renewal on the change's date.
     if (
