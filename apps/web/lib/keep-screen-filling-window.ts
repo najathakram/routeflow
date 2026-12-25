@@ -4,7 +4,11 @@
  * above it drop what was typed (W-2971).
  */
 export function keepScreenFillingWindow(event: Event) {
-  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  // The window on top: the last open Radix one (they append to <body> in the order they open). The signed-out
+  // sheet and other hand-rolled `role="dialog"` markup carry no `data-state`, wherever they sit in the page.
+  const dialog = Array.from(
+    document.querySelectorAll<HTMLElement>('[role="dialog"][data-state="open"]'),
+  ).pop();
   const body = dialog?.querySelector<HTMLElement>(":scope > .overflow-y-auto");
   if (!dialog || !body) return;
   if (dialog.offsetWidth >= window.innerWidth && body.scrollHeight > body.clientHeight) {
