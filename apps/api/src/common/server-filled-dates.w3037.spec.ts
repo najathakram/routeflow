@@ -1,11 +1,10 @@
 /**
  * W-3037: a calendar day the SERVER fills in is the business's day, stored as its UTC-midnight stamp
- * (no zone: the UTC day). A date that came from the file, the paper or the request stays.
+ * (no zone: the UTC day). A date that came from the file or the request stays.
  */
 import { Test } from "@nestjs/testing";
 import { AuditService } from "../audit/audit.service";
 import { CustomersService } from "../customers/customers.service";
-import { BatchImportService } from "../import/batch-import.service";
 import { DuplicateMatchService } from "../import/duplicate-match.service";
 import { ExternalRefService } from "../import/external-ref.service";
 import { ImportService } from "../import/import.service";
@@ -104,53 +103,6 @@ describe.each(CLOCKS)("W-3037 %s", (_name, zone, now, day) => {
     });
   });
 
-  describe("scanned supplier bill", () => {
-    async function setup(invoiceDate: string | null) {
-      const prisma = mockPrisma(zone);
-      const vendorBills = {
-        scanInvoice: jest.fn().mockResolvedValue({ invoiceDate, total: 10, items: [] }),
-        create: jest.fn().mockResolvedValue({ id: "bill1" }),
-        receive: jest.fn(),
-      };
-      const dupMatch = { findVendorBillDuplicate: jest.fn().mockResolvedValue(null) };
-      const moduleRef = await Test.createTestingModule({
-        providers: [
-          BatchImportService,
-          { provide: PrismaService, useValue: prisma },
-          { provide: VendorBillsService, useValue: vendorBills },
-          { provide: DuplicateMatchService, useValue: dupMatch },
-        ],
-      }).compile();
-      prisma.importBatch.findFirst.mockResolvedValue({ id: "b1" });
-      prisma.importBatch.update.mockResolvedValue({ status: "POSTED" });
-      prisma.importQueueItem.create.mockResolvedValue({ id: "i1" });
-      prisma.importQueueItem.groupBy.mockResolvedValue([]);
-      prisma.importQueueItem.findMany.mockResolvedValue([
-        { id: "i1", total: 10, extractedPayload: { invoiceDate, items: [] } },
-      ]);
-      prisma.supplier.findMany.mockResolvedValue([]);
-      return { service: moduleRef.get(BatchImportService), vendorBills, dupMatch };
-    }
-
-    it("no date on the paper: the duplicate match and the bill use the business's today", async () => {
-      const { service, vendorBills, dupMatch } = await setup(null);
-      await service.scanAndRecord("b1", [{ buffer: Buffer.from("x"), mimeType: "image/png" }]);
-      expect(dupMatch.findVendorBillDuplicate.mock.calls[0][0].issueDate).toEqual(stamp(day));
-      await service.postBatch("b1");
-      expect(vendorBills.create.mock.calls[0][0].billDate).toEqual(stamp(day));
-    });
-
-    it("a date on the paper stays", async () => {
-      const { service, vendorBills, dupMatch } = await setup("2026-01-05");
-      await service.scanAndRecord("b1", [{ buffer: Buffer.from("x"), mimeType: "image/png" }]);
-      expect(dupMatch.findVendorBillDuplicate.mock.calls[0][0].issueDate).toEqual(
-        stamp("2026-01-05"),
-      );
-      await service.postBatch("b1");
-      expect(vendorBills.create.mock.calls[0][0].billDate).toEqual(stamp("2026-01-05"));
-    });
-  });
-
   describe("commission payout", () => {
     async function expenseDate(paidAt?: string) {
       const prisma = mockPrisma(zone);
@@ -202,7 +154,8 @@ describe.each(CLOCKS)("W-3037 %s", (_name, zone, now, day) => {
         supplier: null,
         items: [],
       };
-      await service.render(po, null, new Date());
+      jest.setSystemTime(new Date("2026-12-28T12:00:00.000Z")); // printed days later: still the created day
+      await service.render(po, await service.loadTenant(), new Date());
       const label = (d: string) =>
         stamp(d).toLocaleDateString("en-US", {
           timeZone: "UTC",

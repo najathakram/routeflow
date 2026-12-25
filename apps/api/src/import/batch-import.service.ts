@@ -14,8 +14,6 @@ import { matchSupplier } from "./supplier-match";
 import type { UpdateBatchItemDto } from "./dto/update-batch-item.dto";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { requireTenantContext } from "../common/require-tenant-context";
-import { startOfCalendarDay } from "../common/calendar-date";
-import { tenantTimeZone } from "../common/tenant-time-zone";
 
 /** The actual shape vendor-bills.scanInvoice returns (see its prompt schema + line matcher). */
 type ScanConfidence = "high" | "medium" | "low" | "none";
@@ -188,9 +186,7 @@ export class BatchImportService {
   private async classifyAndPersist(itemId: string, batchId: string, extracted: ExtractedInvoice) {
     const invoiceNumber = extracted.invoiceNumber ?? null;
     const total = Number(extracted.total ?? 0);
-    const issueDate = extracted.invoiceDate
-      ? new Date(extracted.invoiceDate)
-      : startOfCalendarDay(new Date(), await tenantTimeZone(this.prisma));
+    const issueDate = extracted.invoiceDate ? new Date(extracted.invoiceDate) : new Date();
     const lines = extracted.items ?? [];
 
     // A line is unmatched if the scanner found no product for it (confidence "none").
@@ -436,7 +432,6 @@ export class BatchImportService {
       where: { batchId: id, tenantId, status: "CLEAN" },
     });
 
-    const today = startOfCalendarDay(new Date(), await tenantTimeZone(this.prisma));
     let posted = 0;
     let adopted = 0;
     let duplicates = 0;
@@ -470,7 +465,8 @@ export class BatchImportService {
       // Use the invoice's OWN date for costing/AP aging — falling back to
       // today only when the scan genuinely didn't extract one.
       const extractedDate = payload.invoiceDate ? new Date(payload.invoiceDate) : null;
-      const billDate = extractedDate && !isNaN(extractedDate.getTime()) ? extractedDate : today;
+      const billDate =
+        extractedDate && !isNaN(extractedDate.getTime()) ? extractedDate : new Date();
       const notes = item.invoiceNumber
         ? formatSupplierInvoiceNote(item.invoiceNumber)
         : "Batch import";
