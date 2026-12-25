@@ -270,9 +270,12 @@ export function buildPriceAdjustmentUpdates(args: {
         categoriesById.get(item.trackedCategoryId),
       );
       if (r.warn) warn?.(`applyPriceAdjustment: invoice line ${item.id}: ${r.warn}`);
-      // W-3068: the pieces did not move, so neither does a tax per piece the line stored.
-      if (r.reason !== "kept-unpriceable")
-        data.categoryTaxAmount = heldPieceTax(item, item, undefined) ?? r.amount;
+      if (r.reason !== "kept-unpriceable") {
+        const live = unitsPerBoxByProduct.get(item.productId);
+        const sold = item.unitsPerBox ?? item.soldPack ?? live;
+        const repriced = { ...item, unitPrice: newPrice };
+        data.categoryTaxAmount = heldPieceTax(item, repriced, { sold, live }, r.amount); // W-3068
+      }
       if (r.stamp) Object.assign(data, r.stamp);
     }
     updates.push({ id: item.id, data });

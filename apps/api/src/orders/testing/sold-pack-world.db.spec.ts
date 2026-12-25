@@ -442,7 +442,7 @@ export async function buildSoldPackWorlds(specFile: string) {
       await p.order.update({ where: { id: o.id }, data: { total } });
       for (const i of await invoices()) {
         await p.invoiceItem.updateMany({ where: { invoiceId: i.id }, data: set });
-        await p.invoice.update({ where: { id: i.id }, data: { total } });
+        await p.invoice.update({ where: { id: i.id }, data: { total, taxAmount: tax } });
       }
     }
     return {

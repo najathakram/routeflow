@@ -252,9 +252,7 @@ export function buildMergeLineWrites(
     const liveUpb = older ? 1 : opts.liveUnitsPerBoxFor(productId);
     /** W-3068: the tax of `lines` on the one line they become. */
     const taxOf = (...lines: MergeLine[]) =>
-      hasPieceTax(lines[0])
-        ? { categoryTaxAmount: foldedPieceTax(lines, opts.liveUnitsPerBoxFor(productId)) }
-        : {};
+      hasPieceTax(lines[0]) ? { categoryTaxAmount: foldedPieceTax(lines) } : {};
     const { groups, disagreement, packsSeen, usedLivePack } = groupContributionsByPack(
       winnerLinesForProduct,
       losers,

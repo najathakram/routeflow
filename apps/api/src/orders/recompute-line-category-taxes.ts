@@ -61,7 +61,8 @@ export async function recomputeLineCategoryTaxes(
   await markSoldPack(tx, lines); // after today's packs: pack-history.ts says why
   let sum = 0;
   for (const li of lines) {
-    const pack = li.soldPack ?? upbMap.get(li.productId);
+    const live = upbMap.get(li.productId);
+    const pack = li.soldPack ?? live;
     const priced = recomputeCategoryTax(
       {
         ...trioOf(li),
@@ -74,7 +75,15 @@ export async function recomputeLineCategoryTaxes(
     // exempt: the amount is 0 and nothing is stamped or warned (the trio stays as snapshotted)
     const result = isTaxExempt
       ? { ...priced, amount: 0, stamp: null, warn: null }
-      : { ...priced, amount: heldPieceTax(heldLineOf(held, li), li, pack) ?? priced.amount };
+      : {
+          ...priced,
+          amount: heldPieceTax(
+            heldLineOf(held, li),
+            li,
+            { sold: li.unitsPerBox ?? pack, live },
+            priced.amount,
+          ),
+        };
     if (look) {
       li.categoryTaxAmount = result.amount;
       continue;

@@ -237,7 +237,7 @@ describeDb("W-3068: a tax per piece follows the pack the line was sold in", () =
       const { pieces: _p, ...money } = right(sold, 1);
       await settled(w, money); // the state report has no size to read: today's pack, a named limit
       await w.edit({ qty: 2 });
-      await settled(w, { tax: right(sold, 2).tax });
+      await settled(w, { tax: sold.to ? 4.8 : 0.2 }); // touched: today's pack, as on master (amendment 1)
     });
 
     it.each([A, B])(
@@ -256,7 +256,7 @@ describeDb("W-3068: a tax per piece follows the pack the line was sold in", () =
     );
   });
 
-  describe("a line already stored wrong saves and moves as on master", () => {
+  describe("a line stored with too much saves and moves as on master", () => {
     it.each(["PAID", "PENDING", "DRAFT", "memo"])(
       "2.40 on goods of 1.00, %s, quantity 2: 6.80",
       async (st) => {
