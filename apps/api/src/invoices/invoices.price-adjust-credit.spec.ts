@@ -29,7 +29,11 @@ import { PrismaService } from "../prisma/prisma.service";
 import { createMockPrisma } from "../testing/prisma-mock";
 import { loadCreditExposure } from "./credit-exposure";
 import { InvoicesService } from "./invoices.service";
-import { assertBulkRaiseCredit, commitPriceAdjustment } from "./price-adjustment-ledger";
+import {
+  assertBulkRaiseCredit,
+  bulkWriteOrder,
+  commitPriceAdjustment,
+} from "./price-adjustment-ledger";
 
 const autoMock = () =>
   new Proxy({} as Record<string | symbol, jest.Mock>, {
@@ -193,6 +197,36 @@ describe("C-2b: a price adjustment that raises an issued plain invoice is judged
     expect(prisma.invoice.update).not.toHaveBeenCalled();
     expect(ledger.correctSaleForPriceChange).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ["under the limit", 140, "fits", ["inv-1", "inv-2"]],
+    ["over the limit", 160, API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED, ["inv-2", "inv-1"]],
+  ])(
+    "W-3095: a raise with no status is judged like an issued one, %s",
+    async (_n, to, answer, order) => {
+      arrange([invoiceOf(1, 100)]); // the customer and its limit, 1000
+      const totals = new Map([["inv-1", to]]);
+      const judged = (status: InvoiceStatus | null) =>
+        assertBulkRaiseCredit(
+          prisma,
+          [{ inv: { ...invoiceOf(1, 100), status } }],
+          totals,
+          true,
+          true,
+        ).then(
+          () => ({ code: "fits" }),
+          (e) => e.getResponse(),
+        );
+      const issued = await judged(InvoiceStatus.SENT);
+      expect(issued).toMatchObject({ code: answer });
+      expect(await judged(null)).toEqual(issued);
+      // so an order's draft counts as owed: over the limit the plain invoice is written first
+      const draft = invoiceOf(1, 100, { orderId: "ord-1", status: InvoiceStatus.DRAFT });
+      const plans = [{ inv: draft }, { inv: invoiceOf(2, 100) }];
+      const written = await bulkWriteOrder(prisma, plans, totals, true);
+      expect(written.map((p) => p.inv.id)).toEqual(order);
+    },
+  );
 
   describe("P3 never judged, and no exposure read", () => {
     it("a plain DRAFT target's raise (SINGLE and bulk)", async () => {
