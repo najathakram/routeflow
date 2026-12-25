@@ -53,6 +53,7 @@ import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { defaultExpiryDate, defaultIssueDate } from "./estimate-date-defaults";
 import { newClientId } from "@/lib/new-client-id";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
+import { stillWrong } from "../vendor-bills/_components/bill-errors";
 
 // ─── Estimate Line Item ───────────────────────────────────────────────────────
 
@@ -178,7 +179,7 @@ export function CreateEstimateModal({
   const [expiryDate, setExpiryDate] = React.useState(() => defaultExpiryDate(issueDate));
   const [notes, setNotes] = React.useState("");
   const [terms, setTerms] = React.useState("");
-  const [errors, setErrors] = React.useState<Record<string, string>>({});
+  const [flagged, setErrors] = React.useState<Record<string, string>>({});
   const formRef = React.useRef<HTMLFormElement>(null);
   // W-2989: run on a refused press only; `errors` also changes when a product is added.
   const showWhy = useRevealFirst(formRef);
@@ -482,9 +483,8 @@ export function CreateEstimateModal({
 
   const priceBlocked = pricingGate.blockSave;
 
-  function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    if (priceBlocked) return;
+  // Why a press is refused, by field. A message shows only while its field is still wrong.
+  function problems() {
     const errs: Record<string, string> = {};
     if (!selectedCustomer) errs.customer = "Select a customer.";
     if (!issueDate) errs.issueDate = "Issue date is required.";
@@ -493,6 +493,14 @@ export function CreateEstimateModal({
     else
       for (const li of lineItems)
         if (!isPriceText(li.priceText)) errs[`price_${li.tempId}`] = "Enter a price (like 12.50).";
+    return errs;
+  }
+  const errors = stillWrong(flagged, problems());
+
+  function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (priceBlocked) return;
+    const errs = problems();
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
       showWhy();
@@ -937,7 +945,7 @@ export function CreateEstimateModal({
                             aria-label={"Price for " + li.productName}
                             value={li.priceText}
                             {...invalidProps(
-                              isPriceText(li.priceText) ? undefined : errors[`price_${li.tempId}`],
+                              errors[`price_${li.tempId}`],
                               `est-price-err-${li.tempId}`,
                             )}
                             onChange={(e) => setPrice(li.tempId, e.target.value)}
@@ -959,7 +967,7 @@ export function CreateEstimateModal({
                           originalPrice: li.listPrice,
                         }) && <span className="line-through">{fmt(li.listPrice)}</span>}
                     </div>
-                    {errors[`price_${li.tempId}`] && !isPriceText(li.priceText) && (
+                    {errors[`price_${li.tempId}`] && (
                       <p id={`est-price-err-${li.tempId}`} className="mt-1 text-xs text-danger">
                         {errors[`price_${li.tempId}`]}
                       </p>

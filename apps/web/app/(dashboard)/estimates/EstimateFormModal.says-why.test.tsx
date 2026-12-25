@@ -79,4 +79,28 @@ describe("estimate window: Create says why (W-2989)", () => {
     expect(within(dialog).queryByText("Enter a price (like 12.50).")).toBeNull();
     expect(price).not.toHaveAttribute("aria-invalid");
   });
+
+  it("the customer and date words and marks go once each is corrected", async () => {
+    renderWithProviders(<CreateEstimateModal isOpen onClose={jest.fn()} onSuccess={jest.fn()} />);
+    const dialog = await screen.findByRole("dialog");
+    const user = userEvent.setup();
+    const [issue, expiry] = Array.from(
+      dialog.querySelectorAll<HTMLInputElement>('input[type="date"]'),
+    );
+    fireEvent.change(issue!, { target: { value: "" } });
+    fireEvent.change(expiry!, { target: { value: "" } });
+    await user.click(within(dialog).getByRole("button", { name: "Create estimate" }));
+    await user.type(within(dialog).getByPlaceholderText(/search customers/i), "Acme");
+    await user.click(await within(dialog).findByRole("button", { name: /Acme Foods/ }));
+    expect(within(dialog).queryByText("Select a customer.")).toBeNull();
+    for (const [field, words] of [
+      [issue!, "Issue date is required."],
+      [expiry!, "Expiry date is required."],
+    ] as const) {
+      expect(within(dialog).getByText(words)).toBeInTheDocument();
+      fireEvent.change(field, { target: { value: "2026-12-30" } });
+      expect(within(dialog).queryByText(words)).toBeNull();
+      expect(field).not.toHaveAttribute("aria-invalid");
+    }
+  });
 });
