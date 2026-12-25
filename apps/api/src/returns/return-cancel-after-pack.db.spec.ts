@@ -30,6 +30,7 @@ import { NumberingService } from "../import/numbering.service";
 import { OrdersService } from "../orders/orders.service";
 import { INVOICE_EDIT_STUBS } from "../orders/testing/invoice-edit-stubs";
 import { PrismaService } from "../prisma/prisma.service";
+import { recordPackChange } from "../products/pack-history";
 import { applyPackIntroduction } from "../products/pack-intro-apply";
 import { RegulatedLedgerService } from "../regulated/regulated-ledger.service";
 import { SalesFactsService } from "../sales-facts/sales-facts.service";
@@ -672,6 +673,36 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       expect(await stock(w)).toBe(120);
       expect(await parks(w)).toHaveLength(1);
     }, 60_000);
+
+    it.each([
+      ["cleared: 24, not 2", null, 24],
+      ["cleared, then 24: parks as before", 24, 0],
+    ])(
+      "W-3008: 2 back of a line of 12-packs, pack %s",
+      async (_name, to, added) => {
+        const w = await seed("c4own");
+        await stocked(w, { currentStock: 100, unitsPerBox: 12 });
+        const change = (pack: number | null) =>
+          inTenant(w, () =>
+            prisma.tenantTransaction(async (tx) => {
+              await recordPackChange(tx, {
+                tenantId: w.tenantId,
+                productId: w.productId,
+                to: pack,
+              });
+              await tx.product.update({ where: { id: w.productId }, data: { unitsPerBox: pack } });
+            }),
+          );
+        await change(null);
+        if (to) await change(to);
+
+        await standardReturn(w, 2);
+
+        expect(await stock(w)).toBe(100 + added);
+        expect(await parks(w)).toHaveLength(added ? 0 : 1);
+      },
+      60_000,
+    );
 
     it("guard: a line's own pack multiplies with the answer: 1 box of 3 at x8 is 24", async () => {
       const w = await seed("c4basis");

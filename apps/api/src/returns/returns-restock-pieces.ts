@@ -128,9 +128,9 @@ const DIFFERENT_PACKS = "the product is on order lines with different packs";
  * it restocks is multiplied by the answers the line hasn't crossed yet (A-4, `introsAfterLine`). Lines that disagree
  * park. Sales facts read without it.
  *
- * W-3008: on that path, a product whose lines were ALL sold plain before its pack changed, at one size, restocks at that size
- * (products/pack-history.ts already counts it in today's pieces): 2 back of a line of 12-packs is 24, not 2, once the pack is
- * cleared. Anything less sure is read as before.
+ * W-3008: on that path, where the rules above find a factor of 1, a product whose lines were ALL sold plain before its pack
+ * changed, at one size, restocks at that size (products/pack-history.ts already counts it in today's pieces): 2 back of a
+ * line of 12-packs is 24, not 2, once the pack is cleared. What parks still parks.
  */
 export function standardRestockResolver(
   tx: any,
@@ -182,23 +182,19 @@ export function standardRestockResolver(
         reason: "no live order line for this product on the order to read a pack from",
       };
     }
-    if (inTodaysPieces) {
-      const mine = lines.filter((l) => l.productId === item.productId);
-      const own = await ownPacksOf(tx, mine);
-      const sizes = new Set(mine.map((l) => own.get(l)));
-      const [size] = sizes;
-      if (sizes.size === 1 && size != null) return { pieces: qty * size };
-    }
     if ("unknown" in basis) return { unknown: true, reason: basis.reason };
     if ("mixed" in basis) {
       return { unknown: true, reason: DIFFERENT_PACKS };
     }
     if (inTodaysPieces) {
+      const mine = lines.filter((l) => l.productId === item.productId);
+      const own = await ownPacksOf(tx, mine);
+      const sizes = new Set(mine.map((l) => own.get(l)));
+      const [size] = sizes;
+      if (basis.factor === 1 && sizes.size === 1 && size != null) return { pieces: qty * size };
       const intros = await boxIntrosOf(tx, item.productId);
       const answers = new Set(
-        lines
-          .filter((l) => l.productId === item.productId)
-          .map((l) => packFactor(introsAfterLine(intros, l, l.product?.unitsPerBox))),
+        mine.map((l) => packFactor(introsAfterLine(intros, l, l.product?.unitsPerBox))),
       );
       if (answers.size > 1) return { unknown: true, reason: DIFFERENT_PACKS };
       return { pieces: qty * basis.factor * [...answers][0] };
