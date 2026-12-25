@@ -1230,7 +1230,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
                 }
                 const quoted = (await quote(id, "SCALE")).change.proratedNow;
                 await api.upgrade(user(id), { planKey: "SCALE" } as any);
-                const [, sent] = card.fake.updateSubscription.mock.calls.at(-2);
+                const [, sent] = card.fake.updateSubscription.mock.calls.at(-2)!;
                 expect(sent.items[0].price_data.unit_amount).toBe(24000); // put back first, then prorated
                 expect(Math.abs(stripeCharges(card, 24000) - quoted)).toBeLessThan(0.011);
                 expect(await pays(id, card)).toEqual(all("SCALE", SCALE));
