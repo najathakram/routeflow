@@ -1213,4 +1213,86 @@ describe("N. a card a payment page started at the moved price carries the note t
       metadata,
     );
   });
+
+  /** The real completion, plan-change hook on: only the database and Stripe are stand-ins. */
+  const completeFromPage = async (w: ReturnType<typeof world>) => {
+    const { id, params } = Object.values(w.pages.sessions).at(-1) as any;
+    startFromPage(w);
+    const row: any = w.db.subs[0];
+    const tenant: any = { ...row.tenant, readOnlyReason: null, id: "t1", planVersionId: "v1" };
+    Object.assign(row, { stripeSubId: null, externalPayment: true });
+    const read = w.card.getSubscription.getMockImplementation()!;
+    w.card.getSubscription.mockImplementation(async () => ({
+      ...(await read()),
+      customer: "cus_1",
+    }));
+    const db: any = w.prisma;
+    const find = db.tenant.findUnique;
+    const write = async ({ data }: any) => {
+      Object.assign(tenant, data);
+      row.tenant.status = tenant.status;
+    };
+    db.tenant = {
+      findUnique: async () => ({ ...(await find()), ...tenant }),
+      findUniqueOrThrow: async () => ({ ...tenant }),
+      update: write,
+      updateMany: async (q: any) => {
+        if (q.data.status === tenant.status) return { count: 0 };
+        await write(q);
+        return { count: 1 };
+      },
+    };
+    db.tenantSubscription.upsert = async ({ update }: any) => ({ ...Object.assign(row, update) });
+    db.tenantFeatureConfigSnapshot = { findFirst: async () => null };
+    db.$executeRaw = async () => 0;
+    db.$transaction = async (fn: any) => fn(db);
+    const billing = w.billing as any;
+    billing.planTransition = {
+      isEnabled: async () => true,
+      prepare: async () => ({ enabled: true }),
+      onPlanChange: async () => {},
+      invalidateCaches: () => {},
+    };
+    Object.assign(billing.mutations, {
+      inclusionCatalog: async () => undefined,
+      adoptCheckoutAddons: async () => {},
+      invalidatePlanCaches: () => {},
+    });
+    jest.spyOn(billing, "syncCoupon").mockResolvedValue(undefined);
+    await billing.onCheckoutCompleted({
+      id,
+      metadata: params.metadata,
+      subscription: "sub_1",
+      customer: "cus_1",
+      payment_status: "paid",
+    });
+    const booked = billing.events.emit.mock.calls
+      .filter((c: any[]) => typeof c[3]?.amountDelta === "number")
+      .map((c: any[]) => [c[1], c[3].amountDelta]);
+    return { row, booked };
+  };
+  const counted: Business = { ...paidByHand, cardEnded: true, sub: { basePriceSnapshot: 199 } };
+  it.each<[string, Business, string, number, unknown, number]>([
+    ["a counted business, same package", counted, "GROWTH", 199, [["plan.changed", 0]], 9900],
+    ["a trial, same package", trial, "GROWTH", 199, [["subscription.resumed", 199]], 9900],
+    ["a counted business, other package", counted, "SCALE", 499, [["plan.changed", 300]], 49900],
+  ])(
+    "completion for %s books its own price once",
+    async (_n, business, planKey, base, booked, card) => {
+      const w = world(business);
+      await w.billing.createCheckoutSession("t1", {
+        surface: "TENANT_SELF",
+        pick: { planKey, gate: async () => {} },
+      });
+      const done = await completeFromPage(w);
+      expect([done.row.planKey, done.row.basePriceSnapshot, done.booked, w.atStripe()]).toEqual([
+        planKey,
+        base,
+        booked,
+        card,
+      ]);
+      // as an upgrade does: a business that pays for another package isn't moved off it by its old plan
+      expect(done.row.downgradeToPlanKey).toBe(planKey === "GROWTH" ? "STARTER" : null);
+    },
+  );
 });

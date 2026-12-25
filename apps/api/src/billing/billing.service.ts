@@ -269,7 +269,7 @@ const isDeadlockOrSerialization = (err: unknown): boolean => {
  * The ONE shape that disarms a scheduled plans-as-data downgrade (L-072: never hand-type it twice).
  * Spread by the two Stripe lifecycle handlers that must cancel a pending downgrade, both of which
  * are CANCELLATIONS superseding it: subscription deleted, and subscription updated to
- * cancel_at_period_end. A function, not a const, so each write gets a fresh mutable
+ * cancel_at_period_end; and by a paid pick of another package (W-3024). A function, not a const, so each write gets a fresh mutable
  * `retainedUserIds` array Prisma's String[] input accepts.
  *
  * B216 (owner ruling 2026-09-14): REINSTATEMENT no longer disarms — see `scheduleLeftArmed()`.
@@ -2691,11 +2691,13 @@ export class BillingService {
     const holdsPlan = (!!pick && !settled) || pickSession.status === "INVALID" || priceMismatch;
     let resolvedBasePrice: number | null = null;
     try {
-      resolvedBasePrice = applyPick
-        ? pick.monthly
-        : holdsPlan
-          ? null
-          : (await this.pricing.resolveCatalogPricing(tenantId)).monthly;
+      // W-3024: a card a move priced (its note) is quoted below the package: book the package's own price
+      resolvedBasePrice =
+        applyPick && !stripeSub.metadata?.[PUSHED_PRICE_META]
+          ? pick.monthly
+          : holdsPlan
+            ? null
+            : (await this.pricing.resolveCatalogPricing(tenantId)).monthly;
     } catch (err) {
       this.logger.warn(
         `checkout.session.completed: could not resolve catalog price for tenant ${tenantId} (${(err as Error).message}) — planKey recorded, basePriceSnapshot left unset`,
@@ -3165,6 +3167,10 @@ export class BillingService {
         ...(planKeyForCheckout ? { planKey: planKeyForCheckout } : {}),
         ...(applyPick && planKeyForCheckout
           ? { currentPlan: planKeyToEnum(planKeyForCheckout) }
+          : {}),
+        // W-3024: as an upgrade does: an old scheduled move never takes a business off the package it just paid for
+        ...(applyPick && planKeyForCheckout && planKeyForCheckout !== existingOverride?.planKey
+          ? disarmedDowngrade()
           : {}),
         ...(planKeyForCheckout && resolvedBasePrice != null && !hasNegotiatedOverride
           ? { basePriceSnapshot: resolvedBasePrice }
