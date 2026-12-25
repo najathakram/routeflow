@@ -139,3 +139,11 @@ export function useResyncOnZone(
     if (current === before && next !== before) apply(next);
   }, [zone, defaultFor, current, apply]);
 }
+
+/** A date box that starts on the business's today and follows the zone: the value, its setter and today itself. */
+export function useTodayField(): [string, (day: string) => void, string] {
+  const zone = useTenantTimeZone();
+  const [day, setDay] = React.useState(() => tenantTodayIso(zone));
+  useResyncOnZone(zone, tenantTodayIso, day, setDay);
+  return [day, setDay, tenantTodayIso(zone)];
+}

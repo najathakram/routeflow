@@ -38,6 +38,16 @@ import {
 
 const RACED = "Another assignment change raced this one — reload and retry.";
 
+/** A save that lost a race to an equal row answers with a sentence, not a bare server error. */
+async function orConflict<T>(save: PromiseLike<T>, message: string): Promise<T> {
+  try {
+    return await save;
+  } catch (err) {
+    if ((err as { code?: string })?.code === "P2002") throw new ConflictException(message);
+    throw err;
+  }
+}
+
 /** The business's calendar, read once per request. */
 type Calendar = { zone: string | null; today: string };
 
@@ -275,18 +285,10 @@ export class SalesAgentsService {
         refs: [{ type: "SalesAgent", id: agentId, label: await this.agentName(db, agentId) }],
       }));
     } else {
-      try {
-        rate = await db.salesAgentRate.create({
-          data: { agentId, ratePct: dto.ratePct, effectiveFrom },
-        });
-      } catch (err) {
-        if ((err as { code?: string })?.code === "P2002") {
-          throw new ConflictException(
-            "A rate already exists for this agent at that effective date/time.",
-          );
-        }
-        throw err;
-      }
+      rate = await orConflict(
+        db.salesAgentRate.create({ data: { agentId, ratePct: dto.ratePct, effectiveFrom } }),
+        "A rate already exists for this agent at that effective date/time.",
+      );
     }
     if (!replaced && !hasStarted(effectiveFrom, cal)) return { rate };
     const recompute = await this.commissionEngine.recomputeCommissionRange(
@@ -336,18 +338,12 @@ export class SalesAgentsService {
         ],
       }));
     } else {
-      try {
-        rate = await db.customerCommissionRate.create({
+      rate = await orConflict(
+        db.customerCommissionRate.create({
           data: { customerId: dto.customerId, agentId, ratePct: dto.ratePct, effectiveFrom },
-        });
-      } catch (err) {
-        if ((err as { code?: string })?.code === "P2002") {
-          throw new ConflictException(
-            "A customer rate already exists at that effective date/time.",
-          );
-        }
-        throw err;
-      }
+        }),
+        "A customer rate already exists at that effective date/time.",
+      );
     }
     if (!replaced && !hasStarted(effectiveFrom, cal)) return { rate };
     const recompute = await this.commissionEngine.recomputeCommissionRange(
@@ -436,33 +432,24 @@ export class SalesAgentsService {
     return { assignment, changed: true, replaced };
   }
 
-  private async assignmentTransaction<T>(
-    work: (tx: any) => Promise<T>,
-    options?: { timeout: number },
-  ): Promise<T> {
-    try {
-      return await this.prisma.tenantTransaction(work, options);
-    } catch (err) {
-      if ((err as { code?: string })?.code === "P2002") throw new ConflictException(RACED);
-      throw err;
-    }
-  }
-
   async addAssignment(agentId: string, dto: AddAgentAssignmentDto, user: JwtPayload) {
     await this.ensureActiveAgent(agentId);
     await assertRefsInTenant(this.prisma, { customerIds: [dto.customerId] });
     const cal = await this.calendar();
     const effectiveFrom = this.startFrom(dto.effectiveFrom, cal);
-    const { assignment, changed, replaced } = await this.assignmentTransaction((tx) =>
-      this.assignCustomer(
-        tx,
-        dto.customerId,
-        agentId,
-        effectiveFrom,
-        !!dto.effectiveFrom,
-        cal,
-        user,
+    const { assignment, changed, replaced } = await orConflict(
+      this.prisma.tenantTransaction((tx) =>
+        this.assignCustomer(
+          tx,
+          dto.customerId,
+          agentId,
+          effectiveFrom,
+          !!dto.effectiveFrom,
+          cal,
+          user,
+        ),
       ),
+      RACED,
     );
     if (!changed || (!replaced && !hasStarted(effectiveFrom, cal))) return { assignment };
     const recompute = await this.commissionEngine.recomputeCommissionRange(
@@ -480,15 +467,18 @@ export class SalesAgentsService {
     const dated = !!dto.effectiveFrom;
     // One order for every list, so two bulk changes wait for each other instead of deadlocking. 500 same-day
     // replacements are some 4,500 statements, more than the default 5 s holds.
-    const results = await this.assignmentTransaction(
-      async (tx) => {
-        const out: Awaited<ReturnType<SalesAgentsService["assignCustomer"]>>[] = [];
-        for (const id of [...dto.customerIds].sort()) {
-          out.push(await this.assignCustomer(tx, id, agentId, effectiveFrom, dated, cal, user));
-        }
-        return out;
-      },
-      { timeout: 30_000 },
+    const results = await orConflict(
+      this.prisma.tenantTransaction(
+        async (tx) => {
+          const out: Awaited<ReturnType<SalesAgentsService["assignCustomer"]>>[] = [];
+          for (const id of [...dto.customerIds].sort()) {
+            out.push(await this.assignCustomer(tx, id, agentId, effectiveFrom, dated, cal, user));
+          }
+          return out;
+        },
+        { timeout: 30_000 },
+      ),
+      RACED,
     );
     const assignments = results.map((r) => r.assignment);
     const due = results.some((r) => r.replaced) || hasStarted(effectiveFrom, cal);

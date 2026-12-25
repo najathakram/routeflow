@@ -3,7 +3,7 @@
 import * as React from "react";
 import { Modal, Input, Textarea, Button, useToast } from "@routeflow/ui/web";
 import { DecimalInput } from "@/components/MoneyInput";
-import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
+import { useTodayField } from "@/lib/tenant-timezone";
 import { useCreateSalesAgent } from "@/lib/api/sales-agents";
 
 export interface AgentFormModalProps {
@@ -30,9 +30,7 @@ export function AgentFormModal({ isOpen, onClose, onCreated }: AgentFormModalPro
   const [phone, setPhone] = React.useState("");
   const [notes, setNotes] = React.useState("");
   const [defaultRatePct, setDefaultRatePct] = React.useState<number | null>(null);
-  const zone = useTenantTimeZone();
-  const [rateEffectiveFrom, setRateEffectiveFrom] = React.useState(() => tenantTodayIso(zone));
-  useResyncOnZone(zone, tenantTodayIso, rateEffectiveFrom, setRateEffectiveFrom);
+  const [rateEffectiveFrom, setRateEffectiveFrom, today] = useTodayField();
   const [error, setError] = React.useState("");
 
   // Fresh form every time the modal opens.
@@ -43,7 +41,7 @@ export function AgentFormModal({ isOpen, onClose, onCreated }: AgentFormModalPro
     setPhone("");
     setNotes("");
     setDefaultRatePct(null);
-    setRateEffectiveFrom(tenantTodayIso(zone));
+    setRateEffectiveFrom(today);
     setError("");
     // eslint-disable-next-line react-hooks/exhaustive-deps -- resets on open only
   }, [isOpen]);

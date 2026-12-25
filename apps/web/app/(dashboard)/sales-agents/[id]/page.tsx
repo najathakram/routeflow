@@ -26,7 +26,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { useRecordLeaveGuard } from "@/components/record-kit/record-leave-guard";
 import { DecimalInput } from "@/components/MoneyInput";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
-import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
+import { useTodayField } from "@/lib/tenant-timezone";
 import { useCustomers, type Customer } from "@/lib/api/customers";
 import {
   useSalesAgent,
@@ -492,11 +492,8 @@ function RatesCard({ agent, isOperator }: { agent: SalesAgentDetail; isOperator:
   const removeRate = useRemoveAgentRate();
   const [showAdd, setShowAdd] = React.useState(false);
   const [ratePct, setRatePct] = React.useState<number | null>(null);
-  const zone = useTenantTimeZone();
-  const [effectiveFrom, setEffectiveFrom] = React.useState(() => tenantTodayIso(zone));
-  useResyncOnZone(zone, tenantTodayIso, effectiveFrom, setEffectiveFrom);
+  const [effectiveFrom, setEffectiveFrom, todayStr] = useTodayField();
 
-  const todayStr = tenantTodayIso(zone);
   // rates[] arrives newest-first; the first row at or before today is "current"
   // even though future-dated rows may sort above it.
   const currentId = agent.rates.find((r) => r.effectiveFrom.slice(0, 10) <= todayStr)?.id;
@@ -663,9 +660,7 @@ function AddCustomerRateForm({
   const [customerId, setCustomerId] = React.useState("");
   const [customerName, setCustomerName] = React.useState("");
   const [ratePct, setRatePct] = React.useState<number | null>(null);
-  const zone = useTenantTimeZone();
-  const [effectiveFrom, setEffectiveFrom] = React.useState(() => tenantTodayIso(zone));
-  useResyncOnZone(zone, tenantTodayIso, effectiveFrom, setEffectiveFrom);
+  const [effectiveFrom, setEffectiveFrom] = useTodayField();
 
   React.useEffect(() => {
     const t = setTimeout(() => setDebouncedSearch(search), 300);
