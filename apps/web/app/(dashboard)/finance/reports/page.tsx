@@ -75,6 +75,8 @@ import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
 import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
+import { useIsoDate } from "@/lib/day-label";
+import { useTenantTimeZone } from "@/lib/tenant-timezone";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import { useFleetAccess } from "@/lib/api/addons";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
@@ -1243,6 +1245,8 @@ const MONEY_RECEIVED_NOTE =
 
 function PaymentsReceivedReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = usePaymentsReceivedReport(from, to);
+  useTenantTimeZone(); // W-3064: rows are dated on the business's day, as the period is
+  const payDate = useIsoDate();
   if (isError) return <ErrorState onRetry={() => refetch()} />;
   const rows: Array<{
     id: string;
@@ -1286,7 +1290,7 @@ function PaymentsReceivedReport({ from, to }: { from?: string; to?: string }) {
           ) : (
             rows.map((r) => (
               <tr key={r.id} className="hover:bg-surface-raised/50">
-                <td className="px-4 py-2.5 text-navy/70">{fmtDate(r.createdAt)}</td>
+                <td className="px-4 py-2.5 text-navy/70">{payDate(r.createdAt)}</td>
                 <td className="px-4 py-2.5">
                   <Link
                     href={`/invoices/${r.invoiceId}`}
@@ -1312,6 +1316,8 @@ function PaymentsReceivedReport({ from, to }: { from?: string; to?: string }) {
 
 function TimeToGetPaidReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = useTimeToGetPaid(from, to);
+  useTenantTimeZone();
+  const payDate = useIsoDate();
   if (isError) return <ErrorState onRetry={() => refetch()} />;
   const rows: Array<{
     id: string;
@@ -1422,7 +1428,7 @@ function TimeToGetPaidReport({ from, to }: { from?: string; to?: string }) {
                 </td>
                 <td className="px-4 py-2.5 text-navy">{r.customer?.businessName}</td>
                 <td className="px-4 py-2.5 text-navy/70">{fmtCalendarDate(r.issueDate)}</td>
-                <td className="px-4 py-2.5 text-navy/70">{fmtDate(r.paidAt)}</td>
+                <td className="px-4 py-2.5 text-navy/70">{payDate(r.paidAt)}</td>
                 <td className="px-4 py-2.5 text-right text-navy">{r.daysToPayment ?? "\u2014"}</td>
                 <td className="px-4 py-2.5 text-right font-semibold text-navy">{fmt(r.total)}</td>
               </tr>

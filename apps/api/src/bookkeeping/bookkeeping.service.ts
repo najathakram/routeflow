@@ -27,9 +27,11 @@ import { CommissionEngineService } from "../sales-agents/commission-engine.servi
 import { PrismaService } from "../prisma/prisma.service";
 import {
   calendarDayRange,
+  collectedDayOf,
+  collectedInPeriod,
   overdueCutoff,
+  signedDaysAfter,
   tenantPeriod,
-  type PeriodRange,
   type TenantPeriod,
 } from "../common/calendar-date";
 import { tenantTimeZone } from "../common/tenant-time-zone";
@@ -94,7 +96,7 @@ import {
   splitConfirmed,
   sumConfirmed,
 } from "../invoices/payment-predicates";
-import { settledDateFilter } from "../invoices/settled-date-filter";
+import { settledDateFilter, settledInPeriodFilter } from "../invoices/settled-date-filter";
 import { assertPayable, lockInvoicesForPayment } from "../invoices/invoice-send-guard";
 import { statusFromPayments } from "../invoices/invoice-status";
 import { counterPay } from "../invoices/counter-payment-guard";
@@ -1314,17 +1316,14 @@ export class BookkeepingService implements OnModuleInit {
 
   // ── Cash Flow ──
   async getCashFlow(from?: string, to?: string) {
-    // receipts keep master's bounds, and the report keeps one window for all four reads (SA-1057 F-4)
-    const { gte: fromDate, lte: toDate } = this.receiptsWindow(
-      { fromDay: from, toDay: to },
-      new Date(),
-      !!to,
-    );
+    // W-3064: money in and out on the business's own days. `Expense.date` is a calendar day, a refund's `refundedAt` a
+    // real moment, and the payment dates hold either (collectedInPeriod).
+    const { period, fromDate, toDate } = await this.reportPeriod(from, to);
 
     const money = await loadMoneyReceived(this.prisma.forTenant()); // W-2567
     const [payments, expenses, bills, supplierCredits, payouts] = await Promise.all([
       this.prisma.forTenant().invoicePayment.findMany({
-        where: money.where(settledDateFilter({ gte: fromDate, lte: toDate })),
+        where: money.where(settledInPeriodFilter(period)),
         orderBy: { paidAt: "asc" },
       }),
       this.prisma.forTenant().expense.findMany({
@@ -1336,7 +1335,7 @@ export class BookkeepingService implements OnModuleInit {
       // excluded exactly as RECEIVED_METHOD_FILTER excludes a credit-note application on the money-in side.
       // Payments on VOID bills stay counted: the cash really left (B288 makes a paid bill unvoidable anyway).
       this.prisma.forTenant().billPayment.findMany({
-        where: { paidAt: { gte: fromDate, lte: toDate }, method: RECEIVED_METHOD_FILTER },
+        where: { OR: collectedInPeriod("paidAt", period), method: RECEIVED_METHOD_FILTER },
         orderBy: { paidAt: "asc" },
       }),
       // The other half: a SupplierCredit is cash that left on an overpayment or a move-to-credit, counted on
@@ -1344,14 +1343,14 @@ export class BookkeepingService implements OnModuleInit {
       // ASSUMPTION: SupplierCredit has no origin field, so every credit is cash-origin (recordSupplierPayment's
       // excess and move-to-credit are its only writers); a CREDIT_NOTE-method credit is excluded as a guard.
       this.prisma.forTenant().supplierCredit.findMany({
-        where: { receivedAt: { gte: fromDate, lte: toDate }, method: RECEIVED_METHOD_FILTER },
+        where: { OR: collectedInPeriod("receivedAt", period), method: RECEIVED_METHOD_FILTER },
         orderBy: { receivedAt: "asc" },
       }),
       // SA-1552 R1 + W-2567: credit paid out is money out. A plain deposit's payout stays out while B441 stands (its cash
       // in is not counted either).
       paidPayoutsInWindow(this.prisma.forTenant(), this.requireTenantId(), {
-        from: fromDate,
-        to: new Date(toDate.getTime() + 1), // the window's end is inclusive
+        from: period.instants.gte,
+        to: period.instants.lt,
       }).then((rows) =>
         rows.filter((r) => r.sourceKind === "CREDIT_NOTE" || r.advancePayment?.sourcePaymentId),
       ),
@@ -1425,7 +1424,6 @@ export class BookkeepingService implements OnModuleInit {
     const year = tenantPeriod("year", tz);
     const startOfYear = year.days.gte;
     const window = this.windowOf(year);
-    const receipts = this.receiptsWindow("year", new Date()); // collected money: master's year to now (SA-1057 F-4)
     const tenantId = this.requireTenantId();
 
     const money = await loadMoneyReceived(this.prisma.forTenant()); // W-2567
@@ -1444,7 +1442,7 @@ export class BookkeepingService implements OnModuleInit {
           _sum: { total: true },
         }),
         // Total collected (YTD): money received (W-2567), CONFIRMED only (F03), settledAt ?? paidAt (M2)
-        money.total(settledDateFilter(receipts)),
+        money.total(settledInPeriodFilter(year)),
         // Total expenses (YTD)
         this.prisma.forTenant().expense.aggregate({
           where: { deletedAt: null, date: { gte: startOfYear } },
@@ -1472,18 +1470,6 @@ export class BookkeepingService implements OnModuleInit {
       totalCollected,
       totalOutstanding,
     };
-  }
-
-  /**
-   * SA-906 MUST 3 / SA-1057 F-4: RECEIPTS keep master's bounds exactly, at every site that reads collected money (the dashboards,
-   * the mobile year, cash flow, payments received, time to get paid): UTC days, with the host clock's `now` as the cap. `lte` is
-   * the end of the last day capped at `now`; a `to` the caller NAMED keeps the end of that day uncapped, as before. SA-943 PR-B
-   * moves receipts to the tenant's zone and replaces this one helper.
-   */
-  private receiptsWindow(range: PeriodRange, now: Date, toNamed = false) {
-    const { days } = tenantPeriod(range, "UTC", now);
-    const end = new Date(days.lt.getTime() - 1);
-    return { gte: days.gte, lte: toNamed || end <= now ? end : now };
   }
 
   /** The period as the readers' calendar-day window (`gte` stamp .. last ms of the `to` day). */
@@ -1518,7 +1504,8 @@ export class BookkeepingService implements OnModuleInit {
     // SA-906: the sales periods are the TENANT's own (zone, once per report); getPeriodSummary resolves each kind
     const yearPeriod = tenantPeriod("year", tz, now);
     const startOfYear = yearPeriod.days.gte;
-    const todayEnd = this.windowOf(tenantPeriod("today", tz, now)).lte; // end of the tenant's today
+    const todayPeriod = tenantPeriod("today", tz, now);
+    const todayEnd = this.windowOf(todayPeriod).lte; // end of the tenant's today
     const tenantId = this.requireTenantId();
 
     // SA-1551 R2: ONE receivables read for the whole dashboard (the aging and every period's "due"). Owed money only:
@@ -1550,7 +1537,13 @@ export class BookkeepingService implements OnModuleInit {
       const mStart = monthPeriod.days.gte;
       const rawMEnd = this.windowOf(monthPeriod).lte;
       const mEnd = rawMEnd > todayEnd ? todayEnd : rawMEnd;
-      const receiptsBucket = this.receiptsWindow({ month: m }, now); // receipts: master's UTC month, capped at now
+      // W-3064: the same cap for receipts; a month not begun ends before it starts, so it stays empty
+      const toToday = monthPeriod.toDay < todayPeriod.toDay ? monthPeriod.toDay : todayPeriod.toDay;
+      const receiptsBucket = tenantPeriod(
+        { fromDay: monthPeriod.fromDay, toDay: toToday },
+        tz,
+        now,
+      );
       const [netSales, receipts, expensesAgg] = await Promise.all([
         // B440: sales is accrual net sales, not the inline gross aggregate.
         fetchAccrualNetSales(
@@ -1560,7 +1553,7 @@ export class BookkeepingService implements OnModuleInit {
           { timeZone: tz },
         ),
         // F03/R1/T-B11s + W-2567: receipts are money received, on the settledAt ?? paidAt basis (M2)
-        money.total(settledDateFilter(receiptsBucket)),
+        money.total(settledInPeriodFilter(receiptsBucket)),
         this.prisma.forTenant().expense.aggregate({
           where: { deletedAt: null, date: { gte: mStart, lte: mEnd } },
           _sum: { amount: true },
@@ -1595,8 +1588,8 @@ export class BookkeepingService implements OnModuleInit {
       .map(([name, amount]) => ({ name, amount }));
 
     const getPeriodSummary = async (kind: "today" | "week" | "month" | "quarter" | "year") => {
-      const from = tenantPeriod(kind, tz, now).days.gte; // sales and due: the tenant's period
-      const receiptsPeriod = this.receiptsWindow(kind, now); // receipts: master's bounds (SA-1057 F-4)
+      const period = tenantPeriod(kind, tz, now); // the tenant's period
+      const from = period.days.gte; // sales and due
       const [netSales, receipts] = await Promise.all([
         // B440: sales is accrual net sales, not the inline gross aggregate —
         // same fix as the monthlySales loop above.
@@ -1607,7 +1600,7 @@ export class BookkeepingService implements OnModuleInit {
           { timeZone: tz },
         ),
         // same money-received rule as monthlySales.totalReceipts
-        money.total(settledDateFilter(receiptsPeriod)),
+        money.total(settledInPeriodFilter(period)),
       ]);
       // what is still owed on the invoices issued in this period: the same rows as the aging, from the
       // period's start to the end of today, the window Sales uses (W-2737)
@@ -2060,15 +2053,11 @@ export class BookkeepingService implements OnModuleInit {
   }
 
   async getPaymentsReceivedReport(from?: string, to?: string) {
-    const { gte: fromDate, lte: toDate } = this.receiptsWindow(
-      { fromDay: from, toDay: to },
-      new Date(),
-      !!to,
-    ); // receipts keep master's bounds (SA-1057 F-4)
+    const { period, fromDate, toDate } = await this.reportPeriod(from, to); // W-3064: the business's own days
     // B421 + W-2567: the rows are money received; a payment's row carries the credit made from it.
     const money = await loadMoneyReceived(this.prisma.forTenant());
     const payments = await this.prisma.forTenant().invoicePayment.findMany({
-      where: money.where(settledDateFilter({ gte: fromDate, lte: toDate })),
+      where: money.where(settledInPeriodFilter(period)),
       include: {
         invoice: {
           select: {
@@ -2100,17 +2089,13 @@ export class BookkeepingService implements OnModuleInit {
   }
 
   async getTimeToGetPaid(from?: string, to?: string) {
-    const { gte: fromDate, lte: toDate } = this.receiptsWindow(
-      { fromDay: from, toDay: to },
-      new Date(),
-      !!to,
-    ); // paidAt is a receipts column: master's bounds (SA-1057 F-4)
+    const { zone, period, fromDate, toDate } = await this.reportPeriod(from, to);
     // census: X time to get paid is sales activity (same as DSO)
     const invoices = await this.prisma.forTenant().invoice.findMany({
       where: {
         ...EXCLUDE_OPENING_INVOICES,
         status: InvoiceStatus.PAID,
-        paidAt: { gte: fromDate, lte: toDate },
+        OR: collectedInPeriod("paidAt", period),
       },
       select: {
         id: true,
@@ -2125,9 +2110,10 @@ export class BookkeepingService implements OnModuleInit {
     const withDays = invoices.map((inv) => ({
       ...inv,
       total: Number(inv.total),
+      // calendar days from the issue day to the day the money was collected
       daysToPayment:
         inv.paidAt && inv.issueDate
-          ? Math.floor((inv.paidAt.getTime() - inv.issueDate.getTime()) / 86400000)
+          ? signedDaysAfter(collectedDayOf(inv.paidAt, zone), inv.issueDate)
           : null,
     }));
     const withDaysFiltered = withDays.filter((i) => i.daysToPayment !== null);

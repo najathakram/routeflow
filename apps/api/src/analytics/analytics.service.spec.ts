@@ -457,6 +457,16 @@ describe("AnalyticsService — invoiced-sales readers", () => {
   });
 
   describe("getDso", () => {
+    it("W-3064: paid at 8 PM on the issue day counts 0 days (business zone), 1 with no zone", async () => {
+      prisma.invoice.findMany.mockResolvedValue([
+        { issueDate: new Date("2026-10-30"), paidAt: new Date("2026-10-31T01:00:00Z") },
+      ]);
+      prisma.tenantConfig.findUnique.mockResolvedValue({ timezone: "America/Chicago" });
+      expect(await service.getDso()).toEqual({ dso: 0, count: 1 });
+      prisma.tenantConfig.findUnique.mockResolvedValue(null);
+      expect(await service.getDso()).toEqual({ dso: 1, count: 1 });
+    });
+
     it("R20 (W-1188): an invoice dated after it was paid counts 0 days, never a negative", async () => {
       prisma.invoice.findMany.mockResolvedValue([
         { issueDate: new Date("2026-11-16"), paidAt: new Date("2026-11-09T18:00:00Z") }, // dated ahead: 0, not -7

@@ -15,12 +15,13 @@ import { Badge, Button, Card, cn, useToast } from "@routeflow/ui/web";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { withWriteOffGrowConfirm, writtenOffLockedCopy } from "@/lib/written-off-locked";
 import { writtenOffGrowConfirmCopy } from "@routeflow/types/payment-refusal-copy";
-import { fmt, fmtDate } from "@/lib/formatting";
+import { fmt } from "@/lib/formatting";
 import { paymentMethodLabel } from "@/lib/payment-methods";
 import { STATEMENT_COPY } from "@/lib/account-statement-display";
 import { paidInAdvance } from "@/lib/invoice-pending-mirror";
 import { InvoiceStatusBadge, invoiceTwoFactInput } from "@/lib/invoice-status-display";
 import { useTenantToday } from "@/lib/tenant-timezone";
+import { useIsoDate } from "@/lib/day-label";
 import {
   receiptStatusText,
   type PaymentStatus,
@@ -66,12 +67,13 @@ function ReceiptLine({ status, amount }: { status: PaymentStatus; amount: number
 }
 
 function BankDateRow({ settledAt }: { settledAt: string }) {
+  const payDate = useIsoDate();
   return (
     <div className="flex items-center justify-between gap-3 border-b border-surface-border py-2.5 text-[13px]">
       <span className="text-navy/70" title={BANK_DATE_HELP}>
         Money received in bank
       </span>
-      <span className="text-right font-medium text-navy">{fmtDate(settledAt)}</span>
+      <span className="text-right font-medium text-navy">{payDate(settledAt)}</span>
     </div>
   );
 }
@@ -175,6 +177,7 @@ export default function PaymentDetailPage() {
   // status. Guarded below for loading/undefined so the card degrades gracefully.
   const { data: invoice } = useInvoice(payment?.invoice.id ?? "");
   const tenantDay = useTenantToday();
+  const payDate = useIsoDate();
 
   // Receipt image (expense-viewer pattern): resolve the presigned URL once we
   // know the payment has one attached. Called unconditionally (before the
@@ -254,7 +257,7 @@ export default function PaymentDetailPage() {
     rc?.header && (rc.kind === "OFFICE_GROUP" || rc.kind === "PICKUP_TENDERS") ? rc : null;
   // SA-1242: on a group receipt the top is the RECEIPT's (the header); a field only the clicked row has sits under
   // "This payment", and a field that varies between tenders is printed per tender (never one method/reference pair).
-  const date = fmtDate(group ? group.header?.receivedAt : (payment.paidAt ?? payment.createdAt));
+  const date = payDate(group ? group.header?.receivedAt : (payment.paidAt ?? payment.createdAt));
   const rowStatusText = group && status !== "PAID" ? receiptStatusText(status) : null;
   const rowOnly = group && (payment.settledAt || payment.notes);
   const method = group ? group.header?.method : payment.method;
