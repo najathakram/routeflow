@@ -874,7 +874,7 @@ export class EstimatesService {
             soldAt: inv.issueDate ?? new Date(),
             lines: toSaleLedgerLines(invItems, packMap),
             db: tx,
-            lockedPeriod: "BOOK_CURRENT", // W-2840: on a month's last evening its UTC month can be locked already; never refuse
+            lockedPeriod: "BOOK_CURRENT", // W-2840: a convert running over midnight can find its month locked; never refuse
           });
         }
 

@@ -198,7 +198,7 @@ describe("EstimatesService.convertToInvoice — regulated levy and quoted pack (
       expect(audits).toEqual([]);
     });
 
-    it("the month is locked on its last evening: not refused, booked in the open month with an audit line", async () => {
+    it("the invoice's month is locked by the time it is booked: not refused, booked in the open month with an audit line", async () => {
       const { issued, row, audits } = await convertAt(
         "2027-01-01T02:00:00Z",
         "America/Chicago",
@@ -210,6 +210,17 @@ describe("EstimatesService.convertToInvoice — regulated levy and quoted pack (
         originalSoldAt: new Date("2026-12-31"),
       });
       expect(audits).toMatchObject([{ action: "regulated.sale_booked_late" }]);
+    });
+
+    it("9 AM Sydney on Jan 1, December locked: not refused, books January (UTC still says December)", async () => {
+      const { issued, row, audits } = await convertAt(
+        "2026-12-31T22:00:00Z",
+        "Australia/Sydney",
+        "LOCKED",
+      );
+      expect(issued).toBe("2027-01-01T00:00:00.000Z");
+      expect(row).toMatchObject({ soldAt: new Date("2027-01-01"), periodBucket: "2027-01" });
+      expect(audits).toEqual([]);
     });
   });
 
