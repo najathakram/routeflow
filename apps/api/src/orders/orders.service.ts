@@ -268,7 +268,7 @@ import { buyerRememberedPrices, customerPricing, stickyFor } from "./units-price
 import { loadCategoryMapForProducts } from "./category-map";
 import { assertBuyerCartPricesCurrent } from "./buyer-cart-price-check";
 import { syncOrderLineCompositions } from "./order-composition";
-import { captureCompositionCarry } from "./order-edit-composition";
+import { captureLineCarry } from "./line-rebuild-carry";
 import { loadActivePromotionRules } from "./promotion-rules";
 import { FeatureConfigService } from "../billing/feature-config.service";
 import {
@@ -2348,7 +2348,7 @@ export class OrdersService implements OnApplicationBootstrap {
           pairEditLines(dto, order, productMap, buyerCategoryMap, user, opts);
           // W-1187: a list edit never rearranges; slots are planned BEFORE the delete recreates the lines.
           const slotPlan = replaceSlotPlanner(order.lineItems ?? []);
-          const carry = await captureCompositionCarry(tx, order.lineItems ?? [], dto.items); // #2717 SA-591(b)
+          const carry = await captureLineCarry(tx, order.lineItems ?? [], dto.items); // #2717 SA-591(b)
           lineIdentity = await markLinesRecreated(tx, orderId, heldItems); // SA-763r M2
           await tx.orderItem.deleteMany({
             where: {
@@ -2630,7 +2630,7 @@ export class OrdersService implements OnApplicationBootstrap {
             }
 
             // #2717 SA-591(b): a surviving FIXED line keeps its stamp + components (I11).
-            const carry = await captureCompositionCarry(tx, order.lineItems ?? [], dto.items);
+            const carry = await captureLineCarry(tx, order.lineItems ?? [], dto.items);
             if (opts?.isCreateMerge) markerCarry = await captureMarkerCarry(tx, orderId);
             lineIdentity = await markLinesRecreated(tx, orderId, heldItems); // SA-763r M2
             await tx.orderItem.deleteMany({ where: { orderId } });

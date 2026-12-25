@@ -618,6 +618,98 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
     }, 60_000);
   });
 
+  describe("a boxed line that a full save writes again as a plain one holds today's size", () => {
+    const T = () => ({ tenantId: w.tenantId });
+    /** `boxes` packs and `pieces` loose at 5.00 a pack, as every screen writes them. */
+    const boxed = async (pack: number) => {
+      const p = await product(pack, 600);
+      const o = await draft(p, pack);
+      await w.prisma.orderItem.update({
+        where: { id: o.lineItems[0].id },
+        data: { boxes: 1, pieces: 0, unitsPerBox: pack, subtotal: 5 },
+      });
+      await status(o, "PENDING");
+      return { p, o };
+    };
+    const buyer = async () => {
+      const { userId } = await w.prisma.customer.findUniqueOrThrow({ where: { id: w.customerId } });
+      return { ...w.jwt, sub: userId, role: "CUSTOMER" };
+    };
+    const byCustomer = async (o: Order, add: number) => {
+      const jwt = await buyer();
+      const items = (await lines(o)).map((l) => ({
+        productId: l.productId,
+        orderItemId: l.id,
+        qty: Number(l.qty) + add,
+      }));
+      return w.inTenant(() =>
+        w.orders.updateOrderItems(o.id, { items, namesLines: true }, jwt, { buyerLineIds: true }),
+      );
+    };
+    const byOffice = async (o: Order, add: number, more: Record<string, unknown>[] = []) =>
+      edit(o, {
+        replaceAll: true,
+        items: [
+          ...(await lines(o)).map((l) => ({
+            id: l.id,
+            productId: l.productId,
+            qty: Number(l.qty) + add,
+            unitPrice: Number(l.unitPrice),
+          })),
+          ...more,
+        ],
+      });
+
+    it.each<[string, number, number | null, (o: Order, p: string) => Promise<unknown>, number]>([
+      ["24 cleared, the customer saves it as it is [24]", 24, null, (o) => byCustomer(o, 0), 576],
+      ["24 cleared, 25 by the customer [0]", 24, null, (o) => byCustomer(o, 1), 575],
+      ["24 cleared, 25 by the office [0]", 24, null, (o) => byOffice(o, 1), 575],
+      ["24 to 12, 25 by the office [0]", 24, 12, (o) => byOffice(o, 1), 300],
+      ["12 to 24, 13 by the office [444]", 12, 24, (o) => byOffice(o, 1), 288],
+      [
+        "24 cleared, a Piece beside it [23]",
+        24,
+        null,
+        (o, productId) => byOffice(o, 0, [{ productId, qty: 1, unitLabel: "Piece" }]),
+        575,
+      ],
+    ])(
+      "%s",
+      async (_name, pack, to, save, shelf) => {
+        const { p, o } = await boxed(pack);
+        await setPack(p, to);
+        await w.prisma.productUnit.create({
+          data: { ...T(), productId: p, label: "Piece", factorToBase: 1, price: 0.5 },
+        });
+        expect(
+          await shelfAfter(
+            p,
+            () => save(o, p),
+            () => byOffice(o, 0),
+            () => cancel(o),
+            () => reopen(o),
+            () => cancel(o),
+          ),
+        ).toEqual([shelf, shelf, 600, shelf, 600]);
+      },
+      60_000,
+    );
+
+    it("written again as boxes, or with no pack change, it keeps its date", async () => {
+      const same = await boxed(24);
+      await byOffice(same.o, 0);
+      const back = await boxed(24);
+      await setPack(back.p, 12);
+      await setPack(back.p, 24);
+      await edit(back.o, {
+        replaceAll: true,
+        items: [{ id: back.o.lineItems[0].id, productId: back.p, qty: 24, boxes: 1, pieces: 0 }],
+      });
+      for (const { o } of [same, back])
+        expect((await lines(o))[0].createdAt).toEqual(o.lineItems[0].createdAt);
+    }, 60_000);
+  });
+
   describe("a merge keeps each size (W-3012)", () => {
     beforeEach(() =>
       // the merge takes every pending order of the customer, the cases above left some
