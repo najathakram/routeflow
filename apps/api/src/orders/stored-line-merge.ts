@@ -160,10 +160,11 @@ export async function heldMergeTarget(
   product: { id: string; unitsPerBox: unknown },
   add: StoredLineAdd,
 ): Promise<{ id: string } | undefined> {
+  const livePack = Number(product.unitsPerBox ?? 0);
   const lines = held.filter((h) => h.productId === product.id).map((h) => ({ ...h }));
-  await markOwnPack(tx, lines, new Map([[product.id, product.unitsPerBox]]));
+  await markOwnPack(tx, lines, new Map([[product.id, livePack]]));
   const sameSize = lines.filter((h) => h.ownPack == null);
-  return pickHeldMergeTarget(sameSize, product.id, add, Number(product.unitsPerBox ?? 0));
+  return pickHeldMergeTarget(sameSize, product.id, add, livePack);
 }
 
 /**

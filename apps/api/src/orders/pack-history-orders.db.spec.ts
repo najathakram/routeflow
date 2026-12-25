@@ -1,0 +1,530 @@
+/**
+ * W-3008 (real Postgres, throwaway `qa-*` tenant): a plain line keeps the size it was sold in when its product's pack changes.
+ * The pack is changed through the real product form. The number in brackets is the shelf master left on the same steps.
+ */
+import { Logger } from "@nestjs/common";
+import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { releaseLiveOrderStockInTx } from "../customers/customer-delete-stock";
+import { withImportPackReading } from "../import/import-pack-reading";
+import { VariantResolutionService } from "../import/variant-resolution.service";
+import { expectLedgerConsistent } from "../inventory/testing/ledger-consistency";
+import { buildOrderStockWorld, type OrderStockWorld } from "../inventory/testing/order-stock-world";
+import { recomputeOrderFromInvoices } from "../invoices/order-backsync";
+import { ProductFamiliesService } from "../products/product-families.service";
+import { ProductsService } from "../products/products.service";
+
+describeDb("W-3008: a plain line keeps the size it was sold in", () => {
+  let w: OrderStockWorld;
+  let products: any;
+  let families: any;
+  let variants: any;
+  let driver: { runDriverId: string; jwt: any };
+  let seq = 0;
+
+  beforeAll(async () => {
+    requireLocalDatabaseUrl();
+    w = await buildOrderStockWorld("packhist", "pack-history-orders.db.spec.ts");
+    const quiet: any = new Proxy(
+      {},
+      {
+        get: (_t, k) => (k === "then" || typeof k === "symbol" ? undefined : async () => undefined),
+      },
+    );
+    const off = { getEffectiveMode: async () => "off" };
+    const noFlag = { hasFlag: async () => false };
+    products = Object.assign(new (ProductsService as any)(...Array(20).fill(quiet)), {
+      prisma: w.prisma,
+      featureConfig: off,
+      entitlements: noFlag,
+      logger: new Logger("w3008-products"),
+      storage: { presignedUrls: async () => [] },
+      gateway: quiet,
+    });
+    families = new (ProductFamiliesService as any)(w.prisma, quiet, quiet, off, noFlag);
+    variants = new (VariantResolutionService as any)(w.prisma, products, quiet);
+    const user = await w.prisma.user.create({
+      data: {
+        email: `d-${w.slug}@example.invalid`,
+        username: `d-${w.slug}`,
+        role: "DRIVER",
+        tenantId: w.tenantId,
+      },
+    });
+    const d = await w.prisma.driver.create({ data: { userId: user.id, tenantId: w.tenantId } });
+    driver = {
+      runDriverId: d.id,
+      jwt: { ...w.jwt, sub: user.id, username: user.username, role: "DRIVER" },
+    };
+  }, 120_000);
+
+  afterAll(async () => {
+    await w?.cleanup();
+  }, 120_000);
+
+  async function product(pack: number | null = null, stock = 100) {
+    const id = await w.product(`ph-${++seq}`, stock);
+    await w.prisma.product.update({ where: { id }, data: { unitsPerBox: pack } });
+    return id;
+  }
+  /** The product form, as the screen sends it. */
+  const setPack = async (id: string, to: number | null, packReading: "box" | "piece" = "piece") => {
+    const now = await w.prisma.product.findUniqueOrThrow({ where: { id } });
+    return w.inTenant(() =>
+      products.update(
+        id,
+        { unitsPerBox: to, expectedUnitsPerBox: now.unitsPerBox, packReading },
+        { packPrecondition: "client", actorId: w.jwt.sub },
+      ),
+    );
+  };
+  const draft = (productId: string, qty: number) =>
+    w.prisma.order.create({
+      data: {
+        tenantId: w.tenantId,
+        customerId: w.customerId,
+        orderNumber: `ORD-PH-${w.slug}-${++seq}`,
+        status: "DRAFT",
+        subtotal: qty * 5,
+        tax: 0,
+        total: qty * 5,
+        lineItems: {
+          create: [{ tenantId: w.tenantId, productId, qty, unitPrice: 5, subtotal: qty * 5 }],
+        },
+      },
+      include: { lineItems: true },
+    });
+  type Order = Awaited<ReturnType<typeof draft>>;
+  const status = (o: { id: string }, to: string) =>
+    w.inTenant(() => w.orders.changeStatus(o.id, { status: to, reason: "w3008" }, w.jwt));
+  const cancel = (o: { id: string }) => status(o, "CANCELLED");
+  const sell = async (productId: string, qty: number) => {
+    const o = await draft(productId, qty);
+    await status(o, "PENDING");
+    return o;
+  };
+  const remove = (o: { id: string }) => w.inTenant(() => w.orders.deleteOrder(o.id, w.jwt));
+  const reopen = (o: { id: string }) => w.inTenant(() => w.orders.reopenOrder(o.id, w.jwt));
+  const edit = (o: Order, dto: Record<string, unknown>) =>
+    w.inTenant(() => w.orders.updateOrderItems(o.id, dto, w.jwt));
+  const editLine = (o: Order, entry: Record<string, unknown>) =>
+    edit(o, { items: [{ id: o.lineItems[0].id, ...entry }] });
+  const lines = (o: { id: string }) =>
+    w.prisma.orderItem.findMany({ where: { orderId: o.id, status: { not: "CANCELLED" } } });
+  const money = async (o: { id: string }) => {
+    const { subtotal, total } = await w.prisma.order.findUniqueOrThrow({ where: { id: o.id } });
+    return [Number(subtotal), Number(total)];
+  };
+  const delivered = (o: Order, deliveredQty: number) =>
+    w.prisma.orderItem.update({ where: { id: o.lineItems[0].id }, data: { deliveredQty } });
+  /** The void of a sale with handed-over goods: what came back, or what the customer kept. */
+  const voidWith = (o: Order, answer: "cameBackLines" | "keptLines", pieces: number) =>
+    w.inTenant(() =>
+      w.prisma.tenantTransaction((tx: any) =>
+        w.orders.cancelOrderInTx(tx, o, {
+          fromStatuses: ["PENDING"],
+          statusUpdateData: { status: "CANCELLED" },
+          carrier: null,
+          user: w.jwt,
+          notes: "CANCEL",
+          keepDeliveredUnits: true,
+          [answer]: new Map([[o.lineItems[0].id, pieces]]),
+        }),
+      ),
+    );
+  /** A change the driver approves at the door. */
+  async function atDoor(o: Order, type: string, payload: Record<string, unknown>) {
+    const t = { tenantId: w.tenantId };
+    const route = await w.prisma.route.create({ data: { name: `r${++seq}`, ...t } });
+    const stop = await w.prisma.routeStop.create({
+      data: { ...t, routeId: route.id, stopNumber: 1, customerId: w.customerId },
+    });
+    const run = await w.prisma.routeRun.create({
+      data: {
+        ...t,
+        routeId: route.id,
+        scheduledDate: new Date(),
+        status: "IN_PROGRESS",
+        driverId: driver.runDriverId,
+      },
+    });
+    const runStop = await w.prisma.routeRunStop.create({
+      data: { ...t, routeRunId: run.id, routeStopId: stop.id, stopNumber: 1, status: "PENDING" },
+    });
+    await w.prisma.order.update({
+      where: { id: o.id },
+      data: { routeRunId: run.id, routeRunStopId: runStop.id },
+    });
+    const { id: orderItemId, productId } = o.lineItems[0];
+    const adds = type === "ADD_ITEM";
+    const change = await w.prisma.changeRequest.create({
+      data: {
+        ...t,
+        orderId: o.id,
+        productId,
+        orderItemId: adds ? null : orderItemId,
+        routeRunStopId: runStop.id,
+        type,
+        requestedByRole: "DRIVER",
+        payload: adds ? { productId, ...payload } : { orderItemId, ...payload },
+      } as any,
+    });
+    return w.inTenant(() => w.orders.approveChangeRequestAtStop(change.id, driver.jwt));
+  }
+  /** Runs the steps and returns the shelf after each. */
+  async function shelfAfter(productId: string, ...steps: Array<() => Promise<unknown>>) {
+    const shelf: number[] = [];
+    for (const step of steps) {
+      await step();
+      shelf.push(await w.stockOf(productId));
+    }
+    return shelf;
+  }
+
+  describe("the pack changed after the sale, then the order is cancelled", () => {
+    it.each([
+      ["4 singles, now a pack of 24 [192]", null, 4, [24], 100],
+      ["2 packs of 24, pack cleared [54]", 24, 2, [null], 100],
+      ["2 packs of 12, now 24 [124]", 12, 2, [24], 100],
+      ["there and back: 12, 24, 12 [100]", 12, 2, [24, 12], 100],
+      ["twice: 6, cleared, 10 [116]", 6, 4, [null, 10], 100],
+    ])(
+      "%s",
+      async (_name, pack, qty, changes, want) => {
+        const p = await product(pack);
+        const o = await sell(p, qty);
+        for (const to of changes) await setPack(p, to);
+        await cancel(o);
+        expect(await w.stockOf(p)).toBe(want);
+        await expectLedgerConsistent(w.tenantId, [p]);
+      },
+      60_000,
+    );
+
+    it.each([
+      ["4, the Boxes answer at 24: everything counts in new pieces [2400]", null, 4, [24], 2400],
+      ["4 of 6, cleared, Boxes at 10 [800]", 6, 4, [null, 10], 1000],
+      ["4, Boxes at 24, later 12 [2352]", null, 4, [24, 12], 2400],
+    ])(
+      "%s",
+      async (_name, pack, qty, changes, want) => {
+        const p = await product(pack);
+        const o = await sell(p, qty);
+        for (const to of changes) await setPack(p, to, "box");
+        await cancel(o);
+        expect(await w.stockOf(p)).toBe(want);
+      },
+      60_000,
+    );
+  });
+
+  it("every door that changes a pack leaves the line its size: import, setup, family grid", async () => {
+    const parent = await w.prisma.product.create({
+      data: {
+        tenantId: w.tenantId,
+        name: `fam ${w.slug}`,
+        unit: "each",
+        pricePerUnit: 5,
+        kind: "FAMILY",
+      },
+    });
+    w.productIds.push(parent.id);
+    const doors: Array<(id: string) => Promise<unknown>> = [
+      (id) =>
+        products.update(id, withImportPackReading({ unitsPerBox: 24 } as any), {
+          packPrecondition: "internal",
+          reparentVia: "import",
+          actorId: w.jwt.sub,
+          costVia: "IMPORT",
+        }),
+      (id) => variants.completeSetup(id, { unitsPerBox: 24 }),
+      (id) => families.updateVariants(parent.id, { update: [{ id, unitsPerBox: 24 }] }, w.jwt.sub),
+    ];
+    for (const door of doors) {
+      const p = await product(12);
+      await w.prisma.product.update({
+        where: { id: p },
+        data: { parentProductId: parent.id, kind: "VARIANT", variantName: `v${seq}` },
+      });
+      const o = await sell(p, 2);
+      expect(
+        await shelfAfter(
+          p,
+          () => w.inTenant(() => door(p)),
+          () => cancel(o),
+        ),
+      ).toEqual([76, 100]);
+      await w.prisma.product.update({ where: { id: p }, data: { parentProductId: null } });
+    }
+  }, 120_000);
+
+  describe("every other step reads the same size", () => {
+    const singles = async (qty = 4) => {
+      const p = await product();
+      const o = await sell(p, qty);
+      await setPack(p, 24);
+      return { p, o };
+    };
+
+    it("delete; cancel then delete; demote, promote, cancel; cancel, reopen, cancel", async () => {
+      let { p, o } = await singles();
+      expect(await shelfAfter(p, () => remove(o))).toEqual([100]);
+      ({ p, o } = await singles());
+      expect(
+        await shelfAfter(
+          p,
+          () => cancel(o),
+          () => remove(o),
+        ),
+      ).toEqual([100, 100]);
+      ({ p, o } = await singles());
+      expect(
+        await shelfAfter(
+          p,
+          () => status(o, "DRAFT"),
+          () => status(o, "PENDING"),
+          () => cancel(o),
+        ),
+      ).toEqual([100, 96, 100]);
+      ({ p, o } = await singles());
+      expect(
+        await shelfAfter(
+          p,
+          () => cancel(o),
+          () => reopen(o),
+          () => cancel(o),
+        ),
+      ).toEqual([100, 96, 100]);
+    }, 120_000);
+
+    it("a draft written before the change books what it holds when it is promoted", async () => {
+      const p = await product();
+      const o = await draft(p, 4);
+      await setPack(p, 24);
+      expect(
+        await shelfAfter(
+          p,
+          () => status(o, "PENDING"),
+          () => cancel(o),
+        ),
+      ).toEqual([96, 100]);
+    }, 60_000);
+
+    it("deleting the customer gives back 4, not 96", async () => {
+      const { p, o } = await singles();
+      await w.inTenant(() =>
+        w.prisma.tenantTransaction((tx: any) =>
+          releaseLiveOrderStockInTx(tx, w.tenantId, new Logger("w3008"), [w.customerId]),
+        ),
+      );
+      expect(await w.stockOf(p)).toBe(100);
+      await w.prisma.order.update({ where: { id: o.id }, data: { status: "CANCELLED" } });
+    }, 60_000);
+
+    it("a void after 8 of 10 left: 2 kept, or 1 of 4 back (W-3057)", async () => {
+      let { p, o } = await singles();
+      expect(await shelfAfter(p, () => voidWith(o, "keptLines", 1))).toEqual([99]);
+      p = await product();
+      o = await sell(p, 4);
+      await delivered(o, 1);
+      await setPack(p, 24);
+      expect(await shelfAfter(p, () => voidWith(o, "cameBackLines", 1))).toEqual([100]);
+    }, 60_000);
+
+    it("a cut, a raise and a staff replace-all move the shelf by the pieces typed (W-3036)", async () => {
+      let { p, o } = await singles(10);
+      expect(
+        await shelfAfter(
+          p,
+          () => editLine(o, { qty: 6 }),
+          () => cancel(o),
+        ),
+      ).toEqual([94, 100]);
+      ({ p, o } = await singles());
+      expect(
+        await shelfAfter(
+          p,
+          () => editLine(o, { qty: 6 }),
+          () => cancel(o),
+        ),
+      ).toEqual([94, 100]);
+      ({ p, o } = await singles(10));
+      const { id } = o.lineItems[0];
+      const items = [{ id, productId: p, qty: 6, unitPrice: "5.00" }];
+      expect(
+        await shelfAfter(
+          p,
+          () => edit(o, { replaceAll: true, items }),
+          () => cancel(o),
+        ),
+      ).toEqual([94, 100]);
+      p = await product(24, 200);
+      o = await sell(p, 4);
+      await setPack(p, null);
+      expect(
+        await shelfAfter(
+          p,
+          () => editLine(o, { qty: 3 }),
+          () => cancel(o),
+        ),
+      ).toEqual([128, 200]);
+    }, 120_000);
+
+    it.each([
+      ["singles, now 24", null, 24],
+      ["packs of 24, cleared", 24, null],
+      ["packs of 12, now 24", 12, 24],
+    ])(
+      "a price-only edit moves the shelf by 0 (%s)",
+      async (_name, pack, to) => {
+        const p = await product(pack, 1000);
+        const o = await sell(p, 4);
+        await setPack(p, to);
+        const before = await w.stockOf(p);
+        expect(
+          await shelfAfter(
+            p,
+            () => editLine(o, { unitPrice: 6 }),
+            () => editLine(o, { unitPrice: 7, qty: 4 }),
+          ),
+        ).toEqual([before, before]);
+        expect(await money(o)).toEqual([28, 28]);
+        expect(await shelfAfter(p, () => cancel(o))).toEqual([1000]);
+      },
+      60_000,
+    );
+
+    it("the web's old '5 cases' on 4 singles saves 5 singles at 25.00, not 120", async () => {
+      const { p, o } = await singles();
+      expect(
+        await shelfAfter(
+          p,
+          () => editLine(o, { qty: 120, boxes: 5, pieces: 0 }),
+          () => cancel(o),
+        ),
+      ).toEqual([95, 100]);
+      expect(await money(o)).toEqual([25, 25]);
+    }, 60_000);
+
+    it("a swap sizes the line at the new product's pack of today, and frees the old goods at theirs", async () => {
+      const { p, o } = await singles();
+      const other = await product();
+      await setPack(other, 24);
+      const swap = () => editLine(o, { substituteProductId: other, qty: 1 });
+      expect(await shelfAfter(other, swap, () => cancel(o))).toEqual([76, 100]);
+      expect(await w.stockOf(p)).toBe(100);
+    }, 60_000);
+
+    it("at the door: a new quantity, a removal, and an add that opens its own line", async () => {
+      let { p, o } = await singles();
+      const changeQty = () => atDoor(o, "CHANGE_QTY", { newQty: 6 });
+      expect(await shelfAfter(p, changeQty, () => cancel(o))).toEqual([94, 100]);
+      ({ p, o } = await singles());
+      expect(await shelfAfter(p, () => atDoor(o, "REMOVE_ITEM", {}))).toEqual([100]);
+      ({ p, o } = await singles());
+      expect(await shelfAfter(p, () => atDoor(o, "ADD_ITEM", { qty: 2 }))).toEqual([48]);
+      expect((await lines(o)).map((l) => Number(l.qty)).sort((a, b) => a - b)).toEqual([4, 48]);
+      expect(await shelfAfter(p, () => cancel(o))).toEqual([100]);
+    }, 120_000);
+
+    it("a quantity changed on the draft invoice", async () => {
+      const p = await product();
+      const o = await sell(p, 4);
+      const invoice = await w.prisma.invoice.create({
+        data: {
+          tenantId: w.tenantId,
+          customerId: w.customerId,
+          orderId: o.id,
+          invoiceNumber: `INV-PH-${w.slug}-${++seq}`,
+          status: "DRAFT",
+          issueDate: new Date(),
+          dueDate: new Date(),
+          subtotal: 20,
+          total: 20,
+          items: {
+            create: [
+              {
+                tenantId: w.tenantId,
+                productId: p,
+                orderItemId: o.lineItems[0].id,
+                description: "x",
+                qty: 4,
+                unitPrice: 5,
+                subtotal: 20,
+              },
+            ],
+          },
+        },
+        include: { items: true },
+      });
+      await setPack(p, 24);
+      const writeBack = async () => {
+        await w.prisma.invoiceItem.update({
+          where: { id: invoice.items[0].id },
+          data: { qty: 6, subtotal: 30 },
+        });
+        const deps: any = {
+          prisma: w.prisma,
+          logger: new Logger("w3008"),
+          featureConfig: { getEffectiveMode: async () => "off" },
+        };
+        await w.inTenant(() =>
+          w.prisma.tenantTransaction((tx: any) =>
+            recomputeOrderFromInvoices(deps, o.id, tx, w.jwt.sub),
+          ),
+        );
+      };
+      expect(await shelfAfter(p, writeBack, () => cancel(o))).toEqual([94, 100]);
+    }, 60_000);
+  });
+
+  describe("a merge keeps each size (W-3012)", () => {
+    const NOTHING = undefined;
+    it.each([
+      ["singles, then 24 after the merge [748]", null, 4, 4, NOTHING, NOTHING, 24, 492, 1],
+      ["packs of 24, cleared before the merge [408]", 24, 2, 2, NOTHING, null, null, 404, 1],
+      ["singles and packs of 24 [592]", null, 4, 2, 24, NOTHING, 24, 448, 2],
+      ["packs of 24 and singles [454]", 24, 2, 4, null, NOTHING, null, 448, 2],
+      ["both singles, 12 before the merge [632]", null, 7, 5, NOTHING, 12, 12, 488, 1],
+    ])(
+      "%s",
+      async (_name, pack, q1, q2, between, before, later, shelf, count) => {
+        const p = await product(pack, 500);
+        const a = await sell(p, q1);
+        if (between !== NOTHING) await setPack(p, between);
+        const b = await sell(p, q2);
+        if (before !== NOTHING) await setPack(p, before);
+        await w.inTenant(() => w.orders.mergeAllPendingForCustomer(w.customerId));
+        const left = await w.prisma.order.findMany({
+          where: { id: { in: [a.id, b.id] } },
+          select: { id: true },
+        });
+        expect(left).toHaveLength(1);
+        expect(await lines(left[0])).toHaveLength(count);
+        expect(await money(left[0])).toEqual([(q1 + q2) * 5, (q1 + q2) * 5]);
+        if (later !== undefined) await setPack(p, later);
+        expect(
+          await shelfAfter(
+            p,
+            async () => undefined,
+            () => cancel(left[0]),
+            () => reopen(left[0]),
+            () => cancel(left[0]),
+          ),
+        ).toEqual([shelf, 500, shelf, 500]);
+      },
+      120_000,
+    );
+  });
+
+  it("two servers 50 ms apart: the sale's date is ahead of the pack change's, and it still reads as singles", async () => {
+    const p = await product();
+    const o = await sell(p, 4);
+    await w.prisma.orderItem.updateMany({
+      where: { orderId: o.id },
+      data: { createdAt: new Date(Date.now() + 50) },
+    });
+    await setPack(p, 24);
+    await cancel(o);
+    expect(await w.stockOf(p)).toBe(100);
+  }, 60_000);
+});

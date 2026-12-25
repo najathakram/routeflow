@@ -7,6 +7,7 @@ import {
   packRowClock,
   recordPackChange,
 } from "./pack-history";
+import { boxIntrosOf, packIntrosOf } from "./pack-intro-undo";
 
 const day = (n: number) => new Date(Date.UTC(2026, 0, n));
 const at = (n: number, from: number, factor = 1, linesUntil: Date | null = null) => ({
@@ -79,6 +80,33 @@ describe("the reader", () => {
   it("a blank unit label is still a plain line", () => {
     expect(isPlainLine({ unitLabel: " " })).toBe(true);
     expect(isPlainLine({ unitLabel: "Case" })).toBe(false);
+  });
+});
+
+describe("`product.pack_introduced` rows gained `linesUntil`", () => {
+  const meta = { from: null, to: 24, reading: "box", stockBefore: 4, stockAfter: 96 };
+  const readBoth = async (m: object) => {
+    const db: any = {
+      auditLog: {
+        findMany: async () => [{ id: "a1", entityId: "p1", createdAt: day(10), meta: m }],
+      },
+    };
+    const own = await ownPacksOf(db, [{ productId: "p1", createdAt: day(5) }]);
+    return {
+      rows: await packIntrosOf(db, "p1"),
+      boxes: await boxIntrosOf(db, "p1"),
+      own: [...own.values()],
+    };
+  };
+
+  it("a row from before, without the field, is read as before and still sizes a line by its date", async () => {
+    const old = await readBoth(meta);
+    expect(old).toEqual({
+      rows: [{ id: "a1", at: day(10), reading: "box", to: 24 }],
+      boxes: [{ at: day(10), to: 24 }],
+      own: [24],
+    });
+    expect(await readBoth({ ...meta, linesUntil: day(9).toISOString() })).toEqual(old);
   });
 });
 
