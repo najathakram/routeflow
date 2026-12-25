@@ -28,6 +28,7 @@ import { firstChargeAnchor } from "./checkout-anchor";
 import { dunningZone } from "./dunning-zone";
 import { isFirstCharge, liveTrialEnd, trialCharge } from "./trial-first-charge";
 import { selfCheckoutEligibility } from "./self-checkout-eligibility";
+import { lastPayRequest } from "./pay-request";
 import { PlatformPricingService } from "./platform-pricing.service";
 import { ActiveNoCardFlagService } from "./active-no-card-flag.service";
 import { roundMoney } from "@routeflow/pricing";
@@ -343,7 +344,11 @@ export class SubscriptionService {
       // AUTOPAY-1 PR-A1: the switch and the open-invoice fact are read only for an ACTIVE business with no card, so no
       // other row pays an extra query. The switch fails closed (unknown and absent are off).
       const activeNoCardRow = i.ent.status === "ACTIVE" && !stripeSubId;
-      const activeNoCardPayNow = activeNoCardRow && (await this.activeNoCard?.isEnabled()) === true;
+      // W-2917: or for the one business staff asked to pay, until it does.
+      const activeNoCardPayNow =
+        activeNoCardRow &&
+        ((await this.activeNoCard?.isEnabled()) === true ||
+          (await lastPayRequest(this.prisma, tenantId))?.settledAt === null);
       const openRfInvoice =
         activeNoCardPayNow &&
         (await this.prisma.rfInvoice.findFirst({

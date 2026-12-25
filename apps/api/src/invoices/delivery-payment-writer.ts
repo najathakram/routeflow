@@ -15,7 +15,8 @@ import { statusFromPayments } from "./invoice-status";
 import { PAYABLE } from "./invoice-status-sets";
 import { isSourceOnlyMethod } from "./payment-method-rules";
 import { CONFIRMED_PAYMENT } from "./payment-predicates";
-import { createPaymentRowInTx, type PaymentRecorder } from "./payment-row-writer";
+import { createPaymentRowInTx, recorderActor, type PaymentRecorder } from "./payment-row-writer";
+import { auditInvoiceMarkedSent } from "./invoice-audit";
 
 const logger = new Logger("DeliveryPaymentWriter");
 
@@ -177,6 +178,7 @@ export async function recordDeliveryPayment(
         ...(paymentGroupId ? { paymentGroupId } : {}),
       },
       by,
+      paymentIds.length > 0,
     );
     // W-769 (W-707 folded): the confirmed basis and the spill stay; the displaced unconfirmed rows are flagged
     const at = { id: inv.id, tenantId: deps.prisma.getTenantId(), total };
@@ -202,6 +204,7 @@ export async function recordDeliveryPayment(
       await du.freezeIssueUnitsFromCatalog(tx, inv, catalog); // SA-827
       await du.writeIssueBaseLabels(tx, inv.id, inv.tenantId, baseLabels); // SA-1029: its own call, so no early return gates the word
       await recordIssuedOutOfStep(tx, inv.tenantId, inv); // B1659 F-5: money in hand is never refused; an out-of-step issue is recorded
+      await auditInvoiceMarkedSent(tx, inv, recorderActor(by));
     }
     await deps.commissionEngine.syncInvoiceCommissionSafe(inv.id, tx);
     after.defer(deps.gateway).emitInvoiceUpdated(deps.prisma.getTenantId(), {

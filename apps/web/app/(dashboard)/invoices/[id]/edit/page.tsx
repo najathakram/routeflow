@@ -1158,6 +1158,7 @@ export default function EditInvoicePage() {
               : "Saved.",
             creditMovedWords(saved?.invoicesRestated ?? []),
             stockWords(stockRows.current, soldLines),
+            saved?.notice,
           ];
           const done = {
             title: orderToo ? "Saved. The order changed too." : "Invoice updated",

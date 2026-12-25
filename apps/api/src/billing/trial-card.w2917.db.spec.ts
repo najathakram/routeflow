@@ -19,6 +19,7 @@ import { BillingNotificationService } from "./billing-notification.service";
 import { BillingService } from "./billing.service";
 import { EntitlementsService } from "./entitlements.service";
 import { FirstChargeNoticeService } from "./first-charge-notice.service";
+import { PayRequestService } from "./pay-request.service";
 import { PlanCatalogService } from "./plan-catalog.service";
 import { PlatformPricingService } from "./platform-pricing.service";
 import { ProrationService } from "./proration.service";
@@ -52,6 +53,7 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
   let cardFirst: boolean;
   let notices: FirstChargeNoticeService;
   let trialMails: BillingCronService;
+  let requests: PayRequestService;
   let mails: Array<{ to: string; subject: string; text: string }>;
   const pages = new Map<string, any>();
   const subs = new Map<string, any>();
@@ -214,6 +216,28 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
       undefined,
       catalog,
       notices,
+    );
+    // one resolver with its real cache, as the app runs it
+    const entitlements = new EntitlementsService(db, catalog, overrides);
+    const cached = new SubscriptionService(
+      db,
+      catalog,
+      entitlements,
+      none,
+      none,
+      none,
+      none,
+      none,
+      pricing,
+    );
+    requests = new PayRequestService(
+      db,
+      cached,
+      none,
+      billing,
+      pricing,
+      notifications,
+      entitlements as any, // its invalidate() is the one call made
     );
     // the trailing price and coupon re-sync has its own specs
     jest
@@ -438,6 +462,100 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
       const id = await trial(DEC_31);
       await prisma.tenant.update({ where: { id }, data: { trialEndsAt: null } });
       expect(await offer(id)).toMatchObject({ eligible: false, reason: "trial_active" });
+    });
+  });
+
+  describe("Ask to Pay promises what the page and Stripe do", () => {
+    const LATER = "your card is charged on the day you add it, for the days until the next 1st.";
+    const BY_28 =
+      "Add your card by December 28 and nothing is charged that day. Your first charge is $100.00 on January 1. Add it later, and January is charged on the day you add your card.";
+    it.each([
+      ["December 26", JAN_1, "2026-12-26T15:00:00.000Z", BY_28, 0, "2027-01-01"],
+      [
+        "December 29, 11:59",
+        DEC_31,
+        "2026-12-29T11:59:00.000Z",
+        "Add your card now. Your first charge is $100.00 for January, on January 1 at the latest.",
+        0,
+        "2027-01-01",
+      ],
+      [
+        "December 29, 12:01",
+        DEC_31,
+        "2026-12-29T12:01:00.000Z",
+        `Add your card by December 30 and $100.00 for January 2027 is charged that day. Your next charge is $100.00 on February 1. Add it later, and ${LATER}`,
+        10_000,
+        "2027-02-01",
+      ],
+      [
+        "December 31",
+        DEC_31,
+        "2026-12-31T15:00:00.000Z",
+        `Add your card while your trial runs and $100.00 for January 2027 is charged that day. Your next charge is $100.00 on February 1. After your trial, ${LATER}`,
+        10_000,
+        "2027-02-01",
+      ],
+    ])("asked on %s", async (_what, end, now, promise, cents, first) => {
+      at(now);
+      const id = await trial(end, { planKey: "ENTERPRISE", fee: 100 });
+      expect((await requests.view(id)).charge).toBe(`The email says: “${promise}”`);
+      expect((await requests.ask(id, "staff")).sent).toHaveLength(1);
+      expect(mails[0].text).toContain(promise);
+      const page = await addCard(id);
+      expect(totalToday(page)).toBe(cents);
+      expect(page.subscription_data).toEqual({ trial_end: seconds(`${first}T12:00:00Z`) });
+      expect(page.line_items[0].price_data.unit_amount).toBe(10_000);
+    });
+
+    it("the December 26 mail holds on the last minute of December 28 and on December 30", async () => {
+      at("2026-12-26T15:00:00.000Z");
+      const id = await trial(JAN_1, { planKey: "ENTERPRISE", fee: 100 });
+      await requests.ask(id, "staff");
+      expect(mails[0].text).toContain(BY_28);
+      at("2026-12-29T05:59:00.000Z"); // 23:59 on December 28 in Chicago
+      expect(totalToday(await addCard(id))).toBe(0);
+      at("2026-12-30T15:00:00.000Z");
+      expect(totalToday(await addCard(id))).toBe(10_000);
+    });
+
+    it("asked after the trial: the days until the next 1st, then the month", async () => {
+      at("2027-01-05T15:00:00.000Z");
+      const id = await trial(DEC_31, { planKey: "ENTERPRISE", fee: 100 });
+      await requests.ask(id, "staff");
+      expect(mails[0].text).toContain(
+        "Your card is charged the day you pay, for the days until the next 1st, then $100.00 on the 1st of each month.",
+      );
+      expect((await requests.view(id)).charge).toBe(
+        "The card is charged about $86.69 today for the days until February 1, 2027, then $100.00 on the 1st of each month.",
+      );
+      expect((await addCard(id)).subscription_data).toMatchObject({
+        proration_behavior: "create_prorations",
+      });
+    });
+
+    it("suspended a moment ago: the card says so before Send, and Send says the same", async () => {
+      at("2026-12-26T15:00:00.000Z");
+      const id = await trial(JAN_1, { planKey: "ENTERPRISE", fee: 100 });
+      expect((await requests.view(id)).blocked).toBeNull();
+      await prisma.tenant.update({
+        where: { id },
+        data: { status: "SUSPENDED", readOnlyReason: "admin_set" },
+      });
+      const { blocked } = await requests.view(id);
+      expect(blocked).toContain("This business is locked");
+      await expect(requests.ask(id, "staff")).rejects.toMatchObject({
+        response: { message: blocked },
+      });
+      expect(mails).toEqual([]);
+    });
+
+    it("a trial with no end date is not asked, and says what to do", async () => {
+      const id = await trial(DEC_31, { planKey: "ENTERPRISE", fee: 100 });
+      await prisma.tenant.update({ where: { id }, data: { trialEndsAt: null } });
+      expect(await requests.view(id)).toMatchObject({
+        status: "On a trial with no end date. No card saved.",
+        blocked: "Set the end date first, with Extend Trial.",
+      });
     });
   });
 

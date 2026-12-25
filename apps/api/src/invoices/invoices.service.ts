@@ -2359,6 +2359,7 @@ export class InvoicesService {
             payments: true,
           },
         });
+        await invAudit.auditInvoiceMarkedSent(this.prisma, { id: issued.id, tenantId });
         // SA-827: no tx on the inline flip: resolve and write on one client (errors swallowed, line reads legacy).
         await du.freezeDraftIssueUnits(this.prisma, this.prisma, issued, this.entitlements);
         return [issued];
@@ -3057,6 +3058,8 @@ export class InvoicesService {
           });
           await du.writeIssueDisplayUnits(tx, id, locked.status === "DRAFT" ? units : null);
           if (issuing) await du.writeIssueBaseLabels(tx, id, this.prisma.getTenantId(), words); // SA-1029: never gated on a pieces line (D-R2)
+          if (issuing && !emailSent)
+            await invAudit.auditInvoiceMarkedSent(tx, { id, tenantId: this.prisma.getTenantId() });
           const auto = await runSendCredits(this.creditNotes, tx, id, issuing, updated);
           // A credit pre-applied at order time can already cover this invoice. Auto-apply
           // returns {applied:0, invoiceStatus:null} on a zero balance, which used to leave

@@ -296,3 +296,25 @@ describe("CustomerMoneyOverview: a void row is not money owed (W-2862)", () => {
     expect(within(item).getByText("$99.00")).toHaveClass("line-through");
   });
 });
+
+describe("CustomerMoneyOverview: invoice numbers are whole on a phone (W-2964)", () => {
+  // jsdom has no layout, so this pins the classes: at 390 px the ellipsis turned every number into the same
+  // "Invoice #INV-20...". Below sm the text wraps instead; from sm up it is the one line it was.
+  it("a recent transaction's text wraps below sm and is cut only from sm up", () => {
+    renderIt({
+      ...statement,
+      transactions: ["Invoice #INV-2026-000123", "Invoice #INV-2026-000124"].map(
+        (description, i) => ({
+          ...statement.transactions[0],
+          id: `inv-${i}`,
+          description,
+        }),
+      ),
+    });
+    for (const name of ["Invoice #INV-2026-000123", "Invoice #INV-2026-000124"]) {
+      const classes = screen.getByRole("link", { name }).parentElement!.className.split(/\s+/);
+      expect(classes).not.toContain("truncate");
+      expect(classes).toEqual(expect.arrayContaining(["max-sm:break-words", "sm:truncate"]));
+    }
+  });
+});
