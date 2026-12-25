@@ -86,10 +86,11 @@ import {
 import { usePreferences, useSavePreferences } from "@/lib/api/users";
 import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { InlineCreateProductModal } from "@/components/InlineCreateProductModal";
+import { InnerWindow } from "@/components/InnerWindow";
 import { ScanInvoiceModal } from "@/components/ScanInvoiceModal";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import Link from "next/link";
-import { fmt, fmtCalendarDate, fmtDate, todayIso } from "@/lib/formatting";
+import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import {
   tenantTodayIso,
   useResyncOnZone,
@@ -266,7 +267,10 @@ function CreateBillModal({
   const suppliers: Array<{ id: string; name: string; defaultTerms?: string }> = suppliersData ?? [];
 
   const [supplierId, setSupplierId] = React.useState("");
-  const [billDate, setBillDate] = React.useState(todayIso());
+  const zone = useTenantTimeZone();
+  const [billDate, setBillDate] = React.useState(() => tenantTodayIso(zone));
+  // through the handler, so a due date that came from terms moves too
+  useResyncOnZone(zone, tenantTodayIso, billDate, handleBillDateChange);
   const [dueDate, setDueDate] = React.useState("");
   const [termsLabel, setTermsLabel] = React.useState("");
   // Set when the operator types straight into the Due Date field: their exact
@@ -351,7 +355,7 @@ function CreateBillModal({
     if (isOpen) {
       setSupplierId("");
       setPurchaseOrderId("");
-      setBillDate(todayIso());
+      setBillDate(tenantTodayIso(zone));
       setDueDate("");
       setTermsLabel("");
       dueDateEditedRef.current = false;
@@ -823,10 +827,11 @@ function CreateBillModal({
                   </div>
                   <div className="grid grid-cols-[1fr_72px_1fr_32px] gap-2 items-end">
                     <div>
-                      <label className="mb-1 block text-xs text-navy/70">
+                      <label htmlFor={`vb-qty-${i}`} className="mb-1 block text-xs text-navy/70">
                         Qty {qtyUnitWord(row) ? `(${qtyUnitWord(row)})` : ""}
                       </label>
                       <input
+                        id={`vb-qty-${i}`}
                         type="number"
                         placeholder="1"
                         min="0.001"
@@ -933,21 +938,28 @@ function CreateBillModal({
             />
           </div>
         </form>
+        {/* Outside the form: a submit in this window must not create the bill (#5315). */}
+        <InnerWindow
+          open={createProductOpen}
+          label="New product"
+          onClosed={() => document.getElementById(`vb-qty-${createProductForIndex}`)?.focus()}
+        >
+          <InlineCreateProductModal
+            isOpen={createProductOpen}
+            onClose={() => setCreateProductOpen(false)}
+            initialName={createProductSearch}
+            onCreated={(product) => {
+              if (createProductForIndex >= 0) {
+                updateLineItem(
+                  createProductForIndex,
+                  pickLineUpdate(product, lineItemsRef.current[createProductForIndex] ?? {}),
+                );
+              }
+              setCreateProductOpen(false);
+            }}
+          />
+        </InnerWindow>
       </Modal>
-      <InlineCreateProductModal
-        isOpen={createProductOpen}
-        onClose={() => setCreateProductOpen(false)}
-        initialName={createProductSearch}
-        onCreated={(product) => {
-          if (createProductForIndex >= 0) {
-            updateLineItem(
-              createProductForIndex,
-              pickLineUpdate(product, lineItemsRef.current[createProductForIndex] ?? {}),
-            );
-          }
-          setCreateProductOpen(false);
-        }}
-      />
     </>
   );
 }
