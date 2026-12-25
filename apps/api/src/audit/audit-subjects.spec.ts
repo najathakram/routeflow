@@ -166,3 +166,132 @@ describe("Activity subjects", () => {
     expect(db.product.findMany).not.toHaveBeenCalled();
   });
 });
+
+describe("Activity subjects: one line that stands for many", () => {
+  const invoices = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({
+      id: `m${i + 1}`,
+      tenantId: "t1",
+      invoiceNumber: `INV-${i + 1}`,
+      customer: acme,
+    }));
+  const part = (i: number, amount: number) => ({
+    ...row("payment", `pay${i}`, i === 1 ? "payment.recorded" : "payment.recorded-part", [
+      { type: "Invoice", id: `m${i}` },
+      { type: "PaymentGroup", id: "g1" },
+    ]),
+    meta: {
+      v: 1,
+      after: { amount },
+      refs: [
+        { type: "Invoice", id: `m${i}` },
+        { type: "PaymentGroup", id: "g1" },
+      ],
+    },
+  });
+  async function split(amounts: number[]) {
+    const rows = amounts.map((a, i) => part(i + 1, a));
+    DATA.invoice.push(...invoices(amounts.length));
+    const db = fakeDb([]);
+    db.auditLog.findMany.mockResolvedValueOnce([rows[0]]).mockResolvedValueOnce(rows);
+    try {
+      return (await read(db)).entries[0];
+    } finally {
+      DATA.invoice.splice(1);
+    }
+  }
+  const numbers = (e: { subjects?: { type: string; name: string }[] }) =>
+    e.subjects!.filter((x) => x.type === "Invoice").map((x) => x.name);
+
+  it("a split payment names every invoice beside its total, and the customer once", async () => {
+    const e = await split([300, 600]);
+    expect(e.after).toEqual({ amount: 900 });
+    expect(numbers(e)).toEqual(["INV-1", "INV-2"]);
+    expect(e.subjects!.filter((x) => x.type === "Customer")).toEqual([CUST]);
+    expect(e).not.toHaveProperty("moreSubjects");
+  });
+
+  it.each([
+    [3, undefined],
+    [4, 1],
+    [500, 497],
+  ])("a split over %p invoices names three and counts the rest", async (n, more) => {
+    const e = await split(Array(n).fill(1));
+    expect(numbers(e)).toEqual(["INV-1", "INV-2", "INV-3"]);
+    expect(e.moreSubjects).toBe(more);
+  });
+
+  it("a page of 50 lines over 500 bills asks for three bills a line", async () => {
+    const db = fakeDb(
+      Array.from({ length: 50 }, (_, n) =>
+        row(
+          "Supplier",
+          "s1",
+          "supplier-payment.recorded",
+          Array.from({ length: 500 }, (_, i) => ({ type: "VendorBill", id: `${n}-${i}` })),
+          n,
+        ),
+      ),
+    );
+    await read(db);
+    expect(db.vendorBill.findMany.mock.calls[0][0].where.id.in).toHaveLength(150);
+  });
+});
+
+describe("Activity subjects: the right names", () => {
+  const today = { id: "cg", businessName: "Gamma" };
+  beforeAll(() => {
+    DATA.invoice.push({ id: "i2", tenantId: "t1", invoiceNumber: "INV-2", customer: today });
+    DATA.customer.push(
+      { id: "ca", tenantId: "t1", businessName: "Alpha" },
+      { id: "cb", tenantId: "t1", businessName: "Beta" },
+    );
+    DATA.product.push({ id: "blank", tenantId: "t1", name: " " });
+    DATA.vendorBill.push({ id: "b2", tenantId: "t1", billNumber: "BILL-2", supplier: null });
+  });
+  const names = async (r: ReturnType<typeof row>) => (await subjectsOf(r))?.map((x) => x.name);
+  const inv = { type: "Invoice", id: "i2" };
+  const cust = (id: string) => ({ type: "Customer", id });
+
+  it("a line with its own customer never adds the invoice's customer of today", async () => {
+    const moved = row("invoice", "i2", "invoice.customer-changed", [inv, cust("ca"), cust("cb")]);
+    expect(await names(moved)).toEqual(["INV-2", "Alpha", "Beta"]);
+    expect(await names(row("invoice", "i2", "invoice.customer-changed", [inv]))).toEqual(["INV-2"]);
+    expect(await names(row("route-stop", "st", "route-stop.customer-moved", [inv]))).toEqual([
+      "INV-2",
+    ]);
+    const released = row("payment", "pay", "payment.released", [inv, cust("ca")]);
+    expect(await names(released)).toEqual(["INV-2", "Alpha"]);
+    expect(await names(row("invoice", "i2", "invoice.voided"))).toEqual(["INV-2", "Gamma"]);
+  });
+
+  it("a blank name is no subject", async () => {
+    expect(await subjectsOf(row("Product", "blank", "product.cost-changed"))).toBeUndefined();
+  });
+
+  it("a bill without a supplier is named alone", async () => {
+    expect(await names(row("VendorBill", "b2", "supplier-bill.voided"))).toEqual(["BILL-2"]);
+  });
+
+  const ref = (type: string, label: string) => ({ type, id: "gone", label });
+
+  it.each([
+    ["invoice", "invoice.customer-changed", "Invoice"],
+    ["SupplierCredit", "supplier-credit.applied", "VendorBill"],
+    ["Supplier", "supplier-payment.recorded", "VendorBill"],
+  ])("a gone record on a %s %s line keeps its stored number", async (type, action, kind) => {
+    const r = row(type, "x", action, [ref(kind, "N-9")]);
+    expect(await subjectsOf(r)).toEqual([{ type: kind, id: "", name: "N-9" }]);
+  });
+
+  it.each([
+    ["payment", "payment.voided", "Invoice"],
+    ["CreditNote", "SOURCE_DELETED", "Invoice"],
+    ["invoice", "invoice.voided", "CreditNote"],
+    ["Return", "return.refund-recorded", "VendorBill"],
+    ["invoice", "invoice.deleted", "VendorBill"],
+    ["SupplierCredit", "supplier-credit.applied", "Invoice"],
+  ])("a stored label on a %s %s line is never a %s name", async (type, action, kind) => {
+    expect(await subjectsOf(row(type, "x", action, [ref(kind, "N-9")]))).toBeUndefined();
+  });
+});

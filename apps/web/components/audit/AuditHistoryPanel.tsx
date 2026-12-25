@@ -1,5 +1,6 @@
 "use client";
 import type * as React from "react";
+import { Fragment } from "react";
 import Link from "next/link";
 import type { AuditEntityType, AuditHistoryEntry, AuditSnapshot } from "@routeflow/types";
 import { AUDIT_HISTORY_SINCE } from "@routeflow/types";
@@ -143,51 +144,59 @@ function TierChangeLines({ entry, own }: { entry: AuditHistoryEntry; own?: boole
   );
 }
 
-/** W-3020: the pages a subject can open; a type not listed here is plain text. */
-const SUBJECT_PATHS: Record<string, string> = {
-  Invoice: "/invoices",
-  CreditNote: "/credit-notes",
-  Customer: "/customers",
-  Product: "/products",
-  VendorBill: "/vendor-bills",
-  Supplier: "/suppliers",
+/** W-3020: each kind of subject in words, and the page it opens (none: plain text). */
+const SUBJECT_KINDS: Record<string, { label: string; path?: string }> = {
+  Invoice: { label: "Invoice", path: "/invoices" },
+  CreditNote: { label: "Credit memo", path: "/credit-notes" },
+  Customer: { label: "Customer", path: "/customers" },
+  Product: { label: "Product", path: "/products" },
+  VendorBill: { label: "Supplier bill", path: "/vendor-bills" },
+  Supplier: { label: "Supplier", path: "/suppliers" },
+  User: { label: "Staff" },
 };
 
 /** W-3020: what an Activity line is about, without the customer the row already names. */
 function Subjects({ entry }: { entry: AuditHistoryEntry }) {
-  const namesRefs =
+  const namesCustomer =
+    !!entry.customerMove ||
     entry.action === "customer.price-tier-changed" ||
-    isPriceLine(entry.action) ||
-    entry.action.startsWith("sales-agent.");
-  const printed = [
-    entry.customerMove?.fromName,
-    entry.customerMove?.toName,
-    ...(namesRefs ? entry.refs.map((r) => r.label) : []),
-  ];
-  const shown = (entry.subjects ?? []).filter(
-    (s) => !(s.type === "Customer" && printed.includes(s.name)),
-  );
-  if (!shown.length) return null;
+    entry.action.startsWith("sales-agent.") ||
+    isPriceLine(entry.action);
+  const printed = namesCustomer
+    ? entry.refs.filter((r) => r.type === "Customer").map((r) => r.id)
+    : [];
+  const groups = new Map<string, NonNullable<AuditHistoryEntry["subjects"]>>();
+  for (const s of entry.subjects ?? []) {
+    if (s.type === "Customer" && printed.includes(s.id)) continue;
+    groups.set(s.type, [...(groups.get(s.type) ?? []), s]);
+  }
+  const types = [...groups.keys()];
+  if (!types.length) return null;
+  // only a line's invoices or supplier bills can be many
+  const moreAt = types.find((t) => t === "Invoice" || t === "VendorBill") ?? types.at(-1);
   return (
     <p className="flex flex-wrap gap-x-3 text-xs text-navy/80">
-      {shown.map((s) =>
-        s.id && SUBJECT_PATHS[s.type] ? (
-          <Link
-            key={`${s.type}:${s.id}`}
-            href={`${SUBJECT_PATHS[s.type]}/${s.id}`}
-            className="inline-flex min-h-6 min-w-0 items-center rounded text-brand-600 [overflow-wrap:anywhere] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
-          >
-            {s.name}
-          </Link>
-        ) : (
-          <span
-            key={`${s.type}:${s.name}`}
-            className="inline-flex min-h-6 min-w-0 items-center [overflow-wrap:anywhere]"
-          >
-            {s.name}
-          </span>
-        ),
-      )}
+      {types.map((type) => (
+        <span key={type} className="min-w-0 [overflow-wrap:anywhere]">
+          {SUBJECT_KINDS[type] && `${SUBJECT_KINDS[type].label}: `}
+          {groups.get(type)!.map((s, i) => (
+            <Fragment key={s.id || s.name}>
+              {i > 0 && ", "}
+              {s.id && SUBJECT_KINDS[type]?.path ? (
+                <Link
+                  href={`${SUBJECT_KINDS[type].path}/${s.id}`}
+                  className="inline-flex min-h-6 max-w-full items-center rounded text-brand-600 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+                >
+                  {s.name}
+                </Link>
+              ) : (
+                <span className="inline-flex min-h-6 max-w-full items-center">{s.name}</span>
+              )}
+            </Fragment>
+          ))}
+          {type === moreAt && !!entry.moreSubjects && ` and ${entry.moreSubjects} more`}
+        </span>
+      ))}
     </p>
   );
 }

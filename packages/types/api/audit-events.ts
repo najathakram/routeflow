@@ -361,6 +361,8 @@ export type AuditHistoryEntry = {
   customerMove?: AuditCustomerMove;
   /** W-3020: Activity only, what the line is about, names read live. `id` is "" for a gone record (no page to open). */
   subjects?: { type: string; id: string; name: string }[];
+  /** W-3020: how many more records the line is about than `subjects` names (a line names at most 3 of a type). */
+  moreSubjects?: number;
 };
 
 /** W-1949: what an invoice's History shows of a customer move. `paidByName` is the customer who paid, else null (no answer asked). */

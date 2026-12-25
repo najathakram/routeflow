@@ -7,6 +7,8 @@ import type { AuditHistoryEntry, AuditRef } from "@routeflow/types";
  */
 type Subject = NonNullable<AuditHistoryEntry["subjects"]>[number];
 type Line = {
+  /** The invoices of the other parts of a split payment's one line. */
+  also?: AuditRef[];
   entityId?: string | null;
   entityType?: string;
   entry: { action: string; refs: AuditRef[] };
@@ -56,28 +58,33 @@ const SOURCES: Record<string, { model: string; select: object; of: (r: any) => S
 
 /** Stored entity types that differ from their `SOURCES` key. */
 const ENTITY_TYPE: Record<string, string> = { invoice: "Invoice", advance: "AdvancePayment" };
-/** Their lines are about no one record. */
-const NO_SUBJECT_TYPES = ["SystemConfig", "SurfaceLayout", "tenant", "stock-count"];
+/** A line names at most this many records of one type; cut before the reads, the rest are counted. */
+const MAX_OF_A_TYPE = 3;
+/** The types whose left-out records are counted: a record of theirs has a number or name of its own. */
+const COUNTED = ["Invoice", "CreditNote", "Product", "VendorBill"];
+/** A move's line has its own customers: the invoice's customer of today took no part in it. */
+const MOVES = ["invoice.customer-changed", "route-stop.customer-moved"];
 
-/** A ref's stored number, only where it is that record's own: never another document's. */
+/** A ref's stored number, only on the lines whose writer stores that same record's number there. */
 const storedName = (line: Line, ref: AuditRef) =>
-  (ref.type === "Invoice" &&
-    ["invoice.deleted", "route-stop.customer-moved"].includes(line.entry.action)) ||
-  (ref.type === "VendorBill" && line.entityType === "VendorBill")
+  (ref.type === "Invoice" && ["invoice.deleted", ...MOVES].includes(line.entry.action)) ||
+  (ref.type === "VendorBill" &&
+    (line.entityType === "VendorBill" ||
+      ["supplier-credit.applied", "supplier-payment.recorded"].includes(line.entry.action)))
     ? ref.label
     : undefined;
 
-/** The records one line points at: its own, then its refs, each once. */
+/** The records one line points at: its own, its refs and its split's other invoices, each once. */
 function pointsAt(line: Line): AuditRef[] {
   // the many-products line's product id is one of them, picked arbitrarily
   if (line.entry.action === "products.prices-changed") return [];
   const type = line.entityType ?? "";
-  if (NO_SUBJECT_TYPES.includes(type)) return [];
   const mine = ENTITY_TYPE[type] ?? type;
   const all = [
     ...(line.entityId ? [{ type: mine, id: line.entityId }] : []),
     // a credit memo's memo refs are OTHER memos (reissued, replaced)
     ...line.entry.refs.filter((r) => !(mine === "CreditNote" && r.type === "CreditNote")),
+    ...(line.also ?? []),
   ];
   const out = new Map<string, AuditRef>();
   for (const r of all) {
@@ -88,13 +95,18 @@ function pointsAt(line: Line): AuditRef[] {
   return [...out.values()];
 }
 
-/** `{ line -> its subjects }`; a line with none is left out. */
+/** `{ line -> what it is about }`; a line with nothing to say is left out. */
 export async function auditSubjects<L extends Line>(
   db: object,
   tenantId: string,
   page: L[],
-): Promise<Map<L, Subject[]>> {
-  const lines = page.map((line) => ({ line, refs: pointsAt(line) }));
+): Promise<Map<L, { subjects?: Subject[]; moreSubjects?: number }>> {
+  const lines = page.map((line) => {
+    const all = pointsAt(line);
+    const taken: Record<string, number> = {};
+    const refs = all.filter((r) => (taken[r.type] = (taken[r.type] ?? 0) + 1) <= MAX_OF_A_TYPE);
+    return { line, all, refs };
+  });
   const found = new Map<string, Subject[]>();
   await Promise.all(
     Object.entries(SOURCES).map(async ([type, source]) => {
@@ -107,17 +119,35 @@ export async function auditSubjects<L extends Line>(
       for (const row of rows) found.set(`${type}:${row.id}`, source.of(row));
     }),
   );
-  const out = new Map<L, Subject[]>();
-  for (const { line, refs } of lines) {
+  const out = new Map<L, { subjects?: Subject[]; moreSubjects?: number }>();
+  for (const { line, all, refs } of lines) {
+    const ownCustomer =
+      MOVES.includes(line.entry.action) || line.entry.refs.some((r) => r.type === "Customer");
     const subjects = new Map<string, Subject>();
+    const named: Record<string, number> = {};
     for (const ref of refs) {
-      const name = storedName(line, ref);
+      const stored = storedName(line, ref);
       // a gone record has no page, so no id
       const hits =
-        found.get(`${ref.type}:${ref.id}`) ?? (name ? [{ type: ref.type, id: "", name }] : []);
-      for (const s of hits) subjects.set(`${s.type}:${s.id || s.name}`, s);
+        found.get(`${ref.type}:${ref.id}`) ??
+        (stored ? [{ type: ref.type, id: "", name: stored }] : []);
+      for (const s of hits) {
+        if (!s.name.trim()) continue;
+        if (ownCustomer && ref.type === "Invoice" && s.type === "Customer") continue;
+        if (s.type === ref.type) named[s.type] = (named[s.type] ?? 0) + 1;
+        subjects.set(`${s.type}:${s.id || s.name}`, s);
+      }
     }
-    if (subjects.size) out.set(line, [...subjects.values()]);
+    // several records of a type and not all named: never drop one silently beside the line's amount
+    const more = COUNTED.reduce((sum, type) => {
+      const total = all.filter((r) => r.type === type).length;
+      return total > 1 ? sum + total - (named[type] ?? 0) : sum;
+    }, 0);
+    if (subjects.size)
+      out.set(line, {
+        subjects: [...subjects.values()],
+        ...(more ? { moreSubjects: more } : {}),
+      });
   }
   return out;
 }

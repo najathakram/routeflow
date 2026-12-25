@@ -236,6 +236,7 @@ describe("Activity line subjects (W-3020)", () => {
       entry("e1", {
         action: "invoice.customer-changed",
         label: "Invoice moved to another customer",
+        refs: [{ type: "Customer", id: "c1" }],
         customerMove: { fromName: "Old Co", toName: "Acme Deli", paidByName: null, undo: false },
         subjects,
       }),
@@ -262,6 +263,65 @@ describe("Activity line subjects (W-3020)", () => {
   it("an answer without the field shows the line as before", async () => {
     await show(entry("e1"));
     expect(screen.queryByRole("link")).toBeNull();
+  });
+
+  const alpha = { type: "Customer", id: "c1", name: "New Alpha" };
+  const product = { type: "Product", id: "c1", name: "Cola" }; // same id as the customer, on purpose
+  const stored = [{ type: "Customer", id: "c1", label: "Old Alpha" }];
+
+  it.each([
+    ["customer.price-tier-changed", undefined],
+    ["sales-agent.rate-changed", undefined],
+    [
+      "invoice.customer-changed",
+      { fromName: "Old Alpha", toName: null, paidByName: null, undo: false },
+    ],
+  ])("a %s line hides its customer by id, and only the customer", async (action, customerMove) => {
+    await show(
+      entry("e1", {
+        action,
+        label: "Line",
+        refs: stored,
+        customerMove,
+        subjects: [alpha, product],
+      }),
+    );
+    expect(screen.queryByText("New Alpha")).toBeNull();
+    expect(screen.getByRole("link", { name: "Cola" })).toBeInTheDocument();
+  });
+
+  it("puts the kind before the names and says how many are left out", async () => {
+    await show(
+      entry("e1", {
+        action: "payment.recorded",
+        label: "Payment recorded",
+        subjects: [
+          { type: "Invoice", id: "i1", name: "INV-1" },
+          { type: "Invoice", id: "i2", name: "INV-2" },
+          { type: "Invoice", id: "i3", name: "INV-3" },
+          alpha,
+        ],
+        moreSubjects: 2,
+      }),
+    );
+    expect(screen.getByRole("link", { name: "INV-1" }).parentElement).toHaveTextContent(
+      "Invoice: INV-1, INV-2, INV-3 and 2 more",
+    );
+    expect(screen.getByRole("link", { name: "New Alpha" }).parentElement).toHaveTextContent(
+      /^Customer: New Alpha$/,
+    );
+  });
+
+  it.each([
+    ["CreditNote", "Credit memo", "/credit-notes/x"],
+    ["VendorBill", "Supplier bill", "/vendor-bills/x"],
+    ["Supplier", "Supplier", "/suppliers/x"],
+    ["Product", "Product", "/products/x"],
+    ["User", "Staff", null],
+  ])("a %s reads as %s", async (type, kind, href) => {
+    await show(entry("e1", { subjects: [{ type, id: "x", name: "Name" }] }));
+    expect(screen.getByText("Name").closest("p")).toHaveTextContent(`${kind}: Name`);
+    expect(screen.getByText("Name").closest("a")?.getAttribute("href") ?? null).toBe(href);
   });
 
   it("a History card's row never shows subjects", () => {

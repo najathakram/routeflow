@@ -140,6 +140,8 @@ type Line = {
   /** The record the row is about (a move's previous move is the next older one of the same record). */
   entityId?: string | null;
   entityType?: string;
+  /** W-3020: a split's one line also names the other parts' invoices (set by `groupTotals`). */
+  also?: AuditHistoryEntry["refs"];
 };
 
 function auditLine(r: StoredAuditRow): Line {
@@ -259,7 +261,8 @@ async function groupTotals(
   })) as StoredAuditRow[];
   const all = rows.map(auditLine);
   return new Map(
-    heads.map(({ entry }) => {
+    heads.map((head) => {
+      const { entry } = head;
       const end = splitEnd(entry.at);
       const mine = all.filter(
         (l) =>
@@ -271,6 +274,7 @@ async function groupTotals(
       const next = mine.find((l) => PAYMENT_HEADS.includes(l.entry.action) && l.entry.at > entry.at)
         ?.entry.at;
       const parts = next ? mine.filter((l) => l.entry.at < next) : mine;
+      head.also = parts.flatMap((l) => l.entry.refs.filter((r) => r.type === "Invoice"));
       return [
         entry.id,
         roundMoney(parts.reduce((sum, l) => sum + Number(l.entry.after?.amount ?? 0), 0)),
@@ -548,7 +552,7 @@ export async function readAuditHistory(
       ? { after: { ...l.entry.after, amount: totals.get(l.entry.id) } }
       : {}),
     ...(moves.has(l.entry.id) ? { customerMove: moves.get(l.entry.id) } : {}),
-    ...(subjects.has(l) ? { subjects: subjects.get(l) } : {}),
+    ...subjects.get(l),
     actor: l.support
       ? { id: null, name: AUDIT_SUPPORT_ACTOR_NAME }
       : l.entry.via === "BUYER_ONLINE" && l.entry.action.startsWith(PAYMENT_LINE)
