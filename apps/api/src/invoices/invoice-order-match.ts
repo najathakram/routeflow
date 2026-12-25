@@ -314,16 +314,21 @@ export type InStepRule =
       whileStatus?: string;
     };
 
-/** W-2667: the first of these drafts that bills products no order line stands behind, to name them in the refusal. */
+/** W-2667: the first of these drafts that bills products the order doesn't have, or more of one, to name them in the refusal. */
 async function looseGoods(db: any, ids: string[]) {
   if (!ids.length) return null;
   const items = {
-    where: { orderItemId: null, productId: { not: null } },
+    include: { orderItem: { select: { status: true, qty: true } } },
     orderBy: { position: "asc" as const },
   };
+  const over = ({ orderItem: line, productId, qty }: any) =>
+    line ? line.status === "CANCELLED" || Number(qty) > Number(line.qty) : !!productId;
   const drafts = await db.invoice.findMany({ where: { id: { in: ids } }, include: { items } });
-  const hit = drafts.find((d: any) => d.items.length);
-  const names = hit?.items.map((i: any) => `"${i.description}"`).join(", ");
+  const hit = drafts.find((d: any) => d.items.some(over));
+  const names = hit?.items
+    .filter(over)
+    .map((i: any) => `"${i.description}"`)
+    .join(", ");
   return hit ? { id: hit.id as string, number: hit.invoiceNumber, names } : null;
 }
 
@@ -350,7 +355,7 @@ export async function assertInvoicesInStep(
   const verdict = await judgeOrderForIssue(db, opts.tenantId as string, orderId);
   if (!verdict) return;
   if (opts.whileStatus && verdict.orderStatus !== opts.whileStatus) return;
-  const loose = await looseGoods(db, await leftDrafts(db, orderId));
+  const loose = await looseGoods(db, await leftDrafts(db, orderId, true));
   throw outOfStepError(
     loose ? `Check ${loose.names} on invoice ${loose.number}. ${opts.message}` : opts.message,
     {

@@ -3,6 +3,7 @@ import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
+import { handSplitDrafts } from "./split-draft-reconcile";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import type { DiscountTaxBase } from "@routeflow/pricing";
 import { discountModeOf } from "../common/discount-tax-mode";
@@ -229,16 +230,22 @@ export async function planPartialPriceFollow(
           isTaxExempt,
           discountBase: orderMode,
         });
-        plan.drafts.push({
-          invoiceId: inv.id,
-          invoiceNumber: inv.invoiceNumber,
-          status: inv.status,
-          itemUpdates,
-          storedRows: rows,
-          subtotal: sums.subtotal,
-          taxAmount: sums.tax,
-          total: sums.total,
-        });
+        // W-2667: a cut below what a hand-split draft bills leaves it as it is where its discount would take it below 0.00
+        const cut = inv.items.some(
+          (it: any) => Number(it.qty) > Number(lineById.get(it.orderItemId)?.qty),
+        );
+        const kept = cut && sums.total < 0 && (await handSplitDrafts(db, orderId, true));
+        if (!kept)
+          plan.drafts.push({
+            invoiceId: inv.id,
+            invoiceNumber: inv.invoiceNumber,
+            status: inv.status,
+            itemUpdates,
+            storedRows: rows,
+            subtotal: sums.subtotal,
+            taxAmount: sums.tax,
+            total: sums.total,
+          });
       }
     }
     for (const it of inv.items)

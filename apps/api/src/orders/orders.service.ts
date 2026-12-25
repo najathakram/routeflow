@@ -4301,7 +4301,7 @@ export class OrdersService implements OnApplicationBootstrap {
           resolver.role,
           this.invoicesService,
         ); // W-2610
-        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role);
+        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role, this.featureConfig);
         // SA-1156 E5 (door)
         const shrinking = await settleShrinkPayments(tx, order.id, total);
         await assertNoSourceGoneRestore(tx, shrinking).catch(paidOrderAtStop); // SA-1156 E5d

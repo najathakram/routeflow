@@ -23,6 +23,7 @@ import {
   invoicesNeedReview,
   orderInvoicesNeedReviewError,
 } from "../invoices/invoice-partition";
+import { billsOnlyGoneGoods } from "../invoices/split-draft-reconcile";
 import { SHIPPING_FULFILMENT_MODES } from "./shipping-fulfilment-modes";
 import { SHIP_STATE_REOPENED } from "./ship-state-markers"; // a leaf: order-ship-state.ts imports THIS file
 import type { OrdersService } from "./orders.service";
@@ -127,7 +128,11 @@ export async function settleOrderInvoice(
   // or without an open draft (PARTIALLY_DELIVERED with the partials sent; DELIVERED after a
   // shipment-time settle). Beside open partials the review also applies when nothing remains.
   try {
-    if (await invoicesNeedReview(self.prisma.forTenant(), id, { onlyWhenRemainder: !partials })) {
+    const db = self.prisma.forTenant();
+    if (
+      (await invoicesNeedReview(db, id, { onlyWhenRemainder: !partials })) ||
+      (partials && (await billsOnlyGoneGoods(db, id)))
+    ) {
       return orderInvoicesNeedReviewError();
     }
   } catch (err: any) {

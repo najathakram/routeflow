@@ -1,5 +1,5 @@
 import { InvoiceStatus } from "@prisma/client";
-import { orderLineTest } from "@routeflow/pricing";
+import { orderLineTest, roundMoney } from "@routeflow/pricing";
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
@@ -153,8 +153,17 @@ async function openDrafts(db: any, orderId: string): Promise<any[] | null> {
       id: true,
       status: true,
       deliveryBatchId: true,
+      discount: true,
+      shippingFee: true,
       items: {
-        select: { id: true, orderItemId: true, productId: true, trackedCategoryId: true },
+        select: {
+          id: true,
+          orderItemId: true,
+          productId: true,
+          trackedCategoryId: true,
+          description: true,
+          subtotal: true,
+        },
       },
     },
   });
@@ -165,7 +174,7 @@ async function openDrafts(db: any, orderId: string): Promise<any[] | null> {
  * W-2667: open drafts split by hand: no line or product on two of them (that is part billing), and no category split
  * (its own rule). No save and no delivery is refused over them.
  */
-export async function handSplitDrafts(db: any, orderId: string) {
+export async function handSplitDrafts(db: any, orderId: string, anyDiscount = false) {
   const invoices = await openDrafts(db, orderId);
   if (!invoices) return false;
   const holder = new Map<string, string>();
@@ -176,7 +185,31 @@ export async function handSplitDrafts(db: any, orderId: string) {
       if (key) holder.set(key, invoice.id);
     }
   const items = invoices.flatMap((i: any) => i.items.map((li: any) => ({ li, remainingQty: 1 })));
-  return (await readOnlySplitDeps.groupOrderLinesForInvoicing(items, db)).length <= 1;
+  if ((await readOnlySplitDeps.groupOrderLinesForInvoicing(items, db)).length > 1) return false;
+  return anyDiscount || !(await discountTooBig(db, orderId, invoices));
+}
+
+/** W-2667: would what the order leaves on one of these drafts be less than its discount? Then none of them follows. */
+async function discountTooBig(db: any, orderId: string, drafts: any[]): Promise<boolean> {
+  if (!drafts.some((d) => Number(d.discount ?? 0) > 0)) return false;
+  const lines: any[] = await db.orderItem.findMany({
+    where: { orderId, status: { not: "CANCELLED" } },
+    select: { id: true, productId: true, name: true, subtotal: true },
+  });
+  const listed = !drafts.some((d) => d.items.some(isLinked)); // a full list took the links: its goods go by product, or name
+  return drafts.some((d) => {
+    const bills = (row: any, l: any) =>
+      row.orderItemId
+        ? row.orderItemId === l.id
+        : listed && (row.productId ? row.productId === l.productId : row.description === l.name);
+    const goods = lines.filter((l) => d.items.some((row: any) => bills(row, l)));
+    const own = d.items.filter(
+      (row: any) =>
+        !isLinked(row) && !(listed && row.productId) && !goods.some((l) => bills(row, l)),
+    );
+    const left = [...goods, ...own].reduce((sum, x) => sum + Number(x.subtotal), 0);
+    return roundMoney(left + Number(d.shippingFee ?? 0) - Number(d.discount ?? 0)) < 0;
+  });
 }
 
 /**
@@ -231,6 +264,7 @@ export async function followingPlan(deps: SplitReconcileDeps, orderId: string, d
   if (!plan) return null;
   const only = { planOnly: true };
   const rows = await deps.rebuildSiblingDrafts(plan.order, plan.pairs, "order", db, only);
+  if (rows.some((row) => row.total < 0)) return null; // a discount is more than the goods left on its draft
   return (await creditHoldsRow(db, rows)) ? null : plan;
 }
 
@@ -295,5 +329,24 @@ export async function staleDraftsOf(
 }
 
 /** W-2667: the hand-split drafts the order has moved away from: a rebuild is due before they go out. */
-export const leftDrafts = async (db: any, orderId: string): Promise<string[]> =>
-  (await handSplitDrafts(db, orderId)) ? staleDraftsOf(db, orderId, false, true) : [];
+export const leftDrafts = async (
+  db: any,
+  orderId: string,
+  anyDiscount = false,
+): Promise<string[]> =>
+  (await handSplitDrafts(db, orderId, anyDiscount)) ? staleDraftsOf(db, orderId, false, true) : [];
+
+/** W-2667: a discount kept the hand-split drafts as they are, and one bills only goods the order doesn't have. */
+export async function billsOnlyGoneGoods(db: any, orderId: string): Promise<boolean> {
+  if (!(await handSplitDrafts(db, orderId, true))) return false;
+  const live = { orderItem: { status: { not: "CANCELLED" as const } } };
+  const goods = { OR: [{ orderItemId: { not: null } }, { productId: { not: null } }] }; // a list takes the link
+  const discounted = { invoices: { some: { status: "DRAFT", discount: { gt: 0 } } } };
+  const where = {
+    orderId,
+    status: "DRAFT",
+    items: { some: goods, none: live },
+    order: discounted,
+  };
+  return (await db.invoice.count({ where })) > 0;
+}
