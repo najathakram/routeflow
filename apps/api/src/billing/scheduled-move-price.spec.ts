@@ -78,6 +78,8 @@ interface Business {
   /** The first charge of the card a finished checkout made, as Stripe and the row report it. */
   firstCharge?: string;
   special?: number;
+  /** The tenant's own package column (an old row has no plan key). */
+  plan?: string;
   /** Paid by hand: [from, to]. Omitted = no payment on record. */
   paid?: [string, string];
   status?: string;
@@ -154,7 +156,7 @@ function world(b: Business) {
     class: "PRODUCTION",
     status: b.status ?? "ACTIVE",
     readOnlyReason: b.lockReason ?? null,
-    plan: "STARTER",
+    plan: b.plan ?? "STARTER",
     planVersionId: version.id,
     deletedAt: null,
     trialEndsAt: b.trialEndsAt ? new Date(b.trialEndsAt) : null,
@@ -1107,7 +1109,7 @@ describe("N. a card a payment page started at the moved price carries the note t
   /** Stripe makes the subscription from the page last opened: its price, first charge and metadata. */
   const startFromPage = (w: ReturnType<typeof world>) => {
     const p = Object.values(w.pages.sessions).at(-1).params;
-    w.card.state.status = "trialing";
+    w.card.state.status = p.subscription_data.trial_end ? "trialing" : "active";
     w.card.state.items[0].price.unit_amount = p.line_items[0].price_data.unit_amount;
     Object.assign(w.card.state.metadata, p.subscription_data.metadata);
     const read = w.card.getSubscription.getMockImplementation()!;
@@ -1214,12 +1216,31 @@ describe("N. a card a payment page started at the moved price carries the note t
     );
   });
 
-  /** The real completion, plan-change hook on: only the database and Stripe are stand-ins. */
-  const completeFromPage = async (w: ReturnType<typeof world>) => {
+  /**
+   * The real completion: only the database and Stripe are stand-ins. `hook` is the plan-change switch; `paidAt`
+   * a payment after the nightly job applied the move (the row as that job leaves it).
+   */
+  const completeFromPage = async (
+    w: ReturnType<typeof world>,
+    { hook = true, paidAt = "" }: { hook?: boolean; paidAt?: string } = {},
+  ) => {
     const { id, params } = Object.values(w.pages.sessions).at(-1) as any;
+    const created = Math.floor(Date.now() / 1000);
     startFromPage(w);
     const row: any = w.db.subs[0];
-    const tenant: any = { ...row.tenant, readOnlyReason: null, id: "t1", planVersionId: "v1" };
+    const { subscription: _s, ...own } = (await (w.prisma.tenant as any).findUnique()) as any;
+    const tenant: any = { ...own, ...row.tenant, readOnlyReason: null };
+    if (paidAt) {
+      pinWallClock(paidAt);
+      Object.assign(row, {
+        planKey: "STARTER",
+        basePriceSnapshot: 99,
+        downgradeToPlanKey: null,
+        downgradeEffectiveAt: null,
+      });
+      tenant.plan = "STARTER";
+    }
+    row.tenant.plan = tenant.plan;
     Object.assign(row, { stripeSubId: null, externalPayment: true });
     const read = w.card.getSubscription.getMockImplementation()!;
     w.card.getSubscription.mockImplementation(async () => ({
@@ -1243,12 +1264,15 @@ describe("N. a card a payment page started at the moved price carries the note t
       },
     };
     db.tenantSubscription.upsert = async ({ update }: any) => ({ ...Object.assign(row, update) });
-    db.tenantFeatureConfigSnapshot = { findFirst: async () => null };
+    // the nightly job leaves a snapshot only while the switch is on
+    db.tenantFeatureConfigSnapshot = {
+      findFirst: async () => (hook && paidAt ? { id: "s1" } : null),
+    };
     db.$executeRaw = async () => 0;
     db.$transaction = async (fn: any) => fn(db);
     const billing = w.billing as any;
     billing.planTransition = {
-      isEnabled: async () => true,
+      isEnabled: async () => hook,
       prepare: async () => ({ enabled: true }),
       onPlanChange: async () => {},
       invalidateCaches: () => {},
@@ -1258,18 +1282,24 @@ describe("N. a card a payment page started at the moved price carries the note t
       adoptCheckoutAddons: async () => {},
       invalidatePlanCaches: () => {},
     });
+    billing.billingNotification = { notifyCheckoutPlanNotApplied: async () => {} };
     jest.spyOn(billing, "syncCoupon").mockResolvedValue(undefined);
-    await billing.onCheckoutCompleted({
+    const session = {
       id,
+      created,
       metadata: params.metadata,
       subscription: "sub_1",
       customer: "cus_1",
       payment_status: "paid",
-    });
-    const booked = billing.events.emit.mock.calls
-      .filter((c: any[]) => typeof c[3]?.amountDelta === "number")
-      .map((c: any[]) => [c[1], c[3].amountDelta]);
-    return { row, booked };
+    };
+    /** Stripe's message, as delivered (and delivered again). */
+    const deliver = () => billing.onCheckoutCompleted(session);
+    await deliver();
+    const booked = () =>
+      billing.events.emit.mock.calls
+        .filter((c: any[]) => typeof c[3]?.amountDelta === "number")
+        .map((c: any[]) => [c[1], c[3].amountDelta]);
+    return { row, tenant, booked, deliver };
   };
   const counted: Business = { ...paidByHand, cardEnded: true, sub: { basePriceSnapshot: 199 } };
   it.each<[string, Business, string, number, unknown, number]>([
@@ -1285,7 +1315,7 @@ describe("N. a card a payment page started at the moved price carries the note t
         pick: { planKey, gate: async () => {} },
       });
       const done = await completeFromPage(w);
-      expect([done.row.planKey, done.row.basePriceSnapshot, done.booked, w.atStripe()]).toEqual([
+      expect([done.row.planKey, done.row.basePriceSnapshot, done.booked(), w.atStripe()]).toEqual([
         planKey,
         base,
         booked,
@@ -1293,6 +1323,161 @@ describe("N. a card a payment page started at the moved price carries the note t
       ]);
       // as an upgrade does: a business that pays for another package isn't moved off it by its old plan
       expect(done.row.downgradeToPlanKey).toBe(planKey === "GROWTH" ? "STARTER" : null);
+    },
+  );
+
+  const open = {
+    "the catch-up page": (w: ReturnType<typeof world>) => w.payNow(),
+    "the ordinary page": (w: ReturnType<typeof world>) => w.checkout(),
+    "a same-package pick": (w: ReturnType<typeof world>) =>
+      w.billing.createCheckoutSession("t1", {
+        surface: "TENANT_SELF",
+        pick: { planKey: "GROWTH", gate: async () => {} },
+      }),
+  };
+  const sold = (now: string, ordinary: boolean): Business => ({
+    ...paidByHand,
+    now,
+    cardEnded: ordinary,
+    sub: { basePriceSnapshot: 199 },
+  });
+  /** The move is Feb 1 12:00Z; the job runs Feb 2 02:00Z; a page lives 23 hours. */
+  const late: [string, keyof typeof open, Business, string][] = [
+    [
+      "catch-up, opened after the date",
+      "the catch-up page",
+      sold("2027-02-01T18:00:00.000Z", false),
+      "2027-02-02T14:00:00.000Z",
+    ],
+    [
+      "catch-up, opened before the date",
+      "the catch-up page",
+      sold("2027-02-01T05:00:00.000Z", false),
+      "2027-02-02T03:00:00.000Z",
+    ],
+    [
+      "ordinary, opened after the date",
+      "the ordinary page",
+      sold("2027-02-01T18:00:00.000Z", true),
+      "2027-02-02T14:00:00.000Z",
+    ],
+    [
+      "a pick, opened after the date",
+      "a same-package pick",
+      sold("2027-02-01T18:00:00.000Z", true),
+      "2027-02-02T14:00:00.000Z",
+    ],
+  ];
+  it.each(
+    late.flatMap((c) => [false, true].map((hook) => [c[0], hook, c[1], c[2], c[3]] as const)),
+  )(
+    "%s, paid after the night (switch on: %s): the lower package stays",
+    async (_n, hook, page, business, paidAt) => {
+      const w = world(business);
+      await open[page](w);
+      expect(
+        Object.values(w.pages.sessions).at(-1).params.subscription_data.metadata,
+      ).toMatchObject({ scheduledPrice: "GROWTH:9900" });
+      const done = await completeFromPage(w, { hook, paidAt });
+      await done.deliver();
+      expect([done.row.planKey, done.tenant.plan, done.row.basePriceSnapshot]).toEqual([
+        "STARTER",
+        "STARTER",
+        99,
+      ]);
+      expect([done.booked(), w.atStripe(), done.row.downgradeToPlanKey]).toEqual([[], 9900, null]);
+      // the applied marker names the package held, not the one the page was opened on
+      expect(w.db.audits.map((a) => a.meta?.toPlanKey).filter(Boolean)).toEqual(["STARTER"]);
+    },
+  );
+
+  /** A page sold at today's $199 before the move (no trial, so no note): what master does, this leaves alone. */
+  const before: Business = {
+    now: "2027-01-20T15:00:00.000Z",
+    move: "2027-01-21T00:00:00.000Z",
+    sub: { externalPayment: false, basePriceSnapshot: 199 },
+  };
+  // the values master (ea3f65b4bd) gives: with the switch off, the old package comes back
+  const stays = ["STARTER", "STARTER", 99, [], 9900, null];
+  it.each<[keyof typeof open, boolean, unknown]>([
+    ["the ordinary page", false, ["GROWTH", "STARTER", 199, [["plan.changed", 100]], 19900, null]],
+    ["the ordinary page", true, stays],
+    ["a same-package pick", false, ["GROWTH", "TEAM", 199, [["plan.changed", 100]], 19900, null]],
+    ["a same-package pick", true, stays],
+  ])(
+    "%s opened before the move, paid after the night (switch on: %s): as on master",
+    async (page, hook, out) => {
+      const w = world(before);
+      await open[page](w);
+      const params = Object.values(w.pages.sessions).at(-1).params;
+      expect(params.subscription_data.metadata?.scheduledPrice).toBeUndefined();
+      expect(params.line_items[0].price_data.unit_amount).toBe(19900);
+      const done = await completeFromPage(w, { hook, paidAt: "2027-01-21T03:00:00.000Z" });
+      expect([
+        done.row.planKey,
+        done.tenant.plan,
+        done.row.basePriceSnapshot,
+        done.booked(),
+        w.atStripe(),
+        done.row.downgradeToPlanKey,
+      ]).toEqual(out);
+    },
+  );
+
+  it.each([false, true])(
+    "a pick of another package still applies after the night (switch on: %s)",
+    async (hook) => {
+      const w = world(sold("2027-02-01T18:00:00.000Z", true));
+      await w.billing.createCheckoutSession("t1", {
+        surface: "TENANT_SELF",
+        pick: { planKey: "SCALE", gate: async () => {} },
+      });
+      // picked before the night, so no snapshot is newer than the page in this stand-in
+      const done = await completeFromPage(w, { hook });
+      expect([done.row.planKey, done.row.basePriceSnapshot, w.atStripe()]).toEqual([
+        "SCALE",
+        499,
+        49900,
+      ]);
+      expect(done.row.downgradeToPlanKey).toBeNull();
+    },
+  );
+
+  it.each([false, true])(
+    "an old row with no plan key keeps its move on a same-package pick (switch on: %s)",
+    async (hook) => {
+      const w = world({ ...trial, plan: "GROWTH", sub: { externalPayment: false, planKey: null } });
+      await open["a same-package pick"](w);
+      const done = await completeFromPage(w, { hook });
+      expect([done.row.planKey, done.row.downgradeToPlanKey]).toEqual(["GROWTH", "STARTER"]);
+    },
+  );
+});
+
+describe("O. keep and cancel while a payment is finishing", () => {
+  it.each(["resume", "cancel"] as const)(
+    "%s: the card a payment stored during the save goes back to today's price",
+    async (door) => {
+      const w = world({ now: "2027-01-20T15:00:00.000Z", move: FEB1, stripeCents: 9900 });
+      w.card.state.metadata.scheduledPrice = "GROWTH:9900";
+      // the completion commits after the row was read and before the save
+      (w.prisma.tenantSubscription as any).update = async ({ data }: any) =>
+        Object.assign(w.db.subs[0], { stripeSubId: "sub_1", externalPayment: false }, data);
+      await w.mutations[door]("t1");
+      expect(w.atStripe()).toBe(19900);
+    },
+  );
+
+  it.each(["resume", "cancel"] as const)(
+    "%s with no card: nothing at Stripe, nothing flagged",
+    async (door) => {
+      const w = world({ now: "2027-01-20T15:00:00.000Z", move: FEB1 });
+      await w.mutations[door]("t1");
+      expect([w.card.getSubscription.mock.calls, w.card.updateSubscription.mock.calls]).toEqual([
+        [],
+        [],
+      ]);
+      expect(w.db.audits).toEqual([]);
     },
   );
 });

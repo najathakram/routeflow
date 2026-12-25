@@ -2723,7 +2723,7 @@ export class BillingService {
         // SAME read (no extra query) for the conversion judgement below.
         trialConvertedAt: true,
         // W-1509: the class rides the same read for the non-PRODUCTION checkout notice (no extra query, X1).
-        tenant: { select: { status: true, readOnlyReason: true, class: true } },
+        tenant: { select: { status: true, readOnlyReason: true, class: true, plan: true } },
       },
     });
     const hasNegotiatedOverride = hasCustomFee(existingOverride);
@@ -3014,6 +3014,13 @@ export class BillingService {
     // below would find that delivery's OWN snapshot (a false "plan not changed" email to the tenant admin), and a
     // re-write could reverse a change made while the debit was in flight. It only activates.
     const alreadyLinked = existingOverride?.stripeSubId === subscriptionId;
+    // the package held before this checkout; an old row has no plan key, only the tenant's column
+    const heldPlanKey =
+      normalizePlanKey(existingOverride?.planKey) ??
+      planKeyFromEnum(tenantRow?.plan ?? existingOverride?.tenant?.plan);
+    // W-3024: the note names the package a quoted move leaves; if the move has been applied since, keep the row's
+    const quotedFrom = stripeSub?.metadata?.[PUSHED_PRICE_META]?.split(":")[0];
+    const movedSince = !!quotedFrom && normalizePlanKey(quotedFrom) !== heldPlanKey;
     if (snapshotOn) {
       const storedCustomer = existingOverride?.stripeCustomerId;
       if (!tenantRow || (storedCustomer && storedCustomer !== session.customer)) {
@@ -3075,7 +3082,7 @@ export class BillingService {
 
     // linked (plan, base price) at the first delivery: never re-written. A PICK is applied by its SETTLED delivery whatever
     // the link: only the APPLIED row means "applied".
-    if (alreadyLinked && !applyPick) planKeyForCheckout = null;
+    if (movedSince || (alreadyLinked && !applyPick)) planKeyForCheckout = null;
     // AUTOPAY-1 PR-A1: a bodyless Pay now on a row that was ACTIVE with no Stripe subscription writes the plan's current
     // price into the snapshot below; the ledger books that move once (PLAN_CHANGED), read under the lock like a pick's.
     // Fix 1: the session's Pay now marker decides, never the row alone (a catch-up checkout and the admin's hosted link
@@ -3092,8 +3099,7 @@ export class BillingService {
       planKeyForCheckout && tenantRow
         ? {
             tenantId,
-            fromPlanKey:
-              normalizePlanKey(existingOverride?.planKey) ?? planKeyFromEnum(tenantRow.plan),
+            fromPlanKey: heldPlanKey,
             // Canonical key (metadata.plan can be a legacy enum name): the snapshot and audit rows
             // store this string, so it must not differ by cohort.
             toPlanKey: planKeyForCheckout,
@@ -3123,7 +3129,7 @@ export class BillingService {
     // a session whose plan was NOT applied (an unpaid pick, a bad one) reports the plan the business actually holds
     // (R-372 MINOR: also a pick whose plan change a newer downgrade skipped; it never names the picked plan it did not apply)
     const conversionPlanKey =
-      holdsPlan || (!!pick && !planKeyForCheckout)
+      holdsPlan || movedSince || (!!pick && !planKeyForCheckout)
         ? (existingOverride?.planKey ?? null)
         : (planKeyForCheckout ?? resolvedPlanKey);
 
@@ -3169,7 +3175,7 @@ export class BillingService {
           ? { currentPlan: planKeyToEnum(planKeyForCheckout) }
           : {}),
         // W-3024: as an upgrade does: an old scheduled move never takes a business off the package it just paid for
-        ...(applyPick && planKeyForCheckout && planKeyForCheckout !== existingOverride?.planKey
+        ...(applyPick && planKeyForCheckout && normalizePlanKey(planKeyForCheckout) !== heldPlanKey
           ? disarmedDowngrade()
           : {}),
         ...(planKeyForCheckout && resolvedBasePrice != null && !hasNegotiatedOverride

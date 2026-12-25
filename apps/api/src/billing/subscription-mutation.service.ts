@@ -2150,13 +2150,10 @@ export class SubscriptionMutationService {
    * for the renewal (invoice.upcoming / the 48 h sweep), so put Stripe back on the current plan's price (best effort,
    * alerted on failure). W-3024: an open payment page may carry that price too: close it (best effort: it is saved).
    */
-  private async afterMoveDropped(
-    tenantId: string,
-    sub: { stripeSubId: string | null; downgradeToPlanKey: string | null },
-  ) {
+  private async afterMoveDropped(tenantId: string, sub: { downgradeToPlanKey: string | null }) {
     if (!sub.downgradeToPlanKey) return;
-    if (sub.stripeSubId)
-      await this.scheduledPrice?.restoreAfterScheduleCleared(tenantId, sub.downgradeToPlanKey);
+    // asked even with no card on the row read before the save: a finishing payment may have stored one since
+    await this.scheduledPrice?.restoreAfterScheduleCleared(tenantId, sub.downgradeToPlanKey);
     try {
       await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId);
     } catch (e) {

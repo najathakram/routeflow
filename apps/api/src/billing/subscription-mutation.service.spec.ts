@@ -3309,7 +3309,8 @@ describe("STRIPE-CANCEL-1 — self-serve cancel/resume propagate to Stripe", () 
     });
     await b.svc.cancel("t1", "admin");
     expect(a.scheduledPrice.restoreAfterScheduleCleared).not.toHaveBeenCalled();
-    expect(b.scheduledPrice.restoreAfterScheduleCleared).not.toHaveBeenCalled();
+    // W-3024: the restore re-reads the row itself and stops there when it has no card
+    expect(b.stripe.updateSubscription).not.toHaveBeenCalled();
   });
 
   it("R1 option B: resume() with no downgrade, or no Stripe subscription, restores nothing", async () => {
@@ -3321,7 +3322,8 @@ describe("STRIPE-CANCEL-1 — self-serve cancel/resume propagate to Stripe", () 
     });
     await b.svc.resume("t1", "admin");
     expect(a.scheduledPrice.restoreAfterScheduleCleared).not.toHaveBeenCalled();
-    expect(b.scheduledPrice.restoreAfterScheduleCleared).not.toHaveBeenCalled();
+    // W-3024: the restore re-reads the row itself and stops there when it has no card
+    expect(b.stripe.updateSubscription).not.toHaveBeenCalled();
   });
 
   it("resume() with a stripeSubId un-schedules the Stripe cancellation BEFORE the local write, then writes + emits", async () => {
