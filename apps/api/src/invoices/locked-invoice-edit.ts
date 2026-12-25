@@ -456,11 +456,12 @@ export function planHeaderOnlyTotals(
   }
   // PRE_TAX: a moved discount moves the tax (it is in the base), so the header carries the re-derived tax with it. LEGACY: the
   // discount never enters the tax, so nothing but discount, fee and total is written (master's shape, byte for byte).
-  const taxMoved =
-    discountModeOf(invoice) === "PRE_TAX" && differs(t.tax, invoice.taxAmount)
-      ? { taxAmount: t.tax }
-      : {};
-  return { discount, shippingFee, total: t.total, subtotal: t.subtotal, ...taxMoved };
+  // W-3086: a save that leaves the discount leaves the tax too (a part at 0.00 carries the order's, not its lines').
+  const preTax = discountModeOf(invoice) === "PRE_TAX";
+  const tax = preTax && !differs(discount, invoice.discount) ? Number(invoice.taxAmount) : t.tax;
+  const taxMoved = preTax && differs(tax, invoice.taxAmount) ? { taxAmount: tax } : {};
+  const total = roundMoney(t.total - t.tax + tax);
+  return { discount, shippingFee, total, subtotal: t.subtotal, ...taxMoved };
 }
 
 /**

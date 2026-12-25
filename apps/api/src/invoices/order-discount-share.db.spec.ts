@@ -1,0 +1,876 @@
+jest.mock("./invoice-pdf.service", () => ({
+  InvoicePdfService: jest.fn().mockImplementation(() => ({ getOrGenerate: jest.fn() })),
+}));
+jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
+jest.mock("../notifications/notifications.service", () => ({
+  NotificationsService: jest.fn().mockImplementation(() => ({})),
+}));
+
+import { randomUUID } from "crypto";
+import { roundMoney } from "@routeflow/pricing";
+import { describeDb } from "../common/testing/db-spec";
+import { buildInvoiceLedHarness } from "./correction/testing/invoice-led-db-harness";
+import { UpdateFromOrderService } from "./update-from-order";
+import { PickupCompleteService } from "../orders/counter-sale/pickup-complete.service";
+// eslint-disable-next-line @typescript-eslint/no-var-requires
+const { assertTestTenant } = require("../../../../scripts/lib/test-tenants.cjs");
+
+/**
+ * W-3086: an order's discount over its invoices, on real Postgres. The order: A 10 x 5.00, B 5 x 4.00, C 2 x 3.00 = 76.00,
+ * discount 15.20, tax 8.25% of 60.80 = 5.02, total 65.82. A bill reads "total (discount)".
+ */
+const RUN = randomUUID().slice(0, 8);
+const STALE = "INVOICE_TAX_STATE_STALE";
+type Qty = [line: number, qty: number];
+const A: Qty = [0, 10];
+const B: Qty = [1, 5];
+const C: Qty = [2, 2];
+interface Opt {
+  lines?: [number, number][];
+  disc?: number;
+  fee?: number;
+  /** Tax before the discount (an order of before the cutover). */
+  legacy?: boolean;
+  exempt?: boolean;
+  /** B has a category that bills on its own invoice. */
+  cat?: boolean;
+  /** B's levy: per piece, or a share already in its price. */
+  levy?: "piece" | "in price";
+  pickup?: boolean;
+  delivered?: boolean;
+}
+
+describeDb("W-3086: an order's discount is shared over its invoices", () => {
+  let h: any;
+  let seq = 0;
+  beforeAll(async () => {
+    h = await buildInvoiceLedHarness();
+    const config = {
+      get: async (key: string) => (key === "settings.taxRate" ? "8.25" : null),
+      getAll: async () => ({}),
+      set: async () => undefined,
+    };
+    h.orders.systemConfig = config;
+    h.invoicesService.systemConfig = config;
+  }, 120_000);
+  afterAll(async () => {
+    await h?.prisma?.$disconnect();
+  });
+
+  async function world(o: Opt = {}) {
+    seq += 1;
+    const p = h.prisma;
+    const slug = assertTestTenant(`qa-w3086-${RUN}-${seq}`, "order-discount-share.db.spec.ts");
+    const tenantId = (await p.tenant.create({ data: { slug, name: slug } })).id;
+    await p.systemConfig.create({ data: { tenantId, key: "settings.taxRate", value: "8.25" } });
+    const userOf = async (role: string) => {
+      const name = `${role.toLowerCase()}-${slug}`;
+      const data = { email: `${name}@example.invalid`, username: name, role, tenantId };
+      return (await p.user.create({ data })).id;
+    };
+    const customer = await p.customer.create({
+      data: {
+        userId: await userOf("CUSTOMER"),
+        businessName: "Acme Retail",
+        contactName: "T",
+        tenantId,
+        isTaxExempt: !!o.exempt,
+      },
+    });
+    const admin = await userOf("TENANT_ADMIN");
+    const spec = o.lines ?? [
+      [10, 5],
+      [5, 4],
+      [2, 3],
+    ];
+    const cat = o.cat
+      ? (await p.trackedCategory.create({ data: { tenantId, name: `own ${slug}` } })).id
+      : null;
+    const goods = roundMoney(spec.reduce((s, [q, u]) => s + q * u, 0));
+    const disc = o.disc ?? 15.2;
+    const tax = o.exempt ? 0 : roundMoney((o.legacy ? goods : goods - disc) * 0.0825);
+    const levy = o.levy === "piece" ? 3 : o.levy ? 0.95 : 0;
+    const order = await p.order.create({
+      data: {
+        customerId: customer.id,
+        tenantId,
+        status: o.delivered ? "DELIVERED" : "CONFIRMED",
+        ...(o.pickup ? { fulfillPath: "PICKUP" } : {}),
+        subtotal: goods,
+        discountAmount: disc,
+        tax,
+        shippingFee: o.fee ?? 0,
+        total: roundMoney(goods - disc + tax + (o.fee ?? 0) + levy),
+        ...(o.legacy ? { createdAt: new Date("2026-06-01T00:00:00Z") } : {}),
+      },
+    });
+    const ids: string[] = [];
+    for (const [i, [q, u]] of spec.entries()) {
+      const own = i === 1 && cat ? { trackedCategoryId: cat } : {};
+      const product = await p.product.create({
+        data: {
+          name: `${"ABC"[i]} ${slug}`,
+          unit: "ea",
+          pricePerUnit: u,
+          currentStock: 500,
+          tenantId,
+          ...own,
+        },
+      });
+      const line = await p.orderItem.create({
+        data: {
+          tenantId,
+          orderId: order.id,
+          productId: product.id,
+          status: o.delivered ? "DELIVERED" : "PENDING",
+          ...(o.delivered ? { deliveredQty: q } : {}),
+          qty: q,
+          invoicedQty: 0,
+          unitPrice: u,
+          subtotal: roundMoney(q * u),
+          ...own,
+          ...(i === 1 && levy
+            ? {
+                categoryTaxAmount: levy,
+                categoryTaxType: o.levy === "piece" ? "EXCISE_PER_UNIT" : "PERCENT_OF_SALE",
+                categoryTaxRate: o.levy === "piece" ? levy / q : 0.05,
+                categoryPriceIncludesTax: o.levy === "in price",
+              }
+            : {}),
+        },
+      });
+      ids.push(line.id);
+    }
+    const user: any = {
+      sub: admin,
+      username: "a",
+      role: "TENANT_ADMIN",
+      status: "ACTIVE",
+      forcePasswordChange: false,
+      tenantId,
+      tenantSlug: slug,
+    };
+    const run = <T>(f: () => Promise<T>): Promise<T> => h.tenantCtx.run(tenantId, f);
+    const all = () =>
+      p.invoice.findMany({
+        where: { orderId: order.id },
+        orderBy: { createdAt: "asc" },
+        include: { items: true },
+      });
+    const at = async (i: number) => (await all())[i];
+    const live = async () => (await all()).filter((i: any) => i.status !== "VOID");
+    const money = (v: unknown) => roundMoney(Number(v)).toFixed(2);
+    const s = {
+      ids,
+      at,
+      live,
+      run,
+      part: (...items: Qty[]) =>
+        run(() =>
+          h.invoicesService.createPartialFromOrder(order.id, {
+            items: items.map(([i, qty]) => ({ orderItemId: ids[i], qty })),
+          }),
+        ),
+      rest: () => run(() => h.invoicesService.createInvoiceFromOrder(order.id)),
+      edit: (...items: any[]) =>
+        run(() => h.orders.updateOrderItems(order.id, { items, ackSentRevert: true }, user)),
+      /** A new product of this price on the order. */
+      add: async (unitPrice: number, qty = 1) => {
+        const name = `D ${randomUUID()}`;
+        const data = { name, unit: "ea", pricePerUnit: unitPrice, currentStock: 500, tenantId };
+        const { id } = await p.product.create({ data });
+        return s.edit({ productId: id, qty, unitPrice });
+      },
+      off: (i: number) => s.edit({ id: ids[i], action: "CANCEL" }),
+      deliver: async (...came: number[]) => {
+        for (const [i, qty] of came.entries()) {
+          const li = await p.orderItem.findUnique({ where: { id: ids[i] } });
+          const data = {
+            tenantId,
+            orderId: order.id,
+            orderItemId: ids[i],
+            productId: li.productId,
+            type: "DELIVERED",
+            quantityDelivered: qty - Number(li.deliveredQty ?? 0),
+          };
+          await p.deliveryMutation.create({ data });
+          await p.orderItem.update({ where: { id: ids[i] }, data: { deliveredQty: qty } });
+        }
+        const short = came.some((qty, i) => qty < spec[i][0]);
+        const status = short ? "PARTIALLY_DELIVERED" : "DELIVERED";
+        await p.order.update({ where: { id: order.id }, data: { status } });
+        await run(() =>
+          p
+            .forTenant()
+            .$transaction((tx: any) =>
+              h.invoicesService.reconcileDeliveredOrdersInTx(tx, [order.id]),
+            ),
+        );
+      },
+      save: async (i: number, dto: any) => {
+        const { id } = await at(i);
+        return run(() => h.invoicesService.update(id, dto, user));
+      },
+      lines: async (i: number, change: object = {}, head: object = {}) =>
+        s.save(i, {
+          ...head,
+          items: (await at(i)).items.map((it: any) => ({
+            id: it.id,
+            orderItemId: it.orderItemId,
+            productId: it.productId,
+            description: it.description,
+            qty: Number(it.qty),
+            unitPrice: Number(it.unitPrice),
+            taxRate: Number(it.taxRate),
+            ...change,
+          })),
+        }),
+      void: async (i: number) => {
+        const { id } = await at(i);
+        return run(() => h.invoicesService.voidInvoice(id, user, { reason: "test" }));
+      },
+      unvoid: async (i: number) => {
+        const { id } = await at(i);
+        return run(() => h.invoicesService.unvoidInvoice(id, user, { reason: "test" }));
+      },
+      /** Written straight onto the row: a figure stored before this fix, or typed on a page that is closed now. */
+      stored: async (
+        i: number,
+        data: { discount: number; taxAmount?: number; status?: string },
+      ) => {
+        const inv = await at(i);
+        const taxAmount = data.taxAmount ?? Number(inv.taxAmount);
+        const total = Number(inv.subtotal) - data.discount + taxAmount + Number(inv.shippingFee);
+        await p.invoice.update({
+          where: { id: inv.id },
+          data: { ...data, total: roundMoney(total) },
+        });
+      },
+      /** The order says other goods than its drafts, as an edit before this change could leave it. */
+      behind: async (i: number, qty: number, added: number) => {
+        const [was, price] = spec[i];
+        const data = {
+          qty,
+          deliveredQty: qty,
+          invoicedQty: qty,
+          subtotal: roundMoney(qty * price),
+        };
+        await p.orderItem.update({ where: { id: ids[i] }, data });
+        const name = `D ${randomUUID()}`;
+        const product = await p.product.create({
+          data: { name, unit: "ea", pricePerUnit: added, currentStock: 500, tenantId },
+        });
+        const line = { tenantId, orderId: order.id, productId: product.id, status: "DELIVERED" };
+        const one = { qty: 1, deliveredQty: 1, invoicedQty: 0, unitPrice: added, subtotal: added };
+        await p.orderItem.create({ data: { ...line, ...one } });
+        const by = { increment: roundMoney(added - (was - qty) * price) };
+        await p.order.update({ where: { id: order.id }, data: { subtotal: by, total: by } });
+      },
+      send: async (i: number) => {
+        const { id } = await at(i);
+        return run(() => h.invoicesService.send(id, { principal: user }));
+      },
+      sent: async (i: number) =>
+        p.invoice.update({ where: { id: (await at(i)).id }, data: { status: "SENT" } }),
+      fromOrder: async (i: number): Promise<{ bill: number; order: number }> => {
+        const { id } = await at(i);
+        const svc = new UpdateFromOrderService(h.prisma, h.invoicesService);
+        const ask = (choices: any) => run<any>(() => svc.preview(id, choices));
+        const choices = Object.fromEntries(
+          (await ask({})).rows.map((r: any) => [
+            r.key,
+            r.kind === "UNPAIRED" ? "REMOVE" : "USE_ORDER",
+          ]),
+        );
+        const seen = await ask(choices);
+        const body = {
+          choices,
+          expectedUpdatedAt: seen.updatedAt,
+          expectedNewTotal: seen.newInvoiceTotal,
+          expectedOrderTotal: seen.orderTotalAfter,
+        };
+        await run(() => svc.apply(id, body as never, admin));
+        return { bill: Number(seen.newInvoiceTotal), order: Number(seen.orderTotalAfter) };
+      },
+      pickup: () => {
+        const methods = { get: async () => ({ methods: ["PICKUP"], counter: "off" }) };
+        const gateway = { emitRouteProgress: jest.fn() };
+        const svc = new PickupCompleteService(
+          h.orders,
+          h.invoicesService,
+          h.prisma,
+          methods as never,
+          gateway as never,
+        );
+        return run(() => svc.complete(order.id, {} as never, user, `k-${order.id}`));
+      },
+      due: () => run(() => h.invoicesService.pickupDue(order.id)),
+      bills: async () => (await live()).map((i: any) => `${money(i.total)} (${money(i.discount)})`),
+      sum: async (key = "total") =>
+        roundMoney((await live()).reduce((t: number, i: any) => t + Number(i[key]), 0)),
+      /** The discount before and after, as the invoice's history has it. */
+      history: async (i: number) => {
+        const where = { tenantId, entityId: (await at(i)).id, action: "invoice.revised" };
+        const rows = await p.auditLog.findMany({ where, orderBy: { createdAt: "asc" } });
+        return rows.map((r: any) => [r.meta.before.discount, r.meta.after.discount]);
+      },
+      order: () => p.order.findUnique({ where: { id: order.id } }),
+    };
+    return s;
+  }
+  type World = Awaited<ReturnType<typeof world>>;
+  type Step = (s: World) => Promise<unknown>;
+  const codeOf = (f: Promise<unknown>): Promise<string> =>
+    f.then(
+      () => "saved",
+      (e: any) => e?.response?.code ?? String(e?.message),
+    );
+  /** A sent with no discount: what the old split left behind. */
+  const oldA: Step[] = [(s) => s.part(A), (s) => s.stored(0, { discount: 0 }), (s) => s.sent(0)];
+  const each = async (s: World, steps: Step[]) => {
+    for (const step of steps) await step(s);
+  };
+
+  type Row = [name: string, opt: Opt, steps: Step[], bills: string[], order: number | null];
+  // The comment on a row is what the code before this change stored.
+  const TABLE: Row[] = [
+    // 53.30 + 27.72 = 81.02 for an order of 65.82
+    [
+      "A, then B and C",
+      {},
+      [(s) => s.part(A), (s) => s.part(B, C)],
+      ["43.30 (10.00)", "22.52 (5.20)"],
+      65.82,
+    ],
+    // 31.98 + 21.32 + 27.72 = 81.02
+    [
+      "6 of A, 4 of A, B and C",
+      {},
+      [(s) => s.part([0, 6]), (s) => s.part([0, 4]), (s) => s.part(B, C)],
+      ["25.98 (6.00)", "17.32 (4.00)", "22.52 (5.20)"],
+      65.82,
+    ],
+    // 53.30 + 22.52 = 75.82
+    [
+      "A, then the rest",
+      {},
+      [(s) => s.part(A), (s) => s.rest()],
+      ["43.30 (10.00)", "22.52 (5.20)"],
+      65.82,
+    ],
+    // 27.72 + 43.30 = 71.02
+    [
+      "B and C, then the rest",
+      {},
+      [(s) => s.part(B, C), (s) => s.rest()],
+      ["22.52 (5.20)", "43.30 (10.00)"],
+      65.82,
+    ],
+    // 6.40 + 43.30 + 17.32 = 67.02
+    [
+      "C, then the rest by category",
+      { cat: true },
+      [(s) => s.part(C), (s) => s.rest()],
+      ["5.20 (1.20)", "43.30 (10.00)", "17.32 (4.00)"],
+      65.82,
+    ],
+    // 27.72 + 43.30 = 71.02
+    [
+      "void A, bill it again",
+      {},
+      [(s) => s.part(A), (s) => s.part(B, C), (s) => s.void(0), (s) => s.rest()],
+      ["22.52 (5.20)", "43.30 (10.00)"],
+      65.82,
+    ],
+    // 91.02
+    [
+      "a fee of 10.00",
+      { fee: 10 },
+      [(s) => s.part(A), (s) => s.part(B, C)],
+      ["53.30 (10.00)", "22.52 (5.20)"],
+      75.82,
+    ],
+    // 82.28
+    [
+      "tax before the discount",
+      { legacy: true },
+      [(s) => s.part(A), (s) => s.part(B, C)],
+      ["44.13 (10.00)", "22.94 (5.20)"],
+      67.07,
+    ],
+    // 76.00
+    [
+      "a tax-exempt customer",
+      { exempt: true },
+      [(s) => s.part(A), (s) => s.part(B, C)],
+      ["40.00 (10.00)", "20.80 (5.20)"],
+      60.8,
+    ],
+    // 82.28 for 82.27: the cent is the tax
+    [
+      "no discount",
+      { disc: 0 },
+      [(s) => s.part(A), (s) => s.part(B, C)],
+      ["54.13 (0.00)", "28.14 (0.00)"],
+      82.27,
+    ],
+    // 10.75 for 9.74
+    [
+      "thirds of 1.00",
+      {
+        disc: 1,
+        lines: [
+          [1, 3.33],
+          [1, 3.33],
+          [1, 3.34],
+        ],
+      },
+      [(s) => s.part([0, 1]), (s) => s.part([1, 1]), (s) => s.part([2, 1])],
+      ["3.25 (0.33)", "3.24 (0.33)", "3.25 (0.34)"],
+      9.74,
+    ],
+    // 69.82
+    [
+      "6 of A come, then the last 4 on the same draft",
+      {},
+      [(s) => s.deliver(6, 5, 2), (s) => s.deliver(10, 5, 2)],
+      ["65.82 (15.20)"],
+      65.82,
+    ],
+    // 44.50 + 17.32 = 61.82
+    [
+      "a full draft, 6 of A come, sent, then the last 4",
+      {},
+      [
+        (s) => s.rest(),
+        (s) => s.deliver(6, 5, 2),
+        (s) => s.sent(0),
+        (s) => s.deliver(10, 5, 2),
+        (s) => s.rest(),
+      ],
+      ["44.50 (15.20)", "21.32 (0.00)"],
+      65.82,
+    ],
+    // -4.99 + 16.68
+    [
+      "by category, A taken off",
+      { cat: true },
+      [(s) => s.rest(), (s) => s.off(0)],
+      ["0.21 (6.00)", "11.48 (9.20)"],
+      11.69,
+    ],
+    // 82.28
+    [
+      "A, updated from the order",
+      { delivered: true },
+      [(s) => s.part(A), (s) => s.fromOrder(0)],
+      ["65.82 (15.20)"],
+      65.82,
+    ],
+    // typing was refused: INVOICE_TAX_STATE_STALE
+    [
+      "12.00 typed on A, then B and C",
+      { delivered: true },
+      [(s) => s.part(A), (s) => s.save(0, { discount: 12 }), (s) => s.part(B, C)],
+      ["41.14 (12.00)", "24.68 (3.20)"],
+      65.82,
+    ],
+    // F7: 91.84, 68.03, 74.52, 102.67
+    [
+      "F7: B's price 4.00 to 6.00 between the parts",
+      {},
+      [
+        (s) => s.part(A),
+        (s) => s.edit({ id: s.ids[1], qty: 5, unitPrice: 6, overrideReason: "x" }),
+        (s) => s.rest(),
+      ],
+      ["76.64 (15.20)"],
+      76.64,
+    ],
+    [
+      "F7: B cut to 2 beside both parts",
+      {},
+      [(s) => s.part(A), (s) => s.part(B, C), (s) => s.edit({ id: s.ids[1], qty: 2 })],
+      ["43.15 (10.00)", "9.68 (5.20)"],
+      52.83,
+    ],
+    [
+      "F7: A up to 14 beside both parts",
+      {},
+      [(s) => s.part(A), (s) => s.part(B, C), (s) => s.edit({ id: s.ids[0], qty: 14 })],
+      ["64.86 (10.00)", "22.61 (5.20)"],
+      87.47,
+    ],
+    // the builder of W-2667: 54.61, 56.00, 54.39 for 53.00
+    [
+      "53.00: void B and C, the rest",
+      {
+        exempt: true,
+        disc: 3,
+        lines: [
+          [10, 3],
+          [5, 4],
+          [2, 3],
+        ],
+      },
+      [(s) => s.part(A), (s) => s.part(B, C), (s) => s.void(1), (s) => s.rest()],
+      ["28.39 (1.61)", "24.61 (1.39)"],
+      53,
+    ],
+    [
+      "53.00: void B and C, by hand again",
+      {
+        exempt: true,
+        disc: 3,
+        lines: [
+          [10, 3],
+          [5, 4],
+          [2, 3],
+        ],
+      },
+      [(s) => s.part(A), (s) => s.part(B, C), (s) => s.void(1), (s) => s.part(B, C)],
+      ["28.39 (1.61)", "24.61 (1.39)"],
+      53,
+    ],
+    [
+      "53.00: void A, the rest",
+      {
+        exempt: true,
+        disc: 3,
+        lines: [
+          [10, 3],
+          [5, 4],
+          [2, 3],
+        ],
+      },
+      [(s) => s.part(A), (s) => s.part(B, C), (s) => s.void(0), (s) => s.rest()],
+      ["24.61 (1.39)", "28.39 (1.61)"],
+      53,
+    ],
+    // guards: right, or left alone, before this change too
+    [
+      "6 of A come, sent, then the last 4",
+      {},
+      [(s) => s.deliver(6, 5, 2), (s) => s.sent(0), (s) => s.deliver(10, 5, 2), (s) => s.rest()],
+      ["48.50 (11.20)", "17.32 (4.00)"],
+      65.82,
+    ],
+    [
+      "old A, then the rest: nothing is made up",
+      {},
+      [...oldA, (s) => s.rest()],
+      ["53.30 (0.00)", "22.52 (5.20)"],
+      null,
+    ],
+    [
+      "old A, then B and C: nothing is made up",
+      {},
+      [...oldA, (s) => s.part(B, C)],
+      ["53.30 (0.00)", "22.52 (5.20)"],
+      null,
+    ],
+    [
+      "old A, the rest, 3.00 typed on it",
+      { delivered: true },
+      [...oldA, (s) => s.rest(), (s) => s.save(1, { discount: 3 })],
+      ["53.30 (0.00)", "24.90 (3.00)"],
+      null,
+    ],
+  ];
+  it.each(TABLE)(
+    "%s",
+    async (_name, opt, steps, bills, order) => {
+      const s = await world(opt);
+      await each(s, steps);
+      expect(await s.bills()).toEqual(bills);
+      if (order === null) return;
+      expect([await s.sum(), Number((await s.order()).total)]).toEqual([order, order]);
+    },
+    60_000,
+  );
+
+  it.each([0, 1])(
+    "F6: 0.00 typed on the whole draft stays 0.00 after %i more plain saves of the order",
+    async (more) => {
+      const s = await world({ delivered: true });
+      await each(s, [(w) => w.rest(), (w) => w.save(0, { discount: 0 })]);
+      for (let i = 0; i <= more; i++) await s.edit({ id: s.ids[1], qty: 5, notes: `n${i}` });
+      expect((await s.bills()).map((b: string) => b.split(" ")[1])).toEqual(["(0.00)"]);
+    },
+    60_000,
+  );
+
+  it.each([
+    [{ exempt: true }, ["40.00 (10.00)", "20.80 (5.20)"]],
+    [{}, ["43.30 (10.00)", "22.52 (5.20)"]],
+  ])(
+    "F4: the whole discount typed on B and C while A is void, then A comes back (%j)", // 50.00 + 10.80, or refused
+    async (opt, bills) => {
+      const s = await world({ delivered: true, ...opt });
+      await each(s, [(w) => w.part(A), (w) => w.void(0), (w) => w.part(B, C)]);
+      await s.save(1, { discount: 15.2 });
+      await s.unvoid(0);
+      expect(await s.bills()).toEqual(bills);
+    },
+    60_000,
+  );
+
+  it("F4: void and un-void alone move nothing, and an un-void with no draft left to fit still saves", async () => {
+    const s = await world({ exempt: true });
+    await each(s, [(w) => w.part(A), (w) => w.part(B, C), (w) => w.void(0), (w) => w.unvoid(0)]);
+    expect(await s.bills()).toEqual(["40.00 (10.00)", "20.80 (5.20)"]);
+    await s.void(0);
+    await s.stored(1, { discount: 15.2, status: "SENT" });
+    expect(await codeOf(s.unvoid(0))).toBe("saved");
+    expect(await s.bills()).toEqual(["40.00 (10.00)", "10.80 (15.20)"]);
+  }, 60_000);
+
+  describe.each([1, 2, 3, 4, 5, 6])("F5: at once, try %i", () => {
+    const THIRDS: Opt = {
+      disc: 1,
+      lines: [
+        [1, 3.33],
+        [1, 3.33],
+        [1, 3.34],
+      ],
+    };
+    it("two parts, three parts: the order's total to the cent", async () => {
+      const two = await world({ fee: 7 });
+      await Promise.all([two.part(A), two.part(B, C)]);
+      expect([await two.sum("discount"), await two.sum()]).toEqual([15.2, 72.82]);
+      const three = await world(THIRDS);
+      await Promise.all([0, 1, 2].map((i) => three.part([i, 1])));
+      expect([await three.sum("discount"), await three.sum()]).toEqual([1, 9.74]);
+    }, 60_000);
+
+    it("a part and the whole discount typed on the other", async () => {
+      const s = await world({ delivered: true });
+      await s.part(A);
+      await Promise.all([s.save(0, { discount: 15.2 }), s.part(B, C)]);
+      expect(await s.sum("discount")).toBeLessThanOrEqual(20.4);
+      expect((await s.at(0)).discount.toString()).toBe("15.2");
+    }, 60_000);
+  });
+
+  it("F8: the tax check takes the second tax for a stored 0.00 only", async () => {
+    const typed = async (discount: number, taxAmount: number, whole = false) => {
+      const s = await world({ delivered: true });
+      await (whole ? s.rest() : s.part(A));
+      await s.stored(0, { discount, taxAmount });
+      return codeOf(s.save(0, whole ? { shippingFee: 1 } : { discount: 5 }));
+    };
+    expect(await typed(0, 3.3)).toBe("saved"); // the shape the old split left: refused before
+    expect(await typed(25, 3.3)).toBe(STALE);
+    expect(await typed(15.2, 3.3)).toBe(STALE);
+    expect(await typed(25, 5.02, true)).toBe(STALE);
+  }, 60_000);
+
+  it.each([3, 19, 24])(
+    "%d.00 typed on A, A cut to 1, updated from the order: never below 0.00", // 2.00, -14.00, -19.00
+    async (typed) => {
+      for (const disc of [0, 15.2]) {
+        const s = await world({ exempt: true, disc });
+        await each(s, [(w) => w.part(A), (w) => w.part(B, C)]);
+        await s.stored(0, { discount: typed });
+        await s.edit({ id: s.ids[0], qty: 1 });
+        await s.fromOrder(0);
+        for (const i of await s.live()) {
+          expect(Number(i.total)).toBeGreaterThanOrEqual(0);
+          expect(Number(i.discount)).toBeLessThanOrEqual(Number(i.subtotal));
+        }
+        // as on one invoice for the whole order: what no longer fits A comes off B and C
+        expect(await s.sum()).toBe(roundMoney(31 - typed - (disc ? 5.2 : 0)));
+      }
+    },
+    60_000,
+  );
+
+  const AC: [number, number][] = [
+    [10, 5],
+    [5, 4],
+  ];
+  it("15.00 typed on C's draft, C cut to 2, then D added: 43.00, then 49.00 in all", async () => {
+    const s = await world({ exempt: true, disc: 0, lines: AC });
+    await each(s, [(w) => w.part([0, 10]), (w) => w.part([1, 5])]);
+    await s.stored(1, { discount: 15 });
+    await s.edit({ id: s.ids[1], qty: 2 });
+    expect(await s.bills()).toEqual(["43.00 (7.00)", "0.00 (8.00)"]); // 50.00 and 5.00, nothing followed
+    await s.add(6);
+    expect(await s.sum()).toBe(49);
+    await s.edit({ id: s.ids[1], qty: 2, notes: "again" });
+    expect(await s.sum()).toBe(49);
+  }, 60_000);
+
+  /**
+   * Saved before this change: A on one draft, C with 15.00 typed on the other. Then C cut to 2 and D added on the order,
+   * which no draft followed: drafts 50.00 and 5.00, order lines 64.00.
+   */
+  const leftBehind = async (first: "DRAFT" | "SENT") => {
+    const s = await world({ exempt: true, disc: 0, lines: AC, delivered: true });
+    await each(s, [(w) => w.part([0, 10]), (w) => w.part([1, 5])]);
+    await s.stored(1, { discount: 15 });
+    await s.stored(0, { discount: 0, status: first });
+    await s.behind(1, 2, 6);
+    return s;
+  };
+  it.each([
+    ["DRAFT" as const, ["49.00 (1.00)", "0.00 (14.00)"], 49],
+    // no draft has room for the last 1.00, and a sent invoice does not move
+    ["SENT" as const, ["50.00 (0.00)", "0.00 (14.00)"], 50],
+  ])(
+    "the first one %s: the second updated from the order is never below 0.00", // 50.00 and -1.00
+    async (first, bills, order) => {
+      const s = await leftBehind(first);
+      const seen = await s.fromOrder(1);
+      const now = async () => [await s.bills(), await s.sum(), Number((await s.order()).total)];
+      expect(await now()).toEqual([bills, order, order]);
+      expect(seen).toEqual({ bill: 0, order });
+      await s.lines(1);
+      expect(await now()).toEqual([bills, order, order]);
+      for (const i of first === "DRAFT" ? [0, 1] : [1])
+        expect(await codeOf(s.send(i))).toBe("saved");
+    },
+    60_000,
+  );
+  it("the second voided instead, the rest billed: the order in full", async () => {
+    const s = await leftBehind("DRAFT");
+    await each(s, [(w) => w.void(1), (w) => w.rest()]);
+    expect([await s.bills(), await s.sum()]).toEqual([["50.00 (0.00)", "14.00 (0.00)"], 64]);
+  }, 60_000);
+
+  // The same edits on the order as one invoice, with the same discounts typed: the split bills the same.
+  it.each([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12])(
+    "a split order costs what it costs on one invoice, whatever is cut or added (run %i)",
+    async (nr) => {
+      let seed = nr * 7919;
+      const next = (below: number) => {
+        seed = (seed * 48271) % 2147483647;
+        return seed % below;
+      };
+      const opt = { exempt: true, disc: next(2) ? 15.2 : 0 };
+      const split = await world(opt);
+      await each(split, [(w) => w.part(A), (w) => w.part(B), (w) => w.part(C)]);
+      if (next(3)) await split.stored(next(2), { discount: 1 + next(20) });
+      const one = await world(opt);
+      await one.rest();
+      await one.stored(0, { discount: await split.sum("discount") });
+      const log: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        const [kind, line, qty, price] = [next(4), next(3), 1 + next(12), 1 + next(9)];
+        log.push(kind ? `line ${line} to ${qty}` : `new at ${price}`);
+        for (const w of [split, one])
+          await (kind ? w.edit({ id: w.ids[line], qty }) : w.add(price));
+        expect([log, await split.sum()]).toEqual([log, await one.sum()]);
+        for (const bill of await split.live()) expect(Number(bill.total)).toBeGreaterThanOrEqual(0);
+      }
+    },
+    120_000,
+  );
+
+  describe("a line edit on the draft's own page that leaves the discount", () => {
+    const priced = async (steps: Step[], more: Opt = {}) => {
+      const s = await world({ exempt: true, delivered: true, ...more });
+      await each(s, [(w) => w.part(A), (w) => w.part(B, C), ...steps]);
+      return s;
+    };
+    it.each([{}, { discount: 24 }])(
+      "fits it, and the other draft takes the rest (sent: %j)",
+      async (head) => {
+        const s = await priced([(w) => w.save(0, { discount: 24 })]);
+        expect(await codeOf(s.lines(0, { unitPrice: 1 }, head))).toBe("saved"); // refused before
+        expect(await s.bills()).toEqual(["0.00 (10.00)", "6.80 (19.20)"]);
+        expect(Number((await s.order()).total)).toBe(6.8);
+        expect(await codeOf(s.lines(0))).toBe("saved");
+        expect(await s.bills()).toEqual(["0.00 (10.00)", "6.80 (19.20)"]);
+        expect(await s.history(0)).toEqual([[24, 10]]);
+      },
+      60_000,
+    );
+
+    it("saves too with no other draft to take the rest, and a sent invoice does not move", async () => {
+      const s = await priced([(w) => w.save(0, { discount: 24 }), (w) => w.sent(1)]);
+      expect(await codeOf(s.lines(0, { unitPrice: 1 }))).toBe("saved");
+      expect(await s.bills()).toEqual(["0.00 (10.00)", "20.80 (5.20)"]);
+      expect(await s.history(0)).toEqual([[24, 10]]);
+    }, 60_000);
+
+    it("stays refused where the discount is typed above the goods, or the invoice is the order's only one", async () => {
+      const s = await priced([]);
+      const more = /cannot exceed subtotal/;
+      expect(await codeOf(s.lines(0, { unitPrice: 1 }, { discount: 30 }))).toMatch(more);
+      const one = await world({ exempt: true, delivered: true });
+      await one.rest();
+      expect(await codeOf(one.lines(0, { unitPrice: 0.1 }))).toMatch(more);
+    }, 60_000);
+  });
+
+  it("24.00 typed on A, void and un-void: B and C keep their own 5.20", async () => {
+    const s = await world({ exempt: true, delivered: true });
+    await each(s, [(w) => w.part(A), (w) => w.part(B, C), (w) => w.save(0, { discount: 24 })]);
+    await each(s, [(w) => w.void(0), (w) => w.save(1, { notes: "seen" }), (w) => w.unvoid(0)]);
+    expect(await s.bills()).toEqual(["26.00 (24.00)", "20.80 (5.20)"]);
+  }, 60_000);
+
+  it("a pickup asks what it then bills, with A off a draft whose discount was more than what is left", async () => {
+    const s = await world({ cat: true, pickup: true }); // billed -4.99 and 16.68
+    await each(s, [(w) => w.rest(), (w) => w.off(0)]);
+    expect(await s.due()).toBe(11.69);
+    await s.pickup();
+    expect([await s.bills(), await s.sum()]).toEqual([["0.21 (6.00)", "11.48 (9.20)"], 11.69]);
+  }, 60_000);
+
+  // The chair's amendment: a part's tax is the order's while its own lines agree, else its own lines'.
+  const KINDS: Array<[string, Opt]> = [
+    ["taxed", {}],
+    ["no discount", { disc: 0 }],
+    ["tax before the discount", { legacy: true }],
+    ["exempt", { exempt: true }],
+    ["a fee", { fee: 7 }],
+    ["a levy per piece", { levy: "piece" }],
+    ["a levy in the price", { levy: "in price" }],
+  ];
+  it.each(KINDS)(
+    "%s: with nobody typing, the parts' tax and total are the order's to the cent",
+    async (_name, opt) => {
+      const ways: Array<[Opt, Step[]]> = [
+        [{ cat: true }, [(s) => s.rest(), (s) => s.void(1), (s) => s.rest()]],
+        [{}, [(s) => s.part(A), (s) => s.part(B), (s) => s.part(C)]],
+        [{}, [(s) => s.part([0, 3]), (s) => s.part([0, 3], [1, 2]), (s) => s.rest()]],
+      ];
+      for (const [more, steps] of ways) {
+        const s = await world({ ...opt, ...more });
+        const before = await s.order();
+        await each(s, steps);
+        const levy = opt.levy === "piece" ? 3 : opt.levy ? 0.95 : 0;
+        expect(await s.sum("taxAmount")).toBe(roundMoney(Number(before.tax) + levy));
+        expect(await s.sum()).toBe(Number(before.total));
+      }
+    },
+    60_000,
+  );
+
+  it.each(KINDS.flatMap(([name, opt]) => [0, 1].map((typed) => [name, typed, opt] as const)))(
+    "%s: %d.00 typed on one part, the other billed again: its next edits all save", // refused with the order's tax
+    async (_name, typed, opt) => {
+      const edits: Step[] = [
+        (s) => s.save(2, { discount: 3 }),
+        (s) => s.lines(2, { unitPrice: 1.5 }),
+        (s) => s.lines(2),
+        (s) => s.save(2, { shippingFee: 1 }),
+      ];
+      for (const edit of edits) {
+        const s = await world({ ...opt, cat: true, delivered: true });
+        await each(s, [(w) => w.rest(), (w) => w.save(0, { discount: typed })]);
+        await each(s, [(w) => w.void(1), (w) => w.rest()]);
+        expect([await codeOf(edit(s)), await codeOf(s.lines(2))]).toEqual(["saved", "saved"]);
+      }
+    },
+    90_000,
+  );
+
+  it("0.00 typed on A, then B and C: the tax goes with the goods the customer pays", async () => {
+    const s = await world({ delivered: true });
+    await each(s, [(w) => w.part(A), (w) => w.save(0, { discount: 0 }), (w) => w.part(B, C)]);
+    expect(await s.bills()).toEqual(["54.13 (0.00)", "22.52 (5.20)"]);
+  }, 60_000);
+});

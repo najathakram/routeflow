@@ -29,6 +29,7 @@ import { isNsfLine } from "./nsf-line";
 
 /** The stored line facts the verdict reads (a Prisma row, or a test double). */
 export type StoredTaxLine = {
+  orderItemId?: string | null;
   subtotal?: MoneyLike | null;
   taxRate?: MoneyLike | null;
   categoryTaxAmount?: MoneyLike | null;
@@ -197,6 +198,9 @@ export function judgedTotalsOf(
     : sumInvoiceTotalsStrict(storedLines, opts);
 }
 
+const linkedGoods = (lines: ReadonlyArray<StoredTaxLine>): number =>
+  lines.reduce((sum, l) => sum + (l.orderItemId ? Number(l.subtotal ?? 0) : 0), 0);
+
 /** The verdict, without throwing: callers that must weigh the user's own rate change use this. */
 export function taxStateOf(args: TaxStateArgs): TaxStateVerdict {
   const {
@@ -226,7 +230,19 @@ export function taxStateOf(args: TaxStateArgs): TaxStateVerdict {
     storedLines.some((l) => toCents(l.categoryTaxAmount) !== 0);
   const toleranceCents =
     orderSiblingCount == null ? 0 : orderAllocationToleranceCents(orderSiblingCount);
-  const stale = exemptWithLevy || differsBeyond(judged.tax, invoice.taxAmount, toleranceCents);
+  // W-3086: a part stored at a discount of 0.00 has the order's tax for its goods, levied after the order's discount
+  const { discountAmount, subtotal } = invoice.order ?? {};
+  const share = (Number(discountAmount ?? 0) * linkedGoods(storedLines)) / (Number(subtotal) || 1);
+  const reproduces = (tax: number) => !differsBeyond(tax, invoice.taxAmount, toleranceCents);
+  const stale =
+    exemptWithLevy ||
+    !(
+      reproduces(judged.tax) ||
+      (discountBase === "PRE_TAX" &&
+        toCents(invoice.discount) === 0 &&
+        share > 0 &&
+        reproduces(judgedTotalsOf(storedLines, opts, roundMoney(share)).tax))
+    );
   if (!stale || !canRestamp || isTaxExempt) return { totals, stale, restampRate: null };
   const inferred = inferredGoodsFlatRate(
     {

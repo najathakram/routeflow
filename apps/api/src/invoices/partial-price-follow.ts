@@ -3,9 +3,9 @@ import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
-import { handSplitDrafts } from "./split-draft-reconcile";
+import { shiftDiscount } from "./order-discount-share";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
-import type { DiscountTaxBase } from "@routeflow/pricing";
+import { roundMoney, type DiscountTaxBase } from "@routeflow/pricing";
 import { discountModeOf } from "../common/discount-tax-mode";
 import { sumInvoiceTotalsStrict } from "../common/money-invariants.util";
 import { UnitLineSplitError } from "../orders/unit-line-split";
@@ -83,6 +83,9 @@ export interface FollowDraftPlan {
   /** The invoice's item rows as read (before the follow): the composed-line step compares against them. */
   storedRows: any[];
   subtotal: number;
+  discount: number;
+  /** W-3086: the part of its discount that no longer fits its goods. */
+  cut: number;
   taxAmount: number;
   total: number;
 }
@@ -224,28 +227,26 @@ export async function planPartialPriceFollow(
             categoryTaxAmount: f ? f.categoryTaxAmount : it.categoryTaxAmount,
           };
         });
+        const goods = priced.reduce((t: number, l: any) => t + Number(l.subtotal), 0);
+        const discount = roundMoney(Math.min(Number(inv.discount ?? 0), Math.max(0, goods)));
         const sums = sumInvoiceTotalsStrict(priced, {
-          discount: Number(inv.discount ?? 0),
+          discount,
           shipping: Number(inv.shippingFee ?? 0),
           isTaxExempt,
           discountBase: orderMode,
         });
-        // W-2667: a cut below what a hand-split draft bills leaves it as it is where its discount would take it below 0.00
-        const cut = inv.items.some(
-          (it: any) => Number(it.qty) > Number(lineById.get(it.orderItemId)?.qty),
-        );
-        const kept = cut && sums.total < 0 && (await handSplitDrafts(db, orderId, true));
-        if (!kept)
-          plan.drafts.push({
-            invoiceId: inv.id,
-            invoiceNumber: inv.invoiceNumber,
-            status: inv.status,
-            itemUpdates,
-            storedRows: rows,
-            subtotal: sums.subtotal,
-            taxAmount: sums.tax,
-            total: sums.total,
-          });
+        plan.drafts.push({
+          invoiceId: inv.id,
+          invoiceNumber: inv.invoiceNumber,
+          status: inv.status,
+          itemUpdates,
+          storedRows: rows,
+          subtotal: sums.subtotal,
+          discount,
+          cut: roundMoney(Number(inv.discount ?? 0) - discount),
+          taxAmount: sums.tax,
+          total: sums.total,
+        });
       }
     }
     for (const it of inv.items)
@@ -284,7 +285,13 @@ export async function applyPartialPriceFollow(
     );
     await db.invoice.update({
       where: { id: d.invoiceId },
-      data: { subtotal: d.subtotal, taxAmount: d.taxAmount, total: d.total, pdfUrl: null },
+      data: {
+        subtotal: d.subtotal,
+        discount: d.discount,
+        taxAmount: d.taxAmount,
+        total: d.total,
+        pdfUrl: null,
+      },
     });
     // B1461: re-sync the draft's ledger rows from its FULL rows as now stored (the planner's select lacks the
     // tracked category and the pack the ledger lines need). The line ids stayed put, so only a re-priced
@@ -294,8 +301,9 @@ export async function applyPartialPriceFollow(
       await db.invoiceItem.findMany({ where: { invoiceId: d.invoiceId } }),
     );
   }
-  return {
-    issuedPartialsUnchanged: plan.issuedPartialsUnchanged,
-    followed: plan.drafts.map((d) => d.invoiceId),
-  };
+  const followed = plan.drafts.map((d) => d.invoiceId);
+  const cut = plan.drafts.reduce((t, d) => t + d.cut, 0);
+  const full = plan.drafts.filter((d) => d.cut > 0).map((d) => d.invoiceId);
+  await shiftDiscount(db, orderId, full, { cut });
+  return { issuedPartialsUnchanged: plan.issuedPartialsUnchanged, followed };
 }

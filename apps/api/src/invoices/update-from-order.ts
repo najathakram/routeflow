@@ -19,6 +19,7 @@ import { deliveredBasisByLine, deliveredQtyFromBasis } from "./delivered-basis-b
 import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { applyOrderDerivedTaxRate } from "./manual-invoice-context";
 import { editedItemsTotals } from "./invoice-edit-figures";
+import { orderDiscountShare, shiftDiscount } from "./order-discount-share";
 import { creditByLineOf, creditRefusalOf } from "./invoice-edit-policy";
 import { stampFromOrder } from "./invoice-line-position";
 import { priorUnitsPerBoxMap } from "./pack-at-sale";
@@ -379,10 +380,18 @@ export class UpdateFromOrderService {
     stampFromOrder([...keptData, ...create], order.lineItems); // W-1187: the order's order, kept rows included
     const otherFee = s.siblings.reduce((t, x) => t + num(x.shippingFee), 0);
     const fee = Math.max(0, roundMoney(num(order.shippingFee) - otherFee));
+    const rows: any[] = [...keptData, ...create];
+    const goodsOf = (its: any[]) => roundMoney(its.reduce((t, it) => t + num(it.subtotal), 0));
+    const billed = rows.filter((it) => it.orderItemId);
+    const qty = new Map<string, number>();
+    for (const it of billed) qty.set(it.orderItemId, (qty.get(it.orderItemId) ?? 0) + num(it.qty));
+    const goods = goodsOf(billed);
+    const part = { id: invoice.id, goods, kept: roundMoney(goodsOf(rows) - goods), qty };
+    const { discounts } = await orderDiscountShare(tx, order, [part]); // W-3086
     const totals = editedItemsTotals(
-      [...keptData, ...create],
+      rows,
       invoice,
-      { shippingFee: fee },
+      { shippingFee: fee, discount: discounts[0] },
       exempt,
     );
     // W-2635: beside a credit memo tied to no line the total may not go down (a tied memo is CITED already)
@@ -412,6 +421,7 @@ export class UpdateFromOrderService {
       where: { id: invoice.id },
       data: {
         subtotal: totals.subtotal,
+        discount: totals.discount,
         taxAmount: totals.tax,
         shippingFee: totals.shipping,
         total: totals.total,
@@ -421,6 +431,8 @@ export class UpdateFromOrderService {
       include: { items: true, payments: true },
     });
     await deps.ledger(invoice.id, order.id, updated.items, tx);
+    const cut = roundMoney(num(invoice.discount) - totals.discount);
+    await shiftDiscount(tx, order.id, [invoice.id], { cut });
     await auditRestatement(tx, {
       orderId: order.id,
       actor: s.actor,
