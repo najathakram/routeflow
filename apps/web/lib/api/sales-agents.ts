@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useToast } from "@routeflow/ui/web";
 import { apiClient } from "../api-client";
 
 // ─── Sales agents & commissions (PR-D) ─────────────────────────────────────
@@ -349,6 +350,7 @@ export function assignmentEndRefusal(error: unknown): string | undefined {
 
 export function useCloseAssignment() {
   const qc = useQueryClient();
+  const { toast } = useToast();
   return useMutation<
     RecomputeResult & { closed: number },
     Error,
@@ -357,6 +359,11 @@ export function useCloseAssignment() {
     mutationFn: (data) =>
       apiClient.post("/sales-agents/assignments/close", data).then((r) => r.data),
     meta: { localErrorToast: (error: unknown) => !!assignmentEndRefusal(error) },
+    // Said here, not in the dialog, so it is also said when the page was left while saving.
+    onError: (error) => {
+      const refusal = assignmentEndRefusal(error);
+      if (refusal) toast({ title: refusal, variant: "error" });
+    },
     // Refused or not, the row on screen may be stale.
     onSettled: (_d, _e, vars) => {
       qc.invalidateQueries({ queryKey: ["sales-agents"] });

@@ -527,7 +527,15 @@ export class SalesAgentsService {
 
   async closeAssignment(dto: CloseAgentAssignmentDto) {
     const open = await this.findOpenRow(dto.customerId);
-    if (!open || (dto.assignmentId && open.id !== dto.assignmentId)) return this.endMissed(dto);
+    if (!open) return this.endMissed(dto);
+    if (dto.assignmentId && open.id !== dto.assignmentId) {
+      // Given away and back since the page was read: the person still sees the agent they are ending.
+      const same = await this.prisma.forTenant().agentAssignment.findFirst({
+        where: { id: dto.assignmentId, customerId: dto.customerId, agentId: open.agentId },
+        select: { id: true },
+      });
+      if (!same) return this.endMissed(dto);
+    }
     const now = new Date();
     const zone = await tenantTimeZone(this.prisma);
     const today = tenantTodayDay(zone, now);

@@ -749,6 +749,19 @@ describe("ending a same-day start gives the day back", () => {
     expect(held(t)).toEqual(nobody);
   });
 
+  it("only for this customer", async () => {
+    const t = setup();
+    await t.assign("A", day("2026-12-01"), day(TODAY));
+    const other = { ...t.db.rows("agentAssignment")[0]!, id: "other", customerId: "c2" };
+    t.db.rows("agentAssignment").push(other);
+    await t.assign("B", day(TODAY));
+    await undo(t);
+    expect(t.db.rows("agentAssignment")[0]!.effectiveTo).toEqual(new Date(lastMs(TODAY)));
+    expect(t.db.rows("agentAssignment").find((r) => r.id === "other")!.effectiveTo).toEqual(
+      day(TODAY),
+    );
+  });
+
   it.each([
     ["back to A, then ended", ["B", "A"]],
     ["B, then C ended", ["B", "C"]],
@@ -914,11 +927,23 @@ describe("End names the row the page shows", () => {
     expect(t.db.writes()).toBe(writes);
   });
 
+  it("the same agent holds the customer again: that row is ended, as on master", async () => {
+    const t = setup();
+    await give(t, "A");
+    const row = { ...openRow(t) };
+    await give(t, "B");
+    await give(t, "A");
+    expect(openRow(t).id).not.toBe(row.id);
+    await t.service.closeAssignment({ customerId: "c1", assignmentId: row.id });
+    expect(openRow(t)).toBeUndefined();
+  });
+
   it.each([
     ["ordinary", false],
     ["same-day", true],
   ])("%s End, row closed meanwhile: closed 0", async (_n, sameDay) => {
     const t = setup();
+    const before = await t.assign("B", day("2026-12-01"), day(TODAY));
     await t.assign("A", day(TODAY));
     const row = { ...openRow(t) } as any;
     meanwhile(t, closeRow(t));
@@ -926,6 +951,8 @@ describe("End names the row the page shows", () => {
       ? undo(t, row)
       : t.service.closeAssignment({ customerId: "c1", assignmentId: row.id });
     await expect(res).resolves.toEqual({ closed: 0 });
+    const kept = t.db.rows("agentAssignment").find((r) => r.id === before.id)!;
+    expect(kept.effectiveTo).toEqual(day(TODAY)); // the one who won decides about the day
   });
 
   it.each([

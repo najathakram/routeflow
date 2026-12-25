@@ -1,5 +1,5 @@
 import * as React from "react";
-import { screen, waitFor, within, render } from "@testing-library/react";
+import { act, screen, waitFor, within, render } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Providers } from "@/app/providers";
 import AgentPage from "../[id]/page";
@@ -188,5 +188,25 @@ describe("what comes back", () => {
       await screen.findByText("Ben is the agent now. Check, then try again."),
     ).toBeInTheDocument();
     await waitFor(() => expect(agentReads()).toBe(2));
+  });
+
+  it("another agent holds the customer, and the page was left while it saved: still said", async () => {
+    serve(OLD_START);
+    let refuse = (_e: unknown) => {};
+    post.mockReturnValue(new Promise((_ok, no) => (refuse = no)));
+    let leave = () => {};
+    function Leaving() {
+      const [gone, setGone] = React.useState(false);
+      leave = () => setGone(true);
+      return gone ? <p>Another page</p> : <AgentPage />;
+    }
+    await confirm(await open(Leaving, "ag1", "End"));
+    act(() => leave());
+    expect(screen.getByText("Another page")).toBeInTheDocument();
+    const data = { message: "server text", agentName: "Ben" };
+    refuse(Object.assign(new Error("refused"), { response: { status: 409, data } }));
+    expect(
+      await screen.findByText("Ben is the agent now. Check, then try again."),
+    ).toBeInTheDocument();
   });
 });

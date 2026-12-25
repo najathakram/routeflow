@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useToast } from "@routeflow/ui/web";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
-import { assignmentEndRefusal, useCloseAssignment } from "@/lib/api/sales-agents";
+import { useCloseAssignment } from "@/lib/api/sales-agents";
 import { calendarDayInZone } from "@/lib/calendar-date";
 import { useTenantTimeZone } from "@/lib/tenant-timezone";
 
@@ -57,10 +57,6 @@ export function useEndAssignment(doneTitle: string) {
               n === undefined ? undefined : `Recomputed ${n} ${n === 1 ? "invoice" : "invoices"}`,
             variant: "success",
           });
-        },
-        onError: (error) => {
-          const refusal = assignmentEndRefusal(error);
-          if (refusal) toast({ title: refusal, variant: "error" });
         },
         onSettled: () => setAsked(null),
       },

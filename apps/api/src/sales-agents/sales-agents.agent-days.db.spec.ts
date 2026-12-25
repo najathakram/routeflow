@@ -441,6 +441,7 @@ describeDb("same-day agent changes — real Postgres (W-3037)", () => {
     const t = await scene("end-10");
     await t.give(t.A);
     await t.end();
+    jest.setSystemTime(Date.now() + 1000); // both rows start today: the newer one wins
     await t.give(t.B);
     await t.sale(D);
     await t.end();
