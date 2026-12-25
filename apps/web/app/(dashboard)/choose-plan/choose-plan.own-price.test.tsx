@@ -27,6 +27,7 @@ const plan = (planKey: string, name: string, monthly: number | null, sortOrder: 
 let mockSub: unknown;
 let mockCurrent = "GROWTH";
 let mockAction = "SUBSCRIBE";
+let mockRecRead = true;
 jest.mock("@/lib/api/billing", () => ({
   ...jest.requireActual("@/lib/api/billing"),
   usePlans: () => ({
@@ -39,7 +40,7 @@ jest.mock("@/lib/api/billing", () => ({
       ],
     },
   }),
-  useRecommendation: () => ({ data: { currentPlanKey: mockCurrent } }),
+  useRecommendation: () => ({ data: mockRecRead ? { currentPlanKey: mockCurrent } : undefined }),
   useSubscription: () => ({ data: mockSub }),
   useQuote: () => ({
     mutate: (b: { planKey: string }, h: { onSuccess: (q: unknown) => void }) => {
@@ -83,6 +84,7 @@ beforeEach(() => {
   mockSub = view();
   mockCurrent = "GROWTH";
   mockAction = "SUBSCRIBE";
+  mockRecRead = true;
 });
 
 it("own plan: card, plan line and due today read the special price; other cards the list price", () => {
@@ -129,4 +131,25 @@ it("while the price is unread the own card shows neither a zero nor the list pri
   render(<ChoosePlanPage />);
   expect(card("Growth").getByText("—")).toBeInTheDocument();
   expect(card("Growth").queryByText("$249")).toBeNull();
+});
+
+it("with the price unread, a pick of another plan never prints the list price as theirs", () => {
+  mockSub = undefined;
+  render(<ChoosePlanPage />);
+  choose("Scale");
+  expect(summary().getAllByText("—")).toHaveLength(2);
+  expect(summary().queryByText("$599")).toBeNull();
+});
+
+it("without the recommendation answer the own card still reads the special price", () => {
+  mockRecRead = false;
+  mockSub = view({ planKey: "GROWTH" });
+  render(<ChoosePlanPage />);
+  expect(card("Growth").getByText("$100")).toBeInTheDocument();
+});
+
+it("an agreed price with cents reads as the confirm writes it", () => {
+  mockSub = view({ monthlyPrice: 99.5, ownPrice: { monthly: 99.5 } });
+  render(<ChoosePlanPage />);
+  expect(card("Growth").getByText("$99.50")).toBeInTheDocument();
 });

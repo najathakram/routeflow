@@ -34,7 +34,9 @@ const money = (n: number | null | undefined) =>
     ? "\u2014"
     : n === null
       ? "Custom"
-      : `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+      : Number.isInteger(n)
+        ? `$${n.toLocaleString()}`
+        : fmt(n);
 
 /** The sales hand-off already used elsewhere in the app — a CONTACT_SALES quote (a custom
  *  plan on either side) links here instead of posting a plan change. */
@@ -151,7 +153,8 @@ export default function ChoosePlanPage() {
   // The plan the tenant is on right now, normalized past legacy aliases server-side.
   // UX guide B10: the server's own answer (the recommendation read) is known on load; the quote's
   // `fromPlanKey` only exists after a pick, so it is the fallback, not the source.
-  const currentPlanKey = rec.data?.currentPlanKey ?? preview?.change?.fromPlanKey ?? null;
+  const currentPlanKey =
+    rec.data?.currentPlanKey ?? subscription.data?.planKey ?? preview?.change?.fromPlanKey ?? null;
   // Picking your own plan is NOT always a no-op. The server treats it as a real SUBSCRIBE (a conversion to paid)
   // unless the business is ACTIVE with a period end, so only then do the other cases apply: with a scheduled
   // downgrade or cancellation it is the way to call that off, and on the other billing cycle it is the cycle
@@ -184,9 +187,10 @@ export default function ChoosePlanPage() {
           : sub.monthlyPrice;
   // In the summary a special price also stays on another plan, as the server charges it (not on a contact-us answer)
   const summaryPrice = (list: number) => {
-    if (preview?.planKey === currentPlanKey) return ownPlanPrice(list);
+    // unread: whether they have a special price isn't known, so no list price either
+    if (!sub || preview?.planKey === currentPlanKey) return ownPlanPrice(list);
     const stays = cycle === "MONTHLY" && changeAction !== "CONTACT_SALES";
-    return (stays ? sub?.ownPrice?.monthly : null) ?? list;
+    return (stays ? sub.ownPrice?.monthly : null) ?? list;
   };
   const commit = () => {
     // CONTACT_SALES commits nowhere: its control is a link to sales, so this is only
