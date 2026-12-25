@@ -325,8 +325,14 @@ describe("reconcilePoLines: case-price rounding", () => {
       [billed(12, 11.01, 50), billed(12, 10.99, 50)],
     ],
     ["free goods, 4 received, 5 billed", [got(line(12, 0, 5), 4)], [billed(12, 0, 5)]],
+    ["a 5.00 bill line that is not on the order", [], [bill({ qty: 1, unitCost: 5 })]],
   ])("the total stays coloured beside %s", (_name, po2, b2) => {
     expect(beside(po2, b2).roundingOnly).toBeUndefined();
+  });
+  it("an exact product beside a pure rounding one: the total is rounding", () => {
+    expect(beside([line(12, 11)], [billed(12, 11)]).roundingOnly).toBe(true);
+    // with no difference at all, nothing is sent
+    expect(rec([line(12, 11)], [billed(12, 11)]).totals.roundingOnly).toBeUndefined();
   });
   it("ten products at 12.0049 against 12.00 keep the total coloured", () => {
     const ids = Array.from({ length: 10 }, (_, i) => `p${i}`);
@@ -364,6 +370,23 @@ describe("reconcilePoLines: case-price rounding", () => {
   it("a bill line at the order's own filled price counts as exact", () => {
     const r = rec([line(12, 11.0004, 130)], [billed(12, 11), billed(12, 11.0004, 30)]);
     expect(r.rows[0].variance).toMatchObject({ value: -0.04, valueWithinCent: true });
+  });
+  it("a bill line at the order's own whole price counts as exact", () => {
+    const r = rec([line(12, 11)], [billed(12, 11.0004, 50), billed(12, 11, 50)]);
+    expect(r.rows[0].variance).toMatchObject({ value: 0.02, valueWithinCent: true });
+    expect(r.totals.roundingCents).toBe(2);
+  });
+  it("a typed price is not exact because the total stores the filled one", () => {
+    expect(hidden([line(12, 11.0004)], [billed(12, 11, 99), billed(12, 11.001, 1)])).toBe(false);
+  });
+  it("without a rounding line the received cents of several lines keep master's label", () => {
+    // five half cases at 1.01: each received value rounds up
+    const l = { ...line(12, 1.01, 1), qtyReceived: 6 };
+    expect(hidden([l, l, l, l, l], [billed(12, 1.01, 2.5)])).toBe(false);
+  });
+  it("a free line with no stored total stays unsure", () => {
+    const free = { ...got(line(12, 0, 1), 1), totalCost: null };
+    expect(beside([free], [billed(12, 0, 1)]).roundingOnly).toBeUndefined();
   });
   it("two prices with the same stored cost on the order keep the label", () => {
     const r = [line(12, 11), line(12, 11.0004, 30)];
