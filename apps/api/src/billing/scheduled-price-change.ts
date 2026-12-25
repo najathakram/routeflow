@@ -13,7 +13,11 @@ import { ensurePlanProduct } from "./stripe-product";
 import { PlanCatalogService } from "./plan-catalog.service";
 import { isLinkPending } from "./link-pending";
 import { markNeedsReconcile } from "./needs-reconcile";
-import { PLAN_CHANGE_BILLING_FAILED, type PlanChangeAudience } from "./plan-change-stripe";
+import {
+  PLAN_CHANGE_BILLING_FAILED,
+  PUSHED_PRICE_META,
+  type PlanChangeAudience,
+} from "./plan-change-stripe";
 import { resolvePlanPrice } from "./plan-price";
 import { underTenantPriceLock } from "./price-lock";
 import { CHECKOUT_ADDON_EXPAND, stripeAddonItemIds } from "./stripe-addon-items";
@@ -62,12 +66,6 @@ export const SCHEDULED_PRICE_TENANT_REFUSED =
 
 export const SCHEDULED_PRICE_LEAD_MS = 48 * 60 * 60 * 1000;
 
-/**
- * W-3027: Stripe subscription metadata naming the push that is on the card, "<plan being left>:<cents>". The undo knows
- * its own amount by it after the target's catalog price moved; the plan key makes a note from a finished change void.
- */
-const PUSHED_PRICE_META = "scheduledPrice";
-
 export type ScheduledPriceOutcome =
   | { applied: true; amountCents: number; priorAmountCents: number; key: string }
   | { applied: false; reason: string };
@@ -93,9 +91,10 @@ export class ScheduledPriceChangeService {
   }
 
   /** The tenants whose scheduled downgrade is due for the backup sweep: Stripe-billed, period ends within 48 h. */
-  async dueTenantIds(now: Date = new Date()): Promise<string[]> {
+  async dueTenantIds(now: Date = new Date(), tenantId?: string): Promise<string[]> {
     const rows = await this.prisma.tenantSubscription.findMany({
       where: {
+        tenantId,
         stripeSubId: { not: null },
         downgradeToPlanKey: { not: null },
         // After the period end there is nothing left to do (the invoice is cut): never a candidate.
@@ -113,11 +112,34 @@ export class ScheduledPriceChangeService {
    * unreadable Stripe, an unsupported interval) is logged and never stops the rest; it is retried next tick.
    */
   async applyDue(now: Date = new Date()): Promise<{ pushed: number; held: number }> {
+    return this.pushEach(await this.dueTenantIds(now), (id) => this.apply(id, now));
+  }
+
+  /**
+   * W-3027: the sweep's push for ONE tenant, at once, by a caller that HOLDS the lock and has just saved a plan change:
+   * within an hour of the renewal no sweep may come any more. Never throws; a failed push is left to the next sweep.
+   */
+  async applyDueLocked(tenantId: string, now: Date = new Date()): Promise<void> {
+    try {
+      await this.pushEach(await this.dueTenantIds(now, tenantId), (id) =>
+        this.applyLocked(id, now),
+      );
+    } catch (err) {
+      this.logger.error(
+        `Scheduled price tenant ${tenantId}: not checked after the save: ${(err as Error).message}`,
+      );
+    }
+  }
+
+  private async pushEach(
+    tenantIds: string[],
+    push: (tenantId: string) => Promise<ScheduledPriceOutcome>,
+  ): Promise<{ pushed: number; held: number }> {
     let pushed = 0;
     let held = 0;
-    for (const tenantId of await this.dueTenantIds(now)) {
+    for (const tenantId of tenantIds) {
       try {
-        const out = await this.apply(tenantId, now);
+        const out = await push(tenantId);
         if (out.applied) pushed++;
         else if (out.reason === "subscription_link_pending") {
           // W-1523 (R-396 MINOR b): a link-pending skip is a hold the next sweep retries, so it is counted and logged

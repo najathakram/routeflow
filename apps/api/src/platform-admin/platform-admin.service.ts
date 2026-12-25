@@ -1035,7 +1035,12 @@ export class PlatformAdminService {
 
   /** Serialised per tenant on the `tenant-price` lock (SA-733 D8): every read and write below runs inside it. */
   updatePlan(id: string, dto: UpdateTenantPlanDto, adminId: string | null = null) {
-    return underTenantPriceLock(id, () => this.updatePlanLocked(id, dto, adminId));
+    // W-3027: whatever the save left on the row, saved or failed, a scheduled price due now goes on the card now.
+    return underTenantPriceLock(id, () =>
+      this.updatePlanLocked(id, dto, adminId).finally(() =>
+        this.scheduledPrice?.applyDueLocked(id),
+      ),
+    );
   }
 
   /**

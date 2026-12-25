@@ -3204,6 +3204,50 @@ describe("PlatformAdminService — audit provenance", () => {
         expect(stripe.amountOf("si_base")).toBe(49900);
       });
 
+      describe("a renewal within the hourly check's 48 hours", () => {
+        const soon = new Date(Date.now() + 60 * 60 * 1000);
+        const due = () => {
+          pushed(49900);
+          Object.assign(stripe.state.items[0], {
+            current_period_start: soon.getTime() / 1000 - 86400,
+            current_period_end: soon.getTime() / 1000,
+          });
+          const row = { planKey: "SCALE", stripeSubId: "sub_1", periodEnd: soon };
+          (prisma as any).tenantSubscription.findUnique.mockResolvedValue({
+            ...row,
+            downgradeToPlanKey: "GROWTH",
+            downgradeEffectiveAt: soon,
+            tenant: { status: "ACTIVE", deletedAt: null },
+          });
+          (prisma as any).tenantSubscription.findMany.mockResolvedValue([{ tenantId: TENANT_ID }]);
+        };
+
+        it("the saved change's price is pushed at once, after the row is written [no push]", async () => {
+          due();
+          const write = (prisma as any).tenantSubscription.update as jest.Mock;
+          write.mockClear();
+          await save("GROWTH");
+          expect(stripe.amountOf("si_base")).toBe(24900);
+          expect(write.mock.invocationCallOrder[0]).toBeLessThan(
+            stripe.updateSubscription.mock.invocationCallOrder[0],
+          );
+        });
+
+        it.each(["the push", "the read of what is due"])(
+          "%s fails: the change still saves",
+          async (which) => {
+            due();
+            const failing =
+              which === "the push"
+                ? stripe.updateSubscription
+                : (prisma as any).tenantSubscription.findMany;
+            failing.mockRejectedValue(new Error("down"));
+            await expect(save("GROWTH")).resolves.toMatchObject({ downgradeToPlanKey: "GROWTH" });
+            expect(failing).toHaveBeenCalled();
+          },
+        );
+      });
+
       it("the same change saved again leaves the card as it is", async () => {
         pushed();
         await save("GROWTH");
