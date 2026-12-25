@@ -588,7 +588,7 @@ export async function totalWithoutKeptPieces(
       subtotal: computeLineSubtotal({ ...split, unitPrice, unitsPerBox, freeUnits }),
     };
   });
-  await recomputeLineCategoryTaxes(tx, whole, undefined, o.isTaxExempt, true);
+  await recomputeLineCategoryTaxes(tx, whole, undefined, o.isTaxExempt, true, held);
   const discountBase = discountModeOf(order);
   const discount = Number(order.discountAmount ?? 0);
   return Math.max(0, orderTotalsOf(whole, { ...o, discount, discountBase }).total);

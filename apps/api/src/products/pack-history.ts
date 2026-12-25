@@ -122,25 +122,52 @@ export async function packHistoryOf(
 }
 
 /**
- * The size of a plain line written at `lineAt`, or null when the pack has not changed since: today's pack is its size.
+ * Where in `history` the first change after `lineAt` is, or -1: the pack from before it is what the line was sold in.
  * Before W-3008 clearing a pack left no row. So a row that doesn't start where the row before it ended has an unseen change
  * ahead of it, and can't say what the line was sold in: it is passed over for the next row.
  */
-export function ownPackAt(
+export function firstChangeAfter(
   history: readonly PackChange[] | undefined,
   lineAt: Date | string,
-): number | null {
+): number {
   const at = new Date(lineAt).getTime();
-  const first = (history ?? []).findIndex(
+  return (history ?? []).findIndex(
     (c, i) =>
       (c.linesUntil ? at <= c.linesUntil.getTime() : at < c.at.getTime()) &&
       (i === 0 || history![i - 1].to === c.from),
   );
+}
+
+/** The size of a plain line written at `lineAt`, or null when the pack has not changed since: today's pack is its size. */
+export function ownPackAt(
+  history: readonly PackChange[] | undefined,
+  lineAt: Date | string,
+): number | null {
+  const first = firstChangeAfter(history, lineAt);
   if (first < 0) return null;
   return history!.slice(first).reduce((size, c) => size * c.factor, history![first].from);
 }
 
-type DatedLine = StockLineUnits & { productId?: string | null; createdAt?: Date | string | null };
+export type DatedLine = StockLineUnits & {
+  productId?: string | null;
+  createdAt?: Date | string | null;
+};
+
+/** The plain, dated lines whose product's pack ever changed, each with those changes. No such line, no query. */
+export async function historyOfPlain<L extends DatedLine>(
+  db: any,
+  lines: readonly L[],
+): Promise<Array<[L, PackChange[]]>> {
+  const dated = lines.filter((li) => li.productId && li.createdAt && isPlainLine(li));
+  const history = await packHistoryOf(
+    db,
+    dated.map((li) => li.productId as string),
+  );
+  return dated.flatMap((li): Array<[L, PackChange[]]> => {
+    const changes = history.get(li.productId as string);
+    return changes ? [[li, changes]] : [];
+  });
+}
 
 /**
  * The lines whose size is NOT today's pack, each with its own size. Only a plain, dated line can be one (a line not
@@ -151,14 +178,9 @@ export async function ownPacksOf<L extends DatedLine>(
   db: any,
   lines: readonly L[],
 ): Promise<Map<L, number>> {
-  const dated = lines.filter((li) => li.productId && li.createdAt && isPlainLine(li));
-  const history = await packHistoryOf(
-    db,
-    dated.map((li) => li.productId as string),
-  );
   const own = new Map<L, number>();
-  for (const li of dated) {
-    const size = ownPackAt(history.get(li.productId as string), li.createdAt as Date);
+  for (const [li, changes] of await historyOfPlain(db, lines)) {
+    const size = ownPackAt(changes, li.createdAt as Date);
     if (size != null) own.set(li, size);
   }
   return own;
@@ -172,13 +194,23 @@ export const atOwnPack = <L extends StockLineUnits>(
 
 /**
  * Puts `ownPack` on the lines whose size is not today's pack (`livePacks`, read BEFORE this call), so a step that folds a
- * quantity into a line can tell them apart. In place: the readers pass their own freshly read rows.
+ * quantity into a line can tell them apart. In place: the readers pass their own freshly read rows. W-3068: a taxed line sold
+ * in another pack than today's gets `soldPack` too (sold-pack.ts): after a "these were boxes" answer only that one differs.
  */
 export async function markOwnPack(
   db: any,
-  lines: readonly (DatedLine & { ownPack?: number })[],
+  lines: readonly (DatedLine & {
+    trackedCategoryId?: string | null;
+    ownPack?: number;
+    soldPack?: number;
+  })[],
   livePacks: ReadonlyMap<string, unknown>,
 ): Promise<void> {
-  for (const [li, size] of await ownPacksOf(db, lines))
-    if (size !== packSizeOf(livePacks.get(li.productId as string))) li.ownPack = size;
+  for (const [li, changes] of await historyOfPlain(db, lines)) {
+    const live = packSizeOf(livePacks.get(li.productId as string));
+    const own = ownPackAt(changes, li.createdAt as Date) ?? live;
+    const sold = changes[firstChangeAfter(changes, li.createdAt as Date)]?.from ?? live;
+    if (own !== live) li.ownPack = own;
+    if (li.trackedCategoryId && sold !== live) li.soldPack = sold;
+  }
 }

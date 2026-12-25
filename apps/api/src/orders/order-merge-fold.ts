@@ -232,6 +232,7 @@ export async function mergeAllPendingForCustomerImpl(
                   overriddenBy: append.data.overriddenBy,
                   notes: append.data.notes,
                   trackedCategoryId: append.data.trackedCategoryId,
+                  categoryTaxAmount: append.data.categoryTaxAmount, // W-3068: held by the recompute below
                   categoryTaxType: append.data.categoryTaxType,
                   categoryTaxRate: append.data.categoryTaxRate,
                   categoryPriceIncludesTax: append.data.categoryPriceIncludesTax,
@@ -298,7 +299,7 @@ export async function mergeAllPendingForCustomerImpl(
           // RF-4: re-derive + persist each line's category tax from the merged set,
           // and fold Σ into the total (a merged-in regulated line keeps its levy).
           const isTaxExempt = await customerIsTaxExempt(tx, customerId);
-          await self.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt);
+          await self.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt, activeItems);
           const totals = orderTotalsOf(activeItems, {
             taxRate,
             isTaxExempt,
@@ -480,6 +481,7 @@ export async function forceConsolidateCustomerImpl(
                   overriddenBy: append.data.overriddenBy,
                   notes: append.data.notes,
                   trackedCategoryId: append.data.trackedCategoryId,
+                  categoryTaxAmount: append.data.categoryTaxAmount, // W-3068: held by the recompute below
                   categoryTaxType: append.data.categoryTaxType,
                   categoryTaxRate: append.data.categoryTaxRate,
                   categoryPriceIncludesTax: append.data.categoryPriceIncludesTax,
@@ -528,7 +530,7 @@ export async function forceConsolidateCustomerImpl(
           // RF-4: re-derive + persist each line's category tax from the merged set,
           // and fold Σ into the total (a merged-in regulated line keeps its levy).
           const isTaxExempt = await customerIsTaxExempt(tx, customerId);
-          await self.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt);
+          await self.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt, activeItems);
           const totals = orderTotalsOf(activeItems, {
             taxRate,
             isTaxExempt,

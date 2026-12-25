@@ -412,8 +412,8 @@ export class OrdersService implements OnApplicationBootstrap {
    * An exempt customer's lines are zeroed there (RF-079 / RF-4), as on the invoice.
    */
   // not private: order-merge-fold.ts reads it off `self` (SA-1162)
-  recomputeLineCategoryTaxes(tx: any, lines: any[], isTaxExempt: boolean): Promise<number> {
-    return recomputeLineCategoryTaxes(tx, lines, this.logger, isTaxExempt);
+  recomputeLineCategoryTaxes(tx: any, lines: any[], isTaxExempt: boolean, held: any[]) {
+    return recomputeLineCategoryTaxes(tx, lines, this.logger, isTaxExempt, false, held);
   }
 
   async reorderLines(orderId: string, dto: ReorderLinesDto, user: JwtPayload) {
@@ -3234,7 +3234,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // edited set and fold Σ into the total (kept out of the `tax` column, which
         // stays regular tax only). `total` is reused by the credit guard + revision.
         const isTaxExempt = await customerIsTaxExempt(tx, order.customerId);
-        await this.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt);
+        await this.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt, heldItems);
         // Staff may set/change the fee on edit; everyone else keeps the stored fee.
         // Reading the STORED fee here is what stops an ordinary item edit from
         // silently zeroing shipping (the fee-wipe regression).
@@ -4235,7 +4235,7 @@ export class OrdersService implements OnApplicationBootstrap {
         // RF-4: re-derive + persist each regulated line's category tax from the
         // post-change set and fold Σ into the total (kept out of the `tax` column).
         const isTaxExempt = await customerIsTaxExempt(tx, order.customerId);
-        await this.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt);
+        await this.recomputeLineCategoryTaxes(tx, activeItems, isTaxExempt, heldItems);
         const shippingFee = Number((live as any).shippingFee ?? 0);
         const totals = editedOrderTotals(activeItems, live, {
           taxRate,

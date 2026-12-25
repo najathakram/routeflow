@@ -17,6 +17,7 @@ import { mergeBoxedContributions } from "./buyer-merge-pricing";
 import { groupContributionsByPack, type PackCandidate } from "./merge-pack-resolve";
 import { compositionStampOf } from "./order-composition";
 import { foldTarget } from "./fold-target";
+import { foldedPieceTax, hasPieceTax } from "./held-piece-tax";
 import {
   carryOverrideStamp,
   hasOverrideStamp,
@@ -55,6 +56,10 @@ export interface MergeLine extends PackCandidate, Partial<OverrideStamp> {
   createdAt?: Date | string | null;
   /** W-3008 (`markOwnPack`): the size of a plain line sold before its product's pack changed; unset = today's pack. */
   ownPack?: number;
+  /** W-3068: the pack a taxed plain line was sold in, when it is not today's; unset = today's. */
+  soldPack?: number;
+  /** W-3068: its stored tax, read by the fold only. */
+  categoryTaxAmount?: unknown;
   /** W-1187: a LOSER line's rank in the sequence the merge appends in (`loserLineRanks`); unset on a winner line. */
   appendRank?: number;
 }
@@ -91,6 +96,8 @@ export interface MergeLineWriteData extends OverrideStamp {
   categoryTaxType: CategoryTaxType | null;
   categoryTaxRate: number | null;
   categoryPriceIncludesTax: boolean | null;
+  /** W-3068: the folded lines' per-piece tax, held or priced by the recompute after the merge; absent on other lines. */
+  categoryTaxAmount?: number;
   /** #2717 M3: a moved/created FIXED line keeps the recipe stamp it had; absent on plain lines. */
   compositionMode?: string;
   recipeId?: string | null;
@@ -105,7 +112,7 @@ export interface MergeLineWriteData extends OverrideStamp {
 
 type MergeLineUpdateData = Pick<
   MergeLineWriteData,
-  "qty" | "boxes" | "pieces" | "unitsPerBox" | "subtotal" | "createdAt"
+  "qty" | "boxes" | "pieces" | "unitsPerBox" | "subtotal" | "createdAt" | "categoryTaxAmount"
 > & {
   promoFreeUnits?: number | null;
   backorderedPieces?: number;
@@ -134,9 +141,9 @@ export interface BuildMergeLineWritesOptions {
   liveUnitsPerBoxFor: (productId: string) => number;
 }
 
-/** Fold key: lines of one product fold only at the same composition (FIXED version, or plain) and the same own size (W-3008). */
+/** Fold key: lines of one product fold only at the same composition (FIXED version, or plain) and the same own size (W-3008), sold in the same pack (W-3068). */
 const versionKey = (li: MergeLine): string =>
-  `${li.compositionMode === "FIXED" ? `FIXED:${li.recipeVersion ?? ""}` : ""}|${li.ownPack ?? ""}`;
+  `${li.compositionMode === "FIXED" ? `FIXED:${li.recipeVersion ?? ""}` : ""}|${li.ownPack ?? ""}|${li.soldPack ?? ""}`;
 
 const oldestDate = (lines: readonly MergeLine[]): { createdAt?: Date } => {
   const dates = lines.flatMap((li) => (li.createdAt ? [new Date(li.createdAt).getTime()] : []));
@@ -241,7 +248,13 @@ export function buildMergeLineWrites(
     if (losers.length === 0) continue; // nothing contributed by any loser — every winner line is untouched.
 
     // W-3008: lines of an older size stay plain (their date says the size), so today's pack never splits them.
-    const liveUpb = losers[0].ownPack != null ? 1 : opts.liveUnitsPerBoxFor(productId);
+    const older = losers[0].ownPack != null || losers[0].soldPack != null;
+    const liveUpb = older ? 1 : opts.liveUnitsPerBoxFor(productId);
+    /** W-3068: the tax of `lines` on the one line they become. */
+    const taxOf = (...lines: MergeLine[]) =>
+      hasPieceTax(lines[0])
+        ? { categoryTaxAmount: foldedPieceTax(lines, opts.liveUnitsPerBoxFor(productId)) }
+        : {};
     const { groups, disagreement, packsSeen, usedLivePack } = groupContributionsByPack(
       winnerLinesForProduct,
       losers,
@@ -295,6 +308,7 @@ export function buildMergeLineWrites(
             ...(markerSum([c]) > 0 ? { backorderedPieces: markerSum([c]) } : {}),
             authorChannel: authorOfFold([c]), // the moved line keeps its own author
             ...oldestDate([c]),
+            ...(hasPieceTax(c) ? { categoryTaxAmount: Number(c.categoryTaxAmount ?? 0) } : {}),
           },
         });
         continue;
@@ -352,6 +366,7 @@ export function buildMergeLineWrites(
             // A buyer's quantity folded into the winner's line makes it BUYER; a staff fold leaves its marker.
             ...(authorOfFold(losersInGroup) === "BUYER" ? { authorChannel: "BUYER" as const } : {}),
             ...oldestDate([group.winnerInGroup!, ...losersInGroup]),
+            ...taxOf(group.winnerInGroup!, ...losersInGroup),
           },
         });
       } else {
@@ -386,6 +401,7 @@ export function buildMergeLineWrites(
               : {}),
             authorChannel: authorOfFold(losersInGroup),
             ...oldestDate(losersInGroup),
+            ...taxOf(...losersInGroup),
           },
         });
       }

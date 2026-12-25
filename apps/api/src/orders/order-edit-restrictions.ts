@@ -62,6 +62,11 @@ export const EXISTING_LINE_SELECT = {
   pieces: true,
   unitsPerBox: true,
   createdAt: true, // W-3008: what sizes a plain line (products/pack-history.ts)
+  // W-3068: the tax an untouched line keeps (held-piece-tax.ts)
+  trackedCategoryId: true,
+  categoryTaxAmount: true,
+  categoryTaxType: true,
+  categoryTaxRate: true,
   status: true,
   // units_v1 (A1): the post-lock unit-resolution recompute needs the line's own snapshot.
   unitLabel: true,

@@ -1,4 +1,6 @@
 import { hasNullTrio, recomputeCategoryTax, roundMoney } from "@routeflow/pricing";
+import { markSoldPack } from "../products/sold-pack";
+import { heldLineOf, heldPieceTax } from "./held-piece-tax";
 import { linePieceQty } from "./line-piece-qty";
 
 /**
@@ -31,6 +33,8 @@ export async function recomputeLineCategoryTaxes(
   isTaxExempt = false,
   /** W-2801: a look at other quantities (`totalWithoutKeptPieces`): sets the lines in memory only, no row, no warning, no sum. */
   look = false,
+  /** W-3068: the lines before the save, whose per-piece tax an untouched line keeps (held-piece-tax.ts). */
+  held: readonly any[] = [],
 ): Promise<number> {
   // A3: the live category is read only for the lines that must price at it (a NULL-trio regulated line).
   const catIds = [
@@ -54,19 +58,23 @@ export async function recomputeLineCategoryTaxes(
       })
     : [];
   const upbMap = new Map<string, number>(prods.map((p: any) => [p.id, Number(p.unitsPerBox ?? 0)]));
+  await markSoldPack(tx, lines); // after today's packs: pack-history.ts says why
   let sum = 0;
   for (const li of lines) {
+    const pack = li.soldPack ?? upbMap.get(li.productId);
     const priced = recomputeCategoryTax(
       {
         ...trioOf(li),
         storedAmount: li.categoryTaxAmount,
-        unitBasisQty: linePieceQty(li, upbMap.get(li.productId)),
+        unitBasisQty: linePieceQty(li, pack),
         lineSubtotal: Number(li.subtotal),
       },
       li.trackedCategoryId ? catMap.get(li.trackedCategoryId) : null,
     );
     // exempt: the amount is 0 and nothing is stamped or warned (the trio stays as snapshotted)
-    const result = isTaxExempt ? { ...priced, amount: 0, stamp: null, warn: null } : priced;
+    const result = isTaxExempt
+      ? { ...priced, amount: 0, stamp: null, warn: null }
+      : { ...priced, amount: heldPieceTax(heldLineOf(held, li), li, pack) ?? priced.amount };
     if (look) {
       li.categoryTaxAmount = result.amount;
       continue;

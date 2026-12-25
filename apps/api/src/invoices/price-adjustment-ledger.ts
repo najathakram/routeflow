@@ -26,6 +26,8 @@ import {
 } from "../common/money-invariants.util";
 import type { PriceAdjustmentOverpaidInvoice } from "@routeflow/types";
 import { isNsfLine } from "./nsf-line";
+import { heldPieceTax } from "../orders/held-piece-tax";
+import { markInvoiceSoldPack } from "../products/sold-pack";
 import { assertSalesNotLockedForEdit } from "../regulated/filing-lock";
 import { preflightOrderSiblings } from "./order-backsync-preflight";
 import {
@@ -226,7 +228,10 @@ export function buildPriceAdjustmentUpdates(args: {
   const linePieceQty = (li: any): number =>
     regulatedUnitBasis(
       { qty: Number(li.qty) || 0, boxes: li.boxes, pieces: li.pieces, unitLabel: li.unitLabel },
-      li.unitsPerBox ?? (li.productId ? unitsPerBoxByProduct.get(li.productId) : null) ?? 0,
+      li.unitsPerBox ??
+        li.soldPack ??
+        (li.productId ? unitsPerBoxByProduct.get(li.productId) : null) ??
+        0,
     ).unitBasisQty;
   const updates: Array<{ id: string; data: Record<string, any> }> = [];
   for (const item of items) {
@@ -265,7 +270,9 @@ export function buildPriceAdjustmentUpdates(args: {
         categoriesById.get(item.trackedCategoryId),
       );
       if (r.warn) warn?.(`applyPriceAdjustment: invoice line ${item.id}: ${r.warn}`);
-      if (r.reason !== "kept-unpriceable") data.categoryTaxAmount = r.amount;
+      // W-3068: the pieces did not move, so neither does a tax per piece the line stored.
+      if (r.reason !== "kept-unpriceable")
+        data.categoryTaxAmount = heldPieceTax(item, item, undefined) ?? r.amount;
       if (r.stamp) Object.assign(data, r.stamp);
     }
     updates.push({ id: item.id, data });
@@ -745,6 +752,7 @@ export async function loadPriceAdjustmentReference(
         select: { id: true, unitsPerBox: true },
       })
     : [];
+  await markInvoiceSoldPack(tx, regulated); // W-3068
   return {
     categoriesById: new Map<string, any>(cats.map((c: any) => [c.id, c])),
     unitsPerBoxByProduct: new Map<string, number>(

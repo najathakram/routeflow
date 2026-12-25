@@ -42,6 +42,8 @@ export interface MergeLineSnapshot {
   categoryPriceIncludesTax?: boolean | null;
   /** W-3008 (`markOwnPack`): the size of a plain line sold before its product's pack changed; unset = today's pack. */
   ownPack?: number;
+  /** W-3068 (`markOwnPack`): the pack a taxed plain line was sold in, when it is not today's. */
+  soldPack?: number;
 }
 
 export interface MergeIncomingItem {
@@ -235,7 +237,7 @@ export function foldMergeItems(
       existingPriceType: li.priceType ?? null,
       notes: li.notes ?? null,
       overrideReason: li.overrideReason ?? null,
-      otherSize: li.ownPack != null,
+      otherSize: li.ownPack != null || li.soldPack != null,
     });
   }
 
@@ -603,7 +605,8 @@ export function normalizeBoxUnawareSnapshots(
   liveUnitsPerBoxByProductId: Map<string, number>,
 ): MergeLineSnapshot[] {
   return lines.map((li) => {
-    if (!li.productId || li.boxes != null || li.pieces != null || li.ownPack != null) return li;
+    if (!li.productId || li.boxes != null || li.pieces != null) return li;
+    if (li.ownPack != null || li.soldPack != null) return li;
     // #3594: only products the caller put in the map are normalized (the buyer passes just those with a BOX-AWARE
     // incoming item). Any other box-unaware line is left exactly as stored: "stored box-UNAWARE + incoming BARE ->
     // leave both alone"; restamping it here would let updateOrderItems re-split it at the live pack (a double bill).

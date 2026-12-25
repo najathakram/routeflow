@@ -3,6 +3,7 @@ import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
+import { markSoldPack } from "../products/sold-pack";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import type { DiscountTaxBase } from "@routeflow/pricing";
 import { discountModeOf } from "../common/discount-tax-mode";
@@ -136,6 +137,7 @@ export async function planPartialPriceFollow(
     },
   });
   if (!order) return none;
+  await markSoldPack(db, order.lineItems); // W-3068
   const lineById = new Map<string, any>(order.lineItems.map((li: any) => [li.id, li]));
   if (invoices.length === 1 && !draftBillsLessThanOrder(invoices[0].items, order.lineItems))
     return none; // the sole mirror: the reconcile / re-sync paths own it

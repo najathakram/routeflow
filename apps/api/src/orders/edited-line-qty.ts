@@ -37,11 +37,18 @@ export async function resolveEditedLineQty(
     return { ...storedLineEditShape(item, li.qty, unitsPerBox, soldWithNoPack), upb };
   }
   if (editHasSplit && !(Number(item.pieces ?? 0) > 0) && li.unitsPerBox == null) {
-    const plain = { ...li, unitsPerBox: null, boxes: null, pieces: null, ownPack: undefined };
+    const plain = {
+      ...li,
+      unitsPerBox: null,
+      boxes: null,
+      pieces: null,
+      ownPack: undefined,
+      soldPack: undefined,
+    };
     await markOwnPack(tx, [plain], new Map([[li.productId as string, upb]]));
     const qty = Number(item.boxes);
     // A count below what was delivered would be refused where the split saved: that one is left as it was.
-    if (plain.ownPack != null && qty >= Number(li.deliveredQty ?? 0))
+    if ((plain.ownPack ?? plain.soldPack) != null && qty >= Number(li.deliveredQty ?? 0))
       return { qty, boxes: null, pieces: null, upb: 0 };
   }
   if (editHasSplit) {
