@@ -504,11 +504,15 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
         },
         onError: (e: unknown) => {
           const first = savedTry(e);
-          if (first) {
+          if (first?.link) {
             // The line has its bill: link it, offer no second create.
-            const billId = first.href.split("/").pop() as string;
+            const billId = first.link.href.split("/").pop() as string;
             setCreatedFromLine((prev) => ({ ...prev, [idx]: { billId, billNumber: null } }));
             toast({ title: first.text, variant: "error" });
+            return;
+          }
+          if (first) {
+            toast({ title: first.text, variant: "error" }); // removed since: the same button saves a new one
             return;
           }
           const err = e as { response?: { data?: { message?: string } }; message?: string };

@@ -1,6 +1,6 @@
 import type { SavedTry } from "@/lib/create-key";
 
-/** W-3004: the first try was saved. The link opens in a new tab, so what is typed stays. */
+/** W-3004: what became of the first try. The link opens in a new tab, so what is typed stays. */
 export function SavedTryNotice({ saved }: { saved: SavedTry }) {
   return (
     <p
@@ -8,14 +8,16 @@ export function SavedTryNotice({ saved }: { saved: SavedTry }) {
       className="rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-xs text-amber-800"
     >
       {saved.text}{" "}
-      <a
-        href={saved.href}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="font-medium underline"
-      >
-        {saved.linkText}
-      </a>
+      {saved.link && (
+        <a
+          href={saved.link.href}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-medium underline"
+        >
+          {saved.link.text}
+        </a>
+      )}
     </p>
   );
 }

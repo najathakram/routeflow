@@ -123,6 +123,17 @@ describe("New supplier bill: one key per try (W-3004)", () => {
     expect(new Set(keys()).size).toBe(4);
   });
 
+  it("after 'deleted since', one press sends the same values under a new key", async () => {
+    answer(() => fail(410, { code: "VENDOR_BILL_REPLAY_TARGET_REMOVED" }));
+    renderWithProviders(<VendorBillsPage />);
+    const dialog = await fill();
+    await press(dialog, 1);
+    expect(await within(dialog).findByText(/Press the button again/)).toBeInTheDocument();
+    await press(dialog, 2);
+    expect(keys()[1]).not.toBe(keys()[0]);
+    expect(saves()[1][1]).toEqual(saves()[0][1]);
+  });
+
   it("save anyway on the duplicate warning is a new try", async () => {
     answer(() =>
       fail(409, {

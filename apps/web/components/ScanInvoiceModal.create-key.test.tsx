@@ -121,3 +121,19 @@ it("says the first try was saved and links it", async () => {
     "/vendor-bills/b7",
   );
 });
+
+it("after 'deleted since', one press sends the same values under a new key", async () => {
+  const removed = () =>
+    Promise.reject(
+      Object.assign(new Error("x"), {
+        response: { status: 410, data: { code: "VENDOR_BILL_REPLAY_TARGET_REMOVED" } },
+      }),
+    );
+  answer(removed, removed);
+  await openReview();
+  await press(1);
+  expect(await screen.findByText(/Press the button again/, { selector: "p" })).toBeInTheDocument();
+  await press(2);
+  expect(keys()[1]).not.toBe(keys()[0]);
+  expect(saves()[1][1]).toEqual(saves()[0][1]);
+});

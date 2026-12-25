@@ -87,15 +87,16 @@ describe.each([
     expect(mockPush).not.toHaveBeenCalled();
   });
 
-  it("keeps the key when only the expense's supplier bill was removed", async () => {
-    mockPost.mockRejectedValue(fail(410, { code: "VENDOR_BILL_REPLAY_TARGET_REMOVED" }));
+  it("after 'deleted since', one press sends the same values under a new key", async () => {
+    mockPost.mockRejectedValue(fail(410, { code: "EXPENSE_REPLAY_TARGET_REMOVED" }));
     renderWithProviders(<NewExpensePage />);
     await fillForm();
     submit();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Press the button again/);
     await waitFor(() => expect(document.querySelector('button[type="submit"]')).toBeEnabled());
-    expect(await screen.findByRole("link", { name: /saved expense/i })).toBeInTheDocument();
     submit();
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));
-    expect(keys()[1]).toBe(keys()[0]);
+    expect(keys()[1]).not.toBe(keys()[0]);
+    expect(mockPost.mock.calls[1][1]).toEqual(mockPost.mock.calls[0][1]);
   });
 });

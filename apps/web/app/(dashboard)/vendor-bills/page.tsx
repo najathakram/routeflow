@@ -503,10 +503,8 @@ function CreateBillModal({
         },
         onError: (err: unknown) => {
           const first = savedTry(err);
-          if (first) {
-            setSaved(first);
-            return;
-          }
+          setSaved(first);
+          if (first) return;
           // A match against an existing bill is recoverable in the form (open that
           // bill, or override) — everything else is the server's own explanation.
           const dup = getDuplicateVendorBillError(err);

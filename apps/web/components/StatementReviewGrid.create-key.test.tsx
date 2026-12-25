@@ -74,3 +74,17 @@ it("a line already saved by the first try is linked and offers no second create"
   );
   expect(buttons()).toHaveLength(1);
 });
+
+it("after 'deleted since', one press sends the same line under a new key", async () => {
+  mockPost.mockRejectedValue(
+    Object.assign(new Error("x"), {
+      response: { status: 410, data: { code: "VENDOR_BILL_REPLAY_TARGET_REMOVED" } },
+    }),
+  );
+  renderWithProviders(<StatementReviewGrid result={result} onApplied={jest.fn()} />);
+  await press(0, 1);
+  expect(await screen.findByText(/Press the button again/)).toBeInTheDocument();
+  await press(0, 2);
+  expect(keys()[1]).not.toBe(keys()[0]);
+  expect(mockPost.mock.calls[1][1]).toEqual(mockPost.mock.calls[0][1]);
+});
