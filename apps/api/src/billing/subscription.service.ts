@@ -14,6 +14,7 @@ import { addonOfferState } from "./addon-adds-something";
 import { EntitlementAuthority } from "./entitlement-authority.service";
 import { computeServedFlags } from "./plan-flag-policy";
 import { resolvePlanPrice } from "./plan-price";
+import { hasCustomFee, priceOverrideOf } from "./price-override";
 import {
   AUTO_LOCK_KINDS,
   autoLockAllowed,
@@ -260,6 +261,7 @@ export class SubscriptionService {
             : def?.annualPrice != null
               ? Number(def.annualPrice)
               : null,
+      ownPrice: hasCustomFee(sub) ? { monthly: priceOverrideOf(sub) } : null,
       isCustom: def?.isCustom ?? false,
       renewalAt: sub?.periodEnd ?? null,
       cancelAtPeriodEnd: sub?.cancelAtPeriodEnd ?? false,
