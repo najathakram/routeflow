@@ -739,7 +739,7 @@ export async function bulkWriteOrder<T extends Parameters<typeof assertBulkRaise
   if (!plans.some((p) => p.inv.orderId)) return plans;
   // a draft of an order can be owed as well; counted when it is not, it only changes the order
   const allCounted = plans.map((p) =>
-    p.inv.orderId ? { ...p, inv: { ...p.inv, orderId: null, status: InvoiceStatus.SENT } } : p,
+    p.inv.orderId ? { inv: { ...p.inv, orderId: null, status: null } } : p,
   );
   try {
     await assertBulkRaiseCredit(db, allCounted, projected, creditCheck, true);
