@@ -137,6 +137,7 @@ type DatedLine = StockLineUnits & { productId?: string | null; createdAt?: Date 
 /**
  * The lines whose size is NOT today's pack, each with its own size. Only a plain, dated line can be one (a line not
  * stored yet has no date: it is sold at today's pack). No plain dated line, no query.
+ * Read today's pack BEFORE this call: a change between the two reads then still finds its row, never the new pack alone.
  */
 export async function ownPacksOf<L extends DatedLine>(
   db: any,

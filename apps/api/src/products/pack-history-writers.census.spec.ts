@@ -40,6 +40,30 @@ const NEVER_A_PACK: Record<string, number> = {
   "src/products/product-code-release.ts": 2, // sku, barcode
 };
 
+/**
+ * What each caller of the reader reads today's pack with. It must come first: a pack change between the two reads then still
+ * finds its row and the line keeps its size; the other way round the line takes the new pack.
+ */
+const TODAYS_PACK: Record<string, string[]> = {
+  "src/buyer/buyer.controller.ts": ["const upbByProduct = new Map("],
+  "src/invoices/order-backsync.ts": [], // compares with the pack on the invoice line, not with today's
+  "src/orders/delivered-line-correction.ts": ["loadLiveUnitsPerBoxByProduct(tx"],
+  "src/orders/edited-line-qty.ts": ["await packForLineEdit("],
+  "src/orders/order-find-one.ts": ["const livePacks = new Map("],
+  "src/orders/order-merge-fold.ts": ["upbByProduct.set(", "upbByProduct.set("],
+  // the sale reads both under the product lock a pack change also takes, so there the lock comes first
+  "src/orders/order-stock.ts": ["await lockProductsForStock(tx", "db.product.findMany("],
+  "src/orders/orders.controller.ts": ["ordersService.liveUnitsPerBoxByProduct("],
+  "src/orders/stored-line-merge.ts": ["product.unitsPerBox"],
+  "src/returns/returns-restock-pieces.ts": ["resolvePackFactors({"],
+};
+const readerCalls = (text: string) =>
+  [...text.matchAll(/await (?:markOwnPack|ownPacksOf)\(/g)].map((m) => m.index);
+const packReadFirst = (text: string, reads: string[]) =>
+  readerCalls(text).every((call, i, calls) =>
+    reads[i] ? text.slice(calls[i - 1] ?? 0, call).includes(reads[i]) : reads.length === 0,
+  );
+
 const EDITS = ["update", "updateMany", "updateManyAndReturn", "upsert"];
 const packWrites = (text: string) =>
   callBlocks(text, "product", EDITS).filter(
@@ -80,5 +104,20 @@ describe("W-3008 census: the pack history", () => {
     expect(touches.map((f) => f.file)).toEqual([
       "src/orders/counter-sale/pickup-complete-claim.ts",
     ]);
+  });
+
+  it("every caller of the reader is listed, and reads today's pack before the history", () => {
+    const callers = SRC.filter(
+      (f) => f.file !== "src/products/pack-history.ts" && readerCalls(f.text).length > 0,
+    );
+    expect(callers.map((f) => f.file).sort()).toEqual(Object.keys(TODAYS_PACK).sort());
+    const wrong = callers.filter((f) => !packReadFirst(f.text, TODAYS_PACK[f.file]));
+    expect(wrong.map((f) => f.file)).toEqual([]);
+  });
+
+  it("probe: the history first is red", () => {
+    const [live, history] = ["await tx.product.findMany(x); ", "await ownPacksOf(tx, lines); "];
+    expect(packReadFirst(live + history, ["tx.product.findMany("])).toBe(true);
+    expect(packReadFirst(history + live, ["tx.product.findMany("])).toBe(false);
   });
 });

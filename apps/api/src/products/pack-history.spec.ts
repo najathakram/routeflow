@@ -77,6 +77,15 @@ describe("the reader", () => {
     expect(b).not.toHaveProperty("ownPack");
   });
 
+  it("a pack change between the two reads: today's pack first keeps the old size, the other order would not", async () => {
+    const line = { ...plain };
+    const livePacks = new Map([["p1", null]]); // read before the change to 24 that `row` records
+    await markOwnPack(db(), [line], livePacks);
+    expect((line as { ownPack?: number }).ownPack ?? 1).toBe(1);
+    const before = await ownPacksOf({ auditLog: { findMany: async () => [] } }, [line]);
+    expect(before.get(line) ?? 24).toBe(24); // the history read before the change, the pack after it: 4 singles as 4 x 24
+  });
+
   it("a blank unit label is still a plain line", () => {
     expect(isPlainLine({ unitLabel: " " })).toBe(true);
     expect(isPlainLine({ unitLabel: "Case" })).toBe(false);
