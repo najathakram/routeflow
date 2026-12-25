@@ -49,7 +49,7 @@ export type FamilyPriceMode = "on" | "off";
 type PriceValue = { toString(): string } | string | number | null | undefined;
 export type PriceColumns = Partial<Record<FamilyPriceColumn, PriceValue>>;
 
-const PRICE_SELECT = {
+export const PRICE_SELECT = {
   pricePerUnit: true,
   priceTier2: true,
   priceTier3: true,

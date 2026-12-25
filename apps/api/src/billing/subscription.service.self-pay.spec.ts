@@ -53,6 +53,7 @@ function build(opts: {
       ]),
     },
     auditLog: { findFirst: jest.fn().mockResolvedValue(null) },
+    billingNotificationLog: { findFirst: jest.fn().mockResolvedValue(null) }, // nobody asked it to pay
     rfInvoice: {
       findFirst: jest.fn().mockResolvedValue(opts.openRfInvoice ? { id: "rfi_1" } : null),
     },
@@ -170,9 +171,9 @@ describe("SubscriptionService.getSubscription: selfPay (R4)", () => {
     expect(status).toMatchObject({ state: "trial_ended", action: { kind: "pay_now" } });
   });
 
-  it("one millisecond before the end it is still a trial with days left: not eligible (B1)", async () => {
+  it("one millisecond before the end it is still a trial with days left: a card can be added, charged after it (W-2917 P3)", async () => {
     const view = await trialEndingAt(-1).getSubscription("t1");
-    expect(view.selfPay).toMatchObject({ eligible: false, reason: "trial_active" });
+    expect(view.selfPay).toMatchObject({ eligible: true, reason: "trial_active" });
   });
 
   it("a business with a Stripe subscription id is not eligible", async () => {

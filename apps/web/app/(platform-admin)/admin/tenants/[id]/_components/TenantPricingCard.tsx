@@ -23,6 +23,7 @@ import {
   isCatchupAmountChanged,
   type CatchupReportView,
 } from "@/lib/api/platform-catchup";
+import { fetchPayRequest } from "@/lib/api/pay-request";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { annualFromMonthly, fromCents } from "@routeflow/pricing";
 import { formatMoney } from "@/lib/format";
@@ -41,6 +42,11 @@ export function derivedYearlyClause(monthlyInput: string): string {
   if (monthlyInput.trim() === "" || !Number.isFinite(Number(monthlyInput))) return "";
   return ` and ${usd(annualFromMonthly(Number(monthlyInput)))}/yr (10× monthly — the annual custom fee is cleared)`;
 }
+
+/** W-2917: the Get Paid card sends staff here to set or change the price. */
+export const PRICE_INPUT_ID = "tenant-price-monthly";
+/** W-2917: and here, for a link to copy by hand, when the mail could not go out. */
+export const PAYMENT_LINK_ID = "tenant-payment-link";
 
 /** Whole cents from the plan JSON, printed through the one money formatter. No arithmetic on the figure. */
 const usdCents = (cents: number) => formatMoney(fromCents(cents));
@@ -300,12 +306,15 @@ export function TenantPricingCard({
   tenantId,
   readAgainOn,
   onPricing,
+  askInstead = false,
 }: {
   tenantId: string;
   /** Each pricing read, or null while the price is not known (just saved, or a failed read). Pass a stable function. */
   onPricing?: (p: TenantPricingResponse | null) => void;
   /** The business as the page last read it: a new read (a payment recorded) reads the pricing, link and pay plan again. */
   readAgainOn?: unknown;
+  /** W-2917: Ask to Pay works for this business, so no new link is offered; one already open can still be canceled. */
+  askInstead?: boolean;
 }) {
   const [pricing, setPricing] = React.useState<TenantPricingResponse | null>(null);
   const [loading, setLoading] = React.useState(true);
@@ -321,6 +330,7 @@ export function TenantPricingCard({
   const [msg, setMsg] = React.useState<{ type: "success" | "error"; text: string } | null>(null);
 
   const [confirmingLink, setConfirmingLink] = React.useState(false);
+  const [linkTerms, setLinkTerms] = React.useState<string | null>(null);
   const [checkoutLoading, setCheckoutLoading] = React.useState(false);
 
   // W-1338 PR-2: the one open link of this business (either kind), read from the API; null when none is open.
@@ -365,6 +375,15 @@ export function TenantPricingCard({
   React.useEffect(() => {
     loadPayReport();
   }, [loadPayReport, readAgainOn]);
+
+  /** W-2917: a card added in the free days is charged later, or a whole month at once: read now, said before the link. */
+  const askForLink = () => {
+    setLinkTerms(null);
+    setConfirmingLink(true);
+    fetchPayRequest(tenantId)
+      .then((v) => setLinkTerms(v.cardLater))
+      .catch(() => undefined); // the payment page itself still shows the amount
+  };
 
   // The link expires at its own `expiresAt`: a timer, plus a re-check when the tab wakes or regains focus (timers
   // are delayed across sleep), plus the check below for a link already past its expiry when read. An expired link is
@@ -528,8 +547,8 @@ export function TenantPricingCard({
           {pricing && !pricing.resolvable && (
             <div className="rounded-lg bg-amber-900/20 px-4 py-3 text-sm text-amber-300 ring-1 ring-amber-700/40">
               This plan{pricing.planKey ? ` (${planLabel(pricing.planKey)})` : ""} has no catalog
-              price — it is billed at a negotiated custom fee. Set one below before creating a
-              checkout session for this tenant.
+              price — it is billed at a negotiated custom fee. Set one below before you ask this
+              business to pay.
             </div>
           )}
 
@@ -600,6 +619,7 @@ export function TenantPricingCard({
                   Monthly (USD)
                 </label>
                 <input
+                  id={PRICE_INPUT_ID}
                   aria-label="Monthly (USD)"
                   type="number"
                   min={0}
@@ -688,12 +708,12 @@ export function TenantPricingCard({
 
           {/* How this business pays is read once (catchup-plan). Until then, and if the read fails, neither
               the card payment link nor the ordinary Checkout shows. */}
-          {payReport == null && !payReadFailed && !openLink && (
+          {!askInstead && payReport == null && !payReadFailed && !openLink && (
             <p className="border-t border-slate-700 pt-4 text-sm text-slate-400">
               Checking how this business pays…
             </p>
           )}
-          {payReport == null && payReadFailed && !openLink && (
+          {!askInstead && payReport == null && payReadFailed && !openLink && (
             <div className="flex flex-wrap items-center gap-3 border-t border-slate-700 pt-4">
               <p role="alert" className="text-sm text-amber-300">
                 {payReadError}
@@ -711,8 +731,19 @@ export function TenantPricingCard({
           {/* One "Payment link" section for both kinds (SA-1267 rule 4). An open link wins; otherwise a business
               invoiced by hand creates the catch-up link, and any other business with a price creates the ordinary
               one (the ordinary checkout refuses an invoiced-by-hand business: EXTERNAL_PAYMENT_USE_CATCHUP). */}
-          {(openLink || payReport || linkExpired) && (
-            <div className="border-t border-slate-700 pt-4" data-testid="payment-link">
+          {askInstead && !openLink && payReport?.plan?.ok && isInvoicedByHand(payReport) && (
+            <p className="border-t border-slate-700 pt-4 text-sm text-slate-300">
+              {previewLines(payReport)[0]}. {PAID_THROUGH_CHECK_COPY}
+            </p>
+          )}
+
+          {(openLink || (!askInstead && (payReport || linkExpired))) && (
+            <div
+              id={PAYMENT_LINK_ID}
+              tabIndex={-1}
+              className="border-t border-slate-700 pt-4"
+              data-testid="payment-link"
+            >
               <p className="mb-3 text-xs font-medium uppercase tracking-wider text-slate-400">
                 Payment link
               </p>
@@ -753,7 +784,7 @@ export function TenantPricingCard({
                       <button
                         type="button"
                         disabled={checkoutLoading}
-                        onClick={() => setConfirmingLink(true)}
+                        onClick={askForLink}
                         className="rounded-lg bg-slate-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-500 disabled:opacity-50"
                       >
                         {checkoutLoading ? "Creating…" : "Create link"}
@@ -794,6 +825,7 @@ export function TenantPricingCard({
         <p className="text-sm text-slate-300">
           It opens Stripe&apos;s payment page. The link stops working within 24 hours.
         </p>
+        {linkTerms && <p className="mt-3 text-sm text-slate-200">Tell them: “{linkTerms}”</p>}
       </AdminModal>
 
       <AdminModal

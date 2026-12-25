@@ -27,7 +27,10 @@ export interface CorrectionInput {
   voidDraftId?: string;
   reason: string;
   dryRun?: boolean;
-  /** Read on the edit transaction, pinned, just before a dry run rolls back (the runner's own figures). */
+  /**
+   * Read on the edit transaction, pinned, after the restate: a dry run keeps its answer, a real run commits only if it
+   * does not throw.
+   */
   read?: (tx: any) => Promise<unknown>;
 }
 
@@ -138,7 +141,10 @@ export async function endCorrection(
   before: Map<string, number> | undefined,
 ): Promise<void> {
   if (!restated) throw needsReview("the edit restated no invoice");
-  if (!c.dryRun) return;
+  if (!c.dryRun) {
+    await c.read?.(tx); // the last word before the commit: a throw rolls the whole edit back
+    return;
+  }
   const line = lineId
     ? await tx.orderItem.findUnique({
         where: { id: lineId },

@@ -97,6 +97,10 @@ export const ALLOWED: ReadonlyArray<{ file: string; reason: string }> = [
     file: "billing/payment-due-notice.cron.ts",
     reason: "billing: payment due notices across businesses",
   },
+  {
+    file: "billing/first-charge-notice.service.ts",
+    reason: "billing: first charge notices across businesses",
+  },
 ];
 
 export interface Found {
@@ -374,6 +378,12 @@ export const CONVERTED_JOBS: ReadonlyArray<{
     cls: "PaymentDueNoticeCron",
     method: "run",
     reason: "billing: payment due notices across businesses",
+  },
+  {
+    file: "billing/first-charge-notice.service.ts",
+    cls: "FirstChargeNoticeService",
+    method: "sweep",
+    reason: "billing: first charge notices across businesses",
   },
 ];
 

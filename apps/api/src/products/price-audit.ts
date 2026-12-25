@@ -4,20 +4,13 @@ import type { AuditRef, AuditSnapshot } from "@routeflow/types";
 import { writeAuditEvent, type AuditEvent } from "../audit/audit-event";
 import { bestEffortLine } from "../audit/best-effort-line";
 import { auditActorOf, requestAuditActor, type AuditActor } from "../audit/request-actor";
+import { FAMILY_PRICE_COLUMNS, PRICE_SELECT } from "./family-price";
 
 /**
  * W-2963: the price lines of History and Activity. Every write is best effort (a price save never fails for its line),
  * one `createMany` per save. A save that moves more than one product writes a History-only row per product and ONE
  * Activity line with the count. A method that loops over saves (import, bulk assign) carries `@onePriceLine`.
  */
-export const PRICE_COLUMNS = [
-  "pricePerUnit",
-  "priceTier2",
-  "priceTier3",
-  "priceTier4",
-  "priceTier5",
-] as const;
-
 type Row = object;
 export type PriceChange = {
   productId: string;
@@ -45,7 +38,7 @@ export function unitPriceDiff(label: string, before: Row, after: Row | null): Pr
   if (!diff) return null;
   const named = (side: AuditSnapshot) =>
     Object.fromEntries(
-      PRICE_COLUMNS.flatMap((col, i) =>
+      FAMILY_PRICE_COLUMNS.flatMap((col, i) =>
         col in side ? [[unitPriceKey(label, i + 1), side[col]]] : [],
       ),
     );
@@ -57,7 +50,7 @@ const money = (v: unknown) => (v == null ? null : roundMoney(Number(v)));
 /** The price columns that really moved, at the stored 2 dp; null when none did. A column `after` omits wasn't written. */
 export function priceDiff(before: Row, after: Row) {
   const out: PriceSides = { before: {}, after: {} };
-  for (const col of PRICE_COLUMNS) {
+  for (const col of FAMILY_PRICE_COLUMNS) {
     const next = (after as Record<string, unknown>)[col];
     if (next === undefined) continue;
     const from = money((before as Record<string, unknown>)[col]);
@@ -214,7 +207,7 @@ export async function writeCustomerTierLine(
     const { customerId, productId } = input;
     const product = await db.product.findFirst({
       where: { id: productId, tenantId },
-      select: Object.fromEntries(PRICE_COLUMNS.map((c) => [c, true])),
+      select: PRICE_SELECT,
     });
     const customer = await db.customer.findFirst({
       where: { id: customerId, tenantId },

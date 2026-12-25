@@ -144,6 +144,7 @@ import {
   propagateFamilyPrice,
   readFamilyPriceMode,
   IMPORT_FAMILY_PRICING_ON_MESSAGE,
+  PRICE_SELECT,
 } from "./family-price";
 import {
   assertValidParent,
@@ -1809,11 +1810,7 @@ export class ProductsService {
           category: true,
           parentProductId: true,
           standardCost: true,
-          pricePerUnit: true,
-          priceTier2: true,
-          priceTier3: true,
-          priceTier4: true,
-          priceTier5: true,
+          ...PRICE_SELECT,
         },
       });
       let row;
