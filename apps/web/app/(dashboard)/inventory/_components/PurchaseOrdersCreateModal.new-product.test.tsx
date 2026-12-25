@@ -21,6 +21,7 @@ const mockDraft: PurchaseOrder = {
   status: "DRAFT",
   totalAmount: "3",
   createdAt: "2026-09-01",
+  expectedDate: "2026-10-01",
   items: [{ id: "i1", productId: "p1", qtyOrdered: "1", qtyReceived: "0", unitCost: "3" }],
 };
 jest.mock("@/lib/api/inventory", () => ({
