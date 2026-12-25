@@ -78,6 +78,7 @@ import {
   loadLiveUnitsPerBoxByProduct,
   noPackEditQty,
   storedLinePackForEdit,
+  markOwnPackToday,
 } from "./live-pack-map";
 import { resolveEditedLineQty } from "./edited-line-qty";
 import {
@@ -2032,6 +2033,9 @@ export class OrdersService implements OnApplicationBootstrap {
     await unitAware.assertOrderEditAllowed(order, dto, user, findOwner);
     // SA-507a/b: the buyer-diff 400 runs AFTER the guard (ownership, then the 409 shapes).
     await assertBuyerDiffShape(order, dto, user, isDiffPayload, findOwner);
+    // W-3008: a customer's list that names no line (a tab from before row 352) may meet one product in two sizes.
+    if (opts?.buyerLineIds && !isDiffPayload && !dto.namesLines)
+      await markOwnPackToday(this.prisma.forTenant(), order.lineItems);
     guardBuyerEditLineIds(order, dto, user, opts, isDiffPayload);
 
     // units_v1 (A1): resolve every dto item's unit-awareness ONCE, up front — see unit-line-edit.ts.

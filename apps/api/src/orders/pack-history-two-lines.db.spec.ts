@@ -211,6 +211,60 @@ describeDb("W-3008: the older line's money never moves when the new size gets it
     return w.inTenant(() => w.orders.updateOrderItems(o.id, { items, replaceAll: true }, who));
   };
 
+  describe("a customer's tab from before the lists named their lines, after the cart added the new size", () => {
+    const setUp = async () => {
+      const p = await product(24, 60);
+      const o = await sell(p, { qty: 2, unitPrice: 60, subtotal: 120 });
+      await setPack(p, null, 5);
+      await fold(o, p, { qty: 1 }, "customer");
+      expect(await bill(o)).toEqual([
+        [2, 5, 0, 10],
+        [1, 5, 0, 5],
+      ]);
+      return { p, o };
+    };
+    const send = (o: { id: string }, p: string, qtys: number[], who: any, more = {}, opts?: any) =>
+      w.inTenant(() =>
+        w.orders.updateOrderItems(
+          o.id,
+          { items: qtys.map((qty) => ({ productId: p, qty })), ...more },
+          who,
+          opts,
+        ),
+      );
+
+    it.each([
+      [
+        "both rows, one more single",
+        [2, 2],
+        [
+          [2, 5, 0, 10],
+          [2, 5, 0, 10],
+        ],
+        950,
+      ],
+      ["loaded before the cart: only the old row", [2], [[2, 5, 0, 10]], 952],
+    ])(
+      "%s: saved as on master, each at its own size",
+      async (_, qtys, billed, shelf) => {
+        const { p, o } = await setUp();
+        await send(o, p, qtys, buyer, {}, { buyerLineIds: true });
+        expect([await bill(o), await w.stockOf(p)]).toEqual([billed, shelf]);
+        await w.inTenant(() => w.orders.changeStatus(o.id, { status: "CANCELLED" }, w.jwt));
+        expect(await w.stockOf(p)).toBe(1000);
+      },
+      60_000,
+    );
+
+    it("an office list that names no line, which no page sends, is refused and writes nothing", async () => {
+      const { p, o } = await setUp();
+      await expect(send(o, p, [2, 1], w.jwt, { replaceAll: true })).rejects.toMatchObject({
+        response: { code: "ORDER_EDIT_NEEDS_LINE_IDS" },
+      });
+      expect([(await bill(o)).length, await w.stockOf(p)]).toEqual([2, 951]);
+    }, 60_000);
+  });
+
   describe("a scan into the open order", () => {
     it("another product: only the line whose pack changed keeps its price, the rest are priced again as before", async () => {
       const [changed, same, scanned] = [
