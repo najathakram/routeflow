@@ -59,7 +59,7 @@ function RecordExpenseTab({ onSaved }: { onSaved: () => void }) {
   const { data: suppliersData } = useSuppliers();
   const { data: customersData } = useCustomers({ limit: 200 });
   const createExpense = useCreateExpense({ localErrorToast: true });
-  const [keys] = React.useState(newCreateKeys); // W-3004
+  const keys = React.useRef(newCreateKeys()); // W-3004
   const [saved, setSaved] = React.useState<SavedTry | null>(null);
 
   const [isItemized, setIsItemized] = React.useState(false);
@@ -151,7 +151,7 @@ function RecordExpenseTab({ onSaved }: { onSaved: () => void }) {
     }
 
     try {
-      await createExpense.mutateAsync({ ...(dto as CreateExpenseDto), keys });
+      await createExpense.mutateAsync({ ...(dto as CreateExpenseDto), keys: keys.current });
       toast({ title: "Expense recorded", variant: "success" });
       onSaved();
     } catch (err: unknown) {
@@ -432,7 +432,18 @@ function RecordExpenseTab({ onSaved }: { onSaved: () => void }) {
         </div>
       )}
 
-      {saved && <SavedTryNotice saved={saved} />}
+      {saved && (
+        <SavedTryNotice
+          saved={saved}
+          disabled={createExpense.isPending}
+          onCreateAnyway={() => {
+            // A second expense on purpose: a new key, kept if this answer is lost too.
+            keys.current = newCreateKeys();
+            setSaved(null);
+            void handleSubmit({ preventDefault: () => undefined } as React.FormEvent);
+          }}
+        />
+      )}
 
       <div className="flex items-center justify-end gap-3 border-t border-surface-border pt-4">
         <button
@@ -461,7 +472,7 @@ function RecordMileageTab({ onSaved }: { onSaved: () => void }) {
   const { data: rates } = useMileageRates();
   const { data: customersData } = useCustomers({ limit: 200 });
   const createExpense = useCreateExpense({ localErrorToast: true });
-  const [keys] = React.useState(newCreateKeys); // W-3004
+  const keys = React.useRef(newCreateKeys()); // W-3004
   const [saved, setSaved] = React.useState<SavedTry | null>(null);
 
   const [calcMode, setCalcMode] = React.useState<"distance" | "odometer">("distance");
@@ -530,7 +541,7 @@ function RecordMileageTab({ onSaved }: { onSaved: () => void }) {
         referenceNumber: form.referenceNumber || undefined,
         notes: form.notes || undefined,
         customerId: form.customerId || undefined,
-        keys,
+        keys: keys.current,
       });
       toast({ title: "Mileage expense recorded", variant: "success" });
       onSaved();
@@ -704,7 +715,18 @@ function RecordMileageTab({ onSaved }: { onSaved: () => void }) {
         </div>
       </div>
 
-      {saved && <SavedTryNotice saved={saved} />}
+      {saved && (
+        <SavedTryNotice
+          saved={saved}
+          disabled={createExpense.isPending}
+          onCreateAnyway={() => {
+            // A second expense on purpose: a new key, kept if this answer is lost too.
+            keys.current = newCreateKeys();
+            setSaved(null);
+            void handleSubmit({ preventDefault: () => undefined } as React.FormEvent);
+          }}
+        />
+      )}
 
       <div className="flex items-center justify-end gap-3 border-t border-surface-border pt-4">
         <button

@@ -87,6 +87,31 @@ describe.each([
     expect(mockPush).not.toHaveBeenCalled();
   });
 
+  it("Create anyway saves a second one under a new key; its lost answer still saves once", async () => {
+    mockPost
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockRejectedValueOnce(fail(409, { code: "EXPENSE_KEY_CONFLICT", savedExpenseId: "e7" }))
+      .mockRejectedValueOnce(new Error("timeout"))
+      .mockResolvedValue({ data: { id: "e2", replayed: true } });
+    renderWithProviders(<NewExpensePage />);
+    await fillForm();
+    const ready = () =>
+      waitFor(() => expect(document.querySelector('button[type="submit"]')).toBeEnabled());
+    submit();
+    await ready();
+    fireEvent.change(input("number"), { target: { value: "13" } });
+    submit();
+    fireEvent.click(await screen.findByRole("button", { name: "Create anyway" }));
+    await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(3));
+    await ready();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    submit();
+    await waitFor(() => expect(mockPush).toHaveBeenCalledWith("/vendor-bills"));
+    expect(keys()[2]).not.toBe(keys()[0]);
+    expect(keys()[3]).toBe(keys()[2]);
+    expect(mockPost.mock.calls[2][1]).toEqual(mockPost.mock.calls[1][1]);
+  });
+
   it("after 'deleted since', one press sends the same values under a new key", async () => {
     mockPost.mockRejectedValue(fail(410, { code: "EXPENSE_REPLAY_TARGET_REMOVED" }));
     renderWithProviders(<NewExpensePage />);
