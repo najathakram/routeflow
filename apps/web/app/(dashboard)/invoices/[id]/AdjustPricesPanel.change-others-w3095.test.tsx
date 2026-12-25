@@ -109,8 +109,7 @@ it("lists each invoice with its reason and sends the same request plus every lis
     "An invoice could not be updated",
     "For an overpaid invoice, issue a credit memo instead.",
     "For a filed period, record a return or a credit memo instead.",
-    "For the tax, issue a credit memo or contact support.",
-    "If this doesn't say what to do, open the invoice and change its price there.",
+    "For any other reason, open the invoice and change its price there. You'll see what to do.",
   ])
     expect(screen.getByText(text)).toBeInTheDocument();
   expect(screen.queryByText(/raw server text/)).not.toBeInTheDocument();
@@ -181,7 +180,7 @@ it("credit with figures: limit, would-be and Collect payment in the list, no dia
   apply();
   await offer("Change the other 3");
   expect(screen.getByText(/1 invoice can't take the new price/)).toBeInTheDocument();
-  expect(screen.queryByText(/If this doesn.t say/)).not.toBeInTheDocument();
+  expect(screen.queryByText(/For any other reason/)).not.toBeInTheDocument();
   expect(
     screen.getByText("INV-2 would take the customer over their credit limit"),
   ).toBeInTheDocument();

@@ -442,6 +442,20 @@ function refusalNamingInvoice(inv: BulkTarget, e: BulkRefusal): BulkRefusal {
     : new BadRequestException(response);
 }
 
+const creditCanRefuse = (check: CreditCheck) => ["unset", "block"].includes(creditModeOf(check));
+
+/**
+ * W-3095: an order's invoice is not judged against the credit limit, but its raise is owed once written, so a plain one
+ * written after it could be refused halfway. Where credit can refuse, the plain ones go first; else the order stays.
+ */
+export function plainFirst<T extends { inv: { orderId?: string | null } }>(
+  plans: T[],
+  check: CreditCheck,
+): T[] {
+  if (!creditCanRefuse(check)) return plans;
+  return [...plans.filter((p) => !p.inv.orderId), ...plans.filter((p) => p.inv.orderId)];
+}
+
 /** W-3095: the refusal thrown before any write, unchanged, plus which targets it and the others stand in the way of. */
 function withCannotChange(
   e: BulkRefusal,
@@ -621,12 +635,11 @@ export async function preflightBulkPriceAdjustment(
   if (thrown) {
     // a reader who may not see figures gets today's refusal and nothing more
     if (codeOf(thrown) === API_ERROR_CODES.CREDIT_LIMIT_REFUSED) throw thrown;
-    const creditCanRefuse = ["unset", "block"].includes(creditModeOf(creditCheck));
     for (const { inv } of plans) {
       if (!leaveOut.has(inv.id) || cannot.has(inv.id)) continue;
       cannotAdd(
         inv,
-        creditCanRefuse && creditRaiseOf(inv, projected.get(inv.id)) > 0
+        creditCanRefuse(creditCheck) && creditRaiseOf(inv, projected.get(inv.id)) > 0
           ? API_ERROR_CODES.CREDIT_LIMIT_EXCEEDED
           : API_ERROR_CODES.PRICE_ADJUSTMENT_REFUSED,
       );
@@ -776,10 +789,10 @@ export function bulkChangedPrices(
  * Semantics: STOP at the first failure. A refusal here means the invoices changed since the pre-flight read
  * them, so the premise of the rest of the batch is gone; nothing further is written. Re-running the same bulk
  * request later finishes the skipped invoices: an invoice already at the new price is a no-op (W-2012: no second
- * audit row, no ledger row), and the SOURCE invoice (`sourceId`, ordered last by the caller) still holds its old
- * price until every other invoice has committed, so the repeat still sees a change. A source that was REFUSED
- * rolled back, so it is still at its old price and a repeat can write it. Only when the source COMMITTED and its
- * follow-up sync failed is nothing left to repeat: that body says `canRepeat: false` and the copy does not
+ * audit row, no ledger row), and the SOURCE invoice (`sourceId`, ordered last by the caller; W-3095: under a credit limit
+ * only the invoices of orders follow it) still holds its old price until then, so the repeat still sees a change. A source that was REFUSED
+ * rolled back, so it is still at its old price and a repeat can write it. Only when the source COMMITTED before the
+ * stop is nothing left to repeat: that body says `canRepeat: false` and the copy does not
  * promise a repeat.
  *   - nothing committed yet: the refusal is rethrown as is, named "Invoice X:" (the batch is still
  *     all-or-nothing);
@@ -806,7 +819,7 @@ export async function applyBulkPriceAdjustment<T extends BulkTarget>(
       code: API_ERROR_CODES.PRICE_ADJUSTMENT_PARTIAL,
       applied,
       skipped: plans.slice(index + 1).map((p) => p.inv.id),
-      canRepeat: true,
+      canRepeat: !sourceId || !applied.includes(sourceId), // once the source committed, a repeat changes nothing
     };
     const invoiceNumber = inv.invoiceNumber ?? null;
     try {
@@ -817,7 +830,7 @@ export async function applyBulkPriceAdjustment<T extends BulkTarget>(
     } catch (e) {
       if (committed) {
         logPartial("post-commit sync failed", applied, inv.id, e);
-        const repeatable = inv.id !== sourceId; // the source is last: once it committed a repeat changes nothing
+        const repeatable = !sourceId || !applied.includes(sourceId);
         throw new ConflictException({
           ...base,
           canRepeat: repeatable,

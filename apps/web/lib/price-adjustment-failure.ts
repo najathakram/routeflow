@@ -97,7 +97,6 @@ const INSTEAD: Record<string, string | undefined> = {
     "For a filed period, record a return or a credit memo instead.",
   [API_ERROR_CODES.LEDGER_PERIOD_LOCKED]:
     "For a filed period, record a return or a credit memo instead.",
-  [API_ERROR_CODES.INVOICE_TAX_STATE_STALE]: "For the tax, issue a credit memo or contact support.",
 };
 
 function cannotChange(data: Record<string, any>): PriceAdjustmentFailure | null {
@@ -113,7 +112,7 @@ function cannotChange(data: Record<string, any>): PriceAdjustmentFailure | null 
   const advice = others.map(
     (r) =>
       INSTEAD[r.code] ??
-      "If this doesn't say what to do, open the invoice and change its price there.",
+      "For any other reason, open the invoice and change its price there. You'll see what to do.",
   );
   lines.push(...new Set(advice));
   if (typeof data.limit === "number" && typeof data.exposure === "number")

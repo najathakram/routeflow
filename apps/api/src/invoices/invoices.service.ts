@@ -150,6 +150,7 @@ import {
   commitPriceAdjustment,
   loadPriceAdjustmentReference,
   lockInvoiceForPriceAdjustment,
+  plainFirst,
   preflightBulkPriceAdjustment,
   priceAdjustmentTaxState,
 } from "./price-adjustment-ledger";
@@ -4194,7 +4195,8 @@ export class InvoicesService {
         creditOn,
         leaveOut,
       );
-      const kept = plans.filter((p) => toWrite.has(p.inv.id));
+      const toKeep = plans.filter((p) => toWrite.has(p.inv.id));
+      const kept = plainFirst(toKeep, creditOn);
       sourceInScope = kept.some((p) => p.inv.id === invoice.id);
       // SA-651 MED-1: each tx re-judges under its own lock; a race refusal is named, and a partial batch is reported.
       await applyBulkPriceAdjustment(kept, applyToInvoice, invoice.id);
