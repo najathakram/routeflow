@@ -131,8 +131,7 @@ it.each(["paid=1&card=1", "checkout=success"])(
     mockView = view({ status: "TRIAL", trialEndsAt: "2099-01-01T00:00:00.000Z" });
     page();
     expect(text()).not.toMatch(/pick a plan/);
-    if (search.includes("card=1"))
-      expect(screen.getByText("Saving your card...")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Add Your Card" })).toBeNull();
   },
 );
 

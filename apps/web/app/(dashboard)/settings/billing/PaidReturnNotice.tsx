@@ -69,7 +69,8 @@ function PaidReturnNoticeBody() {
     refetchInterval: (q) => {
       if (!paid || Date.now() - startedAt.current > POLL_CAP_MS) return false;
       // W-2917 P3: a card added in the trial is confirmed when the trial becomes the plan
-      if (cardAdded) return q.state.data?.status === "TRIAL" ? POLL_MS : false;
+      if (q.state.data?.status === "TRIAL") return POLL_MS;
+      if (cardAdded) return false;
       const o = outcomeOf(q.state.data);
       return o === "processing" || o === "checking" ? POLL_MS : false;
     },
@@ -79,9 +80,7 @@ function PaidReturnNoticeBody() {
   const firstCharge = data?.firstChargeAt && formatChargeDate(data.firstChargeAt, tz.zone ?? "UTC");
   const cardCopy = firstCharge
     ? `Card added. First charge ${firstCharge}.`
-    : data?.status === "TRIAL"
-      ? "Saving your card..."
-      : "Card added. It can take a few minutes to confirm.";
+    : "Card added. It can take a few minutes to confirm.";
   if (!paid) {
     // `?checkout=cancelled`: nothing was charged. One neutral line; the Pay control stays ready.
     return (
@@ -97,6 +96,8 @@ function PaidReturnNoticeBody() {
     );
   }
   const outcome = outcomeOf(data);
+  // still TRIAL after a return: Stripe's message about the card is not in yet
+  const saving = data?.status === "TRIAL" && outcome !== "processing" && outcome !== "failed";
   const bad = !cardAdded && outcome === "failed";
   const wait = !cardAdded && (outcome === "processing" || outcome === "checking");
   const Icon = wait ? Clock : CheckCircle2;
@@ -111,7 +112,7 @@ function PaidReturnNoticeBody() {
     >
       <span className="flex items-center gap-2">
         <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-        {cardAdded ? cardCopy : COPY[outcome]}
+        {saving ? "Saving your card..." : cardAdded ? cardCopy : COPY[outcome]}
       </span>
       <Button size="sm" variant="ghost" onClick={() => setHidden(true)}>
         OK

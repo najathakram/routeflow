@@ -229,3 +229,14 @@ describe("PaidReturnNotice", () => {
     });
   });
 });
+
+it.each(["paid=1&card=1", "checkout=success"])(
+  "W-3011: back from Stripe (%s) and still TRIAL says it is saving the card, and keeps asking",
+  (query) => {
+    mockQuery = query;
+    mockSub = { status: "TRIAL", billingState: "current" };
+    renderWithProviders(<PaidReturnNotice />);
+    expect(screen.getByRole("status")).toHaveTextContent("Saving your card...");
+    expect(lastOpts.refetchInterval?.({ state: { data: mockSub } })).toBe(15_000);
+  },
+);
