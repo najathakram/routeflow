@@ -64,10 +64,28 @@ function linesAsScanned(rows: ReviewItem[], scanned: ScannedItem[]): boolean {
 export function sameLinesBillOf(inv: InvoiceGroup): SameLinesBill | null {
   const scan = inv.scanResult;
   if (!scan || !inv.supplierId || inv.createMode === "expense" || inv.duplicate) return null;
+  // W-3004: once a save of this invoice has reached the server, its own message wins.
+  if (inv.savedTry || inv.afterSaved || inv.createdBillId) return null;
   if (scan.priorScan?.status === "POSTED" && scan.priorScan.vendorBillId) return null;
   const bill = scan.sameLinesBills?.find((b) => b.supplierId === inv.supplierId);
   return bill && linesAsScanned(inv.reviewItems, scan.items ?? []) ? bill : null;
 }
+
+/** The batch message's words for what was left out: only a sure match is called recorded. */
+export function skippedNote(invoices: InvoiceGroup[]): string {
+  const skipped = invoices.filter((x) => x.status === "skipped");
+  const unsure = skipped.filter((x) => x.skippedUnsure).length;
+  const recorded = skipped.length - unsure;
+  return [
+    recorded > 0 ? `${recorded} skipped as already recorded` : "",
+    unsure > 0 ? `${unsure} skipped` : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+}
+
+export const dotLabel = (inv: InvoiceGroup, label: string) =>
+  inv.status === "skipped" && inv.skippedUnsure ? "Skipped" : label;
 
 /** The buttons both bill warnings offer: open the bill, or leave this invoice out. */
 export function BillActions({

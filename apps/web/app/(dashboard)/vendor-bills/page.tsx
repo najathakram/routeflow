@@ -62,7 +62,8 @@ import { getPoBillRefusal, type PoBillRefusal } from "@/lib/po-bill-refusal";
 import { ProductCombobox, type ProductOption } from "./_components/ProductCombobox";
 import { resolveBillScan } from "./_components/bill-scan";
 import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
-import { DuplicateBillBanner } from "./_components/DuplicateBillBanner";
+import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
+import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
 import { BILL_COLUMNS, BillsList } from "./_components/BillsList";
 import { ColumnPicker } from "@/components/list-kit/ColumnPicker";
 import { useBusinessColumns } from "@/lib/hooks/useBusinessColumns";
@@ -256,6 +257,8 @@ function CreateBillModal({
 }) {
   const { toast } = useToast();
   const createBill = useCreateVendorBill();
+  const keys = React.useRef(newKeySet()); // W-3004: renewed for every new form
+  const [saved, setSaved] = React.useState<SavedTry | null>(null);
   const checkDuplicate = useCheckVendorBillDuplicate();
   const { data: prefs } = usePreferences();
   const savePrefs = useSavePreferences();
@@ -364,6 +367,8 @@ function CreateBillModal({
       setErrors({});
       setDuplicate(null);
       setPoRefusal(null);
+      setSaved(null);
+      keys.current = newKeySet();
       if (prefs?.[PREF.billLastSupplierId]) setSupplierId(prefs[PREF.billLastSupplierId]);
     }
   }, [isOpen]);
@@ -475,6 +480,13 @@ function CreateBillModal({
     return errs;
   }
 
+  function createAnyway() {
+    // The blur pre-check can show the banner before the form is complete.
+    const errs = validate();
+    setErrors(errs);
+    if (Object.keys(errs).length === 0) postBill(true);
+  }
+
   function postBill(allowDuplicate: boolean) {
     const items: CreateVendorBillItem[] = lineItems.map(billItemFromRow);
     createBill.mutate(
@@ -488,6 +500,7 @@ function CreateBillModal({
         notes: notes.trim() || undefined,
         supplierInvoiceNumber: supplierInvoiceNumber.trim() || undefined,
         ...(allowDuplicate ? { allowDuplicate: true } : {}),
+        keys: keys.current[allowDuplicate ? "anyway" : "bill"],
       },
       {
         onSuccess: () => {
@@ -496,6 +509,13 @@ function CreateBillModal({
           onClose();
         },
         onError: (err: unknown) => {
+          const first = savedTry(err);
+          setSaved(first);
+          if (first) {
+            // That second bill is saved too: the next "Create anyway" is a further one.
+            if (first.link && allowDuplicate) keys.current.anyway = newCreateKeys();
+            return;
+          }
           // A match against an existing bill is recoverable in the form (open that
           // bill, or override) — everything else is the server's own explanation.
           const dup = getDuplicateVendorBillError(err);
@@ -616,19 +636,13 @@ function CreateBillModal({
               )}
             </div>
           )}
-          {duplicate && (
-            <DuplicateBillBanner
-              duplicate={duplicate}
-              disabled={createBill.isPending}
-              invoiceNumber={supplierInvoiceNumber}
-              onCreateAnyway={() => {
-                // The blur pre-check can show this banner before the form is complete.
-                const errs = validate();
-                setErrors(errs);
-                if (Object.keys(errs).length === 0) postBill(true);
-              }}
-            />
-          )}
+          <BillCreateAnswer
+            saved={saved}
+            duplicate={duplicate}
+            disabled={createBill.isPending}
+            invoiceNumber={supplierInvoiceNumber}
+            onCreateAnyway={createAnyway}
+          />
           {poRefusal && (
             <div
               role="alert"

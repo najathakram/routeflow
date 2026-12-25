@@ -1,5 +1,6 @@
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiClient } from "../api-client";
+import { isSavedTry, postWithKey, type CreateKeys } from "../create-key";
 import { auditHistoryKey } from "./audit";
 import type { AnyPaymentMethod, SelectablePaymentMethod } from "../payment-methods";
 import { API_ERROR_CODES } from "@routeflow/types";
@@ -273,8 +274,14 @@ export interface CreateVendorBillDto {
 
 export function useCreateVendorBill() {
   const qc = useQueryClient();
-  return useMutation<VendorBill, Error, CreateVendorBillDto>({
-    mutationFn: (dto) => apiClient.post("/vendor-bills", dto).then((r) => r.data),
+  // `keys` is the caller's W-3004 holder; it is never sent in the body. `replayed`: an earlier try had saved it.
+  return useMutation<
+    VendorBill & { replayed?: boolean },
+    Error,
+    CreateVendorBillDto & { keys: CreateKeys }
+  >({
+    meta: { localErrorToast: isSavedTry },
+    mutationFn: ({ keys, ...dto }) => postWithKey("/vendor-bills", dto, keys),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["vendor-bills"] }),
   });
 }

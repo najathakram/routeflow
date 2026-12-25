@@ -58,8 +58,10 @@ import type { SameLinesBill } from "@routeflow/types";
 import {
   BillActions,
   canonicalizeLine,
+  dotLabel,
   SameLinesBanner,
   sameLinesBillOf,
+  skippedNote,
 } from "./ScanInvoiceSameLines";
 import { useCreateExpense, useExpenseCategories } from "@/lib/api/finance";
 import { ScanLineUnitToggle } from "./ScanLineUnitToggle";
@@ -79,6 +81,8 @@ import { buildVendorBillPayload } from "@/lib/scan-bill-payload";
 import { RaisePoToggle } from "./RaisePoToggle";
 import { apiClient } from "@/lib/api-client";
 import { RECORDS_FAILED_COPY } from "@/lib/reason-copy";
+import { ScanSavedTry, SecondBillLine } from "./SavedTryNotice";
+import { forgetAnyway, savedTry, savedRecordWord, useScanCreateKeys } from "@/lib/create-key";
 import { ScanCreateModeSelector } from "@/components/ScanCreateModeSelector";
 import { scanCreateLabel } from "@/lib/scan-create-label";
 import { SELECTABLE_PAYMENT_METHODS, PAYMENT_METHOD_LABELS } from "@/lib/payment-methods";
@@ -202,6 +206,9 @@ export interface InvoiceGroup {
   previewIndex: number;
   status: InvoiceStatus;
   error: string | null;
+  savedTry?: ReturnType<typeof savedTry>;
+  /** The saved-try notice "Create anyway" was pressed on: a saved bill holds this scan from then on. */
+  afterSaved?: ReturnType<typeof savedTry>;
   scanResult: ArchivedScanResult | null;
   reviewItems: ReviewItem[];
   /** Supplier's own invoice number — extracted, editable, saved into bill notes. */
@@ -448,7 +455,8 @@ export function ScanInvoiceModal({
   const scanResult = active?.scanResult ?? null;
   const reviewItems = active?.reviewItems ?? [];
   const createMode = active?.createMode ?? "bill";
-  const setCreateMode = (v: CreateMode) => updateActive({ createMode: v });
+  const leaveSavedTry = active?.savedTry ? { savedTry: null, error: null } : {};
+  const setCreateMode = (v: CreateMode) => updateActive({ createMode: v, ...leaveSavedTry });
   const setReviewItems = (u: ReviewItem[] | ((prev: ReviewItem[]) => ReviewItem[])) =>
     setInvoices((prev) =>
       prev.map((inv, i) =>
@@ -480,6 +488,7 @@ export function ScanInvoiceModal({
       supplierId: v,
       supplierMatchAmbiguous: false,
       allowDuplicate: false,
+      ...leaveSavedTry,
       // A new identity may no longer be the duplicate the operator dropped.
       ...(active?.status === "skipped" ? { status: "scanned" as const } : {}),
     });
@@ -494,6 +503,7 @@ export function ScanInvoiceModal({
     updateActive({
       invoiceNumber: v,
       allowDuplicate: false,
+      ...leaveSavedTry,
       ...(active?.status === "skipped" ? { status: "scanned" as const } : {}),
     });
     if (active) scheduleDuplicateCheck(active.id);
@@ -598,6 +608,7 @@ export function ScanInvoiceModal({
   const createBill = useCreateVendorBill();
   const receiveBill = useReceiveVendorBill();
   const createExpense = useCreateExpense();
+  const keysFor = useScanCreateKeys(); // W-3004
   const saveMapping = useSaveProductMapping();
   const checkDuplicate = useCheckVendorBillDuplicate();
 
@@ -1226,6 +1237,7 @@ export function ScanInvoiceModal({
    * the server's allowDuplicate flag bypasses both guards too.)
    */
   const alreadyInSystem = (inv: InvoiceGroup) =>
+    !!inv.savedTry?.link || // W-3004: its first try was saved
     !!blockingDuplicateOf(inv) ||
     (inv.createMode !== "expense" &&
       !inv.allowDuplicate &&
@@ -1338,15 +1350,15 @@ export function ScanInvoiceModal({
    */
   const createOne = async (
     invoiceId: string,
-  ): Promise<{ ok: boolean; duplicate: boolean; notes: string[] }> => {
+  ): Promise<{ ok: boolean; duplicate: boolean; notes: string[]; savedExpense?: boolean }> => {
     const inv = invoicesRef.current.find((x) => x.id === invoiceId);
     if (!inv) return { ok: false, duplicate: false, notes: [] };
     const wantsBill = inv.createMode === "bill" || inv.createMode === "both";
     const wantsExpense = inv.createMode === "expense" || inv.createMode === "both";
     const notes: string[] = [];
 
+    let billId = inv.createdBillId;
     try {
-      let billId = inv.createdBillId;
       if (wantsBill && !billId) {
         const billItems = buildBillItems(inv);
         // Blocked (not just "off") gets its own note below — the switch was ON but couldn't fire.
@@ -1355,20 +1367,22 @@ export function ScanInvoiceModal({
         const refusal = poIntentRefusal(intent, inv.raisePo, poBlockReason, inv.createMode);
         if (refusal) {
           // Nothing is posted: the scan was asked for a PO, and a bare received bill is not that.
-          patchInvoiceById(invoiceId, { error: refusal });
+          patchInvoiceById(invoiceId, { error: refusal, savedTry: null });
           return { ok: false, duplicate: false, notes };
         }
-        const bill = await createBill.mutateAsync(
-          buildVendorBillPayload(
+        const bill = await createBill.mutateAsync({
+          ...buildVendorBillPayload(
             {
               ...inv,
               tax: inv.scanResult?.tax,
               subtotal: inv.scanResult?.subtotal,
-              scanId: inv.scanResult?.scanId,
+              // One stored scan backs one live bill: a second one after a saved try goes without it.
+              scanId: inv.allowDuplicate && inv.afterSaved ? undefined : inv.scanResult?.scanId,
             },
             billItems,
           ),
-        );
+          keys: keysFor(invoiceId)[inv.allowDuplicate ? "anyway" : "bill"],
+        });
         billId = (bill as { id?: string })?.id ?? null;
         const raisedPo = (bill as { purchaseOrder?: { id?: string; poNumber?: string } | null })
           ?.purchaseOrder;
@@ -1379,7 +1393,9 @@ export function ScanInvoiceModal({
         // Auto-receive: transitions DRAFT → RECEIVED, which triggers stock movements
         // and recalculates average cost for every product-linked line item.
         const matchedItems = billItems.filter((it) => it.productId).length;
-        if (billId) {
+        if (billId && bill.replayed && bill.receivedDate) {
+          notes.push("Supplier bill received"); // the first try got as far as receiving it
+        } else if (billId) {
           try {
             // acknowledgeUnlinked is safe here: with unlinked lines present the
             // operator explicitly confirmed up front; without them it's a no-op.
@@ -1430,6 +1446,7 @@ export function ScanInvoiceModal({
           paymentMethod: inv.expensePaymentMethod,
           notes: inv.expenseNotes || undefined,
           referenceNumber: inv.invoiceNumber || undefined,
+          keys: keysFor(invoiceId).expense,
         });
         patchInvoiceById(invoiceId, { expenseCreated: true });
         notes.push("Expense recorded");
@@ -1455,8 +1472,14 @@ export function ScanInvoiceModal({
       // shown (#1965): the invoice carries the closed sentence only. A plan gate that closed after
       // the page loaded reads as the lock copy.
       const planLocked = intent === "purchase-order" && isScanPlanLock(err);
-      patchInvoiceById(invoiceId, { error: planLocked ? SCAN_LOCK_BODY : RECORDS_FAILED_COPY });
-      return { ok: false, duplicate: false, notes };
+      const first = savedTry(err);
+      patchInvoiceById(invoiceId, {
+        error: planLocked ? SCAN_LOCK_BODY : RECORDS_FAILED_COPY,
+        savedTry: first,
+        ...forgetAnyway(first, inv.allowDuplicate && wantsBill && !billId, keysFor(invoiceId)),
+      });
+      const savedExpense = !!first?.link && (!wantsBill || !!billId);
+      return { ok: false, duplicate: !!first?.link, notes, savedExpense };
     }
   };
 
@@ -1486,7 +1509,7 @@ export function ScanInvoiceModal({
             targets.length === 1
               ? "Skipped — already recorded"
               : `Skipped ${targets.length} already-recorded invoices`,
-          description: "Nothing new to create. The existing bills are untouched.",
+          description: `Nothing new to create. The existing ${savedRecordWord(invoicesRef.current)}s are untouched.`,
           variant: "success",
         });
         onCreated?.();
@@ -1505,8 +1528,7 @@ export function ScanInvoiceModal({
           targets.length === 1
             ? "This invoice was already recorded"
             : `All ${targets.length} invoices were already recorded`,
-        description:
-          "Open the existing bill, Skip this invoice, or choose Create anyway to record it a second time.",
+        description: `Open the existing ${savedRecordWord(invoicesRef.current)}, Skip this invoice, or choose Create anyway to record it a second time.`,
         variant: "warning",
       });
       return;
@@ -1555,6 +1577,7 @@ export function ScanInvoiceModal({
     try {
       let created = 0;
       let failed = 0;
+      let savedExpense = false; // state has not rendered yet when the toast is built
       // Two very different kinds of "not posted": autoSkipped = still-blocked
       // duplicates the operator hasn't resolved (unfinished work → keep the
       // modal open); dropped = invoices the operator explicitly Skipped (a
@@ -1562,27 +1585,20 @@ export function ScanInvoiceModal({
       let autoSkipped = targets.length - postable.length;
       const allNotes: string[] = [];
       for (const { inv } of postable) {
-        const { ok, duplicate, notes } = await createOne(inv.id);
+        const { ok, duplicate, notes, ...rest } = await createOne(inv.id);
+        savedExpense ||= !!rest.savedExpense;
         if (ok) created++;
         else if (duplicate) autoSkipped++;
         else failed++;
         allNotes.push(...notes);
       }
-      const skipped = invoicesRef.current.filter((x) => x.status === "skipped");
-      const unsure = skipped.filter((x) => x.skippedUnsure).length;
-      const dropped = skipped.length - unsure;
       // Invoices that couldn't be posted this pass (scan failed / still scanning)
       // must not vanish with the modal — keep it open so they can be retried.
       // "skipped" is deliberately NOT counted: a dropped duplicate is done.
       const leftBehind = invoicesRef.current.filter(
         (x) => x.status === "failed" || x.status === "scanning",
       ).length;
-      const droppedNote = [
-        dropped > 0 ? `${dropped} skipped as already recorded` : "",
-        unsure > 0 ? `${unsure} skipped` : "",
-      ]
-        .filter(Boolean)
-        .join(", ");
+      const droppedNote = skippedNote(invoicesRef.current);
       if (failed === 0 && autoSkipped === 0 && leftBehind === 0) {
         toast({
           title:
@@ -1627,7 +1643,7 @@ export function ScanInvoiceModal({
           title: `Created ${created} of ${targets.length} — ${tail}`,
           description: [
             autoSkipped > 0
-              ? "Already-recorded invoices weren't posted — open the existing bill, Skip this invoice, or use Create anyway to record one a second time."
+              ? `Already-recorded invoices weren't posted — open the existing ${savedRecordWord(invoicesRef.current, savedExpense)}, Skip this invoice, or use Create anyway to record one a second time.`
               : "",
             failed > 0
               ? "Fix the failed invoices and click Create again. Already-created bills won't be duplicated."
@@ -1955,18 +1971,13 @@ export function ScanInvoiceModal({
                           data-testid="duplicate-skipped"
                         >
                           <p className="text-xs text-navy/70">
-                            {active.skippedUnsure ? (
-                              "Skipped"
-                            ) : (
-                              <>
-                                Skipped — already recorded
-                                {active.duplicate?.billNumber
-                                  ? ` as ${active.duplicate.billNumber}`
-                                  : active.scanResult?.priorScan?.billNumber
-                                    ? ` as ${active.scanResult.priorScan.billNumber}`
-                                    : ""}
-                              </>
-                            )}
+                            Skipped
+                            {!active.skippedUnsure && " — already recorded"}
+                            {active.duplicate?.billNumber
+                              ? ` as ${active.duplicate.billNumber}`
+                              : active.scanResult?.priorScan?.billNumber
+                                ? ` as ${active.scanResult.priorScan.billNumber}`
+                                : ""}
                             . It won&apos;t be posted with this batch.
                           </p>
                           <button
@@ -1982,6 +1993,7 @@ export function ScanInvoiceModal({
                       )}
                       {active?.status !== "created" &&
                         active?.status !== "skipped" &&
+                        !active?.savedTry?.link &&
                         scanResult?.priorScan && (
                           <PriorScanBanner
                             prior={scanResult.priorScan}
@@ -1989,7 +2001,16 @@ export function ScanInvoiceModal({
                             onSkip={active ? () => skipInvoice(active.id) : undefined}
                           />
                         )}
-                      {active?.status === "scanned" && active.error && (
+                      {active?.status === "scanned" && active.savedTry && (
+                        <ScanSavedTry
+                          invoice={{ ...active, saved: active.savedTry }}
+                          keys={keysFor(active.id)}
+                          disabled={isPending}
+                          onSkip={() => skipInvoice(active.id)}
+                          onPatch={updateActive}
+                        />
+                      )}
+                      {active?.status === "scanned" && active.error && !active.savedTry && (
                         <div className="flex items-start gap-2 rounded-lg border border-danger/30 bg-danger-bg p-3">
                           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-danger" />
                           <p className="text-xs text-danger">{active.error}</p>
@@ -2041,17 +2062,26 @@ export function ScanInvoiceModal({
                               placeholder="From the invoice — saved for reconciliation"
                               className="w-full rounded-lg border border-surface-border bg-white px-3 py-2 text-sm text-navy placeholder:text-navy/30 focus:outline-none focus:ring-2 focus:ring-brand-500"
                             />
-                            {active && createMode !== "expense" && (
-                              <DuplicateBanner
-                                duplicate={active.duplicate}
-                                pending={active.duplicateCheckPending}
-                                allowDuplicate={active.allowDuplicate}
-                                disabled={isPending}
-                                onAllow={() => updateActive({ allowDuplicate: true })}
-                                onUndo={() => updateActive({ allowDuplicate: false })}
-                                onSkip={() => skipInvoice(active.id)}
-                              />
-                            )}
+                            {active &&
+                              createMode !== "expense" &&
+                              !active.savedTry?.link &&
+                              !(active.allowDuplicate && active.createdBillId) && (
+                                <DuplicateBanner
+                                  duplicate={active.duplicate}
+                                  pending={active.duplicateCheckPending}
+                                  allowDuplicate={active.allowDuplicate}
+                                  disabled={isPending}
+                                  afterSaved={!!active.afterSaved}
+                                  onAllow={() => updateActive({ allowDuplicate: true })}
+                                  onUndo={() =>
+                                    updateActive({
+                                      allowDuplicate: false,
+                                      ...(active.afterSaved && { savedTry: active.afterSaved }),
+                                    })
+                                  }
+                                  onSkip={() => skipInvoice(active.id)}
+                                />
+                              )}
                             {active?.status === "scanned" && activeSameLines && (
                               <SameLinesBanner
                                 bill={activeSameLines}
@@ -2882,6 +2912,7 @@ function PriorScanBanner({
  * an already-received match is not (a second one would double stock).
  */
 function DuplicateBanner({
+  afterSaved,
   duplicate,
   pending,
   allowDuplicate,
@@ -2890,6 +2921,7 @@ function DuplicateBanner({
   onUndo,
   onSkip,
 }: {
+  afterSaved: boolean;
   duplicate: DuplicateVendorBillInfo | null;
   pending: boolean;
   allowDuplicate: boolean;
@@ -2899,6 +2931,11 @@ function DuplicateBanner({
   /** Drop this pre-existing invoice from the batch (status → "skipped"). */
   onSkip: () => void;
 }) {
+  if (allowDuplicate && (duplicate || afterSaved)) {
+    const exists = duplicate?.billNumber ?? "the bill from your first try";
+    return <SecondBillLine exists={exists} disabled={disabled} onUndo={onUndo} />;
+  }
+
   if (!duplicate) {
     return pending ? (
       <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-navy/60">
@@ -2906,28 +2943,6 @@ function DuplicateBanner({
         Checking whether this invoice is already recorded…
       </p>
     ) : null;
-  }
-
-  if (allowDuplicate) {
-    return (
-      <div
-        className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-surface-border bg-white px-2.5 py-2"
-        data-testid="duplicate-override"
-      >
-        <p className="text-xs text-navy/70">
-          Recording a second bill anyway — {duplicate.billNumber} already exists.
-        </p>
-        <button
-          type="button"
-          onClick={onUndo}
-          disabled={disabled}
-          className="flex shrink-0 items-center gap-1 text-xs font-medium text-brand-600 transition-colors hover:text-brand-700 disabled:cursor-not-allowed disabled:opacity-40"
-        >
-          <Undo2 className="h-3.5 w-3.5" />
-          Undo
-        </button>
-      </div>
-    );
   }
 
   const resumable = duplicate.resumable;
@@ -3120,11 +3135,7 @@ function InvoiceNavigator({
                 STATUS_DOT[inv.status].cls,
                 i === activeIndex && "ring-2 ring-brand-300 ring-offset-1",
               )}
-              title={`Invoice ${i + 1}: ${
-                inv.status === "skipped" && inv.skippedUnsure
-                  ? "Skipped"
-                  : STATUS_DOT[inv.status].label
-              }`}
+              title={`Invoice ${i + 1}: ${dotLabel(inv, STATUS_DOT[inv.status].label)}`}
             />
           ))}
         </div>
