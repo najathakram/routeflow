@@ -239,7 +239,9 @@ describe("SuspendDialog", () => {
 
   it("tells the admin a payment does not open a business they suspend", () => {
     setup();
-    expect(screen.getByText(/A payment doesn't open a business you suspend\./)).toBeInTheDocument();
+    expect(
+      screen.getByText(/A card payment doesn't open a business you suspend\..*by hand/),
+    ).toBeInTheDocument();
   });
 
   it("Cancel and Escape never confirm; Suspend confirms once", () => {

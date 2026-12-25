@@ -2,7 +2,7 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import type { PaymentDueView } from "@routeflow/types";
-import { renderWithProviders, screen, within } from "@/test-utils/render";
+import { act, renderWithProviders, screen, within } from "@/test-utils/render";
 import type { SubscriptionView } from "@/lib/api/billing";
 import { paymentDueCopy } from "@/lib/payment-due";
 import BillingSettingsPage from "./page";
@@ -166,4 +166,33 @@ it("by hand with an unpaid period: no 'renews', and the banner names what follow
   expect(copy?.body).toBe(
     "Pay $27.30 for your Jan 23 to Jan 31, 2027 subscription to keep using RouteFlow. Then $99.00 on the 1st of each month.",
   );
+});
+
+it("a confirmation that is late: after 5 minutes on an untouched page the card can be added again", () => {
+  jest.useFakeTimers();
+  mockSearch = "paid=1&card=1";
+  mockView = view({
+    status: "TRIAL",
+    trialEndsAt: "2099-01-01T00:00:00.000Z",
+    selfPay: { eligible: true, reason: "trial_active" } as SubscriptionView["selfPay"],
+  });
+  page();
+  expect(text()).toMatch(/Saving your card\.\.\./);
+  expect(screen.queryByRole("button", { name: "Add Your Card" })).toBeNull();
+  act(() => jest.advanceTimersByTime(5 * 60_000 + 1));
+  expect(text()).not.toMatch(/Saving your card/);
+  expect(text()).toMatch(/Card added\. It can take a few minutes to confirm\./);
+  expect(text()).toMatch(/Your free trial runs until/);
+  expect(screen.getByRole("button", { name: "Add Your Card" })).toBeInTheDocument();
+  jest.useRealTimers();
+});
+
+it.each([
+  [{ freeDaysEndAt: "2027-02-01T18:00:00.000Z" }, /Your next charge on February 1, 2027 includes/],
+  [{}, /About \$20\.00 this cycle/],
+])("an add-on on a saved card %j: the window says when it is charged", async (over, words) => {
+  mockView = view(over);
+  page();
+  await userEvent.click(screen.getByRole("button", { name: "Enable" }));
+  expect(screen.getByRole("dialog").textContent).toMatch(words);
 });

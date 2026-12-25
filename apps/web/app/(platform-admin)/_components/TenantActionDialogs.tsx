@@ -54,7 +54,8 @@ export const TENANT_ACTION_COPY = {
     "Couldn't confirm the business's Stripe subscription just now. Try again in a moment.",
   tenantChanged: "This business changed while you were editing. Reload and try again.",
   actionFailed: "That didn't work. Try again.",
-  suspendAutoReinstate: "A payment doesn't open a business you suspend. Only reactivating it does.",
+  suspendAutoReinstate:
+    "A card payment doesn't open a business you suspend. Reactivating it, or recording a payment by hand, does.",
 } as const;
 
 const errorCodeOf = (err: unknown): string | undefined =>

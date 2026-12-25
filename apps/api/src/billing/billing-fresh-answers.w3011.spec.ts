@@ -50,6 +50,32 @@ describe("stored billing answers", () => {
     expect(authority.invalidate).toHaveBeenCalledWith("t1");
   });
 
+  it("a read already running when they are dropped does not store its old answer", async () => {
+    const { extras, stripe } = makeExtras();
+    let answer!: (v: unknown) => void;
+    stripe.previewNextInvoice.mockReturnValueOnce(new Promise((r) => (answer = r)));
+    const slow = extras.read("t1", SUB);
+    await new Promise(setImmediate);
+    extras.forget("t1");
+    answer({ amount_due: 9900 });
+    await slow;
+    stripe.previewNextInvoice.mockResolvedValue({ amount_due: 11900 });
+    expect((await extras.read("t1", SUB)).nextCharge?.amount).toBe(119);
+  });
+
+  it("a second return within seconds reuses the answer; a Stripe message still drops it", async () => {
+    const { extras, stripe } = makeExtras();
+    const reads = () => stripe.previewNextInvoice.mock.calls.length;
+    extras.forgetOnReturn("t1");
+    await extras.read("t1", SUB);
+    extras.forgetOnReturn("t1");
+    await extras.read("t1", SUB);
+    expect(reads()).toBe(1);
+    await extras.forgetForStripeEvent({ data: { object: { metadata: { tenantId: "t1" } } } });
+    await extras.read("t1", SUB);
+    expect(reads()).toBe(2);
+  });
+
   const run = async (method: string, handle: Observable<unknown>) => {
     const forget = jest.fn();
     const context = {
@@ -105,7 +131,10 @@ describe("Continue while the payment service can't be reached", () => {
     "a key, but %s: the same coded 503",
     async (type) => {
       const err = Object.assign(new Error("timed out"), { type });
-      await expect(post(async () => Promise.reject(err))).rejects.toMatchObject(unreachable);
+      await expect(post(async () => Promise.reject(err))).rejects.toMatchObject({
+        ...unreachable,
+        cause: err, // the logs and the error report still name Stripe's own error
+      });
     },
   );
 

@@ -880,7 +880,7 @@ export class BillingService {
           this.logger.error(
             `createCheckoutSession tenant ${tenantId}: could not read subscription ${cardSubId} at Stripe: ${(err as Error)?.message}`,
           );
-          throw paymentServiceUnreachable();
+          throw paymentServiceUnreachable(err);
         }
         // Stripe no longer knows this subscription (deleted / wrong account) — the
         // stored id is stale, so a fresh checkout is the correct recovery.

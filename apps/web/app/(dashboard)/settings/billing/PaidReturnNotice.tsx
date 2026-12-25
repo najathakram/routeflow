@@ -51,6 +51,23 @@ export function PaidReturnNotice() {
   return <PaidReturnNoticeBody key={returnKey} />;
 }
 
+/**
+ * True on a return from Stripe for the 5 minutes we wait for its message. A timer redraws a page nobody touches, so
+ * "saving" ends and whatever it hid comes back.
+ */
+export function useConfirmWindow(): boolean {
+  const params = useSearchParams();
+  const key = isStripeReturn(params) ? String(params) : null;
+  const [over, setOver] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    if (!key) return;
+    setOver(null);
+    const timer = setTimeout(() => setOver(key), POLL_CAP_MS);
+    return () => clearTimeout(timer);
+  }, [key]);
+  return key != null && over !== key;
+}
+
 function PaidReturnNoticeBody() {
   const params = useSearchParams();
   const [hidden, setHidden] = React.useState(false);
@@ -76,6 +93,7 @@ function PaidReturnNoticeBody() {
     },
   });
   const tz = useTenantTimeZoneQuery(cardAdded);
+  const confirming = useConfirmWindow();
   if (hidden || (!paid && !cancelled)) return null;
   const firstCharge = data?.firstChargeAt && formatChargeDate(data.firstChargeAt, tz.zone ?? "UTC");
   const cardCopy = firstCharge
@@ -97,9 +115,10 @@ function PaidReturnNoticeBody() {
   }
   const outcome = outcomeOf(data);
   // still TRIAL after a return: Stripe's message about the card is not in yet
-  const saving = data?.status === "TRIAL" && outcome !== "processing" && outcome !== "failed";
+  const saving =
+    confirming && data?.status === "TRIAL" && outcome !== "processing" && outcome !== "failed";
   const bad = !cardAdded && outcome === "failed";
-  const wait = !cardAdded && (outcome === "processing" || outcome === "checking");
+  const wait = saving || (!cardAdded && (outcome === "processing" || outcome === "checking"));
   const Icon = wait ? Clock : CheckCircle2;
   return (
     <div
@@ -112,7 +131,13 @@ function PaidReturnNoticeBody() {
     >
       <span className="flex items-center gap-2">
         <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
-        {saving ? "Saving your card..." : cardAdded ? cardCopy : COPY[outcome]}
+        {saving
+          ? cardAdded
+            ? "Saving your card..."
+            : "Finishing your payment..."
+          : cardAdded
+            ? cardCopy
+            : COPY[outcome]}
       </span>
       <Button size="sm" variant="ghost" onClick={() => setHidden(true)}>
         OK

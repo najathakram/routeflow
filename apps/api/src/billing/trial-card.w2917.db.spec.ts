@@ -574,6 +574,7 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
       expect(await offer(id)).toMatchObject({ eligible: false, reason: "live_subscription" });
       expect((await api.getSubscription(admin(id))) as any).toMatchObject({
         firstChargeAt: new Date("2027-01-01T12:00:00.000Z"),
+        freeDaysEndAt: new Date("2027-01-01T12:00:00.000Z"),
       });
     });
 
@@ -583,7 +584,10 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
       const after = await finish(id, await addCard(id));
       expect(after.status).toBe("ACTIVE");
       expect(after.subscription!.nextChargeAt).toEqual(new Date("2027-02-01T12:00:00.000Z"));
-      expect((await api.getSubscription(admin(id))) as any).toMatchObject({ firstChargeAt: null });
+      expect((await api.getSubscription(admin(id))) as any).toMatchObject({
+        firstChargeAt: null,
+        freeDaysEndAt: new Date("2027-02-01T12:00:00.000Z"), // Stripe takes nothing before it
+      });
     });
 
     it("a bank debit still clearing: the trial goes on until it settles", async () => {

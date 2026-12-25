@@ -174,7 +174,16 @@ export class PaymentDueService {
   ) {}
 
   async get(tenantId: string, now: Date = new Date()): Promise<PaymentDueView> {
-    return (await this.read(tenantId, now)).view;
+    const { view } = await this.read(tenantId, now);
+    if (view.thenMonthlyCents == null) return view;
+    const next = await this.prisma.tenantSubscription.findUnique({
+      where: { tenantId },
+      select: { cancelAtPeriodEnd: true, downgradeToPlanKey: true },
+    });
+    // "then $X each month" is left unsaid when it may change (a cancel, a scheduled plan change)
+    if (!next?.cancelAtPeriodEnd && !next?.downgradeToPlanKey) return view;
+    const { thenMonthlyCents: _unsaid, ...rest } = view;
+    return rest;
   }
 
   /**

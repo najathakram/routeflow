@@ -162,7 +162,7 @@ export class SubscriptionService {
 
   /** The tenant's current plan + add-ons + renewal state (settings-billing header). */
   async getSubscription(tenantId: string, opts?: { fresh?: boolean }) {
-    if (opts?.fresh) this.billingExtras?.forget(tenantId);
+    if (opts?.fresh) this.billingExtras?.forgetOnReturn(tenantId);
     const ent = await this.entitlements.resolve(tenantId);
     const version = await this.catalog.getVersionForTenant(ent.planVersionId);
     const def = version.definitions.find((d) => d.planKey === ent.planKey);
@@ -281,6 +281,11 @@ export class SubscriptionService {
       paymentMethodSummary: extras.paymentMethodSummary,
       nextCharge: extras.nextCharge,
       firstChargeAt: await this.firstChargeOf(tenantId, ent, sub),
+      // the subscription is still in Stripe's free days: nothing is charged before this, not even part of a month
+      freeDaysEndAt:
+        sub?.stripeSubId && sub.nextChargeAt && sub.nextChargeAt > new Date()
+          ? sub.nextChargeAt
+          : null,
       pastDueMonthLabel: extras.pastDueMonthLabel,
       graceEndsLabel: extras.graceEndsLabel,
       // B2: only the SERVER knows whether a pause will really happen (BILLING_PAUSE_MODE=enforced). In dark / off the

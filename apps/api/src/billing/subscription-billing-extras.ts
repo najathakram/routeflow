@@ -33,6 +33,7 @@ import { EntitlementAuthority } from "./entitlement-authority.service";
 
 const INVOICE_TTL_MS = 60_000;
 const CARD_TTL_MS = 5 * 60_000;
+const RETURN_QUIET_MS = 10_000;
 /** An interactive Stripe read never holds the request longer than this (the #2476 cap for the portal route). */
 export const INTERACTIVE_STRIPE_REQUEST = { timeoutMs: 8_000, maxNetworkRetries: 1 } as const;
 
@@ -164,6 +165,9 @@ const dayLabel = (at: Date, zone: string) =>
 export class SubscriptionBillingExtras {
   private readonly logger = new Logger(SubscriptionBillingExtras.name);
   private readonly cache = new Map<string, Cached<unknown>>();
+  /** Bumped by {@link forget}: a read that began before it must not store its old answer. */
+  private readonly generation = new Map<string, number>();
+  private readonly returnedAt = new Map<string, number>();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -203,11 +207,19 @@ export class SubscriptionBillingExtras {
    * answer about it, so the next read asks again. Per server process: another replica keeps its own until it expires.
    */
   forget(tenantId: string): void {
+    this.generation.set(tenantId, (this.generation.get(tenantId) ?? 0) + 1);
     this.cache.delete(`card:${tenantId}`);
     for (const key of this.cache.keys()) {
       if (key.startsWith(`open:${tenantId}:`)) this.cache.delete(key);
     }
     this.authority?.invalidate(tenantId); // the trial end and status too (30 s answer)
+  }
+
+  /** The return from Stripe: a second return within seconds reuses the answer. */
+  forgetOnReturn(tenantId: string): void {
+    if (Date.now() - (this.returnedAt.get(tenantId) ?? 0) < RETURN_QUIET_MS) return;
+    this.returnedAt.set(tenantId, Date.now());
+    this.forget(tenantId);
   }
 
   /** {@link forget} for the business a Stripe event is about. Never throws: clearing must not fail a webhook. */
@@ -283,6 +295,7 @@ export class SubscriptionBillingExtras {
     const key = `open:${tenantId}:${marker ?? "-"}`;
     const hit = this.cache.get(key) as Cached<OpenInvoiceFact[] | null> | undefined;
     if (hit && hit.expiresAt > Date.now()) return hit.value;
+    const generation = this.generation.get(tenantId);
     try {
       const facts = await withTimeout(
         (async () => {
@@ -317,7 +330,9 @@ export class SubscriptionBillingExtras {
         })(),
         INTERACTIVE_STRIPE_REQUEST.timeoutMs,
       );
-      this.cache.set(key, { value: facts, expiresAt: Date.now() + INVOICE_TTL_MS });
+      if (this.generation.get(tenantId) === generation) {
+        this.cache.set(key, { value: facts, expiresAt: Date.now() + INVOICE_TTL_MS });
+      }
       return facts;
     } catch (err) {
       this.logger.warn(`open invoices read failed for ${tenantId}: ${(err as Error).message}`);
@@ -373,7 +388,8 @@ export class SubscriptionBillingExtras {
 
   private async openAmount(invoiceId: string | null): Promise<number | null> {
     if (!invoiceId || !this.stripe.isConfigured) return null;
-    return this.cached(`inv:${invoiceId}`, INVOICE_TTL_MS, async () => {
+    // keyed by invoice id, which `forget` leaves alone
+    return this.cached(`inv:${invoiceId}`, INVOICE_TTL_MS, null, async () => {
       try {
         const facts = await withTimeout(
           this.stripe.getInvoiceFacts(invoiceId),
@@ -401,7 +417,7 @@ export class SubscriptionBillingExtras {
     const customerId = sub.stripeCustomerId;
     const subId = sub.stripeSubId ?? null;
     const periodEnd = sub.periodEnd ?? null;
-    return this.cached(`card:${tenantId}`, CARD_TTL_MS, async () => {
+    return this.cached(`card:${tenantId}`, CARD_TTL_MS, tenantId, async () => {
       let paymentMethodSummary: PaymentMethodSummary | null = null;
       let nextCharge: { amount: number; date: string } | null = null;
       try {
@@ -430,11 +446,18 @@ export class SubscriptionBillingExtras {
     });
   }
 
-  private async cached<T>(key: string, ttlMs: number, load: () => Promise<T>): Promise<T> {
+  private async cached<T>(
+    key: string,
+    ttlMs: number,
+    tenantId: string | null,
+    load: () => Promise<T>,
+  ): Promise<T> {
     const now = Date.now();
     const hit = this.cache.get(key) as Cached<T> | undefined;
     if (hit && hit.expiresAt > now) return hit.value;
+    const generation = this.generation.get(tenantId ?? "");
     const value = await load();
+    if (this.generation.get(tenantId ?? "") !== generation) return value;
     this.cache.set(key, { value, expiresAt: now + ttlMs });
     if (this.cache.size > 500) {
       for (const [k, v] of this.cache) if (v.expiresAt <= now) this.cache.delete(k);

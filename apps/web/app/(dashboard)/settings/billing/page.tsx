@@ -18,7 +18,7 @@ import { formatMoney } from "@/lib/format";
 import { fmtDate } from "@/lib/formatting";
 import { BillingExportButton } from "./BillingExportButton";
 import { BillingStatusCard } from "./BillingStatusCard";
-import { PaidReturnNotice } from "./PaidReturnNotice";
+import { PaidReturnNotice, useConfirmWindow } from "./PaidReturnNotice";
 import { StalePaymentLinkNotice } from "./StalePaymentLinkNotice";
 import { ADDON_QTY_MAX, AddonQuantityStepper } from "./AddonQuantityStepper";
 import { meterLabel } from "@/lib/billing-meter-label";
@@ -34,7 +34,6 @@ import { formatChargeDate } from "@/lib/payment-due";
 import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
 import { PayNowConfirm } from "@/components/billing/PayNowConfirm";
 import { usePaymentDue } from "@/lib/api/payment-due";
-import { isStripeReturn } from "@/lib/checkout-return";
 import { checkoutErrorCopy } from "@/lib/checkout-error-copy";
 import {
   useSubscription,
@@ -96,8 +95,9 @@ function TrialCard({ sub, isAdmin }: { sub: SubscriptionView; isAdmin: boolean }
   const params = useSearchParams();
   const [open, setOpen] = React.useState(params?.get("card") === "add");
   const zone = useTenantTimeZoneQuery(sub.status === "TRIAL");
+  const confirming = useConfirmWindow();
   // back from Stripe and its message not in yet: the return notice speaks, nothing asks for a plan or a card again
-  if (sub.status === "TRIAL" && isStripeReturn(params)) return null;
+  if (sub.status === "TRIAL" && confirming) return null;
   if (!isAdmin || !addsCardInTrial(sub) || !sub.trialEndsAt) return <TrialBanner sub={sub} />;
   const until = formatChargeDate(sub.trialEndsAt, zone.zone ?? "UTC");
   return (
@@ -198,7 +198,7 @@ function EnableAddonSheet({
   busy,
   syncing,
   error,
-  firstCharge,
+  chargeAhead,
   onConfirm,
   onClose,
 }: {
@@ -215,8 +215,8 @@ function EnableAddonSheet({
   /** The page is re-reading the subscription after a stale-quantity 409: Confirm waits for the new total. */
   syncing: boolean;
   error: EnableAddonError;
-  /** The day of a saved card's first charge while nothing has been charged yet, else null. */
-  firstCharge: string | null;
+  /** While Stripe takes nothing for the rest of this month: the day of the saved card's first or next charge. */
+  chargeAhead: { which: "first" | "next"; day: string } | null;
   /** Confirmed; `monthly` is the fresh preview figure the sheet showed (for the success toast).
    *  `quantity` is the TOTAL the workspace will have (the server sets the quantity, it does not add
    *  to it) and is sent for a STACKABLE add-on only. */
@@ -317,7 +317,7 @@ function EnableAddonSheet({
                 </span>
               </div>
             )}
-            {fresh && mode === "STRIPE" && !blocked && !firstCharge && (
+            {fresh && mode === "STRIPE" && !blocked && !chargeAhead && (
               <div className="mt-2 border-t border-slate-200 pt-2 font-medium tabular-nums text-slate-900">
                 About {formatMoney(proratedEstimate)} this cycle
               </div>
@@ -362,13 +362,14 @@ function EnableAddonSheet({
                       : ADDON_REFUSED_COPY}
             </p>
           )}
-          {fresh && !blocked && mode === "STRIPE" && firstCharge && (
+          {fresh && !blocked && mode === "STRIPE" && chargeAhead && (
             <p>
-              Turns on right away. Nothing is charged now. Your first charge on {firstCharge}{" "}
-              includes it, then {formatMoney(stackable ? roundMoney(unit * total) : p.monthly)}/mo.
+              Turns on right away. Nothing is charged now. Your {chargeAhead.which} charge on{" "}
+              {chargeAhead.day} includes it, then{" "}
+              {formatMoney(stackable ? roundMoney(unit * total) : p.monthly)}/mo.
             </p>
           )}
-          {fresh && !blocked && mode === "STRIPE" && !firstCharge && (
+          {fresh && !blocked && mode === "STRIPE" && !chargeAhead && (
             <p>
               Turns on right away. Prorated for the {p.daysRemaining} of {p.daysInCycle} days left
               in this cycle; the exact amount is confirmed when you turn it on and is added to your
@@ -425,10 +426,14 @@ export default function BillingSettingsPage() {
   const disable = useDisableAddon({ localErrorToast: true });
   const checkout = useCreateCheckout();
   const due = usePaymentDue({ enabled: !!sub.data }).data;
-  const zone = useTenantTimeZoneQuery(!!sub.data?.firstChargeAt).zone ?? "UTC";
-  const firstChargeDay =
-    sub.data?.firstChargeAt && !sub.data.cancelAtPeriodEnd
-      ? formatChargeDate(sub.data.firstChargeAt, zone)
+  const freeUntil = sub.data?.firstChargeAt ?? sub.data?.freeDaysEndAt;
+  const zone = useTenantTimeZoneQuery(!!freeUntil).zone ?? "UTC";
+  const chargeAhead =
+    freeUntil && !sub.data?.cancelAtPeriodEnd
+      ? {
+          which: sub.data?.firstChargeAt ? ("first" as const) : ("next" as const),
+          day: formatChargeDate(freeUntil, zone),
+        }
       : null;
   const [endTrialOpen, setEndTrialOpen] = React.useState(false);
   const [cancelOpen, setCancelOpen] = React.useState(false);
@@ -481,8 +486,8 @@ export default function BillingSettingsPage() {
           // (UNBILLED: free during a trial, otherwise the neutral "not billed online" copy).
           const out: Partial<EnableAddonResult> | undefined = res;
           const description =
-            out?.billing === "STRIPE" && firstChargeDay
-              ? `Nothing is charged now. It is part of your first charge on ${firstChargeDay}.`
+            out?.billing === "STRIPE" && chargeAhead
+              ? `Nothing is charged now. It is part of your ${chargeAhead.which} charge on ${chargeAhead.day}.`
               : out?.billing === "MANUAL"
                 ? "It will appear on your next invoice from us."
                 : out?.billing === "UNBILLED"
@@ -846,7 +851,7 @@ export default function BillingSettingsPage() {
         busy={enable.isPending}
         syncing={syncing}
         error={enableError}
-        firstCharge={firstChargeDay}
+        chargeAhead={chargeAhead}
         onConfirm={confirmEnable}
         onClose={() => setEnableTarget(null)}
       />
