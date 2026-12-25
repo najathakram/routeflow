@@ -1228,6 +1228,7 @@ export class SubscriptionMutationService {
     // SUBSCRIBE, which is what sets the period.
     const fromKey = this.resolveFromPlanKey(priorSub?.planKey, tenant?.plan);
     // W-3058: the special price as this pick would leave it, and what the business then pays for the plan it picked.
+    const published = () => this.catalog.getPublishedCatalog();
     const own =
       priorSub &&
       afterOwnMove(priorSub, {
@@ -1235,9 +1236,7 @@ export class SubscriptionMutationService {
         to: planKey,
         toHasNoPrice:
           holdsPrice(priorSub) &&
-          lacksPrice(
-            findPlanDefinition((await this.catalog.getPublishedCatalog()).definitions, toKey),
-          ),
+          lacksPrice(findPlanDefinition((await published()).definitions, toKey)),
       });
     const ownPrice = ownFigure(own, planKey, cycle);
     // SA-1347: subscribe() refuses a yearly row (assertSubscribeNotYearlyRow), so the preview never routes
@@ -1315,7 +1314,7 @@ export class SubscriptionMutationService {
     // Fetched HERE, not at the top: `getPublishedCatalog()` is uncached and `proration.quote`
     // already runs it on every /billing/quote — the SUBSCRIBE/NOOP/KEEP_CURRENT returns above
     // must not pay for it a second time. Every branch below reads it.
-    const version = await this.catalog.getPublishedCatalog();
+    const version = await published();
     const publishedTargetDef = findPlanDefinition(version.definitions, toKey);
     const publishedSourceDef = findPlanDefinition(version.definitions, fromKey);
     // Custom (Enterprise) plans are negotiated, on BOTH sides: subscribe() and upgrade() already
