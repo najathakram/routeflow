@@ -2323,7 +2323,7 @@ export class ImportService {
               requireSupplier: false,
               supplierId: supplierId ?? undefined,
               totalOwed: amount,
-              billDate: date.toISOString(),
+              billDate: (date === today ? new Date() : date).toISOString(), // no date in the file: as before, W-3087 decides
               notes: p.description ?? undefined,
               items: [],
               ...(separate ? { allowDuplicate: true } : {}),
