@@ -93,6 +93,8 @@ import {
   syncProductImagesFromLegacy,
 } from "./product-catalog-sync";
 import { costChanged, writeCostChanged, type CostVia } from "./cost-audit";
+import { onePriceLine, priceActor, writePriceLines, type PriceChange } from "./price-audit";
+export { onePriceLine };
 import {
   labelIdForText,
   labelNameKey,
@@ -142,6 +144,7 @@ import {
   propagateFamilyPrice,
   readFamilyPriceMode,
   IMPORT_FAMILY_PRICING_ON_MESSAGE,
+  PRICE_SELECT,
 } from "./family-price";
 import {
   assertValidParent,
@@ -1501,6 +1504,7 @@ export class ProductsService {
     ) {
       throw new Error("ProductsService.update changed standardCost without options.costVia");
     }
+    let countPrices: (() => void) | undefined;
     const txDone = this.prisma.tenantTransaction(async (tx: any) => {
       // units_v1: a pack edit (unit word, size or regulated section) must not invalidate the levels on
       // this product. FIRST in the tx, before any other lock: the tenant units lock (a rename holds it
@@ -1774,7 +1778,8 @@ export class ProductsService {
       // W-1504 R9: a cost write takes this row's lock first (the UPDATE right after would take it anyway), so the cost it
       // replaces is read under the lock.
       const costWrite = data.standardCost !== undefined;
-      if (costWrite) await lockProductRow(tx, tenantId, id);
+      // W-2963: a price write reads the prices it replaces under the same lock.
+      if (costWrite || hasPriceColumns(data)) await lockProductRow(tx, tenantId, id);
       // W-2207: a cost typed per a unit is read at the pack this save leaves, under the row lock (so a pack
       // change in the same save counts, and one committed meanwhile is a 409 COST_UNIT_STALE).
       // Only a cost this request typed is read per unit: a pack introduction can fill data.standardCost itself, and a
@@ -1801,7 +1806,12 @@ export class ProductsService {
       // never the pre-transaction read). A plain read: the UPDATE right after takes the row lock (house lock order).
       const before = await tx.product.findFirst({
         where: { id },
-        select: { category: true, parentProductId: true, standardCost: true },
+        select: {
+          category: true,
+          parentProductId: true,
+          standardCost: true,
+          ...PRICE_SELECT,
+        },
       });
       let row;
       try {
@@ -1902,8 +1912,11 @@ export class ProductsService {
           via,
         });
       }
+      // Only a price write compares: an unlocked `before` must not give a rename a price line.
+      const priceChanges: PriceChange[] =
+        before && hasPriceColumns(data) ? [{ productId: id, before, after: row }] : [];
       if (family.propagate) {
-        const moved = await propagateFamilyPrice(tx, { tenantId, familyId: id });
+        const moved = await propagateFamilyPrice(tx, { tenantId, familyId: id, priceChanges });
         propagatedRows = moved.recipes;
       }
       if (familyBefore) {
@@ -1915,10 +1928,18 @@ export class ProductsService {
           variantIds: moveVariantIds,
           flagged: blankTiersFlagged,
           actorId: options?.actorId,
+          priceChanges,
         });
         movedVariants = moved;
         propagatedRows += moved;
       }
+      countPrices = await writePriceLines(tx, tenantId, priceChanges, {
+        actor: priceActor(
+          options?.actorId,
+          options?.impersonatedBy,
+          options?.costVia === "IMPORT" ? "IMPORT" : undefined,
+        ),
+      });
       return row;
     });
     // H2: a reparent's deadlock / write conflict (40P01, 40001, P2034 in any shape: the shared L-221 predicate) is the
@@ -1934,6 +1955,7 @@ export class ProductsService {
       }
       throw e;
     });
+    countPrices?.();
     // suppressEmit lets a caller that loops this method (bulkAssignParent) emit
     // ONE coalesced event after the loop instead of one per row.
     if (!options?.suppressEmit && wroteRow) this.emitProductChanged(id, "updated");
@@ -2163,6 +2185,7 @@ export class ProductsService {
    * uniqueness, tobacco addon, …) and one failure doesn't abort the rest —
    * per-item success/failure is reported back to the caller.
    */
+  @onePriceLine
   async bulkAssignParent(
     dto: BulkAssignParentDto,
     actor?: { actorId?: string | null; actorName?: string | null },

@@ -40,6 +40,10 @@ const REMAINING: Record<string, { count: number; why: string }> = {
     count: 1,
     why: "a write of the customer's own tier field, not a price read",
   },
+  "products/price-audit.ts": {
+    count: 1,
+    why: "W-2963 History line: the list price a tier gave and gives; charges and shows no cart price",
+  },
   "invoices/invoices.service.ts": {
     count: 1,
     why: "derivedBaseCustomer.tier: the default tier that describes an old-client Piece echo; the CHARGED pack price is the layer's (manual-invoice-context.units-prices-v2.spec A-7)",

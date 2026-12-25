@@ -10,6 +10,7 @@ import {
 import { BillingService } from "./billing.service";
 import { openCheckoutSession } from "./open-checkout-session";
 import { PlanCatalogService } from "./plan-catalog.service";
+import { snapToBoundary } from "./rf-invoice/calendar-windows";
 import { SettingsBillingController } from "./settings-billing.controller";
 import { firstChargeAnchor } from "./checkout-anchor";
 
@@ -693,6 +694,20 @@ describe("AUTOPAY-1 W1.10: a bodyless Pay now re-checks its shown terms under th
       monthly: 98.996,
     });
     await expect(h.billing.checkoutPayNowLines("t1")).resolves.toMatchObject({ monthly: 99 });
+  });
+
+  it("W-3091: lines priced for a scheduled move say so, with the day the bills change", async () => {
+    const h = make();
+    expect(await h.billing.checkoutPayNowLines("t1")).not.toHaveProperty("move");
+    h.pricing.scheduledPrice.mockResolvedValue({
+      planKey: "GROWTH",
+      planName: "GROWTH",
+      monthly: 149,
+      effectiveAt: new Date("2027-01-31T23:59:59Z"),
+    } as never);
+    expect(await h.billing.checkoutPayNowLines("t1")).toMatchObject({
+      move: { planName: "GROWTH", at: snapToBoundary(new Date("2027-01-31T23:59:59Z")) },
+    });
   });
 });
 

@@ -32,6 +32,8 @@ export interface TenantPricingResponse {
   annual: number | null;
   source: "override" | "catalog" | null;
   currency: string;
+  /** A scheduled move to another package. Absent on an older API. */
+  scheduled?: { planKey: string; monthly: number | null; effectiveAt: string } | null;
   /** The special price of the plan the business is on — prefill the editor from it, never from the resolution. */
   override: { monthly: number | null; annual: number | null };
   /** W-3058: a special price kept for another plan, not used on this one. Absent on older servers. */

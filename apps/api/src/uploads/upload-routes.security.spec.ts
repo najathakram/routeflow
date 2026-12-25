@@ -315,6 +315,7 @@ describe("POST /vendor-bills/scan-invoice", () => {
             }));
             return Promise.resolve({ ok: true });
           },
+          sameLinesBills: async () => [],
         },
       },
     ]);
