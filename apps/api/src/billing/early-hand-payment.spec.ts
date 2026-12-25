@@ -119,7 +119,7 @@ describe("a payment recorded before the paid time ends", () => {
     expect(b.period()[1]).toBe("2027-03-21T15:00:00.000Z");
   });
 
-  it("a page from before this rule sends no id: a trial's payment starts today, as it did", async () => {
+  it("no id (an older page, or New business, whose row has an end date nobody was offered): it starts today", async () => {
     const b = handPayments({ trialEndsAt: "2027-01-20T15:00:00Z" });
     await b.pay("2027-01-10T11:00:00Z", 30, { lastPaymentId: undefined });
     expect(b.period()[0]).toBe("2027-01-10T11:00:00.000Z");
@@ -360,6 +360,24 @@ describe("the invoice issuer", () => {
     await b.nightsUntil("2027-01-28T00:00:00Z");
     expect(open(b)).toEqual(["2027-02-01T12:00:00.000Z"]);
   });
+
+  const day = (d: Date) => d.toISOString().slice(0, 10);
+  const billedSince = (b: ReturnType<typeof handPayments>, at: string) =>
+    b.invoices
+      .filter((i) => i.issuedAt > new Date(at))
+      .map((i) => [day(i.periodStart), day(i.periodEnd), i.amount]);
+
+  it("a payment cut short later: of a month that is paid in part, only the other days are billed", async () => {
+    const b = handPayments();
+    await b.pay("2027-04-22T12:00:00Z", 30);
+    await b.nightsUntil("2027-07-23T12:00:00Z");
+    await b.pay("2027-07-23T12:00:00Z", 90); // May 22 to August 20
+    await b.nightsUntil("2027-09-14T12:00:00Z");
+    b.invoices.find((i) => i.periodStart.toISOString().startsWith("2027-08-20"))!.status = "PAID";
+    await b.pay("2027-09-14T12:00:00Z", 30, replace); // it ends June 21
+    await b.nightsUntil("2027-09-20T00:00:00Z");
+    expect(billedSince(b, "2027-09-14T12:00:00Z")).toEqual([["2027-08-01", "2027-08-20", 60.68]]);
+  });
 });
 
 describe("calendars", () => {
@@ -399,6 +417,16 @@ describe("what the Billing tab shows before Record", () => {
     await b.pay("2027-01-10T12:00:00Z", 90);
     const [start, end] = b.period();
     expect(p.covers[90].add).toEqual({ from: new Date(start), to: new Date(end) });
+  });
+
+  it("a payment whose time is over: the days in its place, also when all of them are past", async () => {
+    const b = handPayments();
+    await b.pay("2027-01-10T11:00:00Z", 365);
+    b.at("2027-04-10T11:00:00Z");
+    expect((await preview(b)).covers[30].replace).toEqual({
+      from: new Date("2027-01-10T11:00:00Z"),
+      to: new Date("2027-02-09T11:00:00Z"),
+    });
   });
 
   it("nothing recorded yet: no payment to replace", async () => {
@@ -443,7 +471,7 @@ describe("the business around the payment", () => {
   });
 });
 
-/** Payments minutes, weeks or months apart, some put right within the day, some invoices paid: 300 seeded histories. */
+/** Payments minutes, weeks or months apart, some put right within the day or later, some invoices paid: 300 seeded histories. */
 describe("300 histories", () => {
   const DAY = 86_400_000;
   const random = (seed: number) => () => {
@@ -470,13 +498,15 @@ describe("300 histories", () => {
       const trialEndsAt = r() < 0.2 ? new Date(t + r() * 14 * DAY).toISOString() : undefined;
       const b = handPayments({ trialEndsAt });
       const counts: number[] = [];
+      let late = false;
       for (let i = 0; i < 1 + r() * 3; i++) {
         const soon = r() < 0.4;
         if (i) t += 180_000 + Math.floor(r() * (soon ? 0.9 : 70) * DAY);
         await b.nightsUntil(date(), 5);
         const due = b.invoices.find((x) => x.status === "OPEN" && !x.needsReview);
         if (due && r() < 0.4) due.status = "PAID";
-        const replaceLast = soon && counts.length > 0 && r() < 0.5;
+        const replaceLast = counts.length > 0 && r() < (soon ? 0.5 : 0.15);
+        late ||= replaceLast && !soon;
         const length = [30, 30, 90, 180, 365][Math.floor(r() * 5)];
         try {
           await b.pay(date(), length, { paymentRef: String(i), replaceLast });
@@ -512,7 +542,8 @@ describe("300 histories", () => {
       ];
       const leftOut = (to - from) / DAY - union(all);
       // an end within a day of the 1st is the 1st: that day (here of two ends at most) is not billed or given back
-      if (Math.abs(twice) > 1.01 || leftOut > 2.01) wrong.push({ seed, twice, leftOut });
+      // a payment cut short after its new end leaves the days up to the next 1st to a person
+      if (Math.abs(twice) > 1.01 || (leftOut > 2.01 && !late)) wrong.push({ seed, twice, leftOut });
     }
     expect(wrong).toEqual([]);
   }, 60_000);

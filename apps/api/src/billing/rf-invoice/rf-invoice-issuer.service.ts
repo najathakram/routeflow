@@ -57,6 +57,8 @@ export interface IssueWindow {
    * full annual price for fewer days: `issuePeriod` raises the review notice instead and writes nothing.
    */
   needsRuling?: boolean;
+  /** W-3061: the days left of a period that is paid in part: priced by the day. */
+  byDays?: boolean;
 }
 
 /** The subscription fields the issuer reads (the cron's `select`, and what DB-3 / PR2 pass in). */
@@ -221,7 +223,8 @@ export class RfInvoiceIssuerService {
    *       twice) and the window is skipped when fully covered. An alignment window that ends within the
    *       lead pulls the following full month in the same run (the look-past uses RF_INVOICE_LEAD_DAYS
    *       even under issue-now), so a December invoice is never due ~36 h after it is created.
-   * W-3061: a period that is paid from end to end (recorded payments, PAID invoices), both ends snapped, is not due.
+   * W-3061: days that are paid (recorded payments, PAID invoices) are never due again. Of a period paid in part, both
+   * ends snapped, only the other days are, less those an open invoice asks for already.
    */
   async windowsFor(
     sub: IssuerSubscription,
@@ -232,10 +235,12 @@ export class RfInvoiceIssuerService {
     if (due.length === 0) return due;
     const { windows } = await coveredFromNow(this.prisma, sub.tenantId, new Date(0));
     const paid = windows.filter((w) => w.status === "PAID");
-    return due.filter(
-      (w) =>
-        uncoveredSpans(snapToBoundary(w.periodStart), snapToBoundary(w.periodEnd), paid).length > 0,
-    );
+    return due.flatMap((w) => {
+      const [from, to] = [snapToBoundary(w.periodStart), snapToBoundary(w.periodEnd)];
+      const [first] = uncoveredSpans(from, to, paid);
+      if (first && +first.periodStart === +from && +first.periodEnd === +to) return [w];
+      return uncoveredSpans(from, to, windows).map((days) => ({ ...w, ...days, byDays: true }));
+    });
   }
 
   private async uninvoicedWindows(

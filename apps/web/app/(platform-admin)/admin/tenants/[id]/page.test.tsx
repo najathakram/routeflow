@@ -1850,6 +1850,9 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
       mockFetchPricing.mockResolvedValue(pricing);
       await open();
       await screen.findByText(/^Covers/);
+      fireEvent.change(reference(), { target: { value: "CHQ-1" } });
+      fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "paid at the door" } });
+      fireEvent.change(field("Payment method"), { target: { value: "CHECK" } });
       fireEvent.click(tick());
       mockFetchPricing.mockResolvedValue({ ...PRICING, handPayments: hand("m3", "01-12", 30) });
       await act(async () => {
@@ -1873,6 +1876,33 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
       expect(post(0)).toMatchObject({ lastPaymentId: "m1", replaceLast: true });
       await waitFor(() => expect(tick()).toHaveAccessibleName(/January 12 \(30 days\)/));
       expect(tick()).not.toBeChecked();
+
+      // the page has read the payments again and kept what was typed
+      fireEvent.click(tick());
+      fireEvent.click(submit());
+      await waitFor(() => expect(posted()).toHaveLength(2));
+      expect(post(1)).toMatchObject({
+        paymentRef: "CHQ-1",
+        notes: "paid at the door",
+        paymentMethod: "CHECK",
+        lastPaymentId: "m3",
+        replaceLast: true,
+      });
+    });
+
+    it("the days in the old payment's place are shown also when they are all past", async () => {
+      const past = { from: "2025-01-10T15:00:00.000Z", to: "2025-02-09T15:00:00.000Z" };
+      const covers = { 30: { add: hand("m1", "01-10", 365).covers[30].add, replace: past } };
+      mockFetchPricing.mockResolvedValue({
+        ...PRICING,
+        handPayments: { ...hand("m1", "01-10", 365), covers },
+      });
+      await open();
+      await screen.findByText(/^Covers/);
+      fireEvent.click(tick());
+      expect(
+        screen.getByText(/^Covers January 10, 2025 to February 9, 2025\. After/),
+      ).toBeInTheDocument();
     });
 
     it("no payment recorded yet: no tick, and the page says it saw none", async () => {
