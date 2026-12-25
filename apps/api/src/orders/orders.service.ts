@@ -2354,6 +2354,7 @@ export class OrdersService implements OnApplicationBootstrap {
           // SA-422 (1): a buyer save never deletes the seller's CANCELLED rows (F07 reopen marks).
           // rows 352 / 373b: the ONE pairing helper (buyer names lines by orderItemId, staff / driver by id)
           pairEditLines(list, order, productMap, buyerCategoryMap, user, opts);
+          const held = keep.heldByName(heldById, order.lineItems ?? [], list.items); // W-3100: a line re-created meanwhile
           // W-1187: a list edit never rearranges; slots are planned BEFORE the delete recreates the lines.
           const slotPlan = replaceSlotPlanner(order.lineItems ?? []);
           const carry = await captureLineCarry(tx, order.lineItems ?? [], list.items); // #2717 SA-591(b)
@@ -2368,7 +2369,7 @@ export class OrdersService implements OnApplicationBootstrap {
           const splitPromos = isBuyerEdit
             ? keep.planPromos(
                 list.items,
-                heldById,
+                held,
                 packLines,
                 productMap,
                 denom.products,
@@ -2408,7 +2409,7 @@ export class OrdersService implements OnApplicationBootstrap {
             const product = productMap.get(item.productId);
             if (!product) throw new BadRequestException(`Product ${item.productId} not found`);
             // Row 355: pack vs pieces per LINE, from its own unit fields (`piecesDenominated`).
-            const upb = Number(product.unitsPerBox ?? 0);
+            const upb = keep.linePackOf(item, held, product.unitsPerBox); // W-3100: the line's own
             const shouldSplit = upb > 1 && denom.isPieces(item);
             // SA-601 / #2780 (PACK ONLY): a PLAIN buyer qty (no boxes/pieces/unitLabel) naming no line
             // (SA-1118, under namesLines; legacy: a product NEW to the order) is the DEFAULT SELLING
@@ -2433,11 +2434,11 @@ export class OrdersService implements OnApplicationBootstrap {
             const { priced, stamp } = keep.priceReplacedLine({
               product,
               item: item as typeof item & { productId: string },
-              held: heldById,
+              held,
               isBuyerEdit,
               user, // B1036: a DRIVER's list too: tier price, but a re-listed line keeps its stored one
               bogoPromos,
-              group: splitPromos.get(item.productId),
+              groups: splitPromos,
               tier: buyerCpMap.get(item.productId) ?? buyerDefaultTier,
               layer: buyerPc.layer(product),
               buyerPromos,
@@ -2658,11 +2659,15 @@ export class OrdersService implements OnApplicationBootstrap {
             // a mid-loop refusal was already rolled back by the surrounding transaction either
             // way, but this keeps the delete from ever starting on a payload that's going to
             // refuse.
+            const held = keep.heldByName(heldById, order.lineItems ?? [], dto.items);
+            const soldPacks = new Map<object, number | undefined>(); // W-3100
             for (const item of dto.items) {
               if (!item.productId) continue;
               const product = productMap.get(item.productId);
               if (!product) throw new BadRequestException(`Product ${item.productId} not found`);
-              assertReplaceAllPackMatchesLive(item, Number(product.unitsPerBox ?? 0));
+              const live = Number(product.unitsPerBox ?? 0);
+              const sold = keep.linePackOf(item, held, live);
+              soldPacks.set(item, assertReplaceAllPackMatchesLive(item, live, sold));
             }
 
             // #2717 SA-591(b): a surviving FIXED line keeps its stamp + components (I11).
@@ -2704,7 +2709,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 await unitEdit.createUnitLine(uctx, orderId, product, unitRow, item, pos++, true);
                 continue;
               }
-              const built = buildReplaceAllLineData(itemCtx, item, product);
+              const built = buildReplaceAllLineData(itemCtx, item, product, soldPacks.get(item));
               if (!built) continue;
               const made = await tx.orderItem.create({
                 data: { orderId, ...built, position: pos++, authorChannel: authorOf(product.id) },

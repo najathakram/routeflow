@@ -37,6 +37,8 @@ interface ExistingLineForReplaceAll {
   category: CarriedCategorySource;
   /** B297 row 355: its createdAt, carried too (the free-unit allocation is oldest first by createdAt). */
   createdAt?: Date | string | null;
+  /** W-3100: its free-unit snapshot, for a line rebuilt in the pack it was sold in. */
+  bogo?: ReturnType<typeof buildBogoCounterpart>;
 }
 
 /**
@@ -92,6 +94,7 @@ export function buildExistingLineMaps(
     if (!li.id || li.status === "CANCELLED") continue;
     const entry: ExistingLineForReplaceAll = {
       ...(li.createdAt ? { createdAt: li.createdAt } : {}),
+      ...(Number((li as any).promoFreeUnits ?? 0) > 0 ? { bogo: buildBogoCounterpart(li) } : {}),
       unitPrice: Number(li.unitPrice),
       priceType: li.priceType,
       originalPrice: li.originalPrice != null ? Number(li.originalPrice) : null,
@@ -167,8 +170,11 @@ export interface ReplaceAllLineBuildCtx {
 export function buildReplaceAllLineData(
   ctx: ReplaceAllLineBuildCtx,
   item: UpdateOrderItemsDto["items"][number],
-  product: any,
+  liveProduct: any,
+  /** W-3100: rebuild in the pack the stored line was sold in (`assertReplaceAllPackMatchesLive`), not today's. */
+  soldPack?: number,
 ): Record<string, unknown> | null {
+  const product = soldPack ? { ...liveProduct, unitsPerBox: soldPack } : liveProduct;
   // Recompute qty from boxes/pieces when the operator split a boxed
   // product (matches createOrder's authority). Normalize to integers and
   // roll loose pieces >= unitsPerBox into boxes. Falls back to plain qty.
@@ -203,9 +209,10 @@ export function buildReplaceAllLineData(
   // land where a qty edit of the same line lands (:3529-3675 is the
   // semantic oracle), never a bare re-create at full price.
   // W-3008: an entry that names its stored line takes that line's own snapshot.
-  const bogoCounterpart = ctx.bogoCounterparts.get(
-    (item as { sourceLineId?: string }).sourceLineId ?? productId,
-  );
+  const sourceLineId = (item as { sourceLineId?: string }).sourceLineId;
+  const bogoCounterpart = soldPack
+    ? ctx.existingLineById.get(sourceLineId ?? "")?.bogo
+    : ctx.bogoCounterparts.get(sourceLineId ?? productId);
   const bogoPriceUnchanged =
     bogoCounterpart != null &&
     (overridePrice === null ||
@@ -216,7 +223,6 @@ export function buildReplaceAllLineData(
   // SA-124f item 1 / SA-124i (option i): a folded payload item carries `sourceLineId` when
   // foldMergeItems seeded its bucket from an existing line — not a DTO field (see the ctx
   // interface's comment), read loosely since UpdateOrderItemsDto has no such property.
-  const sourceLineId = (item as { sourceLineId?: string }).sourceLineId;
   const replaceAllExisting = sourceLineId
     ? ctx.existingLineById.get(sourceLineId)
     : ctx.existingLineByProduct.get(productId);
@@ -279,6 +285,7 @@ export function buildReplaceAllLineData(
   // B661-sweep: box-unaware multiply, converts to regulatedUnitBasis in a follow-up PR.
   const qtyPieces = boxes != null ? qty : upb > 1 ? qty * upb : qty;
   const qtyUnits = boxes != null ? boxes : qty;
+  const freeAsSold = soldPack && bogoCounterpart?.boxes === boxes && bogoCounterpart?.qty === qty;
   const priced: {
     unitPrice: number;
     originalPrice: number | null;
@@ -295,15 +302,17 @@ export function buildReplaceAllLineData(
         // Copies the stored-price qty-edit branch's rescale shape
         // verbatim (:3615-3632 is the oracle) — same promos context,
         // same product row, oldUnits/newUnits in whole selling units.
-        freeUnits: rescaleBogoFreeUnits({
-          promos: ctx.bogoPromos,
-          productId: productId,
-          category: product.category ?? null,
-          unitPrice: bogoCounterpart.unitPrice,
-          storedFreeUnits: bogoCounterpart.promoFreeUnits,
-          oldUnits: bogoCounterpart.boxes != null ? bogoCounterpart.boxes : bogoCounterpart.qty,
-          newUnits: boxes != null ? boxes : qty,
-        }),
+        freeUnits: freeAsSold
+          ? bogoCounterpart.promoFreeUnits
+          : rescaleBogoFreeUnits({
+              promos: ctx.bogoPromos,
+              productId: productId,
+              category: product.category ?? null,
+              unitPrice: bogoCounterpart.unitPrice,
+              storedFreeUnits: bogoCounterpart.promoFreeUnits,
+              oldUnits: bogoCounterpart.boxes != null ? bogoCounterpart.boxes : bogoCounterpart.qty,
+              newUnits: boxes != null ? boxes : qty,
+            }),
       }
     : createMergeOverride
       ? {

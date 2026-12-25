@@ -79,7 +79,7 @@ describe("stock writers read the LOCKED row, not the pre-tx read (SA-767 L-2)", 
         sql: (c[0] as string[]).join("?"),
         order: lockStatement.mock.invocationCallOrder[i],
       }))
-      .filter((c) => c.sql.includes("FOR UPDATE"));
+      .filter((c) => c.sql.includes("FOR NO KEY UPDATE"));
 
   /** The lock statement ran before the call number `n` (1-based) of `fn`. */
   const lockedBefore = (fn: jest.Mock, n: number) =>
@@ -182,7 +182,7 @@ describe("stock writers read the LOCKED row, not the pre-tx read (SA-767 L-2)", 
     expect(calls).toHaveLength(1 + 2);
     expect(lockedBefore(insert(), 1)).toBe(true);
     const firstLockValues = lockStatement.mock.calls
-      .filter((c) => (c[0] as string[]).join("?").includes("FOR UPDATE"))[0]
+      .filter((c) => (c[0] as string[]).join("?").includes("FOR NO KEY UPDATE"))[0]
       .slice(1)
       .flat();
     expect(firstLockValues).toEqual(expect.arrayContaining(["prod-1", "prod-2"]));

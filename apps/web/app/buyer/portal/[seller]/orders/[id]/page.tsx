@@ -49,6 +49,7 @@ import {
   type EditRow,
   type EditRowUnit,
 } from "@routeflow/pricing";
+import { lineDisplayPack } from "@/lib/line-own-pack";
 import { buyerEditPayloadItems } from "@/lib/buyer-edit-payload";
 import { BUYER_EDIT_INVOICES_NEED_REVIEW_COPY } from "@/lib/buyer-edit-refusal-copy";
 import {
@@ -116,6 +117,11 @@ interface BuyerEditLine {
 /** B1395: the row as the one pricing helper reads it (step, typed count and limit all go through it). */
 function editRowOf(i: BuyerEditLine): EditRow {
   return { orderItemId: i.orderItemId, qty: i.qty, unitsPerBox: i.unitsPerBox, unit: i.editUnit };
+}
+
+/** W-3100: a box line is counted, priced and saved in the pack it was SOLD in, even when the product's changed since. */
+function rowPack(li: BuyerOrder["lineItems"][number]): number | null {
+  return lineDisplayPack(li) ?? li.product?.unitsPerBox ?? null;
 }
 
 /** W-2968: a Case line counts in Cases at its OWN stored pack, never the product's. */
@@ -768,14 +774,14 @@ export default function BuyerOrderDetailPage() {
         name: li.product!.name,
         unit: li.product!.unit,
         unitPrice: Number(li.unitPrice),
-        unitsPerBox: li.product!.unitsPerBox ?? null,
+        unitsPerBox: rowPack(li),
         boxSplit: li.boxes != null || li.pieces != null,
         editUnit: seedEditRowUnit({
           orderItemId: li.id,
           qty: Number(li.qty),
           boxes: li.boxes,
           pieces: li.pieces,
-          unitsPerBox: li.product!.unitsPerBox ?? null,
+          unitsPerBox: rowPack(li),
         }),
         ...(li.unitLabel ? unitLineRow(li) : {}),
         // BUY_N_GET_M snapshot + the whole-unit count it was earned at, so the

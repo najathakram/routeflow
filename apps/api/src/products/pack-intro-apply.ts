@@ -106,7 +106,7 @@ export async function applyPackIntroduction(
     const taken = await findOpenCountConflicts(tx, [productId]);
     if (taken.length > 0) throw productInOpenCount(taken);
   }
-  await lockProductsForStock(tx, tenantId, [productId]);
+  await lockProductsForStock(tx, tenantId, [productId], { forUpdate: true });
   if (input.reading === "box") await refuseOpenOwnUnitLines(tx, tenantId, productId);
   const stored = await tx.product.findUniqueOrThrow({
     where: { id: productId },
