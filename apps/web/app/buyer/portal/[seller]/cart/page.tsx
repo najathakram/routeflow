@@ -113,6 +113,16 @@ export default function BuyerCartPage() {
     null,
   );
   const [orderError, setOrderError] = React.useState<string | null>(null);
+  // The message sits under the button, below a phone's screen: each new one is brought into view.
+  const orderErrorRef = React.useRef<HTMLDivElement>(null);
+  React.useEffect(() => {
+    if (!orderError) return;
+    const calm = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    orderErrorRef.current?.scrollIntoView?.({
+      block: "center",
+      behavior: calm ? "auto" : "smooth",
+    });
+  }, [orderError]);
   // A refusal of this cart's order key (lib/buyer-order-conflict.ts): fixed copy and a way out.
   const [conflict, setConflict] = React.useState<BuyerKeyRefusal | null>(null);
   // A changed cart may be over an order that has since been cancelled: the box reads it.
@@ -936,7 +946,11 @@ export default function BuyerCartPage() {
           )}
 
           {orderError && (
-            <div role="alert" className="rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger">
+            <div
+              ref={orderErrorRef}
+              role="alert"
+              className="rounded-lg bg-danger-bg px-3 py-2 text-xs text-danger"
+            >
               {orderError}
             </div>
           )}

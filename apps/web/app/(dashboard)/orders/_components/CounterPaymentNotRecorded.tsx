@@ -29,7 +29,7 @@ export function CounterPaymentNotRecorded({
 }: {
   receipt: CounterSaleResponse;
   /** the server's answer to the resend replaces the receipt on screen */
-  onReceipt: (next: CounterSaleResponse) => void;
+  onReceipt: (next: CounterSaleResponse & { paymentUnconfirmed?: boolean }) => void;
 }) {
   const createSale = useCreateCounterSale();
   const role = (useOptionalAuth()?.user as { role?: string } | null | undefined)?.role;
@@ -64,8 +64,11 @@ export function CounterPaymentNotRecorded({
       });
       onReceipt({ ...next, method: next.method ?? sale.dto.payment.method });
     } catch (err) {
+      const unknown = outcomeUnknown(err);
+      // the receipt's title must not say "not recorded" about a payment that may be stored
+      if (unknown) onReceipt({ ...receipt, paymentUnconfirmed: true });
       setError(
-        outcomeUnknown(err) // the same sale key: a second press records it once
+        unknown // the same sale key: a second press records it once
           ? "We couldn't confirm the payment. Check the invoice, or press Record anyway again: it won't be recorded twice."
           : "The payment could not be recorded. Try again, or record it on the invoice.",
       );

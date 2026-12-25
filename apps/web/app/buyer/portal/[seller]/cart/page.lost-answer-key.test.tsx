@@ -860,6 +860,31 @@ describe("W-2977: the answer is lost", () => {
     expect(keyOf(1)).toBe(keyOf(0));
   });
 
+  // At 390 px the message is drawn below the screen: each press brings it into view.
+  it.each<[string, () => unknown, boolean]>([
+    ["a lost answer", lost, false],
+    ["a 500", () => failWith(500, {}), false],
+    ["a refusal", () => failWith(400, { message: "Minimum order is $50." }), false],
+    ["a lost answer, reduced motion", lost, true],
+  ])("%s: the message is scrolled into view, again on the next press", async (_n, answer, calm) => {
+    const scroll = jest.fn();
+    Element.prototype.scrollIntoView = scroll;
+    jest
+      .spyOn(window, "matchMedia")
+      .mockImplementation((q) => ({ matches: calm && q.includes("reduce") }) as MediaQueryList);
+    answer();
+    answer();
+    mount();
+    await press(1);
+    const box = await failed();
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(1));
+    expect(scroll.mock.instances[0]).toBe(box);
+    expect(scroll).toHaveBeenCalledWith({ block: "center", behavior: calm ? "auto" : "smooth" });
+    await press(2);
+    await waitFor(() => expect(scroll).toHaveBeenCalledTimes(2));
+    expect(scroll.mock.instances[1]).toBe(await failed());
+  });
+
   it("a 503 with a code keeps its own words", async () => {
     failWith(503, { code: "INVOICE_SWITCH_UNREADABLE", message: "Nothing was saved." });
     mount();
