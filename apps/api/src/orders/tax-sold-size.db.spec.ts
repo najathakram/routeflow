@@ -9,6 +9,7 @@ jest.mock("../storage/compress.util", () => ({ compressDocument: jest.fn() }));
 jest.mock("../notifications/notifications.service", () => ({ NotificationsService: jest.fn() }));
 
 import { describeDb } from "../common/testing/db-spec";
+import { OrdersController } from "./orders.controller";
 import {
   A,
   A_BOXES,
@@ -16,7 +17,7 @@ import {
   buildSoldPackWorlds,
   type Sold,
   type SoldPackWorld,
-} from "./testing/sold-pack-world";
+} from "./testing/sold-pack-world.db.spec";
 
 type World = SoldPackWorld;
 const cents = (n: number) => Math.round(n * 100) / 100;
@@ -108,6 +109,20 @@ describeDb("W-3068: a tax per piece follows the pack the line was sold in", () =
       await settled(w, { tax: 2.5 });
     });
 
+    it.each(["admin", "buyer"] as const)("%s orders one more into the open order", async (who) => {
+      const w = await worlds.world(sold);
+      await w.pending(right(sold, 1).tax);
+      await w.repack();
+      const none: any = {};
+      const door = new OrdersController(w.h.orders, none, none, none, none);
+      const box = who === "admin" && sold.to ? { qty: 24, boxes: 1, pieces: 0 } : { qty: 1 }; // staff's bare 1 is a piece
+      const items = [{ productId: w.product.id, ...box }];
+      const staff = { customerId: w.customer.id, mergeChoice: "merge" };
+      await w.run(() => door.create({ items, ...(who === "admin" && staff) } as any, w[who]));
+      expect(await w.orders()).toHaveLength(1);
+      await settled(w, { tax: 2.5 });
+    });
+
     it("an old and a new order merged, then one more [A 4.80, B 0.20]", async () => {
       const w = await worlds.world(sold);
       await w.pending(right(sold, 1).tax);
@@ -119,33 +134,29 @@ describeDb("W-3068: a tax per piece follows the pack the line was sold in", () =
       await settled(w, { tax: cents(2.5 + right(sold, 1).tax) });
     });
 
-    it.each(["memo", "PENDING payment", "DRAFT payment"])(
+    it.each(["memo", "return", "PENDING payment", "DRAFT payment"])(
       "still saves beside a %s",
       async (what) => {
         const w = await worlds.world(sold);
         await w.sent(2);
         const { tax } = right(sold, 1);
         if (what === "memo") await w.memo(sold.price + tax);
+        else if (what === "return") await w.goodsBack();
         else await w.pay(cents(2 * (sold.price + tax)), what.split(" ")[0]);
         await w.repack();
         await w.plainSave();
-        await settled(w, right(sold, 2));
+        const { pieces, reported, ...money } = right(sold, 2);
+        // The state report has the return's one taken off.
+        const back = what === "return" ? 2 : 1;
+        await settled(w, { ...money, pieces: pieces / back, reported: reported / back });
       },
     );
   });
 
-  it("B from a buyer's added product: paid, nothing changed [37.10], then quantity 2", async () => {
+  it("B from a buyer's added product: paid, nothing changed [37.20], then quantity 2", async () => {
     const w = await worlds.world(B);
     const other = await w.newProduct(null, 1);
-    await w.pending(0, 1, {
-      productId: other.id,
-      unitPrice: 1,
-      subtotal: 1,
-      trackedCategoryId: null,
-      categoryTaxType: null,
-      categoryTaxRate: null,
-      categoryPriceIncludesTax: null,
-    });
+    await w.pending(0.1, 1, { productId: other.id, unitPrice: 1, subtotal: 1 });
     const items = [
       { productId: other.id, qty: 1 },
       { productId: w.product.id, qty: 1 },
@@ -158,9 +169,9 @@ describeDb("W-3068: a tax per piece follows the pack the line was sold in", () =
     await w.pay();
     await w.repack();
     await w.update({ items: [{ id: line.id, notes: "x" }] });
-    expect(await w.figures()).toMatchObject({ tax: 2.4, total: 39.4, state: "PAID", pieces: 24 });
+    expect(await w.figures()).toMatchObject({ tax: 2.5, total: 39.5, state: "PAID", pieces: 25 });
     await w.update({ items: [{ id: line.id, qty: 2 }] });
-    await settled(w, { tax: 4.8, total: 77.8, invTotal: 77.8, state: "PARTIAL", pieces: 48 });
+    await settled(w, { tax: 4.9, total: 77.9, invTotal: 77.9, state: "PARTIAL", pieces: 49 });
   });
 
   it("a pack typed on the web form (24, 1 box) stays right", async () => {

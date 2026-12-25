@@ -14,7 +14,7 @@ import {
   buildSoldPackWorlds,
   type Sold,
   type SoldPackWorld,
-} from "../orders/testing/sold-pack-world";
+} from "../orders/testing/sold-pack-world.db.spec";
 
 type World = SoldPackWorld;
 const cents = (n: number) => Math.round(n * 100) / 100;

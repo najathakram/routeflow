@@ -1,9 +1,26 @@
+/** A `.db.spec.ts` on purpose: the writer censuses scan production files only, and this one only seeds throwaway tenants. */
+jest.mock("../../invoices/invoice-pdf.service", () => ({ InvoicePdfService: jest.fn() }));
+jest.mock("../../storage/compress.util", () => ({ compressDocument: jest.fn() }));
+jest.mock("../../notifications/notifications.service", () => ({ NotificationsService: jest.fn() }));
+
 import { randomUUID } from "crypto";
 import { Logger } from "@nestjs/common";
+import { Test } from "@nestjs/testing";
+import { AuditService } from "../../audit/audit.service";
+import { EntitlementsService } from "../../billing/entitlements.service";
+import { describeDb } from "../../common/testing/db-spec";
+import { CreditNotesService } from "../../credit-notes/credit-notes.service";
+import { RouteFlowGateway } from "../../gateways/routeflow.gateway";
+import { NumberingService } from "../../import/numbering.service";
 import { buildInvoiceLedHarness } from "../../invoices/correction/testing/invoice-led-db-harness";
 import { UpdateFromOrderService } from "../../invoices/update-from-order";
 import { OrderTemplatesService } from "../../order-templates/order-templates.service";
+import { PrismaService } from "../../prisma/prisma.service";
 import { ProductsService } from "../../products/products.service";
+import { RegulatedLedgerService } from "../../regulated/regulated-ledger.service";
+import { ReturnUndoService } from "../../returns/return-undo";
+import { ReturnsService } from "../../returns/returns.service";
+import { CommissionEngineService } from "../../sales-agents/commission-engine.service";
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const { assertTestTenant } = require("../../../../../scripts/lib/test-tenants.cjs");
@@ -53,9 +70,24 @@ export async function buildSoldPackWorlds(specFile: string) {
     { read: async () => "off" },
     quiet,
   );
-  const updates = new UpdateFromOrderService(p, h.invoicesService);
-  const tenants: string[] = [];
   const uid = () => randomUUID().slice(0, 8);
+  const updates = new UpdateFromOrderService(p, h.invoicesService);
+  const returnsModule = await Test.createTestingModule({
+    providers: [
+      CreditNotesService,
+      ReturnsService,
+      ReturnUndoService,
+      RegulatedLedgerService,
+      CommissionEngineService,
+      AuditService,
+      { provide: PrismaService, useValue: p },
+      { provide: EntitlementsService, useValue: { hasFlag: async () => false } },
+      { provide: RouteFlowGateway, useValue: quiet },
+      { provide: NumberingService, useValue: { reserveNext: async () => `CM-${uid()}` } },
+    ],
+  }).compile();
+  const returns = returnsModule.get(ReturnsService);
+  const tenants: string[] = [];
 
   async function world(sold: Sold, invoiceLed = false) {
     const slug = assertTestTenant(`qa-w3068-${uid()}`, specFile);
@@ -239,6 +271,15 @@ export async function buildSoldPackWorlds(specFile: string) {
       await p.creditNoteItem.create({
         data: { tenantId, creditNoteId: cn.id, invoiceItemId: i.items[0].id, amount, qty } as any,
       });
+    }
+    /** One came back, through the Returns page's own steps: a memo of its price and tax. */
+    async function goodsBack() {
+      const items = [{ productId: product.id, qty: 1 }];
+      const dto: any = { orderId: (await order()).id, reason: "EXCESS_ORDER", items };
+      const r: any = await run(() => returns.create(dto, admin.sub, "TENANT_ADMIN"));
+      await run(() => returns.approve(r.id));
+      await run(() => returns.receive(r.id, admin.sub, { restock: true } as any));
+      await run(() => returns.processRefund(r.id));
     }
     async function voidAndBillAgain() {
       const { id } = await invoice();
@@ -436,6 +477,7 @@ export async function buildSoldPackWorlds(specFile: string) {
       pay,
       sent,
       memo,
+      goodsBack,
       voidAndBillAgain,
       bulkPrice,
       editInvoice,
@@ -457,6 +499,8 @@ export async function buildSoldPackWorlds(specFile: string) {
         "auditLog",
         "creditNoteItem",
         "creditNote",
+        "returnItem",
+        "return",
         "systemConfig",
         "stockMovement",
         "deliveryMutation",
@@ -490,3 +534,10 @@ export async function buildSoldPackWorlds(specFile: string) {
 export type SoldPackWorld = Awaited<
   ReturnType<Awaited<ReturnType<typeof buildSoldPackWorlds>>["world"]>
 >;
+
+// The DB lane collects this file, so it carries one test: the harness is exported, and two specs import it.
+describeDb("W-3068 sold-pack harness", () => {
+  it("is exported for the sold size tax specs", () => {
+    expect(typeof buildSoldPackWorlds).toBe("function");
+  });
+});
