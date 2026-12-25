@@ -2666,7 +2666,14 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
         /** What the last price mail names for March 1; null: no mail. */
         const told = () => {
           const last = mails.filter((m) => m.subject.includes("price is changing")).at(-1);
-          return last ? Number(/ to \$([\d.]+)/.exec(last.text)?.[1]) : null;
+          return last
+            ? Number(
+                last.text
+                  .match(/\$[\d.]+\d/g)
+                  ?.at(-1)
+                  ?.slice(1),
+              )
+            : null;
         };
 
         const forAllIn = { monthly: 310, annual: null, planKey: "ALL_IN" };
@@ -2740,8 +2747,8 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
               const { id, card } = await renewed(own, special, plan, charged);
               await save(id, { ...dto, effective });
               expect(billedCents(card)).toBe(march * 100);
-              // "Now, prorated" on today's plan is told as today's change (W-3090 adds March 1 to it)
-              if (effective === "next_cycle") expect(told()).toBe(mail);
+              // "Now, prorated" on today's plan is told as today's change, and March 1 with it
+              expect(told()).toBe(effective === "next_cycle" ? mail : march);
               const before = sent(card);
               jest.setSystemTime(new Date(JOB));
               await cron.applyScheduledDowngrades();
