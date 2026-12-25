@@ -1,5 +1,7 @@
 import { MovementType } from "@prisma/client";
+import { deliveredBasisByLine } from "../invoices/delivered-basis-by-line";
 import { boxIntrosOf, introsAfter, packFactor } from "../products/pack-intro-undo";
+import { cancelCount } from "./offline/reopen-target";
 import { orderStockReference } from "./order-stock";
 import { SYSTEM_MERGE_REVISION } from "./order-revisions";
 
@@ -9,15 +11,47 @@ const OPENS_A_RECORD = /^(CREATE$|PROMOTE$|UNCANCEL$|TEMPLATE:)/;
 const CLOSES_A_RECORD = /^(CANCEL|DEMOTE|DELETE)$/;
 
 /**
+ * The products with goods delivered on the order (column, delivery rows, or the counter void's floor), true when a line
+ * says some stayed out (over its quantity, or struck). Read under the Order lock, BEFORE any delivered count is written.
+ */
+export async function goodsOut(db: any, orderId: string, floor?: ReadonlyMap<string, number>) {
+  const lines: Array<{
+    id: string;
+    productId: string;
+    qty: unknown;
+    deliveredQty: unknown;
+    status: string;
+  }> = await db.orderItem.findMany({
+    where: { orderId, productId: { not: null } },
+    select: { id: true, productId: true, qty: true, deliveredQty: true, status: true },
+  });
+  const { byLineId } = await deliveredBasisByLine(db, orderId);
+  const delivered = new Map<string, boolean>();
+  for (const l of lines) {
+    const d = Math.max(Number(l.deliveredQty), byLineId.get(l.id) ?? 0, floor?.get(l.id) ?? 0);
+    if (d > 0)
+      delivered.set(
+        l.productId,
+        !!delivered.get(l.productId) || d > Number(l.qty) || l.status === "CANCELLED",
+      );
+  }
+  return delivered;
+}
+export type GoodsOut = Awaited<ReturnType<typeof goodsOut>>;
+
+/**
  * W-3008: the pieces each product's sale still holds off the shelf, from the order's own SALE rows (a later "these were
  * boxes" answer scales the rows before it). A product left out has no record that can be trusted whole, so the caller
  * keeps its own maths: no opening row, a merged order (the merged-away order's rows name an order that is gone), goods
- * already returned from it, or a delivered line the record cannot account for (struck, or older than the last release). Read under the Order lock.
+ * already returned from it, goods that stayed out of an earlier release, or any delivered line on an order released
+ * before. Read under the Order lock.
  */
 export async function recordedTake(
   db: any,
   orderId: string,
   productIds: string[],
+  /** Passed by the cancel only, read before its writes; the cancel's own audit row is already written by now. */
+  out?: GoodsOut,
 ): Promise<Map<string, number>> {
   const taken = new Map<string, number>();
   const merged = await db.orderRevision.findFirst({
@@ -43,23 +77,22 @@ export async function recordedTake(
   );
   const open = rows.filter((r) => r.createdAt.getTime() > closed);
   if (!open.some((r) => OPENS_A_RECORD.test(r.notes))) return taken;
-  const struck: Array<{ productId: string | null }> = await db.orderItem.findMany({
-    // After a release the newer record holds none of the delivered goods, so any delivered line rules it out.
-    where: { orderId, deliveredQty: { gt: 0 }, ...(closed ? {} : { status: "CANCELLED" }) },
-    select: { productId: true },
-  });
-  const gone = new Set(struck.map((l) => l.productId));
+  const delivered = out ?? (await goodsOut(db, orderId));
+  const released = (await cancelCount(db, orderId)) > (out ? 1 : 0);
   for (const productId of productIds) {
-    const own = open.filter((r) => r.productId === productId);
-    if (own.length === 0 || gone.has(productId)) continue;
+    const stayed = delivered.get(productId);
+    if (stayed || (stayed === false && (released || closed > 0))) continue;
+    const own = rows.filter((r) => r.productId === productId);
+    if (!own.some((r) => r.createdAt.getTime() > closed)) continue;
     const intros = await boxIntrosOf(db, productId);
-    taken.set(
-      productId,
-      own.reduce(
+    const off = (of: typeof own) =>
+      of.reduce(
         (sum, r) => sum - Number(r.quantity) * packFactor(introsAfter(intros, r.createdAt)),
         0,
-      ),
-    );
+      );
+    // An earlier release that did not give everything back left goods out.
+    if (Math.abs(off(own.filter((r) => r.createdAt.getTime() <= closed))) > 0.001) continue;
+    taken.set(productId, off(own.filter((r) => r.createdAt.getTime() > closed)));
   }
   return taken;
 }

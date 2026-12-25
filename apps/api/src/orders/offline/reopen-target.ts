@@ -31,6 +31,15 @@ export function cancelledFrom(
   return "unknown";
 }
 
+/** How many `order.cancelled` rows the order holds: one for each committed cancel. */
+export const cancelCount = (
+  db: { auditLog: { count(args: any): Promise<number> } },
+  orderId: string,
+): Promise<number> =>
+  db.auditLog.count({
+    where: { entityType: "Order", entityId: orderId, action: AUDIT_ACTIONS.ORDER_CANCELLED },
+  });
+
 /**
  * The status a cancelled order reopens to. The first row that matches wins (SA-1136 table):
  *  1. cancelled from DRAFT                          -> DRAFT (the line flip, stock re-take and restriction check are skipped)

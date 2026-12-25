@@ -21,6 +21,7 @@ import {
 import { CANCELLABLE_FROM } from "./order-status-transitions";
 import { appendStatusNoteInTx, claimData } from "./order-status-claim";
 import { throwIfInTransitUnderLock, type CarrierEditGuard } from "./order-carrier-guard";
+import { goodsOut } from "./release-record";
 import { STOCK_SETTLE_SELECT, type StockArgs, type settleStockForEdit } from "./order-stock";
 
 /** The collaborators the cancel unwind needs, bound by the caller (OrdersService passes its own). */
@@ -180,17 +181,8 @@ export async function cancelOrderInTx(
   // #2472 (2): decided from the status UNDER the lock, never the unlocked pre-read.
   const lockedStatus = await lockedOrderStatus(tx, id);
   throwIfInTransitUnderLock(carrier, lockedStatus); // #3219 S5
-  // W-3008: pieces already kept over a line are in the sale's rows; the writes below erase that mark.
-  const lines: Array<{ productId: string; qty: unknown; deliveredQty: unknown }> =
-    cameBackLines?.size
-      ? await tx.orderItem.findMany({
-          where: { orderId: id, productId: { not: null } },
-          select: { productId: true, qty: true, deliveredQty: true },
-        })
-      : [];
-  const kept = new Set(
-    lines.filter((l) => Number(l.deliveredQty) > Number(l.qty)).map((l) => l.productId),
-  );
+  // W-3008: what is delivered is read here, under the lock and before the writes below change the counts.
+  const out = lockedStatus === OrderStatus.DRAFT ? undefined : await goodsOut(tx, id, bookedFloor);
   // Void sale only: each shipped line's figure becomes the column first, so the check below reads an old line's count (W-2598).
   for (const [lineId, delivered] of [...(keptLines ?? []), ...(cameBackLines ?? [])])
     await tx.orderItem.update({ where: { id: lineId }, data: { deliveredQty: delivered } });
@@ -251,7 +243,7 @@ export async function cancelOrderInTx(
       );
     await deps.settleStockForEdit(tx, lockedOrder, activeItems, [], user, {
       notes,
-      ...(kept.size ? { kept } : {}),
+      out,
     });
   }
 

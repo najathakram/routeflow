@@ -13,7 +13,7 @@ import {
   resetMarkers,
   writeSaleMarkers,
 } from "./backorder-marker-writes";
-import { recordedTake } from "./release-record";
+import { recordedTake, type GoodsOut } from "./release-record";
 
 /**
  * Stock bookkeeping for order writes — lifted verbatim out of `OrdersService` (B585 prefactor:
@@ -492,9 +492,7 @@ export async function settleStockForEdit(
   finalActiveItems: Array<StockLineUnits & { id?: string; productId: string | null; qty: any }>,
   user?: JwtPayload,
   /** B562 PR-2: the event the SALE rows record (default EDIT); the acting user wins over `performedById`. */
-  event: { notes: string; performedById?: string | null; kept?: ReadonlySet<string> } = {
-    notes: "EDIT",
-  },
+  event: { notes: string; performedById?: string | null; out?: GoodsOut } = { notes: "EDIT" },
   /**
    * WS9: when provided, `allowOversell` REPLACES the role test below (a resolved boolean — never a
    * policy read here, SA-606c). Absent: CUSTOMER/DRIVER refuse, everyone else may oversell.
@@ -637,11 +635,7 @@ export async function settleStockForEdit(
   // W-3008: a full release (cancel, void, demote, delete) gives back what the sale's rows say it took.
   const recorded =
     finalActiveItems.length === 0 && event.notes !== "EDIT"
-      ? await recordedTake(
-          db,
-          order.id,
-          touched.filter((id) => !event.kept?.has(id)),
-        )
+      ? await recordedTake(db, order.id, touched, event.out)
       : undefined;
   const requested = new Map<string, number>();
   const rawDeltas: number[] = [];
@@ -655,13 +649,9 @@ export async function settleStockForEdit(
       terms.get(id)!.reduce((sum, t) => sum + (t.side === side ? termPieces(t, at) : 0), 0);
     let delta = round3(booked("after", pack) - booked("before", pack));
     const taken = recorded?.get(id);
-    // Below the lines counted as single pieces the record is partial (an unrecorded raise): keep the maths above.
-    if (taken != null && round3(taken - booked("before", 1)) >= 0) {
-      // The pack the sale booked at, read back from the record, sizes what was delivered and stays out.
-      const perPack = booked("before", 2) - booked("before", 1);
-      const soldPack = perPack > 0 ? 1 + (taken - booked("before", 1)) / perPack : 1;
-      delta = -round3(taken - booked("after", soldPack));
-    }
+    // Only when nothing stays out; below the lines counted as single pieces the record is partial (an unrecorded raise).
+    if (taken != null && booked("after", pack) === 0 && round3(taken - booked("before", 1)) >= 0)
+      delta = -round3(taken);
     if (delta !== 0) deltas.set(id, delta);
   }
   // B1082 (B2) + SA-696: a carrier order WITH the carrier has a fixed line set. A removal / decrease would

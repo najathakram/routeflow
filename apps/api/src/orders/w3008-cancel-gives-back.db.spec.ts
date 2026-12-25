@@ -133,7 +133,7 @@ describeDb("W-3008: a cancel gives back what the sale took", () => {
     expect(await on(p)).toEqual({ shelf: 100, lots: [100] });
   });
 
-  it("C5: partly delivered (void-sale path, 1 of 4 kept), then pack of 24: gives back 3", async () => {
+  it("C5: partly delivered (void-sale path, 1 of 4 kept), then pack of 24: master's figure", async () => {
     const p = await product("c5");
     const o = await sell(p, 4);
     await setPack(p, 24);
@@ -150,7 +150,7 @@ describeDb("W-3008: a cancel gives back what the sale took", () => {
         }),
       ),
     );
-    expect(await on(p)).toEqual({ shelf: 99, lots: [100] });
+    expect(await on(p)).toEqual({ shelf: 168, lots: [100] });
   });
 
   it("C7: cancelled twice: nothing the second time", async () => {
@@ -434,7 +434,7 @@ describeDb("W-3008: a cancel gives back what the sale took", () => {
     ).toEqual([98, 90, 98]);
   });
 
-  it("K2: the same, pack of 24 set between the reopen and the second cancel", async () => {
+  it("K2: the same, pack of 24 set between the reopen and the second cancel: master's figure", async () => {
     const p = await product("k2");
     const o = await sell(p, 10);
     await delivered(o, 8, 10);
@@ -448,7 +448,7 @@ describeDb("W-3008: a cancel gives back what the sale took", () => {
           await cancel(o.id);
         },
       ),
-    ).toEqual([98, 90, 98]);
+    ).toEqual([98, 90, 282]);
   });
 
   // Limit: the pieces kept are no longer on the line, so this goes by master's maths (true figure 98).
@@ -572,5 +572,179 @@ describeDb("W-3008: a cancel gives back what the sale took", () => {
     const o = await sell(p, 4);
     await setPack(p, 24);
     expect(await chain(p, () => Promise.allSettled(both(o.id)))).toEqual([100]);
+  });
+
+  // Review round 1: chains where a release must take master's maths. Figures by hand.
+  const answered = (keptLines: Array<[string, number]>, cameBackLines: Array<[string, number]>) =>
+    ({
+      keptLines: new Map(keptLines),
+      cameBackLines: new Map(cameBackLines),
+      keepDeliveredUnits: true,
+    }) as const;
+  const releaseAs = (tx: any, id: string, extra: Record<string, unknown>) =>
+    w.orders.cancelOrderInTx(
+      tx,
+      { id },
+      {
+        fromStatuses: ["PENDING"],
+        statusUpdateData: { status: "CANCELLED" },
+        carrier: null,
+        user: w.jwt,
+        notes: "CANCEL",
+        ...extra,
+      },
+    );
+  const release = (id: string, extra: Record<string, unknown>) =>
+    w.inTenant(() => w.prisma.tenantTransaction((tx: any) => releaseAs(tx, id, extra)));
+  const edit = (id: string, item: Record<string, unknown>) =>
+    w.inTenant(() => w.orders.updateOrderItems(id, { items: [item] } as any, w.jwt));
+
+  it("R1: 1 of 4 packs kept, reopen, void as came back: all 4 packs", async () => {
+    const p = await product("r1", 12);
+    const o = await sell(p, 4);
+    await delivered(o, 4, 1);
+    expect(
+      await chain(
+        p,
+        () => voidAs(o, "keptLines", 1),
+        () => reopen(o.id),
+        () => voidAs(o, "cameBackLines", 1),
+      ),
+    ).toEqual([88, 52, 100]);
+  });
+
+  it("R2: delivery rows say 10, column 0, cut to 8, void as came back: the 2 kept stay out", async () => {
+    const p = await product("r2");
+    const o = await sell(p, 10);
+    await delivered(o, 8, 0);
+    await w.prisma.deliveryMutation.create({
+      data: {
+        tenantId: w.tenantId,
+        orderId: o.id,
+        orderItemId: o.lineItems[0].id,
+        productId: p,
+        type: "DELIVERED",
+        quantityDelivered: 10,
+        note: "Marked delivered in the office",
+      } as any,
+    });
+    expect(await chain(p, () => voidAs(o, "cameBackLines", 8))).toEqual([98]);
+  });
+
+  it("R3: 10 kept, reopen, pack of 24, raised to 12, back to draft: the 10 stay out", async () => {
+    const p = await product("r3");
+    const o = await sell(p, 10);
+    const id = o.lineItems[0].id;
+    await delivered(o, 10, 10);
+    await voidAs(o, "keptLines", 10);
+    await reopen(o.id);
+    await setPack(p, 24);
+    await edit(o.id, { id, action: "UPDATE", qty: 12 });
+    expect(await chain(p, () => status(o.id, "DRAFT"))).toEqual([90]);
+  });
+
+  it("R4: 4 singles kept, 2 packs of 24 swapped in came back: master's figure", async () => {
+    const p = await product("r4");
+    const other = await product("r4x");
+    const o = await draft(p, 4);
+    const swapped = await w.prisma.orderItem.create({
+      data: {
+        tenantId: w.tenantId,
+        orderId: o.id,
+        productId: other,
+        qty: 2,
+        unitPrice: 5,
+        subtotal: 10,
+      },
+    });
+    await status(o.id, "PENDING");
+    await setPack(p, 24);
+    await edit(o.id, { id: swapped.id, action: "UPDATE", substituteProductId: p, qty: 2 });
+    await w.prisma.orderItem.updateMany({
+      where: { orderId: o.id, id: o.lineItems[0].id },
+      data: { deliveredQty: 4 },
+    });
+    await w.prisma.orderItem.updateMany({
+      where: { orderId: o.id, id: { not: o.lineItems[0].id } },
+      data: { deliveredQty: 2 },
+    });
+    const lines = await w.prisma.orderItem.findMany({ where: { orderId: o.id } });
+    const pack = lines.find((l) => l.id !== o.lineItems[0].id)!;
+    expect(
+      await chain(p, () => release(o.id, answered([[o.lineItems[0].id, 4]], [[pack.id, 2]]))),
+    ).toEqual([96]);
+  });
+
+  it("R5: boxes-of-24 answer after delivery, 4 kept and 1 back: master's figure", async () => {
+    const p = await product("r5");
+    const o = await draft(p, 4);
+    await w.prisma.orderItem.update({
+      where: { id: o.lineItems[0].id },
+      data: { unitLabel: "Each" },
+    });
+    const one = await w.prisma.orderItem.create({
+      data: {
+        tenantId: w.tenantId,
+        orderId: o.id,
+        productId: p,
+        qty: 1,
+        unitLabel: "Each",
+        unitPrice: 5,
+        subtotal: 5,
+      },
+    });
+    await status(o.id, "PENDING");
+    await status(o.id, "CONFIRMED");
+    await status(o.id, "DELIVERED");
+    await answer(p, 24, "box");
+    await release(o.id, {
+      fromStatuses: ["DELIVERED"],
+      ...answered([[o.lineItems[0].id, 4]], [[one.id, 1]]),
+    });
+    expect((await on(p)).shelf).toBe(2281);
+  });
+
+  it("R6: 1 sold and kept, reopen, draft, promote, raise to 3, draft: master's figure", async () => {
+    const p = await product("r6");
+    const o = await sell(p, 1);
+    await delivered(o, 1, 1);
+    await voidAs(o, "keptLines", 1);
+    await reopen(o.id);
+    await status(o.id, "DRAFT");
+    await status(o.id, "PENDING");
+    await edit(o.id, { id: o.lineItems[0].id, action: "UPDATE", qty: 3 });
+    expect(await chain(p, () => status(o.id, "DRAFT"))).toEqual([98]);
+  });
+
+  // The counter void zeroes the delivered column before the cancel; its floor still says the goods were handed over.
+  it("R7: released before, then a counter-void shape: master's figure", async () => {
+    const p = await product("r7");
+    const o = await sell(p, 4);
+    await delivered(o, 4, 1);
+    await voidAs(o, "cameBackLines", 1);
+    await reopen(o.id);
+    await setPack(p, 24);
+    await release(o.id, { bookedFloor: new Map([[o.lineItems[0].id, 4]]) });
+    expect((await on(p)).shelf).toBe(192);
+  });
+
+  it("R8: goods kept while the release waits for the order lock are seen", async () => {
+    const p = await product("r8");
+    const o = await sell(p, 10);
+    let waiting!: Promise<unknown>;
+    await w.prisma.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT id FROM "Order" WHERE id = ${o.id} FOR UPDATE`;
+        waiting = release(o.id, answered([], [[o.lineItems[0].id, 8]]));
+        await new Promise((r) => setTimeout(r, 500));
+        await tx.orderItem.update({
+          where: { id: o.lineItems[0].id },
+          data: { qty: 8, deliveredQty: 10 },
+        });
+      },
+      { timeout: 10_000 },
+    );
+    await waiting;
+    expect((await on(p)).shelf).toBe(98);
   });
 });
