@@ -21,6 +21,8 @@ import { API_ERROR_CODES } from "../common/api-error-codes";
  *   - overall, the billed value <= the larger of the PO's two sums (so a mixed-cost
  *     PO can't have its cheap lines billed at its dear price).
  *
+ * The total also passes when the lines, each at most at its stored piece cost, are within the limit (W-3069: a case
+ * cost filled in cents against an order holding 4-decimal case costs).
  * A line also passes when its stored cost per piece is at or below a PO line's (W-3052: a 10.00 case on an order
  * stored at 9.9996); the bill-wide cent then widens by that line's rounding only.
  *
@@ -124,6 +126,10 @@ export function findPoMatchViolations(
   const firstDescription = new Map<string, string>();
   let billedValue = D(0);
   let tolerance = D(0);
+  // W-3069: each line at the smaller of its money and pieces x its stored piece cost. A filled line keeps the piece
+  // cost of the old fill, so this never exceeds the old fill's sum: what passed with 4-decimal case costs passes.
+  let pieceValue = D(0);
+  let cents = D(0); // the entry cents alone, without W-3052's part
 
   for (const line of billLines) {
     if (!line.productId) {
@@ -153,6 +159,8 @@ export function findPoMatchViolations(
         : qty.mul(D(line.unitCost));
     billedValue = billedValue.add(lineValue);
     tolerance = tolerance.add(PO_LINE_TOLERANCE);
+    pieceValue = pieceValue.add(Prisma.Decimal.min(lineValue, qty.mul(D(line.unitCost))));
+    cents = cents.add(PO_LINE_TOLERANCE);
     billedQty.set(line.productId, (billedQty.get(line.productId) ?? D(0)).add(qty));
     if (!firstDescription.has(line.productId))
       firstDescription.set(line.productId, line.description);
@@ -190,7 +198,8 @@ export function findPoMatchViolations(
     }
   }
 
-  if (billedValue.gt(poValue.add(tolerance))) {
+  // A second way to pass, never a refusal.
+  if (billedValue.gt(poValue.add(tolerance)) && pieceValue.gt(poValue.add(cents))) {
     violations.push({
       reason: "TOTAL_EXCEEDS_PO",
       productId: "",

@@ -36,21 +36,22 @@ export function beforeFill<T extends PricedLine & { filledPack?: unknown }>(item
   return filled ? { ...item, unitCost: atPieceCost(price, pack) } : item;
 }
 
-/** A saved bill's total had every case line been priced at its piece cost; tax and the rest untouched. */
+/**
+ * A saved bill's total had every case line been priced at its piece cost. Summed from the lines' own amounts and then
+ * rounded, as that total was; what the bill owes beyond its lines (tax) is carried over.
+ */
 export function totalAtPieceCost(bill: {
   totalOwed: unknown;
   items?: ReadonlyArray<{ qty?: unknown; unitCost?: unknown; packSize?: unknown }>;
 }): number {
-  let moved = 0;
-  for (const item of bill.items ?? []) {
-    const qty = Number(item.qty);
-    const unitCost = Number(item.unitCost);
-    const pack = Math.trunc(Number(item.packSize ?? 0));
-    if (pack > 1) {
-      moved +=
-        billLineAmount({ qty, unitCost: atPieceCost(unitCost, pack) }) -
-        billLineAmount({ qty, unitCost });
-    }
-  }
-  return roundMoney(Number(bill.totalOwed) + moved);
+  const lines = (bill.items ?? []).map((item) => ({
+    qty: Number(item.qty),
+    unitCost: Number(item.unitCost),
+    pack: Math.trunc(Number(item.packSize ?? 0)),
+  }));
+  const atPiece = lines.map((l) =>
+    l.pack > 1 ? { qty: l.qty, unitCost: atPieceCost(l.unitCost, l.pack) } : l,
+  );
+  const beyondLines = Number(bill.totalOwed) - billLinesTotal(lines);
+  return roundMoney(billLinesTotal(atPiece) + beyondLines);
 }

@@ -213,40 +213,51 @@ export class DuplicateMatchService {
         this.totalAgrees(r.totalOwed, total),
       );
       if (hit) return this.toVendorBillMatch(hit, "number", total);
-      // W-3069: with no supplier the total is the proof, so try the saved bill's second figure too.
-      const other = supplierId ? undefined : byNumber.find((r) => this.eitherAgrees(r, totals));
-      if (other)
-        return { ...this.toVendorBillMatch(other, "number", total), onlyAtPieceCost: true };
 
-      if (total != null && issueDate) {
-        // No total filter in the query: a saved bill agrees on its total OR its total at piece cost.
-        const legacy = await this.fuzzyVendorBillCandidates(
-          supplierId,
-          null,
-          issueDate,
-          true,
-          excludeId,
-        );
-        const numbered = legacy.filter((c) => {
+      /** The number kept only in the notes, among bills of those days whose total is in range. */
+      const inNotes = async (range: [number, number], sweep = false) =>
+        (
+          await this.fuzzyVendorBillCandidates(
+            supplierId,
+            range,
+            issueDate!,
+            true,
+            excludeId,
+            sweep,
+          )
+        ).filter((c) => {
           const embedded = extractSupplierInvoiceNumber(c.notes);
           return !!embedded && this.normalizeNumber(embedded) === target;
         });
-        const exact = (r: (typeof numbered)[number]) => this.totalAgrees(r.totalOwed, total);
-        const match = this.pickNumberMatch(numbered.filter(exact), supplierId, exact);
+
+      if (total != null && issueDate) {
+        const numbered = await inNotes([total, total]);
+        const match = this.pickNumberMatch(numbered, supplierId, (r) =>
+          this.totalAgrees(r.totalOwed, total),
+        );
         if (match) return this.toVendorBillMatch(match, "number", total);
-        const either = (r: (typeof numbered)[number]) => this.eitherAgrees(r, totals);
-        const second = this.pickNumberMatch(numbered.filter(either), supplierId, either);
-        if (second) {
-          return { ...this.toVendorBillMatch(second, "number", total), onlyAtPieceCost: true };
-        }
       }
-      return null;
+
+      // W-3069: only now, when no bill matches exactly, is either bill's second figure tried. With no supplier the
+      // total is the proof, so that holds for the number column too.
+      const either = (r: (typeof byNumber)[number]) => this.eitherAgrees(r, totals);
+      let second = supplierId ? undefined : byNumber.find(either);
+      if (!second && total != null && issueDate) {
+        // A bill's two totals differ by at most 0.00005 a piece, so within a tenth for any piece cost from 0.0005.
+        // No row limit: which bills are looked at must not be chance.
+        const both = totals.filter((t): t is number => t != null);
+        const numbered = await inNotes([Math.min(...both) * 0.9, Math.max(...both) * 1.1], true);
+        second = this.pickNumberMatch(numbered.filter(either), supplierId, either);
+      }
+      return second
+        ? { ...this.toVendorBillMatch(second, "number", total), onlyAtPieceCost: true }
+        : null;
     }
 
     if (!supplierId || !issueDate || total == null) return null;
     const candidates = await this.fuzzyVendorBillCandidates(
       supplierId,
-      total,
+      [total, total],
       issueDate,
       false,
       excludeId,
@@ -370,11 +381,13 @@ export class DuplicateMatchService {
   /** Bills within ±1 day of the issue date whose total matches to the cent. */
   private async fuzzyVendorBillCandidates(
     supplierId: string | null,
-    /** null = the legacy number-in-notes search: the caller compares totals. */
-    total: number | null,
+    /** The totals searched, lowest and highest, each to the cent. */
+    [low, high]: [number, number],
     issueDate: Date,
     includeUnassignedSupplier: boolean,
     excludeId: string | null = null,
+    /** The notes-number sweep: only rows carrying one, and all of them. */
+    notesSweep = false,
   ) {
     const from = new Date(issueDate);
     from.setDate(from.getDate() - 1);
@@ -384,15 +397,16 @@ export class DuplicateMatchService {
     return this.prisma.forTenant().vendorBill.findMany({
       where: {
         billDate: { gte: from, lte: to },
-        ...(total == null
+        totalOwed: { gte: low - TOTAL_TOLERANCE, lte: high + TOTAL_TOLERANCE },
+        ...(notesSweep
           ? { notes: { contains: "supplier invoice #", mode: "insensitive" as const } }
-          : { totalOwed: { gte: total - TOTAL_TOLERANCE, lte: total + TOTAL_TOLERANCE } }),
+          : {}),
         status: { not: "VOID" },
         ...(excludeId ? { id: { not: excludeId } } : {}),
         ...this.supplierScope(supplierId, includeUnassignedSupplier),
       },
       select: VENDOR_BILL_DUP_SELECT,
-      take: 200,
+      ...(notesSweep ? {} : { take: 200 }),
     });
   }
 

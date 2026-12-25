@@ -495,6 +495,78 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
     ).resolves.toBeDefined();
   });
 
+  // ── W-3069 fix round 1 ───────────────────────────────────────────────────────
+
+  /** A bill holding its number only in the notes, with `others` such bills of another number saved before it. */
+  async function amongNotesBills(others: number, otherTotal: number) {
+    const w = await world();
+    const { tenantId } = await prisma.supplier.findUniqueOrThrow({ where: { id: w.supplierId } });
+    await prisma.vendorBill.createMany({
+      data: Array.from({ length: others }, (_, i) => ({
+        tenantId,
+        billNumber: `OTHER-${RUN}-${seq}-${i}`,
+        supplierId: w.supplierId,
+        billDate: new Date("2026-01-10"),
+        totalOwed: otherTotal,
+        notes: `Batch import — Supplier invoice #X-${i}`,
+      })),
+    });
+    const old = await w.bill([w.line(100, 10)], { notes: "Supplier invoice #OLD-5" });
+    await prisma.vendorBill.update({
+      where: { id: old.id },
+      data: { supplierInvoiceNumber: null },
+    });
+    const ask = (total: number, supplierId: string | null) =>
+      w.run(() =>
+        dup.findVendorBillDuplicate({
+          supplierId,
+          number: "OLD-5",
+          total,
+          issueDate: new Date("2026-01-10"),
+        }),
+      );
+    return { w, old, ask };
+  }
+
+  it.each([50, 150, 210, 450])(
+    "R-4660 fault 1: an exact repeat is found among %i other notes bills",
+    async (others) => {
+      const { w, old, ask } = await amongNotesBills(others, 500);
+      expect((await ask(1000, w.supplierId))?.id).toBe(old.id);
+      expect((await ask(1000, null))?.id).toBe(old.id);
+    },
+  );
+
+  it.each([50, 150, 210, 450])(
+    "a match on the second figure is found among %i other notes bills in range",
+    async (others) => {
+      const { w, old, ask } = await amongNotesBills(others, 1000);
+      for (const supplierId of [w.supplierId, null]) {
+        // eslint-disable-next-line no-await-in-loop
+        expect(await ask(999.96, supplierId)).toMatchObject({ id: old.id, onlyAtPieceCost: true });
+      }
+    },
+  );
+
+  it("R-4660 fault 2: an exact match in the notes wins over a second-figure match in the column", async () => {
+    const w = await world();
+    await w.bill([w.line(100, 10)], { supplierInvoiceNumber: "INV-9" });
+    const b = await w.bill([w.line(100, 9.9996)], {
+      notes: "Supplier invoice #INV-9",
+      allowDuplicate: true,
+    });
+    await prisma.vendorBill.update({ where: { id: b.id }, data: { supplierInvoiceNumber: null } });
+    const hit = await w.run(() =>
+      dup.findVendorBillDuplicate({
+        number: "INV-9",
+        total: 999.96,
+        issueDate: new Date("2026-01-10"),
+      }),
+    );
+    expect(hit?.id).toBe(b.id);
+    expect(hit?.onlyAtPieceCost).toBeUndefined();
+  });
+
   // ── W-3069: a match only the second figure finds can always be passed ──────
 
   async function oldNotesOnly(w: Awaited<ReturnType<typeof world>>) {

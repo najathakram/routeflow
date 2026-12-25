@@ -45,4 +45,21 @@ describe("W-3069: the figure from before the form filled cents, for duplicate ch
     expect(totalAtPieceCost({ totalOwed: 1090, items })).toBe(1089.96);
     expect(totalAtPieceCost({ totalOwed: 1000 })).toBe(1000);
   });
+
+  it("R-4659 fault 4: the old figure of four case lines, not a cent short", () => {
+    const items = [
+      { qty: 10, unitCost: 54.33, packSize: 6 },
+      { qty: 333, unitCost: 27.62, packSize: 48 },
+      { qty: 3, unitCost: 11.0448, packSize: 144 },
+      { qty: 3, unitCost: 53.51, packSize: 96 },
+    ];
+    const asTheOldFormFilled = items.map((l) => ({
+      ...l,
+      unitCost: Number(
+        costPerSellingUnit(Number((l.unitCost / l.packSize).toFixed(4)), l.packSize).toFixed(4),
+      ),
+    }));
+    expect(billLinesTotal(asTheOldFormFilled)).toBe(9934.16);
+    expect(totalAtPieceCost({ totalOwed: billLinesTotal(items), items })).toBe(9934.16);
+  });
 });
