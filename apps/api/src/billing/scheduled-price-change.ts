@@ -24,6 +24,7 @@ import {
   stripeSubscriptionPeriod,
 } from "./stripe-period";
 import { StripeService } from "./stripe.service";
+import { SNAP_MS, snapToBoundary } from "./rf-invoice/calendar-windows";
 import {
   assertTenantLivePaymentsAllowed,
   isLivePaymentsRefusal,
@@ -60,6 +61,12 @@ export const SCHEDULED_PRICE_TENANT_REFUSED =
   "We couldn't change your plan right now. Nothing was changed. Please try again later or contact support.";
 
 export const SCHEDULED_PRICE_LEAD_MS = 48 * 60 * 60 * 1000;
+
+/**
+ * W-3027: Stripe subscription metadata naming the push that is on the card, "<plan being left>:<cents>". The undo knows
+ * its own amount by it after the target's catalog price moved; the plan key makes a note from a finished change void.
+ */
+const PUSHED_PRICE_META = "scheduledPrice";
 
 export type ScheduledPriceOutcome =
   | { applied: true; amountCents: number; priorAmountCents: number; key: string }
@@ -198,11 +205,34 @@ export class ScheduledPriceChangeService {
    * moved the price) is left alone. Under the same tenant-price lock, re-reading the row. Best-effort for the
    * caller (resume() has already committed): a failure is logged and ALERTED, never thrown to the tenant.
    */
-  async restoreAfterScheduleCleared(tenantId: string, clearedTargetPlanKey: string): Promise<void> {
-    try {
-      await underTenantPriceLock(tenantId, () =>
+  restoreAfterScheduleCleared(tenantId: string, clearedTargetPlanKey: string): Promise<void> {
+    return this.restoreBestEffort(tenantId, clearedTargetPlanKey, () =>
+      underTenantPriceLock(tenantId, () =>
         this.restoreIfPushedLocked(tenantId, clearedTargetPlanKey, { mustBeCleared: true }),
-      );
+      ),
+    );
+  }
+
+  /**
+   * W-3027: the same undo before a caller that HOLDS the lock points the schedule at another plan or drops it without
+   * changing the plan. Best effort too: that save never needed Stripe, so a failure is alerted, never thrown.
+   */
+  restoreBeforeRescheduleLocked(tenantId: string, scheduledTargetPlanKey: string): Promise<void> {
+    return this.restoreBestEffort(tenantId, scheduledTargetPlanKey, () =>
+      this.restoreIfPushedLocked(tenantId, scheduledTargetPlanKey, {
+        mustBeCleared: false,
+        audience: "admin",
+      }),
+    );
+  }
+
+  private async restoreBestEffort(
+    tenantId: string,
+    clearedTargetPlanKey: string,
+    restore: () => Promise<void>,
+  ): Promise<void> {
+    try {
+      await restore();
     } catch (err) {
       // W-1464 R-305 m3: a wall refusal is a hold, not a drift to reconcile.
       if (isLivePaymentsRefusal(err)) {
@@ -309,8 +339,12 @@ export class ScheduledPriceChangeService {
       (recurring?.interval_count ?? 1) !== 1
     )
       return;
-    // Only undo OUR push: Stripe bills exactly the cleared target and not already the kept plan.
-    if (base.price?.unit_amount !== clearedCents) return;
+    // Only undo OUR push: Stripe bills the cleared target's price, or the amount the push itself noted.
+    const cents = base.price?.unit_amount;
+    const ours =
+      cents === clearedCents ||
+      stripeSub.metadata?.[PUSHED_PRICE_META] === `${sub.planKey}:${cents}`;
+    if (!ours || cents === keptCents) return;
 
     // W-1464 R-282 M2: restoring a price changes what the subscription charges. Not a test business, before the
     // Stripe write (the reads above change nothing).
@@ -318,7 +352,7 @@ export class ScheduledPriceChangeService {
 
     // A fresh key per restore: Stripe replays a repeated key for 24 h, which would swallow a SECOND legitimate
     // restore after another push. Replays are made harmless by the amount check above.
-    const key = `${sub.stripeSubId}:scheduled-price-restore:${clearedCents}-${keptCents}:${Date.now()}`;
+    const key = `${sub.stripeSubId}:scheduled-price-restore:${cents}-${keptCents}:${Date.now()}`;
     const productId = await ensurePlanProduct(
       this.stripe.client,
       sub.planKey,
@@ -339,11 +373,12 @@ export class ScheduledPriceChangeService {
           },
         ],
         proration_behavior: "none",
+        metadata: { [PUSHED_PRICE_META]: "" },
       },
       { idempotencyKey: key },
     );
     this.logger.log(
-      `billing.scheduled_price.restore ${JSON.stringify({ tenantId, stripeSubId: sub.stripeSubId, idempotencyKey: key, fromCents: clearedCents, toCents: keptCents })}`,
+      `billing.scheduled_price.restore ${JSON.stringify({ tenantId, stripeSubId: sub.stripeSubId, idempotencyKey: key, fromCents: cents, toCents: keptCents })}`,
     );
   }
 
@@ -415,6 +450,15 @@ export class ScheduledPriceChangeService {
     // Stripe's own clock too: if the renewal is already behind us there is nothing to schedule.
     const period = stripeSubscriptionPeriod(stripeSub, addonIds);
     if (period && period.periodEnd.getTime() <= now.getTime()) return noop("period_ended");
+    // W-3027: the coming renewal still belongs to the plan being left. Same day-snap as the invoice, and its tolerance
+    // mid-month; a later webhook or the sweep pushes for the renewal on the change's date.
+    if (
+      period &&
+      snapToBoundary(sub.downgradeEffectiveAt).getTime() -
+        snapToBoundary(period.periodEnd).getTime() >
+        SNAP_MS
+    )
+      return noop("renewal_before_change");
 
     const recurring = base.price?.recurring;
     if (recurring?.interval !== "month" || (recurring?.interval_count ?? 1) !== 1) {
@@ -478,6 +522,7 @@ export class ScheduledPriceChangeService {
           },
         ],
         proration_behavior: "none" as const,
+        metadata: { [PUSHED_PRICE_META]: `${sub.planKey}:${amountCents}` },
       };
       const send = () =>
         this.stripe.updateSubscription(sub.stripeSubId as string, params, { idempotencyKey: key });

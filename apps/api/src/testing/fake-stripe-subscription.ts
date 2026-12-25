@@ -29,12 +29,18 @@ export function fakeStripeSubscription(
   const productTable = fakeStripeProducts([...known, ...productSeed]);
   const state = {
     status,
+    metadata: {} as Record<string, string>,
     items: items.map((i) => structuredClone(i)),
     created: 0,
     prices: 0,
     keys: new Set<string>(),
   };
-  const snapshot = () => ({ id: "sub_1", status: state.status, items: { data: state.items } });
+  const snapshot = () => ({
+    id: "sub_1",
+    status: state.status,
+    metadata: { ...state.metadata },
+    items: { data: state.items },
+  });
   const stripe = {
     state,
     isConfigured: true,
@@ -48,6 +54,11 @@ export function fakeStripeSubscription(
         }
         // Stripe refuses an inactive / unknown product BEFORE it applies any item.
         for (const it of params.items ?? []) productTable.assertUsable(it.price_data?.product);
+        // Stripe merges metadata by key; an empty string removes the key.
+        for (const [k, v] of Object.entries<string>(params.metadata ?? {})) {
+          if (v === "") delete state.metadata[k];
+          else state.metadata[k] = v;
+        }
         for (const it of params.items ?? []) {
           if (it.deleted) {
             state.items = state.items.filter((x) => x.id !== it.id);
