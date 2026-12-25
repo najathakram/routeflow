@@ -8334,7 +8334,9 @@ describe("PlatformAdminService — audit provenance", () => {
     const at = new Date("2027-01-23T12:00:00.000Z");
     const read = async (sub: Record<string, unknown> | null, move?: jest.Mock) => {
       (platformPricingService as any).resolveScheduledMove = move ?? jest.fn();
-      (prisma as any).tenantSubscription.findUnique.mockResolvedValue(sub);
+      (prisma as any).tenantSubscription.findUnique.mockResolvedValue(
+        sub && { tenant: { plan: "GROWTH" }, ...sub },
+      );
       return ((await service.getTenantPricing(TENANT_ID)) as any).scheduled;
     };
     const armed = { downgradeToPlanKey: "STARTER", downgradeEffectiveAt: at };
