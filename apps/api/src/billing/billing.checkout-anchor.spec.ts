@@ -75,6 +75,7 @@ function make(
     })),
   };
   const pricing: any = {
+    scheduledPrice: jest.fn(async () => null),
     resolveTenantPricing: jest.fn().mockResolvedValue({ planKey: "STARTER" }),
     checkoutPriceData: jest.fn(async (_t: string, interval: string) => ({
       currency: "usd",

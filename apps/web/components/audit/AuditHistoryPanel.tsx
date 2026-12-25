@@ -7,6 +7,8 @@ import { useAuditHistory } from "@/lib/api/audit";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { fmtCalendarDate } from "@/lib/formatting";
 import { paymentMethodLabel } from "@/lib/payment-methods";
+import { useTierLabels } from "@/lib/api/tier-labels";
+import { tierLabel } from "@/lib/tier-label";
 import { invoiceMoveHistoryLine } from "@/components/invoices/invoice-move-copy";
 import { PAYMENT_VOID_REASON_COPY } from "@routeflow/types/payment-void-reason-copy";
 
@@ -47,6 +49,42 @@ function valueText(v: unknown, key: string, money: boolean): string {
   return key === "status" ? badgeStatusLabel(String(v)) : String(v);
 }
 
+/** W-2963: price lines, standard first. A unit's price is stored under its own words ("Case, tier 2 price"). */
+const PRICE_WORDS: Record<string, string> = {
+  pricePerUnit: "Standard price",
+  priceTier2: "Tier 2 price",
+  priceTier3: "Tier 3 price",
+  priceTier4: "Tier 4 price",
+  priceTier5: "Tier 5 price",
+};
+const isPriceLine = (action: string) => /^products?\.(price|customer-price)/.test(action);
+
+function priceLines(entry: AuditHistoryEntry): string[] {
+  const before: AuditSnapshot = entry.before ?? {};
+  const after: AuditSnapshot = entry.after ?? {};
+  if (entry.action === "products.prices-changed") {
+    return [`${after.products} ${after.products === 1 ? "product" : "products"}`];
+  }
+  const change = (label: string, key: string) =>
+    `${label}: ${valueText(before[key], key, true)} → ${valueText(after[key], key, true)}`;
+  const customerRef = entry.refs.find((r) => r.type === "Customer");
+  if (entry.action.startsWith("product.customer-price") || customerRef) {
+    const customer = customerRef?.label ?? "One customer";
+    const unit = after.unit ? `, ${after.unit}` : "";
+    const tier =
+      after.customerTier === undefined
+        ? []
+        : [`Price tier: ${before.customerTier} → ${after.customerTier}`];
+    return [`Customer: ${customer}`, ...tier, change(`Customer price${unit}`, "price")];
+  }
+  const rank = Object.keys(PRICE_WORDS);
+  const moved = Object.keys(after)
+    .filter((key) => key !== "customerPrices")
+    .sort((a, b) => (rank.indexOf(a) + 1 || 99) - (rank.indexOf(b) + 1 || 99) || a.localeCompare(b))
+    .map((key) => change(PRICE_WORDS[key] ?? key, key));
+  return after.customerPrices ? [...moved, `Customer prices: ${after.customerPrices}`] : moved;
+}
+
 /** An emailed invoice and a recorded payment read as plain facts, not as a before and after. */
 function factLines(entry: AuditHistoryEntry): string[] | null {
   const after = entry.after ?? {};
@@ -69,6 +107,8 @@ function factLines(entry: AuditHistoryEntry): string[] | null {
 function valueLines(entry: AuditHistoryEntry): string[] {
   const facts = factLines(entry);
   if (facts) return facts;
+  // before the legacy check: the price table's rows are older-shaped rows with added values
+  if (isPriceLine(entry.action)) return priceLines(entry);
   if (entry.legacy) return [];
   const before: AuditSnapshot = entry.before ?? {};
   const after: AuditSnapshot = entry.after ?? {};
@@ -78,7 +118,23 @@ function valueLines(entry: AuditHistoryEntry): string[] {
   );
 }
 
-export function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
+/** W-3030. Its own component, so only a tier line reads the business's tier names. */
+function TierChangeLines({ entry, own }: { entry: AuditHistoryEntry; own?: boolean }) {
+  const { data: labels } = useTierLabels();
+  const tier = (side: AuditSnapshot | null) => tierLabel(labels, side?.pricingTier as number);
+  const customer = entry.refs.find((r) => r.type === "Customer")?.label ?? "One customer";
+  return (
+    <>
+      {!own && <p className="text-xs text-navy/70">{`Customer: ${customer}`}</p>}
+      <p className="text-xs text-navy/70">
+        {`Price tier: ${tier(entry.before)} → ${tier(entry.after)}`}
+      </p>
+    </>
+  );
+}
+
+/** `own`: shown on the record's own page, which already names the customer. */
+export function HistoryRow({ entry, own }: { entry: AuditHistoryEntry; own?: boolean }) {
   return (
     <li className="space-y-0.5 border-b border-navy/10 py-2 text-sm last:border-b-0">
       <p className="font-medium text-navy" data-testid="audit-history-label">
@@ -99,6 +155,9 @@ export function HistoryRow({ entry }: { entry: AuditHistoryEntry }) {
         entry.reason != null && (
           <p className="text-xs text-navy/80">{REASON_WORDS[entry.reason] ?? entry.reason}</p>
         )
+      )}
+      {entry.action === "customer.price-tier-changed" && (
+        <TierChangeLines entry={entry} own={own} />
       )}
       {valueLines(entry).map((line) => (
         <p key={line} className="money text-xs text-navy/70">
@@ -139,13 +198,15 @@ export function AuditHistoryPanel(props: {
     body =
       entries.length === 0 ? (
         <p className="text-sm text-navy/60">
-          No changes recorded since {fmtCalendarDate(AUDIT_HISTORY_SINCE)}
+          {/* a customer's History holds tier changes only (W-3030) */}
+          No {props.entityType === "Customer" && "price tier "}changes recorded since{" "}
+          {fmtCalendarDate(AUDIT_HISTORY_SINCE)}
         </p>
       ) : (
         <>
           <ul>
             {entries.map((e) => (
-              <HistoryRow key={e.id} entry={e} />
+              <HistoryRow key={e.id} entry={e} own />
             ))}
           </ul>
           {q.hasNextPage && (

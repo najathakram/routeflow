@@ -159,6 +159,7 @@ function make(
   };
   const pricing: any = {
     // the plan the business is ON, from its pin (a locked price is honoured)
+    scheduledPrice: jest.fn(async () => null),
     resolveTenantPricing: jest.fn(async () => ({
       planKey,
       planName: planKey,

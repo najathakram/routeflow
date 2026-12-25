@@ -106,6 +106,16 @@ export function noResponse(err: unknown): boolean {
 }
 
 /**
+ * No answer, 408 or a 5xx without a code: a write may or may not be stored. A coded 5xx was answered on purpose and keeps
+ * its own words. Unlike serverDidNotJudge, 429 is out: it wrote nothing.
+ */
+export function outcomeUnknown(err: unknown): boolean {
+  const res = (err as { response?: { status?: number; data?: { code?: unknown } } } | null)
+    ?.response;
+  return noResponse(err) || res?.status === 408 || ((res?.status ?? 0) >= 500 && !res?.data?.code);
+}
+
+/**
  * The fixed copy for an error's `response.data.code`; a timeout / network error (no response, the write
  * may have gone through) is the "couldn't confirm" line; anything else is `fallback`. Never the server message.
  */
