@@ -14,7 +14,10 @@ export async function addChangedUnitPrices<T extends object>(
   customerId: string,
   order: T,
 ): Promise<T> {
-  const lines = ((order as { lineItems?: any[] }).lineItems ?? []).filter(isUnitAwareLine);
+  // only next to a price the answer already carries
+  const lines = ((order as { lineItems?: any[] }).lineItems ?? []).filter(
+    (l) => isUnitAwareLine(l) && l.unitPrice != null,
+  );
   if (!lines.length) return order;
   try {
     const db = svc.prisma.forTenant();

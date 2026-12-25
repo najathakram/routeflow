@@ -528,6 +528,17 @@ describeDb("W-2968: buyer full-list edit of an order with a Case line, real Post
     expect((await read(s)).cases).toMatchObject({ price: shown, subtotal: 155.54 });
   }, 60_000);
 
+  it("a line that carries no price gets no changed price either", async () => {
+    const s = await seed();
+    const line = await h.tenantCtx.run(s.tenantId, async () => {
+      const order: any = toCustomerOrder(await h.orders.findOne(s.orderId, s.buyer));
+      for (const l of order.lineItems) delete l.unitPrice;
+      await addChangedUnitPrices(h.orders, s.customerId, order);
+      return order.lineItems.find((l: any) => l.unitLabel === "Case");
+    });
+    expect(line).not.toHaveProperty("changedUnitPrice");
+  }, 60_000);
+
   it("the answer adds that one number and nothing else about the price", async () => {
     const s = await seed({ price: 90 });
     const plainDetail = await h.tenantCtx.run(s.tenantId, async () =>
