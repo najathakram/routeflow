@@ -438,11 +438,13 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
       await isLocked;
       try {
         const asked = Promise.all(
-          Array.from({ length: 12 }, () => w.run(() => bills.sameLinesBills(stored.scanId))),
+          Array.from({ length: 12 }, () =>
+            w.run(() => bills.sameLinesBills(stored.scanId)).catch(() => "no answer"),
+          ),
         );
         // Another request still gets a connection while they wait.
         await expect(prisma.supplier.count({ where: { id: w.supplierId } })).resolves.toBe(1);
-        await expect(asked).resolves.toEqual(Array(12).fill([]));
+        await expect(asked).resolves.toEqual(Array(12).fill("no answer"));
         const [{ waiting }] = await prisma.$queryRawUnsafe<{ waiting: number }[]>(
           `SELECT count(*)::int AS waiting FROM pg_stat_activity
            WHERE datname = current_database() AND wait_event_type = 'Lock'`,

@@ -4,6 +4,7 @@ import {
   Controller,
   Delete,
   Get,
+  Logger,
   Param,
   Patch,
   Post,
@@ -45,6 +46,8 @@ import { RequirePermission } from "../auth/permissions/permission.decorators";
 @Roles(UserRole.OPERATOR)
 @RequirePlanFlag("flag.ap_bills")
 export class VendorBillsController {
+  private readonly logger = new Logger(VendorBillsController.name);
+
   constructor(private readonly vendorBillsService: VendorBillsService) {}
 
   @Post() create(
@@ -128,9 +131,13 @@ export class VendorBillsController {
       user.id,
     );
     // Added here, not inside the shared scan: the batch import stores its answer and needs no bill access.
-    const sameLinesBills = await this.vendorBillsService.sameLinesBills(
-      result.scanId as string | null,
-    );
+    // The scan is paid for and done: a failed warning lookup is no warning, never a failed scan.
+    const sameLinesBills = await this.vendorBillsService
+      .sameLinesBills(result.scanId as string | null)
+      .catch((e: Error) => {
+        this.logger.error(`scanInvoice: same-lines lookup failed: ${e.message}`);
+        return [];
+      });
     return { ...result, sameLinesBills };
   }
 
