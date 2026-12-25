@@ -10,6 +10,7 @@ import {
 import { BillingService } from "./billing.service";
 import { openCheckoutSession } from "./open-checkout-session";
 import { PlanCatalogService } from "./plan-catalog.service";
+import { snapToBoundary } from "./rf-invoice/calendar-windows";
 import { SettingsBillingController } from "./settings-billing.controller";
 import { firstChargeAnchor } from "./checkout-anchor";
 
@@ -144,6 +145,7 @@ function make(
       }),
     },
     user: { findMany: jest.fn(async () => []) },
+    auditLog: { findMany: jest.fn(async () => []) }, // W-2917: no card end was recorded
     tenantSubscription: {
       upsert: jest.fn(async () => ({})), // ensureStripeCustomer's only write
       findUnique: jest.fn(async () => ({
@@ -158,6 +160,7 @@ function make(
   };
   const pricing: any = {
     // the plan the business is ON, from its pin (a locked price is honoured)
+    scheduledPrice: jest.fn(async () => null),
     resolveTenantPricing: jest.fn(async () => ({
       planKey,
       planName: planKey,
@@ -679,6 +682,20 @@ describe("AUTOPAY-1 W1.10: a bodyless Pay now re-checks its shown terms under th
       monthly: 98.996,
     });
     await expect(h.billing.checkoutPayNowLines("t1")).resolves.toMatchObject({ monthly: 99 });
+  });
+
+  it("W-3091: lines priced for a scheduled move say so, with the day the bills change", async () => {
+    const h = make();
+    expect(await h.billing.checkoutPayNowLines("t1")).not.toHaveProperty("move");
+    h.pricing.scheduledPrice.mockResolvedValue({
+      planKey: "GROWTH",
+      planName: "GROWTH",
+      monthly: 149,
+      effectiveAt: new Date("2027-01-31T23:59:59Z"),
+    } as never);
+    expect(await h.billing.checkoutPayNowLines("t1")).toMatchObject({
+      move: { planName: "GROWTH", at: snapToBoundary(new Date("2027-01-31T23:59:59Z")) },
+    });
   });
 });
 

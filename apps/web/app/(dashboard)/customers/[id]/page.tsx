@@ -81,14 +81,10 @@ import {
   computeMarginFraction,
   classifyMargin,
 } from "@routeflow/pricing";
-import {
-  SELECTABLE_PAYMENT_METHODS,
-  PAYMENT_METHOD_LABELS,
-  paymentSourceLabel,
-  type SelectablePaymentMethod,
-} from "@/lib/payment-methods";
+import { paymentSourceLabel, type SelectablePaymentMethod } from "@/lib/payment-methods";
 import { useMarginConfig } from "@/lib/api/margin";
 import { useTierLabels } from "@/lib/api/tier-labels";
+import { AuditHistoryPanel } from "@/components/audit/AuditHistoryPanel";
 import { tierLabel } from "@/lib/tier-label";
 import {
   useCustomer,
@@ -183,6 +179,7 @@ import { PDF_PREVIEW_UNAVAILABLE, PdfPreview } from "@/components/PdfPreview";
 import { apiClient } from "@/lib/api-client";
 import { fetchPdfBlob } from "@/lib/fetch-pdf-blob";
 import { CustomerRecordPaymentModal } from "@/components/CustomerRecordPaymentModal";
+import { LastMethodSelect } from "@/components/LastMethodSelect";
 import { AddressAutocomplete } from "@/components/AddressAutocomplete";
 import { focusRefusedContactField } from "@/lib/refused-text-field";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
@@ -3154,6 +3151,9 @@ function CustomerDetailPageInner({ id }: { id: string }) {
                 </Card>
               </div>
             </div>
+
+            {/* W-3030: this customer's History, placed as on the product page. 403 renders nothing. */}
+            {isOperator && <AuditHistoryPanel entityType="Customer" entityId={id} pageSize={5} />}
           </div>
         </Tabs.Content>
 
@@ -3654,23 +3654,14 @@ function CustomerDetailPageInner({ id }: { id: string }) {
               <PaymentStatusCheck status={advanceStatus} />
               <div>
                 <FormFieldLabel id="adv-method">Payment Method</FormFieldLabel>
-                <select
+                <LastMethodSelect
                   id="adv-method"
-                  value={advanceForm.method}
-                  onChange={(e) =>
-                    setAdvanceForm((f) => ({
-                      ...f,
-                      method: e.target.value as SelectablePaymentMethod,
-                    }))
-                  }
+                  method={advanceForm.method}
+                  onMethodChange={(method) => setAdvanceForm((f) => ({ ...f, method }))}
+                  customerId={id}
+                  settled={!!advanceForm.reference || createAdvance.isPending}
                   className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
-                >
-                  {SELECTABLE_PAYMENT_METHODS.map((m) => (
-                    <option key={m} value={m}>
-                      {PAYMENT_METHOD_LABELS[m]}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
               <div>
                 <FormFieldLabel id="adv-amount">Amount ($)</FormFieldLabel>

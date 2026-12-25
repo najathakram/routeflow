@@ -58,7 +58,7 @@ export interface HeldSplitLine {
  * W-2801: the split a stored unit line KEEPS while it has its own unit and the count it was stored with. A count can't say
  * the loose pieces of "3 Cases + 8 pcs", so reading an unchanged 3 as whole Cases would cut them. Null when the line now
  * says something else (another count or unit), or has no loose pieces or a split that disagrees with its own `qty`: it is
- * then counted in whole units. The ONE rule: the server saves by it, the order and invoice pages show and price by it.
+ * then counted in whole units. W-2871: "0 Cases + 8 pcs" keeps them at its count of 0. The ONE rule: the server saves by it, the order and invoice pages show and price by it.
  */
 export function storedUnitSplit(
   line: { qty?: unknown; unitLabel?: string | null },
@@ -66,7 +66,8 @@ export function storedUnitSplit(
 ): LineSplit | null {
   if (!stored?.unitLabel || !stored.pieces) return null;
   if (unitNameKey(line.unitLabel ?? "") !== unitNameKey(stored.unitLabel)) return null;
-  if (unitLineCount(stored) !== Number(line.qty)) return null;
+  const count = unitLineCount(stored) ?? (stored.boxes === 0 ? 0 : null);
+  if (count !== Number(line.qty)) return null;
   const split = { qty: Number(stored.qty), boxes: stored.boxes ?? null, pieces: stored.pieces };
   return lineAmbiguity({ ...split, unitsPerBox: Number(stored.unitsPerBox) }) ? null : split;
 }

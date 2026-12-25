@@ -343,3 +343,17 @@ describe("TenantsController.testGoogleOAuthConfig: no sign-in URL is advertised 
     expect(out).not.toHaveProperty("authUrl");
   });
 });
+
+describe("TenantsController.getBranding: a session with no business (W-2916)", () => {
+  it("answers empty and reads nothing", async () => {
+    const getBranding = jest.fn();
+    const controller = Object.assign(Object.create(TenantsController.prototype), {
+      tenantsService: { getBranding },
+    }) as TenantsController;
+
+    await expect(
+      controller.getBranding({ sub: "u1", tenantId: null } as never, {} as never),
+    ).resolves.toEqual({ businessName: null, primaryColor: null, logoKey: null, logoUrl: null });
+    expect(getBranding).not.toHaveBeenCalled();
+  });
+});

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Loader2, MoreVertical } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
+import { DraftDockSlot } from "@/components/DraftDockSlot";
 import { useReducedMotion } from "./useReducedMotion";
 
 export type SheetDetent = "peek" | "half" | "full";
@@ -291,19 +292,27 @@ export function DeliveryBottomSheet({
         touchAction: "none",
       }}
     >
-      <button
-        type="button"
-        aria-expanded={expanded}
-        aria-label={`Delivery details, ${DETENT_LABEL[detent]}. ${tapHint}.`}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        onClick={handleHandleClick}
-        className="flex h-11 w-full shrink-0 items-center justify-center"
-      >
-        <span className="h-1.5 w-10 rounded-full bg-surface-border" aria-hidden />
-      </button>
+      <div className="relative flex min-h-11 shrink-0">
+        <button
+          type="button"
+          aria-expanded={expanded}
+          aria-label={`Delivery details, ${DETENT_LABEL[detent]}. ${tapHint}.`}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onClick={handleHandleClick}
+          className="min-w-0 flex-1"
+        >
+          {/* Centred on the row, not on the button, so it stays put when the drafts button takes the right end. */}
+          <span
+            className="absolute left-1/2 top-1/2 h-1.5 w-10 -translate-x-1/2 -translate-y-1/2 rounded-full bg-surface-border"
+            aria-hidden
+          />
+        </button>
+        {/* DraftDock portals the parked-drafts button here (W-2964): the one row that shows at every detent. */}
+        <DraftDockSlot className="my-1 mr-4" />
+      </div>
 
       <div className="flex shrink-0 items-center gap-2 px-4 pb-3">
         <span className="min-w-0 flex-1 truncate text-sm font-semibold text-navy">{summary}</span>

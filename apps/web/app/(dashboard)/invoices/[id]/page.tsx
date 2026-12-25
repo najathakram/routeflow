@@ -1104,6 +1104,7 @@ export default function InvoiceDetailPage() {
         onError: (err: any) => {
           // Row 498: a duplicate reference names the existing payment; staff may "Record anyway".
           if (dupRecord.warn(err, user?.role, () => handleRecordPayment(data, file, true))) return;
+          if (paymentKey.hasUnknown()) return; // W-2977: the dialog's status panel says it may be recorded
           toast({
             title: "Failed to record payment",
             description:
@@ -2178,6 +2179,7 @@ export default function InvoiceDetailPage() {
                                   "rounded p-1 text-navy/30 transition-all hover:text-danger disabled:pointer-events-none disabled:opacity-50",
                                 )}
                                 title="Void payment"
+                                aria-label="Void payment"
                               >
                                 <XCircle className="h-3.5 w-3.5" />
                               </button>
@@ -2375,6 +2377,7 @@ export default function InvoiceDetailPage() {
       <RecordPaymentModal
         isOpen={isPaymentOpen}
         onClose={() => setIsPaymentOpen(false)}
+        customerId={invoice.customerId}
         onRecord={handleRecordPayment}
         balanceDue={balanceDue}
         isPending={recordPayment.isPending}

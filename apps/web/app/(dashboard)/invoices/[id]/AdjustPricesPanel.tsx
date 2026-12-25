@@ -1,12 +1,14 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { AlertTriangle, SlidersHorizontal } from "lucide-react";
-import { isWholeCents, roundMoney } from "@routeflow/pricing";
+import { invoiceLineQtyText, isWholeCents, roundMoney } from "@routeflow/pricing";
 import { Button, Card, useToast } from "@routeflow/ui/web";
 import { useAdjustInvoicePrices, type Invoice } from "@/lib/api/invoices";
 import { fmt } from "@/lib/formatting";
 import { useFocusReturn } from "@/lib/hooks/useFocusReturn";
+import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 import {
   priceAdjustmentFailure,
   type PriceAdjustmentFailure,
@@ -16,18 +18,25 @@ import {
 export const ADJUST_PANEL_ID = "adjust-prices-panel";
 
 /** B1058: what a bulk run that stopped partway, or was refused as overpaying, tells the operator (fixed copy). */
-function PriceAdjustmentFailureNotice({ failure }: { failure: PriceAdjustmentFailure }) {
+function PriceAdjustmentFailureNotice({
+  failure,
+  children,
+}: {
+  failure: PriceAdjustmentFailure;
+  children?: React.ReactNode;
+}) {
   return (
     <div
       role="alert"
       className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900"
     >
       <p className="font-semibold">{failure.title}</p>
-      <ul className="mt-1 list-disc space-y-0.5 pl-5">
+      <ul className="mt-1 list-disc space-y-0.5 break-words pl-5">
         {failure.lines.map((line, i) => (
           <li key={i}>{line}</li>
         ))}
       </ul>
+      {children}
     </div>
   );
 }
@@ -41,6 +50,13 @@ function subCentPrice(raw: string | undefined): number | null {
   if (raw == null || raw.trim() === "") return null;
   const n = Number(raw);
   return Number.isFinite(n) && !isWholeCents(n) ? n : null;
+}
+
+/** W-3064: a month before the business's today, the bulk scope's first "from" date. */
+function monthAgo(zone: string | undefined): string {
+  const d = new Date(`${tenantTodayIso(zone)}T00:00:00.000Z`);
+  d.setUTCMonth(d.getUTCMonth() - 1);
+  return d.toISOString().slice(0, 10);
 }
 
 /**
@@ -98,13 +114,15 @@ export function AdjustPricesPanel({
   );
   const [prices, setPrices] = React.useState<Record<string, string>>(opened);
   const [scope, setScope] = React.useState<"SINGLE" | "ALL_CUSTOMER_SINCE">("SINGLE");
-  const [sinceDate, setSinceDate] = React.useState(() => {
-    const d = new Date();
-    d.setMonth(d.getMonth() - 1);
-    return d.toISOString().slice(0, 10);
-  });
+  const zone = useTenantTimeZone();
+  const [sinceDate, setSinceDate] = React.useState(() => monthAgo(zone));
+  useResyncOnZone(zone, monthAgo, sinceDate, setSinceDate);
 
-  const [failure, setFailure] = React.useState<PriceAdjustmentFailure | null>(null);
+  // W-3095: `request` is what the listed refusal answered; `retried` puts focus back on the button.
+  const [failure, setFailure] = React.useState<
+    (PriceAdjustmentFailure & { request?: string; retried?: boolean }) | null
+  >(null);
+  const retryRef = React.useRef<HTMLButtonElement>(null);
   const hasSubCentPrice = items.some((it) => subCentPrice(prices[it.id]) != null);
 
   // W-2012: send only the lines staff edited, keyed by line id; a blank box keeps the old price, a typed 0 is 0.
@@ -125,14 +143,25 @@ export function AdjustPricesPanel({
         ? "A blank or unreadable box keeps its old price. Type a new price to apply."
         : "Change a price to apply.";
 
-  function handleSave() {
+  const request = {
+    items: changed,
+    scope,
+    ...(scope === "ALL_CUSTOMER_SINCE" ? { sinceDate } : {}),
+  };
+  const requestKey = JSON.stringify(request);
+  // W-3095: a new price, scope or date drops the list and its button, so they never send what staff didn't see.
+  React.useEffect(() => {
+    if (failure?.offer && failure.request !== requestKey) setFailure(null);
+    else if (failure?.retried) retryRef.current?.focus();
+  }, [failure, requestKey]);
+
+  function handleSave(leaveOutInvoiceIds?: string[]) {
     if (hasSubCentPrice || changed.length === 0) return; // B1120: the button is disabled too; never send a sub-cent price
-    setFailure(null);
+    if (!leaveOutInvoiceIds) setFailure(null); // a retry keeps its list (and its button) while saving
     const dto = {
       id: invoice.id,
-      items: changed,
-      scope,
-      ...(scope === "ALL_CUSTOMER_SINCE" ? { sinceDate } : {}),
+      ...request,
+      ...(leaveOutInvoiceIds ? { leaveOutInvoiceIds } : {}),
     };
     adjust.mutate(dto, {
       onSuccess: (updated) => {
@@ -141,18 +170,25 @@ export function AdjustPricesPanel({
           description:
             scope === "SINGLE"
               ? "Invoice prices have been adjusted."
-              : (updated as { bulkSourceNotChanged?: boolean })?.bulkSourceNotChanged
-                ? "Prices updated on matching invoices. This invoice was not changed because of the date."
-                : "Prices updated across matching invoices.",
+              : leaveOutInvoiceIds?.includes(invoice.id)
+                ? "Prices updated on the other invoices. This invoice was not changed because it can't take the new price."
+                : (updated as { bulkSourceNotChanged?: boolean })?.bulkSourceNotChanged
+                  ? "Prices updated on matching invoices. This invoice was not changed because of the date."
+                  : leaveOutInvoiceIds
+                    ? "Prices updated on the other invoices."
+                    : "Prices updated across matching invoices.",
           variant: "success",
         });
         onClose();
       },
       onError: (err: any) => {
-        if (onCreditRefused?.(err)) return; // C-2b: the credit dialog, never a toast
         const structured = priceAdjustmentFailure(err);
+        // W-3095: while others can change, the list (with its way to collect payment) stands in for the dialog
+        if (!structured?.offer && onCreditRefused?.(err)) return setFailure(null); // C-2b: the credit dialog, never a toast
+        if (!structured) setFailure(null);
         if (structured) {
-          setFailure(structured); // B1058: stays open, so the operator reads what happened to which invoice
+          // B1058: stays open, so the operator reads what happened to which invoice
+          setFailure({ ...structured, request: requestKey, retried: !!leaveOutInvoiceIds });
           toast({
             title: structured.title,
             description: structured.lines[0],
@@ -185,7 +221,7 @@ export function AdjustPricesPanel({
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-navy">{item.description}</p>
                 <p className="text-xs text-navy/70">
-                  Qty: {item.qty} · Current:{" "}
+                  Qty: {invoiceLineQtyText(item)} · Current:{" "}
                   <span className="money">{fmt(Number(item.unitPrice))}</span>
                 </p>
               </div>
@@ -271,7 +307,32 @@ export function AdjustPricesPanel({
         </div>
       )}
 
-      {failure && <PriceAdjustmentFailureNotice failure={failure} />}
+      {failure && (
+        <PriceAdjustmentFailureNotice failure={failure}>
+          {failure.offer && (
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              <Button
+                ref={retryRef}
+                size="sm"
+                onClick={() => handleSave(failure.offer!.leaveOut)}
+                loading={adjust.isPending}
+              >
+                {failure.offer.canChange === 1
+                  ? "Change the other invoice"
+                  : `Change the other ${failure.offer.canChange}`}
+              </Button>
+              {failure.offer.credit && (
+                <Link
+                  href={`/customers/${invoice.customer?.id ?? invoice.customerId}`}
+                  className="font-medium underline"
+                >
+                  Collect payment
+                </Link>
+              )}
+            </div>
+          )}
+        </PriceAdjustmentFailureNotice>
+      )}
 
       {applyHint && (
         <p id="adjust-apply-hint" className="mb-2 text-right text-xs text-navy/70">
@@ -284,7 +345,7 @@ export function AdjustPricesPanel({
         </Button>
         <Button
           size="sm"
-          onClick={handleSave}
+          onClick={() => handleSave()}
           disabled={hasSubCentPrice || changed.length === 0}
           aria-describedby={applyHint ? "adjust-apply-hint" : undefined}
           loading={adjust.isPending}

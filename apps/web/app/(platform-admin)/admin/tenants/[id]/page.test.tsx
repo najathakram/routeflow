@@ -63,6 +63,8 @@ let mockAdminReadFails = false;
 let mockTenantReadFails = false;
 // When set, the next admin read answers with this promise instead (a read held in flight).
 let mockHeldAdminRead: Promise<{ data: unknown }> | null = null;
+// The same for the next read of the business itself.
+let mockHeldTenantRead: Promise<{ data: unknown }> | null = null;
 let mockAuditLogs: unknown[] = [];
 
 function tenantFixture() {
@@ -138,10 +140,17 @@ jest.mock("@/lib/admin-api", () => ({
         return Promise.resolve({ data: { value: fulfilmentModeValue } });
       if (/\/feature-config\/counter_sales$/.test(url))
         return Promise.resolve({ data: { value: "unset" } });
+      if (new RegExp(`/tenants/${mockRouteId}$`).test(url) && mockHeldTenantRead) {
+        const held = mockHeldTenantRead;
+        mockHeldTenantRead = null;
+        return held;
+      }
       if (new RegExp(`/tenants/${mockRouteId}$`).test(url))
         return mockTenantReadFails
           ? Promise.reject(new Error("Network Error"))
           : Promise.resolve({ data: tenantFixture() });
+      // W-2917: a business Ask to Pay can't be used for, so the page is as it was
+      if (/\/pay-request$/.test(url)) return Promise.reject(new Error("Network Error"));
       return Promise.resolve({ data: [] });
     }),
     post: jest.fn((url: string, body: unknown) => {
@@ -168,8 +177,10 @@ const mockFetchPlanCatalog = jest.fn();
 jest.mock("@/lib/api/platform-pricing", () => ({
   ...jest.requireActual("@/lib/api/platform-pricing"),
   fetchPlanCatalog: () => mockFetchPlanCatalog(),
-  fetchTenantPricing: () => new Promise(() => {}),
+  fetchTenantPricing: (id: string) => mockFetchPricing(id),
 }));
+// Never answers unless a test says so.
+const mockFetchPricing = jest.fn();
 
 jest.mock("@/lib/tenant-cookie", () => ({ setTenantCookie: jest.fn() }));
 
@@ -218,6 +229,8 @@ beforeEach(() => {
   mockAdminReadFails = false;
   mockTenantReadFails = false;
   mockHeldAdminRead = null;
+  mockHeldTenantRead = null;
+  mockFetchPricing.mockReturnValue(new Promise(() => {}));
   mockRouteId = TENANT_ID;
   mockAuditLogs = [];
   mockFetchPlanCatalog.mockResolvedValue(v11Catalog());
@@ -259,7 +272,8 @@ describe("REG-B857: tenant plan controls offer the published catalog, not a hard
     );
   });
 
-  it("REG-B857 T2: Manual activation shows the tenant's own plan and posts exactly what it shows", async () => {
+  // W-2967: an untouched select is NOT posted: the server keeps the package (T2 used to expect it posted).
+  it("REG-B857 T2: Manual activation shows the tenant's own plan and posts none while untouched", async () => {
     tenantOverrides = { plan: "TEAM", planKey: "GROWTH" };
     await gotoBillingTab();
     const select = (await screen.findByRole("combobox", { name: "Plan" })) as HTMLSelectElement;
@@ -271,12 +285,40 @@ describe("REG-B857: tenant plan controls offer the published catalog, not a hard
       data: { plan: "GROWTH", periodEnd: "2026-10-25T00:00:00.000Z" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Activate subscription" }));
-    await waitFor(() =>
-      expect(superAdminClient.post).toHaveBeenCalledWith(
-        `/platform-admin/tenants/${TENANT_ID}/activate-subscription`,
-        expect.objectContaining({ plan: "GROWTH" }),
-      ),
-    );
+    await waitFor(() => expect(superAdminClient.post).toHaveBeenCalledTimes(1));
+    expect(superAdminClient.post.mock.calls[0][1].plan).toBeUndefined();
+  });
+
+  it.each([
+    [true, "Payment recorded. Their card won't be charged."],
+    ["pending", "Payment recorded. We're still ending their card payments and will keep trying."],
+    [
+      "payment_started",
+      "Payment recorded. An online payment had already started. If it goes through, refund it in Stripe, unless it is the payment you just recorded.",
+    ],
+    [false, null],
+  ])("W-2917: recording a payment says what happened to the card (%p)", async (ended, line) => {
+    tenantOverrides = {
+      planKey: "GROWTH",
+      subscription: { currentPlan: "TEAM", externalPayment: false, stripeSubId: ended && "sub_1" },
+    };
+    await gotoBillingTab();
+    await screen.findByRole("combobox", { name: "Plan" });
+    expect(screen.queryAllByText(/This ends their card payments\./)).toHaveLength(ended ? 1 : 0);
+    const { superAdminClient } = jest.requireMock("@/lib/admin-api");
+    superAdminClient.post.mockResolvedValueOnce({
+      data: { plan: "GROWTH", periodEnd: "2026-10-25T00:00:00.000Z", cardBillingEnded: ended },
+    });
+    const planReads = () =>
+      superAdminClient.get.mock.calls.filter(([u]: [string]) => u.includes("catchup")).length;
+    await waitFor(() => expect(planReads()).toBeGreaterThan(0));
+    const before = planReads();
+    fireEvent.click(screen.getByRole("button", { name: "Activate subscription" }));
+    const done = await screen.findByText(/Subscription activated/);
+    // the Pricing card reads again how they pay, so its Create link is the right one without a reload
+    await waitFor(() => expect(planReads()).toBe(before + 1));
+    if (line) expect(done).toHaveTextContent(line);
+    else expect(done).not.toHaveTextContent(/Payment recorded/);
   });
 
   it("an ended-window activation refusal shows the mapped sentence naming the open invoice, not the raw message", async () => {
@@ -529,6 +571,16 @@ describe("Tenant detail page — Impersonate and Extend trial ask first (back of
     await gotoTab("Plan & billing");
     expect(screen.queryByText("Not on a trial.")).toBeNull();
     expect(screen.getByRole("button", { name: "Extend trial" })).toBeEnabled();
+  });
+
+  it("W-2917: the control shows the new end date before the tap, counted from an end still ahead", async () => {
+    tenantOverrides = { status: "TRIAL", trialEndsAt: "2099-01-01T12:00:00.000Z" };
+    render(<TenantDetailPage />);
+    await gotoTab("Plan & billing");
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Days" }), { target: { value: "7" } });
+    expect(screen.getByText("New end date: January 8, 2099")).toBeInTheDocument();
+    fireEvent.change(screen.getByRole("spinbutton", { name: "Days" }), { target: { value: "0" } });
+    expect(screen.queryByText(/New end date/)).toBeNull();
   });
 
   it("a race: the server's coded refusal reads the fixed Active-tenant copy, never its raw text", async () => {
@@ -883,6 +935,38 @@ describe("W-2918: a sign-up is waiting", () => {
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     expect(screen.queryByRole("heading", { name: "They can sign in now" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Waiting to confirm" })).toBeNull();
+  });
+
+  it("let in, rename, a failed re-read: the card stays and gives out the new Workspace ID (W-2916)", async () => {
+    mockAdmin = WAITING;
+    const writeText = jest.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(<TenantDetailPage />);
+    (superAdminClient.post as unknown as jest.Mock).mockImplementationOnce(() =>
+      Promise.resolve({
+        data: { userId: "u4", username: "new_admin", slug: "acme", tempPassword: "XXXXXX-XXXXXX" },
+      }),
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Let them in" }));
+    await screen.findByLabelText("Temporary password");
+    await gotoTab("Business details");
+    fireEvent.click(await screen.findByRole("button", { name: "Change" }));
+    fireEvent.change(screen.getByLabelText("New Workspace ID"), { target: { value: "acme-new" } });
+    (superAdminClient.patch as unknown as jest.Mock).mockImplementationOnce(() => {
+      mockTenantReadFails = true; // the signal drops right after the save
+      return Promise.resolve({ data: { changed: true, slug: "acme-new", emailedTo: [] } });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/^Changed to acme-new\./);
+    await act(async () => {});
+    expect(screen.queryByText("Failed to load tenant")).toBeNull();
+    await gotoTab("Overview");
+    expect(screen.getByLabelText("Workspace ID")).toHaveTextContent("acme-new");
+    fireEvent.click(screen.getByRole("button", { name: "Copy all three" }));
+    await screen.findByRole("button", { name: "Copied" });
+    expect(writeText).toHaveBeenCalledWith(
+      "Workspace ID: acme-new\nUsername: new_admin\nTemporary password: XXXXXX-XXXXXX",
+    );
   });
 
   it.each([
@@ -1316,7 +1400,8 @@ describe("W-2458: reset card polish on the tenant page", () => {
     mockAdmins = [OTHER_DEFAULT, OTHER_SECOND];
     mockRouteId = "tenant-2";
     view.rerender(<TenantDetailPage />);
-    await waitFor(() => expect(panel()).not.toBeNull());
+    // W-2967: the next business is a fresh page, on the tab its URL names (none in this mock).
+    await gotoTab("Business details");
     expect(await within(panel()).findByText("default_b")).toBeInTheDocument();
     expect(within(panel()).queryByText("second_b")).toBeNull();
     expect(screen.getByLabelText("Admin")).toHaveValue("u-1");
@@ -1591,5 +1676,362 @@ describe("R33: every row of the owner's list has a home", () => {
     expect(
       await screen.findByText("Internal counter pickup records are not listed here."),
     ).toBeInTheDocument(); // W-2006
+  });
+});
+
+// W-2967: recording a payment must not move the business back to the package the page opened with.
+describe("W-2967: Manual activation never sends a package nobody picked", () => {
+  const client = () =>
+    superAdminClient as unknown as { get: jest.Mock; post: jest.Mock; patch: jest.Mock };
+  const planSelect = () => screen.getByRole("combobox", { name: "Plan" }) as HTMLSelectElement;
+  const field = (name: string) => screen.getByRole("combobox", { name }) as HTMLSelectElement;
+  const reference = () =>
+    screen.getByLabelText("Transaction / confirmation reference") as HTMLInputElement;
+  const submit = () => screen.getByRole("button", { name: "Activate subscription" });
+  const posted = () =>
+    client().post.mock.calls.filter(([u]) => /activate-subscription$/.test(String(u)));
+  const eventReads = () =>
+    client().get.mock.calls.filter(([u]) => /billing-events$/.test(String(u))).length;
+  const paid = { plan: "GROWTH", periodEnd: "2027-01-25T00:00:00.000Z" };
+
+  async function open(overrides: Record<string, unknown> = {}) {
+    tenantOverrides = { plan: "STARTER", planKey: "STARTER", ...overrides };
+    await gotoBillingTab();
+    await screen.findByRole("combobox", { name: "Plan" });
+    await waitFor(() => expect(optionValues(planSelect())).toContain("GROWTH"));
+  }
+
+  /** The "Current plan" card moves the business, through its preview and reason dialog. */
+  async function moveTo(planKey: string) {
+    mockPreview.mockResolvedValue(previewFixture({ planKey }));
+    client().patch.mockImplementationOnce(() => {
+      tenantOverrides = { ...tenantOverrides, plan: planKey, planKey };
+      return Promise.resolve({ data: {} });
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "New plan" }), {
+      target: { value: planKey },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Change plan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm" }));
+    fireEvent.change(await screen.findByLabelText("Why is this business moving?"), {
+      target: { value: "Customer asked for more routes" },
+    });
+    const dialog = screen.getByRole("dialog", { name: /^Move Acme to / });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Change plan" }));
+    await screen.findByText(/Plan changed to/);
+  }
+
+  function typeAll() {
+    fireEvent.change(reference(), { target: { value: "REF-1" } });
+    fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "note" } });
+    fireEvent.change(field("Payment method"), { target: { value: "CHECK" } });
+    fireEvent.change(field("Billing period"), { target: { value: "365" } });
+  }
+
+  it("a moved package shows in the select, is not posted, and what was typed stays", async () => {
+    await open();
+    typeAll();
+    await moveTo("GROWTH");
+
+    await waitFor(() => expect(planSelect().value).toBe("GROWTH"));
+    fireEvent.click(submit());
+    await waitFor(() => expect(posted()).toHaveLength(1));
+    expect(posted()[0][1]).toEqual({
+      paymentMethod: "CHECK",
+      paymentRef: "REF-1",
+      billingPeriodDays: 365,
+      notes: "note",
+    });
+    expect(posted()[0][1].plan).toBeUndefined();
+  });
+
+  it("a hand-picked package is posted; the current one picked again keeps its price (W-2978)", async () => {
+    await open();
+    client().post.mockResolvedValue({ data: paid });
+    fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+    fireEvent.click(submit());
+    await waitFor(() => expect(posted()).toHaveLength(1));
+    expect(posted()[0][1].plan).toBe("SCALE");
+
+    // The pick belongs to that one payment (W-2978).
+    await waitFor(() => expect(planSelect().value).toBe("STARTER"));
+    fireEvent.click(submit());
+    await waitFor(() => expect(posted()).toHaveLength(2));
+    expect(posted()[1][1].plan).toBeUndefined();
+    expect(posted()[1][1].keepPackage).toBeUndefined();
+
+    await waitFor(() => expect(submit()).toBeEnabled());
+    fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+    fireEvent.change(planSelect(), { target: { value: "STARTER" } });
+    fireEvent.click(submit());
+    await waitFor(() => expect(posted()).toHaveLength(3));
+    expect(posted()[2][1].plan).toBeUndefined();
+    expect(posted()[2][1].keepPackage).toBe(true);
+  });
+
+  it("a repeated payment says it was not recorded again (W-2978)", async () => {
+    await open();
+    client().post.mockResolvedValue({ data: { ...paid, repeated: true } });
+    fireEvent.click(submit());
+    expect(await screen.findByText(/already recorded/)).toHaveTextContent(
+      "This payment was already recorded, so it wasn't recorded again. To record another one, enter a different reference.",
+    );
+    expect(screen.queryByText(/Subscription activated/)).not.toBeInTheDocument();
+  });
+
+  it("a pick is dropped when the business moves", async () => {
+    await open();
+    fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+    await moveTo("GROWTH");
+
+    await waitFor(() => expect(planSelect().value).toBe("GROWTH"));
+    fireEvent.click(submit());
+    await waitFor(() => expect(posted()).toHaveLength(1));
+    expect(posted()[0][1].plan).toBeUndefined();
+  });
+
+  it("the billing events list is read again after a payment and after a package change", async () => {
+    await open();
+    await waitFor(() => expect(eventReads()).toBe(1));
+    client().post.mockResolvedValueOnce({ data: paid });
+    fireEvent.click(submit());
+    await waitFor(() => expect(eventReads()).toBe(2));
+
+    await moveTo("GROWTH");
+    await waitFor(() => expect(eventReads()).toBe(3));
+  });
+
+  it("the billing events list is read again after a status change", async () => {
+    await open({ status: "SUSPENDED" });
+    await waitFor(() => expect(eventReads()).toBe(1));
+    fireEvent.click(screen.getByRole("button", { name: "Reactivate" }));
+    await waitFor(() => expect(eventReads()).toBe(2));
+  });
+
+  describe("coming back to the window", () => {
+    const focus = () =>
+      act(async () => {
+        fireEvent.focus(window);
+      });
+
+    it("reads the business again: the new package shows, the pick goes, the reference stays", async () => {
+      await open();
+      typeAll();
+      fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+      tenantOverrides = { plan: "GROWTH", planKey: "GROWTH" };
+
+      await focus();
+
+      await waitFor(() => expect(planSelect().value).toBe("GROWTH"));
+      expect(reference().value).toBe("REF-1");
+      expect(field("Billing period").value).toBe("365");
+    });
+
+    it("a failed read changes nothing", async () => {
+      await open();
+      typeAll();
+      mockTenantReadFails = true;
+      const reads = () =>
+        client().get.mock.calls.filter(([u]) => String(u).endsWith(`/tenants/${TENANT_ID}`)).length;
+      const before = reads();
+
+      await focus();
+
+      expect(reads()).toBe(before + 1);
+      expect(reference().value).toBe("REF-1");
+      expect(planSelect().value).toBe("STARTER");
+      expect(screen.queryByText(/Failed to load tenant/)).not.toBeInTheDocument();
+      expect(screen.queryByText("Loading tenant…")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("the line above the button says what will hold after the payment", () => {
+    const pricing = (over: Record<string, unknown> = {}) => ({
+      resolvable: true,
+      planKey: "STARTER",
+      planName: "Starter",
+      monthly: 79,
+      annual: 790,
+      source: "catalog",
+      currency: "usd",
+      override: { monthly: null, annual: null },
+      subscription: { stripeSubId: null, status: "none", periodEnd: null, billingInterval: null },
+      ...over,
+    });
+    const line = () => screen.getByText(/^After this payment:/);
+    const reads = (first: unknown) => {
+      mockFetchPricing.mockResolvedValueOnce(first);
+    };
+
+    beforeEach(() => {
+      const catalog = v11Catalog();
+      const published: Record<string, string | null> = {
+        STARTER: "99",
+        GROWTH: "299",
+        SCALE: "599",
+        ENTERPRISE: null,
+      };
+      mockFetchPlanCatalog.mockResolvedValue({
+        ...catalog,
+        plans: catalog.plans.map((p) => ({ ...p, monthlyPrice: published[p.planKey] })),
+      });
+    });
+
+    it("untouched: the business's own price; picked: that package's published price", async () => {
+      reads(pricing());
+      await open();
+      await waitFor(() =>
+        expect(line()).toHaveTextContent("After this payment: Starter, $79.00 a month."),
+      );
+      expect(submit()).toHaveAttribute("aria-describedby", line().id);
+
+      fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+      expect(line()).toHaveTextContent("After this payment: Scale, $599.00 a month.");
+    });
+
+    it("a special price holds, for a picked package too", async () => {
+      reads(pricing({ monthly: 55, source: "override", override: { monthly: 55, annual: null } }));
+      await open();
+      await waitFor(() =>
+        expect(line()).toHaveTextContent("After this payment: Starter, $55.00 a month."),
+      );
+      fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+      expect(line()).toHaveTextContent("After this payment: Scale, $55.00 a month.");
+    });
+
+    it("right after a move, before the price is read again: the package with no amount", async () => {
+      reads(pricing());
+      await open();
+      await waitFor(() => expect(line()).toHaveTextContent("$79.00"));
+      await moveTo("GROWTH");
+      await waitFor(() => expect(line()).toHaveTextContent(/^After this payment: Growth\.$/));
+    });
+
+    it("price not read yet: the package with no amount", async () => {
+      await open();
+      expect(line()).toHaveTextContent(/^After this payment: Starter\.$/);
+    });
+
+    it("no price can be found: says so", async () => {
+      reads(pricing());
+      await open();
+      await waitFor(() => expect(line()).toHaveTextContent("$79.00"));
+      fireEvent.change(planSelect(), { target: { value: "ENTERPRISE" } });
+      expect(line()).toHaveTextContent("After this payment: Enterprise. No monthly price is set.");
+    });
+
+    it("a price that can't be resolved: no amount, never the newest list's price", async () => {
+      reads(pricing({ resolvable: false, planKey: null, monthly: null }));
+      await open();
+      expect(line()).toHaveTextContent(/^After this payment: Starter\.$/);
+      fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+      await waitFor(() => expect(line()).toHaveTextContent("$599.00")); // both reads are in
+    });
+
+    // W-2978: noon UTC, so the calendar day is the same in every US zone.
+    const moving = (effectiveAt: string, monthly: number | null = 99) =>
+      pricing({ scheduled: { planKey: "GROWTH", monthly, effectiveAt } });
+
+    it.each([
+      [
+        "a move still to come",
+        "2099-01-23T12:00:00.000Z",
+        99,
+        "After this payment: Starter until January 23, 2099, then Growth, $99.00 a month.",
+      ],
+      [
+        "a date already passed",
+        "2020-01-23T12:00:00.000Z",
+        99,
+        "After this payment: Growth, $99.00 a month.",
+      ],
+      [
+        "no price for the move",
+        "2099-01-23T12:00:00.000Z",
+        null,
+        "After this payment: Starter until January 23, 2099, then Growth.",
+      ],
+      ["passed, no price", "2020-01-23T12:00:00.000Z", null, "After this payment: Growth."],
+    ])("%s", async (_n, at, monthly, text) => {
+      reads(moving(at, monthly));
+      await open();
+      await waitFor(() => expect(line().textContent).toBe(text));
+    });
+
+    it("a package picked by hand cancels the move, so the line names only it", async () => {
+      reads(moving("2099-01-23T12:00:00.000Z"));
+      await open();
+      await waitFor(() => expect(line()).toHaveTextContent("until January 23"));
+      fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+      expect(line().textContent).toBe("After this payment: Scale, $599.00 a month.");
+      // Its own package, picked: no move, and still its own price ($79), not the newest list's.
+      fireEvent.change(planSelect(), { target: { value: "STARTER" } });
+      expect(line().textContent).toBe("After this payment: Starter, $79.00 a month.");
+    });
+
+    it("the newest list is read again with the business: a picked package shows its new price", async () => {
+      reads(pricing());
+      await open();
+      await waitFor(() => expect(line()).toHaveTextContent("$79.00"));
+      fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+      expect(line()).toHaveTextContent("$599.00");
+      const catalog = v11Catalog();
+      mockFetchPlanCatalog.mockResolvedValue({
+        ...catalog,
+        plans: catalog.plans.map((p) => ({ ...p, monthlyPrice: "649" })),
+      });
+      reads(pricing());
+      await act(async () => {
+        fireEvent.focus(window);
+      });
+      await waitFor(() => expect(line()).toHaveTextContent("Scale, $649.00 a month."));
+    });
+  });
+});
+
+describe("W-2967: going from one business to another shows nothing of the first", () => {
+  const other = () => {
+    mockRouteId = "tenant-2";
+    tenantOverrides = { id: "tenant-2", name: "Beta Co", businessName: "Beta Co", slug: "qa-beta" };
+  };
+  const names = () => screen.getByRole("heading", { level: 1 }).textContent;
+
+  it("a late answer for the first business never shows on the second", async () => {
+    let answer!: (v: { data: unknown }) => void;
+    mockHeldTenantRead = new Promise((resolve) => (answer = resolve));
+    const first = tenantFixture();
+    const view = render(<TenantDetailPage />);
+    other();
+    view.rerender(<TenantDetailPage />);
+    await screen.findByRole("heading", { level: 1, name: "Beta Co" });
+
+    await act(async () => answer({ data: first }));
+
+    expect(names()).toBe("Beta Co");
+  });
+
+  it("the first business's message does not stay", async () => {
+    tenantOverrides = { status: "SUSPENDED" };
+    const view = render(<TenantDetailPage />);
+    await screen.findByTestId("tenant-header-actions");
+    fireEvent.click(screen.getByRole("button", { name: "Reactivate" }));
+    await screen.findByText(/Status changed to/);
+    other();
+    view.rerender(<TenantDetailPage />);
+    await screen.findByRole("heading", { level: 1, name: "Beta Co" });
+
+    expect(screen.queryByText(/Status changed to/)).not.toBeInTheDocument();
+  });
+
+  it("the first business's load error does not stay", async () => {
+    mockTenantReadFails = true;
+    const view = render(<TenantDetailPage />);
+    await screen.findByText("Failed to load tenant");
+    mockTenantReadFails = false;
+    other();
+    view.rerender(<TenantDetailPage />);
+
+    await screen.findByRole("heading", { level: 1, name: "Beta Co" });
+    expect(screen.queryByText("Failed to load tenant")).not.toBeInTheDocument();
   });
 });

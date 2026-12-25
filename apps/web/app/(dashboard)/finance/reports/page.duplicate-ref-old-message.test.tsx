@@ -36,7 +36,9 @@ jest.mock("@/lib/api-client", () => ({
                 ],
                 meta: { total: 1, page: 1, limit: 20, totalPages: 1 },
               }
-            : [],
+            : url === "/invoices/payments/methods"
+              ? { lastMethod: "CHECK" }
+              : [],
       }),
     ),
     post: (...a: unknown[]) => mockPost(...a),
@@ -88,6 +90,16 @@ describe("finance/reports Ledger: the old duplicate message (W-2937)", () => {
     seedSession("OPERATOR");
   });
   afterEach(() => seedSession(null));
+
+  it("W-2957: the form starts on the customer's last method and sends it", async () => {
+    renderWithProviders(<FinanceReportsPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "Record payment" }));
+    await waitFor(() => expect(screen.getByDisplayValue("Check")).toBeInTheDocument());
+    mockPost.mockResolvedValue({ data: {} });
+    record();
+    await waitFor(() => expect(mockPost).toHaveBeenCalled());
+    expect(mockPost.mock.calls[0]![1]).toMatchObject({ method: "CHECK" });
+  });
 
   it("Cancel, refused again, press every button left: one payment", async () => {
     await refused();

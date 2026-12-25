@@ -29,13 +29,17 @@ import {
   deleteFailureCopy,
   extendFailureCopy,
   statusFailureCopy,
+  extendedTrialEnd,
+  isValidTrialDays,
   longDate,
   tenantLabel,
 } from "../../../_components/TenantActionDialogs";
 import { TenantPricingCard } from "./_components/TenantPricingCard";
+import { GetPaidCard } from "./_components/GetPaidCard";
 import { StaffRefundSection } from "./_components/StaffRefundDialog";
 import { BillingEventsList } from "./_components/BillingEventsList";
 import { AdminPasswordReset, type AdminPasswordResult } from "./_components/AdminPasswordReset";
+import { WorkspaceIdRow } from "./_components/WorkspaceIdRow";
 import { ReadinessCard, type AdminReadState } from "./_components/ReadinessCard";
 import { useFocusTarget } from "./_features/useFocusTarget";
 import { LayoutDashboard, CreditCard, Puzzle, Building2, History } from "lucide-react";
@@ -46,6 +50,8 @@ import { TierChangeControl } from "./_features/TierChangeControl";
 import { adminCreatedNote } from "@/lib/platform-admin/admin-created-note";
 import { tenantDisplayName } from "@/lib/tenant-display-name";
 import { displayEmail, NO_EMAIL_COPY } from "@/lib/formatting";
+import { formatMoney } from "@/lib/format";
+import type { TenantPricingResponse } from "@/lib/api/platform-pricing";
 
 const usd = (n: number) =>
   new Intl.NumberFormat("en-US", {
@@ -83,6 +89,8 @@ interface TenantDetail {
     periodEnd: string | null;
     cancelAtPeriodEnd: boolean;
     stripeCustomerId?: string | null;
+    /** Set while a card subscription is stored: recording a payment ends it. */
+    stripeSubId?: string | null;
     externalPayment: boolean;
     externalPaymentMethod: string | null;
     externalPaymentRef: string | null;
@@ -190,11 +198,13 @@ const businessState = ({
   id,
   status,
   trialEndsAt,
+  slug,
 }: TenantDetail): Pick<
   React.ComponentProps<typeof AdminPasswordReset>,
-  "tenantId" | "closed" | "trialEndsAt"
+  "tenantId" | "closed" | "trialEndsAt" | "slug"
 > => ({
   tenantId: id,
+  slug,
   closed: status === "SUSPENDED" || status === "CANCELLED" ? status : null,
   trialEndsAt: status === "ACTIVE" ? null : trialEndsAt,
 });
@@ -625,14 +635,55 @@ function BillingTab({
 
   // Manual activation form state
   const [activating, setActivating] = React.useState(false);
-  const planOptions = usePlanOptions();
+  const planOptions = usePlanOptions(tenant);
   const [manualForm, setManualForm] = React.useState({
-    plan: (tenant.planKey ?? tenant.plan) as string,
+    // W-2967: null = untouched, and an untouched package is never posted (the server keeps the current one).
+    plan: null as string | null,
     paymentMethod: "ZELLE" as string,
     paymentRef: "",
     billingPeriodDays: 30,
     notes: "",
   });
+  // A move of the business drops the picked package; the other typed fields stay.
+  const [seenPlan, setSeenPlan] = React.useState(currentPlan);
+  if (seenPlan !== currentPlan) {
+    setSeenPlan(currentPlan);
+    setManualForm((f) => ({ ...f, plan: null }));
+  }
+
+  // The line above the button: a choice of figure from the reads on this page, never money math.
+  const [pricing, setPricing] = React.useState<TenantPricingResponse | null>(null);
+  // W-2917: while Ask to Pay works, the hand-copied payment link isn't offered beside it.
+  const [canAsk, setCanAsk] = React.useState(true);
+  const afterPlan = manualForm.plan ?? currentPlan;
+  const kept = afterPlan === currentPlan;
+  const afterPrice = kept
+    ? pricing?.monthly
+    : (pricing?.override.monthly ?? planOptions.monthlyPrices[afterPlan]);
+  const priceNotRead =
+    !pricing ||
+    (pricing.planKey !== null && pricing.planKey !== currentPlan) ||
+    (kept
+      ? !pricing.resolvable
+      : afterPrice == null && (planOptions.loading || planOptions.unavailable));
+  // W-2978: a payment with no package picked keeps a scheduled move; picking one cancels it.
+  const move =
+    manualForm.plan === null && (pricing?.planKey ?? currentPlan) === currentPlan
+      ? pricing?.scheduled
+      : null;
+  let afterPayment = `After this payment: ${planLabel(afterPlan)}${
+    priceNotRead
+      ? "."
+      : afterPrice == null
+        ? ". No monthly price is set."
+        : `, ${formatMoney(afterPrice)} a month.`
+  }`;
+  if (move) {
+    const at = new Date(move.effectiveAt);
+    const until = at > new Date() ? `${planLabel(currentPlan)} until ${longDate(at)}, then ` : "";
+    const price = move.monthly == null ? "" : `, ${formatMoney(move.monthly)} a month`;
+    afterPayment = `After this payment: ${until}${planLabel(move.planKey)}${price}.`;
+  }
 
   const sub = tenant.subscription;
   const paymentMethodLabel = sub?.externalPayment
@@ -675,18 +726,31 @@ function BillingTab({
       const res = await superAdminClient.post(
         `/platform-admin/tenants/${tenant.id}/activate-subscription`,
         {
-          plan: manualForm.plan,
+          plan: kept ? undefined : afterPlan,
+          keepPackage: (kept && manualForm.plan !== null) || undefined,
           paymentMethod: manualForm.paymentMethod,
           paymentRef: manualForm.paymentRef || undefined,
           billingPeriodDays: manualForm.billingPeriodDays,
           notes: manualForm.notes || undefined,
         },
       );
+      const { cardBillingEnded, repeated } = res.data as ManualActivationResult;
+      const cardLine =
+        cardBillingEnded === true
+          ? "Payment recorded. Their card won't be charged. "
+          : cardBillingEnded === "pending"
+            ? "Payment recorded. We're still ending their card payments and will keep trying. "
+            : cardBillingEnded === "payment_started"
+              ? "Payment recorded. An online payment had already started. If it goes through, refund it in Stripe, unless it is the payment you just recorded. "
+              : "";
       setMsg({
-        type: "success",
-        text: `Subscription activated — ${planLabel(res.data.plan)} plan, paid by ${EXTERNAL_PAYMENT_METHODS.find((m) => m.value === manualForm.paymentMethod)?.label ?? manualForm.paymentMethod}. Next renewal ${longDate(new Date(res.data.periodEnd))}.`,
+        type: repeated ? "info" : "success",
+        text: repeated
+          ? "This payment was already recorded, so it wasn't recorded again. To record another one, enter a different reference."
+          : `${cardLine}Subscription activated — ${planLabel(res.data.plan)} plan, paid by ${EXTERNAL_PAYMENT_METHODS.find((m) => m.value === manualForm.paymentMethod)?.label ?? manualForm.paymentMethod}. Next renewal ${longDate(new Date(res.data.periodEnd))}.`,
       });
       setActivationAddons((res.data as ManualActivationResult).addons ?? null);
+      setManualForm((f) => ({ ...f, plan: null })); // a pick belongs to the payment it was made for
       onRefreshTenant();
     } catch (err: unknown) {
       setMsg({ type: "error", text: activationErrorText(err) });
@@ -697,6 +761,8 @@ function BillingTab({
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      <GetPaidCard tenantId={tenant.id} readAgainOn={[tenant, pricing]} onCanAsk={setCanAsk} />
+
       {/* Current Plan */}
       <AdminCard title="Current plan" className="min-w-0">
         <div className="flex items-center gap-4 mb-4">
@@ -754,6 +820,11 @@ function BillingTab({
               {actionLoading === "extend-trial" ? "Extending…" : "Extend trial"}
             </button>
           </div>
+          {canExtendTrial && isValidTrialDays(trialDays) && (
+            <p className="mt-2 text-sm text-slate-300">
+              New end date: {longDate(extendedTrialEnd(trialDays, tenant.trialEndsAt))}
+            </p>
+          )}
           <DisabledHint
             id="extend-trial-hint"
             show={!canExtendTrial}
@@ -841,7 +912,7 @@ function BillingTab({
         <StaffRefundSection tenantId={tenant.id} onMessage={setMsg} />
       </AdminCard>
 
-      <BillingEventsList tenantId={tenant.id} />
+      <BillingEventsList tenantId={tenant.id} readAgainOn={tenant} />
 
       {/* Manual Activation */}
       <AdminCard title="Manual activation" className="min-w-0 lg:col-span-2">
@@ -852,7 +923,7 @@ function BillingTab({
 
         {msg && (
           <div
-            className={`mb-4 rounded-lg px-4 py-3 text-sm ring-1 break-all ${
+            className={`mb-4 rounded-lg px-4 py-3 text-sm ring-1 [overflow-wrap:anywhere] ${
               msg.type === "success"
                 ? "bg-green-900/30 text-green-300 ring-green-700/50"
                 : msg.type === "error"
@@ -874,15 +945,17 @@ function BillingTab({
             <label className="mb-1 block text-xs font-medium text-slate-400">Plan</label>
             <select
               aria-label="Plan"
-              value={manualForm.plan}
+              value={manualForm.plan ?? currentPlan}
               onChange={(e) => setManualForm((f) => ({ ...f, plan: e.target.value }))}
               className="h-9 w-full rounded-lg border border-slate-600 bg-slate-700 px-3 text-sm text-white focus:border-indigo-500 focus:outline-none"
             >
-              {withCurrentPlan(planOptions.planKeys, manualForm.plan).map((p) => (
-                <option key={p} value={p}>
-                  {planLabel(p)}
-                </option>
-              ))}
+              {withCurrentPlan(withCurrentPlan(planOptions.planKeys, currentPlan), afterPlan).map(
+                (p) => (
+                  <option key={p} value={p}>
+                    {planLabel(p)}
+                  </option>
+                ),
+              )}
             </select>
             {planOptions.unavailable && (
               <p className="mt-1 text-xs text-amber-400">
@@ -958,10 +1031,15 @@ function BillingTab({
             />
           </div>
 
+          <p id="after-payment" className="text-sm text-slate-300 sm:col-span-full">
+            {afterPayment}
+          </p>
+
           {/* Submit */}
           <div className="sm:col-span-full flex items-center gap-4 border-t border-slate-700 pt-4">
             <button
               type="submit"
+              aria-describedby="after-payment"
               disabled={activating}
               className="rounded-lg bg-emerald-700 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-600 disabled:opacity-50"
             >
@@ -970,6 +1048,7 @@ function BillingTab({
             <p className="text-xs text-slate-400">
               This will set the tenant status to <strong className="text-slate-300">ACTIVE</strong>{" "}
               and record the selected payment method.
+              {sub?.stripeSubId && " This ends their card payments."}
             </p>
           </div>
         </form>
@@ -989,7 +1068,12 @@ function BillingTab({
       </AdminCard>
 
       {/* Pricing — resolved catalog/custom price + the sole checkout entry point */}
-      <TenantPricingCard tenantId={tenant.id} />
+      <TenantPricingCard
+        tenantId={tenant.id}
+        readAgainOn={tenant}
+        onPricing={setPricing}
+        askInstead={canAsk}
+      />
     </div>
   );
 }
@@ -1011,6 +1095,7 @@ function BusinessDetailsTab({
   reloading,
   reloadFailed,
   onRefreshTenant,
+  onRenamed,
   onAskDelete,
 }: {
   tenant: TenantDetail;
@@ -1024,6 +1109,7 @@ function BusinessDetailsTab({
   reloading: boolean;
   reloadFailed: boolean;
   onRefreshTenant: () => void;
+  onRenamed: (slug: string) => void;
   onAskDelete: () => void;
 }) {
   // A missing storage object (or a cancelled business) makes the logo route 404: fall back to the placeholder.
@@ -1097,6 +1183,7 @@ function BusinessDetailsTab({
             </p>
           )}
         </div>
+        <WorkspaceIdRow tenantId={tenant.id} slug={tenant.slug} onChanged={onRenamed} />
         <dl className="mb-6 flex flex-col gap-3 text-sm">
           <div className="flex items-center justify-between">
             <dt className="text-slate-400">Business Name</dt>
@@ -1324,6 +1411,12 @@ function AuditLogTab({ tenantId }: { tenantId: string }) {
 
 export default function AdminTenantDetailPage() {
   const { id } = useParams<{ id: string }>();
+  // Keyed: nothing of one business (a late answer, a message, a typed field) carries to the next.
+  return <TenantPage key={id} />;
+}
+
+function TenantPage() {
+  const { id } = useParams<{ id: string }>();
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlTab = resolveTab(searchParams?.get("tab"), searchParams?.get("focus"));
@@ -1496,16 +1589,12 @@ export default function AdminTenantDetailPage() {
     [],
   );
   // A quiet re-read: it never sets "loading", so the card keeps its one-time password on screen. A failed
-  // re-read keeps what is already shown. An answer for another business (the route id changed) is dropped.
-  const currentId = React.useRef(id);
-  currentId.current = id;
+  // re-read keeps what is already shown.
   const reloadAdmin = React.useCallback(
     (onDone?: (ok: boolean) => void) => {
-      const asked = id;
       superAdminClient
-        .get(`/platform-admin/tenants/${asked}/admin`)
+        .get(`/platform-admin/tenants/${id}/admin`)
         .then((res) => {
-          if (currentId.current !== asked) return;
           setAdminRead({
             admin: res.data.admin ?? null,
             admins: res.data.admins ?? (res.data.admin ? [res.data.admin] : []),
@@ -1514,22 +1603,28 @@ export default function AdminTenantDetailPage() {
           onDone?.(true);
         })
         .catch(() => {
-          if (currentId.current !== asked) return;
           onDone?.(false);
         });
     },
     [id],
   );
-  const quietReload = () => {
-    reloadAdmin();
-    // A let-in can start the trial (W-2918). A failed read keeps the page, and the password on it.
+  // A failed read keeps the page, the one-time password on it and whatever is typed.
+  const rereadTenant = React.useCallback(() => {
     superAdminClient
       .get<TenantDetail>(`/platform-admin/tenants/${id}`)
-      .then((res) => {
-        if (currentId.current === id) setTenant(res.data);
-      })
+      .then((res) => setTenant(res.data))
       .catch(() => {});
+  }, [id]);
+  const quietReload = () => {
+    reloadAdmin();
+    rereadTenant(); // A let-in can start the trial (W-2918).
   };
+  // W-2967: a move made in another window shows here on the way back.
+  React.useEffect(() => {
+    if (activeTab !== "billing") return;
+    window.addEventListener("focus", rereadTenant);
+    return () => window.removeEventListener("focus", rereadTenant);
+  }, [activeTab, rereadTenant]);
   // Held here because a tab change unmounts Business details: a password shown there stays until Done.
   const keptPassword = React.useState<AdminPasswordResult | null>(null);
   // The Reload admin account button: it shows Reloading… and, if the read fails again, says so.
@@ -1701,6 +1796,11 @@ export default function AdminTenantDetailPage() {
           reloading={reloading}
           reloadFailed={reloadFailed}
           onRefreshTenant={fetchTenant}
+          onRenamed={(slug) => {
+            // The new ID shows even when the re-read fails; a shown temporary password stays.
+            setTenant((t) => t && { ...t, slug });
+            quietReload();
+          }}
           onAskDelete={() => {
             setDeleteError(null);
             setConfirming("delete");

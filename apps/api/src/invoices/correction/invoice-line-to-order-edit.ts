@@ -12,7 +12,7 @@ import { FeatureConfigService } from "../../billing/feature-config.service";
 import { mayEditIssuedInvoice } from "../issued-edit-permission";
 import type { UpdateOrderItemsDto } from "../../orders/dto/update-order-items.dto";
 import { heldWithCounts } from "../../orders/old-delivered-count";
-import { requestsUnit } from "../../orders/unit-line-build";
+import { keptLooseSplit, requestsUnit } from "../../orders/unit-line-build";
 import { assertSaleDraftNotRegulated } from "../../orders/invoice-draft-regulated";
 import { OrdersService } from "../../orders/orders.service";
 import { PrismaService } from "../../prisma/prisma.service";
@@ -106,10 +106,16 @@ type Entry = OrderEntry & { notes?: string | null } & Record<string, unknown>;
 const lineRefused = (message: string, code: string = API_ERROR_CODES.INVOICE_SALE_LINE_REFUSED) =>
   new BadRequestException({ code, message });
 
-/** W-2580: a line sent by its own unit name counts that unit; pieces, a split or part of a unit beside it is a guess. */
-const isUnclearUnit = (it: EditItem) =>
+/**
+ * W-2580: a line sent by its own unit name counts that unit; pieces, a split or part of a unit beside it is a guess.
+ * W-2871: a count of 0 is only the row's own "0 Cases + 8 pcs", sent back.
+ */
+const isUnclearUnit = (it: EditItem, row: StoredRow | null) =>
   requestsUnit(it) &&
-  (!Number.isInteger(num(it.qty)) || num(it.qty) <= 0 || num(it.boxes) > 0 || num(it.pieces) > 0);
+  (!Number.isInteger(num(it.qty)) ||
+    (num(it.qty) <= 0 && !keptLooseSplit(it, row)) ||
+    num(it.boxes) > 0 ||
+    num(it.pieces) > 0);
 
 /** A figure the order line cannot carry (line discount, tax rate, free units, unit, wording) must be unchanged. */
 function assertCarriable(it: EditItem, row: StoredRow | null): void {
@@ -118,7 +124,7 @@ function assertCarriable(it: EditItem, row: StoredRow | null): void {
     throw lineRefused(
       `On this sale a line's ${changed.join(", ")} can't change from the invoice. Change the quantity or the price.`,
     );
-  if (isUnclearUnit(it))
+  if (isUnclearUnit(it, row))
     throw lineRefused(
       `A line sold by the ${it.unitLabel} takes a whole number of ${it.unitLabel} units, with no boxes or pieces.`,
     );
@@ -143,7 +149,13 @@ const figures = (it: EditItem, row?: StoredRow): Entry => ({
     ? { overrideReason: text(it.overrideReason) }
     : {}),
   ...(requestsUnit(it)
-    ? { unitLabel: it.unitLabel }
+    ? {
+        unitLabel: it.unitLabel,
+        // W-2871: "0 Cases + 8 pcs" has no count to name: the order gets its own split back, as its page sends it (W-2841)
+        ...(num(it.qty) === 0 && row
+          ? { qty: undefined, boxes: row.boxes ?? 0, pieces: row.pieces ?? 0 }
+          : {}),
+      }
     : {
         ...(it.boxes != null ? { boxes: it.boxes } : {}),
         ...(it.pieces != null ? { pieces: it.pieces } : {}),
@@ -302,7 +314,7 @@ const sameLine = (it: EditItem, row: StoredRow) =>
   (!it.productId || it.productId === row.productId) &&
   uncarriedFigures(it, isNsfLine(row) && !num(it.taxRate) ? { ...row, taxRate: 0 } : row).length ===
     0 &&
-  !isUnclearUnit(it) &&
+  !isUnclearUnit(it, row) &&
   text(it.notes) === text(row.notes) &&
   !reasonChanged(it, row) &&
   sameFigures(it, row);
@@ -512,6 +524,32 @@ async function readSaleEdit(
   return { header, lineEdit: { orderId, live, lines, stored }, mirror };
 }
 
+/** W-2956: a refused loose-pieces take-off is left out, as it always used to be; `said` tells the person why. */
+function withoutTakeOff(e: unknown, items: Entry[], stored: StoredRow[], said: string[]) {
+  const no = e instanceof HttpException ? (e.getResponse() as Record<string, string>) : null;
+  const code = no?.code as string;
+  // Busy, or changed meanwhile: a second ask could pass and drop a take-off that was never refused.
+  const again =
+    TRANSIENT_CODES.has(code) || /^(ORDER_CHANGED_DURING_EDIT|CONCURRENT_UPDATE)$/.test(code);
+  if (!no || again || (e as HttpException).getStatus() >= 500) throw e;
+  const stays = stored.filter(
+    (r) =>
+      r.unitLabel != null &&
+      !r.boxes &&
+      num(r.qty) > 0 &&
+      (!no.orderItemId || r.orderItemId === no.orderItemId) &&
+      // an unanswered take-off (no mark) is a question for the person, never left out
+      items.some(
+        (i) =>
+          i.id === r.orderItemId && (i.billOnly ? i.action : i.qty === 0 && i.correctDelivered),
+      ),
+  );
+  if (stays.length === 0) throw e;
+  const why = (e as Error).message.split(/(?<=\.) /)[0]; // the reason, without the engine's next step
+  for (const r of stays) said.push(`“${text(r.description)}” stayed on the invoice. ${why}`);
+  return items.filter((i) => !stays.some((r) => r.orderItemId === i.id));
+}
+
 /**
  * The ONE call into the order engine for a sale edit, the save's and the preview's (the "1 translator" site pinned by
  * buyer-edit-input.structure.spec.ts). Staff only: `readSaleEdit` has already required an admin (`mayEditIssuedInvoice`)
@@ -522,6 +560,8 @@ async function editOrderOfSale(
   orderId: string,
   items: Entry[],
   actor: JwtPayload | undefined,
+  stored: StoredRow[],
+  said: string[],
   sale: SaleRevisionInput,
 ) {
   if (sale.mirror)
@@ -531,12 +571,17 @@ async function editOrderOfSale(
       invoiceId: sale.invoiceId,
     });
   const expectedRevisionNumber = sale.mirror?.orderRevision;
-  return deps.orders.updateOrderItems(
-    orderId,
-    { replaceAll: false, items, expectedRevisionNumber } as unknown as UpdateOrderItemsDto,
-    actor,
-    { sale },
-  );
+  const send = async (items: Entry[]): Promise<unknown> => {
+    const dto = { replaceAll: false, items, expectedRevisionNumber } as unknown;
+    try {
+      return await deps.orders.updateOrderItems(orderId, dto as UpdateOrderItemsDto, actor, {
+        sale,
+      });
+    } catch (e) {
+      return send(withoutTakeOff(e, items, stored, said));
+    }
+  };
+  return send(items);
 }
 
 /** `null`: not a sale correction (no order, a draft, switch off, or only a fee line left out): today's answer. */
@@ -560,7 +605,8 @@ export async function translateInvoiceEdit(
   const { orderId, live, lines, stored } = lineEdit;
   const items = toOrderEdit(stored, lines, dto.items!, shippedAnswersOf(dto));
   if (items.length === 0) return null; // only a fee line was left out: today's answer
-  const edited = (await editOrderOfSale(deps, orderId, items, actor, {
+  const said: string[] = [];
+  const edited = (await editOrderOfSale(deps, orderId, items, actor, stored, said, {
     invoiceId: inv.id,
     expectedUpdatedAt: dto.expectedUpdatedAt!,
     reason: dto.revisionReason?.trim() || null,
@@ -570,7 +616,7 @@ export async function translateInvoiceEdit(
   })) as OrderEditInvoiceOutOfStep | undefined;
   const invoice = await deps.invoices.findOne(inv.id, actor);
   const restated = edited?.invoicesRestated; // W-2591: the save's answer names the credit it moved, as the order edit's does
-  return restated ? { ...invoice, invoicesRestated: restated } : invoice;
+  return { ...invoice, invoicesRestated: restated, notice: said.join(" ") || undefined };
 }
 
 /**
@@ -622,6 +668,7 @@ export interface SaleAnswerRun {
     uncited?: boolean;
   };
   retryable: boolean;
+  notice?: string;
 }
 export interface SalePreview {
   shippedCuts: ShippedCut[];
@@ -700,8 +747,9 @@ export async function previewSaleEdit(
   const run = async (answers: ReadonlyMap<string, ShippedLineAnswer>) => {
     const items = toOrderEdit(stored, lines, dto.items!, answers);
     if (items.length === 0) return null;
-    return dryRunOf(() =>
-      editOrderOfSale(deps, orderId, items, actor, {
+    const said: string[] = [];
+    const answer = await dryRunOf(() =>
+      editOrderOfSale(deps, orderId, items, actor, stored, said, {
         invoiceId: inv.id,
         expectedUpdatedAt,
         reason: null,
@@ -711,6 +759,7 @@ export async function previewSaleEdit(
         ...(mirror ? { mirror: { orderRevision: dto.expectedOrderRevisionNumber } } : {}),
       }),
     );
+    return { ...answer, notice: (answer.figures && said.join(" ")) || undefined };
   };
   const all = (answer: ShippedLineAnswer) =>
     run(new Map(shippedCuts.map((c) => [c.orderItemId, answer])));

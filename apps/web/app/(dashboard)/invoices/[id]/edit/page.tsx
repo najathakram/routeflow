@@ -900,7 +900,8 @@ export default function EditInvoicePage() {
             : "All line items must have a description.";
         break;
       }
-      if (Number(it.qty) <= 0) {
+      // W-2871: "0 Cases + 8 pcs" counts 0 and still holds its pieces
+      if (Number(it.qty) <= 0 && !storedUnitSplit(it, it.storedLine)) {
         errs.items = "All quantities must be greater than 0.";
         break;
       }
@@ -1157,6 +1158,7 @@ export default function EditInvoicePage() {
               : "Saved.",
             creditMovedWords(saved?.invoicesRestated ?? []),
             stockWords(stockRows.current, soldLines),
+            saved?.notice,
           ];
           const done = {
             title: orderToo ? "Saved. The order changed too." : "Invoice updated",

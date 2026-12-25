@@ -317,7 +317,7 @@ IMPORTANT: "amount" is always a positive magnitude — use "kind" to say whether
       this.prisma.forTenant().supplierStatementScan.findMany({
         where,
         select: STATEMENT_SCAN_LIST_SELECT,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (page - 1) * limit,
         take: limit,
       }),

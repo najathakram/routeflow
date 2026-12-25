@@ -75,6 +75,32 @@ describe("AuditHistoryPanel (W-1504 T37)", () => {
     expect(await screen.findByText(`No changes recorded since ${since}`)).toBeInTheDocument();
   });
 
+  it("W-3030 empty, a customer: says it is about the price tier, not every change", async () => {
+    mockGet.mockResolvedValue(page([]));
+    renderWithProviders(<AuditHistoryPanel entityType="Customer" entityId="c-1" />);
+    expect(
+      await screen.findByText("No price tier changes recorded since Dec 1, 2026"),
+    ).toBeInTheDocument();
+  });
+
+  it("W-3030 a customer's own page does not repeat the customer's name on the line", async () => {
+    mockGet.mockResolvedValue(
+      page([
+        entry({
+          action: "customer.price-tier-changed",
+          label: "Price tier changed",
+          area: "PRICES",
+          before: { pricingTier: 1 },
+          after: { pricingTier: 3 },
+          refs: [{ type: "Customer", id: "c-1", label: "Acme Deli" }],
+        }),
+      ]),
+    );
+    renderWithProviders(<AuditHistoryPanel entityType="Customer" entityId="c-1" />);
+    expect(await screen.findByText("Price tier changed")).toBeInTheDocument();
+    expect(screen.queryByText(/Acme Deli/)).toBeNull();
+  });
+
   it("T37c error: a message and Retry; Retry asks again and shows the entries", async () => {
     mockGet
       .mockRejectedValueOnce({ response: { status: 500 } })
@@ -142,7 +168,7 @@ describe("AuditHistoryPanel (W-1504 T37)", () => {
     );
     renderPanel();
     expect(await screen.findByText("Total: $100.00 → $0.00")).toBeInTheDocument();
-    expect(screen.getByText("Status: SENT → VOID")).toBeInTheDocument();
+    expect(screen.getByText("Status: Sent → Void")).toBeInTheDocument();
     expect(screen.queryByText(/passwordHash/i)).toBeNull();
     expect(screen.getByText("Payment recorded")).toBeInTheDocument();
     expect(screen.queryByText(/Amount:/)).toBeNull();
@@ -163,5 +189,29 @@ describe("AuditHistoryPanel (W-1504 T37)", () => {
     expect(
       await screen.findByText(`No changes recorded since ${fmtCalendarDate(AUDIT_HISTORY_SINCE)}`),
     ).toBeInTheDocument();
+  });
+});
+
+describe("AuditHistoryPanel plain words (W-2862)", () => {
+  it("shows a void reason code in words and leaves typed reasons alone", async () => {
+    mockGet.mockResolvedValue(
+      page([entry({ reason: "STAFF_VOID" }), entry({ id: "e2", reason: "Entered twice" })]),
+    );
+    renderPanel();
+    expect(await screen.findByText("Voided by staff")).toBeInTheDocument();
+    expect(screen.queryByText("STAFF_VOID")).toBeNull();
+    expect(screen.getByText("Entered twice")).toBeInTheDocument();
+  });
+
+  it("shows status codes as words, an unknown one too", async () => {
+    mockGet.mockResolvedValue(
+      page([
+        entry({ before: { status: "SENT" }, after: { status: "VOID" } }),
+        entry({ id: "e2", before: { status: "ISSUED" }, after: { status: "SOMETHING_NEW" } }),
+      ]),
+    );
+    renderPanel();
+    expect(await screen.findByText("Status: Issued → Something new")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/SENT|VOID|ISSUED|SOMETHING_NEW/);
   });
 });

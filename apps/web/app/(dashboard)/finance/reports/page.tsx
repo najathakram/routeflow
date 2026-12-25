@@ -25,12 +25,7 @@ import { ReportToolbar } from "@/components/ReportToolbar";
 import { RefundHistoryReport } from "@/components/RefundHistoryReport";
 import { BadDebtsReport } from "./_components/BadDebtsReport";
 import { exportReportCSV, printReport } from "@/lib/report-export";
-import {
-  SELECTABLE_PAYMENT_METHODS,
-  PAYMENT_METHOD_LABELS,
-  paymentMethodLabel,
-  type SelectablePaymentMethod,
-} from "@/lib/payment-methods";
+import { paymentMethodLabel, type SelectablePaymentMethod } from "@/lib/payment-methods";
 import {
   BarChart,
   Bar,
@@ -66,6 +61,7 @@ import {
   depositOverdueLine,
   toCollectLookup,
 } from "@/lib/ar-aging-rows";
+import { LastMethodSelect } from "@/components/LastMethodSelect";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import {
   receivableSummaryBalanceTotal,
@@ -73,7 +69,7 @@ import {
 } from "@/lib/receivable-summary-total";
 import { OpenBalanceButton } from "@/components/account-statement/OpenBalanceButton";
 import Link from "next/link";
-import { useTransactions, useRecordPayment, type Transaction } from "@/lib/api/bookkeeping";
+import { useTransactions, useRecordPayment, owedOn, type Transaction } from "@/lib/api/bookkeeping";
 import { dayClosedCopy } from "@/lib/day-closed-copy";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { useAuth } from "@/lib/auth-context";
@@ -1971,7 +1967,7 @@ function LedgerReport() {
   const duplicate = useDuplicatePaymentWarning(paymentModal?.customerId); // W-2937
   const openPayment = (tx: Transaction) => {
     setPaymentModal(tx);
-    setPayAmount(String(Math.max(0, tx.totalOwed - tx.totalPaid).toFixed(2)));
+    setPayAmount(owedOn(tx).toFixed(2));
     setPayMethod("CASH");
     setPayRef("");
   };
@@ -2069,7 +2065,7 @@ function LedgerReport() {
               </tr>
             )}
             {transactions.map((tx) => {
-              const balance = Math.max(0, tx.totalOwed - tx.totalPaid);
+              const balance = owedOn(tx);
               return (
                 <tr key={tx.id} className="hover:bg-surface-raised/50">
                   <td className="px-4 py-2.5">
@@ -2150,8 +2146,7 @@ function LedgerReport() {
           <div className="w-full max-w-sm rounded-2xl bg-white p-6 shadow-xl">
             <h3 className="text-base font-semibold text-navy mb-1">Record payment</h3>
             <p className="text-sm text-navy/70 mb-4">
-              {paymentModal.customer?.businessName} &middot; Balance:{" "}
-              {fmt(Math.max(0, paymentModal.totalOwed - paymentModal.totalPaid))}
+              {paymentModal.customer?.businessName} &middot; Balance: {fmt(owedOn(paymentModal))}
             </p>
             <form onSubmit={handleRecordPayment} className="space-y-3">
               <div>
@@ -2167,17 +2162,13 @@ function LedgerReport() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-navy/70">Method</label>
-                <select
-                  value={payMethod}
-                  onChange={(e) => setPayMethod(e.target.value as SelectablePaymentMethod)}
+                <LastMethodSelect
+                  method={payMethod}
+                  onMethodChange={setPayMethod}
+                  customerId={paymentModal.customerId}
+                  settled={!!payRef || recordPayment.isPending}
                   className="h-9 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
-                >
-                  {SELECTABLE_PAYMENT_METHODS.map((m) => (
-                    <option key={m} value={m}>
-                      {PAYMENT_METHOD_LABELS[m]}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-navy/70">

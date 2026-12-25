@@ -566,7 +566,11 @@ describe("TripsService", () => {
       await service.getEligibleOrders(tenantId, { page: 3, limit: 10 } as any);
 
       expect(prisma.order.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({ skip: 20, take: 10, orderBy: { createdAt: "desc" } }),
+        expect.objectContaining({
+          skip: 20,
+          take: 10,
+          orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        }),
       );
     });
   });

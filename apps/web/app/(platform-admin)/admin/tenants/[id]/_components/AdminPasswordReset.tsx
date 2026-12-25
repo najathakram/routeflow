@@ -99,6 +99,7 @@ export function AdminPasswordReset({
   waitingOnly = false,
   closed = null,
   trialEndsAt = null,
+  slug,
   keep,
 }: {
   tenantId: string;
@@ -114,6 +115,8 @@ export function AdminPasswordReset({
   closed?: keyof typeof CLOSED_COPY | null;
   /** When the trial ends or ended, for a business on one. */
   trialEndsAt?: string | null;
+  /** The business's Workspace ID now: it can be changed while a let-in's values are still shown. */
+  slug?: string;
   /** The page's own state for the shown password, where a tab change unmounts this card. */
   keep?: [AdminPasswordResult | null, (result: AdminPasswordResult | null) => void];
 }) {
@@ -303,7 +306,7 @@ export function AdminPasswordReset({
   if (result?.slug) {
     title = "They can sign in now";
     const values: [string, string][] = [
-      ["Workspace ID", result.slug],
+      ["Workspace ID", slug ?? result.slug],
       ["Username", result.username],
       ["Temporary password", result.tempPassword],
     ];

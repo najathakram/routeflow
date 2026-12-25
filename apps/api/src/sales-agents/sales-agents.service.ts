@@ -404,7 +404,7 @@ export class SalesAgentsService {
     const [rows, total] = await Promise.all([
       this.prisma.forTenant().commissionAccrual.findMany({
         where,
-        orderBy: { basisDate: "desc" },
+        orderBy: [{ basisDate: "desc" }, { createdAt: "desc" }, { id: "desc" }],
         skip: (page - 1) * limit,
         take: limit,
         include: {

@@ -16,7 +16,7 @@ import * as bcrypt from "bcrypt";
 import * as crypto from "crypto";
 import { PrismaService } from "../prisma/prisma.service";
 import { EmailService } from "../email/email.service";
-import { BillingService } from "../billing/billing.service";
+import { BillingService, scheduleLeftArmed } from "../billing/billing.service";
 import {
   BillingNotificationService,
   type FeeChangeFacts,
@@ -30,9 +30,18 @@ import {
   type RecentActivation,
 } from "../billing/rf-invoice/rf-invoice-activation-void";
 import { PlatformPricingService } from "../billing/platform-pricing.service";
+import {
+  finishCardBillingEnd,
+  openCardBillingEndTx,
+  type CardBillingEnd,
+} from "../billing/end-card-billing";
 import { expireOpenCheckoutSessions } from "../billing/open-checkout-session";
 import { PlanCatalogService } from "../billing/plan-catalog.service";
-import { inclusionCatalogFor, pinPlanVersionTx } from "../billing/plan-version-pin";
+import {
+  inclusionCatalogFor,
+  pinPlanVersionTx,
+  resolvePlanVersionId,
+} from "../billing/plan-version-pin";
 import { revokeUserEmailChanges, revokeUserSessions } from "../auth/link-token-revocation";
 import { ProrationService } from "../billing/proration.service";
 import { EntitlementsService } from "../billing/entitlements.service";
@@ -68,6 +77,7 @@ import {
   BILLING_EVENTS,
   TRIAL_LENGTH_DAYS,
   isInviteOnlyPlanKey,
+  type PlanKey,
   INVITE_ONLY_PLAN_TRIAL_DAYS,
   inviteOnlyCheckoutAllowed,
   addonSkuCode,
@@ -120,6 +130,7 @@ import { UpdateTenantPlanDto } from "./dto/update-tenant-plan.dto";
 import { CreateTenantDto } from "./dto/create-tenant.dto";
 import { classifyTenantSlug } from "../tenant/tenant-class";
 import { isApprovedTestTenantSlug } from "../common/tenant-class.util";
+import { BACKOFFICE_RESERVED_IDS } from "../common/workspace-id";
 import { FALLBACK_ZONE } from "../common/tenant-time-zone";
 import { CreateTenantAdminDto } from "./dto/create-tenant-admin.dto";
 import { IRS_SYSTEM_CATEGORIES } from "../bookkeeping/irs-categories.constant";
@@ -206,6 +217,12 @@ export interface WeeklyFunnelWeek {
 
 /** The dashboard funnel: the weeks, or the mark that its read failed and the card should say so. */
 export type WeeklyFunnel = { weeks: WeeklyFunnelWeek[] } | { unavailable: true };
+
+const NO_SCHEDULED_MOVE = {
+  downgradeToPlanKey: null,
+  downgradeEffectiveAt: null,
+  retainedUserIds: [],
+};
 
 @Injectable()
 export class PlatformAdminService {
@@ -447,6 +464,31 @@ export class PlatformAdminService {
     return { version, definition };
   }
 
+  /**
+   * W-2967: the business's OWN list, so a payment never changes an untouched price; only a package that list does
+   * not define takes the published one. Add-ons follow SA-815e: its own, plus published ones its list predates.
+   */
+  private async resolveKeptPlan(
+    planKey: PlanKey,
+    sub: { planVersionId: string | null } | null,
+    tenant: { planVersionId: string | null },
+  ) {
+    const own = await this.planCatalogService.getVersionForTenant(
+      resolvePlanVersionId(sub, tenant),
+    );
+    const found = findPlanDefinition(own.definitions, planKey);
+    if (!found) return this.resolvePublishedPlan(planKey);
+    const published = await this.planCatalogService.getPublishedVersion();
+    const newer = (published?.addonSkus ?? []).filter(
+      (p) => !own.addonSkus.some((o) => o.sku === p.sku),
+    );
+    return {
+      version: { ...own, addonSkus: [...own.addonSkus, ...newer] },
+      // an older list may spell the key the legacy way, which would read as a plan switch
+      definition: { ...found, planKey },
+    };
+  }
+
   // ─── Create / Delete Tenant ───────────────────────────────────────────────────
 
   async createTenant(dto: CreateTenantDto, adminId: string | null = null) {
@@ -456,8 +498,7 @@ export class PlatformAdminService {
     // the pipe; this is the service backstop for non-HTTP callers (400 INVALID_TIME_ZONE, before any write).
     const timezone = assertValidTenantTimeZone(dto.timezone);
 
-    const RESERVED_SLUGS = ["admin", "api", "app", "www", "platform", "auth", "health", "static"];
-    if (RESERVED_SLUGS.includes(slug.toLowerCase()))
+    if (BACKOFFICE_RESERVED_IDS.has(slug.toLowerCase()))
       throw new ConflictException(`Slug "${slug}" is reserved and cannot be used`);
 
     const slugTaken = await this.prisma.tenant.findUnique({ where: { slug } });
@@ -1000,7 +1041,31 @@ export class PlatformAdminService {
 
   /** Serialised per tenant on the `tenant-price` lock (SA-733 D8): every read and write below runs inside it. */
   updatePlan(id: string, dto: UpdateTenantPlanDto, adminId: string | null = null) {
-    return underTenantPriceLock(id, () => this.updatePlanLocked(id, dto, adminId));
+    // W-3027: whatever the save left on the row, saved or failed, a scheduled price due now goes on the card now.
+    return underTenantPriceLock(id, () =>
+      this.updatePlanLocked(id, dto, adminId).finally(() =>
+        this.scheduledPrice?.applyDueLocked(id),
+      ),
+    );
+  }
+
+  /**
+   * W-3027: before a scheduled change is made, altered or cleared: close the open payment page (it quotes the old
+   * terms) and take a price already pushed for the old target off the card. Best effort: neither may stop the save.
+   */
+  private async beforeScheduleWrite(
+    id: string,
+    sub: { stripeSubId: string | null; downgradeToPlanKey: string | null },
+    nextTarget: string | null,
+  ): Promise<void> {
+    await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, id).catch(
+      (err: Error) =>
+        this.logger.warn(
+          `Plan change for tenant ${id}: open payment page not closed: ${err.message}`,
+        ),
+    );
+    if (sub.stripeSubId && sub.downgradeToPlanKey && sub.downgradeToPlanKey !== nextTarget)
+      await this.scheduledPrice?.restoreBeforeRescheduleLocked(id, sub.downgradeToPlanKey);
   }
 
   private async updatePlanLocked(id: string, dto: UpdateTenantPlanDto, adminId: string | null) {
@@ -1134,6 +1199,7 @@ export class PlatformAdminService {
           "This tenant has no active billing period — activate a subscription before scheduling a downgrade.",
         );
       }
+      await this.beforeScheduleWrite(id, priorSub, definition.planKey);
       await this.prisma.$transaction(async (tx) => {
         await lockTenantForLedger(tx, id); // #2551 / SA-503a: Tenant before the subscription
         await tx.tenantSubscription.update({
@@ -1245,6 +1311,7 @@ export class PlatformAdminService {
     // W-1338 L14: a plan move closes the open payment link (it would complete and revert planKey), after every refusal above.
     if (fromKey !== targetPlanKey)
       await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, id);
+    else if (priorSub?.downgradeToPlanKey) await this.beforeScheduleWrite(id, priorSub, null);
     // R1 Option B: undo an early pre-renewal downgrade push BEFORE this change prorates from Stripe's price.
     if (priorSub?.stripeSubId && priorSub.downgradeToPlanKey && fromKey !== targetPlanKey) {
       await this.scheduledPrice?.restoreIfPushedLocked(id, priorSub.downgradeToPlanKey, {
@@ -1463,8 +1530,7 @@ export class PlatformAdminService {
     // both planKey and planVersionId — this write previously set tenant.plan/currentPlan with no
     // catalog check at all, and never re-pinned the subscription's planKey/planVersionId, so a
     // later compute() couldn't find the tenant's plan either.
-    const planKey = planKeyFromEnum(dto.plan);
-    const { version, definition } = await this.resolvePublishedPlan(planKey);
+    const target = dto.plan ? await this.resolvePublishedPlan(planKeyFromEnum(dto.plan)) : null;
 
     const now = new Date();
     // PR4a (owner ruling, option A): the prepaid window starts at the earliest OPEN RouteFlow invoice's period
@@ -1483,22 +1549,25 @@ export class PlatformAdminService {
     // `Tenant.plan`, exactly like updatePlan().
     // Read ONLY while the snapshot flag is on: flag off, this method issues exactly the queries it
     // did before the hook existed.
-    const snapshotOn = await this.planTransition.isEnabled();
+    // No plan sent = no plan move, so nothing to snapshot or restore.
+    const snapshotOn = !!target && (await this.planTransition.isEnabled());
     const prior = snapshotOn
       ? await this.prisma.tenant.findUniqueOrThrow({
           where: { id },
           select: { plan: true, subscription: { select: { planKey: true } } },
         })
       : null;
-    const transition = prior
-      ? {
-          tenantId: id,
-          fromPlanKey: normalizePlanKey(prior.subscription?.planKey) ?? planKeyFromEnum(prior.plan),
-          toPlanKey: definition.planKey,
-          toPlanVersionId: version.id,
-          actor: { id: adminId },
-        }
-      : null;
+    const transition =
+      prior && target
+        ? {
+            tenantId: id,
+            fromPlanKey:
+              normalizePlanKey(prior.subscription?.planKey) ?? planKeyFromEnum(prior.plan),
+            toPlanKey: target.definition.planKey,
+            toPlanVersionId: target.version.id,
+            actor: { id: adminId },
+          }
+        : null;
     const preparedTransition = transition ? await this.planTransition.prepare(transition) : null;
 
     // SA-668c residual: the trial's unbilled self-serve add-ons are priced by this activation (see
@@ -1508,6 +1577,7 @@ export class PlatformAdminService {
 
     const exitBox: { exit: PauseExit | null } = { exit: null };
     const duplicateBox: { hit: RecentActivation | null } = { hit: null };
+    const cardBox: { end: CardBillingEnd | null } = { end: null };
     // SA-788 (c): the tenant's add-ons before and after, read under the tenant lock (also on the repeat path).
     const addonsBox: { value: ManualActivationAddons | null } = { value: null };
     const tenant = await withAddonLocks(id, addonSkusToPrice, () =>
@@ -1515,13 +1585,53 @@ export class PlatformAdminService {
         // B864 / SA-277 (D2): same tenant row lock as updateStatus/updateTenantClass/
         // updateTenantPriceOverride.
         await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${id} FOR UPDATE`;
+        // B557 (B551's mirror-image gap): capture the tenant's paying-set inputs BEFORE this
+        // call writes anything. This activation can move a tenant into MrrService's paying set
+        // (status→ACTIVE + a resolved planKey) with no compensating BillingEvent today — the
+        // write and the event must land or roll back together, exactly like updatePlan()'s own
+        // upsert+emit elsewhere in this file.
+        const before = await tx.tenant.findUniqueOrThrow({
+          where: { id },
+          select: {
+            name: true,
+            slug: true,
+            plan: true,
+            status: true,
+            readOnlyReason: true,
+            class: true,
+            deletedAt: true,
+            planVersionId: true,
+            subscription: {
+              select: {
+                planVersionId: true,
+                planKey: true,
+                basePriceSnapshot: true,
+                discount: true,
+                priceOverrideMonthly: true,
+                couponFull: true,
+                catchupState: true,
+                stripeSubId: true,
+                downgradeToPlanKey: true,
+                downgradeEffectiveAt: true,
+              },
+            },
+          },
+        });
+        // W-2967: a payment that names no plan keeps the business on the package and price list read HERE, under the
+        // lock. A form opened before a plan move must not move it back.
+        const keptKey = this._resolveDisplayPlanKey(before);
+        const plan = dto.plan ?? keptKey;
+        const { version, definition } =
+          target ?? (await this.resolveKeptPlan(keptKey, before.subscription, before));
+        // W-2978: a package chosen by hand, the one it already has included.
+        const picked = dto.plan ?? (dto.keepPackage ? keptKey : undefined);
         // PR4a (idempotency): a double-click (or a retried request) of the SAME payment finds its own marker under
         // this lock and does nothing - the first click's voids consumed the open invoices, so a second run would
         // otherwise anchor at now and record a SECOND period plus a second marker.
         const repeated = await findRecentIdenticalActivation(tx, {
           tenantId: id,
           now,
-          plan: dto.plan,
+          plan: picked,
           paymentMethod: dto.paymentMethod,
           paymentRef: dto.paymentRef ?? null,
           days: dto.billingPeriodDays,
@@ -1536,6 +1646,12 @@ export class PlatformAdminService {
         if (repeated && stillActive) {
           duplicateBox.hit = repeated;
           addonsBox.value = { before: addonsBefore, after: addonsBefore, changed: [] };
+          // W-2978: the payment is the same one, but a package picked this time still cancels a scheduled move.
+          if (picked && before.subscription?.downgradeToPlanKey)
+            await tx.tenantSubscription.update({
+              where: { tenantId: id },
+              data: NO_SCHEDULED_MOVE,
+            });
           return tx.tenant.findUniqueOrThrow({ where: { id } });
         }
         const activationWindow = await resolveActivationWindow(tx, {
@@ -1552,35 +1668,6 @@ export class PlatformAdminService {
         if (transition && preparedTransition) {
           await this.planTransition.onPlanChange(tx, transition, preparedTransition);
         }
-        // B557 (B551's mirror-image gap): capture the tenant's paying-set inputs BEFORE this
-        // call writes anything. This activation can move a tenant into MrrService's paying set
-        // (status→ACTIVE + a resolved planKey) with no compensating BillingEvent today — the
-        // write and the event must land or roll back together, exactly like updatePlan()'s own
-        // upsert+emit elsewhere in this file.
-        const before = await tx.tenant.findUniqueOrThrow({
-          where: { id },
-          select: {
-            name: true,
-            slug: true,
-            status: true,
-            readOnlyReason: true,
-            class: true,
-            deletedAt: true,
-            planVersionId: true,
-            subscription: {
-              select: {
-                planVersionId: true,
-                planKey: true,
-                basePriceSnapshot: true,
-                discount: true,
-                priceOverrideMonthly: true,
-                couponFull: true,
-                catchupState: true,
-                stripeSubId: true,
-              },
-            },
-          },
-        });
         // SA-733r5 (Opus item 7 + MF3): a manual activation rewrites the period, flips externalPayment=true and resets
         // the coupon while the tenant's card subscription is mid-first-payment (or being released), and while the
         // session is still OPEN the customer can pay it AFTER staff recorded the same October (a double charge).
@@ -1624,18 +1711,18 @@ export class PlatformAdminService {
         // SA-733r2 N5: the ONE path to ACTIVE. It nulls readOnlyReason (RO-1 ships it to the client; a lapsed
         // trial's "trial_expired" must not outlive the READ_ONLY it explained) and clears the dunning clock + pause.
         const toActive = await transitionToActiveTx(tx, id, {
-          data: { plan: dto.plan },
+          data: { plan },
           clearDunning: true, // a manual-pay activation supersedes card dunning, even on an already-ACTIVE row
         });
         exitBox.exit = toActive.exit;
         // The row after the write above, known without another read: the activation's own plan, status ACTIVE.
-        const updated = { id, slug: before.slug, status: "ACTIVE" as const, plan: dto.plan };
+        const updated = { id, slug: before.slug, status: "ACTIVE" as const, plan };
         await Promise.all([
           tx.tenantSubscription.upsert({
             where: { tenantId: id },
             create: {
               tenantId: id,
-              currentPlan: dto.plan,
+              currentPlan: plan,
               planKey: definition.planKey,
               periodStart,
               periodEnd,
@@ -1648,19 +1735,15 @@ export class PlatformAdminService {
               ...snapshotWrite,
             },
             update: {
-              currentPlan: dto.plan,
+              currentPlan: plan,
               planKey: definition.planKey,
               periodStart,
               periodEnd,
               cycle,
               billingInterval,
-              // Rolling the period forward disarms every pending transition. A downgrade left
-              // armed now points at the OLD (already past) period end, so the very next 02:00
-              // sweep would fire it against the subscription this admin just activated.
               cancelAtPeriodEnd: false,
-              downgradeToPlanKey: null,
-              downgradeEffectiveAt: null,
-              retainedUserIds: [],
+              // B216: a payment is not a choice of package, so a scheduled move stays; picking one cancels it.
+              ...(picked ? NO_SCHEDULED_MOVE : {}),
               externalPayment: true,
               externalPaymentMethod: dto.paymentMethod,
               externalPaymentRef: dto.paymentRef ?? null,
@@ -1869,7 +1952,7 @@ export class PlatformAdminService {
             entityId: id,
             meta: {
               platformAdmin: true,
-              plan: dto.plan,
+              plan,
               paymentMethod: dto.paymentMethod,
               cycle,
               // the activation's OWN unsnapped period: the October catch-up measures paid coverage from it
@@ -1882,12 +1965,13 @@ export class PlatformAdminService {
               billingPeriodDays: dto.billingPeriodDays,
               voidedInvoiceIds: voidResult.voided,
               flaggedInvoiceIds: voidResult.flagged,
+              ...(!picked && before.subscription ? scheduleLeftArmed(before.subscription) : {}),
             },
           },
         });
         // SA-1332 R1: staff took the payment by hand, so a bank-debit checkout still pending on the tenant's stored
         // subscription is over: its UNLINKED row commits with this activation (and only while that link is pending).
-        await writeUnlinkedMarker(tx, id, before.subscription?.stripeSubId, {
+        const paymentStarted = await writeUnlinkedMarker(tx, id, before.subscription?.stripeSubId, {
           reason: "manual_activation",
         });
 
@@ -1898,6 +1982,17 @@ export class PlatformAdminService {
           after: addonsAfter,
           changed: diffActivationAddons(addonsBefore, addonsAfter),
         };
+        // W-2917: the business pays by hand from now on, so what it had at Stripe ends (after the commit, below).
+        cardBox.end = await openCardBillingEndTx(
+          tx,
+          { stripe: this.stripe, events: this.billingEventService },
+          {
+            tenantId: id,
+            door: "manual_activation",
+            paymentStarted,
+            actor: { kind: "PLATFORM_ADMIN", id: adminId, source: "lock.cancel_clear_item" },
+          },
+        );
         return updated;
       }, this.planTransition.transactionOptions(preparedTransition)),
     );
@@ -1923,6 +2018,10 @@ export class PlatformAdminService {
     // Invalidate cached tenant status so the guard picks up ACTIVE immediately
     this.tenantStatusGuard.invalidate(id);
     await this.dunning?.clearPauseAfterCommit(exitBox.exit); // an exit from payment_overdue clears pause_collection
+    const cardBillingEnded = await finishCardBillingEnd(
+      { prisma: this.prisma, stripe: this.stripe },
+      cardBox.end,
+    );
 
     await this.recordAdminAction(id, adminId, AdminAuditAction.TENANT_SUBSCRIPTION_ACTIVATED, {
       plan: tenant.plan,
@@ -1941,6 +2040,7 @@ export class PlatformAdminService {
       paymentMethod: dto.paymentMethod,
       paymentRef: dto.paymentRef ?? null,
       addons,
+      cardBillingEnded,
     };
   }
 
@@ -2421,11 +2521,12 @@ export class PlatformAdminService {
    * need the admin UI's custom-fee form, so the read must never fail them out of it.
    */
   async getTenantPricing(id: string) {
+    const unpriced = (e: unknown) => {
+      if (e instanceof BadRequestException) return null;
+      throw e;
+    };
     const [pricing, sub] = await Promise.all([
-      this.platformPricingService.resolveTenantPricing(id).catch((e) => {
-        if (e instanceof BadRequestException) return null;
-        throw e;
-      }),
+      this.platformPricingService.resolveTenantPricing(id).catch(unpriced),
       this.prisma.tenantSubscription.findUnique({
         where: { tenantId: id },
         select: {
@@ -2435,9 +2536,24 @@ export class PlatformAdminService {
           billingInterval: true,
           priceOverrideMonthly: true,
           priceOverrideAnnual: true,
+          downgradeToPlanKey: true,
+          downgradeEffectiveAt: true,
         },
       }),
     ]);
+
+    const target = sub?.downgradeToPlanKey;
+    const effectiveAt = sub?.downgradeEffectiveAt;
+    const scheduled =
+      target && effectiveAt
+        ? {
+            planKey: normalizePlanKey(target) ?? target,
+            monthly:
+              (await this.platformPricingService.resolveScheduledMove(id).catch(unpriced))
+                ?.monthly ?? null,
+            effectiveAt,
+          }
+        : null;
 
     const hasLiveSubscription = !!sub?.stripeSubId;
     return {
@@ -2448,6 +2564,7 @@ export class PlatformAdminService {
       annual: pricing?.annual ?? null,
       source: pricing?.source ?? null,
       currency: "usd" as const,
+      scheduled,
       // The RAW override columns, not just the resolved figures: the admin UI prefills
       // its inputs from these, so re-saving a custom fee can't silently wipe a
       // negotiated annual price the resolver had already folded away.
@@ -2647,7 +2764,7 @@ export class PlatformAdminService {
       }
     }
 
-    this.billingExtras?.forgetNextCharge(id);
+    this.billingExtras?.forget(id);
     const pricing = await this.platformPricingService.resolveTenantPricing(id);
     // The audit row goes BEFORE the ledger half: the price has changed, so an admin must never get a 500
     // with no audit trail. The ledger converges on the next sync if its half fails.
@@ -2978,11 +3095,27 @@ export class PlatformAdminService {
     }
     // An ACTIVE tenant is a paying tenant: extending a "trial" would silently demote it. The status
     // predicate is part of the write itself (no read-then-write gap): null = it is ACTIVE.
-    const trial = await this.prisma.$transaction((tx) =>
-      this.writeTrialTx(tx, id, days, { status: { not: "ACTIVE" } }),
-    );
+    const cardBox: { end: CardBillingEnd | null } = { end: null };
+    const trial = await this.prisma.$transaction(async (tx) => {
+      await lockTenantForLedger(tx, id); // #2551: Tenant before the subscription
+      const written = await this.writeTrialTx(tx, id, days, { status: { not: "ACTIVE" } }, true);
+      if (written) {
+        // W-2917: an open pay page carries the old end date.
+        cardBox.end = await openCardBillingEndTx(
+          tx,
+          { stripe: this.stripe, events: this.billingEventService },
+          {
+            tenantId: id,
+            door: "trial_extended",
+            actor: { kind: "PLATFORM_ADMIN", id: adminId, source: "lock.cancel_clear_item" },
+          },
+        );
+      }
+      return written;
+    });
     if (!trial) throw activeTenantTrialRefusal();
     await this.afterTrialWrite(id, days, trial, adminId);
+    await finishCardBillingEnd({ prisma: this.prisma, stripe: this.stripe }, cardBox.end);
     return this.prisma.tenant.findUniqueOrThrow({
       where: { id },
       select: { id: true, slug: true, trialEndsAt: true, status: true },
@@ -2995,11 +3128,17 @@ export class PlatformAdminService {
     id: string,
     days: number,
     where: Prisma.TenantWhereInput,
+    /** W-2917: count from the later of now and the current end: the days are added to what is left, never cut from it. */
+    addToWhatIsLeft = false,
   ): Promise<{ trialEndsAt: Date; exit: PauseExit | null } | null> {
-    const trialEndsAt = new Date(Date.now() + days * 24 * 60 * 60 * 1000);
     // SA-733r4 F4 #7: TRIAL is written outside transitionToActiveTx, so a tenant leaving a dunning pause this way
     // clears the clock + pause itself (same tx, Tenant lock first) and queues the Stripe unpause for after commit.
     await tx.$queryRaw`SELECT id FROM "Tenant" WHERE id = ${id} FOR UPDATE`;
+    const current = addToWhatIsLeft
+      ? await tx.tenant.findUniqueOrThrow({ where: { id }, select: { trialEndsAt: true } })
+      : null;
+    const from = Math.max(Date.now(), current?.trialEndsAt?.getTime() ?? 0);
+    const trialEndsAt = new Date(from + days * 24 * 60 * 60 * 1000);
     const { count } = await tx.tenant.updateMany({
       where: { ...where, id },
       data: {
@@ -3022,6 +3161,7 @@ export class PlatformAdminService {
     await this.dunning?.clearPauseAfterCommit(trial.exit);
     // Evict cached status so the guard picks up the reactivation immediately
     this.tenantStatusGuard.invalidate(id);
+    this.billingExtras?.forget(id); // the 30 s trial answer too
     await this.recordAdminAction(id, adminId, AdminAuditAction.TENANT_TRIAL_EXTENDED, {
       days,
       trialEndsAt: trial.trialEndsAt,
@@ -3254,7 +3394,7 @@ export class PlatformAdminService {
     const [logs, total] = await Promise.all([
       this.prisma.auditLog.findMany({
         where,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip,
         take: limit,
       }),
@@ -3365,7 +3505,7 @@ export class PlatformAdminService {
   private _resolveDisplayPlanKey(t: {
     plan: TenantPlan;
     subscription?: { planKey: string | null } | null;
-  }): string {
+  }): PlanKey {
     return normalizePlanKey(t.subscription?.planKey) ?? planKeyFromEnum(t.plan);
   }
 

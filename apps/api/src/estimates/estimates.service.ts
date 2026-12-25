@@ -542,7 +542,7 @@ export class EstimatesService {
       this.prisma.forTenant().estimate.findMany({
         where,
         include: { customer: { select: { id: true, businessName: true } }, items: true },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip,
         take: limit,
       }),

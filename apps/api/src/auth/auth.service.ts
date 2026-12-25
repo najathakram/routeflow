@@ -112,14 +112,24 @@ export class AuthService {
    * entirely — this prevents a null-tenantId JWT that could read across all
    * tenant data via the cross-tenant lookup path.
    */
-  async validateUser(username: string, password: string, tenantId: string | null) {
+  async validateUser(
+    username: string,
+    password: string,
+    tenantId: string | null,
+    onlyThere = false,
+  ) {
+    // A business named by id is refused when closed, as the ID text is (tenant-resolution.middleware).
+    if (onlyThere) {
+      const status = { notIn: ["SUSPENDED" as const, "CANCELLED" as const] };
+      if (!(await this.prisma.tenant.count({ where: { id: tenantId!, status } }))) return null;
+    }
     let user = await this.usersService.findByUsername(username, tenantId);
 
     // Cross-tenant fallback only when a tenant slug was provided but the user
     // was not found in that specific tenant (e.g. old/stale cookie).
     // Never fall back when tenantId is null (no X-Tenant-Slug sent) — that
     // would allow any tenant user to obtain a null-tenantId JWT (RF-176).
-    if (!user && tenantId !== null) {
+    if (!user && tenantId !== null && !onlyThere) {
       if (username.includes("@")) {
         user = await this.usersService.findByEmailCrossTenant(username);
       } else {

@@ -68,7 +68,7 @@ export class SuppliersService {
     const [data, total] = await Promise.all([
       this.prisma
         .forTenant()
-        .supplier.findMany({ where, skip, take: limit, orderBy: { name: "asc" } }),
+        .supplier.findMany({ where, skip, take: limit, orderBy: [{ name: "asc" }, { id: "asc" }] }),
       this.prisma.forTenant().supplier.count({ where }),
     ]);
 

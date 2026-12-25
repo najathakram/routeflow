@@ -1,6 +1,6 @@
-import * as React from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { CODED_COPY } from "./generic-toast-copy";
+import { useMutedWhileOpen } from "./use-muted-while-open";
 
 /**
  * B1659 (lens-0845): Send on the invoice page, refused because the invoice no longer matches its order (409
@@ -29,14 +29,7 @@ export const invoicePageExplainsSendError = (err: unknown): boolean => {
  * must speak then. The ref is read when the error arrives, not when the send starts.
  */
 export function useSendErrorClaim() {
-  const mounted = React.useRef(true);
-  React.useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  return (err: unknown): boolean => mounted.current && invoicePageExplainsSendError(err);
+  return useMutedWhileOpen(invoicePageExplainsSendError);
 }
 
 /**

@@ -503,6 +503,7 @@ describeDb(
       const b = await w.business("hour30");
       w.paid(b, { created: now() - 30 * HOUR_S });
       Object.assign(w.billing.pricing, {
+        scheduledPrice: jest.fn(async () => null),
         resolveTenantPricing: async () => ({ planKey: "GROWTH", planName: "Growth", monthly: 249 }),
         checkoutPriceData: async () => ({ currency: "usd", unit_amount: 24900 }),
       });
@@ -626,8 +627,8 @@ describeDb(
         expect(told).toHaveLength(1);
         expect(told[0]).toContain(
           inUse
-            ? "A payment from before this update was not finished. Its subscription is the one in use: " +
-                "check the plan, do not cancel it."
+            ? "A payment from before this update was not finished. Its subscription is the stored one: " +
+                "check the business's status and plan before you cancel it."
             : "A card payment is not applied yet. Its pay page was opened before this update. " +
                 "Stripe may still apply it: check the business in RouteFlow first.",
         );
@@ -916,6 +917,9 @@ describeDb(
             stored === "no"
               ? "no subscription is stored"
               : "its subscription is not the stored one",
+          );
+          expect(told[0]).toContain(
+            "or cancel the subscription. If you cancel it, refund the payment too, unless it is the payment you recorded.",
           );
           expect(told[0]).toContain(s.subscription);
         },

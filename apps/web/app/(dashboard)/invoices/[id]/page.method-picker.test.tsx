@@ -8,7 +8,7 @@ import InvoiceDetailPage from "./page";
  * enabled one, never a switched-off one), keeps a "Record again" row's own method, shows Check number and no
  * Reference for Check, and applies the default again on a second open.
  */
-let mockMethods: { methods: string[]; defaultMethod: string | null } = {
+let mockMethods: { methods: string[]; defaultMethod: string | null; lastMethod?: string } = {
   methods: ["CHECK", "OTHER"],
   defaultMethod: null,
 };
@@ -58,6 +58,7 @@ jest.mock("@/lib/api/invoices", () => {
     useInvoice: () => ({
       data: {
         id: "inv-1",
+        customerId: "c1",
         invoiceNumber: "INV-0031",
         status: "PARTIAL",
         total: "100.00",
@@ -137,6 +138,22 @@ describe("invoices/[id] Record payment: method picker (W-1474 R4w)", () => {
     await waitFor(() => expect(method().value).toBe("CHECK"));
   });
 
+  it("W-2957: opens on the customer's last method, before the business default, on every open", async () => {
+    mockMethods = {
+      methods: ["CASH", "CHECK", "ZELLE", "OTHER"],
+      defaultMethod: "CHECK",
+      lastMethod: "ZELLE",
+    };
+    renderWithProviders(<InvoiceDetailPage />);
+    await openDialog();
+    await waitFor(() => expect(method().value).toBe("ZELLE"));
+    fireEvent.change(method(), { target: { value: "CASH" } });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await openDialog();
+    await waitFor(() => expect(method().value).toBe("ZELLE"));
+  });
+
   it("shows Check number and no Reference for Check", async () => {
     mockMethods = { methods: ["CASH", "CHECK", "OTHER"], defaultMethod: "CHECK" };
     renderWithProviders(<InvoiceDetailPage />);
@@ -159,7 +176,11 @@ describe("invoices/[id] Record payment: method picker (W-1474 R4w)", () => {
   });
 
   it("Record again keeps the voided row's method over the default, even a switched-off one", async () => {
-    mockMethods = { methods: ["CASH", "CHECK", "OTHER"], defaultMethod: "CHECK" };
+    mockMethods = {
+      methods: ["CASH", "CHECK", "OTHER"],
+      defaultMethod: "CHECK",
+      lastMethod: "CASH",
+    };
     renderWithProviders(<InvoiceDetailPage />);
     fireEvent.click(await screen.findByRole("button", { name: "Record again" }));
     await screen.findByRole("dialog");

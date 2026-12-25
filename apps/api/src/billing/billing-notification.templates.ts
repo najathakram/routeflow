@@ -2,6 +2,7 @@ import { fromCents, planDisplayName, roundMoney } from "@routeflow/pricing";
 import { BRAND } from "../common/brand";
 import { escapeHtml, safeLinkHref } from "../common/html-escape";
 import { webBaseUrl } from "../config/web-base-url";
+import { routeflowNotice } from "../email/routeflow-mail";
 import { API_BILLING_PORTAL_RETURN_PATH, billingReturnUrl } from "./billing-return-paths";
 import {
   brandHeaderHtml,
@@ -64,6 +65,11 @@ export function paymentNoticeUrl(): string {
   return `${billingSettingsUrl()}?from=payment-notice`;
 }
 
+/** W-2917: the Ask to Pay link. Signed out, sign-in opens first with this Workspace ID filled in. */
+export function payRequestUrl(slug: string): string {
+  return `${billingSettingsUrl()}?workspace=${encodeURIComponent(slug)}`;
+}
+
 export interface BillingEmailTemplate {
   subject: string;
   html: string;
@@ -79,27 +85,35 @@ export function trialEndingTemplate(params: {
   adminName: string;
   milestone: TrialEndingMilestone;
   trialEndsAt: string; // pre-formatted date string
+  /** W-2917 P3: the Billing page offers the card step now; else (no price, say) the mail asks for a plan. */
+  canAddCard?: boolean;
 }): BillingEmailTemplate {
-  const upgradeUrl = billingSettingsUrl();
+  const ended = params.milestone === "TRIAL_ENDING_EXPIRY";
+  const card = params.canAddCard && !ended;
+  const upgradeUrl = card ? `${billingSettingsUrl()}?card=add` : billingSettingsUrl();
+  const button = card ? "Add Your Card" : "Choose a plan";
+  // true whether or not an unpaid business is stopped after its trial: it names no stop and promises none
+  const next = card
+    ? "Add your card to go on after your trial. You see the amount and the date of your first charge before you confirm."
+    : "Choose a plan to go on after your trial.";
   const headline =
     params.milestone === "TRIAL_ENDING_7D"
       ? "Your trial ends in 7 days"
       : params.milestone === "TRIAL_ENDING_1D"
         ? "Your trial ends tomorrow"
         : "Your trial has ended";
-  const bodyLine =
-    params.milestone === "TRIAL_ENDING_EXPIRY"
-      ? `Your ${escapeHtml(BRAND.name)} trial for <strong>${escapeHtml(params.businessName)}</strong> ended on ${escapeHtml(params.trialEndsAt)}. Your account is now read-only until you choose a plan.`
-      : `Your ${escapeHtml(BRAND.name)} trial for <strong>${escapeHtml(params.businessName)}</strong> ends on ${escapeHtml(params.trialEndsAt)}. Choose a plan by then to keep using ${escapeHtml(BRAND.name)}.`;
+  const bodyLine = ended
+    ? `Your ${escapeHtml(BRAND.name)} trial for <strong>${escapeHtml(params.businessName)}</strong> ended on ${escapeHtml(params.trialEndsAt)}. Your account is now read-only until you choose a plan.`
+    : `Your ${escapeHtml(BRAND.name)} trial for <strong>${escapeHtml(params.businessName)}</strong> ends on ${escapeHtml(params.trialEndsAt)}. ${next}`;
   const html = baseLayout({
     tagline: "Trial",
     bodyHtml: `
       <p style="margin:0 0 8px;font-size:15px;color:#6b7280;">Hi ${escapeHtml(params.adminName)},</p>
       <p style="margin:0 0 16px;font-size:15px;color:#374151;">${bodyLine}</p>
-      ${ctaButtonHtml(upgradeUrl, "Choose a plan")}
+      ${ctaButtonHtml(upgradeUrl, button)}
     `,
   });
-  const text = `Hi ${params.adminName},\n\n${headline}.\n${htmlToPlainText(bodyLine)}\n\nChoose a plan: ${upgradeUrl}`;
+  const text = `Hi ${params.adminName},\n\n${headline}.\n${htmlToPlainText(bodyLine)}\n\n${button}: ${upgradeUrl}`;
   return { subject: `${headline} — ${params.businessName}`, html, text };
 }
 
@@ -564,4 +578,45 @@ export function dunningTemplate(params: {
   });
   const text = `Hi ${params.adminName},\n\n${c.body}\n\n${label}: ${link}`;
   return { subject: c.subject, html, text };
+}
+
+/** The mail's own part of a request: when the card is charged, and what the button says. */
+export interface PayRequestAsk {
+  /** The sheet's words. */
+  charge: string;
+  /** The mail's words: it may be opened days later, so never "today". */
+  mail: string;
+  button: "Pay Now" | "Add Card";
+}
+
+export function payRequestEmail(p: {
+  businessName: string;
+  planName: string;
+  /** W-3091: `planName` says today's plan, the day it changes and the next plan, whose price this is. */
+  moves: boolean;
+  /** A month, written out: "$100.00". */
+  price: string;
+  note?: string;
+  ask: PayRequestAsk;
+  url: string;
+}): BillingEmailTemplate {
+  const replyTo = process.env.PLATFORM_BILLING_REPLY_TO?.trim();
+  return {
+    ...routeflowNotice({
+      subject: `${p.price} for your ${BRAND.name} plan`,
+      heading: `Your ${BRAND.name} plan`,
+      lines: [
+        p.moves
+          ? `${BRAND.name} is asking ${p.businessName} to pay for its plan. You're on ${p.planName} at ${p.price} a month.`
+          : `${BRAND.name} is asking ${p.businessName} to pay for the ${p.planName} plan: ${p.price} a month.`,
+        ...(p.note ? [p.note] : []),
+        p.ask.mail,
+        "You see the exact amount and dates before you pay.",
+        ...(replyTo ? ["Paying another way? Reply to this email."] : []),
+      ],
+      cta: { label: p.ask.button, url: p.url },
+      why: `You get this email because you manage billing for ${p.businessName} in ${BRAND.name}.`,
+    }),
+    ...(replyTo ? { replyTo } : {}),
+  };
 }

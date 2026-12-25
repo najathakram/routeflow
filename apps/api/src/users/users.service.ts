@@ -318,7 +318,7 @@ export class UsersService {
         },
         skip,
         take: limit,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       }),
       this.prisma.forTenant().user.count({ where }),
     ]);

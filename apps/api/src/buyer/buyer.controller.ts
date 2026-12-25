@@ -40,6 +40,7 @@ import { PrismaService } from "../prisma/prisma.service";
 import { BuyerCreateOrderDto } from "./dto/buyer-create-order.dto";
 import { UpdateBuyerProfileDto } from "./dto/update-buyer-profile.dto";
 import { OrdersService } from "../orders/orders.service";
+import { addChangedUnitPrices } from "../orders/buyer-unit-price";
 import { assertDeliveryDateNotPast } from "../orders/delivery-date-guard";
 import { assertBuyerCreateItemsWithinCap } from "../orders/buyer-line-cap";
 import { assertFoldedBuyerLinesWithinCap } from "../orders/buyer-edit-lines";
@@ -413,7 +414,7 @@ export class BuyerController {
       db.invoicePayment.findMany({
         where,
         include: { invoice: { select: { invoiceNumber: true } } },
-        orderBy: { paidAt: "desc" },
+        orderBy: [{ paidAt: "desc" }, { id: "desc" }], // the staff payments list order
         skip: (pageNum - 1) * limitNum,
         take: limitNum,
       }),
@@ -616,7 +617,8 @@ export class BuyerController {
   @ApiOperation({ summary: "Get order detail with line items" })
   async getOrder(@Param("id") id: string, @CurrentBuyerCustomer() ctx: any) {
     // findOne's CUSTOMER branch already applies this; the boundary pass keeps it independent of the role.
-    return toCustomerOrder(await this.ordersService.findOne(id, makePseudoUser(ctx)));
+    const order = toCustomerOrder(await this.ordersService.findOne(id, makePseudoUser(ctx)));
+    return addChangedUnitPrices(this.ordersService, ctx.customerId, order); // W-2968
   }
 
   @Get("orders/:id/tracking")

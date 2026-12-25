@@ -8,6 +8,7 @@ import {
   useUndoPrices,
 } from "./usePriceWrites";
 import { priceGridKey } from "./usePriceGrid";
+import { useUpdateProduct } from "./products";
 import { productCustomerPricesKey } from "./useProductCustomerPrices";
 import { productUnitsKey } from "./product-units";
 import { queryClientWithGlobalErrorToast, refusal } from "@/test-utils/global-error-toast";
@@ -70,6 +71,7 @@ describe("usePriceWrites", () => {
       otherUnits: productUnitsKey("v1"),
       grid: priceGridKey("p1"),
       orders: ["orders", "o1"],
+      history: ["audit-history", "Product", "p1"],
     } as const;
     const seeded = () => {
       const qc = new QueryClient();
@@ -92,6 +94,16 @@ describe("usePriceWrites", () => {
       expect(stale(qc, KEYS.otherUnits)).toBe(true);
       expect(stale(qc, KEYS.grid)).toBe(false);
       expect(stale(qc, KEYS.orders)).toBe(false);
+      expect(stale(qc, KEYS.history)).toBe(true);
+    });
+
+    it("a product edit refreshes its History card", async () => {
+      mockPost.mockResolvedValue({ data: {} });
+      const qc = seeded();
+      const { result } = renderHook(() => useUpdateProduct(), { wrapper: wrap(qc) });
+      result.current.mutate({ id: "p1", pricePerUnit: 2 });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(stale(qc, KEYS.history)).toBe(true);
     });
 
     it("a successful undo refetches the same caches", async () => {

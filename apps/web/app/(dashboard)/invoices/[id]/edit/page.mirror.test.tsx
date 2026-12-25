@@ -341,6 +341,25 @@ describe("pending mirror: lines editable", () => {
     expect(toast).toHaveBeenCalledTimes(toasts);
   });
 
+  it("W-2871: 0 Cases + 8 pcs on an order delivered meanwhile: Reload, no raw sentence", async () => {
+    const loose = { qty: 8, boxes: 0, pieces: 8, unitsPerBox: 12, unitLabel: "Case", subtotal: 8 };
+    mockInvoice = invoice({ items: [{ ...gum, ...loose }] });
+    // the server's answer there (assertNoUnitLineOnIssuedEdit): 400 with no code
+    const message = "Selling by a unit can't be set on an invoice edit yet.";
+    previewMutate.mockImplementation((_d, o) =>
+      o.onError({ response: { status: 400, data: { statusCode: 400, message } } }),
+    );
+    refetch.mockResolvedValue({
+      data: invoice({ pendingMirror: false, linesEditableBeforeDelivery: false }),
+    });
+    renderWithProviders(<EditInvoicePage />);
+    await user().type(screen.getByLabelText("Unit price"), "1");
+    await press("Save changes");
+    await waitFor(() => expect(screen.getByTestId("invoice-stale-notice")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Reload" })).toBeInTheDocument();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
   const ONLY =
     "This is the only product on this invoice. Void this invoice, then take it off on the order.";
   const MANY =

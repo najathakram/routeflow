@@ -1,4 +1,13 @@
-import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  OnModuleInit,
+  Optional,
+} from "@nestjs/common";
+import { API_ERROR_CODES } from "../common/api-error-codes";
+import { createReplay } from "../common/create-replay";
+import { IdempotencyService } from "../common/idempotency.service";
 import { invoiceListOrderBy } from "../invoices/invoice-list-query";
 import { assertStaffPaymentMethod } from "../invoices/payment-method-rules";
 import { createPaymentRowInTx, type PaymentRecorder } from "../invoices/payment-row-writer";
@@ -110,6 +119,7 @@ export class BookkeepingService implements OnModuleInit {
     private readonly vendorBillsService: VendorBillsService,
     private readonly platformConfig: PlatformConfigService,
     private readonly commissionEngine: CommissionEngineService,
+    @Optional() private readonly idempotency?: IdempotencyService,
   ) {}
 
   async onModuleInit() {
@@ -192,7 +202,8 @@ export class BookkeepingService implements OnModuleInit {
         where,
         include: {
           customer: { select: { id: true, businessName: true } },
-          payments: { orderBy: { createdAt: "desc" }, take: 1 },
+          // W-2951: every row, as findOne reads them: `splitConfirmed` sums this array.
+          payments: { orderBy: { createdAt: "desc" } },
           order: { select: { id: true, orderNumber: true, status: true } },
         },
         skip,
@@ -574,7 +585,7 @@ export class BookkeepingService implements OnModuleInit {
     if (type === "mileage") where.isMileage = true;
     if (type === "itemized") where.isItemized = true;
     if (from || to) where.date = calendarDayRange(from, to);
-    const [data, total] = await Promise.all([
+    const [data, sums] = await Promise.all([
       this.prisma.forTenant().expense.findMany({
         where,
         include: this.expenseInclude,
@@ -582,12 +593,49 @@ export class BookkeepingService implements OnModuleInit {
         take: limit,
         orderBy: [{ date: "desc" }, { createdAt: "desc" }, { id: "desc" }],
       }),
-      this.prisma.forTenant().expense.count({ where }),
+      // Count and money for the whole filter, not the page, from one read so they agree.
+      this.prisma.forTenant().expense.aggregate({ where, _count: true, _sum: { amount: true } }),
     ]);
-    return { data, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
+    const total = sums._count;
+    const totalAmount = roundMoney(Number(sums._sum.amount ?? 0));
+    const totalPages = Math.ceil(total / limit);
+    return { data, meta: { total, page, limit, totalPages, totalAmount } };
   }
 
-  async createExpense(dto: any, userId: string) {
+  async createExpense(dto: any, userId: string, idempotencyKey?: string) {
+    const replay = createReplay({
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key: idempotencyKey,
+      scope: "expenseCreate",
+      body: dto,
+      conflict: {
+        code: API_ERROR_CODES.EXPENSE_KEY_CONFLICT,
+        idField: "savedExpenseId",
+        message:
+          "Your first try was saved as an expense, so these changes were not saved. Open your expenses to make them.",
+      },
+      gone: {
+        code: API_ERROR_CODES.EXPENSE_REPLAY_TARGET_REMOVED,
+        message:
+          "The expense saved from your first try has since been deleted. Start a new expense to enter it again.",
+      },
+      load: (id) =>
+        this.prisma
+          .forTenant()
+          .expense.findFirst({ where: { id, deletedAt: null }, include: this.expenseInclude }),
+    });
+    // A replay also finishes a first try that stopped before its supplier bill was made.
+    const finish = async (saved: any) => {
+      await this.maybeConvertToVendorBill(saved, `expense:${saved.id}`).catch((e) => {
+        // Its bill was saved and has since been voided or deleted: the expense stands, no second bill.
+        if (e.response?.code !== API_ERROR_CODES.VENDOR_BILL_REPLAY_TARGET_REMOVED) throw e;
+      });
+      return saved;
+    };
+    const saved = await replay.before();
+    if (saved) return finish(saved);
+
     const { lineItems, isMileage, isItemized, ...rest } = dto;
 
     // For mileage expenses, auto-lookup the applicable rate if not provided
@@ -627,7 +675,7 @@ export class BookkeepingService implements OnModuleInit {
       customerIds: [rest.customerId],
     });
 
-    const expense = await this.prisma.forTenant().expense.create({
+    const args = {
       data: {
         categoryId: rest.categoryId ?? null,
         supplierId: rest.supplierId ?? null,
@@ -660,8 +708,13 @@ export class BookkeepingService implements OnModuleInit {
           : {}),
       },
       include: this.expenseInclude,
-    });
-    await this.maybeConvertToVendorBill(expense);
+    };
+    const write = (db: any) => db.expense.create(args);
+    const expense: any = idempotencyKey
+      ? await this.prisma.tenantTransaction((tx) => replay.inTx(tx, () => write(tx)))
+      : await write(this.prisma.forTenant());
+    if (expense.twin) return finish(await replay.replay(expense.twin));
+    await this.maybeConvertToVendorBill(expense, idempotencyKey && `expense:${expense.id}`);
     return expense;
   }
 
@@ -1113,7 +1166,8 @@ export class BookkeepingService implements OnModuleInit {
 
   // ── Inventory Purchase Auto-Routing ────────────────────────────────────────
 
-  private async maybeConvertToVendorBill(expense: any): Promise<void> {
+  /** `billKey` makes two conversions of one keyed expense the same bill. */
+  private async maybeConvertToVendorBill(expense: any, billKey?: string): Promise<void> {
     if (!expense.categoryId) return;
     const category = await this.prisma
       .forTenant()
@@ -1125,7 +1179,7 @@ export class BookkeepingService implements OnModuleInit {
       .forTenant()
       .expenseLineItem.findMany({ where: { expenseId: expense.id } });
 
-    const bill = await this.vendorBillsService.create({
+    const body = {
       requireSupplier: false,
       supplierId: expense.supplierId ?? undefined,
       totalOwed: Number(expense.amount),
@@ -1137,7 +1191,8 @@ export class BookkeepingService implements OnModuleInit {
         unitCost: li.unitCost != null ? Number(li.unitCost) : Number(li.amount),
         productId: (li as any).productId ?? undefined,
       })),
-    });
+    };
+    const bill = await this.vendorBillsService.create(body, undefined, billKey);
 
     await this.prisma.forTenant().expense.update({
       where: { id: expense.id },
