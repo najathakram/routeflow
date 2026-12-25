@@ -100,6 +100,27 @@ it("Mark delivered: one message, the order read again, the invoice button focuse
     /^Order ORD-7 is delivered\. Its invoice isn't there yet\. Press “Generate Invoice \(full order\)” on the order/,
   );
   expect(document.activeElement).toBe(await generate());
+  // the new status shows at once, although the re-read still answers the old one
+  expect(screen.queryByRole("button", { name: "Mark as Delivered" })).toBeNull();
+});
+
+// Only dead invoices: the api answers "unchecked", and the page draws no Generate button to point at.
+it.each(["VOID", "WRITTEN_OFF"])("with only a %s invoice: no button named or sought", async (s) => {
+  const dead = { ...order, invoices: [{ id: "i1", invoiceNumber: "INV-1", status: s, total: 20 }] };
+  get.mockImplementation((url: string) =>
+    Promise.resolve({ data: url === "/orders/o1" ? dead : [] }),
+  );
+  patch.mockRejectedValueOnce(
+    failure({ ...fact, missing: "unchecked", saved: { ...fact.saved, status: "delivered" } }),
+  );
+  open();
+  fireEvent.click(await screen.findByRole("button", { name: "Mark as Delivered" }));
+  await waitFor(() => expect(toast).toHaveBeenCalled());
+  expect(toast.mock.calls[0][0].title).toBe(
+    "Order ORD-7 is delivered. Check the order for its invoice.",
+  );
+  expect(screen.queryByRole("button", { name: /generate invoice/i })).toBeNull();
+  expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
 });
 
 it("the invoice button's own failure is not taken for a status change", async () => {

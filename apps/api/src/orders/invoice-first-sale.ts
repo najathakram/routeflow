@@ -259,7 +259,11 @@ export async function finalizeInvoiceFirstSale(
           now,
         );
       })(),
-      { db: orders.prisma, order, draftId: own[0]?.id },
+      {
+        db: orders.prisma,
+        order: { ...order, status: OrderStatus.DELIVERED },
+        draftId: own[0]?.id,
+      }, // stamped above
     );
     // W-2860: goods a voided invoice billed come back here on a new draft. A person checks that one; what was there is issued.
     const issuing = deliverLater && own.length > 0 ? own : invoices;

@@ -39,6 +39,7 @@ import { AfterCommit } from "../common/after-commit";
 import { Logger } from "@nestjs/common";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
 import { lookForInvoice } from "../invoices/billed-meanwhile";
+import { finalizeInvoiceFirstSale } from "./invoice-first-sale";
 import { splitInvoiceRetry } from "../invoices/split-invoice-retry";
 import { OrdersService } from "./orders.service";
 
@@ -436,13 +437,17 @@ describeDb("W-2934 the order is saved, its invoice is not", () => {
     expect(err.getResponse().missing).toBeUndefined();
   }, 60_000);
 
-  it("a voided invoice is not an invoice", async () => {
-    const key = `w2934-${randomUUID()}`;
-    const order = await halfSale(key);
-    await billOne(order.id);
-    await prisma.invoice.updateMany({ where: { orderId: order.id }, data: { status: "VOID" } });
-    await expect(lookForInvoice(prisma, order)).resolves.toMatchObject({ missing: "invoice" });
-  }, 60_000);
+  it.each(["VOID", "WRITTEN_OFF"] as const)(
+    "with only a %s invoice it claims neither that one is there nor that none is",
+    async (status) => {
+      const key = `w2934-${randomUUID()}`;
+      const order = await halfSale(key);
+      await billOne(order.id);
+      await prisma.invoice.updateMany({ where: { orderId: order.id }, data: { status } });
+      await expect(lookForInvoice(prisma, order)).resolves.toMatchObject({ missing: "unchecked" });
+    },
+    60_000,
+  );
 
   it("a failed delivery stamp keeps the order and says its invoice is missing", async () => {
     const key = `w2934-${randomUUID()}`;
@@ -461,6 +466,29 @@ describeDb("W-2934 the order is saved, its invoice is not", () => {
     const [order] = await storedOrders(key);
     expect(order.status).toBe("DRAFT");
     expect(err.getResponse().saved.status).toBe("draft");
+  }, 60_000);
+
+  it("a finalize cut off after its delivery does not call the order a draft", async () => {
+    const key = `w2934-${randomUUID()}`;
+    const draft = {
+      customerId,
+      items: [{ productId, qty: 2 }],
+      idempotencyKey: key,
+      asDraft: true,
+    };
+    cutOff(); // the draft is saved without its invoice
+    await failed(
+      tenantCtx.run(tenantId, () =>
+        orders.createSale(draft as never, staff(), { invoiceFirstDraft: true }),
+      ),
+    );
+    cutOff();
+    const err = await failed(
+      tenantCtx.run(tenantId, () => finalizeInvoiceFirstSale(orders, staff(), key)),
+    );
+    const [order] = await storedOrders(key);
+    expect(order.status).toBe("DELIVERED");
+    expect(err.getResponse().saved).toEqual({ orderId: order.id, orderNumber: order.orderNumber });
   }, 60_000);
 
   it("Try again after the order moved on records the order, outside the ids an old page reads", async () => {

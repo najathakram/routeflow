@@ -6,6 +6,7 @@ import {
 } from "@nestjs/common";
 import { INVOICE_NUMBER_CONFLICT, splitInvoiceRetry } from "../invoices/split-invoice-retry";
 import { keepOrderOnInvoiceFailure } from "./sale-replay-guard";
+import { billedMeanwhile, keptStampFailure, lookForInvoice } from "../invoices/billed-meanwhile";
 import { settleOrderInvoice } from "./order-status-invoicing";
 
 jest.mock("../invoices/delivered-basis-by-line", () => ({
@@ -134,5 +135,30 @@ describe("the order is saved, its invoice is not (W-2934)", () => {
     await failed(keepOrderOnInvoiceFailure("order-77", Promise.reject(splitInvoiceRetry())));
     expect(log.mock.calls.join()).toMatch(/invoice step failed after order order-77/);
     log.mockRestore();
+  });
+
+  const two = [
+    { id: "old", invoiceNumber: "INV-1" },
+    { id: "new", invoiceNumber: "INV-2" },
+  ];
+  const dbWith = (invoices: unknown[], lines: unknown[] = []) => ({
+    invoice: { findMany: async () => invoices },
+    orderItem: { findMany: async () => lines },
+  });
+  const read = { id: "o1", orderNumber: "ORD-1", lineItems: [{ id: "l1", invoicedQty: 0 }] };
+
+  it("links the newest of the invoices", async () => {
+    await expect(lookForInvoice(dbWith(two), read)).resolves.toMatchObject({ invoiceId: "new" });
+  });
+
+  it("a lost press takes no fact when no invoice is found", async () => {
+    const lost = new ConflictException({ code: "ORDER_LINE_CHANGED", message: "lost" });
+    await billedMeanwhile(dbWith([], [{ id: "l1", qty: 2, invoicedQty: 1 }]), read, lost);
+    expect(lost.getResponse()).toEqual({ code: "ORDER_LINE_CHANGED", message: "lost" });
+  });
+
+  it("a replay's failed delivery stamp passes as it is", async () => {
+    const lost = new Error("connection lost");
+    await expect(keptStampFailure(dbWith([]), lost, read, true)).rejects.toBe(lost);
   });
 });
