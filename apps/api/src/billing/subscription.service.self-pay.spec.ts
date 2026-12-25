@@ -84,7 +84,8 @@ function build(opts: {
     undefined,
     undefined,
     undefined,
-    opts.pricing as any,
+    opts.pricing &&
+      ({ priceAt: (t: string) => opts.pricing!.resolveTenantPricing(t), ...opts.pricing } as any),
     activeNoCard,
   ) as SubscriptionService;
   return Object.assign(svc, { prismaMock: prisma, activeNoCardMock: activeNoCard });

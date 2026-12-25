@@ -22,12 +22,9 @@ export function checkoutLineItems<P extends { unit_amount: number }>(
   return [{ price_data: planPriceData, quantity: 1 }, ...addons.lineItems];
 }
 
-/** W-2917 P3: the month due today, as one line that does not recur: the whole month of every line above it. */
-export const monthDueLine = (items: ReturnType<typeof checkoutLineItems>, month: string) =>
-  oneTimeLine(
-    `${month} subscription`,
-    items.reduce((sum, l) => sum + l.price_data.unit_amount * l.quantity, 0),
-  );
+/** W-2917 P3: the month due today, as one line that does not recur. */
+export const monthDueLine = (cents: number, month: string) =>
+  oneTimeLine(`${month} subscription`, cents);
 
 /**
  * The confirm's lines for exactly {@link checkoutLineItems}: each line's name, quantity and month (unit × quantity, whole

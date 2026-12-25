@@ -579,6 +579,7 @@ function make(opts: Opts = {}) {
     planTransition,
   );
   const pricing = {
+    scheduledPrice: jest.fn(async () => null),
     resolveTenantPricing: jest.fn().mockResolvedValue({
       planKey: "STARTER",
       planName: "Starter",
