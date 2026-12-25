@@ -1,3 +1,4 @@
+import { Prisma } from "@prisma/client";
 import { overdueCutoff } from "../common/calendar-date";
 import { computeDepositFields } from "./deposit-fields";
 import { classifyInvoiceBalance } from "./invoice-balance-classify";
@@ -44,6 +45,12 @@ export function deriveInvoiceDetailFields(
   };
 }
 
+/** W-3086: a change to a draft is in the history, but doesn't mark the invoice Revised. A row of before IF-2b has no status. */
+const path = ["fromStatus"];
+const NOT_ON_A_DRAFT = {
+  OR: [{ meta: { path, equals: Prisma.AnyNull } }, { meta: { path, not: "DRAFT" } }],
+};
+
 /**
  * SA-763r P-3 (R5.1): the derived `revisedAt` — when the invoice's final document was last restated by an
  * order edit (the latest `invoice.revised` audit row), keyed by invoice id. The issue date is never moved
@@ -60,6 +67,7 @@ export async function revisedAtByInvoice(
       entityType: "invoice",
       action: AUDIT_ACTIONS.INVOICE_REVISED,
       entityId: { in: invoiceIds },
+      ...NOT_ON_A_DRAFT,
     },
     _max: { createdAt: true },
   });

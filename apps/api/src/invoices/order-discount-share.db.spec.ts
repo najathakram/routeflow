@@ -233,6 +233,17 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         const { id } = await at(i);
         return run(() => h.invoicesService.unvoidInvoice(id, user, { reason: "test" }));
       },
+      /** The void's own line is not in the history. */
+      forget: async (i: number) =>
+        p.auditLog.deleteMany({
+          where: { tenantId, entityId: (await at(i)).id, action: "invoice.voided" },
+        }),
+      /** The void's line as it was before this change: its time, not what the other invoices had. */
+      oldVoid: async (i: number) => {
+        const where = { tenantId, entityId: (await at(i)).id, action: "invoice.voided" };
+        const { id, meta } = await p.auditLog.findFirst({ where });
+        await p.auditLog.update({ where: { id }, data: { meta: { ...meta, extra: undefined } } });
+      },
       /** Written straight onto the row: a figure stored before this fix, or typed on a page that is closed now. */
       stored: async (
         i: number,
@@ -328,6 +339,29 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
         const where = { tenantId, entityId: (await at(i)).id, action: "invoice.revised" };
         const rows = await p.auditLog.findMany({ where, orderBy: { createdAt: "asc" } });
         return rows.map((r: any) => [r.meta.before.discount, r.meta.after.discount]);
+      },
+      /** Each line of the revision list as staff read it. */
+      revisions: async (i: number) => {
+        const { id } = await at(i);
+        const rows: any[] = await run(() => h.invoicesService.revisions(id));
+        return rows.map((r) => `${r.source} ${r.before.discount} to ${r.after.discount}`);
+      },
+      /** Its change lines as order edits wrote them before the status was kept. */
+      noStatus: async (i: number) => {
+        const where = { tenantId, entityId: (await at(i)).id, action: "invoice.revised" };
+        for (const { id, meta } of await p.auditLog.findMany({ where }))
+          await p.auditLog.update({
+            where: { id },
+            data: { meta: { ...meta, fromStatus: undefined } },
+          });
+      },
+      /** "Revised {date}" on the invoice, on the list and on the customer's copy of it; and staff's count. */
+      revised: async (i: number) => {
+        const { id } = await at(i);
+        const one: any = await run(() => h.invoicesService.findOne(id, user));
+        const list: any = await run(() => h.invoicesService.findAll({}, user));
+        const row = (list.data ?? list.items ?? list).find((r: any) => r.id === id);
+        return [one.revisedAt, row.revisedAt, one.revisionCount];
       },
       order: () => p.order.findUnique({ where: { id: order.id } }),
     };
@@ -969,5 +1003,165 @@ describeDb("W-3086: an order's discount is shared over its invoices", () => {
     const s = await world({ delivered: true });
     await each(s, [(w) => w.part(A), (w) => w.save(0, { discount: 0 }), (w) => w.part(B, C)]);
     expect(await s.bills()).toEqual(["54.13 (0.00)", "22.52 (5.20)"]);
+  }, 60_000);
+
+  describe("an un-void gives back only what a draft took after the void", () => {
+    const EXEMPT: Opt = { exempt: true, delivered: true };
+    const two: Step[] = [(s) => s.part(A), (s) => s.part(B, C)];
+    it.each<[string, Step[], string[]]>([
+      [
+        "8.00 typed before it",
+        [(s) => s.save(1, { discount: 8 }), (s) => s.void(0)],
+        ["40.00 (10.00)", "18.00 (8.00)"],
+      ],
+      [
+        "24.00 typed before it",
+        [(s) => s.save(1, { discount: 24 }), (s) => s.void(0)],
+        ["40.00 (10.00)", "2.00 (24.00)"],
+      ],
+      [
+        "8.00 typed before it, both saved again after it",
+        [
+          (s) => s.save(1, { discount: 8 }),
+          (s) => s.void(0),
+          (s) => s.save(1, { notes: "seen" }),
+          (s) => s.edit({ id: s.ids[1], qty: 5, notes: "n" }),
+        ],
+        ["40.00 (10.00)", "18.00 (8.00)"],
+      ],
+      [
+        "15.20 typed after it",
+        [(s) => s.void(0), (s) => s.save(1, { discount: 15.2 })],
+        ["40.00 (10.00)", "20.80 (5.20)"],
+      ],
+      [
+        "8.00 typed before it, 12.00 after it",
+        [(s) => s.save(1, { discount: 8 }), (s) => s.void(0), (s) => s.save(1, { discount: 12 })],
+        ["40.00 (10.00)", "18.00 (8.00)"],
+      ],
+      [
+        "an older void, 8.00 typed before it",
+        [(s) => s.save(1, { discount: 8 }), (s) => s.void(0), (s) => s.oldVoid(0)],
+        ["40.00 (10.00)", "18.00 (8.00)"],
+      ],
+      // a void with no line of its own in the history: as before this change
+      [
+        "15.20 typed, the void's line missing",
+        [(s) => s.void(0), (s) => s.save(1, { discount: 15.2 }), (s) => s.forget(0)],
+        ["40.00 (10.00)", "10.80 (15.20)"],
+      ],
+    ])(
+      "%s",
+      async (_name, steps, bills) => {
+        const s = await world(EXEMPT);
+        await each(s, [...two, ...steps, (w) => w.unvoid(0)]);
+        expect(await s.bills()).toEqual(bills);
+      },
+      60_000,
+    );
+  });
+
+  it("an older void, B and C billed after it with 15.20 typed: they keep their own 5.20", async () => {
+    const s = await world({ exempt: true, delivered: true });
+    await each(s, [(w) => w.part(A), (w) => w.void(0), (w) => w.oldVoid(0), (w) => w.part(B, C)]);
+    await each(s, [(w) => w.save(1, { discount: 15.2 }), (w) => w.unvoid(0)]);
+    expect(await s.bills()).toEqual(["40.00 (10.00)", "20.80 (5.20)"]);
+  }, 60_000);
+
+  describe("one History line per invoice whose stored discount a save changes", () => {
+    const EXEMPT: Opt = { exempt: true };
+    it("the order's one draft: 40.00 typed, A cut to 1 and back", async () => {
+      const s = await world({ ...EXEMPT, delivered: true });
+      await each(s, [(w) => w.rest(), (w) => w.save(0, { discount: 40 }), (w) => w.undeliver()]);
+      await s.edit({ id: s.ids[0], qty: 1 });
+      expect([await s.bills(), await s.revisions(0)]).toEqual([
+        ["0.00 (31.00)"],
+        ["order-edit 40 to 31"],
+      ]);
+      await s.edit({ id: s.ids[0], qty: 1, notes: "n" });
+      await s.edit({ id: s.ids[0], qty: 10 });
+      expect([await s.bills(), await s.revisions(0)]).toEqual([
+        ["45.00 (31.00)"],
+        ["order-edit 40 to 31"],
+      ]);
+    }, 60_000);
+
+    it("two drafts: the one that is cut and the one that takes the rest", async () => {
+      const s = await world({ ...EXEMPT, delivered: true });
+      await each(s, [(w) => w.part(A), (w) => w.part(B, C), (w) => w.save(0, { discount: 24 })]);
+      await s.undeliver();
+      for (const notes of ["cut", "again"]) {
+        await s.edit({ id: s.ids[0], qty: 1, notes });
+        expect(await s.bills()).toEqual(["0.00 (5.00)", "1.80 (24.20)"]);
+        expect([await s.revisions(0), await s.revisions(1)]).toEqual([
+          ["order-edit 24 to 5"],
+          ["order-edit 5.2 to 24.2"],
+        ]);
+      }
+    }, 60_000);
+
+    it("4 of A came with 18.00 typed, the count lowered to 1", async () => {
+      const s = await world(EXEMPT);
+      await each(s, [(w) => w.rest(), (w) => w.deliver(4), (w) => w.save(0, { discount: 18 })]);
+      await each(s, [(w) => w.deliver(1), (w) => w.deliver(1)]);
+      expect([await s.bills(), await s.revisions(0)]).toEqual([
+        ["0.00 (5.00)"],
+        ["order-edit 18 to 5"],
+      ]);
+    }, 60_000);
+
+    it("the price of A cut on the order with B and C not billed", async () => {
+      const s = await world({ ...EXEMPT, delivered: true });
+      await each(s, [(w) => w.part(A), (w) => w.save(0, { discount: 24 })]);
+      await s.edit({ id: s.ids[0], qty: 10, unitPrice: 1, overrideReason: "x" });
+      expect([await s.bills(), await s.revisions(0)]).toEqual([
+        ["0.00 (10.00)"],
+        ["order-edit 24 to 10"],
+      ]);
+    }, 60_000);
+
+    it("an edit on the invoice's page: both say so, the save says where the rest went, and no customer reads Revised", async () => {
+      const s = await world({ ...EXEMPT, delivered: true });
+      await each(s, [(w) => w.part(A), (w) => w.part(B, C), (w) => w.save(0, { discount: 24 })]);
+      const saved: any = await s.lines(0, { unitPrice: 1 });
+      expect(saved.notice).toBe(
+        "This invoice now has a discount of $10.00, and $14.00 is on the order's other invoices.",
+      );
+      const plain: any = await s.lines(0);
+      expect(plain.notice).toBeUndefined();
+      expect([await s.revisions(0), await s.revisions(1)]).toEqual([
+        ["invoice-edit 24 to 10"],
+        ["invoice-edit 5.2 to 19.2"],
+      ]);
+      await s.sent(1);
+      expect([await s.revised(0), await s.revised(1)]).toEqual([
+        [null, null, 1],
+        [null, null, 1],
+      ]);
+      // a sent one that is changed does read Revised
+      await s.edit({ id: s.ids[1], qty: 6 });
+      expect(await s.revised(1)).toEqual([expect.any(Date), expect.any(Date), 2]);
+      // a line of before the status was kept still marks it
+      await s.noStatus(0);
+      expect(await s.revised(0)).toEqual([expect.any(Date), expect.any(Date), 1]);
+    }, 60_000);
+
+    it("an un-void that takes some back", async () => {
+      const s = await world({ ...EXEMPT, delivered: true });
+      await each(s, [(w) => w.part(A), (w) => w.part(B, C), (w) => w.void(0)]);
+      await each(s, [(w) => w.save(1, { discount: 15.2 }), (w) => w.unvoid(0)]);
+      expect([await s.revisions(0), await s.revisions(1)]).toEqual([
+        [],
+        ["invoice-edit 15.2 to 5.2"],
+      ]);
+    }, 60_000);
+  });
+
+  it("a plain save beside 3.00 typed on the last part moves nothing", async () => {
+    const s = await world({ exempt: true, delivered: true });
+    await each(s, [(w) => w.part(A), (w) => w.part(B, C), (w) => w.save(1, { discount: 3 })]);
+    await s.edit({ id: s.ids[1], qty: 5, notes: "n" });
+    expect(await s.bills()).toEqual(["40.00 (10.00)", "23.00 (3.00)"]);
+    expect([await s.revisions(0), await s.revisions(1)]).toEqual([[], []]);
   }, 60_000);
 });

@@ -3,7 +3,8 @@ import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
-import { shiftDiscount } from "./order-discount-share";
+import { REVISION_SELECT } from "./invoice-audit";
+import { auditDiscount, shiftDiscount } from "./order-discount-share";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import { roundMoney, type DiscountTaxBase } from "@routeflow/pricing";
 import { discountModeOf } from "../common/discount-tax-mode";
@@ -84,8 +85,8 @@ export interface FollowDraftPlan {
   storedRows: any[];
   subtotal: number;
   discount: number;
-  /** W-3086: the part of its discount that no longer fits its goods. */
-  cut: number;
+  /** W-3086: the draft as read. */
+  was: any;
   taxAmount: number;
   total: number;
 }
@@ -110,26 +111,22 @@ export async function planPartialPriceFollow(
     where: { orderId, status: { not: InvoiceStatus.VOID } },
     orderBy: [{ createdAt: "asc" }, { invoiceNumber: "asc" }],
     select: {
+      ...REVISION_SELECT.header,
       id: true,
+      orderId: true,
       invoiceNumber: true,
       status: true,
-      discount: true,
-      shippingFee: true,
       items: {
         select: {
-          id: true,
+          ...REVISION_SELECT.line,
           orderItemId: true,
           compositionMode: true, // applyComposedLineEdits reads it
-          qty: true,
-          unitPrice: true,
           originalPrice: true,
           priceType: true,
-          subtotal: true,
           unitsPerBox: true,
           promoFreeUnits: true, // the staleness rule compares it (BUY_N_GET_M lines)
           categoryTaxAmount: true,
           systemKind: true,
-          description: true,
         },
       },
     },
@@ -243,7 +240,7 @@ export async function planPartialPriceFollow(
           storedRows: rows,
           subtotal: sums.subtotal,
           discount,
-          cut: roundMoney(Number(inv.discount ?? 0) - discount),
+          was: inv,
           taxAmount: sums.tax,
           total: sums.total,
         });
@@ -283,8 +280,9 @@ export async function applyPartialPriceFollow(
       })),
       d.storedRows,
     );
-    await db.invoice.update({
+    const now = await db.invoice.update({
       where: { id: d.invoiceId },
+      include: { items: true },
       data: {
         subtotal: d.subtotal,
         discount: d.discount,
@@ -293,6 +291,7 @@ export async function applyPartialPriceFollow(
         pdfUrl: null,
       },
     });
+    await auditDiscount(db, d.was, now); // W-3086
     // B1461: re-sync the draft's ledger rows from its FULL rows as now stored (the planner's select lacks the
     // tracked category and the pack the ledger lines need). The line ids stayed put, so only a re-priced
     // regulated line writes a REVERSAL + SALE pair; the draft's live returns stand.
@@ -302,8 +301,9 @@ export async function applyPartialPriceFollow(
     );
   }
   const followed = plan.drafts.map((d) => d.invoiceId);
-  const cut = plan.drafts.reduce((t, d) => t + d.cut, 0);
-  const full = plan.drafts.filter((d) => d.cut > 0).map((d) => d.invoiceId);
+  const less = plan.drafts.filter((d) => Number(d.was.discount) > d.discount);
+  const cut = roundMoney(less.reduce((t, d) => t + Number(d.was.discount) - d.discount, 0));
+  const full = less.map((d) => d.invoiceId);
   await shiftDiscount(db, orderId, full, { cut });
   return { issuedPartialsUnchanged: plan.issuedPartialsUnchanged, followed };
 }

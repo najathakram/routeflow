@@ -44,7 +44,7 @@ describe("invoice detail: overpaidBy and revisedAt", () => {
     expect(map.get("inv-1")).toEqual(t1);
     expect(map.has("inv-2")).toBe(false);
     expect(groupBy).toHaveBeenCalledTimes(1);
-    expect(groupBy.mock.calls[0][0].where).toEqual({
+    expect(groupBy.mock.calls[0][0].where).toMatchObject({
       entityType: "invoice",
       action: AUDIT_ACTIONS.INVOICE_REVISED,
       entityId: { in: ["inv-1", "inv-2"] },

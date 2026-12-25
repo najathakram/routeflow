@@ -1,7 +1,10 @@
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus } from "@prisma/client";
 import { allocateCentsLargestRemainder, roundMoney, toCents } from "@routeflow/pricing";
+import type { InvoiceRevisionSource } from "@routeflow/types";
 import { discountModeOf } from "../common/discount-tax-mode";
+import { currentRequestUserId } from "../tenant/impersonation-context";
+import { auditRestatement, countLinesChanged } from "./invoice-audit";
 import {
   assertEditableUnderLock,
   loadLockedInvoiceForEdit,
@@ -9,6 +12,7 @@ import {
   type IssuedEditCtx,
 } from "./locked-invoice-edit";
 import { editedItemsTotals } from "./invoice-edit-figures";
+import { revisionSides } from "./invoice-revisions";
 import { allocateOrderRegularTax } from "./manual-invoice-context";
 import { isNsfLine } from "./nsf-line";
 import { judgeCutAgainstPaid } from "./orderless-cut";
@@ -89,6 +93,7 @@ async function discountGiven(db: any, order: any, planned: ReadonlyArray<Planned
 /**
  * The discount of each of these invoices, and `taxed`: the order's tax for the goods of new ones together (the last goods
  * take what the others leave of it), in the shape the tax allocators read. `over`: what no longer fits any of them.
+ * `stored`: each part's row before the save.
  */
 export async function orderDiscountShare(
   db: any,
@@ -100,6 +105,7 @@ export async function orderDiscountShare(
   over: number;
   taxed: { tax: number; subtotal: number };
   siblings: number;
+  stored: any[];
 }> {
   const { lines, worth, value, live, had } = await discountGiven(db, order, planned);
   const all = num(order.discountAmount);
@@ -141,7 +147,7 @@ export async function orderDiscountShare(
   const goods = roundMoney(sum(parts.map((p) => p.goods)));
   const taxed = { tax: num(order.tax), subtotal: num(order.subtotal) || 1 };
   const siblings = others.length + parts.length;
-  if (!others.length) return { discounts, over, taxed, siblings };
+  if (!others.length) return { discounts, over, taxed, siblings, stored };
   // cumulative, so any split adds up to the order's tax; before the cutover the discount does not lower it
   const net = discountModeOf(order) === "PRE_TAX" ? 1 : 0;
   const base = taxed.subtotal - net * all;
@@ -160,7 +166,7 @@ export async function orderDiscountShare(
     ),
   );
   if (last && Math.abs(moved) < 0.015 && rest >= 0) tax = rest;
-  return { discounts, over, taxed: { tax: Math.max(0, tax), subtotal: goods }, siblings };
+  return { discounts, over, taxed: { tax: Math.max(0, tax), subtotal: goods }, siblings, stored };
 }
 
 /**
@@ -243,41 +249,58 @@ export async function editedDraftTotals(
   return { ...editedItemsTotals(itemsData, invoice, fitted, isTaxExempt), cut };
 }
 
+/** The one History line of an order's draft whose stored discount a save changes; an issued one has its own. */
+export async function auditDiscount(tx: any, was: any, now: any, source?: InvoiceRevisionSource) {
+  if (was?.status !== InvoiceStatus.DRAFT || num(was.discount) === num(now.discount)) return;
+  await auditRestatement(tx, {
+    orderId: was.orderId,
+    actor: currentRequestUserId(),
+    ...revisionSides(was, was.items, now),
+    linesChanged: countLinesChanged(was.items, now.items),
+    paid: 0,
+    ...(source && { extra: { source } }),
+  });
+}
+
 /**
- * The order's other open drafts take `cut`, a discount that no longer fits its own invoice, the largest first. With `since`
- * (the invoice `not` is restored) the drafts saved after its void instead give back what is more than the order's discount.
+ * The order's other open drafts take `cut`, a discount that no longer fits its own invoice, the largest first. Without it
+ * (the invoice `not` is restored) they instead give back what they took after its void, up to what is more than the
+ * order's discount. The void's History line has what each had then; an older line only its time. Returns how much of `cut` moved.
  */
 export async function shiftDiscount(
   tx: any,
   orderId: string,
   not: string[],
-  by: { cut: number } | { since: Date | null },
-): Promise<void> {
-  if ("cut" in by && by.cut <= 0) return;
+  { cut, source }: { cut?: number; source?: InvoiceRevisionSource },
+): Promise<number> {
+  const back = cut === undefined;
+  const gone =
+    back &&
+    (await tx.auditLog.findFirst({
+      where: { entityType: "invoice", entityId: not[0], action: "invoice.voided" },
+      orderBy: { createdAt: "desc" },
+    }));
+  if (back ? !gone : cut <= 0) return 0;
   const order = await tx.order.findUnique({ where: { id: orderId }, include: { lineItems: true } });
   const all = num(order?.discountAmount);
-  const back = "since" in by;
-  if (back && all <= 0) return;
+  if (back && all <= 0) return 0;
   const { live, share } = await discountGiven(tx, order);
   const open = (i: any) => num(i.subtotal) - num(i.discount);
   const drafts = live
-    .filter(
-      (i) =>
-        i.status === InvoiceStatus.DRAFT &&
-        !not.includes(i.id) &&
-        (!back || !by.since || i.updatedAt > by.since),
-    )
+    .filter((i) => i.status === InvoiceStatus.DRAFT && !not.includes(i.id))
     .sort((a, b) => open(b) - open(a) || a.createdAt - b.createdAt);
   // a person's own discount on the restored invoice counts only up to its share
   const given = (i: any) =>
     not.includes(i.id) ? Math.min(num(i.discount), share(i)) : num(i.discount);
+  const had = (i: any) =>
+    num(gone.meta.extra?.discounts?.[i.id] ?? (i.createdAt > gone.createdAt ? 0 : i.discount));
   const less = back
     ? shareByValue(
         sum(live.map(given)) - all,
-        drafts.map((i) => num(i.discount)),
+        drafts.map((i) => num(i.discount) - had(i)),
       )
     : [];
-  let left = back ? 0 : by.cut;
+  let left = cut ?? 0;
   for (const [i, draft] of drafts.entries()) {
     const move = back ? -less[i] : roundMoney(Math.min(left, open(draft)));
     if (back ? !move : move <= 0) continue;
@@ -288,10 +311,24 @@ export async function shiftDiscount(
       const change = { money: true, newTotal: figures.total };
       await judgeCutAgainstPaid(tx, locked, figures.total, "DRAFT");
       await assertEditableUnderLock(tx, locked, { mode: "DRAFT" } as IssuedEditCtx, change);
-      await tx.invoice.update({ where: { id: draft.id }, data: { ...figures, pdfUrl: null } });
+      const data = { ...figures, pdfUrl: null };
+      const include = { items: true };
+      const now = await tx.invoice.update({ where: { id: draft.id }, data, include });
+      await auditDiscount(tx, draft, now, source);
       left = roundMoney(left - move);
     } catch (err) {
       if (!(err instanceof ConflictException)) throw err; // what typing it there would refuse (its tax, a payment, a credit memo): the next draft takes it
     }
   }
+  return roundMoney((cut ?? 0) - left);
+}
+
+/** A line edit on a draft's own page cut its discount to its goods: the rest moves, and the save says so. */
+export async function moveCut(tx: any, was: any, now: any, cut: number): Promise<object> {
+  if (!cut) return {};
+  await auditDiscount(tx, was, now, "invoice-edit");
+  const moved = await shiftDiscount(tx, was.orderId, [was.id], { cut, source: "invoice-edit" });
+  const usd = (n: number) => `$${roundMoney(n).toFixed(2)}`;
+  const rest = moved ? `, and ${usd(moved)} is on the order's other invoices` : "";
+  return { notice: `This invoice now has a discount of ${usd(num(now.discount))}${rest}.` };
 }

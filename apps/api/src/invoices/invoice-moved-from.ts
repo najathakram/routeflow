@@ -101,6 +101,7 @@ async function readAuditFacts(
     FROM "AuditLog"
     WHERE "tenantId" = ${tenantId} AND "entityType" = 'invoice'
       AND action = ${INVOICE_REVISED_ACTION} AND "entityId" = ANY(${ids}::text[])
+      AND meta #>> '{fromStatus}' IS DISTINCT FROM 'DRAFT'
     ORDER BY "entityId", action, "createdAt" DESC`;
   if (!withMoves) return (await raw.$queryRaw(revisions)) as AuditFactRow[];
   const moves = Prisma.sql`

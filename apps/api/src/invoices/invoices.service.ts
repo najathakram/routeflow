@@ -219,6 +219,8 @@ import {
   orderDiscountShare,
   partTax,
   rebuiltTaxes,
+  auditDiscount,
+  moveCut,
   shiftDiscount,
   type PlannedInvoice,
 } from "./order-discount-share";
@@ -1548,6 +1550,7 @@ export class InvoicesService {
         payments: true,
       },
     });
+    await auditDiscount(db, share.stored[0], updated);
     await shiftDiscount(db, orderId, [draft.id], { cut: share.over });
 
     // S2: an ISSUED deposit mirror just had its MONEY rewritten, so it must re-sync
@@ -2036,6 +2039,7 @@ export class InvoicesService {
         });
       }
     }
+    for (const [i, inv] of updated.entries()) await auditDiscount(db, share.stored[i], inv);
     const own = parts.map((p) => p.id);
     await shiftDiscount(db, order.id, own, { cut: share.over });
     return updated;
@@ -2512,7 +2516,11 @@ export class InvoicesService {
         siblings: share.siblings,
       });
       const shippingFee = await shippingLeft(tx, order, []); // the first partial carries the whole order fee
-      const total = roundMoney(subtotal - discount + taxAmount + shippingFee);
+      const { total } = sumInvoiceTotalsStrict([{ subtotal }], {
+        discount,
+        shipping: shippingFee + taxAmount, // the tax is worked out above: an amount, like the fee
+        discountBase: discountModeOf(order),
+      });
       let created: any;
       try {
         created = await tx.invoice.create({
@@ -2861,22 +2869,14 @@ export class InvoicesService {
           },
         });
         await overridden?.stamp(tx, id);
-        if (cut && inv.orderId) {
-          await auditRestatement(tx, {
-            orderId: inv.orderId,
-            actor: actor?.sub ?? null,
-            ...revisionSides(cur, storedRows, u), // W-3086: the discount it had and has, in its history
-            linesChanged: countLinesChanged(storedRows, u.items),
-            paid: 0,
-          });
-          await shiftDiscount(tx, inv.orderId, [id], { cut });
-        }
+        const said = await moveCut(tx, { ...cur, items: storedRows }, u, cut); // W-3086
         const syncLines = orderSyncLines(editLines, storedRows, cur, invDiscount, shipping);
         // A save that changed no line leaves the ledger alone too (no reverse-and-rewrite churn).
         if (syncLines?.length)
           await this.resyncInvoiceLedger(id, inv.orderId ?? null, u.items ?? [], tx);
         const deps = { commissionEngine: this.commissionEngine };
-        return { updated: await afterIssuedEditInTx(deps, tx, locked, u, edit, { money: true }) }; // SA-1508
+        const saved = await afterIssuedEditInTx(deps, tx, locked, u, edit, { money: true }); // SA-1508
+        return { updated: { ...saved, ...said } };
       });
       // Backward sync: keep the linked order in step with the edited invoice.
       // SA-233/235: ALWAYS the full coverage recompute (no payload-shape gate); identical rows are skipped inside it.
@@ -3448,7 +3448,7 @@ export class InvoicesService {
         where: { id },
         data: { status: InvoiceStatus.DRAFT },
       });
-      if (inv.orderId) await shiftDiscount(tx, inv.orderId, [id], { since: inv.voidedAt }); // W-3086
+      if (inv.orderId) await shiftDiscount(tx, inv.orderId, [id], { source: "invoice-edit" }); // W-3086
       await overridden?.stamp(tx, id); // row 460: the staff override of a restricted line
       await invAudit.auditInvoiceUnvoided(tx, restored, auditActorOf(actor), ack?.reason); // W-1504 PR-2
       await du.clearIssueDisplayUnits(tx, id); // SA-827 rule 5 / B1275: a DRAFT renders live
