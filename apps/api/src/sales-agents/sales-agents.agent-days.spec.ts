@@ -874,6 +874,8 @@ describe("ending a same-day start gives the day back", () => {
     await t.assign("C", day("2026-12-01"), day("2026-12-26"));
     await t.assign("C", day("2026-12-01"), day("2026-12-26"), "c2");
     await t.assign("C", day("2026-11-01"), day("2026-11-20"));
+    await t.assign("A", day("2026-12-26"));
+    await give(t, "B");
     // Another customer's row and an older ended one stay as they are.
     const ends = t.db.rows("agentAssignment").slice(1, 3);
     expect(ends.map((r) => r.effectiveTo)).toEqual([day("2026-12-26"), day("2026-11-20")]);
