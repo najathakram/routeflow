@@ -153,6 +153,8 @@ import {
   monthDueLine,
   type CheckoutAddonLines,
 } from "./checkout-lines";
+import { pushedPriceNote } from "./catchup-session-params";
+import { PUSHED_PRICE_META } from "./plan-change-stripe";
 import { webBaseUrl } from "../config/web-base-url";
 import {
   assertLivePaymentsAllowed,
@@ -1037,6 +1039,13 @@ export class BillingService {
           [PICK_META.quotedMonthly]: String(card.monthly),
         }
       : {};
+    // The SKUs also ride the subscription itself, so a later reader of the subscription (not just the session) can
+    // see which add-ons its first invoice billed.
+    const subMeta = {
+      ...(addons.skus.length ? { tenantId, [CHECKOUT_ADDON_SKUS_KEY]: addons.skus.join(",") } : {}),
+      // W-3024: only a card a move priced (`later` is null for a different picked plan)
+      ...(later && pushedPriceNote(pricing.planKey, priceData.unit_amount)),
+    };
     return {
       terms: {
         planKey: pricing.planKey,
@@ -1084,11 +1093,8 @@ export class BillingService {
         subscription_data: {
           // Checkout rejects a trial beside an anchor: one or the other
           ...(startsAt ? { trial_end: epochS(startsAt.getTime()) } : checkoutAnchorParams(anchor!)),
-          // The SKUs also ride the subscription itself, so a later reader of the subscription (not just
-          // the session) can see which add-ons its first invoice billed. A plan-only checkout sends none.
-          ...(addons.skus.length
-            ? { metadata: { tenantId, [CHECKOUT_ADDON_SKUS_KEY]: addons.skus.join(",") } }
-            : {}),
+          // a plan-only checkout with no move sends none
+          ...(Object.keys(subMeta).length ? { metadata: subMeta } : {}),
         },
       },
     };
@@ -1216,6 +1222,7 @@ export class BillingService {
           : "month";
 
     let priceData: Awaited<ReturnType<PlatformPricingService["checkoutPriceData"]>>;
+    let note: Record<string, string> | undefined;
     try {
       // W-3024: after a checkout the card takes the price of its first charge; the ledger stays on today's plan
       const trialEnd = stripeSub.status === "trialing" ? stripeSub.trial_end : null;
@@ -1232,6 +1239,10 @@ export class BillingService {
         : opts?.proposed
           ? await this.pricing.checkoutPriceData(tenantId, interval, opts.proposed)
           : await this.pricing.checkoutPriceData(tenantId, interval);
+      // the undo's note: written with a moved price, cleared when the card goes back to today's
+      if (later) note = pushedPriceNote(sub.planKey, priceData.unit_amount);
+      else if (opts?.atFirstCharge && stripeSub.metadata?.[PUSHED_PRICE_META])
+        note = { [PUSHED_PRICE_META]: "" };
     } catch (err) {
       // A pricing refusal (no resolvable price) is an HttpException the caller already handles; anything else is
       // Stripe failing to hand back the plan product the line points at.
@@ -1316,7 +1327,11 @@ export class BillingService {
     try {
       await this.stripe.updateSubscription(
         sub.stripeSubId,
-        { items: [{ id: item.id, price_data: updatePriceData }], proration_behavior: proration },
+        {
+          items: [{ id: item.id, price_data: updatePriceData }],
+          proration_behavior: proration,
+          ...(note && { metadata: note }),
+        },
         { idempotencyKey: key },
       );
     } catch (err) {

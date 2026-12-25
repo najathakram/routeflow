@@ -426,7 +426,11 @@ function make(opts: Opts = {}) {
     invalidateCaches: jest.fn(),
   } as any;
   // R1 option B: resume() asks it to undo a pre-renewal downgrade price push.
-  const scheduledPrice = { restoreAfterScheduleCleared: jest.fn().mockResolvedValue(undefined) };
+  const scheduledPrice = {
+    restoreAfterScheduleCleared: jest.fn().mockResolvedValue(undefined),
+    restoreBeforeRescheduleLocked: jest.fn(),
+    applyDueLocked: jest.fn(),
+  };
   const svc = new SubscriptionMutationService(
     prisma,
     cat,

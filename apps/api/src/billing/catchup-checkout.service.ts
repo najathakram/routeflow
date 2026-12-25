@@ -482,9 +482,9 @@ export class CatchupCheckoutService {
       }
       // W-810: plan() names the products by id only (it is a read); the session is the one place that makes
       // sure they exist and are active in Stripe.
+      const moved = await this.movedCard(tenantId, fresh.plan.trialEndAt);
       const planPriceData =
-        (await this.movedCard(tenantId, fresh.plan.trialEndAt))?.priceData ??
-        (await this.pricing.checkoutPriceData(tenantId, "month"));
+        moved?.priceData ?? (await this.pricing.checkoutPriceData(tenantId, "month"));
       const addonLines = await this.mutations.checkoutAddonLines(tenantId, "month", {
         quiet: true,
       });
@@ -514,6 +514,7 @@ export class CatchupCheckoutService {
         planPriceData,
         addonLines: addonLines.lineItems,
         addonSkus: addonLines.skus,
+        moved: !!moved,
         plan: fresh.plan,
         now,
         // PATHS (billing-return-paths.ts), joined to the one web base (webBaseUrl) by the one helper

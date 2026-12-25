@@ -1,4 +1,5 @@
 import { toCents } from "@routeflow/pricing";
+import { PlatformAdminService } from "../platform-admin/platform-admin.service";
 import { fakeCatchupDb } from "../testing/fake-catchup-db";
 import { fakeStripeCatchup } from "../testing/fake-stripe-catchup";
 import { fakeStripeSubscription } from "../testing/fake-stripe-subscription";
@@ -164,6 +165,15 @@ function world(b: Business) {
   // "keep my plan" and "cancel" write the row, which the shared fake does not do
   (db.prisma.tenantSubscription as any).update = async ({ data }: any) =>
     Object.assign(db.subs[0], data);
+  const findRows = db.prisma.tenantSubscription.findMany;
+  (db.prisma.tenantSubscription as any).findMany = async (q: any) => {
+    const due = q?.where?.downgradeEffectiveAt;
+    if (!due) return findRows(q);
+    return db.subs
+      .filter((x) => x.stripeSubId && x.downgradeToPlanKey && x.tenant.status === "ACTIVE")
+      .filter((x) => x.downgradeEffectiveAt > due.gt && x.downgradeEffectiveAt <= due.lte)
+      .map((x) => ({ tenantId: x.tenantId }));
+  };
   const prisma: any = {
     ...db.prisma,
     tenant: { findUnique: async () => ({ ...tenant, subscription: db.subs[0] }) },
@@ -314,6 +324,7 @@ function world(b: Business) {
     stripe,
     {} as any,
     {} as any,
+    job,
   );
   const builder = new RfInvoiceBuilder(prisma, pricing);
   const entitlements: any = {
@@ -368,6 +379,7 @@ function world(b: Business) {
     due,
     job,
     mutations,
+    prisma,
     page,
     /** Pay Now: the banner's amount, then what the opened page charges today and monthly. */
     async payNow() {
@@ -970,3 +982,235 @@ it.each<[string, Business, number]>([
     });
   },
 );
+
+describe("L. the business's own second downgrade moves the card off the first target", () => {
+  const b: Business = {
+    now: "2027-01-20T15:00:00.000Z",
+    planKey: "SCALE",
+    move: FEB1,
+    to: "GROWTH",
+    stripeCents: 19900, // Growth's price is already on the card
+    sub: { stripeSubId: "sub_1", externalPayment: false, periodEnd: new Date(FEB1) },
+  };
+
+  it.each([
+    ["days before the date: back to today's $499", b.now, 49900],
+    ["in the last hour: Starter's $99 at once", "2027-02-01T11:30:00.000Z", 9900],
+  ])("%s", async (_n, now, card) => {
+    const w = world({ ...b, now });
+    await w.mutations.downgrade("t1", "STARTER", []);
+    expect(w.atStripe()).toBe(card);
+  });
+});
+
+describe("M. a change saved in the last hour before its date is on the card at once", () => {
+  const b: Business = {
+    now: "2027-02-01T11:30:00.000Z",
+    sub: { stripeSubId: "sub_1", externalPayment: false, periodEnd: new Date(FEB1) },
+  };
+
+  it("changed at 11:30 for 12:00", async () => {
+    const w = world(b);
+    await w.mutations.downgrade("t1", "STARTER", []);
+    expect(w.atStripe()).toBe(9900);
+  });
+
+  it("away and back within the hour", async () => {
+    const w = world(b);
+    const seen: unknown[] = [];
+    for (const step of ["down", "keep", "down"]) {
+      if (step === "keep") await w.mutations.resume("t1");
+      else await w.mutations.downgrade("t1", "STARTER", []);
+      seen.push(w.atStripe());
+    }
+    expect(seen).toEqual([9900, 19900, 9900]);
+  });
+
+  /** The office's own door, on the same database and card. */
+  const office = (w: ReturnType<typeof world>) => {
+    Object.assign(w.db.prisma.tenant, {
+      update: async () => ({ id: "t1", slug: "qa-acme", plan: "PROFESSIONAL" }),
+      updateMany: async () => ({ count: 1 }),
+    });
+    const noop = { invalidate: jest.fn() };
+    const transition = {
+      prepare: async () => ({}),
+      onPlanChange: async () => {},
+      transactionOptions: () => undefined,
+      invalidateCaches: () => {},
+    };
+    return new (PlatformAdminService as any)(
+      w.prisma,
+      {},
+      {},
+      {},
+      w.billing,
+      {},
+      w.catalog,
+      {},
+      noop,
+      { emit: jest.fn() },
+      {},
+      noop,
+      { log: async () => {} },
+      {},
+      {},
+      {},
+      transition,
+      w.stripe,
+      w.job,
+    ) as PlatformAdminService;
+  };
+
+  it("the office clears the change at 11:20, the business schedules it again at 11:40", async () => {
+    const w = world({
+      ...b,
+      now: "2027-02-01T11:20:00.000Z",
+      planKey: "SCALE",
+      move: FEB1,
+      to: "GROWTH",
+      stripeCents: 24900,
+    });
+    const version = {
+      ...PUBLISHED,
+      definitions: [
+        def("STARTER", "Starter", 99),
+        def("GROWTH", "Growth", 249),
+        PUBLISHED.definitions[2],
+      ],
+    };
+    w.catalog.getVersionForTenant = async () => version;
+    w.catalog.getPublishedVersion = async () => version;
+    w.catalog.getPublishedCatalog = async () => version;
+    w.card.state.metadata.scheduledPrice = "SCALE:24900";
+
+    await office(w).updatePlan("t1", { plan: "PROFESSIONAL" } as any, "sa1");
+    const cleared = [w.db.subs[0].downgradeToPlanKey, w.atStripe()];
+    jest.setSystemTime(new Date("2027-02-01T11:40:00.000Z"));
+    await w.mutations.downgrade("t1", "GROWTH", []);
+    expect([cleared, w.atStripe()]).toEqual([[null, 49900], 24900]);
+  });
+
+  it.each(["resume", "cancel"] as const)("%s restores inside the hour too", async (action) => {
+    const w = world({ ...b, move: FEB1, stripeCents: 9900 });
+    await w.mutations[action]("t1");
+    expect(w.atStripe()).toBe(19900);
+  });
+});
+
+describe("N. a card a payment page started at the moved price carries the note the undo reads", () => {
+  const paidByHand: Business = {
+    now: "2027-01-20T15:00:00.000Z",
+    paid: [JAN1, FEB1],
+    move: FEB1,
+  };
+  /** Stripe makes the subscription from the page last opened: its price, first charge and metadata. */
+  const startFromPage = (w: ReturnType<typeof world>) => {
+    const p = Object.values(w.pages.sessions).at(-1).params;
+    w.card.state.status = "trialing";
+    w.card.state.items[0].price.unit_amount = p.line_items[0].price_data.unit_amount;
+    Object.assign(w.card.state.metadata, p.subscription_data.metadata);
+    const read = w.card.getSubscription.getMockImplementation()!;
+    w.card.getSubscription.mockImplementation(async () => ({
+      ...(await read()),
+      trial_end: p.subscription_data.trial_end,
+    }));
+    Object.assign(w.db.subs[0], { stripeSubId: "sub_1", externalPayment: false });
+  };
+  const listPriceBecomes = (w: ReturnType<typeof world>, starter: number) => {
+    const version = {
+      ...PUBLISHED,
+      definitions: [def("STARTER", "Starter", starter), ...PUBLISHED.definitions.slice(1)],
+    };
+    w.catalog.getVersionForTenant = async () => version;
+    w.catalog.getPublishedVersion = async () => version;
+  };
+
+  it.each<[string, Business, (w: ReturnType<typeof world>) => Promise<unknown>]>([
+    ["the ordinary page", { ...paidByHand, cardEnded: true }, (w) => w.checkout()],
+    ["the catch-up page", { ...paidByHand, now: "2027-01-30T15:00:00.000Z" }, (w) => w.payNow()],
+  ])("%s: keep my plan puts the old price back", async (_n, business, open) => {
+    const w = world(business);
+    await open(w);
+    startFromPage(w);
+    await w.finishCheckout();
+    expect(w.atStripe()).toBe(9900);
+    listPriceBecomes(w, 89);
+    await w.mutations.resume("t1");
+    expect(w.atStripe()).toBe(19900);
+  });
+
+  const trial: Business = {
+    now: "2027-01-29T15:00:00.000Z",
+    status: "TRIAL",
+    trialEndsAt: "2027-01-30T12:00:00.000Z",
+    move: FEB1,
+    sub: { externalPayment: false },
+  };
+  it.each([
+    ["the same package", "GROWTH", { scheduledPrice: "GROWTH:9900" }],
+    ["a different package", "SCALE", undefined],
+  ])("a pick of %s", async (_n, planKey, metadata) => {
+    const w = world(trial);
+    await w.billing.createCheckoutSession("t1", {
+      surface: "TENANT_SELF",
+      pick: { planKey, gate: async () => {} },
+    });
+    expect(Object.values(w.pages.sessions).at(-1).params.subscription_data.metadata).toEqual(
+      metadata,
+    );
+  });
+
+  const finished = (move: string, stripeCents: number): Business => ({
+    now: "2027-01-30T15:00:00.000Z",
+    move,
+    stripeCents,
+    firstCharge: FEB1,
+    sub: { stripeSubId: "sub_1", externalPayment: false },
+  });
+
+  it("the push after the checkout notes a price it changes to the moved one", async () => {
+    const w = world(finished(FEB1, 19900));
+    await w.finishCheckout();
+    expect(w.card.state.metadata).toEqual({ scheduledPrice: "GROWTH:9900" });
+  });
+
+  it("the push after the checkout clears the note when it sets today's price back", async () => {
+    const w = world(finished(MAR1, 9900));
+    w.card.state.metadata.scheduledPrice = "GROWTH:9900";
+    await w.finishCheckout();
+    expect([w.atStripe(), w.card.state.metadata]).toEqual([19900, {}]);
+  });
+
+  it.each<[string, Business, (w: ReturnType<typeof world>) => Promise<unknown>, unknown]>([
+    [
+      "ordinary",
+      { ...paidByHand, move: undefined, cardEnded: true },
+      (w) => w.checkout(),
+      undefined,
+    ],
+    [
+      "ordinary with an add-on",
+      { ...paidByHand, move: undefined, cardEnded: true, addon: 25 },
+      (w) => w.checkout(),
+      { tenantId: "t1", addonSkus: "EXTRA" },
+    ],
+    [
+      "catch-up",
+      { ...paidByHand, move: undefined, now: "2027-01-30T15:00:00.000Z" },
+      (w) => w.payNow(),
+      {
+        tenantId: "t1",
+        catchup: expect.any(String),
+        catchup_from: FEB1,
+        catchup_to: MAR1,
+      },
+    ],
+  ])("no move, %s page: the metadata it has today", async (_n, business, open, metadata) => {
+    const w = world(business);
+    await open(w);
+    expect(Object.values(w.pages.sessions).at(-1).params.subscription_data.metadata).toEqual(
+      metadata,
+    );
+  });
+});
