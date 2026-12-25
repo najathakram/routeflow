@@ -147,7 +147,7 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       await prisma.tenant.delete({ where: { id: tenantId } }).catch(swallow);
     }
     await prisma?.$disconnect();
-  });
+  }, 120_000);
 
   /** One delivered sale of 10 pieces of a product with no pack and no stock. */
   async function seed(label: string) {

@@ -144,7 +144,7 @@ describe("returnedPiecesByProduct (B4 shared reader, kind-aware)", () => {
         sourceOrderId: "ord-1",
         return: { kind: "INLINE", status: { notIn: ["REJECTED", "CANCELLED"] } },
       },
-      select: { productId: true, qty: true, sourceOrderItemId: true },
+      select: { productId: true, qty: true, sourceOrderItemId: true, sourceInvoiceItemId: true },
     });
   });
 
