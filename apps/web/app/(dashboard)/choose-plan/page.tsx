@@ -28,8 +28,13 @@ import {
   type QuoteResult,
 } from "@/lib/api/billing";
 
+// undefined is a price not read yet; null is a plan with no list price
 const money = (n: number | null | undefined) =>
-  n == null ? "Custom" : `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+  n === undefined
+    ? "\u2014"
+    : n === null
+      ? "Custom"
+      : `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
 /** The sales hand-off already used elsewhere in the app — a CONTACT_SALES quote (a custom
  *  plan on either side) links here instead of posting a plan change. */
@@ -118,6 +123,8 @@ export default function ChoosePlanPage() {
       return;
     }
     setSelected(planKey);
+    // the special price may have changed since the page opened; the summary reads it from here
+    void qc.invalidateQueries({ queryKey: ["billing", "subscription"] });
     quote.mutate({ planKey, cycle }, { onSuccess: applyPreview, onError: clearPreview });
   };
 
@@ -166,6 +173,21 @@ export default function ChoosePlanPage() {
     sub.cycle === cycle &&
     !sub.cancelAtPeriodEnd &&
     sub.downgradeToPlanKey == null;
+  // W-3038: the business's own plan reads what it pays (the server's figure), never the list price
+  const ownPlanPrice = (list: number | null) =>
+    !sub
+      ? undefined
+      : !sub.ownPrice
+        ? list
+        : cycle === "ANNUAL"
+          ? sub.annualPrice
+          : sub.monthlyPrice;
+  // In the summary a special price also stays on another plan, as the server charges it (not on a contact-us answer)
+  const summaryPrice = (list: number) => {
+    if (preview?.planKey === currentPlanKey) return ownPlanPrice(list);
+    const stays = cycle === "MONTHLY" && changeAction !== "CONTACT_SALES";
+    return (stays ? sub?.ownPrice?.monthly : null) ?? list;
+  };
   const commit = () => {
     // CONTACT_SALES commits nowhere: its control is a link to sales, so this is only
     // reached if something else calls commit() — post nothing.
@@ -312,7 +334,8 @@ export default function ChoosePlanPage() {
             const isRec = p.planKey === recommended;
             const isSel = p.planKey === selected;
             const isCurrent = currentPlanKey != null && p.planKey === currentPlanKey;
-            const price = cycle === "ANNUAL" ? p.annualPrice : p.monthlyPrice;
+            const list = cycle === "ANNUAL" ? p.annualPrice : p.monthlyPrice;
+            const price = isCurrent ? ownPlanPrice(list) : list;
             return (
               <Card
                 key={p.planKey}
@@ -332,7 +355,7 @@ export default function ChoosePlanPage() {
                 </div>
                 <div className="mb-3">
                   <span className="text-2xl font-bold text-slate-900">{money(price)}</span>
-                  {!p.isCustom && (
+                  {price !== undefined && (!p.isCustom || price !== null) && (
                     <span className="text-sm text-slate-400">
                       /{cycle === "ANNUAL" ? "yr" : "mo"}
                     </span>
@@ -408,7 +431,9 @@ export default function ChoosePlanPage() {
                   {l.quantity > 1 ? ` ×${l.quantity}` : ""}
                   {l.included && <span className="ml-1 text-emerald-600">included</span>}
                 </span>
-                <span className="tabular-nums text-slate-800">{money(l.cyclePrice)}</span>
+                <span className="tabular-nums text-slate-800">
+                  {money(l.key === preview.planKey ? summaryPrice(l.cyclePrice) : l.cyclePrice)}
+                </span>
               </div>
             ))}
             <div className="mt-2 flex justify-between border-t border-slate-100 pt-2 font-semibold">
@@ -419,7 +444,7 @@ export default function ChoosePlanPage() {
                     ? 0
                     : changeAction === "CONTACT_SALES"
                       ? null
-                      : (preview.change?.proratedNow ?? preview.dueToday),
+                      : (preview.change?.proratedNow ?? summaryPrice(preview.dueToday)),
                 )}
               </span>
             </div>
