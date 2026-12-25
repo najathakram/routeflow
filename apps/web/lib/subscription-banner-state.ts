@@ -258,7 +258,9 @@ export function isTrialEndedView(view: SubscriptionView | null | undefined): boo
 export function addsCardInTrial(
   view: Pick<SubscriptionView, "selfPay"> | null | undefined,
 ): view is { selfPay: SelfPayView } {
-  return view?.selfPay?.eligible === true && view.selfPay.reason === "trial_active";
+  const pay = view?.selfPay;
+  // `chargesToday` is sent only during a live trial: an invited Lite business says `lite_payment_due` there
+  return pay?.eligible === true && (pay.reason === "trial_active" || pay.chargesToday != null);
 }
 
 /** Staff can't pay; they're told who can. */

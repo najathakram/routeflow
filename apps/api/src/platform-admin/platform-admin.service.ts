@@ -2708,7 +2708,7 @@ export class PlatformAdminService {
       }
     }
 
-    this.billingExtras?.forgetNextCharge(id);
+    this.billingExtras?.forget(id);
     const pricing = await this.platformPricingService.resolveTenantPricing(id);
     // The audit row goes BEFORE the ledger half: the price has changed, so an admin must never get a 500
     // with no audit trail. The ledger converges on the next sync if its half fails.
