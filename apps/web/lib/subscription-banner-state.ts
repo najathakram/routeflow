@@ -260,7 +260,8 @@ export function addsCardInTrial(
 ): view is { selfPay: SelfPayView } {
   const pay = view?.selfPay;
   // `chargesToday` is sent only during a live trial: an invited Lite business says `lite_payment_due` there
-  return pay?.eligible === true && (pay.reason === "trial_active" || pay.chargesToday != null);
+  if (pay?.eligible !== true || pay.reason === "trial_expired") return false; // never beside "ended"
+  return pay.reason === "trial_active" || pay.chargesToday != null;
 }
 
 /** Staff can't pay; they're told who can. */

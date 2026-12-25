@@ -3105,6 +3105,7 @@ export class PlatformAdminService {
     await this.dunning?.clearPauseAfterCommit(trial.exit);
     // Evict cached status so the guard picks up the reactivation immediately
     this.tenantStatusGuard.invalidate(id);
+    this.billingExtras?.forget(id); // the 30 s trial answer too
     await this.recordAdminAction(id, adminId, AdminAuditAction.TENANT_TRIAL_EXTENDED, {
       days,
       trialEndsAt: trial.trialEndsAt,
