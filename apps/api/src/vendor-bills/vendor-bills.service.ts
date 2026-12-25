@@ -11,7 +11,10 @@ import {
   NotFoundException,
   ServiceUnavailableException,
   UnprocessableEntityException,
+  Optional,
 } from "@nestjs/common";
+import { createReplay } from "../common/create-replay";
+import { IdempotencyService } from "../common/idempotency.service";
 import { lockBillRows, lockSupplierCredits } from "./bill-locks";
 import {
   billHasPoChargesMessage,
@@ -279,6 +282,7 @@ export class VendorBillsService {
     private readonly storage: StorageService,
     private readonly inventory: InventoryService,
     private readonly productAlias: ProductAliasService,
+    @Optional() private readonly idempotency?: IdempotencyService,
   ) {}
 
   /**
@@ -558,7 +562,42 @@ export class VendorBillsService {
     return lastBilledUnits(this.prisma, supplierId, productIds);
   }
 
-  async create(dto: any, performedById?: string) {
+  async create(dto: any, performedById?: string, idempotencyKey?: string) {
+    const billInclude = {
+      supplier: { select: { id: true, name: true } },
+      items: {
+        include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
+      },
+      purchaseOrder: { select: { id: true, poNumber: true, status: true } },
+    };
+    // W-3004: a replay answers first, before any check the first try's own bill would trip.
+    const replay = createReplay({
+      prisma: this.prisma,
+      idempotency: this.idempotency,
+      key: idempotencyKey,
+      scope: "vendorBillCreate",
+      body: dto,
+      conflict: {
+        code: API_ERROR_CODES.VENDOR_BILL_KEY_CONFLICT,
+        idField: "savedBillId",
+        message:
+          "Your first try was saved as a supplier bill, so these changes were not saved. Open the saved bill to make them.",
+      },
+      gone: {
+        code: API_ERROR_CODES.VENDOR_BILL_REPLAY_TARGET_REMOVED,
+        message:
+          "The bill saved from your first try has since been deleted or voided. Start a new bill to enter it again.",
+      },
+      load: async (id) => {
+        const bill = await this.prisma
+          .forTenant()
+          .vendorBill.findUnique({ where: { id }, include: billInclude });
+        return bill && bill.status !== "VOID" ? bill : null;
+      },
+    });
+    const saved = await replay.before();
+    if (saved) return saved;
+
     // #2488: the literal calendar day, refused (400 naming the field) before any read or write.
     const dueDate = dto.dueDate ? calendarFieldStamp(dto.dueDate, "dueDate") : null;
     // supplierId is required when creating manually from the UI, but optional for import-created bills
@@ -671,6 +710,9 @@ export class VendorBillsService {
       // stay enterable. `checkDuplicate` still reports the fuzzy hit so a client
       // can warn before the operator commits.
       if (match?.matchedBy === "number") {
+        // A twin with this key may have saved it since `before()`: its bill is the answer.
+        const twin = await replay.before();
+        if (twin) return twin;
         const duplicate = await this.toDuplicatePayload(match);
         throw new ConflictException({
           code: API_ERROR_CODES.DUPLICATE_VENDOR_BILL,
@@ -684,18 +726,10 @@ export class VendorBillsService {
       await this.assertNoPostedLineMatch(dto, totalOwed, supplierId ?? null);
     }
 
-    const billInclude = {
-      supplier: { select: { id: true, name: true } },
-      items: {
-        include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
-      },
-      purchaseOrder: { select: { id: true, poNumber: true, status: true } },
-    };
-
     // Wrapped in a transaction (not the plain forTenant() write this used to
     // be) so a fresh bill can auto-apply the supplier's available on-account
     // credit in the same atomic step — see applySupplierCreditToBill.
-    const saveBill = async (tx: Prisma.TransactionClient) => {
+    const writeBill = async (tx: Prisma.TransactionClient) => {
       // The linked PO is what MOVES STOCK (send → receive); the bill is money
       // only. Created/validated in this same transaction so the two documents
       // exist together or not at all.
@@ -774,6 +808,8 @@ export class VendorBillsService {
       if (!supplierId) return created;
       return this.applySupplierCreditToBill(tx, created, billInclude, staffActor(performedById));
     };
+    // The key commits with the bill, its PO, the scan claim and the credit draw.
+    const saveBill = (tx: Prisma.TransactionClient) => replay.inTx(tx, () => writeBill(tx));
     // W-2427: a bill linked to an existing PO locks that PO's row, so a held row is retried like the other PO writers
     // (3 attempts, the 15 s budget: Prisma's 5 s default equals the lock timeout). The body touches only `tx`, so a
     // re-run takes a fresh snapshot. A bill with no PO stays one attempt, as before.
@@ -789,7 +825,7 @@ export class VendorBillsService {
       throw this.translateLinkRace(e, wantsPurchaseOrder || !!dto.purchaseOrderId);
     });
 
-    return bill;
+    return "twinId" in bill ? replay.replay(bill.twinId) : bill;
   }
 
   /**
@@ -2720,7 +2756,7 @@ export class VendorBillsService {
             include: { product: { select: { id: true, name: true, sku: true, unit: true } } },
           },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip,
         take: limit,
       }),
@@ -3375,7 +3411,7 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       this.prisma.forTenant().invoiceScan.findMany({
         where,
         select: INVOICE_SCAN_LIST_SELECT,
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip: (page - 1) * limit,
         take: limit,
       }),

@@ -40,6 +40,7 @@ import { BillingShellBanner, BillingStripReserve } from "@/components/BillingShe
 import { DriverReadOnlyBanner } from "@/components/DriverReadOnlyBanner";
 import { subscriptionPollInterval } from "@/lib/subscription-banner-state";
 import { useSubscription } from "@/lib/api/billing";
+import { billingScope } from "@/lib/billing-paid-notice";
 import { hasAnyAppLink, useAppLinks } from "@/lib/api/app-links";
 import { isInShell } from "@/lib/in-shell";
 import { useAuth } from "@/lib/auth-context";
@@ -912,7 +913,7 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
   // Lite-L2 (WP8): the same result also drives the nav's plan-gated filtering below —
   // isSuccess/isError captured alongside `data` (do not add a second useSubscription call).
   // Per-viewer convenience memory (the strip-shown hint, the paid notice) is scoped to the workspace.
-  const billingScope = user?.tenantSlug ?? user?.id ?? null;
+  const noteScope = billingScope(user);
   // SA-1032: back-office config modes (promotions off hides its entry); unloaded ⇒ shown.
   const { data: tenantFeatures } = useTenantFeatures();
   const tenantModes = tenantFeatures?.modes;
@@ -1185,14 +1186,10 @@ function DashboardShell({ children }: { children: React.ReactNode }) {
         {subscriptionStatus ? (
           // useSearchParams() (the ?paid=1 return) needs a Suspense boundary for the static prerender
           <React.Suspense fallback={null}>
-            <BillingShellBanner
-              view={subscriptionStatus}
-              userRole={user?.role}
-              scope={billingScope}
-            />
+            <BillingShellBanner view={subscriptionStatus} userRole={user?.role} scope={noteScope} />
           </React.Suspense>
         ) : isStaff && !subscriptionFailed ? (
-          <BillingStripReserve scope={billingScope} />
+          <BillingStripReserve scope={noteScope} />
         ) : user?.role === "DRIVER" ? (
           <DriverReadOnlyBanner />
         ) : null}

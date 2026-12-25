@@ -48,6 +48,7 @@ import {
 } from "../auth/verification-link-eligibility";
 import { assertSafeTextCell } from "../common/safe-text-cell";
 import { isApprovedTestTenantSlug } from "../common/tenant-class.util";
+import { SIGNUP_RESERVED_IDS } from "../common/workspace-id";
 import { FALLBACK_ZONE } from "../common/tenant-time-zone";
 import { assertValidTenantTimeZone } from "../system-config/tenant-timezone.writer";
 import { createPendingFirstRun } from "../billing/first-run-marker";
@@ -60,23 +61,6 @@ export type SignupResendOptions = {
   forgot?: boolean;
   max?: number;
 };
-
-const RESERVED_SLUGS = new Set([
-  "api",
-  "www",
-  "admin",
-  "app",
-  "static",
-  "assets",
-  "mail",
-  "support",
-  "platform",
-  "login",
-  "signup",
-  "register",
-  "billing",
-  "dashboard",
-]);
 
 /** Usernames that are too generic or reserved to use as a tenant admin */
 const RESERVED_USERNAMES = new Set([
@@ -132,7 +116,7 @@ export class TenantsService {
   }
 
   async isSlugAvailable(slug: string): Promise<boolean> {
-    if (RESERVED_SLUGS.has(slug) || isApprovedTestTenantSlug(slug as unknown)) return false;
+    if (SIGNUP_RESERVED_IDS.has(slug) || isApprovedTestTenantSlug(slug as unknown)) return false;
     const existing = await this.prisma.tenant.findUnique({ where: { slug } });
     return !existing;
   }
@@ -143,7 +127,7 @@ export class TenantsService {
     // SA-738: an explicit zone is ALWAYS written (never the column default): the client's, else UTC.
     const timezone = dto.timezone ? assertValidTenantTimeZone(dto.timezone) : FALLBACK_ZONE;
 
-    if (RESERVED_SLUGS.has(slug)) {
+    if (SIGNUP_RESERVED_IDS.has(slug)) {
       throw new ConflictException(`Slug "${slug}" is reserved`);
     }
 
@@ -468,9 +452,10 @@ export class TenantsService {
     );
   }
 
-  async getBranding(slug: string) {
+  /** By Workspace ID for the public doors; by tenant id for a signed-in person, whose token may hold an old ID. */
+  async getBranding(key: string | { id: string }) {
     const tenant = await this.prisma.tenant.findUnique({
-      where: { slug },
+      where: typeof key === "string" ? { slug: key } : key,
       include: { config: true },
     });
 

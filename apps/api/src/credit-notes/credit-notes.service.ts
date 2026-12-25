@@ -961,7 +961,7 @@ export class CreditNotesService {
           customer: { select: { id: true, businessName: true } },
           invoice: { select: { id: true, invoiceNumber: true } },
         },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
         skip,
         take: limit,
       }),

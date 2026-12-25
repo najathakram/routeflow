@@ -764,6 +764,7 @@ export const API_ERROR_CODES = {
   STRIPE_ACCOUNT_MISMATCH: "STRIPE_ACCOUNT_MISMATCH",
   STRIPE_SUBSCRIPTION_OWNER_MISMATCH: "STRIPE_SUBSCRIPTION_OWNER_MISMATCH",
   PAYMENT_NOT_DUE: "PAYMENT_NOT_DUE",
+  PAY_REQUEST_NOT_POSSIBLE: "PAY_REQUEST_NOT_POSSIBLE",
   PAYMENT_TERMS_CHANGED: "PAYMENT_TERMS_CHANGED",
   CATCHUP_SESSION_OPEN: "CATCHUP_SESSION_OPEN",
   CATCHUP_PENDING: "CATCHUP_PENDING",
@@ -1289,6 +1290,12 @@ export const API_ERROR_CODES = {
   ACCOUNT_IDENTIFIER_IN_USE: "ACCOUNT_IDENTIFIER_IN_USE",
   /** Create Tenant (platform-admin): startMode "trial" was sent without trialLengthDays (400). Nothing was written. */
   TENANT_TRIAL_DAYS_REQUIRED: "TENANT_TRIAL_DAYS_REQUIRED",
+  /** W-2916: the new Workspace ID has the wrong shape, is reserved, or would change the business's test class (400). */
+  WORKSPACE_ID_INVALID: "WORKSPACE_ID_INVALID",
+  /** W-2916: another business holds the Workspace ID (409). Nothing was written. */
+  WORKSPACE_ID_TAKEN: "WORKSPACE_ID_TAKEN",
+  /** W-2916: the business has customers, orders, invoices or buyer links, so its Workspace ID stays (409). */
+  WORKSPACE_ID_BUSINESS_IN_USE: "WORKSPACE_ID_BUSINESS_IN_USE",
   // SA-1535: the tenant list has more businesses than the bucket scan can classify; a bucket or attention filter is refused, never a partial page.
   TENANT_BUCKET_SCAN_CAP_EXCEEDED: "TENANT_BUCKET_SCAN_CAP_EXCEEDED",
   RF_INVOICE_PAID_AT_TOO_OLD: "RF_INVOICE_PAID_AT_TOO_OLD",
@@ -1525,6 +1532,14 @@ export const API_ERROR_CODES = {
   SET_COST_DUPLICATE_PRODUCT: "SET_COST_DUPLICATE_PRODUCT",
   /** 409 from POST /recurring-invoices/:id/run (W-2594): the `nextRunAt` sent is no longer the period due (billed, or the schedule changed). Nothing was claimed or written; the body names the current `nextRunAt`. */
   RECURRING_PERIOD_CHANGED: "RECURRING_PERIOD_CHANGED",
+  /** 409 from POST /vendor-bills (W-3004): this Idempotency-Key already created a DIFFERENT bill. Nothing was written. */
+  VENDOR_BILL_KEY_CONFLICT: "VENDOR_BILL_KEY_CONFLICT",
+  /** 410 from POST /vendor-bills (W-3004): the bill this Idempotency-Key created has been deleted or voided. Nothing was written. */
+  VENDOR_BILL_REPLAY_TARGET_REMOVED: "VENDOR_BILL_REPLAY_TARGET_REMOVED",
+  /** 409 from POST /bookkeeping/expenses (W-3004): this Idempotency-Key already created a DIFFERENT expense. Nothing was written. */
+  EXPENSE_KEY_CONFLICT: "EXPENSE_KEY_CONFLICT",
+  /** 410 from POST /bookkeeping/expenses (W-3004): the expense this Idempotency-Key created has been deleted. Nothing was written. */
+  EXPENSE_REPLAY_TARGET_REMOVED: "EXPENSE_REPLAY_TARGET_REMOVED",
 } as const;
 
 /** The `flag` of a PLAN_GATE body that gates a count (a meter), not a feature flag. Not an error code. */

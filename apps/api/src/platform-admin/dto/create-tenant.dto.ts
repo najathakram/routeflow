@@ -11,6 +11,7 @@ import {
   Max,
 } from "class-validator";
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { WORKSPACE_ID_SHAPE } from "../../common/workspace-id";
 import { PLAN_KEYS } from "../../billing/plan-catalog.constants";
 import { TENANT_CLASS_VALUES } from "../../tenant/tenant-class";
 import { IsTenantTimeZone } from "../../common/is-tenant-time-zone.validator";
@@ -18,7 +19,7 @@ import { IsTenantTimeZone } from "../../common/is-tenant-time-zone.validator";
 export class CreateTenantDto {
   @ApiProperty()
   @IsString()
-  @Matches(/^[a-z0-9][a-z0-9-]{2,29}$/, {
+  @Matches(WORKSPACE_ID_SHAPE, {
     message: "slug must be 3-30 lowercase alphanumeric/hyphen chars",
   })
   slug: string;

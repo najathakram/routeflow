@@ -17,6 +17,7 @@
 - `apps/api/src/platform-admin/dto/apply-business-profile.dto.ts`: `ApplyBusinessProfileDto`, `ConfirmBusinessProfileDto`
 - `apps/api/src/platform-admin/dto/business-capabilities.dto.ts`: `BusinessCapabilitiesDto`, `ConfirmBusinessCapabilitiesDto`
 - `apps/api/src/platform-admin/dto/catchup-checkout.dto.ts`: `CatchupCheckoutDto`
+- `apps/api/src/platform-admin/dto/change-workspace-id.dto.ts`: `ChangeWorkspaceIdDto`
 - `apps/api/src/platform-admin/dto/create-tenant-admin.dto.ts`: `CreateTenantAdminDto`
 - `apps/api/src/platform-admin/dto/create-tenant.dto.ts`: `CreateTenantDto`
 - `apps/api/src/platform-admin/dto/explain-feature-diff.dto.ts`: `ExplainFeatureDiffDto`
@@ -43,6 +44,8 @@
 - `apps/api/src/platform-admin/entitlement-sweep.controller.ts`: `EntitlementSweepController{page(cursor?, limit?)}`
   - routes: `GET /platform-admin/entitlements/sweep page`
 - `apps/api/src/platform-admin/feature-change.service.ts`: `interface OverrideSnapshot`, `interface FeatureChangeRecord`, `interface FeatureChangeSetMeta`, `interface SkippedExpired`, `interface FeatureChangePreviewRow`, `FeatureChangeService{inputsHash(tenantId, db), undoHash(tenantId, db), preview(tenantId, dto), assertFresh(tenantId, expected?), apply(tenantId, actorId, dto), undo(tenantId, actorId, auditId, reason), writeAudit(tx, tenantId, actorId, entry)}`, `auditRowData(tenantId, actorId, action, meta)`
+- `apps/api/src/platform-admin/pay-request.controller.ts`: `PayRequestDto`, `PayRequestController{view(id), ask(id, dto, admin)}`
+  - routes: `GET /platform-admin/tenants/:id/pay-request view`, `POST /platform-admin/tenants/:id/pay-request ask`
 - `apps/api/src/platform-admin/plan-price-impact.ts`: `PLAN_PRICE_IMPACT_MAX_MONTHLY`, `PLAN_PRICE_IMPACT_CHANGED`, `interface PlanPriceImpact`, `parseImpactMonthly(raw)`, `countAffectedTargets(targets, downgradePushed)`, `planPriceImpactChanged(expectedAffected, affected)`, `buildPlanPriceImpact(a)`
 - `apps/api/src/platform-admin/platform-admin-buyers.controller.ts`: `PlatformAdminBuyersController{getBuyerDirectory(page, limit, search?, segment?), getPendingMergeSummary(limit)}`
   - routes: `GET /platform-admin/buyer-directory getBuyerDirectory`, `GET /platform-admin/buyer-merge-summary getPendingMergeSummary`
@@ -64,3 +67,6 @@
 - `apps/api/src/platform-admin/stripe-termination-gate.ts`: `cancelSubscriptionFirstRefusal()`, `stripeAccountMismatchRefusal()`, `NO_STORED_CUSTOMER_REASON`, `stripeSubscriptionOwnerMismatchRefusal(noStoredCustomer)`, `stripeNotConfiguredRefusal()`, `STRIPE_UNCONFIRMED_REASON`, `stripeUnconfirmedRefusal()`, `tenantChangedRefusal()`, `interface StripeGateDeps`, `stripeGateBeforeTermination(deps, id, adminId)`
 - `apps/api/src/platform-admin/tenant-bucket-list.ts`: `TENANT_BUCKET_SCAN_CAP`, `TENANT_LIST_MAX_LIMIT`, `classifyRows(mrr, rows, now)`, `parseBucketParam(raw)`, `assertListLimit(limit)`, `tenantBucketWire(t, verdict)`, `interface TenantListQuery`, `listTenantsByBucket(prisma, mrr, q)`
 - `apps/api/src/platform-admin/tenant-mirror.service.ts`: `MIRROR_CLASSES`, `mirrorUserIdentity(tenantId)`, `TenantMirrorService{upsert(tenantId), mirrorSync()}`
+- `apps/api/src/platform-admin/workspace-id.controller.ts`: `WorkspaceIdController{change(id, dto, admin)}`
+  - routes: `PATCH /platform-admin/tenants/:id/workspace-id change`
+- `apps/api/src/platform-admin/workspace-id.service.ts`: `WorkspaceIdService{change(tenantId, wanted, adminId, dryRun)}`

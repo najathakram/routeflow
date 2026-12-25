@@ -827,7 +827,7 @@ export class PickupCompleteService {
         }
       }
       try {
-        for (const { invoiceId, due } of writes) {
+        for (const [i, { invoiceId, due }] of writes.entries()) {
           // SA-763r R7: the tender's group id is written IN the create, so Today's sales finds it. SA-750r3: the shared close
           // lock is already held on the pinned connection (tillLockHeld).
           await this.invoices.recordPayment(
@@ -841,6 +841,7 @@ export class PickupCompleteService {
             {
               by: recorderOf(user, "COUNTER"), // W-1503 K2a
               paymentGroupId: pickupTenderGroupId(orderId),
+              ...(i > 0 && { laterPart: true }),
               tillLockHeld: TILL_LOCK_HELD,
               refDedupe: tenderRefDedupe(user, payment),
             },

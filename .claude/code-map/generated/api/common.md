@@ -25,6 +25,7 @@
 - `apps/api/src/common/cost-fields.ts`: `interface CostViewerPrincipal`, `maySeeCost(p)`, `type CostReadTreatment`, `COST_READ_KEY`, `CostRead(treatment)`, `redactPoCharge(charge, costVisible)`, `redactPurchaseOrder(po, costVisible)`, `redactPurchaseOrderPage(page, costVisible)`, `redactMovement(m, costVisible)`, `redactMovementsPage(page, costVisible)`, `redactProductCost(product, costVisible)`, `redactOrderCost(order)`, `redactCustomerPrices(rows)`, `redactOrderSuggestions(body)`, `COST_NEEDED_FOR_ITEMS`, `costNeededForItems()`, `costNeededForDocument()`, `costNeededForReport()`, `redactTobaccoInventory`, `redactTobaccoPurchases`, `redactTobaccoMonthly`, `redactTobaccoOverview(o)`, `redactTobaccoReports(reports)`
 - `apps/api/src/common/cost-read-viewer.ts`: `costVisibleFor(prisma, user)`, `mayHoldAnyOf(prisma, user, groups)`
 - `apps/api/src/common/cost-read.interceptor.ts`: `CostReadInterceptor{intercept(context, next)}`
+- `apps/api/src/common/create-replay.ts`: `createReplay(o)`
 - `apps/api/src/common/credit-words.ts`: `CREDIT_WORDS_API`
 - `apps/api/src/common/cron-lock.ts`: `CRON_LOCK_FAMILY`, `type LeaderCronOptions`, `LeaderCron(cronTime, name, options)`
 - `apps/api/src/common/csv.ts`: `CSV_BOM`, `FORMULA_LEAD`, `PLAIN_DECIMAL`, `interface CsvCellOptions`, `csvCell(value, options)`, `csvRow(cells)`
@@ -115,4 +116,5 @@
 - `apps/api/src/common/uuidv5.ts`: `uuidv5(name, namespace)`
 - `apps/api/src/common/validators/optional-not-null.ts`: `IsOptionalNotNull(validationOptions?)`
 - `apps/api/src/common/webhook-ledger-claim.ts`: `WEBHOOK_CLAIM_LEASE_MS`, `type WebhookLedgerTable`, `type WebhookClaim`, `DB_NOW_UTC`, `isCompletedOutcome(outcome)`, `insertLedgerRow(db, table, row)`, `claimRedelivery(db, table, eventId)`
+- `apps/api/src/common/workspace-id.ts`: `WORKSPACE_ID_SHAPE`, `SIGNUP_RESERVED_IDS`, `BACKOFFICE_RESERVED_IDS`, `ALL_RESERVED_IDS`
 - `apps/api/src/common/zip-state.ts`: `ZIP3_STATE_SUGGESTIONS`, `suggestStateFromZip(zip)`

@@ -11,7 +11,9 @@ import {
   UploadedFiles,
   UseGuards,
   UseInterceptors,
+  Headers,
 } from "@nestjs/common";
+import { optionalIdempotencyKey } from "../orders/counter-sale/required-idempotency-key";
 import { FilesInterceptor } from "@nestjs/platform-express";
 import { UserRole } from "@prisma/client";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
@@ -45,8 +47,12 @@ import { RequirePermission } from "../auth/permissions/permission.decorators";
 export class VendorBillsController {
   constructor(private readonly vendorBillsService: VendorBillsService) {}
 
-  @Post() create(@Body() dto: CreateVendorBillDto, @CurrentUser() user: { id: string }) {
-    return this.vendorBillsService.create(dto, user.id);
+  @Post() create(
+    @Body() dto: CreateVendorBillDto,
+    @CurrentUser() user: { id: string },
+    @Headers("idempotency-key") rawKey?: string,
+  ) {
+    return this.vendorBillsService.create(dto, user.id, optionalIdempotencyKey(rawKey));
   }
 
   @Get() findAll(

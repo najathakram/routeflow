@@ -6414,7 +6414,8 @@ describe("InvoicesService", () => {
           invoicePayment: prisma.invoicePayment,
           paymentCounter: prisma.paymentCounter,
           advancePayment: prisma.advancePayment,
-          $executeRaw: async (..._args: any[]) => {
+          $executeRaw: async (strings: any) => {
+            if (String(strings).includes("SAVEPOINT")) return 0; // the history line's, not a lock
             const prior = invoiceLocks.get(LOCK_KEY) ?? Promise.resolve();
             const gate = new Promise<void>((res) => (release = res));
             invoiceLocks.set(

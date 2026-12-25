@@ -1,7 +1,7 @@
 import * as React from "react";
 import type { SubscriptionView } from "@routeflow/types";
 import { render, screen } from "@testing-library/react";
-import { usePaidNotice, usePaidTransition } from "./billing-paid-notice";
+import { billingScope, usePaidNotice, usePaidTransition } from "./billing-paid-notice";
 
 /**
  * SA-733r6 (B4): "You're all set. Thanks for your payment." shows ONCE on the Billing card after a payment clears -
@@ -106,6 +106,21 @@ describe("paid notice", () => {
     render(<Watcher v={view(null)} scope="acme" />);
     const cardA = render(<Card scope="acme" />);
     expect(cardA.container.textContent).toContain(ALL_SET);
+  });
+
+  it("another business that now has the same Workspace ID gets no note from the first one", () => {
+    const first = billingScope({ tenantId: "t-a", tenantSlug: "acme", id: "u1" });
+    const next = billingScope({ tenantId: "t-b", tenantSlug: "acme", id: "u2" });
+    render(<Watcher v={view("in_1")} scope={first} />).unmount();
+    render(<Watcher v={view(null)} scope={next} />);
+    render(<Card scope={next} />);
+    expect(screen.getByText("quiet")).toBeInTheDocument();
+  });
+
+  it("keys by the Workspace ID, then the person, when the session names no business", () => {
+    expect(billingScope({ tenantId: null, tenantSlug: "acme", id: "u1" })).toBe("acme");
+    expect(billingScope({ id: "u1" })).toBe("u1");
+    expect(billingScope(null)).toBeNull();
   });
 
   it("no scope (the viewer is not resolved yet): nothing is remembered or flagged", () => {

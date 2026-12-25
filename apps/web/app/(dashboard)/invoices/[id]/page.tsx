@@ -2376,6 +2376,7 @@ export default function InvoiceDetailPage() {
       <RecordPaymentModal
         isOpen={isPaymentOpen}
         onClose={() => setIsPaymentOpen(false)}
+        customerId={invoice.customerId}
         onRecord={handleRecordPayment}
         balanceDue={balanceDue}
         isPending={recordPayment.isPending}

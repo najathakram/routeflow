@@ -34,7 +34,14 @@ export function billingEventText(e: BillingEventRow): string {
 }
 
 /** The tab's "Billing events" list (R-2): newest first as the server sends it, refreshed when a refund is recorded. */
-export function BillingEventsList({ tenantId }: { tenantId: string }) {
+export function BillingEventsList({
+  tenantId,
+  readAgainOn,
+}: {
+  tenantId: string;
+  /** The business as the page last read it: a new read (a payment, a plan move) reads the list again. */
+  readAgainOn?: unknown;
+}) {
   const [rows, setRows] = React.useState<BillingEventRow[] | null>(null);
 
   const load = React.useCallback(() => {
@@ -46,7 +53,7 @@ export function BillingEventsList({ tenantId }: { tenantId: string }) {
   React.useEffect(() => {
     load();
     return onBillingEventsChanged(tenantId, load);
-  }, [tenantId, load]);
+  }, [tenantId, load, readAgainOn]);
 
   return (
     <AdminCard title="Billing events" className="min-w-0 lg:col-span-2">

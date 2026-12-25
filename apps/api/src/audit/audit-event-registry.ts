@@ -125,6 +125,7 @@ export const AUDIT_EVENT_REGISTRY = {
     ["invoice.deleted", "optional", "Invoice deleted"],
     ["invoice.written_off", "required", "Invoice written off"],
     ["invoice.terms-changed", "none", "Payment terms changed"],
+    ["invoice.marked-sent", "none", "Invoice marked as sent"], // issued with no email
   ]),
   // W-1913 PR-B: a delivered route order moved to another customer marks its stop (the guard reads this row).
   ...area("INVOICES", "route-stop", FINANCE, [
@@ -226,10 +227,15 @@ export const AUDIT_EVENT_REGISTRY = {
   // W-1503 H-2 writes the payment rows (invoices/payment-audit.ts); support-recorded is live with K2a. SA-1552 PR1 writes the refund rows
   // (requested, decided, paid; voided stays reserved); reserved: W-1496 T3c/T4 the role rows.
   ...area("PAYMENTS", "payment", FINANCE, [
+    ["payment.recorded", "none", "Payment recorded"],
+    // a later invoice of one split payment: in that invoice's History, never in Activity
+    ["payment.recorded-part", "none", "Payment recorded"],
     ["payment.edited", "none", "Payment edited"],
     ["payment.voided", "none", "Payment voided"],
     ["payment.bounced", "none", "Payment bounced"],
     ["payment.recorded-by-support", "none", "Payment recorded by RouteFlow support"],
+    // a later invoice of a split support recorded: History only, as payment.recorded-part
+    ["payment.recorded-by-support-part", "none", "Payment recorded by RouteFlow support"],
     ["payment.released", "none", "Payment released"],
     // W-1491 P2: the payment review writer (payment-review/payment-review-writer.ts). Marks and flags change no money.
     ["payment.review-kept", "none", "Payment checked, kept"],

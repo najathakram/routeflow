@@ -43,7 +43,9 @@ const mockPreview = jest.fn(
 );
 jest.mock("@/lib/api-client", () => ({
   apiClient: {
-    get: jest.fn(async () => ({ data: { data: [], meta: {} } })),
+    get: jest.fn(async (_url: string, cfg?: { params?: { customerId?: string } }) => ({
+      data: { data: [], meta: {}, lastMethod: cfg?.params?.customerId ? "ZELLE" : undefined },
+    })),
     post: (...a: [string, unknown]) => mockPreview(...a),
   },
 }));
@@ -68,6 +70,15 @@ describe("finance/payments RecordPaymentModal — over-allocation guards (REG-B1
   beforeEach(() => {
     jest.clearAllMocks();
     clearPaymentKeyRegistry();
+  });
+
+  it("W-2957: the method moves to the customer's last one when the customer is picked", async () => {
+    renderWithProviders(<FinancePaymentsPage />);
+    fireEvent.click(screen.getAllByRole("button", { name: /Record payment/i })[0]);
+    const method = () => screen.getByLabelText("Payment method *") as HTMLSelectElement;
+    expect(method().value).toBe("CASH");
+    await pickPaymentCustomer();
+    await waitFor(() => expect(method().value).toBe("ZELLE"));
   });
 
   it("clamps an allocation typed past the invoice's balance down to the balance", async () => {

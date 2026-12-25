@@ -388,6 +388,8 @@ describe("PickupCompleteService.complete", () => {
         ["inv-1", 30],
         ["inv-2", 10],
       ]);
+      // W-2963: one tender, one Activity line
+      expect(recordPayment.mock.calls.map((c) => c[2].laterPart)).toEqual([undefined, true]);
       expect(res).toMatchObject({ invoiceId: "inv-1", total: 40, paid: 40, balanceDue: 0 });
     });
     // SA-1026 B-R4: the response lists every invoice the figures total, so "Print invoice" prints exactly what the screen shows.
@@ -702,6 +704,7 @@ describe("PickupCompleteService.complete", () => {
       invoices = [inv("inv-1", 30, "PAID", [pay("pay-1", 30)], 1), inv("inv-2", 10, "SENT", [], 2)];
       const res = await run();
       expect(recordPayment.mock.calls.map((c) => [c[0], c[1].amount])).toEqual([["inv-2", 10]]);
+      expect(recordPayment.mock.calls[0][2].laterPart).toBeUndefined(); // W-2963: a retry's row is its own
       expect(res).toMatchObject({ paid: 40, balanceDue: 0, paymentRecorded: true });
     });
     it("a VOIDED tender does not count: the replay records the payment (like the counter sale)", async () => {

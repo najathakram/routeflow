@@ -598,6 +598,8 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "PayablesController.getApAging": "FINANCE|PRICING",
   "PaymentDueController.get": "BASE",
   "PaymentDueController.pay": "ADMIN",
+  "PayRequestController.ask": "UNGUARDED",
+  "PayRequestController.view": "UNGUARDED",
   "PaymentReviewController.clearFlag": "FINANCE",
   "PaymentReviewController.flag": "FINANCE",
   "PaymentReviewController.keep": "FINANCE",
@@ -960,7 +962,7 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "SuppliersController.findOne": "CATALOG",
   "SuppliersController.remove": "CATALOG",
   "SuppliersController.update": "CATALOG",
-  "TenantsController.getBranding": "ADMIN",
+  "TenantsController.getBranding": "BASE",
   "TenantsController.getEmailConfig": "ADMIN",
   "TenantsController.getGoogleOAuthConfig": "ADMIN",
   "TenantsController.getMyAddons": "BASE",
@@ -1040,4 +1042,5 @@ export const PERMISSION_MAP: Readonly<Record<string, string>> = {
   "VendorBillsController.scanInvoice": "FINANCE",
   "VendorBillsController.updateBill": "FINANCE",
   "VendorBillsController.voidBill": "FINANCE",
+  "WorkspaceIdController.change": "UNGUARDED",
 };

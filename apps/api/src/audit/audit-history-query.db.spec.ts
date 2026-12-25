@@ -6,6 +6,7 @@
 import { BRAND } from "../common/brand";
 import { createPaymentSeeder } from "../common/testing/payment-db-harness";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
+import { createPaymentRowInTx } from "../invoices/payment-row-writer";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { writeAuditEvent, type AuditEvent } from "./audit-event";
@@ -187,6 +188,75 @@ describeDb("readAuditHistory (real Postgres)", () => {
       source: "AUDIT",
       legacy: false,
     });
+  });
+
+  it("W-2963: a split payment is one Activity line with the total and each invoice's own part, and pages cleanly", async () => {
+    const t = await seed.tenant("split");
+    const cust = await seed.customer(t);
+    const [a, b] = [await seed.invoice(t, cust, 100), await seed.invoice(t, cust, 100)];
+    const staff = { via: "STAFF" as const, userId: "staff-1" };
+    const group = `grp-${a}`;
+    await prisma.$transaction(async (tx) => {
+      for (const [i, [invoiceId, amount]] of (
+        [
+          [a, 40],
+          [b, 60.1],
+        ] as const
+      ).entries())
+        await createPaymentRowInTx(
+          tx,
+          {
+            tenantId: t,
+            invoiceId,
+            amount,
+            method: "CASH",
+            status: "PAID",
+            paymentGroupId: group,
+            paymentNumber: `PAY-SPL-${invoiceId.slice(0, 8)}`,
+          },
+          staff,
+          i > 0,
+        );
+    });
+    const feed = await read(t, { area: "PAYMENTS", limit: 1 });
+    expect(feed.entries.map((e) => e.after?.amount)).toEqual([100.1]);
+    expect(feed.nextCursor).toBeNull();
+    for (const [id, part] of [
+      [a, 40],
+      [b, 60.1],
+    ] as const) {
+      const { entries } = await read(t, { entity: { type: "invoice", id } });
+      expect(entries.map((e) => [e.label, e.after?.amount])).toEqual([["Payment recorded", part]]);
+    }
+  });
+
+  it("W-2963: a history line the database refuses leaves the payment committed", async () => {
+    const t = await seed.tenant("nofail");
+    const inv = await seed.invoice(t, await seed.customer(t), 50);
+    await prisma.$transaction(async (tx) => {
+      // a real failed statement: without the savepoint the next one would raise 25P02
+      const failing = new Proxy(tx, {
+        get: (target, key) =>
+          key === "auditLog"
+            ? { create: () => target.$executeRaw`SELECT 1/0` }
+            : Reflect.get(target, key),
+      });
+      await createPaymentRowInTx(
+        failing,
+        {
+          tenantId: t,
+          invoiceId: inv,
+          amount: 10,
+          method: "CASH",
+          status: "PAID",
+          paymentNumber: `PAY-NF-${inv.slice(0, 8)}`,
+        },
+        { via: "STAFF", userId: "staff-1" },
+      );
+      await tx.invoice.update({ where: { id: inv }, data: { status: "PARTIAL" } });
+    });
+    expect(await prisma.invoicePayment.count({ where: { tenantId: t } })).toBe(1);
+    expect(await prisma.auditLog.count({ where: { tenantId: t } })).toBe(0);
   });
 
   it("T30: a product's history merges an ADJUSTMENT movement as before 20 -> after 17 with reason and actor", async () => {

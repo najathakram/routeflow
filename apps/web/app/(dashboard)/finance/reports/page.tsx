@@ -25,12 +25,7 @@ import { ReportToolbar } from "@/components/ReportToolbar";
 import { RefundHistoryReport } from "@/components/RefundHistoryReport";
 import { BadDebtsReport } from "./_components/BadDebtsReport";
 import { exportReportCSV, printReport } from "@/lib/report-export";
-import {
-  SELECTABLE_PAYMENT_METHODS,
-  PAYMENT_METHOD_LABELS,
-  paymentMethodLabel,
-  type SelectablePaymentMethod,
-} from "@/lib/payment-methods";
+import { paymentMethodLabel, type SelectablePaymentMethod } from "@/lib/payment-methods";
 import {
   BarChart,
   Bar,
@@ -66,6 +61,7 @@ import {
   depositOverdueLine,
   toCollectLookup,
 } from "@/lib/ar-aging-rows";
+import { LastMethodSelect } from "@/components/LastMethodSelect";
 import { ToCollectChip } from "@/components/ToCollectChip";
 import {
   receivableSummaryBalanceTotal,
@@ -2166,17 +2162,13 @@ function LedgerReport() {
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-navy/70">Method</label>
-                <select
-                  value={payMethod}
-                  onChange={(e) => setPayMethod(e.target.value as SelectablePaymentMethod)}
+                <LastMethodSelect
+                  method={payMethod}
+                  onMethodChange={setPayMethod}
+                  customerId={paymentModal.customerId}
+                  settled={!!payRef || recordPayment.isPending}
                   className="h-9 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
-                >
-                  {SELECTABLE_PAYMENT_METHODS.map((m) => (
-                    <option key={m} value={m}>
-                      {PAYMENT_METHOD_LABELS[m]}
-                    </option>
-                  ))}
-                </select>
+                />
               </div>
               <div>
                 <label className="mb-1 block text-xs font-medium text-navy/70">
