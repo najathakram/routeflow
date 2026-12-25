@@ -7,6 +7,7 @@ import { readFileSync } from "fs";
 import { join } from "path";
 import { Test, TestingModule } from "@nestjs/testing";
 import { ProductsService } from "./products.service";
+import { onePriceLine } from "./price-audit";
 import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { AddonService } from "../billing/addon.service";
@@ -209,5 +210,56 @@ describe("ProductsService.update: a standardCost change writes one product.cost-
     const src = readFileSync(join(__dirname, "products.controller.ts"), "utf8");
     const patch = src.slice(src.indexOf('@Patch(":id")'), src.indexOf("previewFamilyMove"));
     expect(patch).toContain('costVia: "STAFF"');
+  });
+
+  it("W-2963: a looped save that rolls back is not counted, and with none committed there is no Activity line", async () => {
+    tx.auditLog.createMany = jest.fn().mockResolvedValue({ count: 1 });
+    prisma.auditLog.createMany = jest.fn().mockResolvedValue({ count: 1 });
+    (prisma as any).forTenant = () => prisma;
+    prisma.product.findFirst.mockResolvedValue({ ...PRODUCT, pricePerUnit: "4.99" });
+    class Loop {
+      prisma = prisma;
+      @onePriceLine
+      async run() {
+        await service
+          .update("prod-1", { pricePerUnit: "5.49" } as never, { packPrecondition: "client" })
+          .catch(() => {});
+      }
+    }
+    (prisma.tenantTransaction as jest.Mock).mockImplementationOnce(async (fn: any) => {
+      await fn(tx);
+      throw new Error("commit failed");
+    });
+    await new Loop().run();
+    expect(tx.auditLog.createMany).toHaveBeenCalledTimes(1); // the part, rolled back with the save
+    expect(prisma.auditLog.createMany).not.toHaveBeenCalled();
+    await new Loop().run();
+    expect((prisma.auditLog.createMany as jest.Mock).mock.calls[0][0].data[0].meta.after).toEqual({
+      products: 1,
+    });
+  });
+
+  it("W-2963: a price edit writes one price line, old and new, on the update's tx; an unchanged price writes none", async () => {
+    tx.auditLog.createMany = jest.fn().mockResolvedValue({ count: 1 });
+    prisma.product.findFirst.mockResolvedValue({ ...PRODUCT, pricePerUnit: "4.99" });
+    const save = (pricePerUnit: string) =>
+      service.update("prod-1", { pricePerUnit } as never, {
+        packPrecondition: "client",
+        actorId: "u1",
+      });
+    await save("4.99");
+    expect(tx.auditLog.createMany).not.toHaveBeenCalled();
+    await save("5.49");
+    expect(tx.auditLog.createMany.mock.calls.flatMap((c: any[]) => c[0].data)).toEqual([
+      expect.objectContaining({
+        action: "product.price-changed",
+        entityId: "prod-1",
+        userId: "u1",
+        meta: expect.objectContaining({
+          before: { pricePerUnit: 4.99 },
+          after: { pricePerUnit: 5.49 },
+        }),
+      }),
+    ]);
   });
 });
