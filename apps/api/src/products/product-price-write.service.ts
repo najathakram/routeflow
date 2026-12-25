@@ -40,6 +40,7 @@ import {
   readFamilyPriceMode,
   recipeFamilyIdOf,
 } from "./family-price";
+import { priceActor, priceDiff, unitPriceKey, writeCustomerCellLines } from "./price-audit";
 import { priceWriteReplay } from "./product-price-replay";
 import { assertOrderUnitSwitchAllowed, pricingRulesNotReady } from "../common/pricing-rules-ready";
 import { PrismaService } from "../prisma/prisma.service";
@@ -62,6 +63,23 @@ const UNDO_UNAVAILABLE_MESSAGE = "That change can no longer be undone.";
 const cellKey = (c: { ref: string; tier: number }) => `${c.ref}|${c.tier}`;
 const sameMoney = (a: number | null, b: number | null) =>
   (a == null ? null : roundMoney(a)) === (b == null ? null : roundMoney(b));
+
+/** The standard, tier and typed unit prices a write moved, for its History line. */
+function priceHistory(before: PriceModel, after: PriceModel) {
+  const out = priceDiff(before.product, after.product) ?? { before: {}, after: {} };
+  for (const row of after.view.rows) {
+    if (row.ref === "pack") continue;
+    const old = before.view.rows.find((r) => r.ref === row.ref);
+    row.set.forEach((value, i) => {
+      const from = old?.set[i] ?? null;
+      if (sameMoney(from, value)) return;
+      const key = unitPriceKey(row.label, i + 1);
+      out.before[key] = from;
+      out.after[key] = value ?? null;
+    });
+  }
+  return out;
+}
 
 /**
  * Units v2 price writes (SA-796 R-1, SA-799 b): POST products/:productId/prices and .../prices/undo.
@@ -133,11 +151,13 @@ export class ProductPriceWriteService {
             // SA-845: the live states around this write, so a retry can prove nothing was written since.
             priceStateBefore: read.priceState,
             priceStateAfter: fresh.priceState,
+            history: priceHistory(m, fresh),
             ...(createdUnitId ? { createdUnitId } : {}),
           },
         },
         select: { id: true },
       });
+      await this.writeCellLines(tx, m, productId, tenantId, moves.writes, actorId);
       return { revision: fresh.revision, auditId: audit.id, undo, grid: fresh.grid };
     });
   }
@@ -251,11 +271,13 @@ export class ProductPriceWriteService {
             // SA-845: what a re-sent undo must match.
             request: { skip: dto.skip ?? [] },
             priceStateAfter: fresh.priceState,
+            history: priceHistory(m, fresh),
             ...(removedUnitId ? { removedUnitId } : {}),
           },
         },
         select: { id: true },
       });
+      await this.writeCellLines(tx, m, productId, tenantId, moves.writes, actorId);
       return {
         revision: fresh.revision,
         auditId: audit.id,
@@ -263,6 +285,19 @@ export class ProductPriceWriteService {
         ...(moves.skipped.length > 0 ? { skipped: moves.skipped } : {}),
       };
     });
+  }
+
+  private async writeCellLines(
+    tx: Tx,
+    m: PriceModel,
+    productId: string,
+    tenantId: string,
+    writes: readonly WriteMove[],
+    actorId: string | null,
+  ): Promise<void> {
+    if (writes.length === 0) return;
+    const moves = writes.map((w) => ({ ...w, unit: rowOf(m.view, w.ref).label }));
+    await writeCustomerCellLines(tx, tenantId, productId, moves, priceActor(actorId));
   }
 
   // ─── planning ───────────────────────────────────────────────────────────────

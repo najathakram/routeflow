@@ -1350,3 +1350,38 @@ describe("ProductPriceWriteService.undo", () => {
     expect(err.getResponse().code).toBe(API_ERROR_CODES.PRICE_UNDO_UNAVAILABLE);
   });
 });
+
+describe("ProductPriceWriteService: price lines (W-2963)", () => {
+  it("the saved row gains readable old and new values; a customer cell gets its own History row", async () => {
+    const { world, tx, service, grid } = build();
+    tx.auditLog.createMany = jest.fn().mockResolvedValue({ count: 1 });
+    const move = { customerId: "c1", ref: "pack", tier: 1, from: 12, to: 11.5 };
+    await service.save(
+      PRODUCT_ID,
+      await req(grid, {
+        patches: [
+          { ref: "u-case", tier: 1, to: 60 },
+          { ref: "pack", tier: 3, to: 10.5 },
+        ],
+        customerMoves: [move],
+      }),
+      "user-1",
+    );
+    expect(world.audits[0].meta.history).toEqual({
+      before: { priceTier3: 0, "Case, standard price": null },
+      after: { priceTier3: 10.5, "Case, standard price": 60 },
+    });
+    expect(tx.auditLog.createMany.mock.calls.flatMap((c: any[]) => c[0].data)).toEqual([
+      expect.objectContaining({
+        action: "product.customer-price-changed-part",
+        entityId: PRODUCT_ID,
+        userId: "user-1",
+        meta: expect.objectContaining({
+          before: { unit: "Box", price: 12 },
+          after: { unit: "Box", price: 11.5 },
+          refs: [{ type: "Customer", id: "c1" }],
+        }),
+      }),
+    ]);
+  });
+});

@@ -26,6 +26,7 @@ export const AUDIT_AREA_VALUES = [
   "SUPPLIER_BILLS",
   "COST",
   "STOCK",
+  "PRICES",
   "PEOPLE",
   "SETTINGS",
 ] as const satisfies readonly AuditArea[]; // compile-time half of the parity pin
@@ -188,6 +189,14 @@ export const AUDIT_EVENT_REGISTRY = {
     ["return.refund-recorded", "optional", "Refund recorded"],
   ]),
   ...area("COST", "Product", CATALOG, [["product.cost-changed", "none", "Cost changed"]]),
+  // W-2963 (products/price-audit.ts). A `-part` row is in the product's History, never in Activity.
+  ...area("PRICES", "Product", CATALOG, [
+    ["product.price-changed", "none", "Price changed"],
+    ["product.price-changed-part", "none", "Price changed"],
+    ["products.prices-changed", "none", "Prices changed"], // one save that moved many products
+    ["product.customer-price-changed", "none", "Customer price changed"],
+    ["product.customer-price-changed-part", "none", "Customer price changed"],
+  ]),
   // W-1504 PR2: stock adjust and count-accept (inventory/stock-audit.ts); a product's own History reads the ledger instead.
   ...area("STOCK", "Product", CATALOG, [["stock.adjusted", "optional", "Stock adjusted"]]),
   // Row 562 S2b: a stock reset is a marked count session; the started row is its marker (inventory/stock-reset-marker.ts).

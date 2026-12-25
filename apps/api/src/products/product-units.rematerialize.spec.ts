@@ -85,6 +85,37 @@ describe("ProductUnitsService re-materializes the pack after a unit edit (W-930 
     expect(db.product.update).not.toHaveBeenCalled();
   });
 
+  it("W-2963: one price line per save: a unit price, with or without the pack moving, and a removed unit", async () => {
+    const { service, db } = world();
+    const createMany = jest.fn().mockResolvedValue({ count: 1 });
+    Object.assign(db.auditLog, { createMany });
+    const lines = () =>
+      createMany.mock.calls.flatMap((c) =>
+        c[0].data.map((d: any) => [d.action, d.meta.before, d.meta.after]),
+      );
+
+    await service.update("p1", "u1", { price: 3 } as any); // the base level: the pack stays
+    expect(lines()).toEqual([
+      ["product.price-changed", { "Piece, standard price": null }, { "Piece, standard price": 3 }],
+    ]);
+
+    createMany.mockClear();
+    await service.update("p1", "u6", { price: 15 } as any); // the anchor: the pack moves too
+    expect(lines()).toEqual([
+      [
+        "product.price-changed",
+        expect.objectContaining({ pricePerUnit: 48, "Six, standard price": 12 }),
+        expect.objectContaining({ pricePerUnit: 60, "Six, standard price": 15 }),
+      ],
+    ]);
+
+    createMany.mockClear();
+    await service.remove("p1", "u1");
+    expect(lines()).toEqual([
+      ["product.price-changed", { "Piece, standard price": 3 }, { "Piece, standard price": null }],
+    ]);
+  });
+
   it("an edit that leaves the pack where it is writes nothing (no revision bump)", async () => {
     const { service, product, db } = world();
     await service.update("p1", "u1", { price: 3 } as any); // the base level is not the anchor
