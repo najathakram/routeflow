@@ -299,8 +299,11 @@ export interface StubLine {
  * monthly x unpaid days / days in month over [from, to), month by month between the 12:00Z boundaries. A whole
  * calendar month is exactly one monthly price; a partial month is `prorateDaily` (the shared rounding).
  */
-export function spanFactor(from: Date, to: Date): { monthDays: number; days: number }[] {
-  const segments: { monthDays: number; days: number }[] = [];
+export function spanFactor(
+  from: Date,
+  to: Date,
+): { from: Date; monthDays: number; days: number }[] {
+  const segments: { from: Date; monthDays: number; days: number }[] = [];
   let cursor = from;
   while (cursor.getTime() < to.getTime()) {
     let start = boundary(cursor.getUTCFullYear(), cursor.getUTCMonth());
@@ -310,6 +313,7 @@ export function spanFactor(from: Date, to: Date): { monthDays: number; days: num
     const end = boundary(start.getUTCFullYear(), start.getUTCMonth() + 1);
     const segEnd = end.getTime() < to.getTime() ? end : to;
     segments.push({
+      from: cursor,
       monthDays: (end.getTime() - start.getTime()) / DAY_MS,
       days: (segEnd.getTime() - cursor.getTime()) / DAY_MS,
     });
@@ -318,18 +322,29 @@ export function spanFactor(from: Date, to: Date): { monthDays: number; days: num
   return segments;
 }
 
+/** A scheduled move to another plan price: from `effectiveAt` a month costs `monthly` (dollars). */
+export interface ScheduledMove {
+  effectiveAt: Date;
+  monthly: number;
+}
+
 export function stubLines(
   monthly: number,
   addons: readonly CatchupAddon[],
   from: Date,
   to: Date,
+  move?: ScheduledMove | null,
 ): StubLine[] {
   if (from.getTime() >= to.getTime()) return [];
   const segs = spanFactor(from, to);
-  const price = (m: number) =>
-    roundMoney(segs.reduce((s, g) => s + prorateDaily(m, g.days, g.monthDays), 0));
+  // W-3024: a month is priced at its own first day, as its invoice is (compared as resolveScheduledMove does)
+  const moved = (d: Date) => !!move && snapToBoundary(d) >= snapToBoundary(move.effectiveAt);
+  const price = (m: number, after = m) =>
+    roundMoney(
+      segs.reduce((s, g) => s + prorateDaily(moved(g.from) ? after : m, g.days, g.monthDays), 0),
+    );
   const lines: StubLine[] = [
-    { kind: "PLAN", code: "PLAN", cents: toCents(price(monthly)) },
+    { kind: "PLAN", code: "PLAN", cents: toCents(price(monthly, move?.monthly)) },
     ...addons
       .filter((a) => a.quantity > 0 && a.unitPrice > 0)
       .map((a) => ({
@@ -502,6 +517,8 @@ export function supersededOpenInvoiceIds(
 export function planCatchup(i: {
   now: Date;
   monthly: number | null;
+  /** W-3024: a scheduled move that has applied by the first charge. Months from its date are priced at it. */
+  move?: ScheduledMove | null;
   addons: readonly CatchupAddon[];
   invoices: readonly CatchupInvoice[];
   /**
@@ -560,7 +577,7 @@ export function planCatchup(i: {
   const a = trialEndFor({ start: s, now: i.now });
   const notes: string[] = [];
   const shape: CheckoutShape = a.getTime() === s.getTime() ? "trial" : "trial_one_time";
-  const lines = shape === "trial_one_time" ? stubLines(i.monthly, i.addons, s, a) : [];
+  const lines = shape === "trial_one_time" ? stubLines(i.monthly, i.addons, s, a, i.move) : [];
   const totalCents = lines.reduce((sum, l) => sum + l.cents, 0);
   const belowStripeMinimum = totalCents > 0 && totalCents < STRIPE_MIN_CHARGE_CENTS;
   if (belowStripeMinimum) notes.push("line is under Stripe's $0.50 minimum: it is forgiven");

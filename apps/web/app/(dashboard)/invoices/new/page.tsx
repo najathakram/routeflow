@@ -47,6 +47,8 @@ import { PriceLayerNotice } from "@/components/PriceLayerNotice";
 import { customerPricingGate, gateNoticeLayer } from "@/lib/customer-pricing-gate";
 import { saleLineStaffPriced, saleLinePricing } from "@/lib/sale-line-pricing";
 import { INVOICE_STALE_COPY, isInvoiceStale } from "@/lib/invoice-stale";
+import { outcomeUnknown } from "@/lib/credit-note-error-copy";
+import { useMutedWhileOpen } from "@/lib/use-muted-while-open";
 import { apiClient } from "@/lib/api-client";
 import { useSaleAttemptKey } from "@/lib/use-sale-attempt-key";
 import { invoiceCreateKeyCopy, type UnknownSale } from "@routeflow/types/sale-attempt";
@@ -165,6 +167,10 @@ import {
 
 // ─── Line item row ────────────────────────────────────────────────────────────
 
+const LOST_SAVE_COPY = "Your changes may already be saved. Open the invoice to check.";
+const STALE_AFTER_LOST_COPY =
+  "This save didn't go through. An earlier one may have. Open the invoice to check.";
+
 /**
  * B664: only unitsPerBox > 1 is real box packaging. A product can carry unitsPerBox = 1
  * (the DTO has no minimum), and a truthy check alone (`upb ? … : undefined`) seeds a line
@@ -192,7 +198,7 @@ export default function NewInvoicePage() {
   const { setTitle } = usePageTitle();
   const toaster = useToast();
   const { toast } = toaster;
-  const updateInvoice = useUpdateInvoice();
+  const updateInvoice = useUpdateInvoice({ muted: useMutedWhileOpen(outcomeUnknown) }); // W-2977: this page words it
   const createSale = useCreateSale();
   const revertToDraft = useRevertInvoiceToDraft({ localErrorToast: true }); // F13: the success toast's Undo
   const rw = useRestrictionWarningRetry(); // row 510: staff warning + override dialog
@@ -247,17 +253,26 @@ export default function NewInvoicePage() {
   // H4: the composer's own draft token: the updatedAt of the last create / update / read of THAT draft, sent as
   // expectedUpdatedAt on the next PATCH (a 409 INVOICE_STALE then means someone else changed it).
   const draftToken = React.useRef<string | undefined>(undefined);
+  /** W-2977: a save's answer was lost, so a later "stale" may be our own save. */
+  const lostSave = React.useRef(false);
   /** Creates the preview draft, or saves the dto onto it; returns its id and keeps the token current. */
   async function upsertDraft(dto: unknown): Promise<string> {
     const liveId = await alignDraft(dto, currentDraftId);
     if (liveId) {
-      const saved: any = await updateInvoice.mutateAsync(
-        rw.attach({
-          id: liveId,
-          ...(dto as object),
-          expectedUpdatedAt: draftToken.current,
-        }) as any, // row 510: the ack, after a restriction warning
-      );
+      let saved: any;
+      try {
+        saved = await updateInvoice.mutateAsync(
+          rw.attach({
+            id: liveId,
+            ...(dto as object),
+            expectedUpdatedAt: draftToken.current,
+          }) as any, // row 510: the ack, after a restriction warning
+        );
+      } catch (e) {
+        lostSave.current ||= outcomeUnknown(e);
+        throw e;
+      }
+      lostSave.current = false;
       draftToken.current = saved?.updatedAt;
       return liveId;
     }
@@ -273,7 +288,27 @@ export default function NewInvoicePage() {
     return created.id;
   }
   /** H4: someone else changed this draft since the composer last saw it: fixed copy, never the server's. */
-  const staleCopy = (err: unknown) => (isInvoiceStale(err) ? INVOICE_STALE_COPY : undefined);
+  const staleCopy = (err: unknown) => {
+    const copy = isInvoiceStale(err) ? INVOICE_STALE_COPY : undefined;
+    if (!lostSave.current) return copy;
+    if (copy) return STALE_AFTER_LOST_COPY;
+    // A preview or download saves first, so its lost answer lands here too.
+    return outcomeUnknown(err) ? LOST_SAVE_COPY : undefined;
+  };
+  /** After a lost answer, says so with the way to check; false when there is nothing of that kind to say. */
+  const sayLost = (err: unknown, id: string) => {
+    const title = lostSave.current ? staleCopy(err) : undefined;
+    if (!title) return false;
+    // A new tab: this page has no leave question, and what was typed stays here.
+    const open = () => window.open(`/invoices/${id}`, "_blank", "noopener");
+    toast({
+      title,
+      variant: "warning",
+      duration: LONG_TOAST_MS,
+      action: { label: "Open invoice", onClick: open },
+    });
+    return true;
+  };
   /** The first PDF render writes the draft's pdfUrl (a new updatedAt): re-read the token after it. */
   async function refreshDraftToken(id: string) {
     const fresh = await apiClient.get<{ updatedAt?: string }>(`/invoices/${id}`);
@@ -294,7 +329,10 @@ export default function NewInvoicePage() {
     token: draftToken,
     api: { post: (u, b) => apiClient.post(u, rw.attach(b as object)) }, // row 510: the move carries the ack
     fresh: (dto) => answer.create(createInvoice.mutateAsync(rw.attach(dto as object) as any)),
-    setDraftId: setCurrentDraftId,
+    setDraftId: (id) => {
+      lostSave.current = false; // another draft: nothing of it was lost
+      setCurrentDraftId(id);
+    },
   }); // F5: the draft follows the customer picked last
   const [reference, setReference] = React.useState("");
   const [subject, setSubject] = React.useState("");
@@ -1492,6 +1530,8 @@ export default function NewInvoicePage() {
           onError: (err: unknown) => {
             if (rw.handle(err, () => handleSubmit(sendNow, lines))) return; // row 510
             if (licenseGuard.handle(err, () => handleSubmit(sendNow, lines))) return; // C-1
+            lostSave.current ||= outcomeUnknown(err);
+            if (sayLost(err, live)) return;
             toast({
               title: "Failed to save invoice",
               description:

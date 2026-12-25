@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service";
+import { writePriceLines } from "../products/price-audit";
 import { ProductsService } from "../products/products.service";
 import { ProductAliasService } from "./product-alias.service";
 import { effectiveCostingMethod } from "../inventory/costing-method-policy";
@@ -195,6 +196,8 @@ export class VariantResolutionService {
           detailsIncomplete: false,
         },
       });
+      if (dto.pricePerUnit !== undefined)
+        await writePriceLines(tx, tenantId, [{ productId: id, before: product, after: row }]);
       await syncProductBarcodesFromLegacy(tx, {
         tenantId,
         productId: row.id,

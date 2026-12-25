@@ -147,7 +147,7 @@ it.each([
     "Today: $100.00 for January 2027. Next charge: $100.00 on February 1, 2027, then every month on the 1st.",
   ],
 ])(
-  "an invited Lite business on a trial, %s due today: Pay now says what Stripe takes",
+  "an invited Lite business on a trial, %s due today: Add Your Card says what Stripe takes",
   async (chargesToday, chargesTodayFor, firstFullChargeAt, line) => {
     mockView = view({
       selfPay: selfPay({
@@ -158,7 +158,7 @@ it.each([
       }),
     });
     renderWithProviders(<BillingSettingsPage />);
-    await userEvent.click(screen.getByRole("button", { name: "Pay now" }));
+    await userEvent.click(addCard()!);
     expect(screen.getByText(line)).toBeInTheDocument();
     expect(screen.queryByText(/Today you pay only for the days/)).toBeNull();
     expect(screen.getByRole("button", { name: "Continue" })).toBeEnabled();
@@ -217,6 +217,6 @@ describe("the free days after the card", () => {
     r.unmount();
     mockView = card({ cancelAtPeriodEnd: true });
     renderWithProviders(<BillingSettingsPage />);
-    expect(screen.getByText(/Your card will not be charged\./)).toBeInTheDocument();
+    expect(screen.getByText(/Your plan ends on .* Nothing is charged\./)).toBeInTheDocument();
   });
 });

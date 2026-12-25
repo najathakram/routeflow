@@ -5,6 +5,7 @@ import {
   type CustomerLayerPrice,
   type HeldSplitLine,
   type LadderUnit,
+  type LineSplit,
   type TrackedCategoryRow,
 } from "@routeflow/pricing";
 import {
@@ -476,6 +477,8 @@ export async function updateUnitLine(
   isSubstitute: boolean,
   // SA ruling (#3418): the line's quantity before a same-product edit; a BUYER raise stamps it BUYER.
   beforeQty?: unknown,
+  /** W-2968: a new count that keeps the line's loose pieces (server-built, never from a request). */
+  split?: LineSplit,
 ): Promise<void> {
   const category = product.trackedCategoryId
     ? ctx.categoryMap.get(product.trackedCategoryId)
@@ -510,10 +513,11 @@ export async function updateUnitLine(
     existing: isSubstitute ? undefined : (ctx.held?.get(lineId) as UnitSnapshotLine | undefined),
     keptSplit: isSubstitute
       ? null
-      : keptLooseSplit(item, {
+      : (split ??
+        keptLooseSplit(item, {
           ...(ctx.held?.get(lineId) as HeldSplitLine | undefined),
           unitsPerBox: resolved.unitsPerBox, // the line's own, or the ladder's when the line has none
-        }),
+        })),
   });
   if (!isSubstitute) {
     const held = ctx.held?.get(lineId) as any;

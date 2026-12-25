@@ -592,6 +592,8 @@ export interface PayRequestAsk {
 export function payRequestEmail(p: {
   businessName: string;
   planName: string;
+  /** W-3091: `planName` says today's plan, the day it changes and the next plan, whose price this is. */
+  moves: boolean;
   /** A month, written out: "$100.00". */
   price: string;
   note?: string;
@@ -604,7 +606,9 @@ export function payRequestEmail(p: {
       subject: `${p.price} for your ${BRAND.name} plan`,
       heading: `Your ${BRAND.name} plan`,
       lines: [
-        `${BRAND.name} is asking ${p.businessName} to pay for the ${p.planName} plan: ${p.price} a month.`,
+        p.moves
+          ? `${BRAND.name} is asking ${p.businessName} to pay for its plan. You're on ${p.planName} at ${p.price} a month.`
+          : `${BRAND.name} is asking ${p.businessName} to pay for the ${p.planName} plan: ${p.price} a month.`,
         ...(p.note ? [p.note] : []),
         p.ask.mail,
         "You see the exact amount and dates before you pay.",

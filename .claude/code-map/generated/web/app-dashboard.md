@@ -657,7 +657,7 @@
 - `apps/web/app/(dashboard)/settings/billing/AddonQuantityStepper.tsx`: `ADDON_QTY_MAX`, `AddonQuantityStepper({…})`
 - `apps/web/app/(dashboard)/settings/billing/BillingExportButton.tsx`: `BillingExportButton()`
 - `apps/web/app/(dashboard)/settings/billing/BillingStatusCard.tsx`: `BillingStatusCard({…})`
-- `apps/web/app/(dashboard)/settings/billing/PaidReturnNotice.tsx`: `PaidReturnNotice()`
+- `apps/web/app/(dashboard)/settings/billing/PaidReturnNotice.tsx`: `PaidReturnNotice()`, `useConfirmWindow()`
 - `apps/web/app/(dashboard)/settings/billing/StalePaymentLinkNotice.tsx`: `StalePaymentLinkNotice()`
 - `apps/web/app/(dashboard)/settings/billing/end-trial-toast.ts`: `endTrialToast(result)`
 - `apps/web/app/(dashboard)/settings/billing/page.tsx`: `type EnableAddonError`, `BillingSettingsPage()`
