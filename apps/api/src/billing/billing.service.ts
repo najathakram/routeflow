@@ -105,6 +105,7 @@ import { lockTenantForLedger } from "./addon-ledger";
 import { coveredFromNow } from "./catchup-markers";
 import {
   describeStubPeriod,
+  type ScheduledMove,
   stubLines,
   trialEndFor,
   uncoveredSpans,
@@ -117,7 +118,7 @@ import {
   planCheckoutAnchor,
 } from "./checkout-anchor";
 import { liveTrialEnd, readTrialCharge } from "./trial-first-charge";
-import { snapToBoundary } from "./rf-invoice/calendar-windows";
+import { addBoundaryMonths, snapToBoundary } from "./rf-invoice/calendar-windows";
 import { CatchupClaimService } from "./catchup-claim.service";
 import { DunningService } from "./dunning.service";
 import { AutoLockSwitchService } from "./auto-lock-switch.service";
@@ -146,7 +147,12 @@ import { retryOnTxConflict } from "../common/tx-retry";
 import { NO_LIVE_SUBSCRIPTION, stopBillingIncludedAddonsTx } from "./addon-inclusion";
 import { assertCheckoutSurface, type CheckoutSurface } from "./checkout-session-params";
 import type { CheckoutPickLine, CheckoutStart } from "@routeflow/types";
-import { checkoutConfirmLines, checkoutLineItems, monthDueLine } from "./checkout-lines";
+import {
+  checkoutConfirmLines,
+  checkoutLineItems,
+  monthDueLine,
+  type CheckoutAddonLines,
+} from "./checkout-lines";
 import { webBaseUrl } from "../config/web-base-url";
 import {
   assertLivePaymentsAllowed,
@@ -342,6 +348,34 @@ export interface OfferConfirm {
 /** A pick of a DIFFERENT plan than the one the business is on (billed from its published version), else undefined. */
 const movedPick = (pick: PickTerms | undefined): PickTerms | undefined =>
   pick && !pick.sameAsPinned ? pick : undefined;
+
+/**
+ * What the checkout's monthly lines come to over [from, to), each month priced at its own first day. With a move applied
+ * to the card line (`later`), `monthly` is the plan's price before it; else the card line's own price.
+ */
+function monthsCents(
+  {
+    monthly,
+    later,
+    priceData,
+    addons,
+  }: {
+    monthly: number;
+    later: ScheduledMove | null;
+    priceData: { unit_amount: number };
+    addons: CheckoutAddonLines;
+  },
+  from: Date,
+  to: Date,
+): number {
+  const rows = addons.lineItems.map((l, n) => ({
+    sku: addons.skus[n],
+    unitPrice: fromCents(l.price_data.unit_amount),
+    quantity: l.quantity,
+  }));
+  const base = later ? monthly : fromCents(priceData.unit_amount);
+  return stubLines(base, rows, from, to, later).reduce((sum, l) => sum + l.cents, 0);
+}
 
 @Injectable()
 export class BillingService {
@@ -774,8 +808,8 @@ export class BillingService {
    * W2 fix round (after R-666): every line a bodyless Pay now session would bill, for its confirm (the plan the business
    * is on, then each add-on the checkout starts billing), with the amounts and the total. Read-only, no Stripe call.
    */
-  async checkoutPayNowLines(tenantId: string): Promise<OfferConfirm> {
-    return this.offerConfirmLines(tenantId, undefined);
+  async checkoutPayNowLines(tenantId: string, at?: Date): Promise<OfferConfirm> {
+    return this.offerConfirmLines(tenantId, undefined, at);
   }
 
   /**
@@ -786,47 +820,62 @@ export class BillingService {
   private async offerConfirmLines(
     tenantId: string,
     pick: PickTerms | undefined,
+    /** W-3024: the card's own first charge date, where the caller knows one (a business paid by hand). */
+    at?: Date,
   ): Promise<OfferConfirm> {
     const moved = movedPick(pick);
     const addons = await this.mutations.checkoutAddonLines(tenantId, "month", {
       readOnly: true,
       ...(moved ? { asPlanKey: moved.planKey } : {}),
     });
-    const pricing = await this.offerPlanPricing(pick, () =>
-      this.pricing.resolveTenantPricing(tenantId),
-    );
-    const priceData = moved
-      ? await this.pricing.checkoutPriceData(tenantId, "month", undefined, {
-          plan: pricing,
-          readOnly: true,
-        })
-      : await this.pricing.checkoutPriceData(tenantId, "month", undefined, { readOnly: true });
-    const confirm = checkoutConfirmLines(pricing.planName, priceData, addons);
     const now = new Date();
     const trial = await readTrialCharge(this.prisma, tenantId, now);
+    const { pricing, later } = await this.offerPlanPricing(
+      tenantId,
+      pick,
+      at ?? trial?.startsAt ?? now,
+      () => this.pricing.resolveTenantPricing(tenantId),
+    );
+    const card = later ?? pricing;
+    const priceData =
+      moved || later
+        ? await this.pricing.checkoutPriceData(tenantId, "month", undefined, {
+            plan: card,
+            readOnly: true,
+          })
+        : await this.pricing.checkoutPriceData(tenantId, "month", undefined, { readOnly: true });
+    const confirm = checkoutConfirmLines(card.planName, priceData, addons);
+    const terms = { monthly: pricing.monthly, later, priceData, addons };
     return {
-      monthly: roundMoney(pricing.monthly),
+      monthly: roundMoney(card.monthly),
       ...confirm,
       firstChargeAt: trial?.startsAt ?? firstChargeAnchor(now),
       ...(trial && {
-        chargesToday: trial.monthDue ? confirm.total : 0,
+        chargesToday: trial.monthDue
+          ? fromCents(monthsCents(terms, addBoundaryMonths(trial.startsAt, -1), trial.startsAt))
+          : 0,
         chargesTodayFor: trial.monthDue,
       }),
     };
   }
 
   /**
-   * The plan line an offer bills: a DIFFERENT picked plan at its published price, else the plan the business is on, from
+   * The plan an offer is for: a DIFFERENT picked plan at its published price, else the plan the business is on, from
    * `pinned` (its pin and own fee). The read is passed in so the slot's reader (`checkoutOffer`) names it under the lock.
+   * `later` is what the card line costs instead when the business's scheduled move has applied by `at`.
    */
   private async offerPlanPricing(
+    tenantId: string,
     pick: PickTerms | undefined,
+    at: Date,
     pinned: () => Promise<{ planKey: string; planName: string; monthly: number }>,
-  ): Promise<{ planKey: string; planName: string; monthly: number }> {
+  ) {
     if (pick && !pick.sameAsPinned) {
-      return { planKey: pick.planKey, planName: pick.planName, monthly: pick.monthly! };
+      const { planKey, planName, monthly } = pick;
+      return { pricing: { planKey, planName, monthly: monthly! }, later: null };
     }
-    return pinned();
+    const pricing = await pinned();
+    return { pricing, later: await this.pricing.scheduledPrice(tenantId, at) };
   }
 
   /**
@@ -955,37 +1004,37 @@ export class BillingService {
       paidThrough = walkCoverage(snapToBoundary(next.periodEnd), paid.windows).paidThrough;
       startsAt = trialEndFor({ start: paidThrough, now });
     }
-    const pricing = await this.offerPlanPricing(pick, () =>
+    // W-3024: priced for the card's first charge when that is deferred, else for today (Stripe prorates from this line)
+    const { pricing, later } = await this.offerPlanPricing(tenantId, pick, startsAt ?? now, () =>
       this.pricing.resolveTenantPricing(tenantId),
     );
-    const priceData = moved
-      ? await this.pricing.checkoutPriceData(tenantId, interval, undefined, { plan: pricing })
-      : await this.pricing.checkoutPriceData(tenantId, interval);
-    const unbilledLines =
-      paidThrough && startsAt
-        ? stubLines(
-            fromCents(priceData.unit_amount),
-            addons.lineItems.map((l, n) => ({
-              sku: addons.skus[n],
-              unitPrice: fromCents(l.price_data.unit_amount),
-              quantity: l.quantity,
-            })),
-            snapToBoundary(paidThrough),
-            startsAt,
-          )
-        : [];
-    const unbilledCents = unbilledLines.reduce((sum, l) => sum + l.cents, 0);
+    const card = later ?? pricing;
+    const priceData =
+      moved || later
+        ? await this.pricing.checkoutPriceData(tenantId, interval, undefined, { plan: card })
+        : await this.pricing.checkoutPriceData(tenantId, interval);
+    // the months before the card starts are not at its price: each is priced at its own first day
+    const terms = { monthly: pricing.monthly, later, priceData, addons };
+    const unbilledCents =
+      paidThrough && startsAt ? monthsCents(terms, snapToBoundary(paidThrough), startsAt) : 0;
     // the ONE line list (the pick confirm lists the same, checkoutConfirmLines)
     const lineItems = checkoutLineItems(priceData, addons);
     const monthDue =
-      trial?.monthDue && !paidThrough ? [monthDueLine(lineItems, trial.monthDue)] : [];
+      trial?.monthDue && !paidThrough
+        ? [
+            monthDueLine(
+              monthsCents(terms, addBoundaryMonths(trial.startsAt, -1), trial.startsAt),
+              trial.monthDue,
+            ),
+          ]
+        : [];
     const baseUrl = webBaseUrl();
     // the terms a PAID pick session is completed on; a bodyless session carries none of this
     const pickMeta: Record<string, string> = pick
       ? {
           [PICK_META.selfPick]: "1",
           [PICK_META.planVersionId]: pick.planVersionId,
-          [PICK_META.quotedMonthly]: String(pricing.monthly),
+          [PICK_META.quotedMonthly]: String(card.monthly),
         }
       : {};
     return {
@@ -1168,9 +1217,21 @@ export class BillingService {
 
     let priceData: Awaited<ReturnType<PlatformPricingService["checkoutPriceData"]>>;
     try {
-      priceData = opts?.proposed
-        ? await this.pricing.checkoutPriceData(tenantId, interval, opts.proposed)
-        : await this.pricing.checkoutPriceData(tenantId, interval);
+      // W-3024: after a checkout the card takes the price of its first charge; the ledger stays on today's plan
+      const trialEnd = stripeSub.status === "trialing" ? stripeSub.trial_end : null;
+      const later = opts?.atFirstCharge
+        ? await this.pricing.scheduledPrice(
+            tenantId,
+            trialEnd ? new Date(trialEnd * 1000) : new Date(),
+          )
+        : null;
+      priceData = later
+        ? await this.pricing.checkoutPriceData(tenantId, interval, undefined, {
+            plan: { ...later, monthly: interval === "year" ? later.annual : later.monthly },
+          })
+        : opts?.proposed
+          ? await this.pricing.checkoutPriceData(tenantId, interval, opts.proposed)
+          : await this.pricing.checkoutPriceData(tenantId, interval);
     } catch (err) {
       // A pricing refusal (no resolvable price) is an HttpException the caller already handles; anything else is
       // Stripe failing to hand back the plan product the line points at.
@@ -3743,7 +3804,17 @@ export class BillingService {
       // collision THROWS (a coded 409), so Stripe redelivers; the short tenant-facing wait keeps the small pool free.
       result = await underTenantPriceLock(
         tenantId,
-        () => this.syncStripeSubscriptionPrice(tenantId, { effective: "next_cycle" }),
+        async () => {
+          // W-3024: only an armed move can make the card's first charge differ from today's price
+          const row = await this.prisma.tenantSubscription.findUnique({
+            where: { tenantId },
+            select: { downgradeToPlanKey: true },
+          });
+          return this.syncStripeSubscriptionPrice(tenantId, {
+            effective: "next_cycle",
+            ...(row?.downgradeToPlanKey && { atFirstCharge: true }),
+          });
+        },
         { waitMs: TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS },
       );
     } catch (err) {

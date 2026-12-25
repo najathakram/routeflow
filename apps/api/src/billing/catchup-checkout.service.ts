@@ -275,7 +275,7 @@ export class CatchupCheckoutService {
     const markers = readCatchupMarkers(markerRows);
     const override = markers.billingStartOverride;
     if (override && !override.ok) ineligible.push("invalid_billing_start");
-    const plan = planCatchup({
+    const planInput = {
       now,
       monthly,
       addons,
@@ -284,7 +284,14 @@ export class CatchupCheckoutService {
       // an override REPLACES the first-activation term of the floor; with none the planner reads the first activation
       billingStart: override?.ok ? override.billingStart : null,
       manual: { activations: markers.activations },
-    });
+    };
+    let plan = planCatchup(planInput);
+    // W-3024: the first charge date doesn't depend on price, so a move is read for that date and the plan priced again
+    const later = plan.ok && (await this.movedCard(tenantId, plan.trialEndAt, { readOnly: true }));
+    if (later) {
+      planPriceData = later.priceData;
+      plan = planCatchup({ ...planInput, move: later.move });
+    }
     if (!plan.ok) ineligible.push(plan.reason);
     if (plan.ok) {
       // an OPEN RfInvoice whose period cannot be placed would be left standing beside the card subscription
@@ -341,6 +348,17 @@ export class CatchupCheckoutService {
       _inputs: { planPriceData, addonLines: lines.lineItems, addonSkus: lines.skus },
       _catalogInvalid: lines.invalid,
     };
+  }
+
+  /** The card line of a catch-up first charged on `at`, when a scheduled move has applied by then; else null. */
+  private async movedCard(tenantId: string, at: Date, opts: { readOnly?: boolean } = {}) {
+    const move = await this.pricing.scheduledPrice(tenantId, at);
+    if (!move) return null;
+    const priceData = await this.pricing.checkoutPriceData(tenantId, "month", undefined, {
+      ...opts,
+      plan: move,
+    });
+    return { move, priceData };
   }
 
   /**
@@ -464,7 +482,9 @@ export class CatchupCheckoutService {
       }
       // W-810: plan() names the products by id only (it is a read); the session is the one place that makes
       // sure they exist and are active in Stripe.
-      const planPriceData = await this.pricing.checkoutPriceData(tenantId, "month");
+      const planPriceData =
+        (await this.movedCard(tenantId, fresh.plan.trialEndAt))?.priceData ??
+        (await this.pricing.checkoutPriceData(tenantId, "month"));
       const addonLines = await this.mutations.checkoutAddonLines(tenantId, "month", {
         quiet: true,
       });

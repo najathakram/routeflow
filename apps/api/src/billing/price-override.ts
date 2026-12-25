@@ -43,6 +43,8 @@ export interface PricePushOptions {
   proposed?: ProposedOverride;
   /** The override row's `updatedAt` BEFORE the change — makes the idempotency key version-specific. */
   version?: Date | string | null;
+  /** W-3024: price for the card's first charge (its trial end, else now): a scheduled move applies by then. */
+  atFirstCharge?: boolean;
 }
 
 export interface PricePushResult {

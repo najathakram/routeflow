@@ -14,7 +14,7 @@ const OPEN: Record<string, number> = {
   "billing/billing.service.ts": 1, // BillingService.createCheckoutSession (both surfaces)
 };
 const EXPIRE_FIRST: Record<string, number> = {
-  "billing/subscription-mutation.service.ts": 3, // subscribe, upgradeLocked, downgrade
+  "billing/subscription-mutation.service.ts": 4, // subscribe, upgradeLocked, downgrade, cancel/keep over a move (W-3024)
   "platform-admin/platform-admin.service.ts": 2, // updatePlanLocked (plan edit), updateTenantPriceOverrideLocked (fee save)
 };
 

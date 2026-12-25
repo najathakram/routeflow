@@ -2139,7 +2139,19 @@ export class SubscriptionMutationService {
     if (sub.stripeSubId && sub.downgradeToPlanKey) {
       await this.scheduledPrice?.restoreAfterScheduleCleared(tenantId, sub.downgradeToPlanKey);
     }
+    if (sub.downgradeToPlanKey) await this.closePagesPricedForMove(tenantId);
     return this.subscription.getSubscription(tenantId);
+  }
+
+  /** W-3024: an open payment page may carry the price of a move just dropped. Best effort: the change is saved. */
+  private async closePagesPricedForMove(tenantId: string) {
+    try {
+      await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId);
+    } catch (e) {
+      this.logger.warn(
+        `Tenant ${tenantId}: an open payment page could not be closed (${(e as Error).message})`,
+      );
+    }
   }
 
   /**
@@ -2237,6 +2249,7 @@ export class SubscriptionMutationService {
     if (sub.stripeSubId && sub.downgradeToPlanKey) {
       await this.scheduledPrice?.restoreAfterScheduleCleared(tenantId, sub.downgradeToPlanKey);
     }
+    if (sub.downgradeToPlanKey) await this.closePagesPricedForMove(tenantId);
     return this.subscription.getSubscription(tenantId);
   }
 

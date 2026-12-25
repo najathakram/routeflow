@@ -215,6 +215,7 @@ function make(
   const events = { emit: jest.fn().mockResolvedValue({}) } as any;
   const pricing = overrides.pricing ?? {
     // a tenant price that cannot be resolved is a BUSINESS refusal (HttpException), not an infrastructure error
+    scheduledPrice: jest.fn(async () => null),
     resolveTenantPricing: jest.fn().mockRejectedValue(new BadRequestException("no price")),
     resolveCatalogPricing: jest.fn().mockResolvedValue({
       planKey: "BUSINESS",
@@ -1560,6 +1561,7 @@ describe("onCheckoutCompleted — B445 planKey + basePriceSnapshot write", () =>
   it("(5) resolveCatalogPricing throwing does not crash the handler — planKey still gets written, basePriceSnapshot left unset", async () => {
     const pricing = {
       resolveCatalogPricing: jest.fn().mockRejectedValue(new Error("isCustom plan, no price")),
+      scheduledPrice: jest.fn(async () => null),
       resolveTenantPricing: jest.fn().mockRejectedValue(new BadRequestException("no price")),
     };
     const { svc, prisma, events } = make({ transitionCount: 1, pricing });
@@ -2552,6 +2554,7 @@ describe("BillingService.syncStripeSubscriptionPrice", () => {
       checkoutPriceData: jest.fn(),
       // The sync resolves the price up front (for the MRR ledger reconciliation) and
       // again as price_data for Stripe.
+      scheduledPrice: jest.fn(async () => null),
       resolveTenantPricing: jest.fn().mockResolvedValue({
         planKey: "GROWTH",
         planName: "Growth",
@@ -3964,6 +3967,7 @@ describe("F2: onCheckoutCompleted re-syncs an override saved during the open ses
   it("end to end: the subscription item ends at the override price, and the MRR snapshot already equals it", async () => {
     const pricing = {
       resolveCatalogPricing: jest.fn().mockResolvedValue({ monthly: 349 }),
+      scheduledPrice: jest.fn(async () => null),
       resolveTenantPricing: jest.fn().mockResolvedValue({ planKey: "GROWTH", monthly: 150 }),
       checkoutPriceData: jest.fn().mockResolvedValue({
         currency: "usd",

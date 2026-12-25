@@ -81,6 +81,7 @@ function make(
   };
   const stripe = fakeStripeCatchup();
   const pricing: any = {
+    scheduledPrice: jest.fn(async () => null),
     resolveTenantPricing: jest.fn(async () => {
       if (o.monthly === null) throw new Error("no price");
       return { planKey: "GROWTH", monthly: o.monthly ?? 310, source: "catalog", currency: "usd" };
