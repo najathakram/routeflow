@@ -277,7 +277,7 @@ describeDb("W-2968: buyer full-list edit of an order with a Case line, real Post
       60_000,
     );
 
-    it("adds packs of the same product as a plain line and leaves the Case line", async () => {
+    it("adds another product as a plain line and leaves the Case line", async () => {
       const s = await seed({ draft });
       await save(s, [{ ...s.keep, qty: 36 }, s.other, { productId: s.tray.id, qty: 1 }]);
       const after = await read(s);
@@ -446,8 +446,181 @@ describeDb("W-2968: buyer full-list edit of an order with a Case line, real Post
     const theirs = await seed();
     const before = await read(theirs);
     const foreign = { productId: mine.tray.id, orderItemId: theirs.caseLine.id, qty: 1 };
-    await save(mine, [{ ...mine.keep, qty: 36 }, mine.other, foreign]).catch(() => undefined);
+    const own = await read(mine);
+    await expect(
+      save(mine, [{ ...mine.keep, qty: 36 }, mine.other, foreign]),
+    ).rejects.toMatchObject({ status: 400 });
+    expect(await read(mine)).toEqual(own);
     expect(await read(theirs)).toEqual(before);
+  }, 60_000);
+
+  /** The database gives up the next run of the save AFTER its lines are written; the real wrapper runs it again. */
+  const failRun = () =>
+    jest.spyOn(h.orders, "syncCompositions").mockImplementationOnce(async () => {
+      throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+    });
+
+  /** The draft-invoice order plus a Piece line and a free, unlisted line (the page shows neither as a plain row). */
+  async function everyKind() {
+    const s = await seed({ draft: true, loose: 8 });
+    const { prisma } = h;
+    const product = (name: string) =>
+      prisma.product.create({
+        data: { name, unit: "ea", pricePerUnit: 3, currentStock: 500, tenantId: s.tenantId },
+      });
+    const nut = await product("Nut");
+    const jar = await product("Jar");
+    await prisma.productUnit.create({
+      data: {
+        tenantId: s.tenantId,
+        productId: nut.id,
+        label: "Piece",
+        factorToBase: 1,
+        price: "2.00",
+      },
+    });
+    const at = { tenantId: s.tenantId, orderId: s.orderId };
+    const piece = await prisma.orderItem.create({
+      data: {
+        ...at,
+        position: 2,
+        productId: nut.id,
+        unitLabel: "Piece",
+        unitsPerBox: 1,
+        qty: 5,
+        unitPrice: 2,
+        subtotal: 10,
+        notes: "loose",
+      },
+    });
+    const free = await prisma.orderItem.create({
+      data: { ...at, position: 3, name: "Sample pack", qty: 1, unitPrice: 0, subtotal: 0 },
+    });
+    await h.bookSale(s.tenantId, s.orderId, [{ productId: nut.id, qty: 5 }]);
+    await prisma.order.update({
+      where: { id: s.orderId },
+      data: { subtotal: 396.67, total: 396.67 },
+    });
+    const stock = async () =>
+      (
+        await Promise.all(
+          [s.cola.id, s.tray.id, nut.id, jar.id].map((id) =>
+            prisma.product.findUniqueOrThrow({ where: { id } }),
+          ),
+        )
+      ).map((p) => Number(p.currentStock));
+    const items = [
+      { ...s.keep, qty: 44 },
+      { ...s.other, qty: 6 },
+      { productId: nut.id, orderItemId: piece.id, qty: 5 },
+    ];
+    const row = (l: any) => [l.id, Number(l.qty), Number(l.unitPrice), l.notes];
+    return { s, jar, piece, free, stock, items, row };
+  }
+
+  it.each([
+    ["the second run saves it all, once", false],
+    ["every run fails: an error, and nothing is written", true],
+  ] as const)(
+    "a retried save keeps every line it does not change: %s",
+    async (_t, always) => {
+      const { s, jar, piece, free, stock, items, row } = await everyKind();
+      const shelf = await stock();
+      let spy: jest.SpyInstance | undefined;
+      let seen: Awaited<ReturnType<typeof read>>;
+      // the office adds a line the buyer's page never showed; then the buyer's runs fail
+      const gap = await inTheGap(s, async () => {
+        await office(s, [{ productId: jar.id, qty: 2, action: "ADD" }]);
+        seen = await read(s);
+        spy = failRun();
+        if (always)
+          spy.mockImplementation(async () => {
+            throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+          });
+      });
+      const saved = save(s, items);
+      if (always) await expect(saved).rejects.toMatchObject({ status: 503 });
+      else await saved;
+      gap.done();
+      expect(spy!.mock.calls.length).toBe(always ? 3 : 2);
+      spy!.mockRestore();
+      const after = await read(s);
+      if (always) {
+        expect(after).toEqual(seen!);
+        expect(await stock()).toEqual([456, 496, 495, 498]);
+        return;
+      }
+      const added = seen!.lines.find((l) => l.productId === jar.id)!;
+      for (const id of [s.caseLine.id, piece.id, free.id, added.id])
+        expect(row(after.lines.find((l) => l.id === id) ?? {})).toEqual(
+          row(seen!.lines.find((l) => l.id === id)),
+        );
+      expect(after.lines).toHaveLength(5);
+      // 366.67 Case + 30 plain + 10 Piece + 0 free + 6 added
+      expect(after).toMatchObject({ total: 412.67, invoiceTotal: 412.67 });
+      expect(await stock()).toEqual([456, 494, 495, 498]);
+    },
+    60_000,
+  );
+
+  it.each([
+    ["the Case count changes", 56, 486.67, -12],
+    ["the buyer removes the Case line", 0, 20, 44],
+  ] as const)(
+    "a retried save: %s, once",
+    async (_t, qty, total, delta) => {
+      const s = await seed({ draft: true, loose: 8 });
+      const before = await read(s);
+      const spy = failRun();
+      await save(s, qty ? [{ ...s.keep, qty }, s.other] : [s.other]);
+      expect(spy).toHaveBeenCalledTimes(2);
+      spy.mockRestore();
+      const after = await read(s);
+      expect(after.cases).toEqual(
+        qty ? { ...before.cases, qty, boxes: 4, price: 100, subtotal: 466.67 } : undefined,
+      );
+      expect(after).toMatchObject({
+        total,
+        invoiceTotal: total,
+        billed: qty,
+        stock: before.stock + delta,
+      });
+    },
+    60_000,
+  );
+
+  it("one Case line that cannot be priced does not take the number from the next one", async () => {
+    const s = await seed({ price: 90 });
+    const tray = { tenantId: s.tenantId, productId: s.tray.id };
+    await h.prisma.productUnit.create({
+      data: { ...tray, label: "Case", factorToBase: 12, price: "50.00" },
+    });
+    await h.prisma.orderItem.create({
+      data: {
+        ...tray,
+        orderId: s.orderId,
+        position: -1,
+        unitLabel: "Case",
+        unitsPerBox: 12,
+        qty: 12,
+        boxes: 1,
+        pieces: 0,
+        unitPrice: 50,
+        subtotal: 50,
+      },
+    });
+    // a tier no form accepts: working out that line's price throws
+    await h.prisma.customerPrice.create({
+      data: { ...tray, customerId: s.customerId, pricingTier: 9 },
+    });
+    const shown = await h.tenantCtx.run(s.tenantId, async () => {
+      const found = toCustomerOrder(await h.orders.findOne(s.orderId, s.buyer));
+      const order: any = await addChangedUnitPrices(h.orders, s.customerId, found);
+      return order.lineItems
+        .filter((l: any) => l.unitLabel === "Case")
+        .map((l: any) => l.changedUnitPrice);
+    });
+    expect(shown).toEqual([undefined, 100]);
   }, 60_000);
 
   /** The buyer's own order detail, as `getOrder` answers it. */

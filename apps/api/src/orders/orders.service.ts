@@ -2341,6 +2341,10 @@ export class OrdersService implements OnApplicationBootstrap {
           const unit = isBuyerEdit
             ? takeBuyerUnitLines(order.lineItems ?? [], heldItems, dto)
             : null;
+          // this attempt's own list (a retried transaction starts again from `dto`)
+          const list = unit ? { ...dto, items: unit.rest } : dto;
+          const pair = (dto: typeof list) =>
+            pairEditLines(dto, order, productMap, buyerCategoryMap, user, opts);
           const packLines = (order.lineItems ?? []).filter((l: any) => !unit?.unitIds.has(l.id));
           // Pack or pieces per entry, built once per save: `denominationGate` (buyer-edit-lines.ts).
           const denom = denominationGate(packLines, isBuyerEdit, !!dto.namesLines);
@@ -2351,10 +2355,10 @@ export class OrdersService implements OnApplicationBootstrap {
           // buyer path. Drivers keep today's authoring behavior.
           // SA-422 (1): a buyer save never deletes the seller's CANCELLED rows (F07 reopen marks).
           // rows 352 / 373b: the ONE pairing helper (buyer names lines by orderItemId, staff / driver by id)
-          pairEditLines(dto, order, productMap, buyerCategoryMap, user, opts);
+          pair(list);
           // W-1187: a list edit never rearranges; slots are planned BEFORE the delete recreates the lines.
           const slotPlan = replaceSlotPlanner(order.lineItems ?? []);
-          const carry = await captureCompositionCarry(tx, order.lineItems ?? [], dto.items); // #2717 SA-591(b)
+          const carry = await captureCompositionCarry(tx, order.lineItems ?? [], list.items); // #2717 SA-591(b)
           lineIdentity = await markLinesRecreated(tx, orderId, heldItems); // SA-763r M2
           await tx.orderItem.deleteMany({
             where: {
@@ -2365,7 +2369,7 @@ export class OrdersService implements OnApplicationBootstrap {
           });
           const splitPromos = isBuyerEdit
             ? keep.planPromos(
-                dto.items,
+                list.items,
                 heldById,
                 packLines,
                 productMap,
@@ -2373,7 +2377,7 @@ export class OrdersService implements OnApplicationBootstrap {
                 denom.namesLines, // the same flag the write reads (SA-1118)
               )
             : new Map<string, SplitPromoGroup>();
-          for (const item of dto.items) {
+          for (const item of list.items) {
             if (!item.productId) {
               // B51: buyers never author/rename/drop an unlisted line — the
               // stored row above already survived the scoped delete; a buyer's

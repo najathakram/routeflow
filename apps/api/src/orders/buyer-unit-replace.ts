@@ -16,8 +16,9 @@ import {
 import type { UnitEditContext } from "./unit-line-edit";
 
 /**
- * The plan again, on the LOCKED lines. A Case line the office touched meanwhile gets today's 409. A line added since
- * the first read (`seen`) is kept: the buyer never saw it, so never removed it.
+ * The plan again, on the LOCKED lines. A Case line the office removed meanwhile gets today's 409; one it only changed
+ * takes the buyer's count, as a plain line does. A line added since the first read (`seen`) is kept: the buyer never
+ * saw it, so never removed it. `dto` is only read: a retried transaction starts again from the list as sent.
  */
 export function takeBuyerUnitLines<T extends Entry>(
   seen: ReadonlyArray<Line>,
@@ -38,8 +39,8 @@ export function takeBuyerUnitLines<T extends Entry>(
   const gone = before.some((b) => !held.some((h) => h.id === b.id && isUnitAwareLine(h)));
   if (!plan || gone) assertNoUnitAwareLines(before, "edited");
   for (const l of unseen) plan!.keptIds.push(l.id);
-  dto.items = plan!.rest;
-  return plan;
+  // copies: the pairing writes on the entries it is given
+  return { ...plan!, rest: plan!.rest.map((i) => ({ ...i })) };
 }
 
 /**

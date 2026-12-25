@@ -19,6 +19,9 @@ export async function addChangedUnitPrices<T extends object>(
     (l) => isUnitAwareLine(l) && l.unitPrice != null,
   );
   if (!lines.length) return order;
+  // the order must still load; the page then shows the stored price
+  const warn = (e: unknown) =>
+    new Logger("buyerUnitPrice").warn(`could not work out a Case price: ${(e as Error).message}`);
   try {
     const db = svc.prisma.forTenant();
     const stored = await db.orderItem.findMany({ where: { id: { in: lines.map((l) => l.id) } } });
@@ -31,32 +34,36 @@ export async function addChangedUnitPrices<T extends object>(
     ]);
     const pc = await customerPricing(svc, customerId, ids, customer, rows);
     for (const line of lines) {
-      const held: any = stored.find((s) => s.id === line.id);
-      const product: any = products.find((p) => p.id === held?.productId);
-      if (!product) continue;
-      const units = ladders.get(product.id) ?? [];
-      const item = { productId: product.id, unitLabel: held.unitLabel, qty: 1 };
-      const resolved = resolveLineUnits(product, units, item, held);
-      line.changedUnitPrice = Number(
-        buildUnitLine({
-          product,
-          units,
-          resolved,
-          item,
-          tier: pc.cpMap.get(product.id) ?? pc.defaultTier,
-          customerLayer: pc.layer(product, resolved.unitLabel as string),
-          taxFor: (qty, sub) => categoryTaxForLine(null, qty, sub),
-          position: 0,
-          tenantId: null,
-          stored: held,
-          existing: held,
-          repriceTierOnQtyOnly: true,
-        }).unitPrice,
-      );
+      // per line: one line that cannot be priced leaves the others their number
+      try {
+        const held: any = stored.find((s) => s.id === line.id);
+        const product: any = products.find((p) => p.id === held?.productId);
+        if (!product) continue;
+        const units = ladders.get(product.id) ?? [];
+        const item = { productId: product.id, unitLabel: held.unitLabel, qty: 1 };
+        const resolved = resolveLineUnits(product, units, item, held);
+        line.changedUnitPrice = Number(
+          buildUnitLine({
+            product,
+            units,
+            resolved,
+            item,
+            tier: pc.cpMap.get(product.id) ?? pc.defaultTier,
+            customerLayer: pc.layer(product, resolved.unitLabel as string),
+            taxFor: (qty, sub) => categoryTaxForLine(null, qty, sub),
+            position: 0,
+            tenantId: null,
+            stored: held,
+            existing: held,
+            repriceTierOnQtyOnly: true,
+          }).unitPrice,
+        );
+      } catch (e) {
+        warn(e);
+      }
     }
   } catch (e) {
-    // the order must still load; the page then shows the stored price
-    new Logger("buyerUnitPrice").warn(`could not work out a Case price: ${(e as Error).message}`);
+    warn(e);
   }
   return order;
 }
