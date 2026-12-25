@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { savedWithoutInvoice } from "@routeflow/types";
 import { useParams, useRouter } from "next/navigation";
 import { useEditFromInvoice } from "./_components/useEditFromInvoice";
 import {
@@ -80,6 +81,7 @@ import { UnmarkShippedConfirm } from "./UnmarkShippedConfirm";
 import { useSentInvoiceEditConfirm } from "./_components/SentInvoiceEditConfirm";
 import { orderHasFinalInvoice } from "@/lib/unmark-shipped";
 import { orderActionAccess } from "./order-action-access";
+import { useInvoiceMissing } from "./_components/useInvoiceMissing";
 import { ShippedOrderExits } from "./ShippedOrderExits";
 import { orderLines } from "./_components/OrderLines";
 import { createInvoiceVariant } from "./_components/create-invoice-variant";
@@ -246,7 +248,11 @@ export default function OrderDetailPage() {
     void customerPricesQuery.refetch();
   };
   const router = useRouter();
-  const updateStatus = useUpdateOrderStatus();
+  const invoiceMissing = useInvoiceMissing(); // W-2934
+  // W-2934: "saved, no invoice" is said by guardError below; every other error keeps the global toast.
+  const updateStatus = useUpdateOrderStatus({
+    localErrorToast: (err) => !!savedWithoutInvoice(err),
+  });
   // The cancel flow renders its own error (every other status change keeps the global toast), so it has its own instance.
   const cancelOrder = useUpdateOrderStatus({ localErrorToast: true });
   // SA-1101 A-5: the demotion owns only the live-return refusal; every other error reaches the global toast.
@@ -312,6 +318,7 @@ export default function OrderDetailPage() {
   // Opens the guard modal on a REGULATED_AUTH_REQUIRED 409; other errors fall
   // through to the global mutation toast.
   const guardError = (retry: () => void) => (err: unknown) => {
+    if (invoiceMissing.handle(err, setLocalStatus)) return;
     if (overpay.capture(err) || stale.capture(err) || sentEdit.capture(err, retry)) return; // B1372 N2
     if (rw.handle(err, retry)) return;
     const restricted = parseSellingRestricted(err);
@@ -1041,7 +1048,7 @@ export default function OrderDetailPage() {
           {!isEditing && <PackingSlipButton orderId={order.id} />}
           <HeaderInvoiceButton
             order={{ ...order, status: localStatus }}
-            allowed={access.invoiceActions && !phone && !isEditing}
+            allowed={access.invoiceActions && invoiceMissing.mayInvoice && !phone && !isEditing}
             loading={createInvoiceFromOrder.isPending}
             onGenerate={generateInvoice}
           />
@@ -2039,7 +2046,14 @@ export default function OrderDetailPage() {
                         Save your changes first, then invoice this order.
                       </p>
                     )}
-                    {hasNoInvoiceYet && (
+                    {hasNoInvoiceYet && !invoiceMissing.mayInvoice && (
+                      // W-2934: who can, not a button that would be refused.
+                      <p className="text-xs text-navy/70">
+                        No invoice has been generated for this order. Ask someone who can make
+                        invoices.
+                      </p>
+                    )}
+                    {hasNoInvoiceYet && invoiceMissing.mayInvoice && (
                       <>
                         <p className="text-xs text-navy/70">
                           No invoice has been generated for this order.

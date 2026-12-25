@@ -1,7 +1,12 @@
 import { ConflictException } from "@nestjs/common";
 import { OrderStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { saleInvoiceFailed, sendCommitted, withKeptOrder } from "../invoices/send-after-commit";
+import {
+  type KeptOrder,
+  saleInvoiceFailed,
+  sendCommitted,
+  withKeptOrder,
+} from "../invoices/send-after-commit";
 
 /** An order a replay may resume: PENDING, DELIVERED, or DRAFT (IF-1S.7: an invoice-first sale not yet finalized). */
 const RESUMABLE: ReadonlySet<string> = new Set([
@@ -70,11 +75,21 @@ export const saleVoidedConflict = () =>
  * COUNTER_SALE_ORDER_CHANGED: the sale exists and the till cannot tell what became of it.
  */
 export async function assertSaleReplayable(
-  db: { invoice: { findMany(args: any): Promise<Array<{ status: string }>> } },
+  db: { invoice: { findMany(args: any): Promise<Array<{ id?: string; status: string }>> } },
   order: { id: string; status: string },
 ): Promise<void> {
   if (order.status === "CANCELLED") throw saleVoidedConflict();
-  if (!isResumable(order.status)) throw saleOrderChangedConflict();
+  if (!isResumable(order.status)) {
+    // W-2934: an order moved on since the sale: name it, and the invoice someone made for it meanwhile.
+    const made = await db.invoice.findMany({
+      where: { orderId: order.id, status: { notIn: ["VOID", "WRITTEN_OFF"] } },
+      select: { id: true, status: true },
+      orderBy: { createdAt: "asc" },
+    });
+    const conflict = saleOrderChangedConflict();
+    Object.assign(conflict.getResponse(), { orderId: order.id, invoiceId: made[0]?.id });
+    throw conflict;
+  }
   const rows = await db.invoice.findMany({
     where: { orderId: order.id },
     select: { status: true },
@@ -112,14 +127,16 @@ export async function sendSale<A extends unknown[], T>(
 export async function keepOrderOnInvoiceFailure<I extends readonly unknown[] | null | undefined>(
   orderId: string,
   invoicing: Promise<I>,
+  kept: KeptOrder = {},
 ): Promise<NonNullable<I>> {
   let created: I;
   try {
     created = await invoicing;
   } catch (err) {
-    throw withKeptOrder(err, orderId);
+    throw withKeptOrder(err, orderId, kept);
   }
   // Unreachable for a freshly-created order (nothing is invoiced yet), but keep the order intact.
-  if (!created || created.length === 0) throw saleInvoiceFailed(orderId);
+  if (!created || created.length === 0)
+    throw saleInvoiceFailed(orderId, undefined, kept.orderNumber);
   return created as NonNullable<I>;
 }

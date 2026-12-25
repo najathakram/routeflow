@@ -88,7 +88,7 @@ import {
 } from "@/lib/counter-sale";
 import { calendarDayInZone } from "@/lib/calendar-date";
 import { useTenantTimeZoneQuery } from "@/lib/tenant-timezone";
-import { keptSaleHref } from "@/lib/kept-draft-invoice";
+import { keptSale } from "@/lib/kept-draft-invoice";
 import { receiptCustomerName, type ReceiptBusinessProfile } from "@/lib/counter-receipt";
 import { isCounterSaleDayClosed } from "@/lib/day-closed-copy";
 import { useRestrictionWarningRetry } from "@/lib/use-restriction-warning-retry";
@@ -252,7 +252,7 @@ export function CounterSaleScreen() {
   const estimateRef = React.useRef({ total: 0, change: 0 });
   const [outcomeUnknown, setOutcomeUnknown] = React.useState(false);
   // Row 466: where the sale landed when the call failed AFTER it committed (the invoice, else the order).
-  const [recordedHref, setRecordedHref] = React.useState<string | null>(null);
+  const [kept, setKept] = React.useState<ReturnType<typeof keptSale> | null>(null);
   const [heldCorrupt, setHeldCorrupt] = React.useState(false); // a stored attempt was unreadable: locked, only "recent sales" or discard
   const [lookupFailed, setLookupFailed] = React.useState(false); // "Check sale status" itself failed (not a 404 answer)
   // CQ-29: the key of a sale that got no answer for want of a connection. The form is usable again, and the next Complete reuses
@@ -1351,7 +1351,7 @@ export function CounterSaleScreen() {
             ? counterSaleErrorCopy(err, { orderDate: attempt.dto.orderDate })
             : "",
         );
-        setRecordedHref(keptSaleHref(err));
+        setKept(keptSale(err));
         setOutcomeUnknown(true);
       }
       return null;
@@ -2333,15 +2333,17 @@ export function CounterSaleScreen() {
               className="space-y-2 rounded border border-amber-300 bg-amber-50 p-3 text-sm"
               data-testid="counter-outcome-unknown"
             >
-              <p className="font-semibold">{COUNTER_OUTCOME_UNKNOWN_COPY}</p>
+              <p className="font-semibold">{kept?.sentence ?? COUNTER_OUTCOME_UNKNOWN_COPY}</p>
               {lookupFailed ? <p>{COUNTER_LOOKUP_FAILED_COPY}</p> : null}
-              {recordedHref ? (
+              {kept?.href ? (
                 <p>
-                  The sale was recorded.{" "}
-                  <Link href={recordedHref} className="text-brand-700 underline">
+                  {kept.sentence ? null : "The sale was recorded. "}
+                  <Link href={kept.href} className="text-brand-700 underline">
                     Open it
-                  </Link>{" "}
-                  to check it. Try again finishes it once, without ringing it twice.
+                  </Link>
+                  {kept.sentence
+                    ? null
+                    : " to check it. Try again finishes it once, without ringing it twice."}
                 </p>
               ) : null}
               {heldCorrupt ? <p>{COUNTER_DISCARD_COPY}</p> : null}

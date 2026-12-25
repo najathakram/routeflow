@@ -14,8 +14,8 @@
  * status write for OUT_FOR_DELIVERY, so nothing here bypasses it. Whole order only: nothing is
  * invented for a partial shipment.
  */
-import { ConflictException, Logger } from "@nestjs/common";
-import type { OrderCancelBlockedReason } from "@routeflow/types";
+import { ConflictException, HttpException, Logger } from "@nestjs/common";
+import type { OrderCancelBlockedReason, SavedWithoutInvoice } from "@routeflow/types";
 import { FulfillPath, OrderStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
@@ -23,6 +23,7 @@ import {
   invoicesNeedReview,
   orderInvoicesNeedReviewError,
 } from "../invoices/invoice-partition";
+import { isCutOff } from "../invoices/send-after-commit";
 import { SHIPPING_FULFILMENT_MODES } from "./shipping-fulfilment-modes";
 import { SHIP_STATE_REOPENED } from "./ship-state-markers"; // a leaf: order-ship-state.ts imports THIS file
 import type { OrdersService } from "./orders.service";
@@ -75,6 +76,31 @@ export async function settledAtShipment(
   return !!order.shippedAt && (await billsAtShipment(featureConfig, tenantId, order));
 }
 
+/** The quoted cause, except a refusal that is a cut-off: its own words ("nothing was saved") are about the invoice alone. */
+const quoted = (err: any) =>
+  err instanceof HttpException && isCutOff(err) ? "" : ` (${err?.message ?? "unknown error"})`;
+
+/** W-2934: the fact for the screen, only when the order has no invoice at all. Never fails the answer it decorates. */
+async function savedNoInvoice(
+  self: OrdersService,
+  id: string,
+  status: "delivered" | "shipped",
+): Promise<Partial<SavedWithoutInvoice>> {
+  try {
+    const order = await self.prisma.forTenant().order.findFirst({
+      where: { id },
+      select: { orderNumber: true, invoices: { select: { id: true }, take: 1 } },
+    });
+    if (!order || order.invoices.length) return {};
+    return {
+      saved: { orderId: id, orderNumber: order.orderNumber ?? null, status },
+      missing: "invoice",
+    };
+  } catch {
+    return {};
+  }
+}
+
 /**
  * Manual "mark delivered/shipped" = whole order. If the order has a pending mirror draft, reconcile
  * it to the order and leave it DRAFT for staff to review & send. Otherwise auto-create (explicit
@@ -116,8 +142,8 @@ export async function settleOrderInvoice(
       return new ConflictException({
         code: API_ERROR_CODES.ORDER_INVOICE_SETTLE_FAILED,
         message:
-          `The order was marked ${moment}, but its invoice could not be updated ` +
-          `(${err?.message ?? "unknown error"}). Open the invoice from the order page to review it.`,
+          `The order was marked ${moment}, but its invoice could not be updated` +
+          `${quoted(err)}. Open the invoice from the order page to review it.`,
       });
     }
   }
@@ -135,8 +161,8 @@ export async function settleOrderInvoice(
     return new ConflictException({
       code: API_ERROR_CODES.ORDER_INVOICE_SETTLE_FAILED,
       message:
-        `The order was marked ${moment}, but its invoice could not be checked ` +
-        `(${err?.message ?? "unknown error"}). Open the invoice from the order page to review it.`,
+        `The order was marked ${moment}, but its invoice could not be checked` +
+        `${quoted(err)}. Open the invoice from the order page to review it.`,
     });
   }
   const capturedTenantId = self.prisma.getTenantId();
@@ -162,9 +188,10 @@ export async function settleOrderInvoice(
   );
   return new ConflictException({
     code: API_ERROR_CODES.ORDER_INVOICE_SETTLE_FAILED,
+    ...(await savedNoInvoice(self, id, moment)),
     message:
-      `The order was marked ${moment}, but its invoice could not be created ` +
-      `(${lastErr?.message ?? "unknown error"}). Use "Generate Invoice (full order)" on ` +
+      `The order was marked ${moment}, but its invoice could not be created` +
+      `${quoted(lastErr)}. Use "Generate Invoice (full order)" on ` +
       `the order page to retry — the order stays ${moment} and nothing has been billed yet.`,
   });
 }

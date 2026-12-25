@@ -1,3 +1,4 @@
+import { savedWithoutInvoice, savedWithoutInvoiceSentence } from "@routeflow/types";
 import { parseCreditLimitError } from "@/lib/api/credit-limit";
 
 /**
@@ -53,4 +54,13 @@ export function keptSaleHref(err: unknown): string | null {
   if (invoiceId) return `/invoices/${invoiceId}`;
   const orderId = keptOrderId(err);
   return orderId ? `/orders/${orderId}` : null;
+}
+
+/** The counter's banner for a sale that failed after it committed: the link, and W-2934's sentence when it is proven. */
+export function keptSale(err: unknown): { href: string | null; sentence: string | null } {
+  const fact = savedWithoutInvoice(err);
+  return {
+    href: keptSaleHref(err),
+    sentence: fact ? savedWithoutInvoiceSentence(fact, "retry") : null,
+  };
 }

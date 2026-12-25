@@ -1,5 +1,7 @@
 import { HttpException, InternalServerErrorException, Logger } from "@nestjs/common";
+import type { SavedWithoutInvoice } from "@routeflow/types";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { INVOICE_NUMBER_CONFLICT } from "./split-invoice-retry";
 
 const logger = new Logger("SendAfterCommit");
 
@@ -76,30 +78,67 @@ export function sendCommitted<A extends unknown[], T>(
   return sendAfterCommit({ invoiceId, orderId }, () => invoices.send(invoiceId, ...opts));
 }
 
+/** What createSale had committed when a later step failed. */
+export interface KeptOrder {
+  orderNumber?: string | null;
+  /** A draft invoice the order already had (the invoice-first finalize), so no invoice is "missing". */
+  draftId?: string;
+}
+
+/** W-2934: the step was cut off (busy, timeout, number race), as opposed to a refusal that says what to fix. */
+export function isCutOff(err: unknown): boolean {
+  if (!(err instanceof HttpException)) return true;
+  return err.getStatus() === 503 || err.message === INVOICE_NUMBER_CONFLICT;
+}
+
+const savedNoInvoice = (orderId: string, orderNumber?: string | null): SavedWithoutInvoice => ({
+  saved: { orderId, orderNumber: orderNumber ?? null },
+  missing: "invoice",
+});
+
 /**
- * Row 466 (sale path): createSale commits the ORDER first, then builds its invoice. When the invoice
- * step throws, the error carries `orderId` so the client opens the order instead of retrying into a
- * duplicate sale. An HttpException keeps its class, status, code and message (and any `invoiceId` it
- * already carries); anything else becomes a coded 500 with a fixed message, `cause` kept and logged.
+ * Row 466 (sale path): createSale commits the ORDER first, then builds its invoice. When a later step
+ * throws, the error carries `orderId` so the client opens the order instead of retrying into a
+ * duplicate sale. A refusal keeps its class, status, code and message (and any `invoiceId` it already
+ * carries). W-2934: a CUT-OFF step keeps its status but says the order is saved and the invoice is
+ * missing, never "nothing was saved"; a non-HTTP error is a coded 500, `cause` kept and logged.
  */
-export function withKeptOrder(err: unknown, orderId: string): HttpException {
-  if (err instanceof HttpException) return mergeIntoBody(err, { orderId });
-  logger.error(
-    `invoice step failed after order ${orderId} was committed: ${
-      err instanceof Error ? (err.stack ?? err.message) : String(err)
-    }`,
-  );
-  return saleInvoiceFailed(orderId, err);
+export function withKeptOrder(
+  err: unknown,
+  orderId: string,
+  kept: KeptOrder = {},
+  step = "invoice",
+): HttpException {
+  const why = err instanceof Error ? (err.stack ?? err.message) : String(err);
+  logger.error(`${step} step failed after order ${orderId} was committed: ${why}`);
+  if (err instanceof HttpException) {
+    const body = err.getResponse() as { invoiceId?: unknown };
+    if (body.invoiceId || !isCutOff(err)) return mergeIntoBody(err, { orderId });
+  }
+  if (kept.draftId) {
+    const draft = withKeptDraft(new Error(why), { invoiceId: kept.draftId, orderId });
+    return err instanceof HttpException
+      ? mergeIntoBody(err, draft.getResponse() as Record<string, unknown>)
+      : draft;
+  }
+  if (!(err instanceof HttpException)) return saleInvoiceFailed(orderId, err, kept.orderNumber);
+  const failed = saleInvoiceFailed(orderId, err, kept.orderNumber).getResponse() as object;
+  return mergeIntoBody(err, { ...failed });
 }
 
 /** The coded 500 for "the order exists, its invoice does not". */
-export function saleInvoiceFailed(orderId: string, cause?: unknown): InternalServerErrorException {
+export function saleInvoiceFailed(
+  orderId: string,
+  cause?: unknown,
+  orderNumber?: string | null,
+): InternalServerErrorException {
   return new InternalServerErrorException(
     {
       code: API_ERROR_CODES.SALE_INVOICE_CREATE_FAILED,
       message:
         "The order was created but its invoice could not be generated. Open the order and use “Generate Invoice”.",
       orderId,
+      ...savedNoInvoice(orderId, orderNumber),
     },
     cause === undefined ? undefined : { cause },
   );

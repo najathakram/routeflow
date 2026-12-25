@@ -33,7 +33,7 @@ export const GENERATE_INVOICE_ID = "generate-invoice-button";
 /** The Invoice card itself: where the step lands when no Generate Invoice button is drawn (only a voided invoice exists). */
 export const INVOICE_CARD_ID = "invoice-card";
 
-function goToGenerateInvoice() {
+export function goToGenerateInvoice() {
   const button = document.getElementById(GENERATE_INVOICE_ID);
   const target = button ?? document.getElementById(INVOICE_CARD_ID);
   if (!target) return;
