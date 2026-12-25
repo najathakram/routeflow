@@ -69,7 +69,8 @@ export async function recordPackChange(
   input: { tenantId: string; productId: string; to: unknown; actorId?: string | null },
 ): Promise<void> {
   const { tenantId, productId } = input;
-  await lockProductsForStock(tx, tenantId, [productId]);
+  // FOR UPDATE: a sale still being saved must be in `linesUntil` (W-2949 lets its line past the weaker lock)
+  await lockProductsForStock(tx, tenantId, [productId], { forUpdate: true });
   const stored = await tx.product.findUnique({
     where: { id: productId },
     select: { unitsPerBox: true },
