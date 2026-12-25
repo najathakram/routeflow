@@ -701,18 +701,14 @@ export class AnalyticsService {
   }
 
   async getSalesByCategory(from?: string, to?: string) {
-    const { fromDate, toDate } = this.dateRange(from, to);
     const zone = await tenantTimeZone(this.prisma);
-    const { instants } = tenantPeriod({ fromDay: from, toDay: to }, zone);
+    const { days, instants } = tenantPeriod({ fromDay: from, toDay: to }, zone);
     const excludeTobacco = await this.tobaccoExclusionActive();
     const items = await this.prisma.forTenant().orderItem.findMany({
       where: {
         order: {
           // W-1188: an order counts on its business date, else the day it was entered
-          OR: [
-            { orderDate: { gte: fromDate, lte: toDate } },
-            { orderDate: null, createdAt: instants },
-          ],
+          OR: [{ orderDate: days }, { orderDate: null, createdAt: instants }],
           status: "DELIVERED",
         },
       },
