@@ -283,16 +283,20 @@ function OpenLinkPanel({
   );
 }
 
+/** W-3058: the price that counts from the day of a waiting move. */
+const movesLine = (m: TenantPricingResponse["moves"]) =>
+  m ? `Moves to ${m.planName} on ${m.day} at ${usd(m.monthly)} a month.` : null;
+
 /** What the admin is told after a save: the chosen mode, and what Stripe actually did with it. */
 function savedMessage(
   sync: PriceSyncResult,
   asked: PriceOverrideEffective,
-  moves: string | null,
+  moves: boolean,
 ): string {
   if (!sync.synced) return `Saved (${sync.reason ?? "no live subscription to sync"}).`;
   if (sync.unchanged)
     return "Saved - Stripe already billed this amount, so nothing was sent to it.";
-  if (moves && sync.proration !== "create_prorations") return `Saved. ${moves}`;
+  if (moves && sync.proration !== "create_prorations") return "Saved.";
   if (asked === "now_prorated" && sync.proration === "none") {
     return "Saved - this subscription isn't active (trial, past due or unpaid), so the change was not prorated: it applies from the next invoice.";
   }
@@ -338,6 +342,9 @@ export function TenantPricingCard({
   const [notify, setNotify] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
   const [confirmAction, setConfirmAction] = React.useState<"set" | "clear" | null>(null);
+  // W-3058: the business is on another plan than this form showed when the button was pressed
+  const [movedMeanwhile, setMovedMeanwhile] = React.useState(false);
+  const asking = React.useRef(false);
   const [msg, setMsg] = React.useState<{ type: "success" | "error"; text: string } | null>(null);
 
   const [confirmingLink, setConfirmingLink] = React.useState(false);
@@ -469,14 +476,29 @@ export function TenantPricingCard({
   const forOther = namesPlans && otherPlan !== null && otherPlan !== thisPlan;
   // W-3058: the price that counts from the day of a waiting move, unless the price typed here is for that very plan
   const move = forOther && otherPlan === pricing?.moves?.planKey ? null : pricing?.moves;
-  const movesOn = move
-    ? `Moves to ${move.planName} on ${move.day} at ${usd(move.monthly)} a month.`
-    : null;
-  const typedPrice = `${monthlyInput.trim() === "" ? "the catalog price" : usd(Number(monthlyInput))}/mo${
-    annualInput.trim() !== ""
-      ? ` and ${usd(Number(annualInput))}/yr`
-      : derivedYearlyClause(monthlyInput)
-  }`;
+  const movesOn = movesLine(move);
+  const forThisPlan = thisPlan ? ` for ${planLabel(thisPlan)}` : "";
+  const typedPrice = (plan = "") =>
+    `${monthlyInput.trim() === "" ? "the catalog price" : usd(Number(monthlyInput))}/mo${plan}${
+      annualInput.trim() !== ""
+        ? ` and ${usd(Number(annualInput))}/yr`
+        : derivedYearlyClause(monthlyInput)
+    }`;
+
+  /** W-3058: the confirm speaks from a fresh read (another tab may have moved the business); what is typed stays. */
+  const askToConfirm = async (action: "set" | "clear") => {
+    if (asking.current) return;
+    asking.current = true;
+    const now = await fetchTenantPricing(tenantId, 5000).catch(() => null); // a failed or stuck read never stops the save
+    asking.current = false;
+    if (now) {
+      filledFor.current = now.planKey;
+      setPricing(now);
+      onPricing?.(now);
+    }
+    setMovedMeanwhile(!!now && now.planKey !== thisPlan);
+    setConfirmAction(action);
+  };
 
   const applyOverride = async (clear: boolean) => {
     setSaving(true);
@@ -510,10 +532,11 @@ export function TenantPricingCard({
           ? `Saved: ${keptPrice(result.setAside)}.`
           : clear && setAside
             ? "Removed."
-            : savedMessage(result.sync, asked, result.planKey === thisPlan ? movesOn : null);
+            : savedMessage(result.sync, asked, !!result.moves);
+      const moving = movesLine(result.moves);
       setMsg({
         type: "success",
-        text: `${done} On ${planLabel(result.planKey)} the price is ${pays}.`,
+        text: `${done} On ${planLabel(result.planKey)} the price is ${pays}.${moving ? ` ${moving}` : ""}`,
       });
       load();
       // the card link's amounts follow the price just saved, and a fee save closes the open link (SA-1267 rule 3)
@@ -680,7 +703,9 @@ export function TenantPricingCard({
                 <select
                   id="tenant-price-plan"
                   value={otherPlan ?? thisPlan}
-                  onChange={(e) => setOtherPlan(e.target.value)}
+                  onChange={(e) =>
+                    setOtherPlan(e.target.value === thisPlan ? null : e.target.value)
+                  }
                   className="h-9 w-full rounded-lg border border-slate-600 bg-slate-700 px-3 text-sm text-white focus:border-indigo-500 focus:outline-none sm:w-auto"
                 >
                   {plans.map((p) => (
@@ -766,7 +791,7 @@ export function TenantPricingCard({
               <button
                 type="button"
                 disabled={saving || monthlyInput.trim() === ""}
-                onClick={() => setConfirmAction("set")}
+                onClick={() => void askToConfirm("set")}
                 className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-indigo-600 disabled:opacity-50"
               >
                 Save custom fee
@@ -775,7 +800,7 @@ export function TenantPricingCard({
                 <button
                   type="button"
                   disabled={saving}
-                  onClick={() => setConfirmAction("clear")}
+                  onClick={() => void askToConfirm("clear")}
                   className="rounded-lg bg-slate-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-slate-500 disabled:opacity-50"
                 >
                   {setAside
@@ -933,11 +958,14 @@ export function TenantPricingCard({
         }
       >
         <p className="text-sm text-slate-300">
+          {movedMeanwhile && thisPlan && `This business is on ${planLabel(thisPlan)} now. `}
           {confirmAction === "clear"
             ? setAside
               ? `The ${keptPrice(setAside)} is removed.`
-              : "This tenant will revert to the catalog price for its plan — both the monthly and the annual custom fee are cleared."
-            : `${forOther || movesOn ? `This price counts only on ${planLabel(forOther ? otherPlan : (thisPlan ?? ""))}:` : "This tenant will be billed"} ${typedPrice}.`}{" "}
+              : `This tenant will revert to the catalog price${forThisPlan} — both the monthly and the annual custom fee are cleared.`
+            : forOther || movesOn
+              ? `This price counts only on ${planLabel(forOther ? otherPlan : (thisPlan ?? ""))}: ${typedPrice()}.`
+              : `This tenant will be billed ${typedPrice(forThisPlan)}.`}{" "}
           {confirmAction === "set" && setAside && `It replaces the ${keptPrice(setAside)}. `}
           {confirmAction === "set" &&
             forOther &&

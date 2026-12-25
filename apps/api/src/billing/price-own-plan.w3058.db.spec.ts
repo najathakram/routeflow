@@ -1540,6 +1540,28 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
           });
         });
 
+        it.each([
+          [
+            "its own",
+            true,
+            { planKey: "STARTER", planName: "Starter", day: "February 1", monthly: 99 },
+          ],
+          ["the platform admin's", false, null],
+        ])(
+          "a move to Starter scheduled meanwhile, %s: the answer says so",
+          async (_n, own, says) => {
+            const { id, card } = await paying();
+            if (own) await moves(id, "STARTER", STARTER);
+            else await adminMoves(id, "STARTER");
+            for (const effective of ["next_cycle", "now_prorated"]) {
+              const answer: any = await save(id, { ...set, shownOn: "GROWTH", effective });
+              expect(answer).toMatchObject({ planKey: "GROWTH", monthly: 150, moves: says });
+            }
+            await renew();
+            expect(await pays(id, card)).toEqual(all("STARTER", says?.monthly ?? 150));
+          },
+        );
+
         it("the platform admin moved it while $100 is kept for Starter: $150 is for Growth, the answer says so", async () => {
           const { id, card } = await paying({ plan: "STARTER" });
           await api.upgrade(user(id), { planKey: "GROWTH" } as any);
