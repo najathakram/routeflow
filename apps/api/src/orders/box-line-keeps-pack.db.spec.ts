@@ -533,12 +533,28 @@ describeDb("W-3100: a box line keeps the pack it was sold in", () => {
       await w.page(x);
       expect(await w.read(x)).toEqual([after]);
     });
+  });
 
-    it("a line sold by a named unit is refused 409, nothing written", async () => {
-      const x = await w.sell([{ ...BOX, unitLabel: "Box" }]);
-      await w.repack(x, null);
-      await expect(w.page(x)).rejects.toMatchObject({ status: 409 });
-      expect(await w.totalOf(x)).toBe(60);
+  describe("beside a Case line of the same product (W-2968)", () => {
+    const CASE = { ...BOX, unitLabel: "Case", qty: 36, boxes: 3, unitsPerBox: 12, unitPrice: 30 };
+    it.each<[string, StoredLine[], number | null]>([
+      ["Case first, pack cleared", [CASE, BOX], null],
+      ["box first, pack cleared", [BOX, CASE], null],
+      ["Case first, 24 to 12 (the Case's own size)", [CASE, BOX], 12],
+    ])("%s: both counts change in one save, then a plain save", async (_name, lines, pack) => {
+      const x = await w.sell(lines);
+      await w.prisma.productUnit.create({
+        data: { ...w.T, productId: x.p, label: "Case", factorToBase: 12, price: 30 },
+      });
+      await w.repack(x, pack);
+      const each = (ofCase: string, ofBox: string) =>
+        lines.map((l) => (l === CASE ? ofCase : ofBox));
+      await w.page(x);
+      expect(await w.read(x)).toEqual(each("3+0/12 @30 STANDARD =90", "1+0/24 @60 STANDARD =60"));
+      expect(await w.totalOf(x)).toBe(150);
+      await w.page(x, [48, 48]);
+      expect((await w.boxLines(x)).map((l) => l.unitLabel ?? "")).toEqual(each("Case", ""));
+      await settled(x, each("4+0/12 @30 STANDARD =120", "2+0/24 @60 STANDARD =120"), 240);
     });
   });
 });

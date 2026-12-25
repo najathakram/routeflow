@@ -76,3 +76,35 @@ describe("updateVariants: cost rows (W-1504 R9)", () => {
     expect(costRows(tx)).toHaveLength(0);
   });
 });
+
+describe("updateVariants: price lines (W-2963)", () => {
+  it("two variants re-priced: a History row each and ONE Activity line with the count", async () => {
+    const priced = (id: string) =>
+      ({ ...(kid(id, "1.0000") as object), pricePerUnit: "2.00" }) as never;
+    const { service, tx } = build({ products: [fam(), priced("k1"), priced("k2")] });
+    const createMany = jest.fn().mockResolvedValue({ count: 3 });
+    Object.assign(tx.auditLog, { createMany });
+    // the fake hands out its live rows; Prisma hands out copies, so the old price survives the write
+    const live = tx.product.findMany.getMockImplementation()!;
+    tx.product.findMany.mockImplementation(async (q: any) =>
+      (await live(q)).map((row: any) => ({ ...row })),
+    );
+    await service.updateVariants(
+      "fam",
+      {
+        update: [
+          { id: "k1", pricePerUnit: "3.00" },
+          { id: "k2", pricePerUnit: "3.00" },
+        ],
+      } as never,
+      ACTOR,
+    );
+    const rows = createMany.mock.calls.flatMap((c) => c[0].data);
+    expect(rows.map((r) => [r.action, r.entityId])).toEqual([
+      ["product.price-changed-part", "k1"],
+      ["product.price-changed-part", "k2"],
+      ["products.prices-changed", "many"],
+    ]);
+    expect(rows[2].meta.after).toEqual({ products: 2 });
+  });
+});

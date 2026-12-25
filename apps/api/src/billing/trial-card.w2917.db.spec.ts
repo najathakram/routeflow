@@ -574,6 +574,7 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
       expect(await offer(id)).toMatchObject({ eligible: false, reason: "live_subscription" });
       expect((await api.getSubscription(admin(id))) as any).toMatchObject({
         firstChargeAt: new Date("2027-01-01T12:00:00.000Z"),
+        freeDaysEndAt: new Date("2027-01-01T12:00:00.000Z"),
       });
     });
 
@@ -583,7 +584,10 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
       const after = await finish(id, await addCard(id));
       expect(after.status).toBe("ACTIVE");
       expect(after.subscription!.nextChargeAt).toEqual(new Date("2027-02-01T12:00:00.000Z"));
-      expect((await api.getSubscription(admin(id))) as any).toMatchObject({ firstChargeAt: null });
+      expect((await api.getSubscription(admin(id))) as any).toMatchObject({
+        firstChargeAt: null,
+        freeDaysEndAt: new Date("2027-02-01T12:00:00.000Z"), // Stripe takes nothing before it
+      });
     });
 
     it("a bank debit still clearing: the trial goes on until it settles", async () => {
@@ -919,5 +923,20 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
     const id = await trial(DEC_31, { status: TenantStatus.READ_ONLY });
     await api.subscribe(admin(id), { planKey: "GROWTH", cycle: "MONTHLY" } as any);
     expect((await row(id)).status).toBe("ACTIVE");
+  });
+
+  it("W-3011: a Stripe message that names only the customer drops the stored card", async () => {
+    const id = await trial(DEC_31);
+    const sub = await prisma.tenantSubscription.findFirstOrThrow({ where: { tenantId: id } });
+    const extras = new SubscriptionBillingExtras(prisma as any, stripe);
+    const last4 = async () => (await extras.read(id, sub)).paymentMethodSummary?.last4;
+
+    expect(await last4()).toBe("4242");
+    stripe.getDefaultCardSummary.mockResolvedValue({ brand: "visa", last4: "1881" });
+    expect(await last4()).toBe("4242"); // the stored answer
+    await extras.forgetForStripeEvent({
+      data: { object: { object: "customer", id: sub.stripeCustomerId } },
+    });
+    expect(await last4()).toBe("1881");
   });
 });

@@ -57,10 +57,12 @@ const ORDER_LINE = {
   deliveredQty: "keep",
   boxes: "keep",
   pieces: "keep",
-  unitsPerBox: "keep",
   promoFreeUnits: "keep",
   categoryTaxAmount: "keep",
   unitLabel: "keep",
+  unitsPerBox: "keep",
+  // apps/api/src/orders/buyer-unit-price.ts adds it after the projection
+  changedUnitPrice: "strip",
   notes: "keep",
   components: { plan: COMPONENT, many: true },
   product: { plan: PRODUCT },

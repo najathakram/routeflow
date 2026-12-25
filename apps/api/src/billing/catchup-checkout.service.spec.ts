@@ -746,8 +746,19 @@ describe("open()", () => {
       h.svc.open("t1", { surface: "ADMIN_LINK", now: NOW, expectedStubCents: 0 }),
     ).rejects.toMatchObject({
       status: 503,
+      response: { code: API_ERROR_CODES.PAYMENT_SERVICE_UNREACHABLE },
     });
     expect(h.db.locks).toHaveLength(0);
+  });
+
+  it("W-3011: Stripe unreachable at the create: the same coded 503", async () => {
+    const h = make({ invoices: [OCT_OPEN] });
+    h.stripe.client.checkout.sessions.create.mockRejectedValueOnce(
+      Object.assign(new Error("timed out"), { type: "StripeConnectionError" }),
+    );
+    await expect(
+      h.svc.open("t1", { surface: "ADMIN_LINK", now: NOW, expectedStubCents: 31000 }),
+    ).rejects.toMatchObject({ response: { code: API_ERROR_CODES.PAYMENT_SERVICE_UNREACHABLE } });
   });
 });
 

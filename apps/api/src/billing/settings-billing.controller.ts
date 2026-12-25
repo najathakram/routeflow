@@ -14,6 +14,7 @@ import {
   Query,
   ServiceUnavailableException,
   UseGuards,
+  UseInterceptors,
 } from "@nestjs/common";
 import { UserRole } from "@prisma/client";
 import { ApiTags, ApiOperation, ApiBearerAuth } from "@nestjs/swagger";
@@ -38,8 +39,11 @@ import type {
   CheckoutPickLine,
   CheckoutRequest,
   CheckoutShown,
+  CheckoutStart,
   SelfPayView,
 } from "@routeflow/types";
+import { asPaymentServiceError } from "./payment-service-unreachable";
+import { ForgetBillingAnswers } from "./forget-billing-answers.interceptor";
 import { JwtAuthGuard } from "../auth/guards/jwt-auth.guard";
 import { RolesGuard } from "../auth/guards/roles.guard";
 import { Roles } from "../auth/decorators/roles.decorator";
@@ -191,6 +195,7 @@ interface AuthUser {
 @ApiTags("billing")
 @ApiBearerAuth()
 @Controller("billing")
+@UseInterceptors(ForgetBillingAnswers)
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.OPERATOR)
 export class SettingsBillingController {
@@ -221,9 +226,15 @@ export class SettingsBillingController {
   @PermissionBase("cross-cutting lookup other areas need (spec-operator-permissions §4.3)")
   @Get("subscription")
   @ApiOperation({ summary: "The tenant's current plan, add-ons and renewal state" })
-  async getSubscription(@CurrentUser() user: AuthUser & { role?: string }) {
+  async getSubscription(
+    @CurrentUser() user: AuthUser & { role?: string },
+    // the return from Stripe asks once with `fresh=1`; polls never do
+    @Query("fresh") fresh?: string,
+  ) {
     // S3: the card, the next charge and the amount are a workspace admin's; an operator keeps the contact's e-mail (who to ask) and the owed marker only.
-    const view = await this.subscription.getSubscription(this.tenantIdOf(user));
+    const view = await this.subscription.getSubscription(this.tenantIdOf(user), {
+      fresh: fresh === "1",
+    });
     // SA-1547: Pay now is offered to a workspace admin only, never from a support session (the route refuses one).
     const selfPay = view.selfPay
       ? selfPayForViewer(view.selfPay, {
@@ -448,24 +459,32 @@ export class SettingsBillingController {
     const gate = async () => {
       await judge();
     };
+    const reach = (session: Promise<CheckoutStart>) =>
+      session.catch((err: unknown) => {
+        throw asPaymentServiceError(err);
+      });
     // a plan pick runs the gate itself, under the checkout's hold (and early), after the wall; no pick: as before
     if (planKey)
-      return this.billing.createCheckoutSession(tenantId, {
-        surface: "TENANT_SELF",
-        pick: { planKey, gate },
-      });
+      return reach(
+        this.billing.createCheckoutSession(tenantId, {
+          surface: "TENANT_SELF",
+          pick: { planKey, gate },
+        }),
+      );
     const selfPay = await judge();
     // AUTOPAY-1 PR-A1 fix 1: only a Pay now opened under the active_no_card verdict is marked (it books the ledger move).
     // AUTOPAY-1 W1 (item 9): the compare above is the fast refusal (nothing created); the same compare runs again under
     // the hold against a fresh pinned read, so a fee written in between is a 409 too. No shown terms, no recheck.
     const shown = dto?.shown;
-    return this.billing.createCheckoutSession(tenantId, {
-      surface: "TENANT_SELF",
-      ...(selfPay?.eligible && selfPay.reason === "active_no_card"
-        ? { payNow: "active_no_card" as const }
-        : {}),
-      ...(shown ? { verify: () => this.assertPinnedTermsHold(tenantId, shown) } : {}),
-    });
+    return reach(
+      this.billing.createCheckoutSession(tenantId, {
+        surface: "TENANT_SELF",
+        ...(selfPay?.eligible && selfPay.reason === "active_no_card"
+          ? { payNow: "active_no_card" as const }
+          : {}),
+        ...(shown ? { verify: () => this.assertPinnedTermsHold(tenantId, shown) } : {}),
+      }),
+    );
   }
 
   /** W-2917: the browser is back from the pay page. No input: the business is the signed-in one, its sessions are Stripe's. */

@@ -605,10 +605,21 @@ describe("OrdersService.updateOrderItems: a buyer's full-list replace keeps unch
 
   it("a stored line of ANOTHER unit is never kept as a pack price", async () => {
     prime([line({ ...OVERRIDE, unitLabel: "Case" })]);
-    await expect(
-      replace([{ productId: "prod-a", qty: 18, orderItemId: "li-1" }]),
-    ).rejects.toBeDefined();
+    await replace([{ productId: "prod-a", qty: 18, orderItemId: "li-1" }]);
+    // the Case row stays as stored: not re-made as a pack, not deleted, no qty, unit or price write
+    expect(prisma.orderItem.create).not.toHaveBeenCalled();
     expect(created().filter((d: any) => d.priceType === "DISCOUNTED")).toHaveLength(0);
+    for (const [args] of prisma.orderItem.deleteMany.mock.calls)
+      expect(args.where.id).toEqual({ notIn: ["li-1"] });
+    expect(prisma.orderItem.deleteMany).toHaveBeenCalled();
+    expect(prisma.orderItem.delete).not.toHaveBeenCalled();
+    const writes = [
+      ...prisma.orderItem.update.mock.calls,
+      ...prisma.orderItem.updateMany.mock.calls,
+    ];
+    for (const [args] of writes)
+      for (const key of ["qty", "boxes", "pieces", "unitLabel", "unitPrice", "priceType"])
+        expect(args.data).not.toHaveProperty(key);
   });
 });
 

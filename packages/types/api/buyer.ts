@@ -363,14 +363,16 @@ export interface BuyerOrderLine {
   deliveredQty: DecimalWire;
   boxes: number | null;
   pieces: number | null;
-  /** The pack a box line was SOLD in; the product's may have changed since. */
-  unitsPerBox?: number | null;
   /** BUY_N_GET_M: whole free SELLING units on this line (names the reduced subtotal). */
   promoFreeUnits: number | null;
   /** RF-4: regulated category tax folded into the order total. */
   categoryTaxAmount: DecimalWire;
   /** units_v1: sold by a non-pack unit (Case, Pallet, Piece…) — null = the pack. */
   unitLabel: string | null;
+  /** The stored pack of a box-split or unit line. */
+  unitsPerBox?: number | null;
+  /** W-2968, detail only, Case lines: the price this line gets if its count changes. */
+  changedUnitPrice?: number;
   /** Per-line note, buyer-visible. */
   notes: string | null;
   /** #2717 M3: frozen components of a composed line; absent on a plain line. */
