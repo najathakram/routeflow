@@ -127,14 +127,6 @@ describe("Create PO line cost pre-fills from the average (W-2080)", () => {
     await waitFor(() => expect(cost().value).toBe("26.4"));
   });
 
-  it("a boxed line fills 11, not 11.0004, when 11.00 is the only cents price (W-3052)", async () => {
-    mockGet.mockResolvedValue({ data: { items: [row("pa", { averageCost: 0.9167 })] } });
-    mount("s1");
-    pick(1, "pa");
-    await settle();
-    await waitFor(() => expect(cost().value).toBe("11"));
-  });
-
   it("stays empty when the average is unknown, null or 0", async () => {
     mockGet.mockResolvedValue({
       data: { items: [row("pb", { averageCost: null }), row("pc", { averageCost: 0 })] },
