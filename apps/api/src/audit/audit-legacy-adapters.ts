@@ -5,10 +5,13 @@ import type { HistoryFields } from "./audit-history-fields";
 /**
  * W-1504 PR-7b (R12, spec §5.3): the actions stored before the v1 envelope, one adapter each. An adapter applies only
  * on its writer's stored entity type, and reads only the meta keys that writer is known to store, as scalars: ids,
- * states and figures, never a person's or a product's name, never a nested object or list. Anything else in the meta
+ * states and figures (an email's recipient too: the invoice screen already shows it), never a person's or a product's
+ * name, never a nested object or list. Anything else in the meta
  * is left behind, so a row renders as its adapter allows and no more.
  */
-export type LegacyMapped = Partial<Pick<HistoryFields, "before" | "after" | "reason" | "refs">>;
+export type LegacyMapped = Partial<
+  Pick<HistoryFields, "label" | "before" | "after" | "reason" | "refs">
+>;
 export type LegacyAdapter = {
   /** The entity type the action's writer stores; a row on any other type is not this adapter's. */
   entityType: string;
@@ -70,6 +73,16 @@ const TRACKED_CATEGORY = same([
 
 /** One adapter per stored pre-v1 action, keyed by that action. */
 export const LEGACY_AUDIT_ADAPTERS: Readonly<Record<string, LegacyAdapter>> = {
+  // meta {to, fp, sentAt, ...}; a row with `note` corrects the email already listed (invoice-send-state.ts).
+  "invoice.emailed": {
+    entityType: "invoice",
+    area: "INVOICES",
+    label: "Invoice emailed",
+    map: (m) =>
+      text(m.note)
+        ? { label: "Emailed copy may be out of date" }
+        : { after: snap(m, { sentTo: "to" }) },
+  },
   "invoice.written_off": {
     entityType: "invoice",
     area: "INVOICES",
