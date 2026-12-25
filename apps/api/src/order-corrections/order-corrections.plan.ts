@@ -1,14 +1,17 @@
 import { createHash } from "node:crypto";
 import { roundMoney } from "@routeflow/pricing";
+import { QTY_EPSILON } from "../orders/merge-idempotency";
 
 /**
  * B1659 owner-decided corrections (Amendment 1): the plan file and the pure checks over it (no Nest, no database). The
  * plan is a local, gitignored JSON file; nothing here names a tenant, an order or a figure. Money is a 2-dp STRING in
  * the file, compared as whole cents through `roundMoney`, never as a float.
  *
- * Two op kinds, both for an order that already holds its unlisted fee line while its one issued invoice does not bill it:
+ * Two op kinds for an order that already holds its unlisted fee line while its one issued invoice does not bill it:
  *  - `restate`: the invoice is rebuilt from the order's lines, in place (B1), payments kept.
  *  - `rename`: the fee line is renamed through the staff edit (B2), which carries the name to the invoice line.
+ * And one of its own (W-1726):
+ *  - `cut`: a delivered line is cut to what its paid invoice bills, voiding an unsent draft in the same transaction.
  */
 export class PlanRefusal extends Error {
   constructor(message: string) {
@@ -17,7 +20,7 @@ export class PlanRefusal extends Error {
   }
 }
 
-export const OP_KINDS = ["restate", "rename"] as const;
+export const OP_KINDS = ["restate", "rename", "cut"] as const;
 export type OpKind = (typeof OP_KINDS)[number];
 
 export interface InvoiceFigures {
@@ -32,16 +35,25 @@ export interface InvoiceFigures {
 export interface Figures {
   order: { total: string };
   invoices: InvoiceFigures[];
-  /** The fee line's invoicedQty. */
-  feeInvoicedQty: number;
+  /** restate and rename: the fee line's invoicedQty. */
+  feeInvoicedQty?: number;
+  /** cut: the line, the net of this order's stock movements for its product (+ back on the shelf), and row counts. */
+  line?: { id: string; qty: number; invoicedQty: number; deliveredQty: number };
+  stock?: number;
+  commissionRows?: number;
+  ledgerRows?: number;
 }
 
 export interface PlanOp {
   id: string;
   kind: OpKind;
   orderId: string;
-  /** The order's existing unlisted fee line. */
-  feeLineId: string;
+  /** restate and rename: the order's existing unlisted fee line. */
+  feeLineId?: string;
+  /** cut: the line, the quantity it keeps, and the unsent draft voided with it. */
+  lineId?: string;
+  toQty?: number;
+  voidDraftId?: string;
   /** rename: the exact name the line (and so the invoice line) must read afterwards. */
   name?: string;
   expectBefore: Figures;
@@ -71,12 +83,32 @@ const count = (v: unknown, where: string): number => {
   return v as number;
 };
 
-function parseFigures(raw: any, where: string): Figures {
+const num = (v: unknown, where: string): number => {
+  if (typeof v !== "number" || !Number.isFinite(v))
+    throw new PlanRefusal(`${where} must be a number`);
+  return v;
+};
+
+export const sameQty = (a: number, b: number): boolean => Math.abs(a - b) <= QTY_EPSILON;
+
+function parseFigures(raw: any, where: string, cut: boolean): Figures {
   if (!raw || typeof raw !== "object") throw new PlanRefusal(`${where} is required`);
   if (!Array.isArray(raw.invoices)) throw new PlanRefusal(`${where}.invoices must be a list`);
   return {
     order: { total: money(raw.order?.total, `${where}.order.total`) },
-    feeInvoicedQty: count(raw.feeInvoicedQty, `${where}.feeInvoicedQty`),
+    ...(cut
+      ? {
+          line: {
+            id: str(raw.line?.id, `${where}.line.id`),
+            qty: num(raw.line?.qty, `${where}.line.qty`),
+            invoicedQty: num(raw.line?.invoicedQty, `${where}.line.invoicedQty`),
+            deliveredQty: num(raw.line?.deliveredQty, `${where}.line.deliveredQty`),
+          },
+          stock: num(raw.stock, `${where}.stock`),
+          commissionRows: count(raw.commissionRows, `${where}.commissionRows`),
+          ledgerRows: count(raw.ledgerRows, `${where}.ledgerRows`),
+        }
+      : { feeInvoicedQty: count(raw.feeInvoicedQty, `${where}.feeInvoicedQty`) }),
     invoices: raw.invoices.map((i: any, n: number) => ({
       id: str(i?.id, `${where}.invoices[${n}].id`),
       status: str(i?.status, `${where}.invoices[${n}].status`),
@@ -86,6 +118,34 @@ function parseFigures(raw: any, where: string): Figures {
       lines: count(i?.lines, `${where}.invoices[${n}].lines`),
     })),
   };
+}
+
+/** The `cut` op's own fields, and what its two figure sets must say about each other. */
+function parseCut(o: any, op: PlanOp, at: string): void {
+  op.lineId = str(o.lineId, `${at}.lineId`);
+  op.toQty = num(o.toQty, `${at}.toQty`);
+  if (op.toQty <= 0) throw new PlanRefusal(`${at}.toQty must be above 0`);
+  // Required and only false: the cut units go back to stock.
+  if (o.billOnly !== false) throw new PlanRefusal(`${at}.billOnly must be false`);
+  if (o.voidDraftId !== undefined) op.voidDraftId = str(o.voidDraftId, `${at}.voidDraftId`);
+  const { expectBefore: b, expectAfter: a } = op;
+  if (b.line!.id !== op.lineId || a.line!.id !== op.lineId)
+    throw new PlanRefusal(`${at}: both expects must give the figures of line lineId`);
+  if (!sameQty(a.line!.qty, op.toQty))
+    throw new PlanRefusal(`${at}: expectAfter.line.qty must equal toQty`);
+  const unchanged =
+    a.invoices.length === b.invoices.length &&
+    b.invoices.every((was) => {
+      const now = a.invoices.find((i) => i.id === was.id);
+      if (!now) return false;
+      return was.id === op.voidDraftId
+        ? was.status === "DRAFT" && now.status === "VOID"
+        : sameInvoice(was, now);
+    });
+  if (!unchanged)
+    throw new PlanRefusal(
+      `${at}: a cut changes no invoice; expectAfter must repeat expectBefore (voidDraftId DRAFT turns VOID)`,
+    );
 }
 
 export function parsePlan(text: string): Plan {
@@ -105,21 +165,27 @@ export function parsePlan(text: string): Plan {
     seen.add(id);
     if (!OP_KINDS.includes(o?.kind))
       throw new PlanRefusal(`${at}.kind must be one of ${OP_KINDS.join(", ")}`);
+    const cut = o.kind === "cut";
     const op: PlanOp = {
       id,
       kind: o.kind,
       orderId: str(o.orderId, `${at}.orderId`),
-      feeLineId: str(o.feeLineId, `${at}.feeLineId`),
-      expectBefore: parseFigures(o.expectBefore, `${at}.expectBefore`),
-      expectAfter: parseFigures(o.expectAfter, `${at}.expectAfter`),
+      expectBefore: parseFigures(o.expectBefore, `${at}.expectBefore`, cut),
+      expectAfter: parseFigures(o.expectAfter, `${at}.expectAfter`, cut),
     };
+    if (cut) parseCut(o, op, at);
+    else op.feeLineId = str(o.feeLineId, `${at}.feeLineId`);
     if (o.kind === "rename") op.name = str(o.name, `${at}.name`);
-    if (o.kind === "restate" && sameFigures(op.expectBefore, op.expectAfter))
+    if (o.kind !== "rename" && sameFigures(op.expectBefore, op.expectAfter))
       throw new PlanRefusal(
         `${at}: expectBefore equals expectAfter, so the op would change nothing`,
       );
     return op;
   });
+  // One cut, one order: two ops' line figures cannot be chained, and nothing needs it.
+  for (const op of ops)
+    if (op.kind === "cut" && ops.some((o) => o !== op && o.orderId === op.orderId))
+      throw new PlanRefusal(`op ${op.id}: a cut must be the only op on its order`);
   return {
     tenantId: str(raw.tenantId, "tenantId"),
     actorUserId: str(raw.actorUserId, "actorUserId"),
@@ -145,7 +211,14 @@ const sameInvoice = (a: InvoiceFigures, b: InvoiceFigures): boolean =>
 /** Each invoice the plan lists must be present and match; an invoice the plan does not list is not compared. */
 export function figuresMatch(current: Figures, expected: Figures): boolean {
   if (!sameMoney(current.order.total, expected.order.total)) return false;
-  if (current.feeInvoicedQty !== expected.feeInvoicedQty) return false;
+  for (const k of ["feeInvoicedQty", "stock", "commissionRows", "ledgerRows"] as const)
+    if (current[k] !== expected[k]) return false;
+  const [c, e] = [current.line, expected.line];
+  if (!c !== !e) return false;
+  if (c && e) {
+    const qtys = ["qty", "invoicedQty", "deliveredQty"] as const;
+    if (c.id !== e.id || !qtys.every((k) => sameQty(c[k], e[k]))) return false;
+  }
   return expected.invoices.every((e) => {
     const c = current.invoices.find((i) => i.id === e.id);
     return !!c && sameInvoice(c, e);

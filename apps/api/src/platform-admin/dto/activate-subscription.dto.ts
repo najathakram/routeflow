@@ -18,8 +18,10 @@ export type ExternalPaymentMethod = (typeof EXTERNAL_PAYMENT_METHODS)[number];
 export class ActivateSubscriptionDto {
   // GROWTH/SCALE are selectable here as of Phase 0 Task 10 — see SELECTABLE_TENANT_PLANS in
   // plan-catalog.constants.ts.
+  // Left out = keep the business's current package (W-2967).
+  @IsOptional()
   @IsIn(SELECTABLE_TENANT_PLANS)
-  plan!: TenantPlan;
+  plan?: TenantPlan;
 
   @IsIn(EXTERNAL_PAYMENT_METHODS)
   paymentMethod!: ExternalPaymentMethod;

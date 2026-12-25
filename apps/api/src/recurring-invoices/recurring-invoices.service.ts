@@ -105,8 +105,9 @@ export class RecurringInvoicesService {
     dayOfWeek?: number | null,
     dayOfMonth?: number | null,
     from: Date = new Date(),
+    billedFor?: Date,
   ): Date {
-    return calcNextRunAt(frequency, dayOfWeek, dayOfMonth, from);
+    return calcNextRunAt(frequency, dayOfWeek, dayOfMonth, from, billedFor);
   }
 
   // ─── CRUD ─────────────────────────────────────────────────────────────────
@@ -561,7 +562,13 @@ export class RecurringInvoicesService {
     const now = new Date();
     const dueAt = ri.nextRunAt ? new Date(ri.nextRunAt) : now;
     const advanceFrom = dueAt.getTime() > now.getTime() ? dueAt : now;
-    const nextRunAt = this.calcNextRunAt(ri.frequency, ri.dayOfWeek, ri.dayOfMonth, advanceFrom);
+    const nextRunAt = this.calcNextRunAt(
+      ri.frequency,
+      ri.dayOfWeek,
+      ri.dayOfMonth,
+      advanceFrom,
+      dueAt,
+    );
     const claimedAt = new Date(); // IF-1S.R PR 3: ONE instant, the claim's lastRunAt and the sale's replay key (never nextRunAt)
     const claimed = await this.prisma.forTenant().recurringInvoice.updateMany({
       where: { id: ri.id, nextRunAt: ri.nextRunAt },

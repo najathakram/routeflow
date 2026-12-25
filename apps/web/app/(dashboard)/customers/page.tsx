@@ -65,6 +65,7 @@ import { ListPager } from "@/components/list-kit/ListPager";
 import { useListPageSize } from "@/components/list-kit/useListPageSize";
 import { fmt, displayEmail, NO_EMAIL_COPY } from "@/lib/formatting";
 import { STATEMENT_UNAVAILABLE } from "@/lib/customer-statement-display";
+import { shortNameList } from "@/lib/short-name-list";
 import { ImportCsvPanel } from "@/components/import/ImportCsvPanel";
 import { ReadOnlyHint, WriteButton, useReadOnlyGate } from "@/lib/read-only-gate";
 import { CUSTOMER_IMPORT_COLUMNS, CUSTOMER_IMPORT_TEMPLATE_HEADERS } from "@routeflow/types";
@@ -431,18 +432,37 @@ export default function CustomersPage() {
         // blocking relation (PAID/SENT invoices, etc).
         toast({
           title: `Deleted ${res.deleted}, ${res.failed.length} failed`,
-          description: res.failed.map((f) => f.reason).join("; "),
+          description: res.failed
+            .map((f) => f.reason)
+            .join("; ")
+            .replace(/\.?$/, res.deleted === 0 ? ". Nothing was deleted." : "$&"),
           variant: res.deleted > 0 ? "success" : "error",
         });
       }
-      exitSelectMode();
+      if (res.failed.length === 0) exitSelectMode();
+      else setSelected(new Set(res.failed.map((f) => f.id))); // shows which ones were not deleted
     } catch (err: any) {
       // R5/REG-B130: batchDelete's PAID/SENT pre-flight throws a ConflictException
       // for the WHOLE batch, so the per-customer breakdown arrives as a 409 message
       // rather than in failed[]. Surface it, same shape as the branch above.
+      // W-2984: that breakdown lists customer ids, every one of them; say at most three names and a count
+      // instead. Nothing was deleted, so the whole selection stays ticked.
+      const text = err?.response?.data?.message;
+      const blocked =
+        typeof text === "string" ? Array.from(selected).filter((id) => text.includes(id)) : [];
+      // The list can refresh and drop a ticked customer: that one is counted, never shown by id.
+      const names = blocked.flatMap((id) => {
+        const c = customers.find((x) => x.id === id);
+        return c?.businessName?.trim() || c?.contactName || [];
+      });
+      const who = names.length
+        ? shortNameList(names, blocked.length - names.length)
+        : `${blocked.length} customer${blocked.length !== 1 ? "s" : ""} not shown in this list`;
       toast({
         title: "Failed to delete customers",
-        description: err?.response?.data?.message,
+        description: blocked.length
+          ? `${text.slice(0, Math.min(...blocked.map((id) => text.indexOf(id))))}${who}. Nothing was deleted.`
+          : text,
         variant: "error",
       });
     } finally {

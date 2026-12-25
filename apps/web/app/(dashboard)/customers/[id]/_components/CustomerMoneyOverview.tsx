@@ -158,8 +158,11 @@ export function CustomerMoneyOverview({
           <ul aria-label="Recent transactions" className="divide-y divide-surface-border">
             {recent.map((tx) => (
               <li key={tx.id} className="flex items-center justify-between gap-4 py-2 text-sm">
-                <span className="w-28 shrink-0 text-xs text-navy/70">{fmtDate(tx.date)}</span>
-                <span className="min-w-0 flex-1 truncate text-navy">
+                <span className="w-28 shrink-0 text-xs text-navy/70 max-sm:w-20">
+                  {fmtDate(tx.date)}
+                </span>
+                {/* W-2964: wraps on a phone, where the ellipsis cut every invoice number to the same start. */}
+                <span className="min-w-0 flex-1 text-navy max-sm:break-words sm:truncate">
                   {tx.type === "INVOICE" ? (
                     <Link href={`/invoices/${tx.id}`} className="underline">
                       {tx.description}
