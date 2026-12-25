@@ -2399,7 +2399,7 @@ export class OrdersService implements OnApplicationBootstrap {
             const product = productMap.get(item.productId);
             if (!product) throw new BadRequestException(`Product ${item.productId} not found`);
             // Row 355: pack vs pieces per LINE, from its own unit fields (`piecesDenominated`).
-            const upb = Number(product.unitsPerBox ?? 0);
+            const upb = keep.linePackOf(item, heldById, product.unitsPerBox); // W-3100: the line's own
             const shouldSplit = upb > 1 && denom.isPieces(item);
             // SA-601 / #2780 (PACK ONLY): a PLAIN buyer qty (no boxes/pieces/unitLabel) naming no line
             // (SA-1118, under namesLines; legacy: a product NEW to the order) is the DEFAULT SELLING

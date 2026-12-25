@@ -1,7 +1,11 @@
 import { PriceType } from "@prisma/client";
-import type { CustomerLayerPrice } from "@routeflow/pricing";
+import { packFromOwnSplit, type CustomerLayerPrice } from "@routeflow/pricing";
 import { assertSafeTextCell } from "../common/safe-text-cell";
-import { rescaleBogoFreeUnits, resolveBuyerLinePrice } from "./buyer-merge-pricing";
+import {
+  isBuyerPricedLine,
+  rescaleBogoFreeUnits,
+  resolveBuyerLinePrice,
+} from "./buyer-merge-pricing";
 import { isDriverCaller, linesPriceAtCustomerTier } from "./driver-line-price";
 import type { PromotionRule } from "@routeflow/pricing";
 import { planSplitPromos, type SplitPromoGroup } from "./split-promo-group";
@@ -14,6 +18,7 @@ import { planSplitPromos, type SplitPromoGroup } from "./split-promo-group";
  * that carries an OVERRIDE keeps unitPrice / priceType / originalPrice / overrideReason / overriddenBy. A PLAIN
  * tier line (STANDARD, SPECIAL without a reason, PROMO) re-prices at the current tier (SA-507b, exactly as the
  * unit buyer diff does in `buildUnitLine`), and a new line or a changed product / unit prices fresh.
+ * W-3100: a box line whose product was REPACKED since (`linePackOf`) keeps its pack and its price whatever the price type.
  * The subtotal is NOT decided here: the caller feeds the kept price through `computeLineSubtotal`, so a boxed
  * line is prorated by box and a changed quantity is recomputed (never `qty * unitPrice`).
  */
@@ -26,6 +31,7 @@ export interface HeldPriceLine {
   unitsPerBox?: unknown;
   /** Set on a box-split line. With no `unitsPerBox` snapshot it is a legacy row whose box size is unknown. */
   boxes?: unknown;
+  pieces?: unknown;
   status?: string | null;
   /** The stored quantity (the old unit count of a driver's kept line, when it is not box-split). */
   qty?: unknown;
@@ -56,39 +62,77 @@ export const isStoredOverride = (l: Pick<HeldPriceLine, "priceType" | "overrideR
   l.priceType === PriceType.MANUAL ||
   (l.priceType === PriceType.SPECIAL && !!l.overrideReason?.trim());
 
+type PairedItem = { productId?: string | null; sourceLineId?: string; unitLabel?: string | null };
+
+/**
+ * The live stored PACK line this entry re-lists (same product, no unit label), if any. A save that landed between this one's
+ * read and its lock re-created the lines under new ids: the product's only live line is then the one this entry names.
+ */
+function ownLineOf(item: PairedItem, held: ReadonlyMap<string, HeldPriceLine>) {
+  if (!item.sourceLineId) return null;
+  let own = held.get(item.sourceLineId);
+  if (!own) {
+    const live = [...held.values()].filter(
+      (l) => l.productId === item.productId && l.status !== "CANCELLED",
+    );
+    if (live.length === 1) own = live[0];
+  }
+  if (!own || own.status === "CANCELLED" || own.unitPrice == null) return null;
+  if (own.productId !== item.productId) return null; // a changed product is a new sale
+  if ((own.unitLabel ?? null) !== null || (item.unitLabel ?? null) !== null) return null; // pack lines only
+  return own;
+}
+
+/**
+ * W-3100: the pack a replaced line is split and priced in: the one its box line was SOLD in (its snapshot, else its own
+ * split; its price is per THAT box), else the product's pack today (0 = none).
+ */
+export function linePackOf(
+  item: PairedItem,
+  held: ReadonlyMap<string, HeldPriceLine>,
+  liveUnitsPerBox: unknown,
+): number {
+  const live = Number(liveUnitsPerBox ?? 0);
+  const own = ownLineOf(item, held);
+  if (!own || (own.boxes == null && own.pieces == null)) return live;
+  const snapshot = Number(own.unitsPerBox ?? 0);
+  if (snapshot > 1) return snapshot;
+  const split = { boxes: Number(own.boxes ?? 0), pieces: Number(own.pieces ?? 0) };
+  return packFromOwnSplit({ qty: Number(own.qty), ...split }) ?? live;
+}
+
 /**
  * `item.sourceLineId` is set by the pairing helper (`pairEditLines`, or the buyer cart fold); `held` is the
  * order's lines read UNDER the row lock. Null for everything that is not an unchanged stored override.
  */
 export function keptOverrideFor(
-  item: { productId?: string | null; sourceLineId?: string; unitLabel?: string | null },
+  item: PairedItem,
   held: ReadonlyMap<string, HeldPriceLine>,
-  /** The product's LIVE box size: the replace re-splits at it (see below). */
+  /** The product's LIVE box size: the replace re-splits at it, unless the line has its own (`linePackOf`). */
   liveUnitsPerBox?: unknown,
   /**
    * B1036 (ruling 2026-10-03, forward-only), a DRIVER's full list only: a re-listed line keeps its stored price whatever the
    * price type (a tier line too, not just an override). Its BUY_N_GET_M free units are re-derived for the NEW quantity by this
-   * callback, exactly as the diff qty edit does (`rescaleBogoFreeUnits`).
+   * callback, exactly as the diff qty edit does (`rescaleBogoFreeUnits`). W-3100: a repacked line's too, customer or driver.
    */
-  driverFreeUnits?: (own: HeldPriceLine) => number,
+  keptFreeUnits?: (own: HeldPriceLine) => number,
 ): KeptOverride | null {
-  const own = item.sourceLineId ? held.get(item.sourceLineId) : undefined;
-  if (!own || own.status === "CANCELLED" || own.unitPrice == null) return null;
-  if (own.productId !== item.productId) return null; // a changed product is a new sale
-  if ((own.unitLabel ?? null) !== null || (item.unitLabel ?? null) !== null) return null; // pack lines only
-  if (!driverFreeUnits && !isStoredOverride(own)) return null;
-  // The kept price is per BOX, and the replace re-splits the quantity at the LIVE box size. A line sold in
-  // boxes of 12 whose product is now boxes of 6 would bill 2 x $36 as 4 x $36, so it prices fresh instead.
-  // Fail closed: a legacy box-split row has no snapshot of the box size its price was set at.
-  if (own.boxes != null && own.unitsPerBox == null) return null;
-  if (own.unitsPerBox != null && Number(own.unitsPerBox) !== Number(liveUnitsPerBox ?? 0))
-    return null;
+  const own = ownLineOf(item, held);
+  if (!own) return null;
+  if (linePackOf(item, held, liveUnitsPerBox) === Number(liveUnitsPerBox ?? 0)) {
+    if (!keptFreeUnits && !isStoredOverride(own)) return null;
+    // Fail closed: a legacy box-split row with no snapshot of the box size its price was set at prices fresh, and so does
+    // a snapshot that is no pack (0 or 1) and not the product's.
+    if (own.boxes != null && own.unitsPerBox == null) return null;
+    if (own.unitsPerBox != null && Number(own.unitsPerBox) !== Number(liveUnitsPerBox ?? 0))
+      return null;
+  }
   return {
     price: {
       unitPrice: Number(own.unitPrice),
       originalPrice: own.originalPrice == null ? null : Number(own.originalPrice),
       priceType: own.priceType as PriceType,
-      freeUnits: driverFreeUnits ? driverFreeUnits(own) : 0,
+      freeUnits: keptFreeUnits ? keptFreeUnits(own) : 0,
     },
     stamp: { overrideReason: own.overrideReason ?? null, overriddenBy: own.overriddenBy ?? null },
   };
@@ -161,7 +205,7 @@ export function assertSafeOverrideReasons(
 /**
  * The price (and, for a kept override, the stamp) of one line of a replace-all payload. A BUYER's line takes its
  * tier price plus the best promotion, unless it is an unchanged stored override (`keptOverrideFor`). A DRIVER's
- * (B1036) takes the same tier chain, but a line already on the order keeps its stored price (`keptOverrideFor`'s `driverFreeUnits`).
+ * (B1036) takes the same tier chain, but a line already on the order keeps its stored price (`keptOverrideFor`'s `keptFreeUnits`).
  * Anyone else keeps the list price. A split-promo `group` shares one product's promotion across its lines.
  */
 export function priceReplacedLine(a: {
@@ -190,20 +234,28 @@ export function priceReplacedLine(a: {
   stamp?: KeptOverride["stamp"];
 } {
   const driverEdit = !a.isBuyerEdit && isDriverCaller(a.user);
-  const driverFreeUnits = (own: HeldPriceLine) => {
+  const livePack = a.product.unitsPerBox;
+  const repacked = linePackOf(a.item, a.held, livePack) !== Number(livePack ?? 0);
+  const keptFreeUnits = (own: HeldPriceLine) => {
     const storedFreeUnits = Number(own.promoFreeUnits ?? 0);
     const oldUnits = own.boxes != null ? Number(own.boxes) : Number(own.qty);
     // A full-list re-send re-lists lines nobody touched: an unchanged quantity keeps its stored free units,
     // as the diff path leaves an untouched line alone (a live rule must not re-bill it).
     if (a.qtyUnits === oldUnits) return Math.max(0, storedFreeUnits);
     return rescaleBogoFreeUnits({
-      promos: a.bogoPromos ?? [],
+      promos: (a.isBuyerEdit ? a.buyerPromos : a.bogoPromos) ?? [],
       productId: a.product.id,
       category: a.product.category,
       unitPrice: Number(own.unitPrice),
       storedFreeUnits,
       oldUnits,
       newUnits: a.qtyUnits,
+      // a customer's larger order earns what it would in an unchanged pack; never on top of an agreed or promotion price
+      canEarnNew:
+        a.isBuyerEdit &&
+        isBuyerPricedLine(own as { priceType?: PriceType | null; overriddenBy?: string | null }) &&
+        !isStoredOverride(own) &&
+        !(own.priceType === PriceType.PROMO && own.originalPrice != null),
     });
   };
   const kept =
@@ -211,8 +263,8 @@ export function priceReplacedLine(a: {
       ? keptOverrideFor(
           a.item,
           a.held,
-          a.product.unitsPerBox,
-          driverEdit ? driverFreeUnits : undefined,
+          livePack,
+          driverEdit || repacked ? keptFreeUnits : undefined,
         )
       : null;
   if (kept) return { priced: kept.price, stamp: kept.stamp };

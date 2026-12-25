@@ -57,6 +57,7 @@ const ORDER_LINE = {
   deliveredQty: "keep",
   boxes: "keep",
   pieces: "keep",
+  unitsPerBox: "keep",
   promoFreeUnits: "keep",
   categoryTaxAmount: "keep",
   unitLabel: "keep",

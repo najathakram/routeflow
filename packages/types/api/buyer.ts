@@ -363,6 +363,8 @@ export interface BuyerOrderLine {
   deliveredQty: DecimalWire;
   boxes: number | null;
   pieces: number | null;
+  /** The pack a box line was SOLD in; the product's may have changed since. */
+  unitsPerBox?: number | null;
   /** BUY_N_GET_M: whole free SELLING units on this line (names the reduced subtotal). */
   promoFreeUnits: number | null;
   /** RF-4: regulated category tax folded into the order total. */
