@@ -1859,22 +1859,24 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
         fireEvent.focus(window);
       });
       expect(tick()).toHaveAccessibleName(/January 10 \(365 days\)/);
+      // one more is recorded elsewhere before this one is sent: the page reads it after the refusal
+      mockFetchPricing.mockResolvedValue({ ...PRICING, handPayments: hand("m4", "01-13", 30) });
       client().post.mockRejectedValueOnce({
         response: {
           status: 409,
           data: {
             code: "ACTIVATION_LAST_PAYMENT_CHANGED",
             seen: { recordedAt: day("01-10"), days: 365 },
-            last: { recordedAt: day("01-12"), days: 30 },
+            last: { recordedAt: day("01-13"), days: 30 },
           },
         },
       });
       fireEvent.click(submit());
       expect(await screen.findByText(/^Nothing was recorded/)).toHaveTextContent(
-        "Nothing was recorded: the last payment changed after you opened this page. This page had the payment recorded January 10 (365 days). The last one is now the payment recorded January 12 (30 days). Check it, then record yours again.",
+        "Nothing was recorded: the last payment changed after you opened this page. This page had the payment recorded January 10 (365 days). The last one is now the payment recorded January 13 (30 days). Check it, then record yours again.",
       );
       expect(post(0)).toMatchObject({ lastPaymentId: "m1", replaceLast: true });
-      await waitFor(() => expect(tick()).toHaveAccessibleName(/January 12 \(30 days\)/));
+      await waitFor(() => expect(tick()).toHaveAccessibleName(/January 13 \(30 days\)/));
       expect(tick()).not.toBeChecked();
 
       // the page has read the payments again and kept what was typed
@@ -1885,7 +1887,7 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
         paymentRef: "CHQ-1",
         notes: "paid at the door",
         paymentMethod: "CHECK",
-        lastPaymentId: "m3",
+        lastPaymentId: "m4",
         replaceLast: true,
       });
     });
