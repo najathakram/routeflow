@@ -2030,7 +2030,7 @@ export function ScanInvoiceModal({
                       />
 
                       {/* Shared header: supplier + dates */}
-                      <div className="grid grid-cols-2 gap-4 rounded-xl border border-surface-border bg-surface-raised p-4">
+                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 rounded-xl border border-surface-border bg-surface-raised p-4">
                         <div>
                           <label className="mb-1 block text-xs font-semibold uppercase tracking-wide text-navy">
                             Supplier
