@@ -90,7 +90,7 @@ import { InnerWindow } from "@/components/InnerWindow";
 import { ScanInvoiceModal } from "@/components/ScanInvoiceModal";
 import { SupplierSelect } from "@/components/SupplierSelect";
 import Link from "next/link";
-import { fmt, fmtCalendarDate, fmtDate, todayIso } from "@/lib/formatting";
+import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import {
   tenantTodayIso,
   useResyncOnZone,
@@ -267,7 +267,10 @@ function CreateBillModal({
   const suppliers: Array<{ id: string; name: string; defaultTerms?: string }> = suppliersData ?? [];
 
   const [supplierId, setSupplierId] = React.useState("");
-  const [billDate, setBillDate] = React.useState(todayIso());
+  const zone = useTenantTimeZone();
+  const [billDate, setBillDate] = React.useState(() => tenantTodayIso(zone));
+  // through the handler, so a due date that came from terms moves too
+  useResyncOnZone(zone, tenantTodayIso, billDate, handleBillDateChange);
   const [dueDate, setDueDate] = React.useState("");
   const [termsLabel, setTermsLabel] = React.useState("");
   // Set when the operator types straight into the Due Date field: their exact
@@ -352,7 +355,7 @@ function CreateBillModal({
     if (isOpen) {
       setSupplierId("");
       setPurchaseOrderId("");
-      setBillDate(todayIso());
+      setBillDate(tenantTodayIso(zone));
       setDueDate("");
       setTermsLabel("");
       dueDateEditedRef.current = false;
