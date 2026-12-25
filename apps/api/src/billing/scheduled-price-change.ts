@@ -103,7 +103,7 @@ export class ScheduledPriceChangeService {
         downgradeToPlanKey: { not: null },
         // After the period end there is nothing left to do for the sweep (the invoice is cut): never a candidate.
         downgradeEffectiveAt: {
-          ...(late ? {} : { gt: now }),
+          gt: late ? new Date(0) : now,
           lte: new Date(now.getTime() + SCHEDULED_PRICE_LEAD_MS),
         },
         tenant: { status: "ACTIVE", deletedAt: null },
