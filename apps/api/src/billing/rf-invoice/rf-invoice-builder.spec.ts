@@ -3,6 +3,7 @@
 import { BadRequestException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../../common/api-error-codes";
 import { PLAN_PRICE_INVALID_MESSAGE } from "../plan-price";
+import { PlatformPricingService } from "../platform-pricing.service";
 import { RfInvoiceBuilder } from "./rf-invoice-builder";
 
 const PRICING = {
@@ -20,6 +21,7 @@ function make(opts: { pricing?: any; pricingError?: Error; addons?: any[] } = {}
       if (opts.pricingError) throw opts.pricingError;
       return opts.pricing ?? PRICING;
     }),
+    resolveScheduledMove: jest.fn(async () => null),
   };
   const prisma = {
     tenantAddon: { findMany: jest.fn(async () => opts.addons ?? []) },
@@ -297,5 +299,94 @@ describe("RfInvoiceBuilder", () => {
       expect(r.lines.filter((l) => l.kind === "ADDON").map((l) => l.amount)).toEqual([0, 0]);
       expect(r.needsReview).toBe(true);
     });
+  });
+});
+
+// W-2978: the real pricing service, so the date rule is proven end to end.
+describe("RfInvoiceBuilder with a scheduled move to a smaller package", () => {
+  const defs = [
+    { planKey: "STARTER", name: "Starter", monthlyPrice: 99, annualPrice: null },
+    { planKey: "GROWTH", name: "Growth", monthlyPrice: 249, annualPrice: null },
+  ];
+  function moving(sub: Record<string, unknown> = {}, definitions: unknown[] = defs) {
+    const version = { id: "v-1", definitions, addonSkus: [] };
+    const prisma = {
+      tenantAddon: { findMany: jest.fn(async () => []) },
+      tenant: {
+        findUnique: jest.fn(async () => ({
+          id: "tenant-acme",
+          plan: "GROWTH",
+          planVersionId: "v-1",
+          subscription: {
+            planKey: "GROWTH",
+            priceOverrideMonthly: null,
+            priceOverrideAnnual: null,
+            downgradeToPlanKey: "STARTER",
+            downgradeEffectiveAt: new Date("2027-02-01T23:00:00.000Z"),
+            ...sub,
+          },
+        })),
+      },
+    };
+    const catalog = {
+      getVersionForTenant: jest.fn(async () => version),
+      getPublishedVersion: jest.fn(async () => version),
+    };
+    const pricing = new PlatformPricingService(prisma as any, catalog as any, {} as any);
+    return new RfInvoiceBuilder(prisma as any, pricing);
+  }
+  const window = (start: string, end: string) => ({
+    periodStart: new Date(start),
+    periodEnd: new Date(end),
+  });
+  const planLine = async (
+    builder: RfInvoiceBuilder,
+    w?: ReturnType<typeof window>,
+    cycle: "MONTHLY" | "ANNUAL" = "MONTHLY",
+  ) => {
+    const r = await builder.build("tenant-acme", cycle, w);
+    if (!r.ok) return r.reason;
+    return [r.lines[0].code, r.lines[0].label, r.total];
+  };
+  const march = window("2027-03-01T12:00:00.000Z", "2027-04-01T12:00:00.000Z");
+  const january = window("2027-01-01T12:00:00.000Z", "2027-02-01T12:00:00.000Z");
+  const february = window("2027-02-01T12:00:00.000Z", "2027-03-01T12:00:00.000Z");
+  const starter = ["STARTER", "Starter plan (monthly)", 99];
+  const growth = ["GROWTH", "Growth plan (monthly)", 249];
+
+  it("a window after the date bills the smaller package", async () => {
+    expect(await planLine(moving(), march)).toEqual(starter);
+  });
+
+  it("a window before the date, and no window, bill the current one", async () => {
+    expect(await planLine(moving(), january)).toEqual(growth);
+    expect(await planLine(moving())).toEqual(growth);
+  });
+
+  it("a window snapped to before the raw date still counts as on it", async () => {
+    expect(await planLine(moving(), february)).toEqual(starter);
+  });
+
+  it("a special price is kept", async () => {
+    expect(await planLine(moving({ priceOverrideMonthly: 100 }), march)).toEqual([
+      "STARTER",
+      "Starter plan (monthly)",
+      100,
+    ]);
+  });
+
+  it("an unresolvable target price is NO_PRICE; a window before the date still bills", async () => {
+    const unpriced = [{ ...defs[0], monthlyPrice: null }, defs[1]];
+    expect(await planLine(moving({}, unpriced), march)).toBe("NO_PRICE");
+    expect(await planLine(moving({}, unpriced), january)).toEqual(growth);
+  });
+
+  it("an annual window uses the smaller package's annual price", async () => {
+    const year = window("2027-03-01T12:00:00.000Z", "2028-03-01T12:00:00.000Z");
+    expect(await planLine(moving(), year, "ANNUAL")).toEqual([
+      "STARTER",
+      "Starter plan (annual)",
+      990,
+    ]);
   });
 });

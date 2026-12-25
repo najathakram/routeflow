@@ -71,6 +71,29 @@ const TRACKED_CATEGORY = same([
   "active",
 ]);
 
+/**
+ * The price table's save and undo rows (Undo and retry read their meta, so it keeps its shape). `history` is the added
+ * key holding the standard, tier and unit prices they moved; rows from before it have no values.
+ */
+const priceTable = (label: string): LegacyAdapter => ({
+  entityType: "Product",
+  area: "PRICES",
+  label,
+  map: (m) => {
+    const side = (v: unknown) => {
+      const o = obj(v);
+      return snap(o, same(Object.keys(o ?? {})));
+    };
+    const history = obj(m.history);
+    const customer = text(history?.customerId);
+    return {
+      before: side(history?.before),
+      after: side(history?.after),
+      refs: customer ? [{ type: "Customer", id: customer }] : [],
+    };
+  },
+});
+
 /** One adapter per stored pre-v1 action, keyed by that action. */
 export const LEGACY_AUDIT_ADAPTERS: Readonly<Record<string, LegacyAdapter>> = {
   // meta {to, fp, sentAt, ...}; a row with `note` corrects the email already listed (invoice-send-state.ts).
@@ -236,6 +259,8 @@ export const LEGACY_AUDIT_ADAPTERS: Readonly<Record<string, LegacyAdapter>> = {
       refs: ref("Product", m.productId),
     }),
   },
+  "product.prices-saved": priceTable("Prices saved"),
+  "product.prices-undone": priceTable("Price change undone"),
   // Carries cost figures, so it is a COST row: hidden from a caller without cost access (R13).
   "product.pack_introduced": {
     entityType: "Product",

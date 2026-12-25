@@ -461,6 +461,7 @@ describeDb("SA-733r3 N2 catch-up claim (real Postgres)", () => {
       prisma as any,
       stripe as any,
       {
+        scheduledPrice: jest.fn(async () => null),
         resolveTenantPricing: async () => ({
           planKey: "GROWTH",
           monthly: 100,

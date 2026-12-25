@@ -93,6 +93,36 @@ describe("CustomersService — upsertCustomerPrice refuses a FAMILY (B1216)", ()
     expect(prisma.customerPrice.upsert).toHaveBeenCalledTimes(1);
   });
 
+  it("W-2963: a tier change says the price before and after; a failing line never fails the save", async () => {
+    const createMany = jest.fn().mockRejectedValue(new Error("disk full"));
+    Object.assign(prisma.auditLog, { createMany });
+    prisma.product.findFirst.mockResolvedValue({
+      id: "v1",
+      kind: "VARIANT",
+      pricePerUnit: "10.00",
+      priceTier3: "8.00",
+    });
+    prisma.customer.findFirst.mockResolvedValue({ id: "cust-1", pricingTier: 1 });
+    prisma.customerPrice.upsert.mockResolvedValue({ id: "cp-9" });
+    const result = await service.upsertCustomerPrice(
+      "cust-1",
+      { productId: "v1", pricingTier: 3 },
+      operatorPayload,
+    );
+    expect(result).toEqual({ id: "cp-9" });
+    expect(createMany.mock.calls[0][0].data).toEqual([
+      expect.objectContaining({
+        action: "product.customer-price-changed",
+        entityId: "v1",
+        meta: expect.objectContaining({
+          before: { customerTier: 1, price: 10 },
+          after: { customerTier: 3, price: 8 },
+          refs: [{ type: "Customer", id: "cust-1" }],
+        }),
+      }),
+    ]);
+  });
+
   it("clearing a legacy override on a FAMILY stays possible", async () => {
     prisma.product.findFirst.mockResolvedValue({ id: "fam", name: "Acme Soda", kind: "FAMILY" });
     prisma.customerPrice.findUnique.mockResolvedValue({ id: "cp-1", pricingTier: 3, msrp: null });

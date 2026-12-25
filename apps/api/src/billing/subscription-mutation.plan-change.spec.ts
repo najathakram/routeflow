@@ -551,8 +551,7 @@ describe("upgrade(): a pre-renewal downgrade push is undone FIRST (R1 Option B)"
     });
     // cancel()'s transaction writes the row; the fake tx only needed `update` for it.
     tx.tenantSubscription.update = jest.fn(async ({ data }: any) => {
-      Object.assign(db.sub, data);
-      return {};
+      return { ...Object.assign(db.sub, data) };
     });
 
     await svc.cancel("t1", "admin");

@@ -1829,7 +1829,11 @@ export class SubscriptionMutationService {
     await this.assertNotOverdue(tenantId, "downgrade");
     return underTenantPriceLock(
       tenantId,
-      () => this.downgradeLocked(tenantId, targetPlanKey, retainedUserIds, actorId),
+      // W-3024: in the last hour before its date the hourly job may not come: a move due now goes on the card now
+      () =>
+        this.downgradeLocked(tenantId, targetPlanKey, retainedUserIds, actorId).finally(() =>
+          this.scheduledPrice?.applyDueLocked(tenantId),
+        ),
       { waitMs: TENANT_PRICE_LOCK_SELF_SERVE_WAIT_MS, busyMessage: UPGRADE_BUSY },
     );
   }
@@ -1888,6 +1892,9 @@ export class SubscriptionMutationService {
     }
 
     await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId); // W-1338 L14, under the lock
+    // W-3024: a price already pushed for the old target comes off the card before the row points elsewhere
+    if (sub.stripeSubId && sub.downgradeToPlanKey && sub.downgradeToPlanKey !== targetPlanKey)
+      await this.scheduledPrice?.restoreBeforeRescheduleLocked(tenantId, sub.downgradeToPlanKey);
     await this.prisma.$transaction(async (tx) => {
       await lockTenantForLedger(tx, tenantId); // #2551 / SA-503a: Tenant before the subscription
       await tx.tenantSubscription.update({
@@ -2107,9 +2114,9 @@ export class SubscriptionMutationService {
       await this.propagateCancelToStripe(tenantId, sub.stripeSubId);
     }
 
-    await this.prisma.$transaction(async (tx) => {
+    const saved = await this.prisma.$transaction(async (tx) => {
       await lockTenantForLedger(tx, tenantId); // #2551 / SA-503a: Tenant before the subscription
-      await tx.tenantSubscription.update({
+      const row = await tx.tenantSubscription.update({
         where: { tenantId },
         // A cancellation SUPERSEDES any scheduled downgrade — leaving one armed would let
         // applyScheduledDowngrades re-price the row (rewriting basePriceSnapshot) before
@@ -2128,18 +2135,39 @@ export class SubscriptionMutationService {
         { effectiveAt: sub.periodEnd },
         { actorId, tx },
       );
+      return row;
     });
     // Only an ACTIVE account's first cancel is a plan change: a trial's cancel (above) and a read-only no-op never reach
     // here, and a repeat finds it already armed.
     if (tenant?.status === "ACTIVE" && !sub.cancelAtPeriodEnd) {
       await this.alertNoCard(tenantId, "cancel");
     }
-    // R1 Option B: the cancellation just cleared a scheduled downgrade whose LOWER price may already have been
-    // pushed for the renewal - put Stripe back on the current plan's price (best effort, alerted on failure).
-    if (sub.stripeSubId && sub.downgradeToPlanKey) {
+    await this.afterMoveDropped(tenantId, sub, saved);
+    return this.subscription.getSubscription(tenantId);
+  }
+
+  /**
+   * A cancel or an undo just cleared a scheduled downgrade. R1 option B: its LOWER price may already have been pushed
+   * for the renewal (invoice.upcoming / the 48 h sweep), so put Stripe back on the current plan's price (best effort,
+   * alerted on failure). W-3024: an open payment page may carry that price too: close it (best effort: it is saved).
+   */
+  private async afterMoveDropped(
+    tenantId: string,
+    sub: { downgradeToPlanKey: string | null },
+    saved: { stripeSubId: string | null },
+  ) {
+    if (!sub.downgradeToPlanKey) return;
+    // the saved row, not the one read before it: a finishing payment may have stored a card since
+    if (saved.stripeSubId) {
       await this.scheduledPrice?.restoreAfterScheduleCleared(tenantId, sub.downgradeToPlanKey);
     }
-    return this.subscription.getSubscription(tenantId);
+    try {
+      await expireOpenCheckoutSessions({ prisma: this.prisma, stripe: this.stripe }, tenantId);
+    } catch (e) {
+      this.logger.warn(
+        `Tenant ${tenantId}: an open payment page could not be closed (${(e as Error).message})`,
+      );
+    }
   }
 
   /**
@@ -2217,9 +2245,9 @@ export class SubscriptionMutationService {
       }
     }
 
-    await this.prisma.$transaction(async (tx) => {
+    const saved = await this.prisma.$transaction(async (tx) => {
       await lockTenantForLedger(tx, tenantId); // #2551 / SA-503a: Tenant before the subscription
-      await tx.tenantSubscription.update({
+      const row = await tx.tenantSubscription.update({
         where: { tenantId },
         data: {
           cancelAtPeriodEnd: false,
@@ -2229,14 +2257,11 @@ export class SubscriptionMutationService {
         },
       });
       await this.events.emit(tenantId, BILLING_EVENTS.SUBSCRIPTION_RESUMED, {}, { actorId, tx });
+      return row;
     });
     // Only undoing something armed is a change: an undo with nothing armed sends nothing.
     if (sub.cancelAtPeriodEnd || sub.downgradeToPlanKey) await this.alertNoCard(tenantId, "resume");
-    // R1 option B: the downgrade this clears may already have had its LOWER price pushed for the renewal
-    // (invoice.upcoming / the 48 h sweep) - put Stripe back on the plan the tenant is keeping.
-    if (sub.stripeSubId && sub.downgradeToPlanKey) {
-      await this.scheduledPrice?.restoreAfterScheduleCleared(tenantId, sub.downgradeToPlanKey);
-    }
+    await this.afterMoveDropped(tenantId, sub, saved);
     return this.subscription.getSubscription(tenantId);
   }
 

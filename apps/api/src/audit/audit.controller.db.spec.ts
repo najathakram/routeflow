@@ -27,8 +27,16 @@ describeDb("audit routes (real Postgres, real RolesGuard)", () => {
   let tenantId: string;
   let invoiceId: string;
   let productId: string;
-  const staff: Record<"admin" | "opFinanceOff" | "opFinanceOn" | "opNoCost" | "buyer", string> =
-    {} as never;
+  const staff: Record<
+    | "admin"
+    | "opFinanceOff"
+    | "opFinanceOn"
+    | "opNoCost"
+    | "opNoPrices"
+    | "opNoCustomers"
+    | "buyer",
+    string
+  > = {} as never;
 
   beforeAll(async () => {
     requireLocalDatabaseUrl(); // refuses a target that is not provably local, before any connection
@@ -53,6 +61,8 @@ describeDb("audit routes (real Postgres, real RolesGuard)", () => {
     await user("opFinanceOff", "OPERATOR", ["FINANCE"]);
     await user("opFinanceOn", "OPERATOR", ["BAD_DEBT"]);
     await user("opNoCost", "OPERATOR", ["PRICING"]);
+    await user("opNoPrices", "OPERATOR", ["CATALOG", "FINANCE"]);
+    await user("opNoCustomers", "OPERATOR", ["CUSTOMERS"]);
     await user("buyer", "CUSTOMER");
     productId = (
       await prisma.product.create({
@@ -173,6 +183,36 @@ describeDb("audit routes (real Postgres, real RolesGuard)", () => {
       }
     } finally {
       await prisma.auditLog.delete({ where: { id } }); // the tenant is shared with the cases below
+    }
+  });
+
+  it("W-3030: whoever opens customers reads the tier line there, and no price line", async () => {
+    const customerId = "c-tier";
+    const refs = [{ type: "Customer", id: customerId }];
+    await prisma.$transaction((tx) =>
+      writeAuditEvent(tx, {
+        tenantId,
+        action: "customer.price-tier-changed",
+        entity: refs[0],
+        actor: { userId: staff.admin, impersonatedBy: null, via: "STAFF" },
+        before: { pricingTier: 1 },
+        after: { pricingTier: 3 },
+        refs,
+      }),
+    );
+    const tier = `/audit/history?entityType=Customer&entityId=${customerId}`;
+    try {
+      const res = await get(tier, "opNoPrices", "OPERATOR");
+      expect(res.status).toBe(200);
+      expect(res.body.entries).toMatchObject([
+        { label: "Price tier changed", before: { pricingTier: 1 }, after: { pricingTier: 3 } },
+      ]);
+      const prices = `/audit/history?entityType=Product&entityId=${productId}`;
+      expect((await get(prices, "opNoPrices", "OPERATOR")).status).toBe(403);
+      expect((await get("/audit/activity", "opNoPrices", "OPERATOR")).status).toBe(403);
+      expect((await get(tier, "opNoCustomers", "OPERATOR")).status).toBe(403);
+    } finally {
+      await prisma.auditLog.deleteMany({ where: { tenantId, entityId: customerId } });
     }
   });
 

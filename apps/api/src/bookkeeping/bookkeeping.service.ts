@@ -615,7 +615,7 @@ export class BookkeepingService implements OnModuleInit {
         code: API_ERROR_CODES.EXPENSE_KEY_CONFLICT,
         idField: "savedExpenseId",
         message:
-          "Your first try was saved as an expense, so these changes were not saved. Open the saved expense to make them.",
+          "Your first try was saved as an expense, so these changes were not saved. Open your expenses to make them.",
       },
       gone: {
         code: API_ERROR_CODES.EXPENSE_REPLAY_TARGET_REMOVED,
@@ -715,7 +715,7 @@ export class BookkeepingService implements OnModuleInit {
     const expense: any = idempotencyKey
       ? await this.prisma.tenantTransaction((tx) => replay.inTx(tx, () => write(tx)))
       : await write(this.prisma.forTenant());
-    if (expense.twinId) return finish(await replay.replay(expense.twinId));
+    if (expense.twin) return finish(await replay.replay(expense.twin));
     await this.maybeConvertToVendorBill(expense, idempotencyKey && `expense:${expense.id}`);
     return expense;
   }

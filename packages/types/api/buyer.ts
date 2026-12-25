@@ -380,6 +380,10 @@ export interface BuyerOrderLine {
   categoryTaxAmount: DecimalWire;
   /** units_v1: sold by a non-pack unit (Case, Pallet, Piece…) — null = the pack. */
   unitLabel: string | null;
+  /** The stored pack of a box-split or unit line. */
+  unitsPerBox?: number | null;
+  /** W-2968, detail only, Case lines: the price this line gets if its count changes. */
+  changedUnitPrice?: number;
   /** Per-line note, buyer-visible. */
   notes: string | null;
   /** #2717 M3: frozen components of a composed line; absent on a plain line. */

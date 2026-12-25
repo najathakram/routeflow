@@ -6,6 +6,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { fromCents, toCents } from "@routeflow/pricing";
+import { asPaymentServiceError, paymentServiceUnreachable } from "./payment-service-unreachable";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { addonCatalogInvalidException } from "./addon-catalog-invalid";
 import {
@@ -275,7 +276,7 @@ export class CatchupCheckoutService {
     const markers = readCatchupMarkers(markerRows);
     const override = markers.billingStartOverride;
     if (override && !override.ok) ineligible.push("invalid_billing_start");
-    const plan = planCatchup({
+    const planInput = {
       now,
       monthly,
       addons,
@@ -284,7 +285,14 @@ export class CatchupCheckoutService {
       // an override REPLACES the first-activation term of the floor; with none the planner reads the first activation
       billingStart: override?.ok ? override.billingStart : null,
       manual: { activations: markers.activations },
-    });
+    };
+    let plan = planCatchup(planInput);
+    // W-3024: the first charge date doesn't depend on price, so a move is read for that date and the plan priced again
+    const later = plan.ok && (await this.movedCard(tenantId, plan.trialEndAt, { readOnly: true }));
+    if (later) {
+      planPriceData = later.priceData;
+      plan = planCatchup({ ...planInput, move: later.move });
+    }
     if (!plan.ok) ineligible.push(plan.reason);
     if (plan.ok) {
       // an OPEN RfInvoice whose period cannot be placed would be left standing beside the card subscription
@@ -341,6 +349,17 @@ export class CatchupCheckoutService {
       _inputs: { planPriceData, addonLines: lines.lineItems, addonSkus: lines.skus },
       _catalogInvalid: lines.invalid,
     };
+  }
+
+  /** The card line of a catch-up first charged on `at`, when a scheduled move has applied by then; else null. */
+  private async movedCard(tenantId: string, at: Date, opts: { readOnly?: boolean } = {}) {
+    const move = await this.pricing.scheduledPrice(tenantId, at);
+    if (!move) return null;
+    const priceData = await this.pricing.checkoutPriceData(tenantId, "month", undefined, {
+      ...opts,
+      plan: move,
+    });
+    return { move, priceData };
   }
 
   /**
@@ -407,9 +426,7 @@ export class CatchupCheckoutService {
     // validated before anything is claimed or created
     const successPath = safePath(opts.successPath, API_BILLING_RETURN_PATHS.plan);
     const cancelPath = safePath(opts.cancelPath, API_BILLING_CANCEL_PATH);
-    if (!this.stripe.isConfigured) {
-      throw new ServiceUnavailableException("Stripe is not configured.");
-    }
+    if (!this.stripe.isConfigured) throw paymentServiceUnreachable();
     const report = await this.plan(tenantId, now);
     if (report._catalogInvalid?.length) {
       // B1102: the coded 409 + the platform notice, BEFORE the plan's own (misleading) card-billable refusal.
@@ -464,7 +481,9 @@ export class CatchupCheckoutService {
       }
       // W-810: plan() names the products by id only (it is a read); the session is the one place that makes
       // sure they exist and are active in Stripe.
-      const planPriceData = await this.pricing.checkoutPriceData(tenantId, "month");
+      const moved = await this.movedCard(tenantId, fresh.plan.trialEndAt);
+      const planPriceData =
+        moved?.priceData ?? (await this.pricing.checkoutPriceData(tenantId, "month"));
       const addonLines = await this.mutations.checkoutAddonLines(tenantId, "month", {
         quiet: true,
       });
@@ -494,6 +513,7 @@ export class CatchupCheckoutService {
         planPriceData,
         addonLines: addonLines.lineItems,
         addonSkus: addonLines.skus,
+        moved: !!moved,
         plan: fresh.plan,
         now,
         // PATHS (billing-return-paths.ts), joined to the one web base (webBaseUrl) by the one helper
@@ -518,6 +538,8 @@ export class CatchupCheckoutService {
         );
       if (err instanceof ChangedUnderClaim) throw changed();
       this.logger.error(`catch-up session for ${tenantId} failed: ${(err as Error).message}`);
+      const unreachable = asPaymentServiceError(err);
+      if (unreachable !== err) throw unreachable;
       throw new ServiceUnavailableException(
         "We couldn't create the catch-up checkout. Nothing was charged. Please try again.",
       );

@@ -7,6 +7,7 @@ import { BRAND } from "../common/brand";
 import { createPaymentSeeder } from "../common/testing/payment-db-harness";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { createPaymentRowInTx } from "../invoices/payment-row-writer";
+import { writeCustomerPriceTierLine, writePriceLines } from "../products/price-audit";
 import { PrismaService } from "../prisma/prisma.service";
 import { TenantContextService } from "../tenant/tenant-context.service";
 import { writeAuditEvent, type AuditEvent } from "./audit-event";
@@ -318,5 +319,48 @@ describeDb("readAuditHistory (real Postgres)", () => {
       actor: { id: null, name: `${BRAND.name} support` },
       bySupport: true,
     });
+  });
+
+  it("W-2963: two products re-priced in one tx: a History line each, one Activity line with the count", async () => {
+    const t = await seed.tenant("prices");
+    const change = (productId: string) => ({
+      productId,
+      before: { pricePerUnit: "1.00" },
+      after: { pricePerUnit: "2.00" },
+    });
+    await prisma.$transaction((tx) => writePriceLines(tx, t, [change("p-a"), change("p-b")]));
+    const history = await read(t, { entity: { type: "Product", id: "p-a" } });
+    expect(history.entries.map((e) => [e.action, e.after])).toEqual([
+      ["product.price-changed-part", { pricePerUnit: 2 }],
+    ]);
+    const feed = await read(t, { area: "PRICES" });
+    expect(feed.entries.map((e) => [e.action, e.after])).toEqual([
+      ["products.prices-changed", { products: 2 }],
+    ]);
+  });
+
+  it("W-3030: a tier line is in the customer's History and Activity by name, never another tenant's", async () => {
+    const t = await seed.tenant("tier");
+    const other = await seed.tenant("tier-other");
+    const id = await seed.customer(t);
+    // a consent row on the same customer is not a History line
+    await prisma.auditLog.create({
+      data: {
+        tenantId: t,
+        action: "customer.consent.import",
+        entityType: "Customer",
+        entityId: id,
+      },
+    });
+    await prisma.$transaction((tx) => writeCustomerPriceTierLine(tx, t, id, 1, 3, sys));
+    const entity = { type: "Customer", id };
+    const { businessName } = await prisma.customer.findUniqueOrThrow({ where: { id } });
+    for (const scope of [{ entity }, { area: "PRICES" as const }]) {
+      const { entries } = await read(t, scope);
+      expect(entries.map((e) => [e.action, e.after, e.refs[0].label])).toEqual([
+        ["customer.price-tier-changed", { pricingTier: 3 }, businessName],
+      ]);
+    }
+    expect((await read(other, { entity })).entries).toEqual([]);
   });
 });

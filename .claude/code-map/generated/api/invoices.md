@@ -39,7 +39,7 @@
 - `apps/api/src/invoices/dto/kpi-summary.dto.ts`: `KpiSummaryDto`
 - `apps/api/src/invoices/dto/list-invoices.dto.ts`: `ListInvoicesDto`
 - `apps/api/src/invoices/dto/payment-preview.dto.ts`: `PaymentPinDto`, `PaymentPreviewDto`
-- `apps/api/src/invoices/dto/price-adjustment.dto.ts`: `PriceAdjustmentItemDto`, `PriceAdjustmentDto`
+- `apps/api/src/invoices/dto/price-adjustment.dto.ts`: `PriceAdjustmentItemDto`, `PriceAdjustmentDto`, `type PriceAdjustmentInput`
 - `apps/api/src/invoices/dto/unvoid-invoice.dto.ts`: `UnvoidInvoiceDto`
 - `apps/api/src/invoices/dto/update-from-order.dto.ts`: `UpdateFromOrderPreviewDto`, `UpdateFromOrderApplyDto`, `UpdateFromOrderInvoiceBlockDto`
 - `apps/api/src/invoices/dto/update-invoice-terms.dto.ts`: `UpdateInvoiceTermsDto`
@@ -204,7 +204,7 @@
 - `apps/api/src/invoices/payments-csv.ts`: `PAYMENTS_CSV_HEADER`, `buildPaymentsCsv(rows)`
 - `apps/api/src/invoices/pdf-product-totals.tsx`: `PdfProductTotals({…})`
 - `apps/api/src/invoices/pending-mirror.ts`: `resolvePendingMirror(featureConfig, tenantId, inv, order)`
-- `apps/api/src/invoices/price-adjustment-ledger.ts`: `syncLedgerAfterPriceChange(deps, inv, items, adjustedItemIds, tx)`, `buildPriceAdjustmentUpdates(args)`, `priceAdjustmentTaxState(inv, isTaxExempt, preferredRate?)`, `totalsFromLines(lines, invoice, isTaxExempt, discountBase)`, `assertAdjustedTotalsSane(inv, updates, isTaxExempt)`, `type PriceReferenceDb`, `preflightBulkPriceAdjustment(plans, isTaxExempt, db, tenantId, orderInvoiceCounts?, creditCheck?)`, `assertBulkRaiseCredit(db, plans, projected, creditCheck)`, `bulkChangedPrices(items, requested)`, `applyBulkPriceAdjustment(plans, apply, sourceId?)`, `loadPriceAdjustmentReference(tx, items, localPriceMap)`, `lockInvoiceForPriceAdjustment(tx, inv)`, `overpaymentOf(confirmedPaid, newTotal)`, `assertNotOverpaidByPriceChange(confirmedPaid, newTotal, inv)`, `commitPriceAdjustment(args)`
+- `apps/api/src/invoices/price-adjustment-ledger.ts`: `syncLedgerAfterPriceChange(deps, inv, items, adjustedItemIds, tx)`, `buildPriceAdjustmentUpdates(args)`, `priceAdjustmentTaxState(inv, isTaxExempt, preferredRate?)`, `totalsFromLines(lines, invoice, isTaxExempt, discountBase)`, `assertAdjustedTotalsSane(inv, updates, isTaxExempt)`, `type PriceReferenceDb`, `preflightBulkPriceAdjustment(plans, isTaxExempt, db, tenantId, orderInvoiceCounts?, creditCheck?, leaveOut)`, `assertBulkRaiseCredit(db, plans, projected, creditCheck, preview)`, `bulkWriteOrder(db, plans, projected, creditCheck)`, `bulkChangedPrices(items, requested)`, `applyBulkPriceAdjustment(plans, apply, sourceId?)`, `loadPriceAdjustmentReference(tx, items, localPriceMap)`, `lockInvoiceForPriceAdjustment(tx, inv)`, `overpaymentOf(confirmedPaid, newTotal)`, `assertNotOverpaidByPriceChange(confirmedPaid, newTotal, inv)`, `commitPriceAdjustment(args)`
 - `apps/api/src/invoices/product-door-guard.ts`: `assertNoNewProductLines(prisma, lines, invoiceId?)`, `assertDuplicateTakesNoProducts(prisma, invoiceId)`
 - `apps/api/src/invoices/regulated-content-change.ts`: `interface RegulatedLineContent`, `regulatedContentChanged(before, after)`
 - `apps/api/src/invoices/remainder-overbill-report.ts`: `allocateExtra(all, entitled)`, `interface RemainderRow`, `summarizeRemainders(rows)`, `findRemainderOverbills(db)`

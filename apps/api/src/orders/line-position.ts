@@ -180,10 +180,12 @@ export async function restampKeptLines(
     status?: string | null;
   }>,
   plan: SlotPlanner,
+  keptIds: ReadonlyArray<string> = [],
 ): Promise<void> {
   for (const kept of lines) {
     const slot = plan.slotOf(kept.id);
-    const keptRow = kept.productId == null || kept.status === "CANCELLED";
+    const keptRow =
+      kept.productId == null || kept.status === "CANCELLED" || keptIds.includes(kept.id);
     if (keptRow && slot !== undefined && kept.position !== slot) {
       await tx.orderItem.update({ where: { id: kept.id }, data: { position: slot } });
     }
@@ -201,7 +203,8 @@ export async function settleReplaceSlots(
   kept: Parameters<typeof restampKeptLines>[1],
   plan: SlotPlanner,
   restamp: boolean,
+  keptIds?: ReadonlyArray<string>,
 ): Promise<void> {
-  if (restamp) await restampKeptLines(tx, kept, plan);
+  if (restamp) await restampKeptLines(tx, kept, plan, keptIds);
   await densifyOrderLines(tx, orderId);
 }
