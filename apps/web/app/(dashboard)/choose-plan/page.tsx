@@ -28,15 +28,13 @@ import {
   type QuoteResult,
 } from "@/lib/api/billing";
 
-// undefined is a price not read yet; null is a plan with no list price
-const money = (n: number | null | undefined) =>
-  n === undefined
-    ? "\u2014"
-    : n === null
-      ? "Custom"
-      : Number.isInteger(n)
-        ? `$${n.toLocaleString()}`
-        : fmt(n);
+// undefined is a price not read yet; null or empty is a plan with no list price. The catalog sends prices as text.
+const money = (v: number | string | null | undefined) => {
+  if (v === undefined) return "\u2014";
+  if (v === null || v === "") return "Custom";
+  const n = Number(v);
+  return Number.isInteger(n) ? `$${n.toLocaleString()}` : fmt(n);
+};
 
 /** The sales hand-off already used elsewhere in the app — a CONTACT_SALES quote (a custom
  *  plan on either side) links here instead of posting a plan change. */

@@ -28,12 +28,16 @@ let mockSub: unknown;
 let mockCurrent = "GROWTH";
 let mockAction = "SUBSCRIBE";
 let mockRecRead = true;
+let mockPrices: unknown[] | null = null;
 jest.mock("@/lib/api/billing", () => ({
   ...jest.requireActual("@/lib/api/billing"),
   usePlans: () => ({
     isLoading: false,
     data: {
-      plans: [
+      plans: mockPrices?.map((v, i) => ({
+        ...plan(`P${i}`, `P${i}`, 1, i),
+        monthlyPrice: v,
+      })) ?? [
         plan("GROWTH", "Growth", 249, 1),
         plan("SCALE", "Scale", 599, 2),
         plan("ENTERPRISE", "Enterprise", null, 3),
@@ -85,6 +89,7 @@ beforeEach(() => {
   mockCurrent = "GROWTH";
   mockAction = "SUBSCRIBE";
   mockRecRead = true;
+  mockPrices = null;
 });
 
 it("own plan: card, plan line and due today read the special price; other cards the list price", () => {
@@ -152,4 +157,20 @@ it("an agreed price with cents reads as the confirm writes it", () => {
   mockSub = view({ monthlyPrice: 99.5, ownPrice: { monthly: 99.5 } });
   render(<ChoosePlanPage />);
   expect(card("Growth").getByText("$99.50")).toBeInTheDocument();
+});
+
+// the catalog sends a price as text ("99"), a quote and the subscription as a number
+it.each([
+  ["99", "$99"],
+  ["99.00", "$99"],
+  ["99.50", "$99.50"],
+  [100, "$100"],
+  [99.5, "$99.50"],
+  [null, "Custom"],
+  ["", "Custom"],
+  [undefined, "\u2014"],
+])("a list price of %p reads %s on its card", (value, shown) => {
+  mockPrices = [value];
+  render(<ChoosePlanPage />);
+  expect(card("P0").getByText(shown as string)).toBeInTheDocument();
 });
