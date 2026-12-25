@@ -144,6 +144,40 @@ describeDb("W-3005 a lost answer on a supplier payment — real Postgres", () =>
     expect(await code(part(w, billId, 50, "h"))).toBe("SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED");
   });
 
+  it("kept as credit, then sent again with a bill: 409, the credit is still there", async () => {
+    const { w, billId } = await world("credit-bill");
+    await record(w, 75, [], "cb");
+    expect(await code(record(w, 75, [{ vendorBillId: billId, amount: 75 }], "cb"))).toBe(
+      "SUPPLIER_PAYMENT_KEY_CONFLICT",
+    );
+    expect(await money(w, billId)).toEqual({ payments: 0, paid: 0, credits: 1, credit: 75 });
+  });
+
+  it("a removed payment sent again with another body answers 410 on both routes", async () => {
+    const { w, billId } = await world("gone-changed");
+    const first = await record(w, 100, [{ vendorBillId: billId, amount: 100 }], "g");
+    await part(w, billId, 50, "h");
+    const half = await rig.prisma.billPayment.findFirstOrThrow({
+      where: { vendorBillId: billId, amount: 50 },
+    });
+    for (const id of [first.payments[0].id, half.id]) {
+      await rig.inTenant(w, () => rig.bills.movePaymentToSupplierCredit(billId, id, w.userId));
+    }
+    expect(await code(record(w, 100, [], "g"))).toBe("SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED");
+    expect(await code(part(w, billId, 60, "h"))).toBe("SUPPLIER_PAYMENT_REPLAY_TARGET_REMOVED");
+  });
+
+  it("two bodies at the same time with one key (credit, bill): one saved, the other 409", async () => {
+    const { w, billId } = await world("race-bodies");
+    const answers = await Promise.all([
+      code(record(w, 75, [], "rb")),
+      code(record(w, 75, [{ vendorBillId: billId, amount: 75 }], "rb")),
+    ]);
+    expect(answers.sort()).toEqual(["SUPPLIER_PAYMENT_KEY_CONFLICT", "saved"]);
+    const { paid, credit } = await money(w, billId);
+    expect(paid + credit).toBe(75);
+  });
+
   it.each([
     ["part", (w: BillUnitWorld, billId: string) => part(w, billId, 500, "race")],
     [

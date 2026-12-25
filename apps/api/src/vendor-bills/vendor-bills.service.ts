@@ -3847,6 +3847,8 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       if (excess > 0.001) {
         const credit = await tx.supplierCredit.create({
           data: {
+            // W-3005: kept wholly as credit, the group's id is all a repeat can look up.
+            ...(payments.length ? {} : { id: paymentGroupId }),
             supplierId: dto.supplierId,
             amount: excess,
             balance: excess,
@@ -3878,8 +3880,8 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
   }
 
   /**
-   * The answer of a saved lump-sum payment, read back by its group. An amount kept wholly as credit has no
-   * payment rows (supplier credits are never deleted); otherwise no rows left means they were removed.
+   * The answer of a saved lump-sum payment, read back by its group. "Removed" is judged from saved rows only,
+   * never from `dto` (it may be a changed body): no payment rows and no credit with the group's id.
    */
   private async loadSupplierPayment(paymentGroupId: string, dto: RecordSupplierPaymentDto) {
     const applied = dto.allocations
@@ -3890,7 +3892,9 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       select: { id: true, status: true, totalPaid: true, payments: { where: { paymentGroupId } } },
     });
     const payments = rows.flatMap((b) => b.payments);
-    if (applied.length && !payments.length) return null;
+    const db = this.prisma.forTenant();
+    if (!payments.length && !(await db.supplierCredit.count({ where: { id: paymentGroupId } })))
+      return null;
     const excess = roundMoney(dto.totalAmount - applied.reduce((s, a) => roundMoney(s + a), 0));
     return {
       paymentGroupId,
