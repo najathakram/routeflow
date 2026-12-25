@@ -562,7 +562,7 @@ const CODE_COPY: Record<string, string> = {
   [API_ERROR_CODES.VENDOR_BILL_REPLAY_TARGET_REMOVED]:
     "The bill saved from your first try has since been deleted or voided. Save again to enter it as a new bill.",
   [API_ERROR_CODES.EXPENSE_KEY_CONFLICT]:
-    "Your first try was saved as an expense, so these changes weren't saved. Open the saved expense to make them.",
+    "Your first try was saved as an expense, so these changes weren't saved. Open your expenses to make them.",
   [API_ERROR_CODES.EXPENSE_REPLAY_TARGET_REMOVED]:
     "The expense saved from your first try has since been deleted. Save again to enter it as a new expense.",
 };
