@@ -68,6 +68,14 @@ describe("keptPaidInstantOf (SA-943 MUST 2: an edit never re-stamps)", () => {
     expect(keptPaidInstantOf("2026-10-21", stored, CHI, at2000CdtOct24)).toBe(stored);
   });
 
+  it("W-3064: a typed day, stored as exactly 00:00Z, is that day: resent it is kept, the day before moves it", () => {
+    const typed = new Date("2026-12-01T00:00:00.000Z");
+    expect(keptPaidInstantOf("2026-12-01", typed, CHI)).toBe(typed);
+    expect(keptPaidInstantOf("2026-11-30", typed, CHI).toISOString()).toBe(
+      "2026-11-30T06:00:00.000Z",
+    );
+  });
+
   it("a different date-only day moves to that day's local start", () => {
     expect(keptPaidInstantOf("2026-10-20", stored, CHI, at2000CdtOct24).toISOString()).toBe(
       "2026-10-20T05:00:00.000Z",

@@ -53,6 +53,7 @@ describe("tenantTodayIso / tenantDateOf (SA-943)", () => {
   it("the edit box shows a 21:00 CDT payment on 10-21 as 2026-10-21, not the UTC 10-22", () => {
     expect(tenantDateOf("2026-10-22T02:00:00.000Z", CHI)).toBe("2026-10-21");
     expect(tenantDateOf(null, CHI)).toBe("");
+    expect(tenantDateOf("2026-12-01T00:00:00.000Z", CHI)).toBe("2026-12-01"); // W-3064: a typed day
   });
 });
 
