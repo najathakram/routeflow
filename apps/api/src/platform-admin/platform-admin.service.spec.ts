@@ -3205,8 +3205,8 @@ describe("PlatformAdminService — audit provenance", () => {
       });
 
       describe("a renewal within the hourly check's 48 hours", () => {
-        const soon = new Date(Date.now() + 60 * 60 * 1000);
         const due = () => {
+          const soon = new Date(Date.now() + 60 * 60 * 1000);
           pushed(49900);
           Object.assign(stripe.state.items[0], {
             current_period_start: soon.getTime() / 1000 - 86400,
