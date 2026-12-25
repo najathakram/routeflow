@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { planDisplayName, roundMoney } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import type { PrismaService } from "../prisma/prisma.service";
@@ -10,14 +10,13 @@ import {
 import type { PlanCatalogService, PlanVersionWithCatalog } from "./plan-catalog.service";
 import { resolvePlanVersionId } from "./plan-version-pin";
 import { PLAN_PRICE_INVALID_MESSAGE, resolvePlanPrice } from "./plan-price";
-import { hasCustomFee, holdsPriceFor, overrideOn } from "./price-override";
-import { afterOwnMove } from "./trial-first-charge";
+import { afterOwnMove, holdsPriceFor, overrideOn } from "./price-override";
 
 /**
  * SA-1547 PR-5 (SA-1319 R1 + R1a): a card-first plan pick. NOTHING is written before payment: the chosen plan, its catalog
  * version and its quoted price ride on the Checkout Session's metadata (and its terms hash), and the paid completion applies
  * them once. This file holds the READS a pick needs: the one published-catalog check a self-serve pick must pass (subscribe
- * calls it too: no second copy of the rule), the LITE and quoted-fee refusals, and the terms the offer is built from.
+ * calls it too: no second copy of the rule), the LITE refusal, and the terms the offer is built from.
  */
 
 /** Custom (Enterprise) plans are negotiated, never self-service. */
@@ -115,8 +114,8 @@ export interface PickTerms {
 }
 
 /**
- * Read-only: refuses a pick the business may not make, and says what the offer must bill. LITE takes no planKey (400);
- * a business that was charged a quoted fee may pick only the plan it is on (409). Writes nothing.
+ * Read-only: refuses a pick the business may not make, and says what the offer must bill. LITE takes no planKey (400).
+ * Writes nothing.
  */
 export async function readPickTerms(
   d: {
@@ -132,9 +131,6 @@ export async function readPickTerms(
     select: {
       plan: true,
       planVersionId: true,
-      status: true,
-      readOnlyReason: true,
-      trialEndsAt: true,
       subscription: {
         select: {
           planKey: true,
@@ -142,8 +138,6 @@ export async function readPickTerms(
           priceOverrideMonthly: true,
           priceOverrideAnnual: true,
           priceOverridePlanKey: true,
-          stripeSubId: true,
-          nextChargeAt: true,
         },
       },
     },
@@ -176,16 +170,8 @@ export async function readPickTerms(
     if (!own.ok || !(own.monthly > 0)) throw planPriceInvalid();
     return { planKey, planName, planVersionId: pinned.id, sameAsPinned: true, monthly: null };
   }
-  // W-3058: a business nobody has charged yet leaves a quoted fee behind on the plan it was set for. One that was charged
-  // keeps today's rule: a fee in use (either column counts, as at completion) is changed by asking us.
-  const row =
-    sub && (await afterOwnMove(d.prisma, tenantId, tenant, sub, { from: current, to: planKey }));
-  if (hasCustomFee(sub, current) && row?.priceOverridePlanKey == null) {
-    throw new ConflictException({
-      code: API_ERROR_CODES.CUSTOM_FEE_PLAN_PICK_REFUSED,
-      message: "Your plan has a quoted price. Ask us to change it.",
-    });
-  }
+  // W-3058: a quoted fee stays behind on the plan it was set for.
+  const row = sub && afterOwnMove(sub, { from: current, to: planKey });
   // the ONE price rule (resolvePlanPrice): a plan with no usable positive price is never quoted, so never a $0 session
   const price = resolvePlanPrice(def, overrideOn(row, planKey));
   if (!price.ok || !(price.monthly > 0)) throw planPriceInvalid();

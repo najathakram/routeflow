@@ -1,6 +1,6 @@
 import * as fs from "fs";
 import * as path from "path";
-import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { planDisplayName } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { assertSelfServePlanDef, readPickSession, readPickTerms } from "./self-checkout-plan-pick";
@@ -173,14 +173,10 @@ describe("readPickTerms: what the offer is built from (reads only)", () => {
     ["monthly", { priceOverrideMonthly: "150.00" }],
     ["annual-only (m-4)", { priceOverrideAnnual: "990.00" }],
   ])(
-    "R12: a charged business with a quoted fee (%s) may pick only the plan it is on; another plan is a coded 409",
+    "W-3058: a charged business with a quoted fee (%s) is offered another plan at its list price, never refused",
     async (_n, fee) => {
       const h = make({ sub: own(fee), tenant: { status: "ACTIVE" } });
-      const err = await rejection(readPickTerms(h.d, "t1", "CORE"));
-      expect(err).toBeInstanceOf(ConflictException);
-      expect(err.getResponse()).toMatchObject({
-        code: API_ERROR_CODES.CUSTOM_FEE_PLAN_PICK_REFUSED,
-      });
+      expect((await readPickTerms(h.d, "t1", "CORE")).monthly).toBe(199);
       expect(await readPickTerms(h.d, "t1", "STARTER")).toMatchObject({ sameAsPinned: true });
     },
   );

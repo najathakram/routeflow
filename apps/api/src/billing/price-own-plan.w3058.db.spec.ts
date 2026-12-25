@@ -387,9 +387,25 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
   const firstChargePaid = async (id: string, card: any) => {
     jest.setSystemTime(new Date("2027-01-05T15:00:00.000Z"));
     card.fake.state.status = "active";
-    const next = new Date("2027-02-01T12:00:00.000Z");
-    card.fake.state.items[0].current_period_end = next.getTime() / 1000;
-    await prisma.tenantSubscription.update({ where: { tenantId: id }, data: { periodEnd: next } });
+    const periodStart = new Date("2027-01-01T12:00:00.000Z");
+    const periodEnd = new Date("2027-02-01T12:00:00.000Z");
+    Object.assign(card.fake.state.items[0], {
+      current_period_start: periodStart.getTime() / 1000,
+      current_period_end: periodEnd.getTime() / 1000,
+    });
+    await prisma.tenantSubscription.update({
+      where: { tenantId: id },
+      data: { periodStart, periodEnd },
+    });
+  };
+  /** What Stripe adds to the bill for the price it was just sent: its own sum, from its own item. */
+  const stripeCharges = (card: any, fromCents: number) => {
+    const { current_period_start: start, current_period_end: end } = card.fake.state.items[0];
+    const sent = card.fake.updateSubscription.mock.calls.at(-1)[1];
+    if (sent.proration_behavior !== "create_prorations") return 0;
+    const left = (end - Date.now() / 1000) / (end - start);
+    const { unit_amount } = sent.items[0].price_data;
+    return (Math.round(unit_amount * left) - Math.round(fromCents * left)) / 100;
   };
   const mark = async (id: string) => (await row(id)).priceOverridePlanKey;
   const booked = async (id: string) => Number((await row(id)).basePriceSnapshot);
@@ -579,7 +595,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
       expect([billedCents(card), (await page(id)).monthlyPrice]).toEqual([SPECIAL * 100, SPECIAL]);
     });
 
-    it("scheduled in the free days and asked again after the first charge: the price stays where it was left", async () => {
+    it("scheduled in the free days and asked again after the first charge: the price is still for Scale", async () => {
       const { id, card } = await withCard({ plan: "SCALE" });
       await api.downgrade(user(id), { targetPlanKey: "GROWTH" } as any);
       await prisma.tenant.update({ where: { id }, data: { status: "ACTIVE" } });
@@ -642,31 +658,130 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
     });
   });
 
-  describe("after the first charge the price moves along, as before", () => {
-    const paying = async () => {
-      const id = await business();
-      // out and back in the trial, so the price names its plan
-      await pick(id, "SCALE");
-      await pick(id, "GROWTH");
+  describe("a business that already pays its special price", () => {
+    const paying = async (o: Start = {}) => {
+      const id = await business(o);
       const card = await pay(await openPage(id));
       await prisma.tenant.update({ where: { id }, data: { status: "ACTIVE" } });
       await firstChargePaid(id, card);
-      expect(await mark(id)).toBe("GROWTH");
+      expect([await booked(id), billedCents(card)]).toEqual([SPECIAL, SPECIAL * 100]);
       return { id, card };
     };
+    /** The renewal of February 1: the price reaches the card the day before, the plan the night after. */
+    const renew = async () => {
+      jest.setSystemTime(new Date("2027-01-31T18:00:00.000Z"));
+      await scheduled.applyDue();
+      jest.setSystemTime(new Date("2027-02-02T02:00:00.000Z"));
+      await cron.applyScheduledDowngrades();
+    };
 
-    it("moves itself to Scale: $100, and no plan is named any more", async () => {
+    it("moves up to Scale: shown $499 and the part due today, and Stripe charges that to the cent", async () => {
       const { id, card } = await paying();
+      const { change } = await quote(id, "SCALE");
+      // $399 more a month, for the 26.875 of 31 days left
+      expect(change).toMatchObject({ action: "UPGRADE", ownPrice: null, proratedNow: 345.91 });
+      expect(change.warning).toBeUndefined();
       const res: any = await api.upgrade(user(id), { planKey: "SCALE" } as any);
-      expect(res).toMatchObject({ proratedNow: 0, note: expect.stringContaining("custom fee") });
+      expect(res.proratedNow).toBe(345.91);
+      expect(res.note).toBeUndefined();
+      expect(stripeCharges(card, SPECIAL * 100)).toBe(345.91);
       expect([await booked(id), billedCents(card), await mark(id)]).toEqual([
+        SCALE,
+        SCALE * 100,
+        "GROWTH",
+      ]);
+      const moved = await prisma.billingEvent.findFirstOrThrow({
+        where: { tenantId: id, type: "plan.changed" },
+        orderBy: { createdAt: "desc" },
+      });
+      expect(Number(moved.amountDelta)).toBe(SCALE - SPECIAL);
+    });
+
+    it("Growth, Scale, Growth: back on its own plan it is shown and billed $100, from the renewal", async () => {
+      const { id, card } = await paying();
+      await api.upgrade(user(id), { planKey: "SCALE" } as any);
+      const { change } = await quote(id, "GROWTH");
+      expect(change).toMatchObject({ action: "DOWNGRADE", ownPrice: SPECIAL, proratedNow: null });
+      expect(change.warning).toBeUndefined();
+      const sent = card.fake.updateSubscription.mock.calls.length;
+      await api.downgrade(user(id), { targetPlanKey: "GROWTH" } as any);
+      expect(card.fake.updateSubscription.mock.calls).toHaveLength(sent);
+      expect(mails.at(-1)?.text).toContain("$100.00");
+      await renew();
+      expect(card.fake.updateSubscription.mock.calls.at(-1)[1].proration_behavior).toBe("none");
+      expect([(await row(id)).planKey, await booked(id), billedCents(card)]).toEqual([
+        "GROWTH",
         SPECIAL,
         SPECIAL * 100,
-        null,
+      ]);
+      // and up once more: the list price again
+      await api.upgrade(user(id), { planKey: "SCALE" } as any);
+      expect([await booked(id), billedCents(card)]).toEqual([SCALE, SCALE * 100]);
+    });
+
+    it("moves down: nothing today, the lower plan's list price from the renewal", async () => {
+      const { id, card } = await paying({ plan: "SCALE" });
+      const { change } = await quote(id, "GROWTH");
+      expect(change).toMatchObject({ action: "DOWNGRADE", ownPrice: null, proratedNow: null });
+      expect(change.warning).toBeUndefined();
+      const sent = card.fake.updateSubscription.mock.calls.length;
+      await api.downgrade(user(id), { targetPlanKey: "GROWTH" } as any);
+      expect(card.fake.updateSubscription.mock.calls).toHaveLength(sent);
+      expect(mails.at(-1)?.text).toContain("$249.00");
+      expect((await page(id)).monthlyPrice).toBe(SPECIAL);
+      await renew();
+      expect([(await row(id)).planKey, await booked(id), billedCents(card)]).toEqual([
+        "GROWTH",
+        GROWTH,
+        GROWTH * 100,
       ]);
     });
 
-    it("the platform admin moves it to Scale: the same", async () => {
+    it("moves down and keeps its plan after all: $100 again, on the page and on the card", async () => {
+      const { id, card } = await paying({ plan: "SCALE" });
+      await api.downgrade(user(id), { targetPlanKey: "GROWTH" } as any);
+      jest.setSystemTime(new Date("2027-01-31T18:00:00.000Z"));
+      await scheduled.applyDue();
+      expect(billedCents(card)).toBe(GROWTH * 100);
+      expect((await quote(id, "SCALE")).change).toMatchObject({
+        action: "KEEP_CURRENT",
+        ownPrice: SPECIAL,
+      });
+      await api.resume(user(id));
+      expect([billedCents(card), (await page(id)).monthlyPrice, await booked(id)]).toEqual([
+        SPECIAL * 100,
+        SPECIAL,
+        SPECIAL,
+      ]);
+    });
+
+    it("moves up to where it pays less: $0 is shown and Stripe neither charges nor gives back", async () => {
+      const { id, card } = await paying({ plan: "SCALE" });
+      await api.downgrade(user(id), { targetPlanKey: "GROWTH" } as any);
+      await renew();
+      // a new month, $249 paid
+      Object.assign(card.fake.state.items[0], {
+        current_period_start: Date.parse("2027-02-01T12:00:00.000Z") / 1000,
+        current_period_end: Date.parse("2027-03-01T12:00:00.000Z") / 1000,
+      });
+      await prisma.tenantSubscription.update({
+        where: { tenantId: id },
+        data: {
+          periodStart: new Date("2027-02-01T12:00:00.000Z"),
+          periodEnd: new Date("2027-03-01T12:00:00.000Z"),
+        },
+      });
+      expect((await quote(id, "SCALE")).change).toMatchObject({
+        action: "UPGRADE",
+        ownPrice: SPECIAL,
+        proratedNow: 0,
+      });
+      const res: any = await api.upgrade(user(id), { planKey: "SCALE" } as any);
+      expect([res.proratedNow, stripeCharges(card, GROWTH * 100)]).toEqual([0, 0]);
+      expect([await booked(id), billedCents(card)]).toEqual([SPECIAL, SPECIAL * 100]);
+    });
+
+    it("the platform admin moves it to Scale: $100 goes along, as decided", async () => {
       const { id, card } = await paying();
       await admin.updatePlan(id, { plan: "SCALE", reason: "asked by phone" } as any, null as any);
       expect([await booked(id), billedCents(card), await mark(id)]).toEqual([

@@ -158,6 +158,7 @@ import {
   markAfterMove,
   mergeOverride,
   monthlyStep,
+  stepsDown,
   overrideColumns,
   overrideOn,
   priceOverrideAudit,
@@ -1271,6 +1272,10 @@ export class PlatformAdminService {
       before: priceOverrideOf(priorSub, fromKey),
       after: priceOverrideOf(ownSub, definition.planKey),
     };
+    const list = {
+      before: Number(fromDefinition?.monthlyPrice ?? 0),
+      after: Number(definition.monthlyPrice ?? 0),
+    };
     const proratedNow =
       isRankedPlanChange && rankTo > rankFrom
         ? feeFollows(fees)
@@ -1281,10 +1286,7 @@ export class PlatformAdminService {
                 periodStart: priorSub?.periodStart ?? null,
                 periodEnd: priorSub?.periodEnd ?? null,
               },
-              monthlyStep(fees, {
-                before: Number(fromDefinition?.monthlyPrice ?? 0),
-                after: Number(definition.monthlyPrice ?? 0),
-              }),
+              monthlyStep(fees, list),
             )
         : null;
 
@@ -1345,7 +1347,7 @@ export class PlatformAdminService {
       version,
       fromVersion,
       def: definition,
-      proration: isUpgrade ? "create_prorations" : "none",
+      proration: isUpgrade && !stepsDown(fees, list) ? "create_prorations" : "none",
       stopBillingAddons: stopsBilling,
       fromPlanKey: fromKey,
       actorId: adminId,

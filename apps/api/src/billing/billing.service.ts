@@ -61,6 +61,7 @@ import { fromCents, roundMoney, toCents } from "@routeflow/pricing";
 import {
   type PricePushOptions,
   type PricePushResult,
+  afterOwnMove,
   hasCustomFee,
   priceOverrideIdempotencyKey,
   priceOverrideOf,
@@ -121,7 +122,7 @@ import {
   firstChargeAnchor,
   planCheckoutAnchor,
 } from "./checkout-anchor";
-import { afterOwnMove, liveTrialEnd, readTrialCharge } from "./trial-first-charge";
+import { liveTrialEnd, readTrialCharge } from "./trial-first-charge";
 import { addBoundaryMonths, snapToBoundary } from "./rf-invoice/calendar-windows";
 import { CatchupClaimService } from "./catchup-claim.service";
 import { DunningService } from "./dunning.service";
@@ -2717,7 +2718,6 @@ export class BillingService {
         priceOverrideMonthly: true,
         priceOverrideAnnual: true,
         priceOverridePlanKey: true,
-        nextChargeAt: true,
         planKey: true,
         stripeCustomerId: true,
         // X1: the stale/duplicate-checkout guard judges from these (and re-reads them under the lock).
@@ -2727,15 +2727,7 @@ export class BillingService {
         // SAME read (no extra query) for the conversion judgement below.
         trialConvertedAt: true,
         // W-1509: the class rides the same read for the non-PRODUCTION checkout notice (no extra query, X1).
-        tenant: {
-          select: {
-            status: true,
-            readOnlyReason: true,
-            class: true,
-            plan: true,
-            trialEndsAt: true,
-          },
-        },
+        tenant: { select: { status: true, readOnlyReason: true, class: true, plan: true } },
       },
     });
 
@@ -3161,11 +3153,8 @@ export class BillingService {
     const pickMovesPlan =
       applyPick && !!planKeyForCheckout && normalizePlanKey(planKeyForCheckout) !== heldPlanKey;
     const ownPrice =
-      pickMovesPlan && existingOverride?.tenant
-        ? await afterOwnMove(this.prisma, tenantId, existingOverride.tenant, existingOverride, {
-            from: heldPlanKey,
-            to: planKeyForCheckout as string,
-          })
+      pickMovesPlan && existingOverride
+        ? afterOwnMove(existingOverride, { from: heldPlanKey, to: planKeyForCheckout as string })
         : existingOverride;
     const writtenPlanKey = planKeyForCheckout ?? heldPlanKey;
     const hasNegotiatedOverride = hasCustomFee(ownPrice, writtenPlanKey);

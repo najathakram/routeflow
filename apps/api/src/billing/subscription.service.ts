@@ -29,7 +29,7 @@ import { billingPauseMode } from "./dunning-config";
 import { isLinkPending } from "./link-pending";
 import { firstChargeAnchor } from "./checkout-anchor";
 import { dunningZone } from "./dunning-zone";
-import { liveTrialEnd, pendingFirstCharge, trialCharge } from "./trial-first-charge";
+import { isFirstCharge, liveTrialEnd, trialCharge } from "./trial-first-charge";
 import { selfCheckoutEligibility } from "./self-checkout-eligibility";
 import { lastPayRequest } from "./pay-request";
 import { PlatformPricingService } from "./platform-pricing.service";
@@ -195,7 +195,7 @@ export class SubscriptionService {
     });
 
     const list = (v: unknown) => (v != null ? Number(v) : null);
-    // W-3058: the special price, and the plan it is for: this one, or the one a trial left it on.
+    // W-3058: the special price, and the plan it is for: this one, or the one the business left it on.
     const countsHere = overrideOn(sub, ent.planKey) != null;
     const ownPlanKey = (countsHere ? ent.planKey : sub?.priceOverridePlanKey) ?? ent.planKey;
     const own = specialFigures(
@@ -309,9 +309,10 @@ export class SubscriptionService {
     ent: { status: string; trialEndsAt?: Date | null },
     sub: { stripeSubId?: string | null; nextChargeAt?: Date | null } | null,
   ): Promise<Date | null> {
-    return ent.status === "ACTIVE"
-      ? pendingFirstCharge(this.prisma, tenantId, ent.trialEndsAt, sub)
-      : null;
+    const at = sub?.stripeSubId ? sub.nextChargeAt : null;
+    if (ent.status !== "ACTIVE" || !at || at <= new Date() || !ent.trialEndsAt) return null;
+    const zone = await dunningZone(this.prisma, tenantId);
+    return isFirstCharge(at, ent.trialEndsAt, zone) ? at : null;
   }
 
   /**

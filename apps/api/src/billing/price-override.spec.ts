@@ -3,6 +3,8 @@ import {
   markAfterMove,
   mergeOverride,
   monthlyStep,
+  afterOwnMove,
+  stepsDown,
   itemUnitAmount,
   overrideOn,
   priceOverrideAudit,
@@ -145,18 +147,40 @@ describe("price-override helpers (SA-733 D8 / M7)", () => {
 
   it.each([
     // [row, from, to, staysBehind, mark after]
-    ["not charged, first move", row(100), "GROWTH", "SCALE", true, "GROWTH"],
-    ["not charged, yearly only", row(null, 900), "GROWTH", "SCALE", true, "GROWTH"],
-    ["not charged, second move", row(100, null, "GROWTH"), "SCALE", "ALL_IN", true, "GROWTH"],
-    ["not charged, and back", row(100, null, "GROWTH"), "SCALE", "GROWTH", true, "GROWTH"],
-    ["not charged, old plan name", row(100), "TEAM", "SCALE", true, "GROWTH"],
-    ["not charged, no price", row(null), "GROWTH", "SCALE", true, null],
+    ["its own move, first", row(100), "GROWTH", "SCALE", true, "GROWTH"],
+    ["its own move, yearly only", row(null, 900), "GROWTH", "SCALE", true, "GROWTH"],
+    ["its own move, second", row(100, null, "GROWTH"), "SCALE", "ALL_IN", true, "GROWTH"],
+    ["its own move, and back", row(100, null, "GROWTH"), "SCALE", "GROWTH", true, "GROWTH"],
+    ["its own move, old plan name", row(100), "TEAM", "SCALE", true, "GROWTH"],
+    ["its own move, no price", row(null), "GROWTH", "SCALE", true, null],
     ["the same plan", row(100), "GROWTH", "TEAM", true, null],
-    ["paying", row(100), "GROWTH", "SCALE", false, null],
-    ["paying, on the price's own plan", row(100, null, "GROWTH"), "TEAM", "SCALE", false, null],
-    ["paying, kept for another", row(100, null, "GROWTH"), "SCALE", "ALL_IN", false, "GROWTH"],
+    ["the back office", row(100), "GROWTH", "SCALE", false, null],
+    [
+      "the back office, on the price's own plan",
+      row(100, null, "GROWTH"),
+      "TEAM",
+      "SCALE",
+      false,
+      null,
+    ],
+    [
+      "the back office, kept for another",
+      row(100, null, "GROWTH"),
+      "SCALE",
+      "ALL_IN",
+      false,
+      "GROWTH",
+    ],
   ] as const)("W-3058 markAfterMove: %s", (_n, r, from, to, staysBehind, mark) => {
     expect(markAfterMove(r, { from, to, staysBehind })).toBe(mark);
+  });
+
+  it("W-3058 afterOwnMove: only the plan the price is for changes", () => {
+    const paying = { ...row(100), planKey: "GROWTH" };
+    expect(afterOwnMove(paying, { from: "GROWTH", to: "SCALE" })).toEqual({
+      ...paying,
+      priceOverridePlanKey: "GROWTH",
+    });
   });
 
   it("W-3058 markAfterMove: a target with no list price takes the price along, whatever it was set for", () => {
@@ -165,13 +189,16 @@ describe("price-override helpers (SA-733 D8 / M7)", () => {
   });
 
   it.each([
-    // [fee before, fee after, what an instant upgrade from $249 to $499 steps by]
-    ["no special price", null, null, 250],
-    ["the price stays behind", 100, null, 399],
-    ["a price above Scale's list stays behind: nothing to pay, nothing given back", 700, null, 0],
-    ["the price is found again", null, 100, 0],
-  ])("W-3058 monthlyStep: %s", (_n, before, after, step) => {
-    expect(monthlyStep({ before, after }, { before: 249, after: 499 })).toBe(step);
+    // [fee before, fee after, what an instant upgrade from $249 to $499 steps by, is it a step down]
+    ["no special price", null, null, 250, false],
+    ["the price stays behind", 100, null, 399, false],
+    ["the price goes along", 100, 100, 0, false],
+    ["a price above Scale's list stays behind: nothing to pay or give back", 700, null, 0, true],
+    ["the price is found again", null, 100, 0, true],
+  ])("W-3058 monthlyStep: %s", (_n, before, after, step, down) => {
+    const list = { before: 249, after: 499 };
+    expect(monthlyStep({ before, after }, list)).toBe(step);
+    expect(stepsDown({ before, after }, list)).toBe(down);
   });
 
   it("sameOverride compares by value across Decimal-ish and number reads, and by plan", () => {

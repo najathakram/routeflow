@@ -145,7 +145,7 @@ export interface SubscriptionView<TDate = string> {
    *  (an older server) reads as `[]`. A capacity SKU is never in it. */
   alreadyHaveAddonSkus?: string[];
   /** W-3038 / W-3058: the business's special price and the plan it is for: the plan it is on (`monthlyPrice` /
-   *  `annualPrice` are then these figures), or the one it left in its trial and finds it on again. `monthly` is null only
+   *  `annualPrice` are then these figures), or the one it left and finds it on again. `monthly` is null only
    *  for a yearly price on a plan with no monthly one. Absent reads as null. */
   ownPrice?: { planKey: string; monthly: number | null; annual: number | null } | null;
   paymentRequired: boolean;

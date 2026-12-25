@@ -1,10 +1,9 @@
 import { normalizePlanKey } from "./plan-catalog.constants";
 
 /**
- * #2223 / SA-444, SA-444a: a negotiated fee (`priceOverrideMonthly`) is what the tenant pays, and a
- * paying tenant's ranked plan change never moves it — the plan key (entitlements) changes, the price does not
- * (W-3058: a business not charged yet leaves it on the plan it was set for, see `markAfterMove`). So where the fee
- * follows: the quote is 0 with this note, `basePriceSnapshot` stays the fee (the invariant:
+ * #2223 / SA-444, SA-444a: a negotiated fee (`priceOverrideMonthly`) is what the tenant pays, and a plan change the
+ * back office makes never moves it — the plan key (entitlements) changes, the price does not (W-3058: a business that
+ * moves itself leaves it on the plan it was set for, see `markAfterMove`). So where the fee follows: the quote is 0 with this note, `basePriceSnapshot` stays the fee (the invariant:
  * basePriceSnapshot = what the tenant actually pays; MrrService prices from it), the MRR delta is 0,
  * and `priceOverrideMonthly` is never cleared or rewritten. An explicit fee change in Pricing keeps
  * its own path (updateTenantPriceOverride → reconcilePriceLedger).
@@ -79,8 +78,8 @@ export function setAsidePrice(
 }
 
 /**
- * W-3058: the plan the special price is for after a move. A business nobody has charged yet leaves its price behind on
- * the plan it was set for. A paying one, and any move the back office makes, takes the price along. No price, or no change of plan: as it was.
+ * W-3058: the plan the special price is for after a move. A business that moves itself, charged or not, leaves its price
+ * behind on the plan it was set for. A move the back office makes takes the price along. No price, or no change of plan: as it was.
  */
 export function markAfterMove(
   row: SpecialPriceRow | null | undefined,
@@ -99,6 +98,12 @@ export function markAfterMove(
   return mark != null && samePlan(mark, move.from) ? null : mark;
 }
 
+/** W-3058: the row as a business's OWN move from `from` to `to` leaves it. Only the mark differs. */
+export const afterOwnMove = <T extends SpecialPriceRow>(
+  row: T,
+  move: { from: string | null; to: string },
+): T => ({ ...row, priceOverridePlanKey: markAfterMove(row, { ...move, staysBehind: true }) });
+
 /** The special fee before and after a move: null where that plan is at its list price. */
 export interface FeeStep {
   before: number | null;
@@ -108,11 +113,21 @@ export interface FeeStep {
 /** The special fee was paid before the move and still is after it. */
 export const feeFollows = (fees: FeeStep) => fees.before != null && fees.after != null;
 
-/** The monthly step an instant upgrade charges for, unless the fee follows. A special price at either end is never credited. */
-export function monthlyStep(fees: FeeStep, list: { before: number; after: number }): number {
-  const step = (fees.after ?? list.after) - (fees.before ?? list.before);
-  return fees.before == null && fees.after == null ? step : Math.max(0, step);
+interface ListStep {
+  before: number;
+  after: number;
 }
+
+const rawStep = (fees: FeeStep, list: ListStep) =>
+  (fees.after ?? list.after) - (fees.before ?? list.before);
+
+/** A special price makes the higher plan the cheaper one: nothing is due today, and Stripe must give nothing back. */
+export const stepsDown = (fees: FeeStep, list: ListStep) =>
+  (fees.before != null || fees.after != null) && rawStep(fees, list) < 0;
+
+/** The monthly step an instant upgrade charges for: 0 when the fee follows or the price goes down. */
+export const monthlyStep = (fees: FeeStep, list: ListStep) =>
+  stepsDown(fees, list) ? 0 : rawStep(fees, list);
 
 // ─── SA-733 D8: a super-admin price change reaches Stripe first, with an explicit proration mode ───
 
