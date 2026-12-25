@@ -593,55 +593,66 @@ describeDb(
     };
     const invoiceRow = (id: string) => prisma.invoice.findUniqueOrThrow({ where: { id } });
 
-    it("REG-W2601 cent: a raise on a taxed sale of two invoices passes, though the other one (untied memo) falls a cent", async () => {
-      const s = await seed({ credit: "none" });
-      taxSetting = "6";
-      for (const [line, qty, subtotal] of [
-        [s.lineA.id, 24, 32.4],
-        [s.lineB.id, 35, 47.25],
-      ] as const) {
-        const data = { qty, unitPrice: 1.35, subtotal };
-        await prisma.orderItem.update({ where: { id: line }, data: { ...data, invoicedQty: qty } });
-        await prisma.invoiceItem.updateMany({ where: { orderItemId: line }, data });
-      }
-      await prisma.order.update({
-        where: { id: s.order.id },
-        data: { subtotal: 79.65, tax: 4.78, total: 84.43 },
-      });
-      await prisma.invoice.update({
-        where: { id: s.invoice.id },
-        data: { subtotal: 32.4, taxAmount: 1.94, total: 34.34 },
-      });
-      const other = await prisma.invoice.create({
-        data: {
-          tenantId: s.tenantId,
-          customerId: s.customerId,
-          orderId: s.order.id,
-          invoiceNumber: `INV-W2601-${RUN}-${tenantSeq}`,
-          status: "SENT",
-          subtotal: 47.25,
-          taxAmount: 2.84,
-          total: 50.09,
-        },
-      });
-      await prisma.invoiceItem.updateMany({
-        where: { orderItemId: s.lineB.id },
-        data: { invoiceId: other.id },
-      });
-      await prisma.creditNote.create({
-        data: {
-          tenantId: s.tenantId,
-          customerId: s.customerId,
-          invoiceId: other.id,
-          creditNoteNumber: `CN-W2601-${RUN}-${tenantSeq}`,
-          amount: 5,
-          status: "ISSUED",
-        },
-      });
+    // W-3086: a sent one keeps its tax, a draft shares the order's again
+    it.each([
+      ["SENT", 50.09],
+      ["DRAFT", 50.08],
+    ] as const)(
+      "REG-W2601 cent: a raise on a taxed sale of two invoices passes; the other one (%s, untied memo) is %d",
+      async (status, total) => {
+        const s = await seed({ credit: "none" });
+        taxSetting = "6";
+        for (const [line, qty, subtotal] of [
+          [s.lineA.id, 24, 32.4],
+          [s.lineB.id, 35, 47.25],
+        ] as const) {
+          const data = { qty, unitPrice: 1.35, subtotal };
+          await prisma.orderItem.update({
+            where: { id: line },
+            data: { ...data, invoicedQty: qty },
+          });
+          await prisma.invoiceItem.updateMany({ where: { orderItemId: line }, data });
+        }
+        await prisma.order.update({
+          where: { id: s.order.id },
+          data: { subtotal: 79.65, tax: 4.78, total: 84.43 },
+        });
+        await prisma.invoice.update({
+          where: { id: s.invoice.id },
+          data: { subtotal: 32.4, taxAmount: 1.94, total: 34.34 },
+        });
+        const other = await prisma.invoice.create({
+          data: {
+            tenantId: s.tenantId,
+            customerId: s.customerId,
+            orderId: s.order.id,
+            invoiceNumber: `INV-W2601-${RUN}-${tenantSeq}`,
+            status,
+            subtotal: 47.25,
+            taxAmount: 2.84,
+            total: 50.09,
+          },
+        });
+        await prisma.invoiceItem.updateMany({
+          where: { orderItemId: s.lineB.id },
+          data: { invoiceId: other.id },
+        });
+        await prisma.creditNote.create({
+          data: {
+            tenantId: s.tenantId,
+            customerId: s.customerId,
+            invoiceId: other.id,
+            creditNoteNumber: `CN-W2601-${RUN}-${tenantSeq}`,
+            amount: 5,
+            status: "ISSUED",
+          },
+        });
 
-      expect(await saveOrder(s, {}, { id: s.lineA.id, qty: 25 })).toBe("resolved");
-      expect(Number((await invoiceRow(other.id)).total)).toBe(50.08);
-    }, 120_000);
+        expect(await saveOrder(s, {}, { id: s.lineA.id, qty: 25 })).toBe("resolved");
+        expect(Number((await invoiceRow(other.id)).total)).toBe(total);
+      },
+      120_000,
+    );
 
     it("REG-W2601 rate: a save that changes nothing passes after the tax rate went down", async () => {
       const s = await seed({ credit: "uncited" });
