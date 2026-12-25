@@ -37,7 +37,7 @@ import {
 } from "../common/text-cell-guards";
 import { NumberingService } from "./numbering.service";
 import { ExternalRefService } from "./external-ref.service";
-import { ProductsService } from "../products/products.service";
+import { onePriceLine, ProductsService } from "../products/products.service";
 import {
   IMPORT_FAMILY_TOBACCO_HINT,
   ProductFamilyImportService,
@@ -2555,6 +2555,7 @@ export class ImportService {
    * (SA-1193, superseding SA-284 b's whole-file refusal for denials; an entitlement outage still refuses).
    * A bad cell skips only that ROW with a reason; blank never clears an existing value.
    */
+  @onePriceLine
   async importProducts(
     buffer: Buffer,
     userId: string,
