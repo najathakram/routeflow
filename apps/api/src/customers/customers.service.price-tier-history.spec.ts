@@ -93,6 +93,12 @@ describe("CustomersService.update: the price tier line (W-3030)", () => {
     expect(lines()).toEqual([]);
   });
 
+  it("an import setting a tier on the customer it just created writes no line", async () => {
+    await service.update("cust-1", { pricingTier: 3 } as never, { justCreated: true } as never);
+    expect(prisma.customer.update).toHaveBeenCalled();
+    expect(lines()).toEqual([]);
+  });
+
   it("a line that cannot be written leaves the save succeeding", async () => {
     prisma.auditLog.createMany.mockRejectedValue(new Error("down"));
     await expect(save({ pricingTier: 3 })).resolves.toMatchObject({ pricingTier: 3 });

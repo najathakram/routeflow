@@ -113,6 +113,7 @@ function area<const R extends readonly Row[]>(
 
 const FINANCE = { group: "FINANCE" } as const;
 const CATALOG = { group: "CATALOG" } as const;
+const CUSTOMERS = { group: "CUSTOMERS" } as const;
 const TENANT_ADMIN = { role: "TENANT_ADMIN" } as const;
 const RESERVED = { status: "reserved" } as const;
 
@@ -198,8 +199,8 @@ export const AUDIT_EVENT_REGISTRY = {
     ["product.customer-price-changed", "none", "Customer price changed"],
     ["product.customer-price-changed-part", "none", "Customer price changed"],
   ]),
-  // W-3030: a customer's general price tier, in the customer's own History.
-  ...area("PRICES", "Customer", CATALOG, [
+  // W-3030: a customer's general price tier; whoever may open the customer reads it there (owner, 2026-12-25).
+  ...area("PRICES", "Customer", CUSTOMERS, [
     ["customer.price-tier-changed", "none", "Price tier changed"],
   ]),
   // W-1504 PR2: stock adjust and count-accept (inventory/stock-audit.ts); a product's own History reads the ledger instead.

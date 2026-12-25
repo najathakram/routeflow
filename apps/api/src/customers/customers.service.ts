@@ -720,7 +720,7 @@ export class CustomersService {
       this.prisma.getTenantId()!,
       id,
       existing.pricingTier,
-      dto.pricingTier,
+      options?.justCreated ? undefined : dto.pricingTier,
       priceActor(actor?.sub, actor?.impersonatedBy),
     );
     await recordCreditLimitChange(this.audit, this.prisma.getTenantId(), existing, dto, actor);

@@ -131,7 +131,12 @@ describe("audit registry rules (T4)", () => {
     };
     expect(Object.keys(expected).sort()).toEqual([...AUDIT_AREA_VALUES].sort());
     const wrong = rows
-      .filter(([, r]) => JSON.stringify(r.readAccess) !== JSON.stringify(expected[r.area]))
+      .filter(
+        ([, r]) =>
+          JSON.stringify(r.readAccess) !==
+          // W-3030 (owner): a customer's tier line is for everyone who opens customers
+          JSON.stringify(r.entityType === "Customer" ? { group: "CUSTOMERS" } : expected[r.area]),
+      )
       .map(([id]) => id);
     expect(wrong).toEqual([]);
   });
