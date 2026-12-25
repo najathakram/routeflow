@@ -920,4 +920,19 @@ describeDb("W-2917 P3: a card added during the free trial (real Postgres)", () =
     await api.subscribe(admin(id), { planKey: "GROWTH", cycle: "MONTHLY" } as any);
     expect((await row(id)).status).toBe("ACTIVE");
   });
+
+  it("W-3011: a Stripe message that names only the customer drops the stored card", async () => {
+    const id = await trial(DEC_31);
+    const sub = await prisma.tenantSubscription.findFirstOrThrow({ where: { tenantId: id } });
+    const extras = new SubscriptionBillingExtras(prisma as any, stripe);
+    const last4 = async () => (await extras.read(id, sub)).paymentMethodSummary?.last4;
+
+    expect(await last4()).toBe("4242");
+    stripe.getDefaultCardSummary.mockResolvedValue({ brand: "visa", last4: "1881" });
+    expect(await last4()).toBe("4242"); // the stored answer
+    await extras.forgetForStripeEvent({
+      data: { object: { object: "customer", id: sub.stripeCustomerId } },
+    });
+    expect(await last4()).toBe("1881");
+  });
 });

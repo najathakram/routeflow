@@ -3,7 +3,7 @@
  * entitlement answer) are dropped on our own writes, on any Stripe message about the business and on a fresh read;
  * a payment service that can't be asked says so with its own code, never "check what you entered".
  */
-import { of, throwError, firstValueFrom } from "rxjs";
+import { of, throwError, firstValueFrom, type Observable } from "rxjs";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { BillingService } from "./billing.service";
 import { ForgetBillingAnswers } from "./forget-billing-answers.interceptor";
@@ -50,7 +50,7 @@ describe("stored billing answers", () => {
     expect(authority.invalidate).toHaveBeenCalledWith("t1");
   });
 
-  const run = async (method: string, handle: ReturnType<typeof of>) => {
+  const run = async (method: string, handle: Observable<unknown>) => {
     const forget = jest.fn();
     const context = {
       switchToHttp: () => ({ getRequest: () => ({ method, user: { tenantId: "t1" } }) }),
