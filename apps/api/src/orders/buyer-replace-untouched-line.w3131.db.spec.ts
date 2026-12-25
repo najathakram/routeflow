@@ -290,8 +290,17 @@ describeDb("W-3131: an untouched line never gets dearer through the customer's o
     expect(await read(y)).toEqual(["3 @12 free 1 PROMO =24"]);
   });
 
-  // owner: the free box earned from a deal that ended stays at any new quantity, for both saves alike
   const ENDED = () => sell([boxes(3, { ...PROMO, promoFreeUnits: 1 })]);
+
+  it("History records an untouched line at its stored amounts", async () => {
+    const x = await ENDED();
+    await page(x, { other: 2 });
+    const rev = await w.prisma.orderRevision.findFirstOrThrow({ where: { orderId: x.id } });
+    const l = (rev.snapshot as any).lineItems.find((i: any) => i.productId === x.p);
+    expect([l.boxes, l.unitPrice, l.priceType, l.subtotal]).toEqual([3, 12, "PROMO", 24]); // as sold
+  });
+
+  // owner: the free box earned from a deal that ended stays at any new quantity, for both saves alike
   it.each([
     [2, 24],
     [4, 36],
