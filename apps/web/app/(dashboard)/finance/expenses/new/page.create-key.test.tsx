@@ -92,7 +92,7 @@ describe.each([
     renderWithProviders(<NewExpensePage />);
     await fillForm();
     submit();
-    expect(await screen.findByRole("alert")).toHaveTextContent(/Press the button again/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Save again/);
     await waitFor(() => expect(document.querySelector('button[type="submit"]')).toBeEnabled());
     submit();
     await waitFor(() => expect(mockPost).toHaveBeenCalledTimes(2));

@@ -83,7 +83,7 @@ it("after 'deleted since', one press sends the same line under a new key", async
   );
   renderWithProviders(<StatementReviewGrid result={result} onApplied={jest.fn()} />);
   await press(0, 1);
-  expect(await screen.findByText(/Press the button again/)).toBeInTheDocument();
+  expect(await screen.findByText(/Save again/)).toBeInTheDocument();
   await press(0, 2);
   expect(keys()[1]).not.toBe(keys()[0]);
   expect(mockPost.mock.calls[1][1]).toEqual(mockPost.mock.calls[0][1]);

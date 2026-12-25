@@ -132,7 +132,7 @@ it("after 'deleted since', one press sends the same values under a new key", asy
   answer(removed, removed);
   await openReview();
   await press(1);
-  expect(await screen.findByText(/Press the button again/, { selector: "p" })).toBeInTheDocument();
+  expect(await screen.findByText(/Save again/, { selector: "p" })).toBeInTheDocument();
   await press(2);
   expect(keys()[1]).not.toBe(keys()[0]);
   expect(saves()[1][1]).toEqual(saves()[0][1]);

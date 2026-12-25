@@ -128,7 +128,7 @@ describe("New supplier bill: one key per try (W-3004)", () => {
     renderWithProviders(<VendorBillsPage />);
     const dialog = await fill();
     await press(dialog, 1);
-    expect(await within(dialog).findByText(/Press the button again/)).toBeInTheDocument();
+    expect(await within(dialog).findByText(/Save again/)).toBeInTheDocument();
     await press(dialog, 2);
     expect(keys()[1]).not.toBe(keys()[0]);
     expect(saves()[1][1]).toEqual(saves()[0][1]);
