@@ -464,11 +464,9 @@ async function relinkFullList(
   floor: Omit<Parameters<typeof assertNoCutBelowCredit>[3], "projected">,
 ) {
   const { held } = floor;
-  // a discount too big for what is left: links only, and none with the switch on, where a linked draft is restated
-  if (!(await handSplitDrafts(tx, orderId, !floor.restates))) return held;
+  if (!(await handSplitDrafts(tx, orderId))) return held;
   const left = await tx.orderItem.count({ where: { id: { in: held.map((l) => l.id) } } });
   if (left === held.length) return held; // nothing replaced
-  const follow = await handSplitDrafts(tx, orderId);
   await withOrderBillingLock(tx, deps.tenantId, orderId);
   const refusal = await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {
     ...floor,
@@ -484,7 +482,7 @@ async function relinkFullList(
   const now = new Set((await tx.orderItem.findMany({ where: { orderId } })).map(goodsOf));
   const off = held.filter((l) => !now.has(goodsOf(l))).flatMap((l) => l.invoiceItems ?? []);
   const rows = off.map((row) => row.id);
-  if (rows.length && follow) await deps.invoices.followPartialPrices?.(orderId, tx, rows);
+  if (rows.length) await deps.invoices.followPartialPrices?.(orderId, tx, rows);
   if (refusal && !(await partsFollow(tx, orderId, floor))) throw refusal;
   const lineItems = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" }, invoiceItems: { some: {} } },

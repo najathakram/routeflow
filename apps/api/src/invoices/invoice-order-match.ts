@@ -355,7 +355,7 @@ export async function assertInvoicesInStep(
   const verdict = await judgeOrderForIssue(db, opts.tenantId as string, orderId);
   if (!verdict) return;
   if (opts.whileStatus && verdict.orderStatus !== opts.whileStatus) return;
-  const loose = await looseGoods(db, await leftDrafts(db, orderId, true));
+  const loose = await looseGoods(db, await leftDrafts(db, orderId));
   throw outOfStepError(
     loose ? `Check ${loose.names} on invoice ${loose.number}. ${opts.message}` : opts.message,
     {

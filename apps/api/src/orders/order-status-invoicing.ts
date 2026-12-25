@@ -144,6 +144,10 @@ export async function settleOrderInvoice(
     invoicesNeedReview(self.prisma.forTenant(), id, { onlyWhenRemainder: !partials }),
   );
   if (first) return first;
+  // W-2667: asked before the rest is billed (its links are the drafts as they stand), answered after it
+  const gone = partials
+    ? await review(() => billsOnlyGoneGoods(self.prisma.forTenant(), id))
+    : undefined;
   const capturedTenantId = self.prisma.getTenantId();
   const MAX_INVOICE_ATTEMPTS = 3;
   let lastErr: any;
@@ -161,10 +165,7 @@ export async function settleOrderInvoice(
       if (!(err instanceof ConflictException)) break;
     }
   }
-  if (!lastErr) {
-    // W-2667: asked once the rest is billed, so goods added later are never left off.
-    return partials ? review(() => billsOnlyGoneGoods(self.prisma.forTenant(), id)) : undefined;
-  }
+  if (!lastErr) return gone;
   logger.error(
     `Failed to auto-create invoice for order ${id} after ${attemptsMade} attempt(s): ${lastErr?.message ?? lastErr}`,
   );
