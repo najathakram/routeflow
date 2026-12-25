@@ -154,7 +154,7 @@ describeDb("audit routes (real Postgres, real RolesGuard)", () => {
   });
 
   it("W-2963: an operator with FINANCE off reads no payment or email line", async () => {
-    await prisma.auditLog.create({
+    const { id } = await prisma.auditLog.create({
       data: {
         tenantId,
         userId: staff.admin,
@@ -165,10 +165,14 @@ describeDb("audit routes (real Postgres, real RolesGuard)", () => {
         createdAt: new Date(Date.now() - 60_000),
       },
     });
-    for (const path of [history(), "/audit/history?entityType=payment&entityId=any"]) {
-      const res = await get(path, "opFinanceOff", "OPERATOR");
-      expect(res.status).toBe(403);
-      expect(JSON.stringify(res.body)).not.toContain("buyer@acme.invalid");
+    try {
+      for (const path of [history(), "/audit/history?entityType=payment&entityId=any"]) {
+        const res = await get(path, "opFinanceOff", "OPERATOR");
+        expect(res.status).toBe(403);
+        expect(JSON.stringify(res.body)).not.toContain("buyer@acme.invalid");
+      }
+    } finally {
+      await prisma.auditLog.delete({ where: { id } }); // the tenant is shared with the cases below
     }
   });
 

@@ -84,7 +84,7 @@ function priceLines(entry: AuditHistoryEntry): string[] {
 function factLines(entry: AuditHistoryEntry): string[] | null {
   const after = entry.after ?? {};
   if (entry.action === "invoice.emailed") return after.sentTo ? [`Sent to ${after.sentTo}`] : [];
-  if (!entry.action.startsWith("payment.recorded")) return null;
+  if (!/^payment\.recorded/.test(entry.action)) return null;
   const reference = after.checkNumber ?? after.reference;
   return [
     `Amount: ${valueText(after.amount, "amount", true)}`,

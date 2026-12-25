@@ -207,8 +207,8 @@ const PAYMENT_PARTS = ["payment.recorded-part", "payment.recorded-by-support-par
 /** W-2963: rows of a many-line price save; the save's one line stands for them in the feed. */
 const PRICE_PARTS = ["product.price-changed-part", "product.customer-price-changed-part"];
 /** A split's rows are written in one request, so within minutes of its first. */
-const PAYMENT_SPLIT_MS = 10 * 60_000;
-const splitEnd = (at: string) => new Date(Date.parse(at) + PAYMENT_SPLIT_MS).toISOString();
+const SPLIT_WINDOW_MS = 10 * 60_000;
+const splitEnd = (at: string) => new Date(Date.parse(at) + SPLIT_WINDOW_MS).toISOString();
 const groupOf = (refs: AuditHistoryEntry["refs"]) =>
   refs.find((r) => r.type === "PaymentGroup")?.id;
 
