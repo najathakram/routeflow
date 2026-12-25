@@ -28,6 +28,7 @@
  * `reverseReturnEntries`'s `returnedUnit` above, not here.
  */
 
+import { regulatedUnitBasis } from "@routeflow/pricing";
 import { ConflictException } from "@nestjs/common";
 import {
   needsPackResolution,
@@ -43,6 +44,7 @@ import {
   lineBasisKey,
   liveInvoiceItemsByLine,
   orderPackBasis,
+  packCleared,
   packLinesOf,
   type ProductPackBasis,
 } from "./returns-restock-pieces";
@@ -412,7 +414,30 @@ export function billedPiecesReturned(
   if (count.inline) return count.qty;
   const packs = new Set(rows.map((l) => (l.boxes == null && l.qty ? l.piecesQty / l.qty : null)));
   const [pack] = packs;
-  return packs.size === 1 && pack != null ? count.qty * pack : (count.pieces ?? 0);
+  return packs.size === 1 && pack != null
+    ? regulatedUnitBasis({ qty: count.qty }, pack).unitBasisQty
+    : (count.pieces ?? 0);
+}
+
+/**
+ * W-3008: how many pieces may still come back on a line (`lineId` null: on all of the product's lines), counted at the door,
+ * on a product whose pack was cleared and that a Record return already took from. Such a count is typed in pieces, while the
+ * bill may read one unit of the line as one piece, or put pieces of one line on another's row. So here it uses up what left
+ * (`bookedOut`), not a line. 0 = nothing to add to the line's own count. What is credited has its own check at the refund.
+ */
+export function leftAtTheDoor(
+  counts: readonly ReturnedCount[],
+  bases: ReadonlyMap<string, ProductPackBasis>,
+  bookedOut: ReadonlyMap<string, number>,
+  productId: string,
+  lineId: string | null,
+  sold: number,
+): number {
+  const mine = counts.filter((c) => c.productId === productId);
+  if (!packCleared(bases, productId) || !mine.some((c) => c.inline)) return 0;
+  const sum = (of: ReturnedCount[]) => of.reduce((n, c) => n + (c.pieces ?? Infinity), 0);
+  const onLine = mine.filter((c) => !c.inline && (lineId == null || c.lineId === lineId));
+  return Math.max(0, Math.min(sold - sum(onLine), (bookedOut.get(productId) ?? 0) - sum(mine)));
 }
 
 /** Minimal shape `returnedPiecesByProduct` needs from a transaction/prisma client. */

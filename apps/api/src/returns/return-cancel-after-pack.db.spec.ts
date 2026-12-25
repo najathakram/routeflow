@@ -681,6 +681,17 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         expect(await through(w, [["old", { qty: 1 }]])).toEqual([5, 24]);
       });
 
+      const bookOut = (w: Two, pieces: number) =>
+        prisma.stockMovement.create({
+          data: {
+            tenantId: w.tenantId,
+            productId: w.productId,
+            type: "SALE",
+            quantity: -pieces,
+            reference: `ORDER:${w.orderId}`,
+          } as any,
+        });
+
       /** Four boxes of 24 left, then the pack is cleared: one line, no other. */
       const onlyOld = async () => {
         const w = await twoSizes(24, 1);
@@ -688,15 +699,7 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         const added = { orderItemId: lineOf(w, "new") };
         await prisma.invoiceItem.deleteMany({ where: added });
         await prisma.orderItem.delete({ where: { id: added.orderItemId } });
-        await prisma.stockMovement.create({
-          data: {
-            tenantId: w.tenantId,
-            productId: w.productId,
-            type: "SALE",
-            quantity: -96,
-            reference: `ORDER:${w.orderId}`,
-          } as any,
-        });
+        await bookOut(w, 96);
         return w;
       };
 
@@ -723,8 +726,6 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
             [3, 0],
           ]),
         );
-        // all 4 billed boxes are credited: master took these 3 in and only then refused their refund
-        await expect(create(w, [["old", { qty: 3 }]])).rejects.toMatchObject({ status: 400 });
         await expect(record(w, pcs(90))).rejects.toMatchObject({ status: 400 });
         expect((await record(w, pcs(89))).map(([, qty, money]) => [qty, money])).toEqual([[89, 0]]);
       });
@@ -742,6 +743,7 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         await prisma.invoiceItem.updateMany({ where: { orderItemId: id }, data: line });
         const money = { subtotal: 20 + 5 * singles, total: 20 + 5 * singles };
         await prisma.invoice.update({ where: { id: w.invoiceId }, data: money });
+        await bookOut(w, 96 + singles);
         return w;
       };
 
@@ -758,8 +760,43 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       it("billed after the pack was cleared: Record return first, Create Return gives back only the rest", async () => {
         const w = await billedAfterClear();
         expect(await record(w, pcs(2))).toEqual([["old", 2, 10]]);
-        await expect(create(w, [["old", { qty: 3 }]])).rejects.toMatchObject({ status: 400 });
+        await expect(create(w, [["old", { qty: 5 }]])).rejects.toMatchObject({ status: 400 });
         expect(await through(w, [["old", { qty: 2 }]])).toEqual([10, 48]);
+      });
+
+      /** The goods come in; nothing is billed for them any more, so the refund is refused. */
+      const takenIn = async (w: Two, counts: Array<[string, object]>) => {
+        const { id } = await create(w, counts);
+        await inTenant(w, () => returns.approve(id));
+        await inTenant(w, () => returns.receive(id, w.userId, { restock: true }));
+        await expect(
+          inTenant(w, () => returns.processRefund(id, undefined, staff(w))),
+        ).rejects.toMatchObject({ status: expect.any(Number) });
+        return shelf(w);
+      };
+
+      it("billed after the pack was cleared: one box counted as 24 pieces, the other 3 boxes still come in", async () => {
+        const one = await billedAfterClear();
+        await record(one, pcs(24)); // the bill's 20.00 and 20 pieces at 0.00, as on master
+        expect(await takenIn(one, [["old", { qty: 3 }]])).toBe(96); // was refused: "Already returned: 4 of 4"
+        await expect(create(one, [["old", { qty: 1 }]])).rejects.toMatchObject({ status: 400 });
+        const two = await billedAfterClear(2);
+        await record(two, pcs(96));
+        expect(await takenIn(two, [["new", { qty: 2 }]])).toBe(98); // was refused
+        await expect(create(two, [["new", { qty: 1 }]])).rejects.toMatchObject({ status: 400 });
+      });
+
+      it("Record return never uses up a line of a cleared product: all that left comes back", async () => {
+        const w = await billedAfterClear(2);
+        await record(w, pcs(24));
+        const rest: Array<[string, object]> = [
+          ["old", { qty: 3 }],
+          ["new", { qty: 2 }],
+        ];
+        await expect(
+          create(w, [...rest, ["new", { qty: 1 }] as [string, object]]),
+        ).rejects.toMatchObject({ status: 400 });
+        expect(await takenIn(w, rest)).toBe(98);
       });
 
       it("the older boxes back through Create Return, their bill row without a pack: a new box is still credited", async () => {
@@ -771,14 +808,24 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
         expect(await record(w, box)).toEqual([["new", 24, 5]]); // was refused
       });
 
-      it("a return that names no line still refuses", async () => {
-        const w = await twoSizes(12, 24);
-        const dto = { orderId: w.orderId, reason: "CUSTOMER_REFUSED" };
-        await expect(
-          inTenant(w, () =>
-            returns.create({ ...dto, items: [{ productId: w.productId, qty: 1 }] }, w.userId),
-          ),
-        ).rejects.toMatchObject({ status: 409 });
+      it("a return that names no line: the oldest line that holds the count, else oldest first", async () => {
+        const unnamed = async (w: Two, qty: number) => {
+          const dto = { orderId: w.orderId, reason: "CUSTOMER_REFUSED" };
+          const items = [{ productId: w.productId, qty }];
+          const { id } = await inTenant(w, () => returns.create({ ...dto, items }, w.userId));
+          const rows = await prisma.returnItem.findMany({ where: { returnId: id } });
+          return rows.map((i) => [w.names[i.sourceOrderItemId!], Number(i.qty)]).sort();
+        };
+        const w = await twoSizes(12, 24); // 4 old boxes, 1 new box stored as 24 pieces
+        expect(await unnamed(w, 1)).toEqual([["old", 1]]); // was 409
+        expect(await unnamed(w, 24)).toEqual([["new", 24]]);
+        await expect(unnamed(w, 4)).rejects.toMatchObject({ status: 400 });
+        expect(await unnamed(w, 3)).toEqual([["old", 3]]);
+        const all = await twoSizes(12, 24);
+        expect(await unnamed(all, 28)).toEqual([
+          ["new", 24],
+          ["old", 4],
+        ]);
       });
     });
   });
