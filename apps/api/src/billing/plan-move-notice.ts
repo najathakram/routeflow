@@ -196,20 +196,21 @@ export async function owedPriceMail(
   );
   const first = saves.at(-1);
 
-  // null = told, but the row is older than W-3090 and does not say what; undefined = no price was named
-  let told: number | null | undefined;
+  // null = no price was named, or the row is older than W-3090 and does not say which
+  let told: number | null = null;
   if (mail) {
     const cents = mail.key.split("|")[2];
     told = cents ? fromCents(Number(cents)) : null;
   } else if (own?.type === PLAN_DOWNGRADE_SCHEDULED && !isYearly(sub)) told = own.p.monthly ?? null;
-  const saidAt = told === undefined ? first?.createdAt : toldAt;
-  const due = told !== undefined ? told : first ? (first.p.before?.due ?? null) : after.due;
+  const saidAt = told == null ? first?.createdAt : toldAt;
+  const due = told ?? (first ? (first.p.before?.due ?? null) : after.due);
 
   const recent = saves.filter((e) => inPeriod(e.createdAt));
   const partMonth = recent.find((e) => e.p.partMonth != null)?.p.partMonth;
-  // a price saved for the next cycle is on the card at once: this period was paid at the price before its first save
-  const paid = recent.map((e) => e.p.before?.now).filter((n) => n != null);
-  const now = partMonth ?? paid.at(-1) ?? after.now;
+  // a price saved for the next cycle is on the card at once: this period was paid at the price before its first save,
+  // and when that one could not read it, today's price is left out
+  const paid = recent.at(-1)?.p.before;
+  const now = partMonth ?? (paid ? paid.now : after.now);
   // unknown, or the day it was told for has come and the card pays something else
   const whole = due == null ? !!first : !!saidAt && !inPeriod(saidAt) && now != null && now !== due;
   if (after.due == null) return first ? "failed" : null;

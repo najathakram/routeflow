@@ -4330,7 +4330,8 @@ describe("PlatformAdminService — audit provenance", () => {
       let savedAt: Date;
       beforeEach(() => {
         notifyFeeChanged = jest.fn().mockResolvedValue({ status: "sent", recipients: 2 });
-        (service as any).billingNotifications = { notifyFeeChanged };
+        const claimFeeChange = jest.fn().mockResolvedValue(true);
+        (service as any).billingNotifications = { notifyFeeChanged, claimFeeChange };
         // W-3090: what a save wrote on its event is what its mail is decided from
         savedAt = new Date("2026-12-01T06:00:00.000Z");
         (prisma as any).billingNotificationLog = { findFirst: jest.fn().mockResolvedValue(null) };
@@ -4360,6 +4361,7 @@ describe("PlatformAdminService — audit provenance", () => {
           partMonth: false,
           charged: true,
           onDay: PERIOD_END,
+          claimed: true,
         });
         expect((res as any).notice).toBe("sent");
         // the email goes after the audit row

@@ -1092,6 +1092,7 @@ export class PlatformAdminService {
       const charged = card.charged || !!move.moved;
       const feeChange = await priceAfter(pricing, card, move.moved)
         .then((after) => after && owedPriceMail(prisma, sub, after, { charged, coupons }))
+        .then((owed) => this.claimFeeChange(id, owed))
         .catch(unread);
       return { saved, feeChange };
     });
@@ -2754,6 +2755,12 @@ export class PlatformAdminService {
     return { ...saved, notice: await this.sendFeeChange(id, feeChange) };
   }
 
+  /** W-3090: the mail a save owes is recorded under the lock; `sendFeeChange` sends it once the lock is free. */
+  private async claimFeeChange(id: string, owed: FeeChangeFacts | "failed" | null) {
+    if (!owed || owed === "failed" || !this.billingNotifications) return owed;
+    return { ...owed, claimed: await this.billingNotifications.claimFeeChange(id, owed) };
+  }
+
   private async sendFeeChange(
     id: string,
     feeChange: FeeChangeFacts | "failed" | null,
@@ -2794,6 +2801,7 @@ export class PlatformAdminService {
         stripeCustomerId: true,
         downgradeEffectiveAt: true,
         periodStart: true,
+        cancelAtPeriodEnd: true,
         periodEnd: true, // AUTOPAY-1 PR-A4: the next-cycle day in the fee-change email
         billingInterval: true,
         cycle: true, // #4828 MINOR 1: billingIntervalOf falls back to the cycle
@@ -2979,11 +2987,14 @@ export class PlatformAdminService {
 
     // AUTOPAY-1 PR-A4: decided here, under the lock, from the pre-change read and Stripe's own figures; SENT by the
     // caller after the lock is released (#4828 MINOR 2).
+    // A business that cancelled is charged nothing more: the mail that it stays names the price.
     const feeChange =
-      dto.notify === false
+      dto.notify === false || existing?.cancelAtPeriodEnd
         ? null
         : price && price !== "failed"
-          ? await owedPriceMail(this.prisma, card!, price.after, { charged: true }).catch(unread)
+          ? await owedPriceMail(this.prisma, card!, price.after, { charged: true })
+              .then((owed) => this.claimFeeChange(id, owed))
+              .catch(unread)
           : price;
 
     const setAside = setAsidePrice(overrideColumns(proposed), currentPlan);

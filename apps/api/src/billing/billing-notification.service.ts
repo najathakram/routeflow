@@ -80,7 +80,13 @@ export interface FeeChangeFacts {
   onDay: Date | null;
   /** W-3090: the coupons Stripe holds that count on that day, when the change read them. */
   coupons?: number;
+  /** What `claimFeeChange` answered under the price lock; left out: the send claims it itself. */
+  claimed?: boolean;
 }
+
+/** W-3090: the claim's key holds what was said ("version|now|due", cents), read back by `owedPriceMail`. */
+const feeChangeKey = ({ version, now, due }: FeeChangeFacts) =>
+  `${version.toISOString()}|${now == null ? "" : toCents(now)}|${toCents(due)}`;
 
 @Injectable()
 export class BillingNotificationService {
@@ -184,7 +190,7 @@ export class BillingNotificationService {
       admin: AdminContact,
       businessName: string,
       dateFor: (d: Date) => string,
-    ) => BillingEmailTemplate,
+    ) => BillingEmailTemplate | Promise<BillingEmailTemplate>,
     progress: { delivered: number; accepted?: string[] } = { delivered: 0 },
   ): Promise<{ admins: number; delivered: number; held?: true }> {
     const admins = await this.adminsOf(tenantId);
@@ -197,7 +203,7 @@ export class BillingNotificationService {
     let delivered = 0;
     let held: true | undefined;
     for (const admin of admins) {
-      const tmpl = build(admin, businessName, dateFor);
+      const tmpl = await build(admin, businessName, dateFor);
       const result = await this.email.sendPlatform({
         tenantId,
         to: admin.email,
@@ -292,28 +298,31 @@ export class BillingNotificationService {
     return couponCountsOn(sub, new Date(day ?? sub?.periodEnd ?? Date.now()));
   }
 
+  /** W-3090: the record of a price mail, written under the price lock so that the next save reads it. Sends nothing. */
+  claimFeeChange(tenantId: string, facts: FeeChangeFacts): Promise<boolean> {
+    return this.claimAndFreeMoves(tenantId, "FEE_CHANGED", feeChangeKey(facts));
+  }
+
   /**
-   * AUTOPAY-1 PR-A4: the fee-change email to every account admin of a card payer, once per change. W-3090: the claim's key
-   * holds what was said ("version|now|due", cents), read back by `owedPriceMail`. The next-cycle day prints in the
-   * business's zone. Never throws (`sendIfClaimed`).
+   * AUTOPAY-1 PR-A4: the fee-change email to every account admin of a card payer, once per change. The next-cycle day
+   * prints in the business's zone. Never throws (`sendIfClaimed`): a mail that cannot be made gives its claim back.
    */
   async notifyFeeChanged(
     tenantId: string,
     facts: FeeChangeFacts,
   ): Promise<RfInvoiceDeliveryResult> {
-    const { version, ...said } = facts;
-    const now = facts.now == null ? "" : toCents(facts.now);
-    const key = `${version.toISOString()}|${now}|${toCents(facts.due)}`;
-    const { zone } = await resolveZone(this.prisma, { tenantId });
-    const onDay = facts.onDay ? noticeDeadlineDay(facts.onDay, zone) : null;
-    const stored = (await this.hasCouponOn(tenantId, facts.onDay)) ? 1 : 0;
-    const coupons = Math.max(facts.coupons ?? 0, stored);
     return this.sendIfClaimed(
       tenantId,
       "FEE_CHANGED",
-      key,
-      (_admin, businessName) => feeChangeEmail({ ...said, businessName, onDay, coupons }),
-      () => this.claimAndFreeMoves(tenantId, "FEE_CHANGED", key),
+      feeChangeKey(facts),
+      async (_admin, businessName) => {
+        const { zone } = await resolveZone(this.prisma, { tenantId });
+        const onDay = facts.onDay ? noticeDeadlineDay(facts.onDay, zone) : null;
+        const stored = (await this.hasCouponOn(tenantId, facts.onDay)) ? 1 : 0;
+        const coupons = Math.max(facts.coupons ?? 0, stored);
+        return feeChangeEmail({ ...facts, businessName, onDay, coupons });
+      },
+      async () => facts.claimed ?? this.claimFeeChange(tenantId, facts),
     );
   }
 
@@ -388,7 +397,7 @@ export class BillingNotificationService {
       admin: AdminContact,
       businessName: string,
       dateFor: (d: Date) => string,
-    ) => BillingEmailTemplate,
+    ) => BillingEmailTemplate | Promise<BillingEmailTemplate>,
     claim = () => this.claim(tenantId, milestone, key),
     accepted?: string[],
   ): Promise<RfInvoiceDeliveryResult> {

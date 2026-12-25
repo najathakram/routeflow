@@ -1853,13 +1853,81 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
               },
             );
 
-            it("its own move from before its price was kept on the event: told whole", async () => {
+            it("its own move from before its price was kept on the event: told what comes", async () => {
               const { id } = await paying({ plan: "SCALE", monthly: null }, SCALE);
               await moves(id, "GROWTH", GROWTH);
               await ofBefore(id);
               later(6);
               await adminMoves(id, "SCALE");
-              expect(priceMails()).toEqual([both(SCALE)]);
+              expect(priceMails()).toEqual([says(SCALE)]);
+            });
+
+            it.each<[string, (id: string) => Promise<unknown>]>([
+              [
+                "a price mail",
+                (tenantId) =>
+                  prisma.billingNotificationLog.create({
+                    data: {
+                      tenantId,
+                      milestone: "FEE_CHANGED",
+                      key: "2026-10-01T00:00:00.000Z:100:240",
+                      sentAt: new Date("2026-10-01T00:00:00.000Z"),
+                    },
+                  }),
+              ],
+              [
+                "a move of its own that ran long ago",
+                (tenantId) =>
+                  prisma.billingEvent.create({
+                    data: {
+                      tenantId,
+                      type: "plan.downgrade_scheduled",
+                      payload: { toPlan: "GROWTH", effectiveAt: "2026-10-01T12:00:00.000Z" },
+                      createdAt: new Date("2026-09-20T00:00:00.000Z"),
+                    },
+                  }),
+              ],
+            ])(
+              "%s from before this change, and its $240 goes along: no mail",
+              async (_n, before) => {
+                const { id } = await paying({ monthly: 240 }, 240);
+                await before(id);
+                later(6);
+                expect(await adminMoves(id, "SCALE")).toMatchObject({ notice: "none" });
+                expect(priceMails()).toEqual([]);
+                later(7);
+                await save(id, price(260));
+                expect(priceMails()).toEqual([says(260)]);
+              },
+            );
+
+            it("it cancelled itself, $420 is saved, it stays: one mail, and saved again none", async () => {
+              const { id } = await paying({ plan: "SCALE", monthly: 400 }, 400);
+              await api.cancel(user(id));
+              later(6);
+              expect(await save(id, price(420))).toMatchObject({ notice: "none" });
+              expect([priceMails(), keptMails()]).toEqual([[], []]);
+              later(7);
+              await api.resume(user(id));
+              later(8);
+              await save(id, price(420));
+              await adminMoves(id, "SCALE");
+              expect([priceMails(), keptMails()]).toEqual([
+                [],
+                [keeps("Scale", "$420.00 a month")],
+              ]);
+              expect(await nextCharge(id)).toBe(420);
+            });
+
+            it("the same, but Stripe takes the cancellation back: the next save tells it", async () => {
+              const { id } = await paying({ plan: "SCALE", monthly: 400 }, 400);
+              await api.cancel(user(id));
+              later(6);
+              await save(id, price(420));
+              await patch(id, { cancelAtPeriodEnd: false });
+              later(7);
+              await save(id, price(420));
+              expect(priceMails()).toEqual([says(420)]);
             });
 
             it("its own move is saved though its price cannot be read", async () => {
@@ -2344,7 +2412,7 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
               },
             );
 
-            it("a move saved unread, then a price without a mail: $249 is paid now, not the $150 on the card", async () => {
+            it("a move saved unread, then a price without a mail: no price is named for today", async () => {
               const { id } = await paying({ monthly: null }, GROWTH);
               noRead();
               await down(() => adminMoves(id, "STARTER"));
@@ -2352,22 +2420,60 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
               await quiet(id, "GROWTH", 150);
               later(7);
               await adminMoves(id, "GROWTH");
-              expect(priceMails()).toEqual([both(GROWTH, 150)]);
+              expect(priceMails()).toEqual([says(150)]);
             });
 
-            it("the same move saved twice before the first mail is out: one mail", async () => {
-              const { id } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+            it("the first save after its move ran could not read Stripe: no price is named for today", async () => {
+              const { id, card } = await paying({ plan: "SCALE", monthly: 150 }, 150);
+              later(6);
+              await api.downgrade(user(id), { targetPlanKey: "ALL_IN" } as any);
+              jest.setSystemTime(new Date("2027-01-31T18:00:00.000Z"));
+              await scheduled.applyDue();
+              jest.setSystemTime(new Date("2027-02-01T14:00:00.000Z"));
+              await nextMonth(id, card);
+              noRead();
+              await down(() => adminMoves(id, "GROWTH"));
+              jest.setSystemTime(new Date("2027-02-01T15:00:00.000Z"));
+              await adminMoves(id, "SCALE");
+              expect(priceMails()).toEqual([says(150, "March 1")]);
+            });
+
+            /** The first mail starts 2 s after its save; `second` is saved meanwhile. */
+            const whileOnItsWay = async (id: string, second: string) => {
               const real = BillingNotificationService.prototype.notifyFeeChanged;
               const late = jest
                 .spyOn(BillingNotificationService.prototype, "notifyFeeChanged")
-                .mockImplementation(async function (this: any, ...a) {
+                .mockImplementationOnce(async function (this: any, ...a) {
                   await new Promise((r) => setTimeout(r, 2000));
                   return real.apply(this, a);
                 });
               const first = adminMoves(id, "GROWTH");
               await new Promise((r) => setTimeout(r, 500)); // saved, its mail still on the way
-              await Promise.all([first, adminMoves(id, "GROWTH")]);
-              late.mockRestore();
+              await Promise.all([first, adminMoves(id, second)]).finally(() => late.mockRestore());
+            };
+
+            it("the same move saved twice before the first mail is out: one mail", async () => {
+              const { id } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+              await whileOnItsWay(id, "GROWTH");
+              expect(priceMails()).toEqual([says(GROWTH)]);
+            });
+
+            it("undone before the first mail is out: the undo is told too", async () => {
+              const { id } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+              await whileOnItsWay(id, "SCALE");
+              expect(priceMails()).toHaveLength(2);
+              expect(priceMails()).toContainEqual(says(SCALE));
+            });
+
+            it("a mail that cannot be made after its save is recorded: failed, and the next save tells it", async () => {
+              const { id } = await paying({ plan: "SCALE", monthly: null }, SCALE);
+              const coupon = jest
+                .spyOn(BillingNotificationService.prototype as any, "hasCouponOn")
+                .mockRejectedValueOnce(new Error("db"));
+              expect(await adminMoves(id, "GROWTH")).toMatchObject({ notice: "failed" });
+              coupon.mockRestore();
+              later(6);
+              expect(await adminMoves(id, "GROWTH")).toMatchObject({ notice: "sent" });
               expect(priceMails()).toEqual([says(GROWTH)]);
             });
 
