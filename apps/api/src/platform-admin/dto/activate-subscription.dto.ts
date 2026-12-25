@@ -1,4 +1,4 @@
-import { IsIn, IsInt, IsOptional, IsString, Min } from "class-validator";
+import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Min } from "class-validator";
 import { TenantPlan } from "@prisma/client";
 import { SELECTABLE_TENANT_PLANS } from "../../billing/plan-catalog.constants";
 
@@ -22,6 +22,11 @@ export class ActivateSubscriptionDto {
   @IsOptional()
   @IsIn(SELECTABLE_TENANT_PLANS)
   plan?: TenantPlan;
+
+  /** Staff picked the package the business already has: package and price stay, a scheduled move is cancelled. */
+  @IsOptional()
+  @IsBoolean()
+  keepPackage?: boolean;
 
   @IsIn(EXTERNAL_PAYMENT_METHODS)
   paymentMethod!: ExternalPaymentMethod;

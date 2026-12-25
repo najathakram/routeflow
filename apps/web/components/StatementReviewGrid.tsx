@@ -30,7 +30,8 @@ import {
   type VendorBill,
   type CreateVendorBillItem,
 } from "@/lib/api/vendor-bills";
-import { fmt, fmtCalendarDate, todayIso } from "@/lib/formatting";
+import { fmt, fmtCalendarDate } from "@/lib/formatting";
+import { tenantTodayIso, useTenantTimeZone } from "@/lib/tenant-timezone";
 import { roundMoney } from "@routeflow/pricing";
 import { newCreateKeys, savedTry, type CreateKeys } from "@/lib/create-key";
 
@@ -330,6 +331,8 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
   const [impliedPaidArmed, setImpliedPaidArmed] = React.useState(false);
   const [impliedPaidConfirmOpen, setImpliedPaidConfirmOpen] = React.useState(false);
   const [notes, setNotes] = React.useState("");
+  // read once per draw, so a click after midnight saves the day the screen shows
+  const today = tenantTodayIso(useTenantTimeZone());
 
   const setRow = (idx: number, patch: Partial<RowState>) =>
     setRows((prev) => ({ ...prev, [idx]: { ...(prev[idx] ?? emptyRow()), ...patch } }));
@@ -466,7 +469,7 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
       toast({ title: "No supplier identified — can't create a bill", variant: "error" });
       return;
     }
-    const billDate = m.line.date ?? todayIso();
+    const billDate = m.line.date || today;
     const items: CreateVendorBillItem[] = [
       {
         description: m.line.refNumber ? `Statement line — ${m.line.refNumber}` : "Statement line",
@@ -817,14 +820,21 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
                         : "Saved on the first try →"}
                     </Link>
                   ) : m.line.kind === "INVOICE" ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => handleCreateBillFromLine(idx, m)}
-                      loading={createBill.isPending}
-                    >
-                      <Plus className="h-3.5 w-3.5" /> Create bill from line
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!m.line.date && result.supplierId && (
+                        <span className="text-xs text-navy/70">
+                          Bill date will be {fmtCalendarDate(today)}
+                        </span>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => handleCreateBillFromLine(idx, m)}
+                        loading={createBill.isPending}
+                      >
+                        <Plus className="h-3.5 w-3.5" /> Create bill from line
+                      </Button>
+                    </div>
                   ) : (
                     <span className="text-xs text-navy/40">Not an invoice — no local action</span>
                   )}
