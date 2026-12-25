@@ -72,18 +72,11 @@ export async function recomputeLineCategoryTaxes(
       },
       li.trackedCategoryId ? catMap.get(li.trackedCategoryId) : null,
     );
+    const was = heldLineOf(held, li);
     // exempt: the amount is 0 and nothing is stamped or warned (the trio stays as snapshotted)
     const result = isTaxExempt
       ? { ...priced, amount: 0, stamp: null, warn: null }
-      : {
-          ...priced,
-          amount: heldPieceTax(
-            heldLineOf(held, li),
-            li,
-            { sold: li.unitsPerBox ?? pack, live },
-            priced.amount,
-          ),
-        };
+      : { ...priced, amount: heldPieceTax(was, li, li.unitsPerBox ?? pack, live, priced.amount) };
     if (look) {
       li.categoryTaxAmount = result.amount;
       continue;

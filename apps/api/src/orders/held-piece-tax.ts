@@ -14,7 +14,10 @@ import { linePieceQty } from "./line-piece-qty";
  * the right one, so what was paid is not suddenly too much. A percentage is never held: it follows the price.
  */
 const NOT_PER_PIECE = ["PERCENT_OF_SALE", "NONE"];
-const num = (v: unknown) => (v == null ? null : Number(v));
+const TAX_KEYS = ["productId", "categoryTaxType", "categoryTaxRate"];
+const MONEY_KEYS = ["qty", "boxes", "pieces", "unitsPerBox", "unitLabel", "unitPrice"];
+const same = (a: any, b: any, keys: string[]) =>
+  keys.every((k) => String(a[k] ?? "") === String(b[k] ?? "") || Number(a[k]) === Number(b[k]));
 
 export const hasPieceTax = (li: any): boolean =>
   !!li.trackedCategoryId && !hasNullTrio(li) && !NOT_PER_PIECE.includes(li.categoryTaxType);
@@ -33,30 +36,20 @@ const taxFits = (li: any, pack: number): boolean =>
 /** A line counted in selling units, whether it stored its pack or not. */
 export const countsUnits = (li: any): boolean => isPlainLine({ ...li, unitsPerBox: null });
 
-/**
- * The tax of `li` after the save. `was` is the same line before it, `packs.sold` the pack it was sold in, `packs.live` today's,
- * and `fresh` its tax priced now at the sold pack.
- */
+/** The tax of `li` after the save. `was` is the same line before it; `fresh` its tax priced now at `sold`, its sold pack. */
 export function heldPieceTax(
   was: any,
   li: any,
-  packs: { sold: unknown; live: unknown },
+  sold: unknown,
+  live: unknown,
   fresh: number,
 ): number {
   const stored = Number(was?.categoryTaxAmount ?? 0);
-  if (!(stored > 0) || !hasPieceTax(li)) return fresh;
-  if (!["productId", "categoryTaxType"].every((k) => was[k] === li[k])) return fresh;
-  if (num(was.categoryTaxRate) !== num(li.categoryTaxRate)) return fresh;
-  if (
-    ["qty", "boxes", "pieces", "unitsPerBox", "unitPrice"].every(
-      (k) => num(was[k]) === num(li[k]),
-    ) &&
-    (was.unitLabel ?? "") === (li.unitLabel ?? "")
-  )
-    return roundMoney(stored);
-  const sold = packSizeOf(packs.sold);
-  if (sold === packSizeOf(packs.live) || !countsUnits(was) || !countsUnits(li)) return fresh;
-  if (!(Number(was.qty) > 0) || taxFits(was, sold)) return fresh;
+  if (!(stored > 0) || !hasPieceTax(li) || !same(was, li, TAX_KEYS)) return fresh;
+  if (same(was, li, MONEY_KEYS)) return roundMoney(stored);
+  const pack = packSizeOf(sold);
+  if (pack === packSizeOf(live) || !countsUnits(was) || !countsUnits(li)) return fresh;
+  if (!(Number(was.qty) > 0) || taxFits(was, pack)) return fresh;
   return Math.max(fresh, roundMoney((stored * Number(li.qty)) / Number(was.qty)));
 }
 

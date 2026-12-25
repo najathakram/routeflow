@@ -273,8 +273,8 @@ export function buildPriceAdjustmentUpdates(args: {
       if (r.reason !== "kept-unpriceable") {
         const live = unitsPerBoxByProduct.get(item.productId);
         const sold = item.unitsPerBox ?? item.soldPack ?? live;
-        const repriced = { ...item, unitPrice: newPrice };
-        data.categoryTaxAmount = heldPieceTax(item, repriced, { sold, live }, r.amount); // W-3068
+        const now = { ...item, unitPrice: newPrice };
+        data.categoryTaxAmount = heldPieceTax(item, now, sold, live, r.amount); // W-3068
       }
       if (r.stamp) Object.assign(data, r.stamp);
     }

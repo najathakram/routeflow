@@ -547,13 +547,8 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
       lineSub,
     });
     const pack = keepsRow ? (unitsPerBox ?? ownPack ?? null) : was?.unitsPerBox;
-    const now = { ...item, ...levy.categoryTrio, qty, boxes, pieces, unitsPerBox: pack };
-    const levyAmount = heldPieceTax(
-      was,
-      { ...now, trackedCategoryId: levy.lineCategoryId, unitLabel: null },
-      { sold: basisPack, live: livePack },
-      levy.amount,
-    );
+    const now = { ...item, ...levy.categoryTrio, trackedCategoryId: levy.lineCategoryId, qty };
+    Object.assign(now, { boxes, pieces, unitsPerBox: pack, unitLabel: null });
     return {
       rowId: row?.id ?? null,
       untouched: false,
@@ -581,7 +576,7 @@ export function buildEditedLines(ctx: PlanCtx): EditedLine[] {
         trackedSubcategoryId: keepsRow
           ? (row.trackedSubcategoryId ?? null)
           : (product?.trackedSubcategoryId ?? null),
-        categoryTaxAmount: levyAmount,
+        categoryTaxAmount: heldPieceTax(was, now, basisPack, livePack, levy.amount),
         ...levy.categoryTrio,
         ...editedLineLabel(keepsRow, {
           product,
