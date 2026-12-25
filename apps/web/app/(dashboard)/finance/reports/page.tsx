@@ -1245,7 +1245,6 @@ const MONEY_RECEIVED_NOTE =
 
 function PaymentsReceivedReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = usePaymentsReceivedReport(from, to);
-  useTenantTimeZone(); // W-3064: rows are dated on the business's day, as the period is
   const payDate = useIsoDate();
   if (isError) return <ErrorState onRetry={() => refetch()} />;
   const rows: Array<{
@@ -1316,7 +1315,6 @@ function PaymentsReceivedReport({ from, to }: { from?: string; to?: string }) {
 
 function TimeToGetPaidReport({ from, to }: { from?: string; to?: string }) {
   const { data, isLoading, isFetching, isError, refetch } = useTimeToGetPaid(from, to);
-  useTenantTimeZone();
   const payDate = useIsoDate();
   if (isError) return <ErrorState onRetry={() => refetch()} />;
   const rows: Array<{

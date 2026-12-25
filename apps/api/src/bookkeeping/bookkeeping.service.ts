@@ -2343,8 +2343,8 @@ export class BookkeepingService implements OnModuleInit {
 
   // ── Estimate Details Report ──
   async getEstimateDetails(from?: string, to?: string, status?: string) {
-    const { fromDate, toDate } = await this.reportPeriod(from, to);
-    const where: any = { createdAt: { gte: fromDate, lte: toDate } };
+    const { period, fromDate, toDate } = await this.reportPeriod(from, to);
+    const where: any = { createdAt: period.instants };
     if (status) where.status = status;
 
     const estimates = await this.prisma.forTenant().estimate.findMany({
@@ -2440,7 +2440,7 @@ export class BookkeepingService implements OnModuleInit {
         // check-payments PR-2b (M2): stays on createdAt intentionally — this
         // is a raw LISTING of payment rows for display, not a collected-
         // money total, so it isn't one of the collected readers M2 governs.
-        where: { createdAt: { gte: fromDate, lte: toDate } },
+        where: { createdAt: period.instants },
         include: {
           invoice: {
             select: {

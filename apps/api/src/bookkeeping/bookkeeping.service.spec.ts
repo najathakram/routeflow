@@ -2754,9 +2754,17 @@ describe("BookkeepingService", () => {
       expect(prisma.creditNote.findMany.mock.calls[0][0].where.createdAt).toEqual(OCT_CHICAGO);
     });
 
-    it("getReceivableSummary: the credit-note read filters on the tenant-local instants", async () => {
+    it("getReceivableSummary: credit notes and payments filter on the tenant-local instants", async () => {
       await service.getReceivableSummary("2026-10-01", "2026-10-31");
       expect(prisma.creditNote.findMany.mock.calls[0][0].where.createdAt).toEqual(OCT_CHICAGO);
+      expect(prisma.invoicePayment.findMany.mock.calls[0][0].where.createdAt).toEqual(OCT_CHICAGO);
+    });
+
+    it("getEstimateDetails: estimates filter on the tenant-local instants (W-3064)", async () => {
+      const findMany = jest.fn().mockResolvedValue([]);
+      (prisma.forTenant() as any).estimate = { findMany };
+      await service.getEstimateDetails("2026-10-01", "2026-10-31");
+      expect(findMany.mock.calls[0][0].where.createdAt).toEqual(OCT_CHICAGO);
     });
 
     it("a null zone keeps UTC days (the same window as today)", async () => {
