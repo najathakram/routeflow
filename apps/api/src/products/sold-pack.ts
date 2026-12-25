@@ -29,14 +29,9 @@ export async function markInvoiceSoldPack<I extends SoldLine & { orderItemId?: s
     db,
     items.filter((it) => it.trackedCategoryId),
   );
-  const ids = found.flatMap(([it]) => (it.orderItemId ? [it.orderItemId] : []));
-  const orderLines: { id: string; createdAt: Date }[] = ids.length
-    ? await db.orderItem.findMany({
-        where: { id: { in: ids } },
-        select: { id: true, createdAt: true },
-      })
-    : [];
-  const soldAt = new Map(orderLines.map((l) => [l.id, l.createdAt]));
+  const where = { id: { in: found.flatMap(([it]) => it.orderItemId ?? []) } };
+  const orderLines: any[] = where.id.in.length ? await db.orderItem.findMany({ where }) : [];
+  const soldAt = new Map<string, Date>(orderLines.map((l) => [l.id, l.createdAt]));
   for (const [it, all] of found) {
     const at = soldAt.get(it.orderItemId ?? "");
     const changes = at ? all : all.map((c) => ({ ...c, linesUntil: null }));
