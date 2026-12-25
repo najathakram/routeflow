@@ -75,6 +75,32 @@ describe("AuditHistoryPanel (W-1504 T37)", () => {
     expect(await screen.findByText(`No changes recorded since ${since}`)).toBeInTheDocument();
   });
 
+  it("W-3030 empty, a customer: says it is about the price tier, not every change", async () => {
+    mockGet.mockResolvedValue(page([]));
+    renderWithProviders(<AuditHistoryPanel entityType="Customer" entityId="c-1" />);
+    expect(
+      await screen.findByText("No price tier changes recorded since Dec 1, 2026"),
+    ).toBeInTheDocument();
+  });
+
+  it("W-3030 a customer's own page does not repeat the customer's name on the line", async () => {
+    mockGet.mockResolvedValue(
+      page([
+        entry({
+          action: "customer.price-tier-changed",
+          label: "Price tier changed",
+          area: "PRICES",
+          before: { pricingTier: 1 },
+          after: { pricingTier: 3 },
+          refs: [{ type: "Customer", id: "c-1", label: "Acme Deli" }],
+        }),
+      ]),
+    );
+    renderWithProviders(<AuditHistoryPanel entityType="Customer" entityId="c-1" />);
+    expect(await screen.findByText("Price tier changed")).toBeInTheDocument();
+    expect(screen.queryByText(/Acme Deli/)).toBeNull();
+  });
+
   it("T37c error: a message and Retry; Retry asks again and shows the entries", async () => {
     mockGet
       .mockRejectedValueOnce({ response: { status: 500 } })

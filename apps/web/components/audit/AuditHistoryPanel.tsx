@@ -198,7 +198,9 @@ export function AuditHistoryPanel(props: {
     body =
       entries.length === 0 ? (
         <p className="text-sm text-navy/60">
-          No changes recorded since {fmtCalendarDate(AUDIT_HISTORY_SINCE)}
+          {/* a customer's History holds tier changes only (W-3030) */}
+          No {props.entityType === "Customer" && "price tier "}changes recorded since{" "}
+          {fmtCalendarDate(AUDIT_HISTORY_SINCE)}
         </p>
       ) : (
         <>
