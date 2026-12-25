@@ -13,6 +13,7 @@ import {
   priceAdjustmentFailure,
   type PriceAdjustmentFailure,
 } from "@/lib/price-adjustment-failure";
+import { serverDidNotJudge } from "@/lib/refresh-no-answer";
 
 /** The panel's DOM id: the saved page scrolls to it when the More menu's focus return stands down (W-1870 PR-8). */
 export const ADJUST_PANEL_ID = "adjust-prices-panel";
@@ -73,7 +74,7 @@ export function AdjustPricesPanel({
   onClose: () => void;
   onCreditRefused?: (err: unknown) => boolean;
 }) {
-  const { toast } = useToast();
+  const { toast, dismiss } = useToast();
   const adjust = useAdjustInvoicePrices();
 
   // W-1870 PR-8: the panel mounts at the foot of the invoice, below the fold. Bring it into view (house pattern:
@@ -123,6 +124,7 @@ export function AdjustPricesPanel({
     (PriceAdjustmentFailure & { request?: string; retried?: boolean }) | null
   >(null);
   const retryRef = React.useRef<HTMLButtonElement>(null);
+  const refusedToast = React.useRef(""); // W-3121: closed by the next press, so it never stands beside "Prices updated"
   const hasSubCentPrice = items.some((it) => subCentPrice(prices[it.id]) != null);
 
   // W-2012: send only the lines staff edited, keyed by line id; a blank box keeps the old price, a typed 0 is 0.
@@ -158,6 +160,7 @@ export function AdjustPricesPanel({
   function handleSave(leaveOutInvoiceIds?: string[]) {
     if (hasSubCentPrice || changed.length === 0) return; // B1120: the button is disabled too; never send a sub-cent price
     if (!leaveOutInvoiceIds) setFailure(null); // a retry keeps its list (and its button) while saving
+    dismiss(refusedToast.current);
     const dto = {
       id: invoice.id,
       ...request,
@@ -189,14 +192,16 @@ export function AdjustPricesPanel({
         if (structured) {
           // B1058: stays open, so the operator reads what happened to which invoice
           setFailure({ ...structured, request: requestKey, retried: !!leaveOutInvoiceIds });
-          toast({
+          refusedToast.current = toast({
             title: structured.title,
             description: structured.lines[0],
             variant: structured.committed ? "warning" : "error",
           });
           return;
         }
-        toast({
+        // W-3116: it may have saved; the app-wide message says to check, and the hook reads the invoice again
+        if (serverDidNotJudge(err)) return;
+        refusedToast.current = toast({
           title: "Failed to adjust prices",
           description: err?.response?.data?.message ?? "Please try again.",
           variant: "error",
