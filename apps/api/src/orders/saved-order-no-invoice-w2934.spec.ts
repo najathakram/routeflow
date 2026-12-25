@@ -1,30 +1,43 @@
-import { BadRequestException, ConflictException, Logger } from "@nestjs/common";
+import {
+  BadRequestException,
+  ConflictException,
+  Logger,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { INVOICE_NUMBER_CONFLICT, splitInvoiceRetry } from "../invoices/split-invoice-retry";
 import { keepOrderOnInvoiceFailure } from "./sale-replay-guard";
 import { settleOrderInvoice } from "./order-status-invoicing";
+
+jest.mock("../invoices/delivered-basis-by-line", () => ({
+  ...jest.requireActual("../invoices/delivered-basis-by-line"),
+  deliveredBasisByLine: async () => new Map(),
+}));
 
 /** W-2934: what a failed invoice step answers once the order (or its status) is committed. */
 describe("the order is saved, its invoice is not (W-2934)", () => {
   const failed = (p: Promise<unknown>) => p.then(() => null as any).catch((e: any) => e);
 
-  function selfWith(invoices: unknown[], failure: Error) {
+  /** The invoices and lines show up only once the create has run, as when it (or somebody else) billed. */
+  function selfWith(invoices: unknown[], failure: Error, lines: unknown[] = []) {
+    const create = jest.fn().mockRejectedValue(failure);
+    const after = async (rows: unknown[]) => (create.mock.calls.length ? rows : []);
     return {
       prisma: {
         getTenantId: () => "t1",
         forTenant: () => ({
-          order: { findFirst: async () => ({ orderNumber: "ORD-1", invoices, lineItems: [] }) },
-          invoice: { findMany: async () => [] },
-          orderItem: { findMany: async () => [] },
+          order: { findFirst: async () => ({ orderNumber: "ORD-1", lineItems: [] }) },
+          invoice: { findMany: () => after(invoices) },
+          orderItem: { findMany: () => after(lines) },
         }),
       },
       invoicesService: {
         findOpenOrderDraft: async () => null,
-        createInvoiceFromOrderWithTenant: jest.fn().mockRejectedValue(failure),
+        createInvoiceFromOrderWithTenant: create,
       },
     } as never;
   }
-  const settle = (invoices: unknown[], failure: Error) =>
-    settleOrderInvoice(selfWith(invoices, failure), "o1", new Logger("t"), "delivered");
+  const settle = (invoices: unknown[], failure: Error, lines?: unknown[]) =>
+    settleOrderInvoice(selfWith(invoices, failure, lines), "o1", new Logger("t"), "delivered");
 
   it("Mark delivered cut off: says delivered, carries the fact, quotes no 'nothing was saved'", async () => {
     const out = (await settle([], splitInvoiceRetry()))!.getResponse() as any;
@@ -37,9 +50,12 @@ describe("the order is saved, its invoice is not (W-2934)", () => {
     });
   });
 
-  it("does not claim the invoice is missing when the order already has one", async () => {
-    const out = (await settle([{ id: "i1" }], splitInvoiceRetry()))!.getResponse() as any;
-    expect(out.missing).toBeUndefined();
+  it("Mark delivered names the invoice the order has, whole or part", async () => {
+    const invoice = [{ id: "i1", invoiceNumber: "INV-1" }];
+    const whole = (await settle(invoice, splitInvoiceRetry()))!.getResponse() as any;
+    expect(whole).toMatchObject({ missing: "nothing", invoices: [{ id: "i1", number: "INV-1" }] });
+    const part = await settle(invoice, splitInvoiceRetry(), [{ id: "l1", qty: 2, invoicedQty: 1 }]);
+    expect((part!.getResponse() as any).missing).toBe("rest");
   });
 
   it("the number race is a cut-off too: status 409 kept, the fact added", async () => {
@@ -50,7 +66,7 @@ describe("the order is saved, its invoice is not (W-2934)", () => {
       ),
     );
     expect(err.getStatus()).toBe(409);
-    expect(err.getResponse()).toMatchObject({ orderId: "o1", missing: "invoice" });
+    expect(err.getResponse()).toMatchObject({ orderId: "o1", missing: "unchecked" });
   });
 
   it("a coded refusal keeps its code and words and claims nothing", async () => {
@@ -75,5 +91,48 @@ describe("the order is saved, its invoice is not (W-2934)", () => {
     });
     expect(err.getResponse().message).not.toMatch(/nothing was saved/i);
     expect(err.getResponse().missing).toBeUndefined();
+  });
+
+  it("a sent-off invoice that exists is never called missing", async () => {
+    const err = await failed(
+      keepOrderOnInvoiceFailure(
+        "o1",
+        Promise.reject(new ServiceUnavailableException({ message: "m", invoiceId: "i1" })),
+      ),
+    );
+    expect(err.getResponse()).toEqual({ message: "m", invoiceId: "i1", orderId: "o1" });
+  });
+
+  it("a 503 with its own code keeps it", async () => {
+    const err = await failed(
+      keepOrderOnInvoiceFailure(
+        "o1",
+        Promise.reject(new ServiceUnavailableException({ code: "BUSY", message: "m" })),
+      ),
+    );
+    expect(err.getStatus()).toBe(503);
+    expect(err.getResponse()).toMatchObject({ code: "BUSY", message: "m", missing: "unchecked" });
+  });
+
+  it("a look that fails or hangs claims nothing and changes no status", async () => {
+    const hangs = { invoice: { findMany: () => new Promise(() => undefined) } };
+    const err = await failed(
+      keepOrderOnInvoiceFailure("o1", Promise.reject(splitInvoiceRetry()), {
+        db: hangs,
+        order: { orderNumber: "ORD-1" },
+      }),
+    );
+    expect(err.getStatus()).toBe(503);
+    expect(err.getResponse()).toMatchObject({
+      saved: { orderId: "o1", orderNumber: "ORD-1" },
+      missing: "unchecked",
+    });
+  }, 10_000);
+
+  it("logs the failed step with the order id", async () => {
+    const log = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    await failed(keepOrderOnInvoiceFailure("order-77", Promise.reject(splitInvoiceRetry())));
+    expect(log.mock.calls.join()).toMatch(/invoice step failed after order order-77/);
+    log.mockRestore();
   });
 });

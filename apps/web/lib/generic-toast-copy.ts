@@ -846,7 +846,7 @@ export function codedToastCopy(err: unknown): string | null {
   if (gate && gate.code !== API_ERROR_CODES.PLAN_GATE_UNAVAILABLE) return PLAN_COPY;
   const code = typeof data.code === "string" ? data.code : "";
   const noInvoice = savedWithoutInvoice(err); // W-2934: the saved order, its missing invoice
-  if (noInvoice) return savedWithoutInvoiceSentence(noInvoice, "order");
+  if (noInvoice) return savedWithoutInvoiceSentence(noInvoice, false);
   // W-2635: the two credit refusals that carry their own figure or kind of invoice
   if (
     (code === API_ERROR_CODES.ORDER_EDIT_BELOW_CREDIT ||

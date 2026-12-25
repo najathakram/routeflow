@@ -254,7 +254,7 @@ export const SALE_RECOVERY_COPY = {
 
 /** The full body line, its closing clause matching the one action offered (invoice, order, or recent orders). */
 export function saleRecoveryBody(unknown: UnknownSale): string {
-  if (unknown.missing) return savedWithoutInvoiceSentence(unknown.missing, "retry");
+  if (unknown.missing) return savedWithoutInvoiceSentence(unknown.missing, true);
   const r = saleRecovery(unknown);
   const end =
     r.kind === "invoice"

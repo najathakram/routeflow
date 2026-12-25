@@ -56,14 +56,26 @@ export function keptSaleHref(err: unknown): string | null {
   return orderId ? `/orders/${orderId}` : null;
 }
 
+/** W-2934: the sale's order moved on since it was rung. The api names it under `recorded` (no retry finishes it). */
+export function recordedSale(err: unknown): { orderId: string; orderNumber: string | null } | null {
+  const data = (err as { response?: { data?: { recorded?: { orderId?: string } } } } | null)
+    ?.response?.data;
+  return data?.recorded?.orderId
+    ? (data.recorded as { orderId: string; orderNumber: string | null })
+    : null;
+}
+
 /** The counter's banner for a sale that failed after it committed: the link, and W-2934's sentence when it is proven. */
-export function keptSale(
-  err: unknown,
-  mayInvoice = true,
-): { href: string | null; sentence: string | null } {
+export function keptSale(err: unknown): { href: string | null; sentence: string | null } {
+  const moved = recordedSale(err);
+  if (moved)
+    return {
+      href: `/orders/${moved.orderId}`,
+      sentence: `The sale was recorded${moved.orderNumber ? ` as order ${moved.orderNumber}` : ""}. Open the order to check it.`,
+    };
   const fact = savedWithoutInvoice(err);
   return {
     href: keptSaleHref(err),
-    sentence: fact ? savedWithoutInvoiceSentence(fact, mayInvoice ? "retry" : "retryAsk") : null,
+    sentence: fact ? savedWithoutInvoiceSentence(fact, true) : null,
   };
 }

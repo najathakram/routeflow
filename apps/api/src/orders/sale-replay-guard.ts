@@ -1,8 +1,9 @@
 import { ConflictException } from "@nestjs/common";
 import { OrderStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { lookForInvoice } from "../invoices/billed-meanwhile";
 import {
-  type KeptOrder,
+  isCutOff,
   saleInvoiceFailed,
   sendCommitted,
   withKeptOrder,
@@ -75,19 +76,17 @@ export const saleVoidedConflict = () =>
  * COUNTER_SALE_ORDER_CHANGED: the sale exists and the till cannot tell what became of it.
  */
 export async function assertSaleReplayable(
-  db: { invoice: { findMany(args: any): Promise<Array<{ id?: string; status: string }>> } },
-  order: { id: string; status: string },
+  db: { invoice: { findMany(args: any): Promise<Array<{ status: string }>> } },
+  order: { id: string; status: string; orderNumber?: string | null },
 ): Promise<void> {
   if (order.status === "CANCELLED") throw saleVoidedConflict();
   if (!isResumable(order.status)) {
-    // W-2934: an order moved on since the sale: name it, and the invoice someone made for it meanwhile.
-    const made = await db.invoice.findMany({
-      where: { orderId: order.id, status: { notIn: ["VOID", "WRITTEN_OFF"] } },
-      select: { id: true, status: true },
-      orderBy: { createdAt: "asc" },
-    });
+    // W-2934: the order moved on since the sale. It is named under `recorded`, not `orderId`: a page still open from
+    // before must not read this as "Try again finishes it".
     const conflict = saleOrderChangedConflict();
-    Object.assign(conflict.getResponse(), { orderId: order.id, invoiceId: made[0]?.id });
+    Object.assign(conflict.getResponse(), {
+      recorded: { orderId: order.id, orderNumber: order.orderNumber ?? null },
+    });
     throw conflict;
   }
   const rows = await db.invoice.findMany({
@@ -127,16 +126,26 @@ export async function sendSale<A extends unknown[], T>(
 export async function keepOrderOnInvoiceFailure<I extends readonly unknown[] | null | undefined>(
   orderId: string,
   invoicing: Promise<I>,
-  kept: KeptOrder = {},
+  kept: {
+    db?: unknown;
+    order?: { orderNumber?: string | null; status?: string };
+    draftId?: string;
+  } = {},
 ): Promise<NonNullable<I>> {
+  const look = () =>
+    lookForInvoice(
+      kept.db,
+      { id: orderId, orderNumber: kept.order?.orderNumber },
+      kept.order?.status === "DRAFT" ? "draft" : undefined,
+    );
   let created: I;
   try {
     created = await invoicing;
   } catch (err) {
-    throw withKeptOrder(err, orderId, kept);
+    const fact = isCutOff(err) && !kept.draftId ? await look() : undefined;
+    throw withKeptOrder(err, orderId, { fact, draftId: kept.draftId });
   }
   // Unreachable for a freshly-created order (nothing is invoiced yet), but keep the order intact.
-  if (!created || created.length === 0)
-    throw saleInvoiceFailed(orderId, undefined, kept.orderNumber);
+  if (!created || created.length === 0) throw saleInvoiceFailed(orderId, undefined, await look());
   return created as NonNullable<I>;
 }

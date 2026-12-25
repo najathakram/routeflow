@@ -15,7 +15,7 @@
  * invented for a partial shipment.
  */
 import { ConflictException, HttpException, Logger } from "@nestjs/common";
-import type { OrderCancelBlockedReason, SavedWithoutInvoice } from "@routeflow/types";
+import type { OrderCancelBlockedReason } from "@routeflow/types";
 import { FulfillPath, OrderStatus } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import {
@@ -24,6 +24,7 @@ import {
   orderInvoicesNeedReviewError,
 } from "../invoices/invoice-partition";
 import { isCutOff } from "../invoices/send-after-commit";
+import { lookForInvoice } from "../invoices/billed-meanwhile";
 import { SHIPPING_FULFILMENT_MODES } from "./shipping-fulfilment-modes";
 import { SHIP_STATE_REOPENED } from "./ship-state-markers"; // a leaf: order-ship-state.ts imports THIS file
 import type { OrdersService } from "./orders.service";
@@ -79,27 +80,6 @@ export async function settledAtShipment(
 /** The quoted cause, except a refusal that is a cut-off: its own words ("nothing was saved") are about the invoice alone. */
 const quoted = (err: any) =>
   err instanceof HttpException && isCutOff(err) ? "" : ` (${err?.message ?? "unknown error"})`;
-
-/** W-2934: the fact for the screen, only when the order has no invoice at all. Never fails the answer it decorates. */
-async function savedNoInvoice(
-  self: OrdersService,
-  id: string,
-  status: "delivered" | "shipped",
-): Promise<Partial<SavedWithoutInvoice>> {
-  try {
-    const order = await self.prisma.forTenant().order.findFirst({
-      where: { id },
-      select: { orderNumber: true, invoices: { select: { id: true }, take: 1 } },
-    });
-    if (!order || order.invoices.length) return {};
-    return {
-      saved: { orderId: id, orderNumber: order.orderNumber ?? null, status },
-      missing: "invoice",
-    };
-  } catch {
-    return {};
-  }
-}
 
 /**
  * Manual "mark delivered/shipped" = whole order. If the order has a pending mirror draft, reconcile
@@ -188,7 +168,7 @@ export async function settleOrderInvoice(
   );
   return new ConflictException({
     code: API_ERROR_CODES.ORDER_INVOICE_SETTLE_FAILED,
-    ...(await savedNoInvoice(self, id, moment)),
+    ...(await lookForInvoice(self.prisma.forTenant(), { id }, moment)),
     message:
       `The order was marked ${moment}, but its invoice could not be created` +
       `${quoted(lastErr)}. Use "Generate Invoice (full order)" on ` +

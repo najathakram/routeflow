@@ -14,25 +14,34 @@ describe("saved without its invoice (W-2934)", () => {
     holder.keyFor("cart");
     holder.settle({ ok: false, error: sale });
     const body = saleRecoveryBody(holder.unknown()!);
-    expect(body).toBe(savedWithoutInvoiceSentence(fact, "retry"));
+    expect(body).toBe(savedWithoutInvoiceSentence(fact, true));
     expect(body).toMatch(/^Order ORD-7 is saved\. Its invoice isn't there yet\./);
-    expect(body).toMatch(/“Try again” \(it won't sell twice\).*“Generate Invoice \(full order\)”/);
+    expect(body).toMatch(
+      /“Try again” \(it won't sell twice\).*“Generate Invoice \(full order\)”, or ask someone who can make invoices\./,
+    );
     expect(keptSale(sale)).toEqual({ href: "/orders/o1", sentence: body });
     expect(holder.peek()).toBe("k1");
   });
 
-  it("says what the reader may do, and names an invoice somebody else made", () => {
-    expect(keptSale(sale, false).sentence).toMatch(
-      /“Try again”.*ask someone who can make invoices/,
+  it("names the button only when the invoice is missing, and never claims what was not looked up", () => {
+    const made = {
+      ...fact,
+      invoices: [
+        { id: "i1", number: "INV-3" },
+        { id: "i2", number: "INV-3-1" },
+      ],
+    };
+    const say = (missing: string, more = made as object) =>
+      genericToastCopy(error(409, { ...more, missing }));
+    expect(say("nothing")).toBe("Order ORD-7 is saved. Its invoices are INV-3 and INV-3-1.");
+    expect(say("rest")).toMatch(/INV-3 and INV-3-1 cover part of it; the rest isn't billed yet/);
+    expect(say("unchecked", fact)).toBe("Order ORD-7 is saved. Check the order for its invoice.");
+    for (const text of [say("nothing"), say("rest"), say("unchecked", fact)])
+      expect(text).not.toMatch(/Generate Invoice|isn't there/);
+    const draft = { ...fact, saved: { ...fact.saved, status: "draft" as const } };
+    expect(savedWithoutInvoiceSentence(draft, true)).toBe(
+      "Order ORD-7 is saved as a draft. Its invoice isn't there yet. Press “Try again” (it won't sell twice), or open the draft.",
     );
-    expect(keptSale(sale, false).sentence).not.toMatch(/Generate Invoice/);
-    const made = { ...fact, missing: "nothing" as const, invoice: { id: "i1", number: "INV-3" } };
-    const lost = error(409, { code: "ORDER_LINE_CHANGED", invoiceId: "i1", ...made });
-    expect(keptSale(lost).href).toBe("/invoices/i1");
-    expect(keptSale(lost).sentence).toMatch(/Its invoice is INV-3\. Press “Try again”/);
-    expect(genericToastCopy(lost)).toBe("Order ORD-7 is saved. Its invoice is INV-3.");
-    const part = error(409, { ...made, missing: "rest" });
-    expect(genericToastCopy(part)).toMatch(/INV-3 covers part of it; the rest isn't billed yet/);
   });
 
   it("an answer that never arrived, or from an older api, stays 'couldn't confirm'", () => {

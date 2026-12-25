@@ -80,7 +80,8 @@ export function sendCommitted<A extends unknown[], T>(
 
 /** What createSale had committed when a later step failed. */
 export interface KeptOrder {
-  orderNumber?: string | null;
+  /** What the api found when it looked for the order's invoice; none given claims nothing. */
+  fact?: SavedWithoutInvoice;
   /** A draft invoice the order already had (the invoice-first finalize), so no invoice is "missing". */
   draftId?: string;
 }
@@ -91,17 +92,18 @@ export function isCutOff(err: unknown): boolean {
   return err.getStatus() === 503 || err.message === INVOICE_NUMBER_CONFLICT;
 }
 
-const savedNoInvoice = (orderId: string, orderNumber?: string | null): SavedWithoutInvoice => ({
-  saved: { orderId, orderNumber: orderNumber ?? null },
-  missing: "invoice",
+const unchecked = (orderId: string): SavedWithoutInvoice => ({
+  saved: { orderId, orderNumber: null },
+  missing: "unchecked",
 });
 
 /**
  * Row 466 (sale path): createSale commits the ORDER first, then builds its invoice. When a later step
  * throws, the error carries `orderId` so the client opens the order instead of retrying into a
  * duplicate sale. A refusal keeps its class, status, code and message (and any `invoiceId` it already
- * carries). W-2934: a CUT-OFF step keeps its status but says the order is saved and the invoice is
- * missing, never "nothing was saved"; a non-HTTP error is a coded 500, `cause` kept and logged.
+ * carries). W-2934: a CUT-OFF step keeps its status (and its code, when it has one) but says the order
+ * is saved and what was found of its invoice, never "nothing was saved"; a non-HTTP error is a coded
+ * 500, `cause` kept and logged.
  */
 export function withKeptOrder(
   err: unknown,
@@ -121,8 +123,11 @@ export function withKeptOrder(
       ? mergeIntoBody(err, draft.getResponse() as Record<string, unknown>)
       : draft;
   }
-  if (!(err instanceof HttpException)) return saleInvoiceFailed(orderId, err, kept.orderNumber);
-  const failed = saleInvoiceFailed(orderId, err, kept.orderNumber).getResponse() as object;
+  const fact = kept.fact ?? unchecked(orderId);
+  if (!(err instanceof HttpException)) return saleInvoiceFailed(orderId, err, fact);
+  if ((err.getResponse() as { code?: unknown }).code)
+    return mergeIntoBody(err, { orderId, ...fact });
+  const failed = saleInvoiceFailed(orderId, err, fact).getResponse() as object;
   return mergeIntoBody(err, { ...failed });
 }
 
@@ -130,7 +135,7 @@ export function withKeptOrder(
 export function saleInvoiceFailed(
   orderId: string,
   cause?: unknown,
-  orderNumber?: string | null,
+  fact: SavedWithoutInvoice = unchecked(orderId),
 ): InternalServerErrorException {
   return new InternalServerErrorException(
     {
@@ -138,7 +143,7 @@ export function saleInvoiceFailed(
       message:
         "The order was created but its invoice could not be generated. Open the order and use “Generate Invoice”.",
       orderId,
-      ...savedNoInvoice(orderId, orderNumber),
+      ...fact,
     },
     cause === undefined ? undefined : { cause },
   );

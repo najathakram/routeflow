@@ -38,6 +38,7 @@ import { AfterCommit } from "../common/after-commit";
 
 import { Logger } from "@nestjs/common";
 import type { JwtPayload } from "../auth/jwt-payload.interface";
+import { lookForInvoice } from "../invoices/billed-meanwhile";
 import { splitInvoiceRetry } from "../invoices/split-invoice-retry";
 import { OrdersService } from "./orders.service";
 
@@ -300,7 +301,7 @@ describeDb("W-2934 the order is saved, its invoice is not", () => {
   ) => ({
     code: "ORDER_LINE_CHANGED",
     invoiceId: inv.id,
-    invoice: { id: inv.id, number: inv.invoiceNumber },
+    invoices: [{ id: inv.id, number: inv.invoiceNumber }],
     saved: { orderId: order.id, orderNumber: order.orderNumber },
     missing,
   });
@@ -381,13 +382,93 @@ describeDb("W-2934 the order is saved, its invoice is not", () => {
     60_000,
   );
 
-  it("Try again after the order moved on names the invoice someone else made", async () => {
+  /** The invoice step is cut off after `made` has run: somebody else (or the step itself) left an invoice behind. */
+  function cutOffAfter(made: (orderId: string) => Promise<unknown>) {
+    jest
+      .spyOn(invoicesService, "createInvoiceFromOrder")
+      .mockImplementationOnce(async (orderId: string) => {
+        await made(orderId);
+        throw splitInvoiceRetry();
+      });
+  }
+  const billOne = async (orderId: string) => {
+    const [line] = await prisma.orderItem.findMany({ where: { orderId } });
+    await tenantCtx.run(tenantId, () =>
+      invoicesService.createPartialFromOrder(orderId, {
+        items: [{ orderItemId: line.id, qty: 1 }],
+      }),
+    );
+  };
+  const all = async (orderId: string) =>
+    (await prisma.invoice.findMany({ where: { orderId }, orderBy: { createdAt: "asc" } })).map(
+      (i) => ({ id: i.id, number: i.invoiceNumber }),
+    );
+
+  it("a cut-off that left the whole order billed names that invoice, not 'isn't there'", async () => {
     const key = `w2934-${randomUUID()}`;
     const order = await halfSale(key);
-    await tenantCtx.run(tenantId, () => invoicesService.createInvoiceFromOrder(order.id));
-    await prisma.order.update({ where: { id: order.id }, data: { status: "CONFIRMED" } });
+    const real = invoicesService.createInvoiceFromOrder.bind(invoicesService);
+    cutOffAfter((id) => tenantCtx.run(tenantId, () => real(id)));
     const err = await failed(ring(key));
-    const [made] = await invoicesOf(order.id);
-    expect(err.getResponse()).toMatchObject({ orderId: order.id, invoiceId: made.id });
+    const invoices = await all(order.id);
+    expect(err.getResponse()).toMatchObject({
+      missing: "nothing",
+      invoices,
+      invoiceId: invoices[0].id,
+    });
+  }, 60_000);
+
+  it("part billed: names every invoice and says the rest is not billed", async () => {
+    const key = `w2934-${randomUUID()}`;
+    const order = await halfSale(key);
+    cutOffAfter(billOne);
+    const err = await failed(ring(key));
+    expect(err.getResponse()).toMatchObject({ missing: "rest", invoices: await all(order.id) });
+  }, 60_000);
+
+  it("lines changed on an order with an earlier part invoice keep today's words", async () => {
+    const key = `w2934-${randomUUID()}`;
+    const order = await halfSale(key);
+    await billOne(order.id);
+    beaten(() => prisma.orderItem.updateMany({ where: { orderId: order.id }, data: { qty: 3 } }));
+    const err = await failed(ring(key));
+    expect(err.getResponse().message).toMatch(/nothing was billed/i);
+    expect(err.getResponse().missing).toBeUndefined();
+  }, 60_000);
+
+  it("a voided invoice is not an invoice", async () => {
+    const key = `w2934-${randomUUID()}`;
+    const order = await halfSale(key);
+    await billOne(order.id);
+    await prisma.invoice.updateMany({ where: { orderId: order.id }, data: { status: "VOID" } });
+    await expect(lookForInvoice(prisma, order)).resolves.toMatchObject({ missing: "invoice" });
+  }, 60_000);
+
+  it("a failed delivery stamp keeps the order and says its invoice is missing", async () => {
+    const key = `w2934-${randomUUID()}`;
+    jest
+      .spyOn(require("./delivered-stamp"), "markSaleDelivered")
+      .mockRejectedValueOnce(new Error("connection lost"));
+    const err = await failed(ring(key));
+    const [order] = await storedOrders(key);
+    expect(err.getResponse()).toMatchObject({ orderId: order.id, ...fact(order) });
+  }, 60_000);
+
+  it("a draft whose invoice step is cut off is told as a draft", async () => {
+    const key = `w2934-${randomUUID()}`;
+    cutOff();
+    const err = await failed(ring(key, { asDraft: true, deliveredNow: false }));
+    const [order] = await storedOrders(key);
+    expect(order.status).toBe("DRAFT");
+    expect(err.getResponse().saved.status).toBe("draft");
+  }, 60_000);
+
+  it("Try again after the order moved on records the order, outside the ids an old page reads", async () => {
+    const key = `w2934-${randomUUID()}`;
+    const order = await halfSale(key);
+    await prisma.order.update({ where: { id: order.id }, data: { status: "CONFIRMED" } });
+    const body = (await failed(ring(key))).getResponse();
+    expect(body.recorded).toEqual({ orderId: order.id, orderNumber: order.orderNumber });
+    expect([body.orderId, body.invoiceId]).toEqual([undefined, undefined]);
   }, 60_000);
 });

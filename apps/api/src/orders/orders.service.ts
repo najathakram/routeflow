@@ -135,7 +135,7 @@ import { appendStatusNoteInTx, buildStatusUpdateData, claimData } from "./order-
 import { assertDeliveredDemotionAllowed } from "./delivered-demotion.guard";
 import { AppliedCreditNoteDto, CreateOrderDto } from "./dto/create-order.dto";
 import { assertSaleReplayable, keepOrderOnInvoiceFailure, sendSale } from "./sale-replay-guard";
-import { withKeptOrder } from "../invoices/send-after-commit";
+import { keptStampFailure } from "../invoices/billed-meanwhile";
 import { assertReplayOfCart, isIdempotencyKeyViolation } from "./replay-cart-normalize";
 import { savedCreditsPending, withCreditsPendingHint } from "./create-credit-tail";
 import {
@@ -1493,9 +1493,9 @@ export class OrdersService implements OnApplicationBootstrap {
     //    double-invoice this sale. (It also sidesteps the PENDING->DELIVERED transition guard.)
     //    SA-763r: the stamp (deliveredQty = qty on no-evidence lines) shares the status write's tx.
     if (deliveredNow && !(replay && order.status === OrderStatus.DELIVERED)) {
-      await markSaleDelivered(this.prisma, order.id, deliveredAt ?? new Date()).catch((e) => {
-        throw replay ? e : withKeptOrder(e, order.id, order, "delivery stamp");
-      });
+      await markSaleDelivered(this.prisma, order.id, deliveredAt ?? new Date()).catch((e) =>
+        keptStampFailure(this.prisma, e, order, replay),
+      );
     }
 
     // 3. Generate the invoice from the order — sets Invoice.orderId and increments
@@ -1515,7 +1515,7 @@ export class OrdersService implements OnApplicationBootstrap {
         plainTerms: sale.plainTerms,
         keepDraft: sale.invoiceFirstDraft,
       }),
-      order,
+      { db: this.prisma, order },
     );
 
     // 4. Van sale (delivered now) → issue immediately (SENT). Deliver-later →

@@ -318,7 +318,7 @@ export default function OrderDetailPage() {
   // Opens the guard modal on a REGULATED_AUTH_REQUIRED 409; other errors fall
   // through to the global mutation toast.
   const guardError = (retry: () => void) => (err: unknown) => {
-    if (invoiceMissing.handle(err, setLocalStatus)) return;
+    if (invoiceMissing(err, setLocalStatus)) return;
     if (overpay.capture(err) || stale.capture(err) || sentEdit.capture(err, retry)) return; // B1372 N2
     if (rw.handle(err, retry)) return;
     const restricted = parseSellingRestricted(err);
