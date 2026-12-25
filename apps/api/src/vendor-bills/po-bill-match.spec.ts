@@ -230,3 +230,41 @@ describe("assertBillWithinPo", () => {
     expect(body.message).toMatch(/freight and other charges belong on their own bill/);
   });
 });
+
+describe("findPoMatchViolations — a bill at the order's real case price (W-3052)", () => {
+  // 100 cases of 12 ordered at 9.9996 a case: stored as 0.8333 a piece, 999.96 in all.
+  const stored = { ...po("p1", 1200, 0.8333), totalCost: 999.96 };
+  const cases = (qty: number, caseCost: number, piece: number) => ({
+    ...bill("p1", qty * 12, piece),
+    ownQty: qty,
+    ownUnitCost: caseCost,
+  });
+
+  it.each([
+    ["10.00", [cases(100, 10, 0.8333)]],
+    ["10.00 on two lines", [cases(50, 10, 0.8333), cases(50, 10, 0.8333)]],
+    ["10.0001, still 0.8333 a piece", [cases(100, 10.0001, 0.8333)]],
+  ])("passes %s", (_, lines) => {
+    expect(findPoMatchViolations([stored], lines)).toEqual([]);
+  });
+
+  it("still blocks 10.01", () => {
+    expect(reasons(findPoMatchViolations([stored], [cases(100, 10.01, 0.8342)]))).toEqual([
+      "PRICE_EXCEEDS_PO",
+      "TOTAL_EXCEEDS_PO",
+    ]);
+  });
+
+  it("widens the bill total by rounding only: a mixed-cost PO still caps its cheap lines", () => {
+    const mixed = [
+      { ...po("p1", 2000, 0.0037), totalCost: 7.4 },
+      { ...po("p1", 2000, 14.965), totalCost: 29930 },
+    ];
+    const dear = { ...bill("p1", 4000, 14.9623), ownQty: 2000, ownUnitCost: 29.9245 };
+    expect(reasons(findPoMatchViolations(mixed, [dear]))).toEqual(["TOTAL_EXCEEDS_PO"]);
+    // the same with a line only the new rule passes
+    expect(
+      reasons(findPoMatchViolations([po("p1", 1200, 0.5), stored], [cases(200, 10, 0.8333)])),
+    ).toEqual(["TOTAL_EXCEEDS_PO"]);
+  });
+});

@@ -503,6 +503,7 @@ describeDb(
       const b = await w.business("hour30");
       w.paid(b, { created: now() - 30 * HOUR_S });
       Object.assign(w.billing.pricing, {
+        scheduledPrice: jest.fn(async () => null),
         resolveTenantPricing: async () => ({ planKey: "GROWTH", planName: "Growth", monthly: 249 }),
         checkoutPriceData: async () => ({ currency: "usd", unit_amount: 24900 }),
       });

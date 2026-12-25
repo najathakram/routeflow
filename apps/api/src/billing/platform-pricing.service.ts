@@ -2,8 +2,14 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from "@nes
 import { PrismaService } from "../prisma/prisma.service";
 import { StripeService } from "./stripe.service";
 import { ensurePlanProduct, stripeProductId } from "./stripe-product";
-import { PlanCatalogService } from "./plan-catalog.service";
-import { findPlanDefinition, normalizePlanKey } from "./plan-catalog.constants";
+import { PlanCatalogService, type PlanVersionWithCatalog } from "./plan-catalog.service";
+import {
+  PlanNotInCatalogError,
+  findPlanDefinition,
+  normalizePlanKey,
+} from "./plan-catalog.constants";
+import { targetVersionFor } from "./addon-inclusion";
+import { snapToBoundary } from "./rf-invoice/calendar-windows";
 import { toCents } from "@routeflow/pricing";
 import type { ProposedOverride } from "./price-override";
 import {
@@ -12,7 +18,7 @@ import {
   resolvePlanPrice,
 } from "./plan-price";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { resolvePlanVersionId } from "./plan-version-pin";
+import { inclusionCatalogFor, resolvePlanVersionId } from "./plan-version-pin";
 
 export type PricingSource = "override" | "catalog";
 
@@ -34,6 +40,12 @@ export interface CheckoutPriceData {
   /** Integer cents — Stripe requires unit_amount as an integer. */
   unit_amount: number;
   recurring: { interval: "month" | "year" };
+}
+
+function overridesOf(
+  sub: { priceOverrideMonthly?: unknown; priceOverrideAnnual?: unknown } | null | undefined,
+) {
+  return { monthly: sub?.priceOverrideMonthly, annual: sub?.priceOverrideAnnual };
 }
 
 /**
@@ -87,6 +99,60 @@ export class PlatformPricingService {
     return this.resolve(tenantId, false, proposed);
   }
 
+  /**
+   * W-2978: the price a scheduled move will leave the tenant on, by the nightly job's own rule (target's version,
+   * special price kept). Null with nothing scheduled, or when `from` is before the move (snapped as windows are).
+   */
+  async resolveScheduledMove(
+    tenantId: string,
+    from?: Date,
+  ): Promise<(ResolvedTenantPricing & { effectiveAt: Date }) | null> {
+    const tenant = await this.prisma.tenant.findUnique({
+      where: { id: tenantId },
+      select: {
+        planVersionId: true,
+        subscription: {
+          select: {
+            planVersionId: true,
+            priceOverrideMonthly: true,
+            priceOverrideAnnual: true,
+            downgradeToPlanKey: true,
+            downgradeEffectiveAt: true,
+          },
+        },
+      },
+    });
+    const sub = tenant?.subscription;
+    const target = sub?.downgradeToPlanKey;
+    const effectiveAt = sub?.downgradeEffectiveAt;
+    if (!target || !effectiveAt) return null;
+    if (from && snapToBoundary(from) < snapToBoundary(effectiveAt)) return null;
+
+    const pinned = await inclusionCatalogFor(this.planCatalog, sub, tenant);
+    const found = await targetVersionFor(this.planCatalog, pinned, target).catch((e) => {
+      if (e instanceof PlanNotInCatalogError) return null; // in no list = no price
+      throw e;
+    });
+    const planKey = normalizePlanKey(target) ?? target;
+    return { ...this.priced(tenantId, planKey, found?.def, overridesOf(sub)), effectiveAt };
+  }
+
+  /** W-3024: {@link resolveScheduledMove}, but a target nobody has priced is null (logged): today's price stays. */
+  async scheduledPrice(tenantId: string, by: Date) {
+    try {
+      return await this.resolveScheduledMove(tenantId, by);
+    } catch (e) {
+      if (!(e instanceof BadRequestException)) throw e;
+      this.logger.warn(`Tenant ${tenantId}: the scheduled move has no price, today's price stays`);
+      return null;
+    }
+  }
+
+  /** W-3024: the price of a month, or of a card first charged, on `at`. */
+  async priceAt(tenantId: string, at: Date): Promise<ResolvedTenantPricing> {
+    return (await this.scheduledPrice(tenantId, at)) ?? this.resolveTenantPricing(tenantId);
+  }
+
   private async resolve(
     tenantId: string,
     ignoreOverrides: boolean,
@@ -118,20 +184,25 @@ export class PlatformPricingService {
     const version = await this.planCatalog.getVersionForTenant(
       resolvePlanVersionId(tenant.subscription, tenant),
     );
-    const definition = findPlanDefinition(version.definitions, planKey);
-    const planName = definition?.name ?? planKey;
-
-    const resolved = resolvePlanPrice(
-      definition,
+    return this.priced(
+      tenantId,
+      planKey,
+      findPlanDefinition(version.definitions, planKey),
       ignoreOverrides
         ? null
         : proposed
           ? { monthly: proposed.monthly, annual: proposed.annual }
-          : {
-              monthly: tenant.subscription?.priceOverrideMonthly,
-              annual: tenant.subscription?.priceOverrideAnnual,
-            },
+          : overridesOf(tenant.subscription),
     );
+  }
+
+  private priced(
+    tenantId: string,
+    planKey: string,
+    definition: PlanVersionWithCatalog["definitions"][number] | undefined,
+    override: Parameters<typeof resolvePlanPrice>[1],
+  ): ResolvedTenantPricing {
+    const resolved = resolvePlanPrice(definition, override);
     if (!resolved.ok && resolved.reason === "non_finite_price") {
       throw new BadRequestException({
         code: API_ERROR_CODES.PLAN_PRICE_INVALID,
@@ -153,7 +224,7 @@ export class PlatformPricingService {
     }
     return {
       planKey,
-      planName,
+      planName: definition?.name ?? planKey,
       monthly: resolved.monthly,
       annual: resolved.annual,
       source: resolved.source,
