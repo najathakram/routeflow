@@ -28,6 +28,32 @@ import { isInShell } from "@/lib/in-shell";
  * Copy mirrors unified/ux-standards.html.
  */
 
+let sheetUp = false;
+let lastField: HTMLElement | null = null;
+const FIELD =
+  'input:not([type="button"],[type="submit"],[type="reset"],[type="image"],[type="checkbox"],[type="radio"],[type="file"]),textarea,select,[contenteditable]:not([contenteditable="false"])';
+
+// W-2991: added as this module loads, so it runs before any window's own listener.
+if (typeof window !== "undefined") {
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      // While the sheet is up, nothing under it hears Escape.
+      if (!sheetUp || e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    },
+    true,
+  );
+  document.addEventListener(
+    "focusin",
+    (e) => {
+      if (!sheetUp && (e.target as Element).matches(FIELD)) lastField = e.target as HTMLElement;
+    },
+    true,
+  );
+}
+
 export function ReAuthProvider({ children }: { children: React.ReactNode }) {
   const { t } = useI18n();
   const [req, setReq] = React.useState<ReauthRequest | null>(null);
@@ -38,7 +64,10 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
   const [googleLoading, setGoogleLoading] = React.useState(false);
-  const returnFocus = React.useRef<HTMLElement | null>(null);
+  const returnFocus = React.useRef<{ field: HTMLElement | null; win: HTMLElement | null }>({
+    field: null,
+    win: null,
+  });
 
   // Resolved once per sheet-opening, from the expired session: its business id outlives a change of Workspace ID.
   const { tenantSlug, tenantId } = React.useMemo(() => {
@@ -72,12 +101,13 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
           resolverRef.current = resolve;
           setPassword("");
           setError(null);
-          const at = document.activeElement;
-          returnFocus.current =
-            at instanceof HTMLElement && at !== document.body
-              ? at
-              : (Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).pop() ??
-                null);
+          const win =
+            document.activeElement?.closest<HTMLElement>('[role="dialog"]') ??
+            Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).pop() ??
+            null;
+          const usable = lastField?.isConnected && (!win || win.contains(lastField));
+          returnFocus.current = { field: usable ? lastField : null, win };
+          sheetUp = true;
           setReq(next);
         }),
     );
@@ -85,6 +115,7 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
     // back to the redirect instead of hanging (isRefreshing stuck true).
     return () => {
       unregister();
+      sheetUp = false;
       resolverRef.current?.(false);
       resolverRef.current = null;
     };
@@ -93,6 +124,7 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
   const finish = React.useCallback((ok: boolean) => {
     resolverRef.current?.(ok);
     resolverRef.current = null;
+    sheetUp = false;
     setReq(null);
     setPassword("");
     setError(null);
@@ -129,11 +161,10 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
                 onInteractOutside={(e) => e.preventDefault()}
                 onCloseAutoFocus={(e) => {
                   e.preventDefault();
-                  const at = returnFocus.current;
-                  at?.focus();
-                  // A control still busy saving cannot take focus: its window does.
-                  if (at && document.activeElement !== at)
-                    at.closest<HTMLElement>('[role="dialog"]')?.focus();
+                  const { field, win } = returnFocus.current;
+                  field?.focus();
+                  // No field, or it is gone or busy: the window, never a button a second Enter would press.
+                  if (!field || document.activeElement !== field) win?.focus();
                 }}
               >
                 <div className="flex items-center gap-2.5 border-b border-line px-5 py-4">
