@@ -168,6 +168,7 @@ it.each([
   [99.5, "$99.50"],
   [null, "Custom"],
   ["", "Custom"],
+  ["abc", "\u2014"],
   [undefined, "\u2014"],
 ])("a list price of %p reads %s on its card", (value, shown) => {
   mockPrices = [value];

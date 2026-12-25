@@ -33,6 +33,7 @@ const money = (v: number | string | null | undefined) => {
   if (v === undefined) return "\u2014";
   if (v === null || v === "") return "Custom";
   const n = Number(v);
+  if (Number.isNaN(n)) return "\u2014";
   return Number.isInteger(n) ? `$${n.toLocaleString()}` : fmt(n);
 };
 
