@@ -76,7 +76,7 @@ import { useAuth } from "@/lib/auth-context";
 import { useDuplicatePaymentWarning } from "@/lib/duplicate-payment-ref";
 import { fmt, fmtCalendarDate, fmtDate } from "@/lib/formatting";
 import { useIsoDate } from "@/lib/day-label";
-import { useTenantTimeZone } from "@/lib/tenant-timezone";
+import { tenantTodayIso, useResyncOnZone, useTenantTimeZone } from "@/lib/tenant-timezone";
 import { useUrlPage, useClampPage } from "@/lib/hooks/useUrlPage";
 import { useFleetAccess } from "@/lib/api/addons";
 import { ReadOnlyHint, WriteButton } from "@/lib/read-only-gate";
@@ -2351,9 +2351,12 @@ function FinanceReportsContent() {
   const [from, setFrom] = React.useState(
     searchParams.get("from") ?? `${new Date().getFullYear()}-01-01`,
   );
-  const [to, setTo] = React.useState(
-    searchParams.get("to") ?? new Date().toISOString().split("T")[0],
-  );
+  // W-3064: the business's today; it moves once if the zone loads later, a date in the address stays
+  const zone = useTenantTimeZone();
+  const [to, setTo] = React.useState(() => searchParams.get("to") ?? tenantTodayIso(zone));
+  useResyncOnZone(zone, tenantTodayIso, to, (day) => {
+    if (!searchParams.get("to")) setTo(day);
+  });
 
   const activeInfo = reportGroups.flatMap((g) => g.reports).find((r) => r.id === activeReport);
   const needsDates = ![
