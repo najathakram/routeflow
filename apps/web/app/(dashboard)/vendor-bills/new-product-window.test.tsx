@@ -1,6 +1,11 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
 import { screen, within, fireEvent, waitFor, renderWithProviders } from "@/test-utils/render";
+import {
+  ReadOnlyGateProvider,
+  markReadOnlyRefused,
+  resetReadOnlyRefusedForTests,
+} from "@/lib/read-only-gate";
 import ExpensesPage from "./page";
 
 /**
@@ -47,6 +52,7 @@ jest.mock("@/lib/api/inventory", () => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
+  resetReadOnlyRefusedForTests();
   mockCreateProduct.mockImplementation((p, opts) => {
     opts.onSuccess({ id: "p9", name: p.name, unit: p.unit, pricePerUnit: "0" });
     opts.onSettled?.();
@@ -56,7 +62,11 @@ beforeEach(() => {
 /** A bill with line 1 filled and a new product being typed on line 2; its Create button clicked. */
 async function openNewProductFromLine2() {
   const user = userEvent.setup();
-  renderWithProviders(<ExpensesPage />);
+  renderWithProviders(
+    <ReadOnlyGateProvider view={null}>
+      <ExpensesPage />
+    </ReadOnlyGateProvider>,
+  );
   await user.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
   const bill = await screen.findByRole("dialog", { name: /New supplier bill/ });
   await user.selectOptions(within(bill).getAllByRole("combobox")[0], "s1");
@@ -134,5 +144,26 @@ describe("W-3002: New product inside New supplier bill", () => {
     expect(screen.getByRole("dialog", { name: /New supplier bill/ })).toBeTruthy();
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("says a read-only refusal once inside New product, and keeps what was typed", async () => {
+    // As the app does it: the gate flips, then the window's own onError runs.
+    mockCreateProduct.mockImplementation((_p, opts) => {
+      markReadOnlyRefused();
+      opts.onError({ response: { status: 403, data: { code: "READ_ONLY" } } });
+      opts.onSettled?.();
+    });
+    const { user, unit } = await openNewProductFromLine2();
+    await user.type(unit, "case");
+    await user.click(screen.getByRole("button", { name: "Create product" }));
+    const window_ = screen.getByRole("dialog", { name: "New product" });
+    expect(await within(window_).findByRole("alert")).toHaveTextContent(/read-only/i);
+    expect(unit.value).toBe("case");
+    expect((newProductName() as HTMLInputElement).value).toBe("Fresh Pie");
+  });
+
+  it("names the Qty box the cursor returns to", async () => {
+    const { qty } = await openNewProductFromLine2();
+    expect(qty()[1]).toHaveAccessibleName(/^Qty/);
   });
 });

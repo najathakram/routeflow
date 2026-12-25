@@ -1,6 +1,11 @@
 import * as React from "react";
 import userEvent from "@testing-library/user-event";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import {
+  ReadOnlyGateProvider,
+  markReadOnlyRefused,
+  resetReadOnlyRefusedForTests,
+} from "@/lib/read-only-gate";
 import { CreatePOModal } from "./PurchaseOrdersCreateModal";
 import { PurchaseOrdersEditModal } from "./PurchaseOrdersEditModal";
 import type { PurchaseOrder } from "./purchase-orders-shared";
@@ -56,6 +61,7 @@ jest.mock("@/components/BarcodeScannerButton", () => ({ BarcodeScannerButton: ()
 
 beforeEach(() => {
   jest.clearAllMocks();
+  resetReadOnlyRefusedForTests();
   mockTracked = [];
   mockSettled = true;
   mockCreateProduct.mockImplementation((p, opts) => {
@@ -68,11 +74,13 @@ const bar = () => screen.getByLabelText("Scan or type to add items") as HTMLInpu
 async function scanUnknownThenCreate() {
   const user = userEvent.setup();
   render(
-    <CreatePOModal
-      suppliers={[{ id: "s1", name: "Acme Supply", isActive: true }]}
-      products={[]}
-      onClose={jest.fn()}
-    />,
+    <ReadOnlyGateProvider view={null}>
+      <CreatePOModal
+        suppliers={[{ id: "s1", name: "Acme Supply", isActive: true }]}
+        products={[]}
+        onClose={jest.fn()}
+      />
+    </ReadOnlyGateProvider>,
   );
   await user.type(bar(), "99887766{Enter}");
   await user.click(await screen.findByRole("button", { name: "Create product" }));
@@ -93,6 +101,37 @@ it("takes clicks and typing, creates the product and returns to the scan box", a
   expect(mockCreatePO).not.toHaveBeenCalled();
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "New product" })).toBeNull());
   await waitFor(() => expect(bar()).toHaveFocus());
+});
+
+it("says a read-only refusal once inside New product, and keeps what was typed", async () => {
+  // As the app does it: the gate flips, then the window's own onError runs.
+  mockCreateProduct.mockImplementation((_p, opts) => {
+    markReadOnlyRefused();
+    opts.onError({ response: { status: 403, data: { code: "READ_ONLY" } } });
+    opts.onSettled?.();
+  });
+  const user = await scanUnknownThenCreate();
+  const name = screen.getByPlaceholderText("e.g. Sourdough Bread") as HTMLInputElement;
+  const unit = screen.getByPlaceholderText("e.g. case, kg, unit") as HTMLInputElement;
+  await user.type(name, "Fresh Pie");
+  await user.click(unit);
+  await user.type(unit, "case");
+  await user.click(screen.getByRole("button", { name: "Create product" }));
+  const window_ = screen.getByRole("dialog", { name: "New product" });
+  expect(await within(window_).findByRole("alert")).toHaveTextContent(/read-only/i);
+  expect([name.value, unit.value]).toEqual(["Fresh Pie", "case"]);
+});
+
+it("Tab and Shift+Tab wrap inside New product", async () => {
+  const user = await scanUnknownThenCreate();
+  const window_ = screen.getByRole("dialog", { name: "New product" });
+  const create = screen.getByRole("button", { name: "Create product" });
+  create.focus();
+  await user.tab();
+  expect(window_).toContainElement(document.activeElement as HTMLElement);
+  expect(create).not.toHaveFocus();
+  await user.tab({ shift: true });
+  expect(create).toHaveFocus();
 });
 
 it("Cancel closes only the new-product window and returns to the scan box", async () => {

@@ -29,7 +29,6 @@ export function InnerWindow({
         <Dialog.Overlay>
           <Dialog.Content
             aria-describedby={undefined}
-            onInteractOutside={(e) => e.preventDefault()}
             // The Modal's focus trap takes React's `autoFocus` back before this layer is up.
             onOpenAutoFocus={(e) => {
               const first = (e.currentTarget as HTMLElement).querySelector<HTMLElement>(

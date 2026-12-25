@@ -4,7 +4,7 @@ import { useCatalogWhenOpen } from "@/lib/api/catalog-when-open";
 import { useEscapeClosesInner } from "@/lib/use-escape-closes-inner";
 import * as React from "react";
 import { X } from "lucide-react";
-import { Button, useToast } from "@routeflow/ui/web";
+import { Button, ModalNoticeContext, useToast } from "@routeflow/ui/web";
 import { formatReceiptMoney, unitWords } from "@routeflow/pricing";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { useCreateProduct } from "@/lib/api/products";
@@ -91,6 +91,8 @@ export function InlineCreateProductModal({
   onCancelWithInput,
 }: InlineCreateProductModalProps) {
   const { toast } = useToast();
+  // The read-only line after a refused save: a Modal shows it, but this window covers the Modal.
+  const notice = React.useContext(ModalNoticeContext);
   const w = unitWords();
   // SA-1071 I2: this window toasts its own refusals (below), so the app-wide toast must not add a second.
   const createProduct = useCreateProduct({ localErrorToast: true });
@@ -315,9 +317,9 @@ export function InlineCreateProductModal({
       // W-1042: the counter reads this and holds scans and focus while the window is open. Not a dialog role: this
       // window also sits inside the order builder's Modal, and a nested role would break its Unit and Category picks.
       data-scan-pause
-      className="fixed inset-0 z-[200] !mt-0 flex items-center justify-center bg-black/50 p-4"
+      className="fixed inset-0 z-[200] !mt-0 flex overflow-y-auto bg-black/50 p-4"
     >
-      <div className="w-full max-w-md rounded-xl bg-white shadow-xl">
+      <div className="m-auto w-full max-w-md rounded-xl bg-white shadow-xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-surface-border px-6 py-4">
           <h2 className="text-base font-semibold text-navy">New product</h2>
@@ -329,6 +331,8 @@ export function InlineCreateProductModal({
             <X size={18} />
           </button>
         </div>
+
+        {notice ? <div className="px-6 pt-4">{notice}</div> : null}
 
         <form onSubmit={handleSubmit} noValidate className="space-y-4 px-6 py-4">
           {/* ── Variant of — optional parent ── */}

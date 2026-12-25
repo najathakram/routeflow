@@ -824,7 +824,7 @@ function CreateBillModal({
                   </div>
                   <div className="grid grid-cols-[1fr_72px_1fr_32px] gap-2 items-end">
                     <div>
-                      <label className="mb-1 block text-xs text-navy/70">
+                      <label htmlFor={`vb-qty-${i}`} className="mb-1 block text-xs text-navy/70">
                         Qty {qtyUnitWord(row) ? `(${qtyUnitWord(row)})` : ""}
                       </label>
                       <input
