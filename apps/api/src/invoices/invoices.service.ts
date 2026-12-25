@@ -615,7 +615,6 @@ export class InvoicesService {
   ) {
     const db = txClient ?? this.prisma;
 
-    // Fetch order with non-cancelled line items
     const order = await db.order.findUnique({
       where: { id: orderId },
       include: {
@@ -3927,7 +3926,6 @@ export class InvoicesService {
         this.prisma.getTenantId(),
       );
 
-      // Delete line items
       await tx.invoiceItem.deleteMany({ where: { invoiceId: id } });
 
       // Sales agents & commissions: throws ConflictException (409) if any
@@ -4063,7 +4061,6 @@ export class InvoicesService {
     const isTaxExempt = !!(adjustmentCustomer as any)?.isTaxExempt;
     const creditOn = await credit.issuedEditCreditCheck(() => this.creditDeps(), "ISSUED"); // C-2b
 
-    // Build a map of itemId → newUnitPrice for quick lookup
     const priceMap = new Map(dto.items.map((i) => [i.itemId, i.newUnitPrice]));
 
     // Helper: update items on a single invoice and recalculate totals
@@ -4169,7 +4166,6 @@ export class InvoicesService {
 
       const plans: Array<{ inv: typeof invoice; localMap: Map<string, number> }> = [];
       for (const inv of targetInvoices) {
-        // Build itemId → newUnitPrice for items whose productId matches
         const localMap = new Map<string, number>(inv.id === invoice.id ? byLine : []);
         for (const item of inv.items) {
           if (
