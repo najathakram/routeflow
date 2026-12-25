@@ -71,7 +71,6 @@ import {
   priceMatchedChunk,
   priceUnreferencedChunk,
   returnLinesBySize,
-  returnRequestPieces,
   totalChunks,
   type AllocatedChunk,
   type CandidateInvoiceLine,
@@ -724,6 +723,7 @@ export class InlineReturnsQuoteService {
         factor: resolvedUnitsPerBox,
         conflictingPacks,
         lines: linesBySize,
+        pieces: requestedPieces,
       } = returnLinesBySize(
         matchingSet,
         remainingByKey,
@@ -781,13 +781,6 @@ export class InlineReturnsQuoteService {
             `page's standard return instead.`,
         });
       }
-
-      const requestedPieces = returnRequestPieces({
-        qty: item.qty ?? 0,
-        boxes: item.boxes ?? null,
-        pieces: item.pieces ?? null,
-        unitsPerBox: resolvedUnitsPerBox,
-      });
 
       // F8 (owner R3 = A): pieces that left on a matched sale but were never billed come back at 0.00 and go back in stock.
       // They are taken from each source order's gap (W-2663 group first, else newest sale first; a pinned sale alone) through the

@@ -478,6 +478,38 @@ describeDb("SA-1093 Rule 4: a return's cancel after a Boxes answer", () => {
       expect(await record(w, { boxes: 1, pieces: 0 })).toEqual([["new", 24, 5]]);
     });
 
+    it("more boxes than one line holds: each is a box of the line it comes off", async () => {
+      const w = await twoSizes(12, 24);
+      expect(await record(w, { boxes: 5, pieces: 0 })).toEqual([
+        ["old", 48, 20],
+        ["new", 24, 5],
+      ]);
+    });
+
+    it("a box never comes off a line sold loose", async () => {
+      const w = await twoSizes(12, 24);
+      const at = { createdAt: new Date(Date.now() - 86_400_000) }; // the oldest line: 4 singles at 5.00
+      const one = { qty: 4, unitPrice: 5, subtotal: 20, tenantId: w.tenantId, ...at };
+      const loose = await prisma.orderItem.create({
+        data: { ...one, orderId: w.orderId, productId: w.productId, name: "Widget" } as any,
+      });
+      await prisma.invoiceItem.create({
+        data: {
+          ...one,
+          unitsPerBox: 1,
+          invoiceId: w.invoiceId,
+          productId: w.productId,
+          orderItemId: loose.id,
+          description: "Widget",
+        },
+      });
+      expect(await record(w, { boxes: 1, pieces: 0 })).toEqual([["old", 12, 5]]);
+      expect(await record(w, { boxes: 4, pieces: 0 })).toEqual([
+        ["old", 36, 15],
+        ["new", 24, 5],
+      ]);
+    });
+
     it("more than the older line has left: the other line if it holds them all, else the older one first", async () => {
       const w = await twoSizes(12, 24);
       expect(await record(w, pcs(40))).toEqual([["old", 40, 16.67]]);
