@@ -71,6 +71,7 @@ import {
   readPartLines,
   type PartLines,
 } from "../invoices/assert-part-keeps-a-line";
+import { editReplacesLines } from "./order-edit-payload";
 import { bookedPieces } from "./order-stock";
 import { loadLiveUnitsPerBoxByProduct } from "./live-pack-map";
 import { heldWithCounts } from "./old-delivered-count";
@@ -459,6 +460,13 @@ export function deliveredLineEdit(i: DeliveredLineEditInput): DeliveredLineEdit 
         if (now.some((inv) => roundMoney(Number(inv.total)) > (was.get(inv.id) ?? Infinity)))
           throw needReview("an issued invoice would cost more");
       }
+      // W-2667: a full list that left a draft without a row gets the answer it gets with the switch off
+      const emptied = {
+        id: { in: partsBefore?.parts.map((p) => p.id) ?? [] },
+        items: { none: {} },
+      };
+      if (editReplacesLines(i.dto, i.user?.role) && (await tx.invoice.count({ where: emptied })))
+        await assertPartKeepsALine(tx, i.order.id, partsBefore, i.user?.role);
       restated = true;
       restatedRows = rebuilt ?? [];
       // W-1900 / W-2591: money follows the new totals, in this tx (before `ended` reads the collector). W-2592: not on a

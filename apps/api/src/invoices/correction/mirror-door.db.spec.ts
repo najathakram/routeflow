@@ -1787,9 +1787,13 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     );
     return order.invoicesNeedReview?.flagged;
   };
-  const fullList = (s: Seeded, items: object[], more: object = {}) =>
+  const fullList = (s: Seeded, items: object[], more: object = {}, role?: Role) =>
     h.tenantCtx.run(s.tenantId, () =>
-      h.orders.updateOrderItems(s.order.id, { replaceAll: true, items, ...more }, s.principal()),
+      h.orders.updateOrderItems(
+        s.order.id,
+        { replaceAll: true, items, ...more },
+        s.principal(role),
+      ),
     );
 
   it("W-2667 partly billed stays partly billed after a full-list save", async () => {
@@ -2747,28 +2751,6 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     expect(await p.orderItem.count({ where: { orderId: s.order.id } })).toBe(2);
   }, 90_000);
   it.each([false, true])(
-    "W-2667 r12: a list without C while a credit covers C: that draft is held (switch %s)",
-    async (led) => {
-      const s = await seed({ ...PARTS, led });
-      const row = await (h.prisma as any).invoiceItem.findFirstOrThrow({
-        where: { invoiceId: s.invoice.id, productId: s.pC.id },
-      });
-      const memo = await memoAfter(s, false);
-      await (h.prisma as any).creditNoteItem.updateMany({
-        where: { creditNoteId: memo.id },
-        data: { invoiceItemId: row.id, qty: 1, amount: 3 },
-      });
-      await (h.prisma as any).creditNote.update({ where: { id: memo.id }, data: { amount: 3 } });
-      const saved = await outcome(without(s, "TENANT_ADMIN"));
-      if (saved !== "saved") return expect(led).toBe(true); // the switch's own floor, as on master
-      expect(await totals(s)).toEqual([56, 20]);
-      expect(await windowAsks(s)).toBe(20);
-      expect(await pickup(s, 20)).toMatchObject({ total: 20, invoiceIds: [s.sibling!.id] });
-      expect(await anyNote(s)).toBe("saved");
-    },
-    90_000,
-  );
-  it.each([false, true])(
     "W-2667 r12: B at 7 with two not billed yet, then A cut to 9 (switch %s): asks for the whole order",
     async (led) => {
       const s = await seed({ partials: true, led });
@@ -2946,6 +2928,10 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     },
     90_000,
   );
+  const productF = async (s: Seeded): Promise<string> => {
+    const data = { name: "F", unit: "ea", pricePerUnit: 6, currentStock: 9, tenantId: s.tenantId };
+    return (await (h.prisma as any).product.create({ data })).id;
+  };
   /** One of C credited, on the first draft's row of it. */
   const memoOnC = async (s: Seeded) => {
     const p: any = h.prisma;
@@ -2959,11 +2945,6 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     });
     await p.creditNote.update({ where: { id: creditNoteId }, data: { amount: 3 } });
   };
-  const C_OFF: Way[] = [
-    ["an office cancel", (s) => itemsBy(s, [{ id: s.items[2].id, action: "CANCEL" }])],
-    ["a staff list", (s) => without(s, "TENANT_ADMIN")],
-    ["a buyer list", (s) => without(s, "CUSTOMER")],
-  ];
   /** E 1×7 on draft 1 too. Returns the full list of B, E and what is named beside them. */
   const withE = async (s: Seeded) => {
     const p: any = h.prisma;
@@ -3000,17 +2981,16 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
   };
   const nowA = async (s: Seeded) => void (s.items[0].id = (await lineOf(s, s.pA.id)).id);
   it.each(
-    C_OFF.flatMap(([off]) =>
-      ["office", "approval"].flatMap((then) =>
-        [false, true].map((led): [string, string, boolean] => [off, then, led]),
-      ),
+    ["office", "approval"].flatMap((then) =>
+      [false, true].map((led): [string, boolean] => [then, led]),
     ),
   )(
-    "W-2667 r13: one C credited, C off by %s, A 12 by %s (switch %s): note, pickup, note all save",
-    async (off, then, led) => {
+    "W-2667 r13: one C credited, C cancelled, A 12 by %s (switch %s): note, pickup, note all save",
+    async (then, led) => {
       const s = await seed({ ...PARTS, led });
       await memoOnC(s);
-      expect(await outcome(C_OFF.find(([o]) => o === off)![1](s, 0))).toBe("saved");
+      const off = itemsBy(s, [{ id: s.items[2].id, action: "CANCEL" }]);
+      expect(await outcome(off)).toBe("saved");
       await nowA(s);
       const raise = then === "office" ? officeSets(s, 12) : approveA(s, 12, "TENANT_ADMIN");
       expect(await outcome(raise)).toBe("saved");
@@ -3022,83 +3002,48 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     },
     90_000,
   );
-  it.each([false, true])(
-    "W-2667 r13: A credited, a list without A, then C once more (switch %s): the notes save",
-    async (led) => {
-      const s = await seed({ ...PARTS, led });
-      await memoAfter(s, false);
-      const C = { productId: s.pC.id, qty: 2, unitPrice: 3 };
-      const B = { productId: s.pB.id, qty: 5, unitPrice: 4 };
-      expect(await outcome(fullList(s, [B, C]))).toBe("saved");
-      expect(await outcome(itemsBy(s, [{ ...C, qty: 1 }]))).toBe("saved");
-      expect(await handOver(s)).toBe(20);
-      expect(await anyNote(s)).toBe("saved");
-    },
-    90_000,
-  );
-  it.each([false, true])(
-    "W-2667 r13: C credited, a list without C with A 8, then C as a new line (switch %s)",
-    async (led) => {
-      const s = await seed({ ...PARTS, led });
-      await memoOnC(s);
-      const A8 = [
-        { productId: s.pA.id, qty: 8, unitPrice: 5 },
-        { productId: s.pB.id, qty: 5, unitPrice: 4 },
-      ];
-      expect(await outcome(fullList(s, A8))).toBe("saved");
-      const C = { productId: s.pC.id, qty: 2, unitPrice: 3 };
-      expect(await outcome(itemsBy(s, [C]))).toBe("saved");
-      expect(await totals(s)).toEqual([46, 20]); // C has its row back, so nothing holds the draft
-      expect(await handOver(s)).toBe(66);
-      expect(await anyNote(s)).toBe("saved");
-    },
-    90_000,
-  );
+  // Round 16: what a list leaves on a draft a credit holds is answered as on master.
   it.each(
-    (["TENANT_ADMIN", "CUSTOMER"] as Role[]).flatMap((role) =>
-      ["A", "C"].flatMap((on) =>
-        [false, true].map((led): [string, Role, boolean] => [on, role, led]),
+    ["A", "C"].flatMap((on) =>
+      ["nothing", "C to 3", "C at $4", "F added"].flatMap((first) =>
+        EITHER.flatMap((role) =>
+          [false, true].map((led): [string, string, Role, boolean] => [on, first, role, led]),
+        ),
       ),
     ),
   )(
-    "W-2667 r14: %s credited, a list by %s without A and C, then it again (switch %s): only it",
-    async (on, role, led) => {
+    "W-2667 r16: %s credited after %s, a list by %s without A and C (switch %s): refused, nothing written",
+    async (on, first, role, led) => {
       const s = await seed({ ...PARTS, led });
       const list = await withE(s);
       await taxed(s);
+      const F = await productF(s);
+      const [c] = [s.items[2].id];
+      const FIRST: Record<string, object> = {
+        "C to 3": { id: c, qty: 3 },
+        "C at $4": { id: c, unitPrice: 4 },
+        "F added": { productId: F, qty: 1, unitPrice: 6 },
+      };
+      if (FIRST[first]) expect(await outcome(itemsBy(s, [FIRST[first]]))).toBe("saved");
       await (on === "A" ? memoAfter(s, false) : memoOnC(s));
-      expect(await list(role)).toBe("saved");
-      const [again, first, asked] =
-        on === "A"
-          ? [{ productId: s.pA.id, qty: 10, unitPrice: 5 }, 61.7, 83.35]
-          : [{ productId: s.pC.id, qty: 2, unitPrice: 3 }, 14.07, 35.72];
-      expect(await list(role, again)).toBe("saved");
-      expect(await totals(s)).toEqual([first, 21.65]);
+      const before = await everything(s);
+      expect(await list(role)).toMatchObject({ status: 409, code: "ORDER_EDIT_BELOW_CREDIT" });
+      expect(await everything(s)).toEqual(before);
       expect(await anyNote(s)).toBe("saved");
-      expect(await handOver(s, "CHECK")).toBe(asked);
-      expect(await flagged(s)).toBe(false);
+      const again = { productId: s.pA.id, qty: 10, unitPrice: 5 };
+      expect(await outcome(itemsBy(s, [again]))).toBe("saved");
+      const { total } = await h.prisma.order.findUniqueOrThrow({ where: { id: s.order.id } });
+      expect(await handOver(s, "CHECK")).toBe(Number(total));
       expect(await anyNote(s)).toBe("saved");
     },
     90_000,
   );
-  it.each(
-    (["TENANT_ADMIN", "CUSTOMER"] as Role[]).flatMap((role) =>
-      [false, true].map((led): [Role, boolean] => [role, led]),
-    ),
-  )(
-    "W-2667 r14: a list by %s without A and C, the credit voided (switch %s): the next save heals",
+  it.each(EITHER.flatMap((role) => [false, true].map((led): [Role, boolean] => [role, led])))(
+    "W-2667 r16: the credit voided first, a list by %s without A and C (switch %s): the draft follows",
     async (role, led) => {
       const s = await seed({ ...PARTS, led });
       const list = await withE(s);
-      await memoAfter(s, false);
-      expect(await list(role)).toBe("saved");
-      expect(await totals(s)).toEqual([63, 20]);
-      await (h.prisma as any).creditNote.updateMany({
-        where: { tenantId: s.tenantId },
-        data: { status: "VOID" },
-      });
-      expect(await anyNote(s)).toBe("saved");
-      expect(await totals(s)).toEqual([7, 20]);
+      await voidMemo(await memoAfter(s, false));
       expect(await list(role)).toBe("saved");
       expect(await totals(s)).toEqual([7, 20]);
       expect(await handOver(s)).toBe(27);
@@ -3119,7 +3064,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       expect(await outcome(save(s, body))).toBe("saved");
       await memoAfter(s, false);
       expect(await anyNote(s)).toBe("saved");
-      expect(await totals(s)).toEqual([62, led ? 28 : 20]); // switch on: the draft of B follows its two more
+      expect(await totals(s)).toEqual([62, 20]); // no draft is rewritten beside a row that names no order line
     },
     90_000,
   );
@@ -3134,17 +3079,12 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       ),
     );
   /** One of a product no order line has, typed at $6 on the first draft's own page. */
-  const typeOne = async (s: Seeded, tag: string, taxRate = 0) => {
-    const { id } = await (h.prisma as any).product.create({
-      data: { name: tag, unit: "ea", pricePerUnit: 6, currentStock: 9, tenantId: s.tenantId },
-    });
-    return typed(s, { productId: id, description: tag, qty: 1, unitPrice: 6 }, taxRate);
-  };
-  const typed = async (s: Seeded, row: object, taxRate = 0) => {
-    const body = await bodyOf(s, {});
+  const typeOne = async (s: Seeded) =>
+    typed(s, { productId: await productF(s), description: "F", qty: 1, unitPrice: 6 });
+  const typed = async (s: Seeded, row: object, id = s.invoice.id) => {
+    const body = await bodyOf(s, {}, id);
     body.items.push(row);
-    body.items = body.items.map((i: any) => ({ ...i, taxRate }));
-    return outcome(save(s, body));
+    return outcome(save(s, body, s.principal(), id));
   };
   /** What the first draft bills, by name. */
   const billedOn = async (s: Seeded) => {
@@ -3154,43 +3094,6 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     });
     return rows.map((r: any) => `${r.description} ${Number(r.qty)}: ${Number(r.subtotal)}`);
   };
-  it.each(
-    (["TENANT_ADMIN", "CUSTOMER"] as Role[]).flatMap((role) =>
-      [false, true].flatMap((withF) =>
-        [false, true].flatMap((note) =>
-          [false, true].map((led): [string, string, Role, boolean, boolean, boolean] => [
-            withF ? "with F typed" : "nothing typed",
-            note ? "a note, " : "",
-            role,
-            led,
-            withF,
-            note,
-          ]),
-        ),
-      ),
-    ),
-  )(
-    "W-2667 r15: %s, reopened, %spickup; the list was by %s (switch %s): only what the list left goes",
-    async (_t, _n, role, led, withF, note) => {
-      const s = await seed({ ...PARTS, led });
-      const list = await withE(s);
-      await taxed(s);
-      await memoAfter(s, false);
-      expect(await list(role)).toBe("saved");
-      expect(await deliver(s)).toBe("saved");
-      const A = { productId: s.pA.id, qty: 10, unitPrice: 5 };
-      expect(await outcome(itemsBy(s, [A]))).toBe("saved");
-      const b = await lineOf(s, s.pB.id);
-      // with the switch on a delivered line keeps its quantity, as on master
-      if (!led) expect(await outcome(itemsBy(s, [{ id: b.id, qty: 6 }]))).toBe("saved");
-      if (withF) expect(await typeOne(s, "F", 0.0825)).toBe("saved");
-      expect(await toStatus(s, "CONFIRMED")).toBe("saved");
-      if (note) expect(await anyNote(s)).toBe("saved");
-      expect(await handOver(s, "CHECK")).toBe(cents((withF ? 68.2 : 61.7) + (led ? 21.65 : 25.98)));
-      expect(await billedOn(s)).toEqual(["A 10: 50", "E 1: 7", ...(withF ? ["F 1: 6"] : [])]);
-    },
-    90_000,
-  );
   const CREDITED: Array<[string, (s: Seeded) => Promise<unknown>]> = [
     ["a live credit", (s) => memoAfter(s, false)],
     ["a voided credit", async (s) => voidMemo(await memoAfter(s, false))],
@@ -3247,7 +3150,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
       const s = await seed({ ...PARTS, led });
       await moreB(s);
       await open(s);
-      expect(await typeOne(s, "F")).toBe("saved");
+      expect(await typeOne(s)).toBe("saved");
       await credit(s);
       expect(await back(s)).toBe("saved");
       const says = async (...tries: Array<() => Promise<unknown>>) => {
@@ -3272,30 +3175,15 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
     },
     90_000,
   );
-  it.each([false, true])(
-    "W-2667 r15: C left by a list, then changed by staff on the invoice (switch %s): it stays and is billed",
-    async (led) => {
-      const s = await seed({ ...PARTS, led });
-      const list = await withE(s);
-      await memoAfter(s, false);
-      expect(await list("TENANT_ADMIN")).toBe("saved");
-      expect(await deliver(s)).toBe("saved");
-      expect(await outcome(save(s, await bodyOf(s, { c: { qty: 3 } })))).toBe("saved");
-      expect(await toStatus(s, "CONFIRMED")).toBe("saved");
-      await offRun(s);
-      expect(await outcome(pickup(s))).toBe("saved");
-      expect(await billedOn(s)).toEqual(["A 10: 50", "C 3: 9", "E 1: 7"]);
-    },
-    90_000,
-  );
   const TYPED: Array<[string, (s: Seeded) => Promise<unknown>, string]> = [
-    ["F", (s) => typeOne(s, "F"), "F 1: 6"],
+    ["F", (s) => typeOne(s), "F 1: 6"],
     [
       "C, billed there already,",
       (s) => typed(s, { productId: s.pC.id, description: "C", qty: 2, unitPrice: 3 }),
       "C 2: 6",
     ],
   ];
+  const WHEN = ["at once", "an hour later"];
   /** Staff open the page an hour after the last save. */
   const hourLater = async (s: Seeded) => {
     const p: any = h.prisma;
@@ -3307,11 +3195,13 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
   };
   it.each(
     ["REFUSED", "DELIVERED"].flatMap((status) =>
-      TYPED.map((t): [string, string, (typeof TYPED)[number]] => [t[0], status, t]),
+      WHEN.flatMap((when) =>
+        TYPED.map((t): [string, string, string, (typeof TYPED)[number]] => [t[0], when, status, t]),
+      ),
     ),
   )(
-    "W-2667 r15: %s typed on a %s order, reopened, a list of B and A: it stays, the pickup names it",
-    async (_n, status, [, type, bill]) => {
+    "W-2667 r15: %s typed %s on a %s order, reopened, a list of B and A: it stays, the pickup names it",
+    async (_n, when, status, [, type, bill]) => {
       const s = await seed(PARTS);
       await moreB(s); // so the order takes no line from what is typed
       expect(await anyNote(s)).toBe("saved");
@@ -3323,7 +3213,7 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
         await p.deliveryMutation.create({
           data: { tenantId, orderId: s.order.id, type: "REFUSED", quantityDelivered: 0 },
         });
-      await hourLater(s);
+      if (when !== WHEN[0]) await hourLater(s);
       expect(await type(s)).toBe("saved");
       await memoAfter(s, false);
       expect(await toStatus(s, "CONFIRMED")).toBe("saved");
@@ -3339,6 +3229,165 @@ describeDb("W-2592: an invoice's lines edited before delivery, real Postgres", (
         message: expect.stringMatching(/^Check .* on invoice INV-\S+\. The invoice doesn't match/),
       });
       expect(await billedOn(s)).toEqual(expect.arrayContaining(["A 10: 50", bill]));
+    },
+    90_000,
+  );
+  /** E on the order too, delivered, B cut on its draft, a row typed on the first draft, then the stop undone. */
+  const typedThenUndone = async (s: Seeded, when: string, credited: boolean, more: object = {}) => {
+    const p: any = h.prisma;
+    await withE(s);
+    const delivered = { status: "DELIVERED", deliveredAt: new Date() };
+    await p.order.update({ where: { id: s.order.id }, data: delivered });
+    const other = s.sibling!.id;
+    const cut = save(s, await bodyOf(s, { b: { qty: 3 } }, other), s.principal(), other);
+    expect(await outcome(cut)).toBe("saved");
+    expect(await anyNote(s)).toBe("saved");
+    if (when !== WHEN[0]) await hourLater(s);
+    const row = { productId: s.pE.id, description: "E", qty: 1, unitPrice: 7, ...more };
+    expect(await typed(s, row)).toBe("saved"); // E: beside the row of the E the order has
+    const where = { invoiceId: s.invoice.id, productId: row.productId, orderItemId: null };
+    const { id } = await p.invoiceItem.findFirstOrThrow({ where });
+    if (credited) await memoAfter(s, false);
+    expect(await toStatus(s, "CONFIRMED")).toBe("saved");
+    // an undone stop takes the delivered counts back
+    await p.orderItem.updateMany({ where: { orderId: s.order.id }, data: { deliveredQty: 0 } });
+    return id as string;
+  };
+  const rowNow = async (id: string) => {
+    const row = await (h.prisma as any).invoiceItem.findUnique({ where: { id } });
+    return row && [Number(row.qty), Number(row.subtotal), row.orderItemId];
+  };
+  const ABC = (s: Seeded) => [
+    { productId: s.pA.id, qty: 10, unitPrice: 5 },
+    { productId: s.pB.id, qty: 5, unitPrice: 4 },
+    { productId: s.pC.id, qty: 2, unitPrice: 3 },
+  ];
+  it.each(
+    WHEN.flatMap((when) =>
+      ["nothing", "a note", "a staff list without E", "a buyer list without E"].flatMap((then) =>
+        [false, true].flatMap((credited) =>
+          [false, true].map((led): [string, string, boolean, boolean] => [
+            when,
+            then,
+            credited,
+            led,
+          ]),
+        ),
+      ),
+    ),
+  )(
+    "W-2667 r16: delivered, B cut, a second E typed %s, reopened, %s, pickup (A credited %s, switch %s): it stays",
+    async (when, then, credited, led) => {
+      const s = await seed({ ...PARTS, led });
+      const id = await typedThenUndone(s, when, credited);
+      if (then === "a note") await anyNote(s);
+      if (then.endsWith("without E")) {
+        const role = then.startsWith("a staff") ? "TENANT_ADMIN" : "CUSTOMER";
+        expect(await outcome(fullList(s, ABC(s), {}, role))).toBe("saved");
+      }
+      expect(await anyNote(s)).toBe("saved");
+      await offRun(s);
+      await outcome(pickup(s));
+      expect(await rowNow(id)).toEqual([1, 7, null]);
+    },
+    90_000,
+  );
+  // F is typed with the switch off only: with it on, the save links a product the order lacks
+  it.each(
+    EITHER.flatMap((role): Array<[string, Role, boolean]> => [
+      ["E", role, false],
+      ["E", role, true],
+      ["F", role, false],
+    ]),
+  )(
+    "W-2667 r16: %s typed on a draft a credit holds, a list by %s with every product (switch %s): saved, it stays",
+    async (what, role, led) => {
+      const s = await seed({ ...PARTS, led });
+      const F = { productId: await productF(s), description: "F" };
+      const id = await typedThenUndone(s, WHEN[0], true, what === "F" ? F : {});
+      const all = [...ABC(s), { productId: s.pE.id, qty: 1, unitPrice: 7 }];
+      expect(await outcome(fullList(s, all, {}, role))).toBe("saved");
+      expect(await anyNote(s)).toBe("saved");
+      await offRun(s);
+      expect(await outcome(pickup(s))).toMatchObject({ code: "ORDER_INVOICES_NEED_REVIEW" }); // as on master
+      expect(await rowNow(id)).toEqual([1, 7, null]);
+      const loose = { invoice: { orderId: s.order.id }, orderItemId: null };
+      expect(await (h.prisma as any).invoiceItem.count({ where: loose })).toBe(1);
+    },
+    90_000,
+  );
+  /** E 1×7 as the third draft's only goods, with F 1×6 beside it, or a typed fee of 10. */
+  const thirdDraft = async (s: Seeded, beside: string) => {
+    const p: any = h.prisma;
+    await withE(s);
+    const {
+      id: _id,
+      items: _items,
+      createdAt: _at,
+      ...first
+    } = await p.invoice.findUniqueOrThrow({
+      where: { id: s.invoice.id },
+      include: { items: true },
+    });
+    const last = await p.invoice.create({
+      data: { ...first, invoiceNumber: `${first.invoiceNumber}-R2`, subtotal: 7, total: 7 },
+    });
+    const own = { invoiceId: s.invoice.id, productId: s.pE.id };
+    await p.invoiceItem.updateMany({ where: own, data: { invoiceId: last.id } });
+    const less7 = { subtotal: { decrement: 7 }, total: { decrement: 7 } };
+    await p.invoice.update({ where: { id: s.invoice.id }, data: less7 });
+    const base = { tenantId: s.tenantId, invoiceId: last.id, qty: 1 };
+    if (beside === "a fee") {
+      const fee = { ...base, description: "Delivery fee", unitPrice: 10, subtotal: 10 };
+      await p.invoiceItem.create({ data: fee });
+      const more10 = { subtotal: { increment: 10 }, total: { increment: 10 } };
+      await p.invoice.update({ where: { id: last.id }, data: more10 });
+    }
+    if (beside !== "F") return [];
+    const F = { productId: await productF(s), qty: 1, unitPrice: 6 };
+    const row = { ...F, tenantId: s.tenantId, subtotal: 6 };
+    const line = await p.orderItem.create({
+      data: { ...row, orderId: s.order.id, name: "F", invoicedQty: 1 },
+    });
+    await p.invoiceItem.create({
+      data: { ...row, invoiceId: last.id, orderItemId: line.id, description: "F" },
+    });
+    const more6 = { subtotal: { increment: 6 }, total: { increment: 6 } };
+    await p.invoice.update({ where: { id: last.id }, data: more6 });
+    await p.order.update({ where: { id: s.order.id }, data: more6 });
+    return [F];
+  };
+  it.each(
+    ["nothing", "F", "a fee"].flatMap((beside) =>
+      [false, true].flatMap((credited) =>
+        EITHER.flatMap((role) =>
+          [false, true].map((led): [string, boolean, Role, boolean] => [
+            beside,
+            credited,
+            role,
+            led,
+          ]),
+        ),
+      ),
+    ),
+  )(
+    "W-2667 r16: a third draft with E and %s (A credited %s), a list by %s without E (switch %s): never an empty draft",
+    async (beside, credited, role, led) => {
+      const s = await seed({ ...PARTS, led });
+      const more = await thirdDraft(s, beside);
+      if (credited) await memoAfter(s, false);
+      const before = await everything(s);
+      const got = await outcome(fullList(s, [...ABC(s), ...more], {}, role));
+      const left = beside === "F" ? 6 : beside === "a fee" && led ? 10 : 0;
+      if (!left) {
+        expect(got).toMatchObject({ status: 409, code: ONE }); // master refuses it too
+        expect(await everything(s)).toEqual(before);
+        return;
+      }
+      expect(got).toBe("saved");
+      expect(await totals(s)).toEqual([56, 20, left]);
+      expect(await anyNote(s)).toBe("saved");
+      expect(await handOver(s)).toBe(76 + left);
     },
     90_000,
   );

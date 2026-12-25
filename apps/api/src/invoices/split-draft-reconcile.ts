@@ -270,19 +270,12 @@ async function handSplitPlan(
   return groups.length > 1 ? null : plan; // a category split keeps its own rule
 }
 
-/**
- * `loadResyncInputs`, and once more without the rows a full list left on a draft under a credit memo, when those stop it:
- * the memo holds it still, or did (its goods were ordered again, the memo was voided). A row staff typed stays.
- */
+/** `loadResyncInputs`, and once more past the product rows with no order line that stay on a draft a credit holds. */
 export async function resyncInputs(db: any, orderId: string) {
   const loaded = await loadResyncInputs(db, orderId);
   if (loaded) return loaded;
-  const { held, behind } = await leftDrafts(db, orderId);
-  const memos = behind.length // voided ones too
-    ? await db.creditNote.findMany({ where: { invoiceId: { in: behind } } })
-    : [];
-  const freed = memos.map((m: any): string => m.invoiceId);
-  return held.length + freed.length ? loadResyncInputs(db, orderId, held, freed) : null;
+  const held = await heldDrafts(db, orderId);
+  return held.length ? loadResyncInputs(db, orderId, held) : null;
 }
 
 /** The writer's own planned drafts, minus those a credit holds. */

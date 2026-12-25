@@ -26,7 +26,7 @@ import { isFullyBilled, shouldSkipInPlaceResync } from "./merge-idempotency";
 import { relinkExactPairs } from "../invoices/invoice-line-relink";
 import { setInvoicedQty } from "../invoices/invoiced-qty-derive";
 import { CLAIM_LINE_QUERY } from "../invoices/unvoid-billing-claim";
-import { handSplitDrafts, heldDrafts, leftDrafts } from "../invoices/split-draft-reconcile";
+import { handSplitDrafts, leftDrafts } from "../invoices/split-draft-reconcile";
 import { heldLinesOf } from "./order-edit-restrictions";
 import {
   CORRECT_OVERPAY_MESSAGE,
@@ -403,7 +403,16 @@ async function judgeTail(
   const sale = edit.sale === true || (edit.invoiceLed === true && staffEdit && !edit.preEdit); // W-2628: so does an invoice-led office edit
   // W-1726 a1: a CORRECT edit restates in its own tx whatever its pre-edit lines read, so it is judged with resync scope
   const resync = (edit.postDeliveryEdit && !skip) || sale || edit.hasCorrectEntry === true;
-  if (resync) await relinkFullList(deps, tx, orderId, [...edit.heldItems]);
+  const floor = {
+    held: edit.preEdit ?? edit.heldItems,
+    feesBefore: edit.feesBefore,
+    restates: edit.invoiceLed,
+    postDelivery: edit.postDeliveryEdit,
+    locked: true, // by the overpay judge or the relink
+    // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)
+    staffEdit: edit.role !== UserRole.DRIVER && edit.role !== UserRole.CUSTOMER,
+  };
+  if (resync) await relinkFullList(deps, tx, orderId, floor);
   const projected = await assertEditCannotOverpay(deps, tx, orderId, {
     resync, // the in-place re-sync will restate the invoices
     // A staff edit may reach the DRAFT partials whenever no rebuild restates the invoices (skipped, or the
@@ -422,13 +431,11 @@ async function judgeTail(
       : {}),
   });
   // after the judge: before delivery it never projected a full list, so it must not start to refuse one
-  if (!resync) await relinkFullList(deps, tx, orderId, [...edit.heldItems]);
+  if (!resync) await relinkFullList(deps, tx, orderId, floor);
   // B1595: every order-door edit (office, operator, driver, buyer) meets the credit floor, whatever the overpay scope.
   await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {
+    ...floor,
     projected,
-    held: edit.preEdit ?? edit.heldItems,
-    feesBefore: edit.feesBefore,
-    restates: edit.invoiceLed,
     // By the writer's own branch: a resync already asked (at.projected); after delivery nothing else is rebuilt
     plan:
       resync || (edit.postDeliveryEdit && !edit.invoiceLed)
@@ -439,33 +446,44 @@ async function judgeTail(
               partials: false,
               draft: !edit.invoiceLed,
             }),
-    postDelivery: edit.postDeliveryEdit,
     locked: resync || staffEdit, // the overpay judge already holds the billing lock
-    // W-2579: only a driver's or buyer's edit keeps the credited-quantity floor (a platform admin is staff here)
-    staffEdit: edit.role !== UserRole.DRIVER && edit.role !== UserRole.CUSTOMER,
   });
   return skip;
 }
 
-/** W-2667: a full list replaced the held lines: the rows of hand-split drafts take the new ones, under the R-1 locks. */
+/**
+ * W-2667: a full list replaced the held lines: the rows of hand-split drafts take the new ones, under the R-1 locks. A list
+ * that would leave one of them behind gets the credit floor's answer to the list as it came, nothing linked or taken off.
+ */
 async function relinkFullList(
   deps: Parameters<typeof assertEditCannotOverpay>[0],
   tx: any,
   orderId: string,
-  held: OrderLine[],
+  floor: Omit<Parameters<typeof assertNoCutBelowCredit>[3], "projected">,
 ) {
+  const { held } = floor;
   if (!(await handSplitDrafts(tx, orderId))) return;
   const left = await tx.orderItem.count({ where: { id: { in: held.map((l) => l.id) } } });
-  // nothing replaced: only goods added again can take back their row on a held draft
-  if (left === held.length && !(await heldDrafts(tx, orderId)).length) return;
+  if (left === held.length) return; // nothing replaced
   await withOrderBillingLock(tx, deps.tenantId, orderId);
-  await relinkExactPairs(tx, orderId, true);
+  const refusal = await assertNoCutBelowCredit(tx, deps.tenantId, orderId, {
+    ...floor,
+    projected: [], // rows without a link are in no plan
+    fullList: true,
+  }).catch((e: unknown) => {
+    if (e instanceof HttpException) return e;
+    throw e;
+  });
+  const linked = held.flatMap((l) => l.invoiceItems ?? []).map((row) => row.id);
+  await relinkExactPairs(tx, orderId, linked);
   // goods the list left out go off their draft, unless a credit holds that draft
   const goodsOf = (l: OrderLine) => l.productId ?? l.name;
   const now = new Set((await tx.orderItem.findMany({ where: { orderId } })).map(goodsOf));
   const off = held.filter((l) => !now.has(goodsOf(l))).flatMap((l) => l.invoiceItems ?? []);
   const rows = off.map((row) => row.id);
   if (rows.length) await deps.invoices.followPartialPrices?.(orderId, tx, rows);
+  const behind = { id: { in: linked }, orderItemId: null };
+  if (refusal && (await tx.invoiceItem.count({ where: behind }))) throw refusal;
   const lineItems = await tx.orderItem.findMany({
     where: { orderId, status: { not: "CANCELLED" }, invoiceItems: { some: {} } },
     ...CLAIM_LINE_QUERY,
@@ -516,6 +534,7 @@ export async function assertNoCutBelowCredit(
     locked: boolean;
     staffEdit: boolean;
     feesBefore?: ReadonlyMap<string, unknown>; // only when this save already rewrote an invoice
+    fullList?: boolean; // W-2667: hand-split drafts too (`relinkFullList`)
     restates?: boolean; // W-2635: every invoice is restated after this check
     plan?: () => Promise<Projected[]>; // W-2635: the writers' totals, for an invoice with no projection
   },
@@ -552,8 +571,9 @@ export async function assertNoCutBelowCredit(
   // W-2635: a fee split over the order's invoices is compared as their sum, not invoice by invoice
   const billedFees = roundMoney(invoices.reduce((n, i) => n + Number(i.shippingFee ?? 0), 0));
   // W-2667: unless this save already rewrote an invoice itself, each writer asks what may follow
-  if (!at.feesBefore && (await handSplitDrafts(tx, orderId))) return;
-  const left = at.feesBefore ? [] : Object.values(await leftDrafts(tx, orderId)).flat(); // a pickup sent the others
+  const whole = at.feesBefore || at.fullList;
+  if (!whole && (await handSplitDrafts(tx, orderId))) return;
+  const left = whole ? [] : Object.values(await leftDrafts(tx, orderId)).flat(); // a pickup sent the others
   for (const inv of invoices) {
     if (left.includes(inv.id)) continue;
     const items = inv.items ?? [];
