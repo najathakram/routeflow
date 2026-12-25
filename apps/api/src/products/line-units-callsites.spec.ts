@@ -44,7 +44,7 @@ const BASELINE: Record<string, number> = {
   // a new place a line's factor is decided; the count may only go down.
   "orders/buyer-edit-lines.ts": 2,
   "orders/recompute-line-category-taxes.ts": 1,
-  "orders/settle-split-free-units.ts": 2,
+  "orders/settle-split-free-units.ts": 1, // W-3008: one map of the packs, read once
   "orders/split-promo-group.ts": 1,
   // #2717 M3: ONE read of a COMPONENT product's pack (`p.unitsPerBox`) in buildComponentSnapshots,
   // feeding synthesizeLegacyBarcodes for a held tenant's legacy unit barcode. It is a barcode

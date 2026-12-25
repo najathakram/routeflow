@@ -57,20 +57,21 @@ export async function settleSplitFreeUnits(
     select: { id: true, category: true, unitsPerBox: true },
   });
   const byProduct = new Map(products.map((p) => [p.id as string, p]));
+  const livePacks = new Map<string, any>(products.map((p) => [p.id, p.unitsPerBox]));
   // W-3008: a product now on lines of two sizes is not settled. Copies: the caller goes on with its own rows.
   const sized: any[] = [...preLive, ...lines]
     .filter((l) => shared.includes(l.productId))
     .map((l) => ({ ...l, pack: l.unitsPerBox }));
-  await markOwnPack(tx, sized, new Map(products.map((p) => [p.id, p.unitsPerBox])));
+  await markOwnPack(tx, sized, livePacks);
   const settle = shared.filter(
     (id) =>
       !soldInTwoSizes(
         sized.filter((l) => l.productId === id),
-        byProduct.get(id)?.unitsPerBox,
+        livePacks.get(id),
       ),
   );
   if (settle.length === 0) return;
-  const upbOf = (l: any) => Number(l.unitsPerBox ?? byProduct.get(l.productId)?.unitsPerBox ?? 0);
+  const upbOf = (l: any) => Number(l.unitsPerBox ?? livePacks.get(l.productId) ?? 0);
 
   const baseline = new Map<string, FreeUnitBaseline>();
   for (const id of settle) {
@@ -110,7 +111,7 @@ export async function settleSplitFreeUnits(
     promos,
     canEarnNew: false,
     categoryFor: (id) => byProduct.get(id)?.category ?? null,
-    liveUnitsPerBoxFor: (id) => Number(byProduct.get(id)?.unitsPerBox ?? 0),
+    liveUnitsPerBoxFor: (id) => Number(livePacks.get(id) ?? 0),
     baseline,
   });
   for (const c of changes) {

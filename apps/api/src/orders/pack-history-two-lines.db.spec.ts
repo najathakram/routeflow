@@ -123,7 +123,10 @@ describeDb("W-3008: the older line's money never moves when the new size gets it
         where: { id: o.id },
         include: { lineItems: true },
       });
-      const live = await w.orders.liveUnitsPerBoxByProduct([productId]);
+      const live = await w.orders.liveUnitsPerBoxByProduct([
+        productId,
+        ...now.lineItems.map((l) => l.productId as string),
+      ]);
       await markOwnPack((w.prisma as any).forTenant(), now.lineItems, live);
       let incoming: any[] = [{ productId, ...item }];
       let stored: any[] = now.lineItems;
@@ -209,6 +212,43 @@ describeDb("W-3008: the older line's money never moves when the new size gets it
   };
 
   describe("a scan into the open order", () => {
+    it("another product: only the line whose pack changed keeps its price, the rest are priced again as before", async () => {
+      const [changed, same, scanned] = [
+        await product(null, 5),
+        await product(null, 5),
+        await product(null, 1),
+      ];
+      const o = await sell(changed, { qty: 4, unitPrice: 5, subtotal: 20 });
+      await w.prisma.orderItem.create({
+        data: {
+          ...T(),
+          orderId: o.id,
+          productId: same,
+          qty: 4,
+          unitPrice: 5,
+          subtotal: 20,
+          position: 1,
+        },
+      } as any);
+      await setPack(changed, 24, 100);
+      await w.prisma.product.update({ where: { id: same }, data: { pricePerUnit: 6 } });
+      await fold(o, scanned, { qty: 1 });
+      const priced = (await lines(o)).map((l) => [
+        l.productId,
+        Number(l.unitPrice),
+        Number(l.subtotal),
+      ]);
+      expect(new Set(priced.map(String))).toEqual(
+        new Set(
+          [
+            [changed, 5, 20],
+            [same, 6, 24],
+            [scanned, 1, 1],
+          ].map(String),
+        ),
+      );
+    }, 60_000);
+
     const one: Row = { qty: 4, unitPrice: 5, promoFreeUnits: 1, subtotal: 15 };
     const agreed: Row = { ...one, unitPrice: 4, subtotal: 12 };
     it.each<[string, number | null, number | null, Row, any, number[][]]>([
