@@ -157,11 +157,12 @@ export async function owedPriceMail(
   card: { charged: boolean; coupons?: number },
 ): Promise<FeeChangeFacts | "failed" | null> {
   const { tenantId } = sub;
-  const { PLAN_DOWNGRADE_SCHEDULED, PLAN_CHANGED, SUBSCRIPTION_RESUMED } = BILLING_EVENTS;
+  const { PLAN_DOWNGRADE_SCHEDULED, PLAN_CHANGED, PRICE_CHANGED, SUBSCRIPTION_RESUMED } =
+    BILLING_EVENTS;
   const rows = await prisma.billingEvent.findMany({
     where: {
       tenantId,
-      type: { in: [PLAN_DOWNGRADE_SCHEDULED, PLAN_CHANGED, SUBSCRIPTION_RESUMED] },
+      type: { in: [PLAN_DOWNGRADE_SCHEDULED, PLAN_CHANGED, PRICE_CHANGED, SUBSCRIPTION_RESUMED] },
     },
     orderBy: { createdAt: "desc" },
   });

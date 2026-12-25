@@ -2901,15 +2901,9 @@ export class PlatformAdminService {
       if (price && price !== "failed" && price.changed)
         await this.billingEventService.emit(
           id,
-          BILLING_EVENTS.PLAN_CHANGED,
-          {
-            platformAdmin: true,
-            source: "price_save",
-            planKey: currentPlan,
-            before: price.before,
-            partMonth: price.partMonth,
-          },
-          { amountDelta: 0, actorId: adminId, tx },
+          BILLING_EVENTS.PRICE_CHANGED,
+          { platformAdmin: true, before: price.before, partMonth: price.partMonth },
+          { actorId: adminId, tx },
         );
     });
     try {

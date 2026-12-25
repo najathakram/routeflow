@@ -14,6 +14,7 @@ import { Pool } from "pg";
 import { _resetLockPoolForTests } from "../common/db-locks";
 import { describeDb, requireLocalDatabaseUrl } from "../common/testing/db-spec";
 import { PlatformAdminService } from "../platform-admin/platform-admin.service";
+import { StaffRefundService } from "../platform-admin/staff-refund.service";
 import { dropPublishedCatalog, ensurePublishedCatalog } from "../testing/ensure-published-catalog";
 import { fakeStripeSubscription } from "../testing/fake-stripe-subscription";
 import { strictFake } from "../testing/strict-fake";
@@ -2189,6 +2190,50 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
               later(9);
               await adminMoves(id, "SCALE");
               expect(priceMails()).toEqual([says(420), says(430)]);
+            });
+
+            it("a price save is a price change on its own record: not a plan change, nothing booked, no figures out", async () => {
+              const { id } = await paying({ plan: "SCALE", monthly: 400 }, 400);
+              const rows = () =>
+                prisma.billingEvent.findMany({
+                  where: { tenantId: id },
+                  orderBy: { createdAt: "asc" },
+                });
+              const had = (await rows()).length;
+              await down(() => save(id, { monthly: 420, annual: null, planKey: "SCALE" }));
+              const added = (await rows()).slice(had);
+              expect(added.map((e) => [e.type, e.amountDelta && Number(e.amountDelta)])).toEqual([
+                ["price.changed", null],
+                ["plan.changed", 20], // the MRR booking of every price save, as on master
+              ]);
+              expect(added[0].payload).toMatchObject({ before: { now: 400, due: 400 } });
+              const exporter = new SubscriptionService(
+                prisma as any,
+                {} as any,
+                {} as any,
+                {} as any,
+              );
+              jest.spyOn(exporter, "getSubscription").mockResolvedValue({} as any);
+              jest.spyOn(exporter, "getUsage").mockResolvedValue([] as any);
+              const out = (await exporter.getExport(id)).billingEvents;
+              expect(out.filter((e) => e.type === "price.changed")).toEqual([
+                {
+                  type: "price.changed",
+                  createdAt: expect.any(Date),
+                  actor: "system",
+                  payload: {},
+                },
+              ]);
+              const history = await new StaffRefundService(
+                prisma as any,
+                {} as any,
+              ).listBillingEvents(id);
+              expect(history.filter((e) => e.type === "price.changed").map((e) => e.label)).toEqual(
+                ["Price changed"],
+              );
+              later(6);
+              await adminMoves(id, "SCALE");
+              expect(priceMails()).toEqual([says(420)]);
             });
 
             it("a move saved unread, then a price without a mail: $249 is paid now, not the $150 on the card", async () => {

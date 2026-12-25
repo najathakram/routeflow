@@ -357,8 +357,7 @@ describeDb(
           const l = await ledger(id);
           expect(l.override).toBe(80);
           expect(l.snapshot).toBe(80);
-          // the 0 is W-3090's record of the price before the save: it books nothing
-          expect(l.deltas).toEqual([starterPrice, 0, 80 - starterPrice]);
+          expect(l.deltas).toEqual([starterPrice, 80 - starterPrice]);
           expect(l.sum).toBe(l.snapshot);
 
           const meta = audit.log.mock.calls.at(-1)![0].meta;
