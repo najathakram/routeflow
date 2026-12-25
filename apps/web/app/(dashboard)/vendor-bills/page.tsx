@@ -65,7 +65,7 @@ import { CaseCostHint, caseCostHintProps } from "./_components/CaseCostHint";
 import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 import { billProblems, dropLine, LineErrors, stillWrong } from "./_components/bill-errors";
 import { addDaysIso } from "@/lib/invoice-terms";
-import { BILL_TERMS_OPTIONS, getDaysForBillTerms } from "./_components/bill-terms";
+import { KPI_CELL, StatTile } from "./_components/StatTile";
 import { BillCreateAnswer } from "./_components/DuplicateBillBanner";
 import { newCreateKeys, newKeySet, savedTry, type SavedTry } from "@/lib/create-key";
 import { BILL_COLUMNS, BillsList } from "./_components/BillsList";
@@ -114,53 +114,6 @@ import { DEFAULT_PACK_LABEL, billLineUnit, roundMoney } from "@routeflow/pricing
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
-// ─── Stat tile (Ledger idiom: overline · value · hint) ──────────────────────────
-
-function StatTile({
-  label,
-  value,
-  hint,
-  money,
-  ring,
-}: {
-  label: string;
-  value: string;
-  hint?: string;
-  money?: boolean;
-  ring?: "warning" | "danger";
-}) {
-  return (
-    <div
-      className={cn(
-        "rounded-lg border border-surface-border bg-white p-3 shadow-card md:p-4",
-        ring === "warning" && "border-warning",
-        ring === "danger" && "border-danger",
-      )}
-    >
-      <span className="eyebrow-label block">{label}</span>
-      <span
-        className={cn(
-          "mt-0.5 block text-xl text-navy md:mt-1.5 md:text-2xl",
-          money ? "money" : "font-semibold tracking-[-0.02em]",
-          ring === "warning" && "text-[#B45309]",
-          ring === "danger" && "text-danger",
-        )}
-      >
-        {value}
-      </span>
-      {hint && (
-        <span className="mt-1 block text-xs text-navy/70 line-clamp-2 md:line-clamp-none">
-          {hint}
-        </span>
-      )}
-    </div>
-  );
-}
-
-/** One KPI tile's cell: about 46% wide below md so two tiles and the edge of the third show. */
-const KPI_CELL =
-  "flex w-[46%] shrink-0 snap-start flex-col md:order-none md:w-auto md:shrink [&>*]:flex-1";
-
 // ─── Status filter options ─────────────────────────────────────────────────────
 
 // Typed against the shared `VendorBillStatus` (same import the suppliers detail page uses for
@@ -176,6 +129,36 @@ const STATUS_OPTIONS: Array<{ value: "" | VendorBillStatus; label: string }> = [
   { value: "OVERDUE", label: "Overdue" },
   { value: "VOID", label: "Void" },
 ];
+
+// ─── Bill terms (client-side Due Date math — bills have no server-side
+// terms→dueDate machinery) — same values as invoices/new/page.tsx TERMS_OPTIONS
+// and suppliers/page.tsx's defaultTerms select ────────────────────────────────
+
+const BILL_TERMS_OPTIONS = [
+  { value: "", label: "Select terms…" },
+  { value: "Due on Receipt", label: "Due on Receipt" },
+  { value: "Net 15", label: "Net 15" },
+  { value: "Net 30", label: "Net 30" },
+  { value: "Net 45", label: "Net 45" },
+  { value: "Net 60", label: "Net 60" },
+];
+
+function getDaysForBillTerms(terms: string): number | null {
+  switch (terms) {
+    case "Due on Receipt":
+      return 0;
+    case "Net 15":
+      return 15;
+    case "Net 30":
+      return 30;
+    case "Net 45":
+      return 45;
+    case "Net 60":
+      return 60;
+    default:
+      return null;
+  }
+}
 
 // ─── Line item row ─────────────────────────────────────────────────────────────
 
