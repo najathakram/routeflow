@@ -1,3 +1,4 @@
+import { useRef } from "react";
 import { API_ERROR_CODES } from "@routeflow/types";
 import { createAttemptKeyHolder } from "@routeflow/types/sale-attempt";
 import { apiClient } from "./api-client";
@@ -9,6 +10,23 @@ import { CODED_COPY } from "./generic-toast-copy";
  */
 export const newCreateKeys = () => createAttemptKeyHolder();
 export type CreateKeys = ReturnType<typeof newCreateKeys>;
+
+/** One form's or scanned invoice's holders. "anyway" ("Create anyway") is a second bill on purpose. */
+export const newKeySet = () => ({
+  bill: newCreateKeys(),
+  anyway: newCreateKeys(),
+  expense: newCreateKeys(),
+});
+
+/** The scan window's key sets, one per scanned invoice. */
+export function useScanCreateKeys() {
+  const sets = useRef(new Map<string, ReturnType<typeof newKeySet>>());
+  return (id: string) => {
+    const set = sets.current.get(id) ?? newKeySet();
+    sets.current.set(id, set);
+    return set;
+  };
+}
 
 /** What the key says about the first try. `link`: it is saved, see it there. No link: it has since been removed. */
 export interface SavedTry {
@@ -22,7 +40,7 @@ const ROW_GONE = new Set<string | undefined>([
   API_ERROR_CODES.EXPENSE_REPLAY_TARGET_REMOVED,
 ]);
 
-const SAVED_EXPENSE = { href: "/vendor-bills?tab=other", text: "Open the saved expense" };
+const SAVED_EXPENSE = { href: "/vendor-bills?tab=other", text: "See your expenses" };
 
 function savedTryOf(data: { code?: string; [k: string]: unknown }): SavedTry | null {
   const { code } = data;
@@ -35,17 +53,15 @@ function savedTryOf(data: { code?: string; [k: string]: unknown }): SavedTry | n
   return link || ROW_GONE.has(code) ? { text: CODED_COPY[code as string], link } : null;
 }
 
-export const savedTry = (err: unknown): SavedTry | null =>
-  (err as { savedTry?: SavedTry } | null)?.savedTry ?? null;
+export const savedTry = (err: unknown): SavedTry | null => {
+  const data = (err as { response?: { data?: { code?: string } } } | null)?.response?.data;
+  return data ? savedTryOf(data) : null;
+};
 
 /** For `meta.localErrorToast`: the page says this one itself. */
 export const isSavedTry = (err: unknown) => savedTry(err) !== null;
 
-export async function postWithKey<T>(
-  url: string,
-  body: unknown,
-  keys: CreateKeys = newCreateKeys(),
-): Promise<T> {
+export async function postWithKey<T>(url: string, body: unknown, keys: CreateKeys): Promise<T> {
   const key = keys.keyFor(JSON.stringify(body));
   try {
     const res = await apiClient.post(url, body, { headers: { "Idempotency-Key": key } });
@@ -54,8 +70,25 @@ export async function postWithKey<T>(
   } catch (error) {
     const data = (error as { response?: { data?: { code?: string } } })?.response?.data;
     keys.settle(key, ROW_GONE.has(data?.code) ? { ok: true } : { ok: false, error });
-    const saved = data && savedTryOf(data);
-    if (saved) Object.assign(error as object, { savedTry: saved });
     throw error;
   }
+}
+
+/** What the "already recorded" sentences call the saved thing: the expense, when that is what was saved. */
+export const savedRecordWord = (
+  invoices: { savedTry?: SavedTry | null; createMode: string; createdBillId?: string | null }[],
+) =>
+  invoices.some((x) => x.savedTry?.link && (x.createMode === "expense" || x.createdBillId))
+    ? "expense"
+    : "bill";
+
+/** A saved "Create anyway" bill: forget the tick, so only a new click records a further one. */
+export function forgetAnyway(
+  first: SavedTry | null,
+  wasAnyway: boolean,
+  keys: { anyway: CreateKeys },
+) {
+  if (!first?.link || !wasAnyway) return {};
+  keys.anyway = newCreateKeys();
+  return { allowDuplicate: false };
 }

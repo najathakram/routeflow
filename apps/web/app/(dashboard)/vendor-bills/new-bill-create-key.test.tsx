@@ -150,3 +150,68 @@ describe("New supplier bill: one key per try (W-3004)", () => {
     expect(new Set(keys()).size).toBe(2);
   });
 });
+
+describe("New supplier bill: Create anyway after a lost answer (W-3004)", () => {
+  const dup = { billId: "b9", billNumber: "BILL-9", totalOwed: 1, resumable: false };
+  const taken = () => fail(409, { code: "VENDOR_BILL_KEY_CONFLICT", savedBillId: "b7" });
+  /** The number check on blur finds the bill the lost try saved. */
+  const found = (...answers: Array<() => Promise<unknown>>) =>
+    mockPost.mockImplementation((url: string) =>
+      url === "/vendor-bills"
+        ? (answers.shift() ?? (() => Promise.resolve({ data: { id: "b1" } })))()
+        : Promise.resolve({ data: { duplicate: dup } }),
+    );
+  const number = (dialog: HTMLElement, value: string) => {
+    const box = within(dialog).getByLabelText(/Supplier's invoice no\./);
+    fireEvent.change(box, { target: { value } });
+    return box;
+  };
+  const anyway = async (dialog: HTMLElement, times: number) => {
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Create anyway" }));
+    await waitFor(() => expect(saves()).toHaveLength(times));
+    await new Promise((r) => setTimeout(r, 0));
+  };
+
+  it("is a second bill with its own key, and its own lost answer keeps that key", async () => {
+    found(lost, lost);
+    renderWithProviders(<VendorBillsPage />);
+    const dialog = await fill();
+    await press(dialog, 1);
+    fireEvent.blur(number(dialog, "INV-1"));
+    await anyway(dialog, 2);
+    await anyway(dialog, 3);
+    expect(saves()[1][1]).toMatchObject({ allowDuplicate: true });
+    expect(keys()[1]).not.toBe(keys()[0]);
+    expect(keys()[2]).toBe(keys()[1]);
+  });
+
+  it("the first-try notice replaces the duplicate banner and offers Create anyway", async () => {
+    found(lost, taken, lost, taken);
+    renderWithProviders(<VendorBillsPage />);
+    const dialog = await fill();
+    await press(dialog, 1);
+    fireEvent.blur(number(dialog, "INV-1"));
+    await within(dialog).findByTestId("duplicate-banner");
+    await press(dialog, 2);
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(/first try was saved/);
+    expect(within(dialog).queryByTestId("duplicate-banner")).not.toBeInTheDocument();
+    await anyway(dialog, 3); // lost
+    await press(dialog, 4); // the main button still speaks for the first try
+    await anyway(dialog, 5); // the same second bill, not a third
+    expect(keys()[4]).toBe(keys()[2]);
+    expect(keys()[2]).not.toBe(keys()[0]);
+    expect(saves()[4][1]).toMatchObject({ allowDuplicate: true });
+  });
+
+  it("after the saved bill is deleted, the same open form saves again", async () => {
+    found(lost, taken, () => fail(410, { code: "VENDOR_BILL_REPLAY_TARGET_REMOVED" }));
+    renderWithProviders(<VendorBillsPage />);
+    const dialog = await fill();
+    await press(dialog, 1);
+    await press(dialog, 2);
+    await press(dialog, 3);
+    await press(dialog, 4);
+    expect(keys()[3]).not.toBe(keys()[2]);
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  });
+});

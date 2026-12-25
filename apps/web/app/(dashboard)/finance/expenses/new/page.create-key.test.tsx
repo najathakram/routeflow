@@ -78,7 +78,7 @@ describe.each([
       target: { value: "changed" },
     });
     submit();
-    expect(await screen.findByRole("link", { name: /saved expense/i })).toHaveAttribute(
+    expect(await screen.findByRole("link", { name: "See your expenses" })).toHaveAttribute(
       "href",
       "/vendor-bills?tab=other",
     );

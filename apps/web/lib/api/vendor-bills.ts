@@ -274,7 +274,7 @@ export function useCreateVendorBill() {
   return useMutation<
     VendorBill & { replayed?: boolean },
     Error,
-    CreateVendorBillDto & { keys?: CreateKeys }
+    CreateVendorBillDto & { keys: CreateKeys }
   >({
     meta: { localErrorToast: isSavedTry },
     mutationFn: ({ keys, ...dto }) => postWithKey("/vendor-bills", dto, keys),

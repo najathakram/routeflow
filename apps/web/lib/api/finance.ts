@@ -446,7 +446,7 @@ export interface CreateExpenseDto {
 
 export function useCreateExpense(options?: LocalErrorToastOption) {
   const qc = useQueryClient();
-  return useMutation<Expense, Error, CreateExpenseDto & { keys?: CreateKeys }>({
+  return useMutation<Expense, Error, CreateExpenseDto & { keys: CreateKeys }>({
     mutationFn: ({ keys, ...dto }) => postWithKey("/bookkeeping/expenses", dto, keys),
     meta: { localErrorToast: options?.localErrorToast ?? isSavedTry },
     onSuccess: () => {

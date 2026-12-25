@@ -4,6 +4,8 @@ import { AlertCircle, ExternalLink } from "lucide-react";
 import { cn } from "@routeflow/ui/web";
 import { fmt, fmtCalendarDate } from "@/lib/formatting";
 import type { DuplicateVendorBillInfo } from "@/lib/api/vendor-bills";
+import { SavedTryNotice } from "@/components/SavedTryNotice";
+import type { SavedTry } from "@/lib/create-key";
 
 /**
  * Shown when `POST /vendor-bills` or `PATCH /vendor-bills/:id` answers 409 DUPLICATE_VENDOR_BILL.
@@ -83,5 +85,28 @@ export function DuplicateBillBanner({
         </div>
       </div>
     </div>
+  );
+}
+
+/** New bill: the "first try was saved" notice (W-3004), else the duplicate banner. Never both. */
+export function BillCreateAnswer({
+  saved,
+  duplicate,
+  ...rest
+}: Omit<Parameters<typeof DuplicateBillBanner>[0], "duplicate"> & {
+  saved: SavedTry | null;
+  duplicate: DuplicateVendorBillInfo | null;
+}) {
+  return (
+    <>
+      {saved && (
+        <SavedTryNotice
+          saved={saved}
+          disabled={rest.disabled}
+          onCreateAnyway={rest.onCreateAnyway}
+        />
+      )}
+      {duplicate && !saved?.link && <DuplicateBillBanner duplicate={duplicate} {...rest} />}
+    </>
   );
 }

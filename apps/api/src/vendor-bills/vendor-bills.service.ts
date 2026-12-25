@@ -825,7 +825,7 @@ export class VendorBillsService {
       throw this.translateLinkRace(e, wantsPurchaseOrder || !!dto.purchaseOrderId);
     });
 
-    return "twinId" in bill ? replay.replay(bill.twinId) : bill;
+    return "twin" in bill ? replay.replay(bill.twin) : bill;
   }
 
   /**
