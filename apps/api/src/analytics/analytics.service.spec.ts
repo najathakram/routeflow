@@ -635,7 +635,8 @@ describe("AnalyticsService — invoiced-sales readers", () => {
       const { order } = prisma.orderItem.findMany.mock.calls[0][0].where;
       const window = { gte: new Date("2026-10-01T00:00:00.000Z"), lte: expect.any(Date) };
       expect(order.status).toBe("DELIVERED");
-      expect(order.OR).toEqual([{ orderDate: window }, { orderDate: null, createdAt: window }]);
+      const entered = { gte: window.gte, lt: new Date("2026-11-01T00:00:00.000Z") }; // W-3064: the business's days
+      expect(order.OR).toEqual([{ orderDate: window }, { orderDate: null, createdAt: entered }]);
     });
 
     it("skips tobacco categories in sales-by-category", async () => {
