@@ -26,7 +26,7 @@ import {
   PAY_REQUEST_MILESTONE,
 } from "./pay-request";
 import { noticeDeadlineDay, usd } from "./payment-due-notice";
-import { PaymentDueService } from "./payment-due.service";
+import { PaymentDueService, type PaymentNoticeFacts } from "./payment-due.service";
 import { BILLING_EVENTS } from "./plan-catalog.constants";
 import { PlatformPricingService } from "./platform-pricing.service";
 import { RF_INVOICE_SEND_COOLDOWN_MS } from "./rf-invoice/rf-invoice.constants";
@@ -65,7 +65,7 @@ export class PayRequestService {
     actorId: string,
     body: { note?: string; anyway?: boolean } = {},
   ): Promise<PayRequestResult<Date>> {
-    const { view, ask, slug } = await this.read(tenantId);
+    const { view, ask, slug, moves } = await this.read(tenantId);
     const refusal = view.blocked ?? (body.anyway ? null : view.canceled);
     if (refusal || !ask || !view.price) {
       throw new ConflictException({
@@ -75,6 +75,7 @@ export class PayRequestService {
     }
     const mail = {
       planName: view.planName ?? "",
+      moves,
       price: money(view.price.monthly),
       note: body.note,
       ask,
@@ -130,7 +131,7 @@ export class PayRequestService {
     const businessName = tenant.name ?? tenant.slug;
     // a business suspended a moment ago reads as suspended here too, not after the 30-second cache
     this.authority.invalidate(tenantId);
-    const [sub, offer, to, zone, asked, selfCancels] = await Promise.all([
+    const [sub, confirmed, to, zone, asked, selfCancels] = await Promise.all([
       this.subscriptions.getSubscription(tenantId),
       this.offer(tenantId),
       this.admins(tenantId),
@@ -139,8 +140,20 @@ export class PayRequestService {
       this.notifications.pauseSkippedSelfCancels([tenantId]),
     ]);
     const day = (d: Date | string) => noticeDeadlineDay(new Date(d), zone.zone);
+    // W-3024: paid by hand, the amount is the card plan's own: priced for the day it is first charged
+    const facts =
+      sub.selfPay.reason === "external_payment"
+        ? await this.paymentDue.noticeFacts(tenantId)
+        : null;
+    const offer = facts ? await this.offer(tenantId, facts.anchorAt) : confirmed;
+    // W-3091: the price is the plan's after a scheduled move, so the plan's name says both plans and the day
+    const move = offer?.move;
+    const moves = !!move && move.at > new Date();
+    const planName = moves
+      ? `${sub.planName} until ${day(move.at)}. After that, ${move.planName}`
+      : (move?.planName ?? sub.planName);
     const price = offer && { monthly: offer.total, source: offer.source, lines: offer.lines };
-    const standing = await this.standing(tenantId, sub, offer, zone.zone, day);
+    const standing = await this.standing(tenantId, sub, offer, facts, zone.zone, day);
     const pausedCancel =
       !!sub.trialEndsAt &&
       selfCancels.has(`${tenantId}|${new Date(sub.trialEndsAt).toISOString()}`);
@@ -173,7 +186,7 @@ export class PayRequestService {
     const view: PayRequestView<Date> = {
       businessName,
       status: standing.status,
-      planName: sub.planName,
+      planName,
       price,
       to,
       charge: ask?.charge ?? null,
@@ -188,7 +201,7 @@ export class PayRequestService {
           !asked.settledAt && !(sub.selfPay?.reason === "live_subscription" && blocked !== null),
       },
     };
-    return { view, ask, slug: tenant.slug };
+    return { view, ask, slug: tenant.slug, moves };
   }
 
   /** Everyone the mail goes to (the one definition every billing mail uses), and whether they confirmed the address. */
@@ -208,10 +221,10 @@ export class PayRequestService {
   }
 
   /** The checkout's own lines, total and first charge, as the business's page confirms them. Null for a plan nobody has priced. */
-  private async offer(tenantId: string) {
+  private async offer(tenantId: string, at?: Date) {
     try {
       const { source } = await this.pricing.resolveTenantPricing(tenantId);
-      const offer = await this.billing.checkoutPayNowLines(tenantId);
+      const offer = await this.billing.checkoutPayNowLines(tenantId, at);
       return offer.total > 0 ? { ...offer, source } : null;
     } catch (err) {
       if (err instanceof HttpException) return null;
@@ -223,6 +236,7 @@ export class PayRequestService {
     tenantId: string,
     sub: Awaited<ReturnType<SubscriptionService["getSubscription"]>>,
     offer: OfferConfirm | null,
+    facts: PaymentNoticeFacts | null,
     zone: string,
     day: (d: Date | string) => string,
   ): Promise<Standing> {
@@ -292,7 +306,7 @@ export class PayRequestService {
             };
       }
       case "external_payment":
-        return this.byHand(tenantId, offer, zone);
+        return this.byHand(offer, facts, zone);
       case "live_subscription": {
         if (sub.pastDueInvoiceId) {
           const owed = sub.openInvoiceAmount ? `${money(sub.openInvoiceAmount)} is` : "It is";
@@ -341,12 +355,11 @@ export class PayRequestService {
   }
 
   /** Paid by hand: the figures and dates of the payment-due banner that business pays from. */
-  private async byHand(
-    tenantId: string,
+  private byHand(
     offer: OfferConfirm | null,
+    facts: PaymentNoticeFacts | null,
     zone: string,
-  ): Promise<Standing> {
-    const facts = await this.paymentDue.noticeFacts(tenantId);
+  ): Standing {
     // null is always a refused plan here, never "all paid": a paid-up business has a first charge ahead
     if (!facts || !offer) {
       return {

@@ -1,4 +1,5 @@
 import {
+  ArrayMaxSize,
   IsArray,
   IsDateString,
   IsIn,
@@ -36,4 +37,14 @@ export class PriceAdjustmentDto {
   @IsOptional()
   @IsDateString()
   sinceDate?: string;
+
+  /** W-3095, bulk only: invoices staff saw listed as unable to change and chose to leave out. */
+  @IsOptional()
+  @IsArray()
+  @ArrayMaxSize(2000)
+  @IsUUID(undefined, { each: true })
+  leaveOutInvoiceIds?: string[];
 }
+
+/** What the service takes: the DTO, with `scope` as loose as it was before the service was typed by it. */
+export type PriceAdjustmentInput = Omit<PriceAdjustmentDto, "scope"> & { scope: string };

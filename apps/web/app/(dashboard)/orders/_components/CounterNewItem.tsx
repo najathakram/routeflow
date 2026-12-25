@@ -138,7 +138,7 @@ export function useCounterNewItem({
         />
       )
     ) : null;
-  return { open: allowed ? open : undefined, modal };
+  return { open: allowed ? open : undefined, modal, waiting: !!request && step === "wait" };
 }
 
 function RegulatedQuestion({
@@ -207,6 +207,7 @@ function RegulatedQuestion({
       <div
         ref={boxRef}
         tabIndex={-1}
+        data-autofocus
         className="w-full max-w-md space-y-4 rounded-xl bg-white p-6 shadow-xl outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
       >
         {stopped ? (
