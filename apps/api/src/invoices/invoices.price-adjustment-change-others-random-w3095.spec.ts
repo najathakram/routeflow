@@ -204,8 +204,9 @@ describe("W-3095: every save master allowed still has a way through (random, see
     prisma.product.findMany.mockResolvedValue([]);
     prisma.invoice.update.mockImplementation(async ({ where, data }: any) => {
       const inv = all.find((i) => i.id === where.id)!;
-      // an order's invoice too: it is not judged, but its raise is owed once written
-      if (inv.status !== InvoiceStatus.DRAFT) added += Math.max(0, data.total - inv.total);
+      // an order's invoice too, also a draft: it is not judged, but its raise is owed once written
+      if (inv.orderId || inv.status !== InvoiceStatus.DRAFT)
+        added += Math.max(0, data.total - inv.total);
       changed.add(where.id);
       return {};
     });
