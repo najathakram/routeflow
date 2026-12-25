@@ -52,6 +52,7 @@ import type { PriceType } from "@routeflow/types";
 import { genericToastCopy } from "@/lib/generic-toast-copy";
 import { defaultExpiryDate, defaultIssueDate } from "./estimate-date-defaults";
 import { newClientId } from "@/lib/new-client-id";
+import { invalidProps, useRevealFirst } from "@/lib/use-reveal-first";
 
 // ─── Estimate Line Item ───────────────────────────────────────────────────────
 
@@ -177,6 +178,8 @@ export function CreateEstimateModal({
   const [notes, setNotes] = React.useState("");
   const [terms, setTerms] = React.useState("");
   const [errors, setErrors] = React.useState<Record<string, string>>({});
+  const formRef = React.useRef<HTMLFormElement>(null);
+  useRevealFirst(formRef, errors);
 
   // Customer per-product tier overrides
   const customerPricesQuery = useCustomerPrices(selectedCustomer?.id);
@@ -596,7 +599,13 @@ export function CreateEstimateModal({
         </>
       }
     >
-      <form id="create-estimate-form" onSubmit={handleSubmit} noValidate className="space-y-5">
+      <form
+        ref={formRef}
+        id="create-estimate-form"
+        onSubmit={handleSubmit}
+        noValidate
+        className="space-y-5"
+      >
         {/* Customer search */}
         <div>
           <label className="mb-1.5 block text-sm font-medium text-navy/80">Customer</label>
@@ -630,6 +639,7 @@ export function CreateEstimateModal({
               <input
                 type="text"
                 placeholder="Search customers…"
+                {...invalidProps(errors.customer, "est-customer-err")}
                 value={customerSearch}
                 onChange={(e) => setCustomerSearch(e.target.value)}
                 className="h-10 w-full rounded-lg border border-surface-border bg-white pl-9 pr-3 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
@@ -683,7 +693,11 @@ export function CreateEstimateModal({
               )}
             </div>
           )}
-          {errors.customer && <p className="mt-1 text-xs text-danger">{errors.customer}</p>}
+          {errors.customer && (
+            <p id="est-customer-err" className="mt-1 text-xs text-danger">
+              {errors.customer}
+            </p>
+          )}
         </div>
 
         {/* Dates */}
@@ -693,21 +707,31 @@ export function CreateEstimateModal({
             <input
               type="date"
               value={issueDate}
+              {...invalidProps(errors.issueDate, "est-issue-err")}
               onChange={(e) => setIssueDate(e.target.value)}
               className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
             />
-            {errors.issueDate && <p className="mt-1 text-xs text-danger">{errors.issueDate}</p>}
+            {errors.issueDate && (
+              <p id="est-issue-err" className="mt-1 text-xs text-danger">
+                {errors.issueDate}
+              </p>
+            )}
           </div>
           <div>
             <label className="mb-1.5 block text-sm font-medium text-navy/80">Expiry date</label>
             <input
               type="date"
               value={expiryDate}
+              {...invalidProps(errors.expiryDate, "est-expiry-err")}
               min={issueDate || undefined}
               onChange={(e) => setExpiryDate(e.target.value)}
               className="h-10 w-full rounded-lg border border-surface-border bg-white px-3 text-sm text-navy focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
             />
-            {errors.expiryDate && <p className="mt-1 text-xs text-danger">{errors.expiryDate}</p>}
+            {errors.expiryDate && (
+              <p id="est-expiry-err" className="mt-1 text-xs text-danger">
+                {errors.expiryDate}
+              </p>
+            )}
           </div>
         </div>
 
@@ -725,6 +749,7 @@ export function CreateEstimateModal({
                 ref={productSearchRef}
                 type="text"
                 placeholder="Search by name, SKU, or scan barcode…"
+                {...invalidProps(errors.items, "est-items-err")}
                 value={productSearch}
                 onChange={(e) => {
                   setProductSearch(e.target.value);
@@ -867,7 +892,11 @@ export function CreateEstimateModal({
             <p className="mb-3 text-xs text-navy/70">Select a customer first to add products.</p>
           )}
 
-          {errors.items && <p className="mb-2 text-xs text-danger">{errors.items}</p>}
+          {errors.items && (
+            <p id="est-items-err" className="mb-2 text-xs text-danger">
+              {errors.items}
+            </p>
+          )}
 
           {/* Line items list */}
           {lineItems.length > 0 && (

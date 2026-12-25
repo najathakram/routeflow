@@ -10,7 +10,7 @@ import { BarcodeScannerButton } from "@/components/BarcodeScannerButton";
 import { useDismissOnLeave } from "@/lib/use-dismiss-on-leave";
 import { useListboxNav } from "@/lib/use-listbox-nav";
 import { pickLineUpdate } from "@/lib/bill-case-prefill";
-import { useToast } from "@routeflow/ui/web";
+import { useToast, cn } from "@routeflow/ui/web";
 import { resolveBillScan } from "./bill-scan";
 
 export interface ProductOption {
@@ -58,11 +58,14 @@ export function ProductCombobox({
   onChange,
   onCreateNew,
   escapeCloseRef,
+  errorId,
 }: {
   value: ProductComboboxValue;
   onChange: (update: Partial<ProductComboboxValue>) => void;
   onCreateNew: (search: string) => void;
   escapeCloseRef?: React.MutableRefObject<(() => boolean) | null>;
+  /** Id of the message under the field while it is wrong. */
+  errorId?: string;
 }) {
   const { toast } = useToast();
   const [search, setSearch] = React.useState(value.description);
@@ -157,14 +160,21 @@ export function ProductCombobox({
           if (!value.productId) onChange({ description: e.target.value });
           setOpen(true);
         }}
-        onFocus={() => setOpen(true)}
+        // A refused Create focuses a wrong field: the list stays shut so its message can be read.
+        onFocus={() => !errorId && setOpen(true)}
+        onClick={() => setOpen(true)}
+        aria-invalid={errorId ? true : undefined}
+        aria-describedby={errorId}
         onBlur={leave.inputProps.onBlur}
         onKeyDown={(e) => {
           leave.inputProps.onKeyDown(e); // Tab closes
           nav.onKeyDown(e);
         }}
         {...nav.inputProps}
-        className="h-9 w-full rounded border border-surface-border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500"
+        className={cn(
+          "h-9 w-full rounded border bg-white px-2.5 text-sm text-navy placeholder:text-navy/30 focus:border-transparent focus:outline-none focus:ring-2 focus:ring-brand-500",
+          errorId ? "border-danger" : "border-surface-border",
+        )}
       />
       <BarcodeScannerButton
         inputRef={barcodeInputRef}

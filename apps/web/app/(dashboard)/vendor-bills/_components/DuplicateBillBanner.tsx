@@ -37,6 +37,7 @@ export function DuplicateBillBanner({
         resumable ? "border-amber-200 bg-amber-50" : "border-danger/30 bg-danger-bg",
       )}
       data-testid="duplicate-banner"
+      role="alert"
     >
       <AlertCircle
         className={cn("mt-0.5 h-4 w-4 shrink-0", resumable ? "text-amber-600" : "text-danger")}
