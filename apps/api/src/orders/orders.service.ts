@@ -141,6 +141,7 @@ import {
   IDEMPOTENCY_KEY_CONFLICT,
   otherOrderConflict,
   shouldSkipInPlaceResync,
+  shortDraftOf,
   findOrderIdByKeyCheckingReturn as findOrderIdByKey,
   insertMergeIdempotencyKey,
   loadReplayCandidateByKey,
@@ -3857,11 +3858,11 @@ export class OrdersService implements OnApplicationBootstrap {
         // `lockRows`: the un-send's payment count is read under the same Invoice row lock
         // recordPayment takes, so a payment can't land between that count and the DRAFT flip.
         await assertDoorReachesInvoices(tx, this.prisma.getTenantId(), order.id); // B1659: before any write
+        const heldItems = await tx.orderItem.findMany(doorLinesOf(order.id));
         await this.invoicesService
           .revertLinkedInvoicesForOrderEdit(order.id, tx, { lockRows: true })
           .catch(paidOrderAtStop); // SA-1144 D6: the paid-order refusal, in the at-stop shape
 
-        const heldItems = await tx.orderItem.findMany(doorLinesOf(order.id));
         restrictionPlan?.assertHeld(heldItems);
         const partsBefore = await readPartLines(tx, order.id); // W-2646
 
@@ -4300,7 +4301,7 @@ export class OrdersService implements OnApplicationBootstrap {
           resolver.role,
           this.invoicesService,
         ); // W-2610
-        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role);
+        await assertPartKeepsALine(tx, order.id, partsBefore, resolver.role, this.featureConfig);
         // SA-1156 E5 (door)
         const shrinking = await settleShrinkPayments(tx, order.id, total);
         await assertNoSourceGoneRestore(tx, shrinking).catch(paidOrderAtStop); // SA-1156 E5d
@@ -4320,11 +4321,9 @@ export class OrdersService implements OnApplicationBootstrap {
       { timeout: 15_000 },
     );
 
-    // Post-commit: mirror the draft invoice in lockstep. Never a new money formula.
-    const lonePartial = shouldSkipInPlaceResync(order.lineItems); // B1659 R9: partly invoiced; a mirror made short is rebuilt
     await this.invoicesService.reconcileOrderDraftInvoice(order.id, {
-      basis: "order",
-      shortDraftIsPartial: lonePartial,
+      basis: "order", // post-commit: the draft follows in lockstep, never by a new money formula
+      shortDraftIsPartial: shortDraftOf(order.lineItems), // B1659 R9, W-2667
     });
 
     // SA-1156 section 0: the door apply re-synced the DRAFT above, so run the same credit settle the office edit runs

@@ -6,8 +6,8 @@
 import { ConflictException } from "@nestjs/common";
 import { InvoiceStatus, UserRole } from "@prisma/client";
 import { API_ERROR_CODES } from "../common/api-error-codes";
-import { groupOrderLinesForInvoicing } from "./invoice-line-groups";
-import { splitDraftPairs } from "./split-draft-reconcile";
+import { isInvoiceLed, type InvoiceLedConfig } from "./invoice-led";
+import { handSplitDrafts, readOnlySplitDeps, splitDraftPairs } from "./split-draft-reconcile";
 
 interface Line {
   id: string;
@@ -64,6 +64,7 @@ export async function assertPartKeepsALine(
   orderId: string,
   before: PartLines | null | undefined,
   role: string | undefined,
+  config?: InvoiceLedConfig, // the approval at a stop: its next save restates the drafts when the switch is on
 ): Promise<void> {
   if (!before?.parts.length) return;
   const now = await linesOf(tx, orderId);
@@ -82,21 +83,21 @@ export async function assertPartKeepsALine(
   // Judged on the invoice as it stands NOW: one that stays sent keeps the door's own answer.
   const order = await tx.order.findUnique({
     where: { id: orderId },
-    select: { invoices: { where: { status: InvoiceStatus.DRAFT }, select: { id: true } } },
+    select: {
+      tenantId: true,
+      invoices: { where: { status: InvoiceStatus.DRAFT }, select: { id: true } },
+    },
   });
   const drafts = new Set((order?.invoices ?? []).map((i: any) => i.id));
   const emptied = gone.find((p) => drafts.has(p.id));
   if (!emptied) return;
   // The split's own rebuild (after the commit) refills every draft, e.g. a product swapped inside its category.
-  const plan = await splitDraftPairs(
-    {
-      groupOrderLinesForInvoicing: (items, db) =>
-        groupOrderLinesForInvoicing(items, db, () => undefined),
-    },
-    orderId,
-    tx,
-  );
+  const plan = await splitDraftPairs(readOnlySplitDeps, orderId, tx);
   if (plan?.pairs.every((p) => p.lines.some((l) => Number(l.qty) > 0))) return;
+  // W-2667: split by hand, the emptied draft follows to 0.00, or all stay when a discount would take one below it
+  if (await handSplitDrafts(tx, orderId)) return;
+  const kept = await handSplitDrafts(tx, orderId, true);
+  if (kept && !(await isInvoiceLed(config, order?.tenantId))) return;
 
   const askOffice = role === UserRole.CUSTOMER || role === UserRole.DRIVER;
   const products = emptied.billed.length;

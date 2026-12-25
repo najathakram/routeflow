@@ -137,11 +137,14 @@ export async function stampBacksyncLink(
  * line for the one live order line, with quantity, rounded stored subtotal and pack all agreeing
  * (`exactLinkPairs` in @routeflow/pricing), gets its link back. Links only: no amount, no order line, no "create"
  * branch; a pair that disagrees stays unlinked for staff ("Update from order"). Returns how many lines were linked.
+ * W-2667 `unlinked` (the rows a full list just took the link from): only those, and a pair of the same pack links whatever
+ * its figures.
  */
 export async function relinkExactPairs(
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a tenant (transaction) client
   tx: any,
   orderId: string,
+  unlinked?: string[],
 ): Promise<number> {
   const lines = await tx.orderItem.findMany({
     where: { orderId },
@@ -161,6 +164,7 @@ export async function relinkExactPairs(
     select: {
       id: true,
       items: {
+        where: unlinked && { id: { in: unlinked } },
         select: {
           id: true,
           productId: true,
@@ -174,15 +178,22 @@ export async function relinkExactPairs(
       },
     },
   });
-  const verdicts = exactLinkPairs(
-    invoices.flatMap((inv) => inv.items as LinkInvoiceLine[]),
-    lines,
-  );
+  const rows = invoices.flatMap((inv) => inv.items as LinkInvoiceLine[]);
+  const verdicts = exactLinkPairs(rows, lines);
+  // the list has the product on more than one line: its only row takes the one line with the same quantity, money and pack
+  for (const v of unlinked ? verdicts.filter((x) => x.verdict === "AMBIGUOUS") : []) {
+    const { productId } = rows.find((r) => r.id === v.invoiceItemId)!;
+    const row = rows.filter((r) => r.productId === productId);
+    const own = lines.filter((l: any) => exactLinkPairs(row, [l])[0]?.verdict === "PAIR");
+    if (productId && row.length === 1 && own.length === 1)
+      Object.assign(v, { verdict: "PAIR", orderItemId: own[0].id });
+  }
+  const linkable = unlinked ? ["PAIR", "QTY_DIFF", "LINE_MONEY_DIFF"] : ["PAIR"];
   let linked = 0;
   for (const inv of invoices) {
     const mine = new Set(inv.items.map((i) => i.id));
     const links = verdicts.flatMap((v) =>
-      v.verdict === "PAIR" && v.orderItemId && mine.has(v.invoiceItemId)
+      linkable.includes(v.verdict) && v.orderItemId && mine.has(v.invoiceItemId)
         ? [{ invoiceItemId: v.invoiceItemId, orderItemId: v.orderItemId }]
         : [],
     );

@@ -15,6 +15,7 @@ import type {
   InlineReturnLinesRequest,
   LineComponentView,
   OrderInvoicesNeedReview,
+  OrderPickupDueField,
   ToCollectState,
   PriceType,
   OrderCancelBlockedReason,
@@ -173,6 +174,8 @@ export interface Order {
   invoicesNeedReview?: OrderInvoicesNeedReview;
   /** SA-1026: STAFF reads only; derived by the server from the order's invoices. */
   toCollect?: ToCollectState;
+  /** W-2667: STAFF reads only; what the counter hand-over will ask for. */
+  pickupDue?: OrderPickupDueField["pickupDue"];
   /** P5-09: post-dispatch change requests, newest first (absent on older API). */
   changeRequests?: ChangeRequest[];
   /** P5-11: filtered relation counts from the LIST endpoint — `changeRequests`

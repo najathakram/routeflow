@@ -3,6 +3,7 @@ import { ORDER_LINE_INCLUDE } from "./invoice-line-name";
 import { InvoiceStatus } from "@prisma/client";
 import { draftBillsLessThanOrder } from "./invoice-partition";
 import { isNsfLine } from "./nsf-line";
+import { handSplitDrafts } from "./split-draft-reconcile";
 import { applyComposedLineEdits } from "./invoice-composed-edit";
 import type { DiscountTaxBase } from "@routeflow/pricing";
 import { discountModeOf } from "../common/discount-tax-mode";
@@ -46,6 +47,8 @@ export interface FollowDeps {
   /** InvoicesService.applyMsrpSnapshots, bound (stamps each rebuilt line's MSRP like every other builder). */
   applyMsrp(db: any, customerId: string, items: any[]): Promise<void>;
   tenantId: string | null;
+  /** W-2667: rows of goods a full list left out: they come off, and nothing is re-priced. */
+  drop?: string[];
 }
 
 /** B1461: the ONE regulated-ledger funnel's own signature (INVOICE_BILLED -> syncInvoiceEntries). */
@@ -159,7 +162,7 @@ export async function planPartialPriceFollow(
     const fresh = new Map<string, any>();
     for (const it of inv.items) {
       const li = it.orderItemId ? lineById.get(it.orderItemId) : undefined;
-      if (!li || isNsfLine(it)) continue;
+      if (deps.drop || !li || isNsfLine(it)) continue;
       let f: any;
       try {
         f = deps.buildItem(li, Number(it.qty), deps.tenantId, {
@@ -184,7 +187,8 @@ export async function planPartialPriceFollow(
         Math.abs(Number(f.subtotal) - Number(it.subtotal)) > MONEY_EPS;
       if (stale) fresh.set(it.id, f);
     }
-    if (fresh.size > 0) {
+    const rows = inv.items.filter((it: any) => !deps.drop?.includes(it.id));
+    if (fresh.size > 0 || rows.length < inv.items.length) {
       if (inv.status !== InvoiceStatus.DRAFT) {
         plan.issuedPartialsUnchanged.push({ invoiceId: inv.id, invoiceNumber: inv.invoiceNumber });
       } else {
@@ -212,7 +216,7 @@ export async function planPartialPriceFollow(
         }));
         // The draft's money after the follow, by the ONE totals formula (sumInvoiceTotals, B1043): stale lines at
         // their fresh figures, the rest as stored; the NSF fee line is untaxed (rate 0).
-        const priced = inv.items.map((it: any) => {
+        const priced = rows.map((it: any) => {
           const f = fresh.get(it.id);
           return {
             subtotal: f ? f.subtotal : it.subtotal,
@@ -226,16 +230,22 @@ export async function planPartialPriceFollow(
           isTaxExempt,
           discountBase: orderMode,
         });
-        plan.drafts.push({
-          invoiceId: inv.id,
-          invoiceNumber: inv.invoiceNumber,
-          status: inv.status,
-          itemUpdates,
-          storedRows: inv.items,
-          subtotal: sums.subtotal,
-          taxAmount: sums.tax,
-          total: sums.total,
-        });
+        // W-2667: a cut below what a hand-split draft bills leaves it as it is where its discount would take it below 0.00
+        const cut = inv.items.some(
+          (it: any) => Number(it.qty) > Number(lineById.get(it.orderItemId)?.qty),
+        );
+        const kept = cut && sums.total < 0 && (await handSplitDrafts(db, orderId, true));
+        if (!kept)
+          plan.drafts.push({
+            invoiceId: inv.id,
+            invoiceNumber: inv.invoiceNumber,
+            status: inv.status,
+            itemUpdates,
+            storedRows: rows,
+            subtotal: sums.subtotal,
+            taxAmount: sums.tax,
+            total: sums.total,
+          });
       }
     }
     for (const it of inv.items)
@@ -254,6 +264,10 @@ export async function applyPartialPriceFollow(
 ): Promise<{ issuedPartialsUnchanged: FollowPlan["issuedPartialsUnchanged"]; followed: string[] }> {
   const plan = await planPartialPriceFollow(deps, db, orderId);
   for (const d of plan.drafts) {
+    if (deps.drop)
+      await db.invoiceItem.deleteMany({
+        where: { invoiceId: d.invoiceId, id: { in: deps.drop } },
+      });
     for (const u of d.itemUpdates)
       await db.invoiceItem.update({ where: { id: u.id }, data: u.data });
     // A FIXED composed line keeps its component rows' display price on the line's new net: the SAME step a

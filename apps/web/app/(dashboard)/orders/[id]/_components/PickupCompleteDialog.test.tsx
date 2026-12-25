@@ -1,7 +1,8 @@
 import * as React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MutationCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useOrder } from "@/lib/api/orders";
 import { handleMutationError } from "@/lib/mutation-error-toast";
 import { PickupCompleteDialog } from "./PickupCompleteDialog";
 import { PickupHandOverDialog } from "./PickupHandOver";
@@ -104,6 +105,66 @@ describe("PickupCompleteDialog — nothing to collect", () => {
     mount({ invoices: [] });
     expect(await screen.findByRole("button", { name: "Cash" })).toBeInTheDocument();
     expect(get).not.toHaveBeenCalled();
+  });
+});
+
+describe("PickupCompleteDialog — drafts the hand-over rebuilds (W-2667)", () => {
+  it("asks for what the order read says the hand-over will bill, not the drafts as they are stored", async () => {
+    balance(50);
+    const drafts = [
+      { id: "i1", status: "DRAFT" },
+      { id: "i2", status: "DRAFT" },
+    ];
+    mount({ total: 60, invoices: drafts, pickupDue: 78 });
+    expect(await screen.findByLabelText("Amount tendered")).toHaveValue("78");
+  });
+
+  it("reads the order and its balances again on every open, before it names an amount", async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    let order = { total: 70, balance: 50 };
+    let orderReads = 0;
+    let answer: (() => void) | undefined;
+    get.mockImplementation((url: string) => {
+      const { total, balance: due } = order;
+      if (url !== "/orders/o1")
+        return Promise.resolve({
+          data: { id: "i1", status: "DRAFT", total: due, balanceDue: due },
+        });
+      const data = { total, invoices: [{ id: "i1", status: "DRAFT", total: due }] };
+      if (++orderReads === 1) return Promise.resolve({ data });
+      return new Promise((done) => (answer = () => done({ data })));
+    });
+    const Page = ({ open }: { open: boolean }) => {
+      const { data } = useOrder("o1");
+      return data ? (
+        <PickupCompleteDialog
+          open={open}
+          onClose={jest.fn()}
+          orderId="o1"
+          total={Number(data.total)}
+          invoices={data.invoices ?? []}
+          isWalkIn={false}
+        />
+      ) : null;
+    };
+    const page = (open: boolean) => (
+      <QueryClientProvider client={qc}>
+        <Page open={open} />
+      </QueryClientProvider>
+    );
+    const { rerender } = render(page(false));
+    await waitFor(() => expect(orderReads).toBe(1));
+    for (const now of [40, 30]) {
+      order = { total: now + 20, balance: now }; // cut elsewhere while this page stayed open
+      rerender(page(true));
+      expect(await screen.findByText("Checking the balance…")).toBeInTheDocument();
+      expect(screen.queryByLabelText("Amount tendered")).toBeNull();
+      await waitFor(() => expect(answer).toBeDefined());
+      act(() => answer!());
+      expect(await screen.findByLabelText("Amount tendered")).toHaveValue(String(now));
+      answer = undefined;
+      rerender(page(false));
+    }
   });
 });
 

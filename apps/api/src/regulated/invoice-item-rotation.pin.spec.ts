@@ -23,6 +23,10 @@ const SITES: Record<string, { class: RotationClass; why: string }> = {
     class: "LEDGER_SYNCED",
     why: "B1659 C1: the deleted rows are replaced in the same transaction and deps.ledger (resyncInvoiceLedger) rewrites the ledger over the updated items before the audit row",
   },
+  "invoices/partial-price-follow.ts#applyPartialPriceFollow": {
+    class: "LEDGER_SYNCED",
+    why: "W-2667: rows of goods a full list left out of the order; resyncLedger rewrites the draft's ledger from its rows as stored, in the same loop",
+  },
   "invoices/kept-invoice-lines.ts#rebuildKeptItems": {
     class: "LEDGER_SYNCED",
     why: "the order-derived rebuild step (sibling drafts, and since B1600 the order reconcile): the sibling caller reverses and rewrites through resyncInvoiceLedger; reconcile does on regulatedContentChanged (F2)",

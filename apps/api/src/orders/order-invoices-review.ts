@@ -41,6 +41,10 @@ import {
 } from "../invoices/invoice-partition";
 import { MISMATCH_SEVERITY } from "@routeflow/pricing";
 import { findOutOfStepOrders, type OutOfStepReader } from "../invoices/out-of-step-finder";
+import { COMPLETABLE } from "../invoices/pickup-due";
+import type { InvoicesService } from "../invoices/invoices.service";
+import { QTY_EPSILON } from "./merge-idempotency";
+import type { OrderPickupDueField } from "@routeflow/types";
 
 /**
  * Why the office is asked to look when delivered quantity isn't (fully) on an invoice: a line left off by a stop, or a
@@ -288,5 +292,33 @@ export async function attachInvoicesNeedReview(
     logger.warn(
       `invoicesNeedReview for order ${order.id} skipped: ${(err as Error)?.message ?? err}`,
     );
+  }
+}
+
+/**
+ * W-2667 (staff only): what a counter hand-over will ask for, planned only for two or more open drafts, or a line not
+ * fully billed beside a live invoice.
+ */
+export async function attachPickupDue(
+  order: {
+    id: string;
+    status: string;
+    lineItems?: Array<{ status?: string; qty: unknown; invoicedQty?: unknown }>;
+    invoices?: Array<{ status: string }>;
+  } & OrderPickupDueField,
+  user: Pick<JwtPayload, "role" | "type">,
+  service: Pick<InvoicesService, "pickupDue">,
+): Promise<void> {
+  const invoices = (order.invoices ?? []).filter((i) => i.status !== "VOID"); // scan-ok: draft-payment-not-void (invoices, not payments)
+  if (!seesInvoicesNeedReview(user) || !invoices.length) return;
+  const drafts = invoices.filter((i) => i.status === "DRAFT").length;
+  const unbilled = order.lineItems?.some(
+    (l) => l.status !== "CANCELLED" && Number(l.qty) - Number(l.invoicedQty ?? 0) > QTY_EPSILON,
+  );
+  if (!COMPLETABLE.has(order.status) || (drafts < 2 && !unbilled)) return;
+  try {
+    order.pickupDue = await service.pickupDue(order.id);
+  } catch (err) {
+    logger.warn(`pickup amount for order ${order.id} skipped: ${(err as Error)?.message ?? err}`);
   }
 }

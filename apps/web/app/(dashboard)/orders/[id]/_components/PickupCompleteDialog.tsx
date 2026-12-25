@@ -94,6 +94,7 @@ export function PickupCompleteDialog({
   orderNumber,
   total,
   invoices,
+  pickupDue,
   isWalkIn,
   customerId = null,
   handOver = false,
@@ -108,6 +109,8 @@ export function PickupCompleteDialog({
   orderNumber?: string;
   total: number;
   invoices: ReadonlyArray<{ id: string; status: string }>;
+  /** W-2667: what the server will bill and ask for at the hand-over; absent: the invoices' own balances. */
+  pickupDue?: number;
   isWalkIn: boolean;
   /** SA-933: the order's customer; their terms set the default tender (Net N is On account). Null/walk-in: Cash. */
   customerId?: string | null;
@@ -127,19 +130,36 @@ export function PickupCompleteDialog({
   const rw = useRestrictionWarningRetry(); // W-775: the staff warning + override dialog (the switch is judged at the store's state)
   const liveIds = invoices.filter((i) => !PICKUP_DEAD_INVOICE.has(i.status)).map((i) => i.id);
   const balances = usePickupInvoiceBalances(liveIds, open);
-  const loading = liveIds.length > 0 && balances.isLoading;
+  const qc = useQueryClient();
+  // The page may be older than the last order change: read the order and its balances again on every open.
+  const [readAgain, setReadAgain] = React.useState(false);
+  React.useEffect(() => {
+    if (!open) return;
+    let current = true;
+    const mine = ({ queryKey: [area, id, more] }: { queryKey: readonly unknown[] }) =>
+      (area === "orders" && id === orderId && !more) || id === "pickup-balance";
+    void qc
+      .refetchQueries({ predicate: mine, type: "active" }, { cancelRefetch: false })
+      .finally(() => current && setReadAgain(true));
+    return () => {
+      current = false;
+      setReadAgain(false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, orderId]);
+  const loading = !readAgain || (liveIds.length > 0 && balances.isLoading);
   // A failed balance read falls back to the order total: the server never over-collects.
   const balanceDue = loading
     ? null
-    : pickupBalanceDue(
+    : (pickupDue ??
+      pickupBalanceDue(
         total,
         balances.data ?? (liveIds.length > 0 ? [{ status: "SENT", total }] : []),
-      );
+      ));
   // A balance that appeared at hand-over (server said so) forces the tender step even if the read said paid.
   const [owed, setOwed] = React.useState<number | null>(null);
   const due = owed ?? balanceDue;
   const nothingToCollect = due !== null && due <= 0;
-  const qc = useQueryClient();
 
   const keyRef = React.useRef<string>("");
   const [method, setMethod] = React.useState<CounterSalePaymentMethod>("CASH");

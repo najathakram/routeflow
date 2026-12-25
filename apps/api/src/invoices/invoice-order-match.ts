@@ -10,6 +10,7 @@ import type { MismatchCode } from "@routeflow/pricing";
 import { auditIssuedOutOfStep } from "./invoice-audit";
 import { judgeOrderForIssue } from "./out-of-step-finder";
 import { invoicesNeedReview, orderInvoicesNeedReviewError } from "./invoice-partition";
+import { leftDrafts } from "./split-draft-reconcile";
 import { partitionInvoiceLines, type KeepFacts } from "./resync-plan";
 
 /**
@@ -313,6 +314,24 @@ export type InStepRule =
       whileStatus?: string;
     };
 
+/** W-2667: the first of these drafts that bills products the order doesn't have, or more of one, to name them in the refusal. */
+async function looseGoods(db: any, ids: string[]) {
+  if (!ids.length) return null;
+  const items = {
+    include: { orderItem: { select: { status: true, qty: true } } },
+    orderBy: { position: "asc" as const },
+  };
+  const over = ({ orderItem: line, productId, qty }: any) =>
+    line ? line.status === "CANCELLED" || Number(qty) > Number(line.qty) : !!productId;
+  const drafts = await db.invoice.findMany({ where: { id: { in: ids } }, include: { items } });
+  const hit = drafts.find((d: any) => d.items.some(over));
+  const names = hit?.items
+    .filter(over)
+    .map((i: any) => `"${i.description}"`)
+    .join(", ");
+  return hit ? { id: hit.id as string, number: hit.invoiceNumber, names } : null;
+}
+
 /**
  * B1659 F-1: THE in-step guard (the settle's old guard folded in), refusing with 409
  * ORDER_INVOICES_NEED_REVIEW and nothing written.
@@ -336,14 +355,20 @@ export async function assertInvoicesInStep(
   const verdict = await judgeOrderForIssue(db, opts.tenantId as string, orderId);
   if (!verdict) return;
   if (opts.whileStatus && verdict.orderStatus !== opts.whileStatus) return;
-  throw outOfStepError(opts.message, {
-    invoiceId: await pickOutOfStepInvoice(
-      db,
-      opts.tenantId as string,
-      verdict.atFault.length > 0 ? verdict.atFault : verdict.invoices.map((i) => i.id),
-    ),
-    reason: reasonsInOrder(verdict.reasons)[0],
-  });
+  const loose = await looseGoods(db, await leftDrafts(db, orderId, true));
+  throw outOfStepError(
+    loose ? `Check ${loose.names} on invoice ${loose.number}. ${opts.message}` : opts.message,
+    {
+      invoiceId:
+        loose?.id ??
+        (await pickOutOfStepInvoice(
+          db,
+          opts.tenantId as string,
+          verdict.atFault.length > 0 ? verdict.atFault : verdict.invoices.map((i) => i.id),
+        )),
+      reason: reasonsInOrder(verdict.reasons)[0],
+    },
+  );
 }
 
 type StepInvoice = { id: string; status: string; createdAt: Date; invoiceNumber: string };

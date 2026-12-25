@@ -89,6 +89,7 @@ type Inv = {
   status: string;
   createdAt: Date;
   payments: Pay[];
+  items: never[];
 };
 
 describe("PickupCompleteService.complete", () => {
@@ -125,6 +126,7 @@ describe("PickupCompleteService.complete", () => {
     status,
     createdAt: new Date(2026, 9, 4, 12, 0, at),
     payments,
+    items: [],
   });
   const orderRow = (status: string, over: object = {}) => ({
     id: "ord-1",

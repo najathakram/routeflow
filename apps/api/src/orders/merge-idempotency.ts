@@ -105,6 +105,20 @@ export function shouldSkipInPlaceResync(
   return anyInvoiced && !allFullyInvoiced;
 }
 
+/**
+ * W-2667: something is billed AND nothing is short. `!shouldSkipInPlaceResync` alone also answers yes to "nothing
+ * billed", which is how a partly billed order reads once a full-list save has re-created its lines.
+ */
+export function isFullyBilled(
+  lines: ReadonlyArray<{ qty?: unknown; invoicedQty?: unknown }>,
+): boolean {
+  // a struck-off line (no quantity) keeps its old count: it says nothing about what is billed now
+  const billed = lines.some(
+    (li) => Number(li.qty ?? 0) > QTY_EPSILON && Number(li.invoicedQty ?? 0) > QTY_EPSILON,
+  );
+  return billed && !shouldSkipInPlaceResync(lines);
+}
+
 /** What the extracted replay lookup needs from OrdersService: its prisma client and logger. */
 export interface IdempotencyLookupDeps {
   prisma: { getTenantId(): string | null; forTenant(): any };
@@ -373,3 +387,7 @@ export const draftMismatchConflict = (orderId: string, storedIsDraft: boolean) =
       ? "This order was saved as a draft — open it to confirm"
       : "This order was already created — open it instead of saving it as a draft",
   });
+
+/** What the after-save sync is told: partly billed (B1659 R9), fully billed (W-2667: part drafts follow), or neither. */
+export const shortDraftOf = (lines: Parameters<typeof isFullyBilled>[0]) =>
+  shouldSkipInPlaceResync(lines) || (isFullyBilled(lines) ? false : undefined);

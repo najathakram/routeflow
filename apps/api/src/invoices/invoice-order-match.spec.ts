@@ -269,7 +269,7 @@ describe("assertInvoicesInStep, rule issue (hand-over and Send gate)", () => {
   const db = (broken: boolean) => ({
     order: { findMany: jest.fn().mockResolvedValue([row(broken)]) },
     invoice: {
-      findMany: jest.fn().mockImplementation(({ where }: { where: { id: { in: string[] } } }) =>
+      findMany: jest.fn().mockImplementation(({ where }: { where: { id?: { in: string[] } } }) =>
         Promise.resolve(
           [
             {
@@ -284,7 +284,7 @@ describe("assertInvoicesInStep, rule issue (hand-over and Send gate)", () => {
               createdAt: new Date("2026-12-02"),
               invoiceNumber: "INV-2",
             },
-          ].filter((i) => where.id.in.includes(i.id)),
+          ].filter((i) => !where.id || where.id.in.includes(i.id)),
         ),
       ),
     },
