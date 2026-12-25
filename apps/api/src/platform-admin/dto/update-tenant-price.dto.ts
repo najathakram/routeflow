@@ -37,11 +37,20 @@ export class UpdateTenantPriceDto {
   @ApiPropertyOptional({
     enum: PLAN_KEYS,
     description:
-      "W-3058: the plan the price is for (the plan the form was opened on). Left out: the plan the business is on.",
+      "W-3058: the plan the price is for, when the person picked one. Left out: the plan the business is on.",
   })
   @IsOptional()
   @IsIn(PLAN_KEYS)
   planKey?: PlanKey;
+
+  @ApiPropertyOptional({
+    enum: PLAN_KEYS,
+    description:
+      "W-3058: the plan the form showed. The price is for it when the business left its special price behind since.",
+  })
+  @IsOptional()
+  @IsIn(PLAN_KEYS)
+  shownOn?: PlanKey;
 
   @ApiPropertyOptional({
     enum: PRICE_OVERRIDE_EFFECTIVE,

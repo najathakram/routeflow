@@ -170,6 +170,7 @@ import {
   priceOverrideAudit,
   priceOverrideOf,
   sameOverride,
+  hasCustomFee,
   setAsidePrice,
   type SpecialPriceRow,
   type PriceOverrideEffective,
@@ -1799,6 +1800,7 @@ export class PlatformAdminService {
           to: definition.planKey,
           staysBehind: false,
           toHasNoPrice: !resolvePlanPrice(definition, null).ok,
+          waiting: before.subscription?.downgradeToPlanKey,
         });
         const override = priceOverrideOf(
           before.subscription && { ...before.subscription, priceOverridePlanKey: mark },
@@ -2773,9 +2775,12 @@ export class PlatformAdminService {
         cycle: true, // #4828 MINOR 1: billingIntervalOf falls back to the cycle
       },
     });
-    // W-3058: the price is for the plan the form was opened on; left out, the plan the business is on.
+    // W-3058: the plan the person picked; else the plan the business is on, unless it left its special price behind
+    // since the form was opened: then the price is for the plan the form showed.
     const currentPlan = this._resolveDisplayPlanKey({ plan, subscription: existing });
-    let proposed = mergeOverride(existing, dto, dto.planKey ?? currentPlan, currentPlan);
+    const unpicked = hasCustomFee(existing, currentPlan) ? currentPlan : dto.shownOn;
+    const savePlan = dto.planKey ?? unpicked ?? currentPlan;
+    let proposed = mergeOverride(existing, dto, savePlan, currentPlan);
     if (priceOverrideOf(overrideColumns(proposed), currentPlan) == null) {
       // Throws BadRequestException when the catalog can't price this tenant's plan.
       await this.platformPricingService.resolveCatalogPricing(id).catch((e) => {
@@ -2963,7 +2968,8 @@ export class PlatformAdminService {
       };
     }
 
-    return { saved: { ...pricing, sync: pushed }, feeChange };
+    const setAside = setAsidePrice(overrideColumns(proposed), currentPlan);
+    return { saved: { ...pricing, setAside, sync: pushed }, feeChange };
   }
 
   /**

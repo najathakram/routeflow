@@ -231,6 +231,9 @@ describe("price-override helpers (SA-733 D8 / M7)", () => {
     expect(markAfterMove(row(100, null, "CORE"), stay)).toBe("CORE");
     expect(markAfterMove(row(100, null, "GROWTH"), stay)).toBe("CORE");
     expect(markAfterMove(row(100), stay)).toBeNull();
+    // saved for the plan of the waiting move: it goes along there
+    expect(markAfterMove(row(50, null, "STARTER"), { ...stay, waiting: "STARTER" })).toBeNull();
+    expect(markAfterMove(row(100, null, "CORE"), { ...stay, waiting: "STARTER" })).toBe("CORE");
   });
 
   it("W-3058 lacksPrice: on sale with no list price; Enterprise's price is agreed, and $0 is a price", () => {

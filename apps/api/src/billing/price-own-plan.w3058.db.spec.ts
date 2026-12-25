@@ -1465,6 +1465,94 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
         });
       });
 
+      describe("the price form is left open while the business moves", () => {
+        const set = { monthly: 150, annual: null };
+        const clear = { monthly: null, annual: null };
+        const up = (id: string) => api.upgrade(user(id), { planKey: "SCALE" } as any);
+        const changed = () =>
+          mails
+            .filter((m) => m.subject.includes("price is changing"))
+            .map((m) => m.text.match(/from (\$\S+) to (\$\S+) /)?.slice(1));
+        /** Saves, and reads the answer, the row, the page, the booked price, the card and the mail. */
+        const saves = async (id: string, card: any, dto: Record<string, unknown>) => {
+          mails.length = 0;
+          const answer: any = await save(id, dto);
+          const now = await pays(id, card);
+          expect([answer.planKey, answer.monthly]).toEqual([now.plan, now.page]);
+          const { priceOverrideMonthly: price } = await row(id);
+          return {
+            ...now,
+            stored: price && Number(price),
+            keptFor: answer.setAside?.planKey ?? null,
+            mail: changed(),
+          };
+        };
+        const onScale = (price: number) => ({
+          ...all("SCALE", price),
+          stored: price,
+          keptFor: null,
+          mail: [["$100.00", `$${price}.00`]],
+        });
+
+        it("the platform admin moved it and $100 went along: $150 is stored, booked, charged and mailed", async () => {
+          const { id, card } = await paying();
+          await adminMoves(id, "SCALE");
+          expect(await saves(id, card, { ...set, shownOn: "GROWTH" })).toEqual(onScale(150));
+        });
+
+        it("the same, Clear: Scale's list price", async () => {
+          const { id, card } = await paying();
+          await adminMoves(id, "SCALE");
+          expect(await saves(id, card, { ...clear, shownOn: "GROWTH" })).toEqual({
+            ...onScale(SCALE),
+            stored: null,
+          });
+        });
+
+        it("an old page names no plan: the plan the business is on, as before", async () => {
+          const { id, card } = await paying();
+          await adminMoves(id, "SCALE");
+          expect(await saves(id, card, set)).toEqual(onScale(150));
+        });
+
+        it("no move: $150 on Growth", async () => {
+          const { id, card } = await paying();
+          expect(await saves(id, card, { ...set, shownOn: "GROWTH" })).toEqual({
+            ...onScale(150),
+            plan: "GROWTH",
+          });
+        });
+
+        it("the business moved itself: $150 is for Growth, and Scale stays $499 with no mail", async () => {
+          const { id, card } = await paying();
+          await up(id);
+          expect(await saves(id, card, { ...set, shownOn: "GROWTH" })).toEqual({
+            ...all("SCALE", SCALE),
+            stored: 150,
+            keptFor: "GROWTH",
+            mail: [],
+          });
+          expect(await saves(id, card, { ...clear, shownOn: "GROWTH" })).toEqual({
+            ...all("SCALE", SCALE),
+            stored: null,
+            keptFor: null,
+            mail: [],
+          });
+        });
+
+        it("the platform admin moved it while $100 is kept for Starter: $150 is for Growth, the answer says so", async () => {
+          const { id, card } = await paying({ plan: "STARTER" });
+          await api.upgrade(user(id), { planKey: "GROWTH" } as any);
+          await adminMoves(id, "SCALE");
+          expect(await saves(id, card, { ...set, shownOn: "GROWTH" })).toEqual({
+            ...all("SCALE", SCALE),
+            stored: 150,
+            keptFor: "GROWTH",
+            mail: [],
+          });
+        });
+      });
+
       describe("paid by hand while a move waits", () => {
         /** Pays $100 by check until February 1. */
         const byHand = (plan = "GROWTH") =>
@@ -1517,6 +1605,26 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
           expect((await page(id)).monthlyPrice).toBe(SPECIAL);
           await renew();
           expect(await reads(id)).toEqual(["STARTER", STARTER, STARTER]);
+        });
+
+        it.each([
+          ["its own move", true, STARTER],
+          ["the platform admin's move", false, SPECIAL],
+        ])("%s: $50 saved for Starter, Growth loses its list price: $50", async (_n, own) => {
+          const id = await byHand();
+          await toStarter(id, own);
+          await save(id, { monthly: 50, annual: null, planKey: "STARTER" });
+          const where = { planVersionId: createdCatalogId, planKey: "GROWTH" };
+          await prisma.planDefinition.updateMany({ where, data: { monthlyPrice: null } });
+          try {
+            expect(await waits(id)).toMatchObject({ planKey: "STARTER", monthly: 50 });
+            await check(id);
+            expect(await waits(id)).toMatchObject({ planKey: "STARTER", monthly: 50 });
+            await renew();
+            expect(await reads(id)).toEqual(["STARTER", 50, 50]);
+          } finally {
+            await prisma.planDefinition.updateMany({ where, data: { monthlyPrice: GROWTH } });
+          }
         });
 
         it.each([
