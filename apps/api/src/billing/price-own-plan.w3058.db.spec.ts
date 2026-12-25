@@ -591,6 +591,35 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
       expect([(await row(id)).planKey, await booked(id)]).toEqual(["CORE", SPECIAL]);
     });
 
+    it.each([
+      ["saved for Enterprise", 1250, "ENTERPRISE"],
+      ["kept for Growth", SPECIAL, "GROWTH"],
+      ["none", null, null],
+    ])(
+      "a business on Enterprise, special price %s: its page, the card and the quotes",
+      async (_n, monthly, plan) => {
+        const id = await business({ plan: "ENTERPRISE", monthly: null });
+        if (plan)
+          await prisma.tenantSubscription.update({
+            where: { tenantId: id },
+            data: { priceOverrideMonthly: monthly, priceOverridePlanKey: plan },
+          });
+        const here = plan === "ENTERPRISE" ? monthly : null;
+        const own = plan && { planKey: plan, monthly, annual: plan === "GROWTH" ? 1000 : 12500 };
+        expect(await page(id)).toMatchObject({ isCustom: true, monthlyPrice: here, ownPrice: own });
+        expect(await admin.getTenantPricing(id)).toMatchObject({
+          planKey: "ENTERPRISE",
+          resolvable: here !== null,
+          monthly: here,
+          override: { monthly: here },
+          setAside: plan === "GROWTH" ? { planKey: "GROWTH", monthly } : null,
+        });
+        expect((await quote(id, "GROWTH")).change.ownPrice).toBe(
+          plan === "GROWTH" ? monthly : null,
+        );
+      },
+    );
+
     it("Enterprise stays closed to a business whose special price is for another plan", async () => {
       const id = await business();
       await expect(pick(id, "ENTERPRISE")).rejects.toMatchObject({ status: 400 });
@@ -2286,6 +2315,35 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
               expect(priceMails()).toEqual([]);
             });
 
+            it.each<[string, number | null, string | null, number[]]>([
+              ["its own $400", 400, "ENTERPRISE", [500]],
+              ["$100 kept for Growth", 100, "GROWTH", [100, 500]],
+              ["none", null, null, [249]],
+            ])(
+              "on Enterprise at $400, special price %s: saved again, moved to Growth, a price saved",
+              async (_n, monthly, planKey, told) => {
+                const { id, card } = await paying({ plan: "SCALE", monthly: 400 }, 400);
+                await patch(id, {
+                  planKey: "ENTERPRISE",
+                  priceOverrideMonthly: monthly,
+                  priceOverridePlanKey: planKey,
+                });
+                await prisma.tenant.update({ where: { id }, data: { plan: "ENTERPRISE" } });
+                await adminMoves(id, "ENTERPRISE");
+                expect(priceMails()).toEqual([]);
+                later(6);
+                await adminMoves(id, "GROWTH");
+                later(7);
+                // on Growth without a special price, this one is kept for Enterprise: nothing to tell
+                await save(id, { ...price(500), shownOn: "ENTERPRISE" });
+                expect(priceMails()).toEqual(told.map((due) => says(due)));
+                expect([await nextCharge(id), billedCents(card)]).toEqual([
+                  told.at(-1),
+                  told.at(-1)! * 100,
+                ]);
+              },
+            );
+
             it("a move saved unread, then a price without a mail: $249 is paid now, not the $150 on the card", async () => {
               const { id } = await paying({ monthly: null }, GROWTH);
               noRead();
@@ -2547,6 +2605,28 @@ describeDb("W-3058: a special price counts only on its own plan (real Postgres)"
             mail: [],
           });
         });
+
+        it.each([
+          [
+            "its own",
+            true,
+            { planKey: "STARTER", planName: "Starter", day: "February 1", monthly: 99 },
+          ],
+          ["the platform admin's", false, null],
+        ])(
+          "a move to Starter scheduled meanwhile, %s: the answer says so",
+          async (_n, own, says) => {
+            const { id, card } = await paying();
+            if (own) await moves(id, "STARTER", STARTER);
+            else await adminMoves(id, "STARTER");
+            for (const effective of ["next_cycle", "now_prorated"]) {
+              const answer: any = await save(id, { ...set, shownOn: "GROWTH", effective });
+              expect(answer).toMatchObject({ planKey: "GROWTH", monthly: 150, moves: says });
+            }
+            await renew();
+            expect(await pays(id, card)).toEqual(all("STARTER", says?.monthly ?? 150));
+          },
+        );
 
         it("the platform admin moved it while $100 is kept for Starter: $150 is for Growth, the answer says so", async () => {
           const { id, card } = await paying({ plan: "STARTER" });

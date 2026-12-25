@@ -2,7 +2,7 @@
 
 import { endTrialToast } from "./end-trial-toast";
 import { usePageTitle } from "@/lib/page-title-context";
-import { planMoney } from "@/lib/plan-money";
+import { planMoney, planPriceLabel } from "@/lib/plan-money";
 import * as React from "react";
 import { useSearchParams } from "next/navigation";
 import { CreditCard, Check, AlertTriangle, Loader2, Zap } from "lucide-react";
@@ -708,9 +708,7 @@ export default function BillingSettingsPage() {
                 <Badge variant="neutral" label={s.cycle === "ANNUAL" ? "Annual" : "Monthly"} />
               </div>
               <p className="mt-0.5 text-sm text-slate-500">
-                {s.isCustom
-                  ? "Custom pricing"
-                  : `${money(priceForCycle)}/${s.cycle === "ANNUAL" ? "yr" : "mo"}`}
+                {planPriceLabel(s) ?? "—"}
                 {s.firstChargeAt && !s.cancelAtPeriodEnd
                   ? ` · first charge ${s.nextCharge ? `${formatMoney(s.nextCharge.amount)} on ` : ""}${fmtDate(s.firstChargeAt)}`
                   : s.renewalAt &&

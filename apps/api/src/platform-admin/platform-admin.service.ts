@@ -1123,6 +1123,18 @@ export class PlatformAdminService {
       .catch(() => null);
   }
 
+  /** W-3058: a waiting move that leaves the special price behind, as the pricing card says it. Null: it goes along. */
+  private async leftBehindBy(
+    id: string,
+    move: Awaited<ReturnType<PlatformAdminService["waitingMove"]>>,
+  ) {
+    if (move?.source !== "catalog") return null;
+    const { planKey, planName, monthly, effectiveAt } = move;
+    const zone = await dunningZone(this.prisma, id);
+    const day = formatInZone(effectiveAt, zone, { month: "long", day: "numeric" });
+    return { planKey, planName, day, monthly };
+  }
+
   /**
    * W-3027: before a scheduled change is made, altered or cleared: close the open payment page (it quotes the old
    * terms) and take a price already pushed for the old target off the card. Best effort: neither may stop the save.
@@ -2696,7 +2708,7 @@ export class PlatformAdminService {
     const move = await this.waitingMove(id, sub, trial);
     return {
       resolvable: pricing !== null,
-      planKey: pricing?.planKey ?? null,
+      planKey: pricing?.planKey ?? planKey,
       planName: pricing?.planName ?? null,
       monthly: pricing?.monthly ?? null,
       annual: pricing?.annual ?? null,
@@ -2711,18 +2723,7 @@ export class PlatformAdminService {
         annual: own?.annual == null ? null : Number(own.annual),
       },
       setAside: setAsidePrice(sub, planKey),
-      moves:
-        move?.source === "catalog"
-          ? {
-              planKey: move.planKey,
-              planName: move.planName,
-              day: formatInZone(move.effectiveAt, await dunningZone(this.prisma, id), {
-                month: "long",
-                day: "numeric",
-              }),
-              monthly: move.monthly,
-            }
-          : null,
+      moves: await this.leftBehindBy(id, move),
       subscription: {
         stripeSubId: sub?.stripeSubId ?? null,
         status: !hasLiveSubscription ? "none" : sub?.cancelAtPeriodEnd ? "canceling" : "active",
@@ -2986,7 +2987,10 @@ export class PlatformAdminService {
           : price;
 
     const setAside = setAsidePrice(overrideColumns(proposed), currentPlan);
-    return { saved: { ...pricing, setAside, sync: pushed }, feeChange };
+    // the price is saved: only a text reads this
+    const waiting = await this.waitingMove(id, existing);
+    const moves = await this.leftBehindBy(id, waiting).catch(() => null);
+    return { saved: { ...pricing, setAside, moves, sync: pushed }, feeChange };
   }
 
   /**

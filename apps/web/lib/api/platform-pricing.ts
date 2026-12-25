@@ -67,6 +67,8 @@ export interface PriceSyncResult {
 export interface PriceOverrideUpdateResult extends TenantPricingResolution {
   /** W-3058: set when the price now stored is for another plan. Absent on older servers. */
   setAside?: TenantPricingResponse["setAside"];
+  /** W-3058: a waiting move that leaves the price just stored behind. Absent on older servers. */
+  moves?: TenantPricingResponse["moves"];
   sync: PriceSyncResult;
 }
 
@@ -147,8 +149,13 @@ export function tenantCheckoutErrorMessage(err: unknown): string {
   return errorMessage(err, "Failed to create checkout session");
 }
 
-export async function fetchTenantPricing(tenantId: string): Promise<TenantPricingResponse> {
-  const res = await superAdminClient.get(`/platform-admin/tenants/${tenantId}/billing/pricing`);
+export async function fetchTenantPricing(
+  tenantId: string,
+  timeout?: number,
+): Promise<TenantPricingResponse> {
+  const res = await superAdminClient.get(`/platform-admin/tenants/${tenantId}/billing/pricing`, {
+    timeout,
+  });
   return res.data;
 }
 

@@ -220,3 +220,31 @@ describe("the free days after the card", () => {
     expect(screen.getByText(/Your plan ends on .* Nothing is charged\./)).toBeInTheDocument();
   });
 });
+
+it("W-3114: an Enterprise business with a price of its own reads the amount, to the cent", () => {
+  mockView = view({
+    monthlyPrice: 1250.5,
+    ownPrice: { planKey: "ENTERPRISE", monthly: 1250.5, annual: 12505 },
+  });
+  renderWithProviders(<BillingSettingsPage />);
+  expect(screen.getByText(/\$1,250\.50\/mo/)).toBeInTheDocument();
+  expect(screen.queryByText(/Custom pricing/)).toBeNull();
+});
+
+it.each([
+  ["kept for Growth", { planKey: "GROWTH", monthly: 100, annual: 1000 }, null],
+  [
+    "kept for Growth, Enterprise has a list price",
+    { planKey: "GROWTH", monthly: 100, annual: 1000 },
+    900,
+  ],
+  ["none", null, null],
+])(
+  "W-3058: an Enterprise business, special price %s: Custom pricing",
+  (_n, ownPrice, monthlyPrice) => {
+    mockView = view({ monthlyPrice, ownPrice });
+    renderWithProviders(<BillingSettingsPage />);
+    expect(screen.getByText(/^Custom pricing/)).toBeInTheDocument();
+    expect(screen.queryByText(/\$(100|900)\/mo/)).toBeNull();
+  },
+);

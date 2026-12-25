@@ -7,7 +7,7 @@ const mockUpdate = jest.fn();
 
 jest.mock("@/lib/api/platform-pricing", () => ({
   ...jest.requireActual("@/lib/api/platform-pricing"),
-  fetchTenantPricing: (id: string) => mockFetchPricing(id),
+  fetchTenantPricing: (...args: unknown[]) => mockFetchPricing(...args),
   fetchOpenPaymentLink: () => Promise.resolve(null),
   updateTenantPriceOverride: (id: string, body: unknown) => mockUpdate(id, body),
   createTenantCheckout: jest.fn(),
@@ -84,6 +84,8 @@ describe("TenantPricingCard — the message box (W-2967)", () => {
     mockFetchPricing.mockResolvedValueOnce(pricing());
     render(<TenantPricingCard tenantId={TENANT_ID} onPricing={onPricing} />);
     await waitFor(() => expect(onPricing).toHaveBeenCalledWith(pricing()));
+    // the read before the confirm answers, the one after the save fails
+    mockFetchPricing.mockResolvedValueOnce(pricing());
     mockFetchPricing.mockRejectedValueOnce(new Error("Network Error"));
     await saveWith("80");
     await screen.findByText(/at the next billing date/);
@@ -270,7 +272,175 @@ describe("TenantPricingCard: a special price is for one plan (W-3058)", () => {
   const answers = (data: Record<string, unknown>) =>
     mockUpdate.mockResolvedValue({ ...data, sync: { synced: true, proration: "none" } });
 
-  describe("the business moved to Scale while the form showed Growth", () => {
+  describe("Save and Clear read the price again before the confirm opens", () => {
+    const type150 = () =>
+      fireEvent.change(screen.getByLabelText("Monthly (USD)"), { target: { value: "150" } });
+    const press = async (button: string) => {
+      fireEvent.click(screen.getByRole("button", { name: button }));
+      return screen.findByRole("dialog");
+    };
+    const sent = () => mockUpdate.mock.calls.map(([, body]) => body);
+    const MOVED = "This business is on Scale now.";
+
+    it("nothing changed: the confirm names the plan", async () => {
+      await show(pricing());
+      type150();
+      const dialog = await press("Save custom fee");
+      expect(dialog).toHaveTextContent("This tenant will be billed $150.00/mo for Growth");
+      expect(dialog).not.toHaveTextContent("now.");
+      expect(mockFetchPricing).toHaveBeenCalledTimes(2);
+    });
+
+    it("moved in another tab, its price went along: the confirm and the request say Scale", async () => {
+      await show(pricing());
+      mockFetchPricing.mockResolvedValue(
+        onScale({ monthly: 100, override: { monthly: 100, annual: null }, setAside: null }),
+      );
+      type150();
+      const dialog = await press("Save custom fee");
+      expect(dialog).toHaveTextContent(`${MOVED} This tenant will be billed $150.00/mo for Scale`);
+      expect(screen.getByLabelText("Monthly (USD)")).toHaveValue(150);
+      await confirm();
+      await waitFor(() =>
+        expect(sent()).toEqual([
+          { monthly: 150, annual: null, effective: "next_cycle", shownOn: "SCALE" },
+        ]),
+      );
+    });
+
+    it("moved itself, its price stayed behind: the confirm says Scale and what it replaces", async () => {
+      await show(pricing());
+      mockFetchPricing.mockResolvedValue(onScale());
+      type150();
+      const dialog = await press("Save custom fee");
+      expect(dialog).toHaveTextContent(`${MOVED} This tenant will be billed $150.00/mo for Scale`);
+      expect(dialog).toHaveTextContent("It replaces the $100.00 a month for Growth.");
+      await confirm();
+      await waitFor(() => expect(sent()[0]).toMatchObject({ monthly: 150, shownOn: "SCALE" }));
+    });
+
+    it("moved from its list price, no special price anywhere: Scale too", async () => {
+      await show({
+        ...pricing(null),
+        source: "catalog",
+        override: { monthly: null, annual: null },
+      });
+      mockFetchPricing.mockResolvedValue(onScale({ setAside: null }));
+      type150();
+      expect(await press("Save custom fee")).toHaveTextContent(
+        `${MOVED} This tenant will be billed $150.00/mo for Scale`,
+      );
+      await confirm();
+      await waitFor(() => expect(sent()[0]).toMatchObject({ monthly: 150, shownOn: "SCALE" }));
+    });
+
+    it("the form was opened on Scale and the business is back on Growth", async () => {
+      await show(onScale());
+      mockFetchPricing.mockResolvedValue(pricing());
+      fireEvent.change(screen.getByLabelText("Monthly (USD)"), { target: { value: "400" } });
+      expect(await press("Save custom fee")).toHaveTextContent(
+        "This business is on Growth now. This tenant will be billed $400.00/mo for Growth",
+      );
+      await confirm();
+      await waitFor(() => expect(sent()[0]).toMatchObject({ monthly: 400, shownOn: "GROWTH" }));
+    });
+
+    it("the plan picked is now the plan it is on: billed for Scale, nothing says 'counts only on'", async () => {
+      await show(pricing());
+      fireEvent.change(screen.getByLabelText("Plan this price is for"), {
+        target: { value: "SCALE" },
+      });
+      mockFetchPricing.mockResolvedValue(onScale());
+      type150();
+      const dialog = await press("Save custom fee");
+      expect(dialog).toHaveTextContent("This tenant will be billed $150.00/mo for Scale");
+      expect(dialog).not.toHaveTextContent("counts only on");
+    });
+
+    it("picked another plan, then the shown one again: the price follows the business", async () => {
+      await show(pricing());
+      const picker = screen.getByLabelText("Plan this price is for");
+      fireEvent.change(picker, { target: { value: "SCALE" } });
+      fireEvent.change(picker, { target: { value: "GROWTH" } });
+      mockFetchPricing.mockResolvedValue(onScale());
+      type150();
+      expect(await press("Save custom fee")).toHaveTextContent("$150.00/mo for Scale");
+    });
+
+    it("it scheduled a move of its own meanwhile: the confirm says the day and the price", async () => {
+      await show(pricing());
+      const moves = { planKey: "STARTER", planName: "Starter", day: "February 1", monthly: 99 };
+      mockFetchPricing.mockResolvedValue({ ...pricing(), moves });
+      type150();
+      const dialog = await press("Save custom fee");
+      expect(dialog).toHaveTextContent("This price counts only on Growth: $150.00/mo");
+      expect(dialog).toHaveTextContent("Moves to Starter on February 1 at $99.00 a month.");
+    });
+
+    it("a move scheduled after the confirm opened is named from the server's answer", async () => {
+      await show(pricing());
+      type150();
+      await press("Save custom fee");
+      answers({
+        ...pricing(),
+        monthly: 150,
+        moves: { planKey: "STARTER", planName: "Starter", day: "February 1", monthly: 99 },
+      });
+      await confirm();
+      expect(
+        await screen.findByText(
+          "Saved. On Growth the price is $150.00 a month. Moves to Starter on February 1 at $99.00 a month.",
+        ),
+      ).toBeInTheDocument();
+    });
+
+    it("the read fails: the confirm opens all the same, from what the form has", async () => {
+      await show(pricing());
+      mockFetchPricing.mockRejectedValueOnce(new Error("Network Error"));
+      type150();
+      expect(await press("Save custom fee")).toHaveTextContent("$150.00/mo for Growth");
+      // a read that never answers ends after 5 seconds, as a failed one
+      expect(mockFetchPricing).toHaveBeenLastCalledWith(TENANT_ID, 5000);
+      await confirm();
+      await waitFor(() => expect(sent()[0]).toMatchObject({ monthly: 150, shownOn: "GROWTH" }));
+    });
+
+    it("Clear, its price went along: Scale's catalog price", async () => {
+      await show(pricing());
+      mockFetchPricing.mockResolvedValue(
+        onScale({ monthly: 100, override: { monthly: 100, annual: null }, setAside: null }),
+      );
+      expect(await press("Clear (revert to catalog)")).toHaveTextContent(
+        `${MOVED} This tenant will revert to the catalog price for Scale`,
+      );
+      await confirm();
+      await waitFor(() => expect(sent()[0]).toMatchObject({ monthly: null, shownOn: "SCALE" }));
+    });
+
+    it("Clear, its price stayed behind: the Growth price is removed and Scale does not change", async () => {
+      await show(pricing());
+      mockFetchPricing.mockResolvedValue(onScale());
+      expect(await press("Clear (revert to catalog)")).toHaveTextContent(
+        `${MOVED} The $100.00 a month for Growth is removed. What this business pays on Scale does not change.`,
+      );
+      await confirm();
+      await waitFor(() => expect(sent()[0]).toMatchObject({ monthly: null, planKey: "GROWTH" }));
+    });
+
+    it("a double click reads once and saves once", async () => {
+      await show(pricing());
+      type150();
+      const save = screen.getByRole("button", { name: "Save custom fee" });
+      fireEvent.click(save);
+      fireEvent.click(save);
+      await screen.findByRole("dialog");
+      expect(mockFetchPricing).toHaveBeenCalledTimes(2);
+      await confirm();
+      await waitFor(() => expect(sent()).toHaveLength(1));
+    });
+  });
+
+  describe("the business moved to Scale between the confirm and the save", () => {
     const press = async (button: string) => {
       fireEvent.click(screen.getByRole("button", { name: button }));
       await confirm();
@@ -410,10 +580,10 @@ describe("TenantPricingCard: a special price is for one plan (W-3058)", () => {
       expect(dialog).toHaveTextContent("This price counts only on Scale: $420.00/mo");
       expect(dialog).toHaveTextContent(MOVES);
       expect(dialog).not.toHaveTextContent(/will be billed|next billing date/);
-      answers(onScale({ monthly: 420, annual: 4200, setAside: null }));
+      answers(onScale({ monthly: 420, annual: 4200, setAside: null, moves }));
       await confirm();
       expect(
-        await screen.findByText(`Saved. ${MOVES} On Scale the price is $420.00 a month.`),
+        await screen.findByText(`Saved. On Scale the price is $420.00 a month. ${MOVES}`),
       ).toBeInTheDocument();
     });
 
@@ -422,10 +592,10 @@ describe("TenantPricingCard: a special price is for one plan (W-3058)", () => {
       const dialog = await open("Clear (revert to catalog)");
       expect(dialog).toHaveTextContent(MOVES);
       expect(dialog).not.toHaveTextContent(/next billing date/);
-      answers(onScale({ setAside: null }));
+      answers(onScale({ setAside: null, moves }));
       await confirm();
       expect(
-        await screen.findByText(`Saved. ${MOVES} On Scale the price is $599.00 a month.`),
+        await screen.findByText(`Saved. On Scale the price is $599.00 a month. ${MOVES}`),
       ).toBeInTheDocument();
     });
 
@@ -473,6 +643,31 @@ describe("TenantPricingCard: a special price is for one plan (W-3058)", () => {
   it("no other plan is offered where the server would keep the price on this one", async () => {
     await show(pricing(), []);
     expect(screen.queryByLabelText("Plan this price is for")).toBeNull();
+  });
+
+  it.each([
+    ["its own", 1250, null, "$1,250.00"],
+    ["kept for Growth", null, { planKey: "GROWTH", monthly: 100, annual: 1000 }, null],
+    ["none", null, null, null],
+  ])("an Enterprise business, special price %s", async (_n, monthly, setAside, shown) => {
+    await show(
+      {
+        ...pricing(),
+        override: { monthly, annual: null },
+        planKey: "ENTERPRISE",
+        planName: monthly && "Enterprise",
+        resolvable: monthly !== null,
+        monthly,
+        annual: monthly && 12500,
+        setAside,
+      },
+      [],
+    );
+    const said = (text: RegExp) => screen.queryAllByText(text).length;
+    expect(said(/has no catalog price/)).toBe(shown ? 0 : 1);
+    expect(said(/for Growth, not used on Enterprise/)).toBe(setAside ? 1 : 0);
+    if (shown) expect(screen.getByText(shown)).toBeInTheDocument();
+    expect(screen.getByLabelText("Monthly (USD)")).toHaveValue(monthly);
   });
 
   it("a business that moved while the form was open: its boxes are filled again for the new plan", async () => {
