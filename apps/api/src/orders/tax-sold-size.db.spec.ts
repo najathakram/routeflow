@@ -286,7 +286,7 @@ describeDb("W-3068: a tax per piece follows the pack the line was sold in", () =
       ["too much, put back, quantity 2 [4.80]", A, true, 2.4, "", two(), 0.2, 10.2],
       ["24 to 12, too little, paid, price cut", TO_12, false, 1.2, "PAID", cut(B), 2.4, 37.4],
       ["24 to 12, too little, quantity 2 [2.40]", TO_12, false, 1.2, "", two(), 4.8, 76.8],
-      ["24 to 12, too much, paid, quantity 2", TO_12, false, 4.8, "PAID", two(), 9.6, 81.6],
+      ["24 to 12, too much, paid, quantity 2 [9.60]", TO_12, false, 4.8, "PAID", two(), 4.8, 76.8],
     ])("%s", async (_n, sold, back, stored, paid, act, tax, total) => {
       const w = await worlds.world(sold);
       await w.sent();
@@ -298,6 +298,35 @@ describeDb("W-3068: a tax per piece follows the pack the line was sold in", () =
       expect(await w.figures()).toMatchObject({ tax: stored });
       await act(w);
       await settled(w, { tax, total, invTotal: total });
+    });
+
+    /** 2 sold in 24 with 9.60 stored, 4.80 right; then each quantity in turn, or a price cut: the tax after each. */
+    it.each<[string, Array<[object, number]>]>([
+      ["quantity 4 [19.20]", [[{ qty: 4 }, 9.6]]],
+      ["quantity 3 [14.40]", [[{ qty: 3 }, 9.6]]],
+      ["a price cut", [[{ unitPrice: 35, overrideReason: "x" }, 9.6]]],
+      [
+        "4, then 2 again [19.20, 9.60]",
+        [
+          [{ qty: 4 }, 9.6],
+          [{ qty: 2 }, 4.8],
+        ],
+      ],
+      [
+        "3, then 2 again [14.40, 9.60]",
+        [
+          [{ qty: 3 }, 9.6],
+          [{ qty: 2 }, 6.4],
+        ],
+      ],
+    ])("24 to 12, too much never grows: %s", async (_n, steps) => {
+      const w = await worlds.world(TO_12);
+      await w.pending(9.6, 2);
+      await w.repack();
+      for (const [change, tax] of steps) {
+        await w.edit(change);
+        await settled(w, { tax });
+      }
     });
 
     it.each([[false], [true]])("bulk price cut, a payment PENDING, put back %s", async (back) => {
