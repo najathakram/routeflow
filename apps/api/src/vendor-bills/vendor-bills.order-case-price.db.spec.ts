@@ -26,6 +26,8 @@ import { TenantContextService } from "../tenant/tenant-context.service";
 import { PlatformConfigService } from "../platform-admin/platform-config.service";
 import { SystemConfigService } from "../system-config/system-config.service";
 import { DuplicateMatchService } from "../import/duplicate-match.service";
+import { BatchImportService } from "../import/batch-import.service";
+import { VendorBillsController } from "./vendor-bills.controller";
 import { StorageService } from "../storage/storage.service";
 import { ProductAliasService } from "../import/product-alias.service";
 import { StockAlertService } from "../stock-alerts/stock-alert.service";
@@ -42,6 +44,7 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
   let tenantCtx: TenantContextService;
   let bills: VendorBillsService;
   let inventory: InventoryService;
+  let batches: BatchImportService;
   const tenantIds: string[] = [];
 
   beforeAll(async () => {
@@ -54,6 +57,7 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
         VendorBillsService,
         InventoryService,
         DuplicateMatchService,
+        BatchImportService,
         { provide: PrismaService, useValue: prisma },
         { provide: TenantContextService, useValue: tenantCtx },
         {
@@ -90,6 +94,7 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
     }).compile();
     bills = module.get(VendorBillsService);
     inventory = module.get(InventoryService);
+    batches = module.get(BatchImportService);
   });
 
   afterAll(async () => {
@@ -101,6 +106,8 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
   });
 
   async function cleanup(tenantId: string): Promise<void> {
+    await prisma.importQueueItem.deleteMany({ where: { tenantId } });
+    await prisma.importBatch.deleteMany({ where: { tenantId } });
     await prisma.invoiceScan.deleteMany({ where: { tenantId } });
     const rows = await prisma.vendorBill.findMany({ where: { tenantId }, select: { id: true } });
     await prisma.vendorBillItem.deleteMany({
@@ -158,9 +165,51 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
       unitCost,
       packSize: pack,
     });
+    const scanPaper = async (
+      qty: number,
+      unitCost: number,
+      read: Record<string, unknown> = {},
+      bytes: string = slug,
+    ): Promise<any> => {
+      (global as any).__scanRead = {
+        supplier: supplier.name,
+        invoiceNumber: null,
+        invoiceDate: "2026-01-10",
+        items: [{ extractedName: "Widget", qty, unitCost }],
+        total: qty * unitCost,
+        ...read,
+      };
+      // The scan screen's own route: the only one that says which bill may already hold this paper.
+      return run(() =>
+        new VendorBillsController(bills).scanInvoice(
+          [
+            {
+              buffer: Buffer.from(bytes),
+              mimetype: "image/jpeg",
+              originalname: "paper.jpg",
+            } as any,
+          ],
+          { id: user.id },
+        ),
+      );
+    };
     return {
       run,
       line,
+      supplierId: supplier.id,
+      /** One batch-import file read as `read`; returns its queue row. */
+      importOne: async (read: Record<string, unknown>) => {
+        (global as any).__scanRead = { supplier: supplier.name, notes: null, ...read };
+        const batch = await run(() => batches.createBatch({} as any));
+        const item: any = await run(() =>
+          batches.scanAndRecord(
+            batch.id,
+            [{ buffer: Buffer.from(randomUUID()), mimeType: "image/jpeg" }],
+            "a.jpg",
+          ),
+        );
+        return { batchId: batch.id, item };
+      },
       /** What the New bill form fills in for this product today. */
       formFill: costPerSellingUnit(average, pack),
       order: async (caseCost: number, cases: number): Promise<string> => {
@@ -191,21 +240,10 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
           bills.create({ supplierId: supplier.id, billDate: "2026-01-10", items, ...extra }),
         ),
       /** The app's own scan of a one-line paper; returns the scan id the bill is posted with. */
-      scan: async (qty: number, unitCost: number): Promise<string> => {
-        (global as any).__scanRead = {
-          supplier: supplier.name,
-          invoiceNumber: null,
-          invoiceDate: "2026-01-10",
-          items: [{ extractedName: "Widget", qty, unitCost }],
-          total: qty * unitCost,
-        };
-        const result: any = await run(() =>
-          bills.scanInvoice([
-            { buffer: Buffer.from(slug), mimeType: "image/jpeg", fileName: "paper.jpg" },
-          ]),
-        );
-        return result.scanId;
-      },
+      scan: async (qty: number, unitCost: number): Promise<string> =>
+        (await scanPaper(qty, unitCost)).scanId,
+      /** The whole scan answer; `read` changes what was read, `bytes` which file it is. */
+      scanPaper,
     };
   }
 
@@ -300,5 +338,174 @@ describeDb("vendor bill at the order's case price — real Postgres (W-3052)", (
       billDate: "2026-02-10",
     });
     expect(Number(next.totalOwed)).toBe(110);
+  });
+
+  describe("W-3070: a second scan of a posted bill says which bill", () => {
+    /** A paper scanned and posted: 5 cases at 10.00 on Jan 10. */
+    async function posted() {
+      const w = await world();
+      const first = await w.scanPaper(5, 10, { invoiceNumber: "INV-1001" });
+      const bill = await w.bill([w.line(60, 10 / 12)], {
+        scanId: first.scanId,
+        supplierInvoiceNumber: "INV-1001",
+      });
+      return { w, bill };
+    }
+    const second = { invoiceDate: "2026-02-10" };
+
+    it.each([
+      ["the number misread", { invoiceNumber: "INV-7007" }],
+      ["no number and another date", second],
+    ])("%s: names the earlier bill, and the new scan still saves", async (_name, read) => {
+      const { w, bill } = await posted();
+      const again = await w.scanPaper(5, 10, read, randomUUID());
+      expect(again.sameLinesBills).toEqual([
+        {
+          billId: bill.id,
+          number: bill.billNumber,
+          date: bill.billDate,
+          total: 50,
+          supplierId: w.supplierId,
+        },
+      ]);
+      await expect(
+        w.bill([w.line(60, 10 / 12)], {
+          scanId: again.scanId,
+          billDate: "2026-02-10",
+          supplierInvoiceNumber: "INV-7007",
+        }),
+      ).resolves.toMatchObject({ status: expect.any(String) });
+    });
+
+    it("never names itself, and says nothing while neither scan is posted", async () => {
+      const w = await world();
+      const a = await w.scanPaper(5, 10, {}, randomUUID());
+      const b = await w.scanPaper(5, 10, second, randomUUID());
+      expect(b.sameLinesBills).toEqual([]);
+      await w.bill([w.line(60, 10 / 12)], { scanId: a.scanId });
+      const bytes = randomUUID();
+      const c = await w.scanPaper(5, 10, second, bytes);
+      await w.bill([w.line(60, 10 / 12)], { scanId: c.scanId, billDate: "2026-02-10" });
+      const reopened = await w.scanPaper(5, 10, second, bytes);
+      expect(reopened.priorScan.scanId).toBe(c.scanId);
+      expect(reopened.sameLinesBills).toHaveLength(1);
+      expect(reopened.sameLinesBills[0].billId).not.toBe(reopened.priorScan.vendorBillId);
+    });
+
+    it("a voided bill, a deleted bill and another business's bill say nothing", async () => {
+      const voided = await posted();
+      await prisma.vendorBill.update({ where: { id: voided.bill.id }, data: { status: "VOID" } });
+      expect((await voided.w.scanPaper(5, 10, second, randomUUID())).sameLinesBills).toEqual([]);
+
+      const deleted = await posted();
+      await prisma.vendorBillItem.deleteMany({ where: { vendorBillId: deleted.bill.id } });
+      await prisma.vendorBill.delete({ where: { id: deleted.bill.id } });
+      expect((await deleted.w.scanPaper(5, 10, second, randomUUID())).sameLinesBills).toEqual([]);
+
+      await posted();
+      const other = await world();
+      expect((await other.scanPaper(5, 10, second, randomUUID())).sameLinesBills).toEqual([]);
+    });
+
+    it("a lookup that fails never fails the scan", async () => {
+      const { w } = await posted();
+      const broken = jest
+        .spyOn(prisma, "tenantTransaction")
+        .mockRejectedValueOnce(new Error("boom"));
+      const scan = await w.scanPaper(5, 10, second, randomUUID());
+      expect(broken).toHaveBeenCalled();
+      expect(scan.scanId).toBeTruthy();
+      expect(scan.sameLinesBills).toEqual([]);
+      broken.mockRestore();
+    });
+
+    it("with the bills table locked, 12 scans finish and leave no query or connection behind", async () => {
+      const { w } = await posted();
+      const stored = await w.scanPaper(5, 10, second, randomUUID());
+      expect(stored.sameLinesBills).toHaveLength(1);
+      // The bills table is held by its own transaction while 12 scans ask at once.
+      let locked!: () => void;
+      let release!: () => void;
+      const isLocked = new Promise<void>((done) => (locked = done));
+      const holding = prisma.$transaction(
+        async (holder) => {
+          await holder.$executeRawUnsafe(`LOCK TABLE "VendorBill" IN ACCESS EXCLUSIVE MODE`);
+          locked();
+          await new Promise<void>((done) => (release = done));
+        },
+        { timeout: 25000 },
+      );
+      await isLocked;
+      try {
+        const asked = Promise.all(
+          Array.from({ length: 12 }, () =>
+            w.run(() => bills.sameLinesBills(stored.scanId)).catch(() => "no answer"),
+          ),
+        );
+        // Another request still gets a connection while they wait.
+        await expect(prisma.supplier.count({ where: { id: w.supplierId } })).resolves.toBe(1);
+        await expect(asked).resolves.toEqual(Array(12).fill("no answer"));
+        const [{ waiting }] = await prisma.$queryRawUnsafe<{ waiting: number }[]>(
+          `SELECT count(*)::int AS waiting FROM pg_stat_activity
+           WHERE datname = current_database() AND wait_event_type = 'Lock'`,
+        );
+        expect(waiting).toBe(0);
+      } finally {
+        release();
+        await holding;
+      }
+    }, 30000);
+
+    it("the batch import neither asks nor keeps it", async () => {
+      const { w, bill } = await posted();
+      const look = jest.spyOn(bills, "sameLinesBills");
+      const { item } = await w.importOne({
+        invoiceNumber: null,
+        invoiceDate: "2026-02-10",
+        items: [{ extractedName: "Widget", qty: 5, unitCost: 10 }],
+        total: 50,
+      });
+      expect(look).not.toHaveBeenCalled();
+      expect(JSON.stringify(item)).not.toContain("sameLinesBills");
+      expect(JSON.stringify(item)).not.toContain(bill.billNumber);
+      look.mockRestore();
+    });
+
+    it("names no bill whose saved total is not the paper's", async () => {
+      const w = await world();
+      const first = await w.scanPaper(5, 10, {}, randomUUID());
+      await w.bill([w.line(84, 13 / 12)], { scanId: first.scanId });
+      expect((await w.scanPaper(5, 10, second, randomUUID())).sameLinesBills).toEqual([]);
+    });
+
+    it("keeps the picked supplier's bill behind 21 newer ones of another supplier", async () => {
+      const { w, bill } = await posted();
+      const mine = await prisma.invoiceScan.findFirstOrThrow({ where: { vendorBillId: bill.id } });
+      const { tenantId } = mine;
+      const other = await prisma.supplier.create({ data: { tenantId: tenantId!, name: "Other" } });
+      for (let i = 0; i < 21; i++) {
+        // eslint-disable-next-line no-await-in-loop
+        await prisma.vendorBill.create({
+          data: {
+            tenantId,
+            billNumber: `OTHER-${RUN}-${seq}-${i}`,
+            supplierId: other.id,
+            totalOwed: 50,
+            scans: {
+              create: {
+                tenantId,
+                fileHash: randomUUID(),
+                extractedPayload: {},
+                status: "POSTED",
+                lineFingerprint: mine.lineFingerprint,
+              },
+            },
+          },
+        });
+      }
+      const again = await w.scanPaper(5, 10, second, randomUUID());
+      expect(again.sameLinesBills).toHaveLength(2);
+      expect(again.sameLinesBills.map((b: any) => b.billId)).toContain(bill.id);
+    }, 30000);
   });
 });

@@ -11,6 +11,7 @@ import type {
   DuplicateVendorBillInfo,
   PriorScanSummary,
   PurchaseOrderReconciliation,
+  SameLinesBill,
   UnlinkedItemsError,
   VendorBillStatus,
 } from "@routeflow/types";
@@ -25,6 +26,7 @@ export type {
   DuplicateVendorBillError,
   DuplicateVendorBillInfo,
   PriorScanSummary,
+  SameLinesBill,
   UnlinkedItemsError,
   VendorBillStatus,
 } from "@routeflow/types";
@@ -168,6 +170,8 @@ export type InvoiceScanStatus = "SCANNED" | "POSTED" | "DISCARDED" | "DUPLICATE"
 export interface ScanArchive {
   scanId?: string | null;
   priorScan?: PriorScanSummary | null;
+  /** W-3070: absent from an older server. */
+  sameLinesBills?: SameLinesBill[];
 }
 
 // ─── Queries ──────────────────────────────────────────────────────────────────

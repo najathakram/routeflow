@@ -118,6 +118,16 @@ import { paidInstantOf } from "../common/paid-instant";
 import { advisoryXactLock } from "../common/db-locks";
 import { loadPoReconciliation } from "./po-reconciliation";
 
+type SameLinesBill = {
+  billId: string;
+  number: string;
+  date: Date | null;
+  total: number;
+  supplierId: string | null;
+};
+
+const SAME_LINES_TIMEOUT_MS = 2000;
+
 /** What clients render when a bill is blocked as a duplicate. */
 export interface VendorBillDuplicatePayload {
   billId: string;
@@ -3248,6 +3258,59 @@ IMPORTANT: Always read the actual quantity from each line item. Do not default t
       supplierId,
     });
     return { ...result, scanId: scan?.id ?? null };
+  }
+
+  /**
+   * W-3070: per supplier, the newest bill posted from an EARLIER scan with this scan's lines, whose saved total is
+   * the paper's. For the scan window's warning only, so only the scan route asks (the batch import keeps nothing).
+   * Saving keeps its own lookup (`assertNoPostedLineMatch`). Rejects when it fails or runs out of time (the database
+   * ends a slow query); the route turns that into no warning.
+   */
+  async sameLinesBills(scanId: string | null): Promise<SameLinesBill[]> {
+    if (!scanId) return [];
+    return await this.prisma.tenantTransaction(
+      async (tx) => {
+        await tx.$executeRaw`SET LOCAL statement_timeout = '2s'`;
+        const own = await tx.invoiceScan.findFirst({
+          where: { id: scanId },
+          select: { tenantId: true, lineFingerprint: true, total: true },
+        });
+        if (!own?.lineFingerprint || own.total === null) return [];
+        const bills = await tx.vendorBill.findMany({
+          where: {
+            status: { not: "VOID" },
+            totalOwed: own.total,
+            scans: {
+              some: {
+                // With the fingerprint, this reaches the (tenantId, lineFingerprint) index.
+                tenantId: own.tenantId,
+                id: { not: scanId },
+                status: "POSTED",
+                lineFingerprint: own.lineFingerprint,
+              },
+            },
+          },
+          select: {
+            id: true,
+            billNumber: true,
+            billDate: true,
+            totalOwed: true,
+            supplierId: true,
+          },
+          orderBy: { createdAt: "desc" },
+          distinct: ["supplierId"],
+        });
+        return bills.map((bill: any) => ({
+          billId: bill.id,
+          number: bill.billNumber,
+          date: bill.billDate,
+          total: roundMoney(Number(bill.totalOwed)),
+          supplierId: bill.supplierId,
+        }));
+      },
+      // No free connection within 2 s is the same answer: no warning.
+      { maxWait: SAME_LINES_TIMEOUT_MS },
+    );
   }
 
   /**

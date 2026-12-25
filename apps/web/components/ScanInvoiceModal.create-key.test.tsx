@@ -451,3 +451,41 @@ it("Both: once the second bill is saved, its line and Undo are gone", async () =
   expect(screen.queryByTestId("duplicate-override")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
 });
+
+it("W-3070: once the saved bill is linked, no amounts warning and the button keeps its words", async () => {
+  mockScan.mockResolvedValue({
+    supplier: "Acme Supply",
+    supplierId: "s1",
+    invoiceNumber: "A-1",
+    invoiceDate: "2026-12-01",
+    dueDate: "2026-12-31",
+    items: [{ extractedName: "Acme Cola", qty: 1, unitCost: 3, lineTotal: 3, confidence: "high" }],
+    sameLinesBills: [
+      { billId: "b1", number: "BILL-1", date: "2026-11-01", total: 3, supplierId: "s1" },
+    ],
+  });
+  answer(lost, () =>
+    Promise.reject(
+      Object.assign(new Error("x"), {
+        response: { status: 409, data: { code: "VENDOR_BILL_KEY_CONFLICT", savedBillId: "b7" } },
+      }),
+    ),
+  );
+  await openReview();
+  const footer = () =>
+    screen.getByRole("button", { name: /^(Create supplier bill|Create anyway)$/ });
+  expect(screen.getByTestId("same-lines-banner")).toBeInTheDocument();
+  expect(footer()).toHaveTextContent("Create anyway");
+  await press(1); // the answer is lost
+  await press(2);
+  expect(await screen.findByRole("link", { name: /saved bill/i })).toHaveAttribute(
+    "href",
+    "/vendor-bills/b7",
+  );
+  expect(screen.queryByTestId("same-lines-banner")).toBeNull();
+  expect(screen.getByRole("button", { name: "Create supplier bill" })).toBeInTheDocument();
+  // The notice's own "Create anyway" starts a second bill on purpose: still no amounts warning.
+  fireEvent.click(screen.getByRole("button", { name: "Create anyway" }));
+  expect(screen.queryByTestId("same-lines-banner")).toBeNull();
+  expect(screen.getByRole("button", { name: "Create supplier bill" })).toBeInTheDocument();
+});
