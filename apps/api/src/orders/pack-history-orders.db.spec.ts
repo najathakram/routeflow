@@ -80,7 +80,7 @@ describeDb("W-3008: a plain line keeps the size it was sold in", () => {
       ),
     );
   };
-  const draftIn = (db: any, productId: string, qty: number): ReturnType<typeof draft> =>
+  const draftIn = (db: Pick<typeof w.prisma, "order">, productId: string, qty: number) =>
     db.order.create({
       data: {
         tenantId: w.tenantId,
