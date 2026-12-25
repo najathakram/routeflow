@@ -29,6 +29,7 @@ import { ConfigService } from "@nestjs/config";
 import * as bcrypt from "bcrypt";
 import { equalsAnyCase } from "../common/any-case";
 import { assertRefsInTenant } from "../common/assert-refs-in-tenant";
+import { writeCustomerTierLine } from "../products/price-audit";
 import { PrismaService } from "../prisma/prisma.service";
 import { isInternalEmail } from "../common/internal-email";
 import { assertCleanupImportedEnabled } from "./cleanup-imported-disabled";
@@ -1122,12 +1123,13 @@ export class CustomersService {
       if (existing) {
         // Clearing both fields removes the row (role already gated above — B132).
         await this.prisma.forTenant().customerPrice.delete({ where: { id: existing.id } });
+        await this.writeTierLine(customerId, dto.productId, existing.pricingTier, null);
       }
       return null;
     }
 
     await assertProductIdNotFamily(this.prisma, dto.productId, "customer price"); // B1216
-    return this.prisma.forTenant().customerPrice.upsert({
+    const saved = await this.prisma.forTenant().customerPrice.upsert({
       where: {
         customerId_productId: { customerId, productId: dto.productId },
       },
@@ -1159,6 +1161,8 @@ export class CustomersService {
         },
       },
     });
+    await this.writeTierLine(customerId, dto.productId, existing?.pricingTier, nextPricingTier);
+    return saved;
   }
 
   async deleteCustomerPrice(customerId: string, priceId: string) {
@@ -1167,6 +1171,22 @@ export class CustomersService {
       throw new NotFoundException("Customer price not found");
     }
     await this.prisma.forTenant().customerPrice.delete({ where: { id: priceId } });
+    await this.writeTierLine(customerId, cp.productId, cp.pricingTier, null);
+  }
+
+  /** W-2963: the History line of a customer-price write, after it. */
+  private writeTierLine(
+    customerId: string,
+    productId: string,
+    from: number | null | undefined,
+    to: number | null,
+  ): Promise<void> {
+    return writeCustomerTierLine(this.prisma.forTenant(), this.prisma.getTenantId()!, {
+      customerId,
+      productId,
+      from: from ?? null,
+      to,
+    });
   }
 
   /**

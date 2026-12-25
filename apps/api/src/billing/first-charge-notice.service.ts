@@ -68,7 +68,7 @@ export class FirstChargeNoticeService {
             ? "7D"
             : null;
       if (!stage) return;
-      this.extras.forgetNextCharge(tenantId);
+      this.extras.forget(tenantId);
       const { nextCharge, paymentMethodSummary } = await this.extras.read(tenantId, sub);
       if (!nextCharge) return; // no amount to name yet: the next pass reads Stripe again
       const zone = await dunningZone(this.prisma, tenantId);

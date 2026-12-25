@@ -165,6 +165,8 @@ export interface SubscriptionView<TDate = string> {
   nextCharge?: { amount: number; date: TDate; dateLabel?: string } | null;
   /** W-2917 P3: a card added in the trial that nothing has been charged to yet: when it first is. null once that day comes. */
   firstChargeAt?: TDate | null;
+  /** While Stripe takes nothing (free days): the day it next charges the saved card. */
+  freeDaysEndAt?: TDate | null;
   /** The month the failed charge was for ("November") and the grace deadline ("Nov 8"), formatted by the SERVER in
    *  the tenant's zone - render verbatim, never re-derive a date in the browser's zone. */
   pastDueMonthLabel?: string | null;
@@ -264,6 +266,8 @@ export interface PaymentDueView {
   periodLabel: string | null;
   /** ISO start of the period the payment covers; null when nothing is due. */
   periodStart: string | null;
+  /** What follows on the 1st of each month, whole cents; only while a payment is due. */
+  thenMonthlyCents?: number;
   /**
    * SA-801 / SA-806: nothing is charged now but the card must be added by `cardBy`. `due` stays false. The banner
    * reads "Add your card before {cardBy} to keep RouteFlow running." / "You won't be charged until {chargeStartsOn}."
