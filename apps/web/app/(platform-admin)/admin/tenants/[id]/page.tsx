@@ -657,9 +657,13 @@ function BillingTab({
   const [canAsk, setCanAsk] = React.useState(true);
   const afterPlan = manualForm.plan ?? currentPlan;
   const untouched = manualForm.plan === null;
+  const afterList = planOptions.monthlyPrices[afterPlan];
+  // W-3058: a price kept for one package counts there, and where there is no list price; a special price paid now goes along
+  const kept = pricing?.setAside;
+  const keptCounts = kept?.planKey === afterPlan || afterList === null;
   const afterPrice = untouched
     ? pricing?.monthly
-    : (pricing?.override.monthly ?? planOptions.monthlyPrices[afterPlan]);
+    : (pricing?.override.monthly ?? (keptCounts ? kept?.monthly : null) ?? afterList);
   const priceNotRead =
     !pricing ||
     (pricing.planKey !== null && pricing.planKey !== currentPlan) ||
@@ -1060,6 +1064,12 @@ function BillingTab({
         tenantId={tenant.id}
         readAgainOn={tenant}
         onPricing={setPricing}
+        // where this plan has no list price the server keeps any price on it, so no other plan is offered
+        plans={
+          planOptions.monthlyPrices[currentPlan] == null
+            ? undefined
+            : withCurrentPlan(planOptions.planKeys, currentPlan)
+        }
         askInstead={canAsk}
       />
     </div>

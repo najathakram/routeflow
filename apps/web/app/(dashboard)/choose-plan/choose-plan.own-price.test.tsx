@@ -1,4 +1,4 @@
-/** W-3038: a business with a special price reads it on its own plan's card and in the summary, as the confirm says it. */
+/** W-3038, W-3058: a special price is read on the card and in the summary of the plan it is for, and on no other. */
 import * as React from "react";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import ChoosePlanPage from "./page";
@@ -29,6 +29,8 @@ let mockCurrent = "GROWTH";
 let mockAction = "SUBSCRIBE";
 let mockRecRead = true;
 let mockPrices: unknown[] | null = null;
+/** The server's figure for a picked plan the business has a special price for. */
+let mockQuoted: Record<string, number> = {};
 jest.mock("@/lib/api/billing", () => ({
   ...jest.requireActual("@/lib/api/billing"),
   usePlans: () => ({
@@ -48,16 +50,16 @@ jest.mock("@/lib/api/billing", () => ({
   useSubscription: () => ({ data: mockSub }),
   useQuote: () => ({
     mutate: (b: { planKey: string }, h: { onSuccess: (q: unknown) => void }) => {
-      const list = b.planKey === "SCALE" ? 599 : 249;
+      const list = { SCALE: 599, GROWTH: 249 }[b.planKey] ?? 0;
       h.onSuccess({
         planKey: b.planKey,
         planName: "Plan",
         cycle: "MONTHLY",
-        isCustom: false,
+        isCustom: b.planKey === "ENTERPRISE",
         lines: [{ key: b.planKey, name: "Plan", quantity: 1, cyclePrice: list, included: false }],
         dueToday: list,
         renewalAt: "2027-01-15T00:00:00.000Z",
-        change: { action: mockAction, proratedNow: null },
+        change: { action: mockAction, proratedNow: null, ownPrice: mockQuoted[b.planKey] ?? null },
       });
     },
     isPending: false,
@@ -74,7 +76,7 @@ const view = (over: Record<string, unknown> = {}) => ({
   renewalAt: null,
   monthlyPrice: 100,
   annualPrice: 1000,
-  ownPrice: { monthly: 100 },
+  ownPrice: { planKey: "GROWTH", monthly: 100, annual: 1000 },
   ...over,
 });
 const card = (name: string) =>
@@ -90,6 +92,7 @@ beforeEach(() => {
   mockAction = "SUBSCRIBE";
   mockRecRead = true;
   mockPrices = null;
+  mockQuoted = { GROWTH: 100 };
 });
 
 it("own plan: card, plan line and due today read the special price; other cards the list price", () => {
@@ -102,11 +105,39 @@ it("own plan: card, plan line and due today read the special price; other cards 
   expect(summary().queryByText("$249")).toBeNull();
 });
 
-it("after a pick of another plan the summary names what is charged", () => {
+it("another plan: its card and the summary read the list price, and the own card keeps the special one", () => {
   render(<ChoosePlanPage />);
   choose("Scale");
-  expect(summary().getAllByText("$100")).toHaveLength(2);
+  expect(summary().getAllByText("$599")).toHaveLength(2);
+  expect(summary().queryByText("$100")).toBeNull();
   expect(card("Scale").getByText("$599")).toBeInTheDocument();
+  expect(card("Growth").getByText("$100")).toBeInTheDocument();
+});
+
+it("on Scale with a price kept for Growth: Scale reads its list price, Growth $100, and picking back says $100", () => {
+  mockCurrent = "SCALE";
+  mockSub = view({ planKey: "SCALE", monthlyPrice: 599, annualPrice: null });
+  render(<ChoosePlanPage />);
+  expect(card("Scale").getByText("$599")).toBeInTheDocument();
+  expect(card("Growth").getByText("$100")).toBeInTheDocument();
+  expect(card("Growth").queryByText("$249")).toBeNull();
+  choose("Growth");
+  expect(summary().getAllByText("$100")).toHaveLength(2);
+});
+
+it("a business that left Enterprise at an agreed price can choose it back by itself", () => {
+  mockSub = view({ ownPrice: { planKey: "ENTERPRISE", monthly: 100, annual: 1000 } });
+  mockQuoted = { ENTERPRISE: 100 };
+  render(<ChoosePlanPage />);
+  expect(card("Growth").getByText("$249")).toBeInTheDocument();
+  expect(card("Enterprise").getByText("$100")).toBeInTheDocument();
+  choose("Enterprise");
+  expect(summary().getAllByText("$100")).toHaveLength(2);
+});
+
+it("Enterprise stays a talk with sales for a business whose price is for another plan", () => {
+  render(<ChoosePlanPage />);
+  expect(card("Enterprise").getByRole("button", { name: "Contact sales" })).toBeInTheDocument();
 });
 
 it("a contact-sales answer names no price of theirs for another plan", () => {
@@ -118,6 +149,7 @@ it("a contact-sales answer names no price of theirs for another plan", () => {
 
 it("an Enterprise business reads its agreed price, not Custom", () => {
   mockCurrent = "ENTERPRISE";
+  mockSub = view({ ownPrice: { planKey: "ENTERPRISE", monthly: 100, annual: 1000 } });
   render(<ChoosePlanPage />);
   expect(card("Enterprise").getByText("$100")).toBeInTheDocument();
   expect(card("Enterprise").getByText("/mo")).toBeInTheDocument();
@@ -125,6 +157,7 @@ it("an Enterprise business reads its agreed price, not Custom", () => {
 
 it("without a special price the cards and summary read the list price", () => {
   mockSub = view({ ownPrice: null, monthlyPrice: 199 });
+  mockQuoted = {};
   render(<ChoosePlanPage />);
   expect(card("Growth").getByText("$249")).toBeInTheDocument();
   choose("Scale");
@@ -138,12 +171,12 @@ it("while the price is unread the own card shows neither a zero nor the list pri
   expect(card("Growth").queryByText("$249")).toBeNull();
 });
 
-it("with the price unread, a pick of another plan never prints the list price as theirs", () => {
+it("with the page's price unread the summary still reads the server's figure for the pick", () => {
   mockSub = undefined;
   render(<ChoosePlanPage />);
-  choose("Scale");
-  expect(summary().getAllByText("—")).toHaveLength(2);
-  expect(summary().queryByText("$599")).toBeNull();
+  choose("Growth");
+  expect(summary().getAllByText("$100")).toHaveLength(2);
+  expect(summary().queryByText("$249")).toBeNull();
 });
 
 it("without the recommendation answer the own card still reads the special price", () => {
@@ -154,7 +187,10 @@ it("without the recommendation answer the own card still reads the special price
 });
 
 it("an agreed price with cents reads as the confirm writes it", () => {
-  mockSub = view({ monthlyPrice: 99.5, ownPrice: { monthly: 99.5 } });
+  mockSub = view({
+    monthlyPrice: 99.5,
+    ownPrice: { planKey: "GROWTH", monthly: 99.5, annual: 995 },
+  });
   render(<ChoosePlanPage />);
   expect(card("Growth").getByText("$99.50")).toBeInTheDocument();
 });

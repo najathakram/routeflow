@@ -103,6 +103,7 @@ describe("TenantPricingCard — when the new price takes effect (SA-733 D8)", ()
         monthly: 80,
         annual: null,
         effective: "next_cycle",
+        planKey: "GROWTH",
       }),
     );
     expect(await screen.findByText(/at the next billing date/)).toBeInTheDocument();
@@ -123,6 +124,7 @@ describe("TenantPricingCard — when the new price takes effect (SA-733 D8)", ()
         monthly: 80,
         annual: null,
         effective: "now_prorated",
+        planKey: "GROWTH",
       }),
     );
     expect(await screen.findByText(/prorated adjustment/)).toBeInTheDocument();
@@ -164,6 +166,7 @@ describe("TenantPricingCard — when the new price takes effect (SA-733 D8)", ()
         monthly: 80,
         annual: null,
         effective: "next_cycle",
+        planKey: "GROWTH",
       }),
     );
   });
@@ -213,6 +216,7 @@ describe("TenantPricingCard — the fee-change email (AUTOPAY-1 PR-A4, A4.9)", (
         monthly: 80,
         annual: null,
         effective: "next_cycle",
+        planKey: "GROWTH",
       }),
     );
   });
@@ -226,6 +230,7 @@ describe("TenantPricingCard — the fee-change email (AUTOPAY-1 PR-A4, A4.9)", (
         monthly: 80,
         annual: null,
         effective: "next_cycle",
+        planKey: "GROWTH",
         notify: false,
       }),
     );
@@ -234,5 +239,115 @@ describe("TenantPricingCard — the fee-change email (AUTOPAY-1 PR-A4, A4.9)", (
   it("with no live subscription the box is not shown", async () => {
     await renderCard(null);
     expect(screen.queryByRole("checkbox", { name: BOX })).not.toBeInTheDocument();
+  });
+});
+
+describe("TenantPricingCard: a special price is for one plan (W-3058)", () => {
+  const PLANS = ["STARTER", "GROWTH", "SCALE"];
+  const onScale = (over: Record<string, unknown> = {}) => ({
+    ...pricing(null),
+    planKey: "SCALE",
+    planName: "Scale",
+    monthly: 599,
+    annual: 5990,
+    source: "catalog",
+    override: { monthly: null, annual: null },
+    setAside: { planKey: "GROWTH", monthly: 100, annual: null },
+    ...over,
+  });
+  const show = async (data: unknown, plans: string[] = PLANS) => {
+    mockFetchPricing.mockResolvedValue(data);
+    render(<TenantPricingCard tenantId={TENANT_ID} plans={plans} />);
+    await screen.findByLabelText("Monthly (USD)");
+  };
+  const confirm = async () =>
+    fireEvent.click(
+      within(await screen.findByRole("dialog")).getByRole("button", { name: "Confirm" }),
+    );
+
+  it("a price kept for another plan is named, and never fills the boxes", async () => {
+    await show(onScale());
+    expect(screen.getByText("$100.00 a month for Growth, not used on Scale.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Monthly (USD)")).toHaveValue(null);
+    expect(screen.getByText("Catalog")).toBeInTheDocument();
+  });
+
+  it("a yearly-only price kept for another plan reads by the year", async () => {
+    await show(onScale({ setAside: { planKey: "GROWTH", monthly: null, annual: 1000 } }));
+    expect(screen.getByText("$1,000.00 a year for Growth, not used on Scale.")).toBeInTheDocument();
+  });
+
+  it("removing it names its plan, and says what the business pays does not change", async () => {
+    await show(onScale());
+    fireEvent.click(screen.getByRole("button", { name: "Remove the Growth price" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "What this business pays on Scale does not change.",
+    );
+    await confirm();
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith(TENANT_ID, {
+        monthly: null,
+        annual: null,
+        effective: "next_cycle",
+        planKey: "GROWTH",
+      }),
+    );
+  });
+
+  it("a price is saved for a named plan in one step", async () => {
+    await show(onScale({ setAside: null }));
+    expect(screen.getByLabelText("Plan this price is for")).toHaveValue("SCALE");
+    fireEvent.change(screen.getByLabelText("Plan this price is for"), {
+      target: { value: "GROWTH" },
+    });
+    fireEvent.change(screen.getByLabelText("Monthly (USD)"), { target: { value: "120" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save custom fee" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("This price counts only on Growth: $120.00/mo");
+    expect(dialog).toHaveTextContent("What this business pays on Scale does not change.");
+    await confirm();
+    await waitFor(() =>
+      expect(mockUpdate).toHaveBeenCalledWith(TENANT_ID, {
+        monthly: 120,
+        annual: null,
+        effective: "next_cycle",
+        planKey: "GROWTH",
+      }),
+    );
+    expect(await screen.findByText("Saved for Growth.")).toBeInTheDocument();
+  });
+
+  it("saving for another plan says that this plan goes back to its list price", async () => {
+    await show(pricing());
+    fireEvent.change(screen.getByLabelText("Plan this price is for"), {
+      target: { value: "SCALE" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save custom fee" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "The price on Growth goes back to the catalog price.",
+    );
+  });
+
+  it("a new price for this plan says it replaces the one kept for the other", async () => {
+    await show(onScale());
+    fireEvent.change(screen.getByLabelText("Monthly (USD)"), { target: { value: "300" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save custom fee" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent(
+      "It replaces the $100.00 a month for Growth.",
+    );
+  });
+
+  it("no other plan is offered where the server would keep the price on this one", async () => {
+    await show(pricing(), []);
+    expect(screen.queryByLabelText("Plan this price is for")).toBeNull();
+  });
+
+  it("a business that moved while the form was open: its boxes are filled again for the new plan", async () => {
+    mockFetchPricing.mockResolvedValue(pricing(null));
+    const { rerender } = render(<TenantPricingCard tenantId={TENANT_ID} readAgainOn={1} />);
+    expect(await screen.findByLabelText("Monthly (USD)")).toHaveValue(100);
+    mockFetchPricing.mockResolvedValue(onScale());
+    rerender(<TenantPricingCard tenantId={TENANT_ID} readAgainOn={2} />);
+    await waitFor(() => expect(screen.getByLabelText("Monthly (USD)")).toHaveValue(null));
   });
 });

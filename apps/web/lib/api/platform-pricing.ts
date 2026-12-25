@@ -32,8 +32,10 @@ export interface TenantPricingResponse {
   annual: number | null;
   source: "override" | "catalog" | null;
   currency: string;
-  /** Raw override columns — prefill the editor from these, never from the resolution. */
+  /** The special price of the plan the business is on — prefill the editor from it, never from the resolution. */
   override: { monthly: number | null; annual: number | null };
+  /** W-3058: a special price kept for another plan, not used on this one. Absent on older servers. */
+  setAside?: { planKey: string; monthly: number | null; annual: number | null } | null;
   subscription: {
     stripeSubId: string | null;
     status: "none" | "canceling" | "active";
@@ -150,6 +152,8 @@ export async function updateTenantPriceOverride(
     monthly?: number | null;
     annual?: number | null;
     effective?: PriceOverrideEffective;
+    /** W-3058: the plan the price is for; missing means the plan the business is on. */
+    planKey?: string;
     /** AUTOPAY-1 PR-A4: false skips the fee-change email for this one change; missing means yes. */
     notify?: boolean;
   },

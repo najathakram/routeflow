@@ -1880,6 +1880,21 @@ describe("W-2967: Manual activation never sends a package nobody picked", () => 
       expect(line()).toHaveTextContent("After this payment: Scale, $55.00 a month.");
     });
 
+    it("a price kept for one package holds on that package alone (W-3058)", async () => {
+      reads(pricing({ setAside: { planKey: "GROWTH", monthly: 55, annual: null } }));
+      await open();
+      await waitFor(() =>
+        expect(line()).toHaveTextContent("After this payment: Starter, $79.00 a month."),
+      );
+      fireEvent.change(planSelect(), { target: { value: "GROWTH" } });
+      expect(line()).toHaveTextContent("After this payment: Growth, $55.00 a month.");
+      fireEvent.change(planSelect(), { target: { value: "SCALE" } });
+      expect(line()).toHaveTextContent("After this payment: Scale, $599.00 a month.");
+      // no list price there: the server takes the kept price along
+      fireEvent.change(planSelect(), { target: { value: "ENTERPRISE" } });
+      expect(line()).toHaveTextContent("After this payment: Enterprise, $55.00 a month.");
+    });
+
     it("right after a move, before the price is read again: the package with no amount", async () => {
       reads(pricing());
       await open();
