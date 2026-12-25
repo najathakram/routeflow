@@ -28,8 +28,13 @@ import {
   type QuoteResult,
 } from "@/lib/api/billing";
 
-const money = (n: number | null | undefined) =>
-  n == null ? "Custom" : `$${n.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
+// undefined is a price not read yet; null or empty is a plan with no list price. The catalog sends prices as text.
+const money = (v: number | string | null | undefined) => {
+  if (v === undefined) return "\u2014";
+  if (v === null || v === "") return "Custom";
+  const n = Number(v);
+  return Number.isInteger(n) ? `$${n.toLocaleString()}` : fmt(n);
+};
 
 /** The sales hand-off already used elsewhere in the app — a CONTACT_SALES quote (a custom
  *  plan on either side) links here instead of posting a plan change. */
@@ -118,6 +123,8 @@ export default function ChoosePlanPage() {
       return;
     }
     setSelected(planKey);
+    // the special price may have changed since the page opened; the summary reads it from here
+    void qc.invalidateQueries({ queryKey: ["billing", "subscription"] });
     quote.mutate({ planKey, cycle }, { onSuccess: applyPreview, onError: clearPreview });
   };
 
@@ -144,7 +151,8 @@ export default function ChoosePlanPage() {
   // The plan the tenant is on right now, normalized past legacy aliases server-side.
   // UX guide B10: the server's own answer (the recommendation read) is known on load; the quote's
   // `fromPlanKey` only exists after a pick, so it is the fallback, not the source.
-  const currentPlanKey = rec.data?.currentPlanKey ?? preview?.change?.fromPlanKey ?? null;
+  const currentPlanKey =
+    rec.data?.currentPlanKey ?? subscription.data?.planKey ?? preview?.change?.fromPlanKey ?? null;
   // Picking your own plan is NOT always a no-op. The server treats it as a real SUBSCRIBE (a conversion to paid)
   // unless the business is ACTIVE with a period end, so only then do the other cases apply: with a scheduled
   // downgrade or cancellation it is the way to call that off, and on the other billing cycle it is the cycle
@@ -166,6 +174,22 @@ export default function ChoosePlanPage() {
     sub.cycle === cycle &&
     !sub.cancelAtPeriodEnd &&
     sub.downgradeToPlanKey == null;
+  // W-3038: the business's own plan reads what it pays (the server's figure), never the list price
+  const ownPlanPrice = (list: number | null) =>
+    !sub
+      ? undefined
+      : !sub.ownPrice
+        ? list
+        : cycle === "ANNUAL"
+          ? sub.annualPrice
+          : sub.monthlyPrice;
+  // In the summary a special price also stays on another plan, as the server charges it (not on a contact-us answer)
+  const summaryPrice = (list: number) => {
+    // unread: whether they have a special price isn't known, so no list price either
+    if (!sub || preview?.planKey === currentPlanKey) return ownPlanPrice(list);
+    const stays = cycle === "MONTHLY" && changeAction !== "CONTACT_SALES";
+    return (stays ? sub.ownPrice?.monthly : null) ?? list;
+  };
   const commit = () => {
     // CONTACT_SALES commits nowhere: its control is a link to sales, so this is only
     // reached if something else calls commit() — post nothing.
@@ -312,7 +336,8 @@ export default function ChoosePlanPage() {
             const isRec = p.planKey === recommended;
             const isSel = p.planKey === selected;
             const isCurrent = currentPlanKey != null && p.planKey === currentPlanKey;
-            const price = cycle === "ANNUAL" ? p.annualPrice : p.monthlyPrice;
+            const list = cycle === "ANNUAL" ? p.annualPrice : p.monthlyPrice;
+            const price = isCurrent ? ownPlanPrice(list) : list;
             return (
               <Card
                 key={p.planKey}
@@ -332,7 +357,7 @@ export default function ChoosePlanPage() {
                 </div>
                 <div className="mb-3">
                   <span className="text-2xl font-bold text-slate-900">{money(price)}</span>
-                  {!p.isCustom && (
+                  {price !== undefined && (!p.isCustom || price !== null) && (
                     <span className="text-sm text-slate-400">
                       /{cycle === "ANNUAL" ? "yr" : "mo"}
                     </span>
@@ -408,7 +433,9 @@ export default function ChoosePlanPage() {
                   {l.quantity > 1 ? ` ×${l.quantity}` : ""}
                   {l.included && <span className="ml-1 text-emerald-600">included</span>}
                 </span>
-                <span className="tabular-nums text-slate-800">{money(l.cyclePrice)}</span>
+                <span className="tabular-nums text-slate-800">
+                  {money(l.key === preview.planKey ? summaryPrice(l.cyclePrice) : l.cyclePrice)}
+                </span>
               </div>
             ))}
             <div className="mt-2 flex justify-between border-t border-slate-100 pt-2 font-semibold">
@@ -419,7 +446,7 @@ export default function ChoosePlanPage() {
                     ? 0
                     : changeAction === "CONTACT_SALES"
                       ? null
-                      : (preview.change?.proratedNow ?? preview.dueToday),
+                      : (preview.change?.proratedNow ?? summaryPrice(preview.dueToday)),
                 )}
               </span>
             </div>
@@ -432,7 +459,7 @@ export default function ChoosePlanPage() {
             ) : (
               <p className="text-xs text-slate-400">
                 {keepsTrial
-                  ? "Your free trial goes on. Next, you can add your card."
+                  ? `Your free trial goes on.${addCard ? " Next, you can add your card." : ""}`
                   : `Renews ${fmtDate(preview.renewalAt)}.`}
               </p>
             )}

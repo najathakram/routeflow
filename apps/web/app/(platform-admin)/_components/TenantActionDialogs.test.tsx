@@ -237,10 +237,10 @@ describe("SuspendDialog", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
   });
 
-  it("tells the admin a suspended tenant is reinstated automatically when it pays", () => {
+  it("tells the admin a payment does not open a business they suspend", () => {
     setup();
     expect(
-      screen.getByText("Suspended businesses are reinstated automatically when they pay."),
+      screen.getByText(/A card payment doesn't open a business you suspend\..*by hand/),
     ).toBeInTheDocument();
   });
 

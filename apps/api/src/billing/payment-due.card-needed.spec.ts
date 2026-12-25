@@ -33,8 +33,9 @@ function make(
   tenantStatus = "ACTIVE",
   invoices: Record<string, unknown>[] = [OCT_PAID],
   monthly = 310,
+  sub: Record<string, unknown> = {},
 ) {
-  const db = fakeCatchupDb({ subs: [{ tenantId: "t1", planKey: "GROWTH" }], invoices });
+  const db = fakeCatchupDb({ subs: [{ tenantId: "t1", planKey: "GROWTH", ...sub }], invoices });
   const prisma: any = {
     ...db.prisma,
     tenantAddon: { findMany: jest.fn(async () => []) },
@@ -205,6 +206,7 @@ describe("SA-806 R1/R2: the quoted terms hold until D = A - 72 h", () => {
       amountCents: 31000,
       periodLabel: "November 2026",
       periodStart: NOV_1,
+      thenMonthlyCents: 31000,
       cardNeeded: false,
       chargeStartsOn: null,
       cardBy: null,
@@ -280,4 +282,16 @@ describe("SA-806a guard: a $0-priced manual-invoicing tenant has no banner and n
     expect(stripe.calls).toEqual([]);
     expect(db.subs[0].catchupState).toBeNull();
   });
+});
+
+describe("W-3011: the figure that follows is left out when it may change", () => {
+  it.each([{ cancelAtPeriodEnd: true }, { downgradeToPlanKey: "STARTER" }])(
+    "unpaid by hand, %j: the bill stays, no 'then'",
+    async (data) => {
+      const { svc } = make("ACTIVE", [], 310, data);
+      const view = await svc.get("t1", NOW);
+      expect(view).toMatchObject({ due: true });
+      expect(view).not.toHaveProperty("thenMonthlyCents");
+    },
+  );
 });
