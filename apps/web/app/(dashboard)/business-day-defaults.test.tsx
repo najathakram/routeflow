@@ -151,7 +151,34 @@ describe.each([
 
   it("6 new recurring invoice: first run is the day after today", async () => {
     recurring();
-    await waitFor(() => expect(dates()[0].value).toBe(tomorrow));
+    await act(() => jest.advanceTimersByTimeAsync(50));
+    expect(dates()[0].value).toBe(tomorrow);
+  });
+});
+
+describe("the page stays open past midnight", () => {
+  const nextDay = "2026-12-25T06:01:00.000Z"; // 12:01 AM Dec 25 in Chicago
+  beforeEach(() => {
+    at("2026-12-25T02:00:00.000Z");
+    serve("America/Chicago");
+  });
+
+  it.each([null, ""])("a statement line dated %p saves the day it shows", async (date) => {
+    const sent = await createFromLine(date, () => {
+      at(nextDay);
+      expect(screen.getByText("Bill date will be Dec 24, 2026")).toBeInTheDocument();
+    });
+    expect(sent).toMatchObject({ billDate: "2026-12-24", dueDate: "2026-12-24" });
+  });
+
+  it("a bill form opened again starts on the new day", async () => {
+    const values = await openBill();
+    await waitFor(() => expect(values()[0]).toBe("2026-12-24"));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    at(nextDay);
+    fireEvent.click((await screen.findAllByRole("button", { name: "New bill" }))[0]);
+    const again = await screen.findByRole("dialog", { name: /New supplier bill/ });
+    expect(dates(again)[0].value).toBe("2026-12-25");
   });
 });
 

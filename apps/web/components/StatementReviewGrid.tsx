@@ -328,7 +328,8 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
   const [impliedPaidArmed, setImpliedPaidArmed] = React.useState(false);
   const [impliedPaidConfirmOpen, setImpliedPaidConfirmOpen] = React.useState(false);
   const [notes, setNotes] = React.useState("");
-  const zone = useTenantTimeZone();
+  // read once per draw, so a click after midnight saves the day the screen shows
+  const today = tenantTodayIso(useTenantTimeZone());
 
   const setRow = (idx: number, patch: Partial<RowState>) =>
     setRows((prev) => ({ ...prev, [idx]: { ...(prev[idx] ?? emptyRow()), ...patch } }));
@@ -465,7 +466,7 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
       toast({ title: "No supplier identified — can't create a bill", variant: "error" });
       return;
     }
-    const billDate = m.line.date ?? tenantTodayIso(zone);
+    const billDate = m.line.date || today;
     const items: CreateVendorBillItem[] = [
       {
         description: m.line.refNumber ? `Statement line — ${m.line.refNumber}` : "Statement line",
@@ -805,9 +806,9 @@ export function StatementReviewGrid({ result, onApplied }: Props) {
                     </Link>
                   ) : m.line.kind === "INVOICE" ? (
                     <div className="flex flex-wrap items-center gap-2">
-                      {!m.line.date && (
+                      {!m.line.date && result.supplierId && (
                         <span className="text-xs text-navy/70">
-                          Bill date will be {fmtCalendarDate(tenantTodayIso(zone))}
+                          Bill date will be {fmtCalendarDate(today)}
                         </span>
                       )}
                       <Button
