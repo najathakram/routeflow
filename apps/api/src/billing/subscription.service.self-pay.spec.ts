@@ -53,6 +53,7 @@ function build(opts: {
       ]),
     },
     auditLog: { findFirst: jest.fn().mockResolvedValue(null) },
+    billingNotificationLog: { findFirst: jest.fn().mockResolvedValue(null) }, // nobody asked it to pay
     rfInvoice: {
       findFirst: jest.fn().mockResolvedValue(opts.openRfInvoice ? { id: "rfi_1" } : null),
     },

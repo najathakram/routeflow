@@ -3,6 +3,7 @@ import { BadRequestException, HttpException, HttpStatus, Logger } from "@nestjs/
 import { InvoiceStatus } from "@prisma/client";
 import { CONFIRMED_PAYMENT, round4, roundMoney, splitConfirmed } from "@routeflow/pricing";
 import { AUDIT_ACTIONS } from "../audit/audit-actions.constant";
+import { currentImpersonatedBy } from "../tenant/impersonation-context";
 import { API_ERROR_CODES } from "../common/api-error-codes";
 import { resolvePendingMirror } from "./pending-mirror";
 import { BILL_TO_ADDRESS_ORDER } from "./invoice-bill-to";
@@ -441,6 +442,8 @@ export async function recordInvoiceEmailed(
       data: {
         ...(tenantId ? { tenantId } : {}),
         userId: p.actorId,
+        // a support session's send reads as support, never as the staff member it acts for
+        ...(currentImpersonatedBy() ? { impersonatedBy: currentImpersonatedBy() } : {}),
         action: AUDIT_ACTIONS.INVOICE_EMAILED,
         entityType: "invoice",
         entityId: p.id,

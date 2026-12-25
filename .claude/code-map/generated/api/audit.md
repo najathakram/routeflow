@@ -14,6 +14,7 @@
 - `apps/api/src/audit/audit.interceptor.ts`: `AUDIT_UNMATCHED_PATH`, `AUDIT_REDACTED`, `deriveAuditTarget(req)`, `AuditInterceptor{intercept(context, next)}`
 - `apps/api/src/audit/audit.module.ts`: `AuditModule`
 - `apps/api/src/audit/audit.service.ts`: `interface CreateAuditLogDto`, `AuditService{log(dto)}`
+- `apps/api/src/audit/best-effort-line.ts`: `bestEffortLine(db, label, write)`
 - `apps/api/src/audit/dto/audit-history-query.dto.ts`: `AuditHistoryQueryDto`, `AuditActivityQueryDto`
 - `apps/api/src/audit/request-actor.ts`: `type AuditActor`, `requestAuditActor()`, `auditActorOf(user, via?)`, `auditIdentity(sub, role, impersonatedBy)`
 - `apps/api/src/audit/stock-ledger-fields.ts`: `qty3(v)`, `stockLedgerFields(m)`

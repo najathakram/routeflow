@@ -160,7 +160,9 @@ describe("read-only gate inventory (B4)", () => {
       .map(rel)
       .filter((f) => !f.startsWith("app/(marketing)/"))
       // the super-admin Setup review sheet: a bottom/right sheet on the platform-admin side, which has no read-only workspace
-      .filter((f) => f !== "app/(platform-admin)/admin/tenants/[id]/_setup/ReviewSheet.tsx");
+      .filter((f) => f !== "app/(platform-admin)/admin/tenants/[id]/_setup/ReviewSheet.tsx")
+      // the sign-in sheet (W-2974): it only signs in and writes nothing to the workspace, so there is no refusal to show
+      .filter((f) => f !== "components/ReAuthProvider.tsx");
     expect(offenders).toEqual([]);
   });
 });
