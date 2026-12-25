@@ -28,10 +28,10 @@ import { isInShell } from "@/lib/in-shell";
  * Copy mirrors unified/ux-standards.html.
  */
 
+const lastDialog = () =>
+  Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).pop() ?? null;
+
 let sheetUp = false;
-let lastField: HTMLElement | null = null;
-const FIELD =
-  'input:not([type="button"],[type="submit"],[type="reset"],[type="image"],[type="checkbox"],[type="radio"],[type="file"]),textarea,select,[contenteditable]:not([contenteditable="false"])';
 
 // W-2991: added as this module loads, so it runs before any window's own listener.
 if (typeof window !== "undefined") {
@@ -42,13 +42,6 @@ if (typeof window !== "undefined") {
       if (!sheetUp || e.key !== "Escape") return;
       e.preventDefault();
       e.stopImmediatePropagation();
-    },
-    true,
-  );
-  document.addEventListener(
-    "focusin",
-    (e) => {
-      if (!sheetUp && (e.target as Element).matches(FIELD)) lastField = e.target as HTMLElement;
     },
     true,
   );
@@ -64,8 +57,8 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
   const [error, setError] = React.useState<string | null>(null);
   const [submitting, setSubmitting] = React.useState(false);
   const [googleLoading, setGoogleLoading] = React.useState(false);
-  const returnFocus = React.useRef<{ field: HTMLElement | null; win: HTMLElement | null }>({
-    field: null,
+  const returnFocus = React.useRef<{ at: HTMLElement | null; win: HTMLElement | null }>({
+    at: null,
     win: null,
   });
 
@@ -101,12 +94,12 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
           resolverRef.current = resolve;
           setPassword("");
           setError(null);
-          const win =
-            document.activeElement?.closest<HTMLElement>('[role="dialog"]') ??
-            Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]')).pop() ??
-            null;
-          const usable = lastField?.isConnected && (!win || win.contains(lastField));
-          returnFocus.current = { field: usable ? lastField : null, win };
+          const el = document.activeElement;
+          const at = el instanceof HTMLElement && el !== document.body ? el : null;
+          returnFocus.current = {
+            at,
+            win: at ? at.closest<HTMLElement>('[role="dialog"]') : lastDialog(),
+          };
           sheetUp = true;
           setReq(next);
         }),
@@ -161,10 +154,19 @@ export function ReAuthProvider({ children }: { children: React.ReactNode }) {
                 onInteractOutside={(e) => e.preventDefault()}
                 onCloseAutoFocus={(e) => {
                   e.preventDefault();
-                  const { field, win } = returnFocus.current;
-                  field?.focus();
-                  // No field, or it is gone or busy: the window, never a button a second Enter would press.
-                  if (!field || document.activeElement !== field) win?.focus();
+                  const { at, win } = returnFocus.current;
+                  const typing = at?.matches(
+                    'input:not([type="button"],[type="submit"],[type="reset"],[type="image"],[type="checkbox"],[type="radio"],[type="file"]),textarea,select,[contenteditable]',
+                  );
+                  // In a window only a field gets the cursor back: Enter would press a button.
+                  for (const el of win && !typing ? [win, at] : [at, win]) {
+                    el?.focus();
+                    if (el && document.activeElement === el) return;
+                  }
+                  // Neither took it (gone, or a window that cannot): an open window still does.
+                  const top = lastDialog();
+                  if (top && !top.hasAttribute("tabindex")) top.tabIndex = -1;
+                  top?.focus();
                 }}
               >
                 <div className="flex items-center gap-2.5 border-b border-line px-5 py-4">

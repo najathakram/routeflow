@@ -1,4 +1,4 @@
-/** W-2991: under the signed-out sheet Escape reaches nothing, and signing in never lands on a button. */
+/** W-2991: under the signed-out sheet Escape reaches nothing, and signing in gives a window no button. */
 import * as React from "react";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -7,9 +7,11 @@ import { Modal } from "@routeflow/ui/web";
 import { renderWithProviders } from "@/test-utils/render";
 import { apiClient } from "@/lib/api-client";
 import { OP_KEYS } from "@/lib/auth-keys";
+import { ProductsExportButton } from "@/app/(dashboard)/products/_components/ProductsExportButton";
 import { AnchoredPopover } from "./AnchoredPopover";
 import { InlineCreateProductModal } from "./InlineCreateProductModal";
 import { InlineCreateSupplierModal } from "./InlineCreateSupplierModal";
+import { MarginHint } from "./MarginHint";
 import { ReAuthProvider } from "./ReAuthProvider";
 import { ScanOrderScreen } from "@/app/(dashboard)/orders/_components/scan/ScanOrderScreen";
 
@@ -20,8 +22,16 @@ jest.mock("@/lib/i18n", () => ({
 jest.mock("@/app/(dashboard)/orders/_components/scan/useContinuousScanCamera", () => ({
   useContinuousScanCamera: () => ({ videoRef: { current: null }, error: null }),
 }));
+const mockSave = jest.fn();
 jest.mock("@/lib/api/suppliers", () => ({
-  useCreateSupplier: () => ({ mutate: jest.fn(), isPending: false }),
+  useCreateSupplier: () => ({ mutate: mockSave, isPending: false }),
+}));
+jest.mock("@/lib/api/cost-history", () => ({
+  useCostHistory: () => ({ data: [], isLoading: false }),
+}));
+jest.mock("@/lib/auth-context", () => ({
+  ...jest.requireActual("@/lib/auth-context"),
+  useAuth: () => ({ user: { role: "OPERATOR" } }),
 }));
 jest.mock("@/lib/api/products", () => ({
   ...jest.requireActual("@/lib/api/products"),
@@ -152,30 +162,158 @@ it("scan screen: Escape on the sheet does not bring the order window back over i
   expect(onClose).toHaveBeenCalledTimes(1);
 });
 
+type User = ReturnType<typeof userEvent.setup>;
+
+async function signInAgain(user: User) {
+  const { answer } = await sessionEnds();
+  await signIn(user, answer);
+}
+
+/** Enter held, then pressed again: what a person does right after unlocking. */
+async function enterTwice(user: User) {
+  fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true });
+  await user.keyboard("{Enter}");
+}
+
+const theWindow = () => screen.getByRole("dialog", { name: "Bill" });
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+
 it.each([
-  ["the field used last", true],
-  ["the window when no field was used", false],
-])("after signing in the cursor goes to %s, never the button", async (_what, typed) => {
-  const press = jest.fn();
+  ["a typed name, then a click on the title", () => screen.getByText("New supplier")],
+  ["Save had the cursor", () => button("Create supplier")],
+  ["Cancel had the cursor", () => button("Cancel")],
+])("New supplier, %s: the window gets the cursor and Enter does nothing", async (what, leave) => {
+  mockSave.mockClear();
+  const onClose = jest.fn();
+  // As in a bill window: the New supplier window portals into the dialog around its anchor.
+  function Bill() {
+    const [anchor, setAnchor] = React.useState<HTMLElement | null>(null);
+    return (
+      <Modal open onClose={jest.fn()} title="Bill">
+        <div ref={setAnchor} />
+        {anchor && (
+          <InlineCreateSupplierModal
+            isOpen
+            anchor={anchor}
+            onClose={onClose}
+            onCreated={jest.fn()}
+          />
+        )}
+      </Modal>
+    );
+  }
+  app(<Bill />);
+  const user = userEvent.setup();
+  await user.type(screen.getByPlaceholderText("e.g. Sysco Foods"), "typed");
+  if (what.startsWith("a typed")) await user.click(leave());
+  else act(() => leave().focus());
+
+  await signInAgain(user);
+  await waitFor(() => expect(theWindow()).toHaveFocus());
+  await enterTwice(user);
+  expect(mockSave).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+it("a field in a window gets the cursor back", async () => {
   app(
-    <Modal open onClose={jest.fn()} title="New thing">
-      <input aria-label="thing name" />
-      <button onClick={press}>Save</button>
+    <Modal open onClose={jest.fn()} title="Bill">
+      <input aria-label="first" />
+      <input aria-label="second" />
     </Modal>,
   );
   const user = userEvent.setup();
-  const name = screen.getByRole("textbox", { name: "thing name" });
-  // Radix focuses the first field as the window opens: stand on the window itself for "no field used".
-  if (typed) await user.type(name, "typed");
-  else name.remove();
-  await user.click(screen.getByRole("button", { name: "Save" }));
+  const second = screen.getByRole("textbox", { name: "second" });
+  await user.type(second, "typed");
+  await signInAgain(user);
+  await waitFor(() => expect(second).toHaveFocus());
+});
 
+it.each([
+  [
+    "the cost history",
+    <MarginHint key="m" unitPrice={12} unitCost={5} floor={0.1} productId="p1" />,
+    /cost \$/,
+  ],
+  ["Export", <ProductsExportButton key="e" total={3} filters={{}} />, /^Export/],
+])("a page field with %s open keeps the cursor", async (_what, panel, opener) => {
+  app(
+    <>
+      <input aria-label="search" />
+      {panel}
+    </>,
+  );
+  const user = userEvent.setup();
+  await user.click(button(opener));
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  const search = screen.getByRole<HTMLInputElement>("textbox", { name: "search" });
+  act(() => search.focus()); // by keyboard: a click outside would close the cost history
+  await user.keyboard("typ");
+  await signInAgain(user);
+  await waitFor(() => expect(search).toHaveFocus());
+  await user.keyboard("ed");
+  expect(search).toHaveValue("typed");
+});
+
+it("scan screen: Close keeps the cursor, the screen itself cannot take it", async () => {
+  app(
+    <ScanOrderScreen
+      open
+      onClose={jest.fn()}
+      lines={[]}
+      renderLine={() => null}
+      renderPriceEditor={() => null}
+      resolveCode={async () => ({ kind: "unknown" }) as never}
+      onUndo={jest.fn()}
+      hasCustomer
+    />,
+  );
+  const user = userEvent.setup();
+  const [close] = screen.getAllByRole("button", { name: /close|done/i });
+  act(() => close.focus());
+  await signInAgain(user);
+  await waitFor(() => expect(close).toHaveFocus());
+});
+
+it.each([
+  ["a field removed", "remove", -1],
+  ["a field disabled", "disable", -1],
+  ["a field removed from a window that cannot take focus", "remove", undefined],
+] as const)("%s while signed out: the window gets the cursor", async (_what, fate, tabIndex) => {
+  let change!: (to: "remove" | "disable") => void;
+  function Page() {
+    const [state, setState] = React.useState<"remove" | "disable">();
+    change = setState;
+    return (
+      <div role="dialog" aria-label="Bill" tabIndex={tabIndex}>
+        {state !== "remove" && <input aria-label="name" disabled={state === "disable"} />}
+      </div>
+    );
+  }
+  app(<Page />);
+  const user = userEvent.setup();
+  await user.click(screen.getByRole("textbox", { name: "name" }));
   const { answer } = await sessionEnds();
+  act(() => change(fate));
   await signIn(user, answer);
-  const target = typed ? name : screen.getByRole("dialog", { name: "New thing" });
-  await waitFor(() => expect(target).toHaveFocus());
-  press.mockClear();
-  fireEvent.keyDown(document.activeElement!, { key: "Enter", repeat: true }); // held
-  await user.keyboard("{Enter}"); // and pressed again
-  expect(press).not.toHaveBeenCalled();
+  await waitFor(() => expect(theWindow()).toHaveFocus());
+});
+
+it("two windows and nothing focused: the top one gets the cursor", async () => {
+  app(
+    <>
+      <div role="dialog" aria-label="Under" tabIndex={-1} />
+      <div role="dialog" aria-label="Bill" tabIndex={-1} />
+    </>,
+  );
+  await signInAgain(userEvent.setup());
+  await waitFor(() => expect(theWindow()).toHaveFocus());
+});
+
+it("a button on the page, outside any window, gets the cursor back as before", async () => {
+  app(<button>Save</button>);
+  const user = userEvent.setup();
+  act(() => button("Save").focus());
+  await signInAgain(user);
+  await waitFor(() => expect(button("Save")).toHaveFocus());
 });
