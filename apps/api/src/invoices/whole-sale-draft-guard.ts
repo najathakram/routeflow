@@ -1,5 +1,6 @@
 import { ConflictException } from "@nestjs/common";
 import { API_ERROR_CODES } from "../common/api-error-codes";
+import { markBilledPackToday } from "../orders/live-pack-map";
 import { QTY_EPSILON } from "../orders/merge-idempotency";
 import { deliveredBasisByLine } from "./delivered-basis-by-line";
 import { aggregateInvoiceLines, isWholeSaleRestatement } from "./order-backsync-aggregate";
@@ -26,18 +27,31 @@ export async function assertWholeSaleDraftNotBelowDelivered(
   if (!basis.hasMutations) return;
   // The edited lines resolve to order lines exactly as the back-sync resolves them (orderItemId, else product, else snapshot).
   const { byTarget } = aggregateInvoiceLines(lines, [{ items: editedLines.map((l) => l.data) }]);
-  for (const li of lines as any[]) {
-    const delivered = basis.byLineId.get(li.id); // a line with no evidence row of its own is not constrained
-    if (li.status === "CANCELLED" || delivered === undefined) continue;
-    if (
-      (byTarget.get(`line:${li.id}`)?.qty ?? 0) <
-      Math.min(Number(li.qty), delivered) - QTY_EPSILON
-    ) {
-      throw new ConflictException({
-        code: API_ERROR_CODES.LINE_ALREADY_DELIVERED,
-        message:
-          "This line was already delivered, so the invoice cannot be cut below what was delivered. Use a return or a credit memo.",
-      });
+  const live = (lines as any[]).filter((li) => li.status !== "CANCELLED");
+  const delivered = (li: any) => basis.byLineId.get(li.id); // a line with no evidence row of its own is not constrained
+  const billed = (li: any) => byTarget.get(`line:${li.id}`)?.qty ?? 0;
+  const cut = live.filter(
+    (li) => billed(li) < Math.min(Number(li.qty), delivered(li) ?? 0) - QTY_EPSILON,
+  );
+  if (!cut.length) return;
+  // W-3008: units added after the pack changed have their own line, where they used to be counted on the delivered one. So a
+  // line sold in another size than today's is judged with the undelivered units of its product.
+  await markBilledPackToday(tx, cut);
+  const covered = (productId: string) => {
+    let [sold, out, kept] = [0, 0, 0];
+    for (const li of live.filter((l) => l.productId === productId)) {
+      sold += Number(li.qty);
+      out += delivered(li) ?? 0;
+      kept += Math.min(billed(li), delivered(li) ?? 0);
     }
-  }
+    for (const t of byTarget.values())
+      if (t.productId === productId && (!t.line || delivered(t.line) === undefined)) kept += t.qty;
+    return kept >= Math.min(sold, out) - QTY_EPSILON;
+  };
+  if (cut.some((li) => li.ownPack == null || !covered(li.productId)))
+    throw new ConflictException({
+      code: API_ERROR_CODES.LINE_ALREADY_DELIVERED,
+      message:
+        "This line was already delivered, so the invoice cannot be cut below what was delivered. Use a return or a credit memo.",
+    });
 }

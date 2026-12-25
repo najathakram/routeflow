@@ -4,7 +4,7 @@ import { copyCategoryTaxSnapshot, roundMoney } from "@routeflow/pricing";
 import type { FeatureConfigService } from "../billing/feature-config.service";
 import { lockOrderRow } from "../credit-notes/credit-note-locks";
 import { linePositionAllocator } from "../orders/line-position";
-import { markOwnPackToday } from "../orders/live-pack-map";
+import { markBilledPackToday } from "../orders/live-pack-map";
 import { syncOrderLineCompositions } from "../orders/order-composition";
 import type { PrismaService } from "../prisma/prisma.service";
 import { ownPacksOf } from "../products/pack-history";
@@ -74,7 +74,7 @@ export async function recomputeOrderFromInvoices(
 
   const tenantId = host.prisma.getTenantId();
   // SA-093 / row 373: which order line each invoice line bills (ONE helper, order-backsync-aggregate.ts).
-  await markOwnPackToday(db, order.lineItems); // W-3008
+  await markBilledPackToday(db, order.lineItems); // W-3008
   const { existingById, ambiguousLineIds, byTarget, freeformSkipped } = aggregateInvoiceLines(
     order.lineItems as any[],
     invoices as any[],

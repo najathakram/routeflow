@@ -512,37 +512,96 @@ describeDb("B1659: a whole-sale DRAFT edited down, real Postgres", () => {
     expect(num((await s.orderTarget()).qty)).toBe(25);
   });
 
-  it("T12 W-3008: 4 singles delivered, now a pack of 24: cut to 3 with 1 added saves as on master, and sends", async () => {
-    const s = await seed("t12", { delivered: true, startPieces: 4 });
-    const { prisma, tenantCtx, invoicesService } = h;
-    const id = s.boxProduct.id;
-    const plain = { boxes: null, pieces: null, unitsPerBox: null, unitPrice: PIECE };
-    await prisma.product.update({ where: { id }, data: { unitsPerBox: null } });
-    await prisma.orderItem.updateMany({ where: { productId: id }, data: plain });
-    await prisma.invoiceItem.updateMany({ where: { productId: id }, data: plain });
-    await tenantCtx.run(s.tenantId, () =>
-      prisma.tenantTransaction((tx: any) =>
-        recordPackChange(tx, { tenantId: s.tenantId, productId: id, to: 24 }),
-      ),
+  it.each([
+    ["4 singles, one save", null, ["cut and add"]],
+    ["4 singles, two saves", null, ["add", "cut"]],
+    // the first save writes the line's own pack of 12 on the order line
+    ["4 packs of 12, a price first", 12, ["price", "add", "cut"]],
+    ["4 packs of 12, a price between", 12, ["add", "price", "cut"]],
+  ] as Array<[string, number | null, string[]]>)(
+    "T12 W-3008: delivered %s, now a pack of 24: cut to 3 with 1 added saves as on master and sends",
+    async (_, from, saves) => {
+      const s = await seed("t12", { delivered: true, startPieces: 4 });
+      const { prisma, tenantCtx, invoicesService } = h;
+      const id = s.boxProduct.id;
+      const plain = { boxes: null, pieces: null, unitsPerBox: null, unitPrice: PIECE };
+      await prisma.product.update({ where: { id }, data: { unitsPerBox: from } });
+      await prisma.orderItem.updateMany({ where: { productId: id }, data: plain });
+      const billed = { ...plain, unitsPerBox: from };
+      await prisma.invoiceItem.updateMany({ where: { productId: id }, data: billed });
+      await tenantCtx.run(s.tenantId, () =>
+        prisma.tenantTransaction((tx: any) =>
+          recordPackChange(tx, { tenantId: s.tenantId, productId: id, to: 24 }),
+        ),
+      );
+      await prisma.product.update({ where: { id }, data: { unitsPerBox: 24 } });
+      const old = { orderItemId: s.targetLine.id };
+      const save = async (oldQty: number, add: boolean) => {
+        const items = await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoice.id } });
+        const rows = items.map((i: any) => ({
+          id: i.id,
+          productId: i.productId,
+          description: i.description,
+          qty: i.orderItemId === old.orderItemId ? oldQty : num(i.qty),
+          unitPrice: i.orderItemId === old.orderItemId ? price : num(i.unitPrice),
+        }));
+        const added = { productId: id, description: "Crate", qty: 1, unitPrice: PIECE };
+        await tenantCtx.run(s.tenantId, () =>
+          invoicesService.update(s.invoice.id, { items: add ? [...rows, added] : rows } as any),
+        );
+      };
+      let price = PIECE;
+      for (const what of saves) {
+        if (what === "price") price = PIECE + 1;
+        await save(what.startsWith("cut") ? 3 : 4, what.endsWith("add")); // was 409 LINE_ALREADY_DELIVERED
+      }
+      const total = BASE_PRICE + 3 * price + PIECE;
+      expect(num((await s.invoiceNow()).total)).toBe(total);
+      expect(num((await s.orderNow()).total)).toBe(total);
+      // the 4 delivered singles stay out, and the new pack leaves with its 24
+      expect(await s.saleRows(id)).toBe(-28);
+      await expect(save(3, false)).resolves.toBeUndefined();
+      const under: any = await save(2, false).catch((e: any) => e); // 3 billed of 4 delivered, refused on master too
+      expect(under?.getResponse?.()).toMatchObject({ code: "LINE_ALREADY_DELIVERED" });
+      await tenantCtx.run(s.tenantId, () => invoicesService.send(s.invoice.id));
+      expect((await s.invoiceNow()).status).toBe("SENT"); // master: refused, the invoice needs a review
+    },
+  );
+
+  it("T13 W-3008: a second delivered-less line of a product whose pack did not change lifts no refusal", async () => {
+    const s = await seed("t13", { delivered: true, startPieces: 25 });
+    const { id: _id, createdAt: _at, ...copy } = await s.orderTarget();
+    const more = {
+      qty: 5,
+      boxes: 1,
+      pieces: 0,
+      deliveredQty: 0,
+      invoicedQty: 5,
+      subtotal: 5 * PIECE,
+    };
+    const line = await h.prisma.orderItem.create({ data: { ...copy, ...more } as any });
+    const rows = await h.prisma.invoiceItem.findMany({ where: { invoiceId: s.invoice.id } });
+    const {
+      id: _row,
+      createdAt: _rowAt,
+      ...bill
+    } = rows.find((i: any) => i.orderItemId === s.targetLine.id) as any;
+    await h.prisma.invoiceItem.create({
+      data: { ...bill, orderItemId: line.id, qty: 5, boxes: 1, pieces: 0, subtotal: 5 * PIECE },
+    });
+    const items = (await h.prisma.invoiceItem.findMany({ where: { invoiceId: s.invoice.id } })).map(
+      (i: any) => ({
+        id: i.id,
+        productId: i.productId,
+        description: i.description,
+        qty: num(i.qty) === 25 ? 20 : num(i.qty),
+        ...(i.boxes == null ? {} : { boxes: num(i.qty) === 25 ? 4 : i.boxes, pieces: 0 }),
+        unitPrice: num(i.unitPrice),
+      }),
     );
-    await prisma.product.update({ where: { id }, data: { unitsPerBox: 24 } });
-    const items = await prisma.invoiceItem.findMany({ where: { invoiceId: s.invoice.id } });
-    const rows = items.map((i: any) => ({
-      id: i.id,
-      productId: i.productId,
-      description: i.description,
-      qty: i.productId === id ? 3 : num(i.qty),
-      unitPrice: num(i.unitPrice),
-    }));
-    const added = { productId: id, description: "Crate", qty: 1, unitPrice: PIECE };
-    await tenantCtx.run(s.tenantId, () =>
-      invoicesService.update(s.invoice.id, { items: [...rows, added] } as any),
-    ); // was 409 LINE_ALREADY_DELIVERED
-    expect(num((await s.invoiceNow()).total)).toBe(BASE_PRICE + 4 * PIECE);
-    expect(num((await s.orderNow()).total)).toBe(BASE_PRICE + 4 * PIECE);
-    // the 4 delivered singles stay out, and the new pack leaves with its 24
-    expect(await s.saleRows(id)).toBe(-28);
-    await tenantCtx.run(s.tenantId, () => invoicesService.send(s.invoice.id));
-    expect((await s.invoiceNow()).status).toBe("SENT"); // master: refused, the invoice needs a review
+    const err: any = await h.tenantCtx
+      .run(s.tenantId, () => h.invoicesService.update(s.invoice.id, { items } as any))
+      .catch((e: any) => e);
+    expect(err?.getResponse?.()).toMatchObject({ code: "LINE_ALREADY_DELIVERED" });
   });
 });
