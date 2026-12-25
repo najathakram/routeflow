@@ -82,6 +82,24 @@ function priceHistory(before: PriceModel, after: PriceModel) {
 }
 
 /**
+ * The saved row's `history`: it is this save's Activity line. One customer price and nothing else is told in full on it
+ * (no second row); otherwise the customer prices are counted and each keeps its own History row.
+ */
+function rowHistory(before: PriceModel, after: PriceModel, writes: readonly WriteMove[]) {
+  const prices = priceHistory(before, after);
+  if (writes.length === 0) return prices;
+  const [only] = writes;
+  if (writes.length === 1 && Object.keys(prices.after).length === 0) {
+    return {
+      before: { price: only.from },
+      after: { price: only.to, unit: rowOf(before.view, only.ref).label },
+      customerId: only.customerId,
+    };
+  }
+  return { before: prices.before, after: { ...prices.after, customerPrices: writes.length } };
+}
+
+/**
  * Units v2 price writes (SA-796 R-1, SA-799 b): POST products/:productId/prices and .../prices/undo.
  *
  * ONE transaction per call: lock the Product row, re-read the grid model under the lock, compare the client's
@@ -136,9 +154,12 @@ export class ProductPriceWriteService {
       const request = this.storedRequest(m, dto);
       const undo = { patches: inverse.patches, customerMoves: moves.inverse };
       const fresh = await this.grid.read(tx, productId, { pieceSellable });
+      const history = rowHistory(m, fresh, moves.writes);
+      const by = priceActor(actorId);
       const audit = await tx.auditLog.create({
         data: {
-          userId: actorId,
+          userId: by.userId,
+          impersonatedBy: by.impersonatedBy,
           action: AUDIT_ACTIONS.PRODUCT_PRICES_SAVED,
           entityType: "Product",
           entityId: productId,
@@ -151,13 +172,14 @@ export class ProductPriceWriteService {
             // SA-845: the live states around this write, so a retry can prove nothing was written since.
             priceStateBefore: read.priceState,
             priceStateAfter: fresh.priceState,
-            history: priceHistory(m, fresh),
+            history,
             ...(createdUnitId ? { createdUnitId } : {}),
           },
         },
         select: { id: true },
       });
-      await this.writeCellLines(tx, m, productId, tenantId, moves.writes, actorId);
+      if (!("customerId" in history))
+        await this.writeCellLines(tx, m, productId, tenantId, moves.writes, actorId);
       return { revision: fresh.revision, auditId: audit.id, undo, grid: fresh.grid };
     });
   }
@@ -256,9 +278,12 @@ export class ProductPriceWriteService {
           : null;
 
       const fresh = await this.grid.read(tx, productId, { pieceSellable });
+      const history = rowHistory(m, fresh, moves.writes);
+      const by = priceActor(actorId);
       const audit = await tx.auditLog.create({
         data: {
-          userId: actorId,
+          userId: by.userId,
+          impersonatedBy: by.impersonatedBy,
           action: AUDIT_ACTIONS.PRODUCT_PRICES_UNDONE,
           entityType: "Product",
           entityId: productId,
@@ -271,13 +296,14 @@ export class ProductPriceWriteService {
             // SA-845: what a re-sent undo must match.
             request: { skip: dto.skip ?? [] },
             priceStateAfter: fresh.priceState,
-            history: priceHistory(m, fresh),
+            history,
             ...(removedUnitId ? { removedUnitId } : {}),
           },
         },
         select: { id: true },
       });
-      await this.writeCellLines(tx, m, productId, tenantId, moves.writes, actorId);
+      if (!("customerId" in history))
+        await this.writeCellLines(tx, m, productId, tenantId, moves.writes, actorId);
       return {
         revision: fresh.revision,
         auditId: audit.id,

@@ -85,7 +85,12 @@ const priceTable = (label: string): LegacyAdapter => ({
       return snap(o, same(Object.keys(o ?? {})));
     };
     const history = obj(m.history);
-    return { before: side(history?.before), after: side(history?.after) };
+    const customer = text(history?.customerId);
+    return {
+      before: side(history?.before),
+      after: side(history?.after),
+      refs: customer ? [{ type: "Customer", id: customer }] : [],
+    };
   },
 });
 

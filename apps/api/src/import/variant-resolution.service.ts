@@ -193,7 +193,8 @@ export class VariantResolutionService {
           detailsIncomplete: false,
         },
       });
-      await writePriceLines(tx, tenantId, [{ productId: id, before: product, after: row }]);
+      if (dto.pricePerUnit !== undefined)
+        await writePriceLines(tx, tenantId, [{ productId: id, before: product, after: row }]);
       await syncProductBarcodesFromLegacy(tx, {
         tenantId,
         productId: row.id,

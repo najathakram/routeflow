@@ -62,4 +62,31 @@ describe("HistoryRow: price lines", () => {
     expect(screen.getByText("Customer price: $9.00 → $8.00")).toBeInTheDocument();
     expect(screen.getByText("3 products")).toBeInTheDocument();
   });
+
+  it("a price table row: one customer by name, or how many customer prices moved", () => {
+    render(
+      <>
+        <HistoryRow
+          entry={entry({
+            action: "product.prices-saved",
+            legacy: true,
+            before: { price: 12 },
+            after: { price: 9, unit: "Box" },
+            refs: [{ type: "Customer", id: "c1", label: "Acme Deli" }],
+          })}
+        />
+        <HistoryRow
+          entry={entry({
+            action: "product.prices-undone",
+            legacy: true,
+            before: {},
+            after: { customerPrices: 2 },
+          })}
+        />
+      </>,
+    );
+    expect(screen.getByText("Customer: Acme Deli")).toBeInTheDocument();
+    expect(screen.getByText("Customer price, Box: $12.00 → $9.00")).toBeInTheDocument();
+    expect(screen.getByText("Customer prices: 2")).toBeInTheDocument();
+  });
 });

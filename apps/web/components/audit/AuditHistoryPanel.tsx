@@ -65,8 +65,9 @@ function priceLines(entry: AuditHistoryEntry): string[] {
   }
   const change = (label: string, key: string) =>
     `${label}: ${valueText(before[key], key, true)} → ${valueText(after[key], key, true)}`;
-  if (entry.action.startsWith("product.customer-price")) {
-    const customer = entry.refs.find((r) => r.type === "Customer")?.label ?? "One customer";
+  const customerRef = entry.refs.find((r) => r.type === "Customer");
+  if (entry.action.startsWith("product.customer-price") || customerRef) {
+    const customer = customerRef?.label ?? "One customer";
     const unit = after.unit ? `, ${after.unit}` : "";
     const tier =
       after.customerTier === undefined
@@ -75,9 +76,11 @@ function priceLines(entry: AuditHistoryEntry): string[] {
     return [`Customer: ${customer}`, ...tier, change(`Customer price${unit}`, "price")];
   }
   const rank = Object.keys(PRICE_WORDS);
-  return Object.keys(after)
+  const moved = Object.keys(after)
+    .filter((key) => key !== "customerPrices")
     .sort((a, b) => (rank.indexOf(a) + 1 || 99) - (rank.indexOf(b) + 1 || 99) || a.localeCompare(b))
     .map((key) => change(PRICE_WORDS[key] ?? key, key));
+  return after.customerPrices ? [...moved, `Customer prices: ${after.customerPrices}`] : moved;
 }
 
 /** An emailed invoice and a recorded payment read as plain facts, not as a before and after. */

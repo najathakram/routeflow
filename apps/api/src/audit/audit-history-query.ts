@@ -261,7 +261,9 @@ async function groupTotals(
   );
 }
 
-const isCustomerPrice = (l: Line) => l.entry.action.startsWith("product.customer-price-changed");
+/** A line that may ref the customer whose price moved: its own action, or a price table row. */
+const isCustomerPrice = (l: Line) =>
+  /^product\.(customer-price-changed|prices-)/.test(l.entry.action);
 
 const FEED_MAX_MS = AUDIT_ACTIVITY_DEFAULT_DAYS * 86_400_000;
 

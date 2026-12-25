@@ -1,4 +1,4 @@
-import { onePriceLine, priceDiff, writePriceLines } from "../products/price-audit";
+import { onePriceLine, priceDiff, unitPriceDiff, writePriceLines } from "../products/price-audit";
 import { readAuditHistory } from "./audit-history-query";
 
 /** W-2963: what History and Activity say about a price change. */
@@ -105,5 +105,46 @@ describe("writePriceLines", () => {
       "products.prices-changed",
     ]);
     expect(createMany.mock.calls[2][0].data[0].meta.after).toEqual({ products: 2 });
+  });
+});
+
+describe("a tier of 0 is no price of its own", () => {
+  it("is no change against an empty tier, and reads as empty against a price", () => {
+    expect(priceDiff({ priceTier2: null }, { priceTier2: "0.00" })).toBeNull();
+    expect(priceDiff({ priceTier3: "0" }, { priceTier3: null })).toBeNull();
+    expect(priceDiff({ priceTier2: 3 }, { priceTier2: 0 })).toEqual({
+      before: { priceTier2: 3 },
+      after: { priceTier2: null },
+    });
+    expect(priceDiff({ pricePerUnit: 3 }, { pricePerUnit: 0 })?.after).toEqual({ pricePerUnit: 0 });
+  });
+
+  it("is the same on every price of a unit, the standard one included", () => {
+    expect(unitPriceDiff("Case", { price: 0 }, { price: null })).toBeNull();
+    expect(unitPriceDiff("Case", { price: 5, priceTier2: 0 }, null)).toEqual({
+      before: { "Case, standard price": 5 },
+      after: { "Case, standard price": null },
+    });
+  });
+});
+
+describe("a price table row that is one customer's price", () => {
+  it("carries the customer and both prices, under the customer's name", async () => {
+    const db = fakeDb();
+    db.auditLog.findMany.mockResolvedValue([
+      row("a1", "product.prices-saved", {
+        history: {
+          before: { price: 12 },
+          after: { price: 9, unit: "Box" },
+          customerId: "c1",
+        },
+      }),
+    ]);
+    const { entries } = await read(db, { entity: { type: "Product", id: "p1" } });
+    expect([entries[0].before, entries[0].after, entries[0].refs]).toEqual([
+      { price: 12 },
+      { price: 9, unit: "Box" },
+      [{ type: "Customer", id: "c1", label: "Acme Deli" }],
+    ]);
   });
 });

@@ -26,7 +26,8 @@ export const unitPriceKey = (label: string, tier: number) =>
 
 /** One unit's own prices that moved, in the price table's words; `after: null` is a removed unit. */
 export function unitPriceDiff(label: string, before: Row, after: Row | null): PriceSides | null {
-  const columns = (unit: any) => ({ ...unit, pricePerUnit: unit.price });
+  // On a unit, 0 is "no price of its own" in every column (`explicitPrice`), the standard one too.
+  const columns = (unit: any) => ({ ...unit, pricePerUnit: Number(unit.price) || null });
   const removed = {
     price: null,
     priceTier2: null,
@@ -46,6 +47,9 @@ export function unitPriceDiff(label: string, before: Row, after: Row | null): Pr
 }
 
 const money = (v: unknown) => (v == null ? null : roundMoney(Number(v)));
+/** A tier stored as 0 has no price of its own (`getTierPrice` falls back), so it reads as empty. */
+const columnMoney = (v: unknown, col: string) =>
+  col !== "pricePerUnit" && Number(v) === 0 ? null : money(v);
 
 /** The price columns that really moved, at the stored 2 dp; null when none did. A column `after` omits wasn't written. */
 export function priceDiff(before: Row, after: Row) {
@@ -53,10 +57,11 @@ export function priceDiff(before: Row, after: Row) {
   for (const col of FAMILY_PRICE_COLUMNS) {
     const next = (after as Record<string, unknown>)[col];
     if (next === undefined) continue;
-    const from = money((before as Record<string, unknown>)[col]);
-    if (from === money(next)) continue;
+    const from = columnMoney((before as Record<string, unknown>)[col], col);
+    const to = columnMoney(next, col);
+    if (from === to) continue;
     out.before[col] = from;
-    out.after[col] = money(next);
+    out.after[col] = to;
   }
   return Object.keys(out.after).length ? out : null;
 }
