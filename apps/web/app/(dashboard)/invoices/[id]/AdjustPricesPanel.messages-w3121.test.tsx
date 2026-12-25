@@ -58,15 +58,18 @@ it.each([
     "Failed to adjust prices",
     "Apply price changes",
   ],
-])("%s: the next press closes the panel's message, and then the prices are saved", async (_n, data, title, next) => {
-  fail({ status: 400, data });
-  press("Apply price changes");
-  const said = await screen.findAllByText(title);
-  post.mockResolvedValueOnce({ data: { id: "inv-1" } });
-  press(next);
-  expect(said.filter((el) => el.closest("li")?.isConnected)).toEqual([]); // at the press, not at the answer
-  expect(await screen.findByText("Prices updated")).toBeInTheDocument();
-});
+])(
+  "%s: the next press closes the panel's message, and then the prices are saved",
+  async (_n, data, title, next) => {
+    fail({ status: 400, data });
+    press("Apply price changes");
+    const said = await screen.findAllByText(title);
+    post.mockResolvedValueOnce({ data: { id: "inv-1" } });
+    press(next);
+    expect(said.filter((el) => el.closest("li")?.isConnected)).toEqual([]); // at the press, not at the answer
+    expect(await screen.findByText("Prices updated")).toBeInTheDocument();
+  },
+);
 
 it.each([
   ["no answer", undefined],
