@@ -4,6 +4,7 @@ import { renderToBuffer } from "@react-pdf/renderer";
 import { PrismaService } from "../prisma/prisma.service";
 import { StorageService } from "../storage/storage.service";
 import { loadPdfLetterhead } from "../common/pdf-letterhead";
+import { tenantTimeZone } from "../common/tenant-time-zone";
 import type { StatementTenantInfo } from "../buyer/statement-pdf-shared";
 import { InventoryService } from "./inventory.service";
 import { buildPurchaseOrderPdfModel, type PoPdfSource } from "./purchase-order-pdf-model";
@@ -33,7 +34,7 @@ export class PurchaseOrderPdfService {
   async render(po: PoPdfSource, tenant: StatementTenantInfo | null, now: Date): Promise<Buffer> {
     try {
       const element = React.createElement(PurchaseOrderPdfTemplate as any, {
-        model: buildPurchaseOrderPdfModel(po),
+        model: buildPurchaseOrderPdfModel(po, await tenantTimeZone(this.prisma)),
         tenant,
         generatedAt: now,
       });
