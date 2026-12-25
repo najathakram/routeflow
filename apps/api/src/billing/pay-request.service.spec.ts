@@ -266,6 +266,30 @@ describe("Ask to Pay", () => {
   });
 
   it.each([
+    [
+      "ahead: both plans and the day",
+      "2027-02-01T06:00:00Z",
+      "Growth until February 1, 2027. After that, Starter",
+      "RouteFlow is asking Acme Foods to pay for its plan. You're on Growth until February 1, 2027. After that, Starter at $99.00 a month.",
+    ],
+    [
+      "due, not carried out yet: the new plan alone",
+      "2026-12-26T06:00:00Z",
+      "Starter",
+      "RouteFlow is asking Acme Foods to pay for the Starter plan: $99.00 a month.",
+    ],
+  ])(
+    "W-3091: a scheduled move %s, on the sheet, in the mail and in the record",
+    async (_n, at, plan, line) => {
+      const h = build({ total: 99, offer: { move: { planName: "Starter", at: new Date(at) } } });
+      expect(await h.svc.view("t1")).toMatchObject({ planName: plan, price: { monthly: 99 } });
+      await h.svc.ask("t1", "staff-1");
+      expect(h.mails()[0].text).toContain(line);
+      expect(JSON.stringify(h.audits)).toContain(`Ask to Pay pressed: ${plan}, $99.00 a month.`);
+    },
+  );
+
+  it.each([
     ["a test business", { tenant: { class: "TEST" } }, "This is a test business"],
     [
       "locked by an admin",

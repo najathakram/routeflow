@@ -347,6 +347,8 @@ export interface OfferConfirm {
   /** W-2917 P3, a trial's card only: dollars taken today (0 = nothing) and the month they pay ("January 2027"). */
   chargesToday?: number;
   chargesTodayFor?: string | null;
+  /** W-3091: set when the card line is a scheduled move's: that plan, and the day the bills change to it. */
+  move?: { planName: string; at: Date };
 }
 
 /** A pick of a DIFFERENT plan than the one the business is on (billed from its published version), else undefined. */
@@ -851,6 +853,9 @@ export class BillingService {
       monthly: roundMoney(card.monthly),
       ...confirm,
       firstChargeAt: trial?.startsAt ?? firstChargeAnchor(now),
+      ...(later && {
+        move: { planName: later.planName, at: snapToBoundary(later.effectiveAt) },
+      }),
       ...(trial && {
         chargesToday: trial.monthDue
           ? fromCents(monthsCents(terms, addBoundaryMonths(trial.startsAt, -1), trial.startsAt))
