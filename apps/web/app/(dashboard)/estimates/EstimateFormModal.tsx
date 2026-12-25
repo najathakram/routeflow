@@ -95,6 +95,7 @@ function toTotalsLine(li: EstimateLineItem): InvoiceTotalsLine {
 }
 
 const priceText = (n: number) => (Number.isFinite(n) ? n.toFixed(2) : "");
+const isPriceText = (text: string) => /^\d+(\.\d{0,2})?$/.test(text.trim());
 
 /** A stored estimate line as a form row (a draft edit). */
 function heldLine(it: Estimate["items"][number]): EstimateLineItem {
@@ -179,9 +180,8 @@ export function CreateEstimateModal({
   const [terms, setTerms] = React.useState("");
   const [errors, setErrors] = React.useState<Record<string, string>>({});
   const formRef = React.useRef<HTMLFormElement>(null);
-  // W-2989: counts refused presses. `errors` also changes when a product is added, which must keep the focus.
-  const [refused, setRefused] = React.useState(0);
-  useRevealFirst(formRef, refused);
+  // W-2989: run on a refused press only; `errors` also changes when a product is added.
+  const showWhy = useRevealFirst(formRef);
 
   // Customer per-product tier overrides
   const customerPricesQuery = useCustomerPrices(selectedCustomer?.id);
@@ -490,11 +490,12 @@ export function CreateEstimateModal({
     if (!issueDate) errs.issueDate = "Issue date is required.";
     if (!expiryDate) errs.expiryDate = "Expiry date is required.";
     if (lineItems.length === 0) errs.items = "Add at least one product.";
-    else if (lineItems.some((li) => !/^\d+(\.\d{0,2})?$/.test(li.priceText.trim())))
-      errs.items = "Enter a price (like 12.50) for every line.";
+    else
+      for (const li of lineItems)
+        if (!isPriceText(li.priceText)) errs[`price_${li.tempId}`] = "Enter a price (like 12.50).";
     if (Object.keys(errs).length > 0) {
       setErrors(errs);
-      setRefused((n) => n + 1);
+      showWhy();
       return;
     }
     setErrors({});
@@ -935,6 +936,10 @@ export function CreateEstimateModal({
                             inputMode="decimal"
                             aria-label={"Price for " + li.productName}
                             value={li.priceText}
+                            {...invalidProps(
+                              isPriceText(li.priceText) ? undefined : errors[`price_${li.tempId}`],
+                              `est-price-err-${li.tempId}`,
+                            )}
                             onChange={(e) => setPrice(li.tempId, e.target.value)}
                             className="h-7 w-20 rounded border border-surface-border bg-white px-1.5 text-right text-xs text-navy focus:outline-none focus:ring-2 focus:ring-brand-500"
                           />
@@ -954,6 +959,11 @@ export function CreateEstimateModal({
                           originalPrice: li.listPrice,
                         }) && <span className="line-through">{fmt(li.listPrice)}</span>}
                     </div>
+                    {errors[`price_${li.tempId}`] && !isPriceText(li.priceText) && (
+                      <p id={`est-price-err-${li.tempId}`} className="mt-1 text-xs text-danger">
+                        {errors[`price_${li.tempId}`]}
+                      </p>
+                    )}
                   </div>
 
                   {/* Box/Pieces or Qty */}

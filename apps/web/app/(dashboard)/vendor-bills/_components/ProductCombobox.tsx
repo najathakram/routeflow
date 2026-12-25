@@ -160,14 +160,15 @@ export function ProductCombobox({
           if (!value.productId) onChange({ description: e.target.value });
           setOpen(true);
         }}
-        // A refused Create focuses a wrong field: the list stays shut so its message can be read.
-        onFocus={() => !errorId && setOpen(true)}
+        // The focus a refused Create sets leaves the list shut, so the message under the field can be read.
+        onFocus={(e) => !("revealing" in e.currentTarget.dataset) && setOpen(true)}
         onClick={() => setOpen(true)}
         aria-invalid={errorId ? true : undefined}
         aria-describedby={errorId}
         onBlur={leave.inputProps.onBlur}
         onKeyDown={(e) => {
           leave.inputProps.onKeyDown(e); // Tab closes
+          if (e.key === "ArrowDown") setOpen(true);
           nav.onKeyDown(e);
         }}
         {...nav.inputProps}

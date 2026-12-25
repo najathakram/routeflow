@@ -1,5 +1,5 @@
 import * as React from "react";
-import { screen, within, fireEvent, renderWithProviders } from "@/test-utils/render";
+import { act, screen, within, fireEvent, renderWithProviders } from "@/test-utils/render";
 import VendorBillsPage from "./page";
 
 /**
@@ -178,5 +178,70 @@ describe("New supplier bill: Create says why (W-2989)", () => {
     expect(mockCreateBill).toHaveBeenCalledTimes(1);
     expect(dialog.querySelector("[aria-invalid='true']")).toBeNull();
     expect(scrolled).not.toHaveBeenCalled();
+  });
+
+  it("Create anyway refused for the purchase order shows and focuses the new reason", async () => {
+    mockCreateBill.mockImplementation((body, o) =>
+      o.onError({
+        response: {
+          data: body.allowDuplicate
+            ? { code: "BILL_EXCEEDS_PO", poNumber: "PO-1", violations: [] }
+            : { code: "DUPLICATE_VENDOR_BILL", duplicate: DUPLICATE },
+        },
+      }),
+    );
+    const { dialog } = await filled();
+    press(dialog);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create anyway" }));
+    expect(within(dialog).queryByTestId("duplicate-banner")).toBeNull();
+    expect(within(dialog).getByText(/more than PO-1 authorised/).parentElement).toHaveFocus();
+  });
+
+  it.each([
+    ["cost", "4", "Cost is required."],
+    ["qty", "2", "Quantity must be greater than 0."],
+  ] as const)("the %s words go once the field is corrected", async (name, value, words) => {
+    const { dialog, f } = await filled();
+    fireEvent.change(f[name], { target: { value: "" } });
+    press(dialog);
+    fireEvent.change(f[name], { target: { value } });
+    expect(within(dialog).queryByText(words)).toBeNull();
+    expect(f[name]).not.toHaveAttribute("aria-invalid");
+  });
+
+  it.each([
+    ["the wrong line goes with its words", 0, 0],
+    ["the words follow their line up", 1, 1],
+  ])("removing a line: %s", async (_name, wrong, left) => {
+    const { dialog } = await filled();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Add Item/ }));
+    const products = within(dialog).getAllByPlaceholderText(/Search product/);
+    fireEvent.change(products[1]!, { target: { value: "Acme Gadget" } });
+    const costs = within(dialog).getAllByLabelText("Unit Cost ($)");
+    fireEvent.change(costs[1 - wrong]!, { target: { value: "9" } });
+    fireEvent.change(costs[wrong]!, { target: { value: "" } });
+    press(dialog);
+    // Line 1 is removed either way.
+    fireEvent.click(dialog.querySelector(".lucide-trash2, .lucide-trash-2")!.closest("button")!);
+    expect(within(dialog).queryAllByText("Cost is required.")).toHaveLength(left);
+  });
+
+  it("the product list stays shut only for the focus the refusal sets", async () => {
+    const { dialog, f } = await filled();
+    const list = () => screen.queryByRole("option", { name: /Acme Bag/ });
+    fireEvent.change(f.product, { target: { value: "" } });
+    fireEvent.mouseDown(within(dialog).getByRole("button", { name: "Create bill" }));
+    press(dialog);
+    expect(f.product).toHaveFocus();
+    expect(list()).toBeNull();
+    fireEvent.keyDown(f.product, { key: "ArrowDown" });
+    expect(list()).not.toBeNull();
+    fireEvent.keyDown(f.product, { key: "Escape" });
+    fireEvent.click(f.product);
+    expect(list()).not.toBeNull();
+    fireEvent.keyDown(f.product, { key: "Escape" });
+    (f.qty as HTMLElement).focus();
+    act(() => (f.product as HTMLElement).focus());
+    expect(list()).not.toBeNull();
   });
 });

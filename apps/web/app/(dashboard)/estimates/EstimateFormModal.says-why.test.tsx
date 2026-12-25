@@ -26,6 +26,11 @@ jest.mock("@/lib/api/products", () => ({
   }),
 }));
 
+jest.mock("@/lib/api/my-permissions", () => ({
+  ...jest.requireActual("@/lib/api/my-permissions"),
+  usePriceEditAllowed: () => true,
+}));
+
 describe("estimate window: Create says why (W-2989)", () => {
   it("a missing customer gets the focus and its words", async () => {
     renderWithProviders(<CreateEstimateModal isOpen onClose={jest.fn()} onSuccess={jest.fn()} />);
@@ -52,5 +57,26 @@ describe("estimate window: Create says why (W-2989)", () => {
     await user.click(await within(dialog).findByRole("button", { name: /Acme Bag/ }));
     await waitFor(() => expect(search).toHaveFocus());
     expect(within(dialog).queryByText("Add at least one product.")).toBeNull();
+  });
+
+  it("a wrong line price is marked, focused and explained on its own field", async () => {
+    renderWithProviders(<CreateEstimateModal isOpen onClose={jest.fn()} onSuccess={jest.fn()} />);
+    const dialog = await screen.findByRole("dialog");
+    const user = userEvent.setup();
+    await user.type(within(dialog).getByPlaceholderText(/search customers/i), "Acme");
+    await user.click(await within(dialog).findByRole("button", { name: /Acme Foods/ }));
+    const search = within(dialog).getByPlaceholderText(/search by name/i);
+    await user.type(search, "Acme");
+    await user.click(await within(dialog).findByRole("button", { name: /Acme Bag/ }));
+    const price = within(dialog).getByLabelText("Price for Acme Bag");
+    fireEvent.change(price, { target: { value: "12.505" } });
+    await user.click(within(dialog).getByRole("button", { name: "Create estimate" }));
+    expect(price).toHaveFocus();
+    expect(price).toHaveAttribute("aria-invalid", "true");
+    expect(price).toHaveAccessibleDescription("Enter a price (like 12.50).");
+    expect(search).not.toHaveAttribute("aria-invalid");
+    fireEvent.change(price, { target: { value: "12.50" } });
+    expect(within(dialog).queryByText("Enter a price (like 12.50).")).toBeNull();
+    expect(price).not.toHaveAttribute("aria-invalid");
   });
 });
