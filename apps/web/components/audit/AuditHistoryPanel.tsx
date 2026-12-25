@@ -1,5 +1,6 @@
 "use client";
 import type * as React from "react";
+import Link from "next/link";
 import type { AuditEntityType, AuditHistoryEntry, AuditSnapshot } from "@routeflow/types";
 import { AUDIT_HISTORY_SINCE } from "@routeflow/types";
 import { Button, Card, badgeStatusLabel } from "@routeflow/ui/web";
@@ -142,6 +143,55 @@ function TierChangeLines({ entry, own }: { entry: AuditHistoryEntry; own?: boole
   );
 }
 
+/** W-3020: the pages a subject can open; a type not listed here is plain text. */
+const SUBJECT_PATHS: Record<string, string> = {
+  Invoice: "/invoices",
+  CreditNote: "/credit-notes",
+  Customer: "/customers",
+  Product: "/products",
+  VendorBill: "/vendor-bills",
+  Supplier: "/suppliers",
+};
+
+/** W-3020: what an Activity line is about, without the customer the row already names. */
+function Subjects({ entry }: { entry: AuditHistoryEntry }) {
+  const namesRefs =
+    entry.action === "customer.price-tier-changed" ||
+    isPriceLine(entry.action) ||
+    entry.action.startsWith("sales-agent.");
+  const printed = [
+    entry.customerMove?.fromName,
+    entry.customerMove?.toName,
+    ...(namesRefs ? entry.refs.map((r) => r.label) : []),
+  ];
+  const shown = (entry.subjects ?? []).filter(
+    (s) => !(s.type === "Customer" && printed.includes(s.name)),
+  );
+  if (!shown.length) return null;
+  return (
+    <p className="flex flex-wrap gap-x-3 text-xs text-navy/80">
+      {shown.map((s) =>
+        s.id && SUBJECT_PATHS[s.type] ? (
+          <Link
+            key={`${s.type}:${s.id}`}
+            href={`${SUBJECT_PATHS[s.type]}/${s.id}`}
+            className="inline-flex min-h-6 min-w-0 items-center rounded text-brand-600 [overflow-wrap:anywhere] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand-500"
+          >
+            {s.name}
+          </Link>
+        ) : (
+          <span
+            key={`${s.type}:${s.name}`}
+            className="inline-flex min-h-6 min-w-0 items-center [overflow-wrap:anywhere]"
+          >
+            {s.name}
+          </span>
+        ),
+      )}
+    </p>
+  );
+}
+
 /** `own`: shown on the record's own page, which already names the customer. */
 export function HistoryRow({ entry, own }: { entry: AuditHistoryEntry; own?: boolean }) {
   return (
@@ -152,6 +202,7 @@ export function HistoryRow({ entry, own }: { entry: AuditHistoryEntry; own?: boo
       <p className="text-xs text-navy/60">
         {entry.actor?.name ?? "Not recorded"} · {formatDateTime(entry.at)}
       </p>
+      {!own && <Subjects entry={entry} />}
       {entry.customerMove ? (
         <p className="break-words text-xs text-navy/80" data-testid="audit-history-move">
           {invoiceMoveHistoryLine({

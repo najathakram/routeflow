@@ -359,6 +359,8 @@ export type AuditHistoryEntry = {
   legacy: boolean;
   /** W-1949: only on an `invoice.customer-changed` row. Names come from the customers' rows; null when one cannot be read. */
   customerMove?: AuditCustomerMove;
+  /** W-3020: Activity only, what the line is about, names read live. `id` is "" for a gone record (no page to open). */
+  subjects?: { type: string; id: string; name: string }[];
 };
 
 /** W-1949: what an invoice's History shows of a customer move. `paidByName` is the customer who paid, else null (no answer asked). */

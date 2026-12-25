@@ -31,6 +31,7 @@ function fakeDb() {
     customer: { findMany: jest.fn().mockResolvedValue([{ id: "c1", businessName: "Acme Deli" }]) },
     stockMovement: { findMany: jest.fn().mockResolvedValue([]) },
     user: { findMany: jest.fn().mockResolvedValue([]) },
+    product: { findMany: jest.fn().mockResolvedValue([]) }, // W-3020: the feed names its lines
   };
 }
 const read = (db: ReturnType<typeof fakeDb>, more: object) =>
